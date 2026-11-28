@@ -5,6 +5,7 @@
 [config]
 model = "openai/GLM-5.3-Flash"
 fallback_models = ["openai/Qwen3.8-Flash-Next"]
+reasoning_effort = "low"
 response_language = "en-US"
 repo_context_files = ["AGENTS.md"]
 repo_context_from_default_branch = true
