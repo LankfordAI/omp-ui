@@ -21,6 +21,7 @@ import { createBreadcrumbRing } from "./breadcrumbs";
 import { pickDevCdpPort, readPortSnapshot, writeDevCdpPortFile } from "./dev-cdp-port";
 import { gateSelector, parseSpawnGate } from "./spawn-gate";
 import { shouldReloadRenderer, type ProcessDeath } from "./renderer-recovery";
+import { configureLinuxVideoDecode } from "./linux-gpu-flags";
 
 // Packaged, standalone unpackaged, electron-vite, and headless verification runs
 // need independent userData dirs because requestSingleInstanceLock is scoped to
@@ -67,6 +68,10 @@ if (cdpPortEnv) {
   );
   if (port !== null) writeDevCdpPortFile(port, app.getPath("userData"));
 }
+
+// Enable Linux VA-API hardware video decoding for video theme backdrops
+// outside headless mode; OMP_UI_DISABLE_VAAPI=1 opts out (#1413).
+configureLinuxVideoDecode(app.commandLine, process.env, process.platform);
 
 // Single-instance is mandatory: the no-double-resume rule can't see across
 // two omp-ui instances (omp has no cross-process session lock).
