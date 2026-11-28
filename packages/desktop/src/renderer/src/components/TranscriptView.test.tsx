@@ -1066,9 +1066,170 @@ describe("NoticeLine toolCommandMount delta pill (issue #1315)", () => {
     act(() => root.unmount());
   });
 
-  it("never folds or hoists deltas while the legacy pill still hoists", () => {
+  it("keeps deltas separate across exchanges and never hoists them while the legacy pill still hoists", () => {
     const { el, root } = render([
       assistant("a1", "working"),
+      {
+        kind: "notice",
+        id: "d1",
+        text: "",
+        level: "info",
+        source: "toolCommands",
+        toolCommandMount: { added: 4 },
+      },
+      { kind: "notice", id: "m1", text: "", level: "info", source: "xdev", mcpMount: { count: 3 } },
+      assistant("a2", "continuing"),
+      {
+        kind: "notice",
+        id: "d2",
+        text: "",
+        level: "info",
+        source: "toolCommands",
+        toolCommandMount: { added: 2, removed: 1 },
+      },
+    ]);
+    // Deltas separated by an exchange stay inline and chronological; only the
+    // legacy #848 pill gets folded to its newest instance and hoisted above the
+    // first message.
+    const rows = Array.from(el.querySelectorAll("[data-item-id]"));
+    expect(rows.map((r) => r.getAttribute("data-item-id"))).toEqual(["m1", "a1", "d1", "a2", "d2"]);
+    expect(el.textContent).toContain("4 MCP tools added to the agent's tools");
+    expect(el.textContent).toContain("2 MCP tools added to the agent's tools · 1 removed");
+    expect(el.textContent).toContain("3 MCP tools available to the agent");
+    act(() => root.unmount());
+  });
+
+  it("coalesces a startup multi-server burst into one pill anchored at the first delta (issue #1415)", () => {
+    const { el, root } = render([
+      {
+        kind: "notice",
+        id: "n0",
+        text: "Tool commands: added omp-ui_notify",
+        level: "info",
+        source: "toolCommands",
+      },
+      {
+        kind: "notice",
+        id: "d1",
+        text: "",
+        level: "info",
+        source: "toolCommands",
+        toolCommandMount: { added: 30 },
+      },
+      {
+        kind: "notice",
+        id: "d2",
+        text: "",
+        level: "info",
+        source: "toolCommands",
+        toolCommandMount: { added: 170 },
+      },
+      {
+        kind: "notice",
+        id: "d3",
+        text: "",
+        level: "info",
+        source: "toolCommands",
+        toolCommandMount: { added: 1 },
+      },
+      { kind: "marker", id: "mk1", label: "agent started" },
+    ]);
+    expect(wrappers(el)).toEqual(["n0", "d1", "mk1"]);
+    expect(el.textContent).toContain("Tool commands: added omp-ui_notify");
+    expect(el.textContent).toContain("201 MCP tools added to the agent's tools");
+    expect(el.querySelectorAll("button").length).toBe(1);
+    expect(el.querySelector("button")!.textContent).toBe("See which");
+    act(() => root.unmount());
+  });
+
+  it("coalesces deltas interleaved with ambient markers in the same meta run", () => {
+    const { el, root } = render([
+      {
+        kind: "notice",
+        id: "d1",
+        text: "",
+        level: "info",
+        source: "toolCommands",
+        toolCommandMount: { added: 30 },
+      },
+      { kind: "marker", id: "mk1", label: "thinking level: high" },
+      {
+        kind: "notice",
+        id: "d2",
+        text: "",
+        level: "info",
+        source: "toolCommands",
+        toolCommandMount: { added: 170 },
+      },
+      { kind: "marker", id: "mk2", label: "agent started" },
+      {
+        kind: "notice",
+        id: "d3",
+        text: "",
+        level: "info",
+        source: "toolCommands",
+        toolCommandMount: { added: 1 },
+      },
+    ]);
+    expect(wrappers(el)).toEqual(["d1", "mk1", "mk2"]);
+    expect(el.textContent).toContain("201 MCP tools added to the agent's tools");
+    expect(el.textContent).toContain("thinking level: high");
+    expect(el.textContent).toContain("agent started");
+    act(() => root.unmount());
+  });
+
+  it("sums added and removed independently across a mixed reload burst", () => {
+    const { el, root } = render([
+      {
+        kind: "notice",
+        id: "d1",
+        text: "",
+        level: "info",
+        source: "toolCommands",
+        toolCommandMount: { added: 0, removed: 3 },
+      },
+      {
+        kind: "notice",
+        id: "d2",
+        text: "",
+        level: "info",
+        source: "toolCommands",
+        toolCommandMount: { added: 5 },
+      },
+    ]);
+    expect(wrappers(el)).toEqual(["d1"]);
+    expect(el.textContent).toContain("5 MCP tools added to the agent's tools · 3 removed");
+    expect(el.querySelectorAll("button").length).toBe(1);
+    act(() => root.unmount());
+  });
+
+  it("coalesces a pure-remove burst into one removed pill", () => {
+    const { el, root } = render([
+      {
+        kind: "notice",
+        id: "d1",
+        text: "",
+        level: "info",
+        source: "toolCommands",
+        toolCommandMount: { added: 0, removed: 1 },
+      },
+      {
+        kind: "notice",
+        id: "d2",
+        text: "",
+        level: "info",
+        source: "toolCommands",
+        toolCommandMount: { added: 0, removed: 2 },
+      },
+    ]);
+    expect(wrappers(el)).toEqual(["d1"]);
+    expect(el.textContent).toContain("3 MCP tools removed from the agent's tools");
+    expect(el.querySelectorAll("button").length).toBe(1);
+    act(() => root.unmount());
+  });
+
+  it("coalesces deltas in the same meta run without colliding with a hoisted legacy mcpMount pill", () => {
+    const { el, root } = render([
       {
         kind: "notice",
         id: "d1",
@@ -1084,16 +1245,70 @@ describe("NoticeLine toolCommandMount delta pill (issue #1315)", () => {
         text: "",
         level: "info",
         source: "toolCommands",
-        toolCommandMount: { added: 2, removed: 1 },
+        toolCommandMount: { added: 2 },
       },
     ]);
-    // Both deltas stay inline and chronological; only the legacy #848 pill
-    // gets folded to its newest instance and hoisted above the first message.
-    const rows = Array.from(el.querySelectorAll("[data-item-id]"));
-    expect(rows.map((r) => r.getAttribute("data-item-id"))).toEqual(["m1", "a1", "d1", "d2"]);
-    expect(el.textContent).toContain("4 MCP tools added to the agent's tools");
-    expect(el.textContent).toContain("2 MCP tools added to the agent's tools · 1 removed");
+    expect(wrappers(el)).toEqual(["m1", "d1"]);
     expect(el.textContent).toContain("3 MCP tools available to the agent");
+    expect(el.textContent).toContain("6 MCP tools added to the agent's tools");
+    act(() => root.unmount());
+  });
+
+  it("keeps distinct notice levels separate within the same meta run", () => {
+    const { el, root } = render([
+      {
+        kind: "notice",
+        id: "d1",
+        text: "",
+        level: "info",
+        source: "toolCommands",
+        toolCommandMount: { added: 4 },
+      },
+      {
+        kind: "notice",
+        id: "d2",
+        text: "",
+        level: "warn",
+        source: "toolCommands",
+        toolCommandMount: { added: 2 },
+      },
+    ]);
+    expect(wrappers(el)).toEqual(["d1", "d2"]);
+    expect(el.textContent).toContain("4 MCP tools added to the agent's tools");
+    expect(el.textContent).toContain("2 MCP tools added to the agent's tools");
+    act(() => root.unmount());
+  });
+
+  it("updates the coalesced pill in place as subsequent servers connect without mutating items", () => {
+    const firstDelta: RenderItem = {
+      kind: "notice",
+      id: "d1",
+      text: "",
+      level: "info",
+      source: "toolCommands",
+      toolCommandMount: { added: 30 },
+    };
+    const secondDelta: RenderItem = {
+      kind: "notice",
+      id: "d2",
+      text: "",
+      level: "info",
+      source: "toolCommands",
+      toolCommandMount: { added: 170 },
+    };
+    const { el, root } = render([firstDelta]);
+    const rowEl = el.querySelector("[data-item-id='d1']");
+    expect(rowEl).not.toBeNull();
+    expect(el.textContent).toContain("30 MCP tools added to the agent's tools");
+
+    act(() => {
+      root.render(<TranscriptView items={[firstDelta, secondDelta]} />);
+    });
+    expect(wrappers(el)).toEqual(["d1"]);
+    expect(el.querySelector("[data-item-id='d1']")).toBe(rowEl);
+    expect(el.textContent).toContain("200 MCP tools added to the agent's tools");
+    // Original RenderItem object was never mutated.
+    expect(firstDelta.toolCommandMount).toEqual({ added: 30 });
     act(() => root.unmount());
   });
 });

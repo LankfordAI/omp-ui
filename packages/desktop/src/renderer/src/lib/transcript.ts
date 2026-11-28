@@ -281,8 +281,9 @@ export interface NoticeItem {
    * (issue #1315). The raw name lists are dropped; `added` is the count of
    * added `mcp__…` names, `removed` only present when the notice carried a
    * removed segment with ≥1 `mcp__…` name. Unlike `mcpMount` this is a
-   * chronological delta: the view renders it inline and buildRuns never
-   * folds or hoists it.
+   * chronological delta: `buildRuns` coalesces deltas within the same ambient
+   * `meta` run (matching tone) into one summed pill, while never hoisting or
+   * folding them across conversational exchanges (issue #1415).
    */
   toolCommandMount?: { added: number; removed?: number };
   /**

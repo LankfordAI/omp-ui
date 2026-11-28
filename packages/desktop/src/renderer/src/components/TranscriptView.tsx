@@ -680,7 +680,17 @@ function toolCommandMountCopy(counts: { added: number; removed?: number }): stri
   return counts.removed === undefined ? base : `${base} · ${counts.removed} removed`;
 }
 
-function NoticeLine({ item, tabId }: { item: NoticeItem; tabId?: string }) {
+function NoticeLine({
+  item,
+  tabId,
+  toolCommandAdded,
+  toolCommandRemoved,
+}: {
+  item: NoticeItem;
+  tabId?: string;
+  toolCommandAdded?: number;
+  toolCommandRemoved?: number;
+}) {
   const reportError = useStore((s) => s.reportError);
   const openCapabilitiesViewer = useStore((s) => s.openCapabilitiesViewer);
   const openSettings = useStore((s) => s.openSettings);
@@ -688,6 +698,12 @@ function NoticeLine({ item, tabId }: { item: NoticeItem; tabId?: string }) {
   // `file:open` is host-local, so the notice reads as plain text there.
   const remote = useStore((s) => tabId !== undefined && findOwner(s.state, tabId)?.instanceId != null);
   const tone = NOTICE_TONE[item.level ?? "info"] ?? "neutral";
+  const toolCommandMount =
+    toolCommandAdded !== undefined
+      ? toolCommandRemoved === undefined
+        ? { added: toolCommandAdded }
+        : { added: toolCommandAdded, removed: toolCommandRemoved }
+      : item.toolCommandMount;
   // A notice carrying a path (the exported transcript HTML, issue #84) is a
   // link: the text opens the file with the system handler, the folder glyph
   // reveals it in the file manager.
@@ -717,16 +733,17 @@ function NoticeLine({ item, tabId }: { item: NoticeItem; tabId?: string }) {
             and faint when it helps. The collapsed MCP mount notice drops it
             entirely (round-3 judge, Clarity 4): "xdev" explains nothing to a
             reader and the sentence stands without it. */}
-        {item.source && item.mcpMount === undefined && item.toolCommandMount === undefined && (
+        {item.source && item.mcpMount === undefined && toolCommandMount === undefined && (
           <span className="shrink-0 font-mono text-xs text-ink-faint">{item.source}</span>
         )}
-        {item.toolCommandMount !== undefined ? (
-          // The collapsed omp ≥19.1 tool-command mount delta (issue #1315):
-          // a chronological added/removed batch, rendered inline (never
-          // folded or hoisted like the legacy #848 pill). Same shape as the
-          // mcpMount pill: plain count text, sole underlined control.
+        {toolCommandMount !== undefined ? (
+          // The collapsed omp ≥19.1 tool-command mount delta (issues #1315,
+          // #1415): deltas within the same ambient `meta` run coalesce into one
+          // summed pill, rendered inline (never hoisted or folded across
+          // exchanges like the legacy #848 pill). Same shape as the mcpMount
+          // pill: plain count text, sole underlined control.
           <span className="flex min-w-0 items-center gap-1.5">
-            <span data-selectable>{toolCommandMountCopy(item.toolCommandMount)}</span>
+            <span data-selectable>{toolCommandMountCopy(toolCommandMount)}</span>
             <button
               type="button"
               className="shrink-0 cursor-pointer underline decoration-dotted underline-offset-2 hover:text-ink"
@@ -1172,6 +1189,10 @@ interface Row {
   count: number;
   /** ≥ 2 back-to-back eligible tool calls from one assistant message (issue #1186); the first is `item`. */
   group?: ToolItem[];
+  /** Coalesced totals when ≥ 2 `toolCommandMount` notices fold into this row (issue #1415);
+   *  plain numbers keep `TranscriptRow`'s shallow memo stable on stream ticks (#187). */
+  toolCommandAdded?: number;
+  toolCommandRemoved?: number;
 }
 
 /** A group row's find highlight: active when any member is the active match. */
@@ -1324,6 +1345,35 @@ function buildRuns(
     ) {
       last!.rows.pop();
     }
+    // Startup and reload MCP bursts emit one Tool commands notice per server
+    // (issue #1415). Coalesce deltas that share a meta run and tone into the
+    // first row so one pill reports the batch total, while later mid-session
+    // deltas stay inline.
+    if (
+      item.kind === "notice" &&
+      item.toolCommandMount !== undefined &&
+      last?.speaker === "meta"
+    ) {
+      const tone = NOTICE_TONE[item.level ?? "info"] ?? "neutral";
+      const target = last.rows.find(
+        (row) =>
+          row.item.kind === "notice" &&
+          row.item.toolCommandMount !== undefined &&
+          (NOTICE_TONE[row.item.level ?? "info"] ?? "neutral") === tone,
+      );
+      if (
+        target !== undefined &&
+        target.item.kind === "notice" &&
+        target.item.toolCommandMount !== undefined
+      ) {
+        const baseAdded = target.toolCommandAdded ?? target.item.toolCommandMount.added;
+        const baseRemoved = target.toolCommandRemoved ?? target.item.toolCommandMount.removed ?? 0;
+        const totalRemoved = baseRemoved + (item.toolCommandMount.removed ?? 0);
+        target.toolCommandAdded = baseAdded + item.toolCommandMount.added;
+        target.toolCommandRemoved = totalRemoved > 0 ? totalRemoved : undefined;
+        continue;
+      }
+    }
     // Nested children render inside their parent's card (issue #1274): while
     // the hosting chain renders in this window, the child never appears in
     // the flat flow. An orphan whose host fell out of the tail window keeps
@@ -1469,6 +1519,8 @@ const TranscriptRow = memo(function TranscriptRow({
   toolCallFollows,
   artifactDeferred,
   nestedItems,
+  toolCommandAdded,
+  toolCommandRemoved,
 }: {
   item: RenderItem;
   count: number;
@@ -1490,6 +1542,9 @@ const TranscriptRow = memo(function TranscriptRow({
    *  parent collapse hides them with it; the shapes without a collapsible
    *  body (artifact, vault) draw the same section after their card. */
   nestedItems?: readonly NestedNode[];
+  /** Coalesced `toolCommandMount` totals from `buildRuns` (issue #1415). */
+  toolCommandAdded?: number;
+  toolCommandRemoved?: number;
 }) {
   // Children nest inside the generic card's body (collapse follows the parent,
   // issue #1274); the shapes without a collapsible body — reply prose, the
@@ -1548,7 +1603,14 @@ const TranscriptRow = memo(function TranscriptRow({
         </div>
       );
     case "notice":
-      return <NoticeLine item={item} tabId={tabId} />;
+      return (
+        <NoticeLine
+          item={item}
+          tabId={tabId}
+          toolCommandAdded={toolCommandAdded}
+          toolCommandRemoved={toolCommandRemoved}
+        />
+      );
     case "irc":
       return <IrcLine item={item} />;
     case "marker":
@@ -2094,7 +2156,7 @@ export function TranscriptView({
                       assistant
                     </span>
                   )}
-                  {run.rows.map(({ item, count, group }, i) => {
+                  {run.rows.map(({ item, count, group, toolCommandAdded, toolCommandRemoved }, i) => {
                     if (group !== undefined) {
                       const findInGroup = find !== null && group.some((m) => m.id === find.activeId);
                       return (
@@ -2130,6 +2192,8 @@ export function TranscriptView({
                             toolCallFollows={toolCardFollows.has(item.id)}
                             artifactDeferred={deferredArtifacts?.has(item.id) === true}
                             nestedItems={nesting.nestedItems.get(item.id)}
+                            toolCommandAdded={toolCommandAdded}
+                            toolCommandRemoved={toolCommandRemoved}
                           />
                         </ErrorBoundary>
                       </div>
