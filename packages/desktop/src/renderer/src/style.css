@@ -219,41 +219,51 @@
 
 @keyframes thinking-sheen {
   from {
-    transform: translateX(-110%);
+    background-position:
+      200% 0,
+      0 0;
   }
   to {
-    transform: translateX(240%);
+    background-position:
+      -100% 0,
+      0 0;
   }
 }
 
-/* Compositor-only sheen over the active thinking label while reasoning streams
- * before the first prose token (#1423). Uses ink token only (no hue spend,
- * ADR-0004), freezes under html[data-window-hidden], and hides under
+/* Glyph-clipped sheen over the active thinking label while reasoning streams
+ * before the first prose token (#1423). The label's own color is opaque, and a
+ * text-clipped background paints behind the glyph fill, so the element goes
+ * `color: transparent` and its first background layer (band) supplies the
+ * sheen over a second layer (base fill) that keeps the letters ink-faint.
+ * The sweep travels only the band layer's position; the base stays put. The
+ * band brightens only the letters as it passes, keeping the label box flat.
+ * Uses ink tokens only (no hue spend, ADR-0004), freezes under
+ * html[data-window-hidden], and restores the plain label under
  * prefers-reduced-motion. */
 .thinking-sheen {
-  position: relative;
-  display: inline-block;
-  overflow: hidden;
-}
-.thinking-sheen::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  width: 48%;
-  pointer-events: none;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in srgb, var(--color-ink) 28%, transparent),
-    transparent
-  );
+  color: transparent;
+  background-image:
+    linear-gradient(
+      90deg,
+      transparent,
+      color-mix(in srgb, var(--color-ink) 40%, transparent),
+      transparent
+    ),
+    linear-gradient(var(--color-ink-faint), var(--color-ink-faint));
+  background-size:
+    48% 100%,
+    100% 100%;
+  background-repeat: no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
   animation: var(--animate-thinking-sheen);
-  will-change: transform;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .thinking-sheen::after {
-    display: none;
+  .thinking-sheen {
+    animation: none;
+    color: var(--color-ink-faint);
+    background-image: none;
   }
   .animate-rise,
   .animate-slide-in,
