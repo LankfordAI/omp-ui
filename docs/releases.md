@@ -4,19 +4,7 @@ This guide explains what users receive from a release and how maintainers publis
 
 ## Unreleased
 
-Since [v0.40.0](https://github.com/LankfordAI/omp-ui/releases/tag/v0.40.0): add one bullet per shipped change here, citing its issue as `#N`; the release tag lifts these into Highlights.
-
-- **Post-merge worktree reclamation**: clean worktrees and their local branches are now reclaimed automatically when their linked GitHub PRs merge, with protected-branch guards and serialized settle (#1408, #1410).
-- **Agent fleet lifecycle and grant-raise tools**: added `omp-ui_fleet_stop` and `omp-ui_fleet_settle` for interrupting or settling dispatched fleet sessions (#1400, #1401), and `omp-ui_fleet_grant_raise` to request a higher access rung (`manage`, `full`, or `terminal`) on a joined member through a confirmation card without exposing the secret to the model or logs (#1393, #1396).
-- **Editable remote-instance rows and shared grant ceremony**: Settings → Remote instances now frames both grant directions, shares one ceiling-aware grant dialog across Settings, Fleet, and Copy project (fetching fresh ceiling and exec gates on open), and prefixes member refusals with `On <nickname>:` (#1398, #1406).
-- **Seamless video backdrop looping and Linux VA-API decode**: double-buffered video backdrops with `requestVideoFrameCallback` handoff eliminate the loop seam, and Linux desktop builds enable VA-API hardware video decode (opt out with `OMP_UI_DISABLE_VAAPI=1`) (#1412, #1413, #1414).
-- **GPU-composited animations and lower UI lag**: offloaded animating SVG backdrops to sandboxed `srcDoc` iframes, moved perimeter sweep/glow to compositor animations, removed redundant double `backdrop-filter`, narrowed renderer store selectors, bucketed live-session disk memoization and watcher broadcasts, and gated hidden-tab Shiki highlighting and timers (#1402, #1407).
-- **Card-gated clones survive large repositories**: clones now use `--filter=blob:none --progress`, stream live progress in the transcript banner, raise the wall cap to 1 hour with a 3-minute inactivity timer, keep `.git` on failure, and resume cleanly on retry (#1395).
-- **OpenCode v2 MCP config discovery**: discovers `opencode.jsonc` and `.opencode/opencode.json{,c}` in `omp` priority order with JSONC comments/trailing commas and `mcp.servers` support alongside legacy flat `mcp` entries (#1422).
-- **Coalesced MCP tool-command mount pills**: matching-tone `toolCommandMount` notices within the same meta run fold into one pill instead of stacking one per MCP server on startup or reload (#1415, #1416).
-- **Council tool schema in omp 19.1+**: `omp-ui_council` now registers with `loadMode: "essential"` so `omp` 19.1+ receives its full JSON schema instead of mounting it as a schema-less tool command (#1404, #1405).
-- **Direct routine editor on row click**: clicking a routine row or card in wide-pane view opens the full RoutineEditor directly; the inspector drawer stays reachable via each row's Inspect button, transcript review links, and the attention strip.
-- **Security hardening**: verifies `omp` binary downloads against `SHA256SUMS.txt` (#1388); enforces a renderer Content-Security-Policy (#1387), denies top-frame navigation away from the app document (#1389), and hardens SVG backdrop scene iframes (#1409, #1411); gates `session:ingest-finish` on registered projects or owned worktrees (#1384) and imports credentials only from the native file dialog (#1386); stops broadcasting the remote bearer token to remote clients (#1385), restricts query-token auth to pairing surfaces (#1391), marks cookies `Secure` behind TLS proxies, warns on plain-HTTP LAN listeners, retires `tokenUrls` once a password is set (#1392), and masks secret-shaped `KEY=value` text in the fleet exec audit ring (#1390).
+Nothing since [v0.41.0](https://github.com/LankfordAI/omp-ui/releases/tag/v0.41.0). Add one bullet per shipped change here, citing its issue as `#N`; the release tag lifts these into Highlights.
 
 ## Choose a download
 
