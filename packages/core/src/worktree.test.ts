@@ -2370,7 +2370,7 @@ describe("reconcileGhostWorktrees", () => {
     const f = await ghostFixture();
     const rec = recordAt(f.project, f.checkout);
     // Slot parent readable, checkout ENOENT, project exists.
-    const cleared = await reconcileGhostWorktrees([rec], {
+    const cleared = await reconcileGhostWorktrees(() => [rec], {
       worktreesRoot: f.root,
       clear: async (tabId) => {
         f.clearCalls.push(tabId);
@@ -2385,7 +2385,7 @@ describe("reconcileGhostWorktrees", () => {
     fs.mkdirSync(f.checkout, { recursive: true });
     const rec = recordAt(f.project, f.checkout);
     expect(
-      await reconcileGhostWorktrees([rec], { worktreesRoot: f.root, clear: async () => { f.clearCalls.push("x"); } }),
+      await reconcileGhostWorktrees(() => [rec], { worktreesRoot: f.root, clear: async () => { f.clearCalls.push("x"); } }),
     ).toBe(0);
     expect(f.clearCalls).toEqual([]);
   });
@@ -2398,7 +2398,7 @@ describe("reconcileGhostWorktrees", () => {
     fs.chmodSync(path.dirname(f.checkout), 0o000);
     try {
       expect(
-        await reconcileGhostWorktrees([rec], { worktreesRoot: f.root, clear: async () => { f.clearCalls.push("x"); } }),
+        await reconcileGhostWorktrees(() => [rec], { worktreesRoot: f.root, clear: async () => { f.clearCalls.push("x"); } }),
       ).toBe(0);
     } finally {
       fs.chmodSync(path.dirname(f.checkout), 0o755);
@@ -2411,7 +2411,7 @@ describe("reconcileGhostWorktrees", () => {
     fs.chmodSync(f.root, 0o000);
     try {
       expect(
-        await reconcileGhostWorktrees([recordAt(f.project, f.checkout)], {
+        await reconcileGhostWorktrees(() => [recordAt(f.project, f.checkout)], {
           worktreesRoot: f.root,
           clear: async () => { f.clearCalls.push("x"); },
           warn: () => {},
@@ -2428,7 +2428,7 @@ describe("reconcileGhostWorktrees", () => {
     const outside = path.join(path.dirname(f.root), "outside-checkout");
     const rec = recordAt(f.project, outside);
     expect(
-      await reconcileGhostWorktrees([rec], { worktreesRoot: f.root, clear: async () => { f.clearCalls.push("x"); } }),
+      await reconcileGhostWorktrees(() => [rec], { worktreesRoot: f.root, clear: async () => { f.clearCalls.push("x"); } }),
     ).toBe(0);
     expect(f.clearCalls).toEqual([]);
   });
@@ -2438,7 +2438,7 @@ describe("reconcileGhostWorktrees", () => {
     const missingProject = path.join(path.dirname(f.project), "gone-project");
     const rec = recordAt(missingProject, f.checkout);
     expect(
-      await reconcileGhostWorktrees([rec], { worktreesRoot: f.root, clear: async () => { f.clearCalls.push("x"); } }),
+      await reconcileGhostWorktrees(() => [rec], { worktreesRoot: f.root, clear: async () => { f.clearCalls.push("x"); } }),
     ).toBe(0);
     expect(f.clearCalls).toEqual([]);
   });
@@ -2449,15 +2449,22 @@ describe("reconcileGhostWorktrees", () => {
     fs.mkdirSync(path.dirname(newerCheckout), { recursive: true });
     fs.mkdirSync(newerCheckout, { recursive: true });
     const rec = recordAt(f.project, f.checkout);
-    // The registry is re-read inside the pass and its order is newest-first,
-    // so `find` answers the record's current checkout: by then it points at a
-    // live different checkout, and the stale ghost entry never clears it.
+    // A genuinely refreshed registry (an accessor, not a static array): the
+    // first read (the pass's iteration) still names the ghost checkout, and a
+    // later read — the guard, as a concurrent mutation would interleave after
+    // the awaited stat calls — answers the live different checkout. Never
+    // cleared.
+    let reads = 0;
     const live: OwnedSessionRecord = {
-      ...recordAt(f.project, f.checkout),
+      ...rec,
       worktree: { path: newerCheckout, branch: "feat/newer", base: "main" },
     };
+    const accessor = (): readonly OwnedSessionRecord[] => {
+      reads += 1;
+      return reads > 1 ? [live] : [rec];
+    };
     expect(
-      await reconcileGhostWorktrees([live, rec], {
+      await reconcileGhostWorktrees(accessor, {
         worktreesRoot: f.root,
         clear: async () => { f.clearCalls.push("x"); },
       }),

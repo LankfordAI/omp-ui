@@ -4139,7 +4139,11 @@ export class SessionManager {
       // Every record referencing this checkout is a sharer; the reclaim is
       // licensed only when none of them is live, and all are excluded from the
       // survivor check so the removal can proceed for the shared checkout.
-      const sharers = this.deps.registry.sessions.filter((s) => s.worktree?.path === wtNow.path);
+      // Paths resolve on both sides: stored paths come from the same mint
+      // code, but the comparison must agree with the pointer-nulling loop.
+      const sharers = this.deps.registry.sessions.filter(
+        (s) => s.worktree !== null && path.resolve(s.worktree.path) === path.resolve(wtNow.path),
+      );
       if (sharers.some((s) => this.live.has(s.tabId))) return false;
       const exclusions = new Set(sharers.map((s) => s.tabId));
       let extra: Parameters<WorktreeOps["reclaimOne"]>[2];

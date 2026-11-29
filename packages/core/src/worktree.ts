@@ -812,9 +812,13 @@ export interface ReconcileGhostWorktreesOptions {
  * Only canonical managed paths are considered — an external path is never
  * touched. Never deletes session records (they own transcripts); after any
  * clear, `git worktree prune` runs once per affected project, best-effort.
+ *
+ * `sessions` is an accessor, not a snapshot: the mid-flight guard re-reads
+ * through it immediately before clearing, so a record that acquired a
+ * different checkout while the pass ran is never cleared.
  */
 export async function reconcileGhostWorktrees(
-  records: readonly OwnedSessionRecord[],
+  sessions: () => readonly OwnedSessionRecord[],
   opts: ReconcileGhostWorktreesOptions,
 ): Promise<number> {
   const warn =
@@ -832,7 +836,7 @@ export async function reconcileGhostWorktrees(
   }
   const cleared = new Set<string>();
   const prunedProjects = new Set<string>();
-  for (const rec of records) {
+  for (const rec of sessions()) {
     if (rec.worktree === null) continue;
     const inspected = path.resolve(rec.worktree.path);
     // (a) Canonical managed slot only: an external or minted-elsewhere path is
@@ -863,10 +867,11 @@ export async function reconcileGhostWorktrees(
     } catch {
       continue;
     }
-    // Re-read immediately before clearing: the fire-and-forget pass can finish
-    // after the record acquired a different checkout — never clear that one.
-    const recordNow = records.find((s) => s.tabId === rec.tabId);
-    if (recordNow?.worktree === null || recordNow === undefined) continue;
+    // Re-read immediately before clearing, through the accessor: the
+    // fire-and-forget pass can finish after the record acquired a different
+    // checkout — never clear that one.
+    const recordNow = sessions().find((s) => s.tabId === rec.tabId);
+    if (recordNow === undefined || recordNow.worktree === null) continue;
     if (path.resolve(recordNow.worktree.path) !== inspected) continue;
     cleared.add(rec.tabId);
     if (!prunedProjects.has(rec.projectCwd)) prunedProjects.add(rec.projectCwd);

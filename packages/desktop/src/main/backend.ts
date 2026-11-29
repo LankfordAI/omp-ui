@@ -1176,7 +1176,7 @@ export class MainBackend {
     // gone while the volume is verifiably up clear their stale pointer at
     // startup, so the reclaim planners stop failing closed on a dead path.
     // Never deletes records — they own transcripts. Fire-and-forget hygiene.
-    void reconcileGhostWorktrees(this.registry.sessions, {
+    void reconcileGhostWorktrees(() => this.registry.sessions, {
       worktreesRoot: this.worktreesRoot,
       clear: async (tabId) => {
         this.registry.updateSession(tabId, { worktree: null });
