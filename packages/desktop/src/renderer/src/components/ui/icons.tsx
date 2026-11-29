@@ -307,3 +307,27 @@ export function IconArtifacts({ className }: { className?: string }) {
     </svg>
   );
 }
+
+/** Six-dot grip — the drag handle for reordering inspector blocks (#1424). */
+export function IconGrip({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden className={cn("size-3.5", className)}>
+      {[5.5, 10.5].map((x) =>
+        [3.5, 8, 12.5].map((y) => (
+          <circle key={`${x}:${y}`} cx={x} cy={y} r="1.1" fill="currentColor" />
+        )),
+      )}
+    </svg>
+  );
+}
+
+/** Small server/rack — a remote instance's icon-only chip (#1424). */
+export function IconInstance({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden className={cn("size-3.5", className)} {...ICON_STROKE}>
+      <rect x="2.5" y="2.5" width="11" height="4.5" rx="1" />
+      <rect x="2.5" y="9" width="11" height="4.5" rx="1" />
+      <path d="M5 4.75h.01M5 11.25h.01" strokeWidth={1.8} />
+    </svg>
+  );
+}

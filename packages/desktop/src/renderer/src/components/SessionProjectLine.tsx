@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import type { ProjectFace } from "../lib/repository-members";
+import { cn } from "../lib/cn";
+import { IconInstance } from "./ui";
 import { ProjectMonogram } from "./ProjectMonogram";
 
 /**
@@ -14,6 +16,9 @@ export function SessionProjectLine({
   nickname,
   trailing,
   dispatchedBy = null,
+  machineIconOnly = false,
+  showProject = true,
+  className,
 }: {
   project: ProjectFace | null;
   nickname: string | null;
@@ -24,20 +29,32 @@ export function SessionProjectLine({
     project: ProjectFace | null;
     onHoverChange?: (over: boolean) => void;
   } | null;
+  /** The machine rides as the glyph only, full value on `title` (#1424). */
+  machineIconOnly?: boolean;
+  /** False hides the monogram + name (the project chip left the top lane). */
+  showProject?: boolean;
+  className?: string;
 }) {
   const machine = nickname ? `on ${nickname}` : null;
   return (
-    <span data-session-project className="flex min-w-0 items-center gap-1.5 text-xs">
-      {project !== null ? (
-        <ProjectMonogram seed={project.seed} name={project.name} icon={project.icon} className="size-4 rounded text-[0.5rem]" />
-      ) : (
-        <ChatMark />
-      )}
-      <span className="min-w-0 truncate font-semibold text-ink-mid">{project?.name ?? "chat"}</span>
+    <span data-session-project className={cn("flex min-w-0 items-center gap-1.5 text-xs", className)}>
+      {showProject &&
+        (project !== null ? (
+          <ProjectMonogram seed={project.seed} name={project.name} icon={project.icon} className="size-4 rounded text-[0.5rem]" />
+        ) : (
+          <ChatMark />
+        ))}
+      {showProject && <span className="min-w-0 truncate font-semibold text-ink-mid">{project?.name ?? "chat"}</span>}
       {machine !== null && (
-        <span title={machine} className="min-w-0 max-w-[50%] shrink-0 truncate text-ink-faint">
-          {machine}
-        </span>
+        machineIconOnly ? (
+          <span title={machine} className="flex shrink-0 items-center text-ink-faint">
+            <IconInstance className="size-3" />
+          </span>
+        ) : (
+          <span title={machine} className="min-w-0 max-w-[50%] shrink-0 truncate text-ink-faint">
+            {machine}
+          </span>
+        )
       )}
       {dispatchedBy !== null && (
         <span

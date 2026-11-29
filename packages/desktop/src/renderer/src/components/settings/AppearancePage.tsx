@@ -21,6 +21,7 @@ import {
   TRANSCRIPT_WIDTHS,
   resolveTranscriptWidth,
 } from "../../lib/transcript-width";
+import { SessionRowsTab } from "./SessionRowsTab";
 import { useStore } from "../../store";
 import { Switch } from "../ui";
 import { Row } from "./rows";
@@ -480,10 +481,11 @@ function DisplaySection() {
   );
 }
 
-type AppearanceTab = "themes" | "display";
+type AppearanceTab = "themes" | "display" | "rows";
 const APPEARANCE_TABS: ReadonlyArray<{ id: AppearanceTab; label: string }> = [
   { id: "themes", label: "Themes" },
   { id: "display", label: "Display" },
+  { id: "rows", label: "Session rows" },
 ];
 
 export function AppearancePage() {
@@ -542,7 +544,7 @@ export function AppearancePage() {
         })}
       </div>
       <div role="tabpanel" id={`appearance-panel-${tab}`} aria-labelledby={`appearance-tab-${tab}`}>
-        {tab === "themes" ? <ThemesTab /> : <DisplaySection />}
+        {tab === "themes" ? <ThemesTab /> : tab === "rows" ? <SessionRowsTab /> : <DisplaySection />}
       </div>
     </div>
   );

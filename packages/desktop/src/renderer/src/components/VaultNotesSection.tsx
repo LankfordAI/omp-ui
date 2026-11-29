@@ -4,7 +4,7 @@ import { requestTranscriptReveal } from "../lib/transcript-reveal";
 import { touchedVaultNotes } from "../lib/vault-notes";
 import { useStore } from "../store";
 import { OpenInObsidianButton } from "./OpenInObsidianButton";
-import { Section } from "./RailSection";
+import { Section, type SectionGrip } from "./RailSection";
 import { Chip } from "./ui";
 import { NoteGlyph, VaultActionChip } from "./VaultToolCard";
 
@@ -15,12 +15,21 @@ const NO_ITEMS: RenderItem[] = [];
  * derived from its vault write cards (#759), so a joined app or browser client
  * lists what the cards show. Subagent buffers are not read.
  */
-export function VaultNotesSection({ tabId, onJump }: { tabId: string; onJump?: () => void }) {
+export function VaultNotesSection({
+  tabId,
+  onJump,
+  grip,
+}: {
+  tabId: string;
+  onJump?: () => void;
+  /** The reorder grip its Section header renders (#1424); undefined = none. */
+  grip?: SectionGrip;
+}) {
   const items = useStore((s) => s.rpc[tabId]?.items ?? NO_ITEMS);
   const multiVault = useStore((s) => (s.state?.vaultRegistry.vaults.length ?? 0) > 1);
   const notes = useMemo(() => touchedVaultNotes(items), [items]);
   return (
-    <Section title="Vault notes" action={notes.length > 0 ? <Chip mono>{notes.length}</Chip> : undefined}>
+    <Section title="Vault notes" grip={grip} action={notes.length > 0 ? <Chip mono>{notes.length}</Chip> : undefined}>
       {notes.length === 0 ? (
         <p className="text-xs text-ink-faint">No vault notes yet</p>
       ) : (

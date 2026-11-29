@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptySessionRuntime, type SessionStats } from "../lib/rpc-types";
 import type { RpcTabState } from "../store";
 import { backendState } from "../test/fixtures";
+import { SESSION_PANE_BLOCKS, resetInspectorSessionOrder, setInspectorSessionOrder } from "../lib/inspector-session-order";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 HTMLElement.prototype.setPointerCapture = vi.fn();
@@ -386,8 +387,9 @@ describe("desktop InspectorRail", () => {
     expect(spend.textContent).not.toContain("subagents");
     // Round-5 judge, Clarity 1: with the bridge snapshot the headline figure is
     // the whole session, so the group titles itself as such — "run-only" is the
-    // stats fallback's promise, not this one's.
-    expect(spend.querySelector<HTMLElement>("[title]")?.getAttribute("title")).toBe(
+    // stats fallback's promise, not this one's. The header holds the grip's own
+    // title too (#1424), so scope to the labelled title span.
+    expect(spend.querySelector<HTMLElement>("span[title]")?.getAttribute("title")).toBe(
       "Whole session — every turn, main and subagents, counted from the session's journal.",
     );
 
@@ -2140,5 +2142,85 @@ describe("Voice recordings section (issue #810)", () => {
     const busy = button("live voice is speaking — replay waits");
     expect(busy).not.toBeNull();
     expect(busy?.disabled).toBe(true);
+  });
+});
+
+// #1424: drag-to-arrange on the Session pane — default order byte-identical
+// (no reset row, existing order assertions), keyboard reorder moves a block
+// in the DOM and persists, reset restores, and conditionally-empty blocks
+// keep their stored slot while being skipped by drop indices.
+describe("Session pane block reorder (#1424)", () => {
+  beforeEach(() => {
+    backendMock.listLiveAudio.mockReset();
+    backendMock.listLiveAudio.mockResolvedValue([]);
+    window.localStorage.clear();
+    resetInspectorSessionOrder();
+  });
+
+  /** Render the rail with the Session pane open (default pane is todos). */
+  const openSessionPane = async (): Promise<void> => {
+    renderRail();
+    act(() => useStore.getState().focusRailPane(TAB, "session"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+  };
+
+  /** The rendered block ids in DOM order (context is absent without usage). */
+  const blockIds = (): string[] =>
+    [...document.body.querySelectorAll<HTMLElement>("[data-inspector-block]")].map(
+      (el) => el.getAttribute("data-inspector-block")!,
+    );
+
+  const key = (el: Element, name: string): void =>
+    act(() => {
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+    });
+
+  it("with no stored key the pane renders exactly the default sequence and no reset row", async () => {
+    await openSessionPane();
+    // context has no usage data here, so the default minus that one block.
+    expect(blockIds()).toEqual(["stats", "model", "session", "queue", "notes", "voice"]);
+    expect(document.body.textContent).not.toContain("Block order customized");
+  });
+
+  it("keyboard reorder moves a block in the DOM and persists the permutation", async () => {
+    await openSessionPane();
+    const grip = button("reorder model")!;
+    expect(grip).not.toBeNull();
+    // Space lifts, ArrowDown swaps with the next rendered block, Space drops.
+    key(grip, " ");
+    key(grip, "ArrowDown");
+    key(grip, " ");
+    expect(blockIds()).toEqual(["stats", "session", "model", "queue", "notes", "voice"]);
+    // Persisted as a full permutation (sparse write).
+    const stored = JSON.parse(window.localStorage.getItem("omp-ui.inspectorSessionOrder.v1") ?? "null");
+    expect(stored).not.toBeNull();
+    expect([...stored].sort()).toEqual([...SESSION_PANE_BLOCKS].sort());
+    expect(stored.indexOf("session")).toBeLessThan(stored.indexOf("model"));
+    expect(document.body.textContent).toContain("Block order customized");
+  });
+
+  it("Escape restores the order from lift start", async () => {
+    await openSessionPane();
+    const grip = button("reorder model")!;
+    key(grip, " ");
+    key(grip, "ArrowUp");
+    key(grip, "Escape");
+    expect(window.localStorage.getItem("omp-ui.inspectorSessionOrder.v1")).toBeNull();
+    expect(blockIds()).toEqual(["stats", "model", "session", "queue", "notes", "voice"]);
+  });
+
+  it("reset restores the default order and removes the reset row", async () => {
+    setInspectorSessionOrder([...SESSION_PANE_BLOCKS].reverse());
+    await openSessionPane();
+    expect(document.body.textContent).toContain("Block order customized");
+    const reset = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "Reset",
+    )!;
+    act(() => reset.click());
+    expect(window.localStorage.getItem("omp-ui.inspectorSessionOrder.v1")).toBeNull();
+    expect(document.body.textContent).not.toContain("Block order customized");
+    expect(blockIds()).toEqual(["stats", "model", "session", "queue", "notes", "voice"]);
   });
 });

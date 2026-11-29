@@ -36,7 +36,16 @@ import { TodoPanel } from "./TodoPanel";
 import { SideQuestionsPane } from "./SideQuestionsPane";
 import { SubagentModelsControl } from "./SubagentModelsControl";
 import { SubagentControls, useSubagentControlNotice } from "./SubagentControls";
-import { Section } from "./RailSection";
+import { Section, ReorderGrip, type SectionGrip } from "./RailSection";
+import {
+  INSPECTOR_BLOCK_MIME,
+  inspectorSessionOrderIsDefault,
+  isSessionPaneBlock,
+  resetInspectorSessionOrder,
+  setInspectorSessionOrder,
+  useInspectorSessionOrder,
+  type SessionPaneBlock,
+} from "../lib/inspector-session-order";
 import { VaultNotesSection } from "./VaultNotesSection";
 import { Button, Chip, CopyButton, Disclosure, Dot, Empty, ICON_STROKE, IconPause, IconPlay, IconRefresh, IconButton, ResizeHandle, Sheet, useAnimatedPresence, type Tone } from "./ui";
 
@@ -527,6 +536,7 @@ function StatsTable({
   cacheWarm,
   warmingMethod,
   fileMessages,
+  grip,
 }: {
   stats: SessionStats | null;
   spend: SpendTotals | null;
@@ -538,6 +548,8 @@ function StatsTable({
   warmingMethod: CacheWarmingMethod | null;
   /** Messages stored in the session file; null while no session is read. */
   fileMessages: number | null;
+  /** The reorder grip its first Section renders (#1424); undefined = none. */
+  grip?: SectionGrip;
 }) {
   // The session figure may headline only when the parent's own spend covers this run's receipts.
   const sessionHeadline =
@@ -605,6 +617,7 @@ function StatsTable({
           and mark the session row as catching up instead of asserting the
           smaller one as truth. */}
       <Section
+        grip={grip}
         title={
           <span
             title={
@@ -814,7 +827,7 @@ function StatsTable({
  * exposes audio there are no recordings anywhere (ADR-0049), and an empty
  * section would be permanent noise.
  */
-function VoiceRecordingsSection({ tabId }: { tabId: string }) {
+function VoiceRecordingsSection({ tabId, grip }: { tabId: string; grip?: SectionGrip }) {
   const listLiveRecordings = useStore((s) => s.listLiveRecordings);
   const playLiveRecording = useStore((s) => s.playLiveRecording);
   const pauseLiveReplay = useStore((s) => s.pauseLiveReplay);
@@ -844,6 +857,7 @@ function VoiceRecordingsSection({ tabId }: { tabId: string }) {
 
   return (
     <Section
+      grip={grip}
       title="Voice recordings"
       action={
         <IconButton label="refresh recordings" onClick={refresh}>
@@ -929,156 +943,376 @@ function SessionPane({ tabId, onJump }: { tabId: string; onJump?: () => void }) 
   const contextUsage = session?.contextUsage ?? stats?.contextUsage ?? null;
   const refreshState = useStore((s) => s.refreshState);
   const refreshStats = useStore((s) => s.refreshStats);
+  // Drag-to-arrange (#1424): the stored permutation, the drag state, and the
+  // keyboard lift. Drop indices are computed over *rendered* blocks only —
+  // conditionally empty blocks (context with no usage, voice with no
+  // recordings) are absent from the DOM during a drag, while the stored
+  // permutation keeps every id, so a block that appears later lands in its
+  // saved slot.
+  const order = useInspectorSessionOrder();
+  const orderCustom = !inspectorSessionOrderIsDefault();
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const [liftedBlock, setLiftedBlock] = useState<SessionPaneBlock | null>(null);
+  const [announce, setAnnounce] = useState("");
+  const paneRef = useRef<HTMLDivElement | null>(null);
+  const blockRefs = useRef(new Map<SessionPaneBlock, HTMLElement | null>());
+  /** The blocks as rendered: the stored order, filtered to what has data
+   *  right now (context renders nothing without usage; the other blocks'
+   *  empty states still render, so they stay reorderable). Drop indices are
+   *  computed over this sequence. */
+  const rendered = useMemo(
+    () => order.filter((id) => (id === "context" ? contextUsage !== null : true)),
+    [order, contextUsage],
+  );
+
+  const moveBlock = (id: SessionPaneBlock, toRenderedIndex: number): void => {
+    if (order.indexOf(id) === -1) return;
+    const renderedIds = rendered.filter((b) => b !== id);
+    const clamped = Math.max(0, Math.min(renderedIds.length, toRenderedIndex));
+    const anchor = renderedIds[clamped];
+    const next = order.filter((b) => b !== id);
+    const insertAt = anchor === undefined ? next.length : next.indexOf(anchor);
+    const ordered = [...next.slice(0, insertAt), id, ...next.slice(insertAt)];
+    setInspectorSessionOrder(ordered);
+    setAnnounce(anchor === undefined ? `${id} moved to the end` : `${id} moved above ${anchor}`);
+  };
+
+  const armedBlock = useRef<SessionPaneBlock | null>(null);
+  const gripMouseDown = (id: SessionPaneBlock): void => {
+    armedBlock.current = id;
+  };
+  const gripMouseUp = (): void => {
+    armedBlock.current = null;
+  };
+
+  const paneDragOver = (event: React.DragEvent<HTMLDivElement>): void => {
+    if (!event.dataTransfer.types.includes(INSPECTOR_BLOCK_MIME)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    const pointerY = event.clientY;
+    let index = rendered.length;
+    for (let i = 0; i < rendered.length; i++) {
+      const node = blockRefs.current.get(rendered[i]!);
+      if (node === undefined || node === null) continue;
+      const rect = node.getBoundingClientRect();
+      if (pointerY < rect.top + rect.height / 2) {
+        index = i;
+        break;
+      }
+    }
+    setDragOverIndex(index);
+  };
+
+  const paneDrop = (event: React.DragEvent<HTMLDivElement>): void => {
+    const id = event.dataTransfer.getData(INSPECTOR_BLOCK_MIME);
+    setDragOverIndex(null);
+    if (!isSessionPaneBlock(id) || dragOverIndex === null) return;
+    event.preventDefault();
+    moveBlock(id, dragOverIndex);
+  };
+
+  // Keyboard reorder (the issue's Space + arrows): Space toggles lift; while
+  // lifted, arrows swap with the previous/next rendered block and apply
+  // immediately; Space releases; Escape releases and restores the order from
+  // lift start.
+  const liftStartOrder = useRef<readonly SessionPaneBlock[] | null>(null);
+  const gripKeyDown = (event: KeyboardEvent<HTMLButtonElement>, id: SessionPaneBlock): void => {
+    if (event.key === " " || event.key === "Spacebar") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (liftedBlock === id) {
+        setLiftedBlock(null);
+        liftStartOrder.current = null;
+      } else {
+        setLiftedBlock(id);
+        liftStartOrder.current = order;
+        setAnnounce(`${id} lifted — arrow keys move it, Space drops`);
+      }
+      return;
+    }
+    if (event.key === "Escape" && liftedBlock === id) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (liftStartOrder.current !== null) setInspectorSessionOrder(liftStartOrder.current);
+      liftStartOrder.current = null;
+      setLiftedBlock(null);
+      setAnnounce(`move cancelled — ${id} back where it started`);
+      return;
+    }
+    if (liftedBlock !== id) return;
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    event.stopPropagation();
+    const at = rendered.indexOf(id);
+    if (at === -1) return;
+    const to = event.key === "ArrowUp" ? at - 1 : at + 1;
+    if (to < 0 || to >= rendered.length) return;
+    moveBlock(id, to);
+  };
+
+  const BLOCK_LABEL: Record<SessionPaneBlock, string> = {
+    context: "context", stats: "stats", model: "model", session: "session",
+    queue: "queue", notes: "vault notes", voice: "voice recordings",
+  };
+
+  const gripFor = (id: SessionPaneBlock): SectionGrip => ({
+    label: BLOCK_LABEL[id],
+    lifted: liftedBlock === id,
+    onGripMouseDown: () => gripMouseDown(id),
+    onGripMouseUp: gripMouseUp,
+    onGripClick: () => toggleLift(id),
+    onGripKeyDown: (event) => gripKeyDown(event, id),
+  });
+
+  const toggleLift = (id: SessionPaneBlock): void => {
+    if (liftedBlock === id) {
+      setLiftedBlock(null);
+      liftStartOrder.current = null;
+    } else {
+      setLiftedBlock(id);
+      liftStartOrder.current = order;
+      setAnnounce(`${id} lifted — arrow keys move it, Space drops`);
+    }
+  };
+
+  const renderBlock = (id: SessionPaneBlock): ReactNode => {
+    const grip = gripFor(id);
+    switch (id) {
+      case "context":
+        if (contextUsage === null) return null;
+        return (
+          <Section key={id} grip={grip} title="context">
+            <dl>
+              <Row label="used" title={contextReadout(contextUsage, null).exact}>
+                <Num tone="ink">
+                  {Math.round(contextReadout(contextUsage, null).percent)}%
+                </Num>
+              </Row>
+              <Row label="tokens">
+                <Num title={`${exactNum(contextUsage.tokens)} / ${contextUsage.contextWindow > 0 ? exactNum(contextUsage.contextWindow) : "?"}`}>
+                  {compactNum(contextUsage.tokens)}
+                  {contextUsage.contextWindow > 0 ? ` / ${compactNum(contextUsage.contextWindow)}` : ""}
+                </Num>
+              </Row>
+            </dl>
+          </Section>
+        );
+      case "stats":
+        return stats || spendAvailable || (dispatchedSpend !== null && dispatchedSpend.reported > 0) ? (
+          <StatsTable
+            grip={grip}
+            stats={stats}
+            spend={spendAvailable ? sessionSpend.total : null}
+            subagentCost={spendAvailable ? sessionSpend.subagents.cost : null}
+            dispatchedSpend={dispatchedSpend}
+            cacheWarm={spendAvailable ? sessionSpend.cacheWarm : null}
+            warmingMethod={warmingMethod}
+            fileMessages={session?.messageCount ?? null}
+          />
+        ) : (
+          <Section key={id} grip={grip} title="stats">
+            <Empty
+              title="No stats yet"
+              hint="Refresh to pull the session's token and cost breakdown."
+              action={
+                <Button size="xs" onClick={() => void refreshStats(tabId)}>
+                  refresh stats
+                </Button>
+              }
+            />
+          </Section>
+        );
+      case "model":
+        return (
+          <Section key={id} grip={grip} title="model">
+            <dl>
+              <Row label="model">
+                <span className="block truncate" title={model?.id}>
+                  {model?.name ?? model?.id ?? "—"}
+                </span>
+              </Row>
+              <Row label="provider">
+                {/* Provider names are prose, not code: proportional. */}
+                <span className="block truncate">{model?.provider ?? "—"}</span>
+              </Row>
+              <Row label="thinking">
+                {/* Under the automatic selector the row shows the selector and
+                    what this turn resolved to, never the resolved level alone. */}
+                <span className="block truncate">
+                  {session?.thinkingConfigured === "auto"
+                    ? `auto → ${session.thinkingLevel ?? "—"}`
+                    : session?.thinkingLevel ?? "—"}
+                </span>
+              </Row>
+            </dl>
+          </Section>
+        );
+      case "session":
+        return (
+          <Section
+            key={id}
+            grip={grip}
+            title="session"
+            action={
+              <IconButton
+                label="refresh state and stats"
+                onClick={() => {
+                  void refreshState(tabId);
+                  void refreshStats(tabId);
+                }}
+              >
+                <IconRefresh />
+              </IconButton>
+            }
+          >
+            <dl>
+              {/* Round-7 judge, Clarity 2: the file-message count moved up into
+                  MESSAGES as `in file`; SESSION keeps identifiers only. */}
+              {session !== undefined && session.queuedMessageCount > 0 && (
+                <Row label="queued">
+                  <Num title={queueChip?.title}>
+                    {`${exactNum(session.queuedMessageCount)}${
+                      queueChip && status !== "running" ? " (parked)" : ""
+                    }`}
+                  </Num>
+                </Row>
+              )}
+              <Row label="id">
+                <span className="flex items-center gap-1">
+                  <Mono title={session?.sessionId ?? undefined}>{session?.sessionId ?? "—"}</Mono>
+                  {session?.sessionId && <CopyButton text={session.sessionId} label="Copy" doneLabel="copied" />}
+                </span>
+              </Row>
+              <Row label="file">
+                <span className="flex items-center gap-1">
+                  <Mono title={session?.sessionFile ?? undefined}>{session?.sessionFile ?? "—"}</Mono>
+                  {session?.sessionFile && <CopyButton text={session.sessionFile} label="Copy" doneLabel="copied" />}
+                </span>
+              </Row>
+            </dl>
+          </Section>
+        );
+      case "queue":
+        // The grip cannot ride inside the Disclosure: its summary is already
+        // a <button>, and nesting one is invalid HTML — the grip sits beside
+        // the disclosure's own toggle instead.
+        return (
+          <div className="px-3 py-2">
+            <div className="flex items-center gap-1.5">
+              <ReorderGrip {...grip} />
+              <Disclosure
+                className="min-w-0 flex-1"
+                summary={<span className="chrome-label text-ink-faint">queue</span>}
+              >
+                <dl className="mt-1">
+              <Row label="steering" title="steering messages: what you send while the agent is still running">
+                <span className="block truncate" title="steering messages: what you send while the agent is still running">
+                  {session?.steeringMode ?? "—"}
+                </span>
+              </Row>
+              <Row label="follow-up" title="follow-up messages: queued to run after the current turn completes">
+                <span className="block truncate" title="follow-up messages: queued to run after the current turn completes">
+                  {session?.followUpMode ?? "—"}
+                </span>
+              </Row>
+              <Row label="interrupt" title="when steering messages may interrupt tool execution">
+                <span className="block truncate" title="when steering messages may interrupt tool execution">
+                  {session?.interruptMode ?? "—"}
+                </span>
+              </Row>
+              <Row label="auto-compact">
+                <Chip tone={session?.autoCompactionEnabled ? "signal" : "neutral"}>
+                  {session?.autoCompactionEnabled ? "on" : "off"}
+                </Chip>
+              </Row>
+                </dl>
+              </Disclosure>
+            </div>
+          </div>
+        );
+      case "notes":
+        return <VaultNotesSection key={id} tabId={tabId} onJump={onJump} grip={grip} />;
+      case "voice":
+        return <VoiceRecordingsSection key={id} tabId={tabId} grip={grip} />;
+    }
+  };
+
+  // Ref registration for Section-rendered blocks: a ref prop through the
+  // Section boundary would couple every rail section to reordering, so the
+  // pane walks the DOM after commit instead (rendered-block measurement only).
+  useEffect(() => {
+    const root = paneRef.current;
+    if (root === null) return;
+    for (const node of root.querySelectorAll<HTMLElement>("[data-inspector-block]")) {
+      const id = node.getAttribute("data-inspector-block");
+      if (id !== null && isSessionPaneBlock(id)) blockRefs.current.set(id, node);
+    }
+    return () => {
+      blockRefs.current.clear();
+    };
+  });
+
+  // Drag wiring lives on a uniform block wrapper (one per rendered block),
+  // so the pane measures rendered blocks — the source of drop indices — and
+  // the grip-began rule keeps text selection working inside every block.
+  const wrapperDrag = (id: SessionPaneBlock) => ({
+    draggable: true,
+    onDragStart: (event: React.DragEvent<HTMLDivElement>) => {
+      // Handle-gating: a drag may start only from the grip, so selecting
+      // block text never hijacks the gesture (the standard pattern).
+      if (armedBlock.current !== id) {
+        event.preventDefault();
+        return;
+      }
+      armedBlock.current = null;
+      event.dataTransfer.setData(INSPECTOR_BLOCK_MIME, id);
+      event.dataTransfer.effectAllowed = "move";
+    },
+    onDragEnd: () => setDragOverIndex(null),
+  });
 
   return (
-    <>
+    <div ref={paneRef} onDragOver={paneDragOver} onDrop={paneDrop} onDragLeave={(event) => {
+      if (event.currentTarget === event.target) setDragOverIndex(null);
+    }}>
+      <div aria-live="polite" className="sr-only">{announce}</div>
+      {/* Reset row (#1424): a slim one-off above the blocks; nothing renders
+          when the order is default, so today's pane is byte-identical. */}
+      {orderCustom && (
+        <div className="flex items-center justify-between gap-2 border-b border-line-soft px-3 py-1.5 text-xs text-ink-faint">
+          <span>Block order customized</span>
+          <Button size="xs" onClick={resetInspectorSessionOrder}>
+            Reset
+          </Button>
+        </div>
+      )}
       {/* Round-3 judge, Hierarchy 1: the rail is no longer a flat key/value
           table whose one useful number sits last. Spend and context fill lead;
           identifiers, model, and queue settings follow; the queue modes move
           behind a disclosure so their enum words stop competing with data. */}
-      {/* The context fill leads with spend: it is the other number people open
-          the rail for, and it exists before any stats do. */}
-      {contextUsage !== null && (
-        <Section title="context">
-          <dl>
-            <Row label="used" title={contextReadout(contextUsage, null).exact}>
-              <Num tone="ink">
-                {Math.round(contextReadout(contextUsage, null).percent)}%
-              </Num>
-            </Row>
-            <Row label="tokens">
-              <Num title={`${exactNum(contextUsage.tokens)} / ${contextUsage.contextWindow > 0 ? exactNum(contextUsage.contextWindow) : "?"}`}>
-                {compactNum(contextUsage.tokens)}
-                {contextUsage.contextWindow > 0 ? ` / ${compactNum(contextUsage.contextWindow)}` : ""}
-              </Num>
-            </Row>
-          </dl>
-        </Section>
-      )}
-
-      {stats || spendAvailable || (dispatchedSpend !== null && dispatchedSpend.reported > 0) ? (
-        <StatsTable
-          stats={stats}
-          spend={spendAvailable ? sessionSpend.total : null}
-          subagentCost={spendAvailable ? sessionSpend.subagents.cost : null}
-          dispatchedSpend={dispatchedSpend}
-          cacheWarm={spendAvailable ? sessionSpend.cacheWarm : null}
-          warmingMethod={warmingMethod}
-          fileMessages={session?.messageCount ?? null}
-        />
-      ) : (
-        <Section title="stats">
-          <Empty
-            title="No stats yet"
-            hint="Refresh to pull the session's token and cost breakdown."
-            action={
-              <Button size="xs" onClick={() => void refreshStats(tabId)}>
-                refresh stats
-              </Button>
-            }
-          />
-        </Section>
-      )}
-
-      <Section title="model">
-        <dl>
-          <Row label="model">
-            <span className="block truncate" title={model?.id}>
-              {model?.name ?? model?.id ?? "—"}
-            </span>
-          </Row>
-          <Row label="provider">
-            {/* Provider names are prose, not code: proportional. */}
-            <span className="block truncate">{model?.provider ?? "—"}</span>
-          </Row>
-          <Row label="thinking">
-            {/* Under the automatic selector the row shows the selector and
-                what this turn resolved to, never the resolved level alone. */}
-            <span className="block truncate">
-              {session?.thinkingConfigured === "auto"
-                ? `auto → ${session.thinkingLevel ?? "—"}`
-                : session?.thinkingLevel ?? "—"}
-            </span>
-          </Row>
-        </dl>
-      </Section>
-
-      <Section
-        title="session"
-        action={
-          <IconButton
-            label="refresh state and stats"
-            onClick={() => {
-              void refreshState(tabId);
-              void refreshStats(tabId);
-            }}
+      {order.map((id) => {
+        const node = renderBlock(id);
+        if (node === null) return null; // conditionally empty: absent from the DOM, kept in the stored order
+        // The insertion line indexes the rendered sequence, not the stored
+        // order (conditional blocks shift both).
+        const renderedAt = rendered.indexOf(id);
+        return (
+          <div
+            key={id}
+            data-inspector-block={id}
+            className={cn(liftedBlock === id && "ring-1 ring-signal")}
+            {...wrapperDrag(id)}
           >
-            <IconRefresh />
-          </IconButton>
-        }
-      >
-        <dl>
-          {/* Round-7 judge, Clarity 2: the file-message count moved up into
-              MESSAGES as `in file`; SESSION keeps identifiers only. */}
-          {session !== undefined && session.queuedMessageCount > 0 && (
-            <Row label="queued">
-              <Num title={queueChip?.title}>
-                {`${exactNum(session.queuedMessageCount)}${
-                  queueChip && status !== "running" ? " (parked)" : ""
-                }`}
-              </Num>
-            </Row>
-          )}
-          <Row label="id">
-            <span className="flex items-center gap-1">
-              <Mono title={session?.sessionId ?? undefined}>{session?.sessionId ?? "—"}</Mono>
-              {session?.sessionId && <CopyButton text={session.sessionId} label="Copy" doneLabel="copied" />}
-            </span>
-          </Row>
-          <Row label="file">
-            <span className="flex items-center gap-1">
-              <Mono title={session?.sessionFile ?? undefined}>{session?.sessionFile ?? "—"}</Mono>
-              {session?.sessionFile && <CopyButton text={session.sessionFile} label="Copy" doneLabel="copied" />}
-            </span>
-          </Row>
-        </dl>
-      </Section>
-
-      {/* Queue modes behind a disclosure (round-3 judge, Hierarchy 1): the
-          enum words were six more equal-weight rows; each row's title explains
-          the mode so it stops being insider shorthand. */}
-      <div className="px-3 py-2">
-        <Disclosure
-          summary={<span className="chrome-label text-ink-faint">queue</span>}
-        >
-          <dl className="mt-1">
-            <Row label="steering" title="steering messages: what you send while the agent is still running">
-              <span className="block truncate" title="steering messages: what you send while the agent is still running">
-                {session?.steeringMode ?? "—"}
-              </span>
-            </Row>
-            <Row label="follow-up" title="follow-up messages: queued to run after the current turn completes">
-              <span className="block truncate" title="follow-up messages: queued to run after the current turn completes">
-                {session?.followUpMode ?? "—"}
-              </span>
-            </Row>
-            <Row label="interrupt" title="when steering messages may interrupt tool execution">
-              <span className="block truncate" title="when steering messages may interrupt tool execution">
-                {session?.interruptMode ?? "—"}
-              </span>
-            </Row>
-            <Row label="auto-compact">
-              <Chip tone={session?.autoCompactionEnabled ? "signal" : "neutral"}>
-                {session?.autoCompactionEnabled ? "on" : "off"}
-              </Chip>
-            </Row>
-          </dl>
-        </Disclosure>
-      </div>
-
-      <VaultNotesSection tabId={tabId} onJump={onJump} />
-      <VoiceRecordingsSection tabId={tabId} />
-    </>
+            {/* The 2px insertion line renders at the computed drop index. */}
+            {dragOverIndex === renderedAt && <div aria-hidden className="h-0.5 bg-signal" />}
+            {node}
+          </div>
+        );
+      })}
+      {dragOverIndex !== null && dragOverIndex >= rendered.length && (
+        <div aria-hidden className="h-0.5 bg-signal" />
+      )}
+    </div>
   );
 }
 

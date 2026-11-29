@@ -10,6 +10,8 @@ export {
   IconFleet,
   IconHome,
   IconInspect,
+  IconInstance,
+  IconGrip,
   IconLock,
   IconMic,
   IconModel,
