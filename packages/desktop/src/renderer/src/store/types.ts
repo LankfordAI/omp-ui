@@ -2025,6 +2025,9 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
     tabId: string,
     options?: { waitForCompletion?: boolean },
   ): Promise<CompactionOutcome>;
+  /** omp 19.3 clear_context: reset the model's working context in place; the
+   *  transcript, session id and settings are kept (docs/rpc.md). */
+  clearSessionContext(tabId: string): Promise<void>;
   exportHtml(tabId: string): Promise<void>;
   /** Shares the session through omp's /share, gated on the first-share privacy
    *  dialog (issue #679). Native (rpc-ui) sessions only; the command must be
