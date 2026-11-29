@@ -34,7 +34,10 @@ import {
   writeCompactionMethodOverlay,
   readInstalledOmpVersion,
   readLayeredConfigScalar,
+  readLayeredConfigLists,
   supportsOutReplies,
+  writeCapabilityOverridesOverlay,
+  type ResolvedSkillOverrides,
   writeGoalContinuationOverlay,
   writeDefaultModelOverlay,
   writeKnowledgeVaultExtension,
@@ -73,6 +76,112 @@ import { NO_GATE, type SpawnGate } from "./spawn-gate";
 export interface SubagentSpawnConfig {
   inheritByDefault: boolean;
   roster: readonly string[];
+}
+
+/** Glob metacharacters a skill name must not contain to be exceptionable. */
+const GLOB_META = /[*?[\]{}!]/;
+
+/**
+ * Merges the session's skill overrides into the complete arrays the overlay
+ * must carry (issue #1431). omp filters skills at discovery with
+ * `skills.ignoredSkills` globs (drop) and `skills.includeSkills` globs
+ * (admit-only-when-set), and an overlay replaces the whole value — so the
+ * merge reads every layer, not a delta:
+ *
+ * - any unreadable/unparsable layer → null + warn (fail closed: the session
+ *   boots with config defaults rather than a partially merged list);
+ * - global ∪ project ignores, minus names the session sets true, plus names
+ *   it sets false (as exact globs — a bare literal name is already exact);
+ * - includeSkills touched only when it is already non-empty at some layer:
+ *   the session's true-names join the merged include array;
+ * - null when nothing anywhere contributed (no key written).
+ *
+ * `launchCwd` is the cwd omp actually launches in — a worktree session's
+ * checkout, not the bare projectCwd (plan §2.4 council fix).
+ */
+export function resolveSkillOverrides(
+  record: OwnedSessionRecord,
+  launchCwd: string,
+  env: NodeJS.ProcessEnv = process.env,
+): ResolvedSkillOverrides | null {
+  const overrides = record.capabilityOverrides;
+  if (overrides === null) return null;
+  const sessionSkills = overrides.skills;
+  const hasFalseNames = Object.values(sessionSkills).includes(false);
+  const hasTrueNames = Object.values(sessionSkills).includes(true);
+  for (const name of Object.keys(sessionSkills)) {
+    if (GLOB_META.test(name)) {
+      console.warn(
+        `[capabilities] tab ${record.tabId} cannot override skill ${JSON.stringify(name)}: ` +
+          "the name contains glob metacharacters and cannot be expressed as an exact ignore glob",
+      );
+      return null;
+    }
+  }
+  if (!hasFalseNames && !hasTrueNames) return null;
+  const read = readLayeredConfigLists(launchCwd, "skills", "ignoredSkills", env);
+  if (read.anyError) {
+    console.warn(
+      `[capabilities] tab ${record.tabId} could not read every skills.ignoredSkills layer; ` +
+        "the session boots with omp's own config instead of a partial merge",
+    );
+    return null;
+  }
+  let contributed = hasFalseNames;
+  // Later layers win; union with exact-name dedup (case-insensitive like
+  // omp's glob matching is not — keep exact strings).
+  const ignored = new Set<string>();
+  for (const layer of read.layers) {
+    if (layer.value === undefined || layer.value === null) continue;
+    contributed = true;
+    for (const pattern of layer.value) ignored.add(pattern);
+  }
+  // A true-name rescues a literal ignore entry; a wildcard ignore entry that
+  // matches the name cannot be exceptioned by omp's glob filter, so it stays.
+  for (const [name, present] of Object.entries(sessionSkills)) {
+    if (present === true) ignored.delete(name);
+    if (present === false) ignored.add(name);
+  }
+  let includeSkills: string[] = [];
+  if (hasTrueNames) {
+    const includeRead = readLayeredConfigLists(launchCwd, "skills", "includeSkills", env);
+    if (includeRead.anyError) {
+      console.warn(
+        `[capabilities] tab ${record.tabId} could not read every skills.includeSkills layer; ` +
+          "the session boots with omp's own config instead of a partial merge",
+      );
+      return null;
+    }
+    const includeNonEmpty = includeRead.layers.some(
+      (layer) => layer.value !== undefined && layer.value !== null && layer.value.length > 0,
+    );
+    if (includeNonEmpty) {
+      const include = new Set<string>();
+      for (const layer of includeRead.layers) {
+        if (layer.value === undefined || layer.value === null) continue;
+        for (const pattern of layer.value) include.add(pattern);
+      }
+      for (const [name, present] of Object.entries(sessionSkills)) {
+        if (present === true) include.add(name);
+      }
+      includeSkills = [...include];
+    }
+  }
+  if (!contributed && includeSkills.length === 0) return null;
+  return { ignoredSkills: [...ignored].sort(), includeSkills: [...includeSkills].sort() };
+}
+
+/**
+ * Writes the capability-overrides overlay beside the other spawn overlays.
+ * Null resolved = remove any stale artifact (the record has no skill
+ * overrides, or a read failed closed).
+ */
+function writeResolvedSkillOverlay(
+  record: OwnedSessionRecord,
+  absLineageDir: string,
+  launchCwd: string,
+): string | null {
+  return writeCapabilityOverridesOverlay(absLineageDir, resolveSkillOverrides(record, launchCwd));
 }
 
 /**
@@ -114,6 +223,17 @@ export function writeSessionOverlays(
   subagents: SubagentSpawnConfig = { inheritByDefault: false, roster: [] },
 ): string[] {
   const overlays: string[] = [];
+  // The launch cwd omp actually resolves project-scope config in — a
+  // worktree session's checkout, else the project root (issue #1431).
+  const launchCwd = record.worktree?.path ?? record.projectCwd;
+  // Session skill overrides (issue #1431): the merged-arrays overlay. A read
+  // that failed closed writes nothing; the artifact dies with the lineage.
+  try {
+    const overlay = writeResolvedSkillOverlay(record, absLineageDir, launchCwd);
+    if (overlay !== null) overlays.push(overlay);
+  } catch (err) {
+    console.warn("[capability-overrides] could not write the overlay:", err);
+  }
   // The gate's advisor model wins over the record's; the enabled flag stays the
   // record's, so an advisor test under the gate still tests the advisor.
   const advisorRole =
@@ -436,7 +556,7 @@ const DEFAULT_RPC_BRIDGE_WRITERS: RpcBridgeWriters = {
   plan: writePlanExtension,
   advisorStats: writeAdvisorStatsExtension,
   mcpStatus: writeMcpStatusExtension,
-  capabilities: writeCapabilitiesExtension,
+  capabilities: (dir, flags) => writeCapabilitiesExtension(dir, flags.capabilityOverrideMcpServers ?? []),
   vibe: writeVibeExtension,
   browserPane: writeBrowserPaneExtension,
   autoresearch: writeAutoresearchExtension,
@@ -459,6 +579,8 @@ const DEFAULT_RPC_BRIDGE_WRITERS: RpcBridgeWriters = {
 export interface RpcBridgeFlags {
   autoresearchEnabled: boolean;
   routineDeniedBuiltins?: readonly string[];
+  /** The record's MCP false-names (issue #1431); the capabilities bridge bakes them in as its spawn-time mask literal. */
+  capabilityOverrideMcpServers?: readonly string[];
 }
 
 const RPC_BRIDGES: ReadonlyArray<{

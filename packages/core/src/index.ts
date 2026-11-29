@@ -136,7 +136,7 @@ export * from "./types";
 export { parseSpawnRequest } from "./spawn-request";
 export * from "./backend-arg-codecs";
 export * from "./backend-channels";
-export { Registry, planHandoffDescendants, type EphemeralSessionPatch, type RegistrySettings } from "./registry";
+export { Registry, planHandoffDescendants, booleanMapEquals, type EphemeralSessionPatch, type RegistrySettings } from "./registry";
 export { spawnOmp, spawnOmpLogin, spawnOmpTui, spawnShell, isOmpLoginProgram, ompLoginArgs, ompTuiArgs, type PtyHandle } from "./pty";
 export { batched } from "./pty-batch";
 export * from "./session-command";
@@ -158,6 +158,11 @@ export * from "./carryover-context";
 export * from "./carryover-bridge";
 export { advisorOverlayPath, writeAdvisorOverlay } from "./advisor-overlay";
 export { approvalOverlayPath, writeApprovalOverlay } from "./approval-overlay";
+export {
+  capabilityOverridesOverlayPath,
+  writeCapabilityOverridesOverlay,
+  type ResolvedSkillOverrides,
+} from "./capability-overrides-overlay";
 export { spendOverlayPath, writeSpendOverlay } from "./spend-overlay";
 export { worktreeOverlayPath, writeWorktreeOverlay } from "./worktree-overlay";
 export { writeTitleOverlay } from "./title-overlay";
@@ -446,6 +451,8 @@ export {
   getOmpAgentDir,
   parseModelRole,
   readLayeredConfigScalar,
+  readLayeredConfigLists,
+  type LayeredList,
   readOmpAdvisorDefaults,
   readOmpModelRole,
   type ModelRole,

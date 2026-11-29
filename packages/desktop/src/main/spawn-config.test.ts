@@ -20,6 +20,7 @@ import {
   writeRpcExtensions,
   writeRpcOverlays,
   writeSessionOverlays,
+  resolveSkillOverrides,
   type RpcBridgeWriters,
 } from "./spawn-config";
 import { ownedSessionRecord } from "./test/fixtures";
@@ -770,5 +771,140 @@ describe("writeRpcOverlays — intent headline pin (issue #1231)", () => {
     const { dir, overlays } = await spawnOverlays();
     expect(overlays).not.toContain(intentTracingOverlayPath(dir));
     expect(fs.existsSync(intentTracingOverlayPath(dir))).toBe(false);
+  });
+});
+
+describe("resolveSkillOverrides (issue #1431)", () => {
+  function agentEnv(config: string | null): NodeJS.ProcessEnv {
+    const root = tmp();
+    const agent = path.join(root, "agent");
+    fs.mkdirSync(agent, { recursive: true });
+    if (config !== null) fs.writeFileSync(path.join(agent, "config.yml"), config);
+    return { PI_CODING_AGENT_DIR: agent };
+  }
+
+  function projectLayer(config: string | null): string {
+    const project = tmp();
+    fs.mkdirSync(path.join(project, ".omp"), { recursive: true });
+    if (config !== null) fs.writeFileSync(path.join(project, ".omp", "config.yml"), config);
+    return project;
+  }
+
+  it("returns null for a record with no overrides", () => {
+    expect(resolveSkillOverrides(ownedSessionRecord(), tmp())).toBeNull();
+  });
+
+  it("returns null when the override maps are empty", () => {
+    expect(
+      resolveSkillOverrides(
+        ownedSessionRecord({ capabilityOverrides: { mcpServers: { s: false }, skills: {} } }),
+        tmp(),
+      ),
+    ).toBeNull();
+  });
+
+  it("refuses a skill name containing glob metacharacters", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(
+        resolveSkillOverrides(
+          ownedSessionRecord({ capabilityOverrides: { mcpServers: {}, skills: { "dep*loy": false } } }),
+          tmp(),
+        ),
+      ).toBeNull();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("fails closed (null) when a layer is unreadable", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const env = agentEnv("skills:\n  ignoredSkills: [broken\n");
+    const project = projectLayer(null);
+    try {
+      expect(
+        resolveSkillOverrides(
+          ownedSessionRecord({ capabilityOverrides: { mcpServers: {}, skills: { alpha: false } } }),
+          project,
+          env,
+        ),
+      ).toBeNull();
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("merges global + project ignores, minus true-names, plus false-names", () => {
+    const env = agentEnv("skills:\n  ignoredSkills: [\"alpha\", \"beta\"]\n");
+    const project = projectLayer("skills:\n  ignoredSkills:\n    - gamma\n");
+    expect(
+      resolveSkillOverrides(
+        ownedSessionRecord({
+          capabilityOverrides: { mcpServers: {}, skills: { beta: true, delta: false } },
+        }),
+        project,
+        env,
+      ),
+    ).toEqual({ ignoredSkills: ["alpha", "delta", "gamma"], includeSkills: [] });
+  });
+
+  it("adds true-names to includeSkills only when include is already non-empty", () => {
+    const env = agentEnv("skills:\n  includeSkills: [\"keep-*\"]\n");
+    const project = projectLayer(null);
+    expect(
+      resolveSkillOverrides(
+        ownedSessionRecord({
+          capabilityOverrides: { mcpServers: {}, skills: { rescued: true } },
+        }),
+        project,
+        env,
+      ),
+    ).toEqual({ ignoredSkills: [], includeSkills: ["keep-*", "rescued"] });
+  });
+
+  it("writes nothing when include is empty everywhere and only a true-name exists", () => {
+    // Adding one name to an empty admit-filter would hide everything else,
+    // so a true-name with an empty include layer must not be written — and
+    // with no ignore contribution either, there is no overlay at all.
+    const env = agentEnv(null);
+    const project = projectLayer(null);
+    expect(
+      resolveSkillOverrides(
+        ownedSessionRecord({
+          capabilityOverrides: { mcpServers: {}, skills: { rescued: true } },
+        }),
+        project,
+        env,
+      ),
+    ).toBeNull();
+  });
+
+  it("emits an explicit empty ignore array when the merge produced empty", () => {
+    const env = agentEnv("skills:\n  ignoredSkills: [only]\n");
+    const project = projectLayer(null);
+    expect(
+      resolveSkillOverrides(
+        ownedSessionRecord({
+          capabilityOverrides: { mcpServers: {}, skills: { only: true } },
+        }),
+        project,
+        env,
+      ),
+    ).toEqual({ ignoredSkills: [], includeSkills: [] });
+  });
+
+  it("returns null when no layer or override contributed", () => {
+    const env = agentEnv(null);
+    const project = projectLayer(null);
+    expect(
+      resolveSkillOverrides(
+        ownedSessionRecord({
+          capabilityOverrides: { mcpServers: { srv: false }, skills: {} },
+        }),
+        project,
+        env,
+      ),
+    ).toBeNull();
   });
 });

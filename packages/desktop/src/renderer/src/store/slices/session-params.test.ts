@@ -1335,6 +1335,7 @@ describe("prompting, slash commands, and session ops", () => {
       magicKeywords: { status: "available", items: [] },
       toolControl: "unsupported",
       toolMutation: null,
+      overrideMutation: null,
     });
     const seedVersion = (ompVersion: string | null): void => {
       h.useStore.setState({

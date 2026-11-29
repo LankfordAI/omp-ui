@@ -109,6 +109,7 @@ function sessionRecord(tabId: string, projectCwd: string): OwnedSessionRecord {
     routine: null,
     pullRequests: [],
     autoSettleOnMerge: null,
+    capabilityOverrides: null,
     cachedTitle: null,
     cachedModified: null,
   };

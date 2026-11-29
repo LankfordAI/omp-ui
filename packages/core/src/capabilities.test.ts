@@ -64,6 +64,7 @@ function snapshot(overrides: Record<string, unknown> = {}): Record<string, unkno
     magicKeywords: { status: "available", items: [magicKeyword()] },
     toolControl: "available",
     toolMutation: { id: "mut-1", name: "alpha", enabled: true, status: "applied" },
+    overrideMutation: { id: "ovr-1", mcpServers: { drive: false }, status: "applied" },
     ...overrides,
   };
 }
@@ -192,10 +193,12 @@ describe("parseCapabilitySnapshot", () => {
     const legacy = snapshot();
     delete legacy.toolControl;
     delete legacy.toolMutation;
+    delete legacy.overrideMutation;
     const parsed = parse(legacy);
     expect(parsed).not.toBeNull();
     expect(parsed!.toolControl).toBe("unsupported");
     expect(parsed!.toolMutation).toBeNull();
+    expect(parsed!.overrideMutation).toBeNull();
   });
 
   it("accepts a legacy snapshot that publishes xdev instead of mounted", () => {
@@ -218,6 +221,19 @@ describe("parseCapabilitySnapshot", () => {
     { toolMutation: { id: "m", name: "alpha", enabled: true } },
   ])("rejects malformed present control fields %p", (overrides) => {
     expect(parse(snapshot(overrides))).toBeNull();
+  });
+
+  it("maps a malformed overrideMutation to null — never a whole-snapshot rejection", () => {
+    for (const bad of [
+      "applied",
+      { id: "", mcpServers: {}, status: "applied" },
+      { id: "m", mcpServers: { drive: "no" }, status: "applied" },
+      { id: "m", mcpServers: {}, status: "done" },
+    ]) {
+      const parsed = parse(snapshot({ overrideMutation: bad }));
+      expect(parsed).not.toBeNull();
+      expect(parsed!.overrideMutation).toBeNull();
+    }
   });
 
   it("never lets a malformed toolMutation enter the DTO as null", () => {

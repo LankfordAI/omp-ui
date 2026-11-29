@@ -205,6 +205,7 @@ import {
   isApprovalMode,
   type ApprovalMode,
   type ServiceTier,
+  type SessionCapabilityOverrides,
   type SessionMode,
   type SpawnGateState,
   type SpawnRequest,
@@ -1030,6 +1031,8 @@ export class MainBackend {
       finishLocal: (req) => this.fleetServer.finish(req),
       stopLocal: (req) => this.fleetServer.stop(req),
       settleLocal: (req) => this.fleetServer.settle(req),
+      sessionCapabilityOverrides: (tabId) =>
+        this.registry.findSession(tabId)?.capabilityOverrides ?? null,
       readProjectCopy: (projectCwd, picked) => readProjectCopyFiles(this.registeredProjectPath(projectCwd), picked),
       requestLocalProject: (tabId, args, control) => this.localProjectRequests.request(tabId, args, control),
     });
@@ -2093,6 +2096,8 @@ export class MainBackend {
           name: string,
           enabled: boolean,
         ) => this.sessions.setSessionToolEnabled(tabId, processKey, sessionId, name, enabled),
+        [CH.setSessionCapabilityOverrides]: (tabId: string, overrides: SessionCapabilityOverrides | null) =>
+          this.sessions.setSessionCapabilityOverrides(tabId, overrides),
         [CH.listProjectFiles]: (projectCwd: string) => {
           this.registeredSessionCwd(projectCwd);
           return listProjectFiles(projectCwd);
@@ -3141,6 +3146,7 @@ export class MainBackend {
           scheduledPrompt: null,
           pullRequests: [],
           autoSettleOnMerge: null,
+          capabilityOverrides: null,
           private: false,
           // A migrated session always lands in a project.
           chat: false,

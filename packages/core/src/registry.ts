@@ -53,6 +53,7 @@ import type {
   SessionExperiment,
   ProjectRecord,
   RemoteBind,
+  SessionCapabilityOverrides,
   SessionMode,
   ServiceTier,
   UpdateTrain,
@@ -898,9 +899,45 @@ function isOwnedSessionRecord(value: unknown): value is OwnedSessionRecord {
  * malformed elements are dropped, not fatal — one hand-edited record must
  * not wipe the whole registry.
  */
+
+/**
+ * Capability overrides (issue #1431) are never a validity gate: absent or
+ * malformed normalizes to null; a valid object coerces each member to a
+ * string-keyed boolean map (a bad member coerces to {}). The session record
+ * always survives.
+ */
+function parseCapabilityOverrides(value: unknown): SessionCapabilityOverrides | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const member = (raw: unknown): Record<string, boolean> => {
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const out: Record<string, boolean> = {};
+    for (const [key, entry] of Object.entries(raw as Record<string, unknown>)) {
+      if (entry === true || entry === false) out[key] = entry;
+    }
+    return out;
+  };
+  return { mcpServers: member(record.mcpServers), skills: member(record.skills) };
+}
+
 function legacySettledAtMs(s: Pick<OwnedSessionRecord, "cachedModified" | "launchedAt">): number {
   const parsed = Date.parse(s.cachedModified ?? s.launchedAt);
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+}
+
+function mapEquals(a: Record<string, boolean>, b: Record<string, boolean>): boolean {
+  const aKeys = Object.keys(a);
+  if (aKeys.length !== Object.keys(b).length) return false;
+  return aKeys.every((key) => b[key] === a[key]);
+}
+
+/** True when two string-keyed boolean maps carry exactly the same entries. */
+export function booleanMapEquals(
+  a: Record<string, boolean>,
+  b: Record<string, boolean>,
+): boolean {
+  return mapEquals(a, b);
 }
 
 function parseRegistryData(raw: unknown): RegistryData | null {
@@ -1010,6 +1047,10 @@ function parseRegistryData(raw: unknown): RegistryData | null {
         // Never a validity gate: a malformed history row drops only itself, so
         // the session record (and its transcript link) always survives.
         proposedPlans: parseProposedPlans(s.proposedPlans),
+        // Never a validity gate (the councilRoster rule): a malformed or
+        // absent overrides map normalizes to null / empty members so the
+        // session record always survives (issue #1431).
+        capabilityOverrides: parseCapabilityOverrides(s.capabilityOverrides),
       };
     });
   const settingsValue =
@@ -1386,6 +1427,38 @@ export class Registry {
       if (!record) return false;
       if (record.approvalMode === mode) return false;
       record.approvalMode = mode;
+      return true;
+    });
+  }
+
+  /**
+   * Persists this session's capability overrides (issue #1431). A null clears
+   * them; a full object replaces both members. Session scope only — no
+   * project mirror, same as approvalMode.
+   */
+  setSessionCapabilityOverrides(
+    tabId: string,
+    next: SessionCapabilityOverrides | null,
+  ): void {
+    this.#transaction((draft) => {
+      const record = draft.sessions.find((session) => session.tabId === tabId);
+      if (!record) return false;
+      if (next === null) {
+        if (record.capabilityOverrides === null) return false;
+        record.capabilityOverrides = null;
+        return true;
+      }
+      const normalized: SessionCapabilityOverrides = {
+        mcpServers: { ...next.mcpServers },
+        skills: { ...next.skills },
+      };
+      const old = record.capabilityOverrides;
+      if (
+        old !== null &&
+        mapEquals(old.mcpServers, normalized.mcpServers) &&
+        mapEquals(old.skills, normalized.skills)
+      ) return false;
+      record.capabilityOverrides = normalized;
       return true;
     });
   }

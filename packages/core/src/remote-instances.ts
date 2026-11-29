@@ -124,6 +124,7 @@ export const TAB_ROUTED_REQUESTS: ReadonlySet<string> = new Set<string>([
   "session:council-status",
   "session:modelCatalog",
   "session:tool-enabled",
+  "session:capability-overrides",
   "pty:pasteImage",
   // Document Attachments materialize on the owning instance's machine (ADR-0044),
   // and so do a native prompt's image copies (issue #993).

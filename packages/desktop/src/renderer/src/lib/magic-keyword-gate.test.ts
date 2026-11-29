@@ -47,6 +47,7 @@ function snapshot(
     magicKeywords: { status: "available", items: keywords },
     toolControl: "available",
     toolMutation: null,
+    overrideMutation: null,
   };
 }
 

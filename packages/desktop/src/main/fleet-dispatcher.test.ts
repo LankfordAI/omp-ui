@@ -126,6 +126,7 @@ function harness(opts: {
     finishLocal: async () => ({ status: "refused", reason: "not wired in this fixture" }),
     stopLocal: async () => ({ status: "refused", reason: "not wired in this fixture" }),
     settleLocal: async () => ({ status: "refused", reason: "not wired in this fixture" }),
+      sessionCapabilityOverrides: () => null,
     readProjectCopy: async () => {
       throw new Error("not wired in this fixture");
     },
@@ -896,6 +897,7 @@ describe("FleetDispatcher fleet ladder (issue #901)", () => {
       finishLocal: async () => ({ status: "refused", reason: "not wired in this fixture" }),
       stopLocal: async () => ({ status: "refused", reason: "not wired in this fixture" }),
       settleLocal: async () => ({ status: "refused", reason: "not wired in this fixture" }),
+      sessionCapabilityOverrides: () => null,
       readProjectCopy,
       requestLocalProject,
       now: () => NOW,
@@ -1250,6 +1252,7 @@ describe("FleetDispatcher member address (issue #904)", () => {
       finishLocal: async () => ({ status: "refused", reason: "not wired in this fixture" }),
       stopLocal: async () => ({ status: "refused", reason: "not wired in this fixture" }),
       settleLocal: async () => ({ status: "refused", reason: "not wired in this fixture" }),
+      sessionCapabilityOverrides: () => null,
       readProjectCopy: async () => {
         throw new Error("not wired in this fixture");
       },
@@ -1303,6 +1306,7 @@ describe("FleetDispatcher fleet maintenance (fleet remote version update)", () =
       finishLocal: async () => ({ status: "refused", reason: "not wired in this fixture" }),
       stopLocal: async () => ({ status: "refused", reason: "not wired in this fixture" }),
       settleLocal: async () => ({ status: "refused", reason: "not wired in this fixture" }),
+      sessionCapabilityOverrides: () => null,
       readProjectCopy: async () => {
         throw new Error("not wired in this fixture");
       },
@@ -1604,6 +1608,7 @@ describe("FleetDispatcher Update all (issue #990)", () => {
       finishLocal: async () => ({ status: "refused", reason: "not wired in this fixture" }),
       stopLocal: async () => ({ status: "refused", reason: "not wired in this fixture" }),
       settleLocal: async () => ({ status: "refused", reason: "not wired in this fixture" }),
+      sessionCapabilityOverrides: () => null,
       readProjectCopy: async () => {
         throw new Error("not wired in this fixture");
       },
@@ -1771,5 +1776,88 @@ describe("FleetDispatcher Update all (issue #990)", () => {
       app: null,
       reason: "runs in a container image; pull and redeploy the image to update it",
     });
+  });
+});
+
+describe("FleetDispatcher capability-override inheritance (#1431)", () => {
+  const overrides = { mcpServers: { drive: false }, skills: { deploy: false } };
+
+  it("an agent dispatch copies its source session's overrides onto the spawn", async () => {
+    const h = harness({
+      local: report([project()]),
+      deps: { sessionCapabilityOverrides: (tabId) => (tabId === "parent" ? overrides : null) },
+    });
+    await h.dispatcher.dispatch(explicit([{ machineKey: LOCAL_MACHINE_KEY, projectCwd: "/work/app" }]), {
+      kind: "agent",
+      sourceTabId: "parent",
+    });
+    const spawn = h.spawnLocal.mock.calls.at(-1)![0] as NewRpcSpawnRequest;
+    expect(spawn.capabilityOverrides).toEqual(overrides);
+  });
+
+  it("an unresolvable agent source starts clean", async () => {
+    const h = harness({
+      local: report([project()]),
+      deps: { sessionCapabilityOverrides: () => null },
+    });
+    await h.dispatcher.dispatch(explicit([{ machineKey: LOCAL_MACHINE_KEY, projectCwd: "/work/app" }]), {
+      kind: "agent",
+      sourceTabId: "unknown-tab",
+    });
+    const spawn = h.spawnLocal.mock.calls.at(-1)![0] as NewRpcSpawnRequest;
+    expect(spawn.capabilityOverrides).toBeUndefined();
+  });
+
+  it("an MCP dispatch attempts the same lookup and starts clean when it misses", async () => {
+    const h = harness({
+      local: report([project()]),
+      deps: { sessionCapabilityOverrides: () => null },
+    });
+    await h.dispatcher.dispatch(explicit([{ machineKey: LOCAL_MACHINE_KEY, projectCwd: "/work/app" }]), {
+      kind: "mcp",
+      sourceTabId: "mcp-client-id",
+    });
+    const spawn = h.spawnLocal.mock.calls.at(-1)![0] as NewRpcSpawnRequest;
+    expect(spawn.capabilityOverrides).toBeUndefined();
+  });
+
+  it("a user dispatch starts clean even when a session carries overrides", async () => {
+    const h = harness({
+      local: report([project()]),
+      deps: { sessionCapabilityOverrides: () => overrides },
+    });
+    await h.dispatcher.dispatch(explicit([{ machineKey: LOCAL_MACHINE_KEY, projectCwd: "/work/app" }]), {
+      kind: "user",
+    });
+    const spawn = h.spawnLocal.mock.calls.at(-1)![0] as NewRpcSpawnRequest;
+    expect(spawn.capabilityOverrides).toBeUndefined();
+  });
+
+  it("a remote dispatch carries the key, and an older host's unknown-field refusal retries once without it", async () => {
+    const spawns: NewRpcSpawnRequest[] = [];
+    const h = harness({
+      local: report([]),
+      remotes: {
+        r1: {
+          report: async () => report([project({ path: "/srv/app" })]),
+          spawn: async (req) => {
+            spawns.push(req);
+            if (req.capabilityOverrides !== undefined) {
+              throw new Error("spawn request contains unknown field capabilityOverrides");
+            }
+            return { tabId: "remote-tab" };
+          },
+        },
+      },
+      deps: { sessionCapabilityOverrides: (tabId) => (tabId === "parent" ? overrides : null) },
+    });
+    const result = await h.dispatcher.dispatch(explicit([{ machineKey: "r1", projectCwd: "/srv/app" }]), {
+      kind: "agent",
+      sourceTabId: "parent",
+    });
+    expect(result.outcomes[0]).toMatchObject({ status: "started", tabId: "remote-tab" });
+    expect(spawns).toHaveLength(2);
+    expect(spawns[0]!.capabilityOverrides).toEqual(overrides);
+    expect(spawns[1]!.capabilityOverrides).toBeUndefined();
   });
 });

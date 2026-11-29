@@ -42,6 +42,7 @@ function session(tabId: string, patch: Partial<SessionSummary> = {}): SessionSum
     routine: null,
     pullRequests: [],
     autoSettleOnMerge: null,
+    capabilityOverrides: null,
     private: false,
     chat: false,
     askSource: null,

@@ -85,6 +85,7 @@ import {
   type FleetUpdateAllStart,
   type FleetUpdateAllStep,
   type NewRpcSpawnRequest,
+  type SessionCapabilityOverrides,
   type SessionRoutine,
   type PlacementCandidate,
   type PlacementPreference,
@@ -154,6 +155,8 @@ export interface FleetDispatcherDeps {
   stopLocal(req: FleetSessionRequest): Promise<FleetStopOutcome>;
   /** FleetServer.settle on this machine (issue #1165). */
   settleLocal(req: FleetSessionRequest): Promise<FleetSettleOutcome>;
+  /** The registry read of one owned session's capability overrides (issue #1431); null when none. */
+  sessionCapabilityOverrides(tabId: string): SessionCapabilityOverrides | null;
   /** readProjectCopyFiles on this machine (issue #992): re-scans the checkout and reads the picked files' bytes. */
   readProjectCopy(projectCwd: string, picked: readonly string[]): Promise<ProjectCopyRead>;
   /** Card-gated local register/clone (#1228, ADR-0099); refusals ride the outcome. */
@@ -476,6 +479,17 @@ export class FleetDispatcher {
       kind: who.kind,
       sourceTabId: who.kind === "agent" || who.kind === "mcp" ? who.sourceTabId : null,
     };
+    // An agent/MCP-dispatched child inherits its source session's
+    // capability overrides (issue #1431, plan §1.4): the source's owned
+    // record carries the map; a user/routine/webhook dispatch starts
+    // clean (a routine's tool policy already owns scope — ADR-0100). An
+    // MCP endpoint's client id is not an owned tab, so an unresolvable
+    // source simply starts clean. Carried even to remote hosts — an older
+    // one gets the #1329 retry-without-key below.
+    const inheritedOverrides =
+      who.kind === "agent" || who.kind === "mcp"
+        ? this.#deps.sessionCapabilityOverrides(who.sourceTabId)
+        : null;
     let pendingAdded = false;
     const outcomes = await Promise.all(
       targets.map(async (target): Promise<FleetDispatchOutcome> => {
@@ -498,6 +512,14 @@ export class FleetDispatcher {
           advisorModel: target.project.advisorModel,
           planMode: req.planMode,
           ...(who.kind === "routine" ? { private: true } : {}),
+          ...(inheritedOverrides === null
+            ? {}
+            : {
+                capabilityOverrides: {
+                  mcpServers: { ...inheritedOverrides.mcpServers },
+                  skills: { ...inheritedOverrides.skills },
+                },
+              }),
           worktree:
             req.workspace === "worktree"
               ? {
@@ -543,6 +565,14 @@ export class FleetDispatcher {
             if (!local && spawn.fleet?.preferredModel !== undefined && msg.includes("unknown field preferredModel")) {
               const { preferredModel: _dropped, ...compatFleet } = spawn.fleet;
               answer = await within(sendSpawn({ ...spawn, fleet: compatFleet }), deadlineMs);
+            }
+            // #1431: an older remote owner predating `capabilityOverrides`
+            // rejects the unknown key before minting anything. Retry once
+            // without the key — the child falls back to clean overrides, and
+            // everything else about the dispatch is unchanged.
+            else if (!local && spawn.capabilityOverrides !== undefined && msg.includes("unknown field capabilityOverrides")) {
+              const { capabilityOverrides: _dropped, ...compatSpawn } = spawn;
+              answer = await within(sendSpawn(compatSpawn), deadlineMs);
             } else {
               throw err;
             }

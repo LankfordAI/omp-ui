@@ -164,6 +164,136 @@ export function readLayeredConfigScalar(
   return resolved;
 }
 
+export interface LayeredList {
+  /** undefined = no key at this layer; null = layer unreadable/unparsable. */
+  value: string[] | null | undefined;
+}
+
+/**
+ * Reads a YAML string-array key (`<parent>.<key>: [a, b]` or a block
+ * sequence) per layer of omp's config precedence, distinguishing absent /
+ * present-list / unreadable layers (issue #1431). A minimal parser over the
+ * same line reader {@link readLayeredConfigScalar} uses — no new dependency.
+ * Flow style (`[a, b]`) and block style are both recognized; anything else
+ * under the key reads as an unparsable layer (null), so a caller can fail
+ * closed instead of guessing.
+ */
+export function readLayeredConfigLists(
+  projectCwd: string | null,
+  parent: string,
+  key: string,
+  env: NodeJS.ProcessEnv = process.env,
+): { layers: LayeredList[]; anyError: boolean } {
+  const texts = projectCwd === null ? globalLayer(env) : configLayers(projectCwd, env);
+  const layers: LayeredList[] = [];
+  let anyError = false;
+  for (const text of texts) {
+    const parsed = nestedList(text, parent, key);
+    if (parsed === null) {
+      anyError = true;
+      layers.push({ value: null });
+      continue;
+    }
+    layers.push({ value: parsed });
+  }
+  return { layers, anyError };
+}
+
+/**
+ * Reads `<parent>.<key>` as a string array out of one config layer's text.
+ * undefined = the key is absent at this layer; null = present but not a
+ * recognizable string array; otherwise the strings of the list.
+ */
+function nestedList(text: string, parent: string, key: string): string[] | null | undefined {
+  const lines = text.split(/\r?\n/);
+  let parentIndent: number | null = null;
+  let listIndent: number | null = null;
+  const items: string[] = [];
+  let seen = false;
+  for (const line of lines) {
+    if (line.trim() === "" || line.trimStart().startsWith("#")) continue;
+    const indent = line.length - line.trimStart().length;
+    if (listIndent !== null) {
+      // A less-indented line ends the block sequence.
+      if (indent >= listIndent) {
+        const body = line.trimStart();
+        if (body.startsWith("- ")) {
+          const item = scalar(body.slice(2));
+          if (item.length > 0) items.push(item);
+          continue;
+        }
+        return null;
+      }
+      listIndent = null;
+    }
+    if (parentIndent !== null) {
+      if (indent <= parentIndent) {
+        parentIndent = null;
+        // Fall through: this line may open the key at its own level.
+      } else {
+        const body = line.trimStart();
+        if (body.startsWith(`${key}:`)) {
+          const rest = scalar(body.slice(key.length + 1));
+          seen = true;
+          if (rest === "") {
+            // Block sequence: collect the `- ` lines that follow.
+            listIndent = indent + 1;
+            continue;
+          }
+          return parseFlowList(rest);
+        }
+        continue;
+      }
+    }
+    const body = line.trimStart();
+    if (indent === 0 && body.startsWith(`${parent}:`)) {
+      if (scalar(body.slice(parent.length + 1)) !== "") continue;
+      parentIndent = indent;
+    }
+  }
+  return seen ? items : undefined;
+}
+
+/**
+ * `[a, b]` flow style, or null when the scalar is not a recognizable list.
+ * Splits on commas outside quotes: a skill name may itself contain a comma
+ * (`"a, b"`), and a naive split would corrupt the merged ignore list — which
+ * then REPLACES omp's whole value, so a corrupted entry silently changes
+ * which skills load instead of failing closed.
+ */
+function parseFlowList(rest: string): string[] | null {
+  if (!rest.startsWith("[") || !rest.endsWith("]")) return null;
+  const inner = rest.slice(1, -1).trim();
+  if (inner === "") return [];
+  const items: string[] = [];
+  let quote: string | undefined;
+  let part = "";
+  for (const char of inner) {
+    if (quote !== undefined) {
+      part += char;
+      if (char === quote) quote = undefined;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      part += char;
+      continue;
+    }
+    if (char === ",") {
+      const item = scalar(part);
+      if (item.length === 0) return null;
+      items.push(item);
+      part = "";
+      continue;
+    }
+    part += char;
+  }
+  const last = scalar(part);
+  if (last.length === 0) return null;
+  items.push(last);
+  return items;
+}
+
 /**
  * omp's effective advisor defaults for `projectCwd`: the global agent config,
  * overlaid by the project's `.omp/config.yml` (which wins, matching omp's own

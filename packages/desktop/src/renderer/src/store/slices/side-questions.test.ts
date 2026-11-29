@@ -34,6 +34,7 @@ function capabilities(ompVersion: string | null): CapabilitySnapshot {
     magicKeywords: { status: "unavailable", reason: "missing-api" },
     toolControl: "unsupported",
     toolMutation: null,
+    overrideMutation: null,
   };
 }
 

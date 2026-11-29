@@ -114,6 +114,8 @@ function Row({
   onToggle,
   onInspectTools,
   onAuthenticate,
+  sessionOverride,
+  onSessionOverride,
 }: {
   entry: McpServerEntry;
   failure?: McpRuntimeFailure;
@@ -129,8 +131,26 @@ function Row({
   /** Defined only when the modal is pinned to a live tab — the handoff needs
    *  a console drawer to spawn omp's TUI in. */
   onAuthenticate?: (entry: McpServerEntry) => void;
+  /** This session's persisted override for the name; undefined = none. */
+  sessionOverride?: boolean;
+  /** Writes the FULL effective mcpServers map (issue #1431); undefined unpinned. */
+  onSessionOverride?: (serverName: string, present: boolean) => void;
 }) {
   const shadowedSource = entry.shadowedBy?.split(":", 1)[0];
+  // A config-disabled server cannot be session-enabled (issue #1431): omp has
+  // no runtime connect API, so the switch is pinned and the row says why.
+  const sessionSwitchDisabled =
+    onSessionOverride === undefined ||
+    (entry.state === "disabled" && sessionOverride !== true);
+  const sessionSwitchTitle = onSessionOverride === undefined
+    ? undefined
+    : entry.state === "disabled" && sessionOverride !== true
+      ? "session-enable is not expressible — this server is off in mcp.json; enable it there first"
+      : sessionOverride === true
+        ? `presents its tools in this session — click to mask them (config unchanged)`
+        : sessionOverride === false
+          ? `masked in this session — click to present its tools again`
+          : `mask this server's tools in this session (config unchanged)`;
   // Exactly the states the project writer rejects: nothing project-local can
   // beat the user denylist or a user-level source's enabled:false.
   const pinnedGlobally =
@@ -189,6 +209,7 @@ function Row({
           {entry.source} · {entry.scope}
         </span>
       </div>
+      {sessionOverride !== undefined && <Chip tone="iris">override</Chip>}
       {entry.effective && toolsCount !== null && toolsCount > 0 && onInspectTools !== undefined && (
         <Button size="xs" variant="ghost" onClick={() => onInspectTools(entry.name)}>
           {`${toolsCount} registered tools`}
@@ -231,21 +252,36 @@ function Row({
           onChange={(next) => onToggle(entry, next)}
         />
       )}
+      {onSessionOverride !== undefined && (
+        <Switch
+          on={sessionOverride !== false}
+          label={`session ${sessionOverride === false ? "unmask" : "mask"} ${entry.name}`}
+          title={sessionSwitchTitle}
+          disabled={sessionSwitchDisabled}
+          onChange={(next) => onSessionOverride(entry.name, next)}
+        />
+      )}
     </li>
   );
 }
 
-/** A server the live session knows but the resolved config never named — facts only. */
+/** A server the live session knows but the resolved config never named — facts plus an override switch. */
 function RuntimeRow({
   name,
   status,
   toolsCount,
   onInspectTools,
+  sessionOverride,
+  onSessionOverride,
 }: {
   name: string;
   status: RowStatus;
   toolsCount: number | null;
   onInspectTools?: (serverName: string) => void;
+  /** This session's persisted override for the name; undefined = none. */
+  sessionOverride?: boolean;
+  /** Writes the FULL effective mcpServers map (issue #1431); undefined unpinned. */
+  onSessionOverride?: (serverName: string, present: boolean) => void;
 }) {
   return (
     <li className="flex items-center gap-3 px-4 py-2.5">
@@ -253,6 +289,7 @@ function RuntimeRow({
         <div className="flex items-center gap-2">
           <span className="truncate text-xs font-medium text-ink">{name}</span>
           <Chip mono>mcp</Chip>
+          {sessionOverride !== undefined && <Chip tone="iris">override</Chip>}
           <Chip tone={status === "connected" ? "signal" : status === "failed" ? "rose" : "neutral"}>
             {status === "connected"
               ? "connected in this session"
@@ -268,6 +305,18 @@ function RuntimeRow({
         <Button size="xs" variant="ghost" onClick={() => onInspectTools(name)}>
           {`${toolsCount} registered tools`}
         </Button>
+      )}
+      {onSessionOverride !== undefined && (
+        <Switch
+          on={sessionOverride !== false}
+          label={`session ${sessionOverride === false ? "unmask" : "mask"} ${name}`}
+          title={
+            sessionOverride === false
+              ? "masked in this session — click to present its tools again"
+              : "mask this server's tools in this session (config unchanged)"
+          }
+          onChange={(next) => onSessionOverride(name, next)}
+        />
       )}
     </li>
   );
@@ -298,6 +347,8 @@ export function McpServersPanel({
   onInspectTools,
   refreshKey,
   onCounts,
+  sessionOverrides,
+  onSessionOverride,
 }: {
   scopeCwd: string | null;
   /** The remote instance whose config is read and written (issue #416); null for this host. */
@@ -314,6 +365,10 @@ export function McpServersPanel({
   refreshKey?: number;
   /** Reports (visible, total) config rows up so the tab strip can count. */
   onCounts?: (visible: number, total: number | null) => void;
+  /** The pinned session's persisted MCP overrides (issue #1431); null unpinned. */
+  sessionOverrides?: { mcpServers: Record<string, boolean>; skills: Record<string, boolean> } | null;
+  /** Writes the FULL effective mcpServers map; undefined unpinned. */
+  onSessionOverride?: (serverName: string, present: boolean) => void;
 }) {
   const startTuiHandoff = useStore((s) => s.startTuiHandoff);
   const live = useStore((s) =>
@@ -402,6 +457,9 @@ export function McpServersPanel({
     toolsByServer.set(tool.mcpServerName, (toolsByServer.get(tool.mcpServerName) ?? 0) + 1);
   }
 
+  const hasSessionOverrides =
+    sessionOverrides !== undefined && sessionOverrides !== null &&
+    Object.keys(sessionOverrides.mcpServers).length > 0;
   const needle = (query ?? "").trim();
   const configRows = useMemo(() => {
     if (result === null) return null;
@@ -425,16 +483,17 @@ export function McpServersPanel({
   // Present only through the session — live but named by no config row the
   // resolution produced. Facts without affordances: no toggle, no handoff.
   const runtimeOnly = useMemo(() => {
-    if (result === null || (mcpStatus === null && runtimeTools === undefined)) return [];
+    if (result === null || (mcpStatus === null && runtimeTools === undefined && !hasSessionOverrides)) return [];
     const named = new Set(result.servers.map((entry) => entry.name));
     const names = new Set<string>([
       ...(mcpStatus?.pendingServers ?? []),
       ...(mcpStatus?.connectedServers ?? []),
       ...(mcpStatus?.failedServers.map((failure) => failure.serverName) ?? []),
       ...(runtimeTools?.flatMap((tool) => (tool.mcpServerName === null ? [] : [tool.mcpServerName])) ?? []),
+      ...(hasSessionOverrides ? Object.keys(sessionOverrides?.mcpServers ?? {}) : []),
     ]);
     return [...names].filter((name) => !named.has(name)).sort((a, b) => a.localeCompare(b));
-  }, [result, mcpStatus, runtimeTools]);
+  }, [result, mcpStatus, runtimeTools, hasSessionOverrides, sessionOverrides]);
 
   const visibleRuntimeOnly = useMemo(
     () => runtimeOnly.filter((name) => scoreFields(needle, name, "", "") !== null),
@@ -529,6 +588,8 @@ export function McpServersPanel({
                     onInspectTools={onInspectTools}
                     onToggle={toggle}
                     onAuthenticate={authenticate}
+                    sessionOverride={sessionOverrides?.mcpServers[entry.name]}
+                    onSessionOverride={onSessionOverride}
                   />
                 ))}
               </ul>
@@ -545,6 +606,8 @@ export function McpServersPanel({
                         status={statusFor(name) ?? "unknown"}
                         toolsCount={runtimeTools === undefined || runtimeTools === null ? null : (toolsByServer.get(name) ?? 0)}
                         onInspectTools={onInspectTools}
+                        sessionOverride={sessionOverrides?.mcpServers[name]}
+                        onSessionOverride={onSessionOverride}
                       />
                     ))}
                   </ul>
@@ -1185,6 +1248,7 @@ export function CapabilitiesViewer({
   const closeCapabilitiesViewer = useStore((s) => s.closeCapabilitiesViewer);
   const refreshCapabilities = useStore((s) => s.refreshCapabilities);
   const setSessionToolEnabled = useStore((s) => s.setSessionToolEnabled);
+  const setSessionCapabilityOverrides = useStore((s) => s.setSessionCapabilityOverrides);
   const runSlashCommand = useStore((s) => s.runSlashCommand);
   const state = useStore((s) => s.state);
   const {
@@ -1306,6 +1370,25 @@ export function CapabilitiesViewer({
     setToolServer(serverName);
     setActive("tools");
   }, []);
+
+  /**
+   * One session-override switch click (issue #1431): write the FULL effective
+   * mcpServers map — the catalog rows plus the record's overrides with this
+   * name replaced — never a delta.
+   */
+  const setSessionOverride = useCallback(
+    (serverName: string, present: boolean): void => {
+      if (tabId === undefined || drifted) return;
+      const current = record?.capabilityOverrides ?? null;
+      const mcpServers = { ...(current?.mcpServers ?? {}) };
+      mcpServers[serverName] = present;
+      void setSessionCapabilityOverrides(tabId, {
+        mcpServers,
+        skills: { ...(current?.skills ?? {}) },
+      });
+    },
+    [tabId, drifted, record, setSessionCapabilityOverrides],
+  );
 
   const needle = query.trim();
   const skillRows = useMemo(() => {
@@ -1630,6 +1713,8 @@ export function CapabilitiesViewer({
             onInspectTools={openToolsFor}
             refreshKey={refreshKey}
             onCounts={reportMcpCounts}
+            sessionOverrides={tabId === undefined ? null : record?.capabilityOverrides ?? null}
+            onSessionOverride={tabId === undefined ? undefined : setSessionOverride}
           />
         )}
         {active === "skills" && tabId === undefined && (
@@ -1682,6 +1767,52 @@ export function CapabilitiesViewer({
                     ))}
                   </ul>
                 )}
+              </div>
+            )}
+            {/* Session skill overrides (issue #1431): a union of the live
+                roster, the scope catalog's disk candidates, and the record's
+                persisted names — so a session-disabled skill keeps its row
+                and its way back. A bundled skill cannot be session-disabled
+                (embedded in omp's binary); its row says so. */}
+            {tabId !== undefined && record?.capabilityOverrides !== null && record !== undefined && Object.keys(record.capabilityOverrides?.skills ?? {}).length > 0 && (
+              <div className="py-1.5 border-t border-line-soft">
+                <p className="px-4 py-1 text-xs text-ink-faint">
+                  Overridden in this session — a switch persists the full skill map and relaunches a live session.
+                </p>
+                <ul className="divide-y divide-line-soft">
+                  {Object.entries(record.capabilityOverrides?.skills ?? {}).map(([name, present]) => (
+                    <li key={`skill-override:${name}`} className="flex items-center gap-3 px-4 py-2.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-xs font-medium text-ink">{name}</span>
+                          <Chip tone="iris">override</Chip>
+                          <Chip tone={present ? "signal" : "copper"}>
+                            {present ? "session-enabled" : "session-ignored"}
+                          </Chip>
+                        </div>
+                      </div>
+                      <Switch
+                        on={present}
+                        label={`${present ? "disable" : "enable"} ${name} in this session`}
+                        title={
+                          present
+                            ? "loads this skill in this session even when config ignores it — a wildcard ignore pattern cannot be exceptioned and keeps winning"
+                            : "ignores this skill's name in this session (relaunches)"
+                        }
+                        onChange={(next) => {
+                          const current = record.capabilityOverrides;
+                          void setSessionCapabilityOverrides(tabId, {
+                            mcpServers: { ...(current?.mcpServers ?? {}) },
+                            skills: {
+                              ...(current?.skills ?? {}),
+                              [name]: next,
+                            },
+                          });
+                        }}
+                      />
+                    </li>
+                  ))}
+                </ul>
               </div>
             )}
           </>

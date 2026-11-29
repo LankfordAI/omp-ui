@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CAPABILITIES_COMMAND,
+  CAPABILITIES_OVERRIDE_ARG_PREFIX,
   CAPABILITIES_STATUS_KEY,
   CAPABILITIES_TOOL_ARG_PREFIX,
   parseCapabilitySnapshot,
@@ -111,7 +112,10 @@ function emptySeam(): CapabilitiesSeam {
   };
 }
 
-function executableExtension(seam: CapabilitiesSeam = fullSeam()): CapabilitiesHarness {
+function executableExtension(
+  seam: CapabilitiesSeam = fullSeam(),
+  mcpOverrideNames: readonly string[] = [],
+): CapabilitiesHarness {
   class FakeAgentSession {
     id: string;
     promptCalls = 0;
@@ -201,7 +205,7 @@ function executableExtension(seam: CapabilitiesSeam = fullSeam()): CapabilitiesH
     }
   }
 
-  const source = fs.readFileSync(writeCapabilitiesExtension(tempLineage()), "utf8");
+  const source = fs.readFileSync(writeCapabilitiesExtension(tempLineage(), mcpOverrideNames), "utf8");
   const output = transpileGeneratedExtension(source, "cjs");
   const loaded = { exports: {} as { default?: (api: unknown) => void } };
   // The bridge reaches omp's registry and keyword table through literal dynamic
@@ -911,3 +915,183 @@ describe("magic keyword gate publishing", () => {
   });
 });
 
+
+describe("generated capabilities extension: MCP overrides (#1431)", () => {
+  function overrideArgs(input: {
+    processKey: string;
+    sessionId: string | null;
+    mcpServers: Record<string, boolean>;
+    id?: string;
+    expiresAt?: number;
+  }): string {
+    return (
+      CAPABILITIES_OVERRIDE_ARG_PREFIX +
+      JSON.stringify({
+        id: input.id ?? "ovr-1",
+        processKey: input.processKey,
+        sessionId: input.sessionId,
+        mcpServers: input.mcpServers,
+        expiresAt: input.expiresAt ?? Date.now() + 30_000,
+      })
+    );
+  }
+
+  function sendOverride(
+    harness: CapabilitiesHarness,
+    root: { id: string },
+    mcpServers: Record<string, boolean>,
+    overrides: { id?: string; expiresAt?: number; sessionId?: string } = {},
+  ): Promise<void> {
+    return harness.invoke(
+      overrideArgs({
+        processKey: harness.latest().processKey,
+        sessionId: overrides.sessionId ?? root.id,
+        mcpServers,
+        id: overrides.id,
+        expiresAt: overrides.expiresAt,
+      }),
+    );
+  }
+
+  /** An MCP-owned tool registered on the fake root. */
+  function addMcpTool(
+    root: InstanceType<CapabilitiesHarness["FakeAgentSession"]>,
+    name: string,
+    server: string,
+  ): void {
+    root.toolInfos.push({ name, description: name, source: "mcp", sourcePath: null });
+    root.toolByName.set(name, { name, mcpServerName: server, mcpToolName: name });
+  }
+
+  it("masks a server's tools live and reports the readback verdict", async () => {
+    const harness = executableExtension();
+    const root = await armRoot(harness);
+    addMcpTool(root, "drive.upload", "drive");
+    root.enabledNames = ["alpha", "drive.upload"];
+    await harness.arm();
+
+    await sendOverride(harness, root, { drive: false });
+    const calls = root.setterCalls.at(-1);
+    expect(calls?.enabled).toEqual(["alpha"]);
+    const snapshot = harness.latest();
+    expect(snapshot.overrideMutation).toMatchObject({ id: "ovr-1", mcpServers: { drive: false }, status: "applied" });
+  });
+
+  it("bakes the spawn-time mask into the first usable roster", async () => {
+    const harness = executableExtension(fullSeam(), ["drive"]);
+    const root = new harness.FakeAgentSession("root-a");
+    addMcpTool(root, "drive.upload", "drive");
+    root.enabledNames = ["alpha", "drive.upload"];
+    root.toolInfos.push({ name: "alpha", description: "a", source: "builtin", sourcePath: null });
+    root.mountedNames = ["drive.upload"];
+    await root.prompt();
+    await harness.arm();
+    // The arm path reconciles before the first publish.
+    const setter = root.setterCalls.at(-1);
+    expect(setter?.enabled ?? root.enabledNames).toEqual(["alpha"]);
+  });
+
+  it("treats an unknown server name as a no-op until discovery adds it", async () => {
+    const harness = executableExtension();
+    const root = await armRoot(harness);
+    await sendOverride(harness, root, { ghost: false });
+    expect(root.setterCalls).toHaveLength(0);
+    expect(harness.latest().overrideMutation).toMatchObject({ status: "applied" });
+  });
+
+  it("keeps a #379-disabled tool disabled across mask/unmask (ownership discipline)", async () => {
+    const harness = executableExtension();
+    const root = await armRoot(harness);
+    addMcpTool(root, "drive.upload", "drive");
+    root.enabledNames = ["alpha", "drive.upload"];
+    await harness.arm();
+    // The user disables the MCP tool through #379 first.
+    await sendMutation(harness, root, "drive.upload", false);
+    expect(root.enabledNames).toEqual(["alpha"]);
+    // The session mask removes the server's remaining tools.
+    await sendOverride(harness, root, { drive: false });
+    expect(root.enabledNames).toEqual(["alpha"]);
+    // Unmasking restores exactly the mask-owned set — not the #379-disabled tool.
+    await sendOverride(harness, root, {});
+    expect(root.enabledNames).toEqual(["alpha"]);
+    expect(root.enabledNames).not.toContain("drive.upload");
+  });
+
+  it("restores mask-owned tools when the override clears", async () => {
+    const harness = executableExtension();
+    const root = await armRoot(harness);
+    addMcpTool(root, "drive.upload", "drive");
+    root.enabledNames = ["alpha", "drive.upload"];
+    await harness.arm();
+    await sendOverride(harness, root, { drive: false });
+    expect(root.enabledNames).toEqual(["alpha"]);
+    await sendOverride(harness, root, {});
+    expect(root.enabledNames).toEqual(["alpha", "drive.upload"]);
+  });
+
+  it("refuses a second concurrent override as busy", async () => {
+    const harness = executableExtension();
+    const root = await armRoot(harness);
+    addMcpTool(root, "drive.upload", "drive");
+    root.enabledNames = ["alpha", "drive.upload"];
+    await harness.arm();
+    // A real mask holds the barrier across the setter gate.
+    let release!: () => void;
+    root.setterGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const first = sendOverride(harness, root, { drive: false });
+    await settleMicrotasks();
+    await sendOverride(harness, root, { drive: false }, { id: "ovr-2" });
+    release();
+    await first;
+    await settleMicrotasks();
+    const statuses = harness.published
+      .map((s) => s.overrideMutation?.status)
+      .filter((s) => s !== undefined && s !== null);
+    expect(statuses).toContain("busy");
+  });
+
+  it("refuses an override whose identity no longer matches as stale", async () => {
+    const harness = executableExtension();
+    const root = await armRoot(harness);
+    await harness.invoke(
+      overrideArgs({
+        processKey: "not-this-process",
+        sessionId: root.id,
+        mcpServers: {},
+      }),
+    );
+    await settleMicrotasks();
+    expect(harness.latest().overrideMutation).toMatchObject({ status: "stale" });
+  });
+
+  it("an override through the wrapped prompt runs without queueing behind the mutation barrier", async () => {
+    const harness = executableExtension();
+    const root = await armRoot(harness);
+    let release!: () => void;
+    root.setterGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const first = sendMutation(harness, root, "beta", true);
+    await settleMicrotasks();
+    const before = root.promptCalls;
+    // A counted root prompt queues behind the barrier and only invokes the
+    // original prompt after release(); a capability command runs at once.
+    root.prompt(
+      "/" + CAPABILITIES_COMMAND + " " +
+        CAPABILITIES_OVERRIDE_ARG_PREFIX +
+        JSON.stringify({
+          id: "ovr-p",
+          processKey: harness.latest().processKey,
+          sessionId: root.id,
+          mcpServers: {},
+          expiresAt: Date.now() + 30_000,
+        }),
+    );
+    expect(root.promptCalls).toBe(before + 1);
+    release();
+    await first;
+    await settleMicrotasks();
+  });
+});

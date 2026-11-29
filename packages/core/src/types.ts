@@ -640,8 +640,28 @@ export interface OwnedSessionRecord {
    *  merged (issue #985); null follows the `autoSettleMergedPullRequests`
    *  setting. Post-dates schema-1: absent normalizes to null. */
   autoSettleOnMerge: boolean | null;
+  /** Per-session capability overrides (issue #1431): which MCP servers present
+   *  their tools and which skills load in this session. Null = none. Overrides
+   *  REPLACE per name: a false name masks that server's tools (MCP) or ignores
+   *  that skill's name (skills overlay), a true name restores one config
+   *  turned off. Members are always objects (possibly empty) so readers skip
+   *  existence checks; the record-level null carries "no overrides". Post-dates
+   *  schema-1: absent or malformed normalizes to null at parse time, never a
+   *  validity gate. */
+  capabilityOverrides: SessionCapabilityOverrides | null;
   cachedTitle: string | null;
   cachedModified: string | null;
+}
+
+/**
+ * Per-session capability overrides (issue #1431). Keys are the raw names the
+ * roster/catalog publishes; values are booleans only.
+ */
+export interface SessionCapabilityOverrides {
+  /** Server name → present its tools in this session. */
+  mcpServers: Record<string, boolean>;
+  /** Skill name → load this skill in this session. */
+  skills: Record<string, boolean>;
 }
 
 /** A linked pull request's state; `draft` is an open PR marked draft. */
@@ -1084,6 +1104,10 @@ interface NewSpawnRequestBase {
    *  project state. The flag lives on the record from here on — resume
    *  requests carry no key for it. */
   private?: boolean;
+  /** Per-session capability overrides for a FRESH session (issue #1431);
+   *  resume requests carry no key — the record already holds it. Absent =
+   *  none (null). */
+  capabilityOverrides?: SessionCapabilityOverrides | null;
   askSource?: never;
 }
 

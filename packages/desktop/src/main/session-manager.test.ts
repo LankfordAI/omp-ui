@@ -1625,6 +1625,153 @@ describe("session tool control (issue #379)", () => {
     await expect(fork).rejects.toThrow("no transcript to fork yet");
   });
 
+  describe("session capability overrides (issue #1431)", () => {
+    const OVERRIDE_ARG = `/${Core.CAPABILITIES_COMMAND} ${Core.CAPABILITIES_OVERRIDE_ARG_PREFIX}`;
+
+    /** The hidden override prompts an instance received: rpc id plus decoded request. */
+    const overridePrompts = (
+      rpc: (typeof rpcInstances)[number],
+    ): Array<{ id: string; request: Core.CapabilityOverrideRequest }> =>
+      rpc.send.mock.calls
+        .map((call) => call[0] as { type?: unknown; id?: unknown; message?: unknown })
+        .filter(
+          (cmd) =>
+            cmd.type === "prompt" &&
+            typeof cmd.message === "string" &&
+            cmd.message.startsWith(OVERRIDE_ARG),
+        )
+        .map((cmd) => {
+          const request = Core.parseCapabilityOverrideRequest(
+            (cmd.message as string).slice(1 + Core.CAPABILITIES_COMMAND.length),
+          );
+          expect(request).not.toBeNull();
+          return { id: cmd.id as string, request: request as Core.CapabilityOverrideRequest };
+        });
+
+    const overrideRecord = (
+      request: Core.CapabilityOverrideRequest,
+      status: Core.CapabilityOverrideStatus,
+    ) => ({ id: request.id, mcpServers: request.mcpServers, status });
+
+    it("persists MCP overrides and settles the live verb from the roster readback", async () => {
+      const { manager, registry } = setup({ mode: "rpc-ui" });
+      await resumeRpc(manager);
+      const rpc = rpcInstances.at(-1)!;
+      publish(rpc, roster());
+
+      const pending = manager.setSessionCapabilityOverrides(TAB, {
+        mcpServers: { drive: false },
+        skills: {},
+      });
+      await flush();
+      const prompts = overridePrompts(rpc);
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]!.request).toMatchObject({ processKey: "proc-1", sessionId: null, mcpServers: { drive: false } });
+      expect(registry.sessions.find((s) => s.tabId === TAB)?.capabilityOverrides).toEqual({
+        mcpServers: { drive: false },
+        skills: {},
+      });
+
+      publish(
+        rpc,
+        roster({
+          revision: 4,
+          tools: { status: "available", items: [toolRow("read", true), toolRow("write", true)] },
+          overrideMutation: overrideRecord(prompts[0]!.request, "applied"),
+        }),
+      );
+      await expect(pending).resolves.toEqual({ skills: "persisted", mcp: "applied" });
+    });
+
+    it("refuses the MCP verb mid-turn as busy with the map already persisted", async () => {
+      const { manager, registry } = setup({ mode: "rpc-ui" });
+      await resumeRpc(manager);
+      const rpc = rpcInstances.at(-1)!;
+      publish(rpc, roster());
+      rpc.frame({ type: "agent_start" });
+      await expect(
+        manager.setSessionCapabilityOverrides(TAB, { mcpServers: { drive: false }, skills: {} }),
+      ).resolves.toMatchObject({ skills: "persisted", mcp: "busy" });
+      expect(overridePrompts(rpc)).toHaveLength(0);
+      expect(registry.sessions.find((s) => s.tabId === TAB)?.capabilityOverrides).toEqual({
+        mcpServers: { drive: false },
+        skills: {},
+      });
+    });
+
+    it("relaunches a live session for a skills change and skips the MCP verb", async () => {
+      const { manager, registry } = setup({ mode: "rpc-ui" });
+      await resumeRpc(manager);
+      const rpc = rpcInstances.at(-1)!;
+      publish(rpc, roster());
+      rpc.send.mockClear();
+
+      await expect(
+        manager.setSessionCapabilityOverrides(TAB, { mcpServers: {}, skills: { deploy: false } }),
+      ).resolves.toEqual({ skills: "relaunching", mcp: "not-applied" });
+      await flush();
+      expect(registry.sessions.find((s) => s.tabId === TAB)?.capabilityOverrides).toEqual({
+        mcpServers: {},
+        skills: { deploy: false },
+      });
+      // The relaunch path runs a hidden relaunch op; no override prompt went out.
+      expect(overridePrompts(rpc)).toHaveLength(0);
+    });
+
+    it("persists silently for a dormant session", async () => {
+      const { manager, registry } = setup({ mode: "rpc-ui" });
+      await expect(
+        manager.setSessionCapabilityOverrides(TAB, { mcpServers: { drive: false }, skills: { deploy: false } }),
+      ).resolves.toEqual({ skills: "dormant", mcp: "skipped-relaunching" });
+      expect(registry.sessions.find((s) => s.tabId === TAB)?.capabilityOverrides).toEqual({
+        mcpServers: { drive: false },
+        skills: { deploy: false },
+      });
+    });
+
+    it("reports missing-session without persisting", async () => {
+      const { manager, registry } = setup({ mode: "rpc-ui" });
+      await expect(
+        manager.setSessionCapabilityOverrides("nope", { mcpServers: {}, skills: {} }),
+      ).resolves.toMatchObject({ mcp: "missing-session" });
+      expect(registry.sessions.find((s) => s.tabId === "nope")).toBeUndefined();
+    });
+
+    it("deep-copies overrides on fork so later parent edits never touch the child", async () => {
+      const { manager, registry, sessionsRoot } = setup({ mode: "rpc-ui" });
+      registry.setSessionCapabilityOverrides(TAB, { mcpServers: { drive: false }, skills: {} });
+      const transcript = path.join(
+        sessionsRoot,
+        LINEAGE,
+        "2026-08-13T00-00-00-000Z_appr-src.jsonl",
+      );
+      fs.writeFileSync(
+        transcript,
+        `${JSON.stringify({ type: "session", id: "appr-src", cwd: PROJECT })}\n`,
+      );
+
+      const { tabId: forkTabId } = await manager.forkSession(TAB);
+      expect(registry.sessions.find((s) => s.tabId === forkTabId)).toMatchObject({
+        capabilityOverrides: { mcpServers: { drive: false }, skills: {} },
+      });
+      // A later parent edit must not leak into the minted child.
+      registry.setSessionCapabilityOverrides(TAB, { mcpServers: {}, skills: {} });
+      expect(registry.sessions.find((s) => s.tabId === forkTabId)?.capabilityOverrides).toEqual({
+        mcpServers: { drive: false },
+        skills: {},
+      });
+    });
+
+    it("sanitizeWarmTemplate zeroes capabilityOverrides (plan §1.4)", () => {
+      const template = WarmPool.sanitizeWarmTemplate(
+        ownedSessionRecord({
+          capabilityOverrides: { mcpServers: { drive: false }, skills: { deploy: false } },
+        }),
+      );
+      expect(template.capabilityOverrides).toBeNull();
+    });
+  });
+
   describe("model overlay follows the live model (#881)", () => {
     const overlayText = (sessionsRoot: string): string =>
       fs.readFileSync(Core.modelOverlayPath(path.join(sessionsRoot, LINEAGE)), "utf8");
@@ -11249,5 +11396,67 @@ describe("reserveCheckout & checkout-mode convertToWorktree (Slice 2)", { timeou
       ).toBe(true);
     });
     expect(fs.readFileSync(path.join(wt.path, "setup-marker.txt"), "utf8").trim()).toBe("setup-ok");
+  });
+});
+
+// PR-Agent race fix: the MCP-only path re-checks busy state inside the queued
+// op body, so a turn that starts between the pre-enqueue guards and the op
+// running refuses as busy instead of letting the mask apply mid-turn.
+describe("capability overrides refuse busy at send time (PR review)", () => {
+  const resumeRpc = (manager: SessionManager): Promise<{ tabId: string }> =>
+    manager.spawn({ origin: "resume", resumeTabId: TAB, cols: 80, rows: 24 });
+  const flush = async (): Promise<void> => {
+    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+  };
+  const roster = (): string =>
+    JSON.stringify({
+      version: 1,
+      processKey: "proc-1",
+      sessionId: null,
+      revision: 3,
+      updatedAt: 1_700_000_000_000,
+      ompVersion: "18.1.10",
+      skillCommandsEnabled: true,
+      skills: { status: "available", items: [] },
+      tools: { status: "available", items: [] },
+      magicKeywords: { status: "unavailable", reason: "missing-api" },
+      toolControl: "available",
+      toolMutation: null,
+      overrideMutation: null,
+    });
+  const publish = (rpc: (typeof rpcInstances)[number], statusText: string): void => {
+    rpc.frame({
+      type: "extension_ui_request",
+      id: `cap-race-${Math.random()}`,
+      method: "setStatus",
+      statusKey: Core.CAPABILITIES_STATUS_KEY,
+      statusText,
+    });
+  };
+
+  it("a turn started inside the enqueue window refuses the queued verb as busy", async () => {
+    const { manager } = setup({ mode: "rpc-ui" });
+    await resumeRpc(manager);
+    const rpc = rpcInstances.at(-1)!;
+    publish(rpc, roster());
+
+    // The pre-enqueue guards run synchronously at invocation (the async body
+    // has not awaited yet), so they pass. The turn frame lands while the op
+    // still waits behind the broadcast await — the op body's own re-check is
+    // what must refuse, exactly the window the review flagged.
+    const pending = manager.setSessionCapabilityOverrides(TAB, { mcpServers: { drive: false }, skills: {} });
+    rpc.frame({ type: "agent_start" });
+    await flush();
+    await expect(pending).resolves.toMatchObject({ skills: "persisted", mcp: "busy" });
+    // No override prompt left the session.
+    const overridePrompts = rpc.send.mock.calls.filter(
+      (call) =>
+        (call[0] as { type?: unknown; message?: unknown }).type === "prompt" &&
+        typeof (call[0] as { message?: unknown }).message === "string" &&
+        ((call[0] as { message: string }).message).includes(
+          `/${Core.CAPABILITIES_COMMAND} ${Core.CAPABILITIES_OVERRIDE_ARG_PREFIX}`,
+        ),
+    );
+    expect(overridePrompts).toHaveLength(0);
   });
 });

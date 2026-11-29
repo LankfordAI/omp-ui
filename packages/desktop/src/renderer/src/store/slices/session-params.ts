@@ -2,6 +2,7 @@
 // and every per-session parameter command — model, advisor, modes, retry,
 // compaction, plan, todos, refreshes, subagent drill-down.
 import type { ApprovalMode, BackendState, CouncilInitializationStage, ImageAttachment, ServiceTier, SessionCouncilStatus, SessionReference } from "@omp-ui/core/types";
+import type { SetSessionCapabilityOverridesResult } from "@omp-ui/core/capabilities";
 import type { ArtifactReference, ArtifactRefreshEntry } from "@omp-ui/core/artifacts";
 import { withArtifactRefreshContext, withArtifactReferenceContext } from "@omp-ui/core/artifact-references";
 import { ADVISOR_STATS_COMMAND } from "@omp-ui/core/advisor-stats";
@@ -148,6 +149,7 @@ export type SessionParamsSlice = Pick<
   | "clearScheduledPrompt"
   | "runScheduledPromptNow"
   | "setSessionApprovalMode"
+  | "setSessionCapabilityOverrides"
   | "setAdvisorModel"
   | "setModel"
   | "setThinkingLevel"
@@ -1940,6 +1942,29 @@ export function createSessionParamsSlice(
     await backend.setSessionServiceTier(tabId, tier);
   };
 
+  /**
+   * Persists and applies this session's capability overrides (issue #1431).
+   * The backend reports what happened (`relaunching` means main is draining
+   * through the approval-mode relaunch queue); a skills relaunch on a live
+   * session is tracked as a session-parameter action so a concurrent
+   * parameter change waits for it (the setSessionApprovalMode drain).
+   */
+  const setSessionCapabilityOverrides = async (
+    tabId: string,
+    overrides: { mcpServers: Record<string, boolean>; skills: Record<string, boolean> } | null,
+  ): Promise<SetSessionCapabilityOverridesResult> => {
+    const action = (async (): Promise<SetSessionCapabilityOverridesResult> => {
+      try {
+        return await backend.setSessionCapabilityOverrides(tabId, overrides);
+      } catch (err) {
+        console.warn("[capabilities] setSessionCapabilityOverrides failed:", err);
+        return { skills: "persisted", mcp: "unconfirmed" };
+      }
+    })();
+    void trackSessionParameterAction(tabId, action.then(() => undefined));
+    return action;
+  };
+
   /** The control's tier picks (issue #719). The record write is the
    *  authority — a process that accepts no commands (hibernated, starting)
    *  keeps the record-only contract, its next spawn replaying the tier
@@ -3126,6 +3151,7 @@ export function createSessionParamsSlice(
     clearScheduledPrompt,
     runScheduledPromptNow,
     setSessionApprovalMode,
+    setSessionCapabilityOverrides,
     setAdvisorModel,
     setModel,
     setThinkingLevel,

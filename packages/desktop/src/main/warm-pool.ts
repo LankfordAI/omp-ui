@@ -173,6 +173,7 @@ export function sanitizeWarmTemplate(record: OwnedSessionRecord): OwnedSessionRe
     pullRequests: [],
     autoSettleOnMerge: null,
     private: false,
+    capabilityOverrides: null,
     cachedTitle: null,
     cachedModified: null,
   };

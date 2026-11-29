@@ -407,6 +407,7 @@ const VALID_ARGS = {
   spawnSession: [spawnRequest],
   sessionReference: ["tab-1"],
   setSessionToolEnabled: ["tab-1", "proc-1", "sess-1", "web search", true],
+  setSessionCapabilityOverrides: ["tab-1", { mcpServers: { atlas: false }, skills: { deploy: true } }],
   startProviderOAuth: ["openai-codex"],
   statsOverview: [statsQuery],
   statsSync: ["if-stale"],

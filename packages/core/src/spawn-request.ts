@@ -1,5 +1,6 @@
 import type {
   PlanImplementationSource,
+  SessionCapabilityOverrides,
   SessionExperiment,
   SessionWorktree,
   SpawnRequest,
@@ -85,6 +86,26 @@ function parsePlanImplementationSource(value: unknown): PlanImplementationSource
     planTitle: requiredString(source, "planTitle", "spawn request.planImplementationSource"),
     planFilePath: requiredString(source, "planFilePath", "spawn request.planImplementationSource"),
   };
+}
+
+/** Per-session capability overrides (issue #1431): a string-keyed boolean map per member. */
+function parseCapabilityOverrides(value: unknown): SessionCapabilityOverrides {
+  const label = "spawn request.capabilityOverrides";
+  const record = objectValue(value, label);
+  rejectUnknownKeys(record, ["mcpServers", "skills"], label);
+  const member = (key: string): Record<string, boolean> => {
+    if (!hasOwn(record, key)) return {};
+    const raw = objectValue(record[key], `${label}.${key}`);
+    const out: Record<string, boolean> = {};
+    for (const [name, entry] of Object.entries(raw)) {
+      if (entry !== true && entry !== false) {
+        throw new Error(`${label}.${key} entries must be booleans`);
+      }
+      out[name] = entry;
+    }
+    return out;
+  };
+  return { mcpServers: member("mcpServers"), skills: member("skills") };
 }
 
 /** Experiment provenance (issue #559): every field required, `launchedBranch` an explicit string|null. */
@@ -176,6 +197,7 @@ const NEW_KEYS = [
   "experiment",
   "planMode",
   "private",
+  "capabilityOverrides",
   "fleet",
 ] as const;
 
@@ -283,6 +305,11 @@ export function parseSpawnRequest(raw: unknown): SpawnRequest {
       ? null
       : parsePlanImplementationSource(value.planImplementationSource)
     : undefined;
+  const capabilityOverrides = hasOwn(value, "capabilityOverrides")
+    ? value.capabilityOverrides === null
+      ? null
+      : parseCapabilityOverrides(value.capabilityOverrides)
+    : undefined;
   const experiment = hasOwn(value, "experiment")
     ? value.experiment === null
       ? null
@@ -308,6 +335,7 @@ export function parseSpawnRequest(raw: unknown): SpawnRequest {
     ...(source === undefined ? {} : { planImplementationSource: source }),
     ...(experiment === undefined ? {} : { experiment }),
     ...(priv === undefined ? {} : { private: priv }),
+    ...(capabilityOverrides === undefined ? {} : { capabilityOverrides }),
   };
   return mode === "pty"
     ? { ...common, mode }

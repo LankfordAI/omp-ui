@@ -259,6 +259,7 @@ const liveState = backendState({
  routine: null,
  pullRequests: [],
  autoSettleOnMerge: null,
+ capabilityOverrides: null,
  private: false,
  chat: false,
  askSource: null,
@@ -919,6 +920,7 @@ const baseSnapshot = (patch: Partial<CapabilitySnapshot> = {}): CapabilitySnapsh
   // explicitly, the way a legacy snapshot arrives with the field absent.
   toolControl: "available",
   toolMutation: null,
+  overrideMutation: null,
   ...patch,
 });
 

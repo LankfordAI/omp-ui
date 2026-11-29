@@ -163,9 +163,14 @@ import {
   type VibeSnapshot,
   type AutoresearchSnapshot,
   type CapabilityToolMutationRequest,
+  type CapabilityOverrideRequest,
+  capabilityOverrideMessage,
   type SessionCapabilitiesResult,
   type SessionCouncilStatus,
   type SetSessionToolEnabledResult,
+  type SetSessionCapabilityOverridesResult,
+  type SessionCapabilityOverrides,
+  booleanMapEquals,
   type SessionMode,
   type SubagentModelMap,
   type ApprovalMode,
@@ -1469,6 +1474,15 @@ export class SessionManager {
           advisor: req.advisor,
           advisorModel: req.advisorModel ?? null,
           subagentModels: null,
+          // Fresh sessions carry the request's overrides (issue #1431);
+          // resume keeps the record's own.
+          capabilityOverrides:
+            req.origin === "new" && req.capabilityOverrides
+              ? {
+                  mcpServers: { ...req.capabilityOverrides.mcpServers },
+                  skills: { ...req.capabilityOverrides.skills },
+                }
+              : null,
           proposedPlans: [],
           autoTitled: false,
           snoozed: false,
@@ -1862,6 +1876,9 @@ export class SessionManager {
     const { paths: extensions, loaded: bridgeLoaded } = writeRpcExtensions(absLineageDir, {
       autoresearchEnabled: this.deps.registry.getSetting("autoresearchEnabled"),
       routineDeniedBuiltins: record.routine?.deniedBuiltins,
+      capabilityOverrideMcpServers: Object.entries(record.capabilityOverrides?.mcpServers ?? {})
+        .filter(([, present]) => present === false)
+        .map(([name]) => name),
     });
     if (council.extensionPath !== null) extensions.push(council.extensionPath);
     switch (council.status) {
@@ -3198,6 +3215,118 @@ export class SessionManager {
     );
   }
 
+  /**
+   * Persists and applies this session's capability overrides (issue #1431):
+   * `next` REPLACES both members, null clears. Skills → registry + relaunch
+   * when live (the approval-mode flow, §1.3); MCP → registry + the live
+   * bridge verb (the #379 orchestration), skipped when a relaunch already
+   * replaces the process. Dormant sessions just persist.
+   */
+  async setSessionCapabilityOverrides(
+    tabId: string,
+    next: SessionCapabilityOverrides | null,
+  ): Promise<SetSessionCapabilityOverridesResult> {
+    const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+    if (!record) return { skills: "persisted", mcp: "missing-session" };
+    // Diff BEFORE persisting: a retry after a busy MCP verb must not read as
+    // "unchanged" (plan §2.5).
+    const old = record.capabilityOverrides;
+    const oldSkills = old?.skills ?? {};
+    const newSkills = next?.skills ?? {};
+    const oldMcp = old?.mcpServers ?? {};
+    const newMcp = next?.mcpServers ?? {};
+    const skillsChanged = !booleanMapEquals(oldSkills, newSkills);
+    const mcpChanged = !booleanMapEquals(oldMcp, newMcp);
+    if (!skillsChanged && !mcpChanged) {
+      return { skills: "persisted", mcp: "not-applied" };
+    }
+    this.deps.registry.setSessionCapabilityOverrides(tabId, next);
+    const entry = this.live.get(tabId);
+    // Skills win the process: when the skill half changed and the session is
+    // live, a relaunch replaces the process anyway, so the MCP half rides the
+    // spawn-time mask (§2.2b) and the live verb is skipped.
+    if (skillsChanged) {
+      const relaunchResult = (): SetSessionCapabilityOverridesResult =>
+        entry
+          ? { skills: "relaunching", mcp: mcpChanged ? "skipped-relaunching" : "not-applied" }
+          : { skills: "dormant", mcp: mcpChanged ? "skipped-relaunching" : "not-applied" };
+      if (!entry) {
+        await this.deps.broadcast();
+        return relaunchResult();
+      }
+      await this.deps.broadcast();
+      void this.enqueueOp(tabId, "relaunch", async () => {
+        const live = this.live.get(tabId);
+        if (!live) return;
+        await this.relaunch(live, {
+          origin: "resume",
+          resumeTabId: tabId,
+          cols: 80,
+          rows: 24,
+        });
+      }).catch((err: unknown) => {
+        console.warn(`[capabilities] tab ${tabId} relaunch for skill overrides failed:`, err);
+      });
+      return relaunchResult();
+    }
+    // MCP-only change: persist + broadcast, then the live verb.
+    await this.deps.broadcast();
+    if (!entry) return { skills: "persisted", mcp: "not-live" };
+    if (entry.kind === "pty") return { skills: "persisted", mcp: "terminal" };
+    if (entry.rpc === null) return { skills: "persisted", mcp: "not-live" };
+    if (!entry.capabilitiesBridgeLoaded) return { skills: "persisted", mcp: "bridge-unavailable" };
+    const snapshot = entry.capabilities;
+    if (snapshot === null) return { skills: "persisted", mcp: "starting" };
+    if (this.toolControl.isPending(tabId)) return { skills: "persisted", mcp: "busy" };
+    if (this.turns.isRunning(tabId)) return { skills: "persisted", mcp: "busy" };
+    if (this.awaitingHumanAnswer(tabId)) return { skills: "persisted", mcp: "busy" };
+    if (this.pendingOp(tabId)) return { skills: "persisted", mcp: "busy" };
+    const request: CapabilityOverrideRequest = {
+      id: randomUUID(),
+      processKey: snapshot.processKey,
+      sessionId: snapshot.sessionId,
+      mcpServers: { ...newMcp },
+      expiresAt: Date.now() + TOOL_MUTATION_TTL_MS,
+    };
+    return this.enqueueOp(
+      tabId,
+      "tool",
+      () =>
+        new Promise<SetSessionCapabilityOverridesResult>((resolve) => {
+          // The guards above ran before this op was queued; a turn or another
+          // mutation can start in the window between them and this op running
+          // (the #379 contract is refuse, never enqueue behind a turn). The
+          // op body re-checks at send time — pendingOp is satisfied because
+          // this op itself is the one running.
+          if (
+            this.toolControl.isPending(tabId) ||
+            this.turns.isRunning(tabId) ||
+            this.awaitingHumanAnswer(tabId)
+          ) {
+            resolve({ skills: "persisted", mcp: "busy" });
+            return;
+          }
+          this.toolControl.trackOverride(
+            tabId,
+            request,
+            entry,
+            (result) => {
+              if (result === "applied" && this.live.get(tabId) !== entry) {
+                resolve({ skills: "persisted", mcp: "not-live" });
+                return;
+              }
+              resolve({ skills: "persisted", mcp: result });
+            },
+          );
+          this.rpcSend(tabId, {
+            type: "prompt",
+            id: `omp-ui-capabilities-override-${randomUUID()}`,
+            message: capabilityOverrideMessage(request),
+          });
+        }),
+    );
+  }
+
   async restart(tabId: string, carryoverContext?: string): Promise<void> {
     return this.enqueueOp(tabId, "relaunch", async () => {
       const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
@@ -4395,6 +4524,14 @@ export class SessionManager {
       advisor: source.advisor,
       advisorModel: source.advisorModel,
       subagentModels: source.subagentModels,
+      // Forks are deep (plan §1.4): a later parent edit never touches a minted child.
+      capabilityOverrides:
+        source.capabilityOverrides === null
+          ? null
+          : {
+              mcpServers: { ...source.capabilityOverrides.mcpServers },
+              skills: { ...source.capabilityOverrides.skills },
+            },
       // The fork's session dir starts without the source's local:// artifacts,
       // so none of the source's plans can be re-presented from it.
       proposedPlans: [],
