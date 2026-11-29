@@ -20,7 +20,8 @@ function harness(opts: { records: OwnedSessionRecord[]; live?: boolean; turn?: b
     return true;
   });
   const currentBranch =
-    opts.currentBranch === undefined ? undefined : vi.fn(async () => opts.currentBranch!);
+    opts.currentBranch === undefined ? undefined : vi.fn(async () => currentBranchValue);
+  let currentBranchValue: string | null = opts.currentBranch ?? null;
   const announced: AutoSettledSession[][] = [];
   const poller = new PullRequestPoller({
     sessions: () => records,
@@ -51,6 +52,9 @@ function harness(opts: { records: OwnedSessionRecord[]; live?: boolean; turn?: b
     },
     setTurn: (v: boolean) => {
       turn = v;
+    },
+    driftBranch: (v: string | null) => {
+      currentBranchValue = v;
     },
   };
 }
@@ -158,7 +162,6 @@ describe("PullRequestPoller (issue #985)", () => {
   });
 
   it("retries reclaim every poll on a stuck dormant record with stable merged links (reclaim is a condition)", async () => {
-    const sha = "d".repeat(40);
     const rec = worktreeRecord({ pullRequests: [merged], settledAtMs: 1_000 });
     const h = harness({ records: [rec], live: false });
     // Stable answer: links unchanged, so the old sameLinks short-circuit
@@ -171,7 +174,7 @@ describe("PullRequestPoller (issue #985)", () => {
     await h.poller.poll();
     expect(h.reclaimMergedWorktree).toHaveBeenCalledTimes(2);
     // A later success memoizes itself via the worktree: null registry write.
-    h.reclaimMergedWorktree.mockImplementation(async (tabId: string) => {
+    h.reclaimMergedWorktree.mockImplementation(async () => {
       rec.worktree = null;
       return true;
     });
@@ -259,6 +262,23 @@ describe("PullRequestPoller (issue #985)", () => {
     await h.poller.poll();
     expect(rec.pullRequests).toEqual([merged]);
     expect(h.settle).toHaveBeenCalledWith("t1");
+  });
+
+  it("never applies pre-drift results when the branch drifts while gh runs (mid-poll drift guard)", async () => {
+    // Poll starts on "feature" (already merged); the record drifts to
+    // "fix/drifted" while gh is in flight — modeled by mutating the dep before
+    // the re-read loops run.
+    const rec = worktreeRecord({ pullRequests: [merged], settledAtMs: 1_000 });
+    const h = harness({ records: [rec], currentBranch: "feature", live: false });
+    h.reclaimMergedWorktree.mockImplementation(async () => true);
+    h.answer({ feature: [merged] });
+    h.driftBranch("fix/drifted");
+    await h.poller.poll();
+    // The re-read re-resolves the effective branch now that the answer is
+    // here: "fix/drifted" is not in this poll's grouping, so the merged links
+    // for "feature" are never applied and the reclaim never fires.
+    expect(rec.pullRequests).toEqual([merged]);
+    expect(h.reclaimMergedWorktree).not.toHaveBeenCalled();
   });
 
   it("skips reclaimMergedWorktree on an opted-out already-settled session (#1408)", async () => {
