@@ -8,6 +8,7 @@ import { vibeWorkLive } from "@omp-ui/core/vibe";
 import type { LimitsView } from "@omp-ui/core/limits";
 import type { AutoresearchSnapshot } from "@omp-ui/core/autoresearch";
 import { ANONYMIZE_MIN_OMP, supportsAnonymize } from "../lib/anonymize";
+import { supportsClearContext } from "@omp-ui/core/clear-context";
 import { cn } from "../lib/cn";
 import { contextReadout, percentTone } from "../lib/context-readout";
 import { startVisibleInterval } from "../lib/visible-interval";
@@ -40,7 +41,7 @@ import { ApprovalModeControl } from "./ApprovalModeControl";
 import { GoalChip } from "./GoalChip";
 import { WorktreeChip } from "./WorktreeChip";
 import { PullRequestChip } from "./PullRequestChip";
-import { Button, Chevron, Chip, CopyButton, Dot, ICON_STROKE, IconButton, IconLock, IconRefresh, IconSessionTree, Label, Meter, Panel, ProgressRing, Sheet, Switch, type Tone } from "./ui";
+import { Button, Chevron, Chip, ConfirmDialog, CopyButton, Dot, ICON_STROKE, IconButton, IconLock, IconRefresh, IconSessionTree, Label, Meter, Panel, ProgressRing, Sheet, Switch, type Tone } from "./ui";
 import { TONE_BORDER_OUTLINE_HOVER, TONE_CHIP, TONE_TEXT } from "./ui/tone";
 import { resolveDispatchLinks } from "../lib/dispatched-sessions";
 import { dispatchedSpendFingerprint, dispatchedSpendForTab, type DispatchedSpendSummary } from "../lib/dispatched-spend";
@@ -984,6 +985,7 @@ function TitleMenu({
   compacting,
   treeAvailable,
   anonAvailable,
+  clearContextAvailable,
   mcpFailureCount,
   autoRetry,
   onAutoRetry,
@@ -997,6 +999,7 @@ function TitleMenu({
   compacting: boolean;
   treeAvailable: boolean;
   anonAvailable: boolean;
+  clearContextAvailable: boolean;
   mcpFailureCount: number;
   autoRetry: boolean;
   onAutoRetry: (next: boolean) => void;
@@ -1015,6 +1018,8 @@ function TitleMenu({
   const newSession = useStore((s) => s.newSession);
   const newChat = useStore((s) => s.newChat);
   const compactSession = useStore((s) => s.compactSession);
+  const clearSessionContext = useStore((s) => s.clearSessionContext);
+  const [confirmClear, setConfirmClear] = useState(false);
   const exportHtml = useStore((s) => s.exportHtml);
   const shareSession = useStore((s) => s.shareSession);
   const openShareLive = useStore((s) => s.openShareLive);
@@ -1217,6 +1222,19 @@ function TitleMenu({
                   >
                     Compact now
                   </button>
+                  {/* omp 19.3 clear_context: irreversible for the model while
+                      the transcript stays — confirm first. Hidden below 19.3. */}
+                  {clearContextAvailable && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      title="drop the model's working context — the transcript stays; irreversible for the model"
+                      onClick={act(() => setConfirmClear(true))}
+                      className={MENU_ROW}
+                    >
+                      Clear context…
+                    </button>
+                  )}
                   {/* Scheduled prompts (issue #987): native sessions only — a
                       terminal has no prompt channel main may inject into. */}
                   {scheduleable && (
@@ -1341,6 +1359,34 @@ function TitleMenu({
           </div>,
           document.body,
         )}
+      {confirmClear && (
+        <ConfirmDialog
+          kicker="Session"
+          title="Clear the model's context?"
+          tone="rose"
+          onClose={() => setConfirmClear(false)}
+          actions={
+            <>
+              <Button size="sm" onClick={() => setConfirmClear(false)}>Cancel</Button>
+              <Button
+                size="sm"
+                tone="rose"
+                onClick={() => {
+                  setConfirmClear(false);
+                  void clearSessionContext(tabId);
+                }}
+              >
+                Clear context
+              </Button>
+            </>
+          }
+        >
+          <p className="text-sm text-ink-mid">
+            The model's working context is dropped and cannot be restored for it; the transcript, session id, and
+            settings stay. Queued input does not run in the cleared conversation.
+          </p>
+        </ConfirmDialog>
+      )}
     </span>
   );
 }
@@ -1824,6 +1870,9 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   // Share anonymized (issue #834): the floor rides the installed binary's
   // version — the same source the store action gates on.
   const anonAvailable = useStore((s) => supportsAnonymize(s.ompUpdate.installedVersion));
+  const clearContextAvailable = useStore((s) =>
+    supportsClearContext(s.rpc[tabId]?.capabilities?.ompVersion ?? null),
+  );
   const newSession = useStore((s) => s.newSession);
   const newChat = useStore((s) => s.newChat);
   const chat = useStore((s) => isChatTab(s.state, tabId));
@@ -2219,6 +2268,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
           compacting={session?.isCompacting === true || compacting}
           treeAvailable={treeAvailable}
           anonAvailable={anonAvailable}
+          clearContextAvailable={clearContextAvailable}
           mcpFailureCount={mcpFailureCount}
           autoRetry={autoRetry}
           onAutoRetry={updateAutoRetry}

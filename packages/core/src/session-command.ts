@@ -22,6 +22,11 @@ export const SESSION_COMMANDS = {
   remove_queued_message: { lateAck: false },
   promote_queued_message: { lateAck: false },
   compact: { lateAck: true },
+  // omp 19.3's clear_context (docs/rpc.md): reset the model's working context
+  // in place — session id, title and transcript kept. Serial-chain like the
+  // other session-change verbs, so its ack can be late behind a streaming
+  // turn (omp answers session_busy when it refuses outright).
+  clear_context: { lateAck: true },
   handoff: { lateAck: true },
   export_html: { lateAck: true },
   login: { lateAck: true },

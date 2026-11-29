@@ -172,6 +172,7 @@ export type SessionParamsSlice = Pick<
   | "setAutoRetry"
   | "abortRetry"
   | "compactSession"
+  | "clearSessionContext"
   | "exportHtml"
   | "shareSession"
   | "anonymizeSession"
@@ -2031,6 +2032,28 @@ export function createSessionParamsSlice(
     return "failed";
   };
 
+  /**
+   * omp 19.3's clear_context (docs/rpc.md): reset the model's working context
+   * in place — session id, title, transcript file and settings all kept. The
+   * serial-chain ack returns `{ droppedCount }`; a `session_busy` refusal
+   * (streaming turn or foreground bash) surfaces as a notice instead of a
+   * silent failure.
+   */
+  const clearSessionContext = async (tabId: string): Promise<void> => {
+    if (!m.acceptsCommands(tabId)) return;
+    m.appendItem(tabId, markerItem("clearing context", "copper"));
+    const resp = await m.runCommand(tabId, { type: "clear_context" });
+    if (resp === null) return; // refused or timed out: the recorded entry tells the story
+    const dropped = numField(respData(resp), "droppedCount");
+    m.appendItem(
+      tabId,
+      noticeItem(
+        typeof dropped === "number" ? `context cleared — ${dropped} queued message${dropped === 1 ? "" : "s"} dropped` : "context cleared",
+        "info",
+      ),
+    );
+  };
+
   const exportHtml = async (tabId: string): Promise<void> => {
     const resp = await m.runCommand(tabId, { type: "export_html" });
     if (resp === null) return;
@@ -3127,6 +3150,7 @@ export function createSessionParamsSlice(
     setAutoRetry,
     abortRetry,
     compactSession,
+    clearSessionContext,
     exportHtml,
     shareSession,
     anonymizeSession,

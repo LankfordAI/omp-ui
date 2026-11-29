@@ -62,6 +62,7 @@
     "./harness-floor": "./src/harness-floor.ts",
     "./out-replies": "./src/out-replies.ts",
     "./tool-commands": "./src/tool-commands.ts",
+    "./clear-context": "./src/clear-context.ts",
     "./bash-minimized": "./src/bash-minimized.ts",
     "./spill": "./src/spill.ts",
     "./spill-header": "./src/spill-header.ts",
