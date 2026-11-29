@@ -164,6 +164,7 @@ export function remoteOwnedState(tabId: string, instanceId: string): BackendStat
                 routine: null,
                 pullRequests: [],
                 autoSettleOnMerge: null,
+                capabilityOverrides: null,
                 private: false,
                 chat: false,
                 askSource: null,

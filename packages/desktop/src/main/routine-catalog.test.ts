@@ -33,6 +33,7 @@ function capSnapshot(items: CapabilityTool[]): CapabilitySnapshot {
     ompVersion: "19.0.1",
     skillCommandsEnabled: true,
     skills: { status: "available", items: [] },
+    overrideMutation: null,
     tools: { status: "available", items },
     magicKeywords: { status: "available", items: [] },
     toolControl: "available",

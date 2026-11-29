@@ -2035,6 +2035,7 @@ function liveRpcState(status: "ready" | "running" = "ready", tabId = "tab-rewind
     routine: null,
     pullRequests: [],
     autoSettleOnMerge: null,
+    capabilityOverrides: null,
     private: false,
     chat: false,
     askSource: null,
@@ -2316,6 +2317,7 @@ describe("between-tool narration (issue #884)", () => {
       magicKeywords: { status: "unavailable", reason: "missing-api" },
       toolControl: "unsupported",
       toolMutation: null,
+      overrideMutation: null,
     };
   }
 
@@ -2419,6 +2421,7 @@ describe("out:// mid-turn replies (issue #969)", () => {
             magicKeywords: { status: "unavailable", reason: "missing-api" },
             toolControl: "unsupported",
             toolMutation: null,
+            overrideMutation: null,
           },
         },
       },

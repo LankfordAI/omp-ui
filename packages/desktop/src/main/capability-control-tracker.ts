@@ -1,6 +1,10 @@
 import {
+  booleanMapEquals,
+  capabilityOverrideMessage,
   capabilityToolMutationMessage,
   normalizeControlFrame,
+  type CapabilityOverrideRequest,
+  type CapabilityOverrideStatus,
   type CapabilitySnapshot,
   type CapabilityToolMutationRequest,
   type Registry,
@@ -11,12 +15,15 @@ import type { FrameObserver } from "./frame-observer";
 import type { LiveEntry } from "./live-entry";
 
 /**
- * One in-flight tool enable/disable for one tab. The manager guarantees at most
- * one per tab: the request is refused as `busy` before it is registered.
+ * One in-flight tool enable/disable OR MCP-override apply for one tab (issue
+ * #1431 added the override lane). The manager guarantees at most one per tab:
+ * the request is refused as `busy` before it is registered.
  */
 interface PendingMutation {
-  /** The exact payload sent to the bridge; its id is the correlation key. */
-  readonly request: CapabilityToolMutationRequest;
+  /** The exact payload sent to the bridge; its id is the correlation key. Null on the override lane. */
+  readonly request: CapabilityToolMutationRequest | null;
+  /** The override payload (issue #1431); its id is the correlation key. Null on the tool lane. */
+  readonly overrideRequest: CapabilityOverrideRequest | null;
   /**
    * The live session this request was addressed to. Identity — the object, not
    * its tabId — so a dead predecessor's publish can never settle a successor.
@@ -33,6 +40,17 @@ export interface CapabilityControlTrackerDeps {
   registry: Registry;
   getLive: (tabId: string) => LiveEntry | undefined;
 }
+
+/** The statuses an override-lane settle may carry through (issue #1431). */
+const OVERRIDE_SETTLE_STATUSES = [
+  "busy",
+  "stale",
+  "unsupported",
+  "expired",
+  "apply-failed",
+  "not-applied",
+  "not-live",
+] as const;
 
 /**
  * The session-local tool toggle's wait (issue #379): one deliberate
@@ -69,7 +87,7 @@ export class CapabilityControlTracker implements FrameObserver {
     // Unreachable through the manager (it refuses a second mutation as busy);
     // settling rather than dropping keeps a caller's promise never left hanging.
     if (this.pending.has(tabId)) this.settle(tabId, { status: "busy" });
-    const record: PendingMutation = { request, entry, resolve, commandId: null, timer: undefined };
+    const record: PendingMutation = { request, overrideRequest: null, entry, resolve, commandId: null, timer: undefined };
     const delay = Math.max(0, request.expiresAt - Date.now());
     const timer = setTimeout(() => {
       record.timer = undefined;
@@ -86,6 +104,44 @@ export class CapabilityControlTracker implements FrameObserver {
   }
 
   /**
+   * Registers one MCP-override wait (issue #1431), same discipline as
+   * {@link track}. Settled by a correlated `overrideMutation` plus a roster
+   * readback; `result` is the mcp half of the reply.
+   */
+  trackOverride(
+    tabId: string,
+    request: CapabilityOverrideRequest,
+    entry: LiveEntry,
+    resolve: (result: CapabilityOverrideStatus | "unconfirmed") => void,
+  ): void {
+    if (this.pending.has(tabId)) this.settle(tabId, { status: "busy" });
+    const record: PendingMutation = {
+      request: null,
+      overrideRequest: request,
+      entry,
+      resolve: (result: SetSessionToolEnabledResult) =>
+        resolve(
+          result.status === "applied" || result.status === "unconfirmed"
+            ? result.status
+            : (OVERRIDE_SETTLE_STATUSES as readonly string[]).includes(result.status)
+              ? (result.status as CapabilityOverrideStatus)
+              : "apply-failed",
+        ),
+      commandId: null,
+      timer: undefined,
+    };
+    const delay = Math.max(0, request.expiresAt - Date.now());
+    const timer = setTimeout(() => {
+      record.timer = undefined;
+      if (this.pending.get(tabId) !== record) return;
+      this.settle(tabId, { status: "unconfirmed" });
+    }, delay);
+    if (typeof timer.unref === "function") timer.unref();
+    record.timer = timer;
+    this.pending.set(tabId, record);
+  }
+
+  /**
    * A parsed capability snapshot arrived for `tabId` from `entry`. Called by the
    * manager only after the parse succeeded and the live-entry identity check
    * passed, so a malformed or predecessor roster never reaches here.
@@ -94,9 +150,14 @@ export class CapabilityControlTracker implements FrameObserver {
     const record = this.pending.get(tabId);
     if (record === undefined) return;
     if (record.entry !== entry) return;
+    if (record.overrideRequest !== null) {
+      this.observeOverride(tabId, snapshot, record);
+      return;
+    }
     const mutation = snapshot.toolMutation;
     if (mutation === null) return;
     const { request } = record;
+    if (request === null) return;
     if (mutation.id !== request.id) return;
     if (mutation.name !== request.name || mutation.enabled !== request.enabled) return;
     if (snapshot.processKey !== request.processKey || snapshot.sessionId !== request.sessionId) {
@@ -111,6 +172,46 @@ export class CapabilityControlTracker implements FrameObserver {
     // membership. An ack that the roster contradicts keeps waiting, so the
     // outcome lands as `unconfirmed` rather than a lie.
     if (!confirmsMembership(snapshot, request)) return;
+    this.settle(tabId, { status: "applied", snapshot });
+  }
+
+  /**
+   * The override lane's settle (issue #1431): a correlated `overrideMutation`
+   * whose echoed full map matches, plus a Tools-roster readback — every
+   * masked server's tools absent, and `tools.status === "available"`. The
+   * roster is authoritative; the bridge's word alone is not success.
+   */
+  private observeOverride(
+    tabId: string,
+    snapshot: CapabilitySnapshot,
+    record: PendingMutation,
+  ): void {
+    const request = record.overrideRequest;
+    if (request === null) return;
+    const mutation = snapshot.overrideMutation;
+    if (mutation === null) return;
+    if (mutation.id !== request.id) return;
+    if (!booleanMapEquals(mutation.mcpServers, request.mcpServers)) return;
+    if (
+      snapshot.processKey !== request.processKey ||
+      snapshot.sessionId !== request.sessionId
+    ) {
+      return;
+    }
+    if (mutation.status !== "applied") {
+      this.settle(tabId, { status: mutation.status });
+      return;
+    }
+    if (snapshot.tools.status !== "available") return;
+    const masked = new Set(
+      Object.entries(request.mcpServers)
+        .filter(([, present]) => present === false)
+        .map(([name]) => name),
+    );
+    const contradicted = snapshot.tools.items.some(
+      (tool) => tool.mcpServerName !== null && masked.has(tool.mcpServerName) && tool.enabled === true,
+    );
+    if (contradicted) return;
     this.settle(tabId, { status: "applied", snapshot });
   }
 
@@ -134,8 +235,19 @@ export class CapabilityControlTracker implements FrameObserver {
     // Remember our own hidden prompt's rpc id: the only way to tell its
     // response frame apart from the user's prompt traffic.
     if (cmd.type !== "prompt" || typeof cmd.id !== "string") return;
-    if (cmd.message !== capabilityToolMutationMessage(record.request)) return;
-    record.commandId = cmd.id;
+    if (
+      record.request !== null &&
+      cmd.message === capabilityToolMutationMessage(record.request)
+    ) {
+      record.commandId = cmd.id;
+      return;
+    }
+    if (
+      record.overrideRequest !== null &&
+      cmd.message === capabilityOverrideMessage(record.overrideRequest)
+    ) {
+      record.commandId = cmd.id;
+    }
   }
 
   onExit(tabId: string): void {

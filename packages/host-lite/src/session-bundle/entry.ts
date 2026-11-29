@@ -93,6 +93,7 @@ import {
   type ProjectRecord,
   type ProjectSubagentModelsResult,
   type ProjectWorktreeSetup,
+  type SessionCapabilityOverrides,
   type PullRequestLookup,
   type RasterNormalizer,
   type RoutineDryRunRequest,
@@ -945,6 +946,8 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       name: string,
       enabled: boolean,
     ) => manager.setSessionToolEnabled(tabId, processKey, sessionId, name, enabled),
+    [CH.setSessionCapabilityOverrides]: (tabId: string, overrides: SessionCapabilityOverrides | null) =>
+      manager.setSessionCapabilityOverrides(tabId, overrides),
     [CH.answerPlanReview]: (
       tabId: string,
       frameId: string,

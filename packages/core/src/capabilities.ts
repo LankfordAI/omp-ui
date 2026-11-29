@@ -114,6 +114,12 @@ export interface CapabilitySnapshot {
    * first mutation (and on any legacy snapshot).
    */
   toolMutation: CapabilityToolMutation | null;
+  /**
+   * The most recent correlated MCP-override result, retained like
+   * {@link toolMutation} until it is replaced or the root session id changes;
+   * null before the first override and on any legacy snapshot.
+   */
+  overrideMutation: CapabilityOverrideMutation | null;
 }
 
 export type SessionCapabilitiesResult =
@@ -135,6 +141,49 @@ export type ToolMutationStatus =
   | "expired"
   | "apply-failed"
   | "not-applied";
+
+/**
+ * Outcome of one deliberate MCP-override apply inside the runtime (issue
+ * #1431). `applied` is the only success: it requires the published Tools
+ * roster to agree with the effective mask (every masked server's tools absent;
+ * every unmasked, mask-owned tool present). No `unknown-server` status: a
+ * server name no roster tool carries yet applies as a no-op until discovery
+ * adds it — the digest-change reconcile covers the later arrival.
+ */
+export type CapabilityOverrideStatus =
+  | "applied"
+  | "busy"
+  | "stale"
+  | "unsupported"
+  | "expired"
+  | "apply-failed"
+  | "not-applied";
+
+/** A correlated MCP-override result carried on every snapshot after the request. */
+export interface CapabilityOverrideMutation {
+  /** UUID minted in main; the observer's correlation key. */
+  id: string;
+  /** The full effective map echoed for correlation. */
+  mcpServers: Record<string, boolean>;
+  status: CapabilityOverrideStatus;
+}
+
+/**
+ * The exact payload main sends inside the hidden capabilities command for one
+ * MCP-override apply. Carries the FULL effective `mcpServers` map, not a
+ * delta. Identity fields are checked inside the runtime lock before any
+ * mutation; `expiresAt` is main-clock ms, re-checked after queue acquisition.
+ */
+export interface CapabilityOverrideRequest {
+  /** Generated in main, never in the renderer. */
+  id: string;
+  processKey: string;
+  sessionId: string | null;
+  /** The FULL effective mcpServers map, not a delta. */
+  mcpServers: Record<string, boolean>;
+  /** Absolute deadline (main clock); the apply refuses after it. */
+  expiresAt: number;
+}
 
 /** A correlated mutation result carried on every snapshot after the request. */
 export interface CapabilityToolMutation {
@@ -180,6 +229,30 @@ export type SetSessionToolEnabledResult =
         | "starting"
         | "unconfirmed";
     };
+
+/**
+ * Reply for the `setSessionCapabilityOverrides` backend request (issue
+ * #1431). Skills report what persisted and whether a live session is
+ * relaunching; MCP reports the bridge apply's outcome.
+ */
+export interface SetSessionCapabilityOverridesResult {
+  skills: "persisted" | "relaunching" | "dormant";
+  mcp:
+    | "applied"
+    | "unconfirmed"
+    | "busy"
+    | "stale"
+    | "unsupported"
+    | "expired"
+    | "apply-failed"
+    | "not-applied"
+    | "missing-session"
+    | "not-live"
+    | "terminal"
+    | "bridge-unavailable"
+    | "starting"
+    | "skipped-relaunching";
+}
 
 /**
  * Parses the JSON published on {@link CAPABILITIES_STATUS_KEY}. Builds a
@@ -241,6 +314,13 @@ export function parseCapabilitySnapshot(text: string | undefined): CapabilitySna
     toolMutation = parseCapabilityToolMutation(record.toolMutation);
     if (toolMutation === null) return null;
   }
+  // A legacy bridge publishes no override record; it maps to null like
+  // toolMutation. A malformed member maps to null — never a whole-snapshot
+  // rejection, so the roster stays inspectable when one result half-reads.
+  let overrideMutation: CapabilityOverrideMutation | null = null;
+  if (record.overrideMutation !== undefined && record.overrideMutation !== null) {
+    overrideMutation = parseCapabilityOverrideMutation(record.overrideMutation);
+  }
   return {
     version: 1,
     processKey: record.processKey,
@@ -254,6 +334,7 @@ export function parseCapabilitySnapshot(text: string | undefined): CapabilitySna
     magicKeywords,
     toolControl,
     toolMutation,
+    overrideMutation,
   };
 }
 
@@ -274,6 +355,102 @@ export const TOOL_MUTATION_STATUSES = [
   "apply-failed",
   "not-applied",
 ] as const satisfies readonly ToolMutationStatus[];
+
+/** Every status the MCP-override protocol may report; the generated bridge shares this list. */
+export const OVERRIDE_STATUSES = [
+  "applied",
+  "busy",
+  "stale",
+  "unsupported",
+  "expired",
+  "apply-failed",
+  "not-applied",
+] as const satisfies readonly CapabilityOverrideStatus[];
+
+/** Arg prefix distinguishing an MCP-override verb from the no-args arm/read path. */
+export const CAPABILITIES_OVERRIDE_ARG_PREFIX = "mcp ";
+
+/**
+ * Hidden slash command requesting one MCP-override apply with an explicit
+ * correlated completion. The payload is JSON — server names are exact and may
+ * contain whitespace — and carries the FULL effective map, never a delta.
+ */
+export function capabilityOverrideMessage(
+  request: CapabilityOverrideRequest,
+): string {
+  return `/${CAPABILITIES_COMMAND} ${CAPABILITIES_OVERRIDE_ARG_PREFIX}${JSON.stringify(request)}`;
+}
+
+/**
+ * Strictly parses an override request embedded in command args. Malformed or
+ * over-budget payloads return null — never the no-args arm path. Unknown
+ * fields are rejected so a future schema cannot be silently half-applied.
+ */
+export function parseCapabilityOverrideRequest(
+  args: string,
+): CapabilityOverrideRequest | null {
+  const trimmed = args.trim();
+  if (!trimmed.startsWith(CAPABILITIES_OVERRIDE_ARG_PREFIX)) return null;
+  const json = trimmed.slice(CAPABILITIES_OVERRIDE_ARG_PREFIX.length);
+  if (utf8Length(`/${CAPABILITIES_COMMAND} ${json}`) > CAPABILITY_STATUS_BYTE_LIMIT) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  return validateOverrideRequest(parsed);
+}
+
+function validateOverrideRequest(value: unknown): CapabilityOverrideRequest | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  const expected = ["expiresAt", "id", "mcpServers", "processKey", "sessionId"];
+  if (keys.length !== expected.length) return null;
+  for (let i = 0; i < expected.length; i++) if (keys[i] !== expected[i]) return null;
+  if (typeof record.id !== "string" || record.id.length === 0) return null;
+  if (typeof record.processKey !== "string" || record.processKey.length === 0) return null;
+  if (record.sessionId !== null && typeof record.sessionId !== "string") return null;
+  const mcpServers = validateBooleanMap(record.mcpServers);
+  if (mcpServers === null) return null;
+  if (typeof record.expiresAt !== "number" || !Number.isFinite(record.expiresAt)) return null;
+  return {
+    id: record.id,
+    processKey: record.processKey,
+    sessionId: (record.sessionId as string | null) ?? null,
+    mcpServers,
+    expiresAt: record.expiresAt,
+  };
+}
+
+function validateBooleanMap(value: unknown): Record<string, boolean> | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const out: Record<string, boolean> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof key !== "string" || key.length === 0) return null;
+    if (entry !== true && entry !== false) return null;
+    out[key] = entry;
+  }
+  return out;
+}
+
+function parseCapabilityOverrideMutation(value: unknown): CapabilityOverrideMutation | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  if (typeof record.id !== "string" || record.id.length === 0) return null;
+  const mcpServers = validateBooleanMap(record.mcpServers);
+  if (mcpServers === null) return null;
+  const status = record.status;
+  if (typeof status !== "string" || !(OVERRIDE_STATUSES as readonly string[]).includes(status)) {
+    return null;
+  }
+  return {
+    id: record.id,
+    mcpServers,
+    status: status as CapabilityOverrideStatus,
+  };
+}
 
 /** Arg prefix distinguishing a mutation verb from the no-args arm/read path. */
 export const CAPABILITIES_TOOL_ARG_PREFIX = "tool ";

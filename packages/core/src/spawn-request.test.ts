@@ -207,6 +207,42 @@ describe("parseSpawnRequest", () => {
     );
   });
 
+  it("round-trips a valid capabilityOverrides on a fresh rpc request (issue #1431)", () => {
+    const request: SpawnRequest = {
+      ...newRpcRequest,
+      capabilityOverrides: { mcpServers: { atlas: false }, skills: { deploy: true } },
+    };
+    expect(parseSpawnRequest(request)).toEqual(request);
+  });
+
+  it("round-trips null capabilityOverrides (explicit none)", () => {
+    const request: SpawnRequest = { ...newRpcRequest, capabilityOverrides: null };
+    expect(parseSpawnRequest(request)).toEqual(request);
+  });
+
+  it("absent capabilityOverrides stays absent, defaulting undefined", () => {
+    const parsed = parseSpawnRequest(newRpcRequest);
+    expect("capabilityOverrides" in parsed).toBe(false);
+  });
+
+  it.each([
+    ["non-boolean member entry", { ...newRpcRequest, capabilityOverrides: { mcpServers: { atlas: "no" }, skills: {} } }],
+    ["non-object mcpServers", { ...newRpcRequest, capabilityOverrides: { mcpServers: [], skills: {} } }],
+    ["array overrides", { ...newRpcRequest, capabilityOverrides: [] }],
+    ["unknown member key", { ...newRpcRequest, capabilityOverrides: { mcpServers: {}, skills: {}, extra: {} } }],
+  ] as const)("rejects capabilityOverrides %s", (_label, raw) => {
+    expect(() => parseSpawnRequest(raw)).toThrow(/spawn request\.capabilityOverrides/);
+  });
+
+  it("rejects capabilityOverrides on a resume request (the record already holds it)", () => {
+    expect(() =>
+      parseSpawnRequest({
+        ...resumeRequest,
+        capabilityOverrides: { mcpServers: {}, skills: {} },
+      }),
+    ).toThrow(/spawn request/);
+  });
+
   describe("chat requests (issue #894)", () => {
     const chatRaw = { origin: "new", chat: true, mode: "rpc-ui", advisor: false, cols: 80, rows: 24 };
 

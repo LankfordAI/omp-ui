@@ -97,6 +97,7 @@ function session(
     scheduledPrompt: null,
     routine: null,
     pullRequests: [],
+    capabilityOverrides: null,
     autoSettleOnMerge: null,
     private: false,
     chat: false,

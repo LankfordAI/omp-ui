@@ -113,6 +113,7 @@ function session(tabId: string, title: string, fleet: FleetProvenance | null): S
     routine: null,
     pullRequests: [],
     autoSettleOnMerge: null,
+    capabilityOverrides: null,
     private: false,
     chat: false,
     askSource: null,

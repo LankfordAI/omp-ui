@@ -47,6 +47,7 @@ function sessionRecord(patch: Partial<OwnedSessionRecord> = {}): OwnedSessionRec
     scheduledPrompt: null,
     routine: null,
     pullRequests: [],
+    capabilityOverrides: null,
     autoSettleOnMerge: null,
     private: false,
     chat: false,
@@ -1404,6 +1405,37 @@ describe("Registry mutations", () => {
     expect(Registry.load(file).projects[0]).not.toMatchObject({ lastApprovalMode: "always-ask" });
     reg.setSessionApprovalMode("tab-1", null);
     expect(Registry.load(file).sessions[0]).toMatchObject({ approvalMode: null });
+  });
+
+  it("setSessionCapabilityOverrides round-trips across reload (issue #1431)", () => {
+    const file = tmpFile();
+    const reg = Registry.load(file);
+    reg.addSession(sessionRecord());
+    reg.setSessionCapabilityOverrides("tab-1", {
+      mcpServers: { atlas: false },
+      skills: { deploy: true },
+    });
+    expect(Registry.load(file).sessions[0]).toMatchObject({
+      capabilityOverrides: { mcpServers: { atlas: false }, skills: { deploy: true } },
+    });
+    reg.setSessionCapabilityOverrides("tab-1", null);
+    expect(Registry.load(file).sessions[0]).toMatchObject({ capabilityOverrides: null });
+  });
+
+  it("an absent or malformed capabilityOverrides normalizes without dropping the record (issue #1431)", () => {
+    const file = tmpFile();
+    const reg = Registry.load(file);
+    reg.addSession(sessionRecord());
+    const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+    // A hand-edited registry with a malformed member must survive parse.
+    raw.sessions[0].capabilityOverrides = { mcpServers: "not-a-map", skills: 42 };
+    fs.writeFileSync(file, JSON.stringify(raw));
+    expect(Registry.load(file).sessions[0]).toMatchObject({
+      capabilityOverrides: { mcpServers: {}, skills: {} },
+    });
+    delete raw.sessions[0].capabilityOverrides;
+    fs.writeFileSync(file, JSON.stringify(raw));
+    expect(Registry.load(file).sessions[0]).toMatchObject({ capabilityOverrides: null });
   });
 
   it("a pinned always-ask-cached tier survives Registry.load", () => {

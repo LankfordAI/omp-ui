@@ -56,6 +56,7 @@ function sessionRecord(patch: Partial<OwnedSessionRecord> = {}): OwnedSessionRec
     scheduledPrompt: null,
     routine: null,
     pullRequests: [],
+    capabilityOverrides: null,
     autoSettleOnMerge: null,
     private: false,
     chat: false,

@@ -116,6 +116,7 @@ import type { McpRuntimeStatus } from "@omp-ui/core/mcp-status";
 import type {
   CapabilitySectionId,
   CapabilitySnapshot,
+  SetSessionCapabilityOverridesResult,
   SetSessionToolEnabledResult,
 } from "@omp-ui/core/capabilities";
 import type { CredentialFallback } from "@omp-ui/core/credential-fallback";
@@ -1797,6 +1798,18 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
     name: string,
     enabled: boolean,
   ): Promise<SetSessionToolEnabledResult>;
+
+  /**
+   * Persists and applies this session's capability overrides (issue #1431):
+   * which MCP servers present their tools and which skills load. Skills
+   * relaunch a live session (the approval-mode drain); MCP applies through
+   * the live bridge. Never throws; the result names what persisted and what
+   * the apply returned.
+   */
+  setSessionCapabilityOverrides(
+    tabId: string,
+    overrides: { mcpServers: Record<string, boolean>; skills: Record<string, boolean> } | null,
+  ): Promise<SetSessionCapabilityOverridesResult>;
 
   rpcCommand(
     tabId: string,

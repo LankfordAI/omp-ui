@@ -101,6 +101,7 @@ const session: SessionSummary = {
  routine: null,
  pullRequests: [],
  autoSettleOnMerge: null,
+ capabilityOverrides: null,
  private: false,
  chat: false,
  askSource: null,

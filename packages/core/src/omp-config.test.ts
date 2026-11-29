@@ -6,6 +6,7 @@ import {
   formatModelRole,
   getOmpAgentDir,
   parseModelRole,
+  readLayeredConfigLists,
   readOmpAdvisorDefaults,
   readOmpModelRole,
 } from "./omp-config";
@@ -187,5 +188,91 @@ describe("readOmpModelRole", () => {
   it("returns null when the config binds none of the roles", () => {
     const env = agentDir("modelRoles:\n  default: a/default\n");
     expect(readOmpModelRole(tmpDir(), ["tiny", "commit", "smol"], env)).toBeNull();
+  });
+});
+
+describe("readLayeredConfigLists", () => {
+  /** Lays out an agent dir the way omp does, and returns the env pointing at it. */
+  function agentDir(config: string | null): NodeJS.ProcessEnv {
+    const root = tmpDir();
+    const agent = path.join(root, "agent");
+    fs.mkdirSync(agent, { recursive: true });
+    if (config !== null) fs.writeFileSync(path.join(agent, "config.yml"), config);
+    return { PI_CODING_AGENT_DIR: agent };
+  }
+
+  function projectLayer(project: string, config: string | null): string {
+    fs.mkdirSync(path.join(project, ".omp"), { recursive: true });
+    if (config !== null) fs.writeFileSync(path.join(project, ".omp", "config.yml"), config);
+    return project;
+  }
+
+  it("answers undefined for a key no layer names", () => {
+    const env = agentDir("other:\n  key: [a]\n");
+    const read = readLayeredConfigLists(tmpDir(), "skills", "ignoredSkills", env);
+    expect(read.anyError).toBe(false);
+    expect(read.layers).toEqual([{ value: undefined }]);
+  });
+
+  it("answers no layers when no config file exists at all", () => {
+    const env = agentDir(null);
+    const read = readLayeredConfigLists(tmpDir(), "skills", "ignoredSkills", env);
+    expect(read.anyError).toBe(false);
+    expect(read.layers).toEqual([]);
+  });
+
+  it("reads a flow-style list from the global layer", () => {
+    const env = agentDir("skills:\n  ignoredSkills: [\"a\", \"b glob\"]\n");
+    const read = readLayeredConfigLists(tmpDir(), "skills", "ignoredSkills", env);
+    expect(read.anyError).toBe(false);
+    expect(read.layers).toEqual([{ value: ["a", "b glob"] }]);
+  });
+
+  it("reads a block-style list and merges across layers, later winning per name", () => {
+    const env = agentDir("skills:\n  ignoredSkills:\n    - alpha\n    - beta\n");
+    const project = projectLayer(
+      tmpDir(),
+      "skills:\n  ignoredSkills:\n    - gamma\n",
+    );
+    const read = readLayeredConfigLists(project, "skills", "ignoredSkills", env);
+    expect(read.anyError).toBe(false);
+    expect(read.layers).toEqual([
+      { value: ["alpha", "beta"] },
+      { value: ["gamma"] },
+    ]);
+  });
+
+  it("reads an empty flow list as an empty array", () => {
+    const env = agentDir("skills:\n  ignoredSkills: []\n");
+    const read = readLayeredConfigLists(tmpDir(), "skills", "ignoredSkills", env);
+    expect(read.layers).toEqual([{ value: [] }]);
+  });
+
+  it("reports a non-list scalar at the key as an unreadable layer", () => {
+    const env = agentDir("skills:\n  ignoredSkills: just-a-string\n");
+    const read = readLayeredConfigLists(tmpDir(), "skills", "ignoredSkills", env);
+    expect(read.anyError).toBe(true);
+    expect(read.layers).toEqual([{ value: null }]);
+  });
+
+  it("reports an empty project-layer text as unreadable only when the key exists", () => {
+    // A config file that exists but does not parse as a list at the key is
+    // the fail-closed case; an absent file contributes nothing at all.
+    const env = agentDir(null);
+    const project = projectLayer(tmpDir(), "skills:\n  ignoredSkills: {broken\n");
+    const read = readLayeredConfigLists(project, "skills", "ignoredSkills", env);
+    expect(read.anyError).toBe(true);
+    expect(read.layers).toEqual([{ value: null }]);
+  });
+
+  it("distinguishes a per-layer mix of absent, list, and error", () => {
+    const env = agentDir("skills:\n  ignoredSkills:\n    - keep\n");
+    const project = projectLayer(tmpDir(), "skills:\n  ignoredSkills: [not-a-list\n");
+    const read = readLayeredConfigLists(project, "skills", "ignoredSkills", env);
+    expect(read.anyError).toBe(true);
+    expect(read.layers).toEqual([
+      { value: ["keep"] },
+      { value: null },
+    ]);
   });
 });

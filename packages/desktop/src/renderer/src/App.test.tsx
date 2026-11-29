@@ -172,6 +172,7 @@ const chatSummary = (): SessionSummary => ({
   routine: null,
   pullRequests: [],
   autoSettleOnMerge: null,
+  capabilityOverrides: null,
   private: false,
   chat: true,
   askSource: null,

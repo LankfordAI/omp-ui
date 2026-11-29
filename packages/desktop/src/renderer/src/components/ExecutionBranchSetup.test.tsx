@@ -169,6 +169,7 @@ function sessionRecord(tabId: string, title: string) {
  routine: null,
  pullRequests: [],
  autoSettleOnMerge: null,
+ capabilityOverrides: null,
  private: false,
     chat: false,
     askSource: null,

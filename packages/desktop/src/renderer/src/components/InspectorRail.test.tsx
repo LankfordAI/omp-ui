@@ -87,6 +87,7 @@ worktree: null,
  routine: null,
  pullRequests: [],
  autoSettleOnMerge: null,
+ capabilityOverrides: null,
  private: false,
  chat: false,
  askSource: null,
@@ -1788,6 +1789,7 @@ describe("Side questions pane (issue #775)", () => {
     magicKeywords: { status: "unavailable" as const, reason: "missing-api" as const },
     toolControl: "unsupported" as const,
     toolMutation: null,
+    overrideMutation: null,
   });
 
   beforeEach(() => backendMock.rpcSend.mockReset());

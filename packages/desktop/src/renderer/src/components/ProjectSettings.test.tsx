@@ -93,6 +93,7 @@ function liveSession(tabId: string): SessionSummary {
  routine: null,
  pullRequests: [],
  autoSettleOnMerge: null,
+ capabilityOverrides: null,
  private: false,
  chat: false,
  askSource: null,

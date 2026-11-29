@@ -142,6 +142,7 @@ function mount(voiceInputEnabled: boolean, ownerId: string | null = null): void 
         routine: null,
         pullRequests: [],
         autoSettleOnMerge: null,
+        capabilityOverrides: null,
         private: false,
         chat: false,
         askSource: null,

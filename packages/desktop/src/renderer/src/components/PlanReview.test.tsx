@@ -216,6 +216,7 @@ function sessionRecord(tabId: string, title: string) {
  routine: null,
  pullRequests: [],
  autoSettleOnMerge: null,
+ capabilityOverrides: null,
  private: false,
     chat: false,
     askSource: null,
@@ -1553,6 +1554,7 @@ describe("PlanReview model + orchestrate staging (issues #95, #96)", () => {
             },
             toolControl: "unsupported",
             toolMutation: null,
+            overrideMutation: null,
           },
         }),
       },
@@ -2671,7 +2673,7 @@ describe("PlanReview live voice tray", () => {
     skills: { status: "unavailable" as const, reason: "missing-api" as const },
     tools: { status: "unavailable" as const, reason: "missing-api" as const },
     magicKeywords: { status: "unavailable" as const, reason: "missing-api" as const },
-    toolControl: "unsupported" as const, toolMutation: null,
+    toolControl: "unsupported" as const, toolMutation: null, overrideMutation: null,
   });
   const live = (phase: "listening" | "muted" = "listening") => ({
     phase, levels: null, turns: [], ended: false, error: null, connectionId: "call:1",

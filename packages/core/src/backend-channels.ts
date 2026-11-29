@@ -103,7 +103,8 @@ import type { SubagentModelMap } from "./subagent-model";
 import type { KeybindingOverrides } from "./keybindings";
 import type { CouncilRosterView, CouncilWriteRequest } from "./council-config";
 import type { SessionCouncilStatus } from "./council-roster-snapshot";
-import type { SessionCapabilitiesResult, SetSessionToolEnabledResult } from "./capabilities";
+import type { SessionCapabilitiesResult, SetSessionToolEnabledResult, SetSessionCapabilityOverridesResult } from "./capabilities";
+import type { SessionCapabilityOverrides } from "./types";
 import type { CollabAccess, CollabTabSnapshot, CollabTabState } from "./collab";
 import type {
   BrowserPaneEnsureResult,
@@ -206,6 +207,7 @@ import {
   knowledgeHomeCodec,
   liveHistoryTurnCodec,
   lit,
+  capabilityOverridesCodec,
   mcpSetEnabledRequestCodec,
   nullable,
   num,
@@ -2030,6 +2032,20 @@ export const BACKEND_CHANNELS = {
       [tabId: string, processKey: string, sessionId: string | null, name: string, enabled: boolean],
       SetSessionToolEnabledResult
     >([str(), str(), nullable(str()), str(), bool()]),
+  },
+  /**
+   * Persists and applies a session's capability overrides (issue #1431):
+   * `overrides` REPLACES both members, null clears. Skills → registry +
+   * relaunch when live; MCP → registry + the live bridge verb, skipped when
+   * the relaunch replaces the process. Never rejects — the result reports
+   * what persisted and what the apply returned.
+   */
+  setSessionCapabilityOverrides: {
+    channel: "session:capability-overrides",
+    ...request<
+      [tabId: string, overrides: SessionCapabilityOverrides | null],
+      SetSessionCapabilityOverridesResult
+    >([str(), nullable(capabilityOverridesCodec)]),
   },
   /**
    * Project-relative file listing for the composer's @ picker;

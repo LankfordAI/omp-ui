@@ -2521,6 +2521,7 @@ describe("session capability roster (issue #374)", () => {
     magicKeywords: { status: "unavailable", reason: "missing-api" },
     toolControl: "available",
     toolMutation: null,
+    overrideMutation: null,
     tools,
   });
 
@@ -2657,6 +2658,7 @@ describe("session-local tool control (issue #379)", () => {
     magicKeywords: { status: "unavailable", reason: "missing-api" },
     toolControl: "available",
     toolMutation: null,
+    overrideMutation: null,
   });
   const withoutToolControl = (snapshot: CapabilitySnapshot): CapabilitySnapshot => ({
     ...snapshot,

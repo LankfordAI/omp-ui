@@ -89,6 +89,7 @@ import type {
   RemoteBind,
   RemoteInstanceInput,
   RemoteInstancePatch,
+  SessionCapabilityOverrides,
   SessionMode,
   SpawnRequest,
   ScopedCapabilityMutation,
@@ -502,6 +503,22 @@ export const mcpSetEnabledRequestCodec: ArgCodec<McpSetEnabledRequest> =
     name: str(),
     sourcePath: optional(str()),
     enabled: bool(),
+  });
+
+/** One string-keyed boolean map (a capability override member, issue #1431). */
+function booleanMapCodec(label: string): ArgCodec<Record<string, boolean>> {
+  return codec<Record<string, boolean>>(label, (value) => {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+    return Object.values(value as Record<string, unknown>).every(
+      (entry) => entry === true || entry === false,
+    );
+  });
+}
+
+export const capabilityOverridesCodec: ArgCodec<SessionCapabilityOverrides> =
+  objectOf<SessionCapabilityOverrides>({
+    mcpServers: booleanMapCodec("a string-keyed boolean map"),
+    skills: booleanMapCodec("a string-keyed boolean map"),
   });
 
 export const diagnosticsExportRequestCodec: ArgCodec<DiagnosticsExportRequest> =
