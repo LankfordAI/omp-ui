@@ -107,17 +107,14 @@ export const createUnreadSlice: StateCreator<UiStore, [], [], UnreadSlice> = (
   get,
   api,
 ) => {
-  /** The one clear-on-view hook (issue #1037): when a tab becomes the active
-   *  tab, its unseen replies are seen. Keyed on the activeTabId transition
+  /** The one clear-on-view hook (issue #1037, self-healing per #1438): a mark
+   *  on the active tab is cleared on every state commit, not only when the
+   *  tab becomes active — a stale mark (missed focus event, focus-state lag)
+   *  retires itself on the next frame the store lands. Keyed on the store
    *  rather than on callers so it covers every writer at once — including
    *  restoreSavedTabs and focusOn — without each needing its own clear. */
-  // Seeded null, not get().activeTabId: zustand has no state yet while the
-  // slice factories run, and a fresh store's activeTabId is null anyway.
-  let wasActive: string | null = null;
   api.subscribe((state) => {
     const active = state.activeTabId;
-    if (active === wasActive) return;
-    wasActive = active;
     if (active !== null && state.unread[active] !== undefined) get().clearUnread(active);
   });
 
@@ -170,16 +167,19 @@ export function unreadRaisePredicate(tabId: string, activeTabId: string | null):
 /**
  * The other half of returning-to-view (issue #1037): focus the window, or make
  * it visible, and the tab you land on is being looked at — clear its mark
- * ("I came back and was already looking at it"). Installed once from init();
- * returns the disposer. Guards missing DOM like every other renderer global
- * here (themes.ts).
+ * ("I came back and was already looking at it"). The event itself is the
+ * evidence the user came back (issue #1438): a genuine `focus` or
+ * `visibilitychange` fires only on that return, so the handler clears
+ * unconditionally instead of re-checking DOM flags whose sampled values can
+ * lag the event on Electron/Linux. Installed once from init(); returns the
+ * disposer. Guards missing DOM like every other renderer global here
+ * (themes.ts).
  */
 export function installUnreadViewListeners(
   get: () => Pick<UiStore, "activeTabId" | "clearUnread">,
 ): () => void {
   if (typeof window === "undefined" || typeof document === "undefined") return () => {};
   const clearViewed = (): void => {
-    if (!document.hasFocus() || document.hidden) return;
     const tabId = get().activeTabId;
     if (tabId !== null) get().clearUnread(tabId);
   };

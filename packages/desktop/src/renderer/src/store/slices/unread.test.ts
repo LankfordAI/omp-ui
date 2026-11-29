@@ -157,38 +157,58 @@ describe("unreadRaisePredicate (the #271 out-of-view gate)", () => {
 });
 
 describe("installUnreadViewListeners", () => {
-  it("clears the viewed tab's mark on window focus and on visibility return", () => {
-    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  it("clears the active tab's mark on window focus and on visibility return, and dispose stops it", () => {
+    // Spied, not state-asserted: the subscriber already retires any mark on
+    // the active tab, so the handler's call is the observable here.
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
     vi.spyOn(document, "hidden", "get").mockReturnValue(false);
     const s = makeStore();
-    const dispose = installUnreadViewListeners(s.getState);
-    // Active first: the activation itself clears, and later marks belong to
-    // the tab under view, which only the window events may clear.
     s.setState({ activeTabId: "a" });
-    s.getState().markUnread("a", "back");
+    const clearSpy = vi.spyOn(s.getState(), "clearUnread");
+    const dispose = installUnreadViewListeners(s.getState);
     window.dispatchEvent(new Event("focus"));
-    expect(s.getState().unread.a).toBeUndefined();
-    s.getState().markUnread("a", "back again");
     document.dispatchEvent(new Event("visibilitychange"));
-    expect(s.getState().unread.a).toBeUndefined();
+    expect(clearSpy).toHaveBeenCalledTimes(2);
+    expect(clearSpy).toHaveBeenCalledWith("a");
     dispose();
-    s.getState().markUnread("a", "after dispose");
     window.dispatchEvent(new Event("focus"));
-    expect(s.getState().unread.a).toBeDefined();
-    focus.mockRestore();
+    expect(clearSpy).toHaveBeenCalledTimes(2);
   });
 
-  it("leaves marks alone while the window is blurred", () => {
+  it("clears on a real focus event even while the DOM still reports blurred (#1438)", () => {
+    // The stale sample behind #1438: the DOM still says blurred when the
+    // event arrives. The event is the proof, so the handler must not gate
+    // on hasFocus — the old re-check would skip the clear entirely.
     vi.spyOn(document, "hasFocus").mockReturnValue(false);
     const s = makeStore();
-    const dispose = installUnreadViewListeners(s.getState);
     s.setState({ activeTabId: "a" });
-    // The setState above clears via the activeTabId hook; re-mark as a blurred
-    // window would receive it, then fire the focus event with hasFocus false.
-    s.getState().markUnread("a", "quiet");
+    const clearSpy = vi.spyOn(s.getState(), "clearUnread");
+    const dispose = installUnreadViewListeners(s.getState);
     window.dispatchEvent(new Event("focus"));
-    expect(s.getState().unread.a).toBeDefined();
+    expect(clearSpy).toHaveBeenCalledTimes(1);
     dispose();
+  });
+
+  it("a real visibilitychange clears even if hidden still reports true (#1438)", () => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    const s = makeStore();
+    s.setState({ activeTabId: "a" });
+    const clearSpy = vi.spyOn(s.getState(), "clearUnread");
+    const dispose = installUnreadViewListeners(s.getState);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    dispose();
+  });
+
+  it("a mark on the already-active tab clears on the next state commit (#1438)", () => {
+    const s = makeStore();
+    s.setState({ activeTabId: "a" });
+    s.getState().markUnread("a", "stale sample");
+    // The subscriber runs on every commit, so the marking commit itself
+    // retires the mark: on the tab under view, viewed ⇒ cleared.
+    expect(s.getState().unread.a).toBeUndefined();
+    s.setState({});
+    expect(s.getState().unread.a).toBeUndefined();
   });
 });
 
