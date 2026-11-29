@@ -365,6 +365,10 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       "compaction.thresholdPercent",
       "compaction.thresholdTokens",
       "compaction.reserveTokens",
+      // omp 19.3 (issue #1417): output token budget for regular compaction
+      // summaries, replacing min(0.8 × reserve, 16384); turn-prefix and
+      // remote summaries are unaffected. Plain number row.
+      "compaction.summaryMaxTokens",
       // omp 18.11 (issue #871): pre-walks the context before the first turn.
       "prewalk.enabled",
       // omp 19.2 (issue #1338): auto-prewalk vocabulary. prewalk.auto is an
@@ -420,6 +424,15 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       "hideThinkingBlock",
       "git.enabled",
       "colorBlindMode",
+      // omp 19.3 (issue #1417): replaces the retired display.hideToolActivity
+      // enum detailed|concise|hidden; options ride in via parseEnumOptions.
+      "display.toolActivity",
+      // omp 19.3 (issue #1417): hide the URL printed after a named Markdown
+      // link when the label is an OSC 8 hyperlink. Plain boolean row.
+      "tui.showLinkUrl",
+      // omp 19.3 (issue #1417): opt-in fullscreen TUI (enum inline|fullscreen,
+      // options ride in via parseEnumOptions); applies live.
+      "tui.screen",
     ],
   },
   {
@@ -478,6 +491,15 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       "computer.takeover",
       "find.verifyModel",
       "find.hitThreshold",
+      // omp 19.3 (issue #1417): per-call deadline of one find invocation in
+      // ms (1000–600000, default 20000); expiry returns the hits verified so
+      // far. Plain number row.
+      "find.timeoutMs",
+      // omp 19.3 (issue #1417): how long wait blocks on the agent's own
+      // background jobs with nothing new — `ladder` (default), a duration
+      // such as `90s`, or `none` (only a finished job, message, or interrupt
+      // ends it). Enum-style options ride in via parseEnumOptions.
+      "wait.idleTimeout",
     ],
   },
   {
@@ -555,6 +577,26 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
     ],
   },
   GIT_SETTING_GROUP,
+  {
+    // omp 19.3 (issue #1417): notices and notifications omp turned off by
+    // default. tools.commandNotices restores the tool-mount notice the
+    // 19.3 tool-commands rename silenced; startup.modelScopeNotice lists the
+    // models Ctrl+P cycles through when --models scopes them; completion.notify
+    // (enum on|off, default on) covers turn-finish and plan-ready pings.
+    // Plain rows; enum options ride in via parseEnumOptions.
+    title: "Notices",
+    keys: ["tools.commandNotices", "startup.modelScopeNotice", "completion.notify"],
+  },
+  {
+    // omp 19.3 (issue #1417) misc additions. images.questionRouting (enum
+    // auto|active) keeps image questions on the active model; options ride in
+    // via parseEnumOptions. codexResets.expirySalvage (default true) spends
+    // expiring Codex resets early; off is exhaustion-only policy and forfeits
+    // remaining headroom. git.childRepoDiscovery (default true) adopts a lone
+    // direct-child checkout when cwd is outside any repository.
+    title: "Misc",
+    keys: ["images.questionRouting", "codexResets.expirySalvage", "git.childRepoDiscovery"],
+  },
 ];
 export const OMP_SETTING_KEYS: readonly string[] = [
   ...OMP_SETTING_GROUPS.flatMap((group) => group.keys),

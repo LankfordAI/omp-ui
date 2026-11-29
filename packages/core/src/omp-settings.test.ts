@@ -20,6 +20,7 @@ import {
   pristineEnvironment,
   type OmpConfigRunner,
 } from "./omp-settings";
+import type { OmpSettingValue } from "./types";
 import {
   AGENT_PREWALK_AUTO_KEY,
   COMPACTION_MODEL_THRESHOLD_SETTING_GROUP,
@@ -1063,6 +1064,40 @@ describe("writeOmpSetting", () => {
       ["config", "set", "prewalk.auto", "escalate", "--json"],
       ["config", "set", "prewalk.autoTarget", "@initial", "--json"],
     ]);
+  });
+
+  it("admits the omp 19.3 keys to the write boundary (#1418)", async () => {
+    const calls: string[][] = [];
+    const run = async (args: readonly string[]): Promise<string> => {
+      calls.push([...args]);
+      return "";
+    };
+    const writes: Array<[string, OmpSettingValue]> = [
+      ["compaction.summaryMaxTokens", 12000],
+      ["find.timeoutMs", 60000],
+      ["wait.idleTimeout", "none"],
+      ["images.questionRouting", "active"],
+      ["codexResets.expirySalvage", false],
+      ["git.childRepoDiscovery", false],
+      ["display.toolActivity", "concise"],
+      ["tools.commandNotices", true],
+      ["startup.modelScopeNotice", true],
+      ["completion.notify", "off"],
+      ["tui.showLinkUrl", false],
+      ["tui.screen", "fullscreen"],
+    ];
+    for (const [key, value] of writes) {
+      await writeOmpSetting({ ompPath: OMP, key, value }, run);
+    }
+    expect(calls).toEqual(
+      writes.map(([key, value]) => [
+        "config",
+        "set",
+        key,
+        typeof value === "string" ? value : String(value),
+        "--json",
+      ]),
+    );
   });
 
   it("admits both composer prediction keys to the write boundary (#1030)", async () => {
