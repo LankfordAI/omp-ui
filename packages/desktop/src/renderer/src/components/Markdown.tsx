@@ -17,8 +17,16 @@ import { parseObsidianNoteUri, type ObsidianNoteTarget } from "@omp-ui/core/vaul
 import { parseRoutineFocusUri } from "@omp-ui/core/routine";
 import { useRoutineFocus } from "./MarkdownRoutineContext";
 import { useTabMachine } from "./MarkdownMachineContext";
+import { useMarkdownFileLink } from "./MarkdownFileLinkContext";
 import { useTabPainting } from "./TabPaintingContext";
 import { cn } from "../lib/cn";
+import {
+  formatLineRangeSuffix,
+  parseFileLinkHref,
+  resolveInlineFileRef,
+  type FileLinkTarget,
+} from "../lib/file-links";
+import { FileIcon } from "./FileIcon";
 import { HIGHLIGHT_CHAR_CAP, useHighlightTokens } from "../lib/highlight";
 import { useDiagramSvg } from "../lib/diagram";
 import { svgImageSrc } from "../lib/svg-block";
@@ -250,11 +258,79 @@ function OpenRoutineLink({ id, children }: { id: string; children: ReactNode }) 
   );
 }
 
+/**
+ * An inline clickable project file link (#1436), styled like Antigravity's
+ * file links: file-type icon + iris text opening the tab's built-in Editor
+ * pane at the referenced file and optional line/range. Carries no `href`
+ * attribute (renderer never navigates, #101).
+ */
+export function OpenFileLink({
+  target,
+  onOpen,
+  children,
+}: {
+  target: FileLinkTarget;
+  onOpen: (target: FileLinkTarget) => void;
+  children: ReactNode;
+}) {
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  const lineSuffix = formatLineRangeSuffix(target.line, target.endLine);
+  const fullTarget = `${target.path}${lineSuffix}`;
+  const openMenu = (e: ReactMouseEvent): void => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (menuAt !== null) {
+      setMenuAt(null);
+      return;
+    }
+    setMenuAt({ x: e.clientX, y: e.clientY });
+  };
+  const copyPath = (): void => {
+    if (typeof navigator.clipboard?.writeText === "function")
+      void navigator.clipboard.writeText(fullTarget).catch(() => copyFallback(fullTarget));
+    else copyFallback(fullTarget);
+  };
+  return (
+    <>
+      <a
+        role="link"
+        tabIndex={0}
+        data-file-link={target.path}
+        title={`Open ${fullTarget} in editor`}
+        onClick={(e) => {
+          e.preventDefault();
+          onOpen(target);
+        }}
+        onContextMenu={openMenu}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onOpen(target);
+          }
+        }}
+        className="inline-flex cursor-pointer items-center gap-1 align-baseline font-mono text-[0.92em] text-iris decoration-iris-dim underline-offset-2 transition-colors hover:underline hover:decoration-iris"
+      >
+        <FileIcon path={target.path} className="size-3.5 shrink-0 translate-y-[0.06em]" />
+        <span className="break-all">{children}</span>
+      </a>
+      {menuAt !== null && (
+        <LinkContextMenu
+          x={menuAt.x}
+          y={menuAt.y}
+          onCopy={copyPath}
+          onClose={() => setMenuAt(null)}
+        />
+      )}
+    </>
+  );
+}
+
 function Spans({
   spans,
   streaming = false,
   keepStream = false,
   animateInitial = false,
+  inLink = false,
 }: {
   spans: MdSpan[];
   /** True only on the actively streaming tail block (#1426). */
@@ -263,8 +339,11 @@ function Spans({
   keepStream?: boolean;
   /** Fade in spans present on mount when this block itself appeared mid-stream. */
   animateInitial?: boolean;
+  /** True while rendering children of a link so nested code spans never double-link. */
+  inLink?: boolean;
 }) {
   const renderObsidianLink = useContext(ObsidianNoteLinkContext);
+  const fileLinkCtx = useMarkdownFileLink();
   const [initialCount] = useState(() => (animateInitial ? 0 : spans.length));
   const lastIndex = spans.length - 1;
   return (
@@ -290,7 +369,30 @@ function Spans({
                 INF
               </span>
             );
-          case "code":
+          case "code": {
+            const codeContent = keepStream ? (
+              <StreamText
+                text={span.text}
+                active={streaming && (tailSpan || freshSpan)}
+                animateInitial={freshSpan}
+              />
+            ) : (
+              span.text
+            );
+            if (!inLink && fileLinkCtx !== null) {
+              const resolved = resolveInlineFileRef(
+                span.text,
+                fileLinkCtx.sessionFiles,
+                fileLinkCtx.projectCwd,
+              );
+              if (resolved !== null) {
+                return (
+                  <OpenFileLink key={i} target={resolved} onOpen={fileLinkCtx.openFile}>
+                    {codeContent}
+                  </OpenFileLink>
+                );
+              }
+            }
             return (
               // bg-overlay is white-on-white against Light's raised/overlay
               // planes — the chip vanished (round-1 judge). bg-hover is the
@@ -302,17 +404,10 @@ function Spans({
                 key={i}
                 className="rounded bg-hover px-1.5 font-mono text-sm text-ink"
               >
-                {keepStream ? (
-                  <StreamText
-                    text={span.text}
-                    active={streaming && (tailSpan || freshSpan)}
-                    animateInitial={freshSpan}
-                  />
-                ) : (
-                  span.text
-                )}
+                {codeContent}
               </code>
             );
+          }
           case "math":
             return (
               <span key={i} className={freshSpan ? "animate-stream-chunk" : undefined}>
@@ -327,6 +422,7 @@ function Spans({
                   streaming={streaming && (tailSpan || freshSpan)}
                   keepStream={keepStream}
                   animateInitial={freshSpan}
+                  inLink={inLink}
                 />
               </strong>
             );
@@ -338,6 +434,7 @@ function Spans({
                   streaming={streaming && (tailSpan || freshSpan)}
                   keepStream={keepStream}
                   animateInitial={freshSpan}
+                  inLink={inLink}
                 />
               </em>
             );
@@ -348,6 +445,7 @@ function Spans({
                 streaming={streaming && (tailSpan || freshSpan)}
                 keepStream={keepStream}
                 animateInitial={freshSpan}
+                inLink
               />
             );
             if (isSafeHref(span.href)) {
@@ -368,6 +466,20 @@ function Spans({
                   {inner}
                 </OpenRoutineLink>
               );
+            }
+            if (fileLinkCtx !== null) {
+              const fileTarget = parseFileLinkHref(
+                span.href,
+                fileLinkCtx.projectCwd,
+                fileLinkCtx.sessionFiles,
+              );
+              if (fileTarget !== null) {
+                return (
+                  <OpenFileLink key={i} target={fileTarget} onOpen={fileLinkCtx.openFile}>
+                    {inner}
+                  </OpenFileLink>
+                );
+              }
             }
             // Rejected and unscoped destinations stay plain, without a tooltip.
             return <span key={i}>{inner}</span>;

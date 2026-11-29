@@ -51,6 +51,8 @@ import {
   readOmpAdvisorDefaults,
   readOmpModelRole,
   readProjectConfigMap,
+  readProjectFile,
+  writeProjectFile,
   reclaimCheckouts,
   renderSessionSummary,
   resolveCouncilRoster,
@@ -1007,6 +1009,19 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     [CH.listProjectFiles]: (projectCwd: string) => {
       registeredSessionCwd(projectCwd);
       return listProjectFiles(projectCwd);
+    },
+    [CH.readProjectFile]: (projectCwd: string, filePath: string) => {
+      registeredSessionCwd(projectCwd);
+      return readProjectFile(projectCwd, filePath);
+    },
+    [CH.writeProjectFile]: (
+      projectCwd: string,
+      filePath: string,
+      content: string,
+      expectedMtimeMs?: number | null,
+    ) => {
+      registeredSessionCwd(projectCwd);
+      return writeProjectFile(projectCwd, filePath, content, expectedMtimeMs);
     },
     [CH.resolveFileMentions]: (projectCwd: string, message: string) => {
       registeredSessionCwd(projectCwd);

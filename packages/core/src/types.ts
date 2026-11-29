@@ -984,6 +984,31 @@ export interface BranchFileLines {
   totalLines: number;
 }
 
+/** Confined UTF-8 file read result for the built-in Editor pane (#1437). */
+export type ProjectFileReadResult =
+  | {
+      ok: true;
+      /** Display path relative to the session cwd (or enclosing git root), POSIX-normalized. */
+      path: string;
+      /** Resolved real absolute path on the owning host. */
+      absPath: string;
+      content: string;
+      mtimeMs: number;
+      size: number;
+    }
+  | { ok: false; reason: "outside" | "not-found" | "not-file" }
+  | { ok: false; reason: "binary"; size: number }
+  | { ok: false; reason: "too-large"; size: number; maxBytes: number }
+  | { ok: false; reason: "read-error"; message: string };
+
+/** Confined UTF-8 file write result for the built-in Editor pane (#1437). */
+export type ProjectFileWriteResult =
+  | { ok: true; mtimeMs: number; size: number }
+  | { ok: false; reason: "outside" | "not-found" | "not-file" }
+  | { ok: false; reason: "too-large"; maxBytes: number }
+  | { ok: false; reason: "conflict"; mtimeMs: number }
+  | { ok: false; reason: "write-error"; message: string };
+
 /**
  * Controls whether listBranches may refresh the current branch's configured
  * remote before reading its divergence.

@@ -20,8 +20,11 @@ import { toolIntentLabel } from "@omp-ui/core/tool-intent-label";
 import { useStore } from "../store";
 import { RawOutputViewer } from "./RawOutputViewer";
 import { DiffViewer, OpChip } from "./DiffViewer";
+import { FileIcon } from "./FileIcon";
 import { openImageViewer } from "./ImageViewer";
 import { linkify, Markdown } from "./Markdown";
+import { useMarkdownFileLink } from "./MarkdownFileLinkContext";
+import { parseFileLinkHref } from "../lib/file-links";
 import { Chip, Chevron, Collapsible, Disclosure, Label, Panel, ProgressSweep, type Tone } from "./ui";
 
 /** Result blocks longer than this collapse; a done card with one also starts closed. */
@@ -355,7 +358,43 @@ function IncrementalCodeSlab({
 }
 
 export function PathChip({ value }: { value: string }) {
+  const fileLinkCtx = useMarkdownFileLink();
+  const target =
+    fileLinkCtx !== null
+      ? parseFileLinkHref(value, fileLinkCtx.projectCwd, fileLinkCtx.sessionFiles)
+      : null;
   const cut = value.lastIndexOf("/") + 1;
+
+  if (target !== null && fileLinkCtx !== null) {
+    return (
+      <span
+        role="link"
+        tabIndex={0}
+        title={`Open ${target.path} in editor`}
+        data-selectable
+        data-path-chip-link={target.path}
+        onClick={(e) => {
+          e.stopPropagation();
+          fileLinkCtx.openFile(target);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            e.stopPropagation();
+            fileLinkCtx.openFile(target);
+          }
+        }}
+        className="flex min-w-0 cursor-pointer items-center gap-1 rounded bg-sunken px-1.5 py-0.5 font-mono text-xs transition-colors hover:bg-hover"
+      >
+        <FileIcon path={target.path} className="size-3 shrink-0" />
+        <span className="truncate text-ink-faint">{value.slice(0, cut)}</span>
+        <span className="max-w-full shrink-0 truncate text-iris hover:underline">
+          {value.slice(cut)}
+        </span>
+      </span>
+    );
+  }
+
   return (
     <span
       title={value}

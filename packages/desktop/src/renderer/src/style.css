@@ -770,6 +770,63 @@
   white-space: pre;
 }
 
+/* Built-in CodeMirror 6 Editor pane (#1437). Scoped under .code-editor-surface
+ * so it never collides with .composer-editor rules above. */
+.code-editor-surface .cm-editor {
+  height: 100%;
+  background: transparent;
+  color: var(--color-ink);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.code-editor-surface .cm-editor.cm-focused {
+  outline: none;
+}
+.code-editor-surface .cm-scroller {
+  overflow: auto;
+  font-family: inherit;
+  line-height: inherit;
+}
+.code-editor-surface .cm-gutters {
+  background: color-mix(in srgb, var(--color-sunken) 92%, var(--color-surface));
+  color: var(--color-ink-faint);
+  border-right: 1px solid var(--color-line-soft);
+  user-select: none;
+}
+.code-editor-surface .cm-lineNumbers .cm-gutterElement {
+  padding: 0 10px 0 12px;
+  min-width: 3.1em;
+  font-variant-numeric: tabular-nums;
+}
+.code-editor-surface .cm-activeLineGutter {
+  background: color-mix(in srgb, var(--color-hover) 65%, transparent);
+  color: var(--color-ink-mid);
+}
+.code-editor-surface .cm-activeLine {
+  background: color-mix(in srgb, var(--color-hover) 45%, transparent);
+}
+.code-editor-surface .cm-content {
+  padding: 8px 0 32px;
+  caret-color: var(--color-ink);
+}
+.code-editor-surface .cm-line {
+  padding: 0 12px;
+}
+.code-editor-surface .cm-cursor,
+.code-editor-surface .cm-dropCursor {
+  border-left-color: var(--color-ink);
+}
+.code-editor-surface .cm-selectionBackground,
+.code-editor-surface.cm-focused .cm-selectionBackground,
+.code-editor-surface .cm-content ::selection {
+  background: color-mix(in srgb, var(--color-iris-dim) 45%, transparent);
+}
+.code-editor-surface .code-editor-jump-line {
+  background: color-mix(in srgb, var(--color-iris) 16%, transparent);
+  box-shadow: inset 2px 0 0 var(--color-iris);
+}
+
 /* The composer card's own frost (round-4 owner directive): same fill channel
  * as `glass-surface` at the composer alpha, with a dedicated moderate blur so
  * code lines and paragraphs behind the card read as soft texture — visible

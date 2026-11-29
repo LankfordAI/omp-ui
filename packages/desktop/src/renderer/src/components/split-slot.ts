@@ -23,18 +23,23 @@ export function useSplitSlot(tabId: string | null): SplitSlot | null {
     if (device?.open === true) return device.fullscreen ? null : "devicePane";
     const diff = rpc?.diffPane;
     if (diff?.open === true) return diff.fullscreen ? null : "diffPane";
+    const editor = rpc?.editorPane;
+    if (editor?.open === true) return editor.fullscreen ? null : "editorPane";
     return null;
   });
   const browserPaneWidth = useStore((s) => s.browserPaneWidth);
   const devicePaneWidth = useStore((s) => s.devicePaneWidth);
   const diffPaneWidth = useStore((s) => s.diffPaneWidth);
+  const editorPaneWidth = useStore((s) => s.editorPaneWidth);
   if (compact || kind === null) return null;
   const width =
     kind === "browserPane"
       ? browserPaneWidth
       : kind === "devicePane"
         ? devicePaneWidth
-        : diffPaneWidth;
+        : kind === "diffPane"
+          ? diffPaneWidth
+          : editorPaneWidth;
   return { kind, width };
 }
 

@@ -45,6 +45,7 @@ export function createDiffPaneSlice(set: SetState, get: GetState): DiffPaneSlice
     if (tab === undefined) return;
     if (tab.browserPane.open) get().closeBrowserPane(tabId);
     if (tab.devicePane.open) get().closeDevicePane(tabId);
+    if (tab.editorPane.open) get().closeEditorPane(tabId);
     const current = tab.diffPane;
     const nextScope: DiffPaneScope = opts?.scope ?? current.scope;
     const nextAnchor = opts?.anchorId !== undefined ? opts.anchorId : current.anchorId;

@@ -71,6 +71,8 @@ import {
   sweepOrphanChatDirs,
   isInChatsRoot,
   listProjectFiles,
+  readProjectFile,
+  writeProjectFile,
   resolveFileMentions,
   resolveMcpServers,
   resolveProjectPath,
@@ -2094,6 +2096,19 @@ export class MainBackend {
         [CH.listProjectFiles]: (projectCwd: string) => {
           this.registeredSessionCwd(projectCwd);
           return listProjectFiles(projectCwd);
+        },
+        [CH.readProjectFile]: (projectCwd: string, filePath: string) => {
+          this.registeredSessionCwd(projectCwd);
+          return readProjectFile(projectCwd, filePath);
+        },
+        [CH.writeProjectFile]: (
+          projectCwd: string,
+          filePath: string,
+          content: string,
+          expectedMtimeMs?: number | null,
+        ) => {
+          this.registeredSessionCwd(projectCwd);
+          return writeProjectFile(projectCwd, filePath, content, expectedMtimeMs);
         },
         [CH.resolveFileMentions]: (projectCwd: string, message: string) => {
           this.registeredSessionCwd(projectCwd);

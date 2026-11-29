@@ -14,6 +14,9 @@ export const DEVICE_PANE_MAX_WIDTH = 900;
 export const DIFF_PANE_DEFAULT_WIDTH = 680;
 export const DIFF_PANE_MIN_WIDTH = 400;
 export const DIFF_PANE_MAX_WIDTH = 1600;
+export const EDITOR_PANE_DEFAULT_WIDTH = 640;
+export const EDITOR_PANE_MIN_WIDTH = 360;
+export const EDITOR_PANE_MAX_WIDTH = 1600;
 export const MAIN_CONTENT_MIN_WIDTH = 320;
 /**
  * The desktop transcript floor while no split pane shares the column
@@ -29,10 +32,10 @@ export const PANEL_KEYBOARD_STEP = 16;
 /** The inspector rail's panes; InspectorRail groups them (Work, Review, Ask, Info). */
 export type RailTab = "todos" | "agents" | "jobs" | "session" | "plans" | "diffs" | "btw";
 
-export type DesktopPanel = "sidebar" | "inspector" | "browserPane" | "devicePane" | "diffPane";
+export type DesktopPanel = "sidebar" | "inspector" | "browserPane" | "devicePane" | "diffPane" | "editorPane";
 
 /** The panes that can take the split column beside the transcript. */
-export type SplitKind = "browserPane" | "devicePane" | "diffPane";
+export type SplitKind = "browserPane" | "devicePane" | "diffPane" | "editorPane";
 
 /** The pane occupying the split column, at its stored width preference. */
 export interface SplitSlot {
@@ -65,6 +68,11 @@ const PANEL_BOUNDS = {
     defaultWidth: DIFF_PANE_DEFAULT_WIDTH,
     min: DIFF_PANE_MIN_WIDTH,
     max: DIFF_PANE_MAX_WIDTH,
+  },
+  editorPane: {
+    defaultWidth: EDITOR_PANE_DEFAULT_WIDTH,
+    min: EDITOR_PANE_MIN_WIDTH,
+    max: EDITOR_PANE_MAX_WIDTH,
   },
 } as const;
 

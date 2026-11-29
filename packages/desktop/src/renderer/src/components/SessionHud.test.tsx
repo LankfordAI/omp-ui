@@ -771,6 +771,7 @@ describe("SessionHud title menu (issue #941)", () => {
       "Browser pane",
       "Device pane",
       "Diff pane",
+      "Editor pane",
       "Fork into a new tab",
       "Session tree",
       "New session here",

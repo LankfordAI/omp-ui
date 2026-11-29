@@ -22,6 +22,7 @@ import { SessionHud } from "./SessionHud";
 import { SubagentView } from "./SubagentView";
 import { linkify } from "./Markdown";
 import { MarkdownMachineProvider } from "./MarkdownMachineProvider";
+import { MarkdownFileLinkProvider } from "./MarkdownFileLinkProvider";
 import { MarkdownVaultProvider } from "./MarkdownVaultProvider";
 import { RoutineFocusProvider } from "./RoutineFocusProvider";
 import { TabPaintingContext } from "./TabPaintingContext";
@@ -35,6 +36,8 @@ import { DevicePane } from "./device-pane/DevicePane";
 import { DevicePaneSplit } from "./device-pane/DevicePaneSplit";
 import { DiffPane } from "./diff-pane/DiffPane";
 import { DiffPaneSplit } from "./diff-pane/DiffPaneSplit";
+import { EditorPane } from "./editor-pane/EditorPane";
+import { EditorPaneSplit } from "./editor-pane/EditorPaneSplit";
 import { useDesktopPanelWidths } from "./split-slot";
 
 const NO_ITEMS: never[] = [];
@@ -290,10 +293,15 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
   const diffPane = rpc?.diffPane;
   const diffColumn =
     diffPane?.open === true && (diffPane.fullscreen || !resolved.splitFits) && !compact;
+  // The built-in editor pane (#1437) shares the same split slot and three postures.
+  const editorPane = rpc?.editorPane;
+  const editorColumn =
+    editorPane?.open === true && (editorPane.fullscreen || !resolved.splitFits) && !compact;
   const surface = useStore((s) => s.compactSurface);
   const closeBrowserPane = useStore((s) => s.closeBrowserPane);
   const closeDevicePane = useStore((s) => s.closeDevicePane);
   const closeDiffPane = useStore((s) => s.closeDiffPane);
+  const closeEditorPane = useStore((s) => s.closeEditorPane);
   const projectCwd = useStore((s) => findRecord(s.state, tabId)?.projectCwd);
   const chat = useStore((s) => findRecord(s.state, tabId)?.chat === true);
   // A held prompt (issue #986) is a prompt: the transcript shows its card.
@@ -562,7 +570,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                     execution destination survives reopening the same gate. */}
                 {active && rpc?.planReview != null && <PlanReview tabId={tabId} fill dictationActive={dictationActive} />}
                 {(!planReviewOpen || !active) &&
-                  (paneColumn || deviceColumn || diffColumn ? (
+                  (paneColumn || deviceColumn || diffColumn || editorColumn ? (
                     /* The subagent view above already owns the column, so this
                        is the main transcript slot: the page sits above the
                        composer, never under its glass (#527) — the column view
@@ -575,8 +583,10 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                         <BrowserPane tabId={tabId} posture="column" />
                       ) : deviceColumn ? (
                         <DevicePane tabId={tabId} placement="column" />
-                      ) : (
+                      ) : diffColumn ? (
                         <DiffPane tabId={tabId} posture="column" />
+                      ) : (
+                        <EditorPane tabId={tabId} posture="column" />
                       )}
                     </div>
                   ) : centered ? (
@@ -661,6 +671,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
           {pane?.open === true && !paneColumn && !compact && <BrowserPaneSplit tabId={tabId} />}
           {device?.open === true && !deviceColumn && !compact && <DevicePaneSplit tabId={tabId} />}
           {diffPane?.open === true && !diffColumn && !compact && <DiffPaneSplit tabId={tabId} />}
+          {editorPane?.open === true && !editorColumn && !compact && <EditorPaneSplit tabId={tabId} />}
           <InspectorRail tabId={tabId} active={active} />
         </div>
         <ConsoleDrawer tabId={tabId} />
@@ -697,6 +708,18 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
           >
             <div className="flex h-[75dvh] flex-col">
               <DiffPane tabId={tabId} posture="sheet" />
+            </div>
+          </Sheet>
+        )}
+        {compact && active && (
+          <Sheet
+            open={surface === "editor-pane"}
+            placement="bottom"
+            label="editor pane"
+            onClose={() => closeEditorPane(tabId)}
+          >
+            <div className="flex h-[75dvh] flex-col">
+              <EditorPane tabId={tabId} posture="sheet" />
             </div>
           </Sheet>
         )}
@@ -750,9 +773,11 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
   return (
     <TabPaintingContext.Provider value={active}>
       <MarkdownMachineProvider tabId={tabId}>
-        <MarkdownVaultProvider tabId={tabId}>
-          <RoutineFocusProvider tabId={tabId}>{content}</RoutineFocusProvider>
-        </MarkdownVaultProvider>
+        <MarkdownFileLinkProvider tabId={tabId}>
+          <MarkdownVaultProvider tabId={tabId}>
+            <RoutineFocusProvider tabId={tabId}>{content}</RoutineFocusProvider>
+          </MarkdownVaultProvider>
+        </MarkdownFileLinkProvider>
       </MarkdownMachineProvider>
     </TabPaintingContext.Provider>
   );

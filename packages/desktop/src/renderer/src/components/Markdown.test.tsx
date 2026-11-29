@@ -4,6 +4,8 @@ import type { DiagramRenderer } from "../lib/plan-diagrams";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { linkify, Markdown, ObsidianNoteLinkContext } from "./Markdown";
+import { MarkdownFileLinkContext } from "./MarkdownFileLinkContext";
+import { collectSessionFiles } from "../lib/file-links";
 import { TabMachineContext } from "./MarkdownMachineContext";
 import { RoutineFocusContext } from "./MarkdownRoutineContext";
 import { obsidianReplyLink, type ObsidianNoteTarget } from "@omp-ui/core/vault-shared";
@@ -1089,5 +1091,92 @@ describe("Markdown routine review links (ADR-0100 amendment)", () => {
     expect(el.textContent).toBe("Review");
     expect(el.querySelector("a")).toBeNull();
     act(() => root.unmount());
+  });
+});
+
+describe("Markdown file links (#1436)", () => {
+  function scoped(text: string) {
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    const openFile = vi.fn();
+    const sessionFiles = collectSessionFiles(
+      [
+        {
+          kind: "tool",
+          id: "t1",
+          toolCallId: "t1",
+          name: "edit",
+          args: { path: "packages/desktop/src/DiffViewer.tsx" },
+          path: "packages/desktop/src/DiffViewer.tsx",
+          status: "done",
+        },
+      ],
+      "/repo",
+    );
+    act(() =>
+      root.render(
+        <MarkdownFileLinkContext.Provider
+          value={{ projectCwd: "/repo", sessionFiles, openFile }}
+        >
+          <Markdown text={text} />
+        </MarkdownFileLinkContext.Provider>,
+      ),
+    );
+    return { el, root, openFile };
+  }
+
+  it("renders explicit file:// and relative markdown links with icons and opens the target line range", () => {
+    const { el, root, openFile } = scoped(
+      "Updated [DiffViewer.tsx](file:///repo/packages/desktop/src/DiffViewer.tsx#L10-L24) and [types.ts](packages/core/src/types.ts#L5).",
+    );
+    const links = Array.from(el.querySelectorAll('a[data-file-link]'));
+    expect(links).toHaveLength(2);
+    expect(links[0]!.getAttribute("href")).toBeNull();
+    expect(links[0]!.textContent).toContain("DiffViewer.tsx");
+    expect(links[0]!.querySelector("img, svg")).not.toBeNull();
+
+    act(() => {
+      links[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(openFile).toHaveBeenCalledWith({
+      path: "packages/desktop/src/DiffViewer.tsx",
+      line: 10,
+      endLine: 24,
+    });
+
+    act(() => {
+      links[1]!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(openFile).toHaveBeenCalledWith({
+      path: "packages/core/src/types.ts",
+      line: 5,
+    });
+
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it("auto-links session-touched inline code file mentions while leaving non-file code as <code>", () => {
+    const { el, root, openFile } = scoped(
+      "Fixed `DiffViewer.tsx:42` by removing `shrink-0` and running `npm run lint`.",
+    );
+    const links = Array.from(el.querySelectorAll('a[data-file-link]'));
+    expect(links).toHaveLength(1);
+    expect(links[0]!.textContent).toContain("DiffViewer.tsx:42");
+
+    const codes = Array.from(el.querySelectorAll("code")).map((c) => c.textContent);
+    expect(codes).toEqual(["shrink-0", "npm run lint"]);
+
+    act(() => {
+      links[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(openFile).toHaveBeenCalledWith({
+      path: "packages/desktop/src/DiffViewer.tsx",
+      line: 42,
+    });
+
+    act(() => root.unmount());
+    el.remove();
   });
 });

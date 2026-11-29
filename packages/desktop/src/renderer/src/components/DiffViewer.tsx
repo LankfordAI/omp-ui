@@ -536,6 +536,8 @@ export interface DiffViewerProps {
   /** Optional viewed state synced with the Diff pane file list (#1430). */
   viewed?: boolean;
   onViewedChange?: (viewed: boolean) => void;
+  /** Opens this file in the tab's built-in Editor pane (#1437). */
+  onOpenFile?: () => void;
   /** Review-pane single-row sticky header posture (#1430). */
   headerVariant?: "default" | "review";
   /** Stick the file header to the top of its scroll container while open. */
@@ -554,6 +556,7 @@ export function DiffViewer(props: DiffViewerProps) {
     onAddComment,
     viewed,
     onViewedChange,
+    onOpenFile,
     headerVariant = "default",
     stickyHeader = false,
   } = props;
@@ -731,6 +734,16 @@ export function DiffViewer(props: DiffViewerProps) {
           )}
           <div className="flex shrink-0 items-center gap-1.5">
             {hunkControl}
+            {onOpenFile !== undefined && (
+              <button
+                type="button"
+                onClick={onOpenFile}
+                title="Open file in editor"
+                className="rounded-md border border-line bg-raised px-2 py-0.5 text-[11px] font-medium text-ink-dim transition-colors hover:border-line-strong hover:text-ink"
+              >
+                Edit
+              </button>
+            )}
             {(props.patch !== undefined || expandable) && <CopyButton text={patch} label="Copy" />}
             {viewedControl}
           </div>

@@ -11,6 +11,8 @@ import type {
   BackendState,
   BranchDiff,
   BranchFileLines,
+  ProjectFileReadResult,
+  ProjectFileWriteResult,
   BranchList,
   BranchListOptions,
   CheckoutReservationResult,
@@ -2036,6 +2038,25 @@ export const BACKEND_CHANNELS = {
   listProjectFiles: {
     channel: "project-files:list",
     ...request<[projectCwd: string], { files: string[]; truncated: boolean }>([str()]),
+  },
+  /**
+   * Confined UTF-8 read of a project/worktree/chat file for the built-in
+   * Editor pane (#1437).
+   */
+  readProjectFile: {
+    channel: "project-files:read",
+    ...request<[projectCwd: string, filePath: string], ProjectFileReadResult>([str(), str()]),
+  },
+  /**
+   * Confined UTF-8 write to an existing project/worktree/chat file for the
+   * built-in Editor pane (#1437), with optional optimistic mtime conflict check.
+   */
+  writeProjectFile: {
+    channel: "project-files:write",
+    ...request<
+      [projectCwd: string, filePath: string, content: string, expectedMtimeMs?: number | null],
+      ProjectFileWriteResult
+    >([str(), str(), str(), trailingOptional(nullable(num()))]),
   },
   /**
    * Busy-route mention resolution: omp skips @-extraction on steer/follow_up,

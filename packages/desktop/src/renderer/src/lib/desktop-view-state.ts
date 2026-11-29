@@ -29,6 +29,7 @@ import {
   BROWSER_PANE_DEFAULT_WIDTH,
   DEVICE_PANE_DEFAULT_WIDTH,
   DIFF_PANE_DEFAULT_WIDTH,
+  EDITOR_PANE_DEFAULT_WIDTH,
   clampPanelWidth,
   INSPECTOR_DEFAULT_WIDTH,
   SIDEBAR_DEFAULT_WIDTH,
@@ -69,6 +70,11 @@ export interface DesktopViewStateV1 {
    * written before the pane existed; the parser defaults it (#1430).
    */
   diffPaneWidth?: number;
+  /**
+   * Split editor pane width preference in CSS pixels. Absent from snapshots
+   * written before the pane existed; the parser defaults it (#1437).
+   */
+  editorPaneWidth?: number;
   /**
    * Diff viewer layout preference. Absent from snapshots written before the
    * split view existed; the parser defaults it to "unified" (#933) — any
@@ -144,6 +150,10 @@ export function parseDesktopView(raw: string | null): DesktopViewStateV1 | null 
     typeof value.diffPaneWidth === "number" && Number.isFinite(value.diffPaneWidth)
       ? clampPanelWidth("diffPane", value.diffPaneWidth)
       : undefined;
+  const editorPaneWidth =
+    typeof value.editorPaneWidth === "number" && Number.isFinite(value.editorPaneWidth)
+      ? clampPanelWidth("editorPane", value.editorPaneWidth)
+      : undefined;
   const diffViewLayout = value.diffViewLayout === "split" ? "split" : "unified";
 
   return {
@@ -156,6 +166,7 @@ export function parseDesktopView(raw: string | null): DesktopViewStateV1 | null 
     browserPaneWidth,
     devicePaneWidth,
     ...(diffPaneWidth !== undefined ? { diffPaneWidth } : {}),
+    ...(editorPaneWidth !== undefined ? { editorPaneWidth } : {}),
     diffViewLayout,
   };
 }
@@ -230,6 +241,11 @@ export interface ProjectedView {
   browserPaneWidth: number;
   devicePaneWidth: number;
   diffPaneWidth?: number;
+  /**
+   * Split editor pane width preference in CSS pixels. Absent from snapshots
+   * written before the pane existed; the parser defaults it (#1437).
+   */
+  editorPaneWidth?: number;
   diffViewLayout: "unified" | "split";
 }
 
@@ -261,6 +277,9 @@ export function projectDesktopView(
     devicePaneWidth: clampPanelWidth("devicePane", view.devicePaneWidth),
     ...(view.diffPaneWidth !== undefined && view.diffPaneWidth !== DIFF_PANE_DEFAULT_WIDTH
       ? { diffPaneWidth: clampPanelWidth("diffPane", view.diffPaneWidth) }
+      : {}),
+    ...(view.editorPaneWidth !== undefined && view.editorPaneWidth !== EDITOR_PANE_DEFAULT_WIDTH
+      ? { editorPaneWidth: clampPanelWidth("editorPane", view.editorPaneWidth) }
       : {}),
     diffViewLayout: view.diffViewLayout,
   };

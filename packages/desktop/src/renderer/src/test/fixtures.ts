@@ -226,6 +226,13 @@ export function rpcTabState(patch: Partial<RpcTabState> = {}): RpcTabState {
       focusNonce: 0,
       viewedPaths: [],
     },
+    editorPane: {
+      open: false,
+      fullscreen: false,
+      openFiles: [],
+      activePath: null,
+      jumpNonce: 0,
+    },
     subagentMarkers: new Map(),
     subagentAckLevel: "progress",
     extensionStatus: {},

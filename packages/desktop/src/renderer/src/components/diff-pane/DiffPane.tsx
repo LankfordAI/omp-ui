@@ -169,6 +169,7 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
   const setDiffPaneScope = useStore((s) => s.setDiffPaneScope);
   const selectDiffPaneFile = useStore((s) => s.selectDiffPaneFile);
   const toggleDiffPaneViewed = useStore((s) => s.toggleDiffPaneViewed);
+  const openEditorPane = useStore((s) => s.openEditorPane);
   const queueComposerAnnotations = useStore((s) => s.queueComposerAnnotations);
   const layout = useStore((s) => s.diffViewLayout);
   const setLayout = useStore((s) => s.setDiffViewLayout);
@@ -708,6 +709,10 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
                     return next;
                   });
                 const onLoadContext = makeContextLoader(file.path, file.op);
+                const onOpenFile =
+                  file.path && file.op !== "delete" && !file.binary
+                    ? () => openEditorPane(tabId, { path: file.path })
+                    : undefined;
 
                 if (file.entries.length === 1) {
                   const entry = file.entries[0]!;
@@ -725,6 +730,7 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
                         onOpenChange={setFileOpen}
                         viewed={viewed}
                         onViewedChange={() => handleToggleViewed(file.key)}
+                        onOpenFile={onOpenFile}
                         onLoadContext={onLoadContext}
                         onAddComment={handleAddComment}
                         headerVariant="review"
@@ -753,6 +759,11 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
                           <span className="text-signal">+{file.added}</span>{" "}
                           <span className="text-rose">−{file.removed}</span>
                         </span>
+                        {onOpenFile !== undefined && (
+                          <Button size="xs" variant="ghost" onClick={onOpenFile}>
+                            Edit
+                          </Button>
+                        )}
                         <Button size="xs" variant="ghost" onClick={() => handleToggleViewed(file.key)}>
                           {viewed ? "Viewed ✓" : "Mark viewed"}
                         </Button>

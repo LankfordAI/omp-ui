@@ -705,6 +705,8 @@ describe("session bundle", () => {
         ["setProjectSubagentModel", [rogueDir, "scout", "openrouter/model"]],
         ["setProjectIcon", [rogueDir, { kind: "none" }]],
         ["listProjectFiles", [rogueDir]],
+        ["readProjectFile", [rogueDir, "a.ts"]],
+        ["writeProjectFile", [rogueDir, "a.ts", "x", null]],
         ["resolveFileMentions", [rogueDir, "@README.md"]],
         ["getAdvisorDefaults", [rogueDir]],
         ["getMcpServers", [rogueDir]],

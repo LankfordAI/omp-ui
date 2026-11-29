@@ -111,6 +111,7 @@ export function createBrowserPaneSlice(
     // One split slot: the device and diff panes yield to the browser pane (#1006, #1430).
     if (tab.devicePane.open) get().closeDevicePane(tabId);
     if (tab.diffPane.open) get().closeDiffPane(tabId);
+    if (tab.editorPane.open) get().closeEditorPane(tabId);
     // Optimistic local patch (zero latency for the actor) plus the
     // session-level publish: every other viewer adopts it from main's next
     // state push (#556). A notify — a down instance fails silently and the

@@ -30,7 +30,8 @@ function runtime(queue: unknown[]): RpcTabState {
     subagentControlBusy: {}, subagentControlError: null,
     browserPane: { open: false, fullscreen: false, agentOpened: false, ensure: "idle", unavailableReason: null, state: null, frame: null },
     devicePane: { open: false, fullscreen: false, ensure: "idle", state: null, inventory: null, frame: null, streamGeneration: 0 },
-    diffPane: { open: false, fullscreen: false, scope: "branch", anchorId: null, selectedPath: null, focusNonce: 0, viewedPaths: [] } };
+    diffPane: { open: false, fullscreen: false, scope: "branch", anchorId: null, selectedPath: null, focusNonce: 0, viewedPaths: [] },
+    editorPane: { open: false, fullscreen: false, openFiles: [], activePath: null, jumpNonce: 0 } };
 }
 
 function renderRequest(...queue: unknown[]): void {

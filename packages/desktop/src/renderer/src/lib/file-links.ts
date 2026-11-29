@@ -1,0 +1,396 @@
+import { pathFromArgs } from "./tool-groups";
+import type { RenderItem, ToolItem } from "./transcript";
+
+export interface FileLinkTarget {
+  /** Normalized file path (relative to session cwd when inside it, else absolute/original). */
+  path: string;
+  /** Optional 1-based start line. */
+  line?: number;
+  /** Optional 1-based inclusive end line. */
+  endLine?: number;
+}
+
+export interface SessionFileRef {
+  /** Canonical normalized path (POSIX slashes; relative to projectCwd when inside it). */
+  path: string;
+  /** Basename of the file (e.g. `DiffViewer.tsx`). */
+  base: string;
+  /** Whether the file was edited/written or only read in the session. */
+  kind: "edit" | "read";
+}
+
+export interface SessionFileIndex {
+  /** Unique files touched in the session, most recently touched first. */
+  files: readonly SessionFileRef[];
+  /** Lowercased normalized path -> canonical path. */
+  byPath: ReadonlyMap<string, string>;
+  /** Lowercased basename -> unique canonical paths sharing that basename. */
+  byBasename: ReadonlyMap<string, readonly string[]>;
+}
+
+const VIRTUAL_URI_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
+const WINDOWS_DRIVE_RE = /^[a-zA-Z]:[\\/]/;
+const EXTENSIONLESS_BASENAMES = new Set([
+  "dockerfile",
+  "makefile",
+  "gnumakefile",
+  "procfile",
+  "gemfile",
+  "rakefile",
+  "vagrantfile",
+  "brewfile",
+  "justfile",
+  "caddyfile",
+  "readme",
+  "license",
+  "changelog",
+]);
+
+/** Known file extensions for recognizing standalone relative file paths without false positives. */
+const FILE_EXT_RE = /\.[a-z0-9]{1,10}$/i;
+
+function normalizeSlashes(raw: string): string {
+  return raw.replace(/\\/g, "/");
+}
+
+function stripLeadingDotSlash(p: string): string {
+  let out = p;
+  while (out.startsWith("./")) out = out.slice(2);
+  return out;
+}
+
+/** Normalizes a file path against `projectCwd` when it lies inside it. */
+export function normalizeSessionFilePath(raw: string, projectCwd?: string): string {
+  const cleaned = normalizeSlashes(raw.trim()).replace(/\/+$/, "");
+  if (!cleaned) return "";
+  if (projectCwd) {
+    const root = normalizeSlashes(projectCwd).replace(/\/+$/, "");
+    if (root && cleaned.startsWith(`${root}/`)) {
+      return stripLeadingDotSlash(cleaned.slice(root.length + 1));
+    }
+    // Case-insensitive match on Windows drive paths.
+    if (
+      WINDOWS_DRIVE_RE.test(root) &&
+      cleaned.toLowerCase().startsWith(`${root.toLowerCase()}/`)
+    ) {
+      return stripLeadingDotSlash(cleaned.slice(root.length + 1));
+    }
+  }
+  return stripLeadingDotSlash(cleaned);
+}
+
+/** True when a tool name reads or mutates files on disk. */
+function classifyFileTool(name: string): "edit" | "read" | null {
+  const n = name.toLowerCase();
+  if (n.includes("edit") || n.includes("write") || n.includes("patch")) return "edit";
+  if (n.includes("read") || n.includes("view") || n.includes("cat")) return "read";
+  return null;
+}
+
+function extractToolPaths(item: ToolItem): string[] {
+  const out: string[] = [];
+  const push = (value: unknown) => {
+    if (typeof value !== "string") return;
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    if (VIRTUAL_URI_RE.test(trimmed) && !trimmed.toLowerCase().startsWith("file://")) return;
+    out.push(trimmed);
+  };
+  push(item.path);
+  push(pathFromArgs(item.args));
+  if (item.args && typeof item.args === "object") {
+    const rec = item.args as Record<string, unknown>;
+    push(rec.file_path);
+    push(rec.filePath);
+    push(rec.target);
+    push(rec.target_file);
+  }
+  return out;
+}
+
+/**
+ * Collects unique files read, edited, or written by tool calls in the native
+ * transcript so inline mentions in assistant prose can auto-link to the exact
+ * project file (#1436).
+ */
+export function collectSessionFiles(
+  items: readonly RenderItem[],
+  projectCwd?: string,
+): SessionFileIndex {
+  const byCanonical = new Map<string, { kind: "edit" | "read"; order: number }>();
+  let seq = 0;
+
+  for (const item of items) {
+    if (item.kind !== "tool") continue;
+    const toolKind = classifyFileTool(item.name);
+    if (toolKind === null) continue;
+    for (const raw of extractToolPaths(item)) {
+      const unwrapped = raw.toLowerCase().startsWith("file://")
+        ? decodeFileUriPath(raw) ?? raw
+        : raw;
+      const canonical = normalizeSessionFilePath(unwrapped, projectCwd);
+      if (!canonical || canonical.endsWith("/")) continue;
+      const existing = byCanonical.get(canonical);
+      if (existing === undefined) {
+        byCanonical.set(canonical, { kind: toolKind, order: ++seq });
+      } else {
+        existing.order = ++seq;
+        if (toolKind === "edit") existing.kind = "edit";
+      }
+    }
+  }
+
+  const files: SessionFileRef[] = [...byCanonical.entries()]
+    .sort((a, b) => b[1].order - a[1].order)
+    .map(([filePath, meta]) => ({
+      path: filePath,
+      base: filePath.split("/").pop() ?? filePath,
+      kind: meta.kind,
+    }));
+
+  const byPath = new Map<string, string>();
+  const byBasenameMut = new Map<string, string[]>();
+  for (const entry of files) {
+    byPath.set(entry.path.toLowerCase(), entry.path);
+    const baseLower = entry.base.toLowerCase();
+    const list = byBasenameMut.get(baseLower);
+    if (list === undefined) byBasenameMut.set(baseLower, [entry.path]);
+    else list.push(entry.path);
+  }
+
+  return { files, byPath, byBasename: byBasenameMut };
+}
+
+export const EMPTY_SESSION_FILE_INDEX: SessionFileIndex = {
+  files: [],
+  byPath: new Map(),
+  byBasename: new Map(),
+};
+
+/** Decodes a `file://` URI (without `#fragment`) into a local filesystem path. */
+function decodeFileUriPath(uri: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(uri);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "file:") return null;
+  if (parsed.hostname && parsed.hostname.toLowerCase() !== "localhost") return null;
+  let pathname: string;
+  try {
+    pathname = decodeURIComponent(parsed.pathname);
+  } catch {
+    pathname = parsed.pathname;
+  }
+  // Windows file URI: `/C:/path/to/file` -> `C:/path/to/file`
+  if (/^\/[a-zA-Z]:\//.test(pathname)) {
+    pathname = pathname.slice(1);
+  }
+  return pathname || null;
+}
+
+/** Parses `#L10`, `#L10-L20`, `#L10-20`, `#10`, `#10-20` fragments. */
+function parseLineFragment(fragment: string): { line?: number; endLine?: number } {
+  const m = /^L?(\d+)(?:-L?(\d+))?$/i.exec(fragment.trim());
+  if (!m) return {};
+  const line = Number.parseInt(m[1]!, 10);
+  if (!Number.isFinite(line) || line < 1) return {};
+  if (m[2] !== undefined) {
+    const endLine = Number.parseInt(m[2], 10);
+    if (Number.isFinite(endLine) && endLine >= line) return { line, endLine };
+  }
+  return { line };
+}
+
+/** Splits optional `:line`, `:line:col`, `:line-end`, or `#Lline-Lend` suffix off a path. */
+export function splitPathAndLines(raw: string): {
+  pathPart: string;
+  line?: number;
+  endLine?: number;
+} {
+  const trimmed = raw.trim();
+  const hashIdx = trimmed.indexOf("#");
+  if (hashIdx > 0) {
+    const frag = parseLineFragment(trimmed.slice(hashIdx + 1));
+    if (frag.line !== undefined) {
+      return { pathPart: trimmed.slice(0, hashIdx), ...frag };
+    }
+  }
+  // Match `:line`, `:line:col`, or `:line-end` at the end (never matching a Windows drive `C:\`).
+  const colonMatch = /^(.+?[^:\\/]):(\d+)(?:(?::\d+)|(?:-(\d+)))?$/.exec(trimmed);
+  if (colonMatch) {
+    const line = Number.parseInt(colonMatch[2]!, 10);
+    if (Number.isFinite(line) && line >= 1) {
+      const endLine =
+        colonMatch[3] !== undefined ? Number.parseInt(colonMatch[3], 10) : undefined;
+      return {
+        pathPart: colonMatch[1]!,
+        line,
+        ...(endLine !== undefined && Number.isFinite(endLine) && endLine >= line ? { endLine } : {}),
+      };
+    }
+  }
+  return { pathPart: trimmed };
+}
+
+function looksLikeFilename(segment: string): boolean {
+  if (!segment || segment === "." || segment === "..") return false;
+  const lower = segment.toLowerCase();
+  if (EXTENSIONLESS_BASENAMES.has(lower)) return true;
+  if (lower.startsWith(".") && lower.length > 1 && !lower.includes("..")) return true;
+  return FILE_EXT_RE.test(lower) && !lower.startsWith(".");
+}
+
+/**
+ * Parses an explicit Markdown link destination (`file://...` or relative
+ * project path like `src/foo.ts#L10-L20`) into a `FileLinkTarget`, or `null`
+ * for non-file destinations (#1436).
+ */
+export function parseFileLinkHref(
+  href: string,
+  projectCwd?: string,
+  index?: SessionFileIndex,
+): FileLinkTarget | null {
+  const trimmed = href.trim();
+  if (!trimmed || trimmed.startsWith("#")) return null;
+
+  if (trimmed.toLowerCase().startsWith("file://")) {
+    const hashIdx = trimmed.indexOf("#");
+    const baseUri = hashIdx === -1 ? trimmed : trimmed.slice(0, hashIdx);
+    const lines = hashIdx === -1 ? {} : parseLineFragment(trimmed.slice(hashIdx + 1));
+    const decoded = decodeFileUriPath(baseUri);
+    if (!decoded || decoded.endsWith("/")) return null;
+    const normalized = normalizeSessionFilePath(decoded, projectCwd);
+    if (!normalized) return null;
+    return { path: normalized, ...lines };
+  }
+
+  // Reject every other URI scheme (`http:`, `https:`, `mailto:`, `obsidian:`, `omp-ui:`, `out:`, etc.).
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !WINDOWS_DRIVE_RE.test(trimmed)) {
+    return null;
+  }
+  if (/\s/.test(trimmed) || /[*?]/.test(trimmed)) return null;
+
+  const { pathPart, line, endLine } = splitPathAndLines(trimmed);
+  const normalized = normalizeSessionFilePath(pathPart, projectCwd);
+  if (!normalized || normalized.endsWith("/")) return null;
+
+  // Resolve against session index when available (handles basename/suffix links).
+  if (index) {
+    const resolved = matchInSessionIndex(normalized, index);
+    if (resolved !== null) {
+      return {
+        path: resolved,
+        ...(line !== undefined ? { line } : {}),
+        ...(endLine !== undefined ? { endLine } : {}),
+      };
+    }
+  }
+
+  const base = normalized.split("/").pop() ?? "";
+  if (!looksLikeFilename(base)) return null;
+  // Require a directory separator OR an explicit extension/well-known basename.
+  if (!normalized.includes("/") && !FILE_EXT_RE.test(base) && !EXTENSIONLESS_BASENAMES.has(base.toLowerCase())) {
+    return null;
+  }
+
+  return {
+    path: normalized,
+    ...(line !== undefined ? { line } : {}),
+    ...(endLine !== undefined ? { endLine } : {}),
+  };
+}
+
+function matchInSessionIndex(normalized: string, index: SessionFileIndex): string | null {
+  const lower = normalized.toLowerCase();
+  const exact = index.byPath.get(lower);
+  if (exact !== undefined) return exact;
+
+  if (lower.includes("/")) {
+    const suffix = `/${lower}`;
+    const matches: string[] = [];
+    for (const entry of index.files) {
+      if (entry.path.toLowerCase().endsWith(suffix)) matches.push(entry.path);
+    }
+    if (matches.length === 1) return matches[0]!;
+    return null;
+  }
+
+  const baseMatches = index.byBasename.get(lower);
+  if (baseMatches !== undefined && baseMatches.length === 1) {
+    return baseMatches[0]!;
+  }
+  return null;
+}
+
+const DISALLOWED_INLINE_CHARS = /[\s"'`()[\]{}<>|;&=*?,$]/;
+
+/**
+ * Resolves an inline code span (e.g. `` `DiffViewer.tsx` ``,
+ * `` `src/foo.ts:42` ``, `` `packages/core/src/types.ts#L10-L20` ``) into a
+ * clickable `FileLinkTarget` when it matches a session-touched file or is an
+ * unmistakable relative file path (#1436). Returns `null` for identifiers,
+ * CSS tokens, shell commands, URLs, or ambiguous bare basenames.
+ */
+export function resolveInlineFileRef(
+  codeText: string,
+  index: SessionFileIndex,
+  projectCwd?: string,
+): FileLinkTarget | null {
+  const trimmed = codeText.trim();
+  if (!trimmed || trimmed.length > 260) return null;
+  if (DISALLOWED_INLINE_CHARS.test(trimmed)) return null;
+  if (trimmed.startsWith("-") || trimmed.startsWith("#")) return null;
+  if (VIRTUAL_URI_RE.test(trimmed)) {
+    return trimmed.toLowerCase().startsWith("file://")
+      ? parseFileLinkHref(trimmed, projectCwd, index)
+      : null;
+  }
+
+  const { pathPart, line, endLine } = splitPathAndLines(trimmed);
+  if (!pathPart || pathPart.endsWith("/")) return null;
+  const normalized = normalizeSessionFilePath(pathPart, projectCwd);
+  if (!normalized || normalized.endsWith("/")) return null;
+
+  const base = normalized.split("/").pop() ?? "";
+  if (!looksLikeFilename(base)) return null;
+
+  const indexed = matchInSessionIndex(normalized, index);
+  if (indexed !== null) {
+    return {
+      path: indexed,
+      ...(line !== undefined ? { line } : {}),
+      ...(endLine !== undefined ? { endLine } : {}),
+    };
+  }
+
+  // Outside the session-touched index, only auto-link paths that have a
+  // directory segment AND a file extension (e.g. `src/components/Foo.tsx`) so
+  // plain words, Tailwind classes, MIME types, or bare tokens never false-match.
+  if (
+    normalized.includes("/") &&
+    !normalized.startsWith("..") &&
+    FILE_EXT_RE.test(base) &&
+    !base.startsWith(".")
+  ) {
+    // Reject obvious non-paths like version ratios (`v1/2.0`) where extension is all digits.
+    const ext = base.slice(base.lastIndexOf(".") + 1);
+    if (!/^\d+$/.test(ext)) {
+      return {
+        path: normalized,
+        ...(line !== undefined ? { line } : {}),
+        ...(endLine !== undefined ? { endLine } : {}),
+      };
+    }
+  }
+
+  return null;
+}
+
+/** Formats an optional line or range suffix for display (e.g. `:42` or `:10–20`). */
+export function formatLineRangeSuffix(line?: number, endLine?: number): string {
+  if (line === undefined) return "";
+  if (endLine !== undefined && endLine > line) return `:${line}–${endLine}`;
+  return `:${line}`;
+}

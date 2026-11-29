@@ -40,6 +40,7 @@ import {
 import { freshBrowserPaneView } from "./browser-pane";
 import { freshDevicePaneView } from "./device-pane";
 import { freshDiffPaneView } from "./diff-pane";
+import { freshEditorPaneView } from "./editor-pane";
 import { findRecord } from "./view";
 import { isNewerSnapshot } from "../snapshot-acceptance";
 import type {
@@ -600,6 +601,7 @@ function freshRpcTabState(
     browserPane: freshBrowserPaneView(),
     devicePane: freshDevicePaneView(),
     diffPane: freshDiffPaneView(),
+    editorPane: freshEditorPaneView(),
     composerQueue: undefined,
     subagentMarkers: new Map(),
     subagentAckLevel: undefined,
@@ -750,6 +752,7 @@ export function createRpcCommandSlice(
             }
           : freshDevicePaneView(),
         diffPane: prior ? prior.diffPane : freshDiffPaneView(),
+        editorPane: prior ? prior.editorPane : freshEditorPaneView(),
       });
       // The tab may not exist in state yet — ensure the slot exists.
       if (!get().rpc[tabId]) {

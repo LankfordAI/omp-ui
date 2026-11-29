@@ -310,6 +310,7 @@ export interface RpcTabState {
   browserPane: BrowserPaneView;
   devicePane: DevicePaneView;
   diffPane: DiffPaneView;
+  editorPane: EditorPaneView;
   /**
    * Attachments handed to the composer from outside it — the browser pane's
    * attach-to-prompt button. Drained once by the composer's effect.
@@ -780,6 +781,34 @@ export interface DiffPaneView {
   viewedPaths: readonly string[];
 }
 
+export interface EditorLineSelection {
+  /** 1-based start line to scroll into view and highlight. */
+  line: number;
+  /** Optional 1-based inclusive end line. */
+  endLine?: number;
+}
+
+export interface EditorFileEntry {
+  /** Normalized file path key (session-relative when inside cwd). */
+  path: string;
+  /** Optional highlighted line or range from the most recent jump. */
+  selection?: EditorLineSelection | null;
+}
+
+export interface EditorPaneOpenOptions {
+  path?: string;
+  line?: number;
+  endLine?: number;
+}
+
+export interface EditorPaneView {
+  open: boolean;
+  fullscreen: boolean;
+  openFiles: readonly EditorFileEntry[];
+  activePath: string | null;
+  jumpNonce: number;
+}
+
 export type CompactSurface =
   | "sessions"
   | "inspector"
@@ -787,7 +816,8 @@ export type CompactSurface =
   | "composer-options"
   | "browser-pane"
   | "device-pane"
-  | "diff-pane";
+  | "diff-pane"
+  | "editor-pane";
 
 export type CompactionMethodsLoad =
   | { status: "unloaded" }
@@ -1380,10 +1410,14 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   devicePaneWidth: number;
   /** Split diff pane width preference (issue #1430). */
   diffPaneWidth: number;
+  /** Split editor pane width preference (issue #1437). */
+  editorPaneWidth: number;
   /** Diff viewer layout preference (issue #933); persisted beside the widths. */
   diffViewLayout: "unified" | "split";
   /** Diff viewer line-wrap preference (#1430). */
   diffViewWrap: boolean;
+  /** Editor pane line-wrap preference (#1437). */
+  editorViewWrap: boolean;
   init(): Promise<void>;
   /** Re-paired browser socket (issue #890): reconcile state and re-boot live rpc tabs without a reload. */
   resyncAfterReconnect(): Promise<void>;
@@ -1424,8 +1458,10 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   setBrowserPaneWidth(width: number): void;
   setDevicePaneWidth(width: number): void;
   setDiffPaneWidth(width: number): void;
+  setEditorPaneWidth(width: number): void;
   setDiffViewLayout(layout: "unified" | "split"): void;
   setDiffViewWrap(wrap: boolean): void;
+  setEditorViewWrap(wrap: boolean): void;
   openDiffPane(tabId: string, opts?: DiffPaneOpenOptions): void;
   closeDiffPane(tabId: string): void;
   toggleDiffPane(tabId: string, opts?: DiffPaneOpenOptions): void;
@@ -1433,6 +1469,13 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   setDiffPaneScope(tabId: string, scope: DiffPaneScope, anchorId?: string | null): void;
   selectDiffPaneFile(tabId: string, path: string | null): void;
   toggleDiffPaneViewed(tabId: string, path: string): void;
+  openEditorPane(tabId: string, opts?: EditorPaneOpenOptions): void;
+  closeEditorPane(tabId: string): void;
+  toggleEditorPane(tabId: string, opts?: EditorPaneOpenOptions): void;
+  setEditorPaneFullscreen(tabId: string, on: boolean): void;
+  selectEditorFile(tabId: string, path: string): void;
+  closeEditorFile(tabId: string, path: string): void;
+  renameEditorFileKey(tabId: string, fromPath: string, toPath: string): void;
   /** Opens the tab's browser pane and asks main to ensure its page exists. */
   openBrowserPane(tabId: string): void;
   closeBrowserPane(tabId: string): void;

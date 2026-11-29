@@ -196,6 +196,8 @@ const VALID_ARGS = {
   liveTranscriptRead: ["tab-1"],
   listLiveAudio: ["tab-1"],
   listProjectFiles: ["/project"],
+  readProjectFile: ["/project", "src/app.ts"],
+  writeProjectFile: ["/project", "src/app.ts", "export const x = 1;\n", 12345],
   memoryOverview: ["/project"],
   mergeWorktreeBranch: ["/project", "feature", "main"],
   openAppUpdateReleaseNotes: [],
