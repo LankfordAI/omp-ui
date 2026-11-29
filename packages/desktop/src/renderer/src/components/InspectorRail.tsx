@@ -587,6 +587,12 @@ function StatsTable({
     (spend && sessionHeadline
       ? spend.premiumRequests
       : (stats?.premiumRequests ?? spend?.premiumRequests ?? 0)) + (dispatched?.premiumRequests ?? 0);
+  // omp 19.3: server-reported Copilot AI credits; unknown-frame calls make the
+  // figure a lower bound (upstream appends "+").
+  const aiuNano =
+    (spend && sessionHeadline ? spend.aiuNano : (stats?.aiu?.nano ?? spend?.aiuNano ?? 0)) + (dispatched?.aiuNano ?? 0);
+  const aiuUnknown = (spend && sessionHeadline ? spend.aiuUnknownCalls : (stats?.aiu?.unknownCalls ?? spend?.aiuUnknownCalls ?? 0)) + (dispatched?.aiuUnknownCalls ?? 0);
+  const aiuCredits = aiuNano > 0 || aiuUnknown > 0 ? aiuNano / 1e9 : null;
   const formatHeadline = (value: number) => (dispatchedPartial ? `${formatCost(value)}+` : formatCost(value));
   return (
     <>
@@ -665,6 +671,11 @@ function StatsTable({
           {premiumRequests > 0 && (
             <Row label="premium reqs">
               <Num>{exactNum(premiumRequests)}</Num>
+            </Row>
+          )}
+          {aiuCredits !== null && (
+            <Row label="AI Credits" title="Server-reported Copilot AI credits; unknown-billing calls make this a lower bound.">
+              <Num>{`${aiuCredits.toFixed(2)}${aiuUnknown > 0 ? "+" : ""}`}</Num>
             </Row>
           )}
           {/* The warming breakdown rides the whole-session figure only: an

@@ -211,7 +211,7 @@ function sessionStats(patch: Partial<SessionStats> = {}): SessionStats {
   return {
     userMessages: 1, assistantMessages: 1, toolCalls: 3, toolResults: 3, totalMessages: 8,
     tokens: { input: 10, output: 10, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 20 },
-    cost: 0, premiumRequests: 0, editRejections: [], contextUsage: null,
+    cost: 0, premiumRequests: 0, aiu: null, editRejections: [], contextUsage: null,
     ...patch,
   };
 }
@@ -361,7 +361,7 @@ describe("desktop InspectorRail", () => {
 
   it("hides a zero subagent-spend line, shows it once subagents cost, and titles the group run-only", () => {
     const totals = (cost: number) => ({
-      cost, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 10, premiumRequests: 1, requests: 1,
+      cost, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 10, premiumRequests: 1, aiuNano: 0, aiuUnknownCalls: 0, requests: 1,
     });
     const snapshot = (subagentCost: number) => ({
       version: 1 as const,
@@ -396,7 +396,7 @@ describe("desktop InspectorRail", () => {
   // method (v19); a journaled cost reads unknown, never $0.0000.
   it("shows the cache-warming breakdown only with an observed method, and unknown-safe cost (#1238)", () => {
     const totals = (cost: number, requests: number) => ({
-      cost, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 10, premiumRequests: 1, requests,
+      cost, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 10, premiumRequests: 1, aiuNano: 0, aiuUnknownCalls: 0, requests,
     });
     const snapshot = (warmCost: number, warmRequests: number) => ({
       version: 1 as const,
@@ -446,6 +446,8 @@ describe("desktop InspectorRail", () => {
       cacheWrite: 0,
       totalTokens: input + output,
       premiumRequests,
+      aiuNano: 0,
+      aiuUnknownCalls: 0,
       requests: 1,
     });
     const parentSession = state.projects[0]!.sessions[0]!;
@@ -508,6 +510,7 @@ describe("desktop InspectorRail", () => {
               tokens: { input: 200, output: 100, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 300 },
               cost: 0.3,
               premiumRequests: 1,
+              aiu: null,
               editRejections: [],
               contextUsage: null,
             },
@@ -523,7 +526,7 @@ describe("desktop InspectorRail", () => {
 
   it("leads with the run figure when the session read sits below it (round-7 judge)", () => {
     const totals = (cost: number) => ({
-      cost, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 10, premiumRequests: 1, requests: 1,
+      cost, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 10, premiumRequests: 1, aiuNano: 0, aiuUnknownCalls: 0, requests: 1,
     });
     // A lagging bridge read: the journal-wide total ($0.0000) under this run's
     // receipts ($0.1694). The impossible smaller whole never headlines.

@@ -105,6 +105,28 @@ describe("readSessionSpendFromDisk", () => {
     expect(totals!.requests).toBe(3);
   });
 
+  // omp 19.3: usage.aiu is a nested record; aiuMissing marks an unknown
+  // charge, never a zero one.
+  it("sums usage.aiu.nano and counts aiuMissing calls", async () => {
+    const root = path.join(tmpDir, "2026-11-22_aiu.jsonl");
+    writeLines(root, [
+      '{ "type" : "session" , "timestamp": "2026-11-22T10:00:00.000Z" }',
+      {
+        type: "message",
+        timestamp: "2026-11-22T10:00:05.000Z",
+        message: { role: "assistant", usage: { cost: { total: 0.1 }, input: 10, output: 1, totalTokens: 11, aiu: { nano: 1_500_000_000 } } },
+      },
+      {
+        type: "message",
+        timestamp: "2026-11-22T10:00:06.000Z",
+        message: { role: "assistant", usage: { cost: { total: 0.1 }, input: 10, output: 1, totalTokens: 11, aiuMissing: true } },
+      },
+    ]);
+    const totals = await readSessionSpendFromDisk({ where: "active", filePath: root });
+    expect(totals!.aiuNano).toBe(1_500_000_000);
+    expect(totals!.aiuUnknownCalls).toBe(1);
+  });
+
   it("reads archived .jsonl.gz roots along with sibling active and gzipped artifacts", async () => {
     const root = path.join(tmpDir, "2026-11-22_archived.jsonl.gz");
     const artifacts = path.join(tmpDir, "2026-11-22_archived");

@@ -29,6 +29,17 @@ export interface SpendTotals {
   cacheWrite: number;
   totalTokens: number;
   premiumRequests: number;
+  /**
+   * Server-reported Copilot AI credits (omp 19.3, `usage.aiu`): summed
+   * nano-AIU, 1 AIU = 1 AI credit = 1e9 nano. Unreported calls contribute 0 —
+   * not unknown — so an AI-credit account's total is a lower bound when
+   * `aiuUnknownCalls` > 0. Stays 0 on non-Copilot accounts.
+   */
+  aiuNano: number;
+  /** Assistant messages plus model_usage entries whose `usage.aiuMissing`
+   *  was true: the model declares a billing frame that never arrived, making
+   *  `aiuNano` a lower bound. */
+  aiuUnknownCalls: number;
   /** Assistant messages plus model_usage entries counted. */
   requests: number;
 }
@@ -102,6 +113,8 @@ const SPEND_TOTALS_KEYS = [
   "cacheWrite",
   "totalTokens",
   "premiumRequests",
+  "aiuNano",
+  "aiuUnknownCalls",
   "requests",
 ] as const satisfies ReadonlyArray<keyof SpendTotals>;
 
@@ -120,6 +133,8 @@ export function emptySpendTotals(): SpendTotals {
     cacheWrite: 0,
     totalTokens: 0,
     premiumRequests: 0,
+    aiuNano: 0,
+    aiuUnknownCalls: 0,
     requests: 0,
   };
 }
@@ -148,6 +163,9 @@ function readTotals(value: unknown): SpendTotals | null {
   const totals = emptySpendTotals();
   for (const key of SPEND_TOTALS_KEYS) {
     const field = record[key];
+    // The aiu fields (omp 19.3) read as 0 from a bridge that predates them,
+    // like the cacheWarm block does at the snapshot level.
+    if (field === undefined && (key === "aiuNano" || key === "aiuUnknownCalls")) continue;
     if (typeof field !== "number" || !Number.isFinite(field) || field < 0) return null;
     totals[key] = field;
   }

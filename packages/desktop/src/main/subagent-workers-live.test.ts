@@ -717,6 +717,8 @@ async function runArm(baseUrl: string, mainThreadOnly: boolean, targets: string[
       cacheWrite: 2,
       totalTokens: 31,
       premiumRequests: 1,
+      aiuNano: 0,
+      aiuUnknownCalls: 0,
       requests: 1,
     };
     const timestamp = "2026-01-01T00:00:00.000Z";

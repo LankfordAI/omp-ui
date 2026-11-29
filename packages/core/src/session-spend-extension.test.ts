@@ -228,6 +228,49 @@ describe("session-spend bridge", () => {
     expect(snapshot.transcripts).toBe(2);
   });
 
+  // omp 19.3: usage.aiu carries server-reported Copilot AI credits (nano);
+  // aiuMissing marks a declared billing frame that never arrived, so the sum
+  // is a lower bound and the unknown call is counted, never guessed as 0.
+  it("sums usage.aiu.nano and counts aiuMissing calls", async () => {
+    const { root, artifacts } = sessionPaths();
+    writeFile(
+      root,
+      journal(
+        header(),
+        assistant(1, 1),
+        JSON.stringify({
+          type: "model_usage",
+          id: "m",
+          parentId: null,
+          timestamp: at(2),
+          usage: { ...usage(0), aiu: { nano: 2_500_000_000 } },
+        }),
+        JSON.stringify({
+          type: "model_usage",
+          id: "m2",
+          parentId: null,
+          timestamp: at(3),
+          usage: { ...usage(0), aiuMissing: true },
+        }),
+      ),
+    );
+    writeFile(
+      path.join(artifacts, "A.jsonl"),
+      journal(header(), JSON.stringify({
+        type: "model_usage",
+        id: "s",
+        parentId: null,
+        timestamp: at(4),
+        usage: { ...usage(0), aiu: { nano: 500_000_000 } },
+      })),
+    );
+    const snapshot = (await armed(root)).latest();
+    expect(snapshot.total.aiuNano).toBe(3_000_000_000);
+    expect(snapshot.total.aiuUnknownCalls).toBe(1);
+    expect(snapshot.main.aiuNano).toBe(2_500_000_000);
+    expect(snapshot.subagents.aiuNano).toBe(500_000_000);
+  });
+
   // Issue #1238: omp journals each billed cache-warm refresh as a
   // model_usage entry, so its cost already rides the totals — cacheWarm
   // attributes it, never adds it.

@@ -185,10 +185,29 @@ export interface SessionStats {
   tokens: TokenTotals;
   cost: number;
   premiumRequests: number;
+  /** omp 19.3+: server-reported Copilot AI credits of the session and its
+   *  subagent tree (nano-AIU, 1e9 = 1 credit); null when omp omits the key. */
+  aiu: SessionAiu | null;
   /** omp 18.13.0+ failed edits by reason, count desc then kind; [] when omp omits the key.
    *  Context-scoped like the message counts: compaction drops earlier rejections. */
   editRejections: EditRejection[];
   contextUsage: ContextUsage | null;
+}
+
+/** omp 19.3 `SessionAiu` wire shape (get_session_stats). */
+export interface SessionAiu {
+  /** Reported charge in nano-AIU; 1e9 = 1 AI credit. */
+  nano: number;
+  /** Calls whose billing frame never arrived; positive makes nano a lower bound. */
+  unknownCalls: number;
+}
+
+function parseSessionAiu(value: unknown): SessionAiu | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const nano = numField(record, "nano");
+  if (nano === undefined) return null;
+  return { nano, unknownCalls: numField(record, "unknownCalls") ?? 0 };
 }
 
 export interface SubagentInfo {
@@ -435,6 +454,7 @@ export function parseSessionStats(value: unknown): SessionStats | null {
     },
     cost: numField(value, "cost") ?? 0,
     premiumRequests: numField(value, "premiumRequests") ?? 0,
+    aiu: parseSessionAiu(field(value, "aiu")),
     editRejections: parseEditRejections(field(value, "editRejections")),
     contextUsage: parseContextUsage(field(value, "contextUsage")),
   };

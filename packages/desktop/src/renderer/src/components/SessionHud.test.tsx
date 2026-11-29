@@ -347,7 +347,7 @@ describe("wide Session HUD", () => {
           stats: {
             userMessages: 1, assistantMessages: 1, toolCalls: 0, toolResults: 0, totalMessages: 2,
             tokens: { input: 60_000, output: 40_000, reasoning: 0, cacheRead: 1_000_000, cacheWrite: 0, total: 1_100_000 },
-            cost: 0.0886, premiumRequests: 3, editRejections: [], contextUsage: null,
+            cost: 0.0886, premiumRequests: 3, aiu: null, editRejections: [], contextUsage: null,
           },
           advisorStats: {
             available: true, configured: true, active: false, model: "root/advisor", subscription: false,
@@ -383,7 +383,7 @@ describe("wide Session HUD", () => {
 
   it("prefers whole-session spend over the context-scoped stats, falling back when unavailable (#866)", () => {
     const totals = (cost: number, totalTokens: number) => ({
-      cost, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, totalTokens, premiumRequests: 0, requests: 1,
+      cost, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, totalTokens, premiumRequests: 0, aiuNano: 0, aiuUnknownCalls: 0, requests: 1,
     });
     const sessionSpend = {
       version: 1 as const, processKey: "omp-ui-p", revision: 1, available: true, unavailable: null,
@@ -399,7 +399,7 @@ describe("wide Session HUD", () => {
           stats: {
             userMessages: 1, assistantMessages: 1, toolCalls: 0, toolResults: 0, totalMessages: 2,
             tokens: { input: 60_000, output: 40_000, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 100_000 },
-            cost: 0.0886, premiumRequests: 0, editRejections: [], contextUsage: null,
+            cost: 0.0886, premiumRequests: 0, aiu: null, editRejections: [], contextUsage: null,
           },
           sessionSpend,
         },
@@ -431,7 +431,7 @@ describe("wide Session HUD", () => {
   // (an older harness) means no line; nothing journaled reads unknown.
   it("shows cache-warming method and attributed cost in the spend popover (#1238)", () => {
     const totals = (cost: number, requests = 1) => ({
-      cost, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 10, premiumRequests: 0, requests,
+      cost, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 10, premiumRequests: 0, aiuNano: 0, aiuUnknownCalls: 0, requests,
     });
     const sessionSpend = {
       version: 1 as const, processKey: "omp-ui-p", revision: 1, available: true, unavailable: null,
@@ -479,12 +479,14 @@ describe("wide Session HUD", () => {
       cacheWrite: 0,
       totalTokens,
       premiumRequests,
+      aiuNano: 0,
+      aiuUnknownCalls: 0,
       requests: 1,
     });
     const parentSession = state.projects[0]!.sessions[0]!;
     const makeChild = (
       tabId: string,
-      spend: { cost: number; input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number; totalTokens: number; premiumRequests: number; requests: number } | null | undefined,
+      spend: { cost: number; input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number; totalTokens: number; premiumRequests: number; aiuNano: number; aiuUnknownCalls: number; requests: number } | null | undefined,
       live: "live" | "dormant" = "dormant",
     ) => ({
       ...parentSession,
@@ -581,6 +583,7 @@ describe("wide Session HUD", () => {
               tokens: { input: 200, output: 50, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 250 },
               cost: 0.25,
               premiumRequests: 1,
+              aiu: null,
               editRejections: [],
               contextUsage: null,
             },
@@ -603,7 +606,7 @@ describe("wide Session HUD", () => {
           stats: {
             userMessages: 1, assistantMessages: 1, toolCalls: 0, toolResults: 0, totalMessages: 2,
             tokens: { input: 60_000, output: 40_000, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 100_000 },
-            cost: 0.0886, premiumRequests: 0, editRejections: [], contextUsage: null,
+            cost: 0.0886, premiumRequests: 0, aiu: null, editRejections: [], contextUsage: null,
           },
         },
       },
@@ -636,7 +639,7 @@ describe("wide Session HUD", () => {
           stats: {
             userMessages: 1, assistantMessages: 1, toolCalls: 0, toolResults: 0, totalMessages: 2,
             tokens: { input: 10, output: 10, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 20 },
-            cost: 0.01, premiumRequests: 1, editRejections: [], contextUsage: null,
+            cost: 0.01, premiumRequests: 1, aiu: null, editRejections: [], contextUsage: null,
           },
           advisorStats: {
             available: true, configured: true, active: false, model: null, subscription: false,
@@ -1001,7 +1004,7 @@ describe("SessionHud gauge chip (issue #941)", () => {
             stats: {
               userMessages: 1, assistantMessages: 1, toolCalls: 0, toolResults: 0, totalMessages: 2,
               tokens: { input: 60_000, output: 40_000, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 100_000 },
-              cost: 1, premiumRequests: 0, editRejections: [], contextUsage: null,
+              cost: 1, premiumRequests: 0, aiu: null, editRejections: [], contextUsage: null,
             },
             costCap: { message: MESSAGE, at: 1 },
           },
