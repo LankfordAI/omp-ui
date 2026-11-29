@@ -478,10 +478,11 @@ export const SessionRow = memo(function SessionRow({
     (chip === "instance" && layout.display.instance === "icon");
 
   /** Icon-only chip body: the glyph alone, full value on `title` (desktop
-   *  hover — the pattern everywhere in this file). On a compact shell it is
-   *  a pressable span opening the chip sheet, because hover does not exist
-   *  on touch. A span, not a button: the row is itself a <button>, and
-   *  nesting one inside it is invalid HTML. */
+   *  hover — the pattern everywhere in this file). On a compact shell the
+   *  tap opens the chip sheet — handled by delegation in the row button's
+   *  own onClick (below): the row is a <button>, and a focusable element
+   *  with button semantics nested inside it would violate the HTML content
+   *  model and ARIA (no focusable descendants inside a button). */
   const renderIconChip = (chip: RowChipId, glyph: ReactNode, value: string, label: string): ReactNode => {
     if (!compactShell) {
       return (
@@ -492,24 +493,10 @@ export const SessionRow = memo(function SessionRow({
     }
     return (
       <span
-        role="button"
-        tabIndex={0}
         title={value}
         aria-label={`${label}: ${value}`}
-        className="inline-flex cursor-pointer items-center text-ink-faint"
-        onClick={(event) => {
-          // The row button would also open the session; the sheet is the
-          // only action this press means.
-          event.preventDefault();
-          event.stopPropagation();
-          setChipSheet(chip);
-        }}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter" && event.key !== " ") return;
-          event.preventDefault();
-          event.stopPropagation();
-          setChipSheet(chip);
-        }}
+        data-icon-chip={chip}
+        className="inline-flex items-center text-ink-faint"
       >
         {glyph}
       </span>
@@ -729,6 +716,20 @@ export const SessionRow = memo(function SessionRow({
         onClick={(event) => {
           if (onModifierClick?.(event) === true) return;
           if (missing && !strandedSettle) return;
+          // An icon-only chip's tap opens its sheet, never the session
+          // (#1424): the chip span is not itself interactive (see
+          // renderIconChip), so the row button delegates the hit.
+          const chipHit = event.target instanceof Element
+            ? event.target.closest<HTMLElement>("[data-icon-chip]")
+            : null;
+          if (chipHit !== null) {
+            const chip = chipHit.getAttribute("data-icon-chip");
+            if (chip === "branch" || chip === "instance") {
+              event.preventDefault();
+              setChipSheet(chip);
+              return;
+            }
+          }
           void openSession(s.tabId);
           onActivate?.();
         }}

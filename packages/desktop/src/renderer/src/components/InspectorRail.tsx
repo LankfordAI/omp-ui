@@ -957,9 +957,12 @@ function SessionPane({ tabId, onJump }: { tabId: string; onJump?: () => void }) 
   const paneRef = useRef<HTMLDivElement | null>(null);
   const blockRefs = useRef(new Map<SessionPaneBlock, HTMLElement | null>());
   /** The blocks as rendered: the stored order, filtered to what has data
-   *  right now (context renders nothing without usage; the other blocks'
-   *  empty states still render, so they stay reorderable). Drop indices are
-   *  computed over this sequence. */
+   *  right now. Context renders nothing without usage. The other blocks'
+   *  empty states still render, except voice: VoiceRecordingsSection
+   *  returns null with no recordings, so an empty voice block is absent
+   *  from the DOM while still counted here. Keyboard moves land in the
+   *  stored permutation (voice included), so the saved slot stays exact;
+   *  only voice's drop-index measurement and insertion line skip it. */
   const rendered = useMemo(
     () => order.filter((id) => (id === "context" ? contextUsage !== null : true)),
     [order, contextUsage],
