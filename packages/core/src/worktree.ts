@@ -831,7 +831,12 @@ export async function reconcileGhostWorktrees(
   try {
     await fs.promises.readdir(root);
   } catch (err) {
-    warn(`[backend] worktree reconciliation skipped: managed root ${root} unreadable`, err);
+    // A missing root is the normal fresh-install shape: nothing minted yet,
+    // nothing to reconcile, no warning. Only a root that exists but cannot be
+    // read (an unmounted or locked volume) skips the pass loudly.
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      warn(`[backend] worktree reconciliation skipped: managed root ${root} unreadable`, err);
+    }
     return 0;
   }
   const cleared = new Set<string>();
