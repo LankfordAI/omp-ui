@@ -2357,7 +2357,7 @@ describe("between-tool narration (issue #884)", () => {
     act(() => {
       thinkingToggle(el).dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
-    const pane = el.querySelector("pre");
+    const pane = el.querySelector("[data-selectable]");
     expect(pane?.textContent).toBe("quiet reasoning");
     act(() => root.unmount());
   });
@@ -2375,11 +2375,28 @@ describe("between-tool narration (issue #884)", () => {
       act(() => {
         thinkingToggle(el).dispatchEvent(new MouseEvent("click", { bubbles: true }));
       });
-      const pane = el.querySelector("pre");
+      const pane = el.querySelector("[data-selectable]");
       expect(pane?.textContent).toBe("quiet reasoning\nchecking the tests now");
       act(() => root.unmount());
     });
   }
+
+  it("renders a fenced code block inside the thinking pane as highlighted code, not raw text", () => {
+    seedVersion(null); // ungated: thinking folds narration in, same pipeline
+    const item: RenderItem = {
+      kind: "assistant", id: "a-md", text: "", streaming: false,
+      thinking: "the fix:\n```css\nbody { display: none; }\n```",
+      narration: "",
+    };
+    const { el, root } = render([item], TAB);
+    act(() => { thinkingToggle(el).dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    // The pane now hosts markdown: a code slab with the language label and the code,
+    // instead of one flat <pre> line. CodePre renders tokens straight in <pre>.
+    expect(el.querySelector("[data-selectable] pre")).not.toBeNull();
+    expect(el.textContent).toContain("body { display: none; }");
+    expect(el.textContent).toContain("css"); // CodeHeader language label
+    act(() => root.unmount());
+  });
 });
 
 describe("out:// mid-turn replies (issue #969)", () => {
