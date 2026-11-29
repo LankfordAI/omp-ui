@@ -1401,6 +1401,8 @@ interface MainSpend {
   cost: number;
   tokens: number;
   premium: number;
+  /** Server-reported Copilot AI credits, when any were reported (omp 19.3). */
+  aiuCredits: { credits: number; unknown: number } | null;
   title: string;
   /** True when `cost` is the whole-session bridge total, not this process only. */
   sessionTotal: boolean;
@@ -1601,7 +1603,9 @@ function GaugeChip({
                     <span className="font-mono tabular-nums text-ink-mid" title={mainSpend.title}>
                       {`${dispatchedSpend !== null && dispatchedSpend.missing > 0
                             ? `${formatCost(mainSpend.cost)}+`
-                            : formatCost(mainSpend.cost)} · ${compactNum(mainSpend.tokens)} tok · ${mainSpend.premium} premium`}
+                            : formatCost(mainSpend.cost)} · ${compactNum(mainSpend.tokens)} tok · ${mainSpend.premium} premium${mainSpend.aiuCredits !== null
+                            ? ` · ${mainSpend.aiuCredits.credits.toFixed(2)}${mainSpend.aiuCredits.unknown > 0 ? "+" : ""} AI Credits`
+                            : ""}`}
                     </span>
                   </div>
                   {costCap && (
@@ -1795,12 +1799,15 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
           const cost = sessionSpend.total.cost + (dispatchedSpend?.totals.cost ?? 0);
           const tokens = sessionSpend.total.totalTokens + (dispatchedSpend?.totals.totalTokens ?? 0);
           const premium = sessionSpend.total.premiumRequests + (dispatchedSpend?.totals.premiumRequests ?? 0);
+          const aiuCredits = sessionSpend.total.aiuNano / 1e9 + (dispatchedSpend?.totals.aiuNano ?? 0) / 1e9;
+          const aiuUnknown = sessionSpend.total.aiuUnknownCalls + (dispatchedSpend?.totals.aiuUnknownCalls ?? 0);
           const costDisplay =
             dispatchedSpend !== null && dispatchedSpend.missing > 0 ? `${formatCost(cost)}+` : formatCost(cost);
           return {
             cost,
             tokens,
             premium,
+            aiuCredits: aiuCredits > 0 || aiuUnknown > 0 ? { credits: aiuCredits, unknown: aiuUnknown } : null,
             sessionTotal: true,
             title:
               dispatchedSpend !== null
@@ -1813,12 +1820,15 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
             const cost = stats.cost + (dispatchedSpend?.totals.cost ?? 0);
             const tokens = stats.tokens.total + (dispatchedSpend?.totals.totalTokens ?? 0);
             const premium = stats.premiumRequests + (dispatchedSpend?.totals.premiumRequests ?? 0);
+            const aiuCredits = (stats.aiu?.nano ?? 0) / 1e9 + (dispatchedSpend?.totals.aiuNano ?? 0) / 1e9;
+            const aiuUnknown = (stats.aiu?.unknownCalls ?? 0) + (dispatchedSpend?.totals.aiuUnknownCalls ?? 0);
             const costDisplay =
               dispatchedSpend !== null && dispatchedSpend.missing > 0 ? `${formatCost(cost)}+` : formatCost(cost);
             return {
               cost,
               tokens,
               premium,
+              aiuCredits: aiuCredits > 0 || aiuUnknown > 0 ? { credits: aiuCredits, unknown: aiuUnknown } : null,
               sessionTotal: false,
               title:
                 dispatchedSpend !== null
@@ -1836,6 +1846,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
                 cost,
                 tokens,
                 premium,
+                aiuCredits: null,
                 sessionTotal: true,
                 title: `${costDisplay} · ${exactNum(tokens)} tokens · ${premium} premium requests — dispatched ${dispatchedCostLabel} (${dispatchedSpend.count})`,
               };
@@ -2182,7 +2193,9 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
                     <span className="font-mono text-xs tabular-nums text-ink-mid" title={mainSpend.title}>
                       {`${dispatchedSpend !== null && dispatchedSpend.missing > 0
                             ? `${formatCost(mainSpend.cost)}+`
-                            : formatCost(mainSpend.cost)} · ${compactNum(mainSpend.tokens)} tok · ${mainSpend.premium} premium`}{" "}
+                            : formatCost(mainSpend.cost)} · ${compactNum(mainSpend.tokens)} tok · ${mainSpend.premium} premium${mainSpend.aiuCredits !== null
+                            ? ` · ${mainSpend.aiuCredits.credits.toFixed(2)}${mainSpend.aiuCredits.unknown > 0 ? "+" : ""} AI Credits`
+                            : ""}`}{" "}
                       <span className="font-sans">
                         {mainSpend.sessionTotal ? "session" : "this run"}
                       </span>

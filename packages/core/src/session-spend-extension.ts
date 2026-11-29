@@ -100,6 +100,8 @@ interface SpendTotals {
   cacheWrite: number;
   totalTokens: number;
   premiumRequests: number;
+  aiuNano: number;
+  aiuUnknownCalls: number;
   requests: number;
 }
 
@@ -142,6 +144,8 @@ function emptyTotals(): SpendTotals {
     cacheWrite: 0,
     totalTokens: 0,
     premiumRequests: 0,
+    aiuNano: 0,
+    aiuUnknownCalls: 0,
     requests: 0,
   };
 }
@@ -159,6 +163,8 @@ function addTotals(target: SpendTotals, source: SpendTotals): void {
   target.cacheWrite += source.cacheWrite;
   target.totalTokens += source.totalTokens;
   target.premiumRequests += source.premiumRequests;
+  target.aiuNano += source.aiuNano;
+  target.aiuUnknownCalls += source.aiuUnknownCalls;
   target.requests += source.requests;
 }
 
@@ -207,6 +213,11 @@ function addUsage(target: SpendTotals, usage: Record<string, unknown>): void {
   target.cacheWrite += amount(usage.cacheWrite);
   target.totalTokens += amount(usage.totalTokens);
   target.premiumRequests += amount(usage.premiumRequests);
+  // omp 19.3: usage.aiu is a nested record ({ nano, nanoByType? }); aiuMissing
+  // marks a declared billing frame that never arrived (charge unknown, not 0).
+  const aiu = asRecord(usage.aiu);
+  target.aiuNano += amount(aiu?.nano);
+  if (usage.aiuMissing === true) target.aiuUnknownCalls += 1;
   target.requests += 1;
 }
 

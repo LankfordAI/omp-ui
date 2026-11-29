@@ -75,5 +75,5 @@ export function dispatchedSpendForTab(
 export function dispatchedSpendFingerprint(summary: DispatchedSpendSummary | null): string {
   if (summary === null) return "";
   const t = summary.totals;
-  return `${summary.count}:${summary.reported}:${summary.missing}:${t.cost}:${t.input}:${t.output}:${t.reasoning}:${t.cacheRead}:${t.cacheWrite}:${t.totalTokens}:${t.premiumRequests}:${t.requests}`;
+  return `${summary.count}:${summary.reported}:${summary.missing}:${t.cost}:${t.input}:${t.output}:${t.reasoning}:${t.cacheRead}:${t.cacheWrite}:${t.totalTokens}:${t.premiumRequests}:${t.aiuNano}:${t.aiuUnknownCalls}:${t.requests}`;
 }

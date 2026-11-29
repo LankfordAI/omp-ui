@@ -144,6 +144,8 @@ describe("spend totals helpers", () => {
       cacheWrite: 5,
       totalTokens: 175,
       premiumRequests: 1,
+      aiuNano: 1_500_000_000,
+      aiuUnknownCalls: 1,
       requests: 2,
     };
     const b = {
@@ -155,6 +157,8 @@ describe("spend totals helpers", () => {
       cacheWrite: 15,
       totalTokens: 320,
       premiumRequests: 2,
+      aiuNano: 500_000_000,
+      aiuUnknownCalls: 0,
       requests: 3,
     };
     const target = emptySpendTotals();
@@ -170,6 +174,8 @@ describe("spend totals helpers", () => {
       cacheWrite: 20,
       totalTokens: 495,
       premiumRequests: 3,
+      aiuNano: 2_000_000_000,
+      aiuUnknownCalls: 1,
       requests: 5,
     });
     expect(spendTotalsEqual(target, summed)).toBe(true);
