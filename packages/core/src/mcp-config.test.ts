@@ -227,6 +227,106 @@ describe("resolveMcpServers", () => {
     expect(byName.get("remote")).toMatchObject({ transport: "http" });
   });
 
+  it("reads OpenCode v2 opencode.jsonc with comments, trailing commas, and mcp.servers", async () => {
+    const { env, project } = fixture();
+    const xdg = env.XDG_CONFIG_HOME!;
+    const userFile = path.join(xdg, "opencode", "opencode.jsonc");
+    fs.mkdirSync(path.dirname(userFile), { recursive: true });
+    fs.writeFileSync(
+      userFile,
+      `{
+  // OpenCode v2 config with comments and trailing commas
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "browse": {
+        "type": "local",
+        "command": ["/home/u/.local/bin/browse", "mcp",],
+        /* secret must never leak */
+        "environment": { "TOKEN": "jsonc-secret", },
+      },
+      "remote": {
+        "type": "remote",
+        "url": "https://user:pass@oc.example/mcp?k=1", // URL slashes survive comment strip
+      },
+    },
+  },
+}`,
+    );
+
+    const { servers, errors } = await resolveMcpServers(project, env);
+    expect(errors).toEqual([]);
+    const byName = new Map(servers.map((s) => [s.name, s]));
+    expect(byName.has("servers")).toBe(false);
+    expect(byName.get("browse")).toMatchObject({
+      source: "opencode",
+      scope: "user",
+      sourcePath: userFile,
+      transport: "stdio",
+      endpoint: "/home/u/.local/bin/browse mcp",
+      effective: true,
+      state: "enabled",
+    });
+    expect(byName.get("remote")).toMatchObject({
+      source: "opencode",
+      transport: "http",
+      endpoint: "https://oc.example/mcp",
+    });
+    expect(JSON.stringify(servers)).not.toContain("jsonc-secret");
+  });
+
+  it("keeps legacy OpenCode flat server literally named 'servers'", async () => {
+    const { env, project } = fixture();
+    writeJson(path.join(project, "opencode.json"), {
+      mcp: {
+        servers: { type: "local", command: ["my-servers-mcp"] },
+      },
+    });
+    const { servers, errors } = await resolveMcpServers(project, env);
+    expect(errors).toEqual([]);
+    expect(servers.find((s) => s.name === "servers")).toMatchObject({
+      source: "opencode",
+      transport: "stdio",
+      endpoint: "my-servers-mcp",
+    });
+  });
+
+  it("applies OpenCode precedence (.opencode/opencode.jsonc > project > user)", async () => {
+    const { env, project } = fixture();
+    const xdg = env.XDG_CONFIG_HOME!;
+    writeJson(path.join(xdg, "opencode", "opencode.jsonc"), {
+      mcp: { servers: { shared: { type: "local", command: ["user-bin"] } } },
+    });
+    writeJson(path.join(project, "opencode.jsonc"), {
+      mcp: { servers: { shared: { type: "local", command: ["root-bin"] } } },
+    });
+    writeJson(path.join(project, ".opencode", "opencode.jsonc"), {
+      mcp: { servers: { shared: { type: "local", command: ["dotdir-bin"] } } },
+    });
+
+    const { servers, errors } = await resolveMcpServers(project, env);
+    expect(errors).toEqual([]);
+    const rows = servers.filter((s) => s.name === "shared");
+    expect(rows.map((r) => [r.endpoint, r.effective])).toEqual([
+      ["dotdir-bin", true],
+      ["root-bin", false],
+      ["user-bin", false],
+    ]);
+  });
+
+  it("reports malformed JSONC (unterminated comment or empty comma) in errors", async () => {
+    const { env, project } = fixture();
+    const badComment = path.join(project, "opencode.jsonc");
+    fs.writeFileSync(badComment, '{ "mcp": { /* unterminated }');
+    const badComma = path.join(project, ".opencode", "opencode.jsonc");
+    fs.mkdirSync(path.dirname(badComma), { recursive: true });
+    fs.writeFileSync(badComma, "{,}");
+
+    const { servers, errors } = await resolveMcpServers(project, env);
+    expect(servers).toEqual([]);
+    expect(errors.map((e) => e.path).sort()).toEqual([badComma, badComment].sort());
+  });
+
   it("reads claude's per-project map out of ~/.claude.json", async () => {
     const { env, home, project } = fixture();
     writeJson(path.join(home, ".claude.json"), {

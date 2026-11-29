@@ -66,10 +66,13 @@ interface ProviderFile {
   path: string;
   /** Only native and root mcp.json files may be written back in place. */
   writable: boolean;
+  /** Whether the file accepts JSONC comments and trailing commas (e.g. OpenCode). */
+  jsonc?: boolean;
   /**
    * The name→config maps this file contributes, in priority order. Almost
    * every file has exactly one (`mcpServers`); `~/.claude.json` carries the
-   * global map plus a per-project one, and opencode nests under `mcp`.
+   * global map plus a per-project one, and opencode nests under `mcp.servers`
+   * (or legacy flat `mcp`).
    */
   maps: (root: RawServer, projectCwd: string | null) => unknown[];
 }
@@ -93,7 +96,20 @@ function asRecord(value: unknown): RawServer | undefined {
 
 /** `root.mcpServers` — the map shape every mcp.json-flavoured file shares. */
 const mcpServersMap = (root: RawServer): unknown[] => [root.mcpServers];
-const openCodeMap = (root: RawServer): unknown[] => [root.mcp];
+const openCodeMap = (root: RawServer): unknown[] => {
+  const mcp = asRecord(root.mcp);
+  if (!mcp) return [];
+  const servers = asRecord(mcp.servers);
+  if (
+    servers &&
+    typeof servers.command !== "string" &&
+    !Array.isArray(servers.command) &&
+    typeof servers.url !== "string"
+  ) {
+    return [servers];
+  }
+  return [mcp];
+};
 const claudeUserMaps = (root: RawServer, cwd: string | null): unknown[] =>
   cwd === null
     ? [root.mcpServers]
@@ -111,8 +127,12 @@ const providerFiles: ProviderFileMetadata[] = [
   { provider: "claude", scope: "project", path: ({ projectCwd }) => path.join(projectCwd!, ".claude", ".mcp.json"), writable: false, maps: mcpServersMap },
   { provider: "gemini", scope: "user", path: ({ home }) => path.join(home, ".gemini", "settings.json"), writable: false, maps: mcpServersMap },
   { provider: "gemini", scope: "project", path: ({ projectCwd }) => path.join(projectCwd!, ".gemini", "settings.json"), writable: false, maps: mcpServersMap },
-  { provider: "opencode", scope: "user", path: ({ xdg }) => path.join(xdg, "opencode", "opencode.json"), writable: false, maps: openCodeMap },
-  { provider: "opencode", scope: "project", path: ({ projectCwd }) => path.join(projectCwd!, "opencode.json"), writable: false, maps: openCodeMap },
+  { provider: "opencode", scope: "project", path: ({ projectCwd }) => path.join(projectCwd!, ".opencode", "opencode.jsonc"), writable: false, jsonc: true, maps: openCodeMap },
+  { provider: "opencode", scope: "project", path: ({ projectCwd }) => path.join(projectCwd!, ".opencode", "opencode.json"), writable: false, jsonc: true, maps: openCodeMap },
+  { provider: "opencode", scope: "project", path: ({ projectCwd }) => path.join(projectCwd!, "opencode.jsonc"), writable: false, jsonc: true, maps: openCodeMap },
+  { provider: "opencode", scope: "project", path: ({ projectCwd }) => path.join(projectCwd!, "opencode.json"), writable: false, jsonc: true, maps: openCodeMap },
+  { provider: "opencode", scope: "user", path: ({ xdg }) => path.join(xdg, "opencode", "opencode.jsonc"), writable: false, jsonc: true, maps: openCodeMap },
+  { provider: "opencode", scope: "user", path: ({ xdg }) => path.join(xdg, "opencode", "opencode.json"), writable: false, jsonc: true, maps: openCodeMap },
   { provider: "cursor", scope: "user", path: ({ home }) => path.join(home, ".cursor", "mcp.json"), writable: false, maps: mcpServersMap },
   { provider: "cursor", scope: "project", path: ({ projectCwd }) => path.join(projectCwd!, ".cursor", "mcp.json"), writable: false, maps: mcpServersMap },
   { provider: "windsurf", scope: "user", path: ({ home }) => path.join(home, ".codeium", "windsurf", "mcp_config.json"), writable: false, maps: mcpServersMap },
@@ -140,6 +160,94 @@ interface ProviderSnapshot {
   root: RawServer;
 }
 
+/**
+ * Parses JSONC (line comments, block comments, trailing commas) without
+ * disturbing string literals or silently accepting malformed tokens like `{,}`.
+ */
+function parseJsonc(raw: string): unknown {
+  const text = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  let prevSignificant = "";
+  const len = text.length;
+
+  const skipTrivia = (start: number): number => {
+    let j = start;
+    while (j < len) {
+      const c = text[j]!;
+      if (c === " " || c === "\t" || c === "\r" || c === "\n") {
+        j++;
+        continue;
+      }
+      if (c === "/" && text[j + 1] === "/") {
+        j += 2;
+        while (j < len && text[j] !== "\n") j++;
+        continue;
+      }
+      if (c === "/" && text[j + 1] === "*") {
+        const end = text.indexOf("*/", j + 2);
+        if (end === -1) throw new SyntaxError("Unterminated block comment in JSONC");
+        j = end + 2;
+        continue;
+      }
+      break;
+    }
+    return j;
+  };
+
+  for (let i = 0; i < len; i++) {
+    const c = text[i]!;
+    if (inString) {
+      out += c;
+      if (escaped) {
+        escaped = false;
+      } else if (c === "\\") {
+        escaped = true;
+      } else if (c === '"') {
+        inString = false;
+        prevSignificant = '"';
+      }
+      continue;
+    }
+
+    if (c === '"') {
+      inString = true;
+      out += c;
+      continue;
+    }
+    if (c === "/" && text[i + 1] === "/") {
+      i += 2;
+      while (i < len && text[i] !== "\n") i++;
+      if (i < len) out += "\n";
+      continue;
+    }
+    if (c === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      if (end === -1) throw new SyntaxError("Unterminated block comment in JSONC");
+      i = end + 1;
+      continue;
+    }
+    if (c === ",") {
+      const next = text[skipTrivia(i + 1)];
+      if (
+        (next === "}" || next === "]") &&
+        prevSignificant !== "" &&
+        prevSignificant !== "{" &&
+        prevSignificant !== "[" &&
+        prevSignificant !== ","
+      ) {
+        continue;
+      }
+    }
+    out += c;
+    if (c !== " " && c !== "\t" && c !== "\r" && c !== "\n") {
+      prevSignificant = c;
+    }
+  }
+  return JSON.parse(out);
+}
+
 /** One provider read/parse shared by resolution and definition lookup. */
 async function loadProviderSnapshot(file: ProviderFile): Promise<ProviderSnapshot | undefined> {
   let text: string;
@@ -148,7 +256,8 @@ async function loadProviderSnapshot(file: ProviderFile): Promise<ProviderSnapsho
   } catch {
     return undefined;
   }
-  return { file, root: asRecord(JSON.parse(text)) ?? {} };
+  const parsed = file.jsonc ? parseJsonc(text) : JSON.parse(text);
+  return { file, root: asRecord(parsed) ?? {} };
 }
 
 /**
