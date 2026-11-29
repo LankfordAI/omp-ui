@@ -10,8 +10,23 @@ describe("compactionThresholdTokens", () => {
   it("defaults to window − max(15% of window, 16384) with no settings", () => {
     expect(compactionThresholdTokens(256000, {})).toBe(217600); // 85.0%
     expect(compactionThresholdTokens(128000, {})).toBe(108800); // 85.0%
-    // 1M windows are 15%-reserve bound, not 16K-reserve bound.
-    expect(compactionThresholdTokens(1000000, {})).toBe(850000);
+    // 1M windows hit omp 19.3.0's 690K default ceiling, not 85% (850000).
+    expect(compactionThresholdTokens(1000000, {})).toBe(690000);
+    expect(compactionThresholdTokens(812000, {})).toBe(690000);
+  });
+
+  it("caps only the bare default: explicit percent, fixed tokens, and model bases stay uncapped", () => {
+    // 85% of 1M would be 850000 — above the 690K ceiling, but percent wins.
+    expect(compactionThresholdTokens(1000000, { thresholdPercent: 85 })).toBe(850000);
+    // A fixed trigger below the window is exact regardless of size.
+    expect(compactionThresholdTokens(1000000, { thresholdTokens: 800000 })).toBe(800000);
+    // A model base is a user-chosen scale; no ceiling.
+    const settings = {
+      modelThresholds: { "anthropic/claude-sonnet-4-5": { thresholdPercent: -1, thresholdTokens: 900000 } },
+    };
+    expect(compactionThresholdTokens(1000000, settings, { provider: "anthropic", id: "claude-sonnet-4-5" })).toBe(
+      765000,
+    ); // 900000 − max(0.15·900000, 16384)
   });
 
   it("lets the 16K default reserve dominate small windows", () => {
