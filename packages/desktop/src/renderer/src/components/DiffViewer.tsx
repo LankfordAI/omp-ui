@@ -4,7 +4,7 @@ import { cn } from "../lib/cn";
 import { HIGHLIGHT_CHAR_CAP, langFromPath, useHighlightTokens } from "../lib/highlight";
 import { diffCounts, hunkStarts, pairWordRanges, rowSegments, type DiffRow, type DiffSegment } from "../lib/omp-diff";
 import { useStore } from "../store";
-import { Chevron, Chip, CopyButton, ICON_STROKE, IconButton, type Tone } from "./ui";
+import { Chevron, Chip, Collapsible, CopyButton, ICON_STROKE, IconButton, type Tone } from "./ui";
 
 const ROW_CLASS: Record<DiffRow["kind"], string> = {
   add: "border-signal-dim bg-signal-wash text-signal",
@@ -226,67 +226,11 @@ export function DiffViewer(props: DiffViewerProps) {
   const layout = useStore((s) => s.diffViewLayout);
   const setLayout = useStore((s) => s.setDiffViewLayout);
 
-  // Narrow fallback: measure the scroller; under ~48rem split loses more
-  // than it gains, so unified wins regardless of the preference.
-  const scrollerRef = useRef<HTMLDivElement>(null);
-  const [narrow, setNarrow] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    const el = scrollerRef.current;
-    if (el === null || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      setNarrow(el.clientWidth > 0 && el.clientWidth < SPLIT_MIN_WIDTH_PX);
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [open]);
-  const split = layout === "split" && !narrow;
-  const splitLines = useMemo(() => (open && split ? toSplitLines(rows) : []), [open, split, rows]);
-
-  // Two continuous grammar passes (old side: ctx+del, new side: ctx+add).
-  const { oldCode, newCode, oldCount, newCount } = useMemo(() => {
-    const oldLines: string[] = [];
-    const newLines: string[] = [];
-    for (const row of rows) {
-      if (row.kind === "del" || row.kind === "ctx") oldLines.push(row.text);
-      if (row.kind === "add" || row.kind === "ctx") newLines.push(row.text);
-    }
-    return {
-      oldCode: oldLines.join("\n"),
-      newCode: newLines.join("\n"),
-      oldCount: oldLines.length,
-      newCount: newLines.length,
-    };
-  }, [rows]);
-  const lang = langFromPath(path);
-  const enabled = open && oldCode.length + newCode.length < HIGHLIGHT_CHAR_CAP;
-  const oldTokens = useHighlightTokens(oldCode, lang, enabled);
-  const newTokens = useHighlightTokens(newCode, lang, enabled);
-  const ranges = useMemo(() => pairWordRanges(rows), [rows]);
-
-  const segments = useMemo(() => {
-    if (!open) return [];
-    const oldSide = oldTokens && oldTokens.length === oldCount ? oldTokens : null;
-    const newSide = newTokens && newTokens.length === newCount ? newTokens : null;
-    let o = 0;
-    let n = 0;
-    return rows.map((row, i) => {
-      let tokens: ThemedToken[] | undefined;
-      if (row.kind === "del") tokens = oldSide?.[o++];
-      else if (row.kind === "add") tokens = newSide?.[n++];
-      else if (row.kind === "ctx") {
-        tokens = newSide?.[n++];
-        o++;
-      }
-      return rowSegments(row.text, tokens, ranges[i] ?? null);
-    });
-  }, [open, rows, oldTokens, newTokens, oldCount, newCount, ranges]);
-
   const shown = path ?? "diff";
   const cut = shown.lastIndexOf("/") + 1;
   const dir = shown.slice(0, cut);
   const base = shown.slice(cut);
-  const headerClass = "flex min-w-0 flex-1 flex-col gap-0.5 rounded text-left transition-colors hover:text-ink";
+  const headerClass = "flex min-w-0 flex-1 flex-col gap-0.5 rounded px-1 -mx-1 py-0.5 text-left transition-colors duration-150 hover:text-ink";
   const header = (
     <>
           {/* Top row: the name gets the full width; counts pin right. */}
@@ -336,7 +280,12 @@ export function DiffViewer(props: DiffViewerProps) {
     <div className="overflow-hidden rounded-md border border-line bg-sunken">
       <div className={cn("flex items-end gap-2 px-2 py-1", open && expandable && "border-b border-line-soft")}>
         {expandable ? (
-          <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={headerClass}>
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+            className={cn(headerClass, "hover:bg-hover/50")}
+          >
             {header}
           </button>
         ) : (
@@ -353,84 +302,160 @@ export function DiffViewer(props: DiffViewerProps) {
         )}
       </div>
 
-      {open && expandable && (
-        // The toggle sits outside the horizontal scroller so a wide diff cannot
-        // push it off-screen; only the rows themselves pan sideways.
-        <div ref={scrollerRef} className="overflow-x-auto font-mono text-xs leading-[1.5]">
-          {split ? (
-            // Split: two half-width columns per line, no `w-max` — the
-            // columns share the scrollport 50/50 instead of sizing to the
-            // widest row; each side pans its own half.
-            <div className="min-w-full" data-selectable>
-              {splitLines.map((line, i) => {
-                const seg = (index: number): DiffSegment[] =>
-                  segments[index] ?? [{ text: rows[index]?.text ?? "", emph: false }];
-                if (line.kind === "meta") {
-                  const row = rows[line.row]!;
-                  const gap = collapse[line.row];
-                  // The rule and raw headers span the full band, not half a
-                  // column each — the hunk boundary is file-wide context.
-                  return gap !== null ? (
-                    <CollapsedRule key={i} label={`${gap} unmodified lines`} header={row.text} />
-                  ) : (
-                    <Row key={i} row={row} segments={seg(line.row)} />
-                  );
-                }
-                if (line.kind === "ctx") {
-                  const row = rows[line.row]!;
-                  // Context mirrors both sides: same text, same digit.
-                  return (
-                    <div key={i} className="flex">
-                      <SplitCell row={row} segments={seg(line.row)} wash={ROW_CLASS.ctx} />
-                      <SplitCell row={row} segments={seg(line.row)} wash={ROW_CLASS.ctx} />
-                    </div>
-                  );
-                }
-                if (line.kind === "pair") {
-                  return (
-                    <div key={i} className="flex">
-                      <SplitCell row={rows[line.left]!} segments={seg(line.left)} wash={ROW_CLASS.del} />
-                      <SplitCell row={rows[line.right]!} segments={seg(line.right)} wash={ROW_CLASS.add} />
-                    </div>
-                  );
-                }
-                // Single-sided leftover: the empty opposite column gets the
-                // same wash so the band stays one continuous stripe.
-                const fill = <SplitCell row={BLANK_ROW} segments={BLANK_SEGMENTS} wash={ROW_CLASS[line.kind]} />;
-                const real = <SplitCell row={rows[line.row]!} segments={seg(line.row)} wash={ROW_CLASS[line.kind]} />;
-                return (
-                  <div key={i} className="flex">
-                    {line.kind === "del" ? (
-                      <>
-                        {real}
-                        {fill}
-                      </>
-                    ) : (
-                      <>
-                        {fill}
-                        {real}
-                      </>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            // `min-w-full w-max`: the wash band spans max(scrollport, widest
-            // row) so every add/del row shares one continuous edge-to-edge
-            // highlight while panning (issue #92). `data-selectable` lifts the
-            // body's user-select: none so code can be copied.
-            <div className="min-w-full w-max" data-selectable>
-              {rows.map((row, i) => {
-                const gap = collapse[i];
-                return gap !== null ? (
-                  <CollapsedRule key={i} label={`${gap} unmodified lines`} header={row.text} />
+      {expandable && (
+        <Collapsible open={open}>
+          <DiffBody rows={rows} path={path} layout={layout} collapse={collapse} />
+        </Collapsible>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Rendered inside `Collapsible` so syntax tokens and split layout stay intact
+ * while folding shut, then unmount cleanly once collapsed (#1423).
+ */
+function DiffBody({
+  rows,
+  path,
+  layout,
+  collapse,
+}: {
+  rows: DiffRow[];
+  path: string | undefined;
+  layout: "unified" | "split";
+  collapse: (number | null)[];
+}) {
+  // Narrow fallback: measure the scroller; under ~48rem split loses more
+  // than it gains, so unified wins regardless of the preference.
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (el === null || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      setNarrow(el.clientWidth > 0 && el.clientWidth < SPLIT_MIN_WIDTH_PX);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const split = layout === "split" && !narrow;
+  const splitLines = useMemo(() => (split ? toSplitLines(rows) : []), [split, rows]);
+
+  // Two continuous grammar passes (old side: ctx+del, new side: ctx+add).
+  const { oldCode, newCode, oldCount, newCount } = useMemo(() => {
+    const oldLines: string[] = [];
+    const newLines: string[] = [];
+    for (const row of rows) {
+      if (row.kind === "del" || row.kind === "ctx") oldLines.push(row.text);
+      if (row.kind === "add" || row.kind === "ctx") newLines.push(row.text);
+    }
+    return {
+      oldCode: oldLines.join("\n"),
+      newCode: newLines.join("\n"),
+      oldCount: oldLines.length,
+      newCount: newLines.length,
+    };
+  }, [rows]);
+  const lang = langFromPath(path);
+  const enabled = oldCode.length + newCode.length < HIGHLIGHT_CHAR_CAP;
+  const oldTokens = useHighlightTokens(oldCode, lang, enabled);
+  const newTokens = useHighlightTokens(newCode, lang, enabled);
+  const ranges = useMemo(() => pairWordRanges(rows), [rows]);
+
+  const segments = useMemo(() => {
+    const oldSide = oldTokens && oldTokens.length === oldCount ? oldTokens : null;
+    const newSide = newTokens && newTokens.length === newCount ? newTokens : null;
+    let o = 0;
+    let n = 0;
+    return rows.map((row, i) => {
+      let tokens: ThemedToken[] | undefined;
+      if (row.kind === "del") tokens = oldSide?.[o++];
+      else if (row.kind === "add") tokens = newSide?.[n++];
+      else if (row.kind === "ctx") {
+        tokens = newSide?.[n++];
+        o++;
+      }
+      return rowSegments(row.text, tokens, ranges[i] ?? null);
+    });
+  }, [rows, oldTokens, newTokens, oldCount, newCount, ranges]);
+
+  // The toggle sits outside the horizontal scroller so a wide diff cannot
+  // push it off-screen; only the rows themselves pan sideways.
+  return (
+    <div ref={scrollerRef} className="overflow-x-auto font-mono text-xs leading-[1.5]">
+      {split ? (
+        // Split: two half-width columns per line, no `w-max` — the
+        // columns share the scrollport 50/50 instead of sizing to the
+        // widest row; each side pans its own half.
+        <div className="min-w-full" data-selectable>
+          {splitLines.map((line, i) => {
+            const seg = (index: number): DiffSegment[] =>
+              segments[index] ?? [{ text: rows[index]?.text ?? "", emph: false }];
+            if (line.kind === "meta") {
+              const row = rows[line.row]!;
+              const gap = collapse[line.row];
+              // The rule and raw headers span the full band, not half a
+              // column each — the hunk boundary is file-wide context.
+              return gap !== null ? (
+                <CollapsedRule key={i} label={`${gap} unmodified lines`} header={row.text} />
+              ) : (
+                <Row key={i} row={row} segments={seg(line.row)} />
+              );
+            }
+            if (line.kind === "ctx") {
+              const row = rows[line.row]!;
+              // Context mirrors both sides: same text, same digit.
+              return (
+                <div key={i} className="flex">
+                  <SplitCell row={row} segments={seg(line.row)} wash={ROW_CLASS.ctx} />
+                  <SplitCell row={row} segments={seg(line.row)} wash={ROW_CLASS.ctx} />
+                </div>
+              );
+            }
+            if (line.kind === "pair") {
+              return (
+                <div key={i} className="flex">
+                  <SplitCell row={rows[line.left]!} segments={seg(line.left)} wash={ROW_CLASS.del} />
+                  <SplitCell row={rows[line.right]!} segments={seg(line.right)} wash={ROW_CLASS.add} />
+                </div>
+              );
+            }
+            // Single-sided leftover: the empty opposite column gets the
+            // same wash so the band stays one continuous stripe.
+            const fill = <SplitCell row={BLANK_ROW} segments={BLANK_SEGMENTS} wash={ROW_CLASS[line.kind]} />;
+            const real = <SplitCell row={rows[line.row]!} segments={seg(line.row)} wash={ROW_CLASS[line.kind]} />;
+            return (
+              <div key={i} className="flex">
+                {line.kind === "del" ? (
+                  <>
+                    {real}
+                    {fill}
+                  </>
                 ) : (
-                  <Row key={i} row={row} segments={segments[i] ?? [{ text: row.text, emph: false }]} />
-                );
-              })}
-            </div>
-          )}
+                  <>
+                    {fill}
+                    {real}
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        // `min-w-full w-max`: the wash band spans max(scrollport, widest
+        // row) so every add/del row shares one continuous edge-to-edge
+        // highlight while panning (issue #92). `data-selectable` lifts the
+        // body's user-select: none so code can be copied.
+        <div className="min-w-full w-max" data-selectable>
+          {rows.map((row, i) => {
+            const gap = collapse[i];
+            return gap !== null ? (
+              <CollapsedRule key={i} label={`${gap} unmodified lines`} header={row.text} />
+            ) : (
+              <Row key={i} row={row} segments={segments[i] ?? [{ text: row.text, emph: false }]} />
+            );
+          })}
         </div>
       )}
     </div>

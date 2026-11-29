@@ -4,6 +4,7 @@ import {
   memo,
   useContext,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
@@ -26,6 +27,7 @@ import { bareUrlAt, isSafeHref, parseMarkdownCached, type MdBlock, type MdList, 
 import { isHtmlPlanDocument } from "@omp-ui/core/plan";
 import { PlanDocument } from "./PlanDocumentView";
 import { LinkContextMenu } from "./LinkContextMenu";
+import { StreamText, StreamWaveContext } from "./StreamText";
 import { copyFallback } from "../lib/clipboard";
 import { CopyButton } from "./ui";
 
@@ -248,11 +250,29 @@ function OpenRoutineLink({ id, children }: { id: string; children: ReactNode }) 
   );
 }
 
-function Spans({ spans }: { spans: MdSpan[] }) {
+function Spans({
+  spans,
+  streaming = false,
+  keepStream = false,
+  animateInitial = false,
+}: {
+  spans: MdSpan[];
+  /** True only on the actively streaming tail block (#1426). */
+  streaming?: boolean;
+  /** Keep `StreamText` mounted after streaming settles so in-flight fades finish cleanly. */
+  keepStream?: boolean;
+  /** Fade in spans present on mount when this block itself appeared mid-stream. */
+  animateInitial?: boolean;
+}) {
   const renderObsidianLink = useContext(ObsidianNoteLinkContext);
+  const [initialCount] = useState(() => (animateInitial ? 0 : spans.length));
+  const lastIndex = spans.length - 1;
   return (
     <>
       {spans.map((span, i) => {
+        const freshSpan = (streaming || animateInitial) && i >= initialCount;
+        const tailSpan = streaming && i === lastIndex;
+        const activeSpan = streaming && (tailSpan || freshSpan || i === initialCount - 1);
         switch (span.kind) {
           case "inf":
             // Quiet claim annotation (issue #558): the `[INFERENCE]` harness
@@ -262,7 +282,10 @@ function Spans({ spans }: { spans: MdSpan[] }) {
               <span
                 key={i}
                 title="Model-flagged inference: not verified against sources"
-                className="select-none align-[0.15em] font-mono text-[0.62em] tracking-[0.08em] text-ink-mid"
+                className={cn(
+                  "select-none align-[0.15em] font-mono text-[0.62em] tracking-[0.08em] text-ink-mid",
+                  freshSpan && "animate-stream-chunk",
+                )}
               >
                 INF
               </span>
@@ -275,51 +298,86 @@ function Spans({ spans }: { spans: MdSpan[] }) {
               // Round-5 judge, Typography 1: one mono size — 14px, the same as
               // a code block; 0.9em of 16px prose made inline code larger than
               // the identical token in the block below it.
-              <code key={i} className="rounded bg-hover px-1.5 font-mono text-sm text-ink">
-                {span.text}
+              <code
+                key={i}
+                className="rounded bg-hover px-1.5 font-mono text-sm text-ink"
+              >
+                {keepStream ? (
+                  <StreamText
+                    text={span.text}
+                    active={streaming && (tailSpan || freshSpan)}
+                    animateInitial={freshSpan}
+                  />
+                ) : (
+                  span.text
+                )}
               </code>
             );
           case "math":
             return (
-              <MathExpression key={i} text={span.text} display={false} />
+              <span key={i} className={freshSpan ? "animate-stream-chunk" : undefined}>
+                <MathExpression text={span.text} display={false} />
+              </span>
             );
           case "strong":
             return (
               <strong key={i} className="font-semibold text-ink">
-                <Spans spans={span.spans} />
+                <Spans
+                  spans={span.spans}
+                  streaming={streaming && (tailSpan || freshSpan)}
+                  keepStream={keepStream}
+                  animateInitial={freshSpan}
+                />
               </strong>
             );
           case "em":
             return (
               <em key={i} className="italic">
-                <Spans spans={span.spans} />
+                <Spans
+                  spans={span.spans}
+                  streaming={streaming && (tailSpan || freshSpan)}
+                  keepStream={keepStream}
+                  animateInitial={freshSpan}
+                />
               </em>
             );
           case "link": {
+            const inner = (
+              <Spans
+                spans={span.spans}
+                streaming={streaming && (tailSpan || freshSpan)}
+                keepStream={keepStream}
+                animateInitial={freshSpan}
+              />
+            );
             if (isSafeHref(span.href)) {
               return (
                 <OpenExternalLink key={i} href={span.href}>
-                  <Spans spans={span.spans} />
+                  {inner}
                 </OpenExternalLink>
               );
             }
             const target = parseObsidianNoteUri(span.href);
             if (target !== null && renderObsidianLink !== null) {
-              return <Fragment key={i}>{renderObsidianLink(target, <Spans spans={span.spans} />)}</Fragment>;
+              return <Fragment key={i}>{renderObsidianLink(target, inner)}</Fragment>;
             }
             const routineId = parseRoutineFocusUri(span.href);
             if (routineId !== null) {
               return (
                 <OpenRoutineLink key={i} id={routineId}>
-                  <Spans spans={span.spans} />
+                  {inner}
                 </OpenRoutineLink>
               );
             }
             // Rejected and unscoped destinations stay plain, without a tooltip.
-            return <span key={i}><Spans spans={span.spans} /></span>;
+            return <span key={i}>{inner}</span>;
           }
           default:
-            return <span key={i}>{span.text}</span>;
+            return keepStream ? (
+              <StreamText key={i} text={span.text} active={activeSpan} animateInitial={freshSpan} />
+            ) : (
+              <span key={i}>{span.text}</span>
+            );
         }
       })}
     </>
@@ -381,41 +439,67 @@ const COLUMN = "max-w-[var(--transcript-max)]";
  * child list when the last item has children, else riding the last block of
  * its final item.
  */
-function ListBlock({ list, trailing }: { list: MdList; trailing?: ReactNode }) {
+function ListBlock({
+  list,
+  trailing,
+  streaming = false,
+  keepStream = false,
+  fresh = false,
+}: {
+  list: MdList;
+  trailing?: ReactNode;
+  streaming?: boolean;
+  keepStream?: boolean;
+  fresh?: boolean;
+}) {
+  const [initialItemCount] = useState(() => (fresh ? 0 : list.items.length));
   return (
     <ul className={cn("space-y-1", MEASURE)}>
       {list.items.map((item, i) => {
         const last = i === list.items.length - 1;
         const hasChildren = item.children.length > 0;
+        const freshItem = (streaming || fresh) && i >= initialItemCount;
+        const activeItem = streaming && last;
         return (
           <li key={i} className="flex gap-2">
             <span
               className={cn(
                 "shrink-0 select-none text-ink-dim",
                 list.ordered ? "min-w-[1.4em] text-right tabular-nums" : "min-w-[1em]",
+                freshItem && "animate-stream-chunk",
               )}
             >
               {list.ordered ? `${i + 1}.` : "•"}
             </span>
             <div className="min-w-0 flex-1 leading-[1.7]">
-              {item.blocks.map((block, k) => (
-                <Block
-                  key={k}
-                  block={block}
-                  trailing={
-                    !hasChildren && last && k === item.blocks.length - 1 ? trailing : undefined
-                  }
-                />
-              ))}
+              {item.blocks.map((block, k) => {
+                const lastBlock = !hasChildren && last && k === item.blocks.length - 1;
+                return (
+                  <Block
+                    key={k}
+                    block={block}
+                    trailing={lastBlock ? trailing : undefined}
+                    streaming={activeItem && lastBlock}
+                    keepStream={keepStream}
+                    fresh={freshItem}
+                  />
+                );
+              })}
               {hasChildren ? (
                 <div className="mt-1 space-y-2">
-                  {item.children.map((child, k) => (
-                    <ListBlock
-                      key={k}
-                      list={child}
-                      trailing={last && k === item.children.length - 1 ? trailing : undefined}
-                    />
-                  ))}
+                  {item.children.map((child, k) => {
+                    const lastChild = last && k === item.children.length - 1;
+                    return (
+                      <ListBlock
+                        key={k}
+                        list={child}
+                        trailing={lastChild ? trailing : undefined}
+                        streaming={activeItem && lastChild}
+                        keepStream={keepStream}
+                        fresh={freshItem}
+                      />
+                    );
+                  })}
                 </div>
               ) : null}
             </div>
@@ -464,28 +548,38 @@ function CodePre({
   text,
   tokens,
   trailing,
+  streaming = false,
+  keepStream = false,
+  fresh = false,
 }: {
   text: string;
   tokens: ThemedToken[][] | null;
   trailing?: ReactNode;
+  streaming?: boolean;
+  keepStream?: boolean;
+  fresh?: boolean;
 }) {
   return (
     <pre
       data-selectable
       className="overflow-x-auto px-3 py-2 font-mono text-sm leading-[1.6] text-ink"
     >
-      {tokens
-        ? tokens.map((line, i) => (
-            <span key={i}>
-              {line.map((token, k) => (
-                <span key={k} style={{ color: token.color }}>
-                  {token.content}
-                </span>
-              ))}
-              {i < tokens.length - 1 ? "\n" : null}
-            </span>
-          ))
-        : text}
+      {tokens ? (
+        tokens.map((line, i) => (
+          <span key={i}>
+            {line.map((token, k) => (
+              <span key={k} style={{ color: token.color }}>
+                {token.content}
+              </span>
+            ))}
+            {i < tokens.length - 1 ? "\n" : null}
+          </span>
+        ))
+      ) : keepStream ? (
+        <StreamText text={text} active={streaming} animateInitial={fresh} />
+      ) : (
+        text
+      )}
       {trailing}
     </pre>
   );
@@ -495,15 +589,21 @@ const CodeBlock = memo(function CodeBlock({
   text,
   lang,
   trailing,
+  streaming = false,
+  keepStream = false,
+  fresh = false,
 }: {
   text: string;
   lang: string | null;
   trailing?: ReactNode;
+  streaming?: boolean;
+  keepStream?: boolean;
+  fresh?: boolean;
 }) {
   const lower = lang?.toLowerCase();
   const isDiagram = lower === "mermaid";
   const isSvg = lower === "svg";
-  const settled = trailing === undefined;
+  const settled = !streaming && trailing === undefined;
   const painting = useTabPainting();
   // Declared ahead of the token hook: the svg gate below reads it.
   const [showSource, setShowSource] = useState(false);
@@ -587,7 +687,14 @@ const CodeBlock = memo(function CodeBlock({
               </span>
             </p>
           ) : null}
-          <CodePre text={text} tokens={tokens} trailing={trailing} />
+          <CodePre
+            text={text}
+            tokens={tokens}
+            trailing={trailing}
+            streaming={streaming}
+            keepStream={keepStream}
+            fresh={fresh}
+          />
         </>
       )}
     </div>
@@ -634,7 +741,20 @@ function alignStyle(table: MdTableTail, column: number): CSSProperties | undefin
  * only where non-null; `break-words` keeps a long code span from widening
  * the transcript past its scroll wrapper. The caret rides the last cell.
  */
-function TableGrid({ table, trailing }: { table: MdTableTail; trailing?: ReactNode }) {
+function TableGrid({
+  table,
+  trailing,
+  streaming = false,
+  keepStream = false,
+  fresh = false,
+}: {
+  table: MdTableTail;
+  trailing?: ReactNode;
+  streaming?: boolean;
+  keepStream?: boolean;
+  fresh?: boolean;
+}) {
+  const [initialRowCount] = useState(() => (fresh ? 0 : table.rows.length));
   // Column-shaped like code slabs and tool cards (issue #1059): tables share
   // the column's right edge, while prose keeps its shorter measure.
   return (
@@ -648,26 +768,38 @@ function TableGrid({ table, trailing }: { table: MdTableTail; trailing?: ReactNo
                 className="border-b-2 border-line-strong px-2 py-1.5 text-left font-semibold text-ink"
                 style={alignStyle(table, i)}
               >
-                <Spans spans={cell} />
+                <Spans spans={cell} streaming={streaming && fresh} keepStream={keepStream} animateInitial={fresh} />
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
-          {table.rows.map((row, ri) => (
-            <tr key={ri}>
-              {row.map((cell, ci) => (
-                <td
-                  key={ci}
-                  className="break-words border-b border-line px-2 py-1.5 text-ink"
-                  style={alignStyle(table, ci)}
-                >
-                  <Spans spans={cell} />
-                  {ri === table.rows.length - 1 && ci === row.length - 1 && trailing}
-                </td>
-              ))}
-            </tr>
-          ))}
+          {table.rows.map((row, ri) => {
+            const isLastRow = ri === table.rows.length - 1;
+            const freshRow = (streaming || fresh) && ri >= initialRowCount;
+            return (
+              <tr key={ri}>
+                {row.map((cell, ci) => {
+                  const isLastCell = isLastRow && ci === row.length - 1;
+                  return (
+                    <td
+                      key={ci}
+                      className="break-words border-b border-line px-2 py-1.5 text-ink"
+                      style={alignStyle(table, ci)}
+                    >
+                      <Spans
+                        spans={cell}
+                        streaming={streaming && (isLastCell || freshRow)}
+                        keepStream={keepStream}
+                        animateInitial={freshRow}
+                      />
+                      {isLastCell && trailing}
+                    </td>
+                  );
+                })}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -675,17 +807,40 @@ function TableGrid({ table, trailing }: { table: MdTableTail; trailing?: ReactNo
 }
 
 /** `trailing` is the streaming caret; it rides the last block so it never orphans. */
-const Block = memo(function Block({ block, trailing }: { block: MdBlock; trailing?: ReactNode }) {
+const Block = memo(function Block({
+  block,
+  trailing,
+  streaming = false,
+  keepStream = false,
+  fresh = false,
+}: {
+  block: MdBlock;
+  trailing?: ReactNode;
+  /** True only while this block is the actively streaming tail (#1426). */
+  streaming?: boolean;
+  /** Keep `StreamText` mounted after streaming settles so in-flight fades finish cleanly. */
+  keepStream?: boolean;
+  /** True when this block itself first appeared during an active stream. */
+  fresh?: boolean;
+}) {
   switch (block.kind) {
     case "code":
       // A settled html fence holding a whole plan document renders as the plan;
       // streaming keeps the code block so the half-written document never flashes.
-      return trailing === undefined &&
+      return !streaming &&
+        trailing === undefined &&
         block.lang?.toLowerCase() === "html" &&
         isHtmlPlanDocument(block.text) ? (
         <HtmlPlanBlock text={block.text} />
       ) : (
-        <CodeBlock text={block.text} lang={block.lang} trailing={trailing} />
+        <CodeBlock
+          text={block.text}
+          lang={block.lang}
+          trailing={trailing}
+          streaming={streaming}
+          keepStream={keepStream}
+          fresh={fresh}
+        />
       );
 
     case "math":
@@ -694,7 +849,7 @@ const Block = memo(function Block({ block, trailing }: { block: MdBlock; trailin
       // transcript width instead of widening it. The caret rides after the
       // formula, never inside KaTeX-owned markup.
       return (
-        <div className="md-math-display overflow-x-auto">
+        <div className={cn("md-math-display overflow-x-auto", fresh && "animate-stream-chunk")}>
           <MathExpression text={block.text} display />
           {trailing}
         </div>
@@ -716,14 +871,22 @@ const Block = memo(function Block({ block, trailing }: { block: MdBlock; trailin
             block.level >= 4 && "text-ink-mid",
           )}
         >
-          <Spans spans={block.spans} />
+          <Spans spans={block.spans} streaming={streaming} keepStream={keepStream} animateInitial={fresh} />
           {trailing}
         </Tag>
       );
     }
 
     case "list":
-      return <ListBlock list={block} trailing={trailing} />;
+      return (
+        <ListBlock
+          list={block}
+          trailing={trailing}
+          streaming={streaming}
+          keepStream={keepStream}
+          fresh={fresh}
+        />
+      );
 
     case "quote": {
       // A quoted table (#876) rides below the prose inside the same quote;
@@ -733,7 +896,7 @@ const Block = memo(function Block({ block, trailing }: { block: MdBlock; trailin
         <blockquote className={cn("border-l-2 border-line-strong pl-3 text-ink", MEASURE)}>
           {prose ? (
             <p className="whitespace-pre-wrap break-words leading-[1.7]">
-              <Spans spans={block.spans} />
+              <Spans spans={block.spans} streaming={streaming} keepStream={keepStream} animateInitial={fresh} />
               {trailing}
             </p>
           ) : null}
@@ -743,11 +906,19 @@ const Block = memo(function Block({ block, trailing }: { block: MdBlock; trailin
     }
 
     case "table":
-      return <TableGrid table={block} trailing={trailing} />;
+      return (
+        <TableGrid
+          table={block}
+          trailing={trailing}
+          streaming={streaming}
+          keepStream={keepStream}
+          fresh={fresh}
+        />
+      );
 
     case "rule":
       return (
-        <div>
+        <div className={fresh ? "animate-stream-chunk" : undefined}>
           <hr className="h-px border-0 bg-line" />
           {trailing}
         </div>
@@ -756,7 +927,7 @@ const Block = memo(function Block({ block, trailing }: { block: MdBlock; trailin
     default:
       return (
         <p className={cn("whitespace-pre-wrap break-words leading-[1.7]", MEASURE)}>
-          <Spans spans={block.spans} />
+          <Spans spans={block.spans} streaming={streaming} keepStream={keepStream} animateInitial={fresh} />
           {trailing}
         </p>
       );
@@ -767,18 +938,29 @@ export const Markdown = memo(function Markdown({
   text,
   className,
   trailing,
+  streaming,
 }: {
   text: string;
   className?: string;
   /** Appended inside the final block — used for the streaming caret. */
   trailing?: ReactNode;
+  /** Explicitly mark prose as actively streaming (defaults to `trailing !== undefined`). */
+  streaming?: boolean;
 }) {
+  const isStreaming = streaming ?? trailing !== undefined;
+  const waveCursorRef = useRef(0);
+  const [everStreamed, setEverStreamed] = useState(isStreaming);
+  if (isStreaming && !everStreamed) setEverStreamed(true);
   // A whole message that is one HTML plan document renders as the plan once
   // settled; streaming deltas short-circuit before the end-anchored scan.
-  const planDocument = trailing === undefined && isHtmlPlanDocument(text);
+  const planDocument = !isStreaming && isHtmlPlanDocument(text);
   // Streaming re-renders this on every delta, and the parse is the cost:
   // the cached parser re-parses only the block the delta touched (#858).
   const blocks = useMemo(() => (planDocument ? [] : parseMarkdownCached(text)), [planDocument, text]);
+  // A freshly started streaming reply (short opening batch) fades its opening
+  // words in via the same left-to-right wave; switching back to an already-long
+  // mid-stream reply keeps pre-existing paragraphs settled (#1426).
+  const [initialBlockCount] = useState(() => (isStreaming && text.length <= 240 ? 0 : blocks.length));
   if (planDocument) {
     return (
       <div className={cn("space-y-3 text-base", className)} data-selectable>
@@ -788,10 +970,22 @@ export const Markdown = memo(function Markdown({
   }
   if (blocks.length === 0) return trailing ? <div className={className}>{trailing}</div> : null;
   return (
-    <div className={cn("space-y-3 text-base", className)} data-selectable>
-      {blocks.map((block, i) => (
-        <Block key={i} block={block} trailing={i === blocks.length - 1 ? trailing : undefined} />
-      ))}
-    </div>
+    <StreamWaveContext.Provider value={everStreamed ? waveCursorRef : null}>
+      <div className={cn("space-y-3 text-base", className)} data-selectable>
+        {blocks.map((block, i) => {
+          const isLast = i === blocks.length - 1;
+          return (
+            <Block
+              key={i}
+              block={block}
+              trailing={isLast ? trailing : undefined}
+              streaming={isStreaming && isLast}
+              keepStream={everStreamed}
+              fresh={isStreaming && i >= initialBlockCount}
+            />
+          );
+        })}
+      </div>
+    </StreamWaveContext.Provider>
   );
 });

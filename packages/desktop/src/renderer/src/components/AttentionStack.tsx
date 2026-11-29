@@ -55,6 +55,7 @@ export function AttentionStack({
           // The dispatch tether (#1226) is the card's sibling, never nested in its button.
           <div
             key={`${a.entry.instanceId ?? "local"}:${session.tabId}`}
+            data-sidebar-row-key={`attention:${a.entry.instanceId ?? "local"}:${session.tabId}`}
             className="group/card relative"
             onContextMenu={
               isReminder && onReminderContextMenu !== undefined

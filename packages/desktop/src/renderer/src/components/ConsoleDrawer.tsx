@@ -1,8 +1,9 @@
 import { backend } from "../backend";
+import { cn } from "../lib/cn";
 import { IS_WINDOWS } from "../lib/platform";
 import { useStore } from "../store";
 import { ShellDrawer } from "./ShellDrawer";
-import { Button, ICON_STROKE, IconButton, IconClose } from "./ui";
+import { Button, Collapsible, ICON_STROKE, IconButton, IconClose } from "./ui";
 
 /**
  * The console as a Session HUD-controlled drawer: a full-width login shell
@@ -35,29 +36,37 @@ export function ConsoleDrawer({ tabId }: { tabId: string }) {
   // same px-4 so the left edges line up. The terminal canvas paints the
   // `surface` token, so card and canvas merge into one bordered well; the
   // controls ride as a hover-reveal pill instead of a header row.
+  // Keep ShellDrawer mounted inside a non-unmounting Collapsible so toggling
+  // glides smoothly without resizing or restarting the PTY (#1423).
   return (
-    <div className={open ? "console-drawer shrink-0 border-t border-line bg-sunken px-4 pb-3 pt-2" : "hidden"}>
-      {/* Fixed height, no drag-resize: the app has no resize-handle
-          convention, and a stable dock keeps the transcript from jumping. */}
-      <div className="console-drawer-body group relative flex h-72 flex-col overflow-hidden rounded-lg border border-line bg-surface">
-        <ShellDrawer tabId={tabId} visible={open} />
-        <div className="console-drawer-controls absolute right-2 top-2 z-20 flex items-center gap-0.5 rounded-full border border-line bg-overlay/85 px-1.5 py-0.5 opacity-0 backdrop-glass transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-          <Button
-            size="xs"
-            variant="ghost"
-            title="clear the terminal"
-            // `cls` is accepted by cmd and PowerShell alike (it is a built-in
-            // Clear-Host alias there), while `clear` is the Unix spelling —
-            // sending the wrong one makes the shell reject it (issue #166).
-            onClick={() => backend.shellWrite(tabId, IS_WINDOWS ? "cls\n" : "clear\n")}
-          >
-            clear
-          </Button>
-          <IconButton label="close console (mod+j)" onClick={() => toggleConsole(tabId)}>
-            <IconClose className="size-3" />
-          </IconButton>
+    <Collapsible
+      open={open}
+      unmountWhenClosed={false}
+      className={cn("console-drawer shrink-0 bg-sunken", open && "border-t border-line")}
+    >
+      <div className="px-4 pb-3 pt-2">
+        {/* Fixed height, no drag-resize: the app has no resize-handle
+            convention, and a stable dock keeps the transcript from jumping. */}
+        <div className="console-drawer-body group relative flex h-72 flex-col overflow-hidden rounded-lg border border-line bg-surface">
+          <ShellDrawer tabId={tabId} visible={open} />
+          <div className="console-drawer-controls absolute right-2 top-2 z-20 flex items-center gap-0.5 rounded-full border border-line bg-overlay/85 px-1.5 py-0.5 opacity-0 backdrop-glass transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+            <Button
+              size="xs"
+              variant="ghost"
+              title="clear the terminal"
+              // `cls` is accepted by cmd and PowerShell alike (it is a built-in
+              // Clear-Host alias there), while `clear` is the Unix spelling —
+              // sending the wrong one makes the shell reject it (issue #166).
+              onClick={() => backend.shellWrite(tabId, IS_WINDOWS ? "cls\n" : "clear\n")}
+            >
+              clear
+            </Button>
+            <IconButton label="close console (mod+j)" onClick={() => toggleConsole(tabId)}>
+              <IconClose className="size-3" />
+            </IconButton>
+          </div>
         </div>
       </div>
-    </div>
+    </Collapsible>
   );
 }

@@ -113,7 +113,7 @@ export function WorktreeChip({
           <div ref={panelRef} role="menu" className="fixed z-50" style={{ left: pos.x, top: pos.y }}>
             <Panel
               className={cn(
-                "edge-lit animate-rise w-64 p-1",
+                "edge-lit animate-pop-down origin-top w-64 p-1",
                 pos.x > window.innerWidth / 2 && "-translate-x-full",
               )}
             >

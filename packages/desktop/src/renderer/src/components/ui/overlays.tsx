@@ -261,9 +261,10 @@ export function Modal({
     <AndroidBackOwner.Provider value={backOwner}>
     <div
       data-overlay-root
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-void/70 backdrop-glass"
+      className="fixed inset-0 z-[70] flex items-center justify-center"
       onPointerDown={(e) => e.target === e.currentTarget && onClose?.()}
     >
+      <div className="animate-scrim pointer-events-none absolute inset-0 bg-void/70 backdrop-glass" aria-hidden />
       <div
         ref={root}
         role={role}
@@ -271,7 +272,7 @@ export function Modal({
         aria-labelledby={labelledBy}
         tabIndex={-1}
         className={cn(
-          "ambient edge-lit animate-rise relative max-h-[min(80dvh,var(--app-viewport-height,80dvh))] max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border border-line-strong chrome-overlay",
+          "ambient edge-lit animate-modal relative max-h-[min(80dvh,var(--app-viewport-height,80dvh))] max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border border-line-strong chrome-overlay",
           width,
           className,
           mobile === "fullscreen" ? "compact-modal-fullscreen" : "compact-modal-dialog",

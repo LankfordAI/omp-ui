@@ -466,12 +466,15 @@ describe("RpcTab exit overlay", () => {
     seedExited();
     renderTab();
 
-    const text = document.body.textContent ?? "";
-    expect(text).toContain("Agent exited");
-    expect(text).toContain("exit -1");
-    expect(text).toContain("Resume session");
-    expect(text).not.toContain("The live session process stopped");
-    expect(text).not.toContain("Copy");
+    const resume = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "Resume session",
+    );
+    const overlayText = resume?.parentElement?.textContent ?? "";
+    expect(overlayText).toContain("Agent exited");
+    expect(overlayText).toContain("exit -1");
+    expect(overlayText).toContain("Resume session");
+    expect(overlayText).not.toContain("The live session process stopped");
+    expect(overlayText).not.toContain("Copy");
   });
 
   it("frames a hibernated tab as a memory save, not a crash", () => {

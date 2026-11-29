@@ -1973,7 +1973,7 @@ export const Composer = memo(function Composer({
                   </Chip>
                 </button>
                 {queueMenu && (
-                  <div className="animate-rise edge-lit absolute bottom-full left-0 z-20 mb-1 max-h-72 w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-md border border-line-strong bg-overlay p-2">
+                  <div className="animate-pop-up origin-bottom-left edge-lit absolute bottom-full left-0 z-20 mb-1 max-h-72 w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-md border border-line-strong bg-overlay p-2">
                     <QueuedMessageList tabId={tabId} disabled={unavailable} />
                   </div>
                 )}

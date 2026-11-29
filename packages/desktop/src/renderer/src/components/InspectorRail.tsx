@@ -38,7 +38,7 @@ import { SubagentModelsControl } from "./SubagentModelsControl";
 import { SubagentControls, useSubagentControlNotice } from "./SubagentControls";
 import { Section } from "./RailSection";
 import { VaultNotesSection } from "./VaultNotesSection";
-import { Button, Chip, CopyButton, Disclosure, Dot, Empty, ICON_STROKE, IconPause, IconPlay, IconRefresh, IconButton, ResizeHandle, Sheet, type Tone } from "./ui";
+import { Button, Chip, CopyButton, Disclosure, Dot, Empty, ICON_STROKE, IconPause, IconPlay, IconRefresh, IconButton, ResizeHandle, Sheet, useAnimatedPresence, type Tone } from "./ui";
 
 /** Vibe worker state → tone, matching the roster's copper-pulse convention. */
 const VIBE_TONE: Record<VibeWorkerState, Tone> = {
@@ -1551,7 +1551,7 @@ function MemberTabs({
             title={count > 0 ? `${label} (${count})` : label}
             onClick={() => onSelect(pane)}
             className={cn(
-              "tab-label flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors",
+              "tab-label flex items-center gap-1 rounded-md px-2 py-0.5 transition-[background-color,color,transform] duration-150 active:scale-[0.97] motion-reduce:active:scale-100",
               selected ? "bg-hover text-ink" : "text-ink-mid hover:text-ink",
             )}
           >
@@ -1628,6 +1628,8 @@ export const InspectorRail = memo(function InspectorRail({ tabId, active = true 
     inspectorOpen: open,
     split,
   });
+  const panePresence = useAnimatedPresence(!compact && open, 200);
+  const paneVisible = panePresence.visible;
   const displayedInspectorWidth = previewWidth ?? resolvedWidths.inspectorWidth;
   const badges = useStore(useShallow((s) => inspectorBadges(s.rpc[tabId], findRecord(s.state, tabId))));
   const chat = useStore((s) => findRecord(s.state, tabId)?.chat === true);
@@ -1722,13 +1724,18 @@ export const InspectorRail = memo(function InspectorRail({ tabId, active = true 
   // Desktop: the strip is always the rail; at most one pane opens beside it.
   return (
     <aside className="ambient flex shrink-0 chrome-sunken">
-      {open && (
+      {panePresence.mounted && (
         <div
+          inert={!open || undefined}
+          onTransitionEnd={panePresence.onTransitionEnd}
           className={cn(
-            "relative flex shrink-0 flex-col border-l border-line",
-            !resizing && "transition-[width] duration-200 ease-out-quint",
+            "relative flex shrink-0 flex-col",
+            !resizing && "transition-[width,opacity] duration-200 ease-out-quint motion-reduce:transition-none",
+            paneVisible
+              ? "border-l border-line opacity-100"
+              : "overflow-hidden border-l-0 opacity-0",
           )}
-          style={{ width: displayedInspectorWidth }}
+          style={{ width: paneVisible ? displayedInspectorWidth : 0 }}
         >
           <ResizeHandle
             label="resize inspector"
@@ -1771,7 +1778,7 @@ export const InspectorRail = memo(function InspectorRail({ tabId, active = true 
               aria-pressed={active}
               onClick={() => selectGroup(id)}
               className={cn(
-                "relative flex w-[52px] flex-col items-center gap-0.5 rounded-md px-0.5 py-1.5 text-xs leading-3 transition-colors",
+                "relative flex w-[52px] flex-col items-center gap-0.5 rounded-md px-0.5 py-1.5 text-xs leading-3 transition-[background-color,color,transform] duration-150 active:scale-[0.95] motion-reduce:active:scale-100",
                 active ? "bg-raised text-ink" : "text-ink-dim hover:bg-hover hover:text-ink-mid",
               )}
             >

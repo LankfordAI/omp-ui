@@ -46,6 +46,7 @@ import { findOwner, findRecord, sessionCwd, useStore } from "../store";
 import { openChangesViewer } from "./ChangesViewer";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Markdown, linkify, OpenExternalLink } from "./Markdown";
+import { StreamText } from "./StreamText";
 import { openImageViewer } from "./ImageViewer";
 import { PlanCard } from "./PlanCard";
 import { AdvisoryNotes, ToolCard } from "./ToolCard";
@@ -71,10 +72,10 @@ import { normalizeAnnotationQuote } from "../lib/annotations";
 import { HeldPromptCard } from "./HeldPromptCard";
 import { ScheduledPromptCard } from "./ScheduledPromptCard";
 import {
+  canAnimateTransitions,
   Chip,
   CopyButton,
   Disclosure,
-  Empty,
   IconPencil,
   IconRewind,
   Label,
@@ -285,12 +286,13 @@ const ExchangeReceipt = memo(function ExchangeReceipt({
           tabId,
         })
       }
-      className="flex flex-wrap items-center gap-x-2 text-xs tabular-nums text-ink-dim"
+      className="-ml-1.5 inline-flex flex-wrap items-center gap-x-2 rounded-md px-1.5 py-0.5 text-xs tabular-nums text-ink-dim transition-[background-color,color,transform] duration-150 hover:bg-hover/60 hover:text-ink active:scale-[0.99] motion-reduce:active:scale-100"
     >
       <span>{`${changes.files} changed files`}</span>
       <span className="text-signal">+{totals.added}</span>
       <span className="text-rose">−{totals.removed}</span>
       <span>open diff</span>
+      <span aria-hidden className="text-ink-faint">›</span>
     </button>
   );
 });
@@ -312,7 +314,7 @@ function ThinkingPane({ text, live }: { text: string; live: boolean }) {
       data-selectable
       className="mt-1 max-h-64 overflow-y-auto whitespace-pre-wrap break-words font-sans text-sm leading-[1.6] text-ink-mid"
     >
-      {text}
+      <StreamText text={text} active={live} />
     </pre>
   );
 }
@@ -338,10 +340,9 @@ function AssistantBlock({
     : [item.thinking, item.narration].filter(Boolean).join("\n");
   // Reasoning is the only visible progress before the first token of prose.
   const working = item.streaming && item.text === "";
-  const caret = item.streaming ? (
-    <span className="animate-caret ml-px inline-block align-baseline font-mono text-signal">▍</span>
-  ) : undefined;
   const markdownSource = [gated ? item.narration : "", item.text].filter(Boolean).join("\n\n");
+
+  const showCopy = !item.streaming && markdownSource !== "";
 
   return (
     // `data-markdown-source` carries the turn's raw markdown so the selection
@@ -353,16 +354,15 @@ function AssistantBlock({
     // ~14px above a flush-left heading and the two blocks collided; the extra
     // gap separates the inset plate from the 0-inset prose under it.
     <div
-      className="animate-rise space-y-2.5"
+      className="group/assistant relative animate-rise space-y-2.5"
       data-markdown-source={markdownSource !== "" ? markdownSource : undefined}
     >
       {shownThinking !== "" && (
         <Disclosure
-          // Remount on the working→answering flip so the pane auto-opens while
-          // there is nothing else to watch, then folds once prose arrives —
-          // without ever fighting a user who opened it by hand.
-          key={working ? "live" : "idle"}
-          defaultOpen={working}
+          // Follow working→idle transitions smoothly via autoOpen instead of
+          // remounting with `key`, so thinking folds closed without a layout
+          // jump and never fights a user who toggled it by hand (#1423).
+          autoOpen={working}
           // Flush text (round-4 judge, Spacing 4): the plate bleeds 9px into
           // the left gutter (border 1 + padding 8), so its body text lands on
           // the column's flush-left line like the markdown under it, while
@@ -385,19 +385,34 @@ function AssistantBlock({
             // judge, Hierarchy nit: the saturated caps label outranked the h2
             // under it, so the accent rides the chevron and the label sits at
             // the same ink-faint as every other section header.
-            <Label>thinking</Label>
+            <Label className={working ? "thinking-sheen" : undefined}>thinking</Label>
           }
         >
           <ThinkingPane text={shownThinking} live={working} />
         </Disclosure>
       )}
       {gated && item.narration !== "" && (
-        <Markdown text={item.narration} className="text-ink" />
+        <Markdown text={item.narration} className="text-ink" streaming={item.streaming && item.text === ""} />
       )}
-      {(item.text !== "" || caret) && (
-        <Markdown text={item.text} className="text-ink" trailing={caret} />
+      {item.text !== "" && (
+        <Markdown text={item.text} className="text-ink" streaming={item.streaming} />
       )}
-      <UsageStrip item={item} toolCallFollows={toolCallFollows} />
+      {item.usage ? (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <UsageStrip item={item} toolCallFollows={toolCallFollows} />
+          {showCopy && (
+            <span className="opacity-0 transition-opacity duration-150 group-hover/assistant:opacity-100 group-focus-within/assistant:opacity-100">
+              <CopyButton text={markdownSource} />
+            </span>
+          )}
+        </div>
+      ) : (
+        showCopy && (
+          <div className="absolute bottom-0 right-0 rounded-md border border-line bg-overlay/85 px-1 py-0.5 opacity-0 backdrop-glass transition-opacity duration-150 group-hover/assistant:opacity-100 group-focus-within/assistant:opacity-100">
+            <CopyButton text={markdownSource} />
+          </div>
+        )
+      )}
     </div>
   );
 }
@@ -409,13 +424,11 @@ function AssistantBlock({
  */
 function ReplyWriteBlock({ item }: { item: ToolItem }) {
   const text = replyWriteContent(item.args);
-  const caret =
-    item.status === "running" ? (
-      <span className="animate-caret ml-px inline-block align-baseline font-mono text-signal">▍</span>
-    ) : undefined;
   return (
     <div className="animate-rise space-y-1" data-markdown-source={text !== "" ? text : undefined}>
-      {(text !== "" || caret) && <Markdown text={text} className="text-ink" trailing={caret} />}
+      {text !== "" && (
+        <Markdown text={text} className="text-ink" streaming={item.status === "running"} />
+      )}
       {item.status === "error" && item.resultText && (
         <p data-selectable className={cn("font-mono text-xs leading-snug text-rose", PROSE_MEASURE)}>
           {item.resultText}
@@ -1737,13 +1750,32 @@ export function TranscriptView({
     readingAnchorRef.current = null;
   }
 
+  const hasPinnedRef = useRef(false);
+  const prevItemsLengthRef = useRef(items.length);
+  const followChaseRef = useRef<{
+    raf: number;
+    lastTs: number;
+    virtualTop: number;
+    lastWrittenTop: number;
+  } | null>(null);
+
+  function cancelFollowChase() {
+    const chase = followChaseRef.current;
+    if (!chase) return;
+    cancelAnimationFrame(chase.raf);
+    followChaseRef.current = null;
+  }
+
   function updateFollowing(value: boolean) {
     followingRef.current = value;
     setFollowing(value);
     if (value) {
       readingAnchorRef.current = null;
       setFrozenStart(null);
-    } else setFrozenStart((current) => current ?? startRef.current);
+    } else {
+      cancelFollowChase();
+      setFrozenStart((current) => current ?? startRef.current);
+    }
   }
 
   /** Widens the window by one step above the oldest rendered row, holding the
@@ -1758,16 +1790,120 @@ export function TranscriptView({
     setFrozenStart(Math.max(0, startRef.current - TRANSCRIPT_WINDOW_STEP));
   }
 
-  function pinToBottom() {
+  function pinToBottom(immediate = false) {
     const el = scrollRef.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
-    // Recording the clamped target in `lastScrollTopRef` makes this pin's own
-    // scroll-event echo report `prev === current`, so it can never be read as
-    // an upward user scroll — no separate echo guard is needed (a positional
-    // one would swallow a genuine scroll back to the exact bottom and keep
-    // follow mode off).
-    lastScrollTopRef.current = el.scrollTop;
+    const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+    const remaining = maxTop - el.scrollTop;
+    // Ease incremental downward growth (line wraps, new paragraphs, tool cards)
+    // across frames instead of jumping a full line height at once (#1428).
+    // Initial mount, tab switches, large multi-screen jumps, hidden tabs, and
+    // reduced-motion stay synchronous.
+    const shouldSmooth =
+      !immediate &&
+      hasPinnedRef.current &&
+      remaining > 1 &&
+      remaining <= Math.max(600, el.clientHeight) &&
+      el.clientHeight > 0 &&
+      !document.hidden &&
+      canAnimateTransitions() &&
+      typeof requestAnimationFrame === "function";
+
+    hasPinnedRef.current = true;
+
+    if (!shouldSmooth) {
+      cancelFollowChase();
+      el.scrollTop = el.scrollHeight;
+      // Recording the clamped target in `lastScrollTopRef` makes this pin's own
+      // scroll-event echo report `prev === current`, so it can never be read as
+      // an upward user scroll — no separate echo guard is needed (a positional
+      // one would swallow a genuine scroll back to the exact bottom and keep
+      // follow mode off).
+      lastScrollTopRef.current = el.scrollTop;
+      return;
+    }
+
+    // Already chasing: the running rAF reads live `scrollHeight` each frame so
+    // back-to-back streaming flushes glide with continuous velocity.
+    if (followChaseRef.current !== null) return;
+
+    const FOLLOW_SCROLL_TAU_MS = 85;
+    const state = {
+      raf: 0,
+      lastTs: performance.now(),
+      virtualTop: el.scrollTop,
+      lastWrittenTop: el.scrollTop,
+    };
+    followChaseRef.current = state;
+
+    const step = (now: number) => {
+      if (followChaseRef.current !== state) return;
+      if (!followingRef.current || document.hidden) {
+        followChaseRef.current = null;
+        return;
+      }
+      // Yield immediately if the user moved the scrollbar between frames.
+      if (Math.abs(el.scrollTop - state.lastWrittenTop) > 2) {
+        followChaseRef.current = null;
+        return;
+      }
+      const target = Math.max(0, el.scrollHeight - el.clientHeight);
+      const gap = target - state.virtualTop;
+      if (gap <= 0.75) {
+        el.scrollTop = target;
+        lastScrollTopRef.current = el.scrollTop;
+        followChaseRef.current = null;
+        return;
+      }
+      const dt = Math.min(32, Math.max(4, now - state.lastTs));
+      state.lastTs = now;
+      const alpha = 1 - Math.exp(-dt / FOLLOW_SCROLL_TAU_MS);
+      const delta = Math.max(0.5, gap * alpha);
+      state.virtualTop = Math.min(target, state.virtualTop + delta);
+      el.scrollTop = state.virtualTop;
+      state.lastWrittenTop = el.scrollTop;
+      lastScrollTopRef.current = el.scrollTop;
+      state.raf = requestAnimationFrame(step);
+    };
+
+    state.raf = requestAnimationFrame(step);
+  }
+
+  const smoothJumpCancelRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => {
+    smoothJumpCancelRef.current?.();
+    cancelFollowChase();
+  }, []);
+  useEffect(() => {
+    hasPinnedRef.current = false;
+    cancelFollowChase();
+  }, [tabId]);
+
+  function jumpToLatest() {
+    smoothJumpCancelRef.current?.();
+    smoothJumpCancelRef.current = null;
+    cancelFollowChase();
+    const el = scrollRef.current;
+    if (!el || !canAnimateTransitions() || typeof el.scrollTo !== "function") {
+      updateFollowing(true);
+      return;
+    }
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distance <= AT_BOTTOM_SLACK) {
+      updateFollowing(true);
+      return;
+    }
+    const onScrollEnd = () => {
+      cleanup();
+      updateFollowing(true);
+    };
+    const cleanup = () => {
+      el.removeEventListener("scrollend", onScrollEnd);
+      if (smoothJumpCancelRef.current === cleanup) smoothJumpCancelRef.current = null;
+    };
+    smoothJumpCancelRef.current = cleanup;
+    el.addEventListener("scrollend", onScrollEnd, { once: true });
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }
 
   // omp 18.14+ (issue #969): a `write` to `out://` is a mid-turn reply. On an
@@ -1842,6 +1978,13 @@ export function TranscriptView({
       tabId !== undefined &&
       (s.rpc[tabId]?.status === "running" || s.rpc[tabId]?.busy === true),
   );
+  // Keep `.reading-card` off an empty transcript column so backdrop themes
+  // never paint an empty floating strip while the first prompt lands (#1425).
+  const hasPendingPrompt = useStore((s) => {
+    if (tabId === undefined) return false;
+    const rec = findRecord(s.state, tabId);
+    return rec?.heldPrompt != null || rec?.scheduledPrompt != null;
+  });
   // The trailing receipt only earns its line once the tab is idle; a live
   // subagent view (no tabId) shows none.
   const trailingReceipt =
@@ -1870,8 +2013,13 @@ export function TranscriptView({
   // it cannot race Chromium's native scroll anchoring back and forth a few
   // pixels, so a streaming tail stays glued to the bottom instead of bobbing.
   useLayoutEffect(() => {
+    const prevLen = prevItemsLengthRef.current;
+    prevItemsLengthRef.current = items.length;
     if (!following) return;
-    pinToBottom();
+    // Bulk hydration from an empty list lands immediately at the tail; single
+    // messages and streaming line wraps ease smoothly (#1428).
+    const bulkHydrate = prevLen === 0 && items.length > 1;
+    pinToBottom(bulkHydrate);
   }, [items.length, tailLength, following]);
 
   // Load older keeps the viewport still: the rows added above push content
@@ -1928,7 +2076,9 @@ export function TranscriptView({
       }
     };
     const observer = new ResizeObserver((entries) => {
-      if (followingRef.current) pinToBottom();
+      const list = Array.isArray(entries) ? entries : [];
+      const viewportResized = list.some((entry) => entry.target === el);
+      if (followingRef.current) pinToBottom(viewportResized);
       else {
         const anchor = readingAnchorRef.current;
         const width = el.clientWidth;
@@ -1944,7 +2094,6 @@ export function TranscriptView({
         }
       }
       // Skip getBoundingClientRect() during height-only 100 ms streaming flushes.
-      const list = Array.isArray(entries) ? entries : [];
       let widthChanged = list.length === 0;
       for (const entry of list) {
         const observedWidth = entry.contentBoxSize?.[0]?.inlineSize ?? entry.contentRect?.width;
@@ -1974,7 +2123,17 @@ export function TranscriptView({
     // parked behind the card. Neither `el` nor `content` changes box when the
     // spacer does, so the spacer is observed in its own right.
     if (insetRef.current !== null) observer.observe(insetRef.current);
-    return () => observer.disconnect();
+    const onWheel = (e: WheelEvent) => {
+      if (e.deltaY < 0) cancelFollowChase();
+    };
+    const onTouchStart = () => cancelFollowChase();
+    el.addEventListener("wheel", onWheel, { passive: true });
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("touchstart", onTouchStart);
+    };
   }, []);
   // Find wash classes per row (issue #270). Memoized from the find state so a
   // stream tick that re-renders rows without a new find prop reuses the same
@@ -2083,8 +2242,11 @@ export function TranscriptView({
           lastScrollTopRef.current = el.scrollTop;
           const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
           if (distance <= AT_BOTTOM_SLACK) {
+            smoothJumpCancelRef.current?.();
             updateFollowing(true); // reached the bottom: resume following
           } else if (el.scrollTop < prev) {
+            smoothJumpCancelRef.current?.();
+            cancelFollowChase();
             updateFollowing(false); // deliberate scroll away from the tail
           }
           // Downward scroll not yet at the bottom: leave the mode unchanged.
@@ -2097,7 +2259,10 @@ export function TranscriptView({
         <div
           ref={contentRef}
           data-hanging={hanging}
-          className="transcript-column reading-card relative mx-auto flex w-full max-w-[var(--transcript-max)] flex-col gap-5"
+          className={cn(
+            "transcript-column relative mx-auto flex w-full max-w-[var(--transcript-max)] flex-col gap-5",
+            (items.length > 0 || hasPendingPrompt) && "reading-card",
+          )}
           // Transcript-scoped text size (issue #30): `zoom` scales every px
           // value inside the document surface — markdown, tool cards, slabs —
           // while the chrome around it stays fixed. The ResizeObserver above
@@ -2111,10 +2276,6 @@ export function TranscriptView({
             { zoom: scale, "--transcript-max": columnCapFor(widthStep, scale) } as CSSProperties
           }
         >
-          {items.length === 0 && (
-            <Empty title="Nothing yet" hint="Send a prompt to start the session." />
-          )}
-
           {/* Head pager for the tail window (issue #867): the keyboard and
               short-content path when the scroll trigger cannot fire. */}
           {start > 0 && (
@@ -2244,8 +2405,8 @@ export function TranscriptView({
       {!following && items.length > 0 && (
         <button
           type="button"
-          onClick={() => updateFollowing(true)}
-          className="edge-lit animate-rise absolute bottom-[calc(0.75rem+var(--transcript-bottom-inset,0px))] left-[var(--transcript-axis,50%)] flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line-strong bg-overlay px-3 py-1 text-xs text-ink-mid transition-colors hover:text-ink"
+          onClick={jumpToLatest}
+          className="edge-lit animate-pop-up absolute bottom-[calc(0.75rem+var(--transcript-bottom-inset,0px))] left-[var(--transcript-axis,50%)] flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line-strong bg-overlay px-3 py-1 text-xs text-ink-mid transition-[background-color,border-color,color,transform] duration-150 hover:bg-hover hover:text-ink active:scale-[0.97] motion-reduce:active:scale-100"
         >
           <svg
             viewBox="0 0 16 16"

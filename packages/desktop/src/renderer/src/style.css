@@ -122,9 +122,15 @@
   --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
   --animate-rise: rise 0.34s var(--ease-out-quint) both;
   --animate-slide-in: slide-in 0.2s var(--ease-out-quint) both;
+  --animate-pop-up: pop-up 0.16s var(--ease-out-quint) both;
+  --animate-pop-down: pop-down 0.16s var(--ease-out-quint) both;
+  --animate-modal: modal-in 0.2s var(--ease-out-quint) both;
+  --animate-toast: toast-in 0.22s var(--ease-out-quint) both;
+  --animate-stream-chunk: stream-chunk 0.42s cubic-bezier(0.4, 0, 0.2, 1) both;
   --animate-sweep: sweep 1.6s linear infinite;
+  --animate-thinking-sheen: thinking-sheen 1.8s var(--ease-out-quint) infinite;
   --animate-perimeter-spin: perimeter-spin 1.8s linear infinite;
-  --animate-caret: caret 1.05s step-end infinite;
+  --animate-caret: caret 1.25s ease-in-out infinite;
   --animate-sheet-left: sheet-in-left 0.3s var(--ease-out-quint) both;
   --animate-sheet-right: sheet-in-right 0.3s var(--ease-out-quint) both;
   --animate-sheet-up: sheet-in-up 0.3s var(--ease-out-quint) both;
@@ -155,6 +161,112 @@
   to {
     opacity: 1;
     transform: none;
+  }
+}
+
+@keyframes pop-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes pop-down {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes stream-chunk {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes thinking-sheen {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(240%);
+  }
+}
+
+/* Compositor-only sheen over the active thinking label while reasoning streams
+ * before the first prose token (#1423). Uses ink token only (no hue spend,
+ * ADR-0004), freezes under html[data-window-hidden], and hides under
+ * prefers-reduced-motion. */
+.thinking-sheen {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+}
+.thinking-sheen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--color-ink) 28%, transparent),
+    transparent
+  );
+  animation: var(--animate-thinking-sheen);
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thinking-sheen::after {
+    display: none;
+  }
+  .animate-rise,
+  .animate-slide-in,
+  .animate-pop-up,
+  .animate-pop-down,
+  .animate-modal,
+  .animate-toast,
+  .animate-stream-chunk,
+  .animate-scrim,
+  .animate-sheet-left,
+  .animate-sheet-right,
+  .animate-sheet-up {
+    animation: none !important;
   }
 }
 
@@ -194,8 +306,12 @@
 
 
 @keyframes caret {
+  0%,
+  100% {
+    opacity: 0.9;
+  }
   50% {
-    opacity: 0;
+    opacity: 0.2;
   }
 }
 
@@ -360,6 +476,8 @@
    * from the frozen frame. Transitions are untouched — they are input-driven
    * and never run while hidden. */
   html[data-window-hidden] *,
+  html[data-window-hidden] *::before,
+  html[data-window-hidden] *::after,
   html[data-window-hidden] {
     animation-play-state: paused !important;
   }

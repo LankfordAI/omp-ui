@@ -14,6 +14,7 @@ import {
   resolveDockedSidebarWidth,
 } from "../lib/panel-layout";
 import { buildAttentionEntries, buildSidebarLists, isRoutineRun, isSessionSettled, sidebarListsSignature, type AttentionEntry, type SidebarEntry, type SidebarLists } from "../lib/sidebar-sessions";
+import { useSidebarRowFlip } from "../lib/sidebar-flip";
 import type { UnreadMark } from "../store/slices/unread";
 import { setSettledOpen, useSettledOpen } from "../lib/sidebar-settled";
 import { setSidebarSectionOpen, useSidebarSectionOpen } from "../lib/sidebar-section-open";
@@ -24,7 +25,7 @@ import { canSettle, deriveSidebarSessionState, findRecord, hasAnyRoutinesHost, i
 import { AttentionStack } from "./AttentionStack";
 import { SessionRow } from "./SessionRow";
 import { useSplitSlot } from "./split-slot";
-import { Button, Chevron, ConfirmDialog, Empty, IconArtifacts, IconButton, IconClose, IconFleet, IconHome, IconPlus, IconRefresh, IconSearch, Panel, ResizeHandle, Sheet } from "./ui";
+import { Button, Chevron, Collapsible, ConfirmDialog, Empty, IconArtifacts, IconButton, IconClose, IconFleet, IconHome, IconPlus, IconRefresh, IconSearch, Panel, ResizeHandle, Sheet, useAnimatedPresence } from "./ui";
 import { FIELD } from "./settings/rows";
 
 /* ------------------------------------------------------------------- icons */
@@ -323,7 +324,7 @@ function Row({
   // Settle (#980): the same eligibility as the row's hover action.
   const settle = canSettle(entry.session);
   return (
-    <div className={cn(!entry.reachable && "opacity-60")}>
+    <div data-sidebar-row-key={rowKey(entry)} className={cn(!entry.reachable && "opacity-60")}>
       <SessionRow
         s={entry.session}
         onActivate={onActivate}
@@ -437,6 +438,7 @@ function SidebarSection({
   section: SelectionSection;
   selection: RowSelection;
 }) {
+  const open = shown && entries.length > 0;
   return (
     <div
       className={cn(
@@ -449,8 +451,15 @@ function SidebarSection({
       )}
     >
       <SectionHeading heading={heading} shown={shown} disabled={disabled} onToggle={onToggle} />
-      {shown && entries.length > 0 && (
-        <div className={cn("min-h-0 overflow-y-auto px-1.5 py-1", slim ? "space-y-px" : "space-y-1", grow && "flex-1")}>
+      <Collapsible
+        open={open}
+        className={cn("min-h-0", grow && shown && "flex-1")}
+        innerClassName="flex min-h-0 flex-col"
+      >
+        <div
+          data-sidebar-scroller
+          className={cn("min-h-0 flex-1 overflow-y-auto px-1.5 py-1", slim ? "space-y-px" : "space-y-1")}
+        >
           {entries.map((entry) => (
             <Row
               key={rowKey(entry)}
@@ -463,7 +472,7 @@ function SidebarSection({
             />
           ))}
         </div>
-      )}
+      </Collapsible>
     </div>
   );
 }
@@ -551,7 +560,7 @@ function SelectionBar({
           </Button>
           {snoozeMenuOpen && (
             <div ref={menuRef} role="menu" className="absolute bottom-full left-0 z-50 mb-1">
-              <Panel className="edge-lit animate-rise w-max p-1">
+              <Panel className="edge-lit animate-pop-up origin-bottom-left w-max p-1">
                 <SnoozeMenuItems
                   autoFocusFirst
                   onPick={(untilMs) => act(() => snoozeSessions(tabIds, untilMs))}
@@ -924,8 +933,30 @@ export function Sidebar() {
   const hasInstances = instances.some((i) => i.status !== "self");
 
   // Collapse hides the docked sidebar (desktop and the compact shell's docked
-  // posture); the sessions sheet ignores it.
-  if (!sheet && collapsed) return null;
+  // posture); the sessions sheet ignores it. Keep mounted through the width
+  // close transition in real browsers, unmounting on transitionend (#1423).
+  const sidebarPresence = useAnimatedPresence(sheet || !collapsed, 200);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  // Round-3 judge, Hierarchy 2/8: an expanded section with zero rows is pure
+  // dead chrome, so an empty Working (or Snoozed) never shows expanded no
+  // matter the stored choice. Settled stays collapsed until the user opens it.
+  const settledShown = settledOpen || filtering;
+  const workingShown = (workingOpen || filtering) && (lists?.working.length ?? 0) > 0;
+  const snoozedShown = (snoozedOpen || filtering) && (lists?.snoozed.length ?? 0) > 0;
+  const flipLayoutKey = useMemo(() => {
+    if (lists === null) return "";
+    const keys = (rows: readonly SidebarEntry[]) => rows.map(rowKey).join(",");
+    return [
+      attention.map((a) => `${a.entry.instanceId ?? "local"}:${a.entry.session.tabId}`).join(","),
+      keys(lists.pinned),
+      keys(lists.active),
+      snoozedShown ? keys(lists.snoozed) : "",
+      workingShown ? keys(lists.working) : "",
+      settledShown ? keys(lists.settled) : "",
+    ].join("|");
+  }, [attention, lists, snoozedShown, workingShown, settledShown]);
+  useSidebarRowFlip(bodyRef, flipLayoutKey);
+  if (!sheet && !sidebarPresence.mounted) return null;
 
   const resolved = docked
     ? resolveDockedSidebarWidth(viewportWidth, sidebarWidth, hingeX)
@@ -941,26 +972,27 @@ export function Sidebar() {
         pinned: false,
       };
   const displayedSidebarWidth = previewWidth ?? resolved.sidebarWidth;
+  const sidebarOpen = sheet || sidebarPresence.visible;
   const headerButton = compact ? "size-9 rounded-md border border-line" : "size-7";
   const footerButtonClass = cn(
     "flex flex-1 items-center justify-center gap-1.5 px-1 w-auto",
     compact ? "min-h-11" : "h-7",
   );
-  // Round-3 judge, Hierarchy 2/8: an expanded section with zero rows is pure
-  // dead chrome, so an empty Working (or Snoozed) never shows expanded no
-  // matter the stored choice. Settled stays collapsed until the user opens it.
-  const settledShown = settledOpen || filtering;
-  const workingShown = (workingOpen || filtering) && (lists?.working.length ?? 0) > 0;
-  const snoozedShown = (snoozedOpen || filtering) && (lists?.snoozed.length ?? 0) > 0;
 
   const sidebar = (
     <aside
+      inert={(!sheet && collapsed) || undefined}
+      onTransitionEnd={sheet ? undefined : sidebarPresence.onTransitionEnd}
       className={cn(
-        "ambient relative flex shrink-0 flex-col border-r border-line chrome-sunken",
-        !resizing && "transition-[width] duration-200 ease-out-quint",
-        sheet && "h-full w-full border-r-0",
+        "ambient relative flex shrink-0 flex-col chrome-sunken",
+        !resizing && "transition-[width,opacity] duration-200 ease-out-quint motion-reduce:transition-none",
+        sheet
+          ? "h-full w-full border-r-0"
+          : sidebarOpen
+            ? "border-r border-line opacity-100"
+            : "overflow-hidden border-r-0 opacity-0",
       )}
-      style={sheet ? undefined : { width: displayedSidebarWidth }}
+      style={sheet ? undefined : { width: sidebarOpen ? displayedSidebarWidth : 0 }}
     >
       {/* -------- header -------- */}
       <div className="shrink-0 border-b border-line px-3 py-2.5">
@@ -1008,7 +1040,7 @@ export function Sidebar() {
       </div>
 
       {/* -------- body -------- */}
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col">
         {lists === null ? (
           <SkeletonRows />
         ) : (
@@ -1020,7 +1052,7 @@ export function Sidebar() {
               /* The main list owns the free height, so Working and Settled
                  stay docked to the bottom edge of the sidebar whatever the
                  row count (issue #1044, restoring #937). */
-              <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1">
+              <div data-sidebar-scroller className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1">
                 <AttentionStack
                   entries={attention}
                   onActivate={closeCompactSurface}
@@ -1153,9 +1185,9 @@ export function Sidebar() {
           >
             <Panel
               className={cn(
-                "edge-lit animate-rise p-1",
+                "edge-lit p-1",
+                sessionMenu.y > window.innerHeight / 2 ? "animate-pop-up -translate-y-full" : "animate-pop-down",
                 sessionMenu.x > window.innerWidth / 2 && "-translate-x-full",
-                sessionMenu.y > window.innerHeight / 2 && "-translate-y-full",
               )}
             >
               {sessionMenu.settle && (
@@ -1279,7 +1311,7 @@ export function Sidebar() {
                         sessionMenu.x > window.innerWidth / 2 ? "right-full pr-1" : "left-full pl-1",
                       )}
                     >
-                      <Panel className="edge-lit animate-rise p-1">
+                      <Panel className="edge-lit animate-pop-down p-1">
                         <SnoozeMenuItems
                           onPick={(untilMs) => {
                             const { tabId } = sessionMenu;

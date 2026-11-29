@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelInfo } from "../lib/rpc-types";
 import { backendState } from "../test/fixtures";
-import { Button, Chip, ChoiceCapsule, ConfirmDialog, Meter, Modal, PerimeterGlow, PerimeterSweep, ProgressHalo, ProgressRing, ProgressSweep, ResizeHandle, Sheet, UpdateCard, conicRing, perimeterEdgeKeyframes } from "./ui";
+import { Button, Chip, ChoiceCapsule, Collapsible, ConfirmDialog, CopyButton, Disclosure, Meter, Modal, PerimeterGlow, PerimeterSweep, ProgressHalo, ProgressRing, ProgressSweep, ResizeHandle, Sheet, Switch, UpdateCard, conicRing, perimeterEdgeKeyframes } from "./ui";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 HTMLElement.prototype.scrollIntoView = vi.fn();
@@ -777,5 +777,129 @@ describe("Chip truncate", () => {
     expect(chip.className).not.toContain("shrink-0");
     expect(chip.querySelector("span.truncate")?.textContent).toBe(token);
     expect(chip.getAttribute("title")).toBe(token);
+  });
+});
+
+describe("Collapsible and Disclosure polish (#1423)", () => {
+  it("unmounts collapsed children synchronously when transitions are unavailable and stays inert when kept mounted", async () => {
+    await render(
+      <>
+        <Collapsible open={false}><p>unmounted</p></Collapsible>
+        <Collapsible open={false} unmountWhenClosed={false}><p>retained</p></Collapsible>
+      </>,
+    );
+    expect(document.body.textContent).not.toContain("unmounted");
+    expect(document.body.textContent).toContain("retained");
+    const retainedHost = document.querySelector<HTMLElement>('[data-collapsible="closed"]')!;
+    expect(retainedHost.hasAttribute("inert")).toBe(true);
+    expect(retainedHost.className).toContain("grid-rows-[0fr]");
+
+    act(() =>
+      root!.render(
+        <>
+          <Collapsible open><p>unmounted</p></Collapsible>
+          <Collapsible open unmountWhenClosed={false}><p>retained</p></Collapsible>
+        </>,
+      ),
+    );
+    expect(document.body.textContent).toContain("unmounted");
+    expect(document.querySelectorAll('[data-collapsible="open"]')).toHaveLength(2);
+  });
+
+  it("keeps Collapsible mounted through close transition and unmounts on transitionend when browser animations exist", async () => {
+    const proto = Element.prototype as unknown as { getAnimations?: () => unknown[] };
+    const original = proto.getAnimations;
+    proto.getAnimations = () => [];
+    try {
+      await render(<Collapsible open><p>body</p></Collapsible>);
+      expect(document.body.textContent).toContain("body");
+
+      act(() => root!.render(<Collapsible open={false}><p>body</p></Collapsible>));
+      // Still mounted in the closing state until transitionend settles it.
+      const host = document.querySelector<HTMLElement>('[data-collapsible="closed"]')!;
+      expect(host).not.toBeNull();
+      expect(host.hasAttribute("inert")).toBe(true);
+      expect(document.body.textContent).toContain("body");
+
+      act(() => {
+        host.dispatchEvent(new Event("transitionend", { bubbles: true }));
+      });
+      expect(document.body.textContent).not.toContain("body");
+      expect(document.querySelector("[data-collapsible]")).toBeNull();
+    } finally {
+      if (original === undefined) delete proto.getAnimations;
+      else proto.getAnimations = original;
+    }
+  });
+
+  it("Disclosure follows autoOpen transitions until the user explicitly toggles", async () => {
+    await render(
+      <Disclosure autoOpen summary={<span>thinking</span>}>
+        <p>draft reasoning</p>
+      </Disclosure>,
+    );
+    const toggle = () => document.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(document.body.textContent).toContain("draft reasoning");
+
+    // Host flips autoOpen to false -> folds closed without remounting.
+    act(() =>
+      root!.render(
+        <Disclosure autoOpen={false} summary={<span>thinking</span>}>
+          <p>draft reasoning</p>
+        </Disclosure>,
+      ),
+    );
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(document.body.textContent).not.toContain("draft reasoning");
+
+    // User opens manually -> subsequent autoOpen changes never override the user.
+    act(() => toggle().click());
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    act(() =>
+      root!.render(
+        <Disclosure autoOpen summary={<span>thinking</span>}>
+          <p>draft reasoning</p>
+        </Disclosure>,
+      ),
+    );
+    act(() =>
+      root!.render(
+        <Disclosure autoOpen={false} summary={<span>thinking</span>}>
+          <p>draft reasoning</p>
+        </Disclosure>,
+      ),
+    );
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("Switch animates its thumb via GPU transform instead of left", async () => {
+    await render(<Switch on={false} onChange={() => {}} label="toggle" />);
+    const thumb = () => document.querySelector<HTMLElement>('button[role="switch"] > span')!;
+    expect(thumb().className).toContain("translate-x-0");
+    expect(thumb().className).toContain("transition-[transform,background-color]");
+
+    act(() => root!.render(<Switch on onChange={() => {}} label="toggle" />));
+    expect(thumb().className).toContain("translate-x-3.5");
+  });
+
+  it("CopyButton shows a check glyph while confirmed and keeps text Copied", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    await render(<CopyButton text="hello" />);
+    vi.useFakeTimers();
+    try {
+      const btn = document.querySelector<HTMLButtonElement>("button")!;
+      expect(btn.querySelector("svg")).toBeNull();
+      act(() => btn.click());
+      await act(async () => {});
+      expect(btn.textContent).toBe("Copied");
+      expect(btn.querySelector("svg")).not.toBeNull();
+      act(() => vi.advanceTimersByTime(1200));
+      expect(btn.textContent).toBe("Copy");
+      expect(btn.querySelector("svg")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

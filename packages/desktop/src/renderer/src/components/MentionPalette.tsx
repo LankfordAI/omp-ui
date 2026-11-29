@@ -142,7 +142,7 @@ export function MentionPalette({
   useImperativeHandle(ref, () => ({ handleKey }), [handleKey]);
 
   const shell =
-    "animate-rise edge-lit absolute inset-x-0 bottom-full z-20 mb-2 rounded-lg border border-line-strong bg-overlay";
+    "animate-pop-up origin-bottom edge-lit absolute inset-x-0 bottom-full z-20 mb-2 rounded-lg border border-line-strong bg-overlay";
 
   if (rows.length === 0) {
     return (

@@ -539,7 +539,7 @@ export const SessionRow = memo(function SessionRow({
   return (
     <div
       className={cn(
-        "group/row animate-slide-in relative rounded-md transition-colors duration-150",
+        "group/row relative rounded-md transition-[background-color,box-shadow,border-color] duration-150",
         // The fill alone is a ~1.07:1 step in Light (white tile on the
         // sunken sidebar), so selection also carries a hairline ring —
         // legible in both themes without a second colour channel (round-3
@@ -705,7 +705,7 @@ export const SessionRow = memo(function SessionRow({
       {/* Hover actions (issue #938): at rest the cluster is invisible AND
           pointer-events-none, so an unseen trash button never catches a click
           aimed at the title or age. Keyboard focus still reaches it. */}
-      <div className="pointer-events-none absolute top-1 right-1 flex items-center gap-0.5 rounded-md border border-line bg-raised p-0.5 opacity-0 transition-opacity duration-150 group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
+      <div className="pointer-events-none absolute top-1 right-1 flex translate-x-1 items-center gap-0.5 rounded-md border border-line bg-raised p-0.5 opacity-0 transition-[opacity,transform] duration-150 ease-out-quint group-hover/row:pointer-events-auto group-hover/row:translate-x-0 group-hover/row:opacity-100 focus-within:pointer-events-auto focus-within:translate-x-0 focus-within:opacity-100 motion-reduce:translate-x-0">
         {source !== null && (
           <IconButton
             label="open planning session"

@@ -799,7 +799,7 @@ function ModesPanel({
   const setInterruptMode = useStore((s) => s.setInterruptMode);
   const abortRetry = useStore((s) => s.abortRetry);
   return (
-    <Panel className="edge-lit animate-rise w-[16rem] p-2.5">
+    <Panel className="edge-lit animate-pop-down origin-top w-[16rem] p-2.5">
       <ModeRow
         label={modeCopy.labels.steering}
         value={session?.steeringMode ?? null}
@@ -1132,7 +1132,7 @@ function TitleMenu({
               : { role: "dialog", "aria-label": "queue modes and retry" })}
           >
             {surface === "menu" ? (
-              <Panel className="edge-lit animate-rise max-h-[calc(100vh-3rem)] w-64 overflow-y-auto p-1">
+              <Panel className="edge-lit animate-pop-down origin-top-left max-h-[calc(100vh-3rem)] w-64 overflow-y-auto p-1">
                 <button
                   type="button"
                   role="menuitem"
@@ -1510,7 +1510,7 @@ function GaugeChip({
         pos &&
         createPortal(
           <div ref={panelRef} role="dialog" aria-label="context and spend" className="fixed z-[70]" style={pos}>
-            <Panel className="edge-lit animate-rise max-h-[calc(100vh-3rem)] w-[22rem] overflow-y-auto p-3 text-xs">
+            <Panel className="edge-lit animate-pop-down origin-top-right max-h-[calc(100vh-3rem)] w-[22rem] overflow-y-auto p-3 text-xs">
               {usage && (
                 <div className={cn(GAUGE_SECTION, GAUGE_HEADER)}>
                   <Label>context</Label>

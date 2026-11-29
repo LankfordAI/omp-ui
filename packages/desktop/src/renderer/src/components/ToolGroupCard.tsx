@@ -20,7 +20,7 @@ import {
   ToolGlyph,
   toolHeadline,
 } from "./ToolCard";
-import { Chevron, Chip, Panel, ProgressSweep } from "./ui";
+import { Chevron, Chip, Collapsible, Panel, ProgressSweep } from "./ui";
 
 interface ToolGroupCardProps {
   /** Members in transcript order; length >= 2; a fresh array on every buildRuns pass. */
@@ -103,7 +103,10 @@ export const ToolGroupCard = memo(function ToolGroupCard({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left"
+        className={cn(
+          "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors duration-150 hover:bg-hover/60",
+          open && "rounded-b-none",
+        )}
       >
         <Chevron open={open} className="text-ink-faint" />
         <span className={cn("shrink-0", running ? "text-copper" : "text-ink-dim")}>
@@ -113,7 +116,7 @@ export const ToolGroupCard = memo(function ToolGroupCard({
         {running ? <RunningChip streamStallMs={streamStallMs} /> : <CheckGlyph />}
       </button>
       {running && <ProgressSweep tone="copper" paused={streamStallMs !== undefined} />}
-      {open && (
+      <Collapsible open={open}>
         <div
           role="list"
           aria-label="Grouped tool calls"
@@ -131,7 +134,7 @@ export const ToolGroupCard = memo(function ToolGroupCard({
             />
           ))}
         </div>
-      )}
+      </Collapsible>
     </Panel>
   );
 }, sameMembers);
@@ -210,7 +213,7 @@ const ToolGroupLine = memo(function ToolGroupLine({
         type="button"
         aria-expanded={open}
         onClick={() => onToggle(item.id)}
-        className="flex w-full min-w-0 items-center gap-2 text-left"
+        className="-mx-1 flex w-[calc(100%+0.5rem)] min-w-0 items-center gap-2 rounded px-1 py-0.5 text-left transition-colors duration-150 hover:bg-hover/60"
       >
         <Chevron open={open} className="text-ink-faint" />
         <span className={cn("shrink-0", item.status === "running" ? "text-copper" : "text-ink-dim")}>
@@ -228,11 +231,11 @@ const ToolGroupLine = memo(function ToolGroupLine({
         )}
         {item.status === "running" ? <RunningChip streamStallMs={streamStallMs} /> : <CheckGlyph />}
       </button>
-      {open && (
-        <div className="pl-5">
+      <Collapsible open={open}>
+        <div className="pl-5 pt-1">
           <ToolCard item={item} tabId={tabId} />
         </div>
-      )}
+      </Collapsible>
     </div>
   );
 });

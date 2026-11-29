@@ -22,7 +22,7 @@ import { RawOutputViewer } from "./RawOutputViewer";
 import { DiffViewer, OpChip } from "./DiffViewer";
 import { openImageViewer } from "./ImageViewer";
 import { linkify, Markdown } from "./Markdown";
-import { Chip, Chevron, Disclosure, Label, Panel, ProgressSweep, type Tone } from "./ui";
+import { Chip, Chevron, Collapsible, Disclosure, Label, Panel, ProgressSweep, type Tone } from "./ui";
 
 /** Result blocks longer than this collapse; a done card with one also starts closed. */
 const LONG_OUTPUT_LINES = 12;
@@ -920,8 +920,13 @@ export function ToolCard({
     <Panel tone={item.status === "error" ? "rose" : "neutral"} className="animate-rise">
       <button
         type="button"
+        aria-expanded={hasBody ? open : undefined}
         onClick={() => setOpen(!open)}
-        className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left"
+        className={cn(
+          "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors duration-150",
+          hasBody && "hover:bg-hover/60",
+          open && hasBody && "rounded-b-none",
+        )}
       >
         {hasBody ? (
           <Chevron open={open} className="text-ink-faint" />
@@ -977,8 +982,9 @@ export function ToolCard({
           ))}
         </div>
       )}
-      {open && hasBody && (
-        <div className="space-y-2 border-t border-line-soft px-2.5 py-2">
+      {hasBody && (
+        <Collapsible open={open}>
+          <div className="space-y-2 border-t border-line-soft px-2.5 py-2">
           <ToolArgs name={item.name} args={item.args} />
 
           {/* `ask` still open: the dialog owns the interaction; say what the
@@ -1139,7 +1145,8 @@ export function ToolCard({
           )}
 
           {item.notes && item.notes.length > 0 && <AdvisoryNotes notes={item.notes} />}
-        </div>
+          </div>
+        </Collapsible>
       )}
     </Panel>
   );

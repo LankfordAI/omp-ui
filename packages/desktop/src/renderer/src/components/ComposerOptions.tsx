@@ -304,7 +304,7 @@ export function ComposerOptions({
         aria-label={compact === undefined ? "prompt options" : undefined}
         // Desktop nested menus can extend above the panel; sheet content
         // adapts those same menus to its native scroller instead.
-        className={compact === undefined ? "animate-rise edge-lit absolute bottom-full left-0 z-20 mb-1 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-visible rounded-md border border-line-strong bg-overlay p-1" : undefined}
+        className={compact === undefined ? "animate-pop-up origin-bottom-left edge-lit absolute bottom-full left-0 z-20 mb-1 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-visible rounded-md border border-line-strong bg-overlay p-1" : undefined}
         style={constrained ? { maxHeight: availableHeight, overflowY: "auto" } : undefined}
       >
         <ComposerOptionsContent

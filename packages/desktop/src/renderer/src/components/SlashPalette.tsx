@@ -139,7 +139,7 @@ export function SlashPalette({
   useImperativeHandle(ref, () => ({ handleKey }), [handleKey]);
 
   const shell =
-    "animate-rise edge-lit absolute inset-x-0 bottom-full z-20 mb-2 rounded-lg border border-line-strong bg-overlay";
+    "animate-pop-up origin-bottom edge-lit absolute inset-x-0 bottom-full z-20 mb-2 rounded-lg border border-line-strong bg-overlay";
 
   const list = cn(shell, "max-h-[min(18rem,calc(var(--app-viewport-height,100dvh)*0.45))] py-1");
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type TransitionEvent } from "react";
 import type * as React from "react";
 import { cn } from "../../lib/cn";
 import { copyFallback } from "../../lib/clipboard";
@@ -73,7 +73,8 @@ export function Button({
       {...(initialFocus === true ? { "data-modal-initial-focus": "" } : {})}
       className={cn(
         "inline-flex shrink-0 items-center gap-1.5 rounded-md border font-medium",
-        "transition-[background-color,border-color,color,filter,opacity] duration-150",
+        "transition-[background-color,border-color,color,filter,opacity,transform] duration-150",
+        "active:scale-[0.98] motion-reduce:active:scale-100",
         "disabled:pointer-events-none",
         // Round-4 judge, Typography 1: action buttons carry the same 14px as
         // the text they sit beside; 12px is reserved for metadata and keycaps.
@@ -122,8 +123,8 @@ export function IconButton({
       onClick={onClick}
       className={cn(
         "grid size-6 shrink-0 place-items-center rounded-md text-ink-dim",
-        "transition-colors duration-150 hover:bg-hover",
-        "disabled:cursor-default disabled:text-ink-faint disabled:hover:bg-transparent",
+        "transition-[background-color,color,transform] duration-150 hover:bg-hover active:scale-[0.94] motion-reduce:active:scale-100",
+        "disabled:cursor-default disabled:text-ink-faint disabled:hover:bg-transparent disabled:active:scale-100",
         tone === "rose" ? "hover:text-rose" : tone === "copper" ? "hover:text-copper" : "hover:text-ink",
         pressed === true && "bg-raised text-ink",
         className,
@@ -271,7 +272,7 @@ export function UpdateCard({
   }
 
   return (
-    <div className="edge-lit animate-rise relative rounded-lg border border-line-strong bg-overlay p-4 shadow-lg">
+    <div className="edge-lit animate-toast relative rounded-lg border border-line-strong bg-overlay p-4 shadow-lg">
       {onDismiss !== undefined && (
         <div className="absolute right-2 top-2">
           <IconButton label={dismissLabel!} onClick={onDismiss}>
@@ -420,7 +421,7 @@ export const CAPSULE_SEGMENT = cn(
   // Round-5 judge, Consistency 1: one radius vocabulary — segments round at
   // the same 6px as the frame; the 5px inset matched nothing else.
   "first:rounded-l-md last:rounded-r-md",
-  "transition-colors duration-150 hover:bg-hover",
+  "transition-[background-color,color,transform] duration-150 hover:bg-hover active:scale-[0.98] motion-reduce:active:scale-100",
   "disabled:pointer-events-none disabled:text-ink-faint",
 );
 
@@ -603,45 +604,199 @@ export function Switch({
     >
       <span
         className={cn(
-          "absolute top-1/2 size-2.5 -translate-y-1/2 rounded-full transition-[left] duration-150",
-          on ? "left-4 bg-signal" : "left-0.5 bg-ink-faint",
+          "absolute left-0.5 top-1/2 size-2.5 -translate-y-1/2 rounded-full transition-[transform,background-color] duration-150 ease-out-quint motion-reduce:transition-none",
+          on ? "translate-x-3.5 bg-signal" : "translate-x-0 bg-ink-faint",
         )}
       />
     </button>
   );
 }
 
+/* ------------------------------------------------------------ Collapsible */
+
+/**
+ * True when the runtime can play CSS transitions and reduced motion is off.
+ * Real browsers implement Element.prototype.getAnimations; jsdom omits it and
+ * never dispatches transitionend, so falling back to synchronous mount/unmount
+ * keeps both prefers-reduced-motion and unit tests deterministic (#1423).
+ */
+export function canAnimateTransitions(): boolean {
+  if (typeof window === "undefined") return false;
+  if (
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  ) {
+    return false;
+  }
+  return typeof Element !== "undefined" && typeof Element.prototype.getAnimations === "function";
+}
+
+/**
+ * Coordinates mount lifecycle with a CSS enter/exit transition.
+ *
+ * - Starts mounted+visible when `open` is initially true (no spurious entrance).
+ * - Starts unmounted when `open` is initially false.
+ * - On `false → true`, mounts at `visible: false` for one paint, then flips
+ *   `visible: true` on the next animation frame so CSS transitions run smoothly.
+ * - On `true → false`, flips `visible: false` and unmounts once `onTransitionEnd`
+ *   lands on the host element (or after a bounded `durationMs + 60` ms fallback).
+ * - When reduced motion is active or transitions are unavailable, collapses to
+ *   synchronous `{ mounted: open, visible: open }`.
+ */
+export function useAnimatedPresence(
+  open: boolean,
+  durationMs = 200,
+): {
+  mounted: boolean;
+  visible: boolean;
+  onTransitionEnd: (event: TransitionEvent<HTMLElement>) => void;
+} {
+  const animate = canAnimateTransitions();
+  const [mounted, setMounted] = useState(open);
+  const [visible, setVisible] = useState(open);
+  const openRef = useRef(open);
+  openRef.current = open;
+  const closeTimer = useRef<number>(0);
+
+  if (animate) {
+    if (open && !mounted) {
+      setMounted(true);
+      setVisible(false);
+    } else if (!open && visible) {
+      setVisible(false);
+    }
+  } else {
+    if (mounted !== open) setMounted(open);
+    if (visible !== open) setVisible(open);
+  }
+
+  useEffect(() => {
+    window.clearTimeout(closeTimer.current);
+    closeTimer.current = 0;
+    if (!animate) return;
+    if (open) {
+      if (visible) return;
+      let inner = 0;
+      const outer = requestAnimationFrame(() => {
+        inner = requestAnimationFrame(() => {
+          if (openRef.current) setVisible(true);
+        });
+      });
+      return () => {
+        cancelAnimationFrame(outer);
+        if (inner !== 0) cancelAnimationFrame(inner);
+      };
+    }
+    if (!mounted) return;
+    closeTimer.current = window.setTimeout(() => {
+      closeTimer.current = 0;
+      if (!openRef.current) setMounted(false);
+    }, durationMs + 60);
+    return () => {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = 0;
+    };
+  }, [animate, open, mounted, visible, durationMs]);
+
+  const onTransitionEnd = useCallback((event: TransitionEvent<HTMLElement>) => {
+    if (event.target !== event.currentTarget || openRef.current) return;
+    window.clearTimeout(closeTimer.current);
+    closeTimer.current = 0;
+    setMounted(false);
+  }, []);
+
+  if (!animate) {
+    return { mounted: open, visible: open, onTransitionEnd };
+  }
+  return { mounted, visible, onTransitionEnd };
+}
+
+/**
+ * Smooth height+opacity accordion backed by CSS `grid-template-rows: 0fr → 1fr`
+ * over `--ease-out-quint` (#1423). Unmounts children after collapse by default
+ * so heavy bodies (diffs, highlighted slabs) leave no hidden DOM behind.
+ */
+export function Collapsible({
+  open,
+  children,
+  unmountWhenClosed = true,
+  className,
+  innerClassName,
+}: {
+  open: boolean;
+  children: ReactNode;
+  /** Unmount children once the collapse transition settles (default true). */
+  unmountWhenClosed?: boolean;
+  className?: string;
+  innerClassName?: string;
+}) {
+  const presence = useAnimatedPresence(open, 200);
+  if (unmountWhenClosed && !presence.mounted) return null;
+  const shown = unmountWhenClosed ? presence.visible : open;
+  return (
+    <div
+      data-collapsible={shown ? "open" : "closed"}
+      inert={!open || undefined}
+      onTransitionEnd={unmountWhenClosed ? presence.onTransitionEnd : undefined}
+      className={cn(
+        "grid transition-[grid-template-rows,opacity] duration-200 ease-out-quint motion-reduce:transition-none",
+        shown ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+        className,
+      )}
+    >
+      <div className={cn("min-h-0 overflow-hidden", innerClassName)}>{children}</div>
+    </div>
+  );
+}
+
 /**
  * Collapsible section with a persistent chevron. Kept uncontrolled-with-default
  * because every call site wants "remember while mounted, forget on unmount".
+ * Pass `autoOpen` when the host wants an automatic open→closed fold (e.g. live
+ * thinking yielding to prose) without remounting or fighting a manual click.
  */
 export function Disclosure({
   summary,
   children,
   defaultOpen = false,
+  autoOpen,
   className,
   chevronClassName,
 }: {
   summary: ReactNode;
   children: ReactNode;
   defaultOpen?: boolean;
+  /** Follows host state transitions until the user explicitly toggles the disclosure. */
+  autoOpen?: boolean;
   className?: string;
   /** Tints the chevron alone (round-7 judge, Hierarchy nit: keep the accent
    *  on the marker while the caps label stays quiet). */
   chevronClassName?: string;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useState(autoOpen ?? defaultOpen);
+  const userToggled = useRef(false);
+  const prevAutoOpen = useRef(autoOpen);
+  if (autoOpen !== prevAutoOpen.current) {
+    prevAutoOpen.current = autoOpen;
+    if (!userToggled.current && autoOpen !== undefined) {
+      setOpen(autoOpen);
+    }
+  }
   return (
     <div className={className}>
       <button
         type="button"
-        onClick={() => setOpen(!open)}
-        className="flex w-full items-center gap-1.5 text-left text-ink-dim transition-colors hover:text-ink-mid"
+        aria-expanded={open}
+        onClick={() => {
+          userToggled.current = true;
+          setOpen(!open);
+        }}
+        className="flex w-full items-center gap-1.5 rounded text-left text-ink-dim transition-colors duration-150 hover:text-ink-mid"
       >
         <Chevron open={open} className={chevronClassName} />
         {summary}
       </button>
-      {open && <div className="animate-rise">{children}</div>}
+      <Collapsible open={open}>{children}</Collapsible>
     </div>
   );
 }
@@ -683,6 +838,7 @@ export function CopyButton({
         });
       }}
     >
+      {done && <CheckIcon />}
       {done ? doneLabel : label}
     </Button>
   );

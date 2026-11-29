@@ -91,32 +91,34 @@ export function FindBar({ query, onQueryChange, matchIndex, matchCount, onPrev, 
         : `${(matchIndex ?? 0) + 1} / ${matchCount}`;
 
   return (
-    <div className="find-bar absolute left-1/2 top-2 z-20 -translate-x-1/2 edge-lit flex items-center gap-1.5 rounded-full border border-line-strong bg-overlay px-3 py-1.5 text-xs backdrop-glass">
-      <span className="shrink-0 text-ink-faint">
-        <IconSearch />
-      </span>
-      <input
-        ref={inputRef}
-        type="text"
-        autoFocus
-        value={query}
-        onChange={(event) => onQueryChange(event.target.value)}
-        onKeyDown={handleKeyDown}
-        placeholder="search"
-        aria-label="search"
-        spellCheck={false}
-        className="find-bar-input min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink-faint"
-      />
-      {readout !== null && <span className="shrink-0 font-mono text-ink-dim tabular-nums">{readout}</span>}
-      <IconButton label="previous match" onClick={onPrev}>
-        <IconUp />
-      </IconButton>
-      <IconButton label="next match" onClick={onNext}>
-        <IconDown />
-      </IconButton>
-      <IconButton label="close find" onClick={onClose}>
-        <IconClose className="size-3.5" />
-      </IconButton>
+    <div className="find-bar absolute left-1/2 top-2 z-20 -translate-x-1/2">
+      <div className="animate-pop-down edge-lit flex items-center gap-1.5 rounded-full border border-line-strong bg-overlay px-3 py-1.5 text-xs backdrop-glass">
+        <span className="shrink-0 text-ink-faint">
+          <IconSearch />
+        </span>
+        <input
+          ref={inputRef}
+          type="text"
+          autoFocus
+          value={query}
+          onChange={(event) => onQueryChange(event.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder="search"
+          aria-label="search"
+          spellCheck={false}
+          className="find-bar-input min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink-faint"
+        />
+        {readout !== null && <span className="shrink-0 font-mono text-ink-dim tabular-nums">{readout}</span>}
+        <IconButton label="previous match" onClick={onPrev}>
+          <IconUp />
+        </IconButton>
+        <IconButton label="next match" onClick={onNext}>
+          <IconDown />
+        </IconButton>
+        <IconButton label="close find" onClick={onClose}>
+          <IconClose className="size-3.5" />
+        </IconButton>
+      </div>
     </div>
   );
 }

@@ -1233,4 +1233,17 @@ describe("toolIntentLabel precedence (issue #1274)", () => {
     expect(el.textContent).not.toContain("Checking config");
     act(() => root.unmount());
   });
+
+  it("exposes aria-expanded on the header when the card has a body and omits it when empty (#1423)", () => {
+    const withBody = renderCard(tool({ name: "bash", status: "done", resultText: "ok" }));
+    const header = withBody.el.querySelector("button")!;
+    expect(header.getAttribute("aria-expanded")).toBe("true");
+    act(() => header.click());
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    act(() => withBody.root.unmount());
+
+    const empty = renderCard(tool({ name: "noop", args: undefined, status: "done" }));
+    expect(empty.el.querySelector("button")!.getAttribute("aria-expanded")).toBeNull();
+    act(() => empty.root.unmount());
+  });
 });

@@ -282,7 +282,7 @@ function SteerSplit({
           ref={menuRef}
           role="menu"
           aria-label="more ways to send"
-          className="animate-rise edge-lit absolute bottom-full right-0 z-20 mb-1 flex w-60 flex-col rounded-md border border-line-strong bg-overlay p-1"
+          className="animate-pop-up origin-bottom-right edge-lit absolute bottom-full right-0 z-20 mb-1 flex w-60 flex-col rounded-md border border-line-strong bg-overlay p-1"
         >
           <MenuRow
             label="queue"

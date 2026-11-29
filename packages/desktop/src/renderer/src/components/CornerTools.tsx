@@ -330,7 +330,7 @@ export function CornerTools() {
             onPointerEnter={clearGrace}
             onPointerLeave={armGrace}
           >
-            <Panel className="edge-lit animate-rise w-64 max-w-[calc(100vw-1rem)] p-1 -translate-x-full">
+            <Panel className="edge-lit animate-pop-down origin-top-right w-64 max-w-[calc(100vw-1rem)] p-1 -translate-x-full">
               <div className="flex items-center gap-2 px-1.5 py-1.5">
                 <ProjectMonogram seed={face.seed} name={face.name} icon={face.icon} />
                 <span className="min-w-0 flex-1">

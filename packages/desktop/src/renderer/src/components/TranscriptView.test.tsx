@@ -372,6 +372,112 @@ describe("TranscriptView follow mode", () => {
     expect(scroller.scrollTop).toBe(1800);
     act(() => root.unmount());
   });
+
+  it("eases follow-mode downward growth across frames and yields to upward wheel (#1428)", () => {
+    const origGetAnimations = Element.prototype.getAnimations;
+    const origRaf = window.requestAnimationFrame;
+    const origCancelRaf = window.cancelAnimationFrame;
+    const origNow = performance.now.bind(performance);
+    let now = 1000;
+    let nextId = 1;
+    const frames = new Map<number, FrameRequestCallback>();
+
+    Object.defineProperty(Element.prototype, "getAnimations", {
+      configurable: true,
+      value: () => [],
+    });
+    window.requestAnimationFrame = (cb) => {
+      const id = nextId++;
+      frames.set(id, cb);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      frames.delete(id);
+    };
+    performance.now = () => now;
+
+    const flushFrame = (dtMs: number) => {
+      now += dtMs;
+      const batch = [...frames.entries()];
+      frames.clear();
+      for (const [, cb] of batch) cb(now);
+    };
+
+    try {
+      const streaming: RenderItem = {
+        kind: "assistant",
+        id: "a1",
+        text: "Line one",
+        thinking: "",
+        narration: "",
+        streaming: true,
+      };
+      const { el, root } = render([streaming]);
+      const scroller = scrollEl(el);
+      // Simulate Chromium clamping scrollTop to scrollHeight - clientHeight.
+      let rawScrollHeight = 1000;
+      const clientHeight = 500;
+      let storedTop = 0;
+      Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => rawScrollHeight });
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, get: () => clientHeight });
+      Object.defineProperty(scroller, "scrollTop", {
+        configurable: true,
+        get: () => storedTop,
+        set: (v: number) => {
+          storedTop = Math.max(0, Math.min(rawScrollHeight - clientHeight, v));
+        },
+      });
+
+      // Initial pin snaps synchronously to the exact bottom (500).
+      act(() => {
+        resizeCallback!({} as never, {} as never);
+      });
+      expect(scroller.scrollTop).toBe(500);
+      expect(frames.size).toBe(0);
+
+      // A streaming line wrap grows content by 32px: smooth chase starts instead of jumping at once.
+      rawScrollHeight = 1032;
+      act(() => {
+        root.render(<TranscriptView items={[{ ...streaming, text: "Line one\nLine two" }]} />);
+      });
+      expect(scroller.scrollTop).toBe(500);
+      expect(frames.size).toBe(1);
+
+      // First frame advances partway toward 532 without snapping.
+      flushFrame(16);
+      expect(scroller.scrollTop).toBeGreaterThan(500);
+      expect(scroller.scrollTop).toBeLessThan(532);
+
+      // Subsequent frames converge cleanly to the exact bottom (532) and stop.
+      for (let i = 0; i < 40 && frames.size > 0; i += 1) flushFrame(16);
+      expect(scroller.scrollTop).toBe(532);
+      expect(frames.size).toBe(0);
+
+      // Another growth starts a new chase; an upward wheel yields immediately.
+      rawScrollHeight = 1080;
+      act(() => {
+        root.render(<TranscriptView items={[{ ...streaming, text: "Line one\nLine two\nLine three" }]} />);
+      });
+      expect(frames.size).toBe(1);
+      scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -40 }));
+      expect(frames.size).toBe(0);
+      expect(scroller.scrollTop).toBe(532);
+
+      act(() => root.unmount());
+    } finally {
+      if (origGetAnimations === undefined) {
+        delete (Element.prototype as Partial<Element>).getAnimations;
+      } else {
+        Object.defineProperty(Element.prototype, "getAnimations", {
+          configurable: true,
+          value: origGetAnimations,
+        });
+      }
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCancelRaf;
+      performance.now = origNow;
+    }
+  });
 });
 
 describe("UsageStrip", () => {
@@ -2771,6 +2877,96 @@ describe("nesting vs lookup grouping (issue #1274)", () => {
     expect(wrappers(el)).toEqual(["r1", "r2", "r3"]);
     expect(el.querySelector("[data-group-member-id]")).toBeNull();
     expect(el.querySelector('[data-nested-tool-id="kid"]')).not.toBeNull();
+    act(() => root.unmount());
+  });
+});
+
+describe("assistant copy button and thinking sheen (#1423)", () => {
+  it("offers a hover-revealed Copy button on settled assistant replies and omits it while streaming", () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const streaming: RenderItem = {
+      kind: "assistant",
+      id: "a1",
+      text: "Partial reply",
+      thinking: "",
+      narration: "",
+      streaming: true,
+    };
+    const { el, root } = render([streaming]);
+    expect([...el.querySelectorAll("button")].filter((b) => b.textContent === "Copy")).toHaveLength(0);
+
+    const settled: RenderItem = {
+      ...streaming,
+      text: "Final **markdown** reply",
+      streaming: false,
+      usage: { input: 10, output: 20, cacheRead: 0, cacheWrite: 0, total: 30, cost: 0.01 },
+    };
+    act(() => {
+      root.render(<TranscriptView items={[settled]} />);
+    });
+    const copy = [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Copy");
+    expect(copy).toBeDefined();
+    expect(copy!.parentElement!.className).toContain("opacity-0");
+    expect(copy!.parentElement!.className).toContain("group-hover/assistant:opacity-100");
+    act(() => copy!.click());
+    expect(writeText).toHaveBeenCalledWith("Final **markdown** reply");
+    act(() => root.unmount());
+  });
+
+  it("applies thinking-sheen while reasoning streams before prose and auto-folds once prose arrives", () => {
+    const thinkingOnly: RenderItem = {
+      kind: "assistant",
+      id: "a-think",
+      text: "",
+      thinking: "analyzing architecture",
+      narration: "",
+      streaming: true,
+    };
+    const { el, root } = render([thinkingOnly]);
+    expect(el.querySelector(".thinking-sheen")).not.toBeNull();
+    expect(el.textContent).toContain("analyzing architecture");
+
+    const withProse: RenderItem = {
+      ...thinkingOnly,
+      text: "Here is the answer.",
+    };
+    act(() => {
+      root.render(<TranscriptView items={[withProse]} />);
+    });
+    expect(el.querySelector(".thinking-sheen")).toBeNull();
+    expect(el.textContent).not.toContain("analyzing architecture");
+    expect(el.textContent).toContain("Here is the answer.");
+    act(() => root.unmount());
+  });
+
+  it("renders no empty placeholder card or reading-card strip before the first item lands (#1425)", () => {
+    const { el, root } = render([]);
+    expect(el.textContent).not.toContain("Nothing yet");
+    expect(el.textContent).not.toContain("Send a prompt");
+    const column = el.querySelector<HTMLElement>(".transcript-column")!;
+    expect(column.classList.contains("reading-card")).toBe(false);
+
+    act(() => {
+      root.render(<TranscriptView items={[assistant("a1", "Ready")]} />);
+    });
+    expect(column.classList.contains("reading-card")).toBe(true);
+    act(() => root.unmount());
+  });
+
+  it("streams assistant prose with fade-in chunks and no trailing block cursor (#1426)", () => {
+    const streaming: RenderItem = {
+      kind: "assistant",
+      id: "a-stream",
+      text: "Hello world",
+      thinking: "",
+      narration: "",
+      streaming: true,
+    };
+    const { el, root } = render([streaming]);
+    expect(el.querySelector(".animate-caret")).toBeNull();
+    expect(el.textContent).not.toContain("▍");
+    expect(el.querySelectorAll(".animate-stream-chunk").length).toBeGreaterThan(0);
     act(() => root.unmount());
   });
 });
