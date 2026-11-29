@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
-import { readBranchDiff } from "./branch-diff";
+import { readBranchDiff, readBranchFileLines } from "./branch-diff";
 
 const execFileP = promisify(execFile);
 
@@ -292,5 +292,43 @@ describe("readBranchDiff", () => {
     expect(diff.mergeBase).toBeNull();
     expect(diff.baseRef).toBeNull();
     expect(diff.diff).toContain("+changed");
+  });
+});
+
+describe("readBranchFileLines", () => {
+  it("reads an inclusive 1-based line slice from a file inside the project", async () => {
+    const dir = await tmpRepo();
+    fs.writeFileSync(path.join(dir, "sample.ts"), "one\ntwo\nthree\nfour\nfive\n");
+
+    const slice = await readBranchFileLines(dir, "sample.ts", 2, 4);
+    expect(slice).toEqual({
+      startLine: 2,
+      lines: ["two", "three", "four"],
+      totalLines: 5,
+    });
+  });
+
+  it("refuses path traversal and symlink escapes outside the project root", async () => {
+    const dir = await tmpRepo();
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "omp-outside-"));
+    const secret = path.join(outside, "secret.txt");
+    fs.writeFileSync(secret, "top-secret\n");
+    fs.symlinkSync(secret, path.join(dir, "escape.txt"));
+
+    try {
+      expect(await readBranchFileLines(dir, "../secret.txt", 1, 5)).toBeNull();
+      expect(await readBranchFileLines(dir, secret, 1, 5)).toBeNull();
+      expect(await readBranchFileLines(dir, "escape.txt", 1, 5)).toBeNull();
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("returns null for binary or missing files", async () => {
+    const dir = await tmpRepo();
+    fs.writeFileSync(path.join(dir, "bin.dat"), Buffer.from([0x61, 0x00, 0x62]));
+
+    expect(await readBranchFileLines(dir, "bin.dat", 1, 5)).toBeNull();
+    expect(await readBranchFileLines(dir, "missing.ts", 1, 5)).toBeNull();
   });
 });

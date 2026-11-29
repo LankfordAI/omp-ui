@@ -21,12 +21,21 @@ export function useSplitSlot(tabId: string | null): SplitSlot | null {
     if (browser?.open === true) return browser.fullscreen ? null : "browserPane";
     const device = rpc?.devicePane;
     if (device?.open === true) return device.fullscreen ? null : "devicePane";
+    const diff = rpc?.diffPane;
+    if (diff?.open === true) return diff.fullscreen ? null : "diffPane";
     return null;
   });
   const browserPaneWidth = useStore((s) => s.browserPaneWidth);
   const devicePaneWidth = useStore((s) => s.devicePaneWidth);
+  const diffPaneWidth = useStore((s) => s.diffPaneWidth);
   if (compact || kind === null) return null;
-  return { kind, width: kind === "browserPane" ? browserPaneWidth : devicePaneWidth };
+  const width =
+    kind === "browserPane"
+      ? browserPaneWidth
+      : kind === "devicePane"
+        ? devicePaneWidth
+        : diffPaneWidth;
+  return { kind, width };
 }
 
 /** The desktop width budget with this tab's split pane counted in. */

@@ -1,5 +1,100 @@
+import { isReplyWrite } from "@omp-ui/core/out-replies";
+import { strField } from "./fields";
 import { diffCounts, type DiffRow } from "./omp-diff";
-import type { RenderItem } from "./transcript";
+import { pathFromArgs } from "./tool-groups";
+import type { RenderItem, ToolItem } from "./transcript";
+
+const URI_SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
+const WRITE_TOOL_NAMES = new Set(["write", "write_file", "create_file"]);
+const EDIT_TOOL_NAMES = new Set(["edit", "edit_file", "patch"]);
+
+/** Cache synthesized rows per ToolItem so repeated scans stay zero-allocation. */
+const syntheticDiffCache = new WeakMap<ToolItem, DiffRow[]>();
+
+function splitLines(text: string): string[] {
+  if (text === "") return [];
+  const stripped = text.endsWith("\r\n")
+    ? text.slice(0, -2)
+    : text.endsWith("\n")
+      ? text.slice(0, -1)
+      : text;
+  return stripped === "" ? [] : stripped.split(/\r?\n/);
+}
+
+/**
+ * Extracts a diff entry from a tool item. Tools that ship `details.diff` (such
+ * as `edit` and vault writes) pass their rows through by reference. Completed
+ * `write` calls in omp often omit `details.diff` and carry the written file in
+ * `args.content` — synthesize numbered `add` rows so newly written files appear
+ * in the end-of-turn card and Diff pane (#1429). Virtual URIs (`out://`,
+ * `local://`, `artifact://`) and failed/in-flight writes are excluded.
+ */
+function entryFromTool(item: ToolItem): ExchangeChangeEntry | null {
+  if (item.diff !== undefined) {
+    return {
+      itemId: item.id,
+      path: item.path ?? pathFromArgs(item.args),
+      op: item.op,
+      rows: item.diff,
+    };
+  }
+  if (item.status !== "done") return null;
+
+  const toolName = item.name.toLowerCase();
+  const targetPath = item.path ?? pathFromArgs(item.args);
+  if (!targetPath || URI_SCHEME_RE.test(targetPath)) return null;
+
+  if (WRITE_TOOL_NAMES.has(toolName)) {
+    if (isReplyWrite(item.name, item.args) === true) return null;
+    const content = strField(item.args, "content");
+    if (content === undefined) return null;
+    let rows = syntheticDiffCache.get(item);
+    if (rows === undefined) {
+      rows = splitLines(content).map((text, i) => ({
+        kind: "add" as const,
+        lineNum: i + 1,
+        text,
+      }));
+      syntheticDiffCache.set(item, rows);
+    }
+    return {
+      itemId: item.id,
+      path: targetPath,
+      op: item.op ?? "create",
+      rows,
+    };
+  }
+
+  if (EDIT_TOOL_NAMES.has(toolName)) {
+    const newText = strField(item.args, "newText");
+    if (newText === undefined) return null;
+    let rows = syntheticDiffCache.get(item);
+    if (rows === undefined) {
+      const oldText = strField(item.args, "oldText") ?? "";
+      rows = [
+        ...splitLines(oldText).map((text, i) => ({
+          kind: "del" as const,
+          lineNum: i + 1,
+          text,
+        })),
+        ...splitLines(newText).map((text, i) => ({
+          kind: "add" as const,
+          lineNum: i + 1,
+          text,
+        })),
+      ];
+      syntheticDiffCache.set(item, rows);
+    }
+    return {
+      itemId: item.id,
+      path: targetPath,
+      op: item.op ?? "update",
+      rows,
+    };
+  }
+
+  return null;
+}
 
 /** One diff-bearing tool card folded into an exchange's change rollup. */
 export interface ExchangeChangeEntry {
@@ -16,6 +111,82 @@ export interface ExchangeChanges {
   anchorId: string;
   entries: ExchangeChangeEntry[];
   files: number;
+}
+
+/** One unique file edited during an exchange, aggregating all tool cards that touched it (#1429). */
+export interface ExchangeFileSummary {
+  /** Grouping key: the file path, or `"diff"` for an anonymous diff card. */
+  key: string;
+  /** File path as reported by the tool, or undefined when anonymous. */
+  path?: string;
+  /** Dominant file operation across the exchange (create, delete, or update/modified). */
+  op?: string;
+  /** Summed line additions across all entries touching this file. */
+  added: number;
+  /** Summed line deletions across all entries touching this file. */
+  removed: number;
+  /** Chronological tool entries touching this file. */
+  entries: ExchangeChangeEntry[];
+}
+
+/**
+ * Groups an exchange's diff entries by unique file path, preserving first-seen
+ * file order and summing per-file +/− line counts. Called lazily inside
+ * rendered cards and the Diff pane, never during the full-transcript scan.
+ */
+export function groupExchangeFiles(changes: ExchangeChanges): ExchangeFileSummary[] {
+  const byKey = new Map<string, ExchangeFileSummary>();
+  for (const entry of changes.entries) {
+    const key = entry.path ?? "diff";
+    const counts = diffCounts(entry.rows);
+    const existing = byKey.get(key);
+    if (existing === undefined) {
+      byKey.set(key, {
+        key,
+        path: entry.path,
+        op: entry.op,
+        added: counts.added,
+        removed: counts.removed,
+        entries: [entry],
+      });
+    } else {
+      existing.added += counts.added;
+      existing.removed += counts.removed;
+      existing.entries.push(entry);
+      if (entry.op === "delete") {
+        existing.op = "delete";
+      } else if (existing.op !== "create" && entry.op !== undefined) {
+        existing.op = entry.op;
+      }
+    }
+  }
+  return [...byKey.values()];
+}
+
+/**
+ * Splits a file path into prominent basename + muted directory path, stripping
+ * a matching `projectCwd` prefix so paths stay concise inside cards and lists.
+ */
+export function splitDisplayPath(
+  filePath: string | undefined,
+  projectCwd?: string,
+): { base: string; dir: string; full: string } {
+  const raw = filePath ?? "diff";
+  const normalized = raw.replace(/\\/g, "/");
+  let shown = normalized;
+  if (projectCwd) {
+    const prefix = projectCwd.replace(/\\/g, "/").replace(/\/+$/, "");
+    if (prefix.length > 0 && normalized.startsWith(`${prefix}/`)) {
+      shown = normalized.slice(prefix.length + 1);
+    }
+  }
+  const cut = shown.lastIndexOf("/");
+  if (cut === -1) return { base: shown, dir: "", full: raw };
+  return {
+    base: shown.slice(cut + 1),
+    dir: shown.slice(0, cut),
+    full: raw,
+  };
 }
 
 /**
@@ -84,8 +255,9 @@ export function summarizeExchanges(items: readonly RenderItem[]): Map<string, Ex
     if (item.kind !== "marker" && item.kind !== "notice" && item.kind !== "irc") {
       anchorId = item.id;
     }
-    if (item.kind === "tool" && item.diff !== undefined) {
-      entries.push({ itemId: item.id, path: item.path, op: item.op, rows: item.diff });
+    if (item.kind === "tool") {
+      const entry = entryFromTool(item);
+      if (entry !== null) entries.push(entry);
     }
   }
   flush();

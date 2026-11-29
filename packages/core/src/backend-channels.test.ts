@@ -173,6 +173,7 @@ const VALID_ARGS = {
   getAdvisorDefaults: ["/project"],
   getAppUpdateState: [],
   getBranchDiff: ["/project", "main"],
+  getBranchFileLines: ["/project", "src/app.ts", 1, 20],
   getMcpServers: [null],
   getMergeBackStatus: ["/project", "feature", "main", null],
   getOmpUpdateState: [],

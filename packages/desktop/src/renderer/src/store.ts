@@ -25,6 +25,7 @@ import { applyBackdropMotion, currentBackdropMotion } from "./lib/backdrop-motio
 import { createBranchesSlice } from "./store/slices/branches";
 import { createBrowserPaneSlice } from "./store/slices/browser-pane";
 import { createDevicePaneSlice } from "./store/slices/device-pane";
+import { createDiffPaneSlice } from "./store/slices/diff-pane";
 import { createCollabSlice } from "./store/slices/collab";
 import { createFrameReductionSlice } from "./store/slices/frame-reduction";
 import { createStatsSlice } from "./store/slices/stats";
@@ -214,6 +215,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
   });
   const browserPane = createBrowserPaneSlice(set, get, m);
   const devicePane = createDevicePaneSlice(set, get, m);
+  const diffPane = createDiffPaneSlice(set, get);
   const lab = createLabSlice(set, get, m, { resolveSpawnParams: lifecycle.resolveSpawnParams });
   const stats = createStatsSlice(set, get);
   const fleet = createFleetSlice(set, get);
@@ -487,6 +489,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
     ...sessionParams,
     ...browserPane,
     ...devicePane,
+    ...diffPane,
     ...lab,
     ...stats,
     ...fleet,

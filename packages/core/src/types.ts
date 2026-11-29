@@ -972,6 +972,19 @@ export interface BranchDiff {
 }
 
 /**
+ * Bounded 1-based line slice read from a text file inside a registered project
+ * or worktree checkout, used to expand unmodified context gaps in diffs (#1430).
+ */
+export interface BranchFileLines {
+  /** 1-based inclusive starting line number of `lines[0]`. */
+  startLine: number;
+  /** Lines in `[startLine, startLine + lines.length - 1]`. */
+  lines: string[];
+  /** Total number of lines in the file on disk. */
+  totalLines: number;
+}
+
+/**
  * Controls whether listBranches may refresh the current branch's configured
  * remote before reading its divergence.
  */

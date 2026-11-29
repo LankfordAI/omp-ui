@@ -2489,18 +2489,40 @@ describe("exchange receipts (issue #933)", () => {
     return { kind: "user", id, text: `prompt ${id}` };
   }
 
-  it("renders the boundary receipt between runs at a user boundary", () => {
+  it("renders the boundary edited-files card between runs at a user boundary", () => {
     const { el, root } = render([userMsg("u1"), editCard("t1", "src/a.ts"), assistant("a1", "done"), userMsg("u2")]);
-    const line = el.querySelector('[data-item-id="a1:receipt"]');
-    expect(line).not.toBeNull();
+    const card = el.querySelector('[data-item-id="a1:receipt"]');
+    expect(card).not.toBeNull();
     // The anchor is the last content item of the closed exchange, and the
-    // counts roll up its diff card: +2 −1 across one file.
-    expect(line!.textContent).toContain("1 changed files");
-    expect(line!.textContent).toContain("+2");
-    expect(line!.textContent).toContain("−1");
-    expect(line!.textContent).toContain("open diff");
-    // No exchange, no line: the trailing open exchange (no tabId) stays quiet.
+    // counts roll up its diff card: +2 −1 across one file, listing a.ts.
+    expect(card!.textContent).toContain("1 file changed");
+    expect(card!.textContent).toContain("+2");
+    expect(card!.textContent).toContain("−1");
+    expect(card!.textContent).toContain("Review");
+    expect(card!.textContent).toContain("a.ts");
+    // No exchange, no card: the trailing open exchange (no tabId) stays quiet.
     expect(el.querySelector('[data-item-id="u2:receipt"]')).toBeNull();
+    act(() => root.unmount());
+  });
+
+  it("expands the latest edited-files card and collapses older turns by default (#1429)", () => {
+    const items: RenderItem[] = [
+      userMsg("u1"),
+      editCard("t1", "src/older.ts"),
+      assistant("a1", "first done"),
+      userMsg("u2"),
+      editCard("t2", "src/latest.ts"),
+      assistant("a2", "second done"),
+    ];
+    useStore.setState({ rpc: { [TAB]: rpcTabState({ status: "ready" }) } });
+    const { el, root } = render(items, TAB);
+    const olderCard = el.querySelector('[data-item-id="a1:receipt"]');
+    const latestCard = el.querySelector('[data-item-id="a2:receipt"]');
+    expect(olderCard).not.toBeNull();
+    expect(latestCard).not.toBeNull();
+    expect(olderCard!.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded")).toBe("false");
+    expect(latestCard!.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded")).toBe("true");
+    expect(latestCard!.textContent).toContain("latest.ts");
     act(() => root.unmount());
   });
 
@@ -2546,7 +2568,7 @@ describe("exchange receipts (issue #933)", () => {
     const line = el.querySelector('[data-item-id="t-new:receipt"]');
     expect(line).not.toBeNull();
     // Both cards roll up: 2 files, +4 −2 — the window never truncated it.
-    expect(line!.textContent).toContain("2 changed files");
+    expect(line!.textContent).toContain("2 files changed");
     expect(line!.textContent).toContain("+4");
     expect(line!.textContent).toContain("−2");
     act(() => root.unmount());

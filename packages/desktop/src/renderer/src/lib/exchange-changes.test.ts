@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { DiffRow } from "./omp-diff";
-import { exchangeTotals, summarizeExchanges } from "./exchange-changes";
+import {
+  exchangeTotals,
+  groupExchangeFiles,
+  splitDisplayPath,
+  summarizeExchanges,
+} from "./exchange-changes";
 import type { RenderItem, ToolItem } from "./transcript";
 
 function rows(spec: [DiffRow["kind"], string][]): DiffRow[] {
@@ -150,5 +155,74 @@ describe("summarizeExchanges", () => {
     expect(changes.entries[0]!.rows).toBe(diff);
     // exchangeTotals reads through that same array; nothing cloned it.
     expect(exchangeTotals(changes)).toEqual({ added: 1, removed: 1 });
+  });
+
+  it("captures completed write tool calls that omit details.diff using args.content (#1429)", () => {
+    const writeTool: ToolItem = {
+      kind: "tool",
+      id: "w1",
+      toolCallId: "w1-call",
+      name: "write",
+      args: { path: "/tmp/cache_ttl_nagger.py", content: "#!/usr/bin/env python3\nprint('hi')\n" },
+      status: "done",
+    };
+    const outReply: ToolItem = {
+      kind: "tool",
+      id: "w-out",
+      toolCallId: "w-out-call",
+      name: "write",
+      args: { path: "out://reply.md", content: "hello" },
+      status: "done",
+    };
+    const failedWrite: ToolItem = {
+      kind: "tool",
+      id: "w-err",
+      toolCallId: "w-err-call",
+      name: "write",
+      args: { path: "/tmp/nope.py", content: "x = 1" },
+      status: "error",
+    };
+    const items: RenderItem[] = [user("u1"), writeTool, outReply, failedWrite, assistant("a1")];
+    const map = summarizeExchanges(items);
+    const changes = map.get("a1");
+    expect(changes).toBeDefined();
+    expect(changes!.files).toBe(1);
+    expect(changes!.entries).toHaveLength(1);
+    expect(changes!.entries[0]!.path).toBe("/tmp/cache_ttl_nagger.py");
+    expect(changes!.entries[0]!.op).toBe("create");
+    expect(exchangeTotals(changes!)).toEqual({ added: 2, removed: 0 });
+  });
+});
+
+describe("groupExchangeFiles", () => {
+  it("groups multiple edits to the same file and sums line counts in first-seen order", () => {
+    const items: RenderItem[] = [
+      user("u1"),
+      { ...tool("t1", rows([["add", "a"], ["add", "b"]]), "src/a.ts"), op: "create" },
+      { ...tool("t2", rows([["del", "x"]]), "src/b.ts"), op: "update" },
+      { ...tool("t3", rows([["add", "c"], ["del", "a"]]), "src/a.ts"), op: "update" },
+      assistant("a1"),
+    ];
+    const changes = summarizeExchanges(items).get("a1")!;
+    const grouped = groupExchangeFiles(changes);
+    expect(grouped.map((g) => ({ key: g.key, op: g.op, added: g.added, removed: g.removed, count: g.entries.length }))).toEqual([
+      { key: "src/a.ts", op: "create", added: 3, removed: 1, count: 2 },
+      { key: "src/b.ts", op: "update", added: 0, removed: 1, count: 1 },
+    ]);
+  });
+});
+
+describe("splitDisplayPath", () => {
+  it("strips matching projectCwd prefix and splits dir and basename", () => {
+    expect(splitDisplayPath("/repo/app/src/components/View.tsx", "/repo/app")).toEqual({
+      base: "View.tsx",
+      dir: "src/components",
+      full: "/repo/app/src/components/View.tsx",
+    });
+    expect(splitDisplayPath("README.md", "/repo/app")).toEqual({
+      base: "README.md",
+      dir: "",
+      full: "README.md",
+    });
   });
 });

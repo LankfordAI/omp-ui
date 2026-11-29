@@ -67,7 +67,7 @@ afterEach(() => {
   highlightCalls.length = 0;
   observers.length = 0;
   measuredWidth = 0;
-  useStore.setState({ diffViewLayout: "unified" });
+  useStore.setState({ diffViewLayout: "unified", diffViewWrap: false });
 });
 
 function render(rows: DiffRow[], path = "src/foo/bar.ts", extra: Partial<DiffViewerProps> = {}): void {
@@ -332,5 +332,78 @@ describe("DiffViewer", () => {
     expect(band).not.toBeNull();
     expect(band!.querySelectorAll(".border-l-2").length).toBe(2);
     expect(band!.children[0]!.textContent).toContain("gone");
+  });
+
+  it("toggles line wrap and switches unified rows to whitespace-pre-wrap (#1430)", () => {
+    render([{ kind: "add", lineNum: 1, text: "const veryLongLine = true;" }], "a.ts", { defaultOpen: true });
+    const wrapBtn = layoutButton("wrap lines");
+    expect(wrapBtn).not.toBeNull();
+    expect(wrapBtn!.getAttribute("aria-pressed")).toBe("false");
+    expect(document.body.querySelector(".whitespace-pre-wrap")).toBeNull();
+
+    act(() => wrapBtn!.click());
+    expect(useStore.getState().diffViewWrap).toBe(true);
+    expect(wrapBtn!.getAttribute("aria-pressed")).toBe("true");
+    expect(document.body.querySelector(".whitespace-pre-wrap")).not.toBeNull();
+  });
+
+  it("expands collapsed context gaps on demand when onLoadContext is provided (#1430)", async () => {
+    const onLoadContext = vi.fn(async (start: number, end: number) =>
+      Array.from({ length: end - start + 1 }, (_, i) => `context-line-${start + i}`),
+    );
+    render(GAP_ROWS, "a.ts", { defaultOpen: true, onLoadContext });
+
+    const expandBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Expand 7 unmodified lines"),
+    );
+    expect(expandBtn).not.toBeNull();
+
+    await act(async () => {
+      expandBtn!.click();
+      await Promise.resolve();
+    });
+
+    expect(onLoadContext).toHaveBeenCalledWith(3, 9);
+    expect(document.body.textContent).toContain("context-line-3");
+    expect(document.body.textContent).toContain("context-line-9");
+  });
+
+  it("submits inline line review comments through onAddComment (#1430)", () => {
+    const onAddComment = vi.fn();
+    render(
+      [
+        { kind: "ctx", lineNum: 10, text: "const x = 1;" },
+        { kind: "add", lineNum: 11, text: "const y = 2;" },
+      ],
+      "src/calc.ts",
+      { defaultOpen: true, onAddComment },
+    );
+
+    const trigger = document.body.querySelector<HTMLButtonElement>('button[aria-label="Comment on line 11"]');
+    expect(trigger).not.toBeNull();
+    act(() => trigger!.click());
+
+    const textarea = document.body.querySelector<HTMLTextAreaElement>("textarea");
+    expect(textarea).not.toBeNull();
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(textarea, "Rename y to total");
+      textarea!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const submit = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Add to composer"),
+    );
+    expect(submit).not.toBeNull();
+    act(() => submit!.click());
+
+    expect(onAddComment).toHaveBeenCalledWith({
+      path: "src/calc.ts",
+      startLine: 11,
+      endLine: 11,
+      lines: ["+const y = 2;"],
+      comment: "Rename y to total",
+    });
+    expect(document.body.textContent).toContain("queued in composer");
   });
 });

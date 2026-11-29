@@ -309,6 +309,7 @@ export interface RpcTabState {
   selectedSubagent: string | null;
   browserPane: BrowserPaneView;
   devicePane: DevicePaneView;
+  diffPane: DiffPaneView;
   /**
    * Attachments handed to the composer from outside it — the browser pane's
    * attach-to-prompt button. Drained once by the composer's effect.
@@ -761,13 +762,32 @@ export type SettingsPage =
   | "advanced"
   | "about";
 
+export type DiffPaneScope = "turn" | "branch";
+
+export interface DiffPaneOpenOptions {
+  scope?: DiffPaneScope;
+  anchorId?: string | null;
+  selectedPath?: string | null;
+}
+
+export interface DiffPaneView {
+  open: boolean;
+  fullscreen: boolean;
+  scope: DiffPaneScope;
+  anchorId: string | null;
+  selectedPath: string | null;
+  focusNonce: number;
+  viewedPaths: readonly string[];
+}
+
 export type CompactSurface =
   | "sessions"
   | "inspector"
   | "session-actions"
   | "composer-options"
   | "browser-pane"
-  | "device-pane";
+  | "device-pane"
+  | "diff-pane";
 
 export type CompactionMethodsLoad =
   | { status: "unloaded" }
@@ -1358,8 +1378,12 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   browserPaneWidth: number;
   /** Split device pane width preference (issue #1006). */
   devicePaneWidth: number;
+  /** Split diff pane width preference (issue #1430). */
+  diffPaneWidth: number;
   /** Diff viewer layout preference (issue #933); persisted beside the widths. */
   diffViewLayout: "unified" | "split";
+  /** Diff viewer line-wrap preference (#1430). */
+  diffViewWrap: boolean;
   init(): Promise<void>;
   /** Re-paired browser socket (issue #890): reconcile state and re-boot live rpc tabs without a reload. */
   resyncAfterReconnect(): Promise<void>;
@@ -1399,7 +1423,16 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   focusRailPane(tabId: string, pane: RailTab): void;
   setBrowserPaneWidth(width: number): void;
   setDevicePaneWidth(width: number): void;
+  setDiffPaneWidth(width: number): void;
   setDiffViewLayout(layout: "unified" | "split"): void;
+  setDiffViewWrap(wrap: boolean): void;
+  openDiffPane(tabId: string, opts?: DiffPaneOpenOptions): void;
+  closeDiffPane(tabId: string): void;
+  toggleDiffPane(tabId: string, opts?: DiffPaneOpenOptions): void;
+  setDiffPaneFullscreen(tabId: string, on: boolean): void;
+  setDiffPaneScope(tabId: string, scope: DiffPaneScope, anchorId?: string | null): void;
+  selectDiffPaneFile(tabId: string, path: string | null): void;
+  toggleDiffPaneViewed(tabId: string, path: string): void;
   /** Opens the tab's browser pane and asks main to ensure its page exists. */
   openBrowserPane(tabId: string): void;
   closeBrowserPane(tabId: string): void;

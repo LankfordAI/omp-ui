@@ -1,4 +1,5 @@
 import type { ThemedToken } from "shiki/core";
+import { normalizeAnnotationComment, normalizeAnnotationQuote, type Annotation } from "./annotations";
 
 export interface DiffRow {
   kind: "add" | "del" | "ctx" | "meta";
@@ -254,4 +255,166 @@ export function rowSegments(
   }
   if (out.length === 0) out.push({ text, emph: false });
   return out;
+}
+
+export interface DualLineNum {
+  oldNum?: number;
+  newNum?: number;
+}
+
+/**
+ * Computes paired old/new line numbers for every row without mutating `rows`
+ * (#1430). Unified diffs with `@@ -old,+new @@` headers track exact old and
+ * new cursors; OMP numbered diffs without standard hunk headers track net
+ * add/del delta per contiguous run to infer old context numbers.
+ */
+export function computeDualLineNumbers(rows: readonly DiffRow[]): DualLineNum[] {
+  const out: DualLineNum[] = [];
+  let oldCur: number | null = null;
+  let newCur: number | null = null;
+  let delta = 0;
+
+  for (const row of rows) {
+    if (row.kind === "meta") {
+      const starts = hunkStarts(row.text);
+      if (starts !== null) {
+        oldCur = starts.oldStart;
+        newCur = starts.newStart;
+        delta = 0;
+      } else if (row.text.startsWith("@@")) {
+        oldCur = null;
+        newCur = null;
+        delta = 0;
+      }
+      out.push({});
+      continue;
+    }
+    if (row.kind === "ctx") {
+      if (oldCur !== null && newCur !== null) {
+        out.push({ oldNum: oldCur++, newNum: newCur++ });
+      } else {
+        const n = row.lineNum;
+        const o = n !== undefined ? Math.max(1, n - delta) : undefined;
+        out.push({ ...(o !== undefined ? { oldNum: o } : {}), ...(n !== undefined ? { newNum: n } : {}) });
+      }
+      continue;
+    }
+    if (row.kind === "del") {
+      if (oldCur !== null) {
+        out.push({ oldNum: oldCur++ });
+      } else {
+        out.push(row.lineNum !== undefined ? { oldNum: row.lineNum } : {});
+        delta -= 1;
+      }
+      continue;
+    }
+    // add
+    if (newCur !== null) {
+      out.push({ newNum: newCur++ });
+    } else {
+      out.push(row.lineNum !== undefined ? { newNum: row.lineNum } : {});
+      delta += 1;
+    }
+  }
+  return out;
+}
+
+export interface DiffGap {
+  /** Number of hidden unmodified lines represented by this hunk boundary. */
+  count: number;
+  /** 1-based inclusive old-file line range (0 when old side absent, e.g. created file). */
+  oldStart: number;
+  oldEnd: number;
+  /** 1-based inclusive new-file line range (0 when new side absent, e.g. deleted file). */
+  newStart: number;
+  newEnd: number;
+  /** Raw hunk header text, preserved as tooltip. */
+  header: string;
+}
+
+/**
+ * Computes collapsible gaps for every row (non-null on `@@` hunk headers that
+ * skip unmodified lines after a prior numbered row). Carries exact 1-based
+ * old/new line ranges so DiffViewer can expand context slices from disk (#1430).
+ */
+export function computeDiffGaps(
+  rows: readonly DiffRow[],
+  dual: readonly DualLineNum[],
+): (DiffGap | null)[] {
+  const gaps: (DiffGap | null)[] = rows.map(() => null);
+  let lastOld: number | null = null;
+  let lastNew: number | null = null;
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!;
+    if (row.kind === "meta") {
+      const starts = hunkStarts(row.text);
+      if (starts === null || (lastOld === null && lastNew === null)) continue;
+      const sides: number[] = [];
+      if (lastOld !== null && starts.oldStart > 0) sides.push(starts.oldStart - lastOld - 1);
+      if (lastNew !== null && starts.newStart > 0) sides.push(starts.newStart - lastNew - 1);
+      if (sides.length === 0) continue;
+      const count = Math.min(...sides);
+      if (count > 0) {
+        gaps[i] = {
+          count,
+          oldStart: lastOld !== null && starts.oldStart > 0 ? lastOld + 1 : 0,
+          oldEnd: lastOld !== null && starts.oldStart > 0 ? starts.oldStart - 1 : 0,
+          newStart: lastNew !== null && starts.newStart > 0 ? lastNew + 1 : 0,
+          newEnd: lastNew !== null && starts.newStart > 0 ? starts.newStart - 1 : 0,
+          header: row.text,
+        };
+      }
+      continue;
+    }
+    const nums = dual[i];
+    if (nums?.oldNum !== undefined) lastOld = nums.oldNum;
+    if (nums?.newNum !== undefined) lastNew = nums.newNum;
+  }
+  return gaps;
+}
+
+/**
+ * Row indices where each contiguous run of changed lines (`add` / `del`)
+ * begins — used for next/prev hunk navigation inside DiffViewer.
+ */
+export function findHunkIndices(rows: readonly DiffRow[]): number[] {
+  const indices: number[] = [];
+  let inChange = false;
+  for (let i = 0; i < rows.length; i++) {
+    const kind = rows[i]!.kind;
+    if (kind === "add" || kind === "del") {
+      if (!inChange) {
+        indices.push(i);
+        inChange = true;
+      }
+    } else {
+      inChange = false;
+    }
+  }
+  return indices;
+}
+
+export interface DiffLineComment {
+  path: string;
+  startLine: number;
+  endLine: number;
+  lines: string[];
+  comment: string;
+}
+
+/**
+ * Formats an inline diff review comment into an ADR-0077 composer `Annotation`
+ * carrying the file path, line range, and quoted diff lines (#1430).
+ */
+export function formatDiffCommentAnnotation(input: DiffLineComment): Annotation {
+  const loc =
+    input.startLine === input.endLine
+      ? `${input.path}:${input.startLine}`
+      : `${input.path}:${input.startLine}-${input.endLine}`;
+  const rawQuote = [loc, ...input.lines].join("\n");
+  return {
+    quote: normalizeAnnotationQuote(rawQuote),
+    comment: normalizeAnnotationComment(input.comment),
+  };
 }

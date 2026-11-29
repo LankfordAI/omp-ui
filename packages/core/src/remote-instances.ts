@@ -196,6 +196,7 @@ const PROJECT_PROXY_CHANNELS: readonly string[] = [
   "title:retitle",
   "branch:nameSuggest",
   "branch:diff",
+  "branch:fileLines",
   "branch:list",
   "branch:checkout",
   "branch:pull",

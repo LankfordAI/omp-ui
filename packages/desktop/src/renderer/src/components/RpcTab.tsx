@@ -33,6 +33,8 @@ import { BrowserPane } from "./browser-pane/BrowserPane";
 import { BrowserPaneSplit } from "./browser-pane/BrowserPaneSplit";
 import { DevicePane } from "./device-pane/DevicePane";
 import { DevicePaneSplit } from "./device-pane/DevicePaneSplit";
+import { DiffPane } from "./diff-pane/DiffPane";
+import { DiffPaneSplit } from "./diff-pane/DiffPaneSplit";
 import { useDesktopPanelWidths } from "./split-slot";
 
 const NO_ITEMS: never[] = [];
@@ -284,9 +286,14 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
   const device = rpc?.devicePane;
   const deviceColumn =
     device?.open === true && (device.fullscreen || !resolved.splitFits) && !compact;
+  // The diff review pane (#1430) shares the same split slot and three postures.
+  const diffPane = rpc?.diffPane;
+  const diffColumn =
+    diffPane?.open === true && (diffPane.fullscreen || !resolved.splitFits) && !compact;
   const surface = useStore((s) => s.compactSurface);
   const closeBrowserPane = useStore((s) => s.closeBrowserPane);
   const closeDevicePane = useStore((s) => s.closeDevicePane);
+  const closeDiffPane = useStore((s) => s.closeDiffPane);
   const projectCwd = useStore((s) => findRecord(s.state, tabId)?.projectCwd);
   const chat = useStore((s) => findRecord(s.state, tabId)?.chat === true);
   // A held prompt (issue #986) is a prompt: the transcript shows its card.
@@ -555,7 +562,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                     execution destination survives reopening the same gate. */}
                 {active && rpc?.planReview != null && <PlanReview tabId={tabId} fill dictationActive={dictationActive} />}
                 {(!planReviewOpen || !active) &&
-                  (paneColumn || deviceColumn ? (
+                  (paneColumn || deviceColumn || diffColumn ? (
                     /* The subagent view above already owns the column, so this
                        is the main transcript slot: the page sits above the
                        composer, never under its glass (#527) — the column view
@@ -566,8 +573,10 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                     >
                       {paneColumn ? (
                         <BrowserPane tabId={tabId} posture="column" />
-                      ) : (
+                      ) : deviceColumn ? (
                         <DevicePane tabId={tabId} placement="column" />
+                      ) : (
+                        <DiffPane tabId={tabId} posture="column" />
                       )}
                     </div>
                   ) : centered ? (
@@ -651,6 +660,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
           </div>
           {pane?.open === true && !paneColumn && !compact && <BrowserPaneSplit tabId={tabId} />}
           {device?.open === true && !deviceColumn && !compact && <DevicePaneSplit tabId={tabId} />}
+          {diffPane?.open === true && !diffColumn && !compact && <DiffPaneSplit tabId={tabId} />}
           <InspectorRail tabId={tabId} active={active} />
         </div>
         <ConsoleDrawer tabId={tabId} />
@@ -675,6 +685,18 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
           >
             <div className="flex h-[70dvh] flex-col">
               <DevicePane tabId={tabId} placement="sheet" />
+            </div>
+          </Sheet>
+        )}
+        {compact && active && (
+          <Sheet
+            open={surface === "diff-pane"}
+            placement="bottom"
+            label="diff pane"
+            onClose={() => closeDiffPane(tabId)}
+          >
+            <div className="flex h-[75dvh] flex-col">
+              <DiffPane tabId={tabId} posture="sheet" />
             </div>
           </Sheet>
         )}

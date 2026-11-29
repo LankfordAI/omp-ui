@@ -1006,6 +1006,7 @@ function TitleMenu({
   const toggleConsole = useStore((s) => s.toggleConsole);
   const toggleBrowserPane = useStore((s) => s.toggleBrowserPane);
   const toggleDevicePane = useStore((s) => s.toggleDevicePane);
+  const toggleDiffPane = useStore((s) => s.toggleDiffPane);
   const forkIntoNewTab = useStore((s) => s.forkIntoNewTab);
   const openSession = useStore((s) => s.openSession);
   // CONTEXT.md **Fork**: the original this session was forked from, on the same host.
@@ -1023,6 +1024,7 @@ function TitleMenu({
   const consoleOpen = useStore((s) => s.consoleOpen[tabId] === true);
   const paneOpen = useStore((s) => s.rpc[tabId]?.browserPane.open === true);
   const deviceOpen = useStore((s) => s.rpc[tabId]?.devicePane.open === true);
+  const diffOpen = useStore((s) => s.rpc[tabId]?.diffPane.open === true);
   const settleSessions = useStore((s) => s.settleSessions);
   // Settle (#980, #1005): any live session; a running turn confirms first.
   const settleable = useStore((s) => {
@@ -1158,6 +1160,7 @@ function TitleMenu({
                   {checkRow("Console", consoleOpen, consoleLabel, () => toggleConsole(tabId))}
                   {checkRow("Browser pane", paneOpen, null, () => toggleBrowserPane(tabId))}
                   {checkRow("Device pane", deviceOpen, null, () => toggleDevicePane(tabId))}
+                  {checkRow("Diff pane", diffOpen, null, () => toggleDiffPane(tabId, { scope: "branch" }))}
                 </MenuGroup>
                 {MENU_SEPARATOR}
                 <MenuGroup heading="Session">

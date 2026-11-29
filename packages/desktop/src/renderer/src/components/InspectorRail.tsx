@@ -14,7 +14,7 @@ import {
   resolveDesktopPanelWidths,
   type RailTab,
 } from "../lib/panel-layout";
-import { diffCounts, parseBranchDiff, type DiffFile } from "../lib/omp-diff";
+import { diffCounts, formatDiffCommentAnnotation, parseBranchDiff, type DiffFile } from "../lib/omp-diff";
 import { projectKey } from "../lib/project-key";
 import { queueChipView } from "../lib/queue-chip";
 import type { SessionStats, SubagentInfo, TokenTotals } from "../lib/rpc-types";
@@ -1408,6 +1408,13 @@ function DiffsPane({ tabId }: { tabId: string }) {
         >
           {load.repoRoot}
         </span>
+        <Button
+          size="xs"
+          onClick={() => useStore.getState().openDiffPane(tabId, { scope: "branch" })}
+          title="Open full side-by-side Diff pane"
+        >
+          Review
+        </Button>
         <IconButton label="refresh branch diff" onClick={() => void refresh()}>
           <IconRefresh />
         </IconButton>
@@ -1439,6 +1446,22 @@ function DiffsPane({ tabId }: { tabId: string }) {
             renamedFrom={file.renamedFrom}
             binary={file.binary}
             open={openPaths.has(file.path)}
+            onLoadContext={
+              cwd && file.op !== "delete"
+                ? async (startLine, endLine) => {
+                    const res = await backendFor(instanceId).getBranchFileLines(
+                      cwd,
+                      file.path,
+                      startLine,
+                      endLine,
+                    );
+                    return res ? res.lines : null;
+                  }
+                : undefined
+            }
+            onAddComment={(comment) =>
+              useStore.getState().queueComposerAnnotations(tabId, [formatDiffCommentAnnotation(comment)])
+            }
             onOpenChange={(v) =>
               setOpenPaths((prev) => {
                 const next = new Set(prev);

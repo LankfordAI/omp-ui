@@ -86,6 +86,7 @@ describe("project-scoped channels are gated on registered projects", () => {
       ["setProjectKnowledgeHome", () => requests[CH.setProjectKnowledgeHome](unregistered, null)],
       ["getAdvisorDefaults", () => requests[CH.getAdvisorDefaults](unregistered)],
       ["getBranchDiff", () => requests[CH.getBranchDiff](unregistered, null)],
+      ["getBranchFileLines", () => requests[CH.getBranchFileLines](unregistered, "a.ts", 1, 10)],
       ["listBranches", () => requests[CH.listBranches](unregistered)],
       ["checkoutBranch", () => requests[CH.checkoutBranch](unregistered, "main")],
       ["pullBranch", () => requests[CH.pullBranch](unregistered)],

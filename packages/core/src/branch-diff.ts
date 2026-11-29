@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { git, refArg } from "./git";
 import { readDefaultBranch } from "./branches";
-import type { BranchDiff } from "./types";
+import type { BranchDiff, BranchFileLines } from "./types";
 
 // Git is a plain child_process here (core/git.ts) — this module is
 // transport-agnostic Node, exactly like pty.ts and title-model.ts. The
@@ -12,6 +12,9 @@ import type { BranchDiff } from "./types";
 /** Untracked files bigger than this are skipped — a data blob is not a diff. */
 const MAX_UNTRACKED_BYTES = 256 * 1024;
 const MAX_UNTRACKED_FILES = 256;
+/** Context expansion reads at most 2 MiB text files and 500 lines per request. */
+const MAX_CONTEXT_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_CONTEXT_LINE_SPAN = 500;
 
 /** Reads a working-tree file for the diff viewer; null when unreadable. */
 function readWorkingFile(absPath: string, maxBytes = MAX_UNTRACKED_BYTES): BranchDiff["untracked"][number] | null {
@@ -168,4 +171,88 @@ export async function readBranchDiff(
   }
 
   return { branch, repoRoot: root, diff, untracked, mergeBase, baseRef };
+}
+
+function isConfinedWithin(rootReal: string, targetReal: string): boolean {
+  if (targetReal === rootReal) return true;
+  const prefix = rootReal.endsWith(path.sep) ? rootReal : `${rootReal}${path.sep}`;
+  return targetReal.startsWith(prefix);
+}
+
+/**
+ * Reads a bounded 1-based inclusive line slice from a text file inside
+ * `projectCwd` (or its enclosing git repo root) for expanding collapsed diff
+ * context gaps (#1430). Symlinks escaping the root, missing files, binary
+ * files, and oversized files resolve to null rather than throwing.
+ */
+export async function readBranchFileLines(
+  projectCwd: string,
+  filePath: string,
+  startLine: number,
+  endLine: number,
+): Promise<BranchFileLines | null> {
+  if (!filePath || filePath.includes("\0")) return null;
+  if (!Number.isFinite(startLine) || !Number.isFinite(endLine)) return null;
+
+  let projectReal: string;
+  try {
+    projectReal = fs.realpathSync(projectCwd);
+  } catch {
+    return null;
+  }
+
+  let allowedRoot = projectReal;
+  try {
+    const gitRoot = (await git(projectReal, ["rev-parse", "--show-toplevel"])).trim();
+    if (gitRoot) {
+      const gitReal = fs.realpathSync(gitRoot);
+      if (isConfinedWithin(gitReal, projectReal)) allowedRoot = gitReal;
+    }
+  } catch {
+    // Not a git repo — confine strictly to projectCwd.
+  }
+
+  const candidates = path.isAbsolute(filePath)
+    ? [filePath]
+    : allowedRoot === projectReal
+      ? [path.resolve(projectReal, filePath)]
+      : [path.resolve(projectReal, filePath), path.resolve(allowedRoot, filePath)];
+
+  let targetReal: string | null = null;
+  for (const candidate of candidates) {
+    try {
+      const resolved = fs.realpathSync(candidate);
+      if (isConfinedWithin(allowedRoot, resolved)) {
+        targetReal = resolved;
+        break;
+      }
+    } catch {
+      // Try next candidate.
+    }
+  }
+  if (targetReal === null) return null;
+
+  try {
+    const stat = fs.statSync(targetReal);
+    if (!stat.isFile() || stat.size > MAX_CONTEXT_FILE_BYTES) return null;
+    const buf = fs.readFileSync(targetReal);
+    if (buf.includes(0)) return null;
+    const raw = buf.toString("utf8");
+    const stripped = raw.endsWith("\r\n")
+      ? raw.slice(0, -2)
+      : raw.endsWith("\n")
+        ? raw.slice(0, -1)
+        : raw;
+    const allLines = stripped === "" ? [] : stripped.split(/\r?\n/);
+    const start = Math.max(1, Math.floor(startLine));
+    const clampedEnd = Math.min(
+      allLines.length,
+      start + MAX_CONTEXT_LINE_SPAN - 1,
+      Math.max(start, Math.floor(endLine)),
+    );
+    const lines = start > allLines.length ? [] : allLines.slice(start - 1, clampedEnd);
+    return { startLine: start, lines, totalLines: allLines.length };
+  } catch {
+    return null;
+  }
 }

@@ -36,6 +36,7 @@ import {
   readModelCatalog,
   suggestCouncilMembers,
   readBranchDiff,
+  readBranchFileLines,
   readInstalledOmpVersion,
   ompPinActive,
   compareVersions,
@@ -1810,6 +1811,15 @@ export class MainBackend {
         [CH.getBranchDiff]: (projectCwd: string, base?: string | null) => {
           this.registeredProjectOrWorktreePath(projectCwd);
           return readBranchDiff(projectCwd, base ?? null);
+        },
+        [CH.getBranchFileLines]: (
+          projectCwd: string,
+          filePath: string,
+          startLine: number,
+          endLine: number,
+        ) => {
+          this.registeredProjectOrWorktreePath(projectCwd);
+          return readBranchFileLines(projectCwd, filePath, startLine, endLine);
         },
         // Branch mutations answer through the branch:changed event (#498),
         // never a BackendState broadcast: no registry/BackendState field

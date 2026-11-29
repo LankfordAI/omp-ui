@@ -28,6 +28,7 @@
 import {
   BROWSER_PANE_DEFAULT_WIDTH,
   DEVICE_PANE_DEFAULT_WIDTH,
+  DIFF_PANE_DEFAULT_WIDTH,
   clampPanelWidth,
   INSPECTOR_DEFAULT_WIDTH,
   SIDEBAR_DEFAULT_WIDTH,
@@ -63,6 +64,11 @@ export interface DesktopViewStateV1 {
    * written before the pane existed; the parser defaults it (#1006).
    */
   devicePaneWidth: number;
+  /**
+   * Split diff pane width preference in CSS pixels. Absent from snapshots
+   * written before the pane existed; the parser defaults it (#1430).
+   */
+  diffPaneWidth?: number;
   /**
    * Diff viewer layout preference. Absent from snapshots written before the
    * split view existed; the parser defaults it to "unified" (#933) — any
@@ -134,6 +140,10 @@ export function parseDesktopView(raw: string | null): DesktopViewStateV1 | null 
     typeof value.devicePaneWidth === "number" && Number.isFinite(value.devicePaneWidth)
       ? clampPanelWidth("devicePane", value.devicePaneWidth)
       : DEVICE_PANE_DEFAULT_WIDTH;
+  const diffPaneWidth =
+    typeof value.diffPaneWidth === "number" && Number.isFinite(value.diffPaneWidth)
+      ? clampPanelWidth("diffPane", value.diffPaneWidth)
+      : undefined;
   const diffViewLayout = value.diffViewLayout === "split" ? "split" : "unified";
 
   return {
@@ -145,6 +155,7 @@ export function parseDesktopView(raw: string | null): DesktopViewStateV1 | null 
     inspectorWidth,
     browserPaneWidth,
     devicePaneWidth,
+    ...(diffPaneWidth !== undefined ? { diffPaneWidth } : {}),
     diffViewLayout,
   };
 }
@@ -218,6 +229,7 @@ export interface ProjectedView {
   inspectorWidth: number;
   browserPaneWidth: number;
   devicePaneWidth: number;
+  diffPaneWidth?: number;
   diffViewLayout: "unified" | "split";
 }
 
@@ -247,6 +259,9 @@ export function projectDesktopView(
     inspectorWidth: clampPanelWidth("inspector", view.inspectorWidth),
     browserPaneWidth: clampPanelWidth("browserPane", view.browserPaneWidth),
     devicePaneWidth: clampPanelWidth("devicePane", view.devicePaneWidth),
+    ...(view.diffPaneWidth !== undefined && view.diffPaneWidth !== DIFF_PANE_DEFAULT_WIDTH
+      ? { diffPaneWidth: clampPanelWidth("diffPane", view.diffPaneWidth) }
+      : {}),
     diffViewLayout: view.diffViewLayout,
   };
 }

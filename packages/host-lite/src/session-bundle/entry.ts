@@ -43,6 +43,7 @@ import {
   pullRequestUrl,
   pushBranch,
   readBranchDiff,
+  readBranchFileLines,
   readInstalledOmpVersion,
   readMergeBackStatus,
   readModelCatalog,
@@ -1028,6 +1029,15 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     [CH.getBranchDiff]: (projectCwd: string, base?: string | null) => {
       registeredProjectOrWorktreePath(projectCwd);
       return readBranchDiff(projectCwd, base ?? null);
+    },
+    [CH.getBranchFileLines]: (
+      projectCwd: string,
+      filePath: string,
+      startLine: number,
+      endLine: number,
+    ) => {
+      registeredProjectOrWorktreePath(projectCwd);
+      return readBranchFileLines(projectCwd, filePath, startLine, endLine);
     },
     [CH.listBranches]: (projectCwd: string, opts?: BranchListOptions) => {
       registeredProjectOrWorktreePath(projectCwd);

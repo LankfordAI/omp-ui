@@ -10,6 +10,7 @@ import type {
   AppUpdateState,
   BackendState,
   BranchDiff,
+  BranchFileLines,
   BranchList,
   BranchListOptions,
   CheckoutReservationResult,
@@ -1482,6 +1483,19 @@ export const BACKEND_CHANNELS = {
   getBranchDiff: {
     channel: "branch:diff",
     ...request<[projectCwd: string, base?: string | null], BranchDiff>([str(), trailingOptional(nullable(str()))]),
+  },
+  /**
+   * Bounded 1-based inclusive line slice of a text file inside a registered
+   * project or worktree checkout, used to expand unmodified diff context gaps.
+   */
+  getBranchFileLines: {
+    channel: "branch:fileLines",
+    ...request<[projectCwd: string, filePath: string, startLine: number, endLine: number], BranchFileLines | null>([
+      str(),
+      str(),
+      num(),
+      num(),
+    ]),
   },
   /**
    * Local branches of a project's git repo, default branch first. Null fields

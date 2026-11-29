@@ -29,7 +29,8 @@ function runtime(queue: unknown[]): RpcTabState {
     asyncJobs: null, asyncNotices: {}, asyncJobsKill: null, asyncJobsKillError: null, sessionSpend: null, composerPredictions: null, cacheWarming: null,
     subagentControlBusy: {}, subagentControlError: null,
     browserPane: { open: false, fullscreen: false, agentOpened: false, ensure: "idle", unavailableReason: null, state: null, frame: null },
-    devicePane: { open: false, fullscreen: false, ensure: "idle", state: null, inventory: null, frame: null, streamGeneration: 0 } };
+    devicePane: { open: false, fullscreen: false, ensure: "idle", state: null, inventory: null, frame: null, streamGeneration: 0 },
+    diffPane: { open: false, fullscreen: false, scope: "branch", anchorId: null, selectedPath: null, focusNonce: 0, viewedPaths: [] } };
 }
 
 function renderRequest(...queue: unknown[]): void {

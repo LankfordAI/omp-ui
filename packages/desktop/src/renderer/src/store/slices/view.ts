@@ -27,6 +27,7 @@ import { androidViewStorage, isAndroidShell } from "../../lib/android-shell";
 import {
   BROWSER_PANE_DEFAULT_WIDTH,
   DEVICE_PANE_DEFAULT_WIDTH,
+  DIFF_PANE_DEFAULT_WIDTH,
   clampPanelWidth,
   INSPECTOR_DEFAULT_WIDTH,
   SIDEBAR_DEFAULT_WIDTH,
@@ -117,8 +118,12 @@ export interface ViewSlice {
   browserPaneWidth: number;
   /** Split device pane width preference (issue #1006); persisted beside the browser pane's. */
   devicePaneWidth: number;
+  /** Split diff pane width preference (issue #1430); persisted beside the browser/device panes. */
+  diffPaneWidth: number;
   /** Diff viewer layout preference (issue #933); persisted beside the widths. */
   diffViewLayout: "unified" | "split";
+  /** Diff viewer line-wrap preference (#1430). */
+  diffViewWrap: boolean;
   openProjectPicker(instanceId?: string | null): void;
   closeProjectPicker(): void;
   openDiagnosticsDialog(): void;
@@ -173,7 +178,9 @@ export interface ViewSlice {
   setInspectorOpen(open: boolean): void;
   setBrowserPaneWidth(width: number): void;
   setDevicePaneWidth(width: number): void;
+  setDiffPaneWidth(width: number): void;
   setDiffViewLayout(layout: "unified" | "split"): void;
+  setDiffViewWrap(wrap: boolean): void;
   /**
    * Backend failures awaiting acknowledgment (issue #373): the renderer-side
    * replacement for window.alert. Arrival order is kept; nothing times out,
@@ -303,6 +310,7 @@ export async function restoreDesktopView(api: StoreApi<UiStore>): Promise<void> 
       inspectorWidth: widths.inspectorWidth,
       browserPaneWidth: widths.browserPaneWidth,
       devicePaneWidth: widths.devicePaneWidth,
+      diffPaneWidth: widths.diffPaneWidth ?? DIFF_PANE_DEFAULT_WIDTH,
       diffViewLayout: widths.diffViewLayout,
     });
   }
@@ -339,6 +347,7 @@ export function installDesktopViewPersistence(api: StoreApi<UiStore>): void {
       state.inspectorWidth === previous.inspectorWidth &&
       state.browserPaneWidth === previous.browserPaneWidth &&
       state.devicePaneWidth === previous.devicePaneWidth &&
+      state.diffPaneWidth === previous.diffPaneWidth &&
       state.diffViewLayout === previous.diffViewLayout
     ) {
       return;
@@ -502,7 +511,9 @@ export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, g
   railPaneFocus: {},
   browserPaneWidth: BROWSER_PANE_DEFAULT_WIDTH,
   devicePaneWidth: DEVICE_PANE_DEFAULT_WIDTH,
+  diffPaneWidth: DIFF_PANE_DEFAULT_WIDTH,
   diffViewLayout: "unified",
+  diffViewWrap: false,
   errorNotices: [],
   reportError(error) {
     set((s) => ({
@@ -698,8 +709,14 @@ export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, g
   setDevicePaneWidth(width) {
     set({ devicePaneWidth: clampPanelWidth("devicePane", width) });
   },
+  setDiffPaneWidth(width) {
+    set({ diffPaneWidth: clampPanelWidth("diffPane", width) });
+  },
   setDiffViewLayout(layout) {
     set({ diffViewLayout: layout });
+  },
+  setDiffViewWrap(wrap) {
+    set({ diffViewWrap: wrap });
   },
 });
 

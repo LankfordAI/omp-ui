@@ -13,7 +13,7 @@ import { cn } from "../lib/cn";
 import { copyFallback } from "../lib/clipboard";
 import { isAndroidShell } from "../lib/android-shell";
 import { formatDuration } from "../lib/duration";
-import { exchangeTotals, summarizeExchanges, type ExchangeChanges } from "../lib/exchange-changes";
+import { summarizeExchanges } from "../lib/exchange-changes";
 import { formatBytes, formatCost, shortModelLabel, tokenCount } from "../lib/format";
 import { splitInterviewDraft } from "../lib/interview-draft";
 import { supportsNarration } from "../lib/narration";
@@ -43,7 +43,7 @@ import {
   windowStart,
 } from "../lib/transcript-window";
 import { findOwner, findRecord, sessionCwd, useStore } from "../store";
-import { openChangesViewer } from "./ChangesViewer";
+import { ExchangeChangesCard } from "./ExchangeChangesCard";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Markdown, linkify, OpenExternalLink } from "./Markdown";
 import { StreamText } from "./StreamText";
@@ -252,50 +252,6 @@ function UsageStrip({
     </div>
   );
 }
-
-/**
- * The exchange receipt (issue #933): one faint line under a settled exchange
- * totting up every diff card it produced — UsageStrip's restraint applied to
- * file churn. Clicking opens the whole set in the ChangesViewer, so the quiet
- * count row is also the fast path back into the diffs.
- */
-const ExchangeReceipt = memo(function ExchangeReceipt({
-  changes,
-  tabId,
-}: {
-  changes: ExchangeChanges;
-  /** Forwarded so the viewer's footer can jump the rail to Diffs. */
-  tabId?: string;
-}) {
-  // Phase 2: row counting happens here, for this exchange's rows only, memoed
-  // on the entry-list reference (rebuilt with every scan that owns the items
-  // array). The receipts that render are bounded by the window, so per-tick
-  // counting is too.
-  const totals = useMemo(() => exchangeTotals(changes), [changes.entries]);
-  return (
-    <button
-      type="button"
-      onClick={() =>
-        openChangesViewer({
-          cards: changes.entries.map((entry) => ({
-            key: entry.itemId,
-            path: entry.path,
-            op: entry.op,
-            rows: entry.rows,
-          })),
-          tabId,
-        })
-      }
-      className="-ml-1.5 inline-flex flex-wrap items-center gap-x-2 rounded-md px-1.5 py-0.5 text-xs tabular-nums text-ink-dim transition-[background-color,color,transform] duration-150 hover:bg-hover/60 hover:text-ink active:scale-[0.99] motion-reduce:active:scale-100"
-    >
-      <span>{`${changes.files} changed files`}</span>
-      <span className="text-signal">+{totals.added}</span>
-      <span className="text-rose">−{totals.removed}</span>
-      <span>open diff</span>
-      <span aria-hidden className="text-ink-faint">›</span>
-    </button>
-  );
-});
 
 /**
  * Reasoning reads as prose, not a log (round-1 judge): proportional voice at
@@ -1991,6 +1947,18 @@ export function TranscriptView({
     tabId === undefined || turnActive || exchangeAnchors.tailAnchor === null
       ? undefined
       : exchangeChanges.get(exchangeAnchors.tailAnchor);
+  const projectCwd = useStore((s) =>
+    tabId === undefined ? undefined : sessionCwd(findRecord(s.state, tabId)),
+  );
+  // Latest rendered exchange card expands by default; earlier cards start collapsed (#1429).
+  const latestReceiptAnchorId = useMemo(() => {
+    if (trailingReceipt !== undefined) return trailingReceipt.anchorId;
+    let lastAnchor: string | null = null;
+    for (const anchor of exchangeAnchors.byUserId.values()) {
+      if (exchangeChanges.has(anchor)) lastAnchor = anchor;
+    }
+    return lastAnchor;
+  }, [trailingReceipt, exchangeAnchors.byUserId, exchangeChanges]);
   const scale = useTranscriptScale();
   const widthStep = useTranscriptWidth();
 
@@ -2363,17 +2331,27 @@ export function TranscriptView({
                 </div>
                 {receipt !== undefined && (
                   <div data-item-id={`${receipt.anchorId}:receipt`}>
-                    <ExchangeReceipt changes={receipt} tabId={tabId} />
+                    <ExchangeChangesCard
+                      changes={receipt}
+                      tabId={tabId}
+                      projectCwd={projectCwd}
+                      isLatest={receipt.anchorId === latestReceiptAnchorId}
+                    />
                   </div>
                 )}
               </Fragment>
             );
           })}
-          {/* The tail line for the trailing exchange (issue #933): held back
+          {/* The tail card for the trailing exchange (#933, #1429): held back
               until the turn settles, because its diffs are still arriving. */}
           {trailingReceipt !== undefined && (
             <div data-item-id={`${trailingReceipt.anchorId}:receipt`}>
-              <ExchangeReceipt changes={trailingReceipt} tabId={tabId} />
+              <ExchangeChangesCard
+                changes={trailingReceipt}
+                tabId={tabId}
+                projectCwd={projectCwd}
+                isLatest={trailingReceipt.anchorId === latestReceiptAnchorId}
+              />
             </div>
           )}
           {/* Send at reset (issue #986): the prompt the host holds goes last. */}

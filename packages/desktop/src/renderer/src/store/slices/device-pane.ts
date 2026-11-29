@@ -192,6 +192,7 @@ export function createDevicePaneSlice(
     const tab = get().rpc[tabId];
     if (tab === undefined) return;
     if (tab.browserPane.open) get().closeBrowserPane(tabId);
+    if (tab.diffPane.open) get().closeDiffPane(tabId);
     patchPane(tabId, { open: true });
     if (isCompactShell()) get().showCompactSurface("device-pane");
     backend.devicePaneSetOpen(tabId, true);
