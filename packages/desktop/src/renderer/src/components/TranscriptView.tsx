@@ -46,7 +46,6 @@ import { findOwner, findRecord, sessionCwd, useStore } from "../store";
 import { ExchangeChangesCard } from "./ExchangeChangesCard";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Markdown, linkify, OpenExternalLink } from "./Markdown";
-import { StreamText } from "./StreamText";
 import { openImageViewer } from "./ImageViewer";
 import { PlanCard } from "./PlanCard";
 import { AdvisoryNotes, ToolCard } from "./ToolCard";
@@ -254,24 +253,26 @@ function UsageStrip({
 }
 
 /**
- * Reasoning reads as prose, not a log (round-1 judge): proportional voice at
- * the quiet tier. Mono stays for data — ids, models, numbers, code.
+ * Reasoning reads as prose, not a log: markdown through the shared renderer,
+ * so code blocks inside thinking highlight and backticked file refs link
+ * (issue #1440). Streaming rides the same cached parser and fade wave as
+ * reply prose.
  */
 function ThinkingPane({ text, live }: { text: string; live: boolean }) {
-  const ref = useRef<HTMLPreElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!live) return;
     const el = ref.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [live, text]);
   return (
-    <pre
+    <div
       ref={ref}
       data-selectable
-      className="mt-1 max-h-64 overflow-y-auto whitespace-pre-wrap break-words font-sans text-sm leading-[1.6] text-ink-mid"
+      className="mt-1 max-h-64 overflow-y-auto text-sm leading-[1.6] text-ink-mid [&_.space-y-3]:space-y-2"
     >
-      <StreamText text={text} active={live} />
-    </pre>
+      <Markdown text={text} streaming={live} />
+    </div>
   );
 }
 
