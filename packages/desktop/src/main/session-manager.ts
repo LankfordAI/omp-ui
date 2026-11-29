@@ -533,6 +533,26 @@ export class SessionManager {
   private readonly planAnswerReservations = new Set<string>();
   /** Synchronous in-memory checkout reservations keyed by canonical projectCwd -> tabId. */
   readonly #checkoutClaims = new Map<string, string>();
+  /**
+   * Checkout-scoped reclaim mutexes keyed by resolved checkout path (change 6):
+   * the per-tab op queues do not serialize a reclaim on one tab against a
+   * Resume on a *different* tab sharing the same checkout. Every reclaim for
+   * a checkout and every spawn that acquires a record referencing it takes
+   * the same mutex, so references and liveness are re-read inside one hold.
+   */
+  readonly #checkoutMutexes = new Map<string, Promise<unknown>>();
+  /** Runs `work` holding the checkout-scoped mutex for `checkoutPath`. */
+  private withCheckoutMutex<T>(checkoutPath: string, work: () => Promise<T>): Promise<T> {
+    const key = path.resolve(checkoutPath);
+    const prev = this.#checkoutMutexes.get(key) ?? Promise.resolve();
+    const run = prev.catch(() => undefined).then(work);
+    const settled = run.catch(() => undefined);
+    this.#checkoutMutexes.set(key, settled);
+    void settled.then(() => {
+      if (this.#checkoutMutexes.get(key) === settled) this.#checkoutMutexes.delete(key);
+    });
+    return run;
+  }
   /** In-flight worktree postCreateCommand handles keyed by tabId (cancelled on delete/release/killAll). */
   readonly #setupHandles = new Map<string, { handle: FleetShellHandle; timer: ReturnType<typeof setTimeout> }>();
   private readonly frameObservers: FrameObserver[] = [];
@@ -633,7 +653,20 @@ export class SessionManager {
       getLive: (tabId) => this.live.get(tabId),
       awaitingHumanAnswer: (tabId) => this.awaitingHumanAnswer(tabId),
       isViewed: (tabId) => this.viewTracker.isViewed(tabId),
-      hibernate: (tabId, entry, intent) => this.hibernate(tabId, entry, intent),
+      hibernate: (tabId, entry, intent) => this.hibernate(tabId, entry, intent).then((reaped) => {
+        // Idle hibernation is the one caller that stamps a session settled
+        // without reclaiming (change: reclaim is a condition, not an event).
+        // Only this closure — never `hibernate` itself, which `settleSession`
+        // and `hibernatePlanSource` reach with their own reclaim handling.
+        // Fire-and-forget through the public wrapper: its enqueueOp("settle")
+        // serialization is the ordering a concurrent Resume relies on.
+        if (reaped && intent === "settle") {
+          void this.reclaimMergedWorktree(tabId).catch((err: unknown) =>
+            console.warn(`[sessions] ${tabId}: post-idle-hibernate reclaim failed:`, err),
+          );
+        }
+        return reaped;
+      }),
       runSerialized: (tabId, work) => this.enqueueOp(tabId, "hibernate", work),
       preventsHibernation: (tabId) =>
         this.goals.preventsHibernation(tabId) || this.vibes.preventsHibernation(tabId),
@@ -1233,7 +1266,16 @@ export class SessionManager {
       void this.deps.broadcast();
       return { tabId };
     }
-    return this.enqueueOp(tabId, "spawn", () => this.spawnInner(req));
+    return this.enqueueOp(tabId, "spawn", () => {
+      // A record referencing a checkout spawns into it: hold the
+      // checkout-scoped mutex so a concurrent reclaim of the same checkout
+      // (possibly from another sharer's tab) cannot remove it mid-spawn.
+      // Taken inside the queued work — never while waiting for a tab queue —
+      // so a reclaim queued on this tab cannot deadlock against it.
+      const rec = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+      const wtPath = rec?.worktree?.path;
+      return wtPath === undefined ? this.spawnInner(req) : this.withCheckoutMutex(wtPath, () => this.spawnInner(req));
+    });
   }
 
   /**
@@ -1388,10 +1430,18 @@ export class SessionManager {
         // #956: resolve before anything is minted, so a refusal leaves no worktree
         // or record behind (the catch rethrows when neither exists).
         const fleetChoice = req.fleet === undefined ? null : await this.#fleetModelChoice(req.fleet, project, thinkingSeed);
-        const preparedWorktree = await this.worktreeOps.prepareSpawn(
-          req.projectCwd,
-          req.worktree,
-        );
+        const minted = req.worktree;
+        // A fresh mint acquires the new checkout under the checkout-scoped
+        // mutex (change 6), keyed by the path about to be created, so no
+        // reclaim pass ever races the creation. Existing checkouts go through
+        // the spawn() wrapper above; "reuse" also references an existing path.
+        const preparedWorktree =
+          minted === null || !("reuse" in minted)
+            ? await this.worktreeOps.prepareSpawn(req.projectCwd, minted)
+            : await this.withCheckoutMutex(
+                minted.reuse.path,
+                () => this.worktreeOps.prepareSpawn(req.projectCwd, minted),
+              );
         const worktree = preparedWorktree.worktree;
         mintedWorktree = preparedWorktree.minted;
         // Apply allowlisted gitignored files synchronously before spawning the child
@@ -4052,15 +4102,19 @@ export class SessionManager {
   }
 
   /**
-   * Quietly reclaims a clean merged-PR worktree for an already-settled dormant
-   * session (issue #1408), serialized on the per-tab settle queue so a
-   * concurrent Resume never races with checkout removal.
+   * Quietly reclaims a clean merged-PR worktree for a dormant session — the
+   * settled stamp is NOT required (reclaim is a condition, not an event: the
+   * poller retries every poll for stuck records, and an unsettled dormant
+   * session whose PRs are all merged keeps only a stale checkout to lose; its
+   * transcript, links, and record remain). ADR-0079 protects settle/reap of
+   * live sessions, which this never does. Serialized on the per-tab settle
+   * queue so a concurrent Resume never races with checkout removal.
    */
   async reclaimMergedWorktree(tabId: string): Promise<boolean> {
     return this.enqueueOp(tabId, "settle", async () => {
       if (this.live.has(tabId)) return false;
       const rec = this.deps.registry.sessions.find((s) => s.tabId === tabId);
-      if (rec === undefined || rec.settledAtMs === null || rec.snoozed || rec.worktree === null) {
+      if (rec === undefined || rec.snoozed || rec.worktree === null) {
         return false;
       }
       const reclaimed = await this.tryReclaimWorktreeOnSettle(tabId, rec);
@@ -4072,27 +4126,50 @@ export class SessionManager {
   private async tryReclaimWorktreeOnSettle(tabId: string, rec: OwnedSessionRecord): Promise<boolean> {
     const wt = rec.worktree;
     if (wt === null) return false;
-    const shared = this.deps.registry.sessions.some(
-      (s) => s.tabId !== tabId && s.worktree?.path === wt.path,
-    );
-    if (shared) return false;
-    let extra: Parameters<WorktreeOps["reclaimOne"]>[2];
-    if (await isEmptyCleanWorktree(rec.projectCwd, wt)) {
-      extra = { requireClean: true, excludeTabId: tabId };
-    } else {
-      const plan = await planMergedWorktreeReclaim(rec.projectCwd, wt, rec.pullRequests);
-      if (!plan.reclaim) return false;
-      extra = {
-        requireClean: true,
-        excludeTabId: tabId,
-        keepBranch: !plan.deleteBranch,
-        ...(plan.deleteBranch ? { mergedCommits: plan.mergedCommits } : {}),
-      };
-    }
-    const cleanup = await this.worktreeOps.reclaimOne(rec.projectCwd, wt, extra);
-    if (cleanup.checkoutKept !== null) return false;
-    this.deps.registry.updateSession(tabId, { worktree: null });
-    return true;
+    // The per-tab op queue serializes this tab's ops only; a *different* tab
+    // sharing this checkout can Resume on its own queue mid-reclaim. The
+    // checkout-scoped mutex holds for the whole operation, and references and
+    // liveness are re-read inside the hold (change 6).
+    return this.withCheckoutMutex(wt.path, async () => {
+      if (this.live.has(tabId)) return false;
+      const current = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+      if (current === undefined) return false;
+      const wtNow = current.worktree;
+      if (wtNow === null || wtNow.path !== wt.path) return false;
+      // Every record referencing this checkout is a sharer; the reclaim is
+      // licensed only when none of them is live, and all are excluded from the
+      // survivor check so the removal can proceed for the shared checkout.
+      // Paths resolve on both sides: stored paths come from the same mint
+      // code, but the comparison must agree with the pointer-nulling loop.
+      const sharers = this.deps.registry.sessions.filter(
+        (s) => s.worktree !== null && path.resolve(s.worktree.path) === path.resolve(wtNow.path),
+      );
+      if (sharers.some((s) => this.live.has(s.tabId))) return false;
+      const exclusions = new Set(sharers.map((s) => s.tabId));
+      let extra: Parameters<WorktreeOps["reclaimOne"]>[2];
+      if (await isEmptyCleanWorktree(current.projectCwd, wtNow)) {
+        extra = { requireClean: true, excludeTabIds: exclusions };
+      } else {
+        const plan = await planMergedWorktreeReclaim(current.projectCwd, wtNow, current.pullRequests);
+        if (!plan.reclaim) return false;
+        extra = {
+          requireClean: true,
+          excludeTabIds: exclusions,
+          keepBranch: !plan.deleteBranch,
+          ...(plan.deleteBranch ? { mergedCommits: plan.mergedCommits } : {}),
+        };
+      }
+      const cleanup = await this.worktreeOps.reclaimOne(current.projectCwd, wtNow, extra);
+      if (cleanup.checkoutKept !== null) return false;
+      // Null only records that still reference the removed path at write time
+      // (mirrors reclaimCheckouts' survivor-snapshot cascade).
+      for (const s of this.deps.registry.sessions) {
+        if (s.worktree !== null && path.resolve(s.worktree.path) === path.resolve(wtNow.path)) {
+          this.deps.registry.updateSession(s.tabId, { worktree: null });
+        }
+      }
+      return true;
+    });
   }
 
   private async hibernate(

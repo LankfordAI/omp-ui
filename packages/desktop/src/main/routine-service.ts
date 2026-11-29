@@ -55,6 +55,12 @@ export interface RoutineServiceDeps {
   clearSessionRoutine: (tabId: string) => void;
   /** Marks a dormant session record settled (boot hygiene for pre-quit routine runs, #1305). */
   markSessionSettled?: (tabId: string, settledAtMs: number) => void;
+  /**
+   * Quietly reclaims a dormant session's merged worktree (reclaim is a
+   * condition, not an event): called fire-and-forget for each record boot
+   * just stamped settled that still holds a worktree. Boot never awaits it.
+   */
+  reclaimMergedWorktree?: (tabId: string) => Promise<boolean>;
   isLive: (tabId: string) => boolean;
   isTurnRunning: (tabId: string) => boolean;
   awaitingHumanAnswer: (tabId: string) => boolean;
@@ -168,6 +174,17 @@ export class RoutineService {
         if (s.routine === null || this.deps.isLive(s.tabId) || s.settledAtMs !== null) continue;
         const parsed = Date.parse(s.cachedModified ?? s.launchedAt);
         this.deps.markSessionSettled(s.tabId, Number.isFinite(parsed) ? parsed : this.now());
+        // Boot hygiene's second half (reclaim is a condition, not an event): a
+        // record just stamped settled that still holds a worktree gets the same
+        // quiet reclaim a live settle would have run. Fire-and-forget — never
+        // awaited, boot is synchronous; eligibility lives entirely in the
+        // manager's own guards (dormant, unsnoozed, worktree, merged-PR proof
+        // or empty-clean), queue-serialized per tab.
+        if (s.worktree !== null && this.deps.reclaimMergedWorktree !== undefined) {
+          void this.deps.reclaimMergedWorktree(s.tabId).catch((err: unknown) =>
+            console.warn(`[routines] ${s.tabId}: post-boot reclaim failed:`, err),
+          );
+        }
         changed = true;
       }
       if (changed) this.deps.broadcast();

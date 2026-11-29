@@ -30,6 +30,12 @@ export interface PullRequestPollerDeps {
   settle: (tabId: string) => Promise<boolean>;
   /** Quietly reclaims a merged worktree on an already-settled dormant session (issue #1408). */
   reclaimMergedWorktree?: (tabId: string) => Promise<boolean>;
+  /**
+   * The worktree's actual HEAD branch: an agent may have left the minted
+   * branch (`git checkout -b fix/...`) and opened its PR from there, so the
+   * recorded `worktree.branch` no longer names the branch to poll.
+   */
+  currentBranch?: (worktreePath: string) => Promise<string | null>;
   /** Fans the changed rows out to every renderer and joined client. */
   broadcast: () => void;
   /** Tells renderers which sessions a merge settled, so they can offer Undo. */
@@ -118,14 +124,27 @@ export class PullRequestPoller {
 
   private async runPoll(): Promise<void> {
     this.lastPollAt = this.now();
+    const sessions = this.deps.sessions();
+    // The effective branch a PR poll must key on: the worktree's actual HEAD
+    // when it can be read, else the recorded mint. One sub-second git call per
+    // worktree-holding session; no cache, because branch drift is exactly what
+    // must be observed.
+    const effectiveBranch = new Map<string, string>();
     const byRepo = new Map<string, Set<string>>();
-    for (const s of this.deps.sessions()) {
+    for (const s of sessions) {
       if (s.worktree === null || s.chat) continue;
+      let branch = s.worktree.branch;
+      if (this.deps.currentBranch !== undefined) {
+        branch = (await this.deps.currentBranch(s.worktree.path)) ?? s.worktree.branch;
+      }
+      effectiveBranch.set(s.tabId, branch);
       let branches = byRepo.get(s.projectCwd);
       if (branches === undefined) byRepo.set(s.projectCwd, (branches = new Set()));
-      branches.add(s.worktree.branch);
+      branches.add(branch);
     }
     let changed = false;
+    /** Records whose links were persisted this poll: fresh transitions, not stable state. */
+    const persisted = new Set<string>();
     await Promise.all(
       [...byRepo].map(async ([cwd, branches]) => {
         if ((this.failedUntil.get(cwd) ?? 0) > this.now()) return;
@@ -141,10 +160,34 @@ export class PullRequestPoller {
           return;
         }
         this.failedUntil.delete(cwd);
+        // A drift while gh ran (agent ran `git checkout -b` in the worktree):
+        // re-resolve the effective branch now that the answer is here. Only a
+        // branch that still resolves to the answer's grouping may consume its
+        // results — links for a pre-drift branch are never applied.
+        const branchNow = new Map<string, string | null>();
+        for (const s of this.deps.sessions()) {
+          if (s.projectCwd !== cwd || s.worktree === null) continue;
+          const startBranch = effectiveBranch.get(s.tabId);
+          if (startBranch === undefined) continue;
+          let branch = startBranch;
+          if (this.deps.currentBranch !== undefined) {
+            branch = (await this.deps.currentBranch(s.worktree.path)) ?? s.worktree.branch;
+          }
+          branchNow.set(s.tabId, branches.has(branch) ? branch : null);
+        }
         // Re-read: a record may have been deleted or released while gh ran.
         for (const s of this.deps.sessions()) {
-          if (s.projectCwd !== cwd || s.worktree === null || !branches.has(s.worktree.branch)) continue;
-          const next = answer.byBranch.get(s.worktree.branch) ?? [];
+          // branchNow is the mid-poll re-resolution: null = the record's
+          // effective branch left this poll's grouping while gh ran, so this
+          // answer must not touch it. undefined = not a record of this repo
+          // grouping (e.g. its worktree vanished), same verdict.
+          const branch = branchNow.get(s.tabId);
+          if (branch === undefined || branch === null) continue;
+          if (s.projectCwd !== cwd || s.worktree === null || !branches.has(branch)) continue;
+          // Stale results for a branch the record has since drifted away from
+          // must not be applied: answers are keyed by the effective branch the
+          // grouping resolved for this poll.
+          const next = answer.byBranch.get(branch) ?? [];
           if (sameLinks(s.pullRequests, next)) continue;
           // A branch whose PR vanished (deleted head, transferred repo) keeps
           // its last links rather than reading as "no PR": an empty answer
@@ -165,8 +208,47 @@ export class PullRequestPoller {
           ) {
             this.pendingSettle.add(s.tabId);
           }
+          // Fresh links persist BEFORE any reclaim decision, so a newly opened
+          // PR on a merged branch lands in the registry and blocks reclaim,
+          // and a headRefOid backfill reaches the reclaim planner.
           this.deps.updateSession(s.tabId, { pullRequests: next });
+          persisted.add(s.tabId);
           changed = true;
+        }
+        // Reclaim is a condition, not an event: every successful poll re-checks
+        // stuck dormant records, regardless of sameLinks. The settle transition
+        // logic above stays event-driven (ADR-0079). A settled record is acted
+        // on the same poll its links change (the headRefOid backfill); an
+        // unsettled record whose links just changed belongs to the settle path
+        // this poll — settleSession reclaims as part of settling — and the arm
+        // picks it up on the next poll if it is still dormant and unsettled.
+        if (this.deps.reclaimMergedWorktree !== undefined) {
+          for (const s of this.deps.sessions()) {
+            const branch = branchNow.get(s.tabId);
+            if (branch === undefined || branch === null) continue;
+            if (s.projectCwd !== cwd || s.worktree === null || !branches.has(branch)) continue;
+            if (this.deps.isLive(s.tabId) || s.snoozed) continue;
+            if (s.settledAtMs === null && persisted.has(s.tabId)) continue;
+            // The keep-last rule: an empty fresh answer freezes the stored
+            // links, so the reclaim decision reads them, not the answer —
+            // but only when the effective branch is still the recorded one.
+            // On a drifted branch the stored links belong to the pre-drift
+            // branch, and an empty answer for the drifted branch proves
+            // nothing about it; drift requires fresh merged links here.
+            const fresh = answer.byBranch.get(branch) ?? [];
+            const merged =
+              allPullRequestsMerged(fresh) ||
+              (fresh.length === 0 &&
+                branch === s.worktree.branch &&
+                allPullRequestsMerged(s.pullRequests));
+            if (!merged) continue;
+            if (!(s.autoSettleOnMerge ?? this.deps.autoSettleDefault())) continue;
+            try {
+              await this.deps.reclaimMergedWorktree(s.tabId);
+            } catch (err) {
+              console.warn(`[pull-requests] ${s.tabId}: merged worktree reclaim failed:`, err);
+            }
+          }
         }
       }),
     );

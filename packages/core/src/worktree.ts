@@ -18,6 +18,7 @@ import type {
   MergeBackStatus,
   MergeDestination,
   MergePreview,
+  OwnedSessionRecord,
   PullRequestLink,
   WorktreeBranchRemoval,
   WorktreeSyncResult,
@@ -773,6 +774,127 @@ export async function worktreeCheckoutMissing(worktreePath: string): Promise<boo
   } catch {
     return true;
   }
+}
+
+/**
+ * The branch the checkout at `worktreePath` currently has checked out — the
+ * effective branch a PR poll must key on, because an agent may have left the
+ * minted branch with `git checkout -b fix/...` and opened its PR from there
+ * (the drift the recorded `worktree.branch` cannot see). Null on any failure:
+ * a missing checkout, a detached HEAD, a non-repo — callers fall back to the
+ * recorded branch.
+ */
+export async function currentWorktreeBranch(worktreePath: string): Promise<string | null> {
+  try {
+    const out = (await git(worktreePath, ["branch", "--show-current"])).trim();
+    return out === "" ? null : out;
+  } catch {
+    return null;
+  }
+}
+
+export interface ReconcileGhostWorktreesOptions {
+  /** The managed worktrees root: only checkouts minted under it may clear. */
+  worktreesRoot: string;
+  /** Registry write clearing a record's stale `worktree` pointer. */
+  clear: (tabId: string) => Promise<void>;
+  warn?: (message: string, error?: unknown) => void;
+}
+
+/**
+ * Startup reconciliation for ghost worktree records (#1531-class): a settled
+ * record whose referenced checkout directory is gone is registry cruft the
+ * reclaim planners fail closed on forever. Clears the pointer only on
+ * positive evidence the volume is really up and the checkout really absent:
+ * the managed root readable (mount state), the record's slot parent readable,
+ * a specific ENOENT from the checkout stat (never EACCES/EPERM/EINVAL, which
+ * may be an unmounted or locked volume), and the project checkout present.
+ * Only canonical managed paths are considered — an external path is never
+ * touched. Never deletes session records (they own transcripts); after any
+ * clear, `git worktree prune` runs once per affected project, best-effort.
+ *
+ * `sessions` is an accessor, not a snapshot: the mid-flight guard re-reads
+ * through it immediately before clearing, so a record that acquired a
+ * different checkout while the pass ran is never cleared.
+ */
+export async function reconcileGhostWorktrees(
+  sessions: () => readonly OwnedSessionRecord[],
+  opts: ReconcileGhostWorktreesOptions,
+): Promise<number> {
+  const warn =
+    opts.warn ??
+    ((message: string, error?: unknown) =>
+      error === undefined ? console.warn(message) : console.warn(message, error));
+  const root = path.resolve(opts.worktreesRoot);
+  // (b) Positive evidence the volume holding the slots is mounted; `isWithin`
+  // is lexical and proves nothing about mount state.
+  try {
+    await fs.promises.readdir(root);
+  } catch (err) {
+    // A missing root is the normal fresh-install shape: nothing minted yet,
+    // nothing to reconcile, no warning. Only a root that exists but cannot be
+    // read (an unmounted or locked volume) skips the pass loudly.
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      warn(`[backend] worktree reconciliation skipped: managed root ${root} unreadable`, err);
+    }
+    return 0;
+  }
+  const cleared = new Set<string>();
+  const prunedProjects = new Set<string>();
+  for (const rec of sessions()) {
+    if (rec.worktree === null) continue;
+    const inspected = path.resolve(rec.worktree.path);
+    // (a) Canonical managed slot only: an external or minted-elsewhere path is
+    // never declared gone by this pass.
+    if (!isWithin(root, inspected)) continue;
+    const slotParent = path.dirname(inspected);
+    try {
+      await fs.promises.readdir(slotParent);
+    } catch (err) {
+      // (c) Unreadable slot parent: likely an unmounted volume; keep the record.
+      warn(`[backend] worktree reconciliation: slot parent ${slotParent} unreadable; keeping ${rec.tabId}`, err);
+      continue;
+    }
+    try {
+      await fs.promises.stat(inspected);
+      continue; // checkout present — nothing to reconcile
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      // (d) ENOENT specifically: every other stat failure keeps the record.
+      if (code !== "ENOENT") {
+        warn(`[backend] worktree reconciliation: ${inspected} stat ${code ?? err}; keeping ${rec.tabId}`);
+        continue;
+      }
+    }
+    // (e) The project checkout must exist for the prune that follows.
+    try {
+      await fs.promises.stat(rec.projectCwd);
+    } catch {
+      continue;
+    }
+    // Re-read immediately before clearing, through the accessor: the
+    // fire-and-forget pass can finish after the record acquired a different
+    // checkout — never clear that one.
+    const recordNow = sessions().find((s) => s.tabId === rec.tabId);
+    if (recordNow === undefined || recordNow.worktree === null) continue;
+    if (path.resolve(recordNow.worktree.path) !== inspected) continue;
+    cleared.add(rec.tabId);
+    if (!prunedProjects.has(rec.projectCwd)) prunedProjects.add(rec.projectCwd);
+    try {
+      await opts.clear(rec.tabId);
+    } catch (err) {
+      warn(`[backend] worktree reconciliation: clearing ${rec.tabId} failed`, err);
+      cleared.delete(rec.tabId);
+    }
+  }
+  for (const projectCwd of prunedProjects) {
+    try {
+      await git(projectCwd, ["worktree", "prune"]);
+    } catch (err) {
+      warn(`[backend] worktree prune failed for ${projectCwd}`, err);
+    }
+  }
+  return cleared.size;
 }
 
 /** Compares two filesystem paths for sameness across platform separators. */
