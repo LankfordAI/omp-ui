@@ -3,7 +3,7 @@ import type { OmpSettingEntry } from "./types";
 /**
  * The auto-compaction threshold the HUD marks on the context meter.
  *
- * Port of omp 18.8.9:
+ * Port of omp 19.3.0:
  * - @oh-my-pi/pi-agent-core src/compaction/compaction.ts: resolveThresholdTokens
  *   + resolveBudgetReserveTokens + effectiveReserveTokens + DEFAULT_RESERVE_TOKENS
  *   (the fixed-trigger ≥-window clamp and baseWindowTokens scaling included).
@@ -16,6 +16,15 @@ import type { OmpSettingEntry } from "./types";
  * keep it out of this module. If omp changes the formula, diff against the two
  * upstream files named here.
  */
+
+/**
+ * Ceiling on the bare-default compaction trigger (`thresholdPercent` unset,
+ * no model base): omp `DEFAULT_THRESHOLD_CEILING_TOKENS` (compaction.ts:217,
+ * omp 19.3.0). 1M-class windows (past ~812K, where 85% would land above this)
+ * compact here. Explicit percentages, fixed triggers, and model bases are not
+ * capped.
+ */
+export const COMPACTION_DEFAULT_THRESHOLD_CEILING_TOKENS = 690_000;
 
 /** omp `DEFAULT_RESERVE_TOKENS` (compaction.ts:191). */
 export const COMPACTION_DEFAULT_RESERVE_TOKENS = 16384;
@@ -124,7 +133,10 @@ export function compactionThresholdTokens(
     e = Math.min(e, baseWindowTokens);
   }
   if (typeof thresholdPercent !== "number" || !Number.isFinite(thresholdPercent) || thresholdPercent <= 0) {
-    return windowMinusReserve(e, settings);
+    const budget = windowMinusReserve(e, settings);
+    // A model entry's base is a window the user chose to scale from; only the
+    // bare default stops at the ceiling (omp 19.3.0).
+    return baseWindowTokens !== undefined ? budget : Math.min(budget, COMPACTION_DEFAULT_THRESHOLD_CEILING_TOKENS);
   }
   const clampedThresholdPercent = Math.min(99, Math.max(1, thresholdPercent));
   return Math.floor(e * (clampedThresholdPercent / 100));
