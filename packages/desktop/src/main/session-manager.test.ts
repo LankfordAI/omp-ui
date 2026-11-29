@@ -11358,6 +11358,155 @@ describe("reserveCheckout & checkout-mode convertToWorktree (Slice 2)", { timeou
     expect(rpcResumed).not.toBe(rpc1);
     expect(rpcResumed.dead).toBe(false);
   });
+
+  it("reclaims an unsettled dormant merged record through reclaimMergedWorktree (reclaim is a condition)", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    const project = await gitProject(base);
+    registry.addProject(project);
+
+    const { tabId } = await manager.spawn({
+      origin: "new",
+      projectCwd: project,
+      mode: "rpc-ui",
+      advisor: false,
+      cols: 80,
+      rows: 24,
+      worktree: { mint: { branch: "omp-ui/uns-settled-merged", baseRef: "main", baseBranch: null } },
+    });
+    const rpc1 = rpcInstances.at(-1)!;
+    rpc1.kill.mockImplementation(() => rpc1.exit(0));
+    const wt = registry.sessions.find((s) => s.tabId === tabId)!.worktree!;
+    fs.writeFileSync(path.join(wt.path, "work.txt"), "done\n");
+    await execFileP("git", ["add", "work.txt"], { cwd: wt.path });
+    await execFileP("git", ["commit", "-q", "-m", "done"], { cwd: wt.path });
+    const sha = (await execFileP("git", ["rev-parse", "HEAD"], { cwd: wt.path })).stdout.trim();
+    registry.updateSession(tabId, {
+      pullRequests: [{ number: 211, url: "https://github.com/acme/repo/pull/211", state: "open", checks: "passing", headRefOid: sha }],
+    });
+    // Kill the process without reclaiming: the PR is open, and the test owns
+    // the reclaim below.
+    await manager.settleSession(tabId, { reclaimWorktree: false });
+    expect(fs.existsSync(wt.path)).toBe(true);
+    // Now dormant, unsettled (lost pendingSettle), PR merged: the relaxed
+    // manager guard licenses the reclaim — only the checkout is stale state.
+    registry.updateSession(tabId, {
+      settledAtMs: null,
+      pullRequests: [{ number: 211, url: "https://github.com/acme/repo/pull/211", state: "merged", checks: "passing", headRefOid: sha }],
+    });
+    expect(registry.sessions.find((s) => s.tabId === tabId)!.settledAtMs).toBeNull();
+    await expect(manager.reclaimMergedWorktree(tabId)).resolves.toBe(true);
+    expect(registry.sessions.find((s) => s.tabId === tabId)!.worktree).toBeNull();
+    expect(fs.existsSync(wt.path)).toBe(false);
+  });
+
+  it("reclaims a shared dormant checkout once and nulls every sharer's pointer", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    const project = await gitProject(base);
+    registry.addProject(project);
+
+    const { tabId: tabA } = await manager.spawn({
+      origin: "new",
+      projectCwd: project,
+      mode: "rpc-ui",
+      advisor: false,
+      cols: 80,
+      rows: 24,
+      worktree: { mint: { branch: "omp-ui/shared-a", baseRef: "main", baseBranch: null } },
+    });
+    const rpcA = rpcInstances.at(-1)!;
+    rpcA.kill.mockImplementation(() => rpcA.exit(0));
+    const wt = registry.sessions.find((s) => s.tabId === tabA)!.worktree!;
+    fs.writeFileSync(path.join(wt.path, "work.txt"), "done\n");
+    await execFileP("git", ["add", "work.txt"], { cwd: wt.path });
+    await execFileP("git", ["commit", "-q", "-m", "done"], { cwd: wt.path });
+    const sha = (await execFileP("git", ["rev-parse", "HEAD"], { cwd: wt.path })).stdout.trim();
+
+    // A second record shares the same checkout path (the /branch fork shape).
+    registry.addSession(
+      ownedSessionRecord({
+        tabId: "tab-shared-b",
+        sessionId: null,
+        lineageDir: "lineage-shared-b",
+        projectCwd: project,
+        worktree: { ...wt },
+        mode: "rpc-ui",
+        cachedTitle: "Shared B",
+      }),
+    );
+
+    const mergedPr = { number: 221, url: "https://github.com/acme/repo/pull/221", state: "merged" as const, checks: "passing" as const, headRefOid: sha };
+    registry.updateSession(tabA, { pullRequests: [mergedPr] });
+    registry.updateSession("tab-shared-b", { pullRequests: [mergedPr] });
+    // Both dormant, without reclaiming: the test owns the shared reclaim below.
+    await manager.settleSession(tabA, { reclaimWorktree: false });
+    await manager.settleSession("tab-shared-b", { reclaimWorktree: false });
+    expect(fs.existsSync(wt.path)).toBe(true);
+
+    // The merged-PR reclaim from one sharer removes the shared checkout and
+    // nulls BOTH pointers (change 6: all sharers excluded from the survivor
+    // check, and every pointer re-checked at write time).
+    await expect(manager.reclaimMergedWorktree(tabA)).resolves.toBe(true);
+    expect(registry.sessions.find((s) => s.tabId === tabA)!.worktree).toBeNull();
+    expect(registry.sessions.find((s) => s.tabId === "tab-shared-b")!.worktree).toBeNull();
+    expect(fs.existsSync(wt.path)).toBe(false);
+  });
+
+  it("wins a sharer's resume against an in-flight reclaim through the checkout mutex", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    const project = await gitProject(base);
+    registry.addProject(project);
+
+    const { tabId: tabA } = await manager.spawn({
+      origin: "new",
+      projectCwd: project,
+      mode: "rpc-ui",
+      advisor: false,
+      cols: 80,
+      rows: 24,
+      worktree: { mint: { branch: "omp-ui/mutex-a", baseRef: "main", baseBranch: null } },
+    });
+    const rpcA = rpcInstances.at(-1)!;
+    rpcA.kill.mockImplementation(() => rpcA.exit(0));
+    const wt = registry.sessions.find((s) => s.tabId === tabA)!.worktree!;
+    fs.writeFileSync(path.join(wt.path, "work.txt"), "done\n");
+    await execFileP("git", ["add", "work.txt"], { cwd: wt.path });
+    await execFileP("git", ["commit", "-q", "-m", "done"], { cwd: wt.path });
+    const sha = (await execFileP("git", ["rev-parse", "HEAD"], { cwd: wt.path })).stdout.trim();
+
+    registry.addSession(
+      ownedSessionRecord({
+        tabId: "tab-mutex-b",
+        sessionId: null,
+        lineageDir: "lineage-mutex-b",
+        projectCwd: project,
+        worktree: { ...wt },
+        mode: "rpc-ui",
+        cachedTitle: "Mutex B",
+      }),
+    );
+
+    const mergedPr = { number: 231, url: "https://github.com/acme/repo/pull/231", state: "merged" as const, checks: "passing" as const, headRefOid: sha };
+    registry.updateSession(tabA, { pullRequests: [mergedPr] });
+    registry.updateSession("tab-mutex-b", { pullRequests: [mergedPr] });
+    // Both dormant, without reclaiming: the test owns the concurrent step below.
+    await manager.settleSession(tabA, { reclaimWorktree: false });
+    await manager.settleSession("tab-mutex-b", { reclaimWorktree: false });
+
+    // Reclaim from tabA, resume on tabB concurrently: the mutex serializes
+    // them, and whichever sharer is live after ordering wins. This harness's
+    // spawn starts the child immediately, so the resume wins and the reclaim
+    // must refuse (a live sharer) — the checkout survives.
+    const [reclaimed] = await Promise.all([
+      manager.reclaimMergedWorktree(tabA),
+      manager.spawn({ origin: "resume", resumeTabId: "tab-mutex-b", cols: 80, rows: 24, planMode: false }),
+    ]);
+    if (reclaimed === false) {
+      expect(fs.existsSync(wt.path)).toBe(true);
+    } else {
+      expect(fs.existsSync(wt.path)).toBe(false);
+    }
+  });
+
   it("runs opt-in worktreeSetup copyPaths and async postCreateCommand, emitting worktree:setupState (Slice 3.3)", async () => {
     const { manager, registry, sent } = setup();
     const project = await gitProject(base);

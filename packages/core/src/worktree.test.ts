@@ -7,6 +7,7 @@ import {
   addWorktree,
   addWorktreeForBranch,
   addWorktreeFromNewBase,
+  currentWorktreeBranch,
   finalizeMintBranch,
   isEmptyCleanWorktree,
   isWithin,
@@ -20,6 +21,7 @@ import {
   readDestinationCheckout,
   readMergeBackStatus,
   readWorktreeDirty,
+  reconcileGhostWorktrees,
   removeWorktree,
   removeWorktreeBranch,
   renameWorktreeBranch,
@@ -27,8 +29,52 @@ import {
   sweepOrphanWorktrees,
   syncWorktree,
 } from "./worktree";
+import type { OwnedSessionRecord, SessionWorktree } from "./types";
 import { composeWorktreeBranch } from "./worktree-branch";
 import { reclaimCheckouts } from "./worktree-lifecycle";
+
+/** Minimal OwnedSessionRecord for reconciliation tests (desktop owns the full fixture). */
+function ghostRecord(tabId: string, projectCwd: string, worktree: SessionWorktree): OwnedSessionRecord {
+  return {
+    tabId,
+    sessionId: null,
+    lineageDir: `${tabId}-lineage`,
+    projectCwd,
+    worktree,
+    planImplementationSource: null,
+    experiment: null,
+    fleet: null,
+    launchedAt: "2026-01-01T00:00:00.000Z",
+    mode: "rpc-ui",
+    agentMode: "build",
+    compactionMethod: null,
+    approvalMode: null,
+    serviceTier: null,
+    model: null,
+    thinkingLevel: null,
+    advisor: false,
+    advisorModel: null,
+    subagentModels: null,
+    proposedPlans: [],
+    autoTitled: false,
+    snoozed: false,
+    snoozedUntilMs: null,
+    reminderAtMs: null,
+    pinnedAtMs: null,
+    settledAtMs: null,
+    heldPrompt: null,
+    scheduledPrompt: null,
+    routine: null,
+    pullRequests: [],
+    autoSettleOnMerge: null,
+    capabilityOverrides: null,
+    private: false,
+    chat: false,
+    askSource: null,
+    cachedTitle: null,
+    cachedModified: null,
+  };
+}
 
 const cleanups: string[] = [];
 afterEach(() => {
@@ -2277,5 +2323,145 @@ describe("planMergedWorktreeReclaim (issue #1408)", () => {
     // Missing configured branch remote -> refuse (never fall back to origin).
     await git(dir, ["config", "branch.feat/web-commit.remote", "deleted-remote"]);
     expect(await planMergedWorktreeReclaim(dir, wt, [mergedPr(remoteOnlySha)])).toEqual({ reclaim: false });
+  });
+});
+
+describe("currentWorktreeBranch", () => {
+  it("reads the checked-out branch and answers null on failure", async () => {
+    const dir = await tmpRepo();
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "worktree-current-"));
+    cleanups.push(scratch);
+    const wtPath = path.join(scratch, "wt-current");
+    await addWorktree(dir, wtPath, "feat/current", "main");
+    expect(await currentWorktreeBranch(wtPath)).toBe("feat/current");
+
+    // Detached HEAD: no branch name.
+    await git(wtPath, ["checkout", "-q", "--detach", "HEAD"]);
+    expect(await currentWorktreeBranch(wtPath)).toBeNull();
+
+    // Missing checkout / non-repo: null, never throws.
+    expect(await currentWorktreeBranch(path.join(dir, "nope"))).toBeNull();
+    // The project repo itself answers its own checked-out branch.
+    expect(await currentWorktreeBranch(dir)).toBe("main");
+  });
+});
+
+describe("reconcileGhostWorktrees", () => {
+  /** A managed root plus a record whose checkout lives in its canonical slot. */
+  async function ghostFixture(): Promise<{
+    root: string;
+    project: string;
+    checkout: string;
+    clearCalls: string[];
+  }> {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "worktree-reconcile-"));
+    cleanups.push(scratch);
+    const root = path.join(scratch, "worktrees");
+    const project = await tmpRepo();
+    const checkout = path.join(root, `${path.basename(project)}--deadbeef`, "feat/ghost");
+    fs.mkdirSync(path.dirname(checkout), { recursive: true });
+    return { root, project, checkout, clearCalls: [] };
+  }
+
+  const recordAt = (project: string, checkout: string): OwnedSessionRecord =>
+    ghostRecord("ghost-tab", project, { path: checkout, branch: "feat/ghost", base: "main" });
+
+  it("clears a record whose canonical checkout is verifiably gone", async () => {
+    const f = await ghostFixture();
+    const rec = recordAt(f.project, f.checkout);
+    // Slot parent readable, checkout ENOENT, project exists.
+    const cleared = await reconcileGhostWorktrees([rec], {
+      worktreesRoot: f.root,
+      clear: async (tabId) => {
+        f.clearCalls.push(tabId);
+      },
+    });
+    expect(cleared).toBe(1);
+    expect(f.clearCalls).toEqual(["ghost-tab"]);
+  });
+
+  it("keeps the record when the checkout is present", async () => {
+    const f = await ghostFixture();
+    fs.mkdirSync(f.checkout, { recursive: true });
+    const rec = recordAt(f.project, f.checkout);
+    expect(
+      await reconcileGhostWorktrees([rec], { worktreesRoot: f.root, clear: async () => { f.clearCalls.push("x"); } }),
+    ).toBe(0);
+    expect(f.clearCalls).toEqual([]);
+  });
+
+  it("keeps the record on a stat error that is not ENOENT (EACCES-shaped)", async () => {
+    const f = await ghostFixture();
+    const rec = recordAt(f.project, f.checkout);
+    // Simulate a non-ENOENT stat failure by unreadable parents: replace the
+    // stat surface — an unreadable slot parent answers the same keep verdict.
+    fs.chmodSync(path.dirname(f.checkout), 0o000);
+    try {
+      expect(
+        await reconcileGhostWorktrees([rec], { worktreesRoot: f.root, clear: async () => { f.clearCalls.push("x"); } }),
+      ).toBe(0);
+    } finally {
+      fs.chmodSync(path.dirname(f.checkout), 0o755);
+    }
+    expect(f.clearCalls).toEqual([]);
+  });
+
+  it("keeps the record when the managed root is unreadable (unmounted volume)", async () => {
+    const f = await ghostFixture();
+    fs.chmodSync(f.root, 0o000);
+    try {
+      expect(
+        await reconcileGhostWorktrees([recordAt(f.project, f.checkout)], {
+          worktreesRoot: f.root,
+          clear: async () => { f.clearCalls.push("x"); },
+          warn: () => {},
+        }),
+      ).toBe(0);
+    } finally {
+      fs.chmodSync(f.root, 0o755);
+    }
+    expect(f.clearCalls).toEqual([]);
+  });
+
+  it("keeps external (non-canonical) paths untouched", async () => {
+    const f = await ghostFixture();
+    const outside = path.join(path.dirname(f.root), "outside-checkout");
+    const rec = recordAt(f.project, outside);
+    expect(
+      await reconcileGhostWorktrees([rec], { worktreesRoot: f.root, clear: async () => { f.clearCalls.push("x"); } }),
+    ).toBe(0);
+    expect(f.clearCalls).toEqual([]);
+  });
+
+  it("keeps the record when projectCwd is gone", async () => {
+    const f = await ghostFixture();
+    const missingProject = path.join(path.dirname(f.project), "gone-project");
+    const rec = recordAt(missingProject, f.checkout);
+    expect(
+      await reconcileGhostWorktrees([rec], { worktreesRoot: f.root, clear: async () => { f.clearCalls.push("x"); } }),
+    ).toBe(0);
+    expect(f.clearCalls).toEqual([]);
+  });
+
+  it("does not clear a pointer replaced mid-flight to a different checkout", async () => {
+    const f = await ghostFixture();
+    const newerCheckout = path.join(f.root, "newer-slot", "feat/newer");
+    fs.mkdirSync(path.dirname(newerCheckout), { recursive: true });
+    fs.mkdirSync(newerCheckout, { recursive: true });
+    const rec = recordAt(f.project, f.checkout);
+    // The registry is re-read inside the pass and its order is newest-first,
+    // so `find` answers the record's current checkout: by then it points at a
+    // live different checkout, and the stale ghost entry never clears it.
+    const live: OwnedSessionRecord = {
+      ...recordAt(f.project, f.checkout),
+      worktree: { path: newerCheckout, branch: "feat/newer", base: "main" },
+    };
+    expect(
+      await reconcileGhostWorktrees([live, rec], {
+        worktreesRoot: f.root,
+        clear: async () => { f.clearCalls.push("x"); },
+      }),
+    ).toBe(0);
+    expect(f.clearCalls).toEqual([]);
   });
 });

@@ -68,6 +68,8 @@ import {
   detectPackageFormat,
   isWithin,
   sweepOrphanWorktrees,
+  reconcileGhostWorktrees,
+  currentWorktreeBranch,
   sweepOrphanChatDirs,
   isInChatsRoot,
   listProjectFiles,
@@ -816,6 +818,9 @@ export class MainBackend {
       // The Settle reap (#980/#924): rpc-ui hibernates, PTY terminates, snooze clears.
       settle: (tabId) => this.sessions.settleSession(tabId),
       reclaimMergedWorktree: (tabId) => this.sessions.reclaimMergedWorktree(tabId),
+      // The worktree's actual HEAD branch: an agent may have drifted off the
+      // minted branch and opened its PR from there.
+      currentBranch: (worktreePath) => currentWorktreeBranch(worktreePath),
       broadcast: () => void this.broadcast(),
       announceSettled: (sessions) => this.send(CH.onSessionsAutoSettled, sessions),
       // The unit-test fake windows carry only the sink surface: unfocused.
@@ -1068,6 +1073,7 @@ export class MainBackend {
       clearSessionRoutine: (tabId) => this.registry.updateSession(tabId, { routine: null }),
       markSessionSettled: (tabId, settledAtMs) =>
         this.registry.updateSession(tabId, { settledAtMs, snoozed: false, snoozedUntilMs: null, reminderAtMs: null }),
+      reclaimMergedWorktree: (tabId) => this.sessions.reclaimMergedWorktree(tabId),
       isLive: (tabId) => this.sessions.isLive(tabId),
       isTurnRunning: (tabId) => this.sessions.isTurnRunning(tabId),
       awaitingHumanAnswer: (tabId) => this.sessions.pendingAnswer(tabId),
@@ -1166,6 +1172,20 @@ export class MainBackend {
         }
       })
       .catch((err) => console.warn("[backend] worktree sweep failed:", err));
+    // Ghost reconciliation (#1531-class): records whose referenced checkout is
+    // gone while the volume is verifiably up clear their stale pointer at
+    // startup, so the reclaim planners stop failing closed on a dead path.
+    // Never deletes records — they own transcripts. Fire-and-forget hygiene.
+    void reconcileGhostWorktrees(this.registry.sessions, {
+      worktreesRoot: this.worktreesRoot,
+      clear: async (tabId) => {
+        this.registry.updateSession(tabId, { worktree: null });
+      },
+    })
+      .then((cleared) => {
+        if (cleared > 0) console.log(`[backend] cleared ${cleared} stale worktree pointer(s)`);
+      })
+      .catch((err) => console.warn("[backend] worktree reconciliation failed:", err));
     void sweepOrphanChatDirs(this.chatsRoot, (abs) =>
       this.registry.sessions.some((s) => s.chat && path.resolve(s.projectCwd) === abs),
     )
