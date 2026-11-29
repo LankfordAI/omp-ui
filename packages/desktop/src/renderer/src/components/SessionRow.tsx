@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { relativeTime } from "../lib/format";
 import { tileModel, tileQuote } from "../lib/session-tile";
@@ -9,7 +9,9 @@ import { formatSnoozeUntil } from "../lib/snooze-until";
 import { cn } from "../lib/cn";
 import { canSettle, deriveSidebarSessionState, forkSourceOf, useStore, type SidebarSessionState } from "../store";
 import { SESSION_DRAG_EFFECT, SESSION_DRAG_MIME } from "../lib/session-drag";
-import { Button, Chip, IconButton, IconClock, IconFleet, IconLock, IconPin, IconSpeaker, type Tone } from "./ui";
+import { useCompactShell } from "../lib/responsive";
+import { useSidebarRowLayout, type RowChipId } from "../lib/sidebar-row-layout";
+import { Button, Chip, IconButton, IconClock, IconFleet, IconInstance, IconLock, IconPin, IconSpeaker, Sheet, type Tone } from "./ui";
 import { TONE_DOT } from "./ui/tone";
 import type { SessionHandoff } from "../lib/session-handoffs";
 import type { SessionDispatch } from "../lib/dispatched-sessions";
@@ -463,56 +465,165 @@ export const SessionRow = memo(function SessionRow({
   // prose line. Tiles carry project and machine on their own project line
   // above the title; slim rows keep them here. The machine stays an inline
   // span: a `<Chip>` would break the ellipsis.
-  const meta: ReactNode[] = [];
-  if (slim) {
+  //
+  // The lane layout (#1424) drives where each chip renders. Each builder
+  // returns the chip's node or null when the row has no data for it; the
+  // lane filter picks the slot, and a fixed internal rank per chip keeps
+  // defaults byte-identical to today's push order.
+  const compactShell = useCompactShell();
+  const layout = useSidebarRowLayout();
+  const [chipSheet, setChipSheet] = useState<RowChipId | null>(null);
+  const iconOnly = (chip: RowChipId): boolean =>
+    (chip === "branch" && layout.display.branch === "icon") ||
+    (chip === "instance" && layout.display.instance === "icon");
+
+  /** Icon-only chip body: the glyph alone, full value on `title` (desktop
+   *  hover — the pattern everywhere in this file). On a compact shell the
+   *  tap opens the chip sheet — handled by delegation in the row button's
+   *  own onClick (below): the row is a <button>, and a focusable element
+   *  with button semantics nested inside it would violate the HTML content
+   *  model and ARIA (no focusable descendants inside a button). */
+  const renderIconChip = (chip: RowChipId, glyph: ReactNode, value: string, label: string): ReactNode => {
+    if (!compactShell) {
+      return (
+        <span title={value} className="inline-flex items-center">
+          {glyph}
+        </span>
+      );
+    }
+    return (
+      <span
+        title={value}
+        aria-label={`${label}: ${value}`}
+        data-icon-chip={chip}
+        className="inline-flex items-center text-ink-faint"
+      >
+        {glyph}
+      </span>
+    );
+  };
+
+  const branchChip = (): ReactNode => {
+    if (!s.worktree) return null;
+    const value = s.worktree.branch;
+    const full = `⎇ ${value}`;
+    if (iconOnly("branch")) {
+      return renderIconChip("branch", <span aria-hidden>⎇</span>, full, "branch");
+    }
+    return <span title={s.worktree.path}>⎇ {value}</span>;
+  };
+  const instanceChip = (): ReactNode => {
+    if (!instanceNickname) return null;
+    if (iconOnly("instance")) {
+      return renderIconChip("instance", <IconInstance className="size-3" />, `on ${instanceNickname}`, "remote instance");
+    }
+    return <span title={`on ${instanceNickname}`}>{instanceNickname}</span>;
+  };
+  const stateChip = (): ReactNode => {
     // A settled row reads time + outcome, never "no process" (round-2
     // judge): the absence of a live tile is the fact, and Settled says it.
     // Only a coloured state earns a word on a slim row; the neutral one is
-    // exactly what the section heading already conveys.
-    if (face.tone !== "neutral") meta.push(<span className={face.textClass}>{face.label}</span>);
-    if (when !== "") meta.push(<span title={absoluteTime(s.cachedModified)}>{when}</span>);
-    if (exitWord !== null) meta.push(<span title={exitWord.title}>{exitWord.label}</span>);
-    if (forkNote !== null) meta.push(<span title={forkNote}>fork</span>);
-    if (dispatchParent !== null) {
-      meta.push(
-        <span title={`Dispatched by “${dispatchParent.session.title}”`}>
-          ↳ dispatched
-        </span>,
-      );
-    }
-  } else {
-    // A dormant record surfaced as a tile (Snoozed) is still "no process";
-    // that word never prints on the meta line (round-2 judge). Every other
-    // state keeps its coloured word — the state channel is colour, not size.
-    if (sidebarState !== "dormant") meta.push(<span className={face.textClass}>{face.label}</span>);
-    if (exitWord !== null) meta.push(<span title={exitWord.title}>{exitWord.label}</span>);
-  }
-  if (slim) {
-    meta.push(project?.name ?? "chat");
-  }
-  if (s.worktree) meta.push(<span title={s.worktree.path}>⎇ {s.worktree.branch}</span>);
-  if (slim && instanceNickname) {
-    meta.push(
-      <span title={`on ${instanceNickname}`}>{instanceNickname}</span>,
+    // exactly what the section heading already conveys. A dormant record
+    // surfaced as a tile (Snoozed) is still "no process"; that word never
+    // prints on the meta line. Every other state keeps its coloured word —
+    // the state channel is colour, not size.
+    const show = slim ? face.tone !== "neutral" : sidebarState !== "dormant";
+    return show ? <span className={face.textClass}>{face.label}</span> : null;
+  };
+  const timeChip = (): ReactNode =>
+    when === "" ? null : <span title={absoluteTime(s.cachedModified)}>{when}</span>;
+  const exitChip = (): ReactNode =>
+    exitWord === null ? null : <span title={exitWord.title}>{exitWord.label}</span>;
+  // Slim (and a tile whose bottom lane takes it) meta word; on tiles the
+  // bottom lane's fork slot is the chip strip, which renders it separately.
+  const forkChip = (): ReactNode =>
+    !slim || forkNote === null ? null : <span title={forkNote}>fork</span>;
+  // Slim (and tile-bottom) meta marker; on tiles the top lane renders the ↳
+  // marker on the project line via `dispatchedBy` instead.
+  const dispatchChip = (): ReactNode =>
+    dispatchParent === null ? null : (
+      <span title={`Dispatched by “${dispatchParent.session.title}”`}>↳ dispatched</span>
     );
-  }
-  // The model rides the meta line, proportional like every display name
-  // (contract): mono stays for identifiers only.
-  if (!slim && model !== null) {
-    meta.push(<span title={s.model ?? undefined}>{model}</span>);
-  }
-  // Round-7 judge, Clarity 1: the level is labelled where it prints. A bare
-  // `low` next to the model read as priority, budget, or quota; only the Info
-  // rail spelled out `thinking low`. It rides its own item so the ` · ` join
-  // separates it from the model name.
-  if (!slim && s.thinkingLevel !== null) {
-    meta.push(
+  // Project/machine names ride the project line on tiles; their meta body
+  // exists for slim rows and for a tile whose lane moved down.
+  const projectChip = (): ReactNode => project?.name ?? "chat";
+  const modelChip = (): ReactNode =>
+    // The model rides the meta line, proportional like every display name
+    // (contract): mono stays for identifiers only.
+    !slim && model !== null ? <span title={s.model ?? undefined}>{model}</span> : null;
+  const thinkingChip = (): ReactNode =>
+    // Round-7 judge, Clarity 1: the level is labelled where it prints. A bare
+    // `low` next to the model read as priority, budget, or quota; only the Info
+    // rail spelled out `thinking low`. It rides its own item so the ` · ` join
+    // separates it from the model name.
+    !slim && s.thinkingLevel !== null ? (
       <span title={thinkingAuto ? "omp classifies each prompt's thinking depth (auto)" : undefined}>
         {`${s.thinkingLevel} thinking`}
-      </span>,
-    );
+      </span>
+    ) : null;
+
+  const chipNode: Record<RowChipId, ReactNode> = {
+    state: stateChip(),
+    exit: exitChip(),
+    time: timeChip(),
+    project: projectChip(),
+    branch: branchChip(),
+    instance: instanceChip(),
+    model: modelChip(),
+    thinking: thinkingChip(),
+    pr: prChip,
+    fork: forkChip(),
+    dispatch: dispatchChip(),
+  };
+
+  // The lane layout (#1424). Fixed internal rank per density reproduces
+  // today's push order, so defaults are byte-identical; the ranks are the
+  // acceptance spec in the plan (§1.2), not an implementation choice.
+  const laneOf = (chip: RowChipId): "top" | "middle" | "bottom" | "hidden" => layout.lanes[chip];
+  // Tile top slot = the project line: project, instance, dispatch, time
+  // (trailing). Only these four may take the top lane (CHIP_LANES).
+  const TILE_TOP_RANK: Partial<Record<RowChipId, number>> = { project: 0, instance: 1, dispatch: 2, time: 3 };
+  // Tile meta (bottom): the fixed five, then any chip degraded down to the
+  // meta line (CHIP_LANES keeps pr out of top; fork's tile slot is the strip).
+  const TILE_BOTTOM_RANK: Partial<Record<RowChipId, number>> = {
+    state: 0, exit: 1, branch: 2, model: 3, thinking: 4,
+    project: 5, instance: 6, time: 7, dispatch: 8, pr: 9,
+  };
+  // Slim rows read one meta line with one rank — the plan's concrete order
+  // (state, time, exit, fork, dispatch, project, branch, instance) reproduces
+  // SessionRow's old push order item for item; lane top/bottom changes are
+  // invisible on slim rows, `hidden` removes.
+  const SLIM_RANK: Record<RowChipId, number> = {
+    state: 0, time: 1, exit: 2, fork: 3, dispatch: 4, project: 5, branch: 6, instance: 7, pr: 8, model: 9, thinking: 10,
+  };
+  const meta: ReactNode[] = [];
+  if (slim) {
+    const entries: [RowChipId, ReactNode][] = [];
+    for (const id of Object.keys(chipNode) as RowChipId[]) {
+      if (id === "pr" && laneOf("pr") === "middle") continue;
+      if (laneOf(id) === "hidden") continue;
+      const node = chipNode[id];
+      if (node !== null) entries.push([id, node]);
+    }
+    entries.sort(([a], [b]) => SLIM_RANK[a] - SLIM_RANK[b]);
+    meta.push(...entries.map(([, node]) => node));
+  } else {
+    const entries: [RowChipId, ReactNode][] = [];
+    for (const id of Object.keys(chipNode) as RowChipId[]) {
+      if (id === "fork") continue; // fork's tile slot is the chip strip
+      const lane = laneOf(id);
+      // Top-lane slot chips render on the project line, not the meta line.
+      if (lane === "top" && id in TILE_TOP_RANK) continue;
+      if (lane === "hidden") continue;
+      if (id === "pr" && lane === "middle") continue;
+      const node = chipNode[id];
+      if (node !== null) entries.push([id, node]);
+    }
+    entries.sort(([a], [b]) => (TILE_BOTTOM_RANK[a] ?? 0) - (TILE_BOTTOM_RANK[b] ?? 0));
+    meta.push(...entries.map(([, node]) => node));
   }
-  // Timed snooze (#979) names its deadline: "snoozed until Tue 09:00".
+  // Timed snooze (#979) names its deadline: "snoozed until Tue 09:00". These
+  // labels are fixed non-configurable meta items and always end the line.
   const snoozedLabel =
     s.snoozed !== true
       ? null
@@ -605,30 +716,51 @@ export const SessionRow = memo(function SessionRow({
         onClick={(event) => {
           if (onModifierClick?.(event) === true) return;
           if (missing && !strandedSettle) return;
+          // An icon-only chip's tap opens its sheet, never the session
+          // (#1424): the chip span is not itself interactive (see
+          // renderIconChip), so the row button delegates the hit.
+          const chipHit = event.target instanceof Element
+            ? event.target.closest<HTMLElement>("[data-icon-chip]")
+            : null;
+          if (chipHit !== null) {
+            const chip = chipHit.getAttribute("data-icon-chip");
+            if (chip === "branch" || chip === "instance") {
+              event.preventDefault();
+              setChipSheet(chip);
+              return;
+            }
+          }
           void openSession(s.tabId);
           onActivate?.();
         }}
         className={cn(
           "block w-full min-w-0 px-3 text-left",
-          slim ? "py-1.5" : "py-2",
+          // Row height preset (#1424): compact tightens both densities' padding.
+          layout.height === "compact" ? "py-1" : slim ? "py-1.5" : "py-2",
           missing && !strandedSettle && "cursor-default",
         )}
       >
         {!slim && (
           <SessionProjectLine
             project={project}
-            nickname={instanceNickname || null}
-            dispatchedBy={dispatchedBy}
+            // Each top-lane chip renders in its project-line slot; a chip
+            // moved to bottom/hidden leaves its slot and the line keeps the
+            // rest (the slot itself is fixed, its occupants are the lanes').
+            showProject={laneOf("project") === "top"}
+            nickname={laneOf("instance") === "top" ? instanceNickname || null : null}
+            machineIconOnly={layout.display.instance === "icon"}
+            dispatchedBy={laneOf("dispatch") === "top" ? dispatchedBy : null}
+            className={cn(layout.spacers.top && "mt-1")}
             trailing={
-              when === "" ? undefined : (
+              laneOf("time") === "top" && when !== "" ? (
                 <span title={absoluteTime(s.cachedModified)} className="tabular-nums text-ink-faint">
                   {when}
                 </span>
-              )
+              ) : undefined
             }
           />
         )}
-        <span className={cn("flex min-w-0 items-start gap-2", !slim && "mt-0.5")}>
+        <span className={cn("flex min-w-0 items-start gap-2", !slim && "mt-0.5", layout.spacers.middle && "mt-1")}>
           <span
             data-session-tile-title
             // Truncation hides the tail; the tooltip carries the full title.
@@ -648,7 +780,9 @@ export const SessionRow = memo(function SessionRow({
           >
             {withTitleCard(s.title)}
           </span>
-          {prChip}
+          {/* The PR chip's home lane is the title line (middle); moved to
+              bottom it renders on the meta line instead (bucket above). */}
+          {laneOf("pr") === "middle" ? prChip : null}
           {pinMark}
           {clockMark}
           {lockMark}
@@ -661,7 +795,7 @@ export const SessionRow = memo(function SessionRow({
             their own strip only when one is actually present; the hover-edge
             marks ride the title line. */}
         {meta.length > 0 && (
-          <span className="mt-0.5 block truncate text-xs text-ink-faint">
+          <span className={cn("mt-0.5 block truncate text-xs text-ink-faint", layout.spacers.bottom && "mt-1.5")}>
             {meta.map((node, i) => (
               <Fragment key={i}>
                 {i > 0 ? " · " : null}
@@ -671,7 +805,7 @@ export const SessionRow = memo(function SessionRow({
           </span>
         )}
 
-        {!slim && (planMode || impl || forkSource !== null || orphanSource !== null || handoff?.hasDescendants) && (
+        {!slim && (planMode || impl || (forkSource !== null && laneOf("fork") !== "hidden") || orphanSource !== null || handoff?.hasDescendants) && (
           <span className="mt-1 flex min-w-0 items-center gap-1.5 text-xs">
             {planMode && (
               <Chip tone="iris" title="plan mode: read-only exploration — a plan is drafted and reviewed only when you ask">
@@ -679,7 +813,9 @@ export const SessionRow = memo(function SessionRow({
               </Chip>
             )}
             {impl && <Chip title={implementsNote ?? undefined}>impl</Chip>}
-            {forkSource !== null && <Chip title={forkNote ?? undefined}>fork</Chip>}
+            {/* The fork chip's home lane is bottom; hidden removes it and
+                bottom keeps it leading the fixed plan/impl/source chips. */}
+            {forkSource !== null && laneOf("fork") !== "hidden" && <Chip title={forkNote ?? undefined}>fork</Chip>}
             {orphanSource !== null && (
               <span className="shrink-0 text-ink-faint">source unavailable</span>
             )}
@@ -692,7 +828,11 @@ export const SessionRow = memo(function SessionRow({
         {quote !== null && (
           <span
             title={quote.text}
-            className="mt-1.5 line-clamp-2 break-words border-l-2 border-iris-dim/60 pl-2 text-xs leading-snug text-ink-mid"
+            // Compact height (#1424) also tightens the quote: one line.
+            className={cn(
+              "mt-1.5 break-words border-l-2 border-iris-dim/60 pl-2 text-xs leading-snug text-ink-mid",
+              layout.height === "compact" ? "line-clamp-1" : "line-clamp-2",
+            )}
           >
             <span className="mr-1 text-xs uppercase tracking-wide text-iris">
               {quote.kind === "plan" ? "plan ready" : "question"}
@@ -701,6 +841,28 @@ export const SessionRow = memo(function SessionRow({
           </span>
         )}
       </button>
+
+      {/* Mobile chip sheet (#1424): an icon-only branch/instance chip on a
+          compact shell opens this small sheet, because hover `title` does
+          not exist on touch. role="button": the row is itself a <button>,
+          so nesting a real button here would be invalid HTML. */}
+      <Sheet
+        open={chipSheet !== null}
+        placement="bottom"
+        label={chipSheet === "branch" ? "branch" : "remote instance"}
+        onClose={() => setChipSheet(null)}
+      >
+        <p className="chrome-label px-1 pb-1 text-ink-faint">
+          {chipSheet === "branch" ? "branch" : "remote instance"}
+        </p>
+        <p className="break-words px-1 pb-2 text-sm text-ink">
+          {chipSheet === "branch"
+            ? (s.worktree !== null ? `⎇ ${s.worktree.branch}` : "")
+            : instanceNickname !== null && instanceNickname !== ""
+              ? `on ${instanceNickname}`
+              : ""}
+        </p>
+      </Sheet>
 
       {/* Hover actions (issue #938): at rest the cluster is invisible AND
           pointer-events-none, so an unseen trash button never catches a click

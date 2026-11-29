@@ -7,6 +7,7 @@ import type { BackendState, OmpUpdateState, RemoteInstanceSummary, SessionSummar
 import { backendState, remoteInstance, rpcTabState } from "../test/fixtures";
 import { setSettledOpen } from "../lib/sidebar-settled";
 import { setSidebarSectionOpen } from "../lib/sidebar-section-open";
+import { DEFAULT_ROW_LAYOUT, resetSidebarRowLayout, setSidebarRowLayout } from "../lib/sidebar-row-layout";
 import { SIDEBAR_DEFAULT_WIDTH } from "../lib/panel-layout";
 import { BOOK_POSTURE_QUERY, COMPACT_SHELL_QUERY, DOCKED_SIDEBAR_QUERY } from "../lib/responsive";
 import type { LiveSnapshot } from "@omp-ui/core/live-voice";
@@ -2085,5 +2086,97 @@ describe("Sidebar store subscription stability (#1286)", () => {
       act(() => root.unmount());
       host.remove();
     }
+  });
+});
+
+// #1424: the sidebar row layout editor — defaults reproduce today's rows; a
+// stored layout moves or hides chips; icon-only branch shows the glyph; the
+// compact height tightens padding.
+describe("Sidebar session row layout (#1424)", () => {
+  /** tab-1 stays live; tab-2 is dormant, so it lands under Settled. */
+  const layoutMixedState = backendState({
+    projects: [
+      {
+        ...state.projects[0]!,
+        sessions: [state.projects[0]!.sessions[0]!, { ...state.projects[0]!.sessions[1]!, live: "dormant", settledAtMs: 1_000 }],
+      },
+    ],
+  });
+
+  beforeEach(() => {
+    resetSidebarRowLayout();
+  });
+
+  const rowButton = (title: string): HTMLButtonElement | undefined =>
+    [...document.body.querySelectorAll<HTMLButtonElement>("button[title]")].find((b) => b.title === title);
+
+  it("hiding branch removes ⎇ from both densities", () => {
+    useStore.setState({ state: layoutMixedState });
+    setSidebarRowLayout({ ...DEFAULT_ROW_LAYOUT, lanes: { ...DEFAULT_ROW_LAYOUT.lanes, branch: "hidden" } });
+    renderSidebar();
+    const working = rowButton("Owned session");
+    expect(working?.textContent).not.toContain("⎇");
+    act(() => setSettledOpen(true));
+    expect(rowButton("Second owned session")?.textContent).not.toContain("⎇");
+  });
+
+  it("a stored layout keeps the default order when lanes match defaults", () => {
+    useStore.setState({ state: layoutMixedState });
+    setSidebarRowLayout({ ...DEFAULT_ROW_LAYOUT });
+    renderSidebar();
+    expect(rowButton("Owned session")?.textContent).toContain("Project One");
+  });
+
+  it("icon-only branch renders the glyph with a title and no label text", () => {
+    useStore.setState({
+      state: {
+        ...layoutMixedState,
+        projects: [
+          {
+            ...layoutMixedState.projects[0]!,
+            sessions: layoutMixedState.projects[0]!.sessions.map((s) => ({
+              ...s,
+              worktree: { path: "/repo/.wt/a", branch: "omp/feature", base: "main" },
+            })),
+          },
+        ],
+      },
+    });
+    setSidebarRowLayout({ ...DEFAULT_ROW_LAYOUT, display: { branch: "icon", instance: "label" } });
+    renderSidebar();
+    const row = rowButton("Owned session")!;
+    expect(row.querySelector('[title="⎇ omp/feature"]')).not.toBeNull();
+    expect(row.textContent).not.toContain("⎇ omp/feature");
+  });
+
+  it("compact height renders py-1 on tiles", () => {
+    useStore.setState({ state: layoutMixedState });
+    setSidebarRowLayout({ ...DEFAULT_ROW_LAYOUT, height: "compact" });
+    renderSidebar();
+    const row = rowButton("Owned session")!;
+    expect(row.className).toContain("py-1");
+    expect(row.className).not.toContain("py-2");
+  });
+
+  it("moving pr to bottom renders the PR chip in the meta line", () => {
+    const withPr = backendState({
+      projects: [
+        {
+          ...state.projects[0]!,
+          sessions: state.projects[0]!.sessions.map((s) => ({
+            ...s,
+            pullRequests: [{ number: 7, url: "https://example.invalid/7", state: "open" as const, checks: null }],
+          })),
+        },
+      ],
+    });
+    useStore.setState({ state: withPr });
+    setSidebarRowLayout({ ...DEFAULT_ROW_LAYOUT, lanes: { ...DEFAULT_ROW_LAYOUT.lanes, pr: "bottom" } });
+    renderSidebar();
+    const row = rowButton("Owned session")!;
+    // The chip strip (middle) no longer carries it; the meta line does. The
+    // meta line is the ` · `-joined text-xs block inside the row button.
+    const metaLine = [...row.querySelectorAll("span")].find((el) => el.textContent?.includes("· #7"));
+    expect(metaLine).toBeDefined();
   });
 });
