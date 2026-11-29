@@ -2390,7 +2390,12 @@ describe("reconcileGhostWorktrees", () => {
     expect(f.clearCalls).toEqual([]);
   });
 
-  it("keeps the record on a stat error that is not ENOENT (EACCES-shaped)", async () => {
+  // chmod 0o000 cannot deny directory access on Windows (mode bits are not
+  // enforced there), so the unreadability these tests simulate is POSIX-only;
+  // the Windows lane has no equivalent failure to prove (issue #1446).
+  it.skipIf(process.platform === "win32")(
+    "keeps the record on a stat error that is not ENOENT (EACCES-shaped)",
+    async () => {
     const f = await ghostFixture();
     const rec = recordAt(f.project, f.checkout);
     // Simulate a non-ENOENT stat failure by unreadable parents: replace the
@@ -2404,9 +2409,12 @@ describe("reconcileGhostWorktrees", () => {
       fs.chmodSync(path.dirname(f.checkout), 0o755);
     }
     expect(f.clearCalls).toEqual([]);
-  });
+  },
+  );
 
-  it("keeps the record when the managed root is unreadable (unmounted volume)", async () => {
+  it.skipIf(process.platform === "win32")(
+    "keeps the record when the managed root is unreadable (unmounted volume)",
+    async () => {
     const f = await ghostFixture();
     fs.chmodSync(f.root, 0o000);
     try {
@@ -2421,7 +2429,8 @@ describe("reconcileGhostWorktrees", () => {
       fs.chmodSync(f.root, 0o755);
     }
     expect(f.clearCalls).toEqual([]);
-  });
+  },
+  );
 
   it("keeps external (non-canonical) paths untouched", async () => {
     const f = await ghostFixture();
