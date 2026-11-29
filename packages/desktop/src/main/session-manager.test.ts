@@ -11398,3 +11398,65 @@ describe("reserveCheckout & checkout-mode convertToWorktree (Slice 2)", { timeou
     expect(fs.readFileSync(path.join(wt.path, "setup-marker.txt"), "utf8").trim()).toBe("setup-ok");
   });
 });
+
+// PR-Agent race fix: the MCP-only path re-checks busy state inside the queued
+// op body, so a turn that starts between the pre-enqueue guards and the op
+// running refuses as busy instead of letting the mask apply mid-turn.
+describe("capability overrides refuse busy at send time (PR review)", () => {
+  const resumeRpc = (manager: SessionManager): Promise<{ tabId: string }> =>
+    manager.spawn({ origin: "resume", resumeTabId: TAB, cols: 80, rows: 24 });
+  const flush = async (): Promise<void> => {
+    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+  };
+  const roster = (): string =>
+    JSON.stringify({
+      version: 1,
+      processKey: "proc-1",
+      sessionId: null,
+      revision: 3,
+      updatedAt: 1_700_000_000_000,
+      ompVersion: "18.1.10",
+      skillCommandsEnabled: true,
+      skills: { status: "available", items: [] },
+      tools: { status: "available", items: [] },
+      magicKeywords: { status: "unavailable", reason: "missing-api" },
+      toolControl: "available",
+      toolMutation: null,
+      overrideMutation: null,
+    });
+  const publish = (rpc: (typeof rpcInstances)[number], statusText: string): void => {
+    rpc.frame({
+      type: "extension_ui_request",
+      id: `cap-race-${Math.random()}`,
+      method: "setStatus",
+      statusKey: Core.CAPABILITIES_STATUS_KEY,
+      statusText,
+    });
+  };
+
+  it("a turn started inside the enqueue window refuses the queued verb as busy", async () => {
+    const { manager } = setup({ mode: "rpc-ui" });
+    await resumeRpc(manager);
+    const rpc = rpcInstances.at(-1)!;
+    publish(rpc, roster());
+
+    // The pre-enqueue guards run synchronously at invocation (the async body
+    // has not awaited yet), so they pass. The turn frame lands while the op
+    // still waits behind the broadcast await — the op body's own re-check is
+    // what must refuse, exactly the window the review flagged.
+    const pending = manager.setSessionCapabilityOverrides(TAB, { mcpServers: { drive: false }, skills: {} });
+    rpc.frame({ type: "agent_start" });
+    await flush();
+    await expect(pending).resolves.toMatchObject({ skills: "persisted", mcp: "busy" });
+    // No override prompt left the session.
+    const overridePrompts = rpc.send.mock.calls.filter(
+      (call) =>
+        (call[0] as { type?: unknown; message?: unknown }).type === "prompt" &&
+        typeof (call[0] as { message?: unknown }).message === "string" &&
+        ((call[0] as { message: string }).message).includes(
+          `/${Core.CAPABILITIES_COMMAND} ${Core.CAPABILITIES_OVERRIDE_ARG_PREFIX}`,
+        ),
+    );
+    expect(overridePrompts).toHaveLength(0);
+  });
+});

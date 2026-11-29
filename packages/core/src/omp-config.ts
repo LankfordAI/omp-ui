@@ -254,17 +254,43 @@ function nestedList(text: string, parent: string, key: string): string[] | null 
   return seen ? items : undefined;
 }
 
-/** `[a, b]` flow style, or null when the scalar is not a recognizable list. */
+/**
+ * `[a, b]` flow style, or null when the scalar is not a recognizable list.
+ * Splits on commas outside quotes: a skill name may itself contain a comma
+ * (`"a, b"`), and a naive split would corrupt the merged ignore list — which
+ * then REPLACES omp's whole value, so a corrupted entry silently changes
+ * which skills load instead of failing closed.
+ */
 function parseFlowList(rest: string): string[] | null {
   if (!rest.startsWith("[") || !rest.endsWith("]")) return null;
   const inner = rest.slice(1, -1).trim();
   if (inner === "") return [];
   const items: string[] = [];
-  for (const part of inner.split(",")) {
-    const item = scalar(part);
-    if (item.length === 0) return null;
-    items.push(item);
+  let quote: string | undefined;
+  let part = "";
+  for (const char of inner) {
+    if (quote !== undefined) {
+      part += char;
+      if (char === quote) quote = undefined;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      part += char;
+      continue;
+    }
+    if (char === ",") {
+      const item = scalar(part);
+      if (item.length === 0) return null;
+      items.push(item);
+      part = "";
+      continue;
+    }
+    part += char;
   }
+  const last = scalar(part);
+  if (last.length === 0) return null;
+  items.push(last);
   return items;
 }
 

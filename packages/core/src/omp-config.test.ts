@@ -276,3 +276,26 @@ describe("readLayeredConfigLists", () => {
     ]);
   });
 });
+
+describe("readLayeredConfigLists flow-list quoting", () => {
+  function agentDir(config: string | null): NodeJS.ProcessEnv {
+    const root = tmpDir();
+    const agent = path.join(root, "agent");
+    fs.mkdirSync(agent, { recursive: true });
+    if (config !== null) fs.writeFileSync(path.join(agent, "config.yml"), config);
+    return { PI_CODING_AGENT_DIR: agent };
+  }
+
+  it("keeps a quoted skill name containing a comma whole", () => {
+    const env = agentDir('skills:\n  ignoredSkills: ["a, b", "c"]\n');
+    const read = readLayeredConfigLists(tmpDir(), "skills", "ignoredSkills", env);
+    expect(read.anyError).toBe(false);
+    expect(read.layers).toEqual([{ value: ["a, b", "c"] }]);
+  });
+
+  it("keeps a single-quoted comma name whole too", () => {
+    const env = agentDir("skills:\n  ignoredSkills: ['x, y', z]\n");
+    const read = readLayeredConfigLists(tmpDir(), "skills", "ignoredSkills", env);
+    expect(read.layers).toEqual([{ value: ["x, y", "z"] }]);
+  });
+});

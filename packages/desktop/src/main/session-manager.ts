@@ -3293,6 +3293,19 @@ export class SessionManager {
       "tool",
       () =>
         new Promise<SetSessionCapabilityOverridesResult>((resolve) => {
+          // The guards above ran before this op was queued; a turn or another
+          // mutation can start in the window between them and this op running
+          // (the #379 contract is refuse, never enqueue behind a turn). The
+          // op body re-checks at send time — pendingOp is satisfied because
+          // this op itself is the one running.
+          if (
+            this.toolControl.isPending(tabId) ||
+            this.turns.isRunning(tabId) ||
+            this.awaitingHumanAnswer(tabId)
+          ) {
+            resolve({ skills: "persisted", mcp: "busy" });
+            return;
+          }
           this.toolControl.trackOverride(
             tabId,
             request,
