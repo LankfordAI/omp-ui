@@ -1769,7 +1769,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
             const tokens = stats.tokens.total + (dispatchedSpend?.totals.totalTokens ?? 0);
             const premium = stats.premiumRequests + (dispatchedSpend?.totals.premiumRequests ?? 0);
             const aiuCredits = (stats.aiu?.nano ?? 0) / 1e9 + (dispatchedSpend?.totals.aiuNano ?? 0) / 1e9;
-            const aiuUnknown = stats.aiu?.unknownCalls ?? 0;
+            const aiuUnknown = (stats.aiu?.unknownCalls ?? 0) + (dispatchedSpend?.totals.aiuUnknownCalls ?? 0);
             const costDisplay =
               dispatchedSpend !== null && dispatchedSpend.missing > 0 ? `${formatCost(cost)}+` : formatCost(cost);
             return {
