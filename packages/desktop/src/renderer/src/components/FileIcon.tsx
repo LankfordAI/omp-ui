@@ -47,6 +47,7 @@ import svelteIcon from "../assets/file-icons/svelte.svg";
 import svgIcon from "../assets/file-icons/svg.svg";
 import swiftIcon from "../assets/file-icons/swift.svg";
 import tailwindIcon from "../assets/file-icons/tailwindcss.svg";
+import terraformIcon from "../assets/file-icons/terraform.svg";
 import typescriptIcon from "../assets/file-icons/typescript.svg";
 import viteIcon from "../assets/file-icons/vite.svg";
 import vitestIcon from "../assets/file-icons/vitest.svg";
@@ -75,7 +76,20 @@ const BY_BASENAME: Record<string, IconSpec> = {
   ".gitignore": gitIcon,
   ".gitattributes": gitIcon,
   ".gitmodules": gitIcon,
+  ".terraformrc": terraformIcon,
+  "terraform.rc": terraformIcon,
+  ".terraformignore": terraformIcon,
+  ".terraform.lock.hcl": terraformIcon,
+  ".terraform-version": terraformIcon,
 };
+
+const BY_COMPOUND_SUFFIX: readonly (readonly [string, IconSpec])[] = [
+  [".tf.json", terraformIcon],
+  [".tfvars.json", terraformIcon],
+  [".tftest.json", terraformIcon],
+  [".tfmock.json", terraformIcon],
+  [".tfstate.backup", terraformIcon],
+];
 
 const BY_EXTENSION: Record<string, IconSpec> = {
   tsx: REACT,
@@ -132,6 +146,12 @@ const BY_EXTENSION: Record<string, IconSpec> = {
   svg: svgIcon,
   lua: luaIcon,
   zig: zigIcon,
+  tf: terraformIcon,
+  tfvars: terraformIcon,
+  tftpl: terraformIcon,
+  tfstate: terraformIcon,
+  tfplan: terraformIcon,
+  hcl: terraformIcon,
 };
 
 /** Resolves a file path to a bundled svgl.app asset URL, or null when no language icon matches. */
@@ -158,9 +178,17 @@ export function resolveFileIconUrl(filePath: string | undefined, dark: boolean):
     } else if (base.startsWith("postcss.config.")) {
       spec = postcssIcon;
     } else {
-      const dot = base.lastIndexOf(".");
-      if (dot > 0 && dot < base.length - 1) {
-        spec = BY_EXTENSION[base.slice(dot + 1)];
+      for (const [suffix, icon] of BY_COMPOUND_SUFFIX) {
+        if (base.length > suffix.length && base.endsWith(suffix)) {
+          spec = icon;
+          break;
+        }
+      }
+      if (spec === undefined) {
+        const dot = base.lastIndexOf(".");
+        if (dot > 0 && dot < base.length - 1) {
+          spec = BY_EXTENSION[base.slice(dot + 1)];
+        }
       }
     }
   }
