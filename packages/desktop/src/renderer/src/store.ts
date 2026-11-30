@@ -8,6 +8,7 @@ import { backend } from "./backend";
 import type { PlanExecutionOptions } from "./lib/plan-concerns";
 import type { AdvisorNote } from "./lib/transcript";
 import { projectKey } from "./lib/project-key";
+import { isRoutineRun } from "./lib/sidebar-sessions";
 import { IS_ELECTRON } from "./lib/platform";
 import { applyThemePreference, currentTheme, subscribeTheme, type Theme } from "./lib/themes";
 import { applyFontFamily, currentFontFamilyId, resolveFontFamily } from "./lib/font-families";
@@ -458,12 +459,16 @@ export const useStore = create<UiStore>()((set, get, api) => {
     syncBackdropMotion(state);
     reconcilePlanGates(state);
     reconcileBridgeAvailability(state);
-    // A deleted session holds no mark (issue #1037): the registry is the
-    // truth, and only local rows ever raise, so local tabIds are the live set.
+    // A deleted session — or any Routine run (ADR-0100, #1465) — holds no
+    // unread mark (issue #1037): the registry is the truth, and only local
+    // non-routine rows ever retain marks. Pruning Routine runs here also clears
+    // any mark raised before the session record landed or hydrated from storage.
     if (Object.keys(get().unread).length > 0) {
       const liveTabIds = new Set<string>();
       for (const group of state.projects) {
-        for (const session of group.sessions) liveTabIds.add(session.tabId);
+        for (const session of group.sessions) {
+          if (!isRoutineRun(session)) liveTabIds.add(session.tabId);
+        }
       }
       for (const chat of state.chats) liveTabIds.add(chat.tabId);
       get().pruneUnread(liveTabIds);

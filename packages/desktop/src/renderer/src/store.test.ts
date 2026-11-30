@@ -558,6 +558,46 @@ describe("needs-attention raise on message_end (issue #1037)", () => {
     expect(h.useStore.getState().unread[h.TAB]).toBeUndefined();
     expect(h.storageMap["omp-ui.unreadSessions"]).toBeUndefined();
   });
+
+  it("prunes any Routine run unread mark raised before state arrives once authoritative state lands (#1465)", async () => {
+    vi.resetModules();
+    const { useStore: fresh } = await import("./store");
+    const base = h.stateWithRecord(null);
+    const routine = {
+      id: "r".repeat(22),
+      name: "Morning overview",
+      approvalEntries: {},
+      deniedBuiltins: [],
+      warnCostUsd: 2,
+      maxCostUsd: 5,
+    };
+    const coding = { ...base.projects[0]!.sessions[0]!, tabId: "tab-coding" };
+    const run = { ...base.projects[0]!.sessions[0]!, tabId: "tab-run-raced", routine };
+    const nextState: BackendState = {
+      ...base,
+      projects: [{ ...base.projects[0]!, sessions: [coding, run] }],
+    };
+    h.backendState = nextState;
+    // Simulate a frame arriving before the session record exists in state.
+    fresh.setState({ state: null, unread: {}, activeTabId: "tab-other" });
+    fresh.getState().handleRpcFrame("tab-run-raced", {
+      type: "message_end",
+      message: { role: "assistant", content: "early reply" },
+    });
+    fresh.getState().handleRpcFrame("tab-coding", {
+      type: "message_end",
+      message: { role: "assistant", content: "coding reply" },
+    });
+    expect(fresh.getState().unread["tab-run-raced"]).toBeDefined();
+    expect(fresh.getState().unread["tab-coding"]).toBeDefined();
+
+    await fresh.getState().init();
+    expect(fresh.getState().unread["tab-run-raced"]).toBeUndefined();
+    expect(fresh.getState().unread["tab-coding"]).toBeDefined();
+    expect(JSON.parse(h.storageMap["omp-ui.unreadSessions"])).toEqual({
+      "tab-coding": fresh.getState().unread["tab-coding"]!.atMs,
+    });
+  });
 });
 
 describe("plan review relaunch lifetime", () => {
