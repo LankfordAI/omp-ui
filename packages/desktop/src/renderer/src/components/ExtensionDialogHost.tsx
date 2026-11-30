@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef } from "react";
+import { supportsFormBooldeck } from "@omp-ui/core/form-dialog";
 import { cn } from "../lib/cn";
 import { useCompactShell } from "../lib/responsive";
 import { field, numField, strField } from "../lib/fields";
@@ -248,6 +249,7 @@ export function ExtensionDialogHost({
 }) {
   const queue = useStore((s) => s.rpc[tabId]?.extensionQueue) ?? [];
   const answerExtension = useStore((s) => s.answerExtension);
+  const ompVersion = useStore((s) => s.rpc[tabId]?.capabilities?.ompVersion ?? null);
   const current = queue[0];
   const root = useRef<HTMLDivElement>(null);
   useAndroidBack({ open: current !== undefined, refs: root, kind: "blocker", onBack: "block" });
@@ -620,6 +622,7 @@ export function ExtensionDialogHost({
               <FormHtmlCard
                 key={strField(current, "id") ?? ""}
                 frame={current}
+                booldeckSupported={supportsFormBooldeck(ompVersion)}
                 onAnswer={(response) => answerExtension(tabId, current, response)}
               />
             )}

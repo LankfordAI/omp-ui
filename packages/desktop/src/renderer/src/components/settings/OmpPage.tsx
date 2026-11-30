@@ -57,6 +57,10 @@ const ROW_HINTS: Partial<Record<string, string>> = {
   // which surfaces the row actually affects.
   "bash.reapBackground":
     "Detects background processes a session started with the bash tool when the agent stops, so they can be registered as services or terminated, and cleans up `&` jobs at session end. RPC mode does not reap — omp-ui's native transcript tabs run in RPC mode, so this affects PTY/terminal tabs and any omp run outside RPC (for example a shared config used from the terminal). Changes apply to sessions started afterwards.",
+  "task.maxRecursionDepth":
+    "Subagent generations allowed, counting from this session: 0 disables subagents, 1 (the omp 19.4 default, down from 2) lets this session spawn subagents without nesting, 2+ allows nested subagents, and -1 removes the limit. Changes apply to sessions started afterwards.",
+  "tui.codeFrame":
+    "Draws code blocks between dashed hairlines labeled with the language instead of literal fence rows. Affects PTY/terminal tabs and standalone CLI runs; native transcript tabs use their own code-block styling.",
 };
 
 export function OmpPage({
@@ -327,8 +331,8 @@ export function OmpPage({
 
 export function OmpFooter({ agentDir, anyLive }: FooterContext) {
   // Load-bearing per ADR-0005: where writes land, which layer wins, and when
-  // they take effect. omp regenerates its YAML on write, so hand-written
-  // comments in config.yml do not survive an edit from here.
+  // they take effect. omp 19.4 preserves YAML comments on write (#21119), but
+  // older omp releases and fallback YAML rewrites may still drop them.
   return (
     <p>
       Writes go to omp's global config (
@@ -339,7 +343,7 @@ export function OmpFooter({ agentDir, anyLive }: FooterContext) {
       <span className="font-mono">Project</span>
       . omp binds model roles and the advisor at process start — changes take effect on the next session spawn.
       {anyLive && " Restart a session from its MCP panel to apply now."}
-      {" omp regenerates its YAML on write, so comments in config.yml are dropped."}
+      {" Older omp releases (and fallback YAML rewrites) may drop comments in config.yml."}
     </p>
   );
 }

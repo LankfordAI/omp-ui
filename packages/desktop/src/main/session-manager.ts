@@ -44,6 +44,7 @@ import {
   removeChatDir,
   eventFilterEchoIsDelta,
   EVENT_FILTER_COMMAND_ID,
+  serializeRpcCommand,
   isObject,
   fleetToolAccess,
   fleetToolsRegistered,
@@ -4269,6 +4270,11 @@ export class SessionManager {
       case "rpc-ui": {
         if (entry.modelHold !== null && this.holdModelCommand(tabId, entry, cmd)) return;
         if (entry.rpc === null) return;
+        const serialized = serializeRpcCommand(cmd);
+        if (!serialized.ok) {
+          this.refuseArtifactPrompt(tabId, cmd, new Error(serialized.error));
+          return;
+        }
         const isTurnCommand =
           MODEL_HOLD_COMMANDS.has(String(cmd.type)) &&
           !(typeof cmd.message === "string" && cmd.message.startsWith("/omp-ui-"));

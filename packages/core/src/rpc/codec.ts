@@ -24,7 +24,41 @@ export {
   type WireRecord,
 } from "./control-frames";
 
-const DEFAULT_MAX_REASSEMBLED_BYTES = 64 * 1024 * 1024;
+export const MAX_RPC_REASSEMBLED_BYTES = 64 * 1024 * 1024;
+
+export type SerializeRpcCommandResult =
+  | { ok: true; line: string; byteLength: number }
+  | { ok: false; byteLength: number; error: string };
+
+/**
+ * Serializes an outbound RPC command to one NDJSON line and enforces omp
+ * 19.4's `MAX_RPC_REASSEMBLED_BYTES` (64 MiB) stdin frame cap (issue #1483).
+ * Measures UTF-8 bytes of the JSON record excluding the trailing LF, matching
+ * upstream `modes/rpc/rpc-input.ts`.
+ */
+export function serializeRpcCommand(
+  cmd: object,
+  maxBytes = MAX_RPC_REASSEMBLED_BYTES,
+): SerializeRpcCommandResult {
+  const json = JSON.stringify(cmd);
+  const byteLength = Buffer.byteLength(json, "utf8");
+  if (byteLength > maxBytes) {
+    const limitLabel =
+      maxBytes >= 1024 * 1024
+        ? `${Math.round(maxBytes / (1024 * 1024))} MiB`
+        : `${maxBytes} bytes`;
+    const actualLabel =
+      maxBytes >= 1024 * 1024
+        ? `${(byteLength / (1024 * 1024)).toFixed(1)} MiB`
+        : `${byteLength} bytes`;
+    return {
+      ok: false,
+      byteLength,
+      error: `Message payload (${actualLabel}) exceeds omp's ${limitLabel} RPC input limit. Remove or shrink attachments and try again.`,
+    };
+  }
+  return { ok: true, line: `${json}\n`, byteLength };
+}
 
 /**
  * Protocol-v2 frame reassembler. Plain NDJSON frames pass through; rpc_chunk
@@ -45,7 +79,7 @@ export class RpcChunkReassembler {
   constructor(
     private readonly onFrame: (frame: RpcFrame) => void,
     private readonly onProtocolError: (msg: string) => void,
-    maxReassembledBytes = DEFAULT_MAX_REASSEMBLED_BYTES,
+    maxReassembledBytes = MAX_RPC_REASSEMBLED_BYTES,
   ) {
     this.#maxReassembledBytes = maxReassembledBytes;
   }

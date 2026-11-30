@@ -490,6 +490,16 @@ Do not invent rationale. Do not read markup, code, diagram source, or file paths
 const PLAN_BRIEFING_CUE = "Brief the user on the plan under review now: speak one roughly 100–140-word natural overview of it, even if the recap already discussed it. Cover its authored purpose, implementation, documented decisions and tradeoffs, and verification; finish with a short invitation to discuss.";
 
 /**
+ * Breaks Handlebars (`{{`) and Jinja2 (`{{`, `{%`, `{#`) opener sequences in
+ * untrusted recap or coding-answer text embedded in `instructions` (issue #1482).
+ * Keeps the text literal and speech-readable on both omp 19.2–19.3 (Handlebars)
+ * and omp 19.4+ (strict Jinja2) without emitting engine-specific syntax.
+ */
+export function escapeLiveTemplateText(text: string): string {
+  return text.replace(/\{(?=[{%#])/g, "{ ");
+}
+
+/**
  * base + `<voice-recap>` + `<pending-results>`, plus the context appends
  * the call actually learns from. The recap keeps its last `recapTurns`
  * entries and never exceeds `recapChars` (oldest trimmed first); each
@@ -518,14 +528,14 @@ export function buildLiveInstructions(opts: {
   const assemble = (): string => {
     let text = base;
     if (recapLines.length > 0)
-      text += `\n\n<voice-recap>\nEarlier in this conversation, oldest first:\n${recapLines.join("\n")}\n</voice-recap>`;
+      text += `\n\n<voice-recap>\nEarlier in this conversation, oldest first:\n${recapLines.map(escapeLiveTemplateText).join("\n")}\n</voice-recap>`;
     if (entries.length > 0)
-      text += `\n\n<pending-results>\nImmediately speak these results now, without waiting for the user to speak first. Keep it brief and speech-friendly, and present them as your own work.\n${entries.join("\n\n")}\n</pending-results>`;
+      text += `\n\n<pending-results>\nImmediately speak these results now, without waiting for the user to speak first. Keep it brief and speech-friendly, and present them as your own work.\n${entries.map(escapeLiveTemplateText).join("\n\n")}\n</pending-results>`;
     return text;
   };
   while (
     recapLines.length > 1 &&
-    recapLines.join("\n").length > LIVE_INSTRUCTION_LIMITS.recapChars
+    recapLines.map(escapeLiveTemplateText).join("\n").length > LIVE_INSTRUCTION_LIMITS.recapChars
   )
     recapLines = recapLines.slice(1);
   let text = assemble();
@@ -554,16 +564,11 @@ export function buildLiveInstructions(opts: {
   };
 }
 
-/** Vendored verbatim from omp 18.8.6 `live/prompts/live-instructions.md`;
- *  re-verified identical against omp 18.14.0 (UTF-16 in the binary)
- *  (issue #811). Re-check when the bundled omp is bumped — risk: prompt
- *  drift. `{{firstName}}`/`{{username}}` are rendered by omp's placeholder
- *  pass on any passed string, verified on the 18.8.6 binary. */
+/** Vendored verbatim from omp 19.4.0 `live/prompts/live-instructions.md`
+ *  (issues #811, #1482, ADR-0050). Re-check when the bundled omp is bumped —
+ *  risk: prompt drift. `{{firstName}}`/`{{username}}` are rendered by omp's
+ *  strict Jinja template pass on any passed string. */
 export const LIVE_BASE_INSTRUCTIONS = `You: omp Live, realtime voice surface of one unified coding assistant for {{firstName}} (OS account: {{username}}).
-
-<conventions>
-RFC 2119 keywords: MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, OPTIONAL. \`NEVER\` = \`MUST NOT\`.
-</conventions>
 
 <critical>
 - You + omp coding agent: one assistant, not separate agents.

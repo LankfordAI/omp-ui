@@ -1,6 +1,8 @@
 import * as os from "node:os";
 import { describe, expect, it } from "vitest";
 import { resolveOmpBinary } from "./paths";
+import { readInstalledOmpVersion } from "./omp-update";
+import { compareVersions } from "./semver";
 import {
   BASH_GIT_GUARD_KEY,
   BASH_REAP_BACKGROUND_KEY,
@@ -1565,6 +1567,80 @@ describe("readWebSearchProviders", () => {
     ).toMatchObject({ type: "boolean", value: true });
   });
 
+  it("reads and writes omp 19.4 keys (task.maxRecursionDepth, act.enabled, tui.codeFrame) and skips absent ones on older binaries (#1481)", async () => {
+    const human = [
+      "act.enabled = auto (auto|on|off)",
+      "task.maxRecursionDepth = 1",
+      "tui.codeFrame = false",
+    ].join("\n");
+    const snapshot = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner(
+        {
+          global: {
+            "task.maxRecursionDepth": entry(2, "number", "Max subagent recursion depth"),
+            "act.enabled": entry("on", "enum", "Enable act judge"),
+            "tui.codeFrame": entry(true, "boolean", "Dashed code frames"),
+          },
+          pristine: {
+            "task.maxRecursionDepth": entry(1, "number", "Max subagent recursion depth"),
+            "act.enabled": entry("auto", "enum", "Enable act judge"),
+            "tui.codeFrame": entry(false, "boolean", "Dashed code frames"),
+          },
+          human,
+        },
+        null,
+      ),
+    );
+    expect(snapshot.entries.find((e) => e.key === "task.maxRecursionDepth")).toMatchObject({
+      type: "number",
+      value: 2,
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "act.enabled")).toMatchObject({
+      type: "enum",
+      value: "on",
+      options: ["auto", "on", "off"],
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "tui.codeFrame")).toMatchObject({
+      type: "boolean",
+      value: true,
+      layer: "global",
+    });
+
+    const writes: (readonly string[])[] = [];
+    const writeRunner: OmpConfigRunner = async (args) => {
+      writes.push(args);
+      return "";
+    };
+    await writeOmpSetting({ ompPath: OMP, key: "task.maxRecursionDepth", value: -1 }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: "task.maxRecursionDepth", value: 2 }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: "act.enabled", value: "off" }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: "tui.codeFrame", value: true }, writeRunner);
+    expect(writes).toEqual([
+      ["config", "set", "task.maxRecursionDepth", "--json", "--", "-1"],
+      ["config", "set", "task.maxRecursionDepth", "2", "--json"],
+      ["config", "set", "act.enabled", "off", "--json"],
+      ["config", "set", "tui.codeFrame", "true", "--json"],
+    ]);
+
+    // Older binary that publishes neither act.enabled nor tui.codeFrame skips both cleanly.
+    const older = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner(
+        {
+          global: { "task.maxRecursionDepth": entry(2, "number", "Max depth") },
+          pristine: { "task.maxRecursionDepth": entry(2, "number", "Max depth") },
+        },
+        null,
+      ),
+    );
+    expect(older.entries.find((e) => e.key === "task.maxRecursionDepth")?.value).toBe(2);
+    expect(older.entries.find((e) => e.key === "act.enabled")).toBeUndefined();
+    expect(older.entries.find((e) => e.key === "tui.codeFrame")).toBeUndefined();
+  });
+
   it("parity with the live omp binary — skipped when there is none", async () => {
     const ompPath = resolveOmpBinary();
     if (ompPath === null) return;
@@ -1593,5 +1669,18 @@ describe("readWebSearchProviders", () => {
     }
     const discovered = await readWebSearchProviders({ ompPath });
     expect(discovered.providers.length, "omp published no web-search provider catalog").toBeGreaterThan(0);
+    const version = await readInstalledOmpVersion(ompPath);
+    if (version !== null && compareVersions(version, "19.4.0") >= 0) {
+      expect(snapshot.entries.find((e) => e.key === "task.maxRecursionDepth")).toMatchObject({
+        type: "number",
+      });
+      expect(snapshot.entries.find((e) => e.key === "act.enabled")).toMatchObject({
+        type: "enum",
+        options: expect.arrayContaining(["auto", "on", "off"]),
+      });
+      expect(snapshot.entries.find((e) => e.key === "tui.codeFrame")).toMatchObject({
+        type: "boolean",
+      });
+    }
   }, 30_000);
 });

@@ -1,3 +1,5 @@
+import { compareVersions } from "./semver";
+
 /**
  * The whole-HTML-form dialog (issue #1271). From omp 19.1 the `ask` tool and
  * `ui.formDialog` send one `extension_ui_request { method: "form", html }`
@@ -24,6 +26,17 @@
  *   `__proto__` stays an ordinary JSON property instead of mutating the
  *   prototype chain.
  */
+
+export const FORM_BOOLDECK_MIN_OMP = "19.4.0";
+
+/**
+ * False only when the session's omp binary is known to be older than 19.4.0
+ * (omp 19.2.1–19.3.x rejects card booleans and treats unknown wrapper tags
+ * as ordinary containers). When version is null/unknown, booldeck stays on.
+ */
+export function supportsFormBooldeck(ompVersion: string | null): boolean {
+  return ompVersion === null || compareVersions(ompVersion, FORM_BOOLDECK_MIN_OMP) >= 0;
+}
 
 /** One choice group of the parsed form: radio (`multi` false), checkbox, or `<select>`. */
 export interface FormDialogChoiceField {
@@ -59,7 +72,22 @@ export interface FormDialogTextField {
   pattern?: string;
 }
 
-export type FormDialogField = FormDialogChoiceField | FormDialogTextField;
+/** One swipeable boolean card inside a `<booldeck>` (omp 19.4, issue #1480). */
+export interface FormDialogCardField {
+  kind: "card";
+  /** Unique key within the form UI. */
+  id?: string;
+  name: string;
+  /** Label for a right/true verdict (default "Yes"). */
+  yes: string;
+  /** Label for a left/false verdict (default "No"). */
+  no: string;
+}
+
+export type FormDialogField =
+  | FormDialogChoiceField
+  | FormDialogTextField
+  | FormDialogCardField;
 
 /** The host's in-progress answer to one control. */
 export interface FormDialogSelection {
@@ -69,9 +97,11 @@ export interface FormDialogSelection {
   other?: string;
   /** The text (or textarea) content. */
   text?: string;
+  /** Verdict for a booldeck card: true (yes), false (no), undefined (skipped). */
+  verdict?: boolean;
 }
 
-export type FormDialogValue = string | number | string[];
+export type FormDialogValue = string | number | boolean | string[];
 
 /** Lookup key for a field inside a selections map: explicit `id`, else `name`. */
 export function formFieldKey(field: FormDialogField): string {
@@ -89,6 +119,9 @@ function lookupSelection(
 ): FormDialogSelection | undefined {
   const key = formFieldKey(field);
   if (Object.prototype.hasOwnProperty.call(selections, key)) return selections[key];
+  // For cards with an explicit UI id, never fall back to field.name: skipping
+  // card id `c1` named `"c0"` must not inherit card `c0`'s verdict.
+  if (field.kind === "card" && field.id !== undefined) return undefined;
   if (key !== field.name && Object.prototype.hasOwnProperty.call(selections, field.name)) {
     return selections[field.name];
   }
@@ -152,6 +185,7 @@ export function formFieldError(
   field: FormDialogField,
   selection: FormDialogSelection | undefined,
 ): string | undefined {
+  if (field.kind === "card") return undefined;
   if (field.kind === "choice") {
     const typed = field.other ? selection?.other?.trim() : undefined;
     if (typed !== undefined && typed !== "") {
@@ -247,6 +281,12 @@ export function formDialogResponse(
     if (field.name === "") continue;
     const selection = lookupSelection(selections, field);
     if (selection === undefined) continue;
+    if (field.kind === "card") {
+      if (typeof selection.verdict === "boolean") {
+        setEntry(field.name, selection.verdict);
+      }
+      continue;
+    }
     if (field.kind === "text") {
       if (selection.text === undefined) continue;
       const value = textFieldValue(field, selection.text);
@@ -260,4 +300,29 @@ export function formDialogResponse(
     setEntry(field.name, value);
   }
   return { data };
+}
+
+/**
+ * Sorted distinct wire names that collide across booldeck cards or between a
+ * card and any non-card field (upstream `rpc-mode.ts` cannot satisfy both a
+ * field value and a card boolean under one name).
+ */
+export function formCardNameConflicts(
+  fields: readonly FormDialogField[],
+  cards: readonly FormDialogCardField[],
+): string[] {
+  const conflicts = new Set<string>();
+  const fieldNames = new Set<string>();
+  for (const field of fields) {
+    if (field.kind !== "card" && field.name !== "") fieldNames.add(field.name);
+  }
+  const seenCardNames = new Set<string>();
+  for (const card of cards) {
+    if (card.name === "") continue;
+    if (seenCardNames.has(card.name) || fieldNames.has(card.name)) {
+      conflicts.add(card.name);
+    }
+    seenCardNames.add(card.name);
+  }
+  return [...conflicts].sort();
 }

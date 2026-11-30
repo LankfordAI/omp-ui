@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { parseFormHtml, spansPlainText } from "./form-dialog-html";
+import { cardQuestionText, parseFormHtml, spansPlainText } from "./form-dialog-html";
+import { svgImageSrc } from "./svg-block";
 
 describe("parseFormHtml (issue #1271)", () => {
   it("reads a radio group with its options, defaults and host-added Other", () => {
@@ -171,15 +172,112 @@ describe("parseFormHtml (issue #1271)", () => {
       { kind: "image", safeDataSrc: null, alt: "remote pic" },
       { kind: "image", safeDataSrc: null, alt: "svg data" },
       { kind: "image", safeDataSrc: png, alt: "safe png" },
-      { kind: "image", safeDataSrc: null, alt: "diagram" },
     ]);
+    const svgs = blocks.filter(b => b.kind === "svg");
+    expect(svgs).toHaveLength(1);
+    expect(svgs[0]!.alt).toBe("diagram");
+    expect(svgs[0]!.markup).not.toMatch(/<script/i);
+    expect(svgs[0]!.markup.match(/xmlns=/g)?.length ?? 0).toBe(1);
+    expect(svgImageSrc(svgs[0]!.markup, "#ffffff")).toMatch(/^data:image\/svg\+xml;/);
     expect(parsed.fields.map(f => f.field.name)).toEqual(["ok"]);
   });
 
   it("never executes form scripts and survives junk", () => {
     const parsed = parseFormHtml("<script>alert(1)</script><p>hi");
     expect(parsed.fields).toEqual([]);
-    expect(parseFormHtml(undefined)).toEqual({ intro: "", sections: [], fields: [] });
-    expect(parseFormHtml("")).toEqual({ intro: "", sections: [], fields: [] });
+    expect(parseFormHtml(undefined)).toEqual({ intro: "", sections: [], fields: [], cards: [] });
+    expect(parseFormHtml("")).toEqual({ intro: "", sections: [], fields: [], cards: [] });
+  });
+});
+
+describe("booldeck, mermaid, and inline svg (issue #1480)", () => {
+  it("parses <booldeck> cards with deck/card labels, drops unnamed cards, merges multiple decks, and preserves prose", () => {
+    const parsed = parseFormHtml(
+      `<form>
+        <p>Triage these findings:</p>
+        <booldeck yes="Fix" no="Ignore">
+          <card name="n_plus_one"><p>N+1 queries in /orders</p></card>
+          <card><p>Unnamed card should be dropped</p></card>
+          <card name="badge" yes="Patch" no="Defer">
+            <p>Badge lags after logout</p>
+            <card name="nested"><p>Nested card still parses as its own card</p></card>
+            <input name="stray" value="x">
+          </card>
+        </booldeck>
+        <booldeck>
+          <card name="plain"><p>Default labels</p></card>
+        </booldeck>
+      </form>`,
+    );
+    expect(parsed.intro).toBe("Triage these findings:");
+    expect(parsed.fields).toEqual([]);
+    expect(parsed.cards.map(c => [c.field.name, c.field.yes, c.field.no])).toEqual([
+      ["n_plus_one", "Fix", "Ignore"],
+      ["badge", "Patch", "Defer"],
+      ["nested", "Fix", "Ignore"],
+      ["plain", "Yes", "No"],
+    ]);
+    expect(cardQuestionText(parsed.cards[0]!)).toBe("N+1 queries in /orders");
+    // Outer card does not absorb nested card text or stray controls.
+    expect(parsed.cards[1]!.blocks.map(b => b.kind)).toEqual(["text"]);
+  });
+
+  it("preserves ordinary controls inside <booldeck>/<card> when enableBooldeck is false (pre-19.4)", () => {
+    const parsed = parseFormHtml(
+      `<form>
+        <booldeck yes="Fix" no="Ignore">
+          <card name="a"><label><input name="note" value="keep"> Note</label></card>
+        </booldeck>
+      </form>`,
+      { enableBooldeck: false },
+    );
+    expect(parsed.cards).toEqual([]);
+    expect(parsed.fields.map(f => f.field.name)).toEqual(["note"]);
+  });
+
+  it("computes cardQuestionText skipping blank text and empty-alt media before falling back to field name", () => {
+    const parsed = parseFormHtml(
+      `<form>
+        <booldeck>
+          <card name="from_svg">
+            <p>   </p>
+            <svg></svg>
+            <svg aria-label="Architecture diagram"><rect width="10" height="10"/></svg>
+          </card>
+          <card name="fallback_name">
+            <svg></svg>
+          </card>
+        </booldeck>
+      </form>`,
+    );
+    expect(cardQuestionText(parsed.cards[0]!)).toBe("Architecture diagram");
+    expect(cardQuestionText(parsed.cards[1]!)).toBe("fallback_name");
+  });
+
+  it("parses mermaid <pre> blocks and sanitizes inline <svg> without duplicating xmlns", () => {
+    const parsed = parseFormHtml(
+      `<form>
+        <pre class="mermaid">flowchart LR\n  A --&gt; B</pre>
+        <pre><code class="language-mermaid">sequenceDiagram\n  A-&gt;&gt;B: hi</code></pre>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" onclick="alert(1)" aria-label="Flow">
+          <script>alert(1)</script>
+          <foreignObject><div>evil</div></foreignObject>
+          <a href="https://evil.example"><rect width="5" height="5"/></a>
+          <use href="#local-def" xlink:href="javascript:alert(1)"/>
+        </svg>
+      </form>`,
+    );
+    const blocks = parsed.sections[0]!.blocks;
+    expect(blocks[0]).toEqual({ kind: "mermaid", source: "flowchart LR\n  A --> B" });
+    expect(blocks[1]).toEqual({ kind: "mermaid", source: "sequenceDiagram\n  A->>B: hi" });
+    const svgBlock = blocks[2]!;
+    expect(svgBlock.kind).toBe("svg");
+    if (svgBlock.kind !== "svg") return;
+    expect(svgBlock.alt).toBe("Flow");
+    expect(svgBlock.markup).not.toMatch(/script|foreignObject|onclick|evil\.example|javascript:/i);
+    expect(svgBlock.markup).toContain('href="#local-def"');
+    expect(svgBlock.markup.match(/xmlns=/g)?.length ?? 0).toBe(1);
+    const dataUri = svgImageSrc(svgBlock.markup, "#112233");
+    expect(dataUri).toMatch(/^data:image\/svg\+xml;charset=utf-8,/);
   });
 });
