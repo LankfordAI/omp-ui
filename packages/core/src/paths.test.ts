@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  canonicalCheckoutKey,
   getArchiveRoot,
   getSessionsRoot,
   isLineageDirName,
@@ -320,3 +321,19 @@ describe("managedOmpPath", () => {
       ),
     ).toBe("D:\\omp-bin\\omp.exe");
   });
+
+describe("canonicalCheckoutKey (#1450)", () => {
+  it("normalizes POSIX separators and trailing slashes while preserving root", () => {
+    expect(canonicalCheckoutKey("/home/dev/repo/", "linux")).toBe("/home/dev/repo");
+    expect(canonicalCheckoutKey("/home/dev//repo///", "linux")).toBe("/home/dev/repo");
+    expect(canonicalCheckoutKey("/home/dev/a/../repo", "linux")).toBe("/home/dev/repo");
+    expect(canonicalCheckoutKey("/", "linux")).toBe("/");
+    expect(canonicalCheckoutKey("/Home/Dev/Repo", "linux")).not.toBe("/home/dev/repo");
+  });
+
+  it("normalizes win32 separators, trailing slashes, and folds drive/path case", () => {
+    expect(canonicalCheckoutKey("C:\\Repo\\", "win32")).toBe("c:/repo");
+    expect(canonicalCheckoutKey("c:/repo/", "win32")).toBe("c:/repo");
+    expect(canonicalCheckoutKey("C:\\Work\\Sub\\..\\Repo\\\\", "win32")).toBe("c:/work/repo");
+  });
+});

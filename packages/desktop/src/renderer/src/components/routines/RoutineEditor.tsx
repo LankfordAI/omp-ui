@@ -8,6 +8,7 @@ import {
   ROUTINE_DEFAULT_ALLOW_BUILTINS,
   ROUTINE_DEFAULT_ALLOW_VAULT_TOOLS,
   ROUTINE_DEFAULT_TIMEOUT_MINUTES,
+  ROUTINE_HOST_MAX_CONCURRENT_RUNS,
   ROUTINE_INSTRUCTIONS_MAX,
   ROUTINE_NAME_MAX,
   ROUTINE_SCRIPT_MAX,
@@ -428,10 +429,11 @@ export function RoutineEditor({
               timeZone: trimmedTimeZone,
               projectCwd: draft.projectCwd,
               enabled: draft.enabled,
+              artifactId: draft.artifactId,
             },
             routinesState?.routines ?? [],
             previewNowMs,
-          )
+          ).filter((c) => c.sameProject || c.sameArtifact || c.exceedsHostCeiling)
         : [],
     [
       scheduleExpr,
@@ -439,6 +441,7 @@ export function RoutineEditor({
       validTimeZone,
       draft.enabled,
       draft.projectCwd,
+      draft.artifactId,
       routineId,
       routinesState?.routines,
       previewNowMs,
@@ -1016,7 +1019,7 @@ export function RoutineEditor({
                 </span>
                 <span
                   data-flight-timeout
-                  title={timeoutUnlimited ? "No wall-clock limit — a stuck run holds the host routine lane until stopped manually or by spend cap." : undefined}
+                  title={timeoutUnlimited ? "No wall-clock limit — a stuck run holds its project's routine lane (and one host concurrency slot) until stopped manually or by spend cap." : undefined}
                   className={cn(
                     "inline-flex items-center gap-1 font-mono",
                     timeoutUnlimited ? "text-copper" : "text-ink-mid",
@@ -1185,7 +1188,7 @@ export function RoutineEditor({
                     className="space-y-1.5 rounded-lg border border-copper-dim bg-copper-wash px-3 py-2 text-xs leading-relaxed text-copper"
                   >
                     <p>
-                      {`Shares a scheduled minute with ${collisions.length} enabled routine${collisions.length === 1 ? "" : "s"} on ${hostLabel} — the host active-turn lane runs one active turn at a time, so overlapping fires may skip.`}
+                      {`Shares a scheduled minute with ${collisions.length} enabled routine${collisions.length === 1 ? "" : "s"} on ${hostLabel} — each project runs one active routine at a time, up to ${ROUTINE_HOST_MAX_CONCURRENT_RUNS} concurrent active runs per host, and one per bound artifact, so overlapping fires may skip.`}
                     </p>
                     <ul className="space-y-1">
                       {collisions.map((c) => (
@@ -1202,6 +1205,11 @@ export function RoutineEditor({
                           {c.sameProject && (
                             <span data-collision-same-project="" className="inline-flex">
                               <Chip tone="copper">Same project</Chip>
+                            </span>
+                          )}
+                          {c.sameArtifact && (
+                            <span data-collision-same-artifact="" className="inline-flex">
+                              <Chip tone="copper">Same artifact</Chip>
                             </span>
                           )}
                         </li>
@@ -1488,7 +1496,7 @@ export function RoutineEditor({
                     )}
                   >
                     {timeoutUnlimited
-                      ? "No wall-clock limit — a stuck run holds the host routine lane until stopped manually or by spend cap."
+                      ? "No wall-clock limit — a stuck run holds its project's routine lane (and one host concurrency slot) until stopped manually or by spend cap."
                       : `Blank uses the ${ROUTINE_DEFAULT_TIMEOUT_MINUTES}-minute default. Counted from fire, including Approval card wait.`}
                   </p>
                 </div>

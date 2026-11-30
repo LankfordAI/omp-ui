@@ -474,10 +474,14 @@ denied, and which were added since your last review. It works on unsaved
 changes too.
 
 **Run now** fires once immediately and leaves the next scheduled run where it
-was. Only one routine run may be inside a turn on a host at a time: when another
-is, Run now refuses with "Another routine is running — try again in a moment",
-and a scheduled fire is skipped (never queued). A fire is also skipped while
-the same routine's previous run is still open.
+was. Each project runs at most one active routine at a time, up to 3 active
+routine runs concurrently across different projects on the same host, and at
+most one refresh per bound artifact at a time. When a fire hits one of these
+limits, Run now refuses with "Another routine is running on this project — try
+again in a moment", "Another routine is already refreshing this artifact — try
+again in a moment", or "Too many routines are running on this host — try again
+in a moment", and a scheduled fire is skipped (never queued). A fire is also
+skipped while the same routine's previous run is still open.
 
 ### Routine runs
 
@@ -502,10 +506,11 @@ tool policy.
 
 Each routine's **Run history** lists its fires with an outcome — **Running**,
 **Waiting on approval**, **On time**, **Late**, **Skipped**, or **Failed** —
-and a reason when one applies (previous run still open, another routine was
-running, spend cap, wall-clock timeout, usage limit, approval timeout, could not
-start, destination project unavailable, interrupted when the app quit, or an
-error). **Open session** opens the run's transcript.
+and a reason when one applies (previous run still open, another routine is
+running on this project, another routine is already refreshing this artifact,
+another routine was running, spend cap, wall-clock timeout, usage limit,
+approval timeout, could not start, destination project unavailable, interrupted
+when the app quit, or an error). **Open session** opens the run's transcript.
 
 Runs untouched for 30 days are pruned: the session and its worktree checkout
 are deleted, an unmerged branch is kept, and the history row reads

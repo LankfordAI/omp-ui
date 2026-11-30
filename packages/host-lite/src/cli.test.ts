@@ -194,11 +194,16 @@ describe("omp-ui-lite status (issue #1010)", () => {
   });
 });
 
-function makeRoutinesControlFake(registry: Registry): {
+function makeRoutinesControlFake(
+  registry: Registry,
+  overrides: Partial<Pick<RoutinesState, "activeRunTabId" | "activeRunTabIds">> = {},
+): {
   sessions: LiteSessions;
   enableCalls: Array<{ warnUsd?: number; maxUsd?: number; warnAtFire: number; maxAtFire: number }>;
+  setActive: (next: Partial<Pick<RoutinesState, "activeRunTabId" | "activeRunTabIds">>) => void;
 } {
   const enableCalls: Array<{ warnUsd?: number; maxUsd?: number; warnAtFire: number; maxAtFire: number }> = [];
+  let activeOverrides = { ...overrides };
   const state = (): RoutinesState => ({
     enabled: registry.getSetting("routinesEnabled"),
     machineLabel: "lite-box",
@@ -219,7 +224,8 @@ function makeRoutinesControlFake(registry: Registry): {
         staleCatalog: false,
       },
     ],
-    activeRunTabId: null,
+    activeRunTabId: activeOverrides.activeRunTabId ?? null,
+    ...("activeRunTabIds" in activeOverrides ? { activeRunTabIds: activeOverrides.activeRunTabIds } : {}),
     defaultWarnCostUsd: registry.getSetting("routineWarnCostUsd"),
     defaultMaxCostUsd: registry.getSetting("routineMaxCostUsd"),
   });
@@ -256,6 +262,9 @@ function makeRoutinesControlFake(registry: Registry): {
   };
   return {
     enableCalls,
+    setActive: (next) => {
+      activeOverrides = { ...next };
+    },
     sessions: {
       ...noSessions,
       routinesControl,
@@ -267,18 +276,19 @@ describe("omp-ui-lite routines CLI (#1368)", () => {
   it("controls a live daemon over the local control socket even when remoteEnabled is false", async () => {
     const dir = memberDir(false);
     let enableCalls: Array<{ warnUsd?: number; maxUsd?: number; warnAtFire: number; maxAtFire: number }> = [];
+    let setActive: ((next: Partial<Pick<RoutinesState, "activeRunTabId" | "activeRunTabIds">>) => void) | null = null;
     const instance = await startLiteFleetMember({
       dataDir: dir,
       version: "0.0.0",
       listen: true,
       log: () => {},
       buildSessions: async ({ registry }) => {
-        const fake = makeRoutinesControlFake(registry);
+        const fake = makeRoutinesControlFake(registry, { activeRunTabId: null, activeRunTabIds: [] });
         enableCalls = fake.enableCalls;
+        setActive = fake.setActive;
         return fake.sessions;
       },
     });
-    instances.push(instance);
     expect(instance.remote.state.status).toBe("stopped");
     if (process.platform !== "win32") {
       expect(fs.statSync(controlSocketPath(dir)).mode & 0o777).toBe(0o600);
@@ -294,13 +304,30 @@ describe("omp-ui-lite routines CLI (#1368)", () => {
       }).then((code) => ({ code, board }));
     };
 
-    // Status while disabled shows waiting-approval count derived from runs.
+    // Status while disabled shows waiting-approval count and 0 active runs.
     const s0 = await runCli(["routines", "status"]);
     expect(s0.code).toBe(LITE_EXIT.OK);
     expect(s0.board.out.join("\n")).toContain("routines: disabled");
+    expect(s0.board.out.join("\n")).toContain("active runs: none");
     expect(s0.board.out.join("\n")).toContain("waiting approval: 1");
 
-    // Spend while disabled refuses with exit 1.
+    // Status formats 1 active run, multiple concurrent active runs, and legacy payload omitting activeRunTabIds (#1450).
+    setActive!({ activeRunTabId: "tab-1", activeRunTabIds: ["tab-1"] });
+    const s1 = await runCli(["routines", "status"]);
+    expect(s1.code).toBe(LITE_EXIT.OK);
+    expect(s1.board.out.join("\n")).toContain("active runs (1): tab-1");
+
+    setActive!({ activeRunTabId: "tab-1", activeRunTabIds: ["tab-1", "tab-2", "tab-3"] });
+    const s3 = await runCli(["routines", "status"]);
+    expect(s3.code).toBe(LITE_EXIT.OK);
+    expect(s3.board.out.join("\n")).toContain("active runs (3): tab-1, tab-2, tab-3");
+
+    setActive!({ activeRunTabId: "tab-legacy" });
+    const sLegacy = await runCli(["routines", "status"]);
+    expect(sLegacy.code).toBe(LITE_EXIT.OK);
+    expect(sLegacy.board.out.join("\n")).toContain("active runs (1): tab-legacy");
+
+    setActive!({ activeRunTabId: null, activeRunTabIds: [] });
     const spDisabled = await runCli(["routines", "spend", "--warn", "1"]);
     expect(spDisabled.code).toBe(LITE_EXIT.OPERATIONAL);
     expect(spDisabled.board.err.join("\n")).toMatch(/disabled/i);

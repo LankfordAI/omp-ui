@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import {
   LOCAL_MACHINE_KEY,
+  ROUTINE_HOST_MAX_CONCURRENT_RUNS,
   ROUTINE_NOTICES_MAX,
   SCHEDULED_PROMPT_LATE_MS,
+  canonicalCheckoutKey,
   compileRoutineToolPolicy,
   countRunsBetween,
   nextRunAfter,
@@ -20,6 +22,7 @@ import {
   type RoutineRunRow,
   type RoutineRunTrigger,
   type RoutineStore,
+  type RoutineWorkspace,
   type ScheduledPromptNotice,
   type SessionRoutine,
 } from "@omp-ui/core";
@@ -31,8 +34,12 @@ import type { RoutineScriptEnv, RoutineScriptResult } from "./routine-scripts";
 export const ROUTINE_SCHEDULER_MAX_WAIT_MS = 60_000;
 /** Bounded dispatch deadline matching WebhookService / McpEndpointService. */
 export const ROUTINE_DISPATCH_DEADLINE_MS = 45_000;
-/** Exact inline refusal string when Run now hits a busy host-wide active-turn lane (§7.1, #1253). */
-export const ROUTINE_BUSY_REFUSAL = "Another routine is running — try again in a moment";
+/** Exact inline refusal string when Run now hits a busy per-Project lane (ADR-0100 §5, #1450). */
+export const ROUTINE_PROJECT_BUSY_REFUSAL = "Another routine is running on this project — try again in a moment";
+/** Exact inline refusal string when Run now hits a shared bound artifact guard (ADR-0101, #1450). */
+export const ROUTINE_ARTIFACT_BUSY_REFUSAL = "Another routine is already refreshing this artifact — try again in a moment";
+/** Exact inline refusal string when Run now hits the host concurrency ceiling (ADR-0100 §5, #1450). */
+export const ROUTINE_BUSY_REFUSAL = "Too many routines are running on this host — try again in a moment";
 /** Exact refusal string when the Routines gate is off (§9). */
 export const ROUTINES_DISABLED_ERROR = "Routines is disabled in Settings → Routines";
 
@@ -73,7 +80,8 @@ export interface RoutineSchedulerDeps {
   ) => Promise<RoutineScriptResult>;
   /** True while that tab's post-run hook is still executing (#1283); holds per-routine overlap. */
   postRunning: (tabId: string) => boolean;
-  /** Called after a fire starts so retention can prune aged runs. */
+  /** Project paths whose checkout-workspace post-run hook is claimed/reaping/running (#1450). */
+  postRunningCheckoutProjects?: () => readonly string[];
   onPostFire?: () => Promise<void> | void;
   /** Publishes `routines:state` to every connected client. */
   publish: () => void;
@@ -90,14 +98,23 @@ function prependNotice(
   return [notice, ...existing].slice(0, ROUTINE_NOTICES_MAX);
 }
 
+interface InFlightReservation {
+  routineId: string;
+  projectKey: string;
+  workspace: RoutineWorkspace;
+  artifactId: string | null;
+}
+
 /**
- * Host-local Routine clock scheduler (ADR-0100, §7.1):
+ * Host-local Routine clock scheduler (ADR-0100, §5 & §7.1, #1450):
  * - 60 s `MAX_WAIT_MS` timer cap so OS sleep/wake catches up within a minute.
  * - Advance-before-dispatch: persists `nextRunAtMs` synchronously before dispatching.
  * - Late fire fold past 120 s with `countRunsBetween` missed count (never a burst).
  * - Per-routine skip-don't-queue overlap via `inRun = isTurnRunning || awaitingHumanAnswer`.
- * - Host-wide one-active-turn lane via `isTurnRunning` across live routine runs
- *   (card-parked runs release the host lane while keeping their per-routine overlap latch).
+ * - Per-Project lane (at most one active Routine run per canonical `projectCwd`,
+ *   plus checkout-workspace Approval-card & post-hook serialization) bounded by
+ *   `ROUTINE_HOST_MAX_CONCURRENT_RUNS` concurrent active runs host-wide, plus
+ *   ADR-0101 per-`artifactId` serialization across Projects.
  * - `runNow(id)` fires identically without advancing `nextRunAtMs` and refuses inline when busy.
  */
 export class RoutineScheduler {
@@ -105,13 +122,10 @@ export class RoutineScheduler {
   private readonly uuid: () => string;
   private timer: NodeJS.Timeout | undefined;
   private disposed = false;
-  /** Routines currently inside an async dispatch() call before a tabId lands. */
-  private readonly inFlightByRoutine = new Set<string>();
-  /** Total in-flight dispatches holding the host-wide active-turn lane during spawn. */
-  private inFlightHostDispatches = 0;
+  /** Synchronous pre-spawn reservations keyed by routineId (set before first await). */
+  private readonly inFlight = new Map<string, InFlightReservation>();
   /** All active dispatchRoutine() promises so drain() can wait for them before killAll(). */
   private readonly inFlightDispatches = new Set<Promise<unknown>>();
-
   constructor(private readonly deps: RoutineSchedulerDeps) {
     this.now = deps.now ?? Date.now;
     this.uuid = deps.uuid ?? randomUUID;
@@ -138,29 +152,103 @@ export class RoutineScheduler {
     return this.deps.history.list().some((row) => row.tabId === tabId && row.outcome === "running");
   }
 
-  /**
-   * The tabId of any live routine run currently holding the host-wide lane:
-   * turning, or dispatched and not yet past its terminal end. A run parked on
-   * an Approval card is excluded: omp raises the card mid-turn, so
-   * `turns.isRunning` stays true while it waits, yet it holds no model work
-   * and must release the lane (#1253). Its per-routine latch (`inRun`) still holds.
-   */
-  activeRunTabId(): string | null {
-    for (const session of this.deps.sessions()) {
-      if (session.routine === null) continue;
-      if (!this.deps.isLive(session.tabId)) continue;
-      if (this.deps.awaitingHumanAnswer(session.tabId)) continue;
-      if (this.deps.isTurnRunning(session.tabId) || this.rowStillRunning(session.tabId)) return session.tabId;
-    }
-    return null;
+  private isActiveTurn(session: OwnedSessionRecord): boolean {
+    if (session.routine === null) return false;
+    if (!this.deps.isLive(session.tabId)) return false;
+    if (this.deps.awaitingHumanAnswer(session.tabId)) return false;
+    return this.deps.isTurnRunning(session.tabId) || this.rowStillRunning(session.tabId);
   }
 
-  private isHostLaneBusy(): boolean {
-    return this.inFlightHostDispatches > 0 || this.activeRunTabId() !== null;
+  private activeTurnSessions(): OwnedSessionRecord[] {
+    const runningFiredAt = new Map<string, number>();
+    for (const row of this.deps.history.list()) {
+      if (row.tabId !== null && row.outcome === "running" && !runningFiredAt.has(row.tabId)) {
+        runningFiredAt.set(row.tabId, row.firedAtMs);
+      }
+    }
+    const sortKey = (s: OwnedSessionRecord): number => {
+      const fired = runningFiredAt.get(s.tabId);
+      if (fired !== undefined) return fired;
+      const launched = Date.parse(s.launchedAt);
+      return Number.isFinite(launched) ? launched : Number.MAX_SAFE_INTEGER;
+    };
+    return this.deps.sessions()
+      .filter((s) => this.isActiveTurn(s))
+      .sort((a, b) => sortKey(a) - sortKey(b) || a.tabId.localeCompare(b.tabId));
+  }
+
+  /**
+   * Ordered tabIds of all live Routine runs currently inside an active turn
+   * (oldest first, tie-broken lexicographically by tabId). Card-parked runs
+   * are excluded (#1253, #1450).
+   */
+  activeRunTabIds(): string[] {
+    return this.activeTurnSessions().map((s) => s.tabId);
+  }
+
+  /** Legacy single-slot projection: oldest active Routine run tabId, or null. */
+  activeRunTabId(): string | null {
+    return this.activeRunTabIds()[0] ?? null;
+  }
+
+  private isProjectLaneBusy(projectKey: string): boolean {
+    for (const res of this.inFlight.values()) {
+      if (res.projectKey === projectKey) return true;
+    }
+    if (this.deps.postRunningCheckoutProjects !== undefined) {
+      for (const cwd of this.deps.postRunningCheckoutProjects()) {
+        if (canonicalCheckoutKey(cwd) === projectKey) return true;
+      }
+    }
+    for (const s of this.deps.sessions()) {
+      if (canonicalCheckoutKey(s.projectCwd) !== projectKey) continue;
+      // Fallback when postRunningCheckoutProjects is not wired (unit mocks).
+      if (
+        this.deps.postRunningCheckoutProjects === undefined &&
+        s.worktree === null &&
+        this.deps.postRunning(s.tabId)
+      ) {
+        return true;
+      }
+      if (s.routine === null || !this.deps.isLive(s.tabId)) continue;
+      // Active turn (worktree or checkout) holds the Project lane.
+      if (this.isActiveTurn(s)) return true;
+      // Parked checkout run holds the entire Project lane (blocks worktree scripts.pre too).
+      if (s.worktree === null && this.deps.awaitingHumanAnswer(s.tabId)) return true;
+    }
+    return false;
+  }
+
+  private isArtifactBusy(artifactId: string): boolean {
+    for (const res of this.inFlight.values()) {
+      if (res.artifactId === artifactId) return true;
+    }
+    for (const s of this.deps.sessions()) {
+      if (s.routine?.artifact?.artifactId !== artifactId) continue;
+      if (!this.deps.isLive(s.tabId)) continue;
+      if (
+        this.deps.isTurnRunning(s.tabId) ||
+        this.deps.awaitingHumanAnswer(s.tabId) ||
+        this.rowStillRunning(s.tabId)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private isHostCeilingReached(): boolean {
+    const active = this.activeTurnSessions();
+    const activeRoutineIds = new Set(active.map((s) => s.routine!.id));
+    let unmatchedInFlight = 0;
+    for (const res of this.inFlight.values()) {
+      if (!activeRoutineIds.has(res.routineId)) unmatchedInFlight += 1;
+    }
+    return active.length + unmatchedInFlight >= ROUTINE_HOST_MAX_CONCURRENT_RUNS;
   }
 
   private isRoutineOpen(routine: RoutineRecord): boolean {
-    if (this.inFlightByRoutine.has(routine.id)) return true;
+    if (this.inFlight.has(routine.id)) return true;
     return routine.lastRunTabId !== null && this.inRun(routine.lastRunTabId);
   }
 
@@ -214,8 +302,9 @@ export class RoutineScheduler {
 
   /**
    * Manually triggers a routine immediately without modifying `nextRunAtMs`.
-   * Refuses inline (zero notices, zero history rows) if the gate is off, the routine's
-   * previous run is still open, or the host-wide active-turn lane is busy.
+   * Refuses inline (zero notices, zero history rows) if the gate is off, the
+   * routine's previous run is still open, its Project lane is busy, its bound
+   * artifact is already refreshing, or the host concurrency ceiling is reached.
    */
   async runNow(id: string): Promise<{ tabId: string; runId: string }> {
     if (!this.deps.isEnabled()) {
@@ -228,7 +317,14 @@ export class RoutineScheduler {
     if (this.isRoutineOpen(routine)) {
       throw new Error("Previous run is still open");
     }
-    if (this.isHostLaneBusy()) {
+    const projectKey = canonicalCheckoutKey(routine.destination.projectCwd);
+    if (this.isProjectLaneBusy(projectKey)) {
+      throw new Error(ROUTINE_PROJECT_BUSY_REFUSAL);
+    }
+    if (routine.artifact !== null && this.isArtifactBusy(routine.artifact.artifactId)) {
+      throw new Error(ROUTINE_ARTIFACT_BUSY_REFUSAL);
+    }
+    if (this.isHostCeilingReached()) {
       throw new Error(ROUTINE_BUSY_REFUSAL);
     }
 
@@ -249,13 +345,26 @@ export class RoutineScheduler {
       return next;
     }
 
-    // 2. Host-wide active-turn lane check (skip, never queue)
-    if (this.isHostLaneBusy()) {
+    // 2. Per-Project lane check (skip, never queue)
+    const projectKey = canonicalCheckoutKey(routine.destination.projectCwd);
+    if (this.isProjectLaneBusy(projectKey)) {
+      this.recordSkip(routine, next, nowMs, dueAtMs, trigger, missed, "project-lane-busy");
+      return next;
+    }
+
+    // 3. Bound artifact guard (ADR-0101, skip, never queue)
+    if (routine.artifact !== null && this.isArtifactBusy(routine.artifact.artifactId)) {
+      this.recordSkip(routine, next, nowMs, dueAtMs, trigger, missed, "artifact-busy");
+      return next;
+    }
+
+    // 4. Host concurrency ceiling check (skip, never queue)
+    if (this.isHostCeilingReached()) {
       this.recordSkip(routine, next, nowMs, dueAtMs, trigger, missed, "host-lane-busy");
       return next;
     }
 
-    // 3. Advance-before-dispatch: atomically persist nextRunAtMs (and late notice if late)
+    // 5. Advance-before-dispatch: atomically persist nextRunAtMs (and late notice if late)
     //    before invoking dispatch so a crash or dispatch failure never double-fires.
     const notices = late
       ? prependNotice(routine.notices, {
@@ -288,7 +397,7 @@ export class RoutineScheduler {
     dueAtMs: number,
     trigger: RoutineRunTrigger,
     missed: number,
-    reasonCode: "overlap" | "host-lane-busy",
+    reasonCode: "overlap" | "project-lane-busy" | "artifact-busy" | "host-lane-busy",
   ): void {
     this.deps.store.replaceScheduleState(routine.id, {
       nextRunAtMs,
@@ -387,8 +496,12 @@ export class RoutineScheduler {
     missed: number,
     throwOnFailure: boolean,
   ): Promise<{ tabId: string; runId: string }> {
-    this.inFlightByRoutine.add(routine.id);
-    this.inFlightHostDispatches += 1;
+    this.inFlight.set(routine.id, {
+      routineId: routine.id,
+      projectKey: canonicalCheckoutKey(routine.destination.projectCwd),
+      workspace: routine.destination.workspace,
+      artifactId: routine.artifact?.artifactId ?? null,
+    });
     let staleCatalog = false;
     let addedLaterCount: number | undefined;
     try {
@@ -597,6 +710,7 @@ export class RoutineScheduler {
         });
       }
       this.deps.onRunStarted(tabId, routine, runId, trigger, firedAtMs);
+      this.inFlight.delete(routine.id);
       this.deps.publish();
       if (this.deps.onPostFire) {
         void Promise.resolve(this.deps.onPostFire()).catch((err) => {
@@ -621,8 +735,7 @@ export class RoutineScheduler {
         addedLaterCount,
       );
     } finally {
-      this.inFlightByRoutine.delete(routine.id);
-      this.inFlightHostDispatches = Math.max(0, this.inFlightHostDispatches - 1);
+      this.inFlight.delete(routine.id);
     }
   }
 

@@ -155,7 +155,7 @@ describe("RoutineService CRUD", () => {
     expect(rec.toolPolicy.reviewedCatalog).toEqual(["mcp__jira_search", "read"]);
     expect(rec.toolPolicy.lastReviewedAt).toBe(new Date(T0).toISOString());
     expect(h.store.get(rec.id)).toEqual(rec);
-    expect(h.published.at(-1)).toMatchObject({ enabled: true, machineLabel: "desk", activeRunTabId: null });
+    expect(h.published.at(-1)).toMatchObject({ enabled: true, machineLabel: "desk", activeRunTabId: null, activeRunTabIds: [] });
     h.service.dispose();
   });
 
@@ -328,6 +328,9 @@ describe("RoutineService diagnostics", () => {
     const { tabId } = await h.service.runNow(a.id);
     h.sessions.push({
       tabId,
+      projectCwd: "/proj",
+      worktree: null,
+      launchedAt: new Date(T0).toISOString(),
       routine: { id: a.id, name: "Morning overview", approvalEntries: {}, deniedBuiltins: [], warnCostUsd: 2, maxCostUsd: 5 },
     } as unknown as OwnedSessionRecord);
     const diag = h.service.diagnostics();
@@ -338,9 +341,11 @@ describe("RoutineService diagnostics", () => {
       routineCount: 2,
       enabledCount: 1,
       activeRunTabId: tabId,
+      activeRunTabIds: [tabId],
       waitingApprovalCount: 0,
       recentOutcomeCounts: { running: 1, "waiting-approval": 0, "on-time": 0, late: 0, skipped: 0, failed: 0 },
     });
+    expect(h.service.state()).toMatchObject({ activeRunTabId: tabId, activeRunTabIds: [tabId] });
     expect(JSON.stringify(diag)).not.toContain("Morning overview");
     h.service.dispose();
   });

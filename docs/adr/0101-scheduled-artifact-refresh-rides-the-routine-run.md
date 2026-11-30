@@ -48,3 +48,16 @@ migrates any pre-existing on-disk `plan` + `artifact` record once in place to
 `mode: "build"` instead of dropping the routine. `RoutineService.dryRun` also
 passes `allowArtifactCapture: input.artifact !== null` to
 `compileRoutineToolPolicy` so dry-run previews match fire-time policy.
+
+## Addendum (2026-11-30, #1450): per-artifact concurrency guard across Projects
+
+With ADR-0100 §5 amended to allow concurrent active Routine runs across distinct
+Projects (up to `ROUTINE_HOST_MAX_CONCURRENT_RUNS = 3`), two routines targeting
+different Projects could otherwise bind the same managed `artifactId` and
+overlap on the same dataset heads — wasting tokens before `autoApply`'s
+optimistic store fence rejects the slower capture. `RoutineScheduler` now
+enforces a per-`artifactId` concurrency guard across in-flight pre-spawn
+reservations, active turns, and parked Approval cards: a conflicting scheduled
+fire skips with reason code `artifact-busy` ("Another routine is already
+refreshing this artifact"), and **Run now** refuses inline with
+`ROUTINE_ARTIFACT_BUSY_REFUSAL`.

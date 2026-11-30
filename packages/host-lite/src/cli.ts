@@ -6,6 +6,7 @@ import {
   ROUTINE_DEFAULT_WARN_COST_USD,
   Registry,
   parseRoutineSpendDefaults,
+  routineActiveRunTabIds,
 } from "@omp-ui/core";
 import { connectInstanceClient, type InstanceClient } from "@omp-ui/server";
 import { pathToFileURL } from "node:url";
@@ -299,11 +300,16 @@ async function runRoutines(args: readonly string[], deps: LiteCliDeps): Promise<
       const total = state.routines.length;
       const enabledCount = state.routines.filter((r) => r.enabled).length;
       const waitingApproval = state.runs.filter((r) => r.outcome === "waiting-approval").length;
+      const activeIds = routineActiveRunTabIds(state);
+      const activeSummary =
+        activeIds.length === 0
+          ? "active runs: none"
+          : `active runs (${activeIds.length}): ${activeIds.join(", ")}`;
       deps.io.stdout(
         `routines: ${state.enabled ? "enabled" : "disabled"} (spend warn=$${state.defaultWarnCostUsd} max=$${state.defaultMaxCostUsd})`,
       );
       deps.io.stdout(
-        `configured: ${enabledCount}/${total} enabled; active run: ${state.activeRunTabId ?? "none"}; waiting approval: ${waitingApproval}`,
+        `configured: ${enabledCount}/${total} enabled; ${activeSummary}; waiting approval: ${waitingApproval}`,
       );
       return LITE_EXIT.OK;
     } catch (err) {

@@ -52,7 +52,13 @@ export interface RoutineServiceDeps {
   /** The per-run timer owner registered in SessionManager's frame observers. */
   lifecycle: Pick<
     RoutineLifecycleManager,
-    "trackStart" | "parkAll" | "resumeAll" | "waitingApprovalCount" | "postRunning" | "stopRun"
+    | "trackStart"
+    | "parkAll"
+    | "resumeAll"
+    | "waitingApprovalCount"
+    | "postRunning"
+    | "postRunningCheckoutProjects"
+    | "stopRun"
   >;
   /** The `routinesEnabled` registry setting. */
   isEnabled: () => boolean;
@@ -138,6 +144,7 @@ export class RoutineService {
       dispatch: deps.dispatch,
       runScript: (command, cwd, env) => runRoutineScript(command, cwd, env),
       postRunning: (tabId) => deps.lifecycle.postRunning(tabId),
+      postRunningCheckoutProjects: () => deps.lifecycle.postRunningCheckoutProjects(),
       onRunStarted: (tabId, routine, runRowId, trigger, firedAtMs) => {
         // Fire-time pin: the scheduler hands over its fire-time snapshot directly, so a
         // mid-run edit or delete can neither change nor skip an in-flight post hook or timeout.
@@ -161,12 +168,14 @@ export class RoutineService {
   }
 
   state(): RoutinesState {
+    const activeRunTabIds = this.scheduler.activeRunTabIds();
     return {
       enabled: this.deps.isEnabled(),
       machineLabel: this.deps.machineLabel(),
       routines: this.deps.store.list(),
       runs: this.deps.history.list(),
-      activeRunTabId: this.scheduler.activeRunTabId(),
+      activeRunTabId: activeRunTabIds[0] ?? null,
+      activeRunTabIds,
       defaultWarnCostUsd: this.deps.defaultWarnCostUsd(),
       defaultMaxCostUsd: this.deps.defaultMaxCostUsd(),
     };
@@ -359,13 +368,15 @@ export class RoutineService {
     const routines = this.deps.store.list();
     const recentOutcomeCounts = Object.fromEntries(OUTCOMES.map((o) => [o, 0])) as Record<RoutineRunOutcome, number>;
     for (const row of this.deps.history.list()) recentOutcomeCounts[row.outcome] += 1;
+    const activeRunTabIds = this.scheduler.activeRunTabIds();
     return {
       enabled: this.deps.isEnabled(),
       warnCostUsd: this.deps.defaultWarnCostUsd(),
       maxCostUsd: this.deps.defaultMaxCostUsd(),
       routineCount: routines.length,
       enabledCount: routines.filter((r) => r.enabled).length,
-      activeRunTabId: this.scheduler.activeRunTabId(),
+      activeRunTabId: activeRunTabIds[0] ?? null,
+      activeRunTabIds,
       waitingApprovalCount: this.deps.lifecycle.waitingApprovalCount(),
       recentOutcomeCounts,
     };

@@ -13,7 +13,7 @@ import {
 } from "@omp-ui/core";
 import type { RoutineNotificationPayload } from "./desktop-notifier";
 import { RoutineLifecycleManager } from "./routine-lifecycle";
-import type { RoutineScriptEnv } from "./routine-scripts";
+import type { RoutineScriptEnv, RoutineScriptResult } from "./routine-scripts";
 
 const T0 = Date.parse("2026-11-22T08:00:00.000Z");
 const TAB = "tab-r";
@@ -1076,5 +1076,167 @@ describe("RoutineLifecycleManager stopRun, finishedAtMs, and spend capture (#144
     await Promise.resolve();
     expect(readSpend2).toHaveBeenCalledTimes(1);
     expect(history2.list()[0]!.spend?.cost).toBe(0.4);
+  });
+});
+
+describe("RoutineLifecycleManager postRunningCheckoutProjects (#1450)", () => {
+  it("tracks checkout post hooks synchronously from claim through reap and runPostScript, releases on every exit path, and ignores worktree runs", async () => {
+    // 1. Checkout wall-clock reap: held synchronously across pending settleSession AND runScript, released after completion.
+    const history1 = new RoutineRunHistory(path.join(dir, "routine-runs-co-reap.json"));
+    history1.record(row("run-co-1", "clock"));
+    let resolveSettle!: (ok: boolean) => void;
+    const settlePromise = new Promise<boolean>((r) => {
+      resolveSettle = r;
+    });
+    let resolvePost!: (res: RoutineScriptResult) => void;
+    const postPromise = new Promise<RoutineScriptResult>((r) => {
+      resolvePost = r;
+    });
+    const lm1 = new RoutineLifecycleManager({
+      history: history1,
+      isEnabled: () => true,
+      isRoutineTab: (t) => t === TAB,
+      inRun: () => true,
+      awaitingHumanAnswer: () => false,
+      isViewed: () => false,
+      openDialogIds: () => [],
+      settleSession: () => settlePromise,
+      rpcSend: () => {},
+      runScript: () => postPromise,
+      runDirectory: () => "/proj-checkout",
+      publish: () => {},
+      now: () => Date.now(),
+    });
+    lm1.trackStart(TAB, "run-co-1", "clock", T0, {
+      scripts: { pre: "", post: "echo done" },
+      routineId: ROUTINE_ID,
+      routineName: "Checkout post",
+      projectCwd: "/proj-checkout",
+      workspace: "checkout",
+      wallClockMs: 60_000,
+      notifications: { ...DEFAULT_ROUTINE_NOTIFICATIONS },
+    });
+    expect(lm1.postRunningCheckoutProjects()).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    // Synchronously held during pending settleSession (even if child already exited).
+    expect(lm1.postRunningCheckoutProjects()).toEqual(["/proj-checkout"]);
+    resolveSettle(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    // Still held while post script executes.
+    expect(lm1.postRunningCheckoutProjects()).toEqual(["/proj-checkout"]);
+    resolvePost({ kind: "ok" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(lm1.postRunningCheckoutProjects()).toEqual([]);
+
+    // 2. Releases immediately when reap fails (!reaped).
+    const history2 = new RoutineRunHistory(path.join(dir, "routine-runs-co-noreap.json"));
+    history2.record(row("run-co-2", "clock"));
+    const lm2 = new RoutineLifecycleManager({
+      history: history2,
+      isEnabled: () => true,
+      isRoutineTab: (t) => t === TAB,
+      inRun: () => true,
+      awaitingHumanAnswer: () => false,
+      isViewed: () => false,
+      openDialogIds: () => [],
+      settleSession: async () => false,
+      rpcSend: () => {},
+      runScript: async () => ({ kind: "ok" }),
+      runDirectory: () => "/proj-checkout-2",
+      publish: () => {},
+      now: () => Date.now(),
+    });
+    lm2.trackStart(TAB, "run-co-2", "clock", T0, {
+      scripts: { pre: "", post: "echo done" },
+      routineId: ROUTINE_ID,
+      routineName: "Checkout noreap",
+      projectCwd: "/proj-checkout-2",
+      workspace: "checkout",
+      wallClockMs: 60_000,
+      notifications: { ...DEFAULT_ROUTINE_NOTIFICATIONS },
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(lm2.postRunningCheckoutProjects()).toEqual([]);
+
+    // 3. Releases when gate turns off before runPostScript starts, and when runScript throws.
+    const history3 = new RoutineRunHistory(path.join(dir, "routine-runs-co-gate.json"));
+    history3.record(row("run-co-3", "clock"));
+    let enabled = true;
+    const lm3 = new RoutineLifecycleManager({
+      history: history3,
+      isEnabled: () => enabled,
+      isRoutineTab: (t) => t === TAB,
+      inRun: () => false,
+      awaitingHumanAnswer: () => false,
+      isViewed: () => false,
+      openDialogIds: () => [],
+      settleSession: async () => true,
+      rpcSend: () => {},
+      runScript: async () => {
+        throw new Error("boom");
+      },
+      runDirectory: () => "/proj-checkout-3",
+      publish: () => {},
+      now: () => Date.now(),
+    });
+    lm3.trackStart(TAB, "run-co-3", "clock", T0, {
+      scripts: { pre: "", post: "echo done" },
+      routineId: ROUTINE_ID,
+      routineName: "Checkout gate off",
+      projectCwd: "/proj-checkout-3",
+      workspace: "checkout",
+      wallClockMs: 60_000,
+      notifications: { ...DEFAULT_ROUTINE_NOTIFICATIONS },
+    });
+    enabled = false;
+    lm3.onFrame(TAB, { type: "agent_end" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(lm3.postRunningCheckoutProjects()).toEqual([]);
+
+    // 4. Worktree post hooks never enter postRunningCheckoutProjects.
+    const history4 = new RoutineRunHistory(path.join(dir, "routine-runs-wt-post.json"));
+    history4.record(row("run-wt-4", "clock"));
+    let releaseWtPost!: (res: RoutineScriptResult) => void;
+    const lm4 = new RoutineLifecycleManager({
+      history: history4,
+      isEnabled: () => true,
+      isRoutineTab: (t) => t === TAB,
+      inRun: () => false,
+      awaitingHumanAnswer: () => false,
+      isViewed: () => false,
+      openDialogIds: () => [],
+      settleSession: async () => true,
+      rpcSend: () => {},
+      runScript: () =>
+        new Promise<RoutineScriptResult>((r) => {
+          releaseWtPost = r;
+        }),
+      runDirectory: () => "/worktrees/tab-1",
+      publish: () => {},
+      now: () => Date.now(),
+    });
+    lm4.trackStart(TAB, "run-wt-4", "clock", T0, {
+      scripts: { pre: "", post: "echo done" },
+      routineId: ROUTINE_ID,
+      routineName: "Worktree post",
+      projectCwd: "/proj-wt",
+      workspace: "worktree",
+      wallClockMs: 60_000,
+      notifications: { ...DEFAULT_ROUTINE_NOTIFICATIONS },
+    });
+    lm4.onFrame(TAB, { type: "agent_end" });
+    await Promise.resolve();
+    expect(lm4.postRunning(TAB)).toBe(true);
+    expect(lm4.postRunningCheckoutProjects()).toEqual([]);
+    releaseWtPost({ kind: "ok" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(lm4.postRunning(TAB)).toBe(false);
   });
 });

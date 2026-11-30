@@ -2551,6 +2551,7 @@ describe("HostBridge routine authority (ADR-0100, U13, amended)", () => {
       },
     ],
     activeRunTabId: null,
+    activeRunTabIds: [],
     defaultWarnCostUsd: 2,
     defaultMaxCostUsd: 5,
   };
@@ -2775,11 +2776,12 @@ describe("HostBridge routine authority (ADR-0100, U13, amended)", () => {
     await settled();
     const byId = (id: string) => f.sent.find((frame) => frame.id === id);
     expect(byId("l1")).not.toHaveProperty("isError");
-    expect(JSON.parse(resultText(byId("l1")!))).toMatchObject({ machineLabel: "testbox", activeRunTabId: null });
+    expect(JSON.parse(resultText(byId("l1")!))).toMatchObject({ machineLabel: "testbox", activeRunTabId: null, activeRunTabIds: [] });
     const one = JSON.parse(resultText(byId("l2")!));
     expect(one.routine.id).toBe(ROUTINE_ID);
     expect(one.runs).toHaveLength(1);
-    expect(byId("r1")).not.toHaveProperty("isError");
+    expect(one.activeRunTabId).toBeNull();
+    expect(one.activeRunTabIds).toEqual([]);
     expect(resultText(byId("r1")!)).toContain("Deleted routine");
     expect(resultText(byId("r1")!)).toContain("2 surviving session");
     expect(f.received).toContainEqual({ removed: ROUTINE_ID });

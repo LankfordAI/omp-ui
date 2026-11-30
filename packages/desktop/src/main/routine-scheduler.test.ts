@@ -5,18 +5,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ARTIFACT_CAPTURE_TOOL_NAME,
   DEFAULT_ROUTINE_NOTIFICATIONS,
+  ROUTINE_HOST_MAX_CONCURRENT_RUNS,
   ROUTINE_NOTIFY_TOOL_KEY,
   RoutineRunHistory,
   RoutineStore,
   type FleetDispatchRequest,
   type FleetDispatchResult,
   type OwnedSessionRecord,
+  type RoutineArtifactBinding,
   type RoutineCatalogSnapshot,
   type RoutineRecord,
+  type RoutineWorkspace,
   type SessionRoutine,
 } from "@omp-ui/core";
 import {
+  ROUTINE_ARTIFACT_BUSY_REFUSAL,
   ROUTINE_BUSY_REFUSAL,
+  ROUTINE_PROJECT_BUSY_REFUSAL,
   ROUTINE_SCHEDULER_MAX_WAIT_MS,
   ROUTINES_DISABLED_ERROR,
   RoutineScheduler,
@@ -65,13 +70,38 @@ function routine(id: string, overrides: Partial<RoutineRecord> = {}): RoutineRec
   };
 }
 
-function session(tabId: string, routineId: string | null): OwnedSessionRecord {
+function session(
+  tabId: string,
+  routineId: string | null,
+  opts: {
+    projectCwd?: string;
+    workspace?: RoutineWorkspace;
+    launchedAt?: string;
+    artifact?: RoutineArtifactBinding;
+  } = {},
+): OwnedSessionRecord {
+  const projectCwd = opts.projectCwd ?? "/proj";
+  const workspace = opts.workspace ?? "worktree";
   return {
     tabId,
+    projectCwd,
+    worktree:
+      workspace === "worktree"
+        ? { path: `/worktrees/${tabId}`, branch: `wt/${tabId}`, baseBranch: "main" }
+        : null,
+    launchedAt: opts.launchedAt ?? new Date(Date.now()).toISOString(),
     routine:
       routineId === null
         ? null
-        : { id: routineId, name: "r", approvalEntries: {}, deniedBuiltins: [], warnCostUsd: 2, maxCostUsd: 5 },
+        : {
+            id: routineId,
+            name: "r",
+            approvalEntries: {},
+            deniedBuiltins: [],
+            warnCostUsd: 2,
+            maxCostUsd: 5,
+            ...(opts.artifact === undefined ? {} : { artifact: opts.artifact }),
+          },
   } as unknown as OwnedSessionRecord;
 }
 
@@ -85,11 +115,14 @@ interface Harness {
   running: Set<string>;
   awaiting: Set<string>;
   sessions: OwnedSessionRecord[];
-  setDispatch: (fn: () => Promise<FleetDispatchResult>) => void;
+  setDispatch: (fn: (req: FleetDispatchRequest, who: { kind: "routine"; routine: SessionRoutine }) => Promise<FleetDispatchResult>) => void;
+  setPreScript: (fn: (command: string, cwd: string, env: RoutineScriptEnv) => Promise<RoutineScriptResult>) => void;
+  setListCatalog: (fn: (projectCwd: string) => Promise<RoutineCatalogSnapshot>) => void;
   enabled: { value: boolean };
   preRuns: Array<{ command: string; cwd: string; env: RoutineScriptEnv }>;
   preResult: { current: RoutineScriptResult };
   postRunningTabs: Set<string>;
+  postRunningCheckoutProjects: string[];
   notifications: RoutineNotificationPayload[];
   hasProjectFlag: { value: boolean };
   artifactBlocked: { value: string | null };
@@ -112,14 +145,28 @@ function harness(routines: RoutineRecord[]): Harness {
   const preRuns: Harness["preRuns"] = [];
   const preResult = { current: { kind: "ok" } as RoutineScriptResult };
   const postRunningTabs = new Set<string>();
+  const postRunningCheckoutProjects: string[] = [];
   const notifications: RoutineNotificationPayload[] = [];
   const hasProjectFlag = { value: true };
   const artifactBlocked = { value: null as string | null };
-  let dispatchImpl = async (): Promise<FleetDispatchResult> => {
+  let preScriptImpl: (command: string, cwd: string, env: RoutineScriptEnv) => Promise<RoutineScriptResult> = async (
+    command,
+    cwd,
+    env,
+  ) => {
+    preRuns.push({ command, cwd, env });
+    return preResult.current;
+  };
+  let listCatalogImpl: (projectCwd: string) => Promise<RoutineCatalogSnapshot> = async () => CATALOG;
+  let dispatchImpl = async (
+    req: FleetDispatchRequest,
+    _who: { kind: "routine"; routine: SessionRoutine },
+  ): Promise<FleetDispatchResult> => {
     const tabId = `tab-${++nextTab}`;
+    const projectCwd = req.targets.kind === "explicit" ? (req.targets.picks[0]?.projectCwd ?? "/proj") : "/proj";
     return {
       batchId: null,
-      outcomes: [{ dispatchId: "d", machineKey: "local", projectCwd: "/proj", status: "started", tabId, choice: null }],
+      outcomes: [{ dispatchId: "d", machineKey: "local", projectCwd, status: "started", tabId, choice: null }],
     } as unknown as FleetDispatchResult;
   };
   const scheduler = new RoutineScheduler({
@@ -133,26 +180,32 @@ function harness(routines: RoutineRecord[]): Harness {
     isLive: (tabId) => live.has(tabId),
     isTurnRunning: (tabId) => running.has(tabId),
     awaitingHumanAnswer: (tabId) => awaiting.has(tabId),
-    listCatalog: async () => CATALOG,
+    listCatalog: (cwd) => listCatalogImpl(cwd),
     artifactRefreshBlocked: () => artifactBlocked.value,
     dispatch: async (req, who) => {
       dispatches.push({ req, routine: who.routine });
-      const result = await dispatchImpl();
+      const result = await dispatchImpl(req, who);
       const outcome = result.outcomes[0];
       if (outcome?.status === "started") {
         // The spawned run is live, actively turning, and routine-marked.
         live.add(outcome.tabId);
         running.add(outcome.tabId);
-        sessions.push(session(outcome.tabId, who.routine.id));
+        if (!sessions.some((s) => s.tabId === outcome.tabId)) {
+          sessions.push(
+            session(outcome.tabId, who.routine.id, {
+              projectCwd: outcome.projectCwd,
+              workspace: req.workspace ?? "worktree",
+              artifact: who.routine.artifact,
+            }),
+          );
+        }
       }
       return result;
     },
     onRunStarted: (tabId) => started.push(tabId),
-    runScript: async (command, cwd, env) => {
-      preRuns.push({ command, cwd, env });
-      return preResult.current;
-    },
+    runScript: (command, cwd, env) => preScriptImpl(command, cwd, env),
     postRunning: (tabId) => postRunningTabs.has(tabId),
+    postRunningCheckoutProjects: () => postRunningCheckoutProjects,
     notifyRoutine: (payload) => notifications.push(payload),
     publish: () => {},
     now: () => Date.now(),
@@ -170,10 +223,17 @@ function harness(routines: RoutineRecord[]): Harness {
     setDispatch: (fn) => {
       dispatchImpl = fn;
     },
+    setPreScript: (fn) => {
+      preScriptImpl = fn;
+    },
+    setListCatalog: (fn) => {
+      listCatalogImpl = fn;
+    },
     enabled,
     preRuns,
     preResult,
     postRunningTabs,
+    postRunningCheckoutProjects,
     notifications,
     hasProjectFlag,
     artifactBlocked,
@@ -303,22 +363,22 @@ describe("RoutineScheduler clock (U4)", () => {
   });
 });
 
-describe("RoutineScheduler host lane (U5)", () => {
-  it("a second routine's fire skips while routine A actively turns, and proceeds once A parks on a card", async () => {
+describe("RoutineScheduler per-Project lane & host ceiling (U5, #1450)", () => {
+  it("serializes same-Project routines with project-lane-busy, and a parked worktree releases the Project lane", async () => {
     const h = harness([routine(ID_A, { nextRunAtMs: T0 + 1 }), routine(ID_B, { nextRunAtMs: T0 + 60_000 })]);
     await h.scheduler.runNow(ID_A);
     const tabA = h.started[0]!;
-    // A actively turns: B's fire skips on the host lane.
+    // A actively turns on /proj: B's fire on /proj skips on the Project lane.
     await vi.advanceTimersByTimeAsync(60_000);
     h.scheduler.sync();
     await flush();
     expect(h.dispatches).toHaveLength(1);
     const skipB = h.history.list().find((r) => r.routineId === ID_B)!;
-    expect(skipB).toMatchObject({ outcome: "skipped", reasonCode: "host-lane-busy" });
+    expect(skipB).toMatchObject({ outcome: "skipped", reasonCode: "project-lane-busy" });
 
-    // A parks on an Approval card: omp raises it mid-turn, so the turn latch
-    // stays set (observed live in the S6 smoke). The host lane is released
-    // anyway; A's own latch still holds.
+    // A (worktree) parks on an Approval card: omp raises it mid-turn, so the turn latch
+    // stays set (observed live in the S6 smoke). A parked worktree releases both the
+    // Project lane and its host slot; A's own overlap latch still holds.
     h.awaiting.add(tabA);
     h.store.replaceScheduleState(ID_B, { nextRunAtMs: Date.now() });
     h.store.replaceScheduleState(ID_A, { nextRunAtMs: Date.now() });
@@ -330,18 +390,29 @@ describe("RoutineScheduler host lane (U5)", () => {
     h.scheduler.dispose();
   });
 
-  it("busy Run now refuses inline with the exact string, spawns nothing, and adds no notice or row", async () => {
+  it("same-Project busy Run now refuses inline with ROUTINE_PROJECT_BUSY_REFUSAL, spawns nothing, and adds no notice or row", async () => {
     const h = harness([routine(ID_A, { nextRunAtMs: T0 + 3_600_000 }), routine(ID_B, { nextRunAtMs: T0 + 3_600_000 })]);
     await h.scheduler.runNow(ID_A);
     const rowsBefore = h.history.list().length;
-    await expect(h.scheduler.runNow(ID_B)).rejects.toThrow(ROUTINE_BUSY_REFUSAL);
+    await expect(h.scheduler.runNow(ID_B)).rejects.toThrow(ROUTINE_PROJECT_BUSY_REFUSAL);
     expect(h.dispatches).toHaveLength(1);
     expect(h.history.list()).toHaveLength(rowsBefore);
     expect(h.store.get(ID_B)!.notices).toEqual([]);
     h.scheduler.dispose();
   });
 
-  it("a run in its settle-grace window (inRun false) blocks neither lane", async () => {
+  it("normalizes trailing-slash Project path variants onto the same Project lane", async () => {
+    const h = harness([
+      routine(ID_A, { nextRunAtMs: T0 + 3_600_000, destination: { projectCwd: "/proj/", workspace: "worktree" } }),
+      routine(ID_B, { nextRunAtMs: T0 + 3_600_000, destination: { projectCwd: "/proj", workspace: "worktree" } }),
+    ]);
+    await h.scheduler.runNow(ID_A);
+    await expect(h.scheduler.runNow(ID_B)).rejects.toThrow(ROUTINE_PROJECT_BUSY_REFUSAL);
+    expect(h.dispatches).toHaveLength(1);
+    h.scheduler.dispose();
+  });
+
+  it("a run in its settle-grace window (inRun false) blocks neither its own latch nor its Project lane", async () => {
     const h = harness([routine(ID_A, { nextRunAtMs: T0 + 3_600_000 }), routine(ID_B, { nextRunAtMs: T0 + 3_600_000 })]);
     await h.scheduler.runNow(ID_A);
     const tabA = h.started[0]!;
@@ -349,9 +420,8 @@ describe("RoutineScheduler host lane (U5)", () => {
     h.running.delete(tabA);
     h.history.updateByTabId(tabA, { outcome: "on-time" });
     await h.scheduler.runNow(ID_B);
-    await h.scheduler.runNow(ID_A).catch(() => undefined);
+    await expect(h.scheduler.runNow(ID_A)).rejects.toThrow(ROUTINE_PROJECT_BUSY_REFUSAL);
     expect(h.dispatches.map((d) => d.routine.id)).toEqual([ID_A, ID_B]);
-    // A's second Run now refused only on the host lane (B is turning), not its own latch.
     h.running.clear();
     h.history.updateByTabId(h.started[1]!, { outcome: "on-time" });
     await h.scheduler.runNow(ID_A);
@@ -359,14 +429,262 @@ describe("RoutineScheduler host lane (U5)", () => {
     h.scheduler.dispose();
   });
 
-  it("a dispatched run before omp's first agent_start still holds both lanes", async () => {
+  it("a dispatched run before omp's first agent_start still holds its overlap and Project lanes", async () => {
     const h = harness([routine(ID_A, { nextRunAtMs: T0 + 3_600_000 }), routine(ID_B, { nextRunAtMs: T0 + 3_600_000 })]);
     await h.scheduler.runNow(ID_A);
     // The spawn answered, but the child has not announced its turn yet.
     h.running.clear();
     await expect(h.scheduler.runNow(ID_A)).rejects.toThrow("Previous run is still open");
-    await expect(h.scheduler.runNow(ID_B)).rejects.toThrow(ROUTINE_BUSY_REFUSAL);
+    await expect(h.scheduler.runNow(ID_B)).rejects.toThrow(ROUTINE_PROJECT_BUSY_REFUSAL);
     expect(h.dispatches).toHaveLength(1);
+    h.scheduler.dispose();
+  });
+
+  it("dispatches distinct Projects concurrently up to ROUTINE_HOST_MAX_CONCURRENT_RUNS and blocks beyond ceiling", async () => {
+    const count = ROUTINE_HOST_MAX_CONCURRENT_RUNS + 1;
+    const ids = Array.from({ length: count }, (_, i) => `${String(i + 1).padStart(2, "0")}${"P".repeat(20)}`);
+    const recs = ids.map((id, i) =>
+      routine(id, {
+        nextRunAtMs: T0,
+        destination: { projectCwd: `/proj-${i + 1}`, workspace: "worktree" },
+      }),
+    );
+    const h = harness(recs);
+    // Same-minute burst in one sync() tick: first ceiling Projects dispatch concurrently; ceiling+1 skips.
+    h.scheduler.sync();
+    await flush();
+    expect(h.dispatches.map((d) => d.routine.id)).toEqual(ids.slice(0, ROUTINE_HOST_MAX_CONCURRENT_RUNS));
+    const overflowRow = h.history.list().find((r) => r.routineId === ids[ROUTINE_HOST_MAX_CONCURRENT_RUNS])!;
+    expect(overflowRow).toMatchObject({ outcome: "skipped", reasonCode: "host-lane-busy" });
+    expect(h.scheduler.activeRunTabIds()).toHaveLength(ROUTINE_HOST_MAX_CONCURRENT_RUNS);
+    expect(h.scheduler.activeRunTabId()).toBe(h.scheduler.activeRunTabIds()[0]);
+
+    // Manual Run now on the overflow Project refuses inline with ROUTINE_BUSY_REFUSAL.
+    await expect(h.scheduler.runNow(ids[ROUTINE_HOST_MAX_CONCURRENT_RUNS]!)).rejects.toThrow(ROUTINE_BUSY_REFUSAL);
+    h.scheduler.dispose();
+  });
+
+  it("allows Project B to fire while Project A is blocked in async scripts.pre or listCatalog", async () => {
+    let releasePre!: () => void;
+    const preGate = new Promise<void>((r) => {
+      releasePre = r;
+    });
+    let releaseCatalog!: () => void;
+    const catalogGate = new Promise<void>((r) => {
+      releaseCatalog = r;
+    });
+    const ID_C = "CCCCCCCCCCCCCCCCCCCCCC";
+    const h = harness([
+      routine(ID_A, {
+        nextRunAtMs: T0 + 3_600_000,
+        destination: { projectCwd: "/proj-a", workspace: "worktree" },
+        scripts: { pre: "slow-pre", post: "" },
+      }),
+      routine(ID_B, {
+        nextRunAtMs: T0 + 3_600_000,
+        destination: { projectCwd: "/proj-b", workspace: "worktree" },
+      }),
+      routine(ID_C, {
+        nextRunAtMs: T0 + 3_600_000,
+        destination: { projectCwd: "/proj-a", workspace: "worktree" },
+      }),
+    ]);
+    h.setPreScript(async (command, cwd, env) => {
+      h.preRuns.push({ command, cwd, env });
+      await preGate;
+      return { kind: "ok" };
+    });
+    h.setListCatalog(async (cwd) => {
+      if (cwd === "/proj-a") await catalogGate;
+      return CATALOG;
+    });
+
+    const runA = h.scheduler.runNow(ID_A);
+    // While A awaits scripts.pre, same-Project C is blocked, but distinct Project B succeeds immediately.
+    await expect(h.scheduler.runNow(ID_C)).rejects.toThrow(ROUTINE_PROJECT_BUSY_REFUSAL);
+    await h.scheduler.runNow(ID_B);
+    expect(h.dispatches.map((d) => d.routine.id)).toEqual([ID_B]);
+
+    // Release pre -> A now awaits listCatalog; C is still blocked on Project A's lane.
+    releasePre();
+    await flush();
+    await expect(h.scheduler.runNow(ID_C)).rejects.toThrow(ROUTINE_PROJECT_BUSY_REFUSAL);
+
+    releaseCatalog();
+    await runA;
+    expect(h.dispatches.map((d) => d.routine.id)).toEqual([ID_B, ID_A]);
+    h.scheduler.dispose();
+  });
+
+  it("a parked checkout run blocks both checkout and worktree fires in its Project while freeing its host slot for other Projects", async () => {
+    const ids = Array.from({ length: ROUTINE_HOST_MAX_CONCURRENT_RUNS + 2 }, (_, i) => `${String(i + 1).padStart(2, "0")}${"Q".repeat(20)}`);
+    const h = harness([
+      routine(ids[0]!, { nextRunAtMs: T0 + 3_600_000, destination: { projectCwd: "/proj-1", workspace: "checkout" } }),
+      routine(ids[1]!, { nextRunAtMs: T0 + 3_600_000, destination: { projectCwd: "/proj-1", workspace: "worktree" } }),
+      routine(ids[2]!, { nextRunAtMs: T0 + 3_600_000, destination: { projectCwd: "/proj-1", workspace: "checkout" } }),
+      ...ids.slice(3).map((id, i) =>
+        routine(id, { nextRunAtMs: T0 + 3_600_000, destination: { projectCwd: `/proj-other-${i}`, workspace: "worktree" } }),
+      ),
+    ]);
+    await h.scheduler.runNow(ids[0]!);
+    const tabCheckout = h.started[0]!;
+    h.awaiting.add(tabCheckout);
+
+    // Both worktree and checkout routines on /proj-1 are blocked while the checkout run is parked.
+    await expect(h.scheduler.runNow(ids[1]!)).rejects.toThrow(ROUTINE_PROJECT_BUSY_REFUSAL);
+    await expect(h.scheduler.runNow(ids[2]!)).rejects.toThrow(ROUTINE_PROJECT_BUSY_REFUSAL);
+
+    // Meanwhile, its host slot was released, so other Projects can fill all ROUTINE_HOST_MAX_CONCURRENT_RUNS slots.
+    for (const id of ids.slice(3)) {
+      await h.scheduler.runNow(id);
+    }
+    expect(h.scheduler.activeRunTabIds()).toHaveLength(ids.slice(3).length);
+    h.scheduler.dispose();
+  });
+
+  it("checkout scripts.post holds its Project lane even when non-live; worktree scripts.post releases its Project lane even if record.worktree is null", async () => {
+    const ID_C = "CCCCCCCCCCCCCCCCCCCCCC";
+    const ID_D = "DDDDDDDDDDDDDDDDDDDDDD";
+    const h = harness([
+      routine(ID_A, { nextRunAtMs: T0 + 3_600_000, destination: { projectCwd: "/proj-co", workspace: "checkout" } }),
+      routine(ID_B, { nextRunAtMs: T0 + 3_600_000, destination: { projectCwd: "/proj-co", workspace: "worktree" } }),
+      routine(ID_C, { nextRunAtMs: T0 + 3_600_000, destination: { projectCwd: "/proj-wt", workspace: "worktree" } }),
+      routine(ID_D, { nextRunAtMs: T0 + 3_600_000, destination: { projectCwd: "/proj-wt", workspace: "worktree" } }),
+    ]);
+    // Checkout run A exited (reaped during reapThenPost) while its checkout post hook is claimed/running.
+    await h.scheduler.runNow(ID_A);
+    const tabA = h.started[0]!;
+    h.live.delete(tabA);
+    h.running.delete(tabA);
+    h.history.updateByTabId(tabA, { outcome: "failed", reasonCode: "wall-clock" });
+    h.postRunningTabs.add(tabA);
+    h.postRunningCheckoutProjects.push("/proj-co");
+    await expect(h.scheduler.runNow(ID_B)).rejects.toThrow(ROUTINE_PROJECT_BUSY_REFUSAL);
+
+    // Once checkout post finishes, B can run.
+    h.postRunningTabs.delete(tabA);
+    h.postRunningCheckoutProjects.length = 0;
+    await h.scheduler.runNow(ID_B);
+
+    // Worktree run C finalized and its worktree was reclaimed (record.worktree cleared to null), while its post hook runs.
+    await h.scheduler.runNow(ID_C);
+    const tabC = h.started[2]!;
+    h.live.delete(tabC);
+    h.running.delete(tabC);
+    h.history.updateByTabId(tabC, { outcome: "on-time" });
+    (h.sessions.find((s) => s.tabId === tabC)! as unknown as { worktree: null }).worktree = null;
+    h.postRunningTabs.add(tabC);
+    // Because postRunningCheckoutProjects does not include /proj-wt, D fires immediately while C's own overlap still holds.
+    await expect(h.scheduler.runNow(ID_C)).rejects.toThrow("Previous run is still open");
+    await h.scheduler.runNow(ID_D);
+    expect(h.dispatches.map((d) => d.routine.id)).toEqual([ID_A, ID_B, ID_C, ID_D]);
+    h.scheduler.dispose();
+  });
+
+  it("enforces per-artifactId guard across distinct Projects during in-flight, active turn, and parked Approval card", async () => {
+    const artId = "11111111-1111-4111-8111-111111111111";
+    const binding: RoutineArtifactBinding = { artifactId: artId, datasetIds: ["d1"], autoApply: false };
+    let releaseCatalog!: () => void;
+    const catalogGate = new Promise<void>((r) => {
+      releaseCatalog = r;
+    });
+    const h = harness([
+      routine(ID_A, {
+        nextRunAtMs: T0 + 3_600_000,
+        destination: { projectCwd: "/proj-1", workspace: "worktree" },
+        artifact: binding,
+      }),
+      routine(ID_B, {
+        nextRunAtMs: T0 + 60_000,
+        destination: { projectCwd: "/proj-2", workspace: "worktree" },
+        artifact: binding,
+      }),
+    ]);
+    h.setListCatalog(async (cwd) => {
+      if (cwd === "/proj-1") await catalogGate;
+      return CATALOG;
+    });
+
+    // 1. In-flight pre-spawn reservation holds artifact guard.
+    const runA = h.scheduler.runNow(ID_A);
+    await expect(h.scheduler.runNow(ID_B)).rejects.toThrow(ROUTINE_ARTIFACT_BUSY_REFUSAL);
+
+    // 2. Active turn holds artifact guard.
+    releaseCatalog();
+    await runA;
+    const tabA = h.started[0]!;
+    await expect(h.scheduler.runNow(ID_B)).rejects.toThrow(ROUTINE_ARTIFACT_BUSY_REFUSAL);
+
+    // 3. Parked Approval card still holds artifact guard (scheduled fire skips with artifact-busy).
+    h.awaiting.add(tabA);
+    await vi.advanceTimersByTimeAsync(60_000);
+    h.scheduler.sync();
+    await flush();
+    const skipB = h.history.list().find((r) => r.routineId === ID_B)!;
+    expect(skipB).toMatchObject({ outcome: "skipped", reasonCode: "artifact-busy" });
+
+    // 4. Finalized (settle grace) releases artifact guard.
+    h.awaiting.delete(tabA);
+    h.running.delete(tabA);
+    h.history.updateByTabId(tabA, { outcome: "on-time" });
+    await h.scheduler.runNow(ID_B);
+    expect(h.dispatches.map((d) => d.routine.id)).toEqual([ID_A, ID_B]);
+    h.scheduler.dispose();
+  });
+
+  it("keeps activeRunTabIds ordered oldest-first and does not double-count a live session that starts before dispatch resolves", async () => {
+    const count = ROUTINE_HOST_MAX_CONCURRENT_RUNS;
+    const ids = Array.from({ length: count }, (_, i) => `${String(i + 1).padStart(2, "0")}${"O".repeat(20)}`);
+    let releaseFirstDispatch!: () => void;
+    const firstDispatchGate = new Promise<void>((r) => {
+      releaseFirstDispatch = r;
+    });
+    const h = harness(
+      ids.map((id, i) =>
+        routine(id, {
+          nextRunAtMs: T0 + 3_600_000,
+          destination: { projectCwd: `/proj-o-${i + 1}`, workspace: "worktree" },
+        }),
+      ),
+    );
+
+    let call = 0;
+    h.setDispatch(async (req, who) => {
+      call += 1;
+      const tabId = `tab-ord-${call}`;
+      const projectCwd = req.targets.kind === "explicit" ? (req.targets.picks[0]?.projectCwd ?? "/proj") : "/proj";
+      if (call === 1) {
+        // Simulate SessionManager.spawn inserting the live turning session BEFORE dispatch() resolves.
+        h.live.add(tabId);
+        h.running.add(tabId);
+        h.sessions.push(
+          session(tabId, who.routine.id, {
+            projectCwd,
+            workspace: "worktree",
+            launchedAt: new Date(Date.now()).toISOString(),
+          }),
+        );
+        await firstDispatchGate;
+      }
+      return {
+        batchId: null,
+        outcomes: [{ dispatchId: "d", machineKey: "local", projectCwd, status: "started", tabId, choice: null }],
+      } as unknown as FleetDispatchResult;
+    });
+
+    const p1 = h.scheduler.runNow(ids[0]!);
+    await flush();
+    // While p1 is both inFlight AND already present in live sessions, the remaining ceiling-1 Projects still fit (no double count).
+    for (let i = 1; i < count; i += 1) {
+      vi.advanceTimersByTime(1_000);
+      await h.scheduler.runNow(ids[i]!);
+    }
+    releaseFirstDispatch();
+    await p1;
+
+    // Oldest fired run stays first in activeRunTabIds() and matches activeRunTabId().
+    expect(h.scheduler.activeRunTabIds()).toEqual(Array.from({ length: count }, (_, i) => `tab-ord-${i + 1}`));
+    expect(h.scheduler.activeRunTabId()).toBe("tab-ord-1");
     h.scheduler.dispose();
   });
 });
