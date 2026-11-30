@@ -115,6 +115,7 @@ export type {
   UiStore,
 } from "./store/types";
 export {
+  effectivePlanEnabled,
   findInstance,
   findOwner,
   findRecord,
@@ -213,6 +214,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
     // Deferred: the sessionParams slice is built below this one; boot
     // happens long after module wiring, so the late binding is safe (#555).
     reconcilePendingDialogs: (state) => sessionParams.reconcilePendingDialogs(state),
+    reconcileBridgeAvailability: (state) => reconcileBridgeAvailability(state),
   });
   const sessionParams = createSessionParamsSlice(set, get, m, {
     concern: concernWatcher,
@@ -465,6 +467,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
     syncBackdropMotion(state);
     reconcilePlanGates(state);
     reconcileBridgeAvailability(state);
+    rpcCommandSlice.reconcilePlan(state);
     // A deleted session — or any Routine run (ADR-0100, #1465) — holds no
     // unread mark (issue #1037): the registry is the truth, and only local
     // non-routine rows ever retain marks. Pruning Routine runs here also clears

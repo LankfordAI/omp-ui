@@ -56,7 +56,7 @@ import {
   type StoreMachinery,
   type Watchers,
 } from "./shared";
-import { disposeTabRuntime } from "./rpc-command";
+import { disposeTabRuntime, forgetPlanOwner } from "./rpc-command";
 import { bulkFailureNotice, failureMessage, type BulkFailure } from "./bulk-failures";
 import { liveVoiceGeneration } from "./live-switch";
 import { findInstance, findOwner, findRecord, findWorktreeAt, focusOn, getNavigationGeneration, liveForksOf } from "./view";
@@ -394,6 +394,7 @@ export function createLifecycleSlice(
   const dropTabs = (gone: readonly string[], reason: string): void => {
     for (const id of gone) {
       disposeTabRuntime(id, reason, deps, m);
+      forgetPlanOwner(id);
     }
     set((s) => {
       const rpc = { ...s.rpc };

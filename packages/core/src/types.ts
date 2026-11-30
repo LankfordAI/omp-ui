@@ -3,6 +3,7 @@
 import type { BrowserPaneAgentState } from "./browser-pane";
 import type { DevicePaneState } from "./device-pane";
 import type { RpcFrame } from "./rpc/codec";
+import type { PlanStatus } from "./plan";
 import type { GoalState } from "./goal";
 import type { VibeSnapshot } from "./vibe";
 import type { AutoresearchSnapshot } from "./autoresearch";
@@ -779,6 +780,12 @@ export interface SessionSummary extends OwnedSessionRecord {
   live: LiveState;
   pendingPlan: PendingPlan | null;
   planSettle: PlanSettle | null;
+  /**
+   * The live session's plan status as its plan extension last published it
+   * (issue #1457). Ephemeral runtime state like `goal`: never persisted,
+   * absent when dormant or from an older remote host.
+   */
+  plan?: PlanStatus;
   /** Per-process bridge installation; absent for terminal, dormant, and older remote hosts. */
   bridgeAvailability?: {
     plan: boolean;

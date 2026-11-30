@@ -779,6 +779,30 @@ export function isChatTab(state: BackendState | null, tabId: string): boolean {
 }
 
 /**
+ * Effective Plan mode for a native (`rpc-ui`) tab.
+ * Prefers the live published `PlanStatus` when present; returns `false` while
+ * the tab is `"starting"` with no live status yet (ADR-0007 replacement window);
+ * otherwise falls back at read time to the owning record's `agentMode` when the
+ * plan bridge is not marked unavailable.
+ */
+export function effectivePlanEnabled(
+  state: Pick<UiStore, "rpc" | "state">,
+  tabId: string,
+): boolean {
+  const tab = state.rpc[tabId];
+  if (tab?.plan != null) return tab.plan.enabled;
+  if (tab?.status === "starting") return false;
+  const rec = findRecord(state.state, tabId);
+  return (
+    rec !== undefined &&
+    rec.mode === "rpc-ui" &&
+    !rec.chat &&
+    rec.bridgeAvailability?.plan !== false &&
+    rec.agentMode === "plan"
+  );
+}
+
+/**
  * The session record for a tab together with the instance that owns it
  * (null = local). Search order is local, then remote instances in state
  * order; a tabId duplicated across instances resolves to the first.

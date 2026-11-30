@@ -81,6 +81,10 @@ export interface PlanStatus {
    * degrades the toggle to disabled instead of half-working.
    */
   unavailable?: string;
+  /** Per-process identity minted by the plan extension; absent on unrevisioned hosts. */
+  processKey?: string;
+  /** Strictly increasing revision within `processKey`; absent on unrevisioned hosts. */
+  revision?: number;
 }
 
 /** Payload encoded after {@link PLAN_REVIEW_SENTINEL} on the approval select. */
@@ -111,12 +115,21 @@ export interface PlanReviewRequest {
 export function parsePlanStatus(text: string | undefined): PlanStatus | null {
   const record = parseObject(text);
   if (!record) return null;
+  const hasRevision =
+    typeof record.processKey === "string" &&
+    record.processKey !== "" &&
+    typeof record.revision === "number" &&
+    Number.isSafeInteger(record.revision) &&
+    record.revision >= 0;
   return {
     enabled: record.enabled === true,
     planFilePath: typeof record.planFilePath === "string" ? record.planFilePath : null,
     planAbsPath: typeof record.planAbsPath === "string" ? record.planAbsPath : null,
     approved: record.approved === true,
     unavailable: typeof record.unavailable === "string" ? record.unavailable : undefined,
+    ...(hasRevision
+      ? { processKey: record.processKey as string, revision: record.revision as number }
+      : {}),
   };
 }
 

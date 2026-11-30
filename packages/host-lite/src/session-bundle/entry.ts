@@ -589,6 +589,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     const forkSourceTabId =
       sourceTabId !== undefined && sourceTabId !== record.tabId ? sourceTabId : null;
     const gate = manager.planGate(record.tabId);
+    const plan = manager.planStatus(record.tabId);
     const goal = manager.goalState(record.tabId);
     const vibe = manager.vibeSnapshot(record.tabId);
     const autoresearch = manager.autoresearchSnapshot(record.tabId);
@@ -602,6 +603,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       spend,
       pendingPlan: gate?.pending ?? null,
       planSettle: gate?.settle ?? null,
+      ...(plan === undefined ? {} : { plan }),
       ...(bridgeAvailability === undefined ? {} : { bridgeAvailability }),
       streamStalled,
       turnRunning,

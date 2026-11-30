@@ -1,7 +1,7 @@
 import { goalOwnsSession } from "@omp-ui/core/goal";
 import type { AgentMode } from "@omp-ui/core/types";
 import { cn } from "../lib/cn";
-import { useStore } from "../store";
+import { effectivePlanEnabled, findRecord, useStore } from "../store";
 import { ChoiceCapsule } from "./ui";
 
 export const MODE_LABEL: Record<AgentMode, string> = { build: "Build", plan: "Plan" };
@@ -20,12 +20,15 @@ export function BuildPlanControl({
   className?: string;
 }) {
   const plan = useStore((s) => s.rpc[tabId]?.plan);
+  const planEnabled = useStore((s) => effectivePlanEnabled(s, tabId));
+  const record = useStore((s) => findRecord(s.state, tabId));
   const goal = useStore((s) => s.rpc[tabId]?.goal);
   const vibe = useStore((s) => s.rpc[tabId]?.vibe);
   const setPlanMode = useStore((s) => s.setPlanMode);
   const defaultAgentMode = useStore((s) => s.state?.defaultAgentMode ?? "plan");
-  const planEnabled = plan?.enabled ?? false;
-  const unavailable = plan?.unavailable;
+  const unavailable =
+    plan?.unavailable ?? (record?.bridgeAvailability?.plan === false ? "bridge-unavailable" : undefined);
+  const bridgeUnavailable = unavailable !== undefined;
   // A goal the session still owns — paused or budget-limited included — blocks
   // plan entry; only a complete one releases it. UI half of a decision whose
   // authority lives in omp (it refuses goal create/resume in plan mode) and in
@@ -38,7 +41,14 @@ export function BuildPlanControl({
   const sheet = layout === "sheet";
 
   const select = (target: boolean) => {
-    if (target !== planEnabled) void setPlanMode(tabId, target);
+    if (!bridgeUnavailable) {
+      if (
+        target !== planEnabled ||
+        (record?.agentMode !== undefined && (record.agentMode === "plan") !== target)
+      ) {
+        void setPlanMode(tabId, target);
+      }
+    }
     onSelected?.();
   };
 

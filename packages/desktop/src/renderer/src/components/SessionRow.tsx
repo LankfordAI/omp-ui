@@ -373,8 +373,17 @@ export const SessionRow = memo(function SessionRow({
   // A bare `auto` in the row means omp classifies each prompt (issue #1042):
   // the tooltip says so instead of leaving the word to decode itself.
   const thinkingAuto = s.thinkingLevel === "auto";
-  // agentMode records the last rpc-ui incarnation, so a terminal tab never shows it.
-  const planMode = rpc && s.agentMode === "plan";
+  // Live accepted PlanStatus wins over a stale in-flight summary broadcast;
+  // fall back to persisted agentMode when dormant, unmounted, or unavailable.
+  const livePlan = useStore((st) =>
+    s.live === "live" && rpc && !s.chat ? st.rpc[s.tabId]?.plan ?? null : null,
+  );
+  const planMode =
+    rpc &&
+    !s.chat &&
+    (livePlan !== null && livePlan.unavailable !== "bridge-unavailable"
+      ? livePlan.enabled
+      : s.bridgeAvailability?.plan !== false && s.agentMode === "plan");
   const impl = source !== null || orphanSource !== null;
 
   // Status indicators, shared by both densities; never in the hover cluster.

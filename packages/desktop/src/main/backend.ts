@@ -4018,6 +4018,7 @@ export class MainBackend {
       if (historyTitle) title = historyTitle;
     }
     const gate = this.sessions.planGate(record.tabId);
+    const plan = this.sessions.planStatus(record.tabId);
     // Ephemeral like the plan gate: omp's runtime in the live child owns goal
     // state, so a session with no live process reports none instead of a
     // remembered one (issue #381, ADR-0046).
@@ -4036,6 +4037,7 @@ export class MainBackend {
       spend,
       pendingPlan: gate?.pending ?? null,
       planSettle: gate?.settle ?? null,
+      ...(plan === undefined ? {} : { plan }),
       ...(bridgeAvailability === undefined ? {} : { bridgeAvailability }),
       streamStalled,
       turnRunning,

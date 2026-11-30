@@ -37,7 +37,7 @@ import {
   StallContinueWatcher,
 } from "../../lib/stall-continue";
 import { noticeItem, type AdvisorNote } from "../../lib/transcript";
-import { findInstance, findOwner, findRecord } from "./view";
+import { effectivePlanEnabled, findInstance, findOwner, findRecord } from "./view";
 import { transcriptPlanCandidates, type TranscriptPlanCandidate } from "../../lib/transcript-plan-source";
 import { peekTabRuntime, respData, type GetState, type SetState, type StoreMachinery, type Watchers } from "./shared";
 import {
@@ -449,12 +449,17 @@ export function createPlanExecutionSlice(
    * construction.
    */
   const ensureBuildMode = async (tabId: string): Promise<void> => {
+    const priorPlan = get().rpc[tabId]?.plan;
+    const staleDisagreed =
+      priorPlan?.enabled === false &&
+      findRecord(get().state, tabId)?.agentMode === "plan";
     const build = (t: RpcTabState | undefined) =>
-      t?.plan == null ||
-      t?.plan.enabled === false ||
-      get().exited[tabId] !== undefined;
+      get().exited[tabId] !== undefined ||
+      (staleDisagreed
+        ? t?.plan?.enabled === false && t.plan !== priorPlan
+        : !effectivePlanEnabled(get(), tabId));
     await m.pollUntil(tabId, build);
-    if (get().rpc[tabId]?.plan?.enabled !== true) return;
+    if (build(get().rpc[tabId])) return;
     // The verdict's in-process exit never surfaced — force it. Fire-and-forget:
     // the extension's status frame releases the wait, and a failed command must
     // not delay or abort dispatch (issue #165).
@@ -549,7 +554,11 @@ export function createPlanExecutionSlice(
         m.appendItem(tabId, noticeItem(COMPACTION_HELD_NOTICE, "warn"));
         return;
       }
-      if (get().rpc[tabId]?.plan?.enabled === true) {
+      const rec = findRecord(get().state, tabId);
+      const needsBuild =
+        effectivePlanEnabled(get(), tabId) ||
+        (rec?.bridgeAvailability?.plan !== false && rec?.agentMode === "plan");
+      if (needsBuild) {
         await ensureBuildMode(tabId);
       }
       const sending = get().sendPrompt(tabId, message, relaunched ? "prompt" : "follow_up");

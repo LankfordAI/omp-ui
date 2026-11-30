@@ -102,7 +102,7 @@ import {
   type Watchers,
 } from "./shared";
 import { rpcCommandMachinery } from "./rpc-command";
-import { findInstance, findOwner, findRecord, isChatTab, sessionCwd } from "./view";
+import { effectivePlanEnabled, findInstance, findOwner, findRecord, isChatTab, sessionCwd } from "./view";
 import type { SessionCommand } from "@omp-ui/core/session-command";
 import {
   appendLiveRecap,
@@ -2477,6 +2477,12 @@ export function createSessionParamsSlice(
 
   const setPlanMode = async (tabId: string, enabled: boolean): Promise<void> => {
     if (!m.acceptsCommands(tabId)) return;
+    if (
+      get().rpc[tabId]?.plan?.unavailable !== undefined ||
+      findRecord(get().state, tabId)?.bridgeAvailability?.plan === false
+    ) {
+      return;
+    }
     // The extension owns the state; the UI never assumes the toggle took —
     // it re-renders when the extension publishes its status frame.
     // The format rides the `on` command, so the extension — not a later
@@ -2719,7 +2725,7 @@ export function createSessionParamsSlice(
     const before = get().rpc[tabId]?.goal ?? null;
 
     if (intent.kind === "guided") {
-      if (get().rpc[tabId]?.plan?.enabled === true) {
+      if (effectivePlanEnabled(get(), tabId)) {
         fail("Exit plan mode before starting a goal.");
         return;
       }

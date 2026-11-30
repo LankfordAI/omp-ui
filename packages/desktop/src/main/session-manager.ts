@@ -89,6 +89,7 @@ import {
   type CapabilitySnapshot,
   planMessage,
   planHandoffDescendants,
+  type PlanStatus,
   type BrowserPaneClearDataResult,
   type BrowserPaneDiagnostics,
   type BrowserPaneEnsureResult,
@@ -230,7 +231,7 @@ import { IssueBridge } from "./issue-bridge";
 import type { ArtifactService } from "./artifact-service";
 import { ArtifactHostTools } from "./artifact-host-tools";
 import { parseArtifactPromptReferences } from "@omp-ui/core/artifact-references";
-import { PlanGateTracker, type PlanGate } from "./plan-gate-tracker";
+import { isPlanStatusFrame, PlanGateTracker, type PlanGate } from "./plan-gate-tracker";
 import { ProjectRequestGate } from "./project-request-gate";
 import { CardRequestGate } from "./card-request-gate";
 import type { FleetGrantRaiseRequests } from "./fleet-grant-raise";
@@ -2996,6 +2997,12 @@ export class SessionManager {
 
   /** The observer fan-out + client broadcast tail of `onFrame` (§5.3). */
   private deliverFrame(tabId: string, frame: RpcFrame, entry: LiveEntry): void {
+    if (
+      isPlanStatusFrame(frame) &&
+      (this.live.get(tabId) !== entry || !this.planGates.acceptsPlanFrame(tabId, frame))
+    ) {
+      return;
+    }
     if (entry.kind === "rpc-ui") {
       const observed = observedFrameModel(frame);
       if (observed !== null) entry.activeModel = observed;
@@ -3798,6 +3805,10 @@ export class SessionManager {
 
   planGate(tabId: string): PlanGate | undefined {
     return this.planGates.gate(tabId);
+  }
+
+  planStatus(tabId: string): PlanStatus | undefined {
+    return this.planGates.status(tabId);
   }
 
   /** Stops tracking an interrupted plan (ADR-0033). */

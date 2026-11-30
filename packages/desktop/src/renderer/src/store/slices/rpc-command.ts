@@ -3,6 +3,7 @@ import { sessionCommandIsOffChain, type SessionCommand } from "@omp-ui/core/sess
 // timeout, history backfill, and the auto-titling dispatch that delegates to
 // omp's own `/rename` with a bounded retry (issue #791).
 import type { BackendState, SessionSummary } from "@omp-ui/core/types";
+import type { PlanStatus } from "@omp-ui/core/plan";
 import type { VibeSnapshot } from "@omp-ui/core/vibe";
 import type { AutoresearchSnapshot } from "@omp-ui/core/autoresearch";
 import type {
@@ -263,10 +264,94 @@ export function acceptAutoresearchSnapshot(
   return true;
 }
 
+interface PlanOwner {
+  current: string | null;
+  highestRevision: number;
+  retired: Set<string>;
+}
+
+const planOwners = new Map<string, PlanOwner>();
+
+/** Clears per-tab plan ownership tracking when a tab leaves the store. */
+export function forgetPlanOwner(tabId: string): void {
+  planOwners.delete(tabId);
+}
+
+function retirePlanProcess(tabId: string, processKey: string | undefined): void {
+  if (processKey === undefined) return;
+  const owner = planOwners.get(tabId) ?? { current: null, highestRevision: -1, retired: new Set() };
+  owner.retired.add(processKey);
+  if (owner.current === processKey) {
+    owner.current = null;
+    owner.highestRevision = -1;
+  }
+  planOwners.set(tabId, owner);
+}
+
+export function acceptPlanStatus(
+  tabId: string,
+  incoming: PlanStatus,
+  get: GetState,
+  m: StoreMachinery,
+  fromFrame: boolean,
+): boolean {
+  const tab = get().rpc[tabId];
+  if (tab === undefined) return false;
+  const retained = tab.plan;
+  if (!fromFrame && retained?.unavailable === "bridge-unavailable") return false;
+
+  const incomingRev =
+    incoming.processKey !== undefined && incoming.revision !== undefined
+      ? { processKey: incoming.processKey, revision: incoming.revision }
+      : null;
+
+  if (incomingRev !== null) {
+    const owner = planOwners.get(tabId) ?? { current: null, highestRevision: -1, retired: new Set() };
+    if (owner.retired.has(incomingRev.processKey)) return false;
+    if (owner.current === incomingRev.processKey) {
+      if (incomingRev.revision < owner.highestRevision) return false;
+      if (incomingRev.revision === owner.highestRevision && retained !== null) {
+        if (!fromFrame) return false;
+      }
+      owner.highestRevision = incomingRev.revision;
+    } else {
+      if (owner.current !== null) owner.retired.add(owner.current);
+      owner.current = incomingRev.processKey;
+      owner.highestRevision = incomingRev.revision;
+    }
+    planOwners.set(tabId, owner);
+  } else if (!fromFrame && retained !== null) {
+    // Unrevisioned summary from an older remote host never overwrites a live frame.
+    return false;
+  }
+
+  // Only skip identical patches for summary hydration. Live frames MUST always
+  // write a fresh object reference so resolveWorktreeMerge (lifecycle.ts:857)
+  // observes rpc.plan !== priorPlan on unrevisioned legacy hosts.
+  if (
+    !fromFrame &&
+    retained !== null &&
+    retained.enabled === incoming.enabled &&
+    retained.planFilePath === incoming.planFilePath &&
+    retained.planAbsPath === incoming.planAbsPath &&
+    retained.approved === incoming.approved &&
+    retained.unavailable === incoming.unavailable &&
+    retained.processKey === incoming.processKey &&
+    retained.revision === incoming.revision
+  ) {
+    return false;
+  }
+
+  m.patchRpc(tabId, { plan: incoming });
+  return true;
+}
+
 export interface RpcCommandDeps extends Watchers {
   reconcilePlanGates(state: BackendState): void;
   /** Aligns dialog queues with main's list after boot (#555). */
   reconcilePendingDialogs(state: BackendState): void;
+  /** Applies bridge-unavailable markers before plan status hydration (#1457). */
+  reconcileBridgeAvailability(state: BackendState): void;
 }
 
 interface PendingCommand {
@@ -511,6 +596,7 @@ export const rpcCommandMachinery = {
       for (const pending of commands.values()) clearTimeout(pending.timer);
     }
     pendingCommands.clear();
+    planOwners.clear();
   },
 };
 
@@ -691,6 +777,8 @@ export function createRpcCommandSlice(
   reconcileAutoresearch(state: BackendState): void;
   /** The vibe twin of `reconcileGoals`, run beside it (issue #683). */
   reconcileVibe(state: BackendState): void;
+  /** Hydrates each live process's published PlanStatus (issue #1457). */
+  reconcilePlan(state: BackendState): void;
 } {
   // The bodies moved from the root closure keep their original names.
   const {
@@ -714,7 +802,7 @@ export function createRpcCommandSlice(
     stallContinueWatcher.reset(tabId);
   };
 
-  const bootRpcTab = async (tabId: string): Promise<void> => {
+  const bootRpcTab = async (tabId: string, opts?: { fromReady?: boolean }): Promise<void> => {
     set((state) => ({ handedOffFor: dropPlanHandoff(state.handedOffFor, tabId) }));
     if (rpcBooting.has(tabId)) return;
     rpcBooting.add(tabId);
@@ -727,6 +815,10 @@ export function createRpcCommandSlice(
       // The ready frame stamps this on the runtime before calling boot (issue
       // #1200); a re-boot's dispose/recreate must not drop it.
       const supportsBashExcludeFromContext = m.runtime(tabId).supportsBashExcludeFromContext;
+      if (opts?.fromReady === true) {
+        retirePlanProcess(tabId, prior?.plan?.processKey);
+        retirePlanProcess(tabId, planOwners.get(tabId)?.current ?? undefined);
+      }
       disposeTabRuntime(tabId, "the session was relaunched", deps, m);
       // Ready can beat the spawn IPC response. The renderer-only owner must
       // exist synchronously before any command can produce another frame.
@@ -766,6 +858,8 @@ export function createRpcCommandSlice(
           },
         }));
       }
+      const initialState = get().state;
+      if (initialState !== null) deps.reconcileBridgeAvailability(initialState);
       // Subscribe first, but do not serialize boot behind this optional bus.
       // The ack field records only what this process has actually accepted.
       const subagentSubscription = get()
@@ -783,11 +877,20 @@ export function createRpcCommandSlice(
       // main process registers it before the child is spawned. get_state has
       // no `configured` field: without the seed it would paint, and
       // applyRpcState would persist, the boot-resolved level.
+      let fetchedState: BackendState | null = null;
       let rec = findRecord(get().state, tabId);
       if (rec === undefined) {
         const fetched = await backend.getState();
+        fetchedState = fetched;
         if (!get().state) set({ state: fetched });
         rec = findRecord(fetched, tabId);
+      } else if (!opts?.fromReady && rec.plan === undefined) {
+        const fetched = await backend.getState().catch(() => null);
+        if (fetched !== null) {
+          fetchedState = fetched;
+          const fetchedRec = findRecord(fetched, tabId);
+          if (fetchedRec?.plan !== undefined) rec = fetchedRec;
+        }
       }
       if (rec?.thinkingLevel === "auto")
         m.patchSession(tabId, { thinkingConfigured: "auto" });
@@ -894,10 +997,29 @@ export function createRpcCommandSlice(
         });
         // Boot reset the tab to fresh state before this ran, so a pending
         // gate on the record hydrates now instead of being clobbered.
-        const bootedState = get().state;
-        if (bootedState !== null) deps.reconcilePlanGates(bootedState);
-        // Same hydration for a question this tab mounted but never received.
-        if (bootedState !== null) deps.reconcilePendingDialogs(bootedState);
+        const bootedState = get().state ?? fetchedState;
+        if (bootedState !== null) {
+          deps.reconcilePlanGates(bootedState);
+          // Same hydration for a question this tab mounted but never received.
+          deps.reconcilePendingDialogs(bootedState);
+          deps.reconcileBridgeAvailability(bootedState);
+          reconcilePlan(bootedState);
+        }
+        if (fetchedState !== null && fetchedState !== bootedState) {
+          deps.reconcileBridgeAvailability(fetchedState);
+          reconcilePlan(fetchedState);
+        }
+        if (
+          !opts?.fromReady &&
+          get().rpc[tabId]?.plan === null &&
+          prior?.plan != null &&
+          prior.plan.unavailable !== "bridge-unavailable" &&
+          prior.plan.processKey !== undefined &&
+          prior.plan.revision !== undefined &&
+          (rec === undefined || rec.live === "live")
+        ) {
+          acceptPlanStatus(tabId, prior.plan, get, m, false);
+        }
         // History is in and the tab is live: notices staged across the
         // relaunch land now, after everything that would have dropped them
         // (issue #334).
@@ -1446,6 +1568,26 @@ export function createRpcCommandSlice(
     }
   };
 
+  /**
+   * Hydrates the plan status each tab's live process reports (issue #1457).
+   * Never fabricates a synthetic `PlanStatus` for older remote hosts — read-time
+   * fallback in `effectivePlanEnabled` handles them without retaining stale
+   * mode across hidden-tab disconnects.
+   */
+  const reconcilePlan = (state: BackendState): void => {
+    for (const [tabId, tab] of Object.entries(get().rpc)) {
+      const rec = findRecord(state, tabId);
+      const plan = rec?.plan;
+      if (plan === undefined) {
+        if (tab.plan !== null && rec?.live !== "live") {
+          m.patchRpc(tabId, { plan: null });
+        }
+        continue;
+      }
+      acceptPlanStatus(tabId, plan, get, m, false);
+    }
+  };
+
   return {
     flagBootStall,
     bootRpcTab,
@@ -1463,5 +1605,6 @@ export function createRpcCommandSlice(
     reconcileGoals,
     reconcileAutoresearch,
     reconcileVibe,
+    reconcilePlan,
   };
 }

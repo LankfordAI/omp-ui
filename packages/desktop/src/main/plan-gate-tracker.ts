@@ -10,6 +10,7 @@ import {
   type AgentMode,
   type PendingPlan,
   type PlanSettle,
+  type PlanStatus,
   type ProposedPlan,
   type Registry,
   type RpcFrame,
@@ -33,18 +34,64 @@ export interface PlanGateTrackerDeps {
   onAgentModeChanged?: (tabId: string, next: AgentMode) => void;
 }
 
+/** True when `frame` is a `setStatus` extension request for `PLAN_STATUS_KEY`. */
+export function isPlanStatusFrame(frame: RpcFrame): boolean {
+  const control = normalizeControlFrame(frame);
+  return (
+    control !== null &&
+    control.kind === "ext_request" &&
+    control.method === "setStatus" &&
+    control.frame.statusKey === PLAN_STATUS_KEY
+  );
+}
+
 /**
  * The live plan-review gates, keyed by tabId (issue #215). In-memory: they
  * die with the process, so a gate can never outlive its agent.
  */
 export class PlanGateTracker implements FrameObserver {
   private readonly gates = new Map<string, PlanGate>();
+  private readonly statuses = new Map<string, PlanStatus>();
+  private readonly owners = new Map<
+    string,
+    { current: string | null; highestRevision: number; retired: Set<string> }
+  >();
 
   constructor(private readonly deps: PlanGateTrackerDeps) {}
 
   /** Read by MainBackend.summarize; undefined when the tab never proposed. */
   gate(tabId: string): PlanGate | undefined {
     return this.gates.get(tabId);
+  }
+
+  /** Read by MainBackend.summarize; undefined when no live status was published. */
+  status(tabId: string): PlanStatus | undefined {
+    return this.statuses.get(tabId);
+  }
+
+  /**
+   * True when `frame` is not a retired or stale `PLAN_STATUS_KEY` `setStatus`
+   * frame. Checked before forwarding so dead-process or regressive frames never
+   * reach renderers.
+   */
+  acceptsPlanFrame(tabId: string, frame: RpcFrame): boolean {
+    const control = normalizeControlFrame(frame);
+    if (control === null || control.kind !== "ext_request") return true;
+    if (control.method !== "setStatus" || control.frame.statusKey !== PLAN_STATUS_KEY) return true;
+    const status = parsePlanStatus(
+      typeof control.frame.statusText === "string" ? control.frame.statusText : undefined,
+    );
+    if (status === null) return true;
+    if (status.processKey !== undefined && status.revision !== undefined) {
+      const owner = this.owners.get(tabId);
+      if (owner !== undefined) {
+        if (owner.retired.has(status.processKey)) return false;
+        if (owner.current === status.processKey && status.revision <= owner.highestRevision) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   /** True while a plan proposal on this tab awaits a verdict. */
@@ -64,10 +111,17 @@ export class PlanGateTracker implements FrameObserver {
   }
 
   onExit(tabId: string): void {
+    const owner = this.owners.get(tabId);
+    if (owner !== undefined && owner.current !== null) {
+      owner.retired.add(owner.current);
+      owner.current = null;
+      owner.highestRevision = -1;
+    }
     this.clear(tabId);
   }
 
   dispose(tabId: string): void {
+    this.owners.delete(tabId);
     this.clear(tabId);
   }
 
@@ -112,7 +166,9 @@ export class PlanGateTracker implements FrameObserver {
   }
 
   private clear(tabId: string): void {
-    if (this.gates.delete(tabId)) void this.deps.broadcast();
+    const clearedGate = this.gates.delete(tabId);
+    const clearedStatus = this.statuses.delete(tabId);
+    if (clearedGate || clearedStatus) void this.deps.broadcast();
   }
 
   /** Records a proposal as its frame passes through the session. */
@@ -154,12 +210,49 @@ export class PlanGateTracker implements FrameObserver {
     if (wire.statusKey !== PLAN_STATUS_KEY) return;
     const status = parsePlanStatus(typeof wire.statusText === "string" ? wire.statusText : undefined);
     if (status === null) return; // malformed payload, never trusted over the record
-    const next: AgentMode = status.enabled ? "plan" : "build";
     const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
-    if (record === undefined || record.agentMode === next) return; // no write, no broadcast
-    this.deps.registry.updateSession(tabId, { agentMode: next });
-    this.deps.onAgentModeChanged?.(tabId, next);
-    void this.deps.broadcast();
+    if (record === undefined) return;
+    if (status.processKey !== undefined && status.revision !== undefined) {
+      const owner = this.owners.get(tabId) ?? {
+        current: null,
+        highestRevision: -1,
+        retired: new Set<string>(),
+      };
+      if (owner.retired.has(status.processKey)) return;
+      if (owner.current === status.processKey) {
+        if (status.revision <= owner.highestRevision) return;
+        owner.highestRevision = status.revision;
+      } else {
+        if (owner.current !== null) owner.retired.add(owner.current);
+        owner.current = status.processKey;
+        owner.highestRevision = status.revision;
+      }
+      this.owners.set(tabId, owner);
+    }
+    const prev = this.statuses.get(tabId);
+    const baseline = prev ?? {
+      enabled: record.agentMode === "plan",
+      planFilePath: null,
+      planAbsPath: null,
+      approved: false,
+      unavailable: undefined,
+    };
+    this.statuses.set(tabId, status);
+    const next: AgentMode = status.enabled ? "plan" : "build";
+    const modeChanged = record.agentMode !== next;
+    if (modeChanged) {
+      this.deps.registry.updateSession(tabId, { agentMode: next });
+      this.deps.onAgentModeChanged?.(tabId, next);
+    }
+    const semanticChanged =
+      baseline.enabled !== status.enabled ||
+      baseline.planFilePath !== status.planFilePath ||
+      baseline.planAbsPath !== status.planAbsPath ||
+      baseline.approved !== status.approved ||
+      baseline.unavailable !== status.unavailable;
+    if (modeChanged || semanticChanged) {
+      void this.deps.broadcast();
+    }
   }
 
   /** Settles the gate when its select answer comes back from any renderer. */

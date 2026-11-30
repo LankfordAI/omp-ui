@@ -48,7 +48,7 @@ import { OVERLAY_INSET, TRAFFIC_LIGHT_INSET } from "./lib/window-controls";
 import { resetTranscriptScale, stepTranscriptScale } from "./lib/text-scale";
 import { useAppViewport, useCompactShell, useDockedSidebar } from "./lib/responsive";
 import { tabTitle } from "./lib/tab-title";
-import { findInstance, findOwner, findRecord, hasAnyRoutinesHost, isChatTab, isHomeView, useStore } from "./store";
+import { effectivePlanEnabled, findInstance, findOwner, findRecord, hasAnyRoutinesHost, isChatTab, isHomeView, useStore } from "./store";
 
 /** The shortcuts the chrome actually registers, spelled out for newcomers in their effective chords. */
 const HINTS: [action: KeybindingActionId, what: string][] = [
@@ -483,10 +483,16 @@ export default function App() {
       e.preventDefault();
       const tab = tabs.find((t) => t.tabId === activeTabId);
       if (tab?.mode !== "rpc-ui") return;
-      if (isChatTab(useStore.getState().state, tab.tabId)) return;
-      const plan = useStore.getState().rpc[tab.tabId]?.plan;
-      if (plan?.unavailable !== undefined) return;
-      void setPlanMode(tab.tabId, !(plan?.enabled ?? false));
+      const s = useStore.getState();
+      if (isChatTab(s.state, tab.tabId)) return;
+      const plan = s.rpc[tab.tabId]?.plan;
+      if (
+        plan?.unavailable !== undefined ||
+        findRecord(s.state, tab.tabId)?.bridgeAvailability?.plan === false
+      ) {
+        return;
+      }
+      void setPlanMode(tab.tabId, !effectivePlanEnabled(s, tab.tabId));
     },
     // Console drawer (issue #33): rpc-ui tabs only — terminal tabs have no console.
     toggleConsole: (e) => {

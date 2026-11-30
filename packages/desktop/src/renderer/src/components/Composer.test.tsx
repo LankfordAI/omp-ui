@@ -1962,6 +1962,74 @@ describe("Composer BuildPlanControl", () => {
     expect(plan.dataset.tip).toBe("Plan mode unavailable: no active omp session");
   });
 
+  it("shows Plan and dispatches setPlanMode(TAB, false) when record is Plan and rpc.plan is null (#1457)", () => {
+    seed("ready");
+    const planState = {
+      ...state,
+      projects: [{
+        ...state.projects[0]!,
+        sessions: [{ ...state.projects[0]!.sessions[0]!, agentMode: "plan" as const }],
+      }],
+    };
+    useStore.setState({ state: planState });
+    renderComposer();
+    expect(optionsTrigger().textContent).toContain("Plan");
+    expect(modeSegment("plan").getAttribute("aria-pressed")).toBe("true");
+    act(() => modeSegment("build").click());
+    expect(setPlanMode).toHaveBeenCalledWith(TAB, false);
+  });
+
+  it("still dispatches setPlanMode(TAB, false) on Build click when stale Build disagrees with Plan record (#1457)", () => {
+    seed("ready");
+    const planState = {
+      ...state,
+      projects: [{
+        ...state.projects[0]!,
+        sessions: [{ ...state.projects[0]!.sessions[0]!, agentMode: "plan" as const }],
+      }],
+    };
+    useStore.setState({
+      state: planState,
+      rpc: {
+        [TAB]: {
+          ...useStore.getState().rpc[TAB]!,
+          plan: { enabled: false, planFilePath: null, planAbsPath: null, approved: false },
+        },
+      },
+    });
+    renderComposer();
+    act(() => modeSegment("build").click());
+    expect(setPlanMode).toHaveBeenCalledWith(TAB, false);
+  });
+
+  it("sends nothing on Plan or Build click when bridgeAvailability.plan is false even if agentMode is plan (#1457)", () => {
+    seed("ready");
+    const unavailableState = {
+      ...state,
+      projects: [{
+        ...state.projects[0]!,
+        sessions: [{
+          ...state.projects[0]!.sessions[0]!,
+          agentMode: "plan" as const,
+          bridgeAvailability: { plan: false, advisorStats: true },
+        }],
+      }],
+    };
+    // With an initialized RPC slot (plan still null)
+    useStore.setState({ state: unavailableState });
+    renderComposer();
+    expect(modeSegment("plan").disabled).toBe(true);
+    act(() => modeSegment("build").click());
+    act(() => modeSegment("plan").click());
+    expect(setPlanMode).not.toHaveBeenCalled();
+
+    // Without an initialized RPC slot
+    act(() => useStore.setState({ rpc: {} }));
+    act(() => modeSegment("build").click());
+    act(() => modeSegment("plan").click());
+    expect(setPlanMode).not.toHaveBeenCalled();
+  });
+
   it("shows one canonical plan row in the palette and runs it", () => {
     seed("ready");
     // omp's TUI-only `plan` and the extension's driver command are both

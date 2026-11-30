@@ -4,7 +4,7 @@ import { projectKey } from "../lib/project-key";
 import { repositoryMembers, type CheckoutEntry } from "../lib/repository-members";
 import { modelFastTier } from "../lib/rpc-types";
 import { thinkingLevelColor } from "../lib/thinking-colors";
-import { findOwner, findRecord, useStore } from "../store";
+import { effectivePlanEnabled, findOwner, findRecord, useStore } from "../store";
 import { AdvisorControl } from "./AdvisorControl";
 import { BranchChip, type BranchChipExternalRequest } from "./BranchChip";
 import { BuildPlanControl } from "./BuildPlanControl";
@@ -57,7 +57,7 @@ export function useComposerOptionsState({
   instanceId,
   offerMachine,
 }: Pick<ComposerOptionsContentProps, "tabId" | "chat" | "projectCwd" | "instanceId" | "offerMachine">) {
-  const planEnabled = useStore((s) => s.rpc[tabId]?.plan?.enabled ?? false);
+  const planEnabled = useStore((s) => effectivePlanEnabled(s, tabId));
   const defaultAgentMode = useStore((s) => s.state?.defaultAgentMode ?? "plan");
   const model = useStore((s) => s.rpc[tabId]?.model ?? null);
   // A held session runs on omp's fallback, which the user never chose (#932).

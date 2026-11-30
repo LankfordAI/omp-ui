@@ -1776,7 +1776,7 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
    */
   renameWorktreeSessionBranch(tabId: string, newName: string): Promise<boolean>;
   cancelDeleteSession(): void;
-  bootRpcTab(tabId: string): Promise<void>;
+  bootRpcTab(tabId: string, opts?: { fromReady?: boolean }): Promise<void>;
   /**
    * Boot-stall watchdog (#892): stamps a boot failure on a tab still stuck in
    * "starting" after the renderer's deadline; no-op once a frame owns it.

@@ -1953,3 +1953,64 @@ describe("exact transcript plan adoption", () => {
     expect(h.selects).toEqual([]);
   });
 });
+
+describe("plan status generation metadata (issue #1457)", () => {
+  it("emits a stable per-process processKey and strictly increasing revision across Plan/Build transitions", async () => {
+    const factoryA = await loadExtension();
+    const factoryB = await loadExtension();
+
+    const runSequence = async (factory: ExtensionFactory) => {
+      const published: PlanStatus[] = [];
+      const commands = new Map<string, (args: string, ctx: { ui: PlanUi }) => Promise<void>>();
+      class FakeSession {
+        private state: { enabled?: boolean; planFilePath?: string } | undefined;
+        private ref = "";
+        sessionManager = {
+          appendModeChange: () => {},
+          getSessionId: () => "sess-rev",
+        };
+        async prompt(): Promise<void> {}
+        getPlanModeState() { return this.state; }
+        setPlanModeState(next: { enabled: boolean; planFilePath: string } | undefined) { this.state = next; }
+        getPlanReferencePath() { return this.ref; }
+        setPlanReferencePath(next: string) { this.ref = next; }
+        setPlanProposalHandler() {}
+        async preparePlanForReview() { return { content: [] }; }
+        getEnabledToolNames() { return ["read", "write"]; }
+        getAllTools() { return [{ name: "read" }, { name: "write" }]; }
+        async setActiveToolsByName() {}
+      }
+      factory({
+        pi: { AgentSession: FakeSession as unknown as { prototype: Record<string, unknown> } },
+        registerCommand: (name, opts) => { commands.set(name, opts.handler); },
+      });
+      const session = new FakeSession();
+      await session.prompt();
+      const handler = commands.get(PLAN_COMMAND)!;
+      const ui: PlanUi = {
+        setStatus: (key, text) => {
+          if (key === PLAN_STATUS_KEY && text) published.push(JSON.parse(text) as PlanStatus);
+        },
+        select: async () => undefined,
+        notify: () => {},
+      };
+      await handler("on md", { ui });
+      await handler("off", { ui });
+      await handler("on md", { ui });
+      return published;
+    };
+
+    const seqA = await runSequence(factoryA);
+    const seqB = await runSequence(factoryB);
+
+    expect(seqA.length).toBeGreaterThanOrEqual(3);
+    expect(typeof seqA[0]!.processKey).toBe("string");
+    expect(seqA[0]!.processKey!.length).toBeGreaterThan(0);
+    for (let i = 0; i < seqA.length; i += 1) {
+      expect(seqA[i]!.processKey).toBe(seqA[0]!.processKey);
+      if (i > 0) expect(seqA[i]!.revision!).toBeGreaterThan(seqA[i - 1]!.revision!);
+    }
+    expect(seqA.map((s) => s.enabled)).toEqual([true, false, true]);
+    expect(seqB[0]!.processKey).not.toBe(seqA[0]!.processKey);
+  });
+});

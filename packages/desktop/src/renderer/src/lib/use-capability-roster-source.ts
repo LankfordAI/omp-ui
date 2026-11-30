@@ -1,4 +1,4 @@
-import { findRecord, useStore } from "../store";
+import { effectivePlanEnabled, findRecord, useStore } from "../store";
 
 /** One live-session truth source for the capabilities viewer. */
 export function useCapabilityRosterSource(tabId: string | undefined) {
@@ -8,6 +8,9 @@ export function useCapabilityRosterSource(tabId: string | undefined) {
   const rpc = useStore((state) =>
     tabId === undefined ? undefined : state.rpc[tabId],
   );
+  const planModeOn = useStore((state) =>
+    tabId === undefined ? false : effectivePlanEnabled(state, tabId),
+  );
   return {
     record,
     busy: rpc?.status === "running",
@@ -15,7 +18,7 @@ export function useCapabilityRosterSource(tabId: string | undefined) {
     snapshot: rpc?.capabilities ?? null,
     toolPending: rpc?.capabilitiesToolPending ?? null,
     toolFeedback: rpc?.capabilitiesToolFeedback ?? null,
-    planModeOn: rpc?.plan?.enabled ?? false,
+    planModeOn,
     runtimeBusy:
       rpc?.status === "running" ||
       rpc?.session.isStreaming === true ||

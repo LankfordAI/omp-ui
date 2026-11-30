@@ -16,6 +16,8 @@ import type {
   SetSessionToolEnabledResult,
 } from "@omp-ui/core/capabilities";
 import { CAPABILITIES_STATUS_KEY } from "@omp-ui/core/capabilities";
+import { PLAN_STATUS_KEY } from "@omp-ui/core/plan";
+import { effectivePlanEnabled } from "./view";
 describe("native RPC relaunch preparation", () => {
   const staleRpc = () =>
     rpcTabState({
@@ -637,6 +639,157 @@ describe("bootRpcTab", () => {
         h.useStore.getState().handleRpcFrame(tab, { type: "agent_start" }),
       );
       expect(rpcOf(tab).status).toBe("running");
+    });
+  });
+
+  describe("live PlanStatus hydration and generation ordering (issue #1457)", () => {
+    const setRecordPatch = (patch: Record<string, unknown>) => {
+      const base = h.stateWithRecord(null);
+      const group = base.projects[0]!;
+      const next = {
+        ...base,
+        projects: [{ ...group, sessions: [{ ...group.sessions[0]!, ...patch }] }],
+      };
+      h.backendState = next;
+      h.useStore.setState({ state: next });
+      return next;
+    };
+
+    it("hydrates rpc.plan from SessionSummary.plan on bootRpcTab and applies bridgeAvailability first", async () => {
+      setRecordPatch({
+        agentMode: "plan",
+        plan: {
+          enabled: true,
+          planFilePath: "local://a-plan.md",
+          planAbsPath: "/a-plan.md",
+          approved: false,
+          processKey: "P1",
+          revision: 1,
+        },
+      });
+      await h.driveBoot(h.TAB);
+      expect(h.useStore.getState().rpc[h.TAB]!.plan).toMatchObject({
+        enabled: true,
+        processKey: "P1",
+        revision: 1,
+      });
+
+      // When bridgeAvailability.plan is false, bootRpcTab marks bridge-unavailable
+      // before reconcilePlan so summary hydration never clears it.
+      setRecordPatch({
+        agentMode: "plan",
+        bridgeAvailability: { plan: false, advisorStats: true },
+        plan: {
+          enabled: true,
+          planFilePath: null,
+          planAbsPath: null,
+          approved: false,
+          processKey: "P2",
+          revision: 1,
+        },
+      });
+      await h.driveBoot(h.TAB);
+      expect(h.useStore.getState().rpc[h.TAB]!.plan).toMatchObject({
+        enabled: false,
+        unavailable: "bridge-unavailable",
+      });
+    });
+
+    it("rejects retired P1 after P2 for both live frames and summary broadcasts", async () => {
+      setRecordPatch({ agentMode: "plan" });
+      await h.driveBoot(h.TAB);
+      const sendPlanFrame = (id: string, enabled: boolean, processKey: string, revision: number) =>
+        h.useStore.getState().handleRpcFrame(h.TAB, {
+          type: "extension_ui_request",
+          id,
+          method: "setStatus",
+          statusKey: PLAN_STATUS_KEY,
+          statusText: JSON.stringify({
+            enabled,
+            planFilePath: null,
+            planAbsPath: null,
+            approved: false,
+            processKey,
+            revision,
+          }),
+        });
+
+      sendPlanFrame("f1", true, "P1", 1);
+      expect(h.useStore.getState().rpc[h.TAB]!.plan).toMatchObject({ enabled: true, processKey: "P1", revision: 1 });
+
+      sendPlanFrame("f2", false, "P2", 1);
+      expect(h.useStore.getState().rpc[h.TAB]!.plan).toMatchObject({ enabled: false, processKey: "P2", revision: 1 });
+
+      // Late live frame from retired P1 is rejected.
+      sendPlanFrame("f3", true, "P1", 9);
+      expect(h.useStore.getState().rpc[h.TAB]!.plan).toMatchObject({ enabled: false, processKey: "P2", revision: 1 });
+
+      // Late summary broadcast carrying retired P1 is also rejected.
+      const staleState = setRecordPatch({
+        agentMode: "plan",
+        plan: {
+          enabled: true,
+          planFilePath: null,
+          planAbsPath: null,
+          approved: false,
+          processKey: "P1",
+          revision: 10,
+        },
+      });
+      h.mockBackend.getState.mockResolvedValueOnce(staleState);
+      await h.useStore.getState().resyncAfterReconnect();
+      expect(h.useStore.getState().rpc[h.TAB]!.plan).toMatchObject({ enabled: false, processKey: "P2", revision: 1 });
+    });
+
+    it("never regresses rev 2 to cached rev 1 across same-process bootRpcTab", async () => {
+      setRecordPatch({
+        agentMode: "plan",
+        plan: {
+          enabled: true,
+          planFilePath: null,
+          planAbsPath: null,
+          approved: false,
+          processKey: "P1",
+          revision: 1,
+        },
+      });
+      await h.driveBoot(h.TAB);
+      // Live toggle to Build at revision 2.
+      h.useStore.getState().handleRpcFrame(h.TAB, {
+        type: "extension_ui_request",
+        id: "rev2",
+        method: "setStatus",
+        statusKey: PLAN_STATUS_KEY,
+        statusText: JSON.stringify({
+          enabled: false,
+          planFilePath: null,
+          planAbsPath: null,
+          approved: false,
+          processKey: "P1",
+          revision: 2,
+        }),
+      });
+      expect(h.useStore.getState().rpc[h.TAB]!.plan).toMatchObject({ enabled: false, processKey: "P1", revision: 2 });
+
+      // Same-process re-boot while cached state still carries rev 1.
+      await h.driveBoot(h.TAB);
+      expect(h.useStore.getState().rpc[h.TAB]!.plan).toMatchObject({ enabled: false, processKey: "P1", revision: 2 });
+      expect(effectivePlanEnabled(h.useStore.getState(), h.TAB)).toBe(false);
+    });
+
+    it("reflects Build cleanly on older-host hidden-tab reconnect without fabricated PlanStatus", async () => {
+      // Older host: SessionSummary.plan is absent, record starts in Plan.
+      setRecordPatch({ agentMode: "plan" });
+      await h.driveBoot(h.TAB);
+      expect(h.useStore.getState().rpc[h.TAB]!.plan).toBeNull();
+      expect(effectivePlanEnabled(h.useStore.getState(), h.TAB)).toBe(true);
+
+      // While disconnected, remote record flips to Build.
+      const flipped = setRecordPatch({ agentMode: "build" });
+      h.mockBackend.getState.mockResolvedValueOnce(flipped);
+      await h.useStore.getState().resyncAfterReconnect();
+      expect(h.useStore.getState().rpc[h.TAB]!.plan).toBeNull();
+      expect(effectivePlanEnabled(h.useStore.getState(), h.TAB)).toBe(false);
     });
   });
 });
