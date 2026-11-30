@@ -149,7 +149,7 @@ function ArtifactViewer({ html, title, hint, onClose }: { html: string; title: s
           {title}
         </h2>
         {hint !== undefined && <span className="max-w-[36rem] break-words text-xs text-ink-faint">{hint}</span>}
-        <IconButton label="close dialog" onClick={onClose}>
+        <IconButton label="Close dialog" onClick={onClose}>
           <IconClose />
         </IconButton>
       </header>
@@ -258,7 +258,7 @@ function ArtifactActions({
       <span className="text-xs text-ink-dim">{publishable.status === "kept" ? "Kept" : publishable.candidate ? "Draft candidate" : "Draft"}</span>
       {titling && publishable.status === "draft"
         ? <>
-          <label className="flex items-center gap-1"><span className="sr-only">Artifact title</span><input autoFocus type="text" maxLength={ARTIFACT_LIMITS.titleChars} value={keepTitle} onChange={(event) => setKeepTitle(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); setTitling(false); void keep(false); } if (event.key === "Escape") { event.preventDefault(); setTitling(false); } }} className="w-48 min-w-0 rounded border border-line bg-raised px-2 py-0.5 text-xs outline-none focus-visible:border-copper" aria-label="Artifact title" /></label>
+          <label className="flex items-center gap-1"><span className="sr-only">Artifact title</span><input autoFocus type="text" maxLength={ARTIFACT_LIMITS.titleChars} value={keepTitle} onChange={(event) => setKeepTitle(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); setTitling(false); void keep(false); } if (event.key === "Escape") { event.preventDefault(); setTitling(false); } }} className="w-48 min-w-0 rounded border border-line bg-raised px-2 py-0.5 text-xs outline-none focus-visible:border-ink-mid" aria-label="Artifact title" /></label>
           <Button disabled={busy} onClick={() => { setTitling(false); void keep(false); }}>Confirm</Button>
           <Button disabled={busy} onClick={() => setTitling(false)}>Cancel</Button>
         </>
@@ -289,7 +289,7 @@ function ArtifactActions({
         <div className="flex flex-wrap items-center gap-1.5">
           {titling ? (
             <>
-              <label className="flex items-center gap-1"><span className="sr-only">Artifact title</span><input autoFocus type="text" maxLength={ARTIFACT_LIMITS.titleChars} value={keepTitle} onChange={(event) => setKeepTitle(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); setTitling(false); void keep(false); } if (event.key === "Escape") { event.preventDefault(); setTitling(false); } }} className="w-48 min-w-0 rounded border border-line bg-surface px-2 py-0.5 text-xs text-ink outline-none focus-visible:border-copper" aria-label="Artifact title" /></label>
+              <label className="flex items-center gap-1"><span className="sr-only">Artifact title</span><input autoFocus type="text" maxLength={ARTIFACT_LIMITS.titleChars} value={keepTitle} onChange={(event) => setKeepTitle(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); setTitling(false); void keep(false); } if (event.key === "Escape") { event.preventDefault(); setTitling(false); } }} className="w-48 min-w-0 rounded border border-line bg-surface px-2 py-0.5 text-xs text-ink outline-none focus-visible:border-ink-mid" aria-label="Artifact title" /></label>
               <Button size="xs" variant="solid" disabled={busy} onClick={() => { setTitling(false); void keep(false); }}>Confirm</Button>
               <Button size="xs" variant="ghost" disabled={busy} onClick={() => setTitling(false)}>Cancel</Button>
             </>
@@ -410,14 +410,14 @@ export function HtmlArtifactCard({ item, tabId, deferred = false }: { item: Tool
           <div className="pointer-events-none absolute inset-x-0 top-1.5 flex justify-end px-1.5" style={managed && expanded && IS_ELECTRON && OVERLAY_INSET > 0 ? { paddingRight: OVERLAY_INSET } : undefined}><div className="pointer-events-auto flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-1 rounded-md border border-line bg-overlay/85 px-1 py-0.5 opacity-0 backdrop-glass transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
             <span ref={setActions} className="flex flex-wrap items-center gap-1" />
             {scriptsOffHint && <span className="max-w-[24rem] truncate text-xs text-ink-faint" title={IS_ELECTRON ? "This artifact uses scripts, which are off in Settings → Artifacts." : "This viewer never runs artifact scripts; interactive behavior did not run."}>{IS_ELECTRON ? "This artifact uses scripts, which are off in Settings → Artifacts." : "This viewer never runs artifact scripts; interactive behavior did not run."}</span>}
-            <IconButton label={managed && expanded ? "close dialog" : "Expand to full view"} onClick={() => setExpanded(value => !value)}>{managed && expanded ? <IconClose /> : <ExpandGlyph />}</IconButton>
+            <IconButton label={managed && expanded ? "Close dialog" : "Expand to full view"} onClick={() => setExpanded(value => !value)}>{managed && expanded ? <IconClose /> : <ExpandGlyph />}</IconButton>
           </div></div>
         </>)}
       </div>
       {expanded && !managed && <ArtifactViewer html={shown.html} title={title} hint={scriptsOffHint ? IS_ELECTRON ? "This artifact uses scripts, which are off in Settings → Artifacts." : "This viewer never runs artifact scripts; interactive behavior did not run." : undefined} onClose={() => setExpanded(false)} />}
       {tabId && <ArtifactActions item={item} tabId={tabId} title={title} onResolvedDraft={setDraftId} onHistorical={setHistorical} container={actions} surfaceHandleRef={surfaceHandleRef} />}
     </div>}
-    {item.status === "running" && <div className="flex items-center gap-2 animate-rise"><span className="text-xs text-ink-faint">running</span><div className="flex-1"><ProgressSweep tone="copper" /></div></div>}
+    {item.status === "running" && <div className="flex items-center gap-2 animate-rise"><span className="text-xs text-ink-faint">Running</span><div className="flex-1"><ProgressSweep tone="copper" /></div></div>}
     {slab !== null && <Slab className="max-h-48 animate-rise" tone={item.status === "error" ? "rose" : "neutral"}>{linkify(slab)}</Slab>}
   </>;
 }

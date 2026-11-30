@@ -206,7 +206,7 @@ describe("ProjectPicker", () => {
 
     expect(rowNames()).toEqual(["..", "alpha", "beta"]);
     expect(document.body.textContent).not.toContain("Esc");
-    expect(document.body.querySelector('button[aria-label="close dialog"]')).not.toBeNull();
+    expect(document.body.querySelector('button[aria-label="Close dialog"]')).not.toBeNull();
     expect(document.body.textContent).toContain(`will add: ${HOME}`);
     const accept = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.textContent === "Add project",

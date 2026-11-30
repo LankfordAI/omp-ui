@@ -141,7 +141,7 @@ export function KeyboardPage() {
                   }}
                   className={cn(
                     "min-w-24 rounded-md border px-2 py-1 text-center font-mono text-xs transition-colors duration-150",
-                    "focus-visible:outline-none focus-visible:border-line-strong",
+                    "focus-visible:border-line-strong",
                     live
                       ? "border-copper text-copper"
                       : others.length > 0
@@ -151,8 +151,8 @@ export function KeyboardPage() {
                 >
                   {live
                     ? kind === "hold"
-                      ? "press a key…"
-                      : "press a chord…"
+                      ? "Press a key…"
+                      : "Press a chord…"
                     : formatHotkey(chord)}
                 </button>
                 <Button
@@ -166,7 +166,7 @@ export function KeyboardPage() {
                     edit(rest);
                   }}
                 >
-                  reset
+                  Reset
                 </Button>
               </div>
               {others.length > 0 && (

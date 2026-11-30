@@ -65,18 +65,18 @@ const TERMINAL_OPEN_COLS = 120;
 const TERMINAL_OPEN_ROWS = 32;
 
 const AUDIT_ACTION_LABEL: Record<FleetAuditEntry["action"], string> = {
-  exec: "exec",
-  manage: "manage",
-  "grant-raise": "grant raise",
-  "grant-set": "grant set",
+  exec: "Exec",
+  manage: "Manage",
+  "grant-raise": "Grant raise",
+  "grant-set": "Grant set",
   "exec-detached": "Detached exec",
   keys: "Provider keys",
-  update: "update",
-  send: "send",
-  finish: "finish",
-  stop: "stop",
-  settle: "settle",
-  terminal: "terminal",
+  update: "Update",
+  send: "Send",
+  finish: "Finish",
+  stop: "Stop",
+  settle: "Settle",
+  terminal: "Terminal",
 };
 
 /** One dispatched session wherever it lives: this app's registry or a joined instance's. */
@@ -124,7 +124,7 @@ function MaintenanceChip({ record }: { record: FleetMaintenanceRecord }) {
     return (
       <span data-maintenance="running">
         <Chip tone="copper">
-          {`updating ${record.target}…${record.progress === null ? "" : ` ${record.progress}%`}`}
+          {`Updating ${record.target}…${record.progress === null ? "" : ` ${record.progress}%`}`}
         </Chip>
       </span>
     );
@@ -146,7 +146,7 @@ function MaintenanceChip({ record }: { record: FleetMaintenanceRecord }) {
     return (
       <span data-maintenance="failed">
         <Chip tone="rose" truncate title={record.detail ?? undefined}>
-          {`failed: ${record.detail ?? ""}`}
+          {`Failed: ${record.detail ?? ""}`}
         </Chip>
       </span>
     );
@@ -154,7 +154,7 @@ function MaintenanceChip({ record }: { record: FleetMaintenanceRecord }) {
   return (
     <span data-maintenance="revoked">
       <Chip tone="neutral" title="Full control was lost on this machine before the update committed, so nothing was replaced.">
-        revoked
+        Revoked
       </Chip>
     </span>
   );
@@ -185,7 +185,7 @@ function MachineRow({
         <span className="truncate text-xs text-ink">{name}</span>
         {report !== null && <Chip mono>{`omp-ui ${report.version}`}</Chip>}
         {report !== null && report.packageFormat === "container" && (
-          <Chip title="Running in a container image; update by pulling and redeploying the image.">container</Chip>
+          <Chip title="Running in a container image; update by pulling and redeploying the image.">Container</Chip>
         )}
         {/* ADR-0066: what each member runs, so skew is visible before dispatching to it. */}
         {report !== null && (report.ompVersion !== null || report.ompPath === null) && (
@@ -197,13 +197,13 @@ function MachineRow({
         )}
         {report !== null && report.ompBelowMinimum && (
           <Chip tone="rose" title="This omp is older than the minimum omp-ui requires; update it before sending work here.">
-            below the floor
+            Below the floor
           </Chip>
         )}
         {report !== null &&
           (report.appUpdateStaged ? (
             <Chip title={`An omp-ui update is staged on ${name}; it installs the next time that app quits.`}>
-              update staged
+              Update staged
             </Chip>
           ) : (
             fleetAppUpdateAvailable(report.version, report.appLatestVersion) && (
@@ -216,7 +216,7 @@ function MachineRow({
         {/* #901: what this member will accept from us; null for this computer and older peers. */}
         {machine.grantRung !== null && (
           <Chip tone={holdsFull(machine) ? "copper" : "neutral"}>
-            {`access ${RUNG_LABEL[machine.grantRung]}`}
+            {`Access ${RUNG_LABEL[machine.grantRung]}`}
           </Chip>
         )}
         {/* #1398: the rung-gated buttons stay disabled, but the chip carries
@@ -331,11 +331,11 @@ function MachineRow({
 /* ----------------------------------------------------------- update all */
 
 const UPDATE_ALL_FACE: Record<FleetUpdateAllMember["state"], { tone: Tone; label: string }> = {
-  queued: { tone: "neutral", label: "queued" },
-  running: { tone: "copper", label: "updating…" },
-  done: { tone: "signal", label: "done" },
-  skipped: { tone: "neutral", label: "skipped" },
-  failed: { tone: "rose", label: "failed" },
+  queued: { tone: "neutral", label: "Queued" },
+  running: { tone: "copper", label: "Updating…" },
+  done: { tone: "signal", label: "Done" },
+  skipped: { tone: "neutral", label: "Skipped" },
+  failed: { tone: "rose", label: "Failed" },
 };
 
 /** One step's outcome as the row's chip text and tone. */
@@ -380,7 +380,7 @@ function UpdateAllProgress({ run }: { run: FleetUpdateAllRun }) {
               <span className="truncate text-xs text-ink">{member.nickname ?? member.machineKey}</span>
               <Chip tone={face.tone}>
                 {member.state === "running" && member.step !== null
-                  ? `updating ${member.step === "omp" ? "omp" : "omp-ui"}…${member.progress === null ? "" : ` ${member.progress}%`}`
+                  ? `Updating ${member.step === "omp" ? "omp" : "omp-ui"}…${member.progress === null ? "" : ` ${member.progress}%`}`
                   : face.label}
               </Chip>
               {member.omp !== null && <UpdateAllStepChip product="omp" step={member.omp} />}
@@ -582,7 +582,8 @@ function DispatchGroup({ batchId, rows }: { batchId: string | null; rows: FleetR
           <span className="min-w-0 flex-1 truncate font-medium text-ink">{rows[0]!.summary.title}</span>
           {[...counts].map(([state, count]) => (
             <span key={state} className={SESSION_FACE[state].textClass}>
-              {`${count} ${SESSION_FACE[state].label}`}
+              {/* Mid-phrase after the count: the state word reads lowercase. */}
+              {`${count} ${SESSION_FACE[state].label.toLowerCase()}`}
             </span>
           ))}
         </div>
@@ -690,8 +691,8 @@ function TerminalsSection() {
               {ft.exitCode === null
                 ? new Date(ft.openedAt).toLocaleTimeString()
                 : ft.exitCode === -1
-                  ? "ended on the member"
-                  : `exited ${ft.exitCode}`}
+                  ? "Ended on the member"
+                  : `Exited ${ft.exitCode}`}
             </span>
             <Button size="xs" variant="ghost" onClick={() => showFleetTerminal(ft.terminalId)}>
               Show
@@ -726,13 +727,13 @@ export function Fleet() {
       <header className="sticky top-0 z-10 flex h-9 items-center gap-2 border-b border-line chrome-void px-3">
         <Label>fleet</Label>
         <span className="flex-1" />
-        <IconButton label="refresh machines" disabled={loading} onClick={() => void refreshFleet()}>
+        <IconButton label="Refresh machines" disabled={loading} onClick={() => void refreshFleet()}>
           <IconRefresh />
         </IconButton>
         <Button tone="signal" variant="solid" size="xs" onClick={() => openNewSessionDialog({ where: "fleet" })}>
           Dispatch
         </Button>
-        <IconButton label="close the Fleet view" onClick={closeFleet}>
+        <IconButton label="Close the Fleet view" onClick={closeFleet}>
           <IconClose />
         </IconButton>
       </header>

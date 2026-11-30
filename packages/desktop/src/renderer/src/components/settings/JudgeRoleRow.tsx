@@ -67,14 +67,14 @@ export function JudgeRoleRow({
         <CommitField
           current={value}
           kind="text"
-          label={`model role ${OMP_JUDGE_ROLE_ID}`}
+          label={`Model role ${OMP_JUDGE_ROLE_ID}`}
           placeholder="provider/model — blank = unset"
           disabled={pending}
           className="flex-1"
           onCommit={onCommit}
         />
         <Button size="xs" disabled={pending} onClick={toggle}>
-          browse…
+          Browse…
         </Button>
       </div>
       {open && load.status === "loading" && (
@@ -84,7 +84,7 @@ export function JudgeRoleRow({
         <div className="mt-1.5 flex min-w-0 flex-col gap-2">
           <div
             role="group"
-            aria-label={`model role ${OMP_JUDGE_ROLE_ID}`}
+            aria-label={`Model role ${OMP_JUDGE_ROLE_ID}`}
             className="divide-y divide-line-soft rounded-md border border-line bg-raised"
           >
             {(() => {
@@ -115,7 +115,7 @@ export function JudgeRoleRow({
                       "flex w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors duration-150",
                       selected
                         ? "bg-hover text-ink"
-                        : "text-ink-mid hover:bg-hover/50 focus-visible:bg-hover/50 focus-visible:outline-none",
+                        : "text-ink-mid hover:bg-hover/50 focus-visible:bg-hover/50",
                     )}
                   >
                     <span
@@ -136,7 +136,7 @@ export function JudgeRoleRow({
           )}
           {!load.snapshot.discovered && (
             <p className="text-xs text-ink-faint">
-              {`could not read omp's judge catalog: ${load.snapshot.error ?? ""}`}
+              {`Could not read omp's judge catalog: ${load.snapshot.error ?? ""}`}
             </p>
           )}
         </div>

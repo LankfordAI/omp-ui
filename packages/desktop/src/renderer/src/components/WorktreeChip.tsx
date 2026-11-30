@@ -5,7 +5,7 @@ import { backend } from "../backend";
 import { useDismissal } from "../lib/use-dismissal";
 import { cn } from "../lib/cn";
 import { shortBase } from "../lib/format";
-import { Chip, CopyButton, Panel } from "./ui";
+import { Chip, CopyButton, Menu, MenuItem, MenuSeparator, Panel, tipProps } from "./ui";
 import { useStore } from "../store";
 
 /**
@@ -21,9 +21,6 @@ import { useStore } from "../store";
  * Positioning and dismissal follow the sidebar's terminal-menu convention;
  * Escape restores focus to the trigger, matching BranchChip.
  */
-const rowText =
-  "block w-full rounded-md px-2.5 py-1.5 text-left text-xs text-ink-mid transition-colors duration-150 hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink focus-visible:outline-none";
-
 export function WorktreeChip({
   worktree,
   tabId,
@@ -101,19 +98,19 @@ export function WorktreeChip({
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
-        title={worktree.path}
+        {...tipProps(worktree.path)}
         onClick={toggle}
-        className="rounded-full focus-visible:outline focus-visible:outline-1 focus-visible:outline-line"
+        className="rounded-full"
       >
         <Chip mono>⎇ {worktree.branch}</Chip>
       </button>
       {open &&
         pos !== null &&
         createPortal(
-          <div ref={panelRef} role="menu" className="fixed z-50" style={{ left: pos.x, top: pos.y }}>
+          <Menu ref={panelRef} data-hud-fold-layer="" className="fixed z-50" style={{ left: pos.x, top: pos.y }}>
             <Panel
               className={cn(
-                "edge-lit animate-pop-down origin-top w-64 p-1",
+                "edge-lit animate-pop-down origin-top w-72 p-1",
                 pos.x > window.innerWidth / 2 && "-translate-x-full",
               )}
             >
@@ -134,31 +131,22 @@ export function WorktreeChip({
               </div>
               {worktree.base !== null && (
                 <p className="px-2.5 pb-1.5 text-xs text-ink-faint" title={worktree.base}>
-                  {`cut from ${shortBase(worktree.base)}`}
+                  {`Cut from ${shortBase(worktree.base)}`}
                 </p>
               )}
-              <div className="my-1 border-t border-line-soft" />
-              <button
-                type="button"
-                role="menuitem"
-                className={rowText}
-                onClick={() => {
+              <MenuSeparator />
+              <MenuItem
+                onSelect={() => {
                   close();
                   openFinishWorktree(tabId);
                 }}
               >
-                finish worktree…
-              </button>
+                Finish worktree…
+              </MenuItem>
               {hostLocalActions && (
                 <>
-                  {vsCodeAvailable === true && (
-                    <button type="button" role="menuitem" className={rowText} onClick={() => openIn("vscode")}>
-                      Open in VS Code
-                    </button>
-                  )}
-                  <button type="button" role="menuitem" className={rowText} onClick={() => openIn("files")}>
-                    Open in Files
-                  </button>
+                  {vsCodeAvailable === true && <MenuItem onSelect={() => openIn("vscode")}>Open in VS Code</MenuItem>}
+                  <MenuItem onSelect={() => openIn("files")}>Open in Files</MenuItem>
                 </>
               )}
               {displayedError !== null && (
@@ -167,7 +155,7 @@ export function WorktreeChip({
                 </p>
               )}
             </Panel>
-          </div>,
+          </Menu>,
           document.body,
         )}
     </span>

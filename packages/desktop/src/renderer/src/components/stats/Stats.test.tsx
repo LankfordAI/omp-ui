@@ -74,7 +74,7 @@ async function choose(label: string, value: string): Promise<void> {
   await flush();
 }
 function refresh(): void {
-  act(() => document.querySelector<HTMLButtonElement>(`button[aria-label="${"refresh stats"}"]`)!.click());
+  act(() => document.querySelector<HTMLButtonElement>(`button[aria-label="${"Refresh stats"}"]`)!.click());
 }
 
 beforeEach(() => {
@@ -99,33 +99,33 @@ describe("Stats renderer", () => {
     expect(read.mock.calls).toEqual([[ALL]]);
     expect(sync.mock.calls).toEqual([["if-stale"]]);
     expect(document.querySelectorAll("select")).toHaveLength(5);
-    expect(rowNames("tools")).toEqual(["popular", "alpha", "zeta"]);
-    expect(rowNames("sessions in selected range")).toEqual(["Newest session", "Older session"]);
+    expect(rowNames("Tools")).toEqual(["popular", "alpha", "zeta"]);
+    expect(rowNames("Sessions in selected range")).toEqual(["Newest session", "Older session"]);
     expect(rowNames("Projects")).toEqual([PROJECT.name]);
     expect(section("Projects").querySelector("tbody td")?.getAttribute("title")).toBe(PROJECT.path);
-    expect(section("per day (UTC)").querySelector("[role=img] > div")?.getAttribute("title")).toContain("2026-11-07 UTC");
-    const calls = [...section("tools").querySelectorAll("th button")].find((button) => button.textContent?.startsWith("tool calls"))!;
+    expect(section("Per day (UTC)").querySelector("[role=img] > div")?.getAttribute("title")).toContain("2026-11-07 UTC");
+    const calls = [...section("Tools").querySelectorAll("th button")].find((button) => button.textContent?.startsWith("Tool calls"))!;
     act(() => (calls as HTMLButtonElement).click());
-    expect(rowNames("tools")).toEqual(["alpha", "zeta", "popular"]);
+    expect(rowNames("Tools")).toEqual(["alpha", "zeta", "popular"]);
     expect(calls.parentElement?.getAttribute("aria-sort")).toBe("ascending");
-    expect(section("tools").querySelectorAll("tbody tr")[0]?.textContent).toContain("0.0%");
-    expect(section("collection and coverage").textContent).toContain("/owned/sessions");
+    expect(section("Tools").querySelectorAll("tbody tr")[0]?.textContent).toContain("0.0%");
+    expect(section("Collection and coverage").textContent).toContain("/owned/sessions");
   });
 
   it("applies all filters, pairs model/provider identity, and clears an incompatible model", async () => {
     await mount();
-    await choose("model", JSON.stringify(["beta", "shared"]));
+    await choose("Model", JSON.stringify(["beta", "shared"]));
     expect(useStore.getState().stats).toEqual({ ...ALL, provider: "beta", model: { provider: "beta", id: "shared" } });
-    await choose("provider", JSON.stringify("alpha"));
+    await choose("Provider", JSON.stringify("alpha"));
     expect(useStore.getState().stats?.model).toBeNull();
-    await choose("range", "7");
-    await choose("project", JSON.stringify(PROJECT.key));
-    await choose("agent type", JSON.stringify("task"));
+    await choose("Range", "7");
+    await choose("Project", JSON.stringify(PROJECT.key));
+    await choose("Agent type", JSON.stringify("task"));
     expect(read.mock.calls.at(-1)?.[0]).toEqual({ ...ALL, rangeDays: 7, projectKey: PROJECT.key, provider: "alpha", agentType: "task" });
-    await choose("model", JSON.stringify(["alpha", "shared"]));
-    await choose("provider", "null");
+    await choose("Model", JSON.stringify(["alpha", "shared"]));
+    await choose("Provider", "null");
     expect(useStore.getState().stats?.model).toEqual({ provider: "alpha", id: "shared" });
-    await choose("model", "null");
+    await choose("Model", "null");
     expect(read.mock.calls.at(-1)?.[0].model).toBeNull();
   });
 
@@ -134,13 +134,13 @@ describe("Stats renderer", () => {
     const latest = Promise.withResolvers<StatsOverview>();
     read.mockReturnValueOnce(old.promise).mockReturnValueOnce(latest.promise);
     await mount();
-    await choose("range", "7");
+    await choose("Range", "7");
     const query = { ...ALL, rangeDays: 7 as const };
     latest.resolve(overview(query, { sessions: [{ ...overview().sessions[0]!, title: "Current selection" }] }));
     await flush();
     old.resolve(overview(ALL, { sessions: [{ ...overview().sessions[0]!, title: "Stale selection" }] }));
     await flush();
-    expect(rowNames("sessions in selected range")).toEqual(["Current selection"]);
+    expect(rowNames("Sessions in selected range")).toEqual(["Current selection"]);
     expect(document.body.textContent).not.toContain("Stale selection");
   });
 
@@ -148,18 +148,18 @@ describe("Stats renderer", () => {
     await mount();
     const next = Promise.withResolvers<StatsOverview>();
     read.mockReturnValueOnce(next.promise);
-    await choose("range", "30");
+    await choose("Range", "30");
     expect(document.body.textContent).toContain("Showing the previous selection until the new selection can be read.");
-    expect(section("sessions in selected range").parentElement?.className).toContain("opacity-50");
+    expect(section("Sessions in selected range").parentElement?.className).toContain("opacity-50");
     next.reject(new Error("read transport unavailable"));
     await flush();
-    expect(rowNames("sessions in selected range")).toEqual(["Newest session", "Older session"]);
+    expect(rowNames("Sessions in selected range")).toEqual(["Newest session", "Older session"]);
     expect(document.body.textContent).toContain("read transport unavailable");
     read.mockResolvedValueOnce(overview({ ...ALL, rangeDays: 7 }, { dataState: "locked", error: "busy fixture" }));
-    await choose("range", "7");
+    await choose("Range", "7");
     expect(document.body.textContent).toContain("The stats database is locked. Try reading again.");
     expect(document.body.textContent).toContain("Showing the previous selection until the new selection can be read.");
-    expect(rowNames("sessions in selected range")).toEqual(["Newest session", "Older session"]);
+    expect(rowNames("Sessions in selected range")).toEqual(["Newest session", "Older session"]);
   });
 
   it("retains snapshot provenance when the host selects another source until Refresh succeeds", async () => {
@@ -168,11 +168,11 @@ describe("Stats renderer", () => {
     const target = { ...SOURCE, profile: "work", databasePath: "/other/stats.db", sessionsRoot: "/other/sessions" };
     status.mockResolvedValue({ ...collection(), source: target });
     await tick();
-    const coverage = section("collection and coverage");
+    const coverage = section("Collection and coverage");
     expect(coverage.textContent).toContain(`Profile: ${"default"} · Database: ${SOURCE.databasePath}`);
     expect(coverage.textContent).toContain(`Collection target · Profile: ${"work"} · Database: ${target.databasePath} · Sessions: ${target.sessionsRoot}`);
-    expect(section("sessions in selected range").parentElement?.className).toContain("opacity-50");
-    expect(rowNames("sessions in selected range")).toEqual(["Newest session", "Older session"]);
+    expect(section("Sessions in selected range").parentElement?.className).toContain("opacity-50");
+    expect(rowNames("Sessions in selected range")).toEqual(["Newest session", "Older session"]);
     await tick();
     expect(read).toHaveBeenCalledTimes(1);
     sync.mockResolvedValueOnce({ ...collection("succeeded", "other-run"), source: target });
@@ -180,7 +180,7 @@ describe("Stats renderer", () => {
     refresh();
     await flush();
     expect(read).toHaveBeenCalledTimes(2);
-    expect(section("sessions in selected range").parentElement?.className).not.toContain("opacity-50");
+    expect(section("Sessions in selected range").parentElement?.className).not.toContain("opacity-50");
     expect(coverage.textContent).not.toContain(SOURCE.databasePath);
   });
 
@@ -189,7 +189,7 @@ describe("Stats renderer", () => {
     sync.mockReturnValueOnce(lost.promise);
     status.mockResolvedValue(collection("succeeded"));
     await mount();
-    await choose("range", "7");
+    await choose("Range", "7");
     expect(read).toHaveBeenCalledTimes(2);
     await tick();
     expect(read).toHaveBeenCalledTimes(3);
@@ -198,7 +198,7 @@ describe("Stats renderer", () => {
     expect(read).toHaveBeenCalledTimes(3);
     lost.resolve(collection("running"));
     await flush();
-    expect(section("collection and coverage").textContent).toContain("Collection complete.");
+    expect(section("Collection and coverage").textContent).toContain("Collection complete.");
     sync.mockResolvedValueOnce(collection("succeeded", "run-2"));
     refresh();
     await flush();
@@ -231,23 +231,23 @@ describe("Stats renderer", () => {
     await flush();
     expect(document.body.textContent).not.toContain("obsolete status error");
     expect(read).toHaveBeenCalledTimes(2);
-    expect(section("collection and coverage").textContent).toContain("Collection complete.");
+    expect(section("Collection and coverage").textContent).toContain("Collection complete.");
   });
 
   it("keeps sync failures separate from readable data and from read failures", async () => {
     sync.mockRejectedValueOnce(new Error("start transport unavailable"));
     await mount();
     expect(document.body.textContent).toContain("start transport unavailable");
-    expect(rowNames("tools")).toHaveLength(3);
+    expect(rowNames("Tools")).toHaveLength(3);
     status.mockResolvedValueOnce(collection("failed"));
     await tick();
     expect(document.body.textContent).toContain("collector failed safely");
     expect(read).toHaveBeenCalledTimes(1);
     read.mockRejectedValueOnce(new Error("read failed separately"));
-    await choose("range", "7");
+    await choose("Range", "7");
     expect(document.body.textContent).toContain("read failed separately");
     expect(document.body.textContent).toContain("collector failed safely");
-    expect(rowNames("tools")).toHaveLength(3);
+    expect(rowNames("Tools")).toHaveLength(3);
   });
 
   it("polls only while visible, recovers on reveal, and ignores replies after closing", async () => {
@@ -279,28 +279,28 @@ describe("Stats renderer", () => {
     await flush();
     expect(read).toHaveBeenCalledTimes(1);
     expect(sync).toHaveBeenCalledTimes(1);
-    expect(document.querySelector<HTMLSelectElement>(`select[aria-label="${"model"}"]`)?.value).toBe(JSON.stringify(["alpha", "shared"]));
+    expect(document.querySelector<HTMLSelectElement>(`select[aria-label="${"Model"}"]`)?.value).toBe(JSON.stringify(["alpha", "shared"]));
   });
 
   it("renders optional capabilities without inventing zero calls or running outcomes", async () => {
     const fixture = overview();
     read.mockResolvedValueOnce(overview(ALL, { capabilities: { tools: true, toolOutcomes: false, agentTypes: false }, agents: [{ agentType: "unknown", requests: 2, cost: 1.25, totalTokens: 150, toolCalls: 8 }], tools: fixture.tools.map((tool) => ({ ...tool, completed: 0, errors: 0, noRecordedOutcome: tool.calls, errorRate: null })) }));
     await mount();
-    expect(section("agent types").textContent).toContain("This database does not record agent types; requests are grouped as unknown.");
-    expect(section("tools").textContent).toContain("This database records calls but not their outcomes; error rates are unavailable.");
-    const cells = section("tools").querySelector("tbody tr")!.querySelectorAll("td");
+    expect(section("Agent types").textContent).toContain("This database does not record agent types; requests are grouped as unknown.");
+    expect(section("Tools").textContent).toContain("This database records calls but not their outcomes; error rates are unavailable.");
+    const cells = section("Tools").querySelector("tbody tr")!.querySelectorAll("td");
     expect([...cells].map((cell) => cell.textContent)).toEqual(["popular", "9", "—", "—", "9", "—"]);
     read.mockResolvedValueOnce(overview({ ...ALL, rangeDays: 7 }, { capabilities: { tools: false, toolOutcomes: false, agentTypes: false }, totals: { ...fixture.totals, toolCalls: null }, tools: [] }));
-    await choose("range", "7");
-    expect(section("tools").querySelector("table")).toBeNull();
-    expect(section("tools").textContent).toContain("Tool-call counts are unavailable in this database.");
+    await choose("Range", "7");
+    expect(section("Tools").querySelector("table")).toBeNull();
+    expect(section("Tools").textContent).toContain("Tool-call counts are unavailable in this database.");
   });
 
   it.each<StatsDataState>(["missing", "invalid-source", "incompatible", "locked", "corrupt", "error"])("renders %s as a distinct data state", async (dataState) => {
     read.mockResolvedValueOnce(overview(ALL, { dataState, databasePresent: dataState !== "missing", error: dataState === "missing" ? null : "fixture diagnostic" }));
     await mount();
     expect(document.querySelector("table")).toBeNull();
-    expect(section("collection and coverage").textContent).toContain(SOURCE.databasePath);
+    expect(section("Collection and coverage").textContent).toContain(SOURCE.databasePath);
     if (dataState === "missing") expect(document.body.textContent).toContain("omp has not recorded stats on this machine yet");
     else expect(document.querySelector("[role=alert]")?.textContent).toContain("fixture diagnostic");
   });

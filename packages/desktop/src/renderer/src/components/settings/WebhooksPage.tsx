@@ -34,15 +34,15 @@ export function webhookEndpoints(urls: readonly string[], id: string): string[] 
 }
 
 const OUTCOME_LABEL: Record<WebhookDeliveryOutcome, string> = {
-  started: "started",
-  pending: "pending",
-  unknown: "unknown",
-  failed: "failed",
-  unauthorized: "unauthorized",
-  disabled: "disabled",
-  "rate-limited": "rate-limited",
-  duplicate: "duplicate",
-  "bad-request": "bad request",
+  started: "Started",
+  pending: "Pending",
+  unknown: "Unknown",
+  failed: "Failed",
+  unauthorized: "Unauthorized",
+  disabled: "Disabled",
+  "rate-limited": "Rate-limited",
+  duplicate: "Duplicate",
+  "bad-request": "Bad request",
 };
 
 function outcomeTone(outcome: WebhookDeliveryOutcome): string {
@@ -389,7 +389,7 @@ function WebhookPanel({
         <Switch
           on={webhook.enabled}
           onChange={(next) => void updateWebhook(webhook.id, { enabled: next })}
-          label={`enable webhook ${webhook.name}`}
+          label={`Enable webhook ${webhook.name}`}
         />
       </div>
       <div className="mt-2 space-y-0.5">

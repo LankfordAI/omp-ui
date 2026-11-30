@@ -102,45 +102,45 @@ const STOP_REASON_PARTS: Record<
   // already says a tool ran), and the plain words stand when none does.
   toolUse: {
     label: "tool use",
-    title: "the reply stopped to call a tool",
+    title: "The reply stopped to call a tool",
     suppressWithCard: true,
   },
   tool_use: {
     label: "tool use",
-    title: "the reply stopped to call a tool",
+    title: "The reply stopped to call a tool",
     suppressWithCard: true,
   },
   tool_calls: {
     label: "tool use",
-    title: "the reply stopped to call a tool",
+    title: "The reply stopped to call a tool",
     suppressWithCard: true,
   },
   // Out of output tokens — the provider spellings all say the same thing.
   length: {
     label: "token limit",
-    title: "the reply stopped at the output token limit",
+    title: "The reply stopped at the output token limit",
     suppressWithCard: false,
   },
   max_tokens: {
     label: "token limit",
-    title: "the reply stopped at the output token limit",
+    title: "The reply stopped at the output token limit",
     suppressWithCard: false,
   },
   maxTokens: {
     label: "token limit",
-    title: "the reply stopped at the output token limit",
+    title: "The reply stopped at the output token limit",
     suppressWithCard: false,
   },
   // The user interrupted.
   aborted: {
     label: "interrupted",
-    title: "you interrupted this reply",
+    title: "You interrupted this reply",
     suppressWithCard: false,
   },
   // The model answered with an error payload instead of a reply.
   error: {
     label: "error",
-    title: "this reply ended on an error",
+    title: "This reply ended on an error",
     suppressWithCard: false,
   },
 };
@@ -150,7 +150,10 @@ const STOP_REASON_PARTS: Record<
  * latency are always answerable without opening a panel — which means every
  * value has to decode at a glance (issue #1042): the old `↑4 ↓536 $0.08` run
  * was undecodable at its size, so each part now names itself and carries its
- * own hover meaning, and the line sits at `ink-dim`, not faint.
+ * own hover meaning, and the line sits at `ink-dim`, not faint. Collapsed by
+ * default to three facts (model, duration, cost — plus the upstream and a
+ * notable stop reason); a click opens the full line, `Less` folds it again.
+ * The state is per mounted row and never persisted.
  */
 function UsageStrip({
   item,
@@ -161,40 +164,48 @@ function UsageStrip({
    *  tool ran, so the receipt's `tool use` tail would only repeat it. */
   toolCallFollows: boolean;
 }) {
+  const [open, setOpen] = useState(false);
+  // Focus follows the toggle once the user has used it, never on first render.
+  const toggled = useRef(false);
   const usage = item.usage;
   if (!usage) return null;
-  const parts: { text: string; title?: string }[] = [];
+  type Part = { text: string; title?: string; kind: "model" | "via" | "cost" | "stop" | "total" | "other" };
+  const parts: Part[] = [];
   // item.model is the requested selector, not an inferred routed model. The
   // receipt keeps the compact tail rather than the catalog's pretty name —
   // it is data, and hover carries the full selector — but drops the provider
   // prefix so the row matches how the composer names the same model (#1042).
   // Round-4 mono hygiene: the whole strip is proportional now; mono no longer
   // owns any chrome value (round-3 judge, Typography 2).
-  if (item.model) parts.push({ text: shortModelLabel(item.model), title: item.model });
+  if (item.model) parts.push({ text: shortModelLabel(item.model), title: item.model, kind: "model" });
   if (item.upstreamProvider)
     parts.push({
       text: `via ${item.upstreamProvider}`,
+      kind: "via",
     });
   parts.push(
-    { text: `in ${tokenCount(usage.input)}`, title: "input tokens" },
-    { text: `out ${tokenCount(usage.output)}`, title: "generated tokens" },
+    { text: `in ${tokenCount(usage.input)}`, title: "Input tokens", kind: "other" },
+    { text: `out ${tokenCount(usage.output)}`, title: "Generated tokens", kind: "other" },
   );
   if (usage.cacheRead > 0)
     parts.push({
       text: `cache ${tokenCount(usage.cacheRead)}`,
-      title: "cache reads",
+      title: "Cache reads",
+      kind: "other",
     });
   if (usage.cost > 0)
-    parts.push({ text: formatCost(usage.cost), title: "cost of this reply" });
+    parts.push({ text: formatCost(usage.cost), title: "Cost of this reply", kind: "cost" });
   if (item.ttftMs !== undefined && item.ttftMs > 0)
     parts.push({
       text: `first ${formatDuration(item.ttftMs)}`,
-      title: "time to the first token",
+      title: "Time to the first token",
+      kind: "other",
     });
   if (item.durationMs !== undefined && item.durationMs > 0)
     parts.push({
       text: `${formatDuration(item.durationMs)} total`,
-      title: "wall-clock for the reply",
+      title: "Wall-clock for the reply",
+      kind: "total",
     });
   // Decode rate: generated tokens over the post-ttft window only. Unlike omp
   // stats' tokens/s this excludes time to first token, and it renders only
@@ -207,13 +218,14 @@ function UsageStrip({
     const rate = (usage.output * 1000) / (item.durationMs - item.ttftMs);
     parts.push({
       text: `${rate >= 10 ? String(Math.round(rate)) : rate.toFixed(1)} ${"t/s"}`,
-      title: "generated tokens per second after the first token",
+      title: "Generated tokens per second after the first token",
+      kind: "other",
     });
   }
   const stopPart =
     item.stopReason === undefined ? undefined : STOP_REASON_PARTS[item.stopReason];
   if (stopPart !== undefined && !(stopPart.suppressWithCard && toolCallFollows)) {
-    parts.push({ text: stopPart.label, title: stopPart.title });
+    parts.push({ text: stopPart.label, title: stopPart.title, kind: "stop" });
   }
   // Wall-clock anchor: local short time inline, full locale date+time on hover.
   const at = item.timestamp === undefined ? null : new Date(item.timestamp);
@@ -228,26 +240,75 @@ function UsageStrip({
   ]
     .filter(Boolean)
     .join(" · ");
+  const dot = <span aria-hidden className="text-ink-faint">·</span>;
+  // Proportional with tabular numerals (round-3 judge, Typography 2 /
+  // Consistency 3): the receipt is chrome, not code. Mono stays reserved
+  // for code and identifiers app-wide.
+  const lineClass = "flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs tabular-nums text-ink-dim";
+
+  if (!open) {
+    const shown: string[] = [];
+    for (const part of parts) {
+      if (part.kind === "model" || part.kind === "via") shown.push(part.text);
+    }
+    if (item.durationMs !== undefined && item.durationMs > 0) shown.push(formatDuration(item.durationMs));
+    for (const part of parts) {
+      if (part.kind === "cost" || part.kind === "stop") shown.push(part.text);
+    }
+    const detail = [
+      ...parts.filter((part) => part.kind === "other").map((part) => part.text),
+      ...(atText === undefined ? [] : [atText]),
+    ].join(" · ");
+    return (
+      <button
+        type="button"
+        data-usage-receipt
+        aria-expanded={false}
+        autoFocus={toggled.current}
+        onClick={() => {
+          toggled.current = true;
+          setOpen(true);
+        }}
+        title={detail}
+        className={cn(lineClass, "rounded text-left transition-colors hover:text-ink-mid")}
+      >
+        {shown.map((text, i) => (
+          <Fragment key={i}>
+            {i > 0 ? dot : null}
+            <span>{text}</span>
+          </Fragment>
+        ))}
+      </button>
+    );
+  }
+
   return (
-    <div
-      data-usage-receipt
-      // Proportional with tabular numerals (round-3 judge, Typography 2 /
-      // Consistency 3): the receipt is chrome, not code. Mono stays reserved
-      // for code and identifiers app-wide.
-      className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs tabular-nums text-ink-dim"
-    >
+    <div data-usage-receipt className={lineClass}>
       {parts.map((part, i) => (
         <Fragment key={i}>
-          {i > 0 ? <span aria-hidden className="text-ink-faint">·</span> : null}
+          {i > 0 ? dot : null}
           <span title={part.title}>{part.text}</span>
         </Fragment>
       ))}
       {at && (
         <>
-          <span aria-hidden className="text-ink-faint">·</span>
+          {dot}
           <span title={clockTitle || undefined}>{atText}</span>
         </>
       )}
+      {dot}
+      <button
+        type="button"
+        aria-expanded={true}
+        autoFocus={toggled.current}
+        onClick={() => {
+          toggled.current = true;
+          setOpen(false);
+        }}
+        className="rounded text-ink-faint hover:text-ink-mid"
+      >
+        Less
+      </button>
     </div>
   );
 }
@@ -484,7 +545,7 @@ function UserBubble({
       (item.images ?? []).map((im, n) => ({
         src: `data:${im.mimeType};base64,${im.data}`,
         mimeType: im.mimeType,
-        label: `attached image ${n + 1}`,
+        label: `Attached image ${n + 1}`,
       })),
     [item.images],
   );
@@ -538,7 +599,7 @@ function UserBubble({
         {fileMentions.length > 0 && (
           <div
             role="group"
-            aria-label="resolved file mentions"
+            aria-label="Resolved file mentions"
             className="flex max-w-full flex-wrap justify-end gap-1.5"
           >
             {fileMentions.map((path) => (
@@ -558,12 +619,12 @@ function UserBubble({
                 type="button"
                 className="block cursor-zoom-in rounded border-0 p-0"
                 title={`${image.mimeType} — image ${i + 1} of ${images.length}`}
-                aria-label={`enlarge image ${i + 1}`}
+                aria-label={`Enlarge image ${i + 1}`}
                 onClick={() => openImageViewer(viewerImages, i)}
               >
                 <img
                   src={`data:${image.mimeType};base64,${image.data}`}
-                  alt={`attached image ${i + 1}`}
+                  alt={`Attached image ${i + 1}`}
                   className="max-h-40 rounded border border-line-strong bg-sunken object-contain"
                 />
               </button>
@@ -573,7 +634,7 @@ function UserBubble({
         {documents.length > 0 && (
           <div
             role="group"
-            aria-label="attached documents"
+            aria-label="Attached documents"
             className="flex max-w-full flex-wrap justify-end gap-1.5"
           >
             {documents.map((document, i) => (
@@ -608,7 +669,7 @@ function UserBubble({
                 <button
                   type="button"
                   className="grid size-6 shrink-0 place-items-center rounded-md text-ink-dim transition-colors duration-150 hover:bg-hover hover:text-ink disabled:cursor-default disabled:text-ink-faint"
-                  aria-label="rewind here"
+                  aria-label="Rewind here"
                   title={rewindTitle}
                   disabled={rewindBusy}
                   onClick={() => void stageRewind(tabId, position ?? 0, false)}
@@ -618,7 +679,7 @@ function UserBubble({
                 <button
                   type="button"
                   className="grid size-6 shrink-0 place-items-center rounded-md text-ink-dim transition-colors duration-150 hover:bg-hover hover:text-ink disabled:cursor-default disabled:text-ink-faint"
-                  aria-label="edit and resend"
+                  aria-label="Edit and resend"
                   title={rewindTitle}
                   disabled={rewindBusy}
                   onClick={() => void stageRewind(tabId, position ?? 0, true)}
@@ -762,7 +823,7 @@ function NoticeLine({
           <>
             <button
               type="button"
-              title={`open ${path}`}
+              title={`Open ${path}`}
               className="min-w-0 cursor-pointer break-words text-left underline decoration-dotted underline-offset-2 hover:text-ink"
               data-selectable
               onClick={() => void backend.openPath(path).catch(reportError)}
@@ -771,8 +832,8 @@ function NoticeLine({
             </button>
             <button
               type="button"
-              title="reveal in file manager"
-              aria-label="reveal in file manager"
+              title="Reveal in file manager"
+              aria-label="Reveal in file manager"
               className="shrink-0 cursor-pointer text-ink-faint hover:text-ink"
               onClick={() => void backend.showPathInFolder(path).catch(reportError)}
             >
@@ -843,9 +904,9 @@ function AsyncNotifyCard({ item }: { item: AsyncNotifyItem }) {
             <span className="min-w-0 truncate font-mono text-xs text-ink-faint" title={report.pattern}>
               /{report.pattern}/
             </span>
-            {report.stopped && <span className="text-xs text-copper">notices stopped</span>}
+            {report.stopped && <span className="text-xs text-copper">Notices stopped</span>}
             {!report.running && !report.stopped && (
-              <span className="text-xs text-ink-faint">ended</span>
+              <span className="text-xs text-ink-faint">Ended</span>
             )}
           </div>
           {report.lines.length > 0 && (
@@ -920,7 +981,7 @@ export function TuiHandoffButton({ item, tabId }: { item: CommandItem; tabId?: s
       className="mt-1.5 rounded border border-line px-1.5 py-0.5 text-xs text-ink-mid hover:text-ink"
       onClick={() => startTuiHandoff(tabId, commandLine(item))}
     >
-      run in omp TUI
+      Run in omp TUI
     </button>
   );
 }
@@ -1015,7 +1076,7 @@ export function ShareLinkRow({ item }: { item: CommandItem }) {
   if (url === undefined || url === null) return null;
   return (
     <div className="mt-1 flex items-center gap-1.5">
-      <OpenExternalLink href={url}>open share link</OpenExternalLink>
+      <OpenExternalLink href={url}>Open share link</OpenExternalLink>
       <CopyButton text={url} label="Copy" doneLabel="Copied" />
     </div>
   );
@@ -1074,7 +1135,7 @@ function ShellRow({ item, tabId }: { item: ShellItem; tabId?: string }) {
               className="ml-auto shrink-0 rounded border border-line px-1.5 py-0.5 text-xs text-ink-mid hover:text-ink"
               onClick={() => void abortShellCommands(tabId)}
             >
-              stop
+              Stop
             </button>
           </>
         )}
@@ -1085,7 +1146,7 @@ function ShellRow({ item, tabId }: { item: ShellItem; tabId?: string }) {
           <span className="ml-auto shrink-0 text-ink-faint">✓</span>
         )}
         {item.status === "cancelled" && (
-          <span className="ml-auto shrink-0 text-ink-faint">cancelled</span>
+          <span className="ml-auto shrink-0 text-ink-faint">Cancelled</span>
         )}
       </div>
       {item.status === "failed" && item.error !== undefined && (
@@ -1099,7 +1160,7 @@ function ShellRow({ item, tabId }: { item: ShellItem; tabId?: string }) {
       {facts.length > 0 ? (
         <p className="mt-1 text-xs tabular-nums text-ink-faint">{facts.join(" · ")}</p>
       ) : item.truncated === true ? (
-        <p className="mt-1 text-xs text-ink-faint">output truncated</p>
+        <p className="mt-1 text-xs text-ink-faint">Output truncated</p>
       ) : null}
       {!!item.localDroppedChars && (
         <p className="mt-1 text-xs tabular-nums text-ink-faint">
@@ -1107,13 +1168,13 @@ function ShellRow({ item, tabId }: { item: ShellItem; tabId?: string }) {
         </p>
       )}
       {item.shared === false && (
-        <p className="mt-1 text-xs text-ink-faint">output not shared with the model</p>
+        <p className="mt-1 text-xs text-ink-faint">Output not shared with the model</p>
       )}
       {item.fork !== undefined && !item.fork.carried && (
-        <p className="mt-1 text-xs text-ink-faint">ran in a copy of the busy session shell — changes here won't persist</p>
+        <p className="mt-1 text-xs text-ink-faint">Ran in a copy of the busy session shell — changes here won't persist</p>
       )}
       {item.fork?.jobs === true && (
-        <p className="mt-1 text-xs text-ink-faint">background jobs started here stay in that copy; later commands' jobs, wait and %N won't see them</p>
+        <p className="mt-1 text-xs text-ink-faint">Background jobs started here stay in that copy; later commands' jobs, wait and %N won't see them</p>
       )}
       {item.output !== undefined && item.output !== "" && (
         <pre
@@ -2253,7 +2314,7 @@ export function TranscriptView({
               onClick={loadOlder}
               className="self-center rounded-full border border-line px-3 py-1 text-xs text-ink-mid transition-colors hover:text-ink"
             >
-              {`show ${start} earlier`}
+              {`Show ${start} earlier`}
             </button>
           )}
 
@@ -2399,7 +2460,7 @@ export function TranscriptView({
           >
             <path d="M8 3v9M4.5 8.5L8 12l3.5-3.5" />
           </svg>
-          jump to latest
+          Jump to latest
         </button>
       )}
 

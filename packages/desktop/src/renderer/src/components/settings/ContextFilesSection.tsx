@@ -73,7 +73,7 @@ export function ContextFilesSection({
               disabled={pendingWrite}
               onClick={() => removePath(path)}
             >
-              remove
+              Remove
             </Button>
           </div>
         ))}
@@ -82,7 +82,7 @@ export function ContextFilesSection({
         <CommitField
           current=""
           kind="text"
-          label="add instruction file"
+          label="Add instruction file"
           placeholder="AGENTS.local.md"
           disabled={pendingWrite}
           className="w-56 font-mono"

@@ -6,7 +6,7 @@ import { fuzzyMatch, highlightRuns } from "../lib/fuzzy";
 import { useCompactShell } from "../lib/responsive";
 import { formatHotkey } from "../lib/hotkeys";
 import { PaletteEmpty, PaletteList, PaletteSearchHeader, usePaletteNav } from "./palette";
-import { Button, Chip, Modal } from "./ui";
+import { Button, Chip, Kbd, Modal } from "./ui";
 
 /**
  * In-app, keyboard-driven directory picker for "Add project" (issue #16),
@@ -289,9 +289,9 @@ export function DirectoryPicker({ mode, instanceId, banner, onClose, onSubmit }:
           aria-label={copy.pathLabel}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={handleInputKey}
-          className="min-w-0 flex-1 bg-transparent font-mono text-sm text-ink placeholder:text-ink-faint focus:outline-none"
+          className="min-w-0 flex-1 bg-transparent font-mono text-sm text-ink placeholder:text-ink-faint"
         />
-        {!compact && <Chip mono>{formatHotkey("escape")}</Chip>}
+        {!compact && <Kbd>{formatHotkey("escape")}</Kbd>}
       </PaletteSearchHeader>
 
       <PaletteList>
@@ -357,7 +357,7 @@ export function DirectoryPicker({ mode, instanceId, banner, onClose, onSubmit }:
           {vault && obsidianCheck !== null && obsidianCheck.path === resolvedPath && (obsidianCheck.found ? (
             <Chip tone="signal" mono>.obsidian/ found</Chip>
           ) : (
-            <Chip tone="copper">not a vault yet</Chip>
+            <Chip tone="copper">Not a vault yet</Chip>
           ))}
           <Button variant="solid" disabled={!resolvedPath || browseError !== null} onClick={() => submit(resolvedPath)}>
             {copy.add}
@@ -365,13 +365,13 @@ export function DirectoryPicker({ mode, instanceId, banner, onClose, onSubmit }:
         </div>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-faint">
           <span className="font-mono">{formatHotkey("arrowup")}{formatHotkey("arrowdown")}</span>
-          <span>navigate</span>
+          <span>Navigate</span>
           <span className="font-mono">{formatHotkey("enter")}</span>
-          <span>open/add</span>
+          <span>Open/add</span>
           <span className="font-mono">{formatHotkey("tab")}</span>
-          <span>open/complete</span>
+          <span>Open/complete</span>
           <span className="font-mono">{formatHotkey("mod+enter")}</span>
-          <span>add typed path</span>
+          <span>Add typed path</span>
         </div>
       </div>
     </Modal>

@@ -196,7 +196,7 @@ export function FormHtmlCard({
               aria-invalid={error !== undefined || undefined}
               onChange={e => toggleChoice(key, false, e.target.value)}
               className={cn(
-                "w-full rounded-md border bg-void px-2 py-1.5 text-sm text-ink outline-none focus:border-signal-dim",
+                "w-full rounded-md border bg-void px-2 py-1.5 text-sm text-ink outline-none focus:border-ink-mid",
                 error !== undefined ? "border-rose" : "border-line",
               )}
             >
@@ -257,7 +257,7 @@ export function FormHtmlCard({
               aria-label={`Other (${fallbackLegend || sectionTitle || row.field.name})`}
               aria-invalid={error !== undefined || undefined}
               className={cn(
-                "mt-1 w-full rounded-md border bg-void px-2 py-1.5 text-sm text-ink outline-none focus:border-signal-dim",
+                "mt-1 w-full rounded-md border bg-void px-2 py-1.5 text-sm text-ink outline-none focus:border-ink-mid",
                 error !== undefined ? "border-rose" : "border-line",
               )}
               placeholder="Other (type your own)"
@@ -283,7 +283,7 @@ export function FormHtmlCard({
         rows={row.rows}
         aria-invalid={error !== undefined || undefined}
         className={cn(
-          "w-full resize-y rounded-md border bg-void px-2 py-1.5 text-sm text-ink outline-none focus:border-signal-dim",
+          "w-full resize-y rounded-md border bg-void px-2 py-1.5 text-sm text-ink outline-none focus:border-ink-mid",
           error !== undefined ? "border-rose" : "border-line",
         )}
         placeholder={row.placeholder}
@@ -301,7 +301,7 @@ export function FormHtmlCard({
           className={cn(
             inputType === "range"
               ? "flex-1 accent-signal"
-              : "w-full rounded-md border bg-void px-2 py-1.5 text-sm text-ink outline-none focus:border-signal-dim",
+              : "w-full rounded-md border bg-void px-2 py-1.5 text-sm text-ink outline-none focus:border-ink-mid",
             inputType !== "range" && (error !== undefined ? "border-rose" : "border-line"),
           )}
           placeholder={row.placeholder}
@@ -477,7 +477,7 @@ export function FormHtmlCard({
           This form carries no answerable controls.
         </p>
         <div className="flex justify-end">
-          <Button onClick={dismiss}>cancel</Button>
+          <Button onClick={dismiss}>Cancel</Button>
         </div>
       </div>
     );
@@ -510,10 +510,10 @@ export function FormHtmlCard({
         <span className="text-xs text-ink-faint">Esc cancels</span>
         <div className="flex gap-2">
           <Button variant="ghost" size="xs" onClick={dismiss}>
-            cancel
+            Cancel
           </Button>
           <Button type="submit" variant="solid" tone="signal" size="xs">
-            submit
+            Submit
           </Button>
         </div>
       </div>

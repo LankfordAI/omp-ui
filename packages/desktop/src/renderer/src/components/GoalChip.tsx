@@ -6,7 +6,7 @@ import { exactNum } from "../lib/format";
 import { goalDetails } from "../lib/goal-format";
 import { useDismissal } from "../lib/use-dismissal";
 import { useStore } from "../store";
-import { Button, Chip, Dot, Panel, type Tone } from "./ui";
+import { Button, Chip, Dot, Panel, tipProps, type Tone } from "./ui";
 
 /** Panel width (18rem) in px, so a chip near the right edge keeps its panel on screen. */
 const PANEL_WIDTH_PX = 288;
@@ -96,7 +96,7 @@ export function GoalChip({
         ref={anchor}
         type="button"
         onClick={() => (open ? close() : setOpen(true))}
-        title={`${title} — ${usage}. ${"goal controls"}`}
+        {...tipProps(`${title} — ${usage}. ${"goal controls"}`)}
         aria-label={title}
         aria-expanded={open}
         className={cn("shrink-0 rounded border border-transparent", className)}
@@ -108,7 +108,7 @@ export function GoalChip({
         </Chip>
       </button>
       {open && pos && createPortal(
-        <div ref={panelRef} className="fixed z-[70]" style={pos}>
+        <div ref={panelRef} data-hud-fold-layer className="fixed z-[70]" style={pos}>
           <Panel className="edge-lit animate-pop-down origin-top w-[18rem] p-2.5">
             <p className="max-h-40 overflow-y-auto whitespace-pre-wrap text-xs text-ink">
               {goal.objective}

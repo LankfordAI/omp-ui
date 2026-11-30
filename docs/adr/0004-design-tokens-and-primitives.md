@@ -95,3 +95,11 @@ plus a rule that keeps their signal accent a green. A theme's backdrop is the
 one place decoration may carry hue, and a theme's scene is the one place motion
 may come from outside `style.css`; neither touches the four accents' meanings
 ([ADR-0094](0094-themes-carry-backdrops-and-can-be-authored.md)).
+
+**Amended 2026-11-30:** the primitive vocabulary gains one tooltip
+(`tipProps` + `TooltipLayer`, primitives never emit `title`), one menu
+(`Menu`/`MenuItem`), one unlayered `ink-mid` focus ring, and sentence-case
+chrome copy gated by `npm run copy:check`
+([ADR-0102](0102-one-tooltip-one-menu-one-focus-ring.md)). The primitives live
+in `components/ui/` (a folder of modules re-exported from
+`components/ui/index.ts`), not the single `components/ui.tsx` named above.

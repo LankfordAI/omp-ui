@@ -29,7 +29,7 @@ export function AnnotationChips({
   return (
     <div
       role="group"
-      aria-label="annotations"
+      aria-label="Annotations"
       className={cn(
         "flex max-w-full flex-wrap gap-1.5",
         align === "end" ? "justify-end" : "justify-start",
@@ -53,7 +53,7 @@ export function AnnotationChips({
           </div>
           {onRemove !== undefined && (
             <IconButton
-              label={`remove annotation ${i + 1}`}
+              label={`Remove annotation ${i + 1}`}
               disabled={disabled}
               tone="rose"
               onClick={() => onRemove(i)}

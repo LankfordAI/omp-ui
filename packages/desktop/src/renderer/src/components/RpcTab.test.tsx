@@ -238,11 +238,11 @@ describe("compact browser pane ownership", () => {
       },
     }));
     renderTab(false);
-    expect(document.querySelectorAll('[role="dialog"][aria-label="browser pane"]')).toHaveLength(0);
+    expect(document.querySelectorAll('[role="dialog"][aria-label="Browser pane"]')).toHaveLength(0);
     act(() => root!.render(<RpcTab tabId={TAB} active />));
-    expect(document.querySelectorAll('[role="dialog"][aria-label="browser pane"]')).toHaveLength(1);
+    expect(document.querySelectorAll('[role="dialog"][aria-label="Browser pane"]')).toHaveLength(1);
     act(() => root!.render(<RpcTab tabId={TAB} active={false} />));
-    expect(document.querySelectorAll('[role="dialog"][aria-label="browser pane"]')).toHaveLength(0);
+    expect(document.querySelectorAll('[role="dialog"][aria-label="Browser pane"]')).toHaveLength(0);
   });
 });
 
@@ -253,7 +253,7 @@ describe("RpcTab subagent view", () => {
     expect(document.body.textContent).toContain("sub transcript");
     // A running subagent is controllable (issue #684): no read-only note.
     expect(document.body.textContent).not.toContain("read-only subagent view");
-    expect(document.body.querySelector('button[aria-label="kill"]')).not.toBeNull();
+    expect(document.body.querySelector('button[aria-label="Kill"]')).not.toBeNull();
     expect(document.body.textContent).not.toContain("main transcript");
     // No composer: the subagent view is not a chat surface.
     expect(findComposer()).toBeNull();
@@ -263,7 +263,7 @@ describe("RpcTab subagent view", () => {
     seed("agent-1");
     renderTab();
     const back = document.body.querySelector<HTMLButtonElement>(
-      'button[aria-label="back to main agent"]',
+      'button[aria-label="Back to main agent"]',
     )!;
     act(() => back.click());
     expect(document.body.textContent).toContain("main transcript");
@@ -320,7 +320,7 @@ describe("RpcTab plan-review takeover (issue #277)", () => {
     seedPendingReview();
     renderTab(true);
     const fresh = [...document.body.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find(
-      (button) => button.textContent?.startsWith("fresh session"),
+      (button) => button.textContent?.startsWith("Fresh session"),
     )!;
     act(() => fresh.click());
     expect(fresh.getAttribute("aria-pressed")).toBe("true");
@@ -330,7 +330,7 @@ describe("RpcTab plan-review takeover (issue #277)", () => {
     act(() => useStore.getState().showPlanReview(TAB));
 
     const reopenedFresh = [...document.body.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find(
-      (button) => button.textContent?.startsWith("fresh session"),
+      (button) => button.textContent?.startsWith("Fresh session"),
     )!;
     expect(reopenedFresh.getAttribute("aria-pressed")).toBe("true");
   });
@@ -380,11 +380,11 @@ describe("RpcTab plan-review takeover (issue #277)", () => {
     const box = composerInput();
     typeDraft("draft before review");
     act(() => {
-      document.body.querySelector<HTMLButtonElement>('button[title="prompt options"]')!.click();
+      document.body.querySelector<HTMLButtonElement>('button[data-tip="Prompt options"]')!.click();
     });
-    const sheet = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="prompt options"]')!;
+    const sheet = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Prompt options"]')!;
     expect(sheet).not.toBeNull();
-    expect(sheet.querySelector('button[aria-label="start live voice"]')).not.toBeNull();
+    expect(sheet.querySelector('button[aria-label="Start live voice"]')).not.toBeNull();
 
     act(() => useStore.setState((current) => ({
       rpc: {
@@ -407,23 +407,23 @@ describe("RpcTab plan-review takeover (issue #277)", () => {
     })));
 
     expect(dock()).not.toBeNull();
-    expect(document.body.querySelector('[role="dialog"][aria-label="prompt options"]')).toBeNull();
-    expect(document.body.querySelectorAll('button[aria-label="start live voice"]')).toHaveLength(1);
-    expect(dock()!.querySelector('button[aria-label="start live voice"]')).not.toBeNull();
+    expect(document.body.querySelector('[role="dialog"][aria-label="Prompt options"]')).toBeNull();
+    expect(document.body.querySelectorAll('button[aria-label="Start live voice"]')).toHaveLength(1);
+    expect(dock()!.querySelector('button[aria-label="Start live voice"]')).not.toBeNull();
     expect(findComposer()).toBe(box);
     expect(draftText(box)).toBe("draft before review");
     expect(start).not.toHaveBeenCalled();
 
     const defer = [...dock()!.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.textContent?.trim() === "not now",
+      (button) => button.textContent?.trim() === "Not now",
     )!;
     await act(async () => defer.click());
     expect(dock()).toBeNull();
-    const restoredSheet = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="prompt options"]')!;
+    const restoredSheet = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Prompt options"]')!;
     expect(restoredSheet).not.toBeNull();
     expect(findComposer()).toBe(box);
     expect(draftText(box)).toBe("draft before review");
-    const restoredStart = restoredSheet.querySelector<HTMLButtonElement>('button[aria-label="start live voice"]')!;
+    const restoredStart = restoredSheet.querySelector<HTMLButtonElement>('button[aria-label="Start live voice"]')!;
     expect(restoredStart).not.toBeNull();
     expect(restoredStart.disabled).toBe(false);
     await act(async () => restoredStart.click());
@@ -455,7 +455,7 @@ describe("RpcTab exit overlay", () => {
 
     const text = document.body.textContent ?? "";
     expect(text).toContain("Agent exited");
-    expect(text).toContain("exit -1");
+    expect(text).toContain("Exit -1");
     expect(text.match(new RegExp(message.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"))).toHaveLength(1);
     expect(text).toContain("The live session process stopped. Resume the session to continue.");
     expect(text).toContain("Copy");
@@ -471,7 +471,7 @@ describe("RpcTab exit overlay", () => {
     );
     const overlayText = resume?.parentElement?.textContent ?? "";
     expect(overlayText).toContain("Agent exited");
-    expect(overlayText).toContain("exit -1");
+    expect(overlayText).toContain("Exit -1");
     expect(overlayText).toContain("Resume session");
     expect(overlayText).not.toContain("The live session process stopped");
     expect(overlayText).not.toContain("Copy");
@@ -590,7 +590,7 @@ describe("RpcTab model recovery picker (issue #774)", () => {
     renderTab();
 
     const choose = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.textContent?.trim() === "choose a model…",
+      (button) => button.textContent?.trim() === "Choose a model…",
     )!;
     act(() => choose.click());
     await act(async () => {});
@@ -619,12 +619,12 @@ describe("RpcTab model recovery picker (issue #774)", () => {
     renderTab();
 
     const choose = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.textContent?.trim() === "choose a model…",
+      (button) => button.textContent?.trim() === "Choose a model…",
     )!;
     act(() => choose.click());
     await act(async () => {});
 
-    expect(document.body.textContent).toContain("the model probe failed: omp binary not found");
+    expect(document.body.textContent).toContain("The model probe failed: omp binary not found");
     expect(
       [...document.body.querySelectorAll<HTMLButtonElement>("button")].some(
         (button) => button.textContent?.trim() === "Resume session",
@@ -711,7 +711,7 @@ describe("RpcTab hero slash-command replies", () => {
 
   function handoffButton(): HTMLButtonElement | undefined {
     return [...document.body.querySelectorAll("button")].find(
-      (button) => button.textContent?.trim() === "run in omp TUI",
+      (button) => button.textContent?.trim() === "Run in omp TUI",
     );
   }
 

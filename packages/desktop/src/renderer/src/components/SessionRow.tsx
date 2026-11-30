@@ -30,7 +30,7 @@ export const SESSION_FACE: Record<
   working: {
     tone: "copper",
     pulse: true,
-    label: "working",
+    label: "Working",
     title: "Agent is working",
     textClass: "text-copper",
   },
@@ -40,71 +40,71 @@ export const SESSION_FACE: Record<
   "awaiting-work": {
     tone: "copper",
     pulse: false,
-    label: "waiting on work",
+    label: "Waiting on work",
     title: "Run paused — background jobs, subagents, or queued messages will resume it",
     textClass: "text-copper",
   },
   "awaiting-answer": {
     tone: "iris",
     pulse: false,
-    label: "answer needed",
+    label: "Answer needed",
     title: "Agent is waiting for your answer",
     textClass: "text-iris",
   },
   stalled: {
     tone: "copper",
     pulse: false,
-    label: "stalled",
+    label: "Stalled",
     title: "omp-ui aborted a turn whose model stream went silently dead — stall auto-continue or a prompt resumes it; the badge clears when the next turn starts",
     textClass: "text-copper",
   },
   ready: {
     tone: "signal",
     pulse: false,
-    label: "ready",
+    label: "Ready",
     title: "Agent finished output and is ready",
     textClass: "text-signal",
   },
   starting: {
     tone: "neutral",
     pulse: true,
-    label: "starting",
+    label: "Starting",
     title: "Native session is starting",
     textClass: "text-ink-mid",
   },
   error: {
     tone: "rose",
     pulse: false,
-    label: "error",
+    label: "Error",
     title: "Native session hit an error",
     textClass: "text-rose",
   },
   live: {
     tone: "signal",
     pulse: false,
-    label: "live",
+    label: "Live",
     title: "Session process is live; detailed activity is unavailable",
     textClass: "text-signal",
   },
   dormant: {
     tone: "neutral",
     pulse: false,
-    label: "no process",
+    label: "No process",
     title: "No running process — click to resume it",
     textClass: "text-ink-mid",
   },
   archived: {
     tone: "copper",
     pulse: false,
-    label: "archived",
+    label: "Archived",
     title: "Session is archived",
     textClass: "text-copper",
   },
   missing: {
     tone: "rose",
     pulse: false,
-    label: "missing",
-    title: "session files are gone from disk — delete the record",
+    label: "Missing",
+    title: "Session files are gone from disk — delete the record",
     textClass: "text-rose",
   },
 };
@@ -112,15 +112,16 @@ export const SESSION_FACE: Record<
 // The saved transcript's exit word (issue #1042): the wire `SessionStatus`
 // decoded into reader language instead of a raw enum on the row.
 const EXIT_WORD: Record<string, string> = {
-  complete: "finished",
-  interrupted: "cut off mid-reply",
-  aborted: "stopped",
-  error: "ended on an error",
-  pending: "no reply yet",
-  unknown: "unknown end",
+  complete: "Finished",
+  interrupted: "Cut off mid-reply",
+  aborted: "Stopped",
+  error: "Ended on an error",
+  pending: "No reply yet",
+  unknown: "Unknown end",
 };
 
-// Live voice output (issue #807): phase → the existing composer phase label.
+// Live voice output (issue #807): phase → the existing composer phase label,
+// read after "Live voice: " (mid-sentence, so lowercase).
 function livePhaseTitle(phase: LiveDisplayPhase, key: string): string {
   switch (phase) {
     case "connecting":
@@ -380,8 +381,8 @@ export const SessionRow = memo(function SessionRow({
   const lockMark = s.private ? (
     <span
       role="img"
-      aria-label="private — this session writes no memories or lessons"
-      title="private — this session writes no memories or lessons"
+      aria-label="Private — this session writes no memories or lessons"
+      title="Private — this session writes no memories or lessons"
       className="shrink-0 self-center text-ink-faint"
     >
       <IconLock />
@@ -409,8 +410,8 @@ export const SessionRow = memo(function SessionRow({
       <span
         role="img"
         data-schedule-mark
-        aria-label={scheduleLabel ?? "scheduled prompt"}
-        title={scheduleLabel ?? "scheduled prompt"}
+        aria-label={scheduleLabel ?? "Scheduled prompt"}
+        title={scheduleLabel ?? "Scheduled prompt"}
         className="shrink-0 self-center text-ink-faint"
       >
         <IconClock />
@@ -422,16 +423,16 @@ export const SessionRow = memo(function SessionRow({
         role="img"
         aria-label={
           liveBadge === "armed"
-            ? "live voice: ready — resume by viewing"
+            ? "Live voice: ready — resume by viewing"
             : liveBadge === "pending"
-              ? "live voice: results waiting"
+              ? "Live voice: results waiting"
               : `Live voice: ${livePhaseTitle(liveBadge, holdLabel)}`
         }
         title={
           liveBadge === "armed"
-            ? "live voice: ready — resume by viewing"
+            ? "Live voice: ready — resume by viewing"
             : liveBadge === "pending"
-              ? "live voice: results waiting"
+              ? "Live voice: results waiting"
               : `Live voice: ${livePhaseTitle(liveBadge, holdLabel)}`
         }
         className={cn(
@@ -458,7 +459,7 @@ export const SessionRow = memo(function SessionRow({
   // and the exit word says what it describes on hover.
   const exitWord =
     showPersistedStatus && s.status !== null
-      ? { label: EXIT_WORD[s.status] ?? "unknown end", title: "Every settled session resumes where it left off. This is how the last saved turn ended." }
+      ? { label: EXIT_WORD[s.status] ?? "Unknown end", title: "Every settled session resumes where it left off. This is how the last saved turn ended." }
       : null;
 
   // The one meta line (round-2 judge): both densities read a single 12px
@@ -508,16 +509,16 @@ export const SessionRow = memo(function SessionRow({
     const value = s.worktree.branch;
     const full = `⎇ ${value}`;
     if (iconOnly("branch")) {
-      return renderIconChip("branch", <span aria-hidden>⎇</span>, full, "branch");
+      return renderIconChip("branch", <span aria-hidden>⎇</span>, full, "Branch");
     }
     return <span title={s.worktree.path}>⎇ {value}</span>;
   };
   const instanceChip = (): ReactNode => {
     if (!instanceNickname) return null;
     if (iconOnly("instance")) {
-      return renderIconChip("instance", <IconInstance className="size-3" />, `on ${instanceNickname}`, "remote instance");
+      return renderIconChip("instance", <IconInstance className="size-3" />, `On ${instanceNickname}`, "Remote instance");
     }
-    return <span title={`on ${instanceNickname}`}>{instanceNickname}</span>;
+    return <span title={`On ${instanceNickname}`}>{instanceNickname}</span>;
   };
   const stateChip = (): ReactNode => {
     // A settled row reads time + outcome, never "no process" (round-2
@@ -576,13 +577,12 @@ export const SessionRow = memo(function SessionRow({
     dispatch: dispatchChip(),
   };
 
-  // The lane layout (#1424). Fixed internal rank per density reproduces
-  // today's push order, so defaults are byte-identical; the ranks are the
-  // acceptance spec in the plan (§1.2), not an implementation choice.
+  // The lane layout (#1424). The ranks fix the order within a lane; the
+  // default lanes live in DEFAULT_ROW_LAYOUT (lib/sidebar-row-layout.ts).
   const laneOf = (chip: RowChipId): "top" | "middle" | "bottom" | "hidden" => layout.lanes[chip];
-  // Tile top slot = the project line: project, instance, dispatch, time
-  // (trailing). Only these four may take the top lane (CHIP_LANES).
-  const TILE_TOP_RANK: Partial<Record<RowChipId, number>> = { project: 0, instance: 1, dispatch: 2, time: 3 };
+  // Tile top slot = the project line: project, instance, dispatch, state,
+  // time (trailing). Only these five may take the top lane (CHIP_LANES).
+  const TILE_TOP_RANK: Partial<Record<RowChipId, number>> = { project: 0, instance: 1, dispatch: 2, state: 3, time: 4 };
   // Tile meta (bottom): the fixed five, then any chip degraded down to the
   // meta line (CHIP_LANES keeps pr out of top; fork's tile slot is the strip).
   const TILE_BOTTOM_RANK: Partial<Record<RowChipId, number>> = {
@@ -622,14 +622,24 @@ export const SessionRow = memo(function SessionRow({
     entries.sort(([a], [b]) => (TILE_BOTTOM_RANK[a] ?? 0) - (TILE_BOTTOM_RANK[b] ?? 0));
     meta.push(...entries.map(([, node]) => node));
   }
+  // On tiles, the row tooltip names what the layout hides (branch, model,
+  // thinking), so the default quiet row still answers "which model?" on hover.
+  const hiddenParts = slim
+    ? []
+    : [
+        s.worktree && laneOf("branch") === "hidden" ? `⎇ ${s.worktree.branch}` : null,
+        model !== null && laneOf("model") === "hidden" ? model : null,
+        s.thinkingLevel !== null && laneOf("thinking") === "hidden" ? `${s.thinkingLevel} thinking` : null,
+      ].filter((part) => part !== null);
+  const hiddenDetail = hiddenParts.length > 0 ? hiddenParts.join(" · ") : null;
   // Timed snooze (#979) names its deadline: "snoozed until Tue 09:00". These
   // labels are fixed non-configurable meta items and always end the line.
   const snoozedLabel =
     s.snoozed !== true
       ? null
       : s.snoozedUntilMs === null
-        ? "snoozed"
-        : `snoozed until ${formatSnoozeUntil(s.snoozedUntilMs, new Date())}`;
+        ? "Snoozed"
+        : `Snoozed until ${formatSnoozeUntil(s.snoozedUntilMs, new Date())}`;
   if (snoozedLabel !== null) meta.push(snoozedLabel);
   if (scheduleLabel !== null) meta.push(scheduleLabel);
 
@@ -705,8 +715,8 @@ export const SessionRow = memo(function SessionRow({
         data-multi-selected={multiSelected ? "true" : undefined}
         title={
           missing && !strandedSettle
-            ? "session files are gone from disk — delete the record"
-            : [s.title, implementsNote, forkNote].filter((x) => x !== null).join(" — ")
+            ? "Session files are gone from disk — delete the record"
+            : [s.title, implementsNote, forkNote, hiddenDetail].filter((x) => x !== null).join(" — ")
         }
         // Shift+click extends the selection: keep the browser from also
         // selecting the text between the anchor and this row (issue #988).
@@ -750,6 +760,7 @@ export const SessionRow = memo(function SessionRow({
             nickname={laneOf("instance") === "top" ? instanceNickname || null : null}
             machineIconOnly={layout.display.instance === "icon"}
             dispatchedBy={laneOf("dispatch") === "top" ? dispatchedBy : null}
+            state={laneOf("state") === "top" ? chipNode.state : null}
             className={cn(layout.spacers.top && "mt-1")}
             trailing={
               laneOf("time") === "top" && when !== "" ? (
@@ -808,7 +819,7 @@ export const SessionRow = memo(function SessionRow({
         {!slim && (planMode || impl || (forkSource !== null && laneOf("fork") !== "hidden") || orphanSource !== null || handoff?.hasDescendants) && (
           <span className="mt-1 flex min-w-0 items-center gap-1.5 text-xs">
             {planMode && (
-              <Chip tone="iris" title="plan mode: read-only exploration — a plan is drafted and reviewed only when you ask">
+              <Chip tone="iris" title="Plan mode: read-only exploration — a plan is drafted and reviewed only when you ask">
                 plan
               </Chip>
             )}
@@ -817,10 +828,10 @@ export const SessionRow = memo(function SessionRow({
                 bottom keeps it leading the fixed plan/impl/source chips. */}
             {forkSource !== null && laneOf("fork") !== "hidden" && <Chip title={forkNote ?? undefined}>fork</Chip>}
             {orphanSource !== null && (
-              <span className="shrink-0 text-ink-faint">source unavailable</span>
+              <span className="shrink-0 text-ink-faint">Source unavailable</span>
             )}
             {handoff?.hasDescendants ? (
-              <span className="shrink-0 text-ink-faint">plan source</span>
+              <span className="shrink-0 text-ink-faint">Plan source</span>
             ) : null}
           </span>
         )}
@@ -849,7 +860,7 @@ export const SessionRow = memo(function SessionRow({
       <Sheet
         open={chipSheet !== null}
         placement="bottom"
-        label={chipSheet === "branch" ? "branch" : "remote instance"}
+        label={chipSheet === "branch" ? "Branch" : "Remote instance"}
         onClose={() => setChipSheet(null)}
       >
         <p className="chrome-label px-1 pb-1 text-ink-faint">
@@ -870,7 +881,7 @@ export const SessionRow = memo(function SessionRow({
       <div className="pointer-events-none absolute top-1 right-1 flex translate-x-1 items-center gap-0.5 rounded-md border border-line bg-raised p-0.5 opacity-0 transition-[opacity,transform] duration-150 ease-out-quint group-hover/row:pointer-events-auto group-hover/row:translate-x-0 group-hover/row:opacity-100 focus-within:pointer-events-auto focus-within:translate-x-0 focus-within:opacity-100 motion-reduce:translate-x-0">
         {source !== null && (
           <IconButton
-            label="open planning session"
+            label="Open planning session"
             onClick={() => void openSession(source.tabId)}
           >
             <IconPlan />
@@ -878,7 +889,7 @@ export const SessionRow = memo(function SessionRow({
         )}
         {forkSource !== null && (
           <IconButton
-            label="open original session"
+            label="Open original session"
             onClick={() => void openSession(forkSource.tabId)}
           >
             <IconFork />
@@ -886,7 +897,7 @@ export const SessionRow = memo(function SessionRow({
         )}
         {dispatchParent !== null && (
           <IconButton
-            label="open dispatching session"
+            label="Open dispatching session"
             onClick={() => {
               void openSession(dispatchParent.session.tabId);
               onActivate?.();
@@ -904,7 +915,7 @@ export const SessionRow = memo(function SessionRow({
           </IconButton>
         )}
         {settleable && (
-          <IconButton label="settle (done with this — moves to Settled)" onClick={() => void settleSessions([s.tabId])}>
+          <IconButton label="Settle (done with this — moves to Settled)" onClick={() => void settleSessions([s.tabId])}>
             <IconSettle />
           </IconButton>
         )}
@@ -914,7 +925,7 @@ export const SessionRow = memo(function SessionRow({
             tone="signal"
             variant="outline"
             onClick={() => void resumeDead(s.tabId)}
-            title={`resume ${s.title}`}
+            title={`Resume ${s.title}`}
           >
             Resume
           </Button>
@@ -922,10 +933,10 @@ export const SessionRow = memo(function SessionRow({
         <IconButton
           label={
             s.live === "live"
-              ? "stop the agent and delete this session"
+              ? "Stop the agent and delete this session"
               : noFiles
-                ? "delete this session's record"
-                : "delete session and its files"
+                ? "Delete this session's record"
+                : "Delete session and its files"
           }
           tone="rose"
           onClick={() => void deleteSession(s.tabId)}

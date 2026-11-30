@@ -47,13 +47,13 @@ export function NoteGlyph({ className }: { className?: string }) {
 function StatusMark({ status }: { status: ToolItem["status"] }) {
   switch (status) {
     case "running":
-      return <Chip tone="copper">running</Chip>;
+      return <Chip tone="copper">Running</Chip>;
     case "error":
-      return <Chip tone="rose">error</Chip>;
+      return <Chip tone="rose">Error</Chip>;
     case "aborted":
-      return <Chip tone="copper">aborted</Chip>;
+      return <Chip tone="copper">Aborted</Chip>;
     case "cancelled":
-      return <Chip>cancelled</Chip>;
+      return <Chip>Cancelled</Chip>;
     case "done":
       return <CheckGlyph />;
   }

@@ -154,7 +154,7 @@ describe("WorktreeChip (issue #260)", () => {
     render();
     const button = trigger();
     expect(button.textContent).toContain("⎇ omp/feature");
-    expect(button.title).toBe(worktree.path);
+    expect(button.dataset.tip).toBe(worktree.path);
     expect(button.getAttribute("aria-expanded")).toBe("false");
     expect(menu()).toBeNull();
   });
@@ -270,20 +270,20 @@ describe("WorktreeChip (issue #260)", () => {
   it("renders the cut-from line verbatim for a ref base", async () => {
     render();
     await openPopover();
-    expect(menu()!.textContent).toContain("cut from main");
+    expect(menu()!.textContent).toContain("Cut from main");
   });
 
   it("shortens a 40-hex commit base in the cut-from line", async () => {
     render({ base: "a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0" });
     await openPopover();
-    expect(menu()!.textContent).toContain("cut from a1b2c3d4");
-    expect(menu()!.textContent).not.toContain("cut from a1b2c3d4e");
+    expect(menu()!.textContent).toContain("Cut from a1b2c3d4");
+    expect(menu()!.textContent).not.toContain("Cut from a1b2c3d4e");
   });
 
   it("omits the cut-from line for a null base (pre-field record)", async () => {
     render({ base: null });
     await openPopover();
-    expect(menu()!.textContent).not.toContain("cut from");
+    expect(menu()!.textContent).not.toContain("Cut from");
   });
 
   it("opens the finish dialog from the finish row with no status fetch", async () => {
@@ -292,7 +292,7 @@ describe("WorktreeChip (issue #260)", () => {
 
     // Feasibility is the dialog's business now: opening the chip probes nothing.
     expect(backendMock.getMergeBackStatus).not.toHaveBeenCalled();
-    const finish = menuItem("finish worktree…");
+    const finish = menuItem("Finish worktree…");
     expect(finish).toBeDefined();
 
     await act(async () => finish!.click());
@@ -307,23 +307,23 @@ describe("WorktreeChip (issue #260)", () => {
     render({}, false, remoteTabId);
 
     expect(trigger().textContent).toContain("⎇ omp/feature");
-    expect(trigger().title).toBe(worktree.path);
+    expect(trigger().dataset.tip).toBe(worktree.path);
     await openPopover();
 
     const popover = menu()!;
     expect(popover.textContent).toContain("omp/feature");
     expect(popover.textContent).toContain(worktree.path);
-    expect(popover.textContent).toContain("cut from main");
+    expect(popover.textContent).toContain("Cut from main");
     expect(
       [...popover.querySelectorAll<HTMLButtonElement>("button")].filter((el) => el.textContent === "Copy"),
     ).toHaveLength(2);
-    expect(menuItem("finish worktree…")).toBeDefined();
+    expect(menuItem("Finish worktree…")).toBeDefined();
     expect(menuItem("Open in VS Code")).toBeUndefined();
     expect(menuItem("Open in Files")).toBeUndefined();
     expect(backendMock.getProjectOpenAvailability).not.toHaveBeenCalled();
     expect(backendMock.openProject).not.toHaveBeenCalled();
 
-    await act(async () => menuItem("finish worktree…")!.click());
+    await act(async () => menuItem("Finish worktree…")!.click());
 
     expect(useStore.getState().finishWorktreeTab).toBe(remoteTabId);
     expect(menu()).toBeNull();

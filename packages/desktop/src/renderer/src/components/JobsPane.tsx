@@ -50,7 +50,7 @@ export function JobsPane({ tabId }: { tabId: string }) {
   // Second ticks while a job runs or a notice source still reports (#1235), gated on visible tab.
   const now = useNow(painting && ((snapshot?.running.length ?? 0) > 0 || Object.values(notices).some((n) => n.running)));
   const refresh = (
-    <IconButton label="refresh background jobs" onClick={() => void refreshAsyncJobs(tabId)}>
+    <IconButton label="Refresh background jobs" onClick={() => void refreshAsyncJobs(tabId)}>
       <IconRefresh />
     </IconButton>
   );
@@ -63,7 +63,7 @@ export function JobsPane({ tabId }: { tabId: string }) {
   const orphans = orphanNoticeKeys(notices, listed);
   const otherOutput =
     orphans.length === 0 ? null : (
-      <Section title={`other background output · ${orphans.length}`}>
+      <Section title={`Other background output · ${orphans.length}`}>
         <ul className="space-y-1">
           {orphans.map((source) => (
             <NoticeRow key={`${source.type}:${source.id}`} source={source} now={now} />
@@ -78,7 +78,7 @@ export function JobsPane({ tabId }: { tabId: string }) {
           <Empty
             title="Waiting for omp"
             hint="The job list appears once this session's bridge reports."
-            action={<Button size="xs" onClick={() => void refreshAsyncJobs(tabId)}>refresh</Button>}
+            action={<Button size="xs" onClick={() => void refreshAsyncJobs(tabId)}>Refresh</Button>}
           />
         </Section>
         {otherOutput}
@@ -134,7 +134,7 @@ export function JobsPane({ tabId }: { tabId: string }) {
   return (
     <>
       <Section
-        title={`running · ${snapshot.running.length}`}
+        title={`Running · ${snapshot.running.length}`}
         action={
           <>
             {snapshot.canCancel && snapshot.running.length > 0 && (
@@ -142,10 +142,10 @@ export function JobsPane({ tabId }: { tabId: string }) {
                 size="xs"
                 tone="rose"
                 disabled={pending !== null}
-                title="cancel every running background job"
+                title="Cancel every running background job"
                 onClick={() => void killAsyncJob(tabId, null)}
               >
-                kill all
+                Kill all
               </Button>
             )}
             {refresh}
@@ -167,7 +167,7 @@ export function JobsPane({ tabId }: { tabId: string }) {
         )}
       </Section>
       {snapshot.recent.length > 0 && (
-        <Section title={`finished · ${snapshot.recent.length}`}>
+        <Section title={`Finished · ${snapshot.recent.length}`}>
           <ul className="space-y-1">{recentRows.map(renderRow)}</ul>
         </Section>
       )}
@@ -234,15 +234,15 @@ function JobRow({
             <Button
               size="xs"
               selected={agent.selected}
-              aria-label={`open agent ${job.agentId ?? job.id}`}
+              aria-label={`Open agent ${job.agentId ?? job.id}`}
               onClick={agent.toggle}
             >
-              open
+              Open
             </Button>
           )}
           {running && canCancel && (
-            <Button size="xs" tone="rose" disabled={busy} title={`cancel background job ${job.id}`} onClick={onKill}>
-              kill
+            <Button size="xs" tone="rose" disabled={busy} title={`Cancel background job ${job.id}`} onClick={onKill}>
+              Kill
             </Button>
           )}
         </div>
@@ -275,7 +275,7 @@ function JobRow({
                 the path label carries the provenance (issue #1154). */}
             <Field label={job.outputFile !== null ? `output · ${job.outputFile}` : "output"}>
               {job.outputTail === "" && !job.outputTruncated ? (
-                <span className="text-ink-faint">no output yet</span>
+                <span className="text-ink-faint">No output yet</span>
               ) : (
                 <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-sunken p-1.5 text-xs">
                   {job.outputTruncated ? `${"… earlier output trimmed"}\n` : ""}
@@ -320,7 +320,7 @@ function NoticeOutput({ source, expanded }: { source: AsyncNoticeSource; expande
         {!expanded && source.lines.length > 1 && (
           <span>{`${source.lines.length} reported lines`}</span>
         )}
-        {source.stopped && <span className="text-copper">notices stopped</span>}
+        {source.stopped && <span className="text-copper">Notices stopped</span>}
       </p>
     </div>
   );
@@ -348,7 +348,7 @@ function NoticeRow({ source, now }: { source: AsyncNoticeSource; now: number }) 
             <Dot
               tone={source.running ? "copper" : "neutral"}
               pulse={source.running}
-              title={source.running ? "reported recently" : `last report ${formatDuration(now - source.lastAt)} ago`}
+              title={source.running ? "Reported recently" : `Last report ${formatDuration(now - source.lastAt)} ago`}
             />
             <span className="shrink-0 font-mono text-xs text-ink">{source.id}</span>
           </button>

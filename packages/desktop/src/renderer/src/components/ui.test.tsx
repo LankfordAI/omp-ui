@@ -209,7 +209,7 @@ describe("Sheet", () => {
     const overlay = document.body.querySelector<HTMLElement>("[data-overlay-root]")!;
     act(() => overlay.dispatchEvent(new Event("pointerdown", { bubbles: true })));
     expect(close).toHaveBeenCalledTimes(1);
-    act(() => document.body.querySelector<HTMLButtonElement>('button[aria-label="close inspector"]')!.click());
+    act(() => document.body.querySelector<HTMLButtonElement>('button[aria-label="Close inspector"]')!.click());
     expect(close).toHaveBeenCalledTimes(2);
   });
 });
@@ -378,7 +378,7 @@ describe("ModelPalette favorite", () => {
       />,
     );
     const favorite = document.body.querySelector<HTMLButtonElement>(
-      'button[aria-label="remove from favorites"]',
+      'button[aria-label="Remove from favorites"]',
     )!;
     const row = favorite.parentElement!;
     expect(row.querySelectorAll(":scope > button")).toHaveLength(2);
@@ -765,7 +765,7 @@ describe("Chip truncate", () => {
     const chip = document.querySelector("#root > span")!;
     expect(chip.className).toContain("shrink-0");
     expect(chip.querySelector("span")).toBeNull();
-    expect(chip.getAttribute("title")).toBe("t");
+    expect(chip.getAttribute("data-tip")).toBe("t");
   });
 
   it("caps at the container and ellipsizes when truncate", async () => {
@@ -776,7 +776,7 @@ describe("Chip truncate", () => {
     expect(chip.className).toContain("max-w-full");
     expect(chip.className).not.toContain("shrink-0");
     expect(chip.querySelector("span.truncate")?.textContent).toBe(token);
-    expect(chip.getAttribute("title")).toBe(token);
+    expect(chip.getAttribute("data-tip")).toBe(token);
   });
 });
 

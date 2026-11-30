@@ -655,7 +655,7 @@ function AskAnswers({ facts }: { facts: AskFacts }) {
         );
       })}
       {facts.timedOut && (
-        <div className="text-xs text-ink-faint">auto-selected after timeout — not a user choice</div>
+        <div className="text-xs text-ink-faint">Auto-selected after timeout — not a user choice</div>
       )}
     </div>
   );
@@ -824,10 +824,10 @@ export const readNoStall = (): undefined => undefined;
 /** The running chip, or the stalled readout while the model stream is silent (issue #228). */
 export function RunningChip({ streamStallMs }: { streamStallMs: number | undefined }) {
   return streamStallMs === undefined ? (
-    <Chip tone="copper">running</Chip>
+    <Chip tone="copper">Running</Chip>
   ) : (
     <Chip tone="copper" mono title="No model-stream frame (text, thinking, or tool-call arguments) has arrived while the assistant response is open. Local tool execution does not reset this clock.">
-      {`stalled ${formatDuration(streamStallMs)}`}
+      {`Stalled ${formatDuration(streamStallMs)}`}
     </Chip>
   );
 }
@@ -883,7 +883,7 @@ export function ToolCard({
       (item.images ?? []).map((im, n) => ({
         src: `data:${im.mimeType};base64,${im.data}`,
         mimeType: im.mimeType,
-        label: `tool result image ${n + 1}`,
+        label: `Tool result image ${n + 1}`,
         ...(item.imageModel !== undefined ? { model: item.imageModel } : {}),
         ...(im.quality !== undefined ? { quality: im.quality } : {}),
       })),
@@ -991,8 +991,8 @@ export function ToolCard({
         )}
         {planWrite && <Chip tone="iris">plan</Chip>}
         {item.askFacts?.timedOut === true && (
-          <Chip tone="copper" title="auto-selected after timeout — not a user choice">
-            timed out
+          <Chip tone="copper" title="Auto-selected after timeout — not a user choice">
+            Timed out
           </Chip>
         )}
         {item.status === "running" && <RunningChip streamStallMs={streamStallMs} />}
@@ -1001,9 +1001,9 @@ export function ToolCard({
             {editErrorKindLabel(item.errorKind)}
           </Chip>
         )}
-        {item.status === "error" && <Chip tone="rose">error</Chip>}
-        {item.status === "aborted" && <Chip tone="copper">aborted</Chip>}
-        {item.status === "cancelled" && <Chip>cancelled</Chip>}
+        {item.status === "error" && <Chip tone="rose">Error</Chip>}
+        {item.status === "aborted" && <Chip tone="copper">Aborted</Chip>}
+        {item.status === "cancelled" && <Chip>Cancelled</Chip>}
         {item.status === "done" && <CheckGlyph />}
       </button>
 
@@ -1111,7 +1111,7 @@ export function ToolCard({
                 onClick={() => setRawOutputOpen(true)}
                 className="block self-start border-0 bg-transparent p-0 font-mono text-xs text-iris hover:underline"
               >
-                view raw output
+                View raw output
               </button>
               {rawOutputOpen && (
                 <RawOutputViewer tabId={tabId} spill={item.spillRef} onClose={() => setRawOutputOpen(false)} />
@@ -1129,7 +1129,7 @@ export function ToolCard({
               <Disclosure
                 summary={
                   <span className="text-xs">
-                    {`show output · ${resultLines} lines`}
+                    {`Show output · ${resultLines} lines`}
                   </span>
                 }
               >
@@ -1152,7 +1152,7 @@ export function ToolCard({
           {(item.images?.length ?? 0) > 0 && (
             <div
               role="group"
-              aria-label="result images"
+              aria-label="Result images"
               className="flex flex-wrap gap-1.5"
             >
               {(item.images ?? []).map((image, i) => {
@@ -1165,12 +1165,12 @@ export function ToolCard({
                       type="button"
                       className="block cursor-zoom-in rounded border-0 p-0"
                       title={`${image.mimeType} — image ${i + 1} of ${item.images!.length}`}
-                      aria-label={`enlarge image ${i + 1}`}
+                      aria-label={`Enlarge image ${i + 1}`}
                       onClick={() => openImageViewer(toolViewerImages, i)}
                     >
                       <img
                         src={`data:${image.mimeType};base64,${image.data}`}
-                        alt={`tool result image ${i + 1}`}
+                        alt={`Tool result image ${i + 1}`}
                         className="max-h-40 rounded border border-line-strong bg-sunken object-contain"
                       />
                     </button>

@@ -194,7 +194,7 @@ const pullButton = (): HTMLButtonElement | undefined =>
 
 const worktreeRow = (): HTMLButtonElement | undefined =>
   [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-    (candidate) => candidate.textContent === "worktree…",
+    (candidate) => candidate.textContent === "Worktree…",
   );
 
 const checkoutRow = (): HTMLButtonElement | undefined =>
@@ -342,10 +342,10 @@ describe("BranchChip", () => {
     render();
 
     await act(async () => chip().click());
-    await act(async () => buttonByText("new branch…").click());
+    await act(async () => buttonByText("New branch…").click());
 
     const input = document.body.querySelector<HTMLInputElement>(
-      'input[aria-label="new branch name"]',
+      'input[aria-label="New branch name"]',
     );
     expect(input).not.toBeNull();
     await typeInto(input!, "topic");
@@ -357,37 +357,37 @@ describe("BranchChip", () => {
 
     expect(backendMock.checkoutBranch).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain("is mid-turn");
-    await act(async () => buttonByText("create & switch anyway").click());
+    await act(async () => buttonByText("Create & switch anyway").click());
     expect(backendMock.checkoutBranch).toHaveBeenCalledWith("/p", "topic", { create: true });
   });
   it("closes on an outside pointerdown, and not on one inside the popover (issue #114)", async () => {
     render();
     await act(async () => chip().click());
-    expect(document.body.querySelector('input[aria-label="filter branches"]')).not.toBeNull();
+    expect(document.body.querySelector('input[aria-label="Filter branches"]')).not.toBeNull();
 
     const inside = document.body.querySelector<HTMLInputElement>(
-      'input[aria-label="filter branches"]',
+      'input[aria-label="Filter branches"]',
     )!;
     act(() => inside.dispatchEvent(new Event("pointerdown", { bubbles: true })));
-    expect(document.body.querySelector('input[aria-label="filter branches"]')).not.toBeNull();
+    expect(document.body.querySelector('input[aria-label="Filter branches"]')).not.toBeNull();
 
     act(() => document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })));
-    expect(document.body.querySelector('input[aria-label="filter branches"]')).toBeNull();
+    expect(document.body.querySelector('input[aria-label="Filter branches"]')).toBeNull();
     expect(chip().getAttribute("aria-expanded")).toBe("false");
   });
 
   it("Escape steps out of the create form first, then closes and refocuses the trigger", async () => {
     render();
     await act(async () => chip().click());
-    await act(async () => buttonByText("new branch…").click());
-    expect(document.body.querySelector('input[aria-label="new branch name"]')).not.toBeNull();
+    await act(async () => buttonByText("New branch…").click());
+    expect(document.body.querySelector('input[aria-label="New branch name"]')).not.toBeNull();
 
     act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
-    expect(document.body.querySelector('input[aria-label="new branch name"]')).toBeNull();
-    expect(document.body.querySelector('input[aria-label="filter branches"]')).not.toBeNull();
+    expect(document.body.querySelector('input[aria-label="New branch name"]')).toBeNull();
+    expect(document.body.querySelector('input[aria-label="Filter branches"]')).not.toBeNull();
 
     act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
-    expect(document.body.querySelector('input[aria-label="filter branches"]')).toBeNull();
+    expect(document.body.querySelector('input[aria-label="Filter branches"]')).toBeNull();
     expect(document.activeElement).toBe(chip());
   });
 
@@ -444,7 +444,7 @@ describe("BranchChip", () => {
 
     const popover = document.body.querySelector<HTMLElement>("[aria-busy]");
     expect(popover?.getAttribute("aria-busy")).toBe("true");
-    expect(popover?.textContent).toContain("refreshing upstream…");
+    expect(popover?.textContent).toContain("Refreshing upstream…");
     expect(chip().querySelector<HTMLElement>("[aria-hidden].tabular-nums")?.textContent).toContain(
       "↓ 2",
     );
@@ -482,7 +482,7 @@ describe("BranchChip", () => {
 
     const popover = menu();
     expect(popover?.getAttribute("aria-busy")).toBe("true");
-    expect(popover?.textContent).not.toContain("refreshing upstream…");
+    expect(popover?.textContent).not.toContain("Refreshing upstream…");
     expect(pullButton()?.disabled).toBe(true);
     const pushRow = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
       (candidate) => candidate.textContent?.toLowerCase().startsWith("push "),
@@ -516,17 +516,17 @@ describe("BranchChip", () => {
     [
       "detached HEAD",
       { current: null, upstreamRef: null, hasUpstream: false },
-      "detached HEAD — check out a branch to track an upstream",
+      "Detached HEAD — check out a branch to track an upstream",
     ],
     [
       "no configured upstream",
       { current: "main", upstreamRef: null, hasUpstream: false },
-      "no upstream configured for this branch",
+      "No upstream configured for this branch",
     ],
     [
       "configured but missing upstream",
       { current: "main", upstreamRef: "origin/main", hasUpstream: false },
-      "upstream origin/main is unavailable",
+      "Upstream origin/main is unavailable",
     ],
     [
       "diverged upstream",
@@ -779,7 +779,7 @@ describe("BranchChip", () => {
     expect(backendMock.pullBranch).toHaveBeenCalledWith("/p");
     expect(document.body.textContent).toContain("fast-forward pull failed");
     expect(chip().getAttribute("aria-expanded")).toBe("true");
-    expect(document.body.querySelector('input[aria-label="filter branches"]')).not.toBeNull();
+    expect(document.body.querySelector('input[aria-label="Filter branches"]')).not.toBeNull();
   });
 });
 
@@ -812,7 +812,7 @@ describe("BranchChip worktree section (issue #227)", () => {
     ).toBe("main");
 
     const reports = changes.length;
-    await act(async () => buttonByText("back").click());
+    await act(async () => buttonByText("Back").click());
     await act(async () => chip().click());
     await act(async () => chip().click());
     await act(async () => worktreeRow()!.click());
@@ -835,9 +835,9 @@ describe("BranchChip worktree section (issue #227)", () => {
     );
 
     act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
-    expect(document.body.querySelector('input[aria-label="filter branches"]')).not.toBeNull();
+    expect(document.body.querySelector('input[aria-label="Filter branches"]')).not.toBeNull();
     act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
-    expect(document.body.querySelector('input[aria-label="filter branches"]')).toBeNull();
+    expect(document.body.querySelector('input[aria-label="Filter branches"]')).toBeNull();
 
     await act(async () => chip().click());
     await flushMicrotasks();
@@ -889,19 +889,19 @@ describe("BranchChip worktree section (issue #227)", () => {
 
     expect(chip().textContent).toContain(minted);
     expect(chip().textContent).toContain("worktree");
-    expect(chip().title.startsWith("worktree —")).toBe(true);
+    expect(chip().dataset.tip).toMatch(/^worktree —/);
   });
 
   it("escaping peels worktree to list, keeping the selection", async () => {
     renderWorkspaceChip();
     await act(async () => chip().click());
     await act(async () => worktreeRow()!.click());
-    expect(document.body.querySelector('input[aria-label="filter branches"]')).toBeNull();
+    expect(document.body.querySelector('input[aria-label="Filter branches"]')).toBeNull();
     const reports = changes.length;
 
     act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
 
-    expect(document.body.querySelector('input[aria-label="filter branches"]')).not.toBeNull();
+    expect(document.body.querySelector('input[aria-label="Filter branches"]')).not.toBeNull();
     expect(changes.length).toBe(reports);
   });
 
@@ -909,10 +909,10 @@ describe("BranchChip worktree section (issue #227)", () => {
     renderWorkspaceChip();
     await act(async () => chip().click());
     await act(async () => worktreeRow()!.click());
-    await act(async () => buttonByText("back").click());
+    await act(async () => buttonByText("Back").click());
     await act(async () => checkoutRow()!.click());
 
-    expect(document.body.querySelector('input[aria-label="filter branches"]')).toBeNull();
+    expect(document.body.querySelector('input[aria-label="Filter branches"]')).toBeNull();
     expect(chip().getAttribute("aria-expanded")).toBe("false");
     expect(changes.at(-1)).toEqual({ mode: "checkout" });
   });
@@ -924,7 +924,7 @@ describe("BranchChip worktree section (issue #227)", () => {
 
     const row = worktreeRow()!;
     expect(row.disabled).toBe(true);
-    expect(row.title).toBe("the session must be ready before it can run in a worktree");
+    expect(row.title).toBe("The session must be ready before it can run in a worktree");
   });
 
   it("a removed workspace prop drops a stale worktree sub-mode", async () => {
@@ -940,7 +940,7 @@ describe("BranchChip worktree section (issue #227)", () => {
     act(() => root!.render(<WorkspaceChipHarness cwd="/p" />));
 
     expect(document.body.querySelector("#composer-worktree-branch")).toBeNull();
-    expect(document.body.querySelector('input[aria-label="filter branches"]')).not.toBeNull();
+    expect(document.body.querySelector('input[aria-label="Filter branches"]')).not.toBeNull();
     expect(worktreeRow()).toBeUndefined();
     expect(chip().textContent).toContain("main");
     expect(chip().textContent).not.toContain("worktree");
@@ -949,7 +949,7 @@ describe("BranchChip worktree section (issue #227)", () => {
     // popover (a stale worktree mode would swallow this Escape as a peel and
     // leave the popover open).
     act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
-    expect(document.body.querySelector('input[aria-label="filter branches"]')).toBeNull();
+    expect(document.body.querySelector('input[aria-label="Filter branches"]')).toBeNull();
   });
 
   it("create is offered only with the onCreateWorktree prop", async () => {
@@ -958,7 +958,7 @@ describe("BranchChip worktree section (issue #227)", () => {
     await act(async () => worktreeRow()!.click());
     await flushMicrotasks();
     const buttons = [...document.body.querySelectorAll<HTMLButtonElement>("button")];
-    expect(buttons.some((b) => b.textContent === "create")).toBe(false);
+    expect(buttons.some((b) => b.textContent === "Create")).toBe(false);
 
     act(() => root!.unmount());
     root = null;
@@ -968,7 +968,7 @@ describe("BranchChip worktree section (issue #227)", () => {
     await act(async () => chip().click());
     await act(async () => worktreeRow()!.click());
     await flushMicrotasks();
-    expect(buttonByText("create").disabled).toBe(false);
+    expect(buttonByText("Create").disabled).toBe(false);
     createWorktreeHandler = null;
   });
 
@@ -979,10 +979,10 @@ describe("BranchChip worktree section (issue #227)", () => {
     await act(async () => chip().click());
     await act(async () => worktreeRow()!.click());
     await flushMicrotasks();
-    await act(async () => buttonByText("create").click());
+    await act(async () => buttonByText("Create").click());
     await flushMicrotasks();
     expect(calls).toHaveLength(1);
-    expect(document.body.querySelector('input[aria-label="filter branches"]')).toBeNull();
+    expect(document.body.querySelector('input[aria-label="Filter branches"]')).toBeNull();
     createWorktreeHandler = null;
   });
 
@@ -992,7 +992,7 @@ describe("BranchChip worktree section (issue #227)", () => {
     await act(async () => chip().click());
     await act(async () => worktreeRow()!.click());
     await flushMicrotasks();
-    await act(async () => buttonByText("create").click());
+    await act(async () => buttonByText("Create").click());
     await flushMicrotasks();
     expect(document.body.querySelector("#composer-worktree-branch")).not.toBeNull();
     createWorktreeHandler = null;
@@ -1005,7 +1005,7 @@ describe("BranchChip worktree section (issue #227)", () => {
     await act(async () => worktreeRow()!.click());
     await flushMicrotasks();
     await typeInto(document.body.querySelector<HTMLInputElement>("#composer-worktree-branch")!, "");
-    expect(buttonByText("create").disabled).toBe(true);
+    expect(buttonByText("Create").disabled).toBe(true);
     createWorktreeHandler = null;
   });
 
@@ -1069,13 +1069,13 @@ describe("BranchChip worktree section (issue #227)", () => {
     createWorktreeHandler = async () => true;
     await openWorktreeFields();
     await selectInto(baseSelect(), "__new__");
-    expect(buttonByText("create").disabled).toBe(true);
+    expect(buttonByText("Create").disabled).toBe(true);
 
     await typeInto(document.body.querySelector<HTMLInputElement>("#composer-worktree-new-base")!, " ");
-    expect(buttonByText("create").disabled).toBe(true);
+    expect(buttonByText("Create").disabled).toBe(true);
 
     await typeInto(document.body.querySelector<HTMLInputElement>("#composer-worktree-new-base")!, "TECH-123");
-    expect(buttonByText("create").disabled).toBe(false);
+    expect(buttonByText("Create").disabled).toBe(false);
     createWorktreeHandler = null;
   });
 
@@ -1108,7 +1108,7 @@ describe("BranchChip worktree section (issue #227)", () => {
     await act(async () => chip().click());
     await act(async () => worktreeRow()!.click());
     await flushMicrotasks();
-    expect(buttonByText("create").disabled).toBe(false);
+    expect(buttonByText("Create").disabled).toBe(false);
     createWorktreeHandler = null;
   });
 });
@@ -1117,7 +1117,7 @@ describe("BranchChip finish worktree row (issues #385–#389)", () => {
   it("shows the row only with finishTabId, sets the dialog tab, and closes the menu", async () => {
     render();
     await act(async () => chip().click());
-    expect(menuitemByText("finish worktree…")).toBeUndefined();
+    expect(menuitemByText("Finish worktree…")).toBeUndefined();
 
     act(() => root!.unmount());
     root = null;
@@ -1128,7 +1128,7 @@ describe("BranchChip finish worktree row (issues #385–#389)", () => {
     act(() => root!.render(<BranchChip projectCwd="/p" finishTabId="tab-0" />));
     await act(async () => chip().click());
 
-    const row = menuitemByText("finish worktree…");
+    const row = menuitemByText("Finish worktree…");
     expect(row).toBeDefined();
     await act(async () => row!.click());
 
@@ -1148,7 +1148,7 @@ describe("BranchChip push, publish, and pull request rows (issue #414)", () => {
     );
   const prRow = (): HTMLButtonElement | undefined =>
     [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (candidate) => candidate.textContent === "pull request…",
+      (candidate) => candidate.textContent === "Pull request…",
     );
   const aheadUpstream = {
     upstreamRef: "origin/main",
@@ -1211,7 +1211,7 @@ describe("BranchChip push, publish, and pull request rows (issue #414)", () => {
     render();
     await act(async () => chip().click());
 
-    expect(publishRow()?.textContent).toBe("publish main to origin");
+    expect(publishRow()?.textContent).toBe("Publish main to origin");
     await act(async () => publishRow()!.click());
     expect(backendMock.pushBranch).toHaveBeenCalledWith("/p", "main");
 
@@ -1312,7 +1312,7 @@ describe("BranchChip resolve row (issue #675)", () => {
     );
     expect(rows.map((row) => row.textContent)).toEqual(["resolve merge conflicts…"]);
     expect(document.body.textContent).toContain(
-      "a merge is in progress in this checkout — conflicts are waiting",
+      "A merge is in progress in this checkout — conflicts are waiting",
     );
 
     await act(async () => rows[0]!.click());
@@ -1349,7 +1349,7 @@ describe("BranchChip resolve row (issue #675)", () => {
       "is mid-turn — the agent will change the same checkout",
     );
 
-    await act(async () => buttonByText("resolve anyway").click());
+    await act(async () => buttonByText("Resolve anyway").click());
     expect(spawnResolve).toHaveBeenCalledWith(
       "/p",
       { kind: "diverged", branch: "main", upstream: "origin/main", cwd: "/p" },

@@ -608,7 +608,7 @@ describe("ProjectSettings", () => {
     await renderDialog();
 
     await act(async () => {
-      switchFor("disable native-one").click();
+      switchFor("Disable native-one").click();
     });
     expect(backendMock.setMcpServerEnabled).toHaveBeenCalledWith({
       projectCwd: PROJECT,
@@ -617,7 +617,7 @@ describe("ProjectSettings", () => {
       enabled: false,
     });
     // The list refreshes from the toggle's returned result.
-    expect(document.body.textContent).toContain("disabled · config");
+    expect(document.body.textContent).toContain("Disabled · config");
   });
 
   it("offers no session-scoped affordances even with a live session", async () => {
@@ -677,7 +677,7 @@ describe("ProjectSettings", () => {
     await type(input, "missing-provider");
     await act(async () => button("Set").click());
     expect(document.body.querySelector('[role="alert"]')?.textContent).toContain(
-      "use provider/model-id",
+      "Use provider/model-id",
     );
     expect(backendMock.setProjectDefaultModel).not.toHaveBeenCalled();
 

@@ -53,13 +53,13 @@ Remote access works only while the desktop app is running. The default `localhos
 
 ### Check
 
-Open Settings → Remote access. Confirm that remote access is enabled and the status says **listening on** the expected port. Copy the displayed **Connection URL** rather than reconstructing it. For another device, confirm that **Bind address** is **local network**. If the status is an error, use the message shown there; `port … is already in use` identifies a port conflict.
+Open Settings → Remote access. Confirm that remote access is enabled and the status says **Listening on** the expected port. Copy the displayed **Connection URL** rather than reconstructing it. For another device, confirm that **Bind address** is **Local network**. If the status is an error, use the message shown there; `port … is already in use` identifies a port conflict.
 
 A packaged release includes the browser bundle. A `503` response that says the bundle is missing applies to a development build. The missing-bundle notice in Settings describes availability when the server started, not its current availability.
 
 ### Fix
 
-Keep the desktop app open. For another device, change the bind address to **local network**, then use the newly displayed connection URL. Choose another port in the supported range if the current port is in use.
+Keep the desktop app open. For another device, change the bind address to **Local network**, then use the newly displayed connection URL. Choose another port in the supported range if the current port is in use.
 
 For a development checkout with a missing bundle, run this exact command from the repository root:
 
@@ -157,7 +157,7 @@ Use the timing category for the control you changed:
 
 For a live session, use its Plan and advisor controls instead of changing a default. For future sessions, change the matching General setting; toggle the advisor in a session from that project if you want to replace its remembered advisor state.
 
-Focus a session from the affected project before checking omp, Memory, Providers, or project MCP settings. If an omp or Memory row has a `project` chip, the global write succeeded but the project's `.omp/config.yml` still wins; change or remove that project override instead of editing omp-ui state. Spawn a new session after a process-bound omp, Memory, or provider change. For MCP, open the manager from the live session and choose **reload MCP in this session**, or apply the change to the next session.
+Focus a session from the affected project before checking omp, Memory, Providers, or project MCP settings. If an omp or Memory row has a `project` chip, the global write succeeded but the project's `.omp/config.yml` still wins; change or remove that project override instead of editing omp-ui state. Spawn a new session after a process-bound omp, Memory, or provider change. For MCP, open the manager from the live session and choose **Reload MCP in this session**, or apply the change to the next session.
 
 See [Settings](settings.md) for layer and timing details and [User guide](user-guide.md) for live session controls.
 

@@ -303,7 +303,7 @@ describe("Sidebar resizing", () => {
   it("previews, commits, resets, and preserves the expanded preference across collapse", () => {
     renderSidebar();
     const aside = document.body.querySelector<HTMLElement>("aside")!;
-    const handle = document.body.querySelector<HTMLElement>('[role="separator"][aria-label="resize sidebar"]')!;
+    const handle = document.body.querySelector<HTMLElement>('[role="separator"][aria-label="Resize sidebar"]')!;
     expect(aside.style.width).toBe("272px");
 
     act(() => {
@@ -533,7 +533,7 @@ describe("Sidebar session list", () => {
       b.textContent?.startsWith("Settled"),
     );
   const setFilter = (value: string): void => {
-    const input = document.body.querySelector<HTMLInputElement>('input[aria-label="filter sessions"]')!;
+    const input = document.body.querySelector<HTMLInputElement>('input[aria-label="Filter sessions"]')!;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
     act(() => {
       setter.call(input, value);
@@ -549,21 +549,43 @@ describe("Sidebar session list", () => {
     useStore.setState({ state: mixedState });
     renderSidebar();
     expect(rowButton("Owned session")?.textContent).toContain("Project One");
-    expect(rowButton("Brainstorm names")?.textContent).toContain("chat");
+    expect(rowButton("Brainstorm names")?.textContent).toContain("Chat");
     expect(rowButton("Second owned session")).toBeUndefined();
   });
 
-  it("shows the model on a main-list tile but not on a slim Settled row (issue #938)", () => {
+  it("hides the model on tiles by default, naming it in the row tooltip; a stored layout shows it (issue #938)", () => {
     const sessions = mixedState.projects[0]!.sessions.map((s) => ({ ...s, model: "p/claude-x" }));
     useStore.setState({
       state: { ...mixedState, projects: [{ ...mixedState.projects[0]!, sessions }] },
     });
     act(() => setSettledOpen(true));
     renderSidebar();
-    expect(rowButton("Owned session")?.textContent).toContain("claude-x");
+    const tile = () =>
+      [...document.body.querySelectorAll<HTMLButtonElement>("button[title]")].find((b) => b.title.startsWith("Owned session"))!;
+    expect(tile().textContent).not.toContain("claude-x");
+    expect(tile().title).toBe("Owned session — claude-x");
+    // Slim Settled rows never carry the model, in text or tooltip.
     const settled = rowButton("Second owned session");
     expect(settled).toBeDefined();
     expect(settled!.textContent).not.toContain("claude-x");
+
+    act(() => setSidebarRowLayout({ ...DEFAULT_ROW_LAYOUT, lanes: { ...DEFAULT_ROW_LAYOUT.lanes, model: "bottom" } }));
+    expect(tile().textContent).toContain("claude-x");
+    expect(tile().title).toBe("Owned session");
+    act(() => resetSidebarRowLayout());
+  });
+
+  it("puts the state word on the project line by default, and on the meta line when its lane is bottom", () => {
+    useStore.setState({ state: mixedState });
+    renderSidebar();
+    const row = () => rowButton("Owned session")!;
+    const word = row().querySelector("[data-session-project] [data-session-state]")?.textContent ?? "";
+    expect(word).not.toBe("");
+    act(() => setSidebarRowLayout({ ...DEFAULT_ROW_LAYOUT, lanes: { ...DEFAULT_ROW_LAYOUT.lanes, state: "bottom" } }));
+    expect(row().querySelector("[data-session-state]")).toBeNull();
+    const metaLine = [...row().querySelectorAll("span")].find((el) => el.className.includes("block truncate"));
+    expect(metaLine?.textContent).toContain(word);
+    act(() => resetSidebarRowLayout());
   });
 
   it("collapses Settled by default with its count, and the toggle survives a fresh render", () => {
@@ -622,7 +644,7 @@ describe("Sidebar session list", () => {
     expect(settledToggle()!.getAttribute("aria-expanded")).toBe("false");
     expect(rowButton("Second owned session")).toBeUndefined();
 
-    act(() => button("new session — pick a project").click());
+    act(() => button("New session — pick a project").click());
     expect(useStore.getState().projectQuickOpen).not.toBeNull();
   });
 
@@ -691,7 +713,7 @@ describe("Sidebar session list", () => {
     act(() => setSettledOpen(true));
     renderSidebar();
     expect(rowButton("Remote session")).not.toBeUndefined();
-    expect(document.body.textContent).not.toContain("snoozed until");
+    expect(document.body.textContent).not.toContain("Snoozed until");
 
     // Reschedule: the snoozed flag stays true, the until stamp moves.
     const rescheduled = withRemote({ status: "joined", error: null });
@@ -706,7 +728,7 @@ describe("Sidebar session list", () => {
     // The row still exists and now carries the new until stamp — a stale
     // signature would have kept the old summary object.
     expect(rowButton("Remote session")).not.toBeUndefined();
-    expect(document.body.textContent).toContain("snoozed until");
+    expect(document.body.textContent).toContain("Snoozed until");
   });
 
   it("renders no aside while the desktop sidebar is collapsed", () => {
@@ -720,14 +742,14 @@ describe("Sidebar session list", () => {
     privateState.projects[0]!.sessions[0]!.private = true;
     useStore.setState({ state: privateState });
     renderSidebar();
-    const badge = document.body.querySelector('[aria-label="private — this session writes no memories or lessons"]');
+    const badge = document.body.querySelector('[aria-label="Private — this session writes no memories or lessons"]');
     expect(badge).not.toBeNull();
-    expect(badge!.getAttribute("title")).toBe("private — this session writes no memories or lessons");
+    expect(badge!.getAttribute("title")).toBe("Private — this session writes no memories or lessons");
     act(() => root!.unmount());
     root = null;
     useStore.setState({ state });
     renderSidebar();
-    expect(document.body.querySelector('[aria-label="private — this session writes no memories or lessons"]')).toBeNull();
+    expect(document.body.querySelector('[aria-label="Private — this session writes no memories or lessons"]')).toBeNull();
   });
 });
 
@@ -851,25 +873,25 @@ describe("Sidebar plan handoffs (issue #238)", () => {
     const child = row("Implement dark mode");
     const implChip = chip(child, "impl");
     expect(implChip).toBeDefined();
-    expect(implChip!.title).toBe("Implements “Ship dark mode” from Plan dark mode");
-    expect(child.textContent).not.toContain("source unavailable");
+    expect(implChip!.dataset.tip).toBe("Implements “Ship dark mode” from Plan dark mode");
+    expect(child.textContent).not.toContain("Source unavailable");
     expect(child.title).toBe(
       "Implement dark mode — Implements “Ship dark mode” from Plan dark mode",
     );
 
     const source = row("Plan dark mode");
-    expect(source.textContent).toContain("plan source");
+    expect(source.textContent).toContain("Plan source");
     expect(chip(source, "impl")).toBeUndefined();
 
     const orphan = row("Orphan build");
     expect(chip(orphan, "impl")).toBeDefined();
-    expect(orphan.textContent).toContain("source unavailable");
+    expect(orphan.textContent).toContain("Source unavailable");
     expect(orphan.title).toBe("Orphan build — Implements “Lost plan” — source unavailable");
 
     const plain = row("Plain session");
     expect(chip(plain, "impl")).toBeUndefined();
-    expect(plain.textContent).not.toContain("plan source");
-    expect(plain.textContent).not.toContain("source unavailable");
+    expect(plain.textContent).not.toContain("Plan source");
+    expect(plain.textContent).not.toContain("Source unavailable");
     // The saved local:// artifact path is metadata, never UI.
     expect(document.body.innerHTML).not.toContain("local://");
   });
@@ -880,7 +902,7 @@ describe("Sidebar plan handoffs (issue #238)", () => {
 
     // Only the linked child gets the affordance — an orphan has nowhere to go.
     const planButtons = document.body.querySelectorAll<HTMLButtonElement>(
-      'button[aria-label="open planning session"]',
+      'button[aria-label="Open planning session"]',
     );
     expect(planButtons).toHaveLength(1);
 
@@ -936,7 +958,7 @@ describe("Sidebar remote instances (issue #416)", () => {
     });
     renderSidebar();
     const section = remoteRow();
-    expect(section.textContent).toContain("working");
+    expect(section.textContent).toContain("Working");
     // #1037: the state's hover text now rides the status band inside the row
     // container; the row button sits in its draggable inner block (#1226).
     expect(section.closest(".group\\/row")!.querySelector('[title="Agent is working"]')).not.toBeNull();
@@ -962,7 +984,7 @@ describe("Sidebar remote instances (issue #416)", () => {
     });
     renderSidebar();
     const section = remoteRow();
-    expect(section.textContent).toContain("answer needed");
+    expect(section.textContent).toContain("Answer needed");
     // #1037: same band move as the working-row case above.
     expect(section.closest(".group\\/row")!.querySelector('[title="Agent is waiting for your answer"]')).not.toBeNull();
   });
@@ -1030,7 +1052,7 @@ describe("Sidebar live voice speaker glyph (issue #807, #811)", () => {
     });
     renderSidebar();
     const mark = glyph();
-    expect(mark?.getAttribute("aria-label")).toBe("live voice: ready — resume by viewing");
+    expect(mark?.getAttribute("aria-label")).toBe("Live voice: ready — resume by viewing");
     expect(mark?.getAttribute("class")).toContain("text-ink-faint");
   });
 
@@ -1041,7 +1063,7 @@ describe("Sidebar live voice speaker glyph (issue #807, #811)", () => {
     });
     renderSidebar();
     const mark = glyph();
-    expect(mark?.getAttribute("aria-label")).toBe("live voice: results waiting");
+    expect(mark?.getAttribute("aria-label")).toBe("Live voice: results waiting");
     expect(mark?.getAttribute("class")).toContain("text-signal");
   });
 
@@ -1166,7 +1188,7 @@ describe("Sidebar Working and Snoozed sections (issue #935)", () => {
       b.textContent?.startsWith(prefix),
     );
   const setFilter = (value: string): void => {
-    const input = document.body.querySelector<HTMLInputElement>('input[aria-label="filter sessions"]')!;
+    const input = document.body.querySelector<HTMLInputElement>('input[aria-label="Filter sessions"]')!;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
     act(() => {
       setter.call(input, value);
@@ -1175,7 +1197,7 @@ describe("Sidebar Working and Snoozed sections (issue #935)", () => {
   };
   const menuItemLabels = (): string[] => openMenuItems().map((b) => b.textContent ?? "");
   const filterCount = (): string | null => {
-    const input = document.body.querySelector<HTMLInputElement>('input[aria-label="filter sessions"]');
+    const input = document.body.querySelector<HTMLInputElement>('input[aria-label="Filter sessions"]');
     return input?.parentElement?.querySelector(".tabular-nums")?.textContent ?? null;
   };
 
@@ -1291,7 +1313,32 @@ describe("Sidebar Working and Snoozed sections (issue #935)", () => {
     expect(customCall[2]).toBeGreaterThan(Date.now() + 4 * 86_400_000);
 
     act(() => sectionToggle("Snoozed")!.click());
-    expect(document.body.textContent).toMatch(/snoozed until \w+ \d\d:\d\d/);
+    expect(document.body.textContent).toMatch(/Snoozed until \w+ \d\d:\d\d/);
+  });
+
+  it("drives the session row menu and its Snooze submenu from the keyboard", () => {
+    useStore.setState({ state: stateWith([sess("parked")]) });
+    renderSidebar();
+    openContextMenu(rowButton("parked")!);
+    const press = (key: string) =>
+      act(() => void document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
+    const rows = openMenuItems();
+    expect(document.activeElement).toBe(rows[0]);
+    press("ArrowDown");
+    expect(document.activeElement).toBe(rows[1]);
+
+    const snooze = rows.find((b) => b.textContent?.startsWith("Snooze"))!;
+    act(() => snooze.focus());
+    press("ArrowRight");
+    const submenu = document.body.querySelector('[role="menu"][aria-label="Snooze duration"]');
+    expect(submenu).not.toBeNull();
+    expect(document.activeElement?.textContent).toMatch(/^In 1 hour/);
+    expect(submenu!.contains(document.activeElement)).toBe(true);
+
+    press("ArrowLeft");
+    expect(document.body.querySelector('[aria-label="Snooze duration"]')).toBeNull();
+    expect(document.activeElement).toBe(snooze);
+    expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
   });
 
   it("persists the Snoozed collapse choice to its own localStorage key", () => {
@@ -1550,7 +1597,7 @@ describe("Sidebar attention stack (issue #1037)", () => {
   const rowButton = (title: string): HTMLButtonElement | undefined =>
     [...document.body.querySelectorAll<HTMLButtonElement>("button[title]")].find((b) => b.title === title);
   const setFilter = (value: string): void => {
-    const input = document.body.querySelector<HTMLInputElement>('input[aria-label="filter sessions"]')!;
+    const input = document.body.querySelector<HTMLInputElement>('input[aria-label="Filter sessions"]')!;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
     act(() => {
       setter.call(input, value);
@@ -1591,7 +1638,7 @@ describe("Sidebar attention stack (issue #1037)", () => {
     const list = cards();
     expect(list).toHaveLength(2);
     expect(list[0]!.textContent).toContain("Second owned session");
-    expect(list[0]!.textContent).toContain("answer needed");
+    expect(list[0]!.textContent).toContain("Answer needed");
     expect(list[0]!.textContent).toContain("Which DB?");
     // The card leads with its project line (#1159).
     expect(list[0]!.querySelector("[data-session-project]")?.textContent).toContain(state.projects[0]!.project.name);
@@ -1635,7 +1682,7 @@ describe("Sidebar attention stack (issue #1037)", () => {
     const cardButtons = cards().filter((b) => b.getAttribute("aria-label") !== "Dismiss reminder");
     expect(cardButtons).toHaveLength(1);
     expect(cardButtons[0]!.textContent).toContain("reminded");
-    expect(cardButtons[0]!.textContent).toContain("reminder");
+    expect(cardButtons[0]!.textContent).toContain("Reminder");
     expect(cardButtons[0]!.textContent).toContain("Snooze ended — click to resume");
     expect(cards().some((b) => b.getAttribute("aria-label") === "Dismiss reminder")).toBe(true);
 
@@ -1801,7 +1848,7 @@ describe("Sidebar dispatch tethers (#1226)", () => {
     const row = rowOf("Child one");
     const marker = row.querySelector<HTMLElement>("[data-dispatched-by]")!;
     expect(marker.getAttribute("aria-label")).toBe(`Dispatched by “${"Owned session"}”`);
-    const open = row.querySelector<HTMLButtonElement>(`button[aria-label="${"open dispatching session"}"]`)!;
+    const open = row.querySelector<HTMLButtonElement>(`button[aria-label="${"Open dispatching session"}"]`)!;
     await act(async () => open.click());
     expect(openSession).toHaveBeenCalledWith(parentTab);
     expect(closeCompactSurface).toHaveBeenCalled();
@@ -1926,7 +1973,7 @@ describe("Sidebar Routine runs and the Routines button (ADR-0100, issue #1261)",
     const stack = document.body.querySelector('[role="group"]');
     expect(stack?.textContent).toContain("Remote waiting run");
     expect(stack?.textContent).toContain("on FW-Desktop");
-    expect(stack?.textContent).toContain("answer needed");
+    expect(stack?.textContent).toContain("Answer needed");
     expect(stack?.textContent).toContain("Approval required");
   });
 
@@ -1980,8 +2027,8 @@ describe("Sidebar footer (Variant A — Equal Flex Tiles, #1316)", () => {
     const footer = document.body.querySelector("footer");
     expect(footer).not.toBeNull();
     expect(footer!.querySelector('[title^="Live sessions:"]')).toBeNull();
-    expect(footer!.textContent).not.toContain("ready");
-    expect(footer!.textContent).not.toContain("working");
+    expect(footer!.textContent).not.toContain("Ready");
+    expect(footer!.textContent).not.toContain("Working");
 
     const buttons = [...footer!.querySelectorAll<HTMLButtonElement>("button")];
     expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
@@ -1992,7 +2039,7 @@ describe("Sidebar footer (Variant A — Equal Flex Tiles, #1316)", () => {
       "Fleet",
     ]);
     for (const btn of buttons) {
-      expect(btn.getAttribute("title")).toBe(btn.getAttribute("aria-label"));
+      expect(btn.getAttribute("data-tip")).toBe(btn.getAttribute("aria-label"));
       expect(btn.textContent).toBe("");
       expect(btn.querySelector("svg")).not.toBeNull();
       expect(btn.className.split(/\s+/)).toContain("flex-1");
@@ -2142,7 +2189,11 @@ describe("Sidebar session row layout (#1424)", () => {
         ],
       },
     });
-    setSidebarRowLayout({ ...DEFAULT_ROW_LAYOUT, display: { branch: "icon", instance: "label" } });
+    setSidebarRowLayout({
+      ...DEFAULT_ROW_LAYOUT,
+      lanes: { ...DEFAULT_ROW_LAYOUT.lanes, branch: "bottom" },
+      display: { branch: "icon", instance: "label" },
+    });
     renderSidebar();
     const row = rowButton("Owned session")!;
     expect(row.querySelector('[title="⎇ omp/feature"]')).not.toBeNull();
@@ -2176,7 +2227,7 @@ describe("Sidebar session row layout (#1424)", () => {
     const row = rowButton("Owned session")!;
     // The chip strip (middle) no longer carries it; the meta line does. The
     // meta line is the ` · `-joined text-xs block inside the row button.
-    const metaLine = [...row.querySelectorAll("span")].find((el) => el.textContent?.includes("· #7"));
+    const metaLine = [...row.querySelectorAll("span")].find((el) => el.className.includes("block truncate") && el.textContent?.includes("#7"));
     expect(metaLine).toBeDefined();
   });
 });

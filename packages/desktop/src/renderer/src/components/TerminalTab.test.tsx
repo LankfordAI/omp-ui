@@ -274,7 +274,7 @@ describe("TerminalTab attachment picker", () => {
     const openPicker = vi.spyOn(input, "click");
     act(() => {
       const button = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-        (candidate) => candidate.textContent?.trim() === "attach files",
+        (candidate) => candidate.textContent?.trim() === "Attach files",
       )!;
       button.click();
     });
@@ -413,7 +413,7 @@ describe("TerminalTab share-live entry (issue #686)", () => {
   };
   const shareButton = (): HTMLButtonElement | undefined =>
     [...document.body.querySelectorAll<HTMLButtonElement>("button")]
-      .find((b) => b.textContent?.trim() === "share live");
+      .find((b) => b.textContent?.trim() === "Share live");
 
   it("shows a share-live button on a live terminal and opens the dialog", () => {
     mount();

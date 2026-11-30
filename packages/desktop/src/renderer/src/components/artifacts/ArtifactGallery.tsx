@@ -270,7 +270,7 @@ export function ArtifactGallery({ onOpenArtifact, onQuickAction, onClose }: Arti
             List
           </button>
         </div>
-        <IconButton label="close dialog" onClick={onClose}>
+        <IconButton label="Close dialog" onClick={onClose}>
           <IconClose />
         </IconButton>
       </header>
@@ -283,7 +283,7 @@ export function ArtifactGallery({ onOpenArtifact, onQuickAction, onClose }: Arti
             placeholder="Search artifacts or projects…"
             value={searchInput}
             onChange={(event) => setSearchInput(event.target.value)}
-            className="w-full min-w-0 rounded-md border border-line bg-raised px-2.5 py-1.5 text-xs text-ink outline-none focus-visible:border-copper"
+            className="w-full min-w-0 rounded-md border border-line bg-raised px-2.5 py-1.5 text-xs text-ink outline-none focus-visible:border-ink-mid"
           />
         </label>
 

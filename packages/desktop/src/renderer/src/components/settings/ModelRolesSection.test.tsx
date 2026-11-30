@@ -53,7 +53,7 @@ function mount(entry: OmpSettingEntry, commit = vi.fn()): HTMLDivElement {
 
 function field(role: string): HTMLInputElement {
   const found = document.body.querySelector<HTMLInputElement>(
-    `input[aria-label="model role ${role}"]`,
+    `input[aria-label="Model role ${role}"]`,
   );
   if (found === null) throw new Error(`field not found: ${role}`);
   return found;
@@ -139,7 +139,7 @@ describe("ModelRolesSection browse picker (issue #797)", () => {
     mount(rolesEntry(), commit);
 
     await act(async () => browseButton("tiny").click());
-    expect(document.body.textContent).toContain("model list failed");
+    expect(document.body.textContent).toContain("Model list failed");
 
     await typeInto(field("tiny"), "litellm/q:low");
     await act(async () => {

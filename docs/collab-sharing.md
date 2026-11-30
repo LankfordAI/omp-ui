@@ -31,11 +31,11 @@ native transcript sessions do not expose it over the RPC protocol, and the
 native title menu's **Share live** row opens that explanation rather than a
 dead control.
 
-1. Click **share live** in the corner of the terminal tab, or open the command
+1. Click **Share live** in the corner of the terminal tab, or open the command
    palette on it and choose **Share live**. Once a room is up, the corner shows
    the **live** chip instead; clicking it reopens this dialog.
 2. The first share on this install shows the privacy confirmation once.
-3. Choose **full** or **view-only** and start sharing. omp types `/collab` (or
+3. Choose **Full** or **View-only** and start sharing. omp types `/collab` (or
    `/collab view`) into the session itself — the same keystroke channel as
    typing in the terminal — and omp-ui confirms the room by watching omp's
    local registry for the row.
@@ -55,7 +55,7 @@ the room's registry row disappears within a poll, and the chip retires.
   interrupt, answer `select`/`editor` requests, and use Agent Hub. Their turns
   appear in the transcript like your own.
 - **View only**: guests watch. Approval prompts and input stay with you.
-- Changing the access level takes **stop sharing**, then a start with the
+- Changing the access level takes **Stop sharing**, then a start with the
   other choice: the dialog shows no switch while a room is up, and the new
   room gets a fresh key.
 
@@ -78,7 +78,7 @@ Rooms follow the session's generation, not the tab. `/new`, `/resume`, and a
 branch switch end the current room, and the next share opens a new room with a
 new key. omp-ui detects the rotation from the registry's generation counter and
 re-fetches the links, so a stale link you handed out simply stops working —
-which is the intended revocation path, alongside **stop sharing** and closing
+which is the intended revocation path, alongside **Stop sharing** and closing
 the session (the registry row dies with the process).
 
 ## How it works underneath

@@ -109,8 +109,8 @@ export function SelectionCommentButton({
       ref={button}
       type="button"
       data-selection-comment
-      aria-label="comment"
-      title="comment"
+      aria-label="Comment"
+      title="Comment"
       onPointerDown={(event) => event.preventDefault()}
       onMouseDown={(event) => event.preventDefault()}
       onClick={onComment}
@@ -118,7 +118,7 @@ export function SelectionCommentButton({
       style={{ left: position?.left ?? 0, top: position?.top ?? 0, visibility: position === null ? "hidden" : undefined }}
     >
       <IconPencil className="size-3" />
-      comment
+      Comment
     </button>,
     document.body,
   );
@@ -164,7 +164,7 @@ export function SelectionCommentPopover({
     <div
       ref={panel}
       role="dialog"
-      aria-label="comment on the selection"
+      aria-label="Comment on the selection"
       className={cn(
         "fixed z-50 mt-1 w-80 max-w-[calc(100vw-1rem)]",
         anchor.x > window.innerWidth / 2 && "-translate-x-full",
@@ -183,18 +183,18 @@ export function SelectionCommentPopover({
           ref={field}
           rows={2}
           value={comment}
-          placeholder="your comment (optional) — enter saves, shift+enter adds a line"
-          aria-label="comment on the selection"
+          placeholder="Your comment (optional) — enter saves, shift+enter adds a line"
+          aria-label="Comment on the selection"
           onChange={(event) => setComment(event.target.value)}
           onKeyDown={onKeyDown}
-          className="block w-full resize-none rounded border border-line bg-raised px-2 py-1.5 text-xs leading-relaxed text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none"
+          className="block w-full resize-none rounded border border-line bg-raised px-2 py-1.5 text-xs leading-relaxed text-ink placeholder:text-ink-faint focus:border-ink-mid"
         />
         <div className="flex items-center justify-end gap-1.5">
           <Button size="xs" variant="ghost" onClick={onClose}>
-            cancel
+            Cancel
           </Button>
           <Button size="xs" variant="solid" tone="signal" onClick={save}>
-            add
+            Add
           </Button>
         </div>
       </Panel>

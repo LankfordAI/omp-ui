@@ -6,7 +6,7 @@ import { projectKey } from "../lib/project-key";
 import type { GitResolutionTrigger } from "../lib/git-resolution-prompt";
 import { useDismissal } from "../lib/use-dismissal";
 import { checkoutOccupant, findWorktreeHolderSession, occupantActivityPhrase, useStore } from "../store";
-import { Button, ICON_STROKE } from "./ui";
+import { Button, ICON_STROKE, tipProps } from "./ui";
 import {
   baseBranchSegment,
   mintBranchName,
@@ -328,13 +328,13 @@ export function BranchChip({
    */
   const note: { text: string; tone: "quiet" | "copper" } | null =
     mergeInProgress
-      ? { text: "a merge is in progress in this checkout — conflicts are waiting", tone: "copper" }
+      ? { text: "A merge is in progress in this checkout — conflicts are waiting", tone: "copper" }
       : current === null
-      ? { text: "detached HEAD — check out a branch to track an upstream", tone: "quiet" }
+      ? { text: "Detached HEAD — check out a branch to track an upstream", tone: "quiet" }
       : upstreamRef === null
-        ? { text: "no upstream configured for this branch", tone: "quiet" }
+        ? { text: "No upstream configured for this branch", tone: "quiet" }
         : !hasUpstream
-          ? { text: `upstream ${upstreamRef} is unavailable`, tone: "copper" }
+          ? { text: `Upstream ${upstreamRef} is unavailable`, tone: "copper" }
           : diverged
             ? {
                 text: `${ahead} ahead, ${behind} behind ${upstreamRef} — merge or rebase first`,
@@ -344,7 +344,7 @@ export function BranchChip({
               ? null
               : ahead > 0
                 ? { text: `${commits(ahead)} ahead of ${upstreamRef}`, tone: "quiet" }
-                : { text: `up to date with ${upstreamRef}`, tone: "quiet" };
+                : { text: `Up to date with ${upstreamRef}`, tone: "quiet" };
 
   // The row survives the pull itself: the post-pull refresh zeroes `behind`
   // before `pulling` clears, and a row that vanished mid-operation would read
@@ -622,14 +622,14 @@ export function BranchChip({
         type="button"
         data-pill-segment={triggerVariant === "strip" ? "branch" : undefined}
         aria-expanded={menuOpen}
-        title={
+        {...tipProps(
           workspace?.mode === "worktree"
             ? `worktree — the first prompt cuts ${workspace.branch} from ${baseBranchSegment(workspace.baseBranch, workspace.baseRef, current) ??
                   "current HEAD"}`
             : behindReading === null
               ? `branch — ${current ?? "detached HEAD"} (click to switch)`
-              : `branch — ${current ?? "detached HEAD"} · ${behindReading} (click to switch)`
-        }
+              : `branch — ${current ?? "detached HEAD"} · ${behindReading} (click to switch)`,
+        )}
         onClick={toggleMenu}
         className={cn(
           triggerVariant === "strip"
@@ -730,7 +730,7 @@ export function BranchChip({
                     tone="copper"
                     onClick={() => void attemptResolve()}
                   >
-                    resolve anyway
+                    Resolve anyway
                   </Button>
                 ) : !confirm.create && finishTabId === undefined ? (
                   <>
@@ -751,7 +751,7 @@ export function BranchChip({
                         Switch shared checkout anyway
                       </Button>
                       <Button size="xs" variant="ghost" onClick={() => setConfirm(null)}>
-                        cancel
+                        Cancel
                       </Button>
                     </div>
                   </>
@@ -761,12 +761,12 @@ export function BranchChip({
                     tone="copper"
                     onClick={() => void attempt(confirm.branch, confirm.create)}
                   >
-                    {confirm.create ? "create & switch anyway" : "switch anyway"}
+                    {confirm.create ? "Create & switch anyway" : "Switch anyway"}
                   </Button>
                 )}
                 {!(confirm.kind === "checkout" && !confirm.create && finishTabId === undefined) && (
                   <Button size="xs" variant="ghost" onClick={() => setConfirm(null)}>
-                    cancel
+                    Cancel
                   </Button>
                 )}
               </div>
@@ -822,7 +822,7 @@ export function BranchChip({
                     setHeldBranch(null);
                   }}
                 >
-                  back
+                  Back
                 </Button>
               </div>
             </>
@@ -832,7 +832,7 @@ export function BranchChip({
                 autoFocus
                 value={name}
                 placeholder="new-branch-name"
-                aria-label="new branch name"
+                aria-label="New branch name"
                 onChange={(e) => setName(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && name.trim() !== "") {
@@ -840,7 +840,7 @@ export function BranchChip({
                     void attempt(name.trim(), true);
                   }
                 }}
-                className="mx-1 mb-1 rounded border border-line bg-void px-1.5 py-1 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
+                className="mx-1 mb-1 rounded border border-line bg-void px-1.5 py-1 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
               />
               <span className="px-1.5 pb-1 text-xs text-ink-faint">
                 {createStartPoint !== null
@@ -864,7 +864,7 @@ export function BranchChip({
                     setName("");
                   }}
                 >
-                  back
+                  Back
                 </Button>
               </div>
             </>
@@ -912,11 +912,11 @@ export function BranchChip({
                     disabled={cutting || worktreeLocked || info === undefined || workspace.branch.trim() === "" || (workspace.baseBranch !== null && workspace.baseBranch.trim() === "")}
                     onClick={() => void attemptCreate()}
                   >
-                    {cutting ? "creating…" : "create"}
+                    {cutting ? "Creating…" : "Create"}
                   </Button>
                 )}
                 <Button size="xs" variant="ghost" onClick={() => setMode("list")}>
-                  back
+                  Back
                 </Button>
               </div>
             </>
@@ -932,7 +932,7 @@ export function BranchChip({
                   }}
                   className="rounded px-1.5 py-0.5 text-left font-mono text-xs text-ink-mid hover:bg-hover hover:text-ink"
                 >
-                  finish worktree…
+                  Finish worktree…
                 </button>
               )}
               {showPull && (
@@ -970,7 +970,7 @@ export function BranchChip({
                   onClick={() => void attemptPublish()}
                   className="rounded px-1.5 py-0.5 text-left font-mono text-xs text-ink hover:bg-hover disabled:pointer-events-none disabled:text-ink-dim"
                 >
-                  {`publish ${current} to ${defaultRemote}`}
+                  {`Publish ${current} to ${defaultRemote}`}
                 </button>
               )}
               {showPullRequest && (
@@ -979,7 +979,7 @@ export function BranchChip({
                   onClick={() => void openPullRequest()}
                   className="rounded px-1.5 py-0.5 text-left font-mono text-xs text-ink hover:bg-hover disabled:pointer-events-none disabled:text-ink-dim"
                 >
-                  pull request…
+                  Pull request…
                 </button>
               )}
               {resolveTrigger !== null && (
@@ -1014,7 +1014,7 @@ export function BranchChip({
                 }}
                 className="rounded px-1.5 py-0.5 text-left font-mono text-xs text-ink-mid hover:bg-hover"
               >
-                new branch…
+                New branch…
               </button>
               {workspace?.mode === "worktree" && (
                 <button
@@ -1035,7 +1035,7 @@ export function BranchChip({
                   disabled={worktreeLocked}
                   title={
                     worktreeLocked
-                      ? "the session must be ready before it can run in a worktree"
+                      ? "The session must be ready before it can run in a worktree"
                       : undefined
                   }
                   onClick={() => enterWorktree()}
@@ -1047,14 +1047,14 @@ export function BranchChip({
                     workspace?.mode === "worktree" ? "text-iris" : "text-ink-mid",
                   )}
                 >
-                  worktree…
+                  Worktree…
                 </button>
               )}
               <input
                 autoFocus
                 value={filter}
-                placeholder="filter branches…"
-                aria-label="filter branches"
+                placeholder="Filter branches…"
+                aria-label="Filter branches"
                 onChange={(e) => setFilter(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && filtered.length > 0) {
@@ -1069,7 +1069,7 @@ export function BranchChip({
                     }
                   }
                 }}
-                className="mx-1 mb-1 rounded border border-line bg-void px-1.5 py-1 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
+                className="mx-1 mb-1 rounded border border-line bg-void px-1.5 py-1 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
               />
               <div className="flex max-h-64 flex-col overflow-y-auto">
                 {filtered.map((branch) => {
@@ -1116,7 +1116,7 @@ export function BranchChip({
                 })}
                 {filtered.length === 0 && (
                   <span className="px-1.5 py-0.5 font-mono text-xs text-ink-faint">
-                    no matches
+                    No matches
                   </span>
                 )}
               </div>
@@ -1125,7 +1125,7 @@ export function BranchChip({
           {/* A background fetch that failed is not worth interrupting anyone
               for — it surfaces here, quietly, only once the popover is open. */}
           {fetching && (
-            <div className="px-1.5 py-1 text-xs text-ink-faint">refreshing upstream…</div>
+            <div className="px-1.5 py-1 text-xs text-ink-faint">Refreshing upstream…</div>
           )}
           {info.upstreamRefreshError !== null && !fetching && (
             <div className="break-words px-1.5 py-1 text-xs leading-snug text-rose">

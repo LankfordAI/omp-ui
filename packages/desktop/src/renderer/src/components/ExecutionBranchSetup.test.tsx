@@ -550,14 +550,14 @@ describe("ExecutionBranchSetup fieldset", () => {
       expect(found).not.toBeNull();
       return found!;
     };
-    await act(async () => option("new branch").click());
-    expect(document.body.querySelector<HTMLInputElement>('input[aria-label="new branch name"]')!.value).toBe(
+    await act(async () => option("New branch").click());
+    expect(document.body.querySelector<HTMLInputElement>('input[aria-label="New branch name"]')!.value).toBe(
       "fix-login-race",
     );
-    await act(async () => option("existing branch").click());
-    expect(document.body.querySelector('input[aria-label="filter branches"]')).not.toBeNull();
+    await act(async () => option("Existing branch").click());
+    expect(document.body.querySelector('input[aria-label="Filter branches"]')).not.toBeNull();
     expect(document.body.textContent).not.toContain("No checkout. Existing working-tree changes stay in place.");
-    await act(async () => option("current branch").click());
+    await act(async () => option("Current branch").click());
     expect(document.body.textContent).toContain("Implement on");
   });
 
@@ -565,7 +565,7 @@ describe("ExecutionBranchSetup fieldset", () => {
     seed();
     mountFieldset(() => {});
     await act(async () => {});
-    await act(async () => fieldsetButton("switch").click());
+    await act(async () => fieldsetButton("Switch").click());
 
     const rows = (): HTMLButtonElement[] =>
       [...document.body.querySelectorAll<HTMLButtonElement>("button")].filter(
@@ -576,9 +576,9 @@ describe("ExecutionBranchSetup fieldset", () => {
     expect(rows()).toHaveLength(2);
     const current = rows()[0]!;
     expect(current.disabled).toBe(true);
-    expect(current.textContent).toContain("current");
+    expect(current.textContent).toContain("Current");
 
-    const filter = document.body.querySelector<HTMLInputElement>('input[aria-label="filter branches"]')!;
+    const filter = document.body.querySelector<HTMLInputElement>('input[aria-label="Filter branches"]')!;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
     await act(async () => {
       setter.call(filter, "feature");
@@ -595,7 +595,7 @@ describe("ExecutionBranchSetup fieldset", () => {
     seed({ busyTitle: "Busy work" });
     mountFieldset(verdict);
     await act(async () => {});
-    await act(async () => fieldsetButton("switch").click());
+    await act(async () => fieldsetButton("Switch").click());
     await act(async () => fieldsetButton("feature/y").click());
     await act(async () => (byId("parent-execute") as HTMLButtonElement).click());
 
@@ -603,13 +603,13 @@ describe("ExecutionBranchSetup fieldset", () => {
     expect(backendMock.checkoutBranch).not.toHaveBeenCalled();
     expect(verdict).not.toHaveBeenCalled();
 
-    await act(async () => fieldsetButton("cancel").click());
+    await act(async () => fieldsetButton("Cancel").click());
     expect(document.body.textContent).not.toContain("is mid-turn");
     expect(verdict).not.toHaveBeenCalled();
     expect(backendMock.checkoutBranch).not.toHaveBeenCalled();
 
     await act(async () => (byId("parent-execute") as HTMLButtonElement).click());
-    await act(async () => fieldsetButton("switch anyway").click());
+    await act(async () => fieldsetButton("Switch anyway").click());
     expect(backendMock.checkoutBranch).toHaveBeenCalledWith("/p", "feature/y", undefined);
     expect(verdict).toHaveBeenCalledTimes(1);
   });
@@ -619,7 +619,7 @@ describe("ExecutionBranchSetup fieldset", () => {
     seed();
     mountFieldset(() => {});
     await act(async () => {});
-    await act(async () => fieldsetButton("new").click());
+    await act(async () => fieldsetButton("New").click());
     await act(async () => (byId("parent-execute") as HTMLButtonElement).click());
     expect(document.body.textContent).toContain("checkout rejected");
   });

@@ -20,12 +20,12 @@ const EMPTY_SESSIONS: readonly SessionSummary[] = [];
 type RunVerdict = NonNullable<ExperimentRun["status"]> | "pending" | "abandoned";
 
 const RUN_LABEL: Record<RunVerdict, string> = {
-  keep: "kept",
-  discard: "discarded",
-  crash: "crashed",
-  checks_failed: "checks failed",
-  pending: "pending",
-  abandoned: "abandoned",
+  keep: "Kept",
+  discard: "Discarded",
+  crash: "Crashed",
+  checks_failed: "Checks failed",
+  pending: "Pending",
+  abandoned: "Abandoned",
 };
 
 const RUN_TONE: Record<RunVerdict, Tone> = {
@@ -135,7 +135,7 @@ export function ExperimentDetail({ target }: { target: Target }) {
     const error = detail?.value?.error ?? cache?.error ?? null;
     return (
       <div className="px-4 py-6 text-center text-xs text-ink-faint">
-        {detail === undefined || detail.load === "loading" ? "reading the experiment…" : error ?? "this experiment is no longer in the database"}
+        {detail === undefined || detail.load === "loading" ? "Reading the experiment…" : error ?? "This experiment is no longer in the database"}
       </div>
     );
   }
@@ -166,9 +166,9 @@ export function ExperimentDetail({ target }: { target: Target }) {
           <Chip mono title={record.metricUnit === "" ? undefined : record.metricUnit}>
             {record.primaryMetric} · {record.direction}
           </Chip>
-          <Chip mono>{`segment ${record.currentSegment}`}</Chip>
+          <Chip mono>{`Segment ${record.currentSegment}`}</Chip>
           {record.maxIterations !== null && (
-            <Chip mono>{`run ${progress.segmentRuns}/${record.maxIterations}`}</Chip>
+            <Chip mono>{`Run ${progress.segmentRuns}/${record.maxIterations}`}</Chip>
           )}
           {record.branch !== null && <span className="truncate">{record.branch}</span>}
           {record.baselineCommit !== null && (
@@ -226,11 +226,11 @@ export function ExperimentDetail({ target }: { target: Target }) {
       <section className="flex flex-col gap-2">
         <div className="flex items-center gap-2">
           <Label>runs</Label>
-          {detail?.load === "loading" && <span className="text-xs text-ink-faint">reading the experiment…</span>}
+          {detail?.load === "loading" && <span className="text-xs text-ink-faint">Reading the experiment…</span>}
         </div>
         {runError !== null && <p className="text-xs text-rose">{runError}</p>}
         {runs.length === 0 && runError === null && detail?.load !== "loading" && (
-          <p className="text-xs text-ink-faint">no runs logged yet</p>
+          <p className="text-xs text-ink-faint">No runs logged yet</p>
         )}
         {runs.length > 0 && (
           <div className="overflow-x-auto rounded-lg border border-line bg-raised">
@@ -341,15 +341,15 @@ function RunRows({
         </td>
         <td className="px-2 py-1.5 font-mono tabular-nums text-ink-mid">
           {run.id}
-          {isBaseline && <span className="ml-1 text-xs text-ink-faint">baseline</span>}
+          {isBaseline && <span className="ml-1 text-xs text-ink-faint">Baseline</span>}
         </td>
         <td className="px-2 py-1.5">
           <span className="flex flex-wrap items-center gap-1">
             <Chip tone={RUN_TONE[verdict]}>{RUN_LABEL[verdict]}</Chip>
-            {run.timedOut && <Chip tone="copper">timed out</Chip>}
+            {run.timedOut && <Chip tone="copper">Timed out</Chip>}
             {run.flagged && (
               <Chip tone="rose" title={run.flaggedReason ?? undefined}>
-                flagged
+                Flagged
               </Chip>
             )}
           </span>
@@ -396,13 +396,13 @@ function RunRows({
                 <div className="flex flex-col gap-2">
                   <div className="flex items-center gap-2">
                     {log === undefined ? (
-                      <Button size="xs" onClick={onViewLog}>view log</Button>
+                      <Button size="xs" onClick={onViewLog}>View log</Button>
                     ) : (
-                      <Button size="xs" onClick={onHideLog}>hide log</Button>
+                      <Button size="xs" onClick={onHideLog}>Hide log</Button>
                     )}
-                    {log?.load === "loading" && <span className="text-xs text-ink-faint">reading the log…</span>}
+                    {log?.load === "loading" && <span className="text-xs text-ink-faint">Reading the log…</span>}
                     {log?.load === "ready" && log.truncated && (
-                      <span className="text-xs text-ink-faint">log truncated to its head</span>
+                      <span className="text-xs text-ink-faint">Log truncated to its head</span>
                     )}
                   </div>
                   {log?.load === "error" && <p className="text-xs text-rose">{log.error}</p>}

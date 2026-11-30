@@ -14,7 +14,7 @@ import { Chip, Switch } from "../ui";
 
 export const FIELD =
   "h-7 min-w-0 rounded-md border border-line bg-raised px-2 text-sm text-ink " +
-  "transition-colors duration-150 focus:border-line-strong focus:outline-none " +
+  "transition-colors duration-150 focus:border-ink-mid " +
   "disabled:pointer-events-none disabled:opacity-35";
 
 export function Row({
@@ -67,8 +67,8 @@ export function Row({
 
 /** `default` stays unbadged — it is the quiet common case. */
 export function layerBadge(layer: OmpSettingLayer): ReactNode {
-  if (layer === "project") return <Chip tone="copper">project</Chip>;
-  if (layer === "global") return <Chip>global</Chip>;
+  if (layer === "project") return <Chip tone="copper">Project</Chip>;
+  if (layer === "global") return <Chip>Global</Chip>;
   return null;
 }
 
@@ -230,7 +230,7 @@ export function SettingControl({
       >
         {value === "" && (
           <option value="" disabled>
-            unset
+            Unset
           </option>
         )}
         {entry.options.map((option) => (

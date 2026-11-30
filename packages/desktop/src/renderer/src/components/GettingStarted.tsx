@@ -165,7 +165,7 @@ export function GettingStarted() {
           </span>
           {progress !== null && (
             <span className="text-xs tabular-nums text-ink-dim">
-              {`installing — ${progress}%`}
+              {`Installing — ${progress}%`}
             </span>
           )}
         </span>

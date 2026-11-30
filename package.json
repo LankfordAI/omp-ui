@@ -18,6 +18,7 @@
     "test:live": "npm run test:live --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "eslint .",
+    "copy:check": "python3 scripts/scan-visible-strings.py --lowercase",
     "themes:build-tool": "node scripts/build-theme-tool.mjs"
   },
   "devDependencies": {

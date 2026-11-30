@@ -113,6 +113,12 @@ function renderApp(): void {
   act(() => root!.render(<App />));
 }
 
+/** Lets App's lazily loaded views (Settings, RoutinesView, Fleet, …) resolve and commit. */
+const settleLazy = () =>
+  act(async () => {
+    await vi.dynamicImportSettled();
+  });
+
 // One registered project, no sessions: the shell's "projects exist but none
 // are open" fixture (issues #915/#916).
 const projectState = (): BackendState =>
@@ -217,7 +223,7 @@ describe("compact App shell", () => {
     const sessions = document.body.querySelector<HTMLButtonElement>('button .sr-only')?.parentElement as HTMLButtonElement;
     act(() => sessions.click());
     expect(useStore.getState().compactSurface).toBe("sessions");
-    const inspector = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("inspector"))!;
+    const inspector = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("Inspector"))!;
     act(() => inspector.click());
     expect(useStore.getState().compactSurface).toBe("inspector");
     act(() => useStore.setState({ activeTabId: "pty" }));
@@ -285,11 +291,11 @@ describe("compact App shell", () => {
     expect(title.tagName).toBe("SPAN");
     expect(title.closest("button")).toBeNull();
     const hamburger = controls[0]!;
-    expect(hamburger.querySelector(".sr-only")?.textContent).toBe("collapse sidebar");
+    expect(hamburger.querySelector(".sr-only")?.textContent).toBe("Collapse sidebar");
     act(() => hamburger.click());
     expect(useStore.getState().sidebarCollapsed).toBe(true);
     expect(useStore.getState().compactSurface).toBeNull();
-    expect(hamburger.querySelector(".sr-only")?.textContent).toBe("expand sidebar");
+    expect(hamburger.querySelector(".sr-only")?.textContent).toBe("Expand sidebar");
     act(() => hamburger.click());
     expect(useStore.getState().sidebarCollapsed).toBe(false);
   });
@@ -321,11 +327,11 @@ describe("desktop merged title bar (issues #59/#60)", () => {
   it("packs sidebar chrome and the session HUD into one flat strip", () => {
     renderApp();
     const header = document.body.querySelector("header")!;
-    expect(header.querySelector('button[aria-label="collapse sidebar"]')).not.toBeNull();
+    expect(header.querySelector('button[aria-label="Collapse sidebar"]')).not.toBeNull();
     // New session and Add project live in the sidebar header now (issue #919):
     // an expanded sidebar leaves the strip with neither.
     expect(header.querySelector('button[aria-label="add project"]')).toBeNull();
-    expect(header.querySelector('button[aria-label="new session — pick a project"]')).toBeNull();
+    expect(header.querySelector('button[aria-label="New session — pick a project"]')).toBeNull();
     // the rpc-ui HUD rides the same strip: its title menu
     expect(header.querySelector('[aria-haspopup="menu"]')).not.toBeNull();
     // no noise texture — the overlay can only paint a flat colour (#59); the
@@ -350,8 +356,8 @@ describe("desktop merged title bar (issues #59/#60)", () => {
     act(() => useStore.setState({ activeTabId: "pty" }));
     const header = document.body.querySelector("header")!;
     expect(header.querySelector('[aria-haspopup="menu"]')).toBeNull();
-    expect(header.querySelector('button[aria-label="collapse sidebar"]')).not.toBeNull();
-    act(() => (header.querySelector('button[aria-label="collapse sidebar"]') as HTMLButtonElement).click());
+    expect(header.querySelector('button[aria-label="Collapse sidebar"]')).not.toBeNull();
+    act(() => (header.querySelector('button[aria-label="Collapse sidebar"]') as HTMLButtonElement).click());
     expect(useStore.getState().sidebarCollapsed).toBe(true);
   });
 
@@ -359,7 +365,7 @@ describe("desktop merged title bar (issues #59/#60)", () => {
     useStore.setState({ tabs: [], activeTabId: null, state: projectState() });
     renderApp();
     const header = document.body.querySelector("header")!;
-    expect(header.querySelector('button[aria-label="collapse sidebar"]')).not.toBeNull();
+    expect(header.querySelector('button[aria-label="Collapse sidebar"]')).not.toBeNull();
   });
 });
 
@@ -421,13 +427,13 @@ describe("new-session entry points (issues #915/#919)", () => {
     renderApp();
     const header = document.body.querySelector("header")!;
     const newSession = (): HTMLButtonElement | null =>
-      header.querySelector<HTMLButtonElement>('button[aria-label="new session — pick a project"]');
+      header.querySelector<HTMLButtonElement>('button[aria-label="New session — pick a project"]');
     // Expanded: the sidebar header carries the one New session button.
     expect(newSession()).toBeNull();
 
     act(() => useStore.setState({ sidebarCollapsed: true }));
     // Collapsed: it sits right after the toggle and opens the overlay.
-    const toggle = header.querySelector<HTMLButtonElement>('button[aria-label="expand sidebar"]')!;
+    const toggle = header.querySelector<HTMLButtonElement>('button[aria-label="Expand sidebar"]')!;
     expect(toggle.nextElementSibling).toBe(newSession());
     act(() => newSession()!.click());
     expect(useStore.getState().projectQuickOpen).not.toBeNull();
@@ -689,12 +695,14 @@ describe("Routines view gate (ADR-0100, issue #1261)", () => {
     compact = false;
   });
 
-  it("renders the Routines view only while the gate is on and closes it when the gate turns off", () => {
+  it("renders the Routines view only while the gate is on and closes it when the gate turns off", async () => {
     useStore.setState({ state: backendState({ routinesEnabled: true }), routinesOpen: true });
     renderApp();
+    await settleLazy();
     expect(document.body.querySelector("[data-routines-view-mock]")).not.toBeNull();
     expect(document.body.querySelector('[data-tab-id="rpc"]')!.getAttribute("style")).toContain("display: none");
     act(() => useStore.setState({ state: backendState({ routinesEnabled: false }) }));
+    await settleLazy();
     expect(document.body.querySelector("[data-routines-view-mock]")).toBeNull();
     expect(useStore.getState().routinesOpen).toBe(false);
   });
@@ -717,7 +725,7 @@ describe("Routines desktop sidebar takeover & TitleBar (issue #1284)", () => {
     defaultMaxCostUsd: 5,
   });
 
-  it("keeps the app Sidebar mounted while RoutinesView is open on desktop, updates TitleBar host label, hides collapsed New session button, and keeps RoutinesView mounted", () => {
+  it("keeps the app Sidebar mounted while RoutinesView is open on desktop, updates TitleBar host label, hides collapsed New session button, and keeps RoutinesView mounted", async () => {
     compact = false;
     useStore.setState({
       state: backendState({ routinesEnabled: true }),
@@ -728,9 +736,11 @@ describe("Routines desktop sidebar takeover & TitleBar (issue #1284)", () => {
     renderApp();
 
     expect(document.body.querySelector("[data-sidebar-mock]")).not.toBeNull();
+    await settleLazy();
     expect(document.body.querySelector("[data-routines-view-mock]")).toBeNull();
 
     act(() => useStore.setState({ routinesOpen: true }));
+    await settleLazy();
 
     // Like Artifacts, Routines no longer replaces the app Sidebar.
     expect(document.body.querySelector("[data-sidebar-mock]")).not.toBeNull();
@@ -739,8 +749,8 @@ describe("Routines desktop sidebar takeover & TitleBar (issue #1284)", () => {
 
     act(() => useStore.setState({ sidebarCollapsed: true }));
 
-    const newSessionLabel = "new session — pick a project";
-    const expandLabel = "expand sidebar";
+    const newSessionLabel = "New session — pick a project";
+    const expandLabel = "Expand sidebar";
     expect(document.body.querySelector(`button[aria-label="${newSessionLabel}"]`)).toBeNull();
     const expandBtn = document.body.querySelector<HTMLButtonElement>(`button[aria-label="${expandLabel}"]`);
     expect(expandBtn).not.toBeNull();
@@ -749,11 +759,12 @@ describe("Routines desktop sidebar takeover & TitleBar (issue #1284)", () => {
     expect(useStore.getState().sidebarCollapsed).toBe(false);
 
     act(() => useStore.getState().closeRoutines());
+    await settleLazy();
     expect(document.body.querySelector("[data-sidebar-mock]")).not.toBeNull();
     expect(document.body.querySelector("[data-routines-view-mock]")).toBeNull();
   });
 
-  it("keeps the app Sidebar mounted on compact shells while Routines is open", () => {
+  it("keeps the app Sidebar mounted on compact shells while Routines is open", async () => {
     compact = true;
     useStore.setState({
       state: backendState({ routinesEnabled: true }),
@@ -761,6 +772,7 @@ describe("Routines desktop sidebar takeover & TitleBar (issue #1284)", () => {
       routinesState: routinesSnapshot("work-laptop"),
     });
     renderApp();
+    await settleLazy();
 
     expect(document.body.querySelector("[data-sidebar-mock]")).not.toBeNull();
     expect(document.body.querySelector("[data-routines-view-mock]")).not.toBeNull();
@@ -827,7 +839,7 @@ describe("Routines top-bar host dropdown (issue #1306)", () => {
 });
 
 describe("Home navigation (issue #1327)", () => {
-  it("goHome returns the main pane to Welcome while keeping mounted tabs in the DOM hidden", () => {
+  it("goHome returns the main pane to Welcome while keeping mounted tabs in the DOM hidden", async () => {
     compact = false;
     useStore.setState({
       state: projectState(),
@@ -856,9 +868,11 @@ describe("Home navigation (issue #1327)", () => {
 
     // Also works from a full-pane overlay like Routines or Fleet.
     act(() => useStore.setState({ fleet: { machines: null, loading: false, error: null, audit: null, updateAll: null } }));
+    await settleLazy();
     expect(document.body.querySelector("h1")?.textContent).not.toBe("omp-ui");
 
     act(() => useStore.getState().goHome());
+    await settleLazy();
     expect(useStore.getState().fleet).toBeNull();
     expect(tabHost.isConnected).toBe(true);
     expect(tabHost.style.display).toBe("none");

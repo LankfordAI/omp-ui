@@ -33,7 +33,7 @@ export function BrowserPaneSplit({ tabId }: { tabId: string }) {
       style={{ width: displayedWidth }}
     >
       <ResizeHandle
-        label="resize browser pane"
+        label="Resize browser pane"
         edge="left"
         value={displayedWidth}
         min={BROWSER_PANE_MIN_WIDTH}

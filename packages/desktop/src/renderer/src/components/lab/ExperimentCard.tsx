@@ -6,12 +6,12 @@ import { deltaLabel, type ExperimentState } from "./experiment-state";
 import { MetricSparkline } from "./MetricSparkline";
 
 const STATE_LABEL: Record<ExperimentState, string> = {
-  running: "running",
-  "awaiting-log": "awaiting log",
-  on: "on",
-  off: "off",
-  dormant: "dormant",
-  closed: "closed",
+  running: "Running",
+  "awaiting-log": "Awaiting log",
+  on: "On",
+  off: "Off",
+  dormant: "Dormant",
+  closed: "Closed",
 };
 
 // Signal is reserved for liveness (ADR-0004): only a mode-on session earns it;
@@ -62,7 +62,7 @@ export function ExperimentCard({
     <button
       type="button"
       onClick={onOpen}
-      className={cn(CARD_CLASS, "hover:border-line-strong focus-visible:border-line-strong focus-visible:outline-none")}
+      className={cn(CARD_CLASS, "hover:border-line-strong focus-visible:border-line-strong")}
     >
       <div className="flex items-start justify-between gap-2">
         <span className="min-w-0 flex-1">
@@ -119,7 +119,7 @@ export function PendingExperimentCard({
           <span className="block truncate text-sm font-semibold">{title}</span>
           <span className="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-ink-mid">{experiment.goal}</span>
         </span>
-        <Chip tone="copper">setting up</Chip>
+        <Chip tone="copper">Setting up</Chip>
       </div>
       <div className="flex items-center gap-2">
         <Chip mono truncate title={`${experiment.metric} · ${experiment.direction}`}>

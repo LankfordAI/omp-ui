@@ -190,7 +190,7 @@ describe("VaultToolCard", () => {
     const text = host.textContent ?? "";
 
     expect(text).toContain("Pending Note");
-    expect(text).toContain("running");
+    expect(text).toContain("Running");
     expect(text).not.toContain("Open in Obsidian");
     expect(openButton(host)).toBeUndefined();
   });
@@ -200,7 +200,7 @@ describe("VaultToolCard", () => {
     useStore.setState({ state: remoteOwnedState(TAB, INSTANCE) });
     const host = render(created, TAB);
     const button = openButton(host)!;
-    expect(button.title).toBe("Copies the obsidian:// link. Paste it on a machine that has this vault.");
+    expect(button.dataset.tip).toBe("Copies the obsidian:// link. Paste it on a machine that has this vault.");
 
     await act(async () => button.click());
 

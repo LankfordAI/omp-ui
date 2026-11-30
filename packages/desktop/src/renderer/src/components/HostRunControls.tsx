@@ -66,14 +66,14 @@ export function HostRunControls({ tabId, disabled }: { tabId: string; disabled: 
           title={
             hint ??
             (running
-              ? "continue the agent (omp's . / c) — a running turn is interrupted first, and queued input continues the run instead"
-              : "continue the parked run (omp's . / c); a prompt the model has not answered runs again as is")
+              ? "Continue the agent (omp's . / c) — a running turn is interrupted first, and queued input continues the run instead"
+              : "Continue the parked run (omp's . / c); a prompt the model has not answered runs again as is")
           }
           onClick={() => act("continue")}
           className={"rounded " + (blocked ? "cursor-not-allowed opacity-60" : "")}
         >
           <Chip mono tone="signal">
-            {pending === "continue" ? "continue…" : "continue"}
+            {pending === "continue" ? "Continue…" : "Continue"}
           </Chip>
         </button>
       )}
@@ -83,13 +83,13 @@ export function HostRunControls({ tabId, disabled }: { tabId: string; disabled: 
           disabled={blocked}
           title={
             hint ??
-            "interrupt the streaming turn and continue it with the queued input now (the TUI's empty Enter) — a no-op while nothing is queued"
+            "Interrupt the streaming turn and continue it with the queued input now (the TUI's empty Enter) — a no-op while nothing is queued"
           }
           onClick={() => act("deliver")}
           className={"rounded " + (blocked ? "cursor-not-allowed opacity-60" : "")}
         >
           <Chip mono tone="copper">
-            {pending === "deliver" ? "delivering…" : "deliver queue"}
+            {pending === "deliver" ? "Delivering…" : "Deliver queue"}
           </Chip>
         </button>
       )}

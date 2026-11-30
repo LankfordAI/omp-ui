@@ -13,24 +13,24 @@ import { Button, Chip, ConfirmDialog, Switch } from "../ui";
 
 function skipLabel(reason: ProjectCopySkipReason, envName?: string | null): string {
   switch (reason) {
-    case "too-large": return "over 1 MB";
-    case "over-total": return "over the 8 MB total";
-    case "too-many": return "over 500 files";
-    case "provider-key": return `names ${envName ?? ""}`;
-    case "symlink": return "symlink";
-    case "folder-too-large": return "folder over 50 files";
-    case "unreadable": return "unreadable";
+    case "too-large": return "Over 1 MB";
+    case "over-total": return "Over the 8 MB total";
+    case "too-many": return "Over 500 files";
+    case "provider-key": return `Names ${envName ?? ""}`;
+    case "symlink": return "Symlink";
+    case "folder-too-large": return "Folder over 50 files";
+    case "unreadable": return "Unreadable";
   }
 }
 
 /** Why a member cannot take a copy, or null when it can. */
 function memberBlock(machine: FleetMachine): string | null {
-  if (machine.status !== "ready") return "not connected";
+  if (machine.status !== "ready") return "Not connected";
   // A timed-out probe is an unknown, not a refusal (issue #1398): the row is
   // ineligible with its own copy instead of a surprising "needs Manage".
-  if (machine.grantRung === null) return "access unknown — that machine did not answer the access probe; Reconnect or Refresh state on its settings row";
-  if (!fleetRungAtLeast(machine.grantRung, "manage")) return "needs the Manage projects rung on that machine";
-  if (machine.report?.projectRoots?.length === 0) return "declares no fleet project roots";
+  if (machine.grantRung === null) return "Access unknown — that machine did not answer the access probe; Reconnect or Refresh state on its settings row";
+  if (!fleetRungAtLeast(machine.grantRung, "manage")) return "Needs the Manage projects rung on that machine";
+  if (machine.report?.projectRoots?.length === 0) return "Declares no fleet project roots";
   return null;
 }
 
@@ -153,8 +153,8 @@ export function CopyProjectDialog({ projectCwd, name }: { projectCwd: string; na
                     {block !== null
                       ? block
                       : roots === null
-                        ? "project roots not reported"
-                        : `into ${roots.join(", ")}`}
+                        ? "Project roots not reported"
+                        : `Into ${roots.join(", ")}`}
                   </span>
                 </span>
                 {/* The rung refusal gets its way in (issue #1398): opening the

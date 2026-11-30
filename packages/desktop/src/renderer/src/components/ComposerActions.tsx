@@ -4,8 +4,7 @@ import type { SubmitRoute } from "./Composer";
 import { cn } from "../lib/cn";
 import { formatHotkey } from "../lib/hotkeys";
 import { useDismissal } from "../lib/use-dismissal";
-import { MenuRow } from "./MenuRow";
-import { Button, Chevron, IconButton, Label, ProgressHalo } from "./ui";
+import { Button, Chevron, IconButton, Label, Menu, MenuItem, ProgressHalo } from "./ui";
 
 /**
  * The composer's running/idle send cluster, one component across all three
@@ -81,18 +80,10 @@ export function ComposerActions({
       onClick={() => onSubmit("at-reset")}
       className={layout === "compact" ? "h-11 rounded-lg px-3" : "h-7 shrink-0 rounded-full px-2.5 text-xs"}
     >
-      {`send at reset (${atReset.when})`}
+      {`Send at reset (${atReset.when})`}
     </Button>
   );
-  const label = (verb: "send" | "steer") => {
-    const word =
-      isSlash
-        ? "run"
-        : verb === "send"
-          ? "send"
-          : "steer";
-    return layout === "compact" ? word.charAt(0).toUpperCase() + word.slice(1) : word;
-  };
+  const label = (verb: "send" | "steer") => (isSlash ? "Run" : verb === "send" ? "Send" : "Steer");
 
   // The wrapper owns the halo's 3px ring as real padding, so the ring is
   // inside the layout box and never bumps the card's own padding or the
@@ -146,7 +137,7 @@ export function ComposerActions({
       <SteerSplit steerLabel={label("steer")} canSend={canSend} onSubmit={onSubmit} />
       {haloed(
         <IconButton
-          label="stop the turn — queued messages return to the draft (esc)"
+          label="Stop the turn — queued messages return to the draft (esc)"
           tone="rose"
           onClick={onAbort}
           // The one destructive control here: readable before hover.
@@ -181,7 +172,7 @@ export function ComposerActions({
             variant="solid"
             tone="copper"
             disabled={!canSend}
-            title="settle the questions above unanswered and send this message"
+            title="Settle the questions above unanswered and send this message"
             onClick={() => onSubmit("prompt")}
             className="h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs"
           >
@@ -194,7 +185,7 @@ export function ComposerActions({
           <Button
             variant="solid"
             disabled={!canSend}
-            title={isSlash ? "run this command (enter)" : "send (enter) · shift+enter for a newline"}
+            title={isSlash ? "Run this command (enter)" : "Send (enter) · shift+enter for a newline"}
             onClick={() => onSubmit("prompt")}
             // Square in the app's 6px radius family (round-4 judge, Iconography 1):
             // the circle was the only circular control among rounded-md buttons.
@@ -226,7 +217,6 @@ function SteerSplit({
   const [routes, setRoutes] = useState(false);
   const splitRoot = useRef<HTMLSpanElement | null>(null);
   const chevron = useRef<HTMLButtonElement | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
   const close = () => setRoutes(false);
   useDismissal({
     open: routes,
@@ -235,9 +225,6 @@ function SteerSplit({
     onEscape: close,
     restoreFocus: () => chevron.current?.focus(),
   });
-  useEffect(() => {
-    if (routes) menuRef.current?.querySelector<HTMLElement>("[role='menuitem']")?.focus();
-  }, [routes]);
   useEffect(() => {
     if (!canSend) setRoutes(false);
   }, [canSend]);
@@ -252,7 +239,8 @@ function SteerSplit({
         size="xs"
         tone="copper"
         disabled={!canSend}
-        title="inject this into the running turn (enter)"
+        title="Inject this into the running turn"
+        keys={formatHotkey("enter")}
         onClick={() => onSubmit("steer")}
         className="rounded-r-none"
       >
@@ -264,8 +252,8 @@ function SteerSplit({
         type="button"
         aria-haspopup="menu"
         aria-expanded={routes}
-        aria-label="more ways to send"
-        title="more ways to send"
+        aria-label="More ways to send"
+        title="More ways to send"
         disabled={!canSend}
         onClick={() => setRoutes((o) => !o)}
         className={cn(
@@ -278,25 +266,25 @@ function SteerSplit({
         <Chevron open={false} className="rotate-90" />
       </button>
       {routes && (
-        <div
-          ref={menuRef}
-          role="menu"
-          aria-label="more ways to send"
+        <Menu
+          label="More ways to send"
           className="animate-pop-up origin-bottom-right edge-lit absolute bottom-full right-0 z-20 mb-1 flex w-60 flex-col rounded-md border border-line-strong bg-overlay p-1"
         >
-          <MenuRow
-            label="queue"
+          <MenuItem
             hint={formatHotkey("mod+enter")}
-            title="queue this for after the current turn (mod+enter)"
-            onClick={() => pick("follow_up")}
-          />
-          <MenuRow
-            label={"interrupt & send"}
+            title="Queue this for after the current turn (mod+enter)"
+            onSelect={() => pick("follow_up")}
+          >
+            Queue
+          </MenuItem>
+          <MenuItem
             hint={formatHotkey("mod+shift+enter")}
-            title="abort the current turn, then send this as a fresh prompt (mod+shift+enter)"
-            onClick={() => pick("interrupt")}
-          />
-        </div>
+            title="Abort the current turn, then send this as a fresh prompt (mod+shift+enter)"
+            onSelect={() => pick("interrupt")}
+          >
+            {"interrupt & send"}
+          </MenuItem>
+        </Menu>
       )}
     </span>
   );

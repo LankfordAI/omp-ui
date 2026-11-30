@@ -73,13 +73,13 @@ describe("ShareLiveDialog", () => {
     });
     await render();
     expect(text()).toContain("native sessions");
-    expect(text()).not.toContain("start sharing");
+    expect(text()).not.toContain("Start sharing");
   });
 
   it("an off terminal tab starts full access by default", async () => {
     await render();
     const start = [...document.querySelectorAll("button")].find((b) =>
-      (b.textContent ?? "").includes("start sharing"),
+      (b.textContent ?? "").includes("Start sharing"),
     )!;
     await act(async () => start.click());
     expect(backendMock.collabShare).toHaveBeenCalledWith(TAB, "full");
@@ -88,11 +88,11 @@ describe("ShareLiveDialog", () => {
   it("a view-only choice writes /collab view through the backend", async () => {
     await render();
     const viewOption = [...document.querySelectorAll("button")].find(
-      (b) => b.textContent === "view-only",
+      (b) => b.textContent === "View-only",
     )!;
     await act(async () => viewOption.click());
     const start = [...document.querySelectorAll("button")].find((b) =>
-      (b.textContent ?? "").includes("start sharing"),
+      (b.textContent ?? "").includes("Start sharing"),
     )!;
     await act(async () => start.click());
     expect(backendMock.collabShare).toHaveBeenCalledWith(TAB, "view");
@@ -108,7 +108,7 @@ describe("ShareLiveDialog", () => {
     expect(backendMock.collabLink).toHaveBeenCalledWith(TAB, true);
     expect(text()).toContain("1 guest(s)");
     const stop = [...document.querySelectorAll("button")].find((b) =>
-      (b.textContent ?? "").includes("stop sharing"),
+      (b.textContent ?? "").includes("Stop sharing"),
     )!;
     await act(async () => stop.click());
     expect(backendMock.collabStop).toHaveBeenCalledWith(TAB);
@@ -133,7 +133,7 @@ describe("ShareLiveDialog", () => {
     expect(backendMock.collabLink).toHaveBeenCalledWith(TAB, true);
     expect(text()).toContain("view-only link");
     expect(text()).not.toContain("control link");
-    expect(text()).toContain("relay offline");
+    expect(text()).toContain("Relay offline");
   });
 
   it("a refused link fetch degrades to no link, not an error dialog", async () => {

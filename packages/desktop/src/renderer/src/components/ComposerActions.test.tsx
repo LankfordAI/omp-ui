@@ -55,7 +55,7 @@ describe("ComposerActions desktop", () => {
     mount({ layout: "desktop" });
     const all = buttons();
     expect(all).toHaveLength(1);
-    expect(all[0]!.textContent).toBe("send");
+    expect(all[0]!.textContent).toBe("Send");
     click(all[0]!);
     expect(onSubmit).toHaveBeenCalledWith("prompt");
     expect(onAbort).not.toHaveBeenCalled();
@@ -64,8 +64,8 @@ describe("ComposerActions desktop", () => {
   it("idle: a slash draft reads run with the command title", () => {
     mount({ layout: "desktop", isSlash: true });
     const button = buttons()[0]!;
-    expect(button.textContent).toBe("run");
-    expect(button.title).toBe("run this command (enter)");
+    expect(button.textContent).toBe("Run");
+    expect(button.dataset.tip).toBe("Run this command (enter)");
   });
 
   it("idle: the send button is disabled without a draft", () => {
@@ -77,10 +77,10 @@ describe("ComposerActions desktop", () => {
     mount({ layout: "desktop", running: true });
     const [steer, chevron, abort] = buttons();
     expect(buttons()).toHaveLength(3);
-    expect(steer!.textContent).toBe("steer");
+    expect(steer!.textContent).toBe("Steer");
     expect(chevron!.getAttribute("aria-haspopup")).toBe("menu");
     expect(chevron!.getAttribute("aria-expanded")).toBe("false");
-    expect(abort!.title).toBe("stop the turn — queued messages return to the draft (esc)");
+    expect(abort!.dataset.tip).toBe("Stop the turn — queued messages return to the draft (esc)");
 
     click(steer!);
     expect(onSubmit).toHaveBeenCalledWith("steer");
@@ -92,13 +92,13 @@ describe("ComposerActions desktop", () => {
     mount({ layout: "desktop", running: true });
     const chevron = buttons()[1]!;
     for (const [index, route, label, hotkey] of [
-      [0, "follow_up", "queue", "mod+enter"],
+      [0, "follow_up", "Queue", "mod+enter"],
       [1, "interrupt", "interrupt & send", "mod+shift+enter"],
     ] as const) {
       click(chevron);
       expect(chevron.getAttribute("aria-expanded")).toBe("true");
       const rows = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
-      expect(rows.map((row) => row.firstElementChild?.textContent)).toEqual(["queue", "interrupt & send"]);
+      expect(rows.map((row) => row.firstElementChild?.textContent)).toEqual(["Queue", "interrupt & send"]);
       const row = rows[index]!;
       expect(row.firstElementChild?.textContent).toBe(label);
       expect(row.lastElementChild?.textContent).toBe(formatHotkey(hotkey));
@@ -124,7 +124,7 @@ describe("ComposerActions desktop", () => {
 
   it("running: a slash draft renames steer to run", () => {
     mount({ layout: "desktop", running: true, isSlash: true });
-    expect(buttons()[0]!.textContent).toBe("run");
+    expect(buttons()[0]!.textContent).toBe("Run");
   });
 
   it("running: canSend false disables steer and its menu but not abort", () => {
@@ -200,7 +200,7 @@ describe("ComposerActions context halo", () => {
     const all = buttons();
     expect(all).toHaveLength(1);
     expect(all[0]!.parentElement!.querySelector("svg[data-progress-halo]")).not.toBeNull();
-    expect(all[0]!.title).toBe("send (enter) · shift+enter for a newline");
+    expect(all[0]!.dataset.tip).toBe("Send (enter) · shift+enter for a newline");
   });
 
   it("idle desktop without the readout renders plain unwrapped controls", () => {
@@ -214,7 +214,7 @@ describe("ComposerActions context halo", () => {
     const [steer, , abort] = buttons();
     expect(steer!.parentElement!.querySelector("svg[data-progress-halo]")).toBeNull();
     expect(abort!.parentElement!.querySelector("svg[data-progress-halo]")).not.toBeNull();
-    expect(abort!.title).toBe("stop the turn — queued messages return to the draft (esc)");
+    expect(abort!.dataset.tip).toBe("Stop the turn — queued messages return to the draft (esc)");
     expect(document.body.querySelectorAll("svg[data-progress-halo]")).toHaveLength(1);
   });
 
@@ -265,14 +265,14 @@ describe("ComposerActions skip & send (issue #1234)", () => {
     const all = buttons();
     expect(all).toHaveLength(1);
     expect(all[0]!.textContent).toBe("skip & send");
-    expect(all[0]!.title).toBe("settle the questions above unanswered and send this message");
+    expect(all[0]!.dataset.tip).toBe("Settle the questions above unanswered and send this message");
     click(all[0]!);
     expect(onSubmit).toHaveBeenCalledWith("prompt");
   });
 
   it("idle without an ask: the plain send control is untouched", () => {
     mount({ layout: "desktop" });
-    expect(buttons()[0]!.textContent).toBe("send");
+    expect(buttons()[0]!.textContent).toBe("Send");
   });
 
   it("running keeps the steer cluster: a skip never dresses up a running send", () => {

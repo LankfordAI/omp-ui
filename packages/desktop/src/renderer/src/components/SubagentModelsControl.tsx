@@ -192,15 +192,15 @@ export function SubagentModelsControl({ tabId }: { tabId: string }) {
       <button
         ref={triggerRef}
         type="button"
-        aria-label="subagent models"
+        aria-label="Subagent models"
         aria-haspopup="dialog"
         aria-expanded={open}
-        title="subagent models"
+        title="Subagent models"
         onClick={() => setOpen((value) => !value)}
         className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-line bg-transparent px-1.5 text-xs font-medium text-ink-mid transition-colors hover:border-line-strong hover:text-ink"
       >
         <IconTune className="size-3" />
-        <span>models</span>
+        <span>Models</span>
       </button>
       {open &&
         createPortal(
@@ -235,7 +235,7 @@ export function SubagentModelsControl({ tabId }: { tabId: string }) {
             )}
             <div className="mt-1.5 divide-y divide-line-soft">
               {roster.length === 0 && (
-                <p className="py-1.5 text-xs text-ink-faint">no agents discovered yet — refresh the roster</p>
+                <p className="py-1.5 text-xs text-ink-faint">No agents discovered yet — refresh the roster</p>
               )}
               {roster.map((agent) => {
                 const sessionValue =
@@ -254,12 +254,12 @@ export function SubagentModelsControl({ tabId }: { tabId: string }) {
                     <span className="w-24 shrink-0 truncate font-mono text-xs text-ink-mid">
                       {agent}
                     </span>
-                    {layer === "session" && <Chip tone="signal">session</Chip>}
-                    {layer === "project" && <Chip tone="copper">project</Chip>}
-                    {layer === "global" && <Chip>global</Chip>}
+                    {layer === "session" && <Chip tone="signal">Session</Chip>}
+                    {layer === "project" && <Chip tone="copper">Project</Chip>}
+                    {layer === "global" && <Chip>Global</Chip>}
                     {sessionValue !== undefined && isStaleSelector(sessionValue, models) && (
                       <Chip tone="rose" title={`omp has no model named ${sessionValue}; this agent fails to start until you pick another`}>
-                        not found
+                        Not found
                       </Chip>
                     )}
                     <button
@@ -268,9 +268,9 @@ export function SubagentModelsControl({ tabId }: { tabId: string }) {
                       className="ml-auto max-w-32 truncate rounded-md border border-line bg-hover px-1.5 py-0.5 font-mono text-xs text-ink-mid transition-colors hover:text-ink"
                     >
                       {sessionValue === undefined
-                        ? "unset"
+                        ? "Unset"
                         : sessionValue === SUBAGENT_MODEL_INHERIT
-                          ? "session model"
+                          ? "Session model"
                           : sessionValue}
                     </button>
                   </div>
@@ -282,7 +282,7 @@ export function SubagentModelsControl({ tabId }: { tabId: string }) {
               onClick={refreshRoster}
               className="mt-1.5 text-xs text-ink-faint transition-colors hover:text-ink-mid"
             >
-              refresh agent roster
+              Refresh agent roster
             </button>
           </div>,
           document.body,

@@ -23,7 +23,7 @@ export function SessionReferenceChips({
   return (
     <div
       role="group"
-      aria-label="session references"
+      aria-label="Session references"
       className={cn("flex max-w-full flex-wrap gap-1.5", align === "end" ? "justify-end" : "justify-start", className)}
     >
       {references.map((ref, i) => (
@@ -40,7 +40,7 @@ export function SessionReferenceChips({
           <span className="min-w-0 max-w-[24rem] truncate">{ref.title}</span>
           {onRemove !== undefined && (
             <IconButton
-              label={`remove reference to ${ref.title}`}
+              label={`Remove reference to ${ref.title}`}
               disabled={disabled}
               tone="rose"
               onClick={() => onRemove(i)}

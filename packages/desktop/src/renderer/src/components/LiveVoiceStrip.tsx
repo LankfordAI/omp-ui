@@ -173,8 +173,8 @@ export function LiveVoiceStrip({
       return (
         <span
           role="img"
-          aria-label="recording incomplete — half-written take"
-          title="recording incomplete — half-written take"
+          aria-label="Recording incomplete — half-written take"
+          title="Recording incomplete — half-written take"
           aria-disabled="true"
           className="ml-auto shrink-0 cursor-default text-ink-faint opacity-60"
         >
@@ -193,11 +193,11 @@ export function LiveVoiceStrip({
       return (
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {replay.notice !== null && (
-            <span className="text-xs text-ink-faint" title="live voice is speaking — replay waits">
-              speaking
+            <span className="text-xs text-ink-faint" title="Live voice is speaking — replay waits">
+              Speaking
             </span>
           )}
-          <IconButton label="pause recording" onClick={pauseLiveReplay}>
+          <IconButton label="Pause recording" onClick={pauseLiveReplay}>
             <IconPause className="size-3" />
           </IconButton>
         </span>
@@ -212,7 +212,7 @@ export function LiveVoiceStrip({
     if (live !== null && !live.ended && liveOutputSpeaking(live) && replay?.status !== "paused") {
       return (
         <span className="ml-auto shrink-0">
-          <IconButton label="live voice is speaking — replay waits" onClick={() => {}} disabled>
+          <IconButton label="Live voice is speaking — replay waits" onClick={() => {}} disabled>
             <IconPlay className="size-3" />
           </IconButton>
         </span>
@@ -224,11 +224,11 @@ export function LiveVoiceStrip({
       return (
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {replay.notice !== null && (
-            <span className="text-xs text-ink-faint" title="live voice is speaking — replay waits">
-              speaking
+            <span className="text-xs text-ink-faint" title="Live voice is speaking — replay waits">
+              Speaking
             </span>
           )}
-          <IconButton label="play recording" onClick={resumeLiveReplay}>
+          <IconButton label="Play recording" onClick={resumeLiveReplay}>
             <IconPlay className="size-3" />
           </IconButton>
         </span>
@@ -239,8 +239,8 @@ export function LiveVoiceStrip({
         <IconButton
           label={
             replay?.status === "loading"
-              ? "loading recording"
-              : "play recording"
+              ? "Loading recording"
+              : "Play recording"
           }
           onClick={() =>
             void playLiveRecording(tabId, {
@@ -330,7 +330,7 @@ export function LiveVoiceStrip({
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]" data-selectable>
             {error}
           </span>
-          <IconButton label="dismiss live voice message" onClick={() => clearLiveError(tabId)}>
+          <IconButton label="Dismiss live voice message" onClick={() => clearLiveError(tabId)}>
             <IconClose className="size-3" />
           </IconButton>
         </div>

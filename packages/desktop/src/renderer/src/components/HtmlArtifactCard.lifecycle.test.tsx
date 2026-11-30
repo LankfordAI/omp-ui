@@ -70,7 +70,7 @@ describe("HtmlArtifactCard guest lifecycle", () => {
     // Plain expansion swaps the inline surface for the placeholder: the modal viewer holds the one guest.
     expect(host.querySelector("webview")).toBeNull();
     expect(document.querySelectorAll("webview")).toHaveLength(1);
-    const close = [...document.querySelectorAll("button")].find(b => (b.getAttribute("aria-label") || "") === "close dialog");
+    const close = [...document.querySelectorAll("button")].find(b => (b.getAttribute("aria-label") || "") === "Close dialog");
     expect(close).toBeDefined();
     act(() => { close!.click(); });
     // Closing restores the inline guest; the modal viewer's own guest is gone.

@@ -140,7 +140,7 @@ describe("AppUpdateCard", () => {
     });
     renderCard();
     expect(document.body.textContent).toContain("omp-ui 1.2.0 available");
-    expect(document.body.textContent).toContain("installed: 1.0.0");
+    expect(document.body.textContent).toContain("Installed: 1.0.0");
     buttonWithText("Download");
     buttonWithText("Release notes");
     click(buttonWithText("Later"));
@@ -271,7 +271,7 @@ describe("AppUpdateCard", () => {
         }),
       });
       renderCard();
-      expect(document.body.textContent).toContain("will install when you quit");
+      expect(document.body.textContent).toContain("Will install when you quit");
       click(buttonWithText("Undo"));
       expect(backendMock.setAppUpdateInstallOnQuit).toHaveBeenCalledWith(false);
     },

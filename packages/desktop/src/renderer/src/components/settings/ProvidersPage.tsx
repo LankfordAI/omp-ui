@@ -50,13 +50,13 @@ type WebSearchLoad =
 /** How the row labels each source, and how loudly. */
 function sourceChip(row: ProviderKeyStatus): ReactNode {
   if (row.source === "stored")
-    return <Chip tone="signal">saved here</Chip>;
+    return <Chip tone="signal">Saved here</Chip>;
   if (row.source === "environment")
-    return <Chip>environment</Chip>;
+    return <Chip>Environment</Chip>;
   if (row.source === "login-shell")
-    return <Chip tone="iris">shell profile</Chip>;
+    return <Chip tone="iris">Shell profile</Chip>;
   // Report-only: omp loads project .env files itself, so nothing was injected.
-  if (row.source === "dotenv") return <Chip tone="copper">project .env</Chip>;
+  if (row.source === "dotenv") return <Chip tone="copper">Project .env</Chip>;
   return null;
 }
 
@@ -109,7 +109,7 @@ function ProviderRow({
             </span>
             {sourceChip(row)}
             {row.unreadableStoredEnvs.length > 0 && (
-              <Chip tone="copper">saved key unreadable</Chip>
+              <Chip tone="copper">Saved key unreadable</Chip>
             )}
           </div>
           <p className="mt-0.5 break-words font-mono text-xs text-ink-faint">
@@ -134,7 +134,7 @@ function ProviderRow({
               disabled={busy}
               onClick={() => onClear(row.activeEnv)}
             >
-              remove
+              Remove
             </Button>
           )}
         </div>
@@ -175,7 +175,7 @@ function ProviderRow({
             Save
           </Button>
           <Button size="xs" variant="ghost" disabled={busy} onClick={cancel}>
-            cancel
+            Cancel
           </Button>
         </div>
       )}
@@ -195,7 +195,7 @@ function ProviderRow({
             onClick={() => onClear(envName)}
             className="shrink-0"
           >
-            remove
+            Remove
           </Button>
         </div>
       ))}
@@ -273,13 +273,13 @@ function ProviderSignInRow({
               {row.label}
             </span>
             {signedIn ? (
-              <Chip tone="signal">signed in</Chip>
+              <Chip tone="signal">Signed in</Chip>
             ) : row.requiresTerminalLogin === true ? (
-              <Chip tone="copper">terminal login</Chip>
+              <Chip tone="copper">Terminal login</Chip>
             ) : row.accountsUnsupported ? (
-              <Chip>update omp to see what is signed in</Chip>
+              <Chip>Update omp to see what is signed in</Chip>
             ) : (
-              <Chip>not signed in</Chip>
+              <Chip>Not signed in</Chip>
             )}
           </div>
           {signedIn ? (
@@ -289,7 +289,7 @@ function ProviderSignInRow({
                 <p className="break-words font-mono text-xs text-ink-faint">{c.detail}</p>
                 {c.provider !== row.providerId && (
                   <p className="break-words font-mono text-xs text-ink-faint">
-                    {`stored as ${c.provider}`}
+                    {`Stored as ${c.provider}`}
                   </p>
                 )}
               </div>
@@ -322,7 +322,7 @@ function ProviderSignInRow({
               disabled={flowBusy}
               onClick={() => onSignOut(c.credentialId)}
             >
-              sign out
+              Sign out
             </Button>
           ))}
         </div>
@@ -335,7 +335,7 @@ function ProviderSignInRow({
             Starting omp…
           </span>
           <Button size="xs" variant="ghost" onClick={onCancel}>
-            cancel
+            Cancel
           </Button>
         </div>
       )}
@@ -365,7 +365,7 @@ function ProviderSignInRow({
               Open sign-in page
             </Button>
             <Button size="xs" variant="ghost" onClick={onCancel}>
-              cancel
+              Cancel
             </Button>
           </div>
           {flow.phase === "input" && flow.prompt !== null && (
@@ -402,12 +402,12 @@ function ProviderSignInRow({
 
       {mine && flow.phase === "done" && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <Chip tone="signal">signed in</Chip>
+          <Chip tone="signal">Signed in</Chip>
           <span className="min-w-0 flex-1 break-words text-xs text-ink-dim">
             {`Signed in to ${row.label}. New sessions use the updated credentials; restart a running session to apply them.`}
           </span>
           <Button size="xs" variant="ghost" onClick={onCancel}>
-            dismiss
+            Dismiss
           </Button>
         </div>
       )}
@@ -418,7 +418,7 @@ function ProviderSignInRow({
             {`Sign-in failed: ${flow.error ?? ""}`}
           </p>
           <Button size="xs" variant="ghost" onClick={onCancel}>
-            dismiss
+            Dismiss
           </Button>
         </div>
       )}
@@ -511,7 +511,7 @@ function WebSearchProviderRow({
           {failure === OMP_MISSING ? "omp is not installed, so there is nothing to configure yet." : failure}
         </p>
         <Button size="xs" onClick={retry}>
-          retry
+          Retry
         </Button>
       </div>
     );

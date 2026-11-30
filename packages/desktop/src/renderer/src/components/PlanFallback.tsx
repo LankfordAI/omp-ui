@@ -3,19 +3,19 @@ import type { PlanDiagnostic, PlanDiagnosticCode } from "@omp-ui/core/plan";
 
 /** Stable codes are the discriminator; this map supplies the words. */
 const DIAGNOSTIC_LABELS: Record<PlanDiagnosticCode, string> = {
-  HTML_PARSE_ERROR: "malformed HTML",
-  CODE_MARKUP: "markup inside a code or diagram block that should have been escaped",
-  EXTERNAL_RESOURCE: "an external resource the plan document cannot load",
-  MERMAID_SYNTAX: "a mermaid diagram that does not parse",
+  HTML_PARSE_ERROR: "Malformed HTML",
+  CODE_MARKUP: "Markup inside a code or diagram block that should have been escaped",
+  EXTERNAL_RESOURCE: "An external resource the plan document cannot load",
+  MERMAID_SYNTAX: "A mermaid diagram that does not parse",
   RENDER_INVARIANT: "omp-ui could not prepare or verify the document (an application failure — not a fault in the plan)",
-  EMPTY_DOCUMENT: "no visible content after preparation",
-  LAYOUT_EMPTY: "the document laid out no visible content",
-  LAYOUT_OVERFLOW: "content overflows the document horizontally",
-  PLAN_READ_FAILED: "the plan artifact could not be read",
-  SOURCE_CHANGED: "the plan changed after validation",
-  VERIFIER_UNAVAILABLE: "verification could not conclude (an application failure — not a fault in the plan)",
-  VERIFIER_TIMEOUT: "verification timed out (an application failure — not a fault in the plan)",
-  PLAN_RESOURCE_LIMIT: "the plan exceeded a verifier resource limit",
+  EMPTY_DOCUMENT: "No visible content after preparation",
+  LAYOUT_EMPTY: "The document laid out no visible content",
+  LAYOUT_OVERFLOW: "Content overflows the document horizontally",
+  PLAN_READ_FAILED: "The plan artifact could not be read",
+  SOURCE_CHANGED: "The plan changed after validation",
+  VERIFIER_UNAVAILABLE: "Verification could not conclude (an application failure — not a fault in the plan)",
+  VERIFIER_TIMEOUT: "Verification timed out (an application failure — not a fault in the plan)",
+  PLAN_RESOURCE_LIMIT: "The plan exceeded a verifier resource limit",
 };
 
 /**
@@ -124,7 +124,7 @@ export function PlanPreparing({ className }: { className?: string }) {
         className,
       )}
     >
-      <p className="text-sm text-ink-dim">preparing the plan…</p>
+      <p className="text-sm text-ink-dim">Preparing the plan…</p>
     </div>
   );
 }

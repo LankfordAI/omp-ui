@@ -156,7 +156,7 @@ export function ArtifactGalleryCard({
           type="button"
           onClick={() => onOpen(row.artifactId)}
           aria-label={`Open ${row.title}`}
-          className="block h-full w-full text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-copper"
+          className="block h-full w-full text-left"
         >
           {thumbUrl ? (
             <img
@@ -193,7 +193,7 @@ export function ArtifactGalleryCard({
             onPin(row);
           }}
           className={cn(
-            "absolute right-2 top-2 flex size-6 items-center justify-center rounded-md border border-line bg-overlay/85 text-xs backdrop-glass transition-opacity focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-copper",
+            "absolute right-2 top-2 flex size-6 items-center justify-center rounded-md border border-line bg-overlay/85 text-xs backdrop-glass transition-opacity focus-visible:opacity-100",
             pinned ? "text-copper opacity-100" : "text-ink-dim opacity-0 hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100",
           )}
         >
@@ -234,7 +234,7 @@ export function ArtifactGalleryCard({
         <button
           type="button"
           onClick={() => onOpen(row.artifactId)}
-          className="min-w-0 truncate text-left text-sm font-medium text-ink hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-copper"
+          className="min-w-0 truncate text-left text-sm font-medium text-ink hover:underline"
           title={row.title}
         >
           {row.title}

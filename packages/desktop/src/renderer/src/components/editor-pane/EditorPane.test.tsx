@@ -259,11 +259,11 @@ describe("EditorPane", () => {
     await flush();
 
     const saveBtn = Array.from(el.querySelectorAll("button")).find(
-      (b) => b.getAttribute("title") === "Save file (Mod+S)",
+      (b) => b.getAttribute("data-tip") === "Save file (Mod+S)",
     );
     expect(saveBtn).toBeDefined();
     expect(saveBtn!.disabled).toBe(false);
-    expect(el.querySelector('[aria-label="unsaved changes"]')).not.toBeNull();
+    expect(el.querySelector('[aria-label="Unsaved changes"]')).not.toBeNull();
 
     act(() => saveBtn!.click());
     await flush();
@@ -289,6 +289,6 @@ describe("EditorPane", () => {
       "const a = 2222;\n",
       null,
     );
-    expect(el.querySelector('[aria-label="unsaved changes"]')).toBeNull();
+    expect(el.querySelector('[aria-label="Unsaved changes"]')).toBeNull();
   });
 });

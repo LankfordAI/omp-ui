@@ -145,19 +145,19 @@ function Row({
   const sessionSwitchTitle = onSessionOverride === undefined
     ? undefined
     : entry.state === "disabled" && sessionOverride !== true
-      ? "session-enable is not expressible — this server is off in mcp.json; enable it there first"
+      ? "Session-enable is not expressible — this server is off in mcp.json; enable it there first"
       : sessionOverride === true
-        ? `presents its tools in this session — click to mask them (config unchanged)`
+        ? `Presents its tools in this session — click to mask them (config unchanged)`
         : sessionOverride === false
-          ? `masked in this session — click to present its tools again`
-          : `mask this server's tools in this session (config unchanged)`;
+          ? `Masked in this session — click to present its tools again`
+          : `Mask this server's tools in this session (config unchanged)`;
   // Exactly the states the project writer rejects: nothing project-local can
   // beat the user denylist or a user-level source's enabled:false.
   const pinnedGlobally =
     projectScoped &&
     entry.state === "disabled" &&
     (entry.disabledBy === "denylist" || entry.scope === "user");
-  const inPlaceTitle = `writes enabled:${entry.state === "enabled" ? "false" : "true"} to ${entry.sourcePath}`;
+  const inPlaceTitle = `Writes enabled:${entry.state === "enabled" ? "false" : "true"} to ${entry.sourcePath}`;
   return (
     <li
       className={cn(
@@ -170,11 +170,11 @@ function Row({
           <span className="truncate text-xs font-medium text-ink">{entry.name}</span>
           <Chip mono>{entry.transport}</Chip>
           {entry.effective && entry.state === "disabled" && (
-            <Chip tone="rose">{`disabled · ${entry.disabledBy ?? ""}`}</Chip>
+            <Chip tone="rose">{`Disabled · ${entry.disabledBy ?? ""}`}</Chip>
           )}
           {!entry.effective && shadowedSource !== undefined && (
             <Chip tone="copper" title={entry.shadowedBy}>
-              {`shadowed by ${shadowedSource}`}
+              {`Shadowed by ${shadowedSource}`}
             </Chip>
           )}
           {/* Liveness is the only colored fact here: rose fails, signal
@@ -182,17 +182,17 @@ function Row({
           {entry.effective && failure !== undefined && (
             <Chip tone="rose">
               {failure.kind === "auth"
-                ? "authentication failed in this session"
-                : "connection failed in this session"}
+                ? "Authentication failed in this session"
+                : "Connection failed in this session"}
             </Chip>
           )}
           {entry.effective && failure === undefined && status !== undefined && (
             <Chip tone={status === "connected" ? "signal" : "neutral"}>
               {status === "connected"
-                ? "connected in this session"
+                ? "Connected in this session"
                 : status === "pending"
-                  ? "connecting in this session"
-                  : "status unknown"}
+                  ? "Connecting in this session"
+                  : "Status unknown"}
             </Chip>
           )}
         </div>
@@ -209,7 +209,7 @@ function Row({
           {entry.source} · {entry.scope}
         </span>
       </div>
-      {sessionOverride !== undefined && <Chip tone="iris">override</Chip>}
+      {sessionOverride !== undefined && <Chip tone="iris">Override</Chip>}
       {entry.effective && toolsCount !== null && toolsCount > 0 && onInspectTools !== undefined && (
         <Button size="xs" variant="ghost" onClick={() => onInspectTools(entry.name)}>
           {`${toolsCount} registered tools`}
@@ -219,10 +219,10 @@ function Row({
         <Button
           size="xs"
           variant="ghost"
-          title="hand this session to omp's TUI and run /mcp reauth there — omp refuses OAuth flows over rpc"
+          title="Hand this session to omp's TUI and run /mcp reauth there — omp refuses OAuth flows over rpc"
           onClick={() => onAuthenticate(entry)}
         >
-          authenticate
+          Authenticate
         </Button>
       )}
       {entry.effective && (
@@ -230,23 +230,23 @@ function Row({
           on={entry.state === "enabled"}
           label={
             entry.state === "enabled"
-              ? `disable ${entry.name}`
-              : `enable ${entry.name}`
+              ? `Disable ${entry.name}`
+              : `Enable ${entry.name}`
           }
           title={
             projectScoped
               ? pinnedGlobally
-                ? "disabled at the user level — enable it globally from Settings → MCP servers"
+                ? "Disabled at the user level — enable it globally from Settings → MCP servers"
                 : entry.enabledBy === "allowlist"
                   ? entry.disableReach === "global"
-                    ? "force-enabled for every project by the user-level allowlist, and its source config is tool-owned — disabling clears that global override, so the server also turns off in other projects"
-                    : "force-enabled for every project by the user-level allowlist — disabling enables it in its own config first, so only this project turns it off"
+                    ? "Force-enabled for every project by the user-level allowlist, and its source config is tool-owned — disabling clears that global override, so the server also turns off in other projects"
+                    : "Force-enabled for every project by the user-level allowlist — disabling enables it in its own config first, so only this project turns it off"
                   : entry.scope === "project" && entry.writable
                     ? inPlaceTitle
-                    : "writes a project-only override to .omp/mcp.json"
+                    : "Writes a project-only override to .omp/mcp.json"
               : entry.writable
                 ? inPlaceTitle
-                : "tool-owned file — toggled via omp's user-level override lists"
+                : "Tool-owned file — toggled via omp's user-level override lists"
           }
           disabled={pending || pinnedGlobally}
           onChange={(next) => onToggle(entry, next)}
@@ -255,7 +255,7 @@ function Row({
       {onSessionOverride !== undefined && (
         <Switch
           on={sessionOverride !== false}
-          label={`session ${sessionOverride === false ? "unmask" : "mask"} ${entry.name}`}
+          label={`Session ${sessionOverride === false ? "unmask" : "mask"} ${entry.name}`}
           title={sessionSwitchTitle}
           disabled={sessionSwitchDisabled}
           onChange={(next) => onSessionOverride(entry.name, next)}
@@ -289,15 +289,15 @@ function RuntimeRow({
         <div className="flex items-center gap-2">
           <span className="truncate text-xs font-medium text-ink">{name}</span>
           <Chip mono>mcp</Chip>
-          {sessionOverride !== undefined && <Chip tone="iris">override</Chip>}
+          {sessionOverride !== undefined && <Chip tone="iris">Override</Chip>}
           <Chip tone={status === "connected" ? "signal" : status === "failed" ? "rose" : "neutral"}>
             {status === "connected"
-              ? "connected in this session"
+              ? "Connected in this session"
               : status === "pending"
-                ? "connecting in this session"
+                ? "Connecting in this session"
                 : status === "unknown"
-                  ? "status unknown"
-                  : "connection failed in this session"}
+                  ? "Status unknown"
+                  : "Connection failed in this session"}
           </Chip>
         </div>
       </div>
@@ -309,11 +309,11 @@ function RuntimeRow({
       {onSessionOverride !== undefined && (
         <Switch
           on={sessionOverride !== false}
-          label={`session ${sessionOverride === false ? "unmask" : "mask"} ${name}`}
+          label={`Session ${sessionOverride === false ? "unmask" : "mask"} ${name}`}
           title={
             sessionOverride === false
-              ? "masked in this session — click to present its tools again"
-              : "mask this server's tools in this session (config unchanged)"
+              ? "Masked in this session — click to present its tools again"
+              : "Mask this server's tools in this session (config unchanged)"
           }
           onChange={(next) => onSessionOverride(name, next)}
         />
@@ -522,7 +522,7 @@ export function McpServersPanel({
           hint={load.message}
           action={
             <Button size="xs" onClick={() => setReloadKey((k) => k + 1)}>
-              retry
+              Retry
             </Button>
           }
         />
@@ -551,13 +551,13 @@ export function McpServersPanel({
           {filterable && (
             <div className="px-4 py-1">
               <ChoiceCapsule
-                label="configuration state"
+                label="Configuration state"
                 value={stateFilter}
                 onChange={setStateFilter}
                 options={[
-                  { value: "all", label: "all" },
-                  { value: "enabled", label: "enabled" },
-                  { value: "disabled", label: "disabled" },
+                  { value: "all", label: "All" },
+                  { value: "enabled", label: "Enabled" },
+                  { value: "disabled", label: "Disabled" },
                 ]}
               />
             </div>
@@ -671,7 +671,7 @@ function CatalogError({ load, onRetry }: { load: { status: "error"; message: str
       hint={load.message}
       action={
         <Button size="xs" onClick={onRetry}>
-          retry
+          Retry
         </Button>
       }
     />
@@ -679,7 +679,7 @@ function CatalogError({ load, onRetry }: { load: { status: "error"; message: str
 }
 
 function CatalogLoading() {
-  return <Empty title="reading configuration…" hint="Files and settings at this scope — no session involved." />;
+  return <Empty title="Reading configuration…" hint="Files and settings at this scope — no session involved." />;
 }
 
 /** The scope's skills as config truth: files and settings, not a roster. */
@@ -777,14 +777,14 @@ export function SkillsScopePanel({
           {filterable && (
             <div className="flex items-center gap-2 px-4 pb-1">
               <ChoiceCapsule
-                label="skill listing"
+                label="Skill listing"
                 value={stateFilter}
                 onChange={setStateFilter}
                 options={[
-                  { value: "all", label: "all" },
-                  { value: "listed", label: "listed" },
-                  { value: "hidden", label: "hidden" },
-                  { value: "ignored", label: "ignored" },
+                  { value: "all", label: "All" },
+                  { value: "listed", label: "Listed" },
+                  { value: "hidden", label: "Hidden" },
+                  { value: "ignored", label: "Ignored" },
                 ]}
               />
             </div>
@@ -804,7 +804,7 @@ export function SkillsScopePanel({
           )}
           <details className="px-4 py-1">
             <summary className="cursor-pointer text-xs text-ink-faint">
-              where we looked
+              Where we looked
             </summary>
             <ul className="mt-1 space-y-0.5">
               {skills.roots.map((root) => (
@@ -812,8 +812,8 @@ export function SkillsScopePanel({
                   <span className="truncate font-mono text-xs text-ink-dim" title={root.path}>
                     {root.path}
                   </span>
-                  {!root.exists && <Chip>not present</Chip>}
-                  {!root.gateEnabled && <Chip tone="copper">root disabled</Chip>}
+                  {!root.exists && <Chip>Not present</Chip>}
+                  {!root.gateEnabled && <Chip tone="copper">Root disabled</Chip>}
                 </li>
               ))}
             </ul>
@@ -871,15 +871,15 @@ function SkillCatalogRow({
         <span className="truncate text-xs font-medium text-ink">{skill.name}</span>
         <Chip mono>{skill.origin}</Chip>
         <Chip mono>{skill.scope}</Chip>
-        {skill.hidden === true && <Chip>hidden</Chip>}
-        {skill.ignored && <Chip tone="copper">ignored</Chip>}
-        {skill.disabledInFile && <Chip>disabled in file</Chip>}
+        {skill.hidden === true && <Chip>Hidden</Chip>}
+        {skill.ignored && <Chip tone="copper">Ignored</Chip>}
+        {skill.disabledInFile && <Chip>Disabled in file</Chip>}
         {gateOff && (
-          <Chip title={skill.gateKey ?? undefined}>root disabled</Chip>
+          <Chip title={skill.gateKey ?? undefined}>Root disabled</Chip>
         )}
         {shadowSource !== undefined && (
           <Chip tone="copper" title={skill.shadowedBy ?? undefined}>
-            {`shadowed by ${shadowSource}`}
+            {`Shadowed by ${shadowSource}`}
           </Chip>
         )}
       </div>
@@ -887,7 +887,7 @@ function SkillCatalogRow({
         <p className="mt-0.5 text-xs leading-relaxed text-ink-mid">{skill.description}</p>
       )}
       <details className="mt-1">
-        <summary className="cursor-pointer text-xs text-ink-faint">details</summary>
+        <summary className="cursor-pointer text-xs text-ink-faint">Details</summary>
         <p className="mt-0.5 truncate font-mono text-xs text-ink-dim" title={skill.filePath}>
           {skill.filePath}
         </p>
@@ -917,8 +917,8 @@ function SkillCatalogRow({
             title={
               lockedBy ??
               (scopeCwd === null
-                ? "rewrites skills.ignoredSkills in omp's global settings from its current value"
-                : "writes skills.ignoredSkills to this project's .omp/config.yml")
+                ? "Rewrites skills.ignoredSkills in omp's global settings from its current value"
+                : "Writes skills.ignoredSkills to this project's .omp/config.yml")
             }
             disabled={pending || lockedBy !== null}
             onChange={(next) => onMutate(rowKey, { kind: "skill-ignore", name: skill.name, ignored: next })}
@@ -1010,7 +1010,7 @@ export function ToolsScopePanel({
                     <div className="flex items-center gap-2">
                       <span className="truncate text-xs font-medium text-ink">{row.tool}</span>
                       <Chip mono>{row.key}</Chip>
-                      {row.enabled === null && <Chip>unknown</Chip>}
+                      {row.enabled === null && <Chip>Unknown</Chip>}
                       {layerBadge(row.layer)}
                     </div>
                   </div>
@@ -1025,8 +1025,8 @@ export function ToolsScopePanel({
                       row.enabled === null
                         ? "omp publishes this key without a boolean state — nothing to toggle here"
                         : scopeCwd === null
-                          ? "writes the setting to omp's global layer via omp config set"
-                          : "writes the setting to this project's .omp/config.yml in place"
+                          ? "Writes the setting to omp's global layer via omp config set"
+                          : "Writes the setting to this project's .omp/config.yml in place"
                     }
                     disabled={pendingTool === row.tool || row.enabled === null}
                     onChange={(next) => toggle(row.tool, next)}
@@ -1049,8 +1049,8 @@ function SkillRow({ skill }: { skill: CapabilitySkill }) {
     <li className="px-4 py-2.5">
       <div className="flex items-center gap-2">
         <span className="truncate text-xs font-medium text-ink">{skill.name}</span>
-        <Chip>loaded</Chip>
-        {skill.hidden === true && <Chip>hidden</Chip>}
+        <Chip>Loaded</Chip>
+        {skill.hidden === true && <Chip>Hidden</Chip>}
         {skill.source !== null && <Chip mono>{skill.source}</Chip>}
       </div>
       {skill.description.length > 0 && (
@@ -1062,12 +1062,12 @@ function SkillRow({ skill }: { skill: CapabilitySkill }) {
         </p>
       )}
       <details className="mt-1">
-        <summary className="cursor-pointer text-xs text-ink-faint">details</summary>
+        <summary className="cursor-pointer text-xs text-ink-faint">Details</summary>
         <p className="mt-0.5 truncate font-mono text-xs text-ink-dim" title={skill.filePath}>
           {skill.filePath}
         </p>
         {skill.hidden === null && (
-          <p className="text-xs text-ink-faint">hidden metadata: unknown</p>
+          <p className="text-xs text-ink-faint">Hidden metadata: unknown</p>
         )}
       </details>
     </li>
@@ -1150,10 +1150,10 @@ function ToolRow({
           <Chip mono>{TOOL_SOURCE_LABELS[tool.source]}</Chip>
           <Chip>
             {tool.enabled === true
-              ? "enabled"
+              ? "Enabled"
               : tool.enabled === false
-                ? "not enabled"
-                : "unknown"}
+                ? "Not enabled"
+                : "Unknown"}
           </Chip>
           {/* Access paths: shown when true, absent when false — never a
               "disabled" label for a tool that is reachable as a mounted command
@@ -1193,7 +1193,7 @@ function ToolRow({
           </p>
         )}
         <details className="mt-1">
-          <summary className="cursor-pointer text-xs text-ink-faint">details</summary>
+          <summary className="cursor-pointer text-xs text-ink-faint">Details</summary>
           {tool.sourcePath !== null && (
             <p className="mt-0.5 truncate font-mono text-xs text-ink-dim" title={tool.sourcePath}>
               {tool.sourcePath}
@@ -1207,7 +1207,7 @@ function ToolRow({
           )}
           {access.length > 0 && (
             <p className="text-xs text-ink-faint">
-              {`access facts not reported: ${access.join(", ")}`}
+              {`Access facts not reported: ${access.join(", ")}`}
             </p>
           )}
         </details>
@@ -1565,7 +1565,7 @@ export function CapabilitiesViewer({
     switch (loadStatus) {
       case "idle":
       case "loading":
-        return <Empty title="reading session…" hint="The capabilities bridge publishes the roster shortly after boot." />;
+        return <Empty title="Reading session…" hint="The capabilities bridge publishes the roster shortly after boot." />;
       case "starting":
         return <Empty title="The session is still starting — the roster arrives once it is live." />;
       case "bridge-unavailable":
@@ -1582,14 +1582,14 @@ export function CapabilitiesViewer({
             title="The last capabilities refresh failed."
             action={
               <Button size="xs" onClick={refresh}>
-                retry
+                Retry
               </Button>
             }
           />
         );
       default:
         // "available" with no snapshot yet is the same read-in-flight state.
-        return <Empty title="reading session…" hint="The capabilities bridge publishes the roster shortly after boot." />;
+        return <Empty title="Reading session…" hint="The capabilities bridge publishes the roster shortly after boot." />;
     }
   };
 
@@ -1673,8 +1673,8 @@ export function CapabilitiesViewer({
             onChange={(e) => setQuery(e.target.value)}
             className="h-6 w-44 rounded-md border border-line bg-raised px-2 text-xs text-ink placeholder:text-ink-faint"
           />
-          <Button size="xs" variant="ghost" title="re-read config and ask the session for a fresh snapshot — live snapshots refresh ~every 2 seconds by themselves" onClick={refresh}>
-            refresh
+          <Button size="xs" variant="ghost" title="Re-read config and ask the session for a fresh snapshot — live snapshots refresh ~every 2 seconds by themselves" onClick={refresh}>
+            Refresh
           </Button>
         </div>
       </div>
@@ -1689,7 +1689,7 @@ export function CapabilitiesViewer({
           <p className="flex items-center gap-2 text-xs text-ink-mid">
             last known snapshot — the latest refresh failed
             <Button size="xs" onClick={refresh}>
-              retry
+              Retry
             </Button>
           </p>
         </Panel>
@@ -1736,19 +1736,19 @@ export function CapabilitiesViewer({
               <div className="py-1.5">
                 <div className="flex items-center gap-2 px-4 pb-1">
                   <ChoiceCapsule
-                    label="skill listing"
+                    label="Skill listing"
                     value={skillView}
                     onChange={setSkillView}
                     options={[
-                      { value: "all", label: "all" },
-                      { value: "listed", label: "listed" },
-                      { value: "hidden", label: "hidden" },
-                      { value: "unknown", label: "unknown" },
+                      { value: "all", label: "All" },
+                      { value: "listed", label: "Listed" },
+                      { value: "hidden", label: "Hidden" },
+                      { value: "unknown", label: "Unknown" },
                     ]}
                   />
                 </div>
                 <p className="px-4 py-1 text-xs text-ink-faint">
-                  {`skill slash commands ${roster.skillCommandsEnabled === true
+                  {`Skill slash commands ${roster.skillCommandsEnabled === true
                         ? "enabled"
                         : roster.skillCommandsEnabled === false
                           ? "disabled"
@@ -1785,19 +1785,19 @@ export function CapabilitiesViewer({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span className="truncate text-xs font-medium text-ink">{name}</span>
-                          <Chip tone="iris">override</Chip>
+                          <Chip tone="iris">Override</Chip>
                           <Chip tone={present ? "signal" : "copper"}>
-                            {present ? "session-enabled" : "session-ignored"}
+                            {present ? "Session-enabled" : "Session-ignored"}
                           </Chip>
                         </div>
                       </div>
                       <Switch
                         on={present}
-                        label={`${present ? "disable" : "enable"} ${name} in this session`}
+                        label={`${present ? "Disable" : "Enable"} ${name} in this session`}
                         title={
                           present
-                            ? "loads this skill in this session even when config ignores it — a wildcard ignore pattern cannot be exceptioned and keeps winning"
-                            : "ignores this skill's name in this session (relaunches)"
+                            ? "Loads this skill in this session even when config ignores it — a wildcard ignore pattern cannot be exceptioned and keeps winning"
+                            : "Ignores this skill's name in this session (relaunches)"
                         }
                         onChange={(next) => {
                           const current = record.capabilityOverrides;
@@ -1852,35 +1852,35 @@ export function CapabilitiesViewer({
                 <div className="flex flex-wrap items-center gap-2 px-4 pb-1.5">
                   <span ref={statusFilterRef}>
                     <ChoiceCapsule
-                      label="enabled state"
+                      label="Enabled state"
                       value={toolStatus}
                       onChange={setToolStatus}
                       options={[
-                        { value: "all", label: "all" },
-                        { value: "enabled", label: "enabled" },
-                        { value: "disabled", label: "not enabled" },
-                        { value: "unknown", label: "unknown" },
+                        { value: "all", label: "All" },
+                        { value: "enabled", label: "Enabled" },
+                        { value: "disabled", label: "Not enabled" },
+                        { value: "unknown", label: "Unknown" },
                       ]}
                     />
                   </span>
                   <select
-                    aria-label="origin"
+                    aria-label="Origin"
                     value={toolOrigin}
                     onChange={(e) => setToolOrigin(e.target.value as "all" | CapabilityTool["source"])}
                     className="h-6 rounded-md border border-line bg-raised px-1.5 text-xs text-ink-mid"
                   >
-                    <option value="all">all origins</option>
-                    <option value="builtin">builtin</option>
-                    <option value="extension">extension</option>
+                    <option value="all">All origins</option>
+                    <option value="builtin">Builtin</option>
+                    <option value="extension">Extension</option>
                     <option value="mcp">mcp</option>
                     <option value="sdk">sdk</option>
-                    <option value="unknown">unknown</option>
+                    <option value="unknown">Unknown</option>
                   </select>
                   {toolServer !== null && (
                     <span className="flex items-center gap-1">
                       <Chip mono title={toolServer}>{toolServer}</Chip>
                       <IconButton
-                        label={`clear ${toolServer} filter`}
+                        label={`Clear ${toolServer} filter`}
                         onClick={() => setToolServer(null)}
                       >
                         ×
@@ -1956,10 +1956,10 @@ export function CapabilitiesViewer({
               variant="ghost"
               tone="copper"
               disabled={reloading || (native && busy)}
-              title={native && busy ? "wait for the current turn to finish" : "run /mcp reload in this session so it picks up the current MCP config"}
+              title={native && busy ? "Wait for the current turn to finish" : "Run /mcp reload in this session so it picks up the current MCP config"}
               onClick={reload}
             >
-              {reloading ? "reloading…" : "reload MCP in this session"}
+              {reloading ? "Reloading…" : "Reload MCP in this session"}
             </Button>
           )}
         </footer>

@@ -255,11 +255,11 @@ function AgentsPane({ tabId }: { tabId: string }) {
 
   return (
     <Section
-      title={`subagents · ${roster.length}`}
+      title={`Subagents · ${roster.length}`}
       action={
         <>
           <SubagentModelsControl tabId={tabId} />
-          <IconButton label="refresh subagents" onClick={() => void refreshSubagents(tabId)}>
+          <IconButton label="Refresh subagents" onClick={() => void refreshSubagents(tabId)}>
             <IconRefresh />
           </IconButton>
         </>
@@ -271,7 +271,7 @@ function AgentsPane({ tabId }: { tabId: string }) {
           hint="Delegated agents appear here while they run."
           action={
             <Button size="xs" onClick={() => void refreshSubagents(tabId)}>
-              refresh
+              Refresh
             </Button>
           }
         />
@@ -292,7 +292,7 @@ function AgentsPane({ tabId }: { tabId: string }) {
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      aria-label={selected === agent.id ? `close agent ${agent.name ?? agent.agent ?? agent.id}` : `open agent ${agent.name ?? agent.agent ?? agent.id}`}
+                      aria-label={selected === agent.id ? `Close agent ${agent.name ?? agent.agent ?? agent.id}` : `Open agent ${agent.name ?? agent.agent ?? agent.id}`}
                       aria-pressed={selected === agent.id}
                       onClick={() =>
                         selected === agent.id
@@ -311,7 +311,7 @@ function AgentsPane({ tabId }: { tabId: string }) {
                       </span>
                     </button>
                     {agent.agent && agent.name && (
-                      <Chip mono title={`agent type: ${agent.agent}`}>
+                      <Chip mono title={`Agent type: ${agent.agent}`}>
                         {agent.agent}
                       </Chip>
                     )}
@@ -324,7 +324,7 @@ function AgentsPane({ tabId }: { tabId: string }) {
                     {agent.completionPercent !== undefined && status === "running" && (
                       <span
                         className="shrink-0 font-mono text-xs text-ink-faint"
-                        title="agent's own completion estimate"
+                        title="Agent's own completion estimate"
                       >
                         {agent.completionPercent}%
                       </span>
@@ -368,14 +368,14 @@ function VibeRoster({ tabId }: { tabId: string }) {
   if (vibe === null || !vibe.enabled) return null;
   return (
     <Section
-      title={`vibe workers (${vibe.workers.length})`}
+      title={`Vibe workers (${vibe.workers.length})`}
       action={
         <Button
           size="xs"
-          title="ask the director for a fresh roster"
+          title="Ask the director for a fresh roster"
           onClick={() => void runVibeCommand(tabId, "/vibe list")}
         >
-          list
+          List
         </Button>
       }
     >
@@ -439,7 +439,7 @@ function VibeWorkerRow({
             <span className="min-w-0 flex-1 truncate text-xs text-ink">
               {worker.id}
             </span>
-            <Chip mono title={`tier: ${worker.cli}`}>
+            <Chip mono title={`Tier: ${worker.cli}`}>
               {worker.cli}
             </Chip>
           </div>
@@ -462,8 +462,8 @@ function VibeWorkerRow({
         </button>
         {!worker.killed && worker.state !== "parked" && (
           <div className="mt-1 flex justify-end">
-            <Button size="xs" tone="rose" onClick={onKill} title={`kill worker ${worker.id}`}>
-              kill
+            <Button size="xs" tone="rose" onClick={onKill} title={`Kill worker ${worker.id}`}>
+              Kill
             </Button>
           </div>
         )}
@@ -473,12 +473,12 @@ function VibeWorkerRow({
 }
 
 const TOKEN_ROWS: { key: keyof TokenTotals; label: string }[] = [
-  { key: "input", label: "input" },
-  { key: "output", label: "output" },
-  { key: "reasoning", label: "reasoning" },
-  { key: "cacheRead", label: "cache read" },
-  { key: "cacheWrite", label: "cache write" },
-  { key: "total", label: "total" },
+  { key: "input", label: "Input" },
+  { key: "output", label: "Output" },
+  { key: "reasoning", label: "Reasoning" },
+  { key: "cacheRead", label: "Cache read" },
+  { key: "cacheWrite", label: "Cache write" },
+  { key: "total", label: "Total" },
 ];
 
 /**
@@ -507,10 +507,10 @@ function CacheWarmingRows({
   const costKnown = warm !== null && warm.requests > 0;
   return (
     <>
-      <Row label="cache warming" title="How prompt-cache warming refreshed the provider, as omp's cache-warming frames reported it.">
+      <Row label="Cache warming" title="How prompt-cache warming refreshed the provider, as omp's cache-warming frames reported it.">
         <Num tone="faint">{method ?? "unknown"}</Num>
       </Row>
-      <Row label="warm cost" title="Billed cache-warm refreshes in the session journal — a share of the total above, never an added charge. Unknown until omp journals one.">
+      <Row label="Warm cost" title="Billed cache-warm refreshes in the session journal — a share of the total above, never an added charge. Unknown until omp journals one.">
         <Num tone="faint" title={costKnown ? `${warm.cost}` : undefined}>
           {costKnown ? formatCost(warm.cost) : "unknown"}
         </Num>
@@ -632,7 +632,7 @@ function StatsTable({
       >
         <dl>
           {headlineSessionCost !== null ? (
-            <Row label="session" title="Whole session — every turn, main and subagents, counted from the session's journal.">
+            <Row label="Session" title="Whole session — every turn, main and subagents, counted from the session's journal.">
               <Num tone="ink" title={`${headlineSessionCost}`}>
                 {formatHeadline(headlineSessionCost)}
               </Num>
@@ -640,32 +640,32 @@ function StatsTable({
           ) : (
             // The headline is the largest figure we can vouch for: the run's
             // own receipts (plus dispatched children) whenever the session read lags them.
-            <Row label="this run" title="Counts only the current process; the receipts in the transcript cover every turn.">
+            <Row label="This run" title="Counts only the current process; the receipts in the transcript cover every turn.">
               <Num tone="ink" title={`${headlineRunCost}`}>
                 {formatHeadline(headlineRunCost)}
               </Num>
             </Row>
           )}
           {spend && sessionHeadline && stats && (
-            <Row label="this run" title="Counts only the current process; the receipts in the transcript cover every turn.">
+            <Row label="This run" title="Counts only the current process; the receipts in the transcript cover every turn.">
               <Num>{formatCost(stats.cost)}</Num>
             </Row>
           )}
           {spend && !sessionHeadline && (
-            <Row label="session" title="Whole-session read is still catching up with this run; it will not go below the figure above.">
+            <Row label="Session" title="Whole-session read is still catching up with this run; it will not go below the figure above.">
               <Num tone="faint" title={`${spend.cost}`}>
                 {formatCost(spend.cost)}
               </Num>
             </Row>
           )}
           {spend && sessionHeadline && subagentCost !== null && subagentCost > 0 && (
-            <Row label="subagents">
+            <Row label="Subagents">
               <Num title={`${subagentCost}`}>{formatCost(subagentCost)}</Num>
             </Row>
           )}
           {dispatchedSpend !== null && (
             <Row
-              label={`dispatched (${dispatchedSpend.count})`}
+              label={`Dispatched (${dispatchedSpend.count})`}
               title={
                 dispatchedPartial
                   ? `Spend reported by ${dispatchedSpend.reported} of ${dispatchedSpend.count} dispatched sessions; remaining sessions are unreachable or on an older host.`
@@ -682,7 +682,7 @@ function StatsTable({
             </Row>
           )}
           {premiumRequests > 0 && (
-            <Row label="premium reqs">
+            <Row label="Premium reqs">
               <Num>{exactNum(premiumRequests)}</Num>
             </Row>
           )}
@@ -709,12 +709,12 @@ function StatsTable({
               <Num>{exactNum(stats.assistantMessages)}</Num>
             </Row>
             {stats.toolCalls > 0 && (
-              <Row label="tool calls">
+              <Row label="Tool calls">
                 <Num>{exactNum(stats.toolCalls)}</Num>
               </Row>
             )}
             {stats.toolResults > 0 && (
-              <Row label="tool results">
+              <Row label="Tool results">
                 <Num>{exactNum(stats.toolResults)}</Num>
               </Row>
             )}
@@ -723,7 +723,7 @@ function StatsTable({
                 leaving `user + assistant ≠ total` to a hover title. */}
             {stats.totalMessages >
               stats.userMessages + stats.assistantMessages + stats.toolCalls + stats.toolResults && (
-              <Row label="other" title="Live-context entries beyond the two roles — tool events, system entries.">
+              <Row label="Other" title="Live-context entries beyond the two roles — tool events, system entries.">
                 <Num>
                   {exactNum(
                     stats.totalMessages -
@@ -735,7 +735,7 @@ function StatsTable({
                 </Num>
               </Row>
             )}
-            <Row label="total" title="Message entries in the session's live context, as omp reports them; `other` carries what the two roles don't name.">
+            <Row label="Total" title="Message entries in the session's live context, as omp reports them; `other` carries what the two roles don't name.">
               <Num tone="ink">{exactNum(stats.totalMessages)}</Num>
             </Row>
             {/* Round-7 judge, Clarity 2: the file count used to sit in the
@@ -744,7 +744,7 @@ function StatsTable({
                 It now rides MESSAGES as a visibly qualified row; compaction
                 can still make it differ, and the title says so. */}
             {fileMessages !== null && (
-              <Row label="in file" title="Messages stored in the session file; compaction can make this differ from the live-context counts above.">
+              <Row label="In file" title="Messages stored in the session file; compaction can make this differ from the live-context counts above.">
                 <Num tone="faint">{exactNum(fileMessages)}</Num>
               </Row>
             )}
@@ -768,7 +768,7 @@ function StatsTable({
               {stats.editRejections.length > 1 && (
                 <tr className="border-t border-line-soft">
                   <td className="py-0.5 text-sm text-ink-dim">
-                    total
+                    Total
                   </td>
                   <td className="py-0.5 text-right text-sm tabular-nums text-ink">
                     {exactNum(stats.editRejections.reduce((sum, row) => sum + row.count, 0))}
@@ -860,7 +860,7 @@ function VoiceRecordingsSection({ tabId, grip }: { tabId: string; grip?: Section
       grip={grip}
       title="Voice recordings"
       action={
-        <IconButton label="refresh recordings" onClick={refresh}>
+        <IconButton label="Refresh recordings" onClick={refresh}>
           <IconRefresh />
         </IconButton>
       }
@@ -891,20 +891,20 @@ function VoiceRecordingsSection({ tabId, grip }: { tabId: string; grip?: Section
                 {compactNum(entry.sizeBytes)}
               </span>
               {replay?.status === "playing" ? (
-                <IconButton label="pause recording" onClick={pauseLiveReplay}>
+                <IconButton label="Pause recording" onClick={pauseLiveReplay}>
                   <IconPause className="size-3" />
                 </IconButton>
               ) : replay?.status === "paused" ? (
-                <IconButton label="play recording" onClick={resumeLiveReplay}>
+                <IconButton label="Play recording" onClick={resumeLiveReplay}>
                   <IconPlay className="size-3" />
                 </IconButton>
               ) : replay?.status === "loading" ? (
-                <IconButton label="loading recording" onClick={() => {}} disabled>
+                <IconButton label="Loading recording" onClick={() => {}} disabled>
                   <IconPlay className="size-3" />
                 </IconButton>
               ) : liveSpeaking && replay?.status !== "paused" ? (
                 <IconButton
-                  label="live voice is speaking — replay waits"
+                  label="Live voice is speaking — replay waits"
                   onClick={() => {}}
                   disabled
                 >
@@ -912,7 +912,7 @@ function VoiceRecordingsSection({ tabId, grip }: { tabId: string; grip?: Section
                 </IconButton>
               ) : (
                 <IconButton
-                  label="play recording"
+                  label="Play recording"
                   onClick={() => void playLiveRecording(tabId, { kind: "entry", entry })}
                 >
                   <IconPlay className="size-3" />
@@ -1086,12 +1086,12 @@ function SessionPane({ tabId, onJump }: { tabId: string; onJump?: () => void }) 
         return (
           <Section key={id} grip={grip} title="context">
             <dl>
-              <Row label="used" title={contextReadout(contextUsage, null).exact}>
+              <Row label="Used" title={contextReadout(contextUsage, null).exact}>
                 <Num tone="ink">
                   {Math.round(contextReadout(contextUsage, null).percent)}%
                 </Num>
               </Row>
-              <Row label="tokens">
+              <Row label="Tokens">
                 <Num title={`${exactNum(contextUsage.tokens)} / ${contextUsage.contextWindow > 0 ? exactNum(contextUsage.contextWindow) : "?"}`}>
                   {compactNum(contextUsage.tokens)}
                   {contextUsage.contextWindow > 0 ? ` / ${compactNum(contextUsage.contextWindow)}` : ""}
@@ -1119,7 +1119,7 @@ function SessionPane({ tabId, onJump }: { tabId: string; onJump?: () => void }) 
               hint="Refresh to pull the session's token and cost breakdown."
               action={
                 <Button size="xs" onClick={() => void refreshStats(tabId)}>
-                  refresh stats
+                  Refresh stats
                 </Button>
               }
             />
@@ -1129,16 +1129,16 @@ function SessionPane({ tabId, onJump }: { tabId: string; onJump?: () => void }) 
         return (
           <Section key={id} grip={grip} title="model">
             <dl>
-              <Row label="model">
+              <Row label="Model">
                 <span className="block truncate" title={model?.id}>
                   {model?.name ?? model?.id ?? "—"}
                 </span>
               </Row>
-              <Row label="provider">
+              <Row label="Provider">
                 {/* Provider names are prose, not code: proportional. */}
                 <span className="block truncate">{model?.provider ?? "—"}</span>
               </Row>
-              <Row label="thinking">
+              <Row label="Thinking">
                 {/* Under the automatic selector the row shows the selector and
                     what this turn resolved to, never the resolved level alone. */}
                 <span className="block truncate">
@@ -1158,7 +1158,7 @@ function SessionPane({ tabId, onJump }: { tabId: string; onJump?: () => void }) 
             title="session"
             action={
               <IconButton
-                label="refresh state and stats"
+                label="Refresh state and stats"
                 onClick={() => {
                   void refreshState(tabId);
                   void refreshStats(tabId);
@@ -1172,7 +1172,7 @@ function SessionPane({ tabId, onJump }: { tabId: string; onJump?: () => void }) 
               {/* Round-7 judge, Clarity 2: the file-message count moved up into
                   MESSAGES as `in file`; SESSION keeps identifiers only. */}
               {session !== undefined && session.queuedMessageCount > 0 && (
-                <Row label="queued">
+                <Row label="Queued">
                   <Num title={queueChip?.title}>
                     {`${exactNum(session.queuedMessageCount)}${
                       queueChip && status !== "running" ? " (parked)" : ""
@@ -1183,13 +1183,13 @@ function SessionPane({ tabId, onJump }: { tabId: string; onJump?: () => void }) 
               <Row label="id">
                 <span className="flex items-center gap-1">
                   <Mono title={session?.sessionId ?? undefined}>{session?.sessionId ?? "—"}</Mono>
-                  {session?.sessionId && <CopyButton text={session.sessionId} label="Copy" doneLabel="copied" />}
+                  {session?.sessionId && <CopyButton text={session.sessionId} label="Copy" doneLabel="Copied" />}
                 </span>
               </Row>
-              <Row label="file">
+              <Row label="File">
                 <span className="flex items-center gap-1">
                   <Mono title={session?.sessionFile ?? undefined}>{session?.sessionFile ?? "—"}</Mono>
-                  {session?.sessionFile && <CopyButton text={session.sessionFile} label="Copy" doneLabel="copied" />}
+                  {session?.sessionFile && <CopyButton text={session.sessionFile} label="Copy" doneLabel="Copied" />}
                 </span>
               </Row>
             </dl>
@@ -1208,24 +1208,24 @@ function SessionPane({ tabId, onJump }: { tabId: string; onJump?: () => void }) 
                 summary={<span className="chrome-label text-ink-faint">queue</span>}
               >
                 <dl className="mt-1">
-              <Row label="steering" title="steering messages: what you send while the agent is still running">
-                <span className="block truncate" title="steering messages: what you send while the agent is still running">
+              <Row label="Steering" title="Steering messages: what you send while the agent is still running">
+                <span className="block truncate" title="Steering messages: what you send while the agent is still running">
                   {session?.steeringMode ?? "—"}
                 </span>
               </Row>
-              <Row label="follow-up" title="follow-up messages: queued to run after the current turn completes">
-                <span className="block truncate" title="follow-up messages: queued to run after the current turn completes">
+              <Row label="Follow-up" title="Follow-up messages: queued to run after the current turn completes">
+                <span className="block truncate" title="Follow-up messages: queued to run after the current turn completes">
                   {session?.followUpMode ?? "—"}
                 </span>
               </Row>
-              <Row label="interrupt" title="when steering messages may interrupt tool execution">
-                <span className="block truncate" title="when steering messages may interrupt tool execution">
+              <Row label="Interrupt" title="When steering messages may interrupt tool execution">
+                <span className="block truncate" title="When steering messages may interrupt tool execution">
                   {session?.interruptMode ?? "—"}
                 </span>
               </Row>
-              <Row label="auto-compact">
+              <Row label="Auto-compact">
                 <Chip tone={session?.autoCompactionEnabled ? "signal" : "neutral"}>
-                  {session?.autoCompactionEnabled ? "on" : "off"}
+                  {session?.autoCompactionEnabled ? "On" : "Off"}
                 </Chip>
               </Row>
                 </dl>
@@ -1329,11 +1329,11 @@ const PLAN_TONE: Record<ProposedPlan["status"], Tone> = {
   dismissed: "neutral",
 };
 const PLAN_LABEL: Record<ProposedPlan["status"], string> = {
-  pending: "waiting on you",
-  executed: "executed",
-  refined: "sent back",
-  invalidated: "source changed",
-  dismissed: "dismissed",
+  pending: "Waiting on you",
+  executed: "Executed",
+  refined: "Sent back",
+  invalidated: "Source changed",
+  dismissed: "Dismissed",
 };
 
 /**
@@ -1441,7 +1441,7 @@ function PlansPane({ tabId }: { tabId: string }) {
         const actionable = plan.status === "pending" && plan.key === reviewPath;
         const interrupted = plan.status === "pending" && plan.key !== reviewPath && pendingPlanFilePath !== plan.key;
         const tone = interrupted ? "copper" : PLAN_TONE[plan.status];
-        const label = interrupted ? "interrupted" : PLAN_LABEL[plan.status];
+        const label = interrupted ? "Interrupted" : PLAN_LABEL[plan.status];
         return (
           <div key={plan.key} className="overflow-hidden rounded-md border border-line bg-raised">
             <button
@@ -1449,7 +1449,7 @@ function PlansPane({ tabId }: { tabId: string }) {
               disabled={!actionable}
               title={
                 actionable
-                  ? "open the plan review"
+                  ? "Open the plan review"
                   : interrupted
                     ? "The review closed when the session's process ended — re-present it or dismiss it"
                     : plan.title
@@ -1467,7 +1467,7 @@ function PlansPane({ tabId }: { tabId: string }) {
                     {label}
                   </Chip>
                   {actionable && deferred && (
-                    <span className="text-xs text-ink-faint">paused · not now</span>
+                    <span className="text-xs text-ink-faint">Paused · not now</span>
                   )}
                 </span>
               </span>
@@ -1475,14 +1475,14 @@ function PlansPane({ tabId }: { tabId: string }) {
             {actionable && (
               <div className="flex items-center gap-1 border-t border-line-soft bg-sunken px-2 py-1.5">
                 <Button size="xs" onClick={() => showPlanReview(tabId)}>
-                  review
+                  Review
                 </Button>
                 <Button
                   size="xs"
                   title="Send the agent back to revise the draft"
                   onClick={() => refinePlan(tabId)}
                 >
-                  request changes
+                  Request changes
                 </Button>
                 <Button
                   size="xs"
@@ -1490,7 +1490,7 @@ function PlansPane({ tabId }: { tabId: string }) {
                   title="Decline this plan — the agent's turn ends without executing or revising it; the file stays on disk"
                   onClick={() => void dismissPlanReview(tabId)}
                 >
-                  dismiss
+                  Dismiss
                 </Button>
                 <Button
                   size="xs"
@@ -1499,7 +1499,7 @@ function PlansPane({ tabId }: { tabId: string }) {
                   title="Leave the plan pending — the agent stays paused until you answer elsewhere"
                   onClick={() => deferPlanReview(tabId)}
                 >
-                  not now
+                  Not now
                 </Button>
               </div>
             )}
@@ -1511,7 +1511,7 @@ function PlansPane({ tabId }: { tabId: string }) {
                   title={canRepresent ? "Reopen this plan's review — no agent turn is spent" : "Available once the session is idle and no other review is open"}
                   onClick={() => represent(plan)}
                 >
-                  re-present
+                  Re-present
                 </Button>
                 <Button
                   size="xs"
@@ -1520,7 +1520,7 @@ function PlansPane({ tabId }: { tabId: string }) {
                   title="Stop tracking this plan — its file stays on disk"
                   onClick={() => void dismissProposedPlan(tabId, plan.key)}
                 >
-                  dismiss
+                  Dismiss
                 </Button>
               </div>
             )}
@@ -1601,7 +1601,7 @@ function DiffsPane({ tabId }: { tabId: string }) {
         hint={load.message}
         action={
           <Button size="xs" onClick={() => void refresh()}>
-            retry
+            Retry
           </Button>
         }
       />
@@ -1663,7 +1663,7 @@ function DiffsPane({ tabId }: { tabId: string }) {
         >
           Review
         </Button>
-        <IconButton label="refresh branch diff" onClick={() => void refresh()}>
+        <IconButton label="Refresh branch diff" onClick={() => void refresh()}>
           <IconRefresh />
         </IconButton>
       </div>
@@ -1679,7 +1679,7 @@ function DiffsPane({ tabId }: { tabId: string }) {
             variant="ghost"
             onClick={() => setOpenPaths(allOpen ? new Set() : new Set(expandable.map((f) => f.path)))}
           >
-            {allOpen ? "collapse all" : "expand all"}
+            {allOpen ? "Collapse all" : "Expand all"}
           </Button>
         )}
       </div>
@@ -1958,7 +1958,7 @@ export const InspectorRail = memo(function InspectorRail({ tabId, active = true 
     // portals to body, so an unscoped hidden tab would overlay its own copy
     // on the visible session and steal focus/back (issue #1117).
     return (
-      <Sheet open={active && surface === "inspector"} placement="right" label="inspector" onClose={closeCompactSurface}>
+      <Sheet open={active && surface === "inspector"} placement="right" label="Inspector" onClose={closeCompactSurface}>
         <div className="sticky top-0 z-10 bg-sunken">
           <div className={cn("grid border-b border-line", groups.length === 4 ? "grid-cols-4" : "grid-cols-3")}>
             {groups.map(({ id, label, members }) => {
@@ -2009,7 +2009,7 @@ export const InspectorRail = memo(function InspectorRail({ tabId, active = true 
           style={{ width: paneVisible ? displayedInspectorWidth : 0 }}
         >
           <ResizeHandle
-            label="resize inspector"
+            label="Resize inspector"
             edge="left"
             value={displayedInspectorWidth}
             min={INSPECTOR_MIN_WIDTH}
@@ -2028,7 +2028,7 @@ export const InspectorRail = memo(function InspectorRail({ tabId, active = true 
                 language no more — sentence case at 14/600 ink, where every
                 section header stays tracked caps in ink-faint. */}
             <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{groupLabel}</span>
-            <IconButton label="collapse inspector" onClick={close}>
+            <IconButton label="Collapse inspector" onClick={close}>
               <IconCollapse />
             </IconButton>
           </div>

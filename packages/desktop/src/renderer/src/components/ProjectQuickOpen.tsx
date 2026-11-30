@@ -9,7 +9,7 @@ import { checkoutEntries, groupByRepository, projectIdentitySeed, type CheckoutE
 import { useCompactShell } from "../lib/responsive";
 import { remoteVsCodeRow, useRemoteVsCodeTarget } from "../lib/remote-vscode";
 import { isChatTab, useStore } from "../store";
-import { Chevron, Chip, IconButton, IconSearch, Label, Modal } from "./ui";
+import { Chevron, Chip, IconButton, IconSearch, Kbd, Label, Modal } from "./ui";
 import { ProjectMonogram } from "./ProjectMonogram";
 import { PaletteEmpty, PaletteList, PaletteSearchHeader, usePaletteNav } from "./palette";
 
@@ -447,7 +447,7 @@ export function ProjectQuickOpen() {
           <IconSearch className="size-4 shrink-0 text-ink-dim" />
         ) : (
           <>
-            <IconButton label="back to projects" onClick={goRoot}>
+            <IconButton label="Back to projects" onClick={goRoot}>
               <Chevron open={false} className="rotate-180" />
             </IconButton>
             {/* Project pages wash the header chip with the project's identity
@@ -470,9 +470,9 @@ export function ProjectQuickOpen() {
             setQuery(e.target.value);
           }}
           onKeyDown={handleInputKey}
-          className="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-ink-faint focus:outline-none"
+          className="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-ink-faint"
         />
-        {!compact && <Chip mono>{formatHotkey("escape")}</Chip>}
+        {!compact && <Kbd>{formatHotkey("escape")}</Kbd>}
       </PaletteSearchHeader>
 
       <PaletteList>
@@ -538,10 +538,10 @@ export function ProjectQuickOpen() {
                       {row.sub}
                     </span>
                   )}
-                  {onRoot && emptyQuery && i < 9 && <Chip mono>{formatHotkey(`mod+${i + 1}`)}</Chip>}
+                  {onRoot && emptyQuery && i < 9 && <Kbd>{formatHotkey(`mod+${i + 1}`)}</Kbd>}
                 </button>
                 {drillable && (
-                  <IconButton label={`actions for ${row.label}`} onClick={() => openPage(row)}>
+                  <IconButton label={`Actions for ${row.label}`} onClick={() => openPage(row)}>
                     <Chevron open={false} />
                   </IconButton>
                 )}
@@ -553,7 +553,7 @@ export function ProjectQuickOpen() {
 
       <div className="flex items-center gap-3 border-t border-line px-3.5 py-2 text-xs text-ink-faint">
         <span className="font-mono">{formatHotkey("arrowup")}{formatHotkey("arrowdown")}</span>
-        <span>navigate</span>
+        <span>Navigate</span>
         <span className="font-mono">{formatHotkey("enter")}</span>
         <span>Select</span>
         {onRoot && (

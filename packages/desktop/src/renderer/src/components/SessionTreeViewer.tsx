@@ -178,10 +178,10 @@ export function SessionTreeViewer(): JSX.Element | null {
                   >
                     {row.text === "" ? <em>{row.type}</em> : row.text}
                   </span>
-                  {row.id === leafId && <Chip tone="signal">leaf</Chip>}
+                  {row.id === leafId && <Chip tone="signal">Leaf</Chip>}
                   {active && row.id !== leafId && (
                     <span className="shrink-0 text-xs text-ink-mid">
-                      current branch
+                      Current branch
                     </span>
                   )}
                   <span className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
@@ -190,7 +190,7 @@ export function SessionTreeViewer(): JSX.Element | null {
                         <button
                           type="button"
                           className="grid size-6 place-items-center rounded-md text-ink-dim transition-colors hover:bg-hover hover:text-ink disabled:cursor-default disabled:text-ink-faint"
-                          aria-label="rewind here"
+                          aria-label="Rewind here"
                           title={busyTitle}
                           disabled={disabled}
                           onClick={() => void stageRewindEntry(tabId, row.id, false)}
@@ -200,7 +200,7 @@ export function SessionTreeViewer(): JSX.Element | null {
                         <button
                           type="button"
                           className="grid size-6 place-items-center rounded-md text-ink-dim transition-colors hover:bg-hover hover:text-ink disabled:cursor-default disabled:text-ink-faint"
-                          aria-label="edit and resend"
+                          aria-label="Edit and resend"
                           title={busyTitle}
                           disabled={disabled}
                           onClick={() => void stageRewindEntry(tabId, row.id, true)}
@@ -210,7 +210,7 @@ export function SessionTreeViewer(): JSX.Element | null {
                         <button
                           type="button"
                           className="grid size-6 place-items-center rounded-md text-ink-dim transition-colors hover:bg-hover hover:text-ink disabled:cursor-default disabled:text-ink-faint"
-                          aria-label="fork from here"
+                          aria-label="Fork from here"
                           title={forkTitle}
                           disabled={disabled || !canFork}
                           onClick={() => void stageForkEntry(tabId, row.id)}
@@ -222,7 +222,7 @@ export function SessionTreeViewer(): JSX.Element | null {
                       <button
                         type="button"
                         className="grid size-6 place-items-center rounded-md text-ink-dim transition-colors hover:bg-hover hover:text-ink disabled:cursor-default disabled:text-ink-faint"
-                        aria-label="navigate here"
+                        aria-label="Navigate here"
                         title={busyTitle}
                         disabled={disabled}
                         onClick={() => void stageNavigate(tabId, row.id, summarize)}
@@ -245,7 +245,7 @@ export function SessionTreeViewer(): JSX.Element | null {
           onChange={(event) => setSummarize(event.target.checked)}
           disabled={disabled}
         />
-        summarize abandoned turns
+        Summarize abandoned turns
       </label>
     </Modal>
   );

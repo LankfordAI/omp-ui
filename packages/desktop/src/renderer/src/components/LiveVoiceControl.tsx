@@ -26,12 +26,12 @@ const PHASE_TONE: Record<LiveDisplayPhase, Tone> = {
 };
 
 const PHASE_LABEL: Record<LiveDisplayPhase, (holdLabel: string) => string> = {
-  connecting: () => "connecting…",
-  listening: () => "listening",
-  working: () => "working",
-  speaking: () => "speaking",
-  ready: (holdLabel) => `hold ${holdLabel} to talk`,
-  error: () => "error",
+  connecting: () => "Connecting…",
+  listening: () => "Listening",
+  working: () => "Working",
+  speaking: () => "Speaking",
+  ready: (holdLabel) => `Hold ${holdLabel} to talk`,
+  error: () => "Error",
 };
 
 export function LiveVoiceControl({
@@ -67,7 +67,7 @@ export function LiveVoiceControl({
     <button
       type="button"
       disabled={disabled}
-      aria-label="hold to talk"
+      aria-label="Hold to talk"
       title={`Hold to talk, or hold ${holdLabel} anywhere outside a text field. The microphone is closed whenever you are not holding.`}
       aria-pressed={talking}
       onPointerDown={(e) => {
@@ -100,23 +100,23 @@ export function LiveVoiceControl({
     return (
       <div className={cn("flex min-h-11 items-center justify-between gap-2", className)}>
         <span className="flex min-w-0 flex-col">
-          <span className="text-xs">start live voice</span>
+          <span className="text-xs">Start live voice</span>
           <span className="font-mono text-xs">
             {active
               ? display !== null
                 ? PHASE_LABEL[display](holdLabel)
                 : "…"
               : parked
-                ? "voice · parked"
-                : "off"}
+                ? "Voice · parked"
+                : "Off"}
           </span>
         </span>
         {active && talkButton}
         <Switch
           on={active || parked}
           disabled={disabled || (!(active || parked) && startDisabled)}
-          label="start live voice"
-          title={active || parked ? "stop live voice" : "start live voice"}
+          label="Start live voice"
+          title={active || parked ? "Stop live voice" : "Start live voice"}
           onChange={(next) => void (next ? startLiveVoice(tabId) : stopLiveVoice(tabId))}
         />
       </div>
@@ -138,11 +138,11 @@ export function LiveVoiceControl({
             type="button"
             disabled={disabled}
             onClick={() => void stopLiveVoice(tabId)}
-            aria-label="stop live voice"
+            aria-label="Stop live voice"
             className={cn(CAPSULE_SEGMENT, "text-sm")}
           >
             <Dot tone="neutral" />
-            voice · parked
+            Voice · parked
           </button>
         </Capsule>
       );
@@ -150,14 +150,14 @@ export function LiveVoiceControl({
     return (
       <Capsule
         tone={live?.error != null ? "rose" : "neutral"}
-        title="start live voice"
+        title="Start live voice"
         className={cn("h-7", className)}
       >
         <button
           type="button"
           disabled={disabled || startDisabled}
           onClick={() => void startLiveVoice(tabId)}
-          aria-label="start live voice"
+          aria-label="Start live voice"
           className={cn(CAPSULE_SEGMENT, "text-sm")}
         >
           {/* Round-5 judge, Iconography 1: the idle pill leads with the set's
@@ -172,13 +172,13 @@ export function LiveVoiceControl({
 
   const phaseTone = display !== null ? PHASE_TONE[display] : "copper";
   return (
-    <Capsule tone={phaseTone} title="stop live voice" className={cn("h-7", className)}>
+    <Capsule tone={phaseTone} title="Stop live voice" className={cn("h-7", className)}>
       <button
         type="button"
         disabled={disabled}
         onClick={() => void stopLiveVoice(tabId)}
-        aria-label="stop live voice"
-        title="stop live voice"
+        aria-label="Stop live voice"
+        title="Stop live voice"
         className={cn(CAPSULE_SEGMENT, "text-sm")}
       >
         <Dot tone={phaseTone} pulse={display === "listening" || display === "working"} />

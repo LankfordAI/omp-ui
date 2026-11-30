@@ -1,8 +1,10 @@
 import { goalOwnsSession } from "@omp-ui/core/goal";
+import type { AgentMode } from "@omp-ui/core/types";
 import { cn } from "../lib/cn";
 import { useStore } from "../store";
 import { ChoiceCapsule } from "./ui";
 
+export const MODE_LABEL: Record<AgentMode, string> = { build: "Build", plan: "Plan" };
 
 export function BuildPlanControl({
   tabId,
@@ -44,14 +46,14 @@ export function BuildPlanControl({
 
   return (
     <ChoiceCapsule
-      label="session mode"
+      label="Session mode"
       value={planEnabled ? "plan" : "build"}
       options={modes.map((mode) => {
         const target = mode === "plan";
         const alternate = mode !== defaultAgentMode;
         return {
           value: mode,
-          label: mode,
+          label: MODE_LABEL[mode],
           disabled:
             disabled ||
             (target && unavailable !== undefined) ||
@@ -59,13 +61,13 @@ export function BuildPlanControl({
             (target && vibeBlocksPlan),
           title: target
             ? unavailable !== undefined
-              ? `plan mode unavailable: ${unavailable}`
+              ? `Plan mode unavailable: ${unavailable}`
               : goalBlocksPlan
-                ? "drop the current goal before entering plan mode"
+                ? "Drop the current goal before entering plan mode"
                 : vibeBlocksPlan
-                  ? "exit vibe mode before entering plan mode"
-                  : "plan mode: read-only exploration — a plan is drafted and reviewed only when you ask"
-            : "build mode — working-tree writes and state-changing commands are allowed.",
+                  ? "Exit vibe mode before entering plan mode"
+                  : "Plan mode: read-only exploration — a plan is drafted and reviewed only when you ask"
+            : "Build mode — working-tree writes and state-changing commands are allowed.",
           className: sheet ? "flex-1 justify-center" : "text-xs",
           selectedClassName: alternate ? "bg-iris-wash text-iris font-semibold" : "bg-hover text-ink font-semibold",
           unselectedClassName: "text-ink-faint",

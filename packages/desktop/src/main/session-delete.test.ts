@@ -324,12 +324,14 @@ describe("session:setSnoozed", () => {
     await invoke(CH.setSessionSnoozed, "tab-1", true);
     const parked = readRegistry().sessions[0] as { snoozed: boolean };
     expect(parked.snoozed).toBe(true);
-    // The handler fire-and-forgets broadcast(); wait for a broadcast carrying
-    // the flipped flag so an earlier boot broadcast never satisfies the wait.
+    // The handler fire-and-forgets broadcast(). Look for any broadcast carrying
+    // the flipped flag, not the last send: an earlier test's backend shares `win`
+    // and can broadcast after this one (seen on loaded CI runners). Before the
+    // flip no broadcast carries `snoozed: true`, so a boot broadcast never satisfies it.
+    type Broadcast = { projects: { sessions: { snoozed: boolean }[] }[] };
     await vi.waitFor(() => {
-      const broadcast = sent.filter((m) => m.channel === CH.onStateChanged).at(-1);
-      const state = broadcast?.args[0] as { projects: { sessions: { snoozed: boolean }[] }[] } | undefined;
-      expect(state?.projects[0]?.sessions[0]?.snoozed).toBe(true);
+      const states = sent.filter((m) => m.channel === CH.onStateChanged).map((m): Broadcast => m.args[0] as Broadcast);
+      expect(states.some((s) => s.projects[0]?.sessions[0]?.snoozed === true)).toBe(true);
     });
     await invoke(CH.setSessionSnoozed, "tab-1", false);
     const unparked = readRegistry().sessions[0] as { snoozed: boolean };

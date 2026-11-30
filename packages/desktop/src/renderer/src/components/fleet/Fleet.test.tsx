@@ -493,12 +493,12 @@ describe("Fleet view", () => {
     seedMachines();
     render();
 
-    const local = row("local").querySelector<HTMLElement>("[data-machine-os] [title]")!;
+    const local = row("local").querySelector<HTMLElement>("[data-machine-os] [data-tip]")!;
     expect(local.textContent).toBe("Fedora Linux 44 (Workstation Edition)");
-    expect(local.title).toBe("Package managers: dnf, brew (/home/linuxbrew/.linuxbrew/bin/brew)");
-    const studio = row("inst-full").querySelector<HTMLElement>("[data-machine-os] [title]")!;
+    expect(local.dataset.tip).toBe("Package managers: dnf, brew (/home/linuxbrew/.linuxbrew/bin/brew)");
+    const studio = row("inst-full").querySelector<HTMLElement>("[data-machine-os] [data-tip]")!;
     expect(studio.textContent).toBe("macOS 15.1");
-    expect(studio.title).toBe("No package manager found");
+    expect(studio.dataset.tip).toBe("No package manager found");
     expect(row("inst-dispatch").querySelector("[data-machine-os]")).toBeNull();
   });
 
@@ -553,7 +553,7 @@ describe("Fleet view", () => {
     const fullRow = row("inst-full");
     const [terminal] = buttons(fullRow, "Terminal");
     expect(terminal!.disabled).toBe(true);
-    expect(terminal!.title).toContain("use Request access");
+    expect(terminal!.dataset.tip).toContain("use Request access");
     expect(buttons(fullRow, "Request access")).toHaveLength(1);
   });
 
@@ -578,7 +578,7 @@ describe("Fleet view", () => {
     expect(full!.disabled).toBe(false);
     const [dispatch] = buttons(row("inst-dispatch"), "Roll out keys");
     expect(dispatch!.disabled).toBe(true);
-    expect(dispatch!.title).toBe("Needs Full control on that machine — use Request access");
+    expect(dispatch!.dataset.tip).toBe("Needs Full control on that machine — use Request access");
   });
 
   it("stages the rollout confirmation with only the checked, injectable env names", async () => {
@@ -623,30 +623,30 @@ describe("Fleet view", () => {
     render();
     const chips = (key: string): HTMLElement[] => [...row(key).querySelectorAll<HTMLElement>("span")];
     const chipText = (key: string, title: (el: HTMLElement) => boolean): HTMLElement | undefined =>
-      chips(key).find((el) => el.hasAttribute("title") && title(el));
+      chips(key).find((el) => el.hasAttribute("data-tip") && title(el));
 
     // The app chip reads as the app version; the omp chip beside it names its version.
     expect(row("inst-below").textContent).toContain("omp-ui 1.0.0");
-    const omp = chipText("inst-below", (el) => el.getAttribute("title") === "/opt/omp/bin/omp")!;
+    const omp = chipText("inst-below", (el) => el.getAttribute("data-tip") === "/opt/omp/bin/omp")!;
     expect(omp.textContent).toBe("omp 18.9.0");
 
     // Below the harness floor: same rose tone the ssh-closed chip uses.
-    const floor = chips("inst-below").find((el) => el.textContent === "below the floor")!;
+    const floor = chips("inst-below").find((el) => el.textContent === "Below the floor")!;
     expect(floor.className).toContain("text-rose");
 
     // A newer release alone badges "available"; a downloaded one badges "staged" instead.
     const available = chips("inst-below").find((el) => el.textContent === "omp-ui update available")!;
-    expect(available.getAttribute("title")).toContain("1.1.0");
-    const staged = chips("inst-staged").find((el) => el.textContent === "update staged")!;
-    expect(staged.getAttribute("title")).toContain("stage-box");
+    expect(available.getAttribute("data-tip")).toContain("1.1.0");
+    const staged = chips("inst-staged").find((el) => el.textContent === "Update staged")!;
+    expect(staged.getAttribute("data-tip")).toContain("stage-box");
     expect(row("inst-staged").textContent).not.toContain("omp-ui update available");
 
     // Both omp facts null (predates ADR-0066 or truly missing): the chip says so plainly.
     const old = row("inst-dispatch").textContent!;
     expect(old).toContain("omp not installed");
-    expect(old).not.toContain("below the floor");
+    expect(old).not.toContain("Below the floor");
     expect(old).not.toContain("update available");
-    expect(old).not.toContain("update staged");
+    expect(old).not.toContain("Update staged");
   });
 
   it("hides Update versions… on this computer and members that are not ready, and gates it on Full control", () => {
@@ -659,7 +659,7 @@ describe("Fleet view", () => {
     expect(full!.disabled).toBe(false);
     const [manage] = buttons(row("inst-below"), "Update versions…");
     expect(manage!.disabled).toBe(true);
-    expect(manage!.title).toBe("Needs Full control on that machine — use Request access");
+    expect(manage!.dataset.tip).toBe("Needs Full control on that machine — use Request access");
   });
 
   it("shows the last maintenance we started as a status chip", () => {
@@ -681,14 +681,14 @@ describe("Fleet view", () => {
     render();
 
     const running = row("inst-run").querySelector("[data-maintenance]")!;
-    expect(running.textContent).toBe("updating omp… 42%");
+    expect(running.textContent).toBe("Updating omp… 42%");
     const ok = row("inst-ok").querySelector("[data-maintenance]")!;
     expect(ok.textContent).toBe("omp → 18.13.1 at /home/me/.local/bin/omp");
-    expect(ok.querySelector<HTMLElement>("[title]")!.getAttribute("title")).toBe(
+    expect(ok.querySelector<HTMLElement>("[data-tip]")!.getAttribute("data-tip")).toBe(
       "omp 18.12.0 → 18.13.1 at /home/me/.local/bin/omp",
     );
     const bad = row("inst-bad").querySelector("[data-maintenance]")!;
-    expect(bad.textContent).toContain("failed: timed out after 600 s");
+    expect(bad.textContent).toContain("Failed: timed out after 600 s");
     expect(bad.querySelector('[class*="text-rose"]')).not.toBeNull();
   });
 
@@ -804,10 +804,10 @@ describe("Fleet view", () => {
     );
     render();
     const member = (key: string) => document.body.querySelector(`[data-update-all-member="${key}"]`)!;
-    expect(member("inst-full").textContent).toContain("updating omp-ui… 40%");
+    expect(member("inst-full").textContent).toContain("Updating omp-ui… 40%");
     expect(member("inst-full").textContent).toContain("omp → 18.14.0");
     expect(member("inst-staged").getAttribute("data-update-all-state")).toBe("failed");
-    expect(member("inst-staged").querySelector('[data-update-all-step="omp-ui"] [title]')!.getAttribute("title")).toBe(
+    expect(member("inst-staged").querySelector('[data-update-all-step="omp-ui"] [data-tip]')!.getAttribute("data-tip")).toBe(
       "timed out after 600 s",
     );
     expect(member("inst-dispatch").textContent).toContain("needs Full control");
@@ -829,10 +829,10 @@ describe("Fleet view", () => {
     ]);
     render();
     const containerRow = row("inst-container");
-    expect(containerRow.textContent).toContain("container");
+    expect(containerRow.textContent).toContain("Container");
     const updateBtn = buttons(containerRow, "Update versions…")[0]!;
     expect(updateBtn.disabled).toBe(true);
-    expect(updateBtn.getAttribute("title")).toMatch(/redeploy the container image/i);
+    expect(updateBtn.getAttribute("data-tip")).toMatch(/redeploy the container image/i);
     expect(buttons(document.body, "Update all")[0]!.disabled).toBe(true);
   });
 

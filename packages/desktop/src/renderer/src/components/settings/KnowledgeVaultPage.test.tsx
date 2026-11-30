@@ -121,9 +121,9 @@ describe("KnowledgeVaultPage (issue #764)", () => {
     expect(button("Add vault…").disabled).toBe(false);
     const importButton = button("Import from Obsidian…");
     expect(importButton.disabled).toBe(true);
-    expect(importButton.title).toBe("Obsidian's vault list was not found on this machine.");
-    expect(text()).toContain("not found");
-    expect(text()).toContain("none");
+    expect(importButton.dataset.tip).toBe("Obsidian's vault list was not found on this machine.");
+    expect(text()).toContain("Not found");
+    expect(text()).toContain("None");
     // Note voice only does something once a vault exists, so the empty state hides it.
     expect(text()).not.toContain("Note voice");
   });
@@ -137,18 +137,18 @@ describe("KnowledgeVaultPage (issue #764)", () => {
     const radio = document.body.querySelector<HTMLInputElement>('input[type="radio"]');
     expect(radio?.checked).toBe(true);
     expect(input("Home folder").value).toBe("omp-ui/");
-    expect(text()).toContain("in Obsidian's list");
-    expect(text()).not.toContain("not in Obsidian's list");
+    expect(text()).toContain("In Obsidian's list");
+    expect(text()).not.toContain("Not in Obsidian's list");
 
     for (const label of ["Obsidian app", "Vault list", "Command line", "obsidian:// links"]) {
       expect(text()).toContain(label);
     }
     expect(text()).toContain(LIST_FILE);
-    expect(text()).toContain("found");
-    expect(text()).toContain("read");
-    expect(text()).toContain("registered");
+    expect(text()).toContain("Found");
+    expect(text()).toContain("Read");
+    expect(text()).toContain("Registered");
     expect(text()).toContain("Optional. omp-ui works without it.");
-    expect(text()).toContain("handled");
+    expect(text()).toContain("Handled");
     expect(text()).toContain("omp's own vault:// protocol stays off in omp-ui sessions");
     expect(button("Import from Obsidian…").disabled).toBe(false);
   });
@@ -173,8 +173,8 @@ describe("KnowledgeVaultPage (issue #764)", () => {
       detection({ rows: { Vault: { status: "missing", inObsidianList: false, obsidianId: null } } }),
     );
     await render(ONE_VAULT);
-    expect(text()).toContain("folder missing");
-    expect(text()).toContain("not in Obsidian's list");
+    expect(text()).toContain("Folder missing");
+    expect(text()).toContain("Not in Obsidian's list");
   });
 
   it("shows a refused home folder inline and keeps the last valid value", async () => {
@@ -214,7 +214,7 @@ describe("KnowledgeVaultPage (issue #764)", () => {
 
     const dialog = document.body.querySelector<HTMLElement>('[aria-labelledby="vault-import-title"]');
     expect(dialog?.textContent).toContain("Import from Obsidian");
-    expect(dialog?.textContent).toContain("added");
+    expect(dialog?.textContent).toContain("Added");
     const boxes = [...document.body.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
     expect(boxes).toHaveLength(2);
     expect(boxes[0].checked).toBe(true);
@@ -251,7 +251,7 @@ describe("KnowledgeVaultPage (issue #764)", () => {
     const path = input("vault folder path");
     expect(path.placeholder).toBe("~/path/to/vault");
     expect(text()).toContain("Will add:");
-    expect(text()).toContain("not a vault yet");
+    expect(text()).toContain("Not a vault yet");
 
     await typeInto(path, "/home/u/Vault/");
     expect(backendMock.browseDirectories).toHaveBeenCalledWith("/home/u/Vault/.obsidian");

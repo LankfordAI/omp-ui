@@ -12,7 +12,7 @@ import { DispatchTether } from "./DispatchTether";
 
 const REMINDER_FACE: { tone: Tone; label: string; textClass: string } = {
   tone: "iris",
-  label: "reminder",
+  label: "Reminder",
   textClass: "text-iris",
 };
 
@@ -120,7 +120,7 @@ export function AttentionStack({
                   ) : (
                     <>
                       {" · "}
-                      <span className="text-ink-faint">reply</span>
+                      <span className="text-ink-faint">Reply</span>
                       {" · "}
                       {a.mark.snippet ?? "The agent posted a new reply."}
                     </>

@@ -152,14 +152,14 @@ describe("Markdown mermaid blocks (issue #361)", () => {
     // Issue #878: the silent fallback is gone — the parser's own message rides
     // the strip and the full detail sits in the title.
     const strip = Array.from(el.querySelectorAll("p")).find((p) =>
-      p.textContent?.includes("diagram failed to render"),
+      p.textContent?.includes("Diagram failed to render"),
     );
     expect(strip).toBeDefined();
     expect(strip!.textContent).toContain("Parse error on line 1");
     expect(strip!.getAttribute("title")).toContain("Parse error on line 1");
     const buttons = Array.from(el.querySelectorAll("button"));
     // Only CopyButton chrome; no source/diagram toggle.
-    expect(buttons.some((b) => b.textContent === "source" || b.textContent === "diagram")).toBe(
+    expect(buttons.some((b) => b.textContent === "Source" || b.textContent === "Diagram")).toBe(
       false,
     );
     expect(buttons.length).toBeGreaterThan(0);
@@ -171,7 +171,7 @@ describe("Markdown mermaid blocks (issue #361)", () => {
     const { el, root } = render("```mermaid\n" + src + "\n```");
     await act(async () => {});
     const toggle = Array.from(el.querySelectorAll("button")).find(
-      (b) => b.textContent === "source",
+      (b) => b.textContent === "Source",
     );
     expect(toggle).toBeDefined();
     await act(async () => {
@@ -179,7 +179,7 @@ describe("Markdown mermaid blocks (issue #361)", () => {
     });
     expect(el.querySelector(".md-diagram")).toBeNull();
     expect(el.querySelector("pre")?.textContent).toContain(src);
-    const back = Array.from(el.querySelectorAll("button")).find((b) => b.textContent === "diagram");
+    const back = Array.from(el.querySelectorAll("button")).find((b) => b.textContent === "Diagram");
     expect(back).toBeDefined();
     await act(async () => {
       back!.click();
@@ -240,7 +240,7 @@ describe("Markdown raw pre.mermaid blocks (issue #878)", () => {
     // No silent fallback: the source stays and the reason rides above it.
     expect(el.querySelector("pre")?.textContent).toContain("fail");
     const strip = Array.from(el.querySelectorAll("p")).find((p) =>
-      p.textContent?.includes("diagram failed to render"),
+      p.textContent?.includes("Diagram failed to render"),
     );
     expect(strip).toBeDefined();
     expect(strip!.textContent).toContain("Parse error on line 1");
@@ -315,7 +315,7 @@ describe("Markdown svg blocks (issue #780)", () => {
     expect(el.querySelector("pre")?.textContent).toContain("rect");
     expect(el.querySelector('[data-testid="caret"]')).not.toBeNull();
     const buttons = Array.from(el.querySelectorAll("button"));
-    expect(buttons.some((b) => b.textContent === "source" || b.textContent === "image")).toBe(
+    expect(buttons.some((b) => b.textContent === "Source" || b.textContent === "Image")).toBe(
       false,
     );
     act(() => root.unmount());
@@ -326,7 +326,7 @@ describe("Markdown svg blocks (issue #780)", () => {
     expect(el.querySelector("img")).toBeNull();
     expect(el.querySelector("pre")?.textContent).toContain("rect");
     const buttons = Array.from(el.querySelectorAll("button"));
-    expect(buttons.some((b) => b.textContent === "source" || b.textContent === "image")).toBe(
+    expect(buttons.some((b) => b.textContent === "Source" || b.textContent === "Image")).toBe(
       false,
     );
     expect(buttons.length).toBeGreaterThan(0);
@@ -338,7 +338,7 @@ describe("Markdown svg blocks (issue #780)", () => {
     expect(el.querySelector("img")).toBeNull();
     expect(el.querySelector("pre")?.textContent).toContain("not markup at all");
     const buttons = Array.from(el.querySelectorAll("button"));
-    expect(buttons.some((b) => b.textContent === "source" || b.textContent === "image")).toBe(
+    expect(buttons.some((b) => b.textContent === "Source" || b.textContent === "Image")).toBe(
       false,
     );
     act(() => root.unmount());
@@ -349,7 +349,7 @@ describe("Markdown svg blocks (issue #780)", () => {
       '```svg\n<svg viewBox="0 0 10 10"><rect fill="none"/></svg>\n```',
     );
     const toSource = Array.from(el.querySelectorAll("button")).find(
-      (b) => b.textContent === "source",
+      (b) => b.textContent === "Source",
     );
     expect(toSource).toBeDefined();
     act(() => {
@@ -357,7 +357,7 @@ describe("Markdown svg blocks (issue #780)", () => {
     });
     expect(el.querySelector("img")).toBeNull();
     expect(el.querySelector("pre")?.textContent).toContain("rect");
-    const back = Array.from(el.querySelectorAll("button")).find((b) => b.textContent === "image");
+    const back = Array.from(el.querySelectorAll("button")).find((b) => b.textContent === "Image");
     expect(back).toBeDefined();
     act(() => {
       back!.click();
@@ -674,7 +674,7 @@ describe("Markdown html plan documents", () => {
   const PLAN =
     "<!doctype html>\n<html><head><title>p</title></head><body><h1>Pasted</h1><p>plan-body</p></body></html>\n";
   const frameIn = (el: HTMLElement): HTMLIFrameElement | null =>
-    el.querySelector<HTMLIFrameElement>('iframe[title="html plan"]');
+    el.querySelector<HTMLIFrameElement>('iframe[title="Html plan"]');
   const srcdocOf = (el: HTMLElement): string => frameIn(el)?.getAttribute("srcdoc") ?? "";
   const buttonIn = (el: HTMLElement, text: string): HTMLButtonElement | undefined =>
     Array.from(el.querySelectorAll("button")).find((b) => b.textContent === text);
@@ -777,11 +777,11 @@ describe("Markdown html plan documents", () => {
     const view = render(PLAN);
     try {
       await until(() => srcdocOf(view.el) !== "");
-      const toSource = buttonIn(view.el, "source");
+      const toSource = buttonIn(view.el, "Source");
       expect(toSource).toBeDefined();
       await act(async () => toSource!.click());
       expect(view.el.querySelector("pre")?.textContent).toContain("<h1>Pasted");
-      const toDocument = buttonIn(view.el, "document");
+      const toDocument = buttonIn(view.el, "Document");
       expect(toDocument).toBeDefined();
       await act(async () => toDocument!.click());
       expect(view.el.querySelector("pre")).toBeNull();
@@ -797,7 +797,7 @@ describe("Markdown html plan documents", () => {
     try {
       await until(() => view.el.textContent!.includes("could not be displayed"));
       expect(view.el.textContent).toContain("could not be displayed as a document");
-      expect(view.el.textContent).toContain("no visible content after preparation");
+      expect(view.el.textContent).toContain("No visible content after preparation");
       // A transcript message is not an artifact: no on-disk footer.
       expect(view.el.textContent).not.toContain("artifact on disk");
       expect(view.el.querySelector("pre[data-selectable]")?.textContent).toContain(source);
@@ -942,13 +942,13 @@ describe("owner-loopback transcript links (#1023)", () => {
     const { el, root } = withMachine("see [the app](http://localhost:5173/)", "box-a");
     const anchor = el.querySelector('a[role="link"]')!;
     expect(anchor.textContent).toContain("box-a");
-    expect(anchor.getAttribute("title")).toContain("lives on box-a");
+    expect(anchor.getAttribute("title")).toContain("Lives on box-a");
     act(() => {
       anchor.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     expect(open).not.toHaveBeenCalled();
     // The click explains where the URL resolves instead of mis-opening.
-    expect(el.textContent).toContain("this address only resolves on box-a");
+    expect(el.textContent).toContain("This address only resolves on box-a");
     open.mockRestore();
     act(() => root.unmount());
     el.remove();

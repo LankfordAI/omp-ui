@@ -84,7 +84,7 @@ export function AppUpdateCard() {
       <>
         <p className="text-sm font-medium text-ink">{`omp-ui ${version} available`}</p>
         <p className="mt-0.5 text-xs text-ink-dim">
-          {`installed: ${currentVersion ?? ""}`}
+          {`Installed: ${currentVersion ?? ""}`}
         </p>
         <div className="mt-3 flex items-center gap-2">
           <Button variant="solid" onClick={primary.run}>
@@ -135,8 +135,8 @@ export function AppUpdateCard() {
         <p className="text-sm font-medium text-ink">{`omp-ui ${version} ready`}</p>
         <p className="mt-0.5 text-xs text-ink-dim">
           {installOnQuit
-            ? "will install when you quit — or restart now to apply immediately"
-            : "restart to apply — your sessions keep running until then"}
+            ? "Will install when you quit — or restart now to apply immediately"
+            : "Restart to apply — your sessions keep running until then"}
         </p>
         <div className="mt-3 flex items-center gap-2">
           <AppUpdateRestartAction />
@@ -157,7 +157,7 @@ export function AppUpdateCard() {
       <>
         <p className="text-sm font-medium text-ink">{`Downloaded omp-ui ${version}`}</p>
         <p className="mt-0.5 text-xs text-ink-dim">
-          the installer was opened — finish the install there
+          The installer was opened — finish the install there
         </p>
         <div className="mt-3 flex items-center gap-2">
           <Button variant="solid" onClick={() => void showAppUpdateDownload()}>

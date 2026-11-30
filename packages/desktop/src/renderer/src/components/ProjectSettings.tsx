@@ -39,9 +39,9 @@ type Field = "main" | "advisor";
 function validateMainPin(value: string): string | null {
   const role = parseModelRole(value);
   if (role === null || !role.model.includes("/"))
-    return "use provider/model-id — omp's selectors name the provider";
+    return "Use provider/model-id — omp's selectors name the provider";
   if (role.level !== undefined)
-    return "use provider/id — the thinking level follows last-used memory";
+    return "Use provider/id — the thinking level follows last-used memory";
   return null;
 }
 
@@ -49,7 +49,7 @@ function validateMainPin(value: string): string | null {
 function validateAdvisorPin(value: string): string | null {
   const role = parseModelRole(value);
   if (role === null || !role.model.includes("/"))
-    return "use provider/model-id — omp's selectors name the provider";
+    return "Use provider/model-id — omp's selectors name the provider";
   return null;
 }
 
@@ -98,7 +98,7 @@ function PinField({
                 if (event.key === "Enter") onSubmit();
                 else if (event.key === "Escape") onCancel();
               }}
-              className="h-9 min-w-0 flex-1 rounded-md border border-line bg-void px-2.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
+              className="h-9 min-w-0 flex-1 rounded-md border border-line bg-void px-2.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
             />
             <Button size="xs" variant="solid" onClick={onSubmit}>
               Set
@@ -112,7 +112,7 @@ function PinField({
               {draftError}
             </p>
           ) : (
-            <p className="text-xs text-ink-faint">leave empty to clear the pin</p>
+            <p className="text-xs text-ink-faint">Leave empty to clear the pin</p>
           )}
         </div>
       ) : (
@@ -553,7 +553,7 @@ export function ProjectSettings({
                   </p>
                 </div>
                 <ChoiceCapsule
-                  label="project default workspace"
+                  label="Project default workspace"
                   value={project.workspacePolicy ?? "inherit"}
                   options={[
                     { value: "inherit", label: `Inherit (${globalWorkspacePolicy})` },
@@ -592,13 +592,13 @@ export function ProjectSettings({
                       setSetupPathsText(event.target.value);
                       setSetupSaved(false);
                     }}
-                    className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
+                    className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
                   />
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <span className="text-xs text-ink-faint">Carry mode</span>
                   <ChoiceCapsule
-                    label="worktree file carry mode"
+                    label="Worktree file carry mode"
                     value={setupMode}
                     options={[
                       { value: "copy", label: "Copy" },
@@ -625,7 +625,7 @@ export function ProjectSettings({
                       setSetupCmd(event.target.value);
                       setSetupSaved(false);
                     }}
-                    className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
+                    className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
                   />
                 </div>
                 <div className="flex items-center gap-2">

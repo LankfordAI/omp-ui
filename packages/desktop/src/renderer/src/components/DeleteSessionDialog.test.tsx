@@ -410,7 +410,7 @@ describe("DeleteSessionDialog", () => {
     // the checkout being discarded (issue #388).
     renderDialog(worktreeConfirmation);
     await flush();
-    expect(document.body.textContent).toContain("merge omp-ui/deadbeef into main first");
+    expect(document.body.textContent).toContain("Merge omp-ui/deadbeef into main first");
     expect(backendMock.resolveMergeDestination).toHaveBeenCalledWith("/repo", "main");
     expect(backendMock.getMergeBackStatus).toHaveBeenCalledWith(
       "/repo",
@@ -425,7 +425,7 @@ describe("DeleteSessionDialog", () => {
     backendMock.getMergeBackStatus.mockClear();
     renderDialog({ ...worktreeConfirmation, worktreeBase: null });
     await flush();
-    expect(document.body.textContent).toContain("merge omp-ui/deadbeef into main first");
+    expect(document.body.textContent).toContain("Merge omp-ui/deadbeef into main first");
     expect(backendMock.getMergeBackStatus).toHaveBeenCalledWith(
       "/repo",
       "omp-ui/deadbeef",
@@ -459,23 +459,23 @@ describe("DeleteSessionDialog", () => {
 
     const cases: Array<{ status: MergeBackStatus; title: string }> = [
       // Branch missing: disabled with the branch-gone tooltip.
-      { status: { ...mergeableStatus, branchExists: false }, title: "the worktree branch no longer exists — nothing to merge" },
-      { status: { ...mergeableStatus, destinationExists: false }, title: "the recorded base no longer resolves" },
+      { status: { ...mergeableStatus, branchExists: false }, title: "The worktree branch no longer exists — nothing to merge" },
+      { status: { ...mergeableStatus, destinationExists: false }, title: "The recorded base no longer resolves" },
       {
         status: { ...mergeableStatus, destinationCheckout: "other" },
         title: "main is checked out in another worktree",
       },
       {
         status: { ...mergeableStatus, mergeInProgress: true },
-        title: "a merge is already in progress in the project",
+        title: "A merge is already in progress in the project",
       },
-      { status: { ...mergeableStatus, alreadyMerged: true }, title: "already in main" },
+      { status: { ...mergeableStatus, alreadyMerged: true }, title: "Already in main" },
       {
         // Uncommitted project-checkout edits on files the merge would
         // overwrite: git refuses over them (#1050).
         status: { ...mergeableStatus, destinationDirtyFiles: ["src/a.ts"] },
         title:
-          "the project checkout has uncommitted changes to files this merge would overwrite — commit or stash them first",
+          "The project checkout has uncommitted changes to files this merge would overwrite — commit or stash them first",
       },
     ];
     for (const { status, title } of cases) {
@@ -511,7 +511,7 @@ describe("DeleteSessionDialog", () => {
     expect(checkbox).not.toBeNull();
     expect(checkbox!.disabled).toBe(true);
     expect((checkbox!.closest("label") as HTMLLabelElement).title).toBe(
-      "session “Busy” is mid-turn",
+      "Session “Busy” is mid-turn",
     );
     unmountDialog();
   });
@@ -542,7 +542,7 @@ describe("DeleteSessionDialog", () => {
     );
     expect(checked.textContent).not.toContain("ncommitted changes");
     await act(async () => {
-      buttonByText("merge & delete").click();
+      buttonByText("Merge & delete").click();
     });
 
     expect(backendMock.mergeWorktreeBranch).toHaveBeenCalledWith("/repo", "omp-ui/deadbeef", "main");
@@ -600,7 +600,7 @@ describe("DeleteSessionDialog", () => {
     const mergeCheckbox = document.body.querySelectorAll<HTMLInputElement>("input[type='checkbox']")[0];
     act(() => mergeCheckbox.click());
     await act(async () => {
-      buttonByText("merge & delete").click();
+      buttonByText("Merge & delete").click();
     });
 
     const dialog = document.body.querySelector<HTMLElement>('[role="alertdialog"]');
@@ -642,7 +642,7 @@ describe("DeleteSessionDialog", () => {
     expect(mergeCheckbox.disabled).toBe(false);
     act(() => mergeCheckbox.click());
     await act(async () => {
-      buttonByText("merge & delete").click();
+      buttonByText("Merge & delete").click();
     });
 
     expect(backendMock.mergeWorktreeBranch).toHaveBeenCalledWith("/repo", "omp-ui/deadbeef", "main");
@@ -679,7 +679,7 @@ describe("DeleteSessionDialog", () => {
     const mergeCheckbox = document.body.querySelectorAll<HTMLInputElement>("input[type='checkbox']")[0];
     act(() => mergeCheckbox.click());
     await act(async () => {
-      buttonByText("merge & delete").click();
+      buttonByText("Merge & delete").click();
     });
 
     const dialog = document.body.querySelector<HTMLElement>('[role="alertdialog"]');
@@ -744,7 +744,7 @@ describe("DeleteSessionDialog", () => {
     const mergeCheckbox = document.body.querySelectorAll<HTMLInputElement>("input[type='checkbox']")[0];
     act(() => mergeCheckbox.click());
     await act(async () => {
-      buttonByText("merge & delete").click();
+      buttonByText("Merge & delete").click();
     });
 
     const dialog = document.body.querySelector<HTMLElement>('[role="alertdialog"]');
@@ -787,9 +787,9 @@ describe("DeleteSessionDialog", () => {
 
     // The checked-but-stale merge may not silently turn into a plain delete:
     // the primary button disables with the reason instead of falling through.
-    const deleteButton = buttonByText("merge & delete");
+    const deleteButton = buttonByText("Merge & delete");
     expect(deleteButton.disabled).toBe(true);
-    expect(deleteButton.title).toBe("session “Busy” is mid-turn");
+    expect(deleteButton.dataset.tip).toBe("Session “Busy” is mid-turn");
     expect(backendMock.mergeWorktreeBranch).not.toHaveBeenCalled();
     expect(confirmDeleteSession).not.toHaveBeenCalled();
     unmountDialog();

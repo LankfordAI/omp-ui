@@ -112,7 +112,7 @@ export function OmpPage({
         action={
           <div className="flex items-center gap-2">
             <Button size="xs" onClick={retry}>
-              retry
+              Retry
             </Button>
             {missing && (
               <Button
@@ -120,7 +120,7 @@ export function OmpPage({
                 variant="ghost"
                 onClick={() => openSettings("updates")}
               >
-                install omp from the Updates page
+                Install omp from the Updates page
               </Button>
             )}
           </div>
@@ -290,7 +290,7 @@ export function OmpPage({
           <Button
             size="xs"
             disabled={!mcpReady}
-            title={mcpReady ? undefined : "focus a session tab first — the viewer pins to it"}
+            title={mcpReady ? undefined : "Focus a session tab first — the viewer pins to it"}
             onClick={() => {
               if (tab === undefined || scopeCwd === undefined) return;
               // One modal at a time: stacked Escape listeners would close both.
@@ -320,7 +320,7 @@ export function OmpFooter({ agentDir, anyLive }: FooterContext) {
       {"); a project's "}
       <span className="font-mono">.omp/config.yml</span>
       {" still wins and is shown as "}
-      <span className="font-mono">project</span>
+      <span className="font-mono">Project</span>
       . omp binds model roles and the advisor at process start — changes take effect on the next session spawn.
       {anyLive && " Restart a session from its MCP panel to apply now."}
       {" omp regenerates its YAML on write, so comments in config.yml are dropped."}

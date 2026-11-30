@@ -49,13 +49,13 @@ export function QueuedMessageList({ tabId, disabled }: { tabId: string; disabled
   return (
     <div className="flex flex-col gap-2">
       {queued.steering.length > 0 && (
-        <section className="flex flex-col gap-1" title="steers reach the agent at the next tool boundary — GPT models over the Codex WebSocket take them mid-response only when providers.openaiLiveSteering is on (Settings → omp → Providers)">
+        <section className="flex flex-col gap-1" title="Steers reach the agent at the next tool boundary — GPT models over the Codex WebSocket take them mid-response only when providers.openaiLiveSteering is on (Settings → omp → Providers)">
           <Label>steering</Label>
           {queued.steering.map((raw, index) => (
             <QueueRow key={`steering-${index}`} raw={raw}>
               <EditButton
                 disabled={disabled || !canEdit}
-                title={canEdit ? "remove from the queue and return to the draft" : `this omp does not support this queue action — update omp to ${RESTORE_QUEUE_MIN_OMP} or later`}
+                title={canEdit ? "Remove from the queue and return to the draft" : `This omp does not support this queue action — update omp to ${RESTORE_QUEUE_MIN_OMP} or later`}
                 pending={pending !== null}
                 onEdit={() => void edit(index, raw, "steering")}
               />
@@ -72,15 +72,15 @@ export function QueuedMessageList({ tabId, disabled }: { tabId: string; disabled
                 size="xs"
                 tone="copper"
                 disabled={disabled || pending !== null || !canPromote}
-                title={canPromote ? (running ? "move to steering — delivered at the next tool boundary" : "move to steering and start a turn now") : `this omp does not support this queue action — update omp to ${PROMOTE_QUEUED_MIN_OMP} or later`}
+                title={canPromote ? (running ? "Move to steering — delivered at the next tool boundary" : "Move to steering and start a turn now") : `This omp does not support this queue action — update omp to ${PROMOTE_QUEUED_MIN_OMP} or later`}
                 onClick={() => void promote(index, raw)}
                 className="shrink-0"
               >
-                promote
+                Promote
               </Button>
               <EditButton
                 disabled={disabled || !canEdit}
-                title={canEdit ? "remove from the queue and return to the draft" : `this omp does not support this queue action — update omp to ${RESTORE_QUEUE_MIN_OMP} or later`}
+                title={canEdit ? "Remove from the queue and return to the draft" : `This omp does not support this queue action — update omp to ${RESTORE_QUEUE_MIN_OMP} or later`}
                 pending={pending !== null}
                 onEdit={() => void edit(index, raw, "followUp")}
               />
@@ -128,7 +128,7 @@ function EditButton({
       onClick={onEdit}
       className="shrink-0"
     >
-      edit
+      Edit
     </Button>
   );
 }

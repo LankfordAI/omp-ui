@@ -85,7 +85,7 @@ describe("OpenInObsidianButton", () => {
     mocks.electron = true;
     mocks.webTransport = true;
     const button = render();
-    expect(button.title).toBe("Copies the obsidian:// link. Paste it on a machine that has this vault.");
+    expect(button.dataset.tip).toBe("Copies the obsidian:// link. Paste it on a machine that has this vault.");
 
     await click(button);
 
@@ -96,7 +96,7 @@ describe("OpenInObsidianButton", () => {
   it("copies when no obsidian:// handler is registered", async () => {
     mocks.electron = true;
     const button = render({ uriHandler: false });
-    expect(button.title).toBe("Copies the obsidian:// link. Paste it on a machine that has this vault.");
+    expect(button.dataset.tip).toBe("Copies the obsidian:// link. Paste it on a machine that has this vault.");
 
     await click(button);
 

@@ -22,8 +22,7 @@ import { cn } from "../../lib/cn";
 import { isAppHotkey } from "../../lib/hotkeys";
 import { useDismissal } from "../../lib/use-dismissal";
 import { findInstance, findOwner, registerDevicePaneWriter, useStore, viewedClientId } from "../../store";
-import { MenuRow } from "../MenuRow";
-import { Button, ConfirmDialog, ICON_STROKE, IconButton, IconClose, IconRefresh, Label } from "../ui";
+import { Button, ConfirmDialog, ICON_STROKE, IconButton, IconClose, IconRefresh, Label, Menu, MenuItem } from "../ui";
 import { DevicePicker } from "./DevicePicker";
 
 /** Placement in the shell, distinct from the emulator's physical posture. */
@@ -438,64 +437,58 @@ export function DevicePane({ tabId, placement }: { tabId: string; placement: Dev
       {acting && <div aria-hidden className="pointer-events-none absolute inset-0 z-10 animate-pulse border border-copper motion-reduce:animate-none" />}
       <header className="relative z-20 shrink-0 border-b border-line bg-sunken">
         <div className="flex min-w-0 items-center px-1">
-          <button type="button" aria-haspopup="dialog" aria-expanded={pickerOpen} aria-label="emulator"
+          <button type="button" aria-haspopup="dialog" aria-expanded={pickerOpen} aria-label="Emulator"
             disabled={instanceDown || !available} onClick={() => setPickerOpen(true)}
-            className="min-h-11 min-w-0 flex-1 rounded-md px-2 py-1 text-left hover:bg-hover focus-visible:outline focus-visible:outline-1 focus-visible:outline-line-strong disabled:text-ink-faint">
-            <span className="block truncate text-sm font-medium text-ink">{target?.friendlyName ?? state?.avd ?? state?.serial ?? "choose an emulator"}</span>
+            className="min-h-11 min-w-0 flex-1 rounded-md px-2 py-1 text-left hover:bg-hover disabled:text-ink-faint">
+            <span className="block truncate text-sm font-medium text-ink">{target?.friendlyName ?? state?.avd ?? state?.serial ?? "Choose an emulator"}</span>
             <span className="flex min-w-0 items-center gap-2">
               <span role="status" title={subtitle} className="min-w-0 flex-1 truncate text-xs text-ink-dim">{subtitle}</span>
-              {acting && <span role="status" className="shrink-0 rounded border border-copper/30 px-1 text-xs text-copper">agent acting</span>}
+              {acting && <span role="status" className="shrink-0 rounded border border-copper/30 px-1 text-xs text-copper">Agent acting</span>}
             </span>
           </button>
           {!narrow && <span className="relative shrink-0">
-            <IconButton label="attach screen to prompt" disabled={!live} onClick={attach} className={CONTROL_CLASS}><IconAttach /></IconButton>
+            <IconButton label="Attach screen to prompt" disabled={!live} onClick={attach} className={CONTROL_CLASS}><IconAttach /></IconButton>
           </span>}
-          {attachedAt !== 0 && <span role="status" className="pointer-events-none absolute right-0 top-full z-30 rounded-md border border-line bg-overlay px-2 py-1 text-xs text-ink-mid">screenshot added to the composer</span>}
+          {attachedAt !== 0 && <span role="status" className="pointer-events-none absolute right-0 top-full z-30 rounded-md border border-line bg-overlay px-2 py-1 text-xs text-ink-mid">Screenshot added to the composer</span>}
           {placement !== "sheet" && <>
-            {!narrow && <IconButton label={placement === "column" ? "back to split view" : "fill the column"} disabled={forcedColumn}
+            {!narrow && <IconButton label={placement === "column" ? "Back to split view" : "Fill the column"} disabled={forcedColumn}
               onClick={() => setDevicePaneFullscreen(tabId, placement !== "column")} className={CONTROL_CLASS}>{placement === "column" ? <IconSplit /> : <IconFullscreen />}</IconButton>}
-            <IconButton label="close device pane" onClick={() => closeDevicePane(tabId)} className={CONTROL_CLASS}><IconClose className="size-3" /></IconButton>
+            <IconButton label="Close device pane" onClick={() => closeDevicePane(tabId)} className={CONTROL_CLASS}><IconClose className="size-3" /></IconButton>
           </>}
             <div ref={menuRoot} className="relative shrink-0">
               <button ref={menuTrigger} type="button" aria-label="More device controls" title="More device controls" aria-haspopup="menu" aria-expanded={menuOpen}
-                onClick={() => setMenuOpen((open) => !open)} className="grid size-11 place-items-center rounded-md text-ink-dim hover:bg-hover hover:text-ink focus-visible:outline focus-visible:outline-1 focus-visible:outline-line-strong"><IconMore /></button>
-              {menuOpen && <div ref={menuRef} role="menu" aria-label="More device controls"
+                onClick={() => setMenuOpen((open) => !open)} className="grid size-11 place-items-center rounded-md text-ink-dim hover:bg-hover hover:text-ink"><IconMore /></button>
+              {menuOpen && <Menu ref={menuRef} label="More device controls"
                 style={menuMaxHeight === undefined ? undefined : { maxHeight: `min(32rem, ${menuMaxHeight}px)` }}
                 className="absolute right-0 top-full z-30 mt-1 flex max-h-[min(32rem,60dvh)] w-[min(18rem,calc(100vw-1rem))] flex-col overflow-y-auto rounded-md border border-line-strong bg-overlay p-1 shadow-lg [&_button]:min-h-11"
-                onKeyDown={(event) => {
-                  const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>("[role='menuitem']:not(:disabled)") ?? [])];
-                  const index = items.indexOf(document.activeElement as HTMLButtonElement);
-                  if (event.key === "Tab") { closeMenu(); return; }
-                  const next = event.key === "ArrowDown" ? (index + 1) % items.length : event.key === "ArrowUp" ? (index + items.length - 1) % items.length : event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : -1;
-                  if (next >= 0) { event.preventDefault(); items[next]?.focus(); }
-                }}>
+                onKeyDown={(event) => { if (event.key === "Tab") closeMenu(); }}>
                 {narrow && <>
-                  <MenuRow glyph={<IconAttach />} label="attach screen to prompt" disabled={!live} onClick={() => { closeMenu(); attach(); }} />
-                  {placement !== "sheet" && <MenuRow glyph={placement === "column" ? <IconSplit /> : <IconFullscreen />} label={placement === "column" ? "back to split view" : "fill the column"} disabled={forcedColumn}
-                    onClick={() => { closeMenu(); setDevicePaneFullscreen(tabId, placement !== "column"); }} />}
+                  <MenuItem glyph={<IconAttach />} disabled={!live} onSelect={() => { closeMenu(); attach(); }}>Attach screen to prompt</MenuItem>
+                  {placement !== "sheet" && <MenuItem glyph={placement === "column" ? <IconSplit /> : <IconFullscreen />} disabled={forcedColumn}
+                    onSelect={() => { closeMenu(); setDevicePaneFullscreen(tabId, placement !== "column"); }}>{placement === "column" ? "Back to split view" : "Fill the column"}</MenuItem>}
                 </>}
-                <MenuRow glyph={<IconRefresh />} label="refresh emulators" disabled={instanceDown || busy} onClick={() => { closeMenu(); void refresh(); }} />
+                <MenuItem glyph={<IconRefresh />} disabled={instanceDown || busy} onSelect={() => { closeMenu(); void refresh(); }}>Refresh emulators</MenuItem>
                 <Label className="px-2 pb-1 pt-2">Rotation</Label>
                 {!rotationAvailable && <p className="px-2 text-xs text-ink-dim">{rotationReason}</p>}
-                {([0, 1, 2, 3] as const).map((rotation) => <MenuRow key={rotation} label={`Rotation ${rotation * 90}°`} hint={state?.rotation === rotation ? "✓" : undefined}
-                  disabled={controlsDisabled || !rotationAvailable} onClick={() => rotate(rotation)} />)}
+                {([0, 1, 2, 3] as const).map((rotation) => <MenuItem key={rotation} hint={state?.rotation === rotation ? "✓" : undefined}
+                  disabled={controlsDisabled || !rotationAvailable} onSelect={() => rotate(rotation)}>{`Rotation ${rotation * 90}°`}</MenuItem>)}
                 <Label className="px-2 pb-1 pt-2">Device posture</Label>
                 {supportedPostures.length === 0 && <p className="px-2 text-xs text-ink-dim">{postureReason}</p>}
-                {supportedPostures.map((posture) => <MenuRow key={posture} label={POSTURE_LABEL[posture]} hint={state?.posture === posture ? "✓" : undefined}
-                  disabled={controlsDisabled} onClick={() => setPosture(posture)} />)}
+                {supportedPostures.map((posture) => <MenuItem key={posture} hint={state?.posture === posture ? "✓" : undefined}
+                  disabled={controlsDisabled} onSelect={() => setPosture(posture)}>{POSTURE_LABEL[posture]}</MenuItem>)}
                 {target?.layoutReference && <p className="px-2 py-2 text-xs text-ink-dim">{`Layout reference: ${target.layoutReference}`} · Screen size only — does not fold</p>}
                 <div className="my-1 border-t border-line" />
-                <MenuRow label="Disconnect" disabled={!bound || busy} onClick={() => {
+                <MenuItem disabled={!bound || busy} onSelect={() => {
                   closeMenu();
                   if (state?.bindingId == null) return;
                   releaseAll();
                   void actDevicePane(tabId, { action: "unbind", bindingId: state.bindingId });
-                }} />
-                <MenuRow glyph={<IconPower />} label="power off emulator" disabled={!bound || busy} onClick={() => {
+                }}>Disconnect</MenuItem>
+                <MenuItem glyph={<IconPower />} disabled={!bound || busy} onSelect={() => {
                   closeMenu();
                   if (state?.bindingId != null) setConfirmPowerOff({ bindingId: state.bindingId, avd: state.avd ?? state.serial ?? "" });
-                }} />
-              </div>}
+                }}>Power off emulator</MenuItem>
+              </Menu>}
             </div>
         </div>
         <div className={cn("flex min-w-0 border-t border-line px-1", narrow ? "flex-col items-stretch" : "items-center justify-between")} role="toolbar" aria-label="Android emulator — touches and keys go to the device">
@@ -512,12 +505,12 @@ export function DevicePane({ tabId, placement }: { tabId: string; placement: Dev
             {supportedPostures.length > 0 && <>
               <button type="button" aria-label={foldTarget === "open" ? "Unfold" : "Fold"}
                 disabled={controlsDisabled || !foldAvailable} onClick={() => { if (foldTarget !== null) setPosture(foldTarget); }}
-                className="flex min-h-11 min-w-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1 text-xs text-ink-dim hover:bg-hover focus-visible:outline focus-visible:outline-1 focus-visible:outline-line-strong disabled:opacity-50">
+                className="flex min-h-11 min-w-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1 text-xs text-ink-dim hover:bg-hover disabled:opacity-50">
                 <IconFold />{state?.posture != null && POSTURE_LABEL[state.posture]}
               </button>
               <select aria-label="Device posture" value={state?.posture ?? ""} disabled={controlsDisabled}
                 onChange={(event) => setPosture(event.target.value as EmulatorPosture)}
-                className="min-h-11 w-0 min-w-11 flex-1 rounded-md border border-line bg-sunken px-1 text-xs text-ink focus-visible:outline focus-visible:outline-1 focus-visible:outline-line-strong">
+                className="min-h-11 w-0 min-w-11 flex-1 rounded-md border border-line bg-sunken px-1 text-xs text-ink">
                 {!supportedPostures.includes(state?.posture as EmulatorPosture) && <option value="" disabled>Device posture</option>}
                 {supportedPostures.map((posture) => <option key={posture} value={posture}>{POSTURE_LABEL[posture]}</option>)}
               </select>
@@ -527,12 +520,12 @@ export function DevicePane({ tabId, placement }: { tabId: string; placement: Dev
       </header>
       {state?.actionError && <div role="alert" className="flex shrink-0 flex-wrap items-center gap-x-3 border-b border-line bg-sunken px-3 py-2 text-xs">
         <p className="min-w-0 flex-1 basis-full break-words text-rose">{state.actionError}</p>
-        <Button onClick={() => void refresh()} disabled={instanceDown || busy} className="min-h-11">refresh emulators</Button>
-        <Button onClick={() => setPickerOpen(true)} disabled={instanceDown || !available || busy} className="min-h-11">choose an emulator</Button>
+        <Button onClick={() => void refresh()} disabled={instanceDown || busy} className="min-h-11">Refresh emulators</Button>
+        <Button onClick={() => setPickerOpen(true)} disabled={instanceDown || !available || busy} className="min-h-11">Choose an emulator</Button>
       </div>}
       <div ref={hostRef} tabIndex={0} role="group" aria-label="Android emulator — touches and keys go to the device"
         onFocus={(event) => { if (event.target === event.currentTarget) proxyRef.current?.focus({ preventScroll: true }); }}
-        className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-void outline-none focus-within:ring-1 focus-within:ring-inset focus-within:ring-line-strong">
+        className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-void outline-none focus-within:ring-1 focus-within:ring-inset focus-within:ring-ink-mid">
         <canvas ref={canvasRef} style={{ ...canvasSize, visibility: showFrame ? "visible" : "hidden" }} className={cn("block touch-none", live ? "cursor-default" : "cursor-not-allowed")}
           onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerEnd} onPointerCancel={onPointerEnd} onContextMenu={(event) => event.preventDefault()} />
         <input ref={proxyRef} type="text" aria-hidden tabIndex={-1} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false}
@@ -540,9 +533,9 @@ export function DevicePane({ tabId, placement }: { tabId: string; placement: Dev
           onBlur={releaseAll} onPaste={(event) => { event.preventDefault(); if (live) sendText(event.clipboardData.getData("text")); }}
           onCompositionStart={() => { composition.current = live ? currentInputIdentity() : null; }} onCompositionEnd={onCompositionEnd} />
         {(instanceDown || status !== null) && <div role="status" className="absolute inset-x-4 top-1/2 flex -translate-y-1/2 flex-col items-center gap-3 text-center text-xs leading-relaxed text-ink-dim">
-          <p>{instanceDown ? "showing the last frame while the instance is unreachable" : status}</p>
-          {available && !instanceDown && phase === "unbound" && <Button onClick={() => setPickerOpen(true)} className="min-h-11">choose an emulator</Button>}
-          {!instanceDown && phase === "error" && <Button onClick={() => void refresh()} disabled={busy} className="min-h-11">refresh emulators</Button>}
+          <p>{instanceDown ? "Showing the last frame while the instance is unreachable" : status}</p>
+          {available && !instanceDown && phase === "unbound" && <Button onClick={() => setPickerOpen(true)} className="min-h-11">Choose an emulator</Button>}
+          {!instanceDown && phase === "error" && <Button onClick={() => void refresh()} disabled={busy} className="min-h-11">Refresh emulators</Button>}
         </div>}
       </div>
       {pickerOpen && <DevicePicker inventory={inventory} state={state} ownerName={ownerName} disabled={instanceDown || !available}

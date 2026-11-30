@@ -126,17 +126,17 @@ describe("ToolCard View raw output (issue #1236)", () => {
 
   it("offers the action when an omp 19 result names a spill", () => {
     const { el, root } = renderWithTab(tool({ name: "bash", resultText: "preview", spillRef: { id: 0, sample: false } }));
-    expect(el.textContent).toContain("view raw output");
+    expect(el.textContent).toContain("View raw output");
     act(() => root.unmount());
   });
 
   it("keeps today's card shape below the harness gate and without a tab", () => {
     setHarness("18.22.2");
     const gated = renderWithTab(tool({ name: "bash", resultText: "preview", spillRef: { id: 0, sample: false } }));
-    expect(gated.el.textContent).not.toContain("view raw output");
+    expect(gated.el.textContent).not.toContain("View raw output");
     act(() => gated.root.unmount());
     const noTab = renderCard(tool({ name: "bash", resultText: "preview", spillRef: { id: 0, sample: false } }));
-    expect(noTab.el.textContent).not.toContain("view raw output");
+    expect(noTab.el.textContent).not.toContain("View raw output");
     act(() => noTab.root.unmount());
   });
 
@@ -146,13 +146,13 @@ describe("ToolCard View raw output (issue #1236)", () => {
       resultText: "preview",
       toolTruncation: { truncation: { direction: "middle", truncatedBy: "middle", elidedBytes: 10 } },
     }));
-    expect(el.textContent).not.toContain("view raw output");
+    expect(el.textContent).not.toContain("View raw output");
     act(() => root.unmount());
   });
 
   it("opens a read-only viewer naming the spill reference and carries the text", async () => {
     const { el, root } = renderWithTab(tool({ name: "bash", resultText: "preview", spillRef: { id: 7, sample: false } }));
-    const action = [...el.querySelectorAll("button")].find((b) => b.textContent === "view raw output")!;
+    const action = [...el.querySelectorAll("button")].find((b) => b.textContent === "View raw output")!;
     await act(async () => {
       action.click();
     });
@@ -331,7 +331,7 @@ describe("ToolCard search args", () => {
     expect(chip).toBeDefined();
     // Full pattern survives in the DOM (selectable) and in the hover title.
     expect(chip!.querySelector(".truncate")?.textContent).toBe(pattern);
-    expect(chip!.getAttribute("title")).toBe(pattern);
+    expect(chip!.getAttribute("data-tip")).toBe(pattern);
     act(() => root.unmount());
   });
 });
@@ -487,7 +487,7 @@ describe("tool result images (issue #520)", () => {
     const imgs = [...el.querySelectorAll("img")];
     expect(imgs).toHaveLength(1);
     expect(imgs[0]?.getAttribute("src")).toBe("data:image/png;base64,AAAB");
-    expect(imgs[0]?.getAttribute("alt")).toBe("tool result image 1");
+    expect(imgs[0]?.getAttribute("alt")).toBe("Tool result image 1");
     act(() => root.unmount());
   });
 
@@ -622,13 +622,13 @@ describe("generate_image captions (issue #672)", () => {
 
 describe("ToolCard edit rejection reason (issue #953)", () => {
   const reasonChip = (el: HTMLElement) =>
-    el.querySelector<HTMLElement>('span[title^="Why omp refused this edit"]');
+    el.querySelector<HTMLElement>('span[data-tip^="Why omp refused this edit"]');
 
   it("labels a failed edit with omp's reason, humanizing an unknown kind", () => {
     for (const [kind, label] of [["stale_tag", "stale tag"], ["future_kind", "future kind"]] as const) {
       const { el, root } = renderCard(tool({ name: "edit", status: "error", errorKind: kind, resultText: "rejected" }));
       expect(reasonChip(el)?.textContent).toBe(label);
-      expect(reasonChip(el)?.getAttribute("title")).toBe(`Why omp refused this edit: ${kind}`);
+      expect(reasonChip(el)?.getAttribute("data-tip")).toBe(`Why omp refused this edit: ${kind}`);
       act(() => root.unmount());
     }
   });
@@ -661,7 +661,7 @@ describe("ToolCard task files (issue #975)", () => {
     expect(text).toContain("task file");
     expect(text).toContain("Pine");
     expect(el.querySelector('[title="/tmp/briefs/pine.md"]')).not.toBeNull();
-    const hash = el.querySelector<HTMLElement>(`[title$="${sha}"]`);
+    const hash = el.querySelector<HTMLElement>(`[data-tip$="${sha}"]`);
     expect(hash?.textContent).toBe(`sha256 ${sha.slice(0, 12)}`);
     act(() => root.unmount());
   });
@@ -944,7 +944,7 @@ describe("ToolCard web-search provider failures", () => {
     const expected = `Exa — ${reason} (status 429)`;
     const header = el.querySelector("button")!;
     expect(header.querySelector("svg.text-signal")).not.toBeNull();
-    expect(header.textContent).not.toContain("error");
+    expect(header.textContent).not.toContain("Error");
     expect(el.querySelector("pre")).toBeNull();
     expect(el.textContent).toContain(expected);
     const chip = [...el.querySelectorAll("span.text-rose")].find((span) => span.textContent === expected)!;
@@ -954,11 +954,11 @@ describe("ToolCard web-search provider failures", () => {
     expect(chip.firstElementChild?.classList.contains("[overflow-wrap:anywhere]")).toBe(true);
 
     act(() => header.click());
-    expect(el.textContent).toContain("show output · 13 lines");
+    expect(el.textContent).toContain("Show output · 13 lines");
     expect(el.querySelector("pre")).toBeNull();
     expect(el.textContent).toContain(expected);
     act(() => header.click());
-    expect(el.textContent).not.toContain("show output");
+    expect(el.textContent).not.toContain("Show output");
     expect(el.textContent).toContain(expected);
     act(() => root.unmount());
   });
@@ -974,7 +974,7 @@ describe("ToolCard web-search provider failures", () => {
       ],
     }));
     const header = el.querySelector("button")!;
-    expect(header.textContent).toContain("error");
+    expect(header.textContent).toContain("Error");
     expect(header.querySelector("svg.text-signal")).toBeNull();
     expect(el.textContent).toContain("Exa — rate limited (status 429)");
     expect(el.textContent).toContain("Brave — credential missing");
@@ -1075,8 +1075,8 @@ describe("ToolCard ask answers (issue #1203)", () => {
     );
     const text = el.textContent ?? "";
     expect(text).toContain("SQLite: one file, no service");
-    expect(text).toContain("timed out");
-    expect(text).toContain("auto-selected after timeout — not a user choice");
+    expect(text).toContain("Timed out");
+    expect(text).toContain("Auto-selected after timeout — not a user choice");
     act(() => root.unmount());
   });
 

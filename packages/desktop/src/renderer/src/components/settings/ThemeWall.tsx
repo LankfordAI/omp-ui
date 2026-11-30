@@ -25,7 +25,7 @@ import { resolveTheme, storedThemes, THEMES, type Theme } from "../../lib/themes
 import { useDismissal } from "../../lib/use-dismissal";
 import { useRepositoryBackdrops } from "../../lib/use-repository-backdrops";
 import { useStore } from "../../store";
-import { Button, Chevron, ChoiceCapsule, Chip, Empty, Panel, Switch } from "../ui";
+import { Button, Chevron, ChoiceCapsule, Chip, Empty, Menu, MenuItem, Panel, Switch } from "../ui";
 import { FIELD, Row } from "./rows";
 import { GateFailures } from "./ThemeEditor";
 import { ThemePreviewOverlay } from "./ThemePreviewOverlay";
@@ -67,9 +67,6 @@ const NO_REPOSITORIES: readonly string[] = [];
 const PAGE = 24;
 /** Placeholder hash for a previewed repository backdrop: the specimen reads the passed asset, not the hash. */
 const PREVIEW_HASH = "0".repeat(64);
-
-const MENU_ROW =
-  "block w-full rounded-md px-2.5 py-1.5 text-left text-sm text-ink-mid transition-colors duration-150 hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink focus-visible:outline-none disabled:pointer-events-none disabled:text-ink-faint";
 
 function localCard(theme: Theme, source: ThemeSource | null): WallCard {
   return {
@@ -229,7 +226,7 @@ function RepositoryManager({ onBrowse }: { onBrowse: (repository: string) => voi
               className={cn("flex items-center gap-2 text-sm", officialThemes ? "text-ink-mid" : "text-ink-faint")}
             >
               <span className="min-w-0 flex-1 truncate font-mono">{OFFICIAL_THEME_REPOSITORY}</span>
-              <Chip>official</Chip>
+              <Chip>Official</Chip>
               <Button
                 variant="ghost"
                 disabled={!officialThemes}
@@ -484,7 +481,7 @@ export function ThemeWall(props: {
   const repoStatus = (card: WallCard): ReactNode => {
     switch (card.repoState) {
       case "installed":
-        return <Chip>installed</Chip>;
+        return <Chip>Installed</Chip>;
       case "update":
         return updateButton(card);
       case "fails":
@@ -611,7 +608,7 @@ export function ThemeWall(props: {
   };
 
   const schemeChip = (card: WallCard): ReactNode => (
-    <Chip>{card.theme.dark ? "dark" : "light"}</Chip>
+    <Chip>{card.theme.dark ? "Dark" : "Light"}</Chip>
   );
   // Listing cards carry no kind: the group heading names the repository, and
   // an uninstalled entry's placeholder id would read as "custom".
@@ -662,10 +659,10 @@ export function ThemeWall(props: {
             {card.backdropKind !== null && (
               <Chip>
                 {card.backdropKind === "video"
-                  ? "video backdrop"
+                  ? "Video backdrop"
                   : card.backdropKind === "scene"
-                    ? "animated backdrop"
-                    : "backdrop"}
+                    ? "Animated backdrop"
+                    : "Backdrop"}
               </Chip>
             )}
             {card.meta.tags.map((tag) => (
@@ -673,8 +670,8 @@ export function ThemeWall(props: {
                 {tag}
               </Chip>
             ))}
-            {card.repoState === "install" && <Chip>not installed</Chip>}
-            {card.repoState === "update" && <Chip>update available</Chip>}
+            {card.repoState === "install" && <Chip>Not installed</Chip>}
+            {card.repoState === "update" && <Chip>Update available</Chip>}
             {card.repoState === "fails" && (
               <Chip tone="rose">
                 {`Fails ${String(card.failures.length)} colour checks; cannot be installed.`}
@@ -843,20 +840,16 @@ export function ThemeWall(props: {
       : repositories;
 
   const labelOf = (id: string): string => resolveTheme(id, sources).label;
-  const newItem = (label: string, run: () => void, autoFocus = false): ReactNode => (
-    <button
-      type="button"
-      role="menuitem"
-      autoFocus={autoFocus}
+  const newItem = (label: string, run: () => void): ReactNode => (
+    <MenuItem
       disabled={props.busy}
-      className={MENU_ROW}
-      onClick={() => {
+      onSelect={() => {
         setMenuOpen(false);
         run();
       }}
     >
       {label}
-    </button>
+    </MenuItem>
   );
 
   return (
@@ -956,13 +949,13 @@ export function ThemeWall(props: {
               <Chevron open={menuOpen} />
             </Button>
             {menuOpen && (
-              <div ref={menuRef} role="menu" className="absolute right-0 top-full z-20 mt-1">
+              <Menu ref={menuRef} className="absolute right-0 top-full z-20 mt-1">
                 <Panel className="edge-lit animate-rise w-max p-1">
-                  {newItem("New theme", props.onNewTheme, true)}
+                  {newItem("New theme", props.onNewTheme)}
                   {newItem("Import theme file…", props.onImportFile)}
                   {newItem("Import VS Code theme…", props.onImportVsCode)}
                 </Panel>
-              </div>
+              </Menu>
             )}
           </div>
         </div>

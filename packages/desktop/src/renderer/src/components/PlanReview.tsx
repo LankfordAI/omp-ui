@@ -72,10 +72,10 @@ const CONTEXTS: ReadonlyArray<{
   label: string;
   hint: string;
 }> = [
-  { id: "existing", label: "this session", hint: "implement in the same chat" },
-  { id: "compacted", label: "this session, compacted", hint: "compact context, then implement here" },
-  { id: "fresh", label: "fresh session", hint: "a new chat seeded with the plan" },
-  { id: "worktree", label: "worktree session", hint: "a new chat in a dedicated checkout and branch" },
+  { id: "existing", label: "This session", hint: "Implement in the same chat" },
+  { id: "compacted", label: "This session, compacted", hint: "Compact context, then implement here" },
+  { id: "fresh", label: "Fresh session", hint: "A new chat seeded with the plan" },
+  { id: "worktree", label: "Worktree session", hint: "A new chat in a dedicated checkout and branch" },
 ];
 
 /** Stable empty array so the selector doesn't resubscribe on every store tick. */
@@ -164,7 +164,7 @@ function ExecutePlanButton({
       disabled={disabled}
       onClick={onExecute}
     >
-      {checkingOut ? "switching branch…" : `execute in ${contextLabel}`}
+      {checkingOut ? "Switching branch…" : `Execute in ${contextLabel.toLowerCase()}`}
     </Button>
   );
 }
@@ -623,7 +623,7 @@ export function PlanReview({
   };
   const councilButton = councilMembers !== null && (
     <Button title={`Send this plan to your ${councilMembers}-model council for a read-only review. The planner then revises it if they report blockers or major issues, and proposes it again. Your change notes go with it.`} onClick={() => void sendToCouncil()}>
-      council review
+      Council review
     </Button>
   );
   // Close (X) / "not now": defer without answering the gate with notes the
@@ -727,8 +727,8 @@ export function PlanReview({
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            {planText && (!compact || compactStep === "review") && <CopyButton text={planText} label="copy plan" />}
-            <IconButton label="leave plan pending" onClick={dismiss}>
+            {planText && (!compact || compactStep === "review") && <CopyButton text={planText} label="Copy plan" />}
+            <IconButton label="Leave plan pending" onClick={dismiss}>
               <IconClose />
             </IconButton>
           </div>
@@ -783,7 +783,7 @@ export function PlanReview({
               // the scroll container and just hands it the leftover height.
               planIsHtml ? "flex flex-col overflow-hidden" : "overflow-y-auto",
             )}
-            aria-label="proposed plan"
+            aria-label="Proposed plan"
           >
             {(!compact || compactStep === "review") && (
               <div
@@ -795,7 +795,7 @@ export function PlanReview({
                   <PreparedPlanView
                     prepared={prepared}
                     source={planText ?? planHtml ?? ""}
-                    title="proposed plan"
+                    title="Proposed plan"
                     className="min-h-0 flex-1"
                     onFrame={onPlanFrame}
                   />
@@ -816,23 +816,23 @@ export function PlanReview({
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <span className="text-xs text-ink-faint">Enter to refine · Shift+Enter for a line break</span>
-                  <AttachmentButton disabled={false} label="attach files" onClick={() => filePicker.current?.click()} />
+                  <AttachmentButton disabled={false} label="Attach files" onClick={() => filePicker.current?.click()} />
                 </div>
               </div>
-              <div className="mt-2 rounded-lg border border-line bg-raised focus-within:border-line-strong">
+              <div className="mt-2 rounded-lg border border-line bg-raised focus-within:border-ink-mid">
                 {images.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-2 pt-2 pb-1.5">
                     {images.map((image, i) => (
                       <span key={i} className="group/att relative">
                         <img
                           src={`data:${image.mimeType};base64,${image.data}`}
-                          alt={`change note ${i + 1}`}
+                          alt={`Change note ${i + 1}`}
                           title={image.mimeType}
                           className="size-12 rounded border border-line-strong bg-sunken object-cover"
                         />
                         <span className="absolute -right-1 -top-1 opacity-0 transition-opacity group-hover/att:opacity-100 focus-within:opacity-100">
                           <IconButton
-                            label={`remove change note ${i + 1}`}
+                            label={`Remove change note ${i + 1}`}
                             tone="rose"
                             onClick={() => dropImage(i)}
                             className="size-4 rounded-full border border-line-strong bg-overlay"
@@ -855,7 +855,7 @@ export function PlanReview({
                       <Chip key={i} tone="iris" mono truncate title={document.path ?? document.mimeType}>
                         <span className="min-w-0 truncate">{document.name}</span>
                         <IconButton
-                          label={`remove document ${i + 1}`}
+                          label={`Remove document ${i + 1}`}
                           tone="rose"
                           onClick={() => dropDocument(i)}
                           className="size-4 rounded-full border border-line-strong bg-overlay"
@@ -886,7 +886,7 @@ export function PlanReview({
                   onChange={(e) => setChanges(e.target.value)}
                   onKeyDown={onKeyDown}
                   onPaste={(e) => void onPaste(e)}
-                  className="block w-full resize-none bg-transparent px-3 py-2.5 text-sm leading-relaxed text-ink placeholder:text-ink-faint focus:outline-none"
+                  className="block w-full resize-none bg-transparent px-3 py-2.5 text-sm leading-relaxed text-ink placeholder:text-ink-faint"
                 />
                 <input
                   ref={filePicker}
@@ -906,7 +906,7 @@ export function PlanReview({
           )}
 
           {(!compact || compactStep === "setup") && (
-          <aside className="plan-review-setup min-h-0 overflow-y-auto border-l border-line bg-sunken/70 px-4 py-4" aria-label="implementation setup">
+          <aside className="plan-review-setup min-h-0 overflow-y-auto border-l border-line bg-sunken/70 px-4 py-4" aria-label="Implementation setup">
             <div className="mb-4">
               <Label>implementation setup</Label>
               <p className="mt-1 text-xs leading-relaxed text-ink-dim">Choose the context and working tree the implementer receives.</p>
@@ -925,7 +925,7 @@ export function PlanReview({
                       disabled={option.id === "worktree" && !branch.isRepo}
                       title={
                         option.id === "worktree" && !branch.isRepo
-                          ? "the project isn't a git repo"
+                          ? "The project isn't a git repo"
                           : undefined
                       }
                       onClick={() => {
@@ -958,9 +958,9 @@ export function PlanReview({
                         <span className="block text-xs font-medium text-ink">{option.label}</span>
                         <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
                           {option.id === "fresh" && sourceWorktree !== null
-                            ? "a new chat seeded with the plan, in this session's worktree"
+                            ? "A new chat seeded with the plan, in this session's worktree"
                             : option.id === "worktree" && sourceWorktree !== null
-                              ? "this session's worktree, or a new checkout and branch"
+                              ? "This session's worktree, or a new checkout and branch"
                               : option.hint}
                         </span>
                       </span>
@@ -974,12 +974,12 @@ export function PlanReview({
               <legend className="text-xs font-medium text-ink">Model</legend>
               <p className="mt-1 text-xs leading-relaxed text-ink-faint">Staged for the session that receives the implementation — nothing changes until execute.</p>
 
-              <span className="mt-3 block text-xs text-ink-faint">model</span>
+              <span className="mt-3 block text-xs text-ink-faint">Model</span>
               {availableModels.length === 0 ? (
                 <button
                   type="button"
                   disabled
-                  title="no models available"
+                  title="No models available"
                   className="mt-1 flex w-full items-center justify-between gap-2 rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink hover:border-line-strong"
                 >
                   {stagedModel === null ? "session default" : stagedModel.name || stagedModel.id}
@@ -989,7 +989,7 @@ export function PlanReview({
                   type="button"
                   title={
                     stagedModel === null
-                      ? "the session keeps its current model"
+                      ? "The session keeps its current model"
                       : `${stagedModel.provider}/${stagedModel.id}`
                   }
                   onClick={() => setPickingModel(true)}
@@ -1001,15 +1001,15 @@ export function PlanReview({
 
               {mainEfforts.length > 0 && (
                 <>
-                  <span className="mt-3 block text-xs text-ink-faint">thinking</span>
+                  <span className="mt-3 block text-xs text-ink-faint">Thinking</span>
                   <span ref={mainLevelAnchor} className="relative flex">
                     <button
                       type="button"
-                      title="the session's thinking level for the implementation"
+                      title="The session's thinking level for the implementation"
                       onClick={() => setLevelMenu((m) => (m === "main" ? null : "main"))}
                       className="mt-1 flex w-full items-center justify-between gap-2 rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink hover:border-line-strong"
                     >
-                      {stagedThinking ?? "think —"}
+                      {stagedThinking ?? "Think —"}
                     </button>
                     {levelMenu === "main" && (
                       <div className="animate-rise edge-lit absolute left-0 top-full z-20 mt-1 flex w-32 flex-col rounded-md border border-line-strong bg-overlay p-1">
@@ -1060,7 +1060,7 @@ export function PlanReview({
                   <span className="block text-xs font-medium text-ink">Advisor</span>
                   <span className="mt-0.5 block text-xs leading-snug text-ink-faint">A change restarts a same-session implementation at execute time.</span>
                 </div>
-                <Switch on={stagedAdvisor} onChange={setStagedAdvisor} label="advisor for the implementation" />
+                <Switch on={stagedAdvisor} onChange={setStagedAdvisor} label="Advisor for the implementation" />
               </div>
 
               {/* Gated provenance stays visible with the advisor off — worded
@@ -1081,7 +1081,7 @@ export function PlanReview({
 
               {stagedAdvisor && (
                 <>
-                  <span className="mt-3 block text-xs text-ink-faint">advisor model</span>
+                  <span className="mt-3 block text-xs text-ink-faint">Advisor model</span>
                   <button
                     type="button"
                     disabled={gatedAdvisor || availableModels.length === 0}
@@ -1089,7 +1089,7 @@ export function PlanReview({
                       gatedAdvisor
                         ? `${"Dev/test advisor override"}: ${effectiveAdvisor}`
                         : availableModels.length === 0
-                          ? "no models available"
+                          ? "No models available"
                           : (effectiveAdvisor ?? "omp's modelRoles.advisor")
                     }
                     onClick={() => {
@@ -1107,7 +1107,7 @@ export function PlanReview({
 
               {stagedAdvisor && gatedAdvisor && advisorSplit !== null && advisorSplit.level !== undefined && (
                 <>
-                  <span className="mt-3 block text-xs text-ink-faint">advisor thinking</span>
+                  <span className="mt-3 block text-xs text-ink-faint">Advisor thinking</span>
                   <span ref={advisorLevelAnchor} className="relative flex">
                     <button
                       type="button"
@@ -1123,15 +1123,15 @@ export function PlanReview({
 
               {stagedAdvisor && !gatedAdvisor && advisorSplit !== null && advisorEfforts.length > 0 && (
                 <>
-                  <span className="mt-3 block text-xs text-ink-faint">advisor thinking</span>
+                  <span className="mt-3 block text-xs text-ink-faint">Advisor thinking</span>
                   <span ref={advisorLevelAnchor} className="relative flex">
                     <button
                       type="button"
-                      title="the advisor's thinking level for the implementation"
+                      title="The advisor's thinking level for the implementation"
                       onClick={() => setLevelMenu((m) => (m === "advisor" ? null : "advisor"))}
                       className="mt-1 flex w-full items-center justify-between gap-2 rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink hover:border-line-strong"
                     >
-                      {advisorSplit?.level ?? "think —"}
+                      {advisorSplit?.level ?? "Think —"}
                     </button>
                     {levelMenu === "advisor" && (
                       <div className="animate-rise edge-lit absolute left-0 top-full z-20 mt-1 flex w-32 flex-col rounded-md border border-line-strong bg-overlay p-1">
@@ -1146,9 +1146,9 @@ export function PlanReview({
                               setStagedAdvisorModel(advisorSplit!.model);
                             }}
                             className="rounded px-1.5 py-0.5 text-left text-xs text-ink-faint hover:bg-hover"
-                            title="return to omp's default thinking level for this model"
+                            title="Return to omp's default thinking level for this model"
                           >
-                            default —
+                            Default —
                           </button>
                         )}
                         {advisorEfforts.map((effort) => (
@@ -1278,7 +1278,7 @@ export function PlanReview({
                     disabled={goalOff || goalBusy}
                     title={goalOff ? "Off in omp's goal.enabled setting — omp would refuse it." : goalBusy ? "This session already has a goal — drop it before running one." : undefined}
                     onChange={(armed) => setSwitch("goal", armed)}
-                    label="run the implementation as a goal"
+                    label="Run the implementation as a goal"
                   />
                 </div>
               </div>
@@ -1293,7 +1293,7 @@ export function PlanReview({
                 <Switch
                   on={addressAdvisor}
                   onChange={setAddressAdvisor}
-                  label="address advisor concerns in the implementation prompt"
+                  label="Address advisor concerns in the implementation prompt"
                 />
               </div>
             )}
@@ -1319,29 +1319,29 @@ export function PlanReview({
               {compactStep === "review" ? (
                 <>
                   <Button title="Leave the plan pending — the agent stays paused until you answer here" variant="ghost" onClick={dismiss}>
-                    not now
+                    Not now
                   </Button>
                   <Button
                     title="Decline this plan — the planner's turn ends without executing or revising it; the file stays on disk"
                     variant="ghost"
                     onClick={() => void dismissPlanReview(tabId)}
                   >
-                    dismiss
+                    Dismiss
                   </Button>
-                  <Button onClick={() => setCompactStep("refine")}>refine</Button>
+                  <Button onClick={() => setCompactStep("refine")}>Refine</Button>
                   <Button variant="solid" tone="signal" onClick={() => setCompactStep("setup")}>
-                    execute…
+                    Execute…
                   </Button>
                 </>
               ) : compactStep === "refine" ? (
                 <>
-                  <Button variant="ghost" onClick={() => setCompactStep("review")}>back to plan</Button>
+                  <Button variant="ghost" onClick={() => setCompactStep("review")}>Back to plan</Button>
                   {councilButton}
-                  <Button variant="solid" tone="signal" onClick={() => void refine()}>send changes</Button>
+                  <Button variant="solid" tone="signal" onClick={() => void refine()}>Send changes</Button>
                 </>
               ) : (
                 <>
-                  <Button variant="ghost" onClick={() => setCompactStep("review")}>back to plan</Button>
+                  <Button variant="ghost" onClick={() => setCompactStep("review")}>Back to plan</Button>
                   <ExecutePlanButton
                     contextLabel={contextLabel}
                     checkingOut={branch.checkingOut}
@@ -1365,16 +1365,16 @@ export function PlanReview({
             />
 
             <div className="flex shrink-0 items-center gap-2">
-              <Button title="Leave the plan pending — the agent stays paused until you answer here" variant="ghost" onClick={dismiss}>not now</Button>
+              <Button title="Leave the plan pending — the agent stays paused until you answer here" variant="ghost" onClick={dismiss}>Not now</Button>
               <Button
                 title="Decline this plan — the planner's turn ends without executing or revising it; the file stays on disk"
                 variant="ghost"
                 onClick={() => void dismissPlanReview(tabId)}
               >
-                dismiss
+                Dismiss
               </Button>
               {councilButton}
-              <Button onClick={() => void refine()}>refine</Button>
+              <Button onClick={() => void refine()}>Refine</Button>
               <ExecutePlanButton
                 contextLabel={contextLabel}
                 checkingOut={branch.checkingOut}

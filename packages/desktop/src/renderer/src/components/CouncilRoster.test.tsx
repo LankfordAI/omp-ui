@@ -166,7 +166,7 @@ describe("CouncilRosterEditor", () => {
     await act(async () => btn("Add member").click());
     expect(inputs("Member").length).toBe(3);
     expect(btn("Add member").disabled).toBe(true);
-    expect(btn("Add member").title).toBe("A council has at most three members.");
+    expect(btn("Add member").dataset.tip).toBe("A council has at most three members.");
   });
 
   it("reads omp's chat catalog once for a local project and picks from it", async () => {

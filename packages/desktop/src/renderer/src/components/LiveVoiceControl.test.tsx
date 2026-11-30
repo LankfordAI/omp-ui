@@ -73,7 +73,7 @@ describe("LiveVoiceControl (issue #778)", () => {
     // it names the voice toggle, not a session state).
     expect(host.textContent).toContain("Voice");
     expect(document.querySelector("button")).not.toBeNull();
-    act(() => button("start live voice")!.click());
+    act(() => button("Start live voice")!.click());
     expect(startLiveVoice).toHaveBeenCalledWith(TAB);
     expect(stopLiveVoice).not.toHaveBeenCalled();
   });
@@ -81,8 +81,8 @@ describe("LiveVoiceControl (issue #778)", () => {
   it("active renders the phase and a click on it stops", () => {
     seed({ phase: "listening", levels: null, turns: [], ended: false, error: null, connectionId: null });
     const host = render();
-    expect(host.textContent).toContain("listening");
-    act(() => button("stop live voice")!.click());
+    expect(host.textContent).toContain("Listening");
+    act(() => button("Stop live voice")!.click());
     expect(stopLiveVoice).toHaveBeenCalledWith(TAB);
     expect(startLiveVoice).not.toHaveBeenCalled();
   });
@@ -90,7 +90,7 @@ describe("LiveVoiceControl (issue #778)", () => {
   it("pointer down on the talk button talks and pointer up releases", () => {
     seed(LISTENING);
     render();
-    const talk = button("hold to talk")!;
+    const talk = button("Hold to talk")!;
     pointer(talk, "pointerdown");
     expect(setLiveTalking).toHaveBeenLastCalledWith(TAB, true);
     pointer(talk, "pointerup");
@@ -100,7 +100,7 @@ describe("LiveVoiceControl (issue #778)", () => {
   it("Space keydown talks and keyup releases", () => {
     seed(LISTENING);
     render();
-    const talk = button("hold to talk")!;
+    const talk = button("Hold to talk")!;
     key(talk, "keydown", " ");
     expect(setLiveTalking).toHaveBeenLastCalledWith(TAB, true);
     key(talk, "keyup", " ");
@@ -111,22 +111,22 @@ describe("LiveVoiceControl (issue #778)", () => {
   it("aria-pressed follows the talking badge", () => {
     seed(LISTENING);
     render();
-    expect(button("hold to talk")!.getAttribute("aria-pressed")).toBe("false");
+    expect(button("Hold to talk")!.getAttribute("aria-pressed")).toBe("false");
     act(() => useStore.setState({ liveVoice: { [TAB]: { armed: true, parked: false, pending: false, talking: true } } }));
-    expect(button("hold to talk")!.getAttribute("aria-pressed")).toBe("true");
+    expect(button("Hold to talk")!.getAttribute("aria-pressed")).toBe("true");
   });
 
   it("a muted, quiet, idle call renders hold R to talk", () => {
     seed({ phase: "muted", levels: { input: 0, output: 0 }, turns: [], ended: false, error: null, connectionId: null });
     const host = render();
-    expect(host.textContent).toContain("hold R to talk");
+    expect(host.textContent).toContain("Hold R to talk");
   });
 
   it("keeps accessible stop and talk controls available across level updates", () => {
     seed({ phase: "speaking", levels: { input: 0.5, output: 0.2 }, turns: [], ended: false, error: null, connectionId: null });
     render();
-    expect(button("stop live voice")?.disabled).toBe(false);
-    expect(button("hold to talk")?.disabled).toBe(false);
+    expect(button("Stop live voice")?.disabled).toBe(false);
+    expect(button("Hold to talk")?.disabled).toBe(false);
     act(() => useStore.setState({
       rpc: {
         [TAB]: rpcTabState({
@@ -134,8 +134,8 @@ describe("LiveVoiceControl (issue #778)", () => {
         }),
       },
     }));
-    expect(button("stop live voice")?.disabled).toBe(false);
-    expect(button("hold to talk")?.disabled).toBe(false);
+    expect(button("Stop live voice")?.disabled).toBe(false);
+    expect(button("Hold to talk")?.disabled).toBe(false);
   });
 
   it("a session error shows in the idle capsule and starts remain available", () => {
@@ -144,14 +144,14 @@ describe("LiveVoiceControl (issue #778)", () => {
     // The pill word comes from the catalog (round-2 vocabulary:
     // it names the voice toggle, not a session state).
     expect(host.textContent).toContain("Voice");
-    act(() => button("start live voice")!.click());
+    act(() => button("Start live voice")!.click());
     expect(startLiveVoice).toHaveBeenCalledWith(TAB);
   });
 
   it("the sheet row renders a switch labelled by state", () => {
     seed({ phase: "working", levels: null, turns: [], ended: false, error: null, connectionId: null });
     const host = render("sheet");
-    expect(host.textContent).toContain("working");
+    expect(host.textContent).toContain("Working");
     const switchButton = [...document.querySelectorAll("button")].find(
       (b) => b.getAttribute("role") === "switch" || b.textContent === "",
     );
@@ -178,7 +178,7 @@ describe("LiveVoiceControl (issue #778)", () => {
   it.each(["inline", "sheet"] as const)("blocks only a new start in %s layout", (layout) => {
     seed(null);
     render(layout, false, true);
-    const start = button("start live voice")!;
+    const start = button("Start live voice")!;
     expect(start.disabled).toBe(true);
     act(() => start.click());
     expect(startLiveVoice).not.toHaveBeenCalled();
@@ -187,13 +187,13 @@ describe("LiveVoiceControl (issue #778)", () => {
   it("allows talk and stop while preparation disables new starts", () => {
     seed(LISTENING);
     render(undefined, false, true);
-    const talk = button("hold to talk")!;
+    const talk = button("Hold to talk")!;
     expect(talk.disabled).toBe(false);
     pointer(talk, "pointerdown");
     expect(setLiveTalking).toHaveBeenLastCalledWith(TAB, true);
     pointer(talk, "pointerup");
     expect(setLiveTalking).toHaveBeenLastCalledWith(TAB, false);
-    act(() => button("stop live voice")!.click());
+    act(() => button("Stop live voice")!.click());
     expect(stopLiveVoice).toHaveBeenCalledWith(TAB);
     expect(startLiveVoice).not.toHaveBeenCalled();
   });
@@ -202,7 +202,7 @@ describe("LiveVoiceControl (issue #778)", () => {
     seed(null);
     useStore.setState({ liveVoice: { [TAB]: { armed: true, parked: true, pending: false, talking: false } } });
     render(layout, false, true);
-    const cancel = layout === "sheet" ? button("start live voice")! : button("stop live voice")!;
+    const cancel = layout === "sheet" ? button("Start live voice")! : button("Stop live voice")!;
     expect(cancel.disabled).toBe(false);
     act(() => cancel.click());
     expect(stopLiveVoice).toHaveBeenCalledWith(TAB);

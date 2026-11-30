@@ -102,14 +102,14 @@ export function ModelRolesSection({
                 typeof rolesRecord[role] === "string" ? (rolesRecord[role] as string) : ""
               }
               kind="text"
-              label={`model role ${role}`}
+              label={`Model role ${role}`}
               placeholder="model[:level] — blank = unset"
               disabled={pending}
               className="flex-1"
               onCommit={(raw) => commitRole(role, raw)}
             />
             <Button size="xs" disabled={pending} onClick={() => browse(role)}>
-              browse…
+              Browse…
             </Button>
           </div>
         ))}
@@ -124,13 +124,13 @@ export function ModelRolesSection({
         />
       </div>
       {paletteRole !== null && catalog.status === "loading" && (
-        <p className="mt-1.5 text-sm text-ink-faint">reading models…</p>
+        <p className="mt-1.5 text-sm text-ink-faint">Reading models…</p>
       )}
       {paletteRole !== null &&
         catalog.status === "loaded" &&
         !catalog.snapshot.discovered && (
           <p className="mt-1.5 text-xs text-ink-faint">
-            {`model list failed: ${catalog.snapshot.error ?? ""} — the field stays editable`}
+            {`Model list failed: ${catalog.snapshot.error ?? ""} — the field stays editable`}
           </p>
         )}
       {paletteRole !== null && catalog.status === "loaded" && catalog.snapshot.discovered && (

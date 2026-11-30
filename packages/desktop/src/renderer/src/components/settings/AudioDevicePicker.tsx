@@ -64,7 +64,7 @@ export function AudioDevicePicker({
         ))}
         {snapshot.error !== null && (
           <p className="text-xs text-ink-faint">
-            {`model discovery failed: ${snapshot.error}`}
+            {`Model discovery failed: ${snapshot.error}`}
           </p>
         )}
       </div>
@@ -125,7 +125,7 @@ export function AudioDevicePicker({
                       "flex w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors duration-150",
                       selected
                         ? "bg-hover text-ink"
-                        : "text-ink-mid hover:bg-hover/50 focus-visible:bg-hover/50 focus-visible:outline-none",
+                        : "text-ink-mid hover:bg-hover/50 focus-visible:bg-hover/50",
                     )}
                   >
                     <span className={cn("min-w-0 truncate text-xs", selected && "font-medium")}>

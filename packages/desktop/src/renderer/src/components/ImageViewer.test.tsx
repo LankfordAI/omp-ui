@@ -64,7 +64,7 @@ describe("ImageViewer", () => {
     act(() => openImageViewer([{ src: PNG, mimeType: "image/png", label: "attached image 1" }], 0));
     expect(dialog()).not.toBeNull();
     expect(img()?.getAttribute("src")).toBe(PNG);
-    expect(dialog()?.textContent).toContain("image 1 of 1");
+    expect(dialog()?.textContent).toContain("Image 1 of 1");
   });
 
   it("ignores an open with no images", async () => {
@@ -110,14 +110,14 @@ describe("ImageViewer", () => {
       { src: JPEG, mimeType: "image/jpeg", label: "2" },
     ];
     act(() => openImageViewer(images, 0));
-    const next = button("next image")!;
-    const prev = button("previous image")!;
+    const next = button("Next image")!;
+    const prev = button("Previous image")!;
     expect(prev.disabled).toBe(true);
     expect(img()?.getAttribute("src")).toBe(PNG);
 
     act(() => next.click());
     expect(img()?.getAttribute("src")).toBe(JPEG);
-    expect(dialog()?.textContent).toContain("image 2 of 2");
+    expect(dialog()?.textContent).toContain("Image 2 of 2");
     expect(next.disabled).toBe(true);
     expect(prev.disabled).toBe(false);
   });
@@ -154,7 +154,7 @@ describe("ImageViewer", () => {
     expect(dialog()?.textContent).toContain("1600");
     expect(dialog()?.textContent).toContain("1900");
 
-    act(() => button("actual size")!.click());
+    act(() => button("Actual size")!.click());
     const after = img()!;
     expect(after.className).not.toContain("object-contain");
     expect(after.className).toContain("cursor-zoom-out");
@@ -164,7 +164,7 @@ describe("ImageViewer", () => {
     await mount();
     act(() => openImageViewer([{ src: PNG, mimeType: "image/png", label: "x" }], 0));
     act(() => img()!.dispatchEvent(new Event("error")));
-    expect(dialog()?.textContent).toContain("this image could not be decoded");
+    expect(dialog()?.textContent).toContain("This image could not be decoded");
   });
 
   it("appends model and quality to the header once the image decodes (issue #672)", async () => {
@@ -210,7 +210,7 @@ describe("ImageViewer", () => {
   it("the close button closes it", async () => {
     await mount();
     act(() => openImageViewer([{ src: PNG, mimeType: "image/png", label: "x" }], 0));
-    act(() => button("close dialog")!.click());
+    act(() => button("Close dialog")!.click());
     expect(dialog()).toBeNull();
   });
 });

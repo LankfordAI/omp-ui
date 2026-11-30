@@ -196,14 +196,14 @@ function ModelRecoveryPicker({ tabId, failedModel }: { tabId: string; failedMode
         title={failedModel}
         onClick={probe}
       >
-        choose a model…
+        Choose a model…
       </Button>
       {open && catalog === null && (
         <p className="self-center font-mono text-xs text-ink-faint">…</p>
       )}
       {open && catalog !== null && !catalog.discovered && (
         <p className="self-center whitespace-pre-wrap text-xs text-rose">
-          {`the model probe failed: ${catalog.error ?? ""}`}
+          {`The model probe failed: ${catalog.error ?? ""}`}
         </p>
       )}
       {open && catalog !== null && catalog.discovered && (
@@ -679,7 +679,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
           <Sheet
             open={surface === "browser-pane"}
             placement="bottom"
-            label="browser pane"
+            label="Browser pane"
             onClose={() => closeBrowserPane(tabId)}
           >
             <div className="flex h-[70dvh] flex-col">
@@ -691,7 +691,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
           <Sheet
             open={surface === "device-pane"}
             placement="bottom"
-            label="device pane"
+            label="Device pane"
             onClose={() => closeDevicePane(tabId)}
           >
             <div className="flex h-[70dvh] flex-col">
@@ -703,7 +703,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
           <Sheet
             open={surface === "diff-pane"}
             placement="bottom"
-            label="diff pane"
+            label="Diff pane"
             onClose={() => closeDiffPane(tabId)}
           >
             <div className="flex h-[75dvh] flex-col">
@@ -715,7 +715,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
           <Sheet
             open={surface === "editor-pane"}
             placement="bottom"
-            label="editor pane"
+            label="Editor pane"
             onClose={() => closeEditorPane(tabId)}
           >
             <div className="flex h-[75dvh] flex-col">
@@ -742,8 +742,8 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                 sidebar already calls Settled. The exit chip stays — its
                 payload is the numeric exit code, real data. */}
             {!hibernated && (
-              <Chip tone="rose" mono title={`process exit code ${exitCode}`}>
-                {`exit ${exitCode}`}
+              <Chip tone="rose" mono title={`Process exit code ${exitCode}`}>
+                {`Exit ${exitCode}`}
               </Chip>
             )}
             {hibernated && (

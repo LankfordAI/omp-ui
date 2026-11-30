@@ -32,8 +32,8 @@ export interface SidebarRowLayout {
 
 export const DEFAULT_ROW_LAYOUT: SidebarRowLayout = {
   lanes: {
-    state: "bottom", exit: "bottom", time: "top", project: "top",
-    branch: "bottom", instance: "top", model: "bottom", thinking: "bottom",
+    state: "top", exit: "bottom", time: "top", project: "top",
+    branch: "hidden", instance: "top", model: "hidden", thinking: "hidden",
     pr: "middle", fork: "bottom", dispatch: "top",
   },
   display: { branch: "label", instance: "label" },
@@ -52,7 +52,7 @@ export const CHIP_LANES: Record<RowChipId, readonly RowLane[]> = {
   model:    ["bottom", "hidden"],
   thinking: ["bottom", "hidden"],
   fork:     ["bottom", "hidden"],
-  state:    ["bottom", "hidden"],
+  state:    ["top", "bottom", "hidden"],
   exit:     ["bottom", "hidden"],
 };
 

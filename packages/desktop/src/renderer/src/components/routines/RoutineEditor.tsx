@@ -750,7 +750,7 @@ export function RoutineEditor({
             placeholder="Untitled routine"
             aria-label="Name"
             onChange={(e) => set({ name: e.target.value })}
-            className="min-w-48 flex-1 rounded-md border border-transparent bg-transparent px-1.5 py-0.5 font-display text-lg font-semibold text-ink transition-colors placeholder:text-ink-faint hover:border-line focus:border-line-strong focus:bg-raised/70 focus:outline-none disabled:opacity-60"
+            className="min-w-48 flex-1 rounded-md border border-transparent bg-transparent px-1.5 py-0.5 font-display text-lg font-semibold text-ink transition-colors placeholder:text-ink-faint hover:border-line focus:border-ink-mid focus:bg-raised/70 disabled:opacity-60"
           />
           <div
             role="tablist"
@@ -1245,7 +1245,7 @@ export function RoutineEditor({
                             onClick={() => openSettings("providers")}
                             className="shrink-0 text-xs text-ink-faint underline decoration-dotted hover:text-ink-mid"
                           >
-                            provider keys
+                            Provider keys
                           </button>
                         )}
                       </div>
@@ -1285,15 +1285,15 @@ export function RoutineEditor({
                             onClick={() => set({ thinkingLevel: null })}
                             className="shrink-0 rounded px-1 py-0.5 text-[11px] text-ink-faint hover:bg-hover hover:text-ink"
                           >
-                            default
+                            Default
                           </button>
                         )}
                         <span aria-hidden className="shrink-0 text-xs text-ink-dim">
-                          auto
+                          Auto
                         </span>
                         <Switch
                           on={thinkingAuto}
-                          label="auto"
+                          label="Auto"
                           disabled={readOnly || busy === "save"}
                           onChange={(next) =>
                             set({
@@ -1317,7 +1317,7 @@ export function RoutineEditor({
                             onClick={() => set({ thinkingLevel: null })}
                             className="shrink-0 rounded px-1 py-0.5 text-[11px] text-ink-faint hover:bg-hover hover:text-ink"
                           >
-                            default
+                            Default
                           </button>
                         )}
                       </div>
@@ -1733,7 +1733,7 @@ export function RoutineEditor({
                           data-hook-test-output
                           className="max-h-40 overflow-auto rounded-lg border border-line bg-raised px-2.5 py-2 font-mono text-[11px] leading-relaxed text-ink-mid"
                         >
-                          {`exit: ${testResult.result.kind} (${testResult.result.exitCode ?? "—"})`}
+                          {`Exit: ${testResult.result.kind} (${testResult.result.exitCode ?? "—"})`}
                           {testResult.result.stdout !== "" ? `\n${testResult.result.stdout}` : ""}
                           {testResult.result.stderr !== "" ? `\n[stderr]\n${testResult.result.stderr}` : ""}
                         </pre>

@@ -139,7 +139,7 @@ export function SubagentControls({
     >
       <span ref={triggerRef}>
         <IconButton
-          label="steer"
+          label="Steer"
           disabled={!usable || busy}
           onClick={() => setSteerOpen((value) => !value)}
           className="size-5"
@@ -148,7 +148,7 @@ export function SubagentControls({
         </IconButton>
       </span>
       <IconButton
-        label="kill"
+        label="Kill"
         tone="rose"
         disabled={!usable || busy}
         onClick={() => void killSubagent(tabId, agentId)}
@@ -161,7 +161,7 @@ export function SubagentControls({
           <div
             ref={panelRef}
             role="dialog"
-            aria-label="steer"
+            aria-label="Steer"
             tabIndex={-1}
             className="fixed z-[70] rounded-lg border border-line bg-raised p-2 shadow-xl"
             style={{
@@ -174,7 +174,7 @@ export function SubagentControls({
               ref={inputRef}
               rows={3}
               value={text}
-              placeholder="steer this agent…"
+              placeholder="Steer this agent…"
               onChange={(event) => setText(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey) {
@@ -182,7 +182,7 @@ export function SubagentControls({
                   sendSteer();
                 }
               }}
-              className="w-full resize-none rounded-md border border-line bg-transparent px-1.5 py-1 text-xs text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
+              className="w-full resize-none rounded-md border border-line bg-transparent px-1.5 py-1 text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
             />
             <div className="mt-1 flex justify-end">
               <button
@@ -191,7 +191,7 @@ export function SubagentControls({
                 disabled={text.trim() === ""}
                 className="rounded-md px-1.5 py-0.5 text-xs uppercase tracking-[0.08em] text-ink-mid transition-colors hover:bg-hover disabled:cursor-default disabled:text-ink-faint"
               >
-                send
+                Send
               </button>
             </div>
           </div>,

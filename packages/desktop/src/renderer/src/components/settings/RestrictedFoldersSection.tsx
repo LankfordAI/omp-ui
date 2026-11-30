@@ -80,7 +80,7 @@ export function RestrictedFoldersSection({
               disabled={pendingWrite}
               onClick={() => removePath(path)}
             >
-              remove
+              Remove
             </Button>
           </div>
         ))}
@@ -89,7 +89,7 @@ export function RestrictedFoldersSection({
         <CommitField
           current=""
           kind="text"
-          label="add restricted folder"
+          label="Add restricted folder"
           placeholder="~/secrets"
           disabled={pendingWrite}
           className="w-56 font-mono"

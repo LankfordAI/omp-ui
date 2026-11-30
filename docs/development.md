@@ -51,6 +51,7 @@ The root scripts delegate to the npm workspaces where appropriate.
 | Lint the repository | `npm run lint` | Runs ESLint from the root. |
 | Build the theme repository tool | `npm run themes:build-tool -- <out-file>` | Bundles `packages/core/src/theme-repository-cli.ts` into one Node file the official theme repository commits as `tools/omp-ui-theme-tool.mjs` and runs as `check` and `generate` in CI. |
 | Audit visible strings | `python3 scripts/scan-visible-strings.py` | Heuristic list of renderer chrome literals that may still need an i18n `t()` key (issue #363). Read-only; triage hits by hand — brand names, hotkeys, paths, commands, and data labels are intentionally outside localization. |
+| Gate sentence-case copy | `npm run copy:check` | Runs `scripts/scan-visible-strings.py --lowercase`: lists every renderer display literal that starts with a lowercase letter and is not in `scripts/visible-strings-lowercase.allow`, and fails when any remain (ADR-0102). Capitalise the string, or allowlist it under the comment naming its exception class (identifiers, uppercase-rendered text, mode tags, value fragments). CI runs it after lint. |
 
 `npm run dev` hot reloads the desktop renderer. Restart it when a main-process, preload, native-module, or startup environment change cannot be picked up by the running process.
 
@@ -119,6 +120,15 @@ npm run smoke:knowledge-vault --workspace @omp-ui/desktop
 # probe; writes out/routines-smoke/summary.json. Linux only; needs omp. See
 # "Routines acceptance" under Verification runs.
 npm run smoke:routines --workspace @omp-ui/desktop
+
+# Launch trace of the production bundle (needs a prior `npm run build`); see
+# "Launch trace" under Verification runs.
+npm run perf:launch --workspace @omp-ui/desktop -- --label=baseline
+
+# Gate on the built renderer (after `npm run build`): the entry chunk is
+# minified and within its byte budget, and every lazily loaded view ships as
+# its own chunk. CI runs it right after the build.
+npm run check:bundle --workspace @omp-ui/desktop
 
 # Regenerate committed theme CSS from theme-sources.json.
 npm run themes:generate --workspace @omp-ui/desktop
@@ -555,6 +565,29 @@ npm run dev:headless
 ```
 
 Verification runs boot the app headless. `dev:headless` maps no window and takes no focus, isolates the run's userData and registry (`OMP_UI_REGISTRY_PATH` defaults to a fresh temp file; whichever registry the run uses gets `desktopNotifications` forced off), sizes the virtual screen to 1600x1000, and exposes CDP on `127.0.0.1:9223`; set `OMP_UI_REGISTRY_PATH` or `OMP_UI_CDP_PORT` to override. After a main-process rebuild restarts the app, read `<userData>/dev-cdp-port.txt` and reconnect to the recorded port — the observer's pre-restart connections belong to the dead process (#783). Extra Chromium switches pass through from the workspace: `npm run dev:headless --workspace @omp-ui/desktop -- --no-sandbox`. Reach for `npm run dev` only when a human needs to see the window. One headless instance runs at a time: a second one exits on the single-instance lock.
+
+#### Launch trace
+
+```bash
+npm run build
+npm run perf:launch --workspace @omp-ui/desktop -- --runs=7 --label=baseline --out=/tmp/launch.json
+```
+
+`perf:launch` boots the built app (`out/main` + `out/renderer`, the `loadFile` branch — never the dev server) headless N times (default 7) against a throwaway registry, and prints one JSON object `{ label, runs, median }`; `--out` writes a copy (never under `out/`, which electron-builder ships). It never builds: a missing bundle exits 2 with `run npm run build first`. Linux only, and it shares the `@omp-ui/desktop-dev-headless` userData single-instance lock with `dev:headless`, so stop any headless run first — a run that times out names the stage it was waiting for. Fields, per run and as medians:
+
+| Field | Meaning |
+|---|---|
+| `mainMs` | Process spawn to the renderer's `performance.timeOrigin` (main-process startup and window creation). |
+| `entryEvaluatedMs` | `omp-ui:entry-evaluated` mark: every static import of the renderer entry evaluated. |
+| `firstStateMs` | `omp-ui:first-state` mark: the first backend state applied in `init()`. |
+| `interactiveMs` | `omp-ui:interactive` mark: the desktop view restored. |
+| `totalToInteractiveMs` | `mainMs + interactiveMs`. |
+| `fcpMs`, `domInteractiveMs` | First contentful paint and the navigation entry's `domInteractive`, relative to `timeOrigin`. |
+| `bootScriptCount`, `bootScriptBytes` | The entry module plus its `modulepreload` links in the built `index.html`, i.e. the static import graph every launch evaluates. |
+| `scriptDurationMs`, `taskDurationMs`, `heapUsedBytes` | CDP `Performance.getMetrics` at interactive. |
+| `settingsColdMs`, `settingsWarmMs`, `paletteMs` | Key chord to two frames after the first `[role="dialog"]` appears: Settings twice (`Ctrl+,`), then the command palette (`Ctrl+K`). |
+
+The trace covers launch and no-session interactions only; session-path costs (tab switch, streaming, composer keystrokes) need a live session and are not measured.
 
 The browser-pane smoke's `resize-canvas` step (#653) gates hard on GPU runners: a window surface resize drops an unchanged accelerated canvas from composited frames and no host-side emulation command restores it, so the host ends every size-changing apply with one inert page-side redraw of the page's 2D canvases, and the step fails when the marker is missing from the streamed frame after a resize. Software raster never loses the layer, so the step passes vacuously there. A stalled capture or a page-side pixel loss still fails the run. To inspect the raw state after a resize, run `npm run smoke:browser-pane --workspace @omp-ui/desktop -- --once --dsf=1.5 --size=1514x1337` and read the `resize-canvas` row of the summary.
 

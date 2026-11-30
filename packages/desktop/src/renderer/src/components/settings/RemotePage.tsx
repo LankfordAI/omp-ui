@@ -18,13 +18,13 @@ import { McpEndpointSection } from "./McpEndpointSection";
 function remoteStatusLine(r: RemoteState): string {
   switch (r.status) {
     case "starting":
-      return "starting…";
+      return "Starting…";
     case "listening":
-      return `listening on ${r.port}`;
+      return `Listening on ${r.port}`;
     case "error":
-      return r.error ?? "the server could not start";
+      return r.error ?? "The server could not start";
     default:
-      return "stopped";
+      return "Stopped";
   }
 }
 
@@ -84,7 +84,7 @@ function PasswordRow() {
           )}
           {!editing && hasPassword && (
             <>
-              <span className="text-xs text-ink-mid">password set</span>
+              <span className="text-xs text-ink-mid">Password set</span>
               <Button size="xs" variant="ghost" onClick={() => setEditing(true)}>
                 Change
               </Button>
@@ -101,8 +101,8 @@ function PasswordRow() {
             ref={input}
             type="password"
             value={draft}
-            aria-label="remote access password"
-            placeholder="at least 8 characters"
+            aria-label="Remote access password"
+            placeholder="At least 8 characters"
             spellCheck={false}
             autoComplete="new-password"
             onChange={(e) => setDraft(e.target.value)}
@@ -123,7 +123,7 @@ function PasswordRow() {
             Save
           </Button>
           <Button size="xs" variant="ghost" onClick={cancel}>
-            cancel
+            Cancel
           </Button>
         </div>
       )}
@@ -169,7 +169,7 @@ export function RemotePage() {
           <Switch
             on={remote.enabled}
             onChange={(next) => void setRemoteEnabled(next)}
-            label="enable remote access"
+            label="Enable remote access"
           />
         </Row>
         <div>
@@ -178,11 +178,11 @@ export function RemotePage() {
             hint="Which interface the server listens on."
           >
             <ChoiceCapsule
-              label="bind address"
+              label="Bind address"
               value={remote.bind}
               options={[
                 { value: "localhost", label: "localhost" },
-                { value: "lan", label: "local network" },
+                { value: "lan", label: "Local network" },
               ] as const}
               onChange={(value) => void setRemoteBind(value)}
               optionClassName="tab-label px-2"
@@ -198,7 +198,7 @@ export function RemotePage() {
           <CommitField
             current={String(remote.port)}
             kind="number"
-            label="remote access port"
+            label="Remote access port"
             disabled={false}
             className="w-24"
             onCommit={(raw) => void setRemotePort(Number(raw))}
@@ -227,7 +227,7 @@ export function RemotePage() {
               variant="ghost"
               onClick={() => setRevealed((v) => !v)}
             >
-              {revealed ? "hide" : "reveal"}
+              {revealed ? "Hide" : "Reveal"}
             </Button>
             <CopyButton text={remote.token} />
             <Button size="xs" onClick={() => void regenerateRemoteToken()}>

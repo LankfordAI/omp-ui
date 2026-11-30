@@ -238,7 +238,7 @@ describe("ApprovalCard grants (issue #950)", () => {
     act(() => alwaysSwitch().click());
     expect(alwaysSwitch().getAttribute("aria-checked")).toBe("true");
     const row = document.querySelector("[data-approval-grants]")!;
-    expect(row.textContent).toContain("in every session");
+    expect(row.textContent).toContain("In every session");
     expect(row.textContent).toContain("Always Approve File: /repo/src/a.ts");
     act(() => button("Always Approve Directory: /repo/src").click());
     expect(rpcSend.mock.calls.at(-1)![1]).toMatchObject({

@@ -45,11 +45,11 @@ const STATUS_TONE: Record<BtwTurnStatus, Tone> = {
 };
 
 const STATUS_LABEL: Record<BtwTurnStatus, string> = {
-  running: "running",
-  complete: "answered",
-  cancelled: "cancelled",
-  error: "error",
-  interrupted: "interrupted",
+  running: "Running",
+  complete: "Answered",
+  cancelled: "Cancelled",
+  error: "Error",
+  interrupted: "Interrupted",
 };
 
 const ANSWER_CLASS = "text-xs leading-relaxed text-ink-mid";
@@ -82,7 +82,7 @@ function AskBox({
         placeholder={placeholder}
         aria-label={placeholder}
         disabled={disabled}
-        className="min-w-0 flex-1 rounded-md border border-line bg-raised px-2 py-1 text-xs text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none disabled:opacity-50"
+        className="min-w-0 flex-1 rounded-md border border-line bg-raised px-2 py-1 text-xs text-ink placeholder:text-ink-faint focus:border-ink-mid disabled:opacity-50"
       />
       <Button type="submit" size="xs" variant="outline" disabled={disabled || draft.trim() === ""}>
         {buttonLabel}
@@ -97,7 +97,7 @@ function TurnImages({ images }: { images: readonly BtwImage[] }) {
       images.map((im, n) => ({
         src: `data:${im.mimeType};base64,${im.data}`,
         mimeType: im.mimeType,
-        label: `attached image ${n + 1}`,
+        label: `Attached image ${n + 1}`,
       })),
     [images],
   );
@@ -111,12 +111,12 @@ function TurnImages({ images }: { images: readonly BtwImage[] }) {
           type="button"
           className="block cursor-zoom-in rounded border-0 p-0"
           title={`${image.mimeType} — image ${i + 1} of ${images.length}`}
-          aria-label={`enlarge image ${i + 1}`}
+          aria-label={`Enlarge image ${i + 1}`}
           onClick={() => openImageViewer(viewerImages, i)}
         >
           <img
             src={`data:${image.mimeType};base64,${image.data}`}
-            alt={`attached image ${i + 1}`}
+            alt={`Attached image ${i + 1}`}
             className="max-h-24 rounded border border-line-strong bg-sunken object-contain"
           />
         </button>
@@ -180,11 +180,11 @@ function InjectBlock({
             <span className="text-xs text-signal">{`\u2197 ${"injected into main session"}`}</span>
           ) : mark === "sending" ? (
             <Button size="xs" variant="outline" disabled>
-              sending…
+              Sending…
             </Button>
           ) : (
             <Button size="xs" variant="outline" onClick={send}>
-              inject into main session
+              Inject into main session
             </Button>
           )}
           {failed && (
@@ -288,7 +288,7 @@ function TopicCard({
                   sendable: index === topic.turns.length - 1 && turn.status === "complete",
                 })}
               {turn.status === "running" && turn.answer === "" && (
-                <p className="text-xs text-ink-faint">answering…</p>
+                <p className="text-xs text-ink-faint">Answering…</p>
               )}
               {turn.error !== undefined && (
                 <p role="alert" className="text-xs text-rose">
@@ -355,7 +355,7 @@ export function SideQuestionsPane({ tabId }: { tabId: string }) {
             onSubmit={(question) => void askSideQuestion(tabId, question)}
           />
         </div>
-        <IconButton label="reload side questions" onClick={() => void refreshSideQuestions(tabId)}>
+        <IconButton label="Reload side questions" onClick={() => void refreshSideQuestions(tabId)}>
           <IconRefresh />
         </IconButton>
       </div>
@@ -382,11 +382,11 @@ export function SideQuestionsPane({ tabId }: { tabId: string }) {
           <div className="flex items-start gap-1.5">
             <span className="min-w-0 flex-1 text-xs leading-snug text-ink">{activeTitle ?? active.question}</span>
             <Button size="xs" variant="outline" tone="rose" onClick={() => void cancelSideQuestion(tabId)}>
-              cancel
+              Cancel
             </Button>
           </div>
           {active.answer === "" ? (
-            <p className="text-xs text-ink-faint">answering…</p>
+            <p className="text-xs text-ink-faint">Answering…</p>
           ) : (
             renderAnswer(active.answer, {
               tabId,

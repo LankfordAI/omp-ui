@@ -143,10 +143,10 @@ export function ProviderTerminalLoginDialog({
               </span>
             </p>
             <Button tone="signal" variant="outline" size="xs" onClick={retry}>
-              retry
+              Retry
             </Button>
             <Button variant="ghost" size="xs" onClick={onClose}>
-              close
+              Close
             </Button>
           </div>
         )}

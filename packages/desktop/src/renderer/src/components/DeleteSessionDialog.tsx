@@ -110,19 +110,19 @@ export function DeleteSessionDialog({
       : mergeStatus.destinationCheckout === "other"
         ? `${mergeStatus.destination} is checked out in another worktree`
         : onProjectCheckout && occupant !== null
-          ? `session “${occupant.title}” ${occupantActivityPhrase(occupant.reason)}`
+          ? `Session “${occupant.title}” ${occupantActivityPhrase(occupant.reason)}`
           : mergeStatus === null
             ? undefined
             : !mergeStatus.destinationExists
-              ? "the recorded base no longer resolves"
+              ? "The recorded base no longer resolves"
               : onProjectCheckout && mergeStatus.mergeInProgress
-                ? "a merge is already in progress in the project"
+                ? "A merge is already in progress in the project"
                 : destinationDirty
-                  ? "the project checkout has uncommitted changes to files this merge would overwrite — commit or stash them first"
+                  ? "The project checkout has uncommitted changes to files this merge would overwrite — commit or stash them first"
                   : mergeStatus.alreadyMerged
-                    ? `already in ${mergeStatus.destination}`
+                    ? `Already in ${mergeStatus.destination}`
                     : !mergeStatus.branchExists
-                      ? "the worktree branch no longer exists — nothing to merge"
+                      ? "The worktree branch no longer exists — nothing to merge"
                       : undefined;
 
   const handleConfirm = async (): Promise<void> => {
@@ -179,9 +179,9 @@ export function DeleteSessionDialog({
             onClick={() => void handleConfirm()}
           >
             {merging
-              ? "merging…"
+              ? "Merging…"
               : mergeFirst
-                ? "merge & delete"
+                ? "Merge & delete"
                 : n > 0
                   ? `Delete ${n + 1} sessions`
                   : "Delete session"}
@@ -238,7 +238,7 @@ export function DeleteSessionDialog({
               onChange={(event) => setMergeFirst(event.target.checked)}
               className="size-3.5 accent-current"
             />
-            {`merge ${branch} into ${destination} first`}
+            {`Merge ${branch} into ${destination} first`}
           </label>
         )}
 

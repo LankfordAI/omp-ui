@@ -7,7 +7,7 @@ import { fuzzyBest } from "../lib/fuzzy";
 import type { ModelInfo } from "../lib/rpc-types";
 import { SUBAGENT_MODEL_INHERIT } from "@omp-ui/core/subagent-model";
 import { findInstance, findOwner, useStore } from "../store";
-import { CAPSULE_SEGMENT, Chevron, Chip, Dot, IconButton, IconSearch, Label, Modal, StarIcon } from "./ui";
+import { CAPSULE_SEGMENT, Chevron, Chip, Dot, IconButton, IconSearch, Kbd, Label, Modal, StarIcon } from "./ui";
 import { ModelRail } from "./ModelRail";
 import { usePaletteNav } from "./palette";
 
@@ -122,7 +122,7 @@ export function ModelSelector({ tabId, disabled, hotkeyOpens = true }: { tabId: 
       <button
         type="button"
         disabled={locked}
-        title={running ? "model changes are available after the current turn finishes" : (model?.id ?? "no models available — add a provider key")}
+        title={running ? "Model changes are available after the current turn finishes" : (model?.id ?? "No models available — add a provider key")}
         onClick={() => openSettings("providers")}
         className="flex items-center px-1.5 font-mono text-xs text-ink-mid hover:text-ink"
       >
@@ -138,9 +138,9 @@ export function ModelSelector({ tabId, disabled, hotkeyOpens = true }: { tabId: 
         disabled={locked}
         title={
           running
-            ? "model changes are available after the current turn finishes"
+            ? "Model changes are available after the current turn finishes"
             : model === null || held
-              ? "pick a model"
+              ? "Pick a model"
               : credFallback !== null
                 ? `Running ${`${model.provider}/${model.id}`} — no usable credential for ${credFallback.from}`
                 : `${model.provider}/${model.id}`
@@ -479,10 +479,10 @@ export function ModelPalette(props: ModelPaletteProps) {
               </p>
             )}
             {shown.length === 0 && tabTotal === 0 && !isFavoritesTab && (
-              <p className="px-3 py-3 text-xs text-ink-dim">no models for this provider</p>
+              <p className="px-3 py-3 text-xs text-ink-dim">No models for this provider</p>
             )}
             {shown.length === 0 && tabTotal > 0 && !showRoutineDefault && (
-              <p className="px-3 py-3 text-xs text-ink-dim">nothing matches that search</p>
+              <p className="px-3 py-3 text-xs text-ink-dim">Nothing matches that search</p>
             )}
 
             {rows.map((row, index) => {
@@ -501,11 +501,11 @@ export function ModelPalette(props: ModelPaletteProps) {
                     )}
                   >
                     <span className="grid w-2 shrink-0 place-items-center">
-                      {inherited && <Dot tone="signal" title="in use" />}
+                      {inherited && <Dot tone="signal" title="In use" />}
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm text-ink">
-                        use omp's configured advisor
+                        Use omp's configured advisor
                       </span>
                       <span className="block truncate font-mono text-xs text-ink-faint">
                         {props.variant === "advisor" && (props.defaultModel ?? "modelRoles.advisor is unset — omp resolves its slow model chain")}
@@ -537,18 +537,18 @@ export function ModelPalette(props: ModelPaletteProps) {
                     )}
                   >
                     <span className="grid w-2 shrink-0 place-items-center">
-                      {isCurrent && <Dot tone="signal" title="in use" />}
+                      {isCurrent && <Dot tone="signal" title="In use" />}
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm text-ink">
                         {isSessionRow
-                          ? "session model"
+                          ? "Session model"
                           : "omp default"}
                       </span>
                       <span className="block truncate font-mono text-xs text-ink-faint">
                         {isSessionRow
                           ? "* · the subagent runs on this session's own model"
-                          : "the agent's own frontmatter model, else the session model"}
+                          : "The agent's own frontmatter model, else the session model"}
                       </span>
                     </span>
                   </button>
@@ -570,7 +570,7 @@ export function ModelPalette(props: ModelPaletteProps) {
                     )}
                   >
                     <span className="grid w-2 shrink-0 place-items-center">
-                      {isCurrent && <Dot tone="signal" title="in use" />}
+                      {isCurrent && <Dot tone="signal" title="In use" />}
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm text-ink">Project default</span>
@@ -608,7 +608,7 @@ export function ModelPalette(props: ModelPaletteProps) {
                       {isCurrent && (props.variant !== "advisor" || !props.inherited) && (
                         <Dot
                           tone="signal"
-                          title={props.variant === "main" ? "current model" : "pinned to this session"}
+                          title={props.variant === "main" ? "Current model" : "Pinned to this session"}
                         />
                       )}
                     </span>
@@ -617,9 +617,9 @@ export function ModelPalette(props: ModelPaletteProps) {
                       <span className="block truncate font-mono text-xs text-ink-faint">{modelKey}</span>
                     </span>
                     <span className="model-palette-chips flex shrink-0 items-center gap-1">
-                      {model.reasoning === true && <Chip tone="iris">reasoning</Chip>}
+                      {model.reasoning === true && <Chip tone="iris">Reasoning</Chip>}
                       {(props.variant === "main" || props.variant === "routine") && model.input?.includes("image") === true && (
-                        <Chip tone="signal">vision</Chip>
+                        <Chip tone="signal">Vision</Chip>
                       )}
                       {(props.variant === "main" || props.variant === "routine") && window !== null && (
                         <Chip mono title={`${model.contextWindow ?? ""} token context window`}>{window}</Chip>
@@ -630,7 +630,7 @@ export function ModelPalette(props: ModelPaletteProps) {
                     </span>
                   </button>
                   <IconButton
-                    label={isFavorite ? "remove from favorites" : "add to favorites"}
+                    label={isFavorite ? "Remove from favorites" : "Add to favorites"}
                     tone="copper"
                     onClick={() => void toggleFavorite(modelKey, props.instanceId)}
                     className="mr-2 self-center"
@@ -651,29 +651,29 @@ export function ModelPalette(props: ModelPaletteProps) {
             {/* Round-7 judge, Consistency 3: same bordered-chip key idiom as
                 the command palette footer and the empty state. */}
             <span className="model-palette-kbd flex items-center gap-1">
-              <Chip mono>{formatHotkey("arrowup")}</Chip>
-              <Chip mono>{formatHotkey("arrowdown")}</Chip>
-              move
+              <Kbd>{formatHotkey("arrowup")}</Kbd>
+              <Kbd>{formatHotkey("arrowdown")}</Kbd>
+              Move
             </span>
             <span className="model-palette-kbd flex items-center gap-1">
-              <Chip mono>{formatHotkey("enter")}</Chip>
-              pick
+              <Kbd>{formatHotkey("enter")}</Kbd>
+              Pick
             </span>
             <span className="model-palette-kbd flex items-center gap-1">
-              <Chip mono>{formatHotkey("escape")}</Chip>
-              close
+              <Kbd>{formatHotkey("escape")}</Kbd>
+              Close
             </span>
             <span className="model-palette-kbd flex items-center gap-1">
               {/* The chord is literally ctrl on every platform (omp's own), so
                   no mod substitution here. */}
-              <Chip mono>Ctrl+[</Chip>
-              <Chip mono>Ctrl+]</Chip>
-              tabs
+              <Kbd>Ctrl+[</Kbd>
+              <Kbd>Ctrl+]</Kbd>
+              Tabs
             </span>
             <span className="model-palette-kbd flex items-center gap-1">
-              <Chip mono>{formatHotkey("arrowleft")}</Chip>
-              <Chip mono>{formatHotkey("arrowright")}</Chip>
-              panes
+              <Kbd>{formatHotkey("arrowleft")}</Kbd>
+              <Kbd>{formatHotkey("arrowright")}</Kbd>
+              Panes
             </span>
             {(props.variant === "main" || props.variant === "routine") && (
               <>
@@ -687,17 +687,17 @@ export function ModelPalette(props: ModelPaletteProps) {
                     }}
                     className="tap-target text-ink-faint underline decoration-dotted hover:text-ink-mid"
                   >
-                    provider keys
+                    Provider keys
                   </button>
                 ) : (
                   // The owning host manages its own provider credentials
                   // (issue #440): no settings hop from a remote palette, just
                   // the noninteractive fact of where the keys live.
                   <span className="text-ink-faint">
-                    {`provider keys are managed on ${nickname ?? props.instanceId}`}
+                    {`Provider keys are managed on ${nickname ?? props.instanceId}`}
                   </span>
                 )}
-                <span>prices are USD per Mtok</span>
+                <span>Prices are USD per Mtok</span>
               </>
             )}
           </div>
@@ -705,7 +705,7 @@ export function ModelPalette(props: ModelPaletteProps) {
           {props.projectPin !== undefined && (
             <div className="flex items-center gap-2 border-t border-line px-3 py-1.5">
               <span className="min-w-0 flex-1 truncate text-xs">
-                <span className="text-ink-faint">project default:</span>{" "}
+                <span className="text-ink-faint">Project default:</span>{" "}
                 <span className={cn("font-mono", props.projectPin === null ? "text-ink-faint" : "text-ink")}>
                   {props.projectPin ?? "not set"}
                 </span>

@@ -31,11 +31,11 @@ const SCOPE_LABEL: Record<McpScope, string> = {
 };
 
 const OUTCOME_LABEL: Record<McpCallOutcome, string> = {
-  ok: "ok",
-  refused: "refused",
-  forbidden: "forbidden",
-  "rate-limited": "rate-limited",
-  error: "error",
+  ok: "OK",
+  refused: "Refused",
+  forbidden: "Forbidden",
+  "rate-limited": "Rate-limited",
+  error: "Error",
 };
 
 function ScopeCapsule({ value, onChange }: { value: McpScope; onChange: (scope: McpScope) => void }) {
@@ -201,7 +201,7 @@ function ClientPanel({
         <Switch
           on={client.enabled}
           onChange={(next) => void updateMcpClient(client.id, { enabled: next })}
-          label={`enable MCP client ${client.name}`}
+          label={`Enable MCP client ${client.name}`}
         />
       </div>
       <div className="mt-2">

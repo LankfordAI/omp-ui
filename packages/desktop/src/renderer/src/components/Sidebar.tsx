@@ -5,6 +5,7 @@ import { backgroundWorkInFlight } from "../lib/async-jobs";
 import { isAndroidShell } from "../lib/android-shell";
 import { cn } from "../lib/cn";
 import { formatHotkey, isTypingTarget } from "../lib/hotkeys";
+import { useKeybindingLabel } from "../lib/keybindings";
 import { useDismissal } from "../lib/use-dismissal";
 import { useBookSplitX, useCompactShell, useDockedSidebar, useViewportWidth } from "../lib/responsive";
 import {
@@ -25,7 +26,7 @@ import { canSettle, deriveSidebarSessionState, findRecord, hasAnyRoutinesHost, i
 import { AttentionStack } from "./AttentionStack";
 import { SessionRow } from "./SessionRow";
 import { useSplitSlot } from "./split-slot";
-import { Button, Chevron, Collapsible, ConfirmDialog, Empty, IconArtifacts, IconButton, IconClose, IconFleet, IconHome, IconPlus, IconRefresh, IconSearch, Panel, ResizeHandle, Sheet, useAnimatedPresence } from "./ui";
+import { Button, Chevron, Collapsible, ConfirmDialog, Empty, IconArtifacts, IconButton, IconClose, IconFleet, IconHome, IconPlus, IconRefresh, IconSearch, Menu, MenuItem, MenuSeparator, Panel, ResizeHandle, Sheet, useAnimatedPresence } from "./ui";
 import { FIELD } from "./settings/rows";
 
 /* ------------------------------------------------------------------- icons */
@@ -86,9 +87,6 @@ interface SessionMenuRequest {
   trigger: HTMLElement;
 }
 
-const MENU_ROW =
-  "block w-full rounded-md px-2.5 py-1.5 text-left text-xs text-ink-mid transition-colors duration-150 hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink focus-visible:outline-none";
-
 /** Menu label per timed-snooze preset (issues #979, #1323). */
 const SNOOZE_PRESET_LABEL = {
   hour: "In 1 hour",
@@ -100,27 +98,16 @@ const SNOOZE_PRESET_LABEL = {
 } as const satisfies Record<SnoozePreset, string>;
 
 /** Shared preset + Indefinitely + Custom list used by row context menus and SelectionBar (#1323). */
-function SnoozeMenuItems({
-  onPick,
-  onCustom,
-  autoFocusFirst = false,
-}: {
-  onPick: (untilMs: number | null) => void;
-  onCustom: () => void;
-  autoFocusFirst?: boolean;
-}) {
+function SnoozeMenuItems({ onPick, onCustom }: { onPick: (untilMs: number | null) => void; onCustom: () => void }) {
   const now = new Date();
   const presets = snoozePresets(now);
   return (
     <>
-      {presets.map(({ preset, untilMs }, index) => (
-        <button
+      {presets.map(({ preset, untilMs }) => (
+        <MenuItem
           key={preset}
-          type="button"
-          role="menuitem"
-          autoFocus={autoFocusFirst && index === 0}
-          className={cn(MENU_ROW, "flex items-center justify-between gap-4")}
-          onClick={() => {
+          hint={formatSnoozeUntil(untilMs, now)}
+          onSelect={() => {
             // Re-verify freshness if the menu sat open past the target instant (#1323).
             const currentNow = new Date();
             const fresh =
@@ -130,17 +117,12 @@ function SnoozeMenuItems({
             onPick(fresh);
           }}
         >
-          <span>{SNOOZE_PRESET_LABEL[preset]}</span>
-          <span className="tabular-nums text-ink-faint">{formatSnoozeUntil(untilMs, now)}</span>
-        </button>
+          {SNOOZE_PRESET_LABEL[preset]}
+        </MenuItem>
       ))}
-      <div role="separator" className="my-1 border-t border-line-soft" />
-      <button type="button" role="menuitem" className={MENU_ROW} onClick={() => onPick(null)}>
-        Indefinitely
-      </button>
-      <button type="button" role="menuitem" className={MENU_ROW} onClick={onCustom}>
-        Custom…
-      </button>
+      <MenuSeparator />
+      <MenuItem onSelect={() => onPick(null)}>Indefinitely</MenuItem>
+      <MenuItem onSelect={onCustom}>Custom…</MenuItem>
     </>
   );
 }
@@ -396,7 +378,7 @@ function SectionHeading({
       disabled={disabled}
       onClick={onToggle}
       className={cn(
-        "chrome-label flex w-full shrink-0 items-center gap-1.5 px-3 pt-2 pb-1 text-left text-ink-dim transition-colors duration-150 hover:text-ink focus-visible:text-ink focus-visible:outline-none disabled:hover:text-ink-dim",
+        "chrome-label flex w-full shrink-0 items-center gap-1.5 px-3 pt-2 pb-1 text-left text-ink-dim transition-colors duration-150 hover:text-ink focus-visible:text-ink disabled:hover:text-ink-dim",
         className,
       )}
     >
@@ -541,7 +523,7 @@ function SelectionBar({
       <div className="flex items-center gap-2">
         <span className="font-mono tabular-nums text-ink-mid">{`${tabIds.length} selected`}</span>
         <span className="ml-auto font-mono">{formatHotkey("escape")}</span>
-        <IconButton label="clear selection" onClick={onClear} className="size-5">
+        <IconButton label="Clear selection" onClick={onClear} className="size-5">
           <IconClose className="size-3.5" />
         </IconButton>
       </div>
@@ -559,15 +541,14 @@ function SelectionBar({
             {`${"Snooze"} (${counts.snooze})`}
           </Button>
           {snoozeMenuOpen && (
-            <div ref={menuRef} role="menu" className="absolute bottom-full left-0 z-50 mb-1">
+            <Menu ref={menuRef} className="absolute bottom-full left-0 z-50 mb-1">
               <Panel className="edge-lit animate-pop-up origin-bottom-left w-max p-1">
                 <SnoozeMenuItems
-                  autoFocusFirst
                   onPick={(untilMs) => act(() => snoozeSessions(tabIds, untilMs))}
                   onCustom={() => act(() => onSnoozeCustom(tabIds))}
                 />
               </Panel>
-            </div>
+            </Menu>
           )}
         </div>
         <Button size="xs" disabled={counts.unsnooze === 0} onClick={() => act(() => unsnoozeSessions(tabIds))}>
@@ -598,6 +579,8 @@ export function Sidebar() {
   const state = useStore((st) => st.state);
   const openProjectQuickOpen = useStore((st) => st.openProjectQuickOpen);
   const openSettings = useStore((st) => st.openSettings);
+  const newSessionKeys = useKeybindingLabel("newSession");
+  const settingsKeys = useKeybindingLabel("openSettings");
   const openMigrateDialog = useStore((st) => st.openMigrateDialog);
   const askAboutSession = useStore((st) => st.askAboutSession);
   const setSessionSnoozed = useStore((st) => st.setSessionSnoozed);
@@ -643,9 +626,11 @@ export function Sidebar() {
   const [query, setQuery] = useState("");
   // The session row's context menu (issue #888); Sidebar-local, never in the store.
   const [sessionMenu, setSessionMenu] = useState<SessionMenuRequest | null>(null);
-  const [snoozeSubmenuOpen, setSnoozeSubmenuOpen] = useState(false);
+  // The row menu's Snooze submenu: a hover opens it in place; a click or
+  // ArrowRight opens it with focus on its first preset.
+  const [snoozeSubmenu, setSnoozeSubmenu] = useState<"closed" | "hover" | "keyboard">("closed");
   const sessionMenuRef = useRef<HTMLDivElement>(null);
-  const sessionMenuItemRef = useRef<HTMLButtonElement>(null);
+  const snoozeRowRef = useRef<HTMLButtonElement>(null);
   // Timed snooze's custom picker (issue #979): the tabs it will snooze — one
   // row's menu or the selection bar (#988) — or closed.
   const [snoozeCustomTabIds, setSnoozeCustomTabIds] = useState<string[] | null>(null);
@@ -667,7 +652,7 @@ export function Sidebar() {
     if (!(currentTarget instanceof HTMLElement)) return;
     const keyboardPosition = event.clientX === 0 && event.clientY === 0;
     const rect = currentTarget.getBoundingClientRect();
-    setSnoozeSubmenuOpen(false);
+    setSnoozeSubmenu("closed");
     setSessionMenu({
       tabId,
       migrate,
@@ -684,20 +669,15 @@ export function Sidebar() {
     });
   };
 
-  useEffect(() => {
-    if (sessionMenu === null) return;
-    sessionMenuItemRef.current?.focus();
-  }, [sessionMenu]);
-
   useDismissal({
     open: sessionMenu !== null,
     refs: sessionMenuRef,
     onClose: () => {
-      setSnoozeSubmenuOpen(false);
+      setSnoozeSubmenu("closed");
       setSessionMenu(null);
     },
     onEscape: () => {
-      setSnoozeSubmenuOpen(false);
+      setSnoozeSubmenu("closed");
       setSessionMenu(null);
     },
     restoreFocus: () => {
@@ -1000,7 +980,7 @@ export function Sidebar() {
           <div
             className={cn(
               "flex min-w-0 flex-1 items-center gap-1.5 rounded-md border border-transparent bg-raised px-2",
-              "transition-colors duration-150 focus-within:border-line-strong",
+              "transition-colors duration-150 focus-within:border-ink-mid",
               compact ? "h-9" : "h-7",
             )}
           >
@@ -1013,8 +993,8 @@ export function Sidebar() {
               spellCheck={false}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search sessions…"
-              aria-label="filter sessions"
-              className="min-w-0 flex-1 bg-transparent text-xs text-ink placeholder:text-ink-dim focus:outline-none"
+              aria-label="Filter sessions"
+              className="min-w-0 flex-1 bg-transparent text-xs text-ink placeholder:text-ink-dim"
             />
             {filtering && (
               <>
@@ -1023,14 +1003,15 @@ export function Sidebar() {
                     ? 0
                     : lists.pinned.length + lists.active.length + lists.working.length + lists.snoozed.length + lists.settled.length}
                 </span>
-                <IconButton label="clear filter" onClick={() => setQuery("")} className="size-5">
+                <IconButton label="Clear filter" onClick={() => setQuery("")} className="size-5">
                   <IconClose className="size-3.5" />
                 </IconButton>
               </>
             )}
           </div>
           <IconButton
-            label="new session — pick a project"
+            label="New session — pick a project"
+            keys={newSessionKeys}
             onClick={() => { openProjectQuickOpen(); closeCompactSurface(); }}
             className={headerButton}
           >
@@ -1118,7 +1099,7 @@ export function Sidebar() {
                   hint="No session title, plan, project, or machine name contains that."
                   action={
                     <Button variant="ghost" onClick={() => setQuery("")}>
-                      clear filter
+                      Clear filter
                     </Button>
                   }
                 />
@@ -1176,9 +1157,10 @@ export function Sidebar() {
       </div>
       {sessionMenu !== null &&
         createPortal(
-          <div
+          <Menu
+            key={`${sessionMenu.tabId}:${sessionMenu.x}:${sessionMenu.y}`}
             ref={sessionMenuRef}
-            role="menu"
+            label="Session actions"
             className="fixed z-50"
             style={{ left: sessionMenu.x, top: sessionMenu.y }}
             onContextMenu={(event) => event.preventDefault()}
@@ -1191,121 +1173,98 @@ export function Sidebar() {
               )}
             >
               {sessionMenu.settle && (
-                <button
-                  ref={sessionMenuItemRef}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
+                <MenuItem
+                  onSelect={() => {
                     const { tabId } = sessionMenu;
                     setSessionMenu(null);
                     void settleSessions([tabId]);
                   }}
-                  className={MENU_ROW}
                 >
                   Settle
-                </button>
+                </MenuItem>
               )}
               {sessionMenu.ask && (
-                <button
-                  ref={sessionMenu.settle ? undefined : sessionMenuItemRef}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
+                <MenuItem
+                  onSelect={() => {
                     const { tabId } = sessionMenu;
                     setSessionMenu(null);
                     void askAboutSession(tabId);
                     closeCompactSurface();
                   }}
-                  className={MENU_ROW}
                 >
                   Ask about this session
-                </button>
+                </MenuItem>
               )}
               {sessionMenu.migrate && (
-                <button
-                  ref={sessionMenu.settle || sessionMenu.ask ? undefined : sessionMenuItemRef}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
+                <MenuItem
+                  onSelect={() => {
                     const { tabId } = sessionMenu;
                     setSessionMenu(null);
                     openMigrateDialog(tabId);
                   }}
-                  className={MENU_ROW}
                 >
                   Migrate…
-                </button>
+                </MenuItem>
               )}
               {sessionMenu.pin && (
-                <button
-                  ref={sessionMenu.settle || sessionMenu.ask || sessionMenu.migrate ? undefined : sessionMenuItemRef}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
+                <MenuItem
+                  onSelect={() => {
                     const { tabId, pinned } = sessionMenu;
                     setSessionMenu(null);
                     void setSessionPinned(tabId, !pinned);
                   }}
-                  className={MENU_ROW}
                 >
                   {sessionMenu.pinned ? "Unpin" : "Pin"}
-                </button>
+                </MenuItem>
               )}
               {sessionMenu.snooze && sessionMenu.snoozed && (
-                <button
-                  ref={sessionMenu.settle || sessionMenu.ask || sessionMenu.migrate || sessionMenu.pin ? undefined : sessionMenuItemRef}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
+                <MenuItem
+                  onSelect={() => {
                     const { tabId } = sessionMenu;
-                    setSnoozeSubmenuOpen(false);
+                    setSnoozeSubmenu("closed");
                     setSessionMenu(null);
                     void setSessionSnoozed(tabId, false);
                   }}
-                  className={MENU_ROW}
                 >
                   Unsnooze
-                </button>
+                </MenuItem>
               )}
               {sessionMenu.canSnooze && (
                 <div
                   className="relative"
-                  onMouseEnter={() => setSnoozeSubmenuOpen(true)}
-                  onMouseLeave={() => setSnoozeSubmenuOpen(false)}
+                  onMouseEnter={() => setSnoozeSubmenu((state) => (state === "closed" ? "hover" : state))}
+                  onMouseLeave={() => setSnoozeSubmenu("closed")}
                 >
-                  <button
-                    ref={
-                      sessionMenu.settle ||
-                      sessionMenu.ask ||
-                      sessionMenu.migrate ||
-                      sessionMenu.pin ||
-                      (sessionMenu.snooze && sessionMenu.snoozed)
-                        ? undefined
-                        : sessionMenuItemRef
-                    }
-                    type="button"
-                    role="menuitem"
+                  <MenuItem
+                    ref={snoozeRowRef}
                     aria-haspopup="menu"
-                    aria-expanded={snoozeSubmenuOpen}
-                    onClick={() => setSnoozeSubmenuOpen((open) => !open)}
+                    aria-expanded={snoozeSubmenu !== "closed"}
+                    onSelect={() => setSnoozeSubmenu("keyboard")}
                     onKeyDown={(event) => {
                       if (event.key === "ArrowRight") {
                         event.preventDefault();
-                        setSnoozeSubmenuOpen(true);
+                        setSnoozeSubmenu("keyboard");
                       } else if (event.key === "ArrowLeft") {
                         event.preventDefault();
-                        setSnoozeSubmenuOpen(false);
+                        setSnoozeSubmenu("closed");
                       }
                     }}
-                    className={cn(MENU_ROW, "flex items-center justify-between gap-4")}
+                    hint={<span aria-hidden>›</span>}
                   >
-                    <span>{sessionMenu.snoozed ? "Snooze again" : "Snooze"}</span>
-                    <span aria-hidden className="text-ink-faint">›</span>
-                  </button>
-                  {snoozeSubmenuOpen && (
-                    <div
-                      role="menu"
-                      aria-label="Snooze duration"
+                    {sessionMenu.snoozed ? "Snooze again" : "Snooze"}
+                  </MenuItem>
+                  {snoozeSubmenu !== "closed" && (
+                    <Menu
+                      label="Snooze duration"
+                      autoFocus={snoozeSubmenu === "keyboard"}
+                      onKeyDown={(event) => {
+                        if (event.key !== "ArrowLeft" && event.key !== "Escape") return;
+                        // Escape here closes only the submenu; the row menu stays open.
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setSnoozeSubmenu("closed");
+                        snoozeRowRef.current?.focus();
+                      }}
                       className={cn(
                         "absolute top-0 z-50 w-max",
                         sessionMenu.x > window.innerWidth / 2 ? "right-full pr-1" : "left-full pl-1",
@@ -1315,25 +1274,25 @@ export function Sidebar() {
                         <SnoozeMenuItems
                           onPick={(untilMs) => {
                             const { tabId } = sessionMenu;
-                            setSnoozeSubmenuOpen(false);
+                            setSnoozeSubmenu("closed");
                             setSessionMenu(null);
                             if (untilMs === null) void setSessionSnoozed(tabId, true);
                             else void setSessionSnoozed(tabId, true, untilMs);
                           }}
                           onCustom={() => {
                             const { tabId } = sessionMenu;
-                            setSnoozeSubmenuOpen(false);
+                            setSnoozeSubmenu("closed");
                             setSessionMenu(null);
                             setSnoozeCustomTabIds([tabId]);
                           }}
                         />
                       </Panel>
-                    </div>
+                    </Menu>
                   )}
                 </div>
               )}
             </Panel>
-          </div>,
+          </Menu>,
           document.body,
         )}
       {snoozeCustomTabIds !== null && (
@@ -1363,7 +1322,7 @@ export function Sidebar() {
             <a
               href="omp-ui://host-connection"
               onClick={closeCompactSurface}
-              className="flex min-h-11 w-full items-center rounded-md px-1 text-sm text-ink-mid hover:bg-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-copper"
+              className="flex min-h-11 w-full items-center rounded-md px-1 text-sm text-ink-mid hover:bg-hover hover:text-ink"
             >
               Host connection…
             </a>
@@ -1382,6 +1341,7 @@ export function Sidebar() {
             </IconButton>
             <IconButton
               label="Settings"
+              keys={settingsKeys}
               onClick={() => {
                 openSettings();
                 closeCompactSurface();
@@ -1455,7 +1415,7 @@ export function Sidebar() {
       )}
       {!sheet && !resolved.pinned && (
         <ResizeHandle
-          label="resize sidebar"
+          label="Resize sidebar"
           edge="right"
           value={displayedSidebarWidth}
           min={SIDEBAR_MIN_WIDTH}
@@ -1472,7 +1432,7 @@ export function Sidebar() {
     </aside>
   );
   return sheet ? (
-    <Sheet open={surface === "sessions"} placement="left" label="sessions" onClose={closeCompactSurface}>
+    <Sheet open={surface === "sessions"} placement="left" label="Sessions" onClose={closeCompactSurface}>
       {sidebar}
     </Sheet>
   ) : sidebar;

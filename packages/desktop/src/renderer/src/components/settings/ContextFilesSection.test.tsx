@@ -38,7 +38,7 @@ function mount(entry: OmpSettingEntry | undefined, commit = vi.fn()): HTMLDivEle
 
 function addField(): HTMLInputElement {
   const found = document.body.querySelector<HTMLInputElement>(
-    'input[aria-label="add instruction file"]',
+    'input[aria-label="Add instruction file"]',
   );
   if (found === null) throw new Error("add field not found");
   return found;
@@ -46,7 +46,7 @@ function addField(): HTMLInputElement {
 
 function removeButton(): HTMLButtonElement {
   const found = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-    (candidate) => candidate.textContent?.includes("remove"),
+    (candidate) => candidate.textContent?.includes("Remove"),
   );
   if (found === undefined) throw new Error("remove button not found");
   return found;

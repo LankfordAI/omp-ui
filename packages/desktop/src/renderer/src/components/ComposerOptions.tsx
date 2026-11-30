@@ -3,13 +3,14 @@ import { cn } from "../lib/cn";
 import { projectKey } from "../lib/project-key";
 import { useDismissal } from "../lib/use-dismissal";
 import { checkoutOccupant, useStore } from "../store";
+import { MODE_LABEL } from "./BuildPlanControl";
 import { BranchChip, type BranchChipExternalRequest } from "./BranchChip";
 import {
   ComposerOptionsContent,
   useComposerOptionsState,
   type ComposerOptionsContentProps,
 } from "./ComposerOptionsContent";
-import { Chevron } from "./ui";
+import { Chevron, tipProps } from "./ui";
 
 /**
  * One summary pill for the desktop popover and compact options sheet.
@@ -130,6 +131,21 @@ export function ComposerOptions({
   const diverged = resolvable && ahead > 0 && behind > 0;
   const mergeInProgress = info?.mergeInProgress === true;
   const showPullCap = branchVisible && (pulling || (resolvable && behind > 0));
+  // The strip names the branch only when it is not the obvious one: a worktree,
+  // a detached head, a non-default branch, or a checkout behind its upstream.
+  const onDefaultBranch =
+    workspace?.mode !== "worktree" && info !== undefined && info.current !== null &&
+    info.defaultBranch !== null && info.current === info.defaultBranch;
+  const stripWanted = branchVisible && !(onDefaultBranch && !showPullCap && !mergeInProgress);
+  // Picking a worktree from the popover's chip makes the strip want it; moving
+  // it mid-pick would remount it and drop the half-filled worktree fields, so
+  // the chip stays where it was when the popover opened until it closes.
+  const [branchInPopover, setBranchInPopover] = useState(false);
+  useEffect(() => {
+    setBranchInPopover(open && !stripWanted);
+    // Latch on open only: stripWanted changing while open must not move it.
+  }, [open]);
+  const stripBranch = stripWanted && !(open && branchInPopover);
   const pullCapDisabled = refreshing || pulling || pushing;
 
   const closeBranchPopover = (): void => {
@@ -162,14 +178,14 @@ export function ComposerOptions({
     }
   };
   const mode = planEnabled ? "plan" : "build";
-  const autoTitle = `auto — omp classifies each prompt; this turn: ${thinkingLevel ?? "—"}`;
-  const levelText = thinkingLevel ?? "think —";
+  const autoTitle = `Auto — omp classifies each prompt; this turn: ${thinkingLevel ?? "—"}`;
+  const levelText = thinkingLevel ?? "Thinking —";
   // Round-7 judge, Clarity 1: a bare `low` beside the model read as priority,
   // budget, or quota. The pill spells out what the word answers for.
   const pillThinking =
     thinkingLevel === null && !auto
       ? levelText
-      : `think: ${auto ? "auto" : levelText}`;
+      : `Thinking: ${auto ? "auto" : levelText}`;
   const dot = <span aria-hidden className="text-ink-faint">·</span>;
 
   return (
@@ -180,7 +196,7 @@ export function ComposerOptions({
         disabled={compact !== undefined && disabled}
         aria-haspopup="dialog"
         aria-expanded={compact?.open ?? open}
-        title="prompt options"
+        {...tipProps("Prompt options")}
         onClick={() => {
           if (compact !== undefined) {
             compact.onOpen();
@@ -198,7 +214,7 @@ export function ComposerOptions({
           // `+`, this, Voice, and send are all bordered boxes at the 6px radius;
           // the pill was a third shape among two.
           "tap-target inline-flex h-7 min-w-0 shrink items-center gap-1 border border-line px-2.5 text-sm text-ink-mid transition-colors duration-150 hover:bg-hover hover:text-ink aria-expanded:bg-hover",
-          (compact === undefined ? branchVisible : showPullCap) ? "rounded-l-md" : "rounded-md",
+          (compact === undefined ? stripBranch : showPullCap) ? "rounded-l-md" : "rounded-md",
           compact !== undefined && "h-auto min-h-11 flex-1 flex-wrap justify-start gap-x-1 gap-y-0 py-1",
         )}
       >
@@ -208,7 +224,7 @@ export function ComposerOptions({
               data-pill-segment="mode"
               className={cn("shrink-0", mode !== defaultAgentMode ? "text-iris" : "text-ink")}
             >
-              {mode}
+              {MODE_LABEL[mode]}
             </span>
             {dot}
           </>
@@ -218,7 +234,7 @@ export function ComposerOptions({
           title={model !== null && !held ? `${model.provider}/${model.id}` : undefined}
           className={cn("min-w-0 truncate", compact !== undefined && "max-w-full flex-1 basis-24", held && "text-copper")}
         >
-          {held ? "pick a model" : model === null ? "no model" : model.name || model.id}
+          {held ? "Pick a model" : model === null ? "No model" : model.name || model.id}
         </span>
         {dot}
         <span
@@ -238,14 +254,14 @@ export function ComposerOptions({
                   mono island mid-pill read as code that wasn't. The `⎇` glyph
                   matches every other branch mark in the app (issue #1046). */}
               <span className="max-w-40 truncate">
-                ⎇ {workspace?.mode === "worktree" ? workspace.branch : info?.current ?? "detached"}
+                ⎇ {workspace?.mode === "worktree" ? workspace.branch : info?.current ?? "Detached"}
               </span>
             </span>
           </>
         )}
         <Chevron open={false} className="rotate-90 text-ink-faint" />
       </button>
-      {compact === undefined && !chat && (
+      {compact === undefined && !chat && stripBranch && (
         <BranchChip
           tabId={tabId}
           projectCwd={projectCwd}
@@ -273,17 +289,17 @@ export function ComposerOptions({
               ? "Pulling…"
               : diverged && info?.upstreamRef != null
                 ? `${ahead} ahead, ${behind} behind ${info.upstreamRef} — merge or rebase first`
-                : `pull ${commits(behind)}`
+                : `Pull ${commits(behind)}`
           }
           title={
             pulling
               ? "Pulling…"
               : mergeInProgress
-                ? "a merge is in progress in this checkout — conflicts are waiting"
+                ? "A merge is in progress in this checkout — conflicts are waiting"
                 : diverged && info?.upstreamRef != null
                   ? `${ahead} ahead, ${behind} behind ${info.upstreamRef} — merge or rebase first`
                   : info?.upstreamRef != null
-                    ? `${`pull ${commits(behind)}`} (${`${commits(behind)} behind ${info.upstreamRef}`})`
+                    ? `${`Pull ${commits(behind)}`} (${`${commits(behind)} behind ${info.upstreamRef}`})`
                     : undefined
           }
           onClick={() => void handlePullCapClick()}
@@ -301,7 +317,7 @@ export function ComposerOptions({
         ref={panelRef}
         hidden={compact !== undefined || !open}
         role={compact === undefined ? "dialog" : undefined}
-        aria-label={compact === undefined ? "prompt options" : undefined}
+        aria-label={compact === undefined ? "Prompt options" : undefined}
         // Desktop nested menus can extend above the panel; sheet content
         // adapts those same menus to its native scroller instead.
         className={compact === undefined ? "animate-pop-up origin-bottom-left edge-lit absolute bottom-full left-0 z-20 mb-1 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-visible rounded-md border border-line-strong bg-overlay p-1" : undefined}
@@ -310,7 +326,9 @@ export function ComposerOptions({
         <ComposerOptionsContent
           key={compactLayout ? "loader" : "popover"}
           hotkeyOpens={!compactLayout}
-          showBranch={compactLayout}
+          // Exactly one BranchChip is mounted on desktop: the strip's when the
+          // branch is worth naming, otherwise this one in the Workspace group.
+          showBranch={compactLayout || !stripBranch}
           tabId={tabId}
           disabled={disabled}
           chat={chat}

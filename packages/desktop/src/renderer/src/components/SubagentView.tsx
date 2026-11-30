@@ -37,7 +37,7 @@ export function SubagentView({
       <div className="flex items-center gap-2 border-b border-line-soft glass-surface px-4 py-2">
         <button
           type="button"
-          aria-label="back to main agent"
+          aria-label="Back to main agent"
           onClick={() => closeSubagent(tabId)}
           className="shrink-0 rounded-md px-1.5 py-0.5 text-xs uppercase tracking-[0.08em] text-ink-faint transition-colors hover:bg-hover hover:text-ink-mid"
         >
@@ -65,7 +65,7 @@ export function SubagentView({
         {live?.completionPercent !== undefined && status === "running" && (
           <span
             className="shrink-0 font-mono text-xs text-ink-faint"
-            title="agent's own completion estimate"
+            title="Agent's own completion estimate"
           >
             {live.completionPercent}%
           </span>

@@ -4,6 +4,8 @@ import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./style.css";
 
+performance.mark("omp-ui:entry-evaluated");
+
 /**
  * The last-resort surface when the app shell itself throws — per-row damage is
  * absorbed by the transcript's own boundaries and never reaches this. Plain
@@ -26,7 +28,7 @@ function AppCrash({ error }: { error: Error }) {
         onClick={() => window.location.reload()}
         className="rounded border border-line-strong bg-overlay px-3 py-1 text-sm text-ink transition-colors hover:bg-hover"
       >
-        reload
+        Reload
       </button>
     </div>
   );

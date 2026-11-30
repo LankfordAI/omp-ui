@@ -178,7 +178,7 @@ export function ShellDrawer({ tabId, visible }: { tabId: string; visible: boolea
         spawnedCwdRef.current = null;
         handoffKeyRef.current = null; // and retries as the same program
         const msg = err instanceof Error ? err.message : String(err);
-        t.term.write(`\x1b[31m${staged ? "omp" : "shell"} failed to start: ${msg}\x1b[0m\r\n`);
+        t.term.write(`\x1b[31m${staged ? "omp" : "Shell"} failed to start: ${msg}\x1b[0m\r\n`);
       });
   }, [visible, tabId, projectCwd, clearShellExited, handoff?.key]);
 
@@ -251,7 +251,7 @@ export function ShellDrawer({ tabId, visible }: { tabId: string; visible: boolea
                 size="xs"
                 onClick={() => sendTuiHandoff(tabId)}
               >
-                send
+                Send
               </Button>
             ) : (
               <Button
@@ -268,11 +268,11 @@ export function ShellDrawer({ tabId, visible }: { tabId: string; visible: boolea
                   })
                 }
               >
-                restart session
+                Restart session
               </Button>
             )}
             <Button variant="ghost" size="xs" onClick={() => dismissTuiHandoff(tabId)}>
-              dismiss
+              Dismiss
             </Button>
           </div>
         </div>
@@ -291,7 +291,7 @@ export function ShellDrawer({ tabId, visible }: { tabId: string; visible: boolea
             </span>
           </p>
           <Button tone="signal" variant="outline" onClick={restart}>
-            restart shell
+            Restart shell
           </Button>
         </div>
       )}

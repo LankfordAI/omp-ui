@@ -35,15 +35,15 @@ const DOT_TONE: Record<FastModeState, Tone> = {
 const CAPSULE_TONE: Record<FastModeState, Tone> = DOT_TONE;
 
 const FAST_MODE_LABEL: Record<FastModeState, string> = {
-  on: "on",
-  declined: "on — provider declined",
-  off: "off",
+  on: "On",
+  declined: "On — provider declined",
+  off: "Off",
 };
 
 const FAST_MODE_TITLE: Record<FastModeState, string> = {
-  on: "fast mode active — priority serving live · click to turn off",
-  declined: "fast mode enabled but the provider declined it · click to retry",
-  off: "fast mode off · click to enable priority serving",
+  on: "Fast mode active — priority serving live · click to turn off",
+  declined: "Fast mode enabled but the provider declined it · click to retry",
+  off: "Fast mode off · click to enable priority serving",
 };
 
 /** The capsule's choices (issue #719); "off" is the same set_fast_mode(false)
@@ -95,8 +95,8 @@ export function FastModeControl({
   const inlineTitle =
     isUltra && enabled
       ? state === "declined"
-        ? "fast mode enabled but the provider declined it · click to retry"
-        : "fast mode active — ultrafast serving live · click to turn off"
+        ? "Fast mode enabled but the provider declined it · click to retry"
+        : "Fast mode active — ultrafast serving live · click to turn off"
       : FAST_MODE_TITLE[state];
 
   if (layout === "sheet") {
@@ -108,29 +108,29 @@ export function FastModeControl({
           : "priority";
       const titleFor = (choice: TierChoice): string =>
         choice === tierValue && state === "declined"
-          ? "fast mode enabled but the provider declined it · click to retry"
+          ? "Fast mode enabled but the provider declined it · click to retry"
           : choice === "off"
-            ? "fast mode off · click to enable priority serving"
+            ? "Fast mode off · click to enable priority serving"
             : choice === "priority"
-              ? "priority serving · click to set this tier"
+              ? "Priority serving · click to set this tier"
               : enabled && active
-                ? "fast mode active — ultrafast serving live · click to turn off"
-                : "ultrafast serving · click to set this tier";
+                ? "Fast mode active — ultrafast serving live · click to turn off"
+                : "Ultrafast serving · click to set this tier";
       return (
         <div className={cn("flex min-h-11 items-center justify-between gap-2", className)}>
           <span className="flex min-w-0 flex-col">
-            <span className="text-xs">fast mode</span>
+            <span className="text-xs">Fast mode</span>
             <span className="font-mono text-xs">{FAST_MODE_LABEL[state]}</span>
           </span>
           <ChoiceCapsule
-            label="fast mode"
+            label="Fast mode"
             tone={CAPSULE_TONE[state]}
             value={tierValue}
             options={[
-              { value: "off" as const, label: "off", title: titleFor("off"), disabled },
-              { value: "priority" as const, label: "priority", title: titleFor("priority"), disabled },
+              { value: "off" as const, label: "Off", title: titleFor("off"), disabled },
+              { value: "priority" as const, label: "Priority", title: titleFor("priority"), disabled },
               ...(ultraAdvertised
-                ? [{ value: "ultrafast" as const, label: "ultrafast", title: titleFor("ultrafast"), disabled }]
+                ? [{ value: "ultrafast" as const, label: "Ultrafast", title: titleFor("ultrafast"), disabled }]
                 : []),
             ]}
             onChange={pick}
@@ -144,13 +144,13 @@ export function FastModeControl({
     return (
       <div className={cn("flex min-h-11 items-center justify-between gap-2", className)}>
         <span className="flex min-w-0 flex-col">
-          <span className="text-xs">fast mode</span>
+          <span className="text-xs">Fast mode</span>
           <span className="font-mono text-xs">{FAST_MODE_LABEL[state]}</span>
         </span>
         <Switch
           on={enabled}
           disabled={disabled}
-          label="fast mode"
+          label="Fast mode"
           title={FAST_MODE_TITLE[state]}
           onChange={(next) => void setFastMode(tabId, next)}
         />

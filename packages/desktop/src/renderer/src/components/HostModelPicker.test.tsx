@@ -106,11 +106,11 @@ describe("HostModelPicker dialog", () => {
     expect(document.body.textContent).toContain("@ Gaterati");
     expect(document.body.textContent).toContain("switches the advisor role");
     expect(document.body.textContent).toContain("recent");
-    expect(document.body.textContent).toContain("over context");
+    expect(document.body.textContent).toContain("Over context");
     // The count admits the host holds more rows than it sent.
     expect(document.body.textContent).toContain("3/41");
     // Only the `current` row carries the in-use dot.
-    expect(document.body.querySelectorAll('[title="this session runs it"]')).toHaveLength(1);
+    expect(document.body.querySelectorAll('[title="This session runs it"]')).toHaveLength(1);
   });
 
   it("typing re-queries the host instead of filtering locally", () => {
@@ -163,7 +163,7 @@ describe("HostModelPickerRow", () => {
     useStore.setState({ openHostModelPicker });
     setTab();
     mount(<HostModelPickerRow tabId={TAB} instanceId={INSTANCE} />);
-    click(byText("host model picker")[0]);
+    click(byText("Host model picker")[0]);
     expect(openHostModelPicker).toHaveBeenCalledWith(TAB);
   });
 
@@ -176,9 +176,9 @@ describe("HostModelPickerRow", () => {
   it("stays visible but disabled with the upgrade hint once a verb refused", () => {
     setTab({ capabilities: withVersion("19.0.1"), hostControlsUnsupported: true });
     mount(<HostModelPickerRow tabId={TAB} instanceId={INSTANCE} />);
-    const button = byText("host model picker")[0];
+    const button = byText("Host model picker")[0];
     expect(button.disabled).toBe(true);
-    expect(button.title).toContain("update omp to 19.1.0");
+    expect(button.dataset.tip).toContain("update omp to 19.1.0");
   });
 });
 
@@ -190,9 +190,9 @@ describe("HostRunControls", () => {
     useStore.setState({ continueRun });
     setTab({ status: "ready" });
     mount(<HostRunControls tabId={TAB} disabled={false} />);
-    click(byText("continue")[0]);
+    click(byText("Continue")[0]);
     expect(continueRun).toHaveBeenCalledWith(TAB);
-    expect(byText("deliver queue")).toHaveLength(0);
+    expect(byText("Deliver queue")).toHaveLength(0);
   });
 
   it("swaps continue for deliver-queue while a turn streams with input queued", () => {
@@ -200,22 +200,22 @@ describe("HostRunControls", () => {
     useStore.setState({ deliverQueue });
     setTab({ status: "running", session: queued });
     mount(<HostRunControls tabId={TAB} disabled={false} />);
-    expect(byText("continue")).toHaveLength(0);
-    click(byText("deliver queue")[0]);
+    expect(byText("Continue")).toHaveLength(0);
+    click(byText("Deliver queue")[0]);
     expect(deliverQueue).toHaveBeenCalledWith(TAB);
   });
 
   it("shows neither on a streaming turn with nothing queued — Stop owns that", () => {
     setTab({ status: "running" });
     mount(<HostRunControls tabId={TAB} disabled={false} />);
-    expect(byText("continue")).toHaveLength(0);
-    expect(byText("deliver queue")).toHaveLength(0);
+    expect(byText("Continue")).toHaveLength(0);
+    expect(byText("Deliver queue")).toHaveLength(0);
   });
 
   it("keeps continue available while the run waits on background work", () => {
     setTab({ status: "running", awaitingAsyncWork: true });
     mount(<HostRunControls tabId={TAB} disabled={false} />);
-    expect(byText("continue")).toHaveLength(1);
+    expect(byText("Continue")).toHaveLength(1);
   });
 
   it("sends nothing when the gate is closed, and nothing further once latched", () => {
@@ -227,7 +227,7 @@ describe("HostRunControls", () => {
 
     setTab({ status: "ready", capabilities: withVersion("19.0.1"), hostControlsUnsupported: true });
     mount(<HostRunControls tabId={TAB} disabled={false} />);
-    const button = byText("continue")[0];
+    const button = byText("Continue")[0];
     expect(button.disabled).toBe(true);
     click(button);
     expect(continueRun).not.toHaveBeenCalled();

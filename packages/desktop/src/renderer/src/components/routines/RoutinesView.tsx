@@ -914,7 +914,7 @@ export function RoutinesView() {
                   placeholder="Search routines, projects, schedules…"
                   value={searchInput}
                   onChange={(event) => setSearchInput(event.target.value)}
-                  className="w-full min-w-0 rounded-md border border-line bg-raised px-2.5 py-1 text-xs text-ink outline-none focus-visible:border-copper"
+                  className="w-full min-w-0 rounded-md border border-line bg-raised px-2.5 py-1 text-xs text-ink outline-none focus-visible:border-ink-mid"
                 />
               </label>
               <label className="shrink-0 text-xs text-ink-dim">
@@ -1268,7 +1268,7 @@ export function RoutinesView() {
               type="button"
               onClick={() => openEditorFor(routine.id)}
               aria-label={`Open ${routine.name}`}
-              className="block border-b border-line-soft bg-sunken px-3 pb-2.5 pt-8 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-copper"
+              className="block border-b border-line-soft bg-sunken px-3 pb-2.5 pt-8 text-left"
             >
               <span className="block truncate font-mono text-lg font-semibold text-ink">
                 {routine.enabled && routine.nextRunAtMs !== null
@@ -1460,7 +1460,7 @@ export function RoutinesView() {
                   placeholder="Search routines, projects, schedules…"
                   value={searchInput}
                   onChange={(event) => setSearchInput(event.target.value)}
-                  className="w-full min-w-0 rounded-md border border-line bg-raised px-2.5 py-1.5 text-xs text-ink outline-none focus-visible:border-copper"
+                  className="w-full min-w-0 rounded-md border border-line bg-raised px-2.5 py-1.5 text-xs text-ink outline-none focus-visible:border-ink-mid"
                 />
               </label>
               <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Routine filter">

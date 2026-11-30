@@ -12,7 +12,7 @@ import { useTheme } from "../../lib/themes";
 import { useDismissal } from "../../lib/use-dismissal";
 import { OVERLAY_INSET } from "../../lib/window-controls";
 import { findOwner, useStore } from "../../store";
-import { Button, Chip, IconButton, IconClose } from "../ui";
+import { Button, Chip, IconButton, IconClose, Menu, MenuItem } from "../ui";
 import { ArtifactCaptureCard } from "./ArtifactCaptureCard";
 import { ArtifactContractDiff } from "./ArtifactContractDiff";
 import { ArtifactDataSources } from "./ArtifactDataSources";
@@ -227,43 +227,35 @@ export function ArtifactViewer({
             aria-haspopup="menu"
             aria-expanded={switcherOpen}
             onClick={() => setSwitcherOpen((open) => !open)}
-            className="flex max-w-full items-center gap-1 rounded-md px-2 py-1 text-sm font-semibold text-ink hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-copper"
+            className="flex max-w-full items-center gap-1 rounded-md px-2 py-1 text-sm font-semibold text-ink hover:bg-hover"
           >
             <span className="min-w-0 truncate">{artifact.title}</span>
             <span aria-hidden className="shrink-0 text-xs text-ink-dim">▾</span>
           </button>
           {switcherOpen && (
-            <div
+            <Menu
               ref={switcherMenuRef}
-              role="menu"
-              aria-label="Switch artifact"
+              label="Switch artifact"
               className="absolute left-0 top-full z-30 mt-1 max-h-80 w-72 max-w-[90vw] overflow-y-auto rounded-lg border border-line-strong bg-overlay p-1 shadow-lg backdrop-glass"
             >
               {switcherRows.map((row) => (
-                <button
+                <MenuItem
                   key={row.artifactId}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
+                  onSelect={() => {
                     setSwitcherOpen(false);
                     onSelectArtifact({ artifactId: row.artifactId });
                   }}
-                  className={cn(
-                    "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
-                    row.artifactId === artifact.artifactId
-                      ? "bg-hover font-medium text-ink"
-                      : "text-ink-mid hover:bg-hover hover:text-ink",
-                  )}
+                  className={cn(row.artifactId === artifact.artifactId && "bg-hover font-medium text-ink")}
+                  glyph={row.pinnedAt !== null ? <span className="text-copper">★</span> : undefined}
+                  hint={`v${row.revisionNumber}`}
                 >
-                  {row.pinnedAt !== null && <span className="shrink-0 text-copper">★</span>}
-                  <span className="min-w-0 flex-1 truncate">{row.title}</span>
-                  <span className="shrink-0 font-mono text-ink-faint">{`v${row.revisionNumber}`}</span>
-                </button>
+                  <span className="block truncate">{row.title}</span>
+                </MenuItem>
               ))}
               {switcherRows.length === 0 && (
                 <p className="px-2 py-2 text-xs text-ink-dim">No other artifacts</p>
               )}
-            </div>
+            </Menu>
           )}
         </div>
 
@@ -318,72 +310,34 @@ export function ArtifactViewer({
             </IconButton>
           </span>
           {overflowOpen && (
-            <div
+            <Menu
               ref={overflowMenuRef}
-              role="menu"
-              aria-label="Artifact actions"
+              label="Artifact actions"
               className="absolute right-0 top-full z-30 mt-1 w-52 rounded-lg border border-line-strong bg-overlay p-1 text-xs shadow-lg backdrop-glass"
             >
-              <button
-                type="button"
-                role="menuitem"
-                className="flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-ink-mid hover:bg-hover hover:text-ink"
-                onClick={() => { setOverflowOpen(false); onPin(); }}
-              >
-                <span>{pinned ? "Unpin artifact" : "Pin artifact"}</span>
-                <span aria-hidden>{pinned ? "★" : "☆"}</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="block w-full rounded px-2.5 py-1.5 text-left text-ink-mid hover:bg-hover hover:text-ink"
-                onClick={() => { setOverflowOpen(false); onRename(); }}
-              >
-                Rename…
-              </button>
+              <MenuItem onSelect={() => { setOverflowOpen(false); onPin(); }} hint={<span aria-hidden>{pinned ? "★" : "☆"}</span>}>
+                {pinned ? "Unpin artifact" : "Pin artifact"}
+              </MenuItem>
+              <MenuItem onSelect={() => { setOverflowOpen(false); onRename(); }}>Rename…</MenuItem>
               {description.sourceTarget?.sessionId && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="block w-full rounded px-2.5 py-1.5 text-left text-ink-mid hover:bg-hover hover:text-ink"
-                  onClick={() => {
+                <MenuItem
+                  onSelect={() => {
                     setOverflowOpen(false);
                     if (description.sourceTarget) void useStore.getState().openArtifactSource(description.sourceTarget);
                   }}
                 >
                   Open exact source
-                </button>
+                </MenuItem>
               )}
-              <button
-                type="button"
-                role="menuitem"
-                className="block w-full rounded px-2.5 py-1.5 text-left text-ink-mid hover:bg-hover hover:text-ink"
-                onClick={() => { setOverflowOpen(false); onExportHtml(); }}
-              >
-                Export HTML source…
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="block w-full rounded px-2.5 py-1.5 text-left text-ink-mid hover:bg-hover hover:text-ink"
-                onClick={() => { setOverflowOpen(false); onPrune(); }}
-              >
-                Prune old versions…
-              </button>
+              <MenuItem onSelect={() => { setOverflowOpen(false); onExportHtml(); }}>Export HTML source…</MenuItem>
+              <MenuItem onSelect={() => { setOverflowOpen(false); onPrune(); }}>Prune old versions…</MenuItem>
               <div className="my-1 border-t border-line-soft" />
-              <button
-                type="button"
-                role="menuitem"
-                className="block w-full rounded px-2.5 py-1.5 text-left text-rose hover:bg-rose/10"
-                onClick={() => { setOverflowOpen(false); onDelete(); }}
-              >
-                Delete artifact…
-              </button>
-            </div>
+              <MenuItem tone="rose" onSelect={() => { setOverflowOpen(false); onDelete(); }}>Delete artifact…</MenuItem>
+            </Menu>
           )}
         </div>
 
-        <IconButton label="close dialog" onClick={onCloseArtifacts}>
+        <IconButton label="Close dialog" onClick={onCloseArtifacts}>
           <IconClose />
         </IconButton>
       </header>
@@ -593,7 +547,7 @@ export function ArtifactViewer({
                                 {request.status}
                               </Chip>
                               {request.scheduledBy && <Chip tone="neutral">{request.scheduledBy}</Chip>}
-                              {request.autoApply && <Chip tone="neutral">auto-apply</Chip>}
+                              {request.autoApply && <Chip tone="neutral">Auto-apply</Chip>}
                               <span
                                 className="ml-auto text-ink-faint"
                                 title={request.failure?.recordedAt ?? request.createdAt}
@@ -689,7 +643,7 @@ export function ArtifactViewer({
                           >
                             <span className="font-mono font-medium">{`v${rev.revisionNumber}`}</span>
                             <span className="flex items-center gap-1.5">
-                              {isCurrent && <Chip tone="signal">current</Chip>}
+                              {isCurrent && <Chip tone="signal">Current</Chip>}
                               <span className="text-ink-faint" title={rev.createdAt}>
                                 {relativeTime(rev.createdAt)}
                               </span>
@@ -729,7 +683,7 @@ export function ArtifactViewer({
                             >
                               <Chip tone="neutral">{CAUSE_LABELS[snap.cause] ?? snap.cause}</Chip>
                               <span className="font-mono text-ink-dim">{`r${snap.stateRevision}`}</span>
-                              {isCurrent && <Chip tone="signal">current</Chip>}
+                              {isCurrent && <Chip tone="signal">Current</Chip>}
                               <span className="ml-auto text-ink-faint" title={snap.createdAt}>
                                 {relativeTime(snap.createdAt)}
                               </span>

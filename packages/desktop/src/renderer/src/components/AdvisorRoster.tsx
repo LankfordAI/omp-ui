@@ -51,12 +51,12 @@ function useRosterLoad(scopeCwd: string | null, instanceId: string | null): [Loa
 }
 
 const STATUS: Record<AdvisorMemberStatus, { label: string; tone: Tone }> = {
-  running: { label: "running", tone: "neutral" },
-  paused: { label: "paused", tone: "neutral" },
-  no_model: { label: "no model", tone: "copper" },
-  error: { label: "error", tone: "rose" },
-  quota_exhausted: { label: "quota exhausted", tone: "copper" },
-  unknown: { label: "unknown", tone: "neutral" },
+  running: { label: "Running", tone: "neutral" },
+  paused: { label: "Paused", tone: "neutral" },
+  no_model: { label: "No model", tone: "copper" },
+  error: { label: "Error", tone: "rose" },
+  quota_exhausted: { label: "Quota exhausted", tone: "copper" },
+  unknown: { label: "Unknown", tone: "neutral" },
 };
 
 export function AdvisorRosterView({
@@ -128,7 +128,7 @@ export function AdvisorRosterView({
                     <div className="font-mono text-ink">{row.name}</div>
                     <div className="mt-0.5 flex flex-wrap gap-1">
                       <Chip tone={st.tone}>{st.label}</Chip>
-                      {mutates && <Chip tone="rose">can change files</Chip>}
+                      {mutates && <Chip tone="rose">Can change files</Chip>}
                     </div>
                     <div className="mt-0.5 break-words font-mono text-xs text-ink-faint">
                       {file ? file.tools.join(", ") || "—" : "—"}
@@ -163,7 +163,7 @@ function modelShapeOk(value: string): boolean {
 }
 
 const inputClass =
-  "w-full rounded border border-line bg-void px-2 py-1 font-mono text-xs text-ink outline-none focus:border-line-strong disabled:opacity-60";
+  "w-full rounded border border-line bg-void px-2 py-1 font-mono text-xs text-ink outline-none focus:border-ink-mid disabled:opacity-60";
 
 export function AdvisorRosterEditor({ scopeCwd, instanceId }: { scopeCwd: string | null; instanceId: string | null }) {
   const [scope, setScope] = useState<WatchdogScope>(scopeCwd === null ? "user" : "project");
@@ -357,7 +357,7 @@ export function AdvisorRosterEditor({ scopeCwd, instanceId }: { scopeCwd: string
             )}
           </div>
           {a.model !== null && a.model !== "" && !modelShapeOk(a.model) && (
-            <p className="text-xs text-rose">use provider/model-id — omp's selectors name the provider</p>
+            <p className="text-xs text-rose">Use provider/model-id — omp's selectors name the provider</p>
           )}
           <div className="flex flex-wrap items-center gap-1">
             <Button

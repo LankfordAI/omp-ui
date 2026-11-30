@@ -97,12 +97,12 @@ export function ImageViewer({
     >
       <header className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
         <h2 id={titleId} className="text-xs font-semibold text-ink">
-          {`image ${index + 1} of ${images.length}`}
+          {`Image ${index + 1} of ${images.length}`}
         </h2>
         <span className="min-w-0 truncate font-mono text-xs text-ink-faint">
           {[
             failed
-              ? "this image could not be decoded"
+              ? "This image could not be decoded"
               : size === null
                 ? image.mimeType
                 : `${image.mimeType} · ${size.width} × ${size.height} px`,
@@ -121,14 +121,14 @@ export function ImageViewer({
         {many && (
           <>
             <IconButton
-              label="previous image"
+              label="Previous image"
               disabled={index === 0}
               onClick={() => step(-1)}
             >
               <Chevron open={false} className="rotate-180" />
             </IconButton>
             <IconButton
-              label="next image"
+              label="Next image"
               disabled={index === images.length - 1}
               onClick={() => step(1)}
             >
@@ -137,7 +137,7 @@ export function ImageViewer({
           </>
         )}
         <IconButton
-          label={actual ? "fit to window" : "actual size"}
+          label={actual ? "Fit to window" : "Actual size"}
           onClick={() => setActual((v) => !v)}
         >
           <span className="font-mono text-xs">{actual ? "1:1" : "fit"}</span>
@@ -145,7 +145,7 @@ export function ImageViewer({
         {/* Modal's own close button appears only under the compact shell's
             899px rule, so this one stands down there or the two would overlap. */}
         <IconButton
-          label="close dialog"
+          label="Close dialog"
           onClick={onClose}
           className="max-[899px]:hidden"
         >

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import type { AdvisorStatsView } from "@omp-ui/core/advisor-stats";
@@ -41,7 +41,7 @@ import { ApprovalModeControl } from "./ApprovalModeControl";
 import { GoalChip } from "./GoalChip";
 import { WorktreeChip } from "./WorktreeChip";
 import { PullRequestChip } from "./PullRequestChip";
-import { Button, Chevron, Chip, ConfirmDialog, CopyButton, Dot, ICON_STROKE, IconButton, IconLock, IconRefresh, IconSessionTree, Label, Meter, Panel, ProgressRing, Sheet, Switch, type Tone } from "./ui";
+import { Button, Chevron, Chip, ConfirmDialog, CopyButton, Dot, ICON_STROKE, IconButton, IconLock, IconRefresh, IconSessionTree, Label, Menu, MenuGroup, MenuItem, MenuSeparator, Meter, Panel, ProgressRing, Sheet, Switch, tipProps, type Tone } from "./ui";
 import { TONE_BORDER_OUTLINE_HOVER, TONE_CHIP, TONE_TEXT } from "./ui/tone";
 import { resolveDispatchLinks } from "../lib/dispatched-sessions";
 import { dispatchedSpendFingerprint, dispatchedSpendForTab, type DispatchedSpendSummary } from "../lib/dispatched-spend";
@@ -216,15 +216,15 @@ const STATUS: Record<
   string,
   { tone: Tone; pulse: boolean; label: string }
 > = {
-  starting: { tone: "neutral", pulse: true, label: "starting" },
-  ready: { tone: "signal", pulse: false, label: "ready" },
-  running: { tone: "copper", pulse: true, label: "working" },
+  starting: { tone: "neutral", pulse: true, label: "Starting" },
+  ready: { tone: "signal", pulse: false, label: "Ready" },
+  running: { tone: "copper", pulse: true, label: "Working" },
   // The run is open but paused; only background work can wake it (issue
   // #1204). Copper without the pulse: work exists, the model stream does not
   // (ADR-0004 reserves the pulse for liveness right now), matching the
   // sidebar row's face for the same state.
-  awaitingWork: { tone: "copper", pulse: false, label: "waiting on background work" },
-  error: { tone: "rose", pulse: false, label: "error" },
+  awaitingWork: { tone: "copper", pulse: false, label: "Waiting on background work" },
+  error: { tone: "rose", pulse: false, label: "Error" },
 };
 
 /** Observation-only claim for the stall chip (issue #228, #179). */
@@ -248,8 +248,8 @@ function StreamStallChip({
     <Chip tone="copper" mono title="The renderer has received no model-stream frames — text, thinking, or tool-call arguments — for the shown time while the assistant response is open. Local tool execution does not count. The session may still recover; if it does not, omp's idle watchdog posts a retry notice." className={cn("shrink-0", className)}>
       <Dot tone="copper" />
       {short
-        ? `stalled ${formatDuration(stallMs)}`
-        : `no stream activity for ${formatDuration(stallMs)}`}
+        ? `Stalled ${formatDuration(stallMs)}`
+        : `No stream activity for ${formatDuration(stallMs)}`}
     </Chip>
   );
 }
@@ -429,7 +429,7 @@ function LivenessBadge({
     return (
       <Chip tone="copper" className={className}>
         <Dot tone="copper" pulse />
-        compacting
+        Compacting
       </Chip>
     );
   }
@@ -437,7 +437,7 @@ function LivenessBadge({
     return <StreamStallChip stallMs={stallMs} short={short} className={className} />;
   }
   return (
-    <span className={cn("flex items-center gap-1.5 text-xs text-ink-dim", className)} title={title}>
+    <span className={cn("flex items-center gap-1.5 text-xs text-ink-dim", className)} {...tipProps(title)}>
       <Dot tone={face.tone} pulse={face.pulse} />
       {label}
     </span>
@@ -456,7 +456,7 @@ function TitleRenameInput({ tabId, title, onDone }: { tabId: string; title: stri
     <input
       autoFocus
       value={draft}
-      aria-label="session name"
+      aria-label="Session name"
       onChange={(e) => setDraft(e.target.value)}
       onBlur={onDone}
       onKeyDown={(e) => {
@@ -470,7 +470,7 @@ function TitleRenameInput({ tabId, title, onDone }: { tabId: string; title: stri
           onDone();
         }
       }}
-      className="min-w-0 flex-1 rounded border border-line-strong bg-void px-1.5 py-0.5 text-sm text-ink outline-none focus:border-signal-dim [app-region:no-drag]"
+      className="min-w-0 flex-1 rounded border border-line-strong bg-void px-1.5 py-0.5 text-sm text-ink outline-none focus:border-ink-mid [app-region:no-drag]"
     />
   );
 }
@@ -498,10 +498,10 @@ function TitleField({ tabId, title }: { tabId: string; title: string }) {
           the sidebar row's controls. */}
       <button
         type="button"
-        aria-label="retitle"
+        aria-label="Retitle"
         title={`${title} — regenerate the title from this session's transcript`}
         onClick={() => void regenerateSessionTitle(tabId)}
-        className="grid size-5 shrink-0 place-items-center rounded text-ink-dim opacity-0 transition-opacity duration-150 hover:bg-hover hover:text-ink group-hover/title:opacity-100 focus-visible:opacity-100 focus-visible:outline-none [app-region:no-drag]"
+        className="grid size-5 shrink-0 place-items-center rounded text-ink-dim opacity-0 transition-opacity duration-150 hover:bg-hover hover:text-ink group-hover/title:opacity-100 focus-visible:opacity-100 [app-region:no-drag]"
       >
         <IconRetitle />
       </button>
@@ -604,10 +604,10 @@ function LimitsCluster({ limits, layout = "inline" }: { limits: LimitsView; layo
   if (layout === "list") {
     const resetText = (at: number | null): string =>
       at === null
-        ? "reset time unknown"
+        ? "Reset time unknown"
         : at <= now
-          ? "resets now"
-          : `resets ${new Date(at).toLocaleString("en")}` +
+          ? "Resets now"
+          : `Resets ${new Date(at).toLocaleString("en")}` +
             (stale ? "" : ` · resets in ${formatDuration(at - now)}`);
     return (
       <div className="titlebar-limits flex flex-col gap-1 font-mono text-xs tabular-nums" title={details}>
@@ -633,7 +633,7 @@ function LimitsCluster({ limits, layout = "inline" }: { limits: LimitsView; layo
       title={details}
     >
       <span className="tab-label text-ink-faint">
-        quota
+        Quota
       </span>
       {limits.windows.map((window) => (
         <span key={window.id} className={cn("tabular-nums", tone(window.percent))}>
@@ -672,8 +672,8 @@ function QuotaChip({
       ? `rate limit — waiting${` for ${formatDuration(event.delayMs)}`}`
       : `rate limit — waiting${""}`;
   return event.kind === "rotation" ? (
-    <Chip tone="iris" className={className} title="credential switched">
-      credential switched
+    <Chip tone="iris" className={className} title="Credential switched">
+      Credential switched
     </Chip>
   ) : (
     <Chip tone="copper" className={className} title={wait}>
@@ -730,22 +730,22 @@ const INTERRUPT_MODES = ["immediate", "wait"];
 function useModeCopy() {
   return {
     labels: {
-      steering: "steering",
-      followUp: "follow-up",
-      interrupt: "interrupt",
+      steering: "Steering",
+      followUp: "Follow-up",
+      interrupt: "Interrupt",
     },
     queueHints: {
-      "one-at-a-time": "process queued messages one by one, one per turn (recommended)",
-      "all-at-once": "process all queued messages at once",
+      "one-at-a-time": "Process queued messages one by one, one per turn (recommended)",
+      "all-at-once": "Process all queued messages at once",
     },
     interruptHints: {
-      immediate: "interrupt the in-flight tool as soon as a steering message arrives",
-      wait: "let the current tool finish, then inject queued steering",
+      immediate: "Interrupt the in-flight tool as soon as a steering message arrives",
+      wait: "Let the current tool finish, then inject queued steering",
     },
     rowHints: {
-      steering: "steering messages: what you send while the agent is still running",
-      followUp: "follow-up messages: queued to run after the current turn completes",
-      interrupt: "when steering messages may interrupt tool execution",
+      steering: "Steering messages: what you send while the agent is still running",
+      followUp: "Follow-up messages: queued to run after the current turn completes",
+      interrupt: "When steering messages may interrupt tool execution",
     },
   };
 }
@@ -842,19 +842,19 @@ function ModesPanel({
           variant="ghost"
           size="xs"
           tone="rose"
-          title="abort an in-flight retry backoff"
+          title="Abort an in-flight retry backoff"
           onClick={() => void abortRetry(tabId)}
         >
-          abort retry
+          Abort retry
         </Button>
         {/* Label and switch stay adjacent: Switch renders no visible text,
             so proximity is the only association (issue #79). */}
         <div className="flex items-center gap-2">
-          <span className="text-xs text-ink-mid">auto-retry</span>
+          <span className="text-xs text-ink-mid">Auto-retry</span>
           <Switch
             on={autoRetry}
-            label="auto-retry"
-            title="retry transient provider errors automatically"
+            label="Auto-retry"
+            title="Retry transient provider errors automatically"
             onChange={onAutoRetry}
           />
         </div>
@@ -884,32 +884,15 @@ function CompactModes({
       <ModeRow label={modeCopy.labels.followUp} value={session?.followUpMode ?? null} known={STEERING_MODES} onChange={(v) => void setFollowUpMode(tabId, v)} hint={modeCopy.rowHints.followUp} optionHints={modeCopy.queueHints} />
       <ModeRow label={modeCopy.labels.interrupt} value={session?.interruptMode ?? null} known={INTERRUPT_MODES} onChange={(v) => void setInterruptMode(tabId, v)} hint={modeCopy.rowHints.interrupt} optionHints={modeCopy.interruptHints} />
       <div className="flex items-center justify-between gap-3 border-t border-line-soft pt-3">
-        <Button variant="ghost" tone="rose" onClick={() => void abortRetry(tabId)}>abort retry</Button>
+        <Button variant="ghost" tone="rose" onClick={() => void abortRetry(tabId)}>Abort retry</Button>
         <div className="flex items-center gap-2">
-          <span className="text-xs text-ink-mid">auto-retry</span>
-          <Switch on={autoRetry} label="auto-retry" onChange={onAutoRetry} />
+          <span className="text-xs text-ink-mid">Auto-retry</span>
+          <Switch on={autoRetry} label="Auto-retry" onChange={onAutoRetry} />
         </div>
       </div>
     </div>
   );
 }
-
-/** One title-menu row: WorktreeChip's row text plus a trailing slot. */
-const MENU_ROW =
-  "flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-xs text-ink-mid transition-colors duration-150 hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink focus-visible:outline-none disabled:pointer-events-none disabled:text-ink-faint";
-
-function MenuGroup({ heading, children }: { heading: string; children: ReactNode }) {
-  return (
-    <div role="group" aria-label={heading}>
-      <div aria-hidden className="px-2.5 pb-1 pt-2">
-        <Label>{heading}</Label>
-      </div>
-      {children}
-    </div>
-  );
-}
-
-const MENU_SEPARATOR = <div className="my-1 border-t border-line-soft" />;
 
 /**
  * The title menu's Open in VS Code row for a remote session (issue #995,
@@ -932,42 +915,13 @@ function RemoteVsCodeRow({
   if (!row.show) return null;
   return (
     <>
-      {MENU_SEPARATOR}
-      <button
-        type="button"
-        role="menuitem"
-        disabled={row.reason !== null}
-        title={row.reason ?? "Remote-SSH"}
-        onClick={onOpen}
-        className={MENU_ROW}
-      >
-        <span className="min-w-0">
-          {`Open in ${"VS Code"}`}
-          {row.reason !== null && <span className="block text-xs text-ink-faint">{row.reason}</span>}
-        </span>
-      </button>
+      <MenuSeparator />
+      <MenuItem disabled={row.reason !== null} title={row.reason ?? "Remote-SSH"} onSelect={onOpen}>
+        {`Open in ${"VS Code"}`}
+        {row.reason !== null && <span className="block text-xs text-ink-faint">{row.reason}</span>}
+      </MenuItem>
     </>
   );
-}
-
-/** Arrow/Home/End roving focus over the menu's enabled items; Escape stays with useDismissal. */
-function rovingFocus(e: React.KeyboardEvent<HTMLDivElement>): void {
-  if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
-  e.preventDefault();
-  const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)'));
-  if (items.length === 0) return;
-  const current = items.indexOf(document.activeElement as HTMLElement);
-  const next =
-    e.key === "Home"
-      ? 0
-      : e.key === "End"
-        ? items.length - 1
-        : e.key === "ArrowDown"
-          ? (current + 1) % items.length
-          : current <= 0
-            ? items.length - 1
-            : current - 1;
-  items[next]?.focus();
 }
 
 /**
@@ -1089,21 +1043,12 @@ function TitleMenu({
     restoreFocus: () => triggerRef.current?.focus(),
   });
 
-  useEffect(() => {
-    if (surface !== "menu") return;
-    panelRef.current?.querySelector<HTMLElement>('[role^="menuitem"]:not(:disabled)')?.focus();
-  }, [surface]);
-
   const consoleLabel = useKeybindingLabel("toggleConsole");
   const undoSettleLabel = useKeybindingLabel("undoSettle");
   const checkRow = (label: string, checked: boolean, hotkey: string | null, onClick: () => void): ReactNode => (
-    <button type="button" role="menuitemcheckbox" aria-checked={checked} onClick={act(onClick)} className={MENU_ROW}>
-      <span className={cn("flex min-w-0 items-center gap-1.5", checked && "text-ink")}>
-        {checked && <span aria-hidden>✓</span>}
-        {label}
-      </span>
-      {hotkey !== null && <span className="font-mono text-xs text-ink-faint">{hotkey}</span>}
-    </button>
+    <MenuItem checked={checked} hint={hotkey ?? undefined} onSelect={act(onClick)} className={checked ? "text-ink" : undefined}>
+      {label}
+    </MenuItem>
   );
   const anonNeedsOmp = `this omp has no anonymize — update omp to ${ANONYMIZE_MIN_OMP} or later`;
 
@@ -1117,7 +1062,7 @@ function TitleMenu({
           type="button"
           aria-haspopup="menu"
           aria-expanded={surface === "menu"}
-          title={`${title} — session menu`}
+          {...tipProps(`${title} — session menu`)}
           onClick={toggle}
           className="flex min-w-0 max-w-[28rem] items-center gap-1 rounded px-1 py-0.5 text-sm text-ink transition-colors hover:bg-hover"
         >
@@ -1137,233 +1082,162 @@ function TitleMenu({
             ref={panelRef}
             className="fixed z-[70]"
             style={{ left: pos.x, top: pos.y }}
-            {...(surface === "menu"
-              ? { role: "menu", "aria-label": "session menu", onKeyDown: rovingFocus }
-              : { role: "dialog", "aria-label": "queue modes and retry" })}
+            {...(surface === "menu" ? {} : { role: "dialog", "aria-label": "queue modes and retry" })}
           >
             {surface === "menu" ? (
-              <Panel className="edge-lit animate-pop-down origin-top-left max-h-[calc(100vh-3rem)] w-64 overflow-y-auto p-1">
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    close();
-                    setEditing(true);
-                  }}
-                  className={MENU_ROW}
-                >
-                  Rename…
-                </button>
-                {/* Never disabled: a fresh session retitles too (#788). */}
-                <button
-                  type="button"
-                  role="menuitem"
-                  title={`${title} — regenerate the title from this session's transcript`}
-                  onClick={act(() => void regenerateSessionTitle(tabId))}
-                  className={MENU_ROW}
-                >
-                  Retitle from transcript
-                </button>
-                <MenuGroup heading="View">
-                  {checkRow("Console", consoleOpen, consoleLabel, () => toggleConsole(tabId))}
-                  {checkRow("Browser pane", paneOpen, null, () => toggleBrowserPane(tabId))}
-                  {checkRow("Device pane", deviceOpen, null, () => toggleDevicePane(tabId))}
-                  {checkRow("Diff pane", diffOpen, null, () => toggleDiffPane(tabId, { scope: "branch" }))}
-                  {checkRow("Editor pane", editorOpen, null, () => toggleEditorPane(tabId))}
-                </MenuGroup>
-                {MENU_SEPARATOR}
-                <MenuGroup heading="Session">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    title="fork this session into a new tab — the original keeps running"
-                    onClick={act(() => void forkIntoNewTab(tabId))}
-                    className={MENU_ROW}
+              <Menu label="Session menu">
+                <Panel className="edge-lit animate-pop-down origin-top-left max-h-[calc(100vh-3rem)] w-72 overflow-y-auto p-1">
+                  <MenuItem
+                    onSelect={() => {
+                      close();
+                      setEditing(true);
+                    }}
                   >
-                    Fork into a new tab
-                  </button>
-                  {forkSource !== null && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      title={forkNote ?? undefined}
-                      onClick={act(() => void openSession(forkSource.tabId))}
-                      className={MENU_ROW}
-                    >
-                      Open original session
-                    </button>
-                  )}
-                  {/* The tree navigator needs a live process (#680). */}
-                  {treeAvailable && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      title="show the session tree — rewind to any prompt or jump between branches"
-                      onClick={act(() => openSessionTreeView(tabId))}
-                      className={MENU_ROW}
-                    >
-                      Session tree
-                    </button>
-                  )}
-                  {/* Same command as the composer's bare /new and mod+shift+n: a
-                      new live session tab in this project, not an in-tab reset (#82). */}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={!chat && projectCwd === undefined}
-                    onClick={act(() => {
-                      if (chat) void newChat();
-                      else if (projectCwd !== undefined) void newSession(projectCwd, undefined, instanceId);
-                    })}
-                    className={MENU_ROW}
+                    Rename…
+                  </MenuItem>
+                  {/* Never disabled: a fresh session retitles too (#788). */}
+                  <MenuItem
+                    title={`${title} — regenerate the title from this session's transcript`}
+                    onSelect={act(() => void regenerateSessionTitle(tabId))}
                   >
-                    {chat ? "New chat" : "New session here"}
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    title="compact the conversation now"
-                    disabled={compacting}
-                    onClick={act(() => void compactSession(tabId))}
-                    className={MENU_ROW}
-                  >
-                    Compact now
-                  </button>
-                  {/* omp 19.3 clear_context: irreversible for the model while
-                      the transcript stays — confirm first. Hidden below 19.3. */}
-                  {clearContextAvailable && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      title="drop the model's working context — the transcript stays; irreversible for the model"
-                      onClick={act(() => setConfirmClear(true))}
-                      className={MENU_ROW}
+                    Retitle from transcript
+                  </MenuItem>
+                  <MenuGroup heading="View">
+                    {checkRow("Console", consoleOpen, consoleLabel, () => toggleConsole(tabId))}
+                    {checkRow("Browser pane", paneOpen, null, () => toggleBrowserPane(tabId))}
+                    {checkRow("Device pane", deviceOpen, null, () => toggleDevicePane(tabId))}
+                    {checkRow("Diff pane", diffOpen, null, () => toggleDiffPane(tabId, { scope: "branch" }))}
+                    {checkRow("Editor pane", editorOpen, null, () => toggleEditorPane(tabId))}
+                  </MenuGroup>
+                  <MenuSeparator />
+                  <MenuGroup heading="Session">
+                    <MenuItem
+                      title="Fork this session into a new tab — the original keeps running"
+                      onSelect={act(() => void forkIntoNewTab(tabId))}
                     >
-                      Clear context…
-                    </button>
-                  )}
-                  {/* Scheduled prompts (issue #987): native sessions only — a
-                      terminal has no prompt channel main may inject into. */}
-                  {scheduleable && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      title="send a prompt into this session at a time or on a recurring schedule"
-                      onClick={act(() => openScheduleDialog(tabId))}
-                      className={MENU_ROW}
-                    >
-                      {hasSchedule ? "Edit schedule…" : "Schedule…"}
-                    </button>
-                  )}
-                  {settleable && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      title={
-                        routineName !== null
-                          ? "stop this routine run"
-                          : `done with this session: stop it and move it to Settled (${undoSettleLabel} undoes)`
-                      }
-                      onClick={act(() => void settleSessions([tabId]))}
-                      className={MENU_ROW}
-                    >
-                      Settle
-                    </button>
-                  )}
-                  {hasWorktree && (
-                    <>
-                      {checkRow("Settle when pull requests merge", autoSettleOnMerge, null, () =>
-                        void setSessionAutoSettleOnMerge(tabId, !autoSettleOnMerge),
-                      )}
-                      <button
-                        type="button"
-                        role="menuitem"
-                        title="read this branch's pull requests from GitHub now instead of waiting for the next check"
-                        onClick={act(() => void refreshPullRequests(tabId))}
-                        className={MENU_ROW}
+                      Fork into a new tab
+                    </MenuItem>
+                    {forkSource !== null && (
+                      <MenuItem title={forkNote ?? undefined} onSelect={act(() => void openSession(forkSource.tabId))}>
+                        Open original session
+                      </MenuItem>
+                    )}
+                    {/* The tree navigator needs a live process (#680). */}
+                    {treeAvailable && (
+                      <MenuItem
+                        title="Show the session tree — rewind to any prompt or jump between branches"
+                        onSelect={act(() => openSessionTreeView(tabId))}
                       >
-                        Check pull requests now
-                      </button>
-                    </>
+                        Session tree
+                      </MenuItem>
+                    )}
+                    {/* Same command as the composer's bare /new and mod+shift+n: a
+                        new live session tab in this project, not an in-tab reset (#82). */}
+                    <MenuItem
+                      disabled={!chat && projectCwd === undefined}
+                      onSelect={act(() => {
+                        if (chat) void newChat();
+                        else if (projectCwd !== undefined) void newSession(projectCwd, undefined, instanceId);
+                      })}
+                    >
+                      {chat ? "New chat" : "New session here"}
+                    </MenuItem>
+                    <MenuItem title="Compact the conversation now" disabled={compacting} onSelect={act(() => void compactSession(tabId))}>
+                      Compact now
+                    </MenuItem>
+                    {/* omp 19.3 clear_context: irreversible for the model while
+                        the transcript stays — confirm first. Hidden below 19.3. */}
+                    {clearContextAvailable && (
+                      <MenuItem
+                        title="Drop the model's working context — the transcript stays; irreversible for the model"
+                        onSelect={act(() => setConfirmClear(true))}
+                      >
+                        Clear context…
+                      </MenuItem>
+                    )}
+                    {/* Scheduled prompts (issue #987): native sessions only — a
+                        terminal has no prompt channel main may inject into. */}
+                    {scheduleable && (
+                      <MenuItem
+                        title="Send a prompt into this session at a time or on a recurring schedule"
+                        onSelect={act(() => openScheduleDialog(tabId))}
+                      >
+                        {hasSchedule ? "Edit schedule…" : "Schedule…"}
+                      </MenuItem>
+                    )}
+                    {settleable && (
+                      <MenuItem
+                        title={
+                          routineName !== null
+                            ? "Stop this routine run"
+                            : `Done with this session: stop it and move it to Settled (${undoSettleLabel} undoes)`
+                        }
+                        onSelect={act(() => void settleSessions([tabId]))}
+                      >
+                        Settle
+                      </MenuItem>
+                    )}
+                    {hasWorktree && (
+                      <>
+                        {checkRow("Settle when pull requests merge", autoSettleOnMerge, null, () =>
+                          void setSessionAutoSettleOnMerge(tabId, !autoSettleOnMerge),
+                        )}
+                        <MenuItem
+                          title="Read this branch's pull requests from GitHub now instead of waiting for the next check"
+                          onSelect={act(() => void refreshPullRequests(tabId))}
+                        >
+                          Check pull requests now
+                        </MenuItem>
+                      </>
+                    )}
+                  </MenuGroup>
+                  {instanceId !== null && remoteVsCodeEnabled && remoteTree !== undefined && (
+                    <RemoteVsCodeRow
+                      instanceId={instanceId}
+                      nickname={remoteNickname}
+                      open={surface === "menu"}
+                      onOpen={act(() => void backend.openRemoteVsCode(instanceId, remoteTree).catch(reportError))}
+                    />
                   )}
-                </MenuGroup>
-                {instanceId !== null && remoteVsCodeEnabled && remoteTree !== undefined && (
-                  <RemoteVsCodeRow
-                    instanceId={instanceId}
-                    nickname={remoteNickname}
-                    open={surface === "menu"}
-                    onOpen={act(() => void backend.openRemoteVsCode(instanceId, remoteTree).catch(reportError))}
-                  />
-                )}
-                {MENU_SEPARATOR}
-                <MenuGroup heading="Share">
-                  <button type="button" role="menuitem" onClick={act(() => void exportHtml(tabId))} className={MENU_ROW}>
-                    Export HTML
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    title="publish an encrypted snapshot of this session"
-                    onClick={act(() => void shareSession(tabId))}
-                    className={MENU_ROW}
-                  >
-                    Publish encrypted snapshot
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    title="open the live Collab room dialog — hosting needs a terminal tab; native sessions do not expose omp's /collab"
-                    onClick={act(() => openShareLive(tabId))}
-                    className={MENU_ROW}
-                  >
-                    Share live
-                  </button>
-                  {/* A disabled row gets no hover title (pointer-events-none), so
-                      the needs-omp reason also renders as a second line (#834). */}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={!anonAvailable}
-                    title={anonAvailable ? "write a redacted copy of this session beside the transcripts" : anonNeedsOmp}
-                    onClick={act(() => void anonymizeSession(tabId))}
-                    className={MENU_ROW}
-                  >
-                    <span className="min-w-0">
+                  <MenuSeparator />
+                  <MenuGroup heading="Share">
+                    <MenuItem onSelect={act(() => void exportHtml(tabId))}>Export HTML</MenuItem>
+                    <MenuItem title="Publish an encrypted snapshot of this session" onSelect={act(() => void shareSession(tabId))}>
+                      Publish encrypted snapshot
+                    </MenuItem>
+                    <MenuItem
+                      title="Open the live Collab room dialog — hosting needs a terminal tab; native sessions do not expose omp's /collab"
+                      onSelect={act(() => openShareLive(tabId))}
+                    >
+                      Share live
+                    </MenuItem>
+                    {/* The needs-omp reason also renders as a second line, so it
+                        reads without hovering (#834). */}
+                    <MenuItem
+                      disabled={!anonAvailable}
+                      title={anonAvailable ? "Write a redacted copy of this session beside the transcripts" : anonNeedsOmp}
+                      onSelect={act(() => void anonymizeSession(tabId))}
+                    >
                       Write redacted copy
                       {!anonAvailable && <span className="block text-xs text-ink-faint">{anonNeedsOmp}</span>}
-                    </span>
-                  </button>
-                </MenuGroup>
-                {MENU_SEPARATOR}
-                {/* The global catalog (#383); the count is THIS session's failed MCP servers. */}
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={act(() => openCapabilitiesViewer(null, undefined, "mcp", instanceId))}
-                  className={MENU_ROW}
-                >
-                  Capabilities
-                  {mcpFailureCount > 0 && <Chip tone="rose">{`${mcpFailureCount} failed`}</Chip>}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  aria-haspopup="dialog"
-                  onClick={() => setSurface("modes")}
-                  className={MENU_ROW}
-                >
-                  {"Queue modes & retry…"}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  title="refresh state and stats"
-                  onClick={act(onRefresh)}
-                  className={MENU_ROW}
-                >
-                  Refresh state
-                </button>
-              </Panel>
+                    </MenuItem>
+                  </MenuGroup>
+                  <MenuSeparator />
+                  {/* The global catalog (#383); the count is THIS session's failed MCP servers. */}
+                  <MenuItem
+                    onSelect={act(() => openCapabilitiesViewer(null, undefined, "mcp", instanceId))}
+                    hint={mcpFailureCount > 0 ? <Chip tone="rose">{`${mcpFailureCount} failed`}</Chip> : undefined}
+                  >
+                    Capabilities
+                  </MenuItem>
+                  <MenuItem aria-haspopup="dialog" onSelect={() => setSurface("modes")}>
+                    {"Queue modes & retry…"}
+                  </MenuItem>
+                  <MenuItem title="Refresh state and stats" onSelect={act(onRefresh)}>
+                    Refresh state
+                  </MenuItem>
+                </Panel>
+              </Menu>
             ) : (
               <ModesPanel tabId={tabId} autoRetry={autoRetry} onAutoRetry={onAutoRetry} />
             )}
@@ -1415,6 +1289,87 @@ interface MainSpend {
 
 const GAUGE_SECTION = "mt-2.5 border-t border-line-soft pt-2.5 first:mt-0 first:border-t-0 first:pt-0";
 const GAUGE_HEADER = "flex items-center justify-between gap-3";
+
+/** One steady chip folded behind the Active chip. */
+interface SteadyChip {
+  key: string;
+  label: string;
+  node: ReactNode;
+}
+
+/**
+ * The Active chip (CONTEXT.md): stands in for two or more steady chips —
+ * worktree, active goal, vibe, jobs, autoresearch, fast mode, pinned approval
+ * mode — and opens a popover holding them, each still fully functional.
+ * Portaled like GaugeChip: the HUD root is overflow-hidden. Nested popovers
+ * opened from inside it carry data-hud-fold-layer so they do not dismiss it.
+ */
+function ActiveChip({ items }: { items: readonly SteadyChip[] }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const rect = anchor.current?.getBoundingClientRect();
+      if (rect) setPos({ top: rect.bottom + 6, left: Math.max(8, Math.min(rect.left, window.innerWidth - 328)) });
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open]);
+  const close = (): void => setOpen(false);
+  useDismissal({
+    open,
+    refs: [anchor, panelRef],
+    onClose: close,
+    onEscape: close,
+    restoreFocus: () => buttonRef.current?.focus(),
+    exemptSelector: "[data-hud-fold-layer]",
+  });
+  const names = items.map((item) => item.label).join(", ");
+
+  return (
+    <div ref={anchor} className="relative shrink-0 [app-region:no-drag]">
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`${items.length} active: ${names}`}
+        {...tipProps(names)}
+        onClick={() => setOpen((o) => !o)}
+        className={cn(
+          "inline-flex items-center gap-1 rounded border px-1.5 py-px font-mono text-xs leading-4 tabular-nums transition-colors",
+          TONE_CHIP.neutral,
+          TONE_BORDER_OUTLINE_HOVER.neutral,
+        )}
+      >
+        {`${items.length} active`}
+        <Chevron open={false} className="rotate-90 text-ink-faint" />
+      </button>
+      {open &&
+        pos !== null &&
+        createPortal(
+          <div ref={panelRef} role="dialog" aria-label="Active modes" data-hud-fold-layer className="fixed z-[70]" style={pos}>
+            <Panel className="edge-lit animate-pop-down origin-top-left w-80 max-w-[calc(100vw-1rem)] p-2">
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
+                {items.map((item) => (
+                  <Fragment key={item.key}>
+                    <dt className="text-sm text-ink-dim">{item.label}</dt>
+                    <dd className="flex min-w-0 justify-end">{item.node}</dd>
+                  </Fragment>
+                ))}
+              </dl>
+            </Panel>
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
 
 /**
  * The wide face's gauge chip (#941): context ring, rounded fill and
@@ -1502,7 +1457,7 @@ function GaugeChip({
     // A subscription-billed root advisor legitimately accrues $0. Descendant
     // usage can still make the session-tree total nonzero, which stays numeric.
     const subscribed = advisor.subscription && advisor.cost === 0;
-    const exact = `parent advisor context${advisor.model ? ` · ${advisor.model}` : ""}: ${exactNum(advisor.contextTokens)} of ${ctxWindow > 0 ? exactNum(ctxWindow) : "?"} tokens (${percent.toFixed(2)}%) · ${subscribed
+    const exact = `Parent advisor context${advisor.model ? ` · ${advisor.model}` : ""}: ${exactNum(advisor.contextTokens)} of ${ctxWindow > 0 ? exactNum(ctxWindow) : "?"} tokens (${percent.toFixed(2)}%) · ${subscribed
         ? "parent advisor uses subscription billing"
         : `session-tree advisor spend ${formatCost(advisor.cost)}`} · session-tree advisor tokens ${exactNum(advisor.totalTokens)}`;
     advisorReadout = (
@@ -1521,7 +1476,7 @@ function GaugeChip({
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label="context and spend"
+        aria-label="Context and spend"
         title={[readout?.exact, mainSpend?.title, costCap?.message].filter(Boolean).join("\n")}
         onClick={() => setOpen(!open)}
         className={cn(
@@ -1541,10 +1496,10 @@ function GaugeChip({
           title={
             usage && readout
               ? `Context used by this run: ${exactNum(usage.tokens)} of ${readout.window > 0 ? exactNum(readout.window) : "?"} tokens`
-              : "context"
+              : "Context"
           }
         >
-          context
+          Context
         </span>
         <span className={readout ? percentTone(readout.percent) : "text-ink-dim"}>
           {readout ? `${Math.round(readout.percent)}%` : "—"}
@@ -1568,7 +1523,7 @@ function GaugeChip({
       {open &&
         pos &&
         createPortal(
-          <div ref={panelRef} role="dialog" aria-label="context and spend" className="fixed z-[70]" style={pos}>
+          <div ref={panelRef} role="dialog" aria-label="Context and spend" className="fixed z-[70]" style={pos}>
             <Panel className="edge-lit animate-pop-down origin-top-right max-h-[calc(100vh-3rem)] w-[22rem] overflow-y-auto p-3 text-xs">
               {usage && (
                 <div className={cn(GAUGE_SECTION, GAUGE_HEADER)}>
@@ -1581,7 +1536,7 @@ function GaugeChip({
                   size="xs"
                   variant="ghost"
                   tone="copper"
-                  title="compact the conversation now"
+                  title="Compact the conversation now"
                   disabled={compacting}
                   onClick={() => void compactSession(tabId)}
                 >
@@ -1590,11 +1545,11 @@ function GaugeChip({
                 {/* Label and switch stay adjacent: Switch renders no visible
                     text, so proximity is the only association (issue #79). */}
                 <span className="flex items-center gap-2">
-                  <span className="text-ink-mid">auto-compact</span>
+                  <span className="text-ink-mid">Auto-compact</span>
                   <Switch
                     on={autoCompaction}
-                    label="auto-compact"
-                    title="auto-compact when the context window fills"
+                    label="Auto-compact"
+                    title="Auto-compact when the context window fills"
                     onChange={(next) => void setAutoCompaction(tabId, next)}
                   />
                 </span>
@@ -1615,8 +1570,8 @@ function GaugeChip({
                   </div>
                   {costCap && (
                     <div className={GAUGE_HEADER}>
-                      <Chip tone="rose" title={costCap.message || "spend cap reached"}>
-                        spend cap reached
+                      <Chip tone="rose" title={costCap.message || "Spend cap reached"}>
+                        Spend cap reached
                       </Chip>
                       {instanceId === null && (
                         <Button
@@ -1639,11 +1594,11 @@ function GaugeChip({
                   {mainSpend.sessionTotal && sessionSpend !== null && (
                     <>
                       <div className={cn(GAUGE_HEADER, "pl-2 text-ink-dim")}>
-                        <span>main</span>
+                        <span>Main</span>
                         <span className="font-mono tabular-nums">{formatCost(sessionSpend.main.cost)}</span>
                       </div>
                       <div className={cn(GAUGE_HEADER, "pl-2 text-ink-dim")}>
-                        <span>{`subagents (${sessionSpend.transcripts})`}</span>
+                        <span>{`Subagents (${sessionSpend.transcripts})`}</span>
                         <span className="font-mono tabular-nums">{formatCost(sessionSpend.subagents.cost)}</span>
                       </div>
                     </>
@@ -1657,7 +1612,7 @@ function GaugeChip({
                           : undefined
                       }
                     >
-                      <span>{`dispatched (${dispatchedSpend.count})`}</span>
+                      <span>{`Dispatched (${dispatchedSpend.count})`}</span>
                       <span className="font-mono tabular-nums">
                         {dispatchedSpend.reported === 0
                           ? "unknown"
@@ -1676,7 +1631,7 @@ function GaugeChip({
                       never appears. */}
                   {mainSpend.sessionTotal && sessionSpend !== null && warmingMethod !== null && (
                     <div className={cn(GAUGE_HEADER, "pl-2 text-ink-faint")} title="How prompt-cache warming refreshed the provider, and what omp's own journal attributes to those refreshes. The cost is part of the figures above — never an added charge; it shows unknown until omp journals a billed refresh.">
-                      <span>cache warming</span>
+                      <span>Cache warming</span>
                       <span className="font-mono tabular-nums">
                         {warmingMethod}
                         {" · "}
@@ -1717,7 +1672,7 @@ function GaugeChip({
                     <Label>advisor total</Label>
                     <span
                       className="font-mono tabular-nums text-ink-mid"
-                      title={`session-tree advisor usage: ${exactNum(advisor.totalTokens)} tokens · ${formatCost(advisor.cost)}`}
+                      title={`Session-tree advisor usage: ${exactNum(advisor.totalTokens)} tokens · ${formatCost(advisor.cost)}`}
                     >
                       {`${compactNum(advisor.totalTokens)} tok · ${advisor.subscription && advisor.cost === 0 ? "sub" : formatCost(advisor.cost)}`}
                     </span>
@@ -1979,9 +1934,9 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
     <Chip
       tone="rose"
       className={compact ? undefined : "shrink-0 [app-region:no-drag]"}
-      title={costCap.message || "spend cap reached"}
+      title={costCap.message || "Spend cap reached"}
     >
-      spend cap reached
+      Spend cap reached
     </Chip>
   );
 
@@ -2014,7 +1969,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         : (STATUS[status] ?? STATUS.starting);
   const resolvedFace = face ?? { ...STATUS.starting, pulse: false };
   const label = hibernated
-    ? "hibernated"
+    ? "Hibernated"
     : resolvedFace.label;
   const notices = Object.entries(extensionStatus ?? {}).filter(([, text]) => text.trim() !== "");
   // Round-7 judge, Consistency 4: the mode appeared twice, at two sizes — this
@@ -2095,7 +2050,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   const projectChip = projectFace !== null && (
     <span
       data-session-project-chip
-      title={projectCwd}
+      {...tipProps(projectCwd)}
       style={identityWash(projectFace.seed)}
       className={cn(
         "inline-flex min-w-0 shrink-0 items-center gap-1.5 rounded-full border py-px pr-2 pl-0.5 text-xs font-semibold text-ink-mid",
@@ -2115,7 +2070,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
     dispatcher !== null ? (
       <button
         type="button"
-        title="Open the session that dispatched this one"
+        {...tipProps("Open the session that dispatched this one")}
         onClick={() => void openDispatcher(dispatcher.tabId)}
         className={cn(
           "inline-flex max-w-64 shrink-0 items-center gap-1 rounded border px-1.5 py-px text-xs leading-4 transition-colors",
@@ -2175,22 +2130,22 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
           <ConsoleToggle tabId={tabId} className="size-11" />
           <BrowserPaneToggle tabId={tabId} className="size-11" />
           <DevicePaneToggle tabId={tabId} className="size-11" />
-          <IconButton label="session actions" onClick={() => showCompactSurface("session-actions")} className="size-11">
+          <IconButton label="Session actions" onClick={() => showCompactSurface("session-actions")} className="size-11">
             <IconKebab />
-            <span className="sr-only">session actions</span>
+            <span className="sr-only">Session actions</span>
           </IconButton>
         </header>
         {/* Only the displayed session's HUD may mount the app-global actions
             sheet: hidden tabs stay mounted behind `display:none` and the sheet
             portals to body, so an unscoped copy would overlay the visible
             session and steal focus/back (issue #1117). */}
-        <Sheet open={active && surface === "session-actions"} placement="bottom" label="session actions" onClose={closeCompactSurface}>
+        <Sheet open={active && surface === "session-actions"} placement="bottom" label="Session actions" onClose={closeCompactSurface}>
           <div className="space-y-4 p-4">
-            <TitleField tabId={tabId} title={title ?? "untitled"} />
+            <TitleField tabId={tabId} title={title ?? "Untitled"} />
             {(usage || mainSpend || advisorStats?.available === true || notices.length > 0 || worktree || quotaEvent != null || costCap != null || usageLimitChip || limitsCluster || isPrivate) && (
               <div className="space-y-2 rounded-lg border border-line bg-raised/60 p-3">
                 {worktree && <div className="space-y-1"><div className="flex items-center justify-between gap-3"><Label>worktree</Label><span className="flex items-center gap-1"><Chip mono title={worktree.path}>⎇ {worktree.branch}</Chip><CopyButton text={worktree.branch} label="Copy" doneLabel="copied" /></span></div><div className="flex items-center justify-between gap-2"><span className="min-w-0 truncate font-mono text-xs text-ink-faint" title={worktree.path}>{worktree.path}</span><CopyButton text={worktree.path} label="Copy" doneLabel="copied" /></div></div>}
-                {isPrivate && <div className="flex items-center justify-between gap-3"><Label>memory</Label><span className="flex items-center gap-1 text-ink-mid"><IconLock /><span title="private — this session writes no memories or lessons">write-quiet — this session stores no memories or lessons</span></span></div>}
+                {isPrivate && <div className="flex items-center justify-between gap-3"><Label>memory</Label><span className="flex items-center gap-1 text-ink-mid"><IconLock /><span title="Private — this session writes no memories or lessons">write-quiet — this session stores no memories or lessons</span></span></div>}
                 {usage && <div className="flex items-center justify-between gap-3"><Label>context</Label><ContextCluster usage={usage} markerTokens={markerTokens} /></div>}
                 {mainSpend && (
                   <div className="flex items-center justify-between gap-3">
@@ -2224,7 +2179,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
                 {usageLimitChip && <div className="flex items-center justify-between gap-3"><Label>quota</Label>{usageLimitChip}</div>}
                 {limitsCluster && <div className="flex items-center justify-between gap-3"><Label>quota</Label>{limitsCluster}</div>}
                 {showAdvisor && (advisorStats.advisors.length > 0 || advisorStats.configWarnings.length > 0) && <AdvisorRosterView tabId={tabId} instanceId={instanceId} cwd={cwd} onEdit={projectCwd && !chat ? () => openProjectSettingsForRoster(projectCwd, instanceId, "advisors") : undefined} />}
-                {showAdvisor && <div className="flex items-center justify-between gap-3"><Label>advisor total</Label><span className="font-mono text-xs tabular-nums text-ink-mid" title={`session-tree advisor usage: ${exactNum(advisorStats.totalTokens)} tokens · ${formatCost(advisorStats.cost)}`}>{`${compactNum(advisorStats.totalTokens)} tok · ${advisorStats.subscription && advisorStats.cost === 0 ? "sub" : formatCost(advisorStats.cost)}`}</span></div>}
+                {showAdvisor && <div className="flex items-center justify-between gap-3"><Label>advisor total</Label><span className="font-mono text-xs tabular-nums text-ink-mid" title={`Session-tree advisor usage: ${exactNum(advisorStats.totalTokens)} tokens · ${formatCost(advisorStats.cost)}`}>{`${compactNum(advisorStats.totalTokens)} tok · ${advisorStats.subscription && advisorStats.cost === 0 ? "sub" : formatCost(advisorStats.cost)}`}</span></div>}
                 {notices.length > 0 && <div className="flex flex-wrap gap-1.5">{notices.map(([key, text]) => <Chip key={key} mono title={key}>{text}</Chip>)}</div>}
               </div>
             )}
@@ -2232,23 +2187,23 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
               <Label>actions</Label>
               <div className="mt-2 grid grid-cols-2 gap-2">
                 {!chat && <BuildPlanControl tabId={tabId} layout="sheet" className={sheetAction} />}
-                <Button tone="copper" disabled={session?.isCompacting === true || compacting} onClick={() => void compactSession(tabId)} className={sheetAction}><IconCompact />compact</Button>
-                <Button onClick={() => void exportHtml(tabId)} className={sheetAction}><IconExport />export</Button>
-                <Button title="publish an encrypted snapshot of this session" onClick={() => void shareSession(tabId)} className={sheetAction}><IconShare />share</Button>
+                <Button tone="copper" disabled={session?.isCompacting === true || compacting} onClick={() => void compactSession(tabId)} className={sheetAction}><IconCompact />Compact</Button>
+                <Button onClick={() => void exportHtml(tabId)} className={sheetAction}><IconExport />Export</Button>
+                <Button title="Publish an encrypted snapshot of this session" onClick={() => void shareSession(tabId)} className={sheetAction}><IconShare />Share</Button>
                 <Button
                   disabled={!anonAvailable}
-                  title={anonAvailable ? "write a redacted copy of this session beside the transcripts" : `this omp has no anonymize — update omp to ${ANONYMIZE_MIN_OMP} or later`}
+                  title={anonAvailable ? "Write a redacted copy of this session beside the transcripts" : `This omp has no anonymize — update omp to ${ANONYMIZE_MIN_OMP} or later`}
                   onClick={() => void anonymizeSession(tabId)}
                   className={sheetAction}
-                ><IconAnonymize />anonymize</Button>
+                ><IconAnonymize />Anonymize</Button>
                 <Button onClick={() => openCapabilitiesViewer(null, undefined, "mcp", instanceId)} className={sheetAction}><IconMcp />Capabilities{mcpFailureCount > 0 && <Chip tone="rose" className="ml-auto">{`${mcpFailureCount} failed`}</Chip>}</Button>
-                <Button title="fork this session into a new tab — the original keeps running" onClick={() => void forkIntoNewTab(tabId)} className={sheetAction}><IconFork />fork</Button>
+                <Button title="Fork this session into a new tab — the original keeps running" onClick={() => void forkIntoNewTab(tabId)} className={sheetAction}><IconFork />Fork</Button>
                 {treeAvailable && (
-                  <Button title="show the session tree — rewind to any prompt or jump between branches" onClick={() => openSessionTreeView(tabId)} className={sheetAction}><IconSessionTree />tree</Button>
+                  <Button title="Show the session tree — rewind to any prompt or jump between branches" onClick={() => openSessionTreeView(tabId)} className={sheetAction}><IconSessionTree />Tree</Button>
                 )}
-                <Button disabled={!chat && projectCwd === undefined} onClick={() => { if (chat) void newChat(); else if (projectCwd !== undefined) void newSession(projectCwd, undefined, instanceId); }} className={sheetAction}><IconNew />new</Button>
-                <Button onClick={refresh} className={sheetAction}><IconRefresh />refresh</Button>
-                <div className="flex min-h-11 items-center justify-between gap-2 rounded-md border border-line px-3"><span className="text-xs">auto-compact</span><Switch on={session?.autoCompactionEnabled ?? false} label="auto-compact" onChange={(next) => void setAutoCompaction(tabId, next)} /></div>
+                <Button disabled={!chat && projectCwd === undefined} onClick={() => { if (chat) void newChat(); else if (projectCwd !== undefined) void newSession(projectCwd, undefined, instanceId); }} className={sheetAction}><IconNew />New</Button>
+                <Button onClick={refresh} className={sheetAction}><IconRefresh />Refresh</Button>
+                <div className="flex min-h-11 items-center justify-between gap-2 rounded-md border border-line px-3"><span className="text-xs">Auto-compact</span><Switch on={session?.autoCompactionEnabled ?? false} label="Auto-compact" onChange={(next) => void setAutoCompaction(tabId, next)} /></div>
               </div>
               <div className="mt-2 rounded-md border border-line px-3">
                 <FastModeControl tabId={tabId} layout="sheet" />
@@ -2266,6 +2221,25 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   // blanket no-drag here left the strip ungrabbable except for two 4px gaps.
   // Draggable regions swallow every pointer event, so a new control added to
   // this row MUST sit inside a no-drag box — and never wrap `flex-1`.
+  // Steady chips (worktree, active goal, vibe, jobs, autoresearch, fast mode,
+  // pinned approval mode) fold behind one Active chip once two or more show;
+  // attention and identity chips never fold and come first.
+  const goalSteady = goal != null && goal.goal.status === "active";
+  const steady: SteadyChip[] = [];
+  if (worktree) {
+    steady.push({
+      key: "worktree",
+      label: "Worktree",
+      node: <WorktreeChip worktree={worktree} tabId={tabId} hostLocalActions={instanceId === null} className="[app-region:no-drag]" />,
+    });
+  }
+  if (goalChip && goalSteady) steady.push({ key: "goal", label: "Goal", node: goalChip });
+  if (vibeChip) steady.push({ key: "vibe", label: "Vibe", node: vibeChip });
+  if (jobsChip) steady.push({ key: "jobs", label: "Jobs", node: jobsChip });
+  if (autoresearchChip) steady.push({ key: "autoresearch", label: "Autoresearch", node: autoresearchChip });
+  if (fastChip) steady.push({ key: "fast", label: "Fast mode", node: fastChip });
+  if (approvalChip) steady.push({ key: "approval", label: "Approval", node: approvalChip });
+  const fold = steady.length >= 2;
   return (
     <div className="titlebar-hud flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden px-2 [app-region:drag]">
       <LivenessBadge
@@ -2274,7 +2248,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         face={resolvedFace}
         label={label}
         className="shrink-0 [app-region:no-drag]"
-        title={`rpc status: ${label}`}
+        title={`Status: ${label}`}
       />
       {/* Shrinkable, clipping, still draggable (NOT no-drag, NOT flex-1): the
           status cluster clips here, so the gauge on the right is never cut
@@ -2285,7 +2259,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         <TitleMenu
           key={tabId}
           tabId={tabId}
-          title={title ?? "untitled"}
+          title={title ?? "Untitled"}
           chat={chat}
           projectCwd={projectCwd}
           instanceId={instanceId}
@@ -2300,29 +2274,19 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         />
         {instanceChip}
         {fleetChip}
-        {/* Remote sessions retain the informational and finish-capable chip;
-            only host-local open rows are suppressed (issue #435). */}
-        {worktree && (
-          <WorktreeChip
-            worktree={worktree}
-            tabId={tabId}
-            hostLocalActions={instanceId === null}
-            className="[app-region:no-drag]"
-          />
-        )}
-        {pullRequestChip}
-        {goalChip}
-        {vibeChip}
-        {jobsChip}
-        {autoresearchChip}
-        {fastChip}
-        {approvalChip}
-        {/* Quota attention states stay in the row: the account-stage chip
-            (issue #777), the transient rotation/wait chip (issue #673), and
-            omp's spend-cap stop (issue #952). */}
+        {/* Quota attention states stay in the row and come before the steady
+            chips, so they clip last: the account-stage chip (issue #777), the
+            transient rotation/wait chip (issue #673), and omp's spend-cap stop
+            (issue #952). */}
         {usageLimitChip}
         {quotaChip}
         {costCapChip}
+        {pullRequestChip}
+        {!goalSteady && goalChip}
+        {/* Remote sessions retain the informational and finish-capable
+            worktree chip; only host-local open rows are suppressed (issue #435). */}
+        {/* key: an open popover closes when the HUD switches to another tab. */}
+        {fold ? <ActiveChip key={`active:${tabId}`} items={steady} /> : steady.map((s) => <Fragment key={s.key}>{s.node}</Fragment>)}
       </div>
       <span className="min-w-0 flex-1" />
       <GaugeChip

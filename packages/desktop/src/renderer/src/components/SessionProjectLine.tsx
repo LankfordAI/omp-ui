@@ -15,6 +15,7 @@ export function SessionProjectLine({
   project,
   nickname,
   trailing,
+  state,
   dispatchedBy = null,
   machineIconOnly = false,
   showProject = true,
@@ -23,6 +24,8 @@ export function SessionProjectLine({
   project: ProjectFace | null;
   nickname: string | null;
   trailing?: ReactNode;
+  /** The row's state word when its lane is top: after the machine, before the age. */
+  state?: ReactNode;
   dispatchedBy?: {
     tabId: string;
     title: string;
@@ -44,7 +47,7 @@ export function SessionProjectLine({
         ) : (
           <ChatMark />
         ))}
-      {showProject && <span className="min-w-0 truncate font-semibold text-ink-mid">{project?.name ?? "chat"}</span>}
+      {showProject && <span className="min-w-0 truncate font-semibold text-ink-mid">{project?.name ?? "Chat"}</span>}
       {machine !== null && (
         machineIconOnly ? (
           <span title={machine} className="flex shrink-0 items-center text-ink-faint">
@@ -79,6 +82,7 @@ export function SessionProjectLine({
           )}
         </span>
       )}
+      {state != null && <span data-session-state className="shrink-0">{state}</span>}
       {trailing !== undefined && <span className="ml-auto shrink-0">{trailing}</span>}
     </span>
   );

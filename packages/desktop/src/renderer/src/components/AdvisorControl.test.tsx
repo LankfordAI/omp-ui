@@ -131,7 +131,7 @@ const buttons = (): HTMLButtonElement[] => [
   ...document.body.querySelectorAll<HTMLButtonElement>("button"),
 ];
 const advisorSwitch = (): HTMLButtonElement =>
-  document.body.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="advisor"]')!;
+  document.body.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Advisor"]')!;
 
 afterEach(() => {
   if (root !== null) {
@@ -187,7 +187,7 @@ describe("advisor controls under a dev/test override (issue #372)", () => {
     // Not the stored level, not the ungated fallback — the gated value simply
     // has no effort, and the row must not imply one.
     expect(document.body.textContent ?? "").not.toContain("low");
-    expect(document.body.textContent ?? "").not.toContain("think —");
+    expect(document.body.textContent ?? "").not.toContain("Thinking —");
   });
 
   it("an off advisor under the gate shows provenance without claiming a running model", async () => {
@@ -200,7 +200,7 @@ describe("advisor controls under a dev/test override (issue #372)", () => {
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     // Off shows no model capsule: nothing claims a running model.
     expect(text).not.toContain("Gaterati");
-    expect(toggle.title).toContain("When the advisor is enabled");
+    expect(toggle.dataset.tip).toContain("When the advisor is enabled");
     await act(async () => {
       toggle.click();
     });
@@ -211,7 +211,7 @@ describe("advisor controls under a dev/test override (issue #372)", () => {
     seed({ gate: GATE, models: [gatedCatalog], recordPatch: { live: "dormant" } });
     await render();
     const toggle = advisorSwitch();
-    expect(toggle.title).toContain("On resume");
+    expect(toggle.dataset.tip).toContain("On resume");
   });
 
 

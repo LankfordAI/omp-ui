@@ -366,6 +366,9 @@
     --safe-right: env(safe-area-inset-right, 0px);
     --safe-bottom: env(safe-area-inset-bottom, 0px);
     --safe-left: env(safe-area-inset-left, 0px);
+    /* The one keyboard focus colour (ADR-0102): a custom property, not a
+       theme token, so stored themes stay valid. */
+    --focus-ring: var(--color-ink-mid);
     /* Two-tier transcript width (issue #1059). --transcript-max caps the
        column and every chrome card that shares its axis (composer card,
        ApprovalCard, extension dialog, skeleton) in pane pixels; --prose-max
@@ -423,8 +426,8 @@
 
 @layer base {
   * {
-    /* Frameless dark chrome: the default focus ring is a white halo. */
-    outline-color: var(--color-signal-dim);
+    /* One ring colour; the unlayered :focus-visible rule at the end of this file draws it. */
+    outline-color: var(--focus-ring);
   }
 
   html,
@@ -1049,7 +1052,20 @@
   .model-palette-kbd { display: none; }
 }
 
+/* Unlayered on purpose: it must beat every outline utility in @layer utilities,
+ * so no component can restyle or drop the ring (ADR-0102). */
 :focus-visible {
-  outline: 2px solid var(--color-line-strong);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+}
+/* Text entry shows focus on its frame and caret. */
+:where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"], [type="file"], [type="color"]), textarea, [contenteditable]:not([contenteditable="false"])):focus-visible {
+  outline: none;
+}
+/* Menu items show the roving highlight (ui/menu.tsx MENU_ITEM). */
+:where([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]):focus-visible {
+  outline: none;
+}
+[data-focus-ring="none"]:focus-visible {
+  outline: none;
 }

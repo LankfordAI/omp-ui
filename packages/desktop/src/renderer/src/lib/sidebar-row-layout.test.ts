@@ -32,10 +32,20 @@ describe("parseSidebarRowLayout", () => {
   });
 
   it("merges sparse overrides over the defaults", () => {
-    const parsed = parseSidebarRowLayout(JSON.stringify({ lanes: { branch: "hidden" }, height: "compact" }));
-    expect(parsed.lanes).toEqual({ ...DEFAULT_ROW_LAYOUT.lanes, branch: "hidden" });
+    const parsed = parseSidebarRowLayout(JSON.stringify({ lanes: { branch: "bottom" }, height: "compact" }));
+    expect(parsed.lanes).toEqual({ ...DEFAULT_ROW_LAYOUT.lanes, branch: "bottom" });
     expect(parsed.height).toBe("compact");
     expect(parsed.display).toEqual(DEFAULT_ROW_LAYOUT.display);
+  });
+
+  it("keeps a stored choice that differs from the current default and defaults the rest", () => {
+    // A user who once moved the model keeps it; chips they never moved follow
+    // today's defaults (state on top; branch and thinking hidden).
+    const parsed = parseSidebarRowLayout(JSON.stringify({ lanes: { model: "bottom", state: "bottom" } }));
+    expect(parsed.lanes.model).toBe("bottom");
+    expect(parsed.lanes.state).toBe("bottom");
+    expect(parsed.lanes.branch).toBe(DEFAULT_ROW_LAYOUT.lanes.branch);
+    expect(parsed.lanes.thinking).toBe(DEFAULT_ROW_LAYOUT.lanes.thinking);
   });
 
   it("drops unknown ids, unknown lanes, and disallowed lanes", () => {

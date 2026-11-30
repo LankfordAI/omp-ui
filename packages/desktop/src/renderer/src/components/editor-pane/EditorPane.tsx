@@ -484,7 +484,7 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
                   </button>
                   {isDirty && (
                     <span
-                      aria-label="unsaved changes"
+                      aria-label="Unsaved changes"
                       title="Unsaved changes"
                       className="size-1.5 shrink-0 rounded-full bg-copper"
                     />

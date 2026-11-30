@@ -32,7 +32,7 @@ export function EditorPaneSplit({ tabId }: { tabId: string }) {
       style={{ width: displayedWidth }}
     >
       <ResizeHandle
-        label="resize editor pane"
+        label="Resize editor pane"
         edge="left"
         value={displayedWidth}
         min={EDITOR_PANE_MIN_WIDTH}

@@ -37,16 +37,16 @@ interface ChipInfo {
 }
 
 const CHIPS: readonly ChipInfo[] = [
-  { id: "state", label: "State word", hint: "working / answer needed / ready — the coloured word" },
-  { id: "exit", label: "Exit word", hint: "how the saved transcript's last turn ended" },
-  { id: "time", label: "Time", hint: "the session's age" },
-  { id: "project", label: "Project", hint: "project name (or “chat”)" },
+  { id: "state", label: "State word", hint: "Working / answer needed / ready — the coloured word" },
+  { id: "exit", label: "Exit word", hint: "How the saved transcript's last turn ended" },
+  { id: "time", label: "Time", hint: "The session's age" },
+  { id: "project", label: "Project", hint: "Project name (or “chat”)" },
   { id: "branch", label: "Branch", hint: "⎇ worktree branch — bottom lane only" },
-  { id: "instance", label: "Remote instance", hint: "the machine a remote session lives on" },
-  { id: "model", label: "Model", hint: "the session's pinned model — tiles only" },
+  { id: "instance", label: "Remote instance", hint: "The machine a remote session lives on" },
+  { id: "model", label: "Model", hint: "The session's pinned model — tiles only" },
   { id: "thinking", label: "Thinking", hint: "“low thinking” level word — tiles only" },
   { id: "pr", label: "Pull request", hint: "#n state chip — middle or bottom lane" },
-  { id: "fork", label: "Fork chip", hint: "the tile chip strip's fork chip" },
+  { id: "fork", label: "Fork chip", hint: "The tile chip strip's fork chip" },
   { id: "dispatch", label: "Dispatch mark", hint: "↳ dispatched / ↳ marker" },
 ];
 

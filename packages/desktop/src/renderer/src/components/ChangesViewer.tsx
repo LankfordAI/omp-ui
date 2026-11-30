@@ -128,7 +128,7 @@ function ChangesViewer({
                 )
               }
             >
-              {allOpen ? "collapse all" : "expand all"}
+              {allOpen ? "Collapse all" : "Expand all"}
             </Button>
           )}
         </span>
@@ -163,7 +163,7 @@ function ChangesViewer({
               onClose();
             }}
           >
-            working-tree diff
+            Working-tree diff
           </Button>
         </div>
       )}

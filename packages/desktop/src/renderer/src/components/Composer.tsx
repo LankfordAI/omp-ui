@@ -156,22 +156,22 @@ export const Composer = memo(function Composer({
   const paletteCommands = useMemo(() => {
     const uiEntries: SlashCommandInfo[] = [
       // omp-ui's own entries get their palette copy from the catalog (issue #363).
-      { ...UI_NEW_COMMAND, description: "new live session in a new tab" },
-      ...(chat ? [] : [{ ...UI_PLAN_COMMAND, description: "plan mode — read-only; a plan is drafted and reviewed on request" }]),
+      { ...UI_NEW_COMMAND, description: "New live session in a new tab" },
+      ...(chat ? [] : [{ ...UI_PLAN_COMMAND, description: "Plan mode — read-only; a plan is drafted and reviewed on request" }]),
       {
         ...UI_GOAL_COMMAND,
-        description: "goal — one objective this session works toward on its own",
+        description: "Goal — one objective this session works toward on its own",
         subcommands: UI_GOAL_SUBCOMMANDS.map((sub) => ({
           name: sub.name,
           ...(sub.usage === undefined ? {} : { usage: sub.usage }),
           description: sub.description,
         })),
       },
-      { ...UI_GUIDED_GOAL_COMMAND, description: "the agent interviews you, then sets the goal it agrees on" },
-      { ...UI_BTW_COMMAND, description: "ask a side question without touching the transcript" },
+      { ...UI_GUIDED_GOAL_COMMAND, description: "The agent interviews you, then sets the goal it agrees on" },
+      { ...UI_BTW_COMMAND, description: "Ask a side question without touching the transcript" },
       {
         ...UI_VIBE_COMMAND,
-        description: "vibe mode — this session directs worker sessions of its own",
+        description: "Vibe mode — this session directs worker sessions of its own",
         subcommands: UI_VIBE_SUBCOMMANDS.map((sub) => ({
           name: sub.name,
           ...(sub.usage === undefined ? {} : { usage: sub.usage }),
@@ -182,7 +182,7 @@ export const Composer = memo(function Composer({
         ? [
             {
               ...UI_AUTORESEARCH_COMMAND,
-              description: "autoresearch experiments: start, lab, off, clear",
+              description: "Autoresearch experiments: start, lab, off, clear",
               subcommands: UI_AUTORESEARCH_SUBCOMMANDS.map((sub) => ({
                 name: sub.name,
                 description: sub.description,
@@ -194,7 +194,7 @@ export const Composer = memo(function Composer({
         ? [
             {
               ...UI_COUNCIL_COMMAND,
-              description: "ask the council: each member model answers independently",
+              description: "Ask the council: each member model answers independently",
               subcommands: UI_COUNCIL_SUBCOMMANDS.map((sub) => ({
                 name: sub.name,
                 ...(sub.usage === undefined ? {} : { usage: sub.usage }),
@@ -1554,17 +1554,17 @@ export const Composer = memo(function Composer({
     setText((current) => (current === "" ? prefill : current));
   }, [compact, pendingFrame, setText]);
   const placeholder = dead
-    ? "agent exited — resume to continue"
+    ? "Agent exited — resume to continue"
     : relaunching
-      ? "restarting advisor…"
+      ? "Restarting advisor…"
       : answering
-        ? "answer the question… · or choose an option above"
+        ? "Answer the question… · or choose an option above"
         : pendingAsk && !compact
-          ? "typing here skips the questions above and sends this message…"
+          ? "Typing here skips the questions above and sends this message…"
           : running
-            ? "steer the agent…"
+            ? "Steer the agent…"
             : modelHold !== null
-              ? "pick a model to start… · / commands"
+              ? "Pick a model to start… · / commands"
               // The next-message prediction (issues #1239, #1030): upstream's
               // exact surface — the first choice rides the empty composer's
               // placeholder slot; a typed draft belongs to the ghosts, the
@@ -1572,7 +1572,7 @@ export const Composer = memo(function Composer({
               // `prediction.text` already gates focus, idle, and the empty draft.
               : prediction.text !== null
                 ? prediction.text
-                : "message the agent… · / commands · @ files";
+                : "Message the agent… · / commands · @ files";
 
   // An image or PDF alone is sendable: "what is this?" is in the attachment, not the text.
   // A held session still runs slash and bash commands (/new, !ls, …); main
@@ -1677,7 +1677,7 @@ export const Composer = memo(function Composer({
     >
       {dropping && (
         <div className="pointer-events-none absolute inset-1 z-30 flex items-center justify-center rounded-md border border-dashed border-iris bg-iris-wash/60 text-xs text-iris">
-          drop to reference this session
+          Drop to reference this session
         </div>
       )}
 
@@ -1761,7 +1761,7 @@ export const Composer = memo(function Composer({
         <div
           className={cn(
             "relative rounded-md border border-line transition-colors",
-            "focus-within:border-line-strong",
+            "focus-within:border-ink-mid",
             compact
               ? "bg-raised"
               // A floating frosted card (round-4 owner directive, restoring
@@ -1799,13 +1799,13 @@ export const Composer = memo(function Composer({
                 <span key={i} className="group/att relative">
                   <img
                     src={`data:${image.mimeType};base64,${image.data}`}
-                    alt={`attachment ${i + 1}`}
+                    alt={`Attachment ${i + 1}`}
                     title={image.mimeType}
                     className="size-12 rounded border border-line-strong bg-sunken object-cover"
                   />
                   <span className="absolute -right-1 -top-1 opacity-0 transition-opacity group-hover/att:opacity-100 focus-within:opacity-100">
                     <IconButton
-                      label={`remove attachment ${i + 1}`}
+                      label={`Remove attachment ${i + 1}`}
                       disabled={unavailable}
                       tone="rose"
                       onClick={() => dropImage(i)}
@@ -1820,8 +1820,8 @@ export const Composer = memo(function Composer({
                 {images.length} {images.length === 1 ? "image" : "images"}
               </Label>
               {!vision && (
-                <Chip tone="copper" title="the selected model accepts text only — omp will drop these">
-                  model has no vision
+                <Chip tone="copper" title="The selected model accepts text only — omp will drop these">
+                  Model has no vision
                 </Chip>
               )}
             </div>
@@ -1839,7 +1839,7 @@ export const Composer = memo(function Composer({
                     </Label>
                   )}
                   <IconButton
-                    label={`remove document ${i + 1}`}
+                    label={`Remove document ${i + 1}`}
                     disabled={unavailable}
                     tone="rose"
                     onClick={() => dropDocument(i)}
@@ -1939,14 +1939,14 @@ export const Composer = memo(function Composer({
                 the offer, including the ghost over a typed prefix. */}
             {prediction.held && (
               <Chip mono tone="iris" title="OMP predicted what you might type next — one extra model request. Tab or → inserts it; nothing is sent. Turn off: settings → Composer predictions (composer.predictions)">
-                next message
+                Next message
               </Chip>
             )}
             {queueChip && !queueListed && (
               <Chip
                 mono
                 tone="copper"
-                title={running ? "messages waiting for the current turn to finish" : "queued items do not run while the agent is idle — sending a new prompt runs parked follow-ups"}
+                title={running ? "Messages waiting for the current turn to finish" : "Queued items do not run while the agent is idle — sending a new prompt runs parked follow-ups"}
                 className="min-w-0 shrink"
               >
                 <span className="min-w-0 truncate">
@@ -1961,7 +1961,7 @@ export const Composer = memo(function Composer({
                   type="button"
                   aria-haspopup="true"
                   aria-expanded={queueMenu}
-                  title={running ? "messages waiting for the current turn to finish" : "queued items do not run while the agent is idle — sending a new prompt runs parked follow-ups"}
+                  title={running ? "Messages waiting for the current turn to finish" : "Queued items do not run while the agent is idle — sending a new prompt runs parked follow-ups"}
                   onClick={() => setQueueMenu((open) => !open)}
                   className="flex min-w-0 rounded"
                 >
@@ -2006,7 +2006,7 @@ export const Composer = memo(function Composer({
                  stays enabled; when it self-hides and the version gate holds live
                  voice back, a disabled live capsule names the required omp. */
               <span
-                title={liveActive ? "the microphone is in use by live voice" : liveGateBlocked ? `this omp has no live voice — update omp to ${NATIVE_LIVE_MIN_OMP} or later` : undefined}
+                title={liveActive ? "The microphone is in use by live voice" : liveGateBlocked ? `This omp has no live voice — update omp to ${NATIVE_LIVE_MIN_OMP} or later` : undefined}
                 className={cn("inline-flex", liveActive && "cursor-not-allowed")}
               >
                 {voice.supported ? (
@@ -2032,7 +2032,7 @@ export const Composer = memo(function Composer({
           )}
           {compact && (
             <div className="flex min-h-11 items-center gap-1.5 px-1.5 pb-1.5">
-              <AttachmentButton compact disabled={unavailable} label="attach files" onClick={() => filePicker.current?.click()} />
+              <AttachmentButton compact disabled={unavailable} label="Attach files" onClick={() => filePicker.current?.click()} />
               {/* Same exclusive slot in the compact row (issue #805). */}
               {liveSupported ? (liveVoiceVisible && (
                 <LiveVoiceControl
@@ -2041,7 +2041,7 @@ export const Composer = memo(function Composer({
                 />
               )) : (
                 <span
-                  title={liveActive ? "the microphone is in use by live voice" : liveGateBlocked ? `this omp has no live voice — update omp to ${NATIVE_LIVE_MIN_OMP} or later` : undefined}
+                  title={liveActive ? "The microphone is in use by live voice" : liveGateBlocked ? `This omp has no live voice — update omp to ${NATIVE_LIVE_MIN_OMP} or later` : undefined}
                   className={cn("inline-flex", liveActive && "cursor-not-allowed")}
                 >
                   {voice.supported ? (
@@ -2058,7 +2058,7 @@ export const Composer = memo(function Composer({
                   ? side question
                 </Chip>
               )}
-              {queueChip && <Chip mono tone="copper" title={running ? "messages waiting for the current turn to finish" : "queued items do not run while the agent is idle — sending a new prompt runs parked follow-ups"}>{queued}</Chip>}
+              {queueChip && <Chip mono tone="copper" title={running ? "Messages waiting for the current turn to finish" : "Queued items do not run while the agent is idle — sending a new prompt runs parked follow-ups"}>{queued}</Chip>}
               {/* The remote host's run verbs beside its queue chip (issue #1272). */}
               <HostRunControls tabId={tabId} disabled={unavailable} />
               <ComposerActions
@@ -2089,10 +2089,10 @@ export const Composer = memo(function Composer({
           <div role="status" className="mt-2 flex flex-wrap items-center gap-2 text-xs text-copper">
             <span className="min-w-0 flex-1 break-words" data-selectable>A previous submission has unconfirmed delivery. Check the transcript before sending its text again; attachments are not recovered.</span>
             <Button variant="ghost" size="xs" disabled={recoveryInserted} onClick={recoverUnconfirmedText}>
-              add unconfirmed text
+              Add unconfirmed text
             </Button>
             <Button variant="ghost" size="xs" onClick={dismissUnconfirmedText}>
-              dismiss recovery
+              Dismiss recovery
             </Button>
           </div>
         )}
@@ -2106,7 +2106,7 @@ export const Composer = memo(function Composer({
             <span className="min-w-0 flex-1 break-words" data-selectable>
               {pasteError}
             </span>
-            <IconButton label="dismiss paste warning" onClick={dismissError}>
+            <IconButton label="Dismiss paste warning" onClick={dismissError}>
               <IconClose className="size-3" />
             </IconButton>
           </div>
@@ -2144,7 +2144,7 @@ export const Composer = memo(function Composer({
                 <span className="min-w-0 flex-1 break-words text-copper" data-selectable>
                   {workspaceError}
                 </span>
-                <IconButton label="dismiss worktree error" onClick={() => setWorkspaceError(null)}>
+                <IconButton label="Dismiss worktree error" onClick={() => setWorkspaceError(null)}>
                   <IconClose className="size-3" />
                 </IconButton>
               </>
@@ -2155,10 +2155,10 @@ export const Composer = memo(function Composer({
                   <path d="M8 7v3" stroke="currentColor" strokeLinecap="round" />
                 </svg>
                 <span className="min-w-0 flex-1 break-words text-copper" data-selectable>
-                  {`worktree setup failed: ${worktreeSetupState.detail ?? "command exited non-zero"}`}
+                  {`Worktree setup failed: ${worktreeSetupState.detail ?? "command exited non-zero"}`}
                 </span>
                 <IconButton
-                  label="dismiss worktree setup warning"
+                  label="Dismiss worktree setup warning"
                   onClick={() => dismissWorktreeSetupState(tabId)}
                 >
                   <IconClose className="size-3" />
@@ -2167,9 +2167,9 @@ export const Composer = memo(function Composer({
             ) : moving !== null ? (
               <span className="text-ink-faint">{`Moving to ${moving}…`}</span>
             ) : worktreeSetupState?.phase === "command" || worktreeSetupState?.phase === "files" ? (
-              <span className="text-ink-faint">running worktree setup…</span>
+              <span className="text-ink-faint">Running worktree setup…</span>
             ) : (
-              <span className="text-ink-faint">cutting the worktree…</span>
+              <span className="text-ink-faint">Cutting the worktree…</span>
             )}
           </div>
         )}
@@ -2211,7 +2211,7 @@ export const Composer = memo(function Composer({
  */
 const UI_NEW_COMMAND: SlashCommandInfo = {
   name: "new",
-  description: "new live session in a new tab",
+  description: "New live session in a new tab",
   source: "omp-ui",
 };
 
@@ -2222,7 +2222,7 @@ const UI_NEW_COMMAND: SlashCommandInfo = {
  */
 const UI_PLAN_COMMAND: SlashCommandInfo = {
   name: "plan",
-  description: "plan mode — read-only; a plan is drafted and reviewed on request",
+  description: "Plan mode — read-only; a plan is drafted and reviewed on request",
   source: "omp-ui",
 };
 
@@ -2234,7 +2234,7 @@ const UI_PLAN_COMMAND: SlashCommandInfo = {
  */
 const UI_GOAL_COMMAND: SlashCommandInfo = {
   name: "goal",
-  description: "goal — one objective this session works toward on its own",
+  description: "Goal — one objective this session works toward on its own",
   source: "omp-ui",
   input: { hint: "[--budget N] [objective]" },
   subcommands: [],
@@ -2242,16 +2242,16 @@ const UI_GOAL_COMMAND: SlashCommandInfo = {
 
 /** Palette copy for each subcommand, resolved against the locale at build time. */
 const UI_GOAL_SUBCOMMANDS: { name: string; usage?: string; description: string }[] = [
-  { name: "set", usage: "[--budget N] <objective>", description: "set or replace the goal; --budget N caps its total tokens" },
-  { name: "show", description: "show the goal, its budget and what it has spent" },
-  { name: "pause", description: "stop starting goal turns; the current one may finish" },
-  { name: "resume", description: "resume the paused goal and continue it" },
-  { name: "drop", description: "remove the goal; its usage stays in the session" },
+  { name: "set", usage: "[--budget N] <objective>", description: "Set or replace the goal; --budget N caps its total tokens" },
+  { name: "show", description: "Show the goal, its budget and what it has spent" },
+  { name: "pause", description: "Stop starting goal turns; the current one may finish" },
+  { name: "resume", description: "Resume the paused goal and continue it" },
+  { name: "drop", description: "Remove the goal; its usage stays in the session" },
 ];
 
 const UI_GUIDED_GOAL_COMMAND: SlashCommandInfo = {
   name: "guided-goal",
-  description: "the agent interviews you, then sets the goal it agrees on",
+  description: "The agent interviews you, then sets the goal it agrees on",
   source: "omp-ui",
   input: { hint: "[rough objective]" },
 };
@@ -2264,7 +2264,7 @@ const UI_GUIDED_GOAL_COMMAND: SlashCommandInfo = {
  */
 const UI_BTW_COMMAND: SlashCommandInfo = {
   name: "btw",
-  description: "ask a side question without touching the transcript",
+  description: "Ask a side question without touching the transcript",
   source: "omp-ui",
   input: { hint: "<question>" },
 };
@@ -2276,7 +2276,7 @@ const UI_BTW_COMMAND: SlashCommandInfo = {
  */
 const UI_VIBE_COMMAND: SlashCommandInfo = {
   name: "vibe",
-  description: "vibe mode — this session directs worker sessions of its own",
+  description: "Vibe mode — this session directs worker sessions of its own",
   source: "omp-ui",
   input: { hint: "[verb …]" },
   subcommands: [],
@@ -2284,13 +2284,13 @@ const UI_VIBE_COMMAND: SlashCommandInfo = {
 
 /** Palette copy for each vibe verb, resolved against the locale at build time. */
 const UI_VIBE_SUBCOMMANDS: { name: string; usage?: string; description: string }[] = [
-  { name: "on", description: "enter vibe mode (bare /vibe also toggles)" },
-  { name: "off", description: "leave vibe mode and kill every worker" },
-  { name: "spawn", usage: "[--good] [--name NAME] PROMPT", description: "spawn a worker: [--good] [--name NAME] PROMPT" },
-  { name: "send", usage: "WORKER MESSAGE", description: "send a follow-up to a worker: WORKER MESSAGE" },
-  { name: "wait", description: "wait for workers to finish their queued turns" },
-  { name: "kill", usage: "WORKER", description: "kill one worker: WORKER" },
-  { name: "list", description: "show the worker roster" },
+  { name: "on", description: "Enter vibe mode (bare /vibe also toggles)" },
+  { name: "off", description: "Leave vibe mode and kill every worker" },
+  { name: "spawn", usage: "[--good] [--name NAME] PROMPT", description: "Spawn a worker: [--good] [--name NAME] PROMPT" },
+  { name: "send", usage: "WORKER MESSAGE", description: "Send a follow-up to a worker: WORKER MESSAGE" },
+  { name: "wait", description: "Wait for workers to finish their queued turns" },
+  { name: "kill", usage: "WORKER", description: "Kill one worker: WORKER" },
+  { name: "list", description: "Show the worker roster" },
 ];
 
 /**
@@ -2302,16 +2302,16 @@ const UI_VIBE_SUBCOMMANDS: { name: string; usage?: string; description: string }
  */
 const UI_AUTORESEARCH_COMMAND: SlashCommandInfo = {
   name: "autoresearch",
-  description: "autoresearch experiments: start, lab, off, clear",
+  description: "Autoresearch experiments: start, lab, off, clear",
   source: "omp-ui",
   subcommands: [],
 };
 
 const UI_AUTORESEARCH_SUBCOMMANDS: { name: string; description: string }[] = [
-  { name: "start", description: "open the New experiment dialog" },
-  { name: "lab", description: "open the Lab" },
-  { name: "off", description: "leave autoresearch mode" },
-  { name: "clear", description: "clear the autoresearch session" },
+  { name: "start", description: "Open the New experiment dialog" },
+  { name: "lab", description: "Open the Lab" },
+  { name: "off", description: "Leave autoresearch mode" },
+  { name: "clear", description: "Clear the autoresearch session" },
 ];
 
 /**
@@ -2322,14 +2322,14 @@ const UI_AUTORESEARCH_SUBCOMMANDS: { name: string; description: string }[] = [
  */
 const UI_COUNCIL_COMMAND: SlashCommandInfo = {
   name: "council",
-  description: "ask the council",
+  description: "Ask the council",
   source: "omp-ui",
   input: { hint: "<request> | review [target]" },
   subcommands: [],
 };
 
 const UI_COUNCIL_SUBCOMMANDS: { name: string; usage?: string; description: string }[] = [
-  { name: "review", usage: "[pr N | REF | FROM..TO]", description: "council code review with a score per member" },
+  { name: "review", usage: "[pr N | REF | FROM..TO]", description: "Council code review with a score per member" },
 ];
 
 /** Stable empties keep the per-field selectors from firing on every store tick. */

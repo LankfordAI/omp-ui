@@ -497,7 +497,7 @@ function InlineCommentBox({
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
         placeholder="Leave review feedback for the agent…"
-        className="w-full resize-y rounded-md border border-line bg-sunken px-2.5 py-1.5 text-xs text-ink placeholder:text-ink-faint focus:border-iris focus:outline-none"
+        className="w-full resize-y rounded-md border border-line bg-sunken px-2.5 py-1.5 text-xs text-ink placeholder:text-ink-faint focus:border-iris"
       />
       <div className="mt-1.5 flex items-center justify-end gap-1.5">
         <Button size="xs" variant="ghost" onClick={onCancel}>
@@ -610,11 +610,11 @@ export function DiffViewer(props: DiffViewerProps) {
 
   const hunkControl = open && expandable && hunkIndices.length > 1 && (
     <span className="flex shrink-0 items-center gap-0.5 text-[11px] tabular-nums text-ink-faint">
-      <IconButton label="previous hunk" onClick={() => jumpToHunk(-1)}>
+      <IconButton label="Previous hunk" onClick={() => jumpToHunk(-1)}>
         <IconArrowUp />
       </IconButton>
       <span className="px-0.5 font-mono">{`${Math.min(activeHunk + 1, hunkIndices.length)}/${hunkIndices.length}`}</span>
-      <IconButton label="next hunk" onClick={() => jumpToHunk(1)}>
+      <IconButton label="Next hunk" onClick={() => jumpToHunk(1)}>
         <IconArrowDown />
       </IconButton>
     </span>
@@ -622,13 +622,13 @@ export function DiffViewer(props: DiffViewerProps) {
 
   const layoutControl = open && expandable && (
     <span className="flex shrink-0 items-center gap-0.5" role="group">
-      <IconButton label="wrap lines" pressed={wrap} onClick={() => setWrap(!wrap)}>
+      <IconButton label="Wrap lines" pressed={wrap} onClick={() => setWrap(!wrap)}>
         <IconWrap />
       </IconButton>
-      <IconButton label="unified view" pressed={layout === "unified"} onClick={() => setLayout("unified")}>
+      <IconButton label="Unified view" pressed={layout === "unified"} onClick={() => setLayout("unified")}>
         <IconUnified />
       </IconButton>
-      <IconButton label="split view" pressed={layout === "split"} onClick={() => setLayout("split")}>
+      <IconButton label="Split view" pressed={layout === "split"} onClick={() => setLayout("split")}>
         <IconSplit />
       </IconButton>
     </span>
@@ -701,7 +701,7 @@ export function DiffViewer(props: DiffViewerProps) {
               )}
               {binary && (
                 <span className="shrink-0">
-                  <Chip>binary</Chip>
+                  <Chip>Binary</Chip>
                 </span>
               )}
               <span className="shrink-0 font-mono text-xs tabular-nums">
@@ -723,13 +723,13 @@ export function DiffViewer(props: DiffViewerProps) {
               </span>
               {renamedFrom !== undefined && (
                 <>
-                  <Chip>renamed</Chip>
+                  <Chip>Renamed</Chip>
                   <span className="min-w-0 truncate font-mono text-xs text-ink-faint" title={renamedFrom}>
                     {`from ${renamedFrom}`}
                   </span>
                 </>
               )}
-              {binary && <Chip>binary</Chip>}
+              {binary && <Chip>Binary</Chip>}
             </div>
           )}
           <div className="flex shrink-0 items-center gap-1.5">
@@ -789,13 +789,13 @@ export function DiffViewer(props: DiffViewerProps) {
         <OpChip op={op} />
         {renamedFrom !== undefined && (
           <>
-            <Chip>renamed</Chip>
+            <Chip>Renamed</Chip>
             <span className="min-w-0 truncate font-mono text-xs text-ink-faint" title={renamedFrom}>
               {`from ${renamedFrom}`}
             </span>
           </>
         )}
-        {binary && <Chip>binary</Chip>}
+        {binary && <Chip>Binary</Chip>}
       </span>
     </>
   );
@@ -817,7 +817,7 @@ export function DiffViewer(props: DiffViewerProps) {
         )}
         {hunkControl}
         {layoutControl}
-        {(props.patch !== undefined || expandable) && <CopyButton text={patch} label="patch" />}
+        {(props.patch !== undefined || expandable) && <CopyButton text={patch} label="Patch" />}
         {viewedControl}
       </div>
 
@@ -1194,7 +1194,7 @@ function DiffBody({
               {n.startLine === n.endLine ? `L${n.startLine}` : `L${n.startLine}–${n.endLine}`}
             </span>
             <span className="min-w-0 flex-1 text-ink-mid">{n.comment}</span>
-            <span className="shrink-0 text-[11px] text-ink-faint">queued in composer</span>
+            <span className="shrink-0 text-[11px] text-ink-faint">Queued in composer</span>
           </div>
         ))}
       </div>

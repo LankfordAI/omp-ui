@@ -152,7 +152,7 @@ export function FleetUpdateDialog({
                         className={`${FIELD} w-36`}
                         value={ompVersion}
                         spellCheck={false}
-                        placeholder="exact version"
+                        placeholder="Exact version"
                         onChange={(event) => setOmpVersion(event.target.value)}
                       />
                       <Button

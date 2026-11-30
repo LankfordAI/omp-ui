@@ -181,10 +181,10 @@ describe("SessionTreeViewer (issue #680)", () => {
     expect(el.textContent).toContain("first prompt");
     expect(el.textContent).toContain("abandoned prompt");
     // e3 hangs off e2 but is off the leaf path: never "current branch".
-    expect(rowOf(el, "abandoned prompt").textContent).not.toContain("current branch");
+    expect(rowOf(el, "abandoned prompt").textContent).not.toContain("Current branch");
     // e4 is the leaf: badged, and its ancestor chain carries the marker.
-    expect(rowOf(el, "kept answer").textContent).toContain("leaf");
-    expect(rowOf(el, "answer").textContent).toContain("current branch");
+    expect(rowOf(el, "kept answer").textContent).toContain("Leaf");
+    expect(rowOf(el, "answer").textContent).toContain("Current branch");
   });
 
   it("user rows expose the rewind affordances; other rows expose navigate", () => {
@@ -193,9 +193,9 @@ describe("SessionTreeViewer (issue #680)", () => {
     const labels = [...el.querySelectorAll("button")].map((b) =>
       b.getAttribute("aria-label"),
     );
-    expect(labels).toContain("rewind here");
-    expect(labels).toContain("edit and resend");
-    expect(labels).toContain("navigate here");
+    expect(labels).toContain("Rewind here");
+    expect(labels).toContain("Edit and resend");
+    expect(labels).toContain("Navigate here");
   });
 
   it("a prompt row's rewind stages through the tree entry id", () => {
@@ -203,7 +203,7 @@ describe("SessionTreeViewer (issue #680)", () => {
     const stageRewindEntry = vi.fn(async () => {});
     useStore.setState({ stageRewindEntry });
     const el = render();
-    act(() => buttonIn(rowOf(el, "first prompt"), "rewind here").click());
+    act(() => buttonIn(rowOf(el, "first prompt"), "Rewind here").click());
     expect(stageRewindEntry).toHaveBeenCalledWith(TAB, "e1", false);
   });
 
@@ -216,7 +216,7 @@ describe("SessionTreeViewer (issue #680)", () => {
     act(() => {
       checkbox.click();
     });
-    act(() => buttonIn(rowOf(el, "answer"), "navigate here").click());
+    act(() => buttonIn(rowOf(el, "answer"), "Navigate here").click());
     expect(checkbox.checked).toBe(true);
     expect(stageNavigate).toHaveBeenCalledWith(TAB, "e2", true);
   });
@@ -227,7 +227,7 @@ describe("SessionTreeViewer (issue #680)", () => {
     const stageForkEntry = vi.fn(async () => {});
     useStore.setState({ stageForkEntry });
     const el = render();
-    act(() => buttonIn(rowOf(el, "first prompt"), "fork from here").click());
+    act(() => buttonIn(rowOf(el, "first prompt"), "Fork from here").click());
     expect(stageForkEntry).toHaveBeenCalledWith(TAB, "e1");
   });
 
@@ -236,15 +236,15 @@ describe("SessionTreeViewer (issue #680)", () => {
       liveState();
       withOmpVersion(ompVersion);
       const el = render();
-      const fork = buttonIn(rowOf(el, "first prompt"), "fork from here");
+      const fork = buttonIn(rowOf(el, "first prompt"), "Fork from here");
       expect(fork.disabled).toBe(true);
       // Floor plan §6: the tooltip names the version that unlocks it.
       expect(fork.title).toContain("18.4.11");
       const labels = [...el.querySelectorAll("button")].map((b) =>
         b.getAttribute("aria-label"),
       );
-      expect(labels).toContain("rewind here");
-      expect(labels).toContain("navigate here");
+      expect(labels).toContain("Rewind here");
+      expect(labels).toContain("Navigate here");
       act(() => root!.unmount());
       root = null;
       document.body.innerHTML = "";
@@ -263,7 +263,7 @@ describe("SessionTreeViewer (issue #680)", () => {
     });
     const el = render();
     const buttons = el.querySelectorAll(
-      "button[aria-label='navigate here'], button[aria-label='rewind here']",
+      "button[aria-label='Navigate here'], button[aria-label='Rewind here']",
     );
     expect(buttons.length).toBeGreaterThan(0);
     for (const button of buttons) expect(button.hasAttribute("disabled")).toBe(true);

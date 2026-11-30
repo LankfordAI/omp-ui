@@ -547,26 +547,26 @@ export function BrowserPane({ tabId, posture }: { tabId: string; posture: Browse
       {acting && <div aria-hidden className="pointer-events-none absolute inset-0 z-10 animate-pulse border border-copper" />}
       <div className="flex shrink-0 items-center gap-1 border-b border-line bg-sunken px-2 py-1">
         <IconButton
-          label="back"
+          label="Back"
           disabled={controlsDisabled || state?.canGoBack !== true}
           onClick={() => navigate("back")}
         >
           <IconBack />
         </IconButton>
         <IconButton
-          label="forward"
+          label="Forward"
           disabled={controlsDisabled || state?.canGoForward !== true}
           onClick={() => navigate("forward")}
         >
           <IconForward />
         </IconButton>
         {loading ? (
-          <IconButton label="stop loading" disabled={controlsDisabled} onClick={() => navigate("stop")}>
+          <IconButton label="Stop loading" disabled={controlsDisabled} onClick={() => navigate("stop")}>
             <IconStop />
           </IconButton>
         ) : (
           <IconButton
-            label="reload"
+            label="Reload"
             disabled={controlsDisabled}
             onClick={() => navigate("reload")}
           >
@@ -579,7 +579,7 @@ export function BrowserPane({ tabId, posture }: { tabId: string; posture: Browse
             inputMode="url"
             spellCheck={false}
             autoComplete="off"
-            aria-label="page address"
+            aria-label="Page address"
             aria-invalid={blocked || undefined}
             placeholder="https://localhost:5173"
             disabled={controlsDisabled}
@@ -603,13 +603,13 @@ export function BrowserPane({ tabId, posture }: { tabId: string; posture: Browse
             }}
             className={cn(
               "h-6 w-full rounded-md border bg-surface px-2 font-mono text-xs text-ink outline-none",
-              "placeholder:text-ink-faint focus:border-line-strong disabled:text-ink-faint",
+              "placeholder:text-ink-faint focus:border-ink-mid disabled:text-ink-faint",
               blocked ? "border-rose" : "border-line",
             )}
           />
           {blocked && (
             <p role="alert" className="absolute inset-x-0 top-full z-10 mt-0.5 rounded-md border border-rose bg-overlay px-2 py-1 text-xs leading-snug text-rose">
-              only http and https pages load here
+              Only http and https pages load here
             </p>
           )}
         </div>
@@ -621,21 +621,21 @@ export function BrowserPane({ tabId, posture }: { tabId: string; posture: Browse
             )}
           >
             <Dot tone={acting ? "copper" : "signal"} pulse={acting} />
-            {acting ? "agent acting" : "agent connected"}
+            {acting ? "Agent acting" : "Agent connected"}
           </span>
         )}
         {loopbackOnOwner && (
           <span
-            title={`this address only resolves on ${ownerMachine}; the pane frames it through the owning instance`}
+            title={`This address only resolves on ${ownerMachine}; the pane frames it through the owning instance`}
             className="flex shrink-0 items-center gap-1 rounded border border-line px-1 text-xs text-ink-mid"
           >
             <Dot tone="iris" />
-            {`loopback on ${ownerMachine}`}
+            {`Loopback on ${ownerMachine}`}
           </span>
         )}
         <span className="relative shrink-0">
           <IconButton
-            label="attach page to prompt"
+            label="Attach page to prompt"
             disabled={!hasFrame}
             onClick={() => void attach()}
           >
@@ -654,13 +654,13 @@ export function BrowserPane({ tabId, posture }: { tabId: string; posture: Browse
                 role="status"
                 className="pointer-events-none absolute right-0 top-full z-10 mt-0.5 whitespace-nowrap rounded-md border border-line bg-overlay px-2 py-1 text-xs text-ink-mid"
               >
-                screenshot and URL added to the composer
+                Screenshot and URL added to the composer
               </span>
             )
           )}
         </span>
         <IconButton
-          label="attach an element to the prompt"
+          label="Attach an element to the prompt"
           pressed={picking}
           disabled={!hasFrame || !live}
           onClick={() => setPicking((active) => !active)}
@@ -670,13 +670,13 @@ export function BrowserPane({ tabId, posture }: { tabId: string; posture: Browse
         {posture !== "sheet" && (
           <>
             <IconButton
-              label={posture === "column" ? "back to split view" : "fill the column"}
+              label={posture === "column" ? "Back to split view" : "Fill the column"}
               disabled={forcedColumn}
               onClick={() => setBrowserPaneFullscreen(tabId, posture !== "column")}
             >
               {posture === "column" ? <IconSplit /> : <IconFullscreen />}
             </IconButton>
-            <IconButton label="close browser pane" onClick={() => closeBrowserPane(tabId)}>
+            <IconButton label="Close browser pane" onClick={() => closeBrowserPane(tabId)}>
               <IconClose className="size-3" />
             </IconButton>
           </>
@@ -689,11 +689,11 @@ export function BrowserPane({ tabId, posture }: { tabId: string; posture: Browse
         ref={hostRef}
         tabIndex={0}
         role="group"
-        aria-label="shared page — keys and clicks go to the page"
+        aria-label="Shared page — keys and clicks go to the page"
         onFocus={(e) => {
           if (e.target === e.currentTarget) proxyRef.current?.focus({ preventScroll: true });
         }}
-        className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-void outline-none focus-within:ring-1 focus-within:ring-inset focus-within:ring-line-strong"
+        className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-void outline-none focus-within:ring-1 focus-within:ring-inset focus-within:ring-ink-mid"
       >
         {/* The frame, at its own aspect ratio inside the box. Physical px in
             the attributes, so a dsf-2 frame paints crisp on a dsf-2 screen. */}
@@ -740,17 +740,17 @@ export function BrowserPane({ tabId, posture }: { tabId: string; posture: Browse
         )}
         {instanceDown && (
           <p className="pointer-events-none absolute inset-x-0 top-0 bg-overlay/85 px-3 py-1 text-center text-xs text-ink-mid backdrop-glass">
-            showing the last frame while the instance is unreachable
+            Showing the last frame while the instance is unreachable
           </p>
         )}
         {loopbackOnOwner && !instanceDown && !picking && pickNote !== "miss" && (
           <p className="pointer-events-none absolute inset-x-0 top-0 bg-overlay/85 px-3 py-1 text-center text-xs text-ink-mid backdrop-glass">
-            {`this page is served from ${ownerMachine}’s loopback — the pane shows it through that machine`}
+            {`This page is served from ${ownerMachine}’s loopback — the pane shows it through that machine`}
           </p>
         )}
         {(picking || pickNote === "miss") && !instanceDown && (
           <p className="pointer-events-none absolute inset-x-0 top-0 bg-overlay/85 px-3 py-1 text-center text-xs text-ink-mid backdrop-glass">
-            {pickNote === "miss" ? "nothing to pick at that point" : "click an element to attach its screenshot and selector — Esc cancels"}
+            {pickNote === "miss" ? "Nothing to pick at that point" : "Click an element to attach its screenshot and selector — Esc cancels"}
           </p>
         )}
       </div>

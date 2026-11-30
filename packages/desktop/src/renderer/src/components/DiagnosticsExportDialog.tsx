@@ -74,7 +74,7 @@ export function DiagnosticsExportDialog() {
         onClose={close}
         actions={
           <Button size="sm" onClick={close}>
-            close dialog
+            Close dialog
           </Button>
         }
       >

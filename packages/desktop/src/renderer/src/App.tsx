@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { createElement, lazy, Suspense, useEffect, type ComponentType, type ReactNode } from "react";
 import type { FleetTerminalRecord } from "@omp-ui/core/fleet";
 import { AppFeedback } from "./components/AppFeedback";
 import { BackdropLayer } from "./components/BackdropLayer";
@@ -14,9 +14,9 @@ import { ShareLiveDialog } from "./components/ShareLiveDialog";
 import { ShareLiveConfirmDialog } from "./components/ShareLiveConfirmDialog";
 import { DiagnosticsExportDialog } from "./components/DiagnosticsExportDialog";
 import { BulkDeleteSessionsDialog, DeleteSessionDialog } from "./components/DeleteSessionDialog";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { GettingStarted } from "./components/GettingStarted";
 import { inspectorBadgeTotal } from "./components/InspectorRail";
-import { CapabilitiesViewer } from "./components/CapabilitiesViewer";
 import { SessionTreeViewer } from "./components/SessionTreeViewer";
 import { NewExperimentDialog } from "./components/NewExperimentDialog";
 import { NewSessionDialog } from "./components/NewSessionDialog";
@@ -25,15 +25,9 @@ import { CopyProjectDialog } from "./components/fleet/CopyProjectDialog";
 import { GrantCeremonyDialog } from "./components/fleet/GrantCeremonyDialog";
 import { ProjectQuickOpen } from "./components/ProjectQuickOpen";
 import { FinishWorktreeDialog } from "./components/FinishWorktreeDialog";
-import { Lab } from "./components/lab/Lab";
-import { Stats } from "./components/stats/Stats";
-import { Fleet } from "./components/fleet/Fleet";
 import { FleetTerminalView } from "./components/fleet/FleetTerminalView";
-import { Artifacts } from "./components/artifacts/Artifacts";
 import { RoutineFocusProvider } from "./components/RoutineFocusProvider";
-import { RoutinesView } from "./components/routines/RoutinesView";
 import { RoutinesHostMenu } from "./components/routines/RoutinesHostMenu";
-import { ProjectSettings } from "./components/ProjectSettings";
 import { OmpUpdateCard } from "./components/OmpUpdateCard";
 import { SettleToast } from "./components/SettleToast";
 import { GpuCrashCard } from "./components/GpuCrashCard";
@@ -41,10 +35,9 @@ import { BackgroundSeedToast } from "./components/BackgroundSeedToast";
 import { ProjectPicker } from "./components/ProjectPicker";
 import { RpcTab } from "./components/RpcTab";
 import { SessionHud } from "./components/SessionHud";
-import { Settings } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import { TerminalTab } from "./components/TerminalTab";
-import { Button, Chevron, IconButton, IconInspect, IconPlus } from "./components/ui";
+import { Button, Chevron, IconButton, IconInspect, IconPlus, TooltipLayer, UpdateCard } from "./components/ui";
 import { cn } from "./lib/cn";
 import { AndroidBackTab } from "./lib/android-back";
 import { formatHotkey } from "./lib/hotkeys";
@@ -59,18 +52,76 @@ import { findInstance, findOwner, findRecord, hasAnyRoutinesHost, isChatTab, isH
 
 /** The shortcuts the chrome actually registers, spelled out for newcomers in their effective chords. */
 const HINTS: [action: KeybindingActionId, what: string][] = [
-  ["commandPalette", "command palette"],
-  ["newSession", "new session — pick a project"],
-  ["newChat", "new chat — no project"],
-  ["newSessionDialog", "new session — full options dialog"],
-  ["togglePlanMode", "switch Build / Plan mode"],
-  ["toggleConsole", "toggle console"],
-  ["findInSession", "search within a session"],
-  ["textLarger", "larger transcript text"],
+  ["commandPalette", "Command palette"],
+  ["newSession", "New session — pick a project"],
+  ["newChat", "New chat — no project"],
+  ["newSessionDialog", "New session — full options dialog"],
+  ["togglePlanMode", "Switch Build / Plan mode"],
+  ["toggleConsole", "Toggle console"],
+  ["findInSession", "Search within a session"],
+  ["textLarger", "Larger transcript text"],
 ];
 
 /** Stable fallback so the selector never hands App a fresh array before state lands. */
 const EMPTY_FLEET_TERMINALS: FleetTerminalRecord[] = [];
+
+/**
+ * React.lazy that stops suspending once its chunk has loaded. A plain lazy
+ * component suspends on its first render even when the chunk is already in
+ * memory, and Suspense then reveals it through React's 300 ms fallback
+ * throttle; after the idle warm-up below, this renders in the same commit.
+ */
+function lazyView<P extends object>(load: () => Promise<ComponentType<P>>): [View: (props: P) => ReactNode, load: () => Promise<ComponentType<P>>] {
+  let loaded: ComponentType<P> | null = null;
+  const preload = (): Promise<ComponentType<P>> =>
+    load().then((component) => {
+      loaded = component;
+      return component;
+    });
+  const Lazy = lazy(() => preload().then((component) => ({ default: component })));
+  return [(props: P) => createElement(loaded ?? Lazy, props), preload];
+}
+
+// Views off the launch path load as their own chunks, warmed once the window
+// is idle (App's effect below) so the first open rarely waits.
+const [Settings, loadSettings] = lazyView(() => import("./components/Settings").then((m) => m.Settings));
+const [ProjectSettings, loadProjectSettings] = lazyView(() => import("./components/ProjectSettings").then((m) => m.ProjectSettings));
+const [CapabilitiesViewer, loadCapabilitiesViewer] = lazyView(() => import("./components/CapabilitiesViewer").then((m) => m.CapabilitiesViewer));
+const [RoutinesView, loadRoutinesView] = lazyView(() => import("./components/routines/RoutinesView").then((m) => m.RoutinesView));
+const [Artifacts, loadArtifacts] = lazyView(() => import("./components/artifacts/Artifacts").then((m) => m.Artifacts));
+const [Lab, loadLab] = lazyView(() => import("./components/lab/Lab").then((m) => m.Lab));
+const [Stats, loadStats] = lazyView(() => import("./components/stats/Stats").then((m) => m.Stats));
+const [Fleet, loadFleet] = lazyView(() => import("./components/fleet/Fleet").then((m) => m.Fleet));
+const LAZY_VIEW_LOADERS = [loadSettings, loadProjectSettings, loadCapabilitiesViewer, loadRoutinesView, loadArtifacts, loadLab, loadStats, loadFleet];
+
+/** Shown in place of a lazily loaded view whose chunk or render failed. */
+function ViewFailed({ error }: { error: Error }) {
+  return (
+    <div className="fixed right-4 bottom-4 z-[80] w-80">
+      <UpdateCard>
+        <div className="flex flex-col gap-2">
+          <p className="text-sm text-ink">This view could not be shown.</p>
+          <pre data-selectable className="max-h-24 overflow-auto whitespace-pre-wrap break-words text-xs text-rose">
+            {error.message}
+          </pre>
+          <div>
+            <Button onClick={() => window.location.reload()}>Reload</Button>
+          </div>
+        </div>
+      </UpdateCard>
+    </div>
+  );
+}
+
+/** Boundary for a lazily loaded view: nothing while its chunk loads, a
+ *  reload notice if the chunk or the view itself fails. */
+function Deferred({ children }: { children: ReactNode }) {
+  return (
+    <ErrorBoundary fallback={(error) => <ViewFailed error={error} />}>
+      <Suspense fallback={null}>{children}</Suspense>
+    </ErrorBoundary>
+  );
+}
 
 /** Hamburger — the compact shell's sessions-sheet trigger. */
 function IconMenu() {
@@ -121,6 +172,7 @@ function TitleBar() {
   const activeTab = tabs.find((t) => t.tabId === activeTabId);
   const artifactsOpen = useStore((s) => s.artifacts !== null);
   const routinesOpen = useStore((s) => s.routinesOpen && hasAnyRoutinesHost(s.state));
+  const newSessionKeys = useKeybindingLabel("newSession");
 
   return (
     <header
@@ -135,7 +187,7 @@ function TitleBar() {
           omp<span className="text-ink-faint">-ui</span>
         </span>
         <IconButton
-          label={sidebarCollapsed ? "expand sidebar" : "collapse sidebar"}
+          label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
           onClick={toggleSidebarCollapsed}
         >
           <Chevron open={false} className={cn("size-3.5", !sidebarCollapsed && "rotate-180")} />
@@ -143,7 +195,7 @@ function TitleBar() {
         {/* The sidebar header owns New session; collapsed, the aside is gone,
             so the title bar carries it — exactly one is visible at a time. */}
         {sidebarCollapsed && !routinesOpen && (
-          <IconButton label="new session — pick a project" onClick={() => openProjectQuickOpen()}>
+          <IconButton label="New session — pick a project" keys={newSessionKeys} onClick={() => openProjectQuickOpen()}>
             <IconPlus />
           </IconButton>
         )}
@@ -518,6 +570,19 @@ export default function App() {
     void init();
   }, [init]);
 
+  // Warm every lazy view's chunk once the window is idle, so a first open
+  // rarely waits on a load.
+  useEffect(() => {
+    if (typeof requestIdleCallback !== "function") return; // jsdom: tests stay lazy
+    const handle = requestIdleCallback(
+      () => {
+        for (const load of LAZY_VIEW_LOADERS) void load().catch(() => {});
+      },
+      { timeout: 5000 },
+    );
+    return () => cancelIdleCallback(handle);
+  }, []);
+
   // Nothing paints while the window is hidden, so no animation should be
   // asking for frames (#858): the root flag below freezes every CSS animation
   // mid-flight (animation-play-state), and the reveal resumes it from the
@@ -559,14 +624,14 @@ export default function App() {
       : artifacts !== null
       ? "Artifacts"
       : stats !== null
-      ? "stats"
+      ? "Stats"
       : fleetOpen
-        ? "fleet"
+        ? "Fleet"
         : shownFleetTerminal !== null
           ? `Terminal on ${fleetTerminals.find((ft) => ft.terminalId === shownFleetTerminal)?.nickname ?? ""}`
           : lab !== null
-            ? "lab"
-            : activeTitle ?? "sessions";
+            ? "Lab"
+            : activeTitle ?? "Sessions";
 
   return (
     <RoutineFocusProvider>
@@ -589,7 +654,7 @@ export default function App() {
         >
           <Button variant="ghost" className="h-11 min-w-11 justify-center px-2 text-ink-mid [app-region:no-drag]" onClick={docked ? toggleSidebarCollapsed : () => showCompactSurface("sessions")}>
             <IconMenu />
-            <span className="sr-only">{docked ? sidebarCollapsed ? "expand sidebar" : "collapse sidebar" : "sessions"}</span>
+            <span className="sr-only">{docked ? sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar" : "Sessions"}</span>
           </Button>
           <span className="min-w-0 flex-1 text-center">
             {docked ? (
@@ -601,7 +666,7 @@ export default function App() {
           {artifacts === null && !routinesOpen && lab === null && stats === null && !fleetOpen && shownFleetTerminal === null && activeTab?.mode === "rpc-ui" ? (
             <Button variant="ghost" className="relative h-11 min-w-11 justify-center px-2 text-ink-mid [app-region:no-drag]" onClick={() => showCompactSurface("inspector")}>
               <IconInspect className="size-4" />
-              <span className="sr-only">inspector</span>
+              <span className="sr-only">Inspector</span>
               {inspectorCount > 0 && (
                 <span aria-hidden className="absolute right-1 top-1.5 min-w-3.5 rounded-full bg-copper-wash px-1 text-center font-mono text-xs leading-3.5 text-copper">
                   {inspectorCount > 99 ? "99+" : inspectorCount}
@@ -643,11 +708,11 @@ export default function App() {
                 </div>
               );
             })}
-            {artifacts !== null && artifactLibraryEnabled && <Artifacts />}
-            {routinesOpen && <RoutinesView />}
-            {lab !== null && experimentsEnabled && <Lab view={lab} />}
-            {stats !== null && <Stats />}
-            {fleetOpen && <Fleet />}
+            <Deferred>{artifacts !== null && artifactLibraryEnabled && <Artifacts />}</Deferred>
+            <Deferred>{routinesOpen && <RoutinesView />}</Deferred>
+            <Deferred>{lab !== null && experimentsEnabled && <Lab view={lab} />}</Deferred>
+            <Deferred>{stats !== null && <Stats />}</Deferred>
+            <Deferred>{fleetOpen && <Fleet />}</Deferred>
             {/* Every open fleet terminal stays mounted, hidden with `display`, so Back to Fleet keeps its scrollback (#991). */}
             {fleetTerminals.map((ft) => (
               <div key={ft.terminalId} className="absolute inset-0" style={{ display: artifacts === null && !routinesOpen && !fleetOpen && ft.terminalId === shownFleetTerminal ? "block" : "none" }}>
@@ -659,6 +724,7 @@ export default function App() {
         </div>
       </div>
       <CommandPalette />
+      <TooltipLayer />
       <ImageViewerHost />
       <ChangesViewerHost />
       {/* Both update cards share one corner stack (issue #19): cards that
@@ -681,23 +747,27 @@ export default function App() {
       {scheduleDialogTab !== null && <ScheduleDialog tabId={scheduleDialogTab} />}
       {shareLiveTab !== null && <ShareLiveDialog tabId={shareLiveTab} />}
       {shareLiveConfirm !== null && <ShareLiveConfirmDialog />}
-      {capabilitiesModal !== null && (
-        <CapabilitiesViewer
-          scopeCwd={capabilitiesModal.scopeCwd}
-          tabId={capabilitiesModal.tabId}
-          section={capabilitiesModal.section}
-          instanceId={capabilitiesModal.instanceId}
-        />
-      )}
+      <Deferred>
+        {capabilitiesModal !== null && (
+          <CapabilitiesViewer
+            scopeCwd={capabilitiesModal.scopeCwd}
+            tabId={capabilitiesModal.tabId}
+            section={capabilitiesModal.section}
+            instanceId={capabilitiesModal.instanceId}
+          />
+        )}
+      </Deferred>
       {treeModal !== null && <SessionTreeViewer />}
-      {projectSettingsProject !== null && projectSettings !== null && (
-        <ProjectSettings
-          project={projectSettingsProject}
-          instanceId={projectSettings.instanceId}
-          initialSection={projectSettings.section}
-          onClose={closeProjectSettings}
-        />
-      )}
+      <Deferred>
+        {projectSettingsProject !== null && projectSettings !== null && (
+          <ProjectSettings
+            project={projectSettingsProject}
+            instanceId={projectSettings.instanceId}
+            initialSection={projectSettings.section}
+            onClose={closeProjectSettings}
+          />
+        )}
+      </Deferred>
       {newSessionDialog !== null && <NewSessionDialog />}
       {projectQuickOpen !== null && <ProjectQuickOpen />}
       {migrateDialog !== null && (
@@ -725,7 +795,7 @@ export default function App() {
       {/* Below the Settings/ProjectPicker portals so their overlays outrank it
           in useOverlay's stack (issue #623). */}
       {gettingStartedOpen && <GettingStarted />}
-      {settingsPage && <Settings />}
+      <Deferred>{settingsPage && <Settings />}</Deferred>
       {/* Feedback last of the root surfaces: its dialogs must outrank every
           other overlay in the stack (issue #373). */}
       <AppFeedback />

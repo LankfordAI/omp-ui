@@ -24,12 +24,12 @@ export function DictationControl({
   const recording = voice.phase === "recording";
   const label =
     voice.phase === "requesting"
-      ? "opening the microphone…"
+      ? "Opening the microphone…"
       : voice.phase === "transcribing"
-        ? "transcribing…"
+        ? "Transcribing…"
         : recording
-          ? `recording — ${voice.seconds}s, release ${holdLabel} or click to stop`
-          : `dictate a message (hold ${holdLabel})`;
+          ? `Recording — ${voice.seconds}s, release ${holdLabel} or click to stop`
+          : `Dictate a message (hold ${holdLabel})`;
   return (
     <IconButton
       label={label}
@@ -56,7 +56,7 @@ export function DictationStrip({ voice }: { voice: Dictation }) {
       <span className="min-w-0 flex-1 break-words" data-selectable>
         {voice.error}
       </span>
-      <IconButton label="dismiss dictation message" onClick={voice.dismissError}>
+      <IconButton label="Dismiss dictation message" onClick={voice.dismissError}>
         <IconClose className="size-3" />
       </IconButton>
     </div>

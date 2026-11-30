@@ -26,27 +26,27 @@ export function ShareLiveConfirmDialog() {
           <span aria-hidden className="text-ink-faint">
             •
           </span>
-          <span>guests see the session as it runs — a live room, not a snapshot; anything said while they watch is visible to them</span>
+          <span>Guests see the session as it runs — a live room, not a snapshot; anything said while they watch is visible to them</span>
         </li>
         <li className="flex gap-2">
           <span aria-hidden className="text-ink-faint">
             •
           </span>
-          <span>the key lives only in the link’s fragment — the relay never sees plaintext</span>
+          <span>The key lives only in the link’s fragment — the relay never sees plaintext</span>
         </li>
         <li className="flex gap-2">
           <span aria-hidden className="text-ink-faint">
             •
           </span>
-          <span>stop sharing in this dialog, or close the session; the next room rotates the key</span>
+          <span>Stop sharing in this dialog, or close the session; the next room rotates the key</span>
         </li>
       </ul>
       <footer className="flex justify-end gap-2 border-t border-line px-5 py-3">
         <Button size="sm" variant="ghost" onClick={cancel}>
-          cancel
+          Cancel
         </Button>
         <Button size="sm" variant="solid" onClick={confirm}>
-          share
+          Share
         </Button>
       </footer>
     </Modal>

@@ -564,7 +564,7 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
                   onChange={(e) => setFilter(e.target.value)}
                   placeholder="Filter files…"
                   aria-label="Filter changed files"
-                  className="w-full rounded-md border border-line bg-surface px-2 py-1 pr-6 text-xs text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none"
+                  className="w-full rounded-md border border-line bg-surface px-2 py-1 pr-6 text-xs text-ink placeholder:text-ink-faint focus:border-ink-mid"
                 />
                 {filter !== "" && (
                   <button

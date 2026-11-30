@@ -125,7 +125,7 @@ afterEach(() => {
 describe("DevicePane power confirmation", () => {
   it("powers off only the binding captured by an explicit confirmation", () => {
     click(button("More device controls"));
-    click(button("power off emulator"));
+    click(button("Power off emulator"));
     expect(actDevicePane).not.toHaveBeenCalled();
     const dialog = document.querySelector('[role="alertdialog"]');
     if (!dialog) throw new Error("Power confirmation did not open");
@@ -134,7 +134,7 @@ describe("DevicePane power confirmation", () => {
   });
   it("cannot power off a replacement binding through an already open confirmation", () => {
     click(button("More device controls"));
-    click(button("power off emulator"));
+    click(button("Power off emulator"));
     const dialog = document.querySelector('[role="alertdialog"], [role="dialog"]');
     if (!dialog) throw new Error("Power confirmation did not open");
     expect(button("Power off", dialog).disabled).toBe(false);
@@ -149,17 +149,17 @@ describe("DevicePane power confirmation", () => {
 describe("DevicePane capability-backed postures", () => {
   it("moves secondary header actions into More based on pane width while retaining Close", () => {
     resizePane(900);
-    expect(button("attach screen to prompt")).toBeTruthy();
-    expect(button("fill the column")).toBeTruthy();
+    expect(button("Attach screen to prompt")).toBeTruthy();
+    expect(button("Fill the column")).toBeTruthy();
     resizePane(300);
-    expect(host.querySelector('button[aria-label="attach screen to prompt"]')).toBeNull();
-    expect(host.querySelector('button[aria-label="fill the column"]')).toBeNull();
-    expect(button("close device pane")).toBeTruthy();
+    expect(host.querySelector('button[aria-label="Attach screen to prompt"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="Fill the column"]')).toBeNull();
+    expect(button("Close device pane")).toBeTruthy();
     click(button("More device controls"));
     const menu = host.querySelector('[role="menu"]');
     if (!menu) throw new Error("Device controls menu is missing");
-    expect(button("attach screen to prompt", menu)).toBeTruthy();
-    expect(button("fill the column", menu)).toBeTruthy();
+    expect(button("Attach screen to prompt", menu)).toBeTruthy();
+    expect(button("Fill the column", menu)).toBeTruthy();
   });
   function foldState(posture: "open" | "closed" | "flipped", folded: "closed" | "flipped"): DevicePaneState {
     const state = deviceState(firstBinding, "native_fold");
@@ -215,7 +215,7 @@ describe("DevicePane capture and input readiness", () => {
     expect(decodeImage).toHaveBeenCalledTimes(1);
     expect(drawImage).not.toHaveBeenCalled();
     expect(button("Android home").disabled).toBe(true);
-    expect(button("attach screen to prompt").disabled).toBe(true);
+    expect(button("Attach screen to prompt").disabled).toBe(true);
 
     await finishFrame(delivery);
     expect(drawImage).toHaveBeenCalledTimes(1);
@@ -223,9 +223,9 @@ describe("DevicePane capture and input readiness", () => {
     const captured = useStore.getState().rpc[tabId]!.devicePane;
     expect(captured.frame).toEqual(header);
     expect(button("Android home").disabled).toBe(true);
-    expect(button("attach screen to prompt").disabled).toBe(true);
+    expect(button("Attach screen to prompt").disabled).toBe(true);
     click(button("Android home"));
-    click(button("attach screen to prompt"));
+    click(button("Attach screen to prompt"));
     const proxy = host.querySelector("input");
     if (!proxy) throw new Error("Device text input is missing");
     act(() => proxy.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, inputType: "insertText", data: "locked" })));
@@ -237,10 +237,10 @@ describe("DevicePane capture and input readiness", () => {
     expect(useStore.getState().rpc[tabId]!.devicePane.streamGeneration).toBe(captured.streamGeneration);
     expect(canvas().style.visibility).toBe("visible");
     expect(button("Android home").disabled).toBe(false);
-    expect(button("attach screen to prompt").disabled).toBe(false);
+    expect(button("Attach screen to prompt").disabled).toBe(false);
     click(button("Android home"));
     expect(backend.devicePaneInput).toHaveBeenCalledExactlyOnceWith(tabId, { type: "button", button: "home", bindingId: firstBinding, geometryRevision: 1 });
-    click(button("attach screen to prompt"));
+    click(button("Attach screen to prompt"));
     expect(queueComposerAttachment).toHaveBeenCalledExactlyOnceWith(tabId, { type: "image", data: "c2NyZWVu", mimeType: "image/jpeg" }, expect.any(String));
     expect(decodeImage).toHaveBeenCalledTimes(1);
     expect(drawImage).toHaveBeenCalledTimes(1);
@@ -252,7 +252,7 @@ describe("DevicePane capture and input readiness", () => {
     await finishFrame(deliverFrame(frameHeader(state)));
     const captured = useStore.getState().rpc[tabId]!.devicePane.frame;
     const home = button("Android home");
-    const attach = button("attach screen to prompt");
+    const attach = button("Attach screen to prompt");
     const proxy = host.querySelector("input");
     if (!proxy) throw new Error("Device text input is missing");
     act(() => {
@@ -265,14 +265,14 @@ describe("DevicePane capture and input readiness", () => {
     expect(canvas().style.visibility).toBe("visible");
     expect(useStore.getState().rpc[tabId]!.devicePane.frame).toBe(captured);
     expect(button("Android home").disabled).toBe(true);
-    expect(button("attach screen to prompt").disabled).toBe(true);
+    expect(button("Attach screen to prompt").disabled).toBe(true);
     click(button("Android home"));
-    click(button("attach screen to prompt"));
+    click(button("Attach screen to prompt"));
     expect(backend.devicePaneInput).not.toHaveBeenCalled();
     expect(queueComposerAttachment).not.toHaveBeenCalled();
     pushState(state);
     expect(button("Android home").disabled).toBe(false);
-    expect(button("attach screen to prompt").disabled).toBe(false);
+    expect(button("Attach screen to prompt").disabled).toBe(false);
     expect(drawImage).toHaveBeenCalledTimes(1);
   });
 
@@ -300,7 +300,7 @@ describe("DevicePane capture and input readiness", () => {
     await finishFrame(deliverFrame(frameHeader(current)), 1);
     expect(drawImage).toHaveBeenCalledTimes(1);
     expect(canvas().style.visibility).toBe("visible");
-    expect(button("attach screen to prompt").disabled).toBe(true);
+    expect(button("Attach screen to prompt").disabled).toBe(true);
     pushState({ ...current, inputReady: true, operation: null });
     click(button("Android home"));
     expect(backend.devicePaneInput).toHaveBeenCalledExactlyOnceWith(tabId, { type: "button", button: "home", bindingId: firstBinding, geometryRevision: 2 });
@@ -330,9 +330,9 @@ describe("DevicePane capture and input readiness", () => {
     if (replay === undefined) throw new Error("Current geometry did not request its cached frame");
     await finishFrame(replay);
     expect(canvas().style.visibility).toBe("visible");
-    expect(button("attach screen to prompt").disabled).toBe(true);
+    expect(button("Attach screen to prompt").disabled).toBe(true);
     pushState({ ...current, inputReady: true, operation: null });
-    expect(button("attach screen to prompt").disabled).toBe(false);
+    expect(button("Attach screen to prompt").disabled).toBe(false);
     expect(decodeImage).toHaveBeenCalledTimes(1);
     expect(drawImage).toHaveBeenCalledTimes(1);
     expect(subscribe).toHaveBeenCalledTimes(1);
@@ -355,7 +355,7 @@ describe("DevicePane capture and input readiness", () => {
     expect(bitmap.close).toHaveBeenCalledTimes(1);
     expect(drawImage).not.toHaveBeenCalled();
     expect(useStore.getState().rpc[tabId]!.devicePane.frame).toBeNull();
-    expect(button("attach screen to prompt").disabled).toBe(true);
+    expect(button("Attach screen to prompt").disabled).toBe(true);
   });
 });
 
@@ -376,7 +376,7 @@ describe("DevicePane owner status and recovery", () => {
     publish(state, inventory);
     activate();
     await finishFrame(deliverFrame(frameHeader(state)));
-    const header = button("emulator");
+    const header = button("Emulator");
     expect(header.textContent).toContain(owner.nickname);
     expect(header.textContent).toContain("Native phone");
     expect(header.textContent).toContain(`API ${35}`);
@@ -386,7 +386,7 @@ describe("DevicePane owner status and recovery", () => {
     pushState({ ...state, inputReady: false, agent: "acting", operation: { kind: "rotate", stage: "rotating", rotation: 1 } });
     const statuses = Array.from(header.querySelectorAll('[role="status"]'));
     expect(statuses.some((entry) => entry.textContent?.includes("Rotating device…"))).toBe(true);
-    expect(statuses.some((entry) => entry.textContent === "agent acting")).toBe(true);
+    expect(statuses.some((entry) => entry.textContent === "Agent acting")).toBe(true);
     expect(header.textContent).toContain(owner.nickname);
     expect(header.textContent).toContain(`API ${35}`);
   });
@@ -400,12 +400,12 @@ describe("DevicePane owner status and recovery", () => {
     if (!alert) throw new Error("Failed control has no recovery banner");
     expect(alert.textContent).toContain("Rotation request was rejected");
     expect(canvas().style.visibility).toBe("visible");
-    expect(button("attach screen to prompt").disabled).toBe(false);
-    expect(button("refresh emulators", alert).disabled).toBe(false);
-    await act(async () => { button("refresh emulators", alert).click(); });
+    expect(button("Attach screen to prompt").disabled).toBe(false);
+    expect(button("Refresh emulators", alert).disabled).toBe(false);
+    await act(async () => { button("Refresh emulators", alert).click(); });
     expect(actDevicePane).toHaveBeenCalledExactlyOnceWith(tabId, { action: "refresh", bindingId: firstBinding });
     expect(ensureDevicePane).toHaveBeenCalledExactlyOnceWith(tabId);
-    click(button("choose an emulator", alert));
+    click(button("Choose an emulator", alert));
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Choose Android device");
     expect(canvas().style.visibility).toBe("visible");
     expect(actDevicePane).toHaveBeenCalledTimes(1);

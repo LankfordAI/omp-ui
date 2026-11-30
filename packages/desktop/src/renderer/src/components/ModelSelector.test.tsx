@@ -264,7 +264,7 @@ describe("ModelSelector", () => {
   it("locks the trigger while the turn is running", () => {
     useStore.setState({ state, rpc: { [TAB]: tabState({ status: "running" }) } });
     mount(<ModelSelector tabId={TAB} />);
-    const trigger = buttonByTitle("model changes are available after the current turn finishes");
+    const trigger = buttonByTitle("Model changes are available after the current turn finishes");
     expect(trigger.disabled).toBe(true);
 
     act(() => trigger.click());
@@ -281,7 +281,7 @@ describe("ModelSelector", () => {
       useStore.setState({ rpc: { [TAB]: tabState({ status: "running" }) } });
     });
     expect(document.body.querySelector('[role="dialog"]')).toBeNull();
-    const lockedTrigger = buttonByTitle("model changes are available after the current turn finishes");
+    const lockedTrigger = buttonByTitle("Model changes are available after the current turn finishes");
     expect(lockedTrigger.disabled).toBe(true);
 
     act(() => {
@@ -365,7 +365,7 @@ describe("ModelSelector", () => {
     mount(<ModelSelector tabId={TAB} />);
 
     // The hold masks the fallback: ask-for-a-pick copy, never the divergence tooltip.
-    const trigger = buttonByTitle("pick a model");
+    const trigger = buttonByTitle("Pick a model");
     expect(trigger.textContent).toContain("pick a model");
   });
 });
@@ -390,9 +390,9 @@ describe("ModelPalette variants", () => {
     expect(buttonByTitle("openai").getAttribute("aria-selected")).toBe("false");
 
     act(() => buttonByTitle("openai").click());
-    const favorite = document.body.querySelector<HTMLButtonElement>('button[aria-label="add to favorites"]')!;
+    const favorite = document.body.querySelector<HTMLButtonElement>('button[aria-label="Add to favorites"]')!;
     expect(favorite.parentElement?.querySelectorAll(":scope > button")).toHaveLength(2);
-    const configured = buttonByText("use omp's configured advisor");
+    const configured = buttonByText("Use omp's configured advisor");
     expect(configured.textContent).toContain("anthropic/claude-sonnet");
     act(() => configured.click());
     expect(pick).toHaveBeenCalledWith(null);
@@ -415,7 +415,7 @@ describe("ModelPalette variants", () => {
       />,
     );
 
-    act(() => buttonByText("session model").click());
+    act(() => buttonByText("Session model").click());
     expect(pick).toHaveBeenLastCalledWith("*");
     act(() => buttonByText("omp default").click());
     expect(pick).toHaveBeenLastCalledWith(null);
@@ -487,11 +487,11 @@ describe("ModelPalette variants", () => {
       />,
     );
 
-    expect(document.body.textContent).toContain("reasoning");
-    expect(document.body.textContent).toContain("vision");
+    expect(document.body.textContent).toContain("Reasoning");
+    expect(document.body.textContent).toContain("Vision");
     expect(document.body.textContent).toContain("200K");
     expect(document.body.textContent).toContain("$3/$15");
-    expect(buttonByText("provider keys")).toBeDefined();
+    expect(buttonByText("Provider keys")).toBeDefined();
     act(() => buttonByText("Rich Model").click());
     expect(pick).toHaveBeenCalledWith(rich);
   });
@@ -508,7 +508,7 @@ describe("ModelPalette variants", () => {
       />,
     );
 
-    expect(document.body.textContent).not.toContain("project default:");
+    expect(document.body.textContent).not.toContain("Project default:");
   });
 
   it("sets the highlighted model as the project default and clears an existing pin", () => {
@@ -529,7 +529,7 @@ describe("ModelPalette variants", () => {
       />,
     );
 
-    expect(document.body.textContent).toContain("project default:");
+    expect(document.body.textContent).toContain("Project default:");
     expect(document.body.textContent).toContain("openai/gpt-5");
     expect(document.body.textContent).toContain("new sessions only");
     act(() => buttonByText("Set as default").click());
@@ -605,9 +605,9 @@ describe("remote instance ownership (#440)", () => {
     );
 
     expect(document.body.textContent).toContain(NICKNAME);
-    expect(document.body.textContent).toContain("prices are USD per Mtok");
+    expect(document.body.textContent).toContain("Prices are USD per Mtok");
     const providerKeys = [...document.body.querySelectorAll("button")].find((button) =>
-      button.textContent?.includes("provider keys"),
+      button.textContent?.includes("Provider keys"),
     );
     expect(providerKeys).toBeUndefined();
   });
@@ -847,7 +847,7 @@ describe("ModelPalette routine variant", () => {
     act(() => buttonByTitle("anthropic").click());
     expect(buttonByText("Project default")).toBeDefined();
     const sonnetRow = buttonByText("Claude Sonnet");
-    expect(sonnetRow.textContent).toContain("vision");
+    expect(sonnetRow.textContent).toContain("Vision");
     expect(sonnetRow.textContent).toContain("200K");
     expect(sonnetRow.textContent).toContain("$3/$15");
 

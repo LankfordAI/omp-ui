@@ -155,7 +155,7 @@ export function ApprovalModeSection({
         <span
           className="ml-auto flex items-center gap-1"
           role="group"
-          aria-label="edit scope"
+          aria-label="Edit scope"
         >
           {(["global", "project"] as const).map((choice) => (
             <button
@@ -208,11 +208,11 @@ export function ApprovalModeSection({
         >
           {scopedValue === "" && (
             <option value="" disabled>
-              unset
+              Unset
             </option>
           )}
           {scope === "project" && (
-            <option value="inherit">inherit</option>
+            <option value="inherit">Inherit</option>
           )}
           {APPROVAL_MODES.map((mode) => (
             <option
@@ -246,7 +246,7 @@ export function ApprovalModeSection({
             });
           }}
         >
-          forget remembered approvals
+          Forget remembered approvals
         </Button>
         <span className="text-sm leading-snug text-ink-faint">
           {forgetTab === null

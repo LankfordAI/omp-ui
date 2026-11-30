@@ -114,8 +114,8 @@ describe("SubagentView", () => {
     expect(text).toContain("running");
     expect(text).toContain("map the store");
     // A running agent is controllable (issue #684): steer + kill, no read-only.
-    expect(document.body.querySelector('button[aria-label="steer"]')).not.toBeNull();
-    expect(document.body.querySelector('button[aria-label="kill"]')).not.toBeNull();
+    expect(document.body.querySelector('button[aria-label="Steer"]')).not.toBeNull();
+    expect(document.body.querySelector('button[aria-label="Kill"]')).not.toBeNull();
     expect(text).not.toContain("read-only subagent view");
     // Full transcript surface: user prompt, assistant text, tool card with intent.
     expect(text).toContain("hello from worker");
@@ -128,7 +128,7 @@ describe("SubagentView", () => {
   it("a running agent's kill dispatches cancel_subagent (issue #713)", async () => {
     seed();
     renderView();
-    const kill = document.body.querySelector<HTMLButtonElement>('button[aria-label="kill"]')!;
+    const kill = document.body.querySelector<HTMLButtonElement>('button[aria-label="Kill"]')!;
     await act(async () => void kill.click());
     const cancels = sentCommands().filter((f) => f.type === "cancel_subagent");
     expect(cancels).toEqual([expect.objectContaining({ subagentId: "agent-1" })]);
@@ -142,8 +142,8 @@ describe("SubagentView", () => {
     seed({ subagents: [{ id: "agent-1", name: "worker", status: "completed" }] });
     renderView();
     expect(document.body.textContent).toContain("read-only subagent view");
-    expect(document.body.querySelector('button[aria-label="steer"]')).toBeNull();
-    expect(document.body.querySelector('button[aria-label="kill"]')).toBeNull();
+    expect(document.body.querySelector('button[aria-label="Steer"]')).toBeNull();
+    expect(document.body.querySelector('button[aria-label="Kill"]')).toBeNull();
   });
 
   it("a running agent's banner shows its own completion estimate (issue #716)", () => {
@@ -155,7 +155,7 @@ describe("SubagentView", () => {
     renderView();
     expect(document.body.textContent).toContain("42%");
     expect(
-      document.body.querySelector('span[title="agent\'s own completion estimate"]'),
+      document.body.querySelector('span[title="Agent\'s own completion estimate"]'),
     ).not.toBeNull();
   });
 
@@ -169,14 +169,14 @@ describe("SubagentView", () => {
     seed({ subagents: [] });
     renderView();
     expect(document.body.textContent).toContain("read-only subagent view");
-    expect(document.body.querySelector('button[aria-label="kill"]')).toBeNull();
+    expect(document.body.querySelector('button[aria-label="Kill"]')).toBeNull();
   });
 
   it("back returns to the main agent", () => {
     seed();
     renderView();
     const back = document.body.querySelector<HTMLButtonElement>(
-      'button[aria-label="back to main agent"]',
+      'button[aria-label="Back to main agent"]',
     )!;
     act(() => back.click());
     expect(useStore.getState().rpc[TAB]!.selectedSubagent).toBeNull();

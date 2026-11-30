@@ -70,7 +70,7 @@ const canonical = (d: CouncilDocument): string =>
 const documentsEqual = (a: CouncilDocument, b: CouncilDocument): boolean => canonical(a) === canonical(b);
 
 const inputClass =
-  "w-full rounded border border-line bg-void px-2 py-1 font-mono text-xs text-ink outline-none focus:border-line-strong disabled:opacity-60";
+  "w-full rounded border border-line bg-void px-2 py-1 font-mono text-xs text-ink outline-none focus:border-ink-mid disabled:opacity-60";
 
 /** One roster row: name, enabled, model (typed or picked), instructions. */
 function MemberPanel({
@@ -464,7 +464,7 @@ export function CouncilRosterEditor({ scopeCwd, instanceId }: { scopeCwd: string
       )}
       {pickTarget !== null && instanceId === null && catalog.status === "loaded" && !catalog.snapshot.discovered && (
         <p className="text-ink-faint">
-          {`model list failed: ${catalog.snapshot.error ?? ""} — the field stays editable`}
+          {`Model list failed: ${catalog.snapshot.error ?? ""} — the field stays editable`}
         </p>
       )}
       {pickTarget !== null && paletteModels !== null && (

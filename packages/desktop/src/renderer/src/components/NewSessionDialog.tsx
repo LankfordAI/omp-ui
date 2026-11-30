@@ -34,7 +34,7 @@ import { WorktreeBranchFields } from "./WorktreeBranchFields";
  */
 
 const FIELD =
-  "mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-line-strong";
+  "mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid";
 const LABEL = "block text-xs text-ink-faint";
 const HINT = "mt-1.5 text-xs leading-snug text-ink-faint";
 
@@ -611,16 +611,16 @@ export function NewSessionDialog() {
               {worktreeHere && (
                 <>
                   <ChoiceCapsule
-                    label="branch"
+                    label="Branch"
                     value={source}
                     onChange={setSource}
                     options={[
-                      { value: "new", label: "new branch" },
+                      { value: "new", label: "New branch" },
                       {
                         value: "existing",
-                        label: "existing branch",
+                        label: "Existing branch",
                         disabled: otherBranches.length === 0,
-                        title: otherBranches.length === 0 ? "no other local branch to check out" : undefined,
+                        title: otherBranches.length === 0 ? "No other local branch to check out" : undefined,
                       },
                     ]}
                   />
@@ -639,13 +639,13 @@ export function NewSessionDialog() {
                   ) : (
                     <div>
                       <label htmlFor="newsession-existing" className="block text-xs text-ink-faint">
-                        branch to check out
+                        Branch to check out
                       </label>
                       <select
                         id="newsession-existing"
                         value={existingBranch}
                         onChange={(event) => setExistingBranch(event.target.value)}
-                        className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none focus:border-line-strong"
+                        className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none focus:border-ink-mid"
                       >
                         {otherBranches.map((name) => (
                           <option key={name} value={name}>
@@ -654,7 +654,7 @@ export function NewSessionDialog() {
                         ))}
                       </select>
                       <p className="mt-1.5 text-xs leading-snug text-ink-faint">
-                        cut point for diffs and merge-back is the repo's default branch
+                        Cut point for diffs and merge-back is the repo's default branch
                       </p>
                     </div>
                   )}

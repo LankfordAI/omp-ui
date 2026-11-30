@@ -70,8 +70,8 @@ function dialog(): HTMLElement | null {
 function toggleAll(): HTMLButtonElement | undefined {
   return [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
     (b) =>
-      b.textContent === "expand all" ||
-      b.textContent === "collapse all",
+      b.textContent === "Expand all" ||
+      b.textContent === "Collapse all",
   );
 }
 
@@ -131,10 +131,10 @@ describe("ChangesViewer", () => {
     // Multiple cards start collapsed.
     expect(expandedStates()).toEqual(["false", "false"]);
     act(() => toggleAll()!.click());
-    expect(toggleAll()!.textContent).toBe("collapse all");
+    expect(toggleAll()!.textContent).toBe("Collapse all");
     expect(expandedStates()).toEqual(["true", "true"]);
     act(() => toggleAll()!.click());
-    expect(toggleAll()!.textContent).toBe("expand all");
+    expect(toggleAll()!.textContent).toBe("Expand all");
     expect(expandedStates()).toEqual(["false", "false"]);
   });
 
@@ -159,7 +159,7 @@ describe("ChangesViewer", () => {
     useStore.setState({ focusRailPane });
     mount();
     open({ cards: [cardA, cardB], tabId: "tab-changes" });
-    const working = buttonByText("working-tree diff")!;
+    const working = buttonByText("Working-tree diff")!;
     act(() => working.click());
     expect(focusRailPane).toHaveBeenCalledWith("tab-changes", "diffs");
     expect(dialog()).toBeNull();
@@ -168,6 +168,6 @@ describe("ChangesViewer", () => {
   it("renders no footer button without a tabId", () => {
     mount();
     open({ cards: [cardA] });
-    expect(buttonByText("working-tree diff")).toBeUndefined();
+    expect(buttonByText("Working-tree diff")).toBeUndefined();
   });
 });
