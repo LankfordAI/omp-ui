@@ -438,8 +438,9 @@ describe("RoutinesView (ADR-0100, issue #1261)", () => {
       null,
     );
 
-    // Saving returns to the gallery with the drawer open; drill back in.
-    expect(document.querySelector("[data-routine-inspector]")).not.toBeNull();
+    // Saving returns to the plain gallery without opening the inspector drawer; drill back in.
+    expect(document.querySelector("[data-routine-editor]")).toBeNull();
+    expect(document.querySelector("[data-routine-inspector]")).toBeNull();
     await openEditor();
 
     // Pick Project default from the palette and verify model returns to null.
@@ -507,7 +508,7 @@ describe("RoutinesView inspector drawer", () => {
     expect(host.querySelector("[data-routine-inspector]")).toBeNull();
   });
 
-  it("Inspect opens the drawer, Edit full routine drills to the editor, ← All routines returns to the drawer", async () => {
+  it("Inspect opens the drawer, Edit full routine drills to the editor, ← All routines returns to the gallery without the drawer", async () => {
     const host = render();
     await settle();
     await act(async () => buttonNamed("Inspect").click());
@@ -520,9 +521,83 @@ describe("RoutinesView inspector drawer", () => {
     await act(async () => buttonNamed("← All routines").click());
     await settle();
     expect(host.querySelector("[data-routine-editor]")).toBeNull();
-    expect(host.querySelector("[data-routine-inspector]")?.getAttribute("data-routine-inspector")).toBe(
-      "a".repeat(22),
-    );
+    expect(host.querySelector("[data-routine-inspector]")).toBeNull();
+  });
+
+  it("direct row click → ← All routines (clean and after dirty discard) returns to the gallery without the drawer", async () => {
+    const host = render();
+    await settle();
+
+    // Clean exit from direct row click.
+    await openEditor();
+    expect(host.querySelector("[data-routine-editor]")).not.toBeNull();
+    await act(async () => buttonNamed("← All routines").click());
+    await settle();
+    expect(host.querySelector("[data-routine-editor]")).toBeNull();
+    expect(host.querySelector("[data-routine-inspector]")).toBeNull();
+
+    // Dirty exit: Keep editing preserves draft; Discard changes returns to plain gallery.
+    await openEditor();
+    const nameInput = host.querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    act(() => {
+      setter.call(nameInput, "Morning overview edited");
+      nameInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => buttonNamed("← All routines").click());
+    expect(document.querySelector("[data-routine-discard-dialog]")).not.toBeNull();
+    await act(async () => buttonNamed("Keep editing").click());
+    expect(host.querySelector("[data-routine-editor]")).not.toBeNull();
+    expect(nameInput.value).toBe("Morning overview edited");
+
+    await act(async () => buttonNamed("← All routines").click());
+    await act(async () => buttonNamed("Discard changes").click());
+    await settle();
+    expect(host.querySelector("[data-routine-editor]")).toBeNull();
+    expect(host.querySelector("[data-routine-inspector]")).toBeNull();
+  });
+
+  it("compact save clears selection so widening the viewport does not reveal the inspector drawer", async () => {
+    let compactMatches = true;
+    const listeners = new Set<(event: MediaQueryListEvent) => void>();
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn(() => ({
+        get matches() {
+          return compactMatches;
+        },
+        addEventListener: (_type: string, fn: (event: MediaQueryListEvent) => void) => listeners.add(fn),
+        removeEventListener: (_type: string, fn: (event: MediaQueryListEvent) => void) => listeners.delete(fn),
+      })),
+    });
+    const updateRoutine = vi.fn(async () => routine());
+    useStore.setState({ updateRoutine });
+
+    const host = render();
+    await settle();
+    act(() => host.querySelector<HTMLButtonElement>(`[data-routine-row="${"a".repeat(22)}"] button`)!.click());
+    await settle();
+    expect(host.querySelector("[data-routine-editor]")).not.toBeNull();
+
+    const nameInput = host.querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    act(() => {
+      setter.call(nameInput, "Morning overview updated");
+      nameInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await act(async () => buttonNamed("Save routine").click());
+    await settle();
+    expect(updateRoutine).toHaveBeenCalledTimes(1);
+    expect(host.querySelector("[data-routine-editor]")).toBeNull();
+
+    // Widen to desktop shell: no stale selection should mount RoutineInspector.
+    compactMatches = false;
+    act(() => {
+      for (const fn of listeners) fn({ matches: false } as MediaQueryListEvent);
+    });
+    await settle();
+    expect(host.querySelector("[data-routine-inspector]")).toBeNull();
   });
 
   it("a waiting-approval run raises the attention strip and its button inspects that routine", async () => {
@@ -790,7 +865,8 @@ describe("RoutinesView configurable timeout (#1290)", () => {
     await settle();
     expect(updateRoutine).toHaveBeenLastCalledWith(current.id, expect.objectContaining({ timeoutMinutes: 90 }), null);
 
-    // Save returns to the gallery with the drawer open; drill back in for the next edit.
+    // Save returns to the plain gallery without opening the inspector drawer; drill back in for the next edit.
+    expect(document.querySelector("[data-routine-inspector]")).toBeNull();
     await openEditor();
 
     // Switch to Unlimited -> Flight check shows Unlimited, lane warning appears, saves timeoutMinutes: 0.
@@ -2070,14 +2146,12 @@ describe("Routines authoring ergonomics, Failed filter, compact parity, and quic
     // 3. Go back and open Inspector -> check Time zone row and Duplicate button.
     await act(async () => buttonNamed("← All routines").click());
     await settle();
-    // Return to gallery list (from inspector if opened, or click Inspect on source row).
-    if (document.querySelector("[data-routine-inspector]") === null) {
-      const inspectBtn = [...document.querySelector(`[data-routine-row="${source.id}"]`)!.querySelectorAll("button")].find(
-        (b) => b.textContent?.trim() === "Inspect",
-      )!;
-      await act(async () => inspectBtn.click());
-      await settle();
-    }
+    expect(document.querySelector("[data-routine-inspector]")).toBeNull();
+    const inspectBtn = [...document.querySelector(`[data-routine-row="${source.id}"]`)!.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Inspect",
+    )!;
+    await act(async () => inspectBtn.click());
+    await settle();
     const inspector = document.querySelector("[data-routine-inspector]")!;
     expect(inspector.textContent).toContain("Time zone");
     expect(inspector.textContent).toContain("UTC");
@@ -2096,10 +2170,7 @@ describe("Routines authoring ergonomics, Failed filter, compact parity, and quic
     );
     await act(async () => buttonNamed("← All routines").click());
     await settle();
-    if (document.querySelector("[data-routine-inspector]") !== null) {
-      await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Close inspector"]')!.click());
-      await settle();
-    }
+    expect(document.querySelector("[data-routine-inspector]")).toBeNull();
     const tableDup = [...document.querySelector(`[data-routine-row="${source.id}"]`)!.querySelectorAll("button")].find(
       (b) => b.textContent?.trim() === "Duplicate",
     )!;

@@ -82,9 +82,10 @@ const WEEKDAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
 /**
  * The full-pane Routines gallery (ADR-0100 §11.1, amended §8, issues #1249,
  * #1306), built on the Artifacts page's design: host-selectable header, search
- * + filter pills + sort over a Grid|List switcher, and a slide-over inspector
- * for detail so a row click never leaves the list. The full `RoutineEditor`
- * stays as drill-down behind "Edit full routine →". Local requests ride this
+ * + filter pills + sort over a Grid|List switcher. A row or card click opens
+ * `RoutineEditor` directly; `RoutineInspector` is reached via a row's Inspect
+ * button, transcript review links, or the waiting-approval attention strip, and
+ * exiting the editor returns to the plain gallery. Local requests ride this
  * host's `routines:*` channels; remote requests ride `remote-instance:request`
  * to the selected joined host.
  */
@@ -635,13 +636,7 @@ export function RoutinesView() {
   }, [routineFocusId, state]);
 
   const applyBack = (): void => {
-    if (compact) {
-      pick(null);
-      return;
-    }
-    if (selection?.kind === "new") pick(null);
-    else if (selection !== null) pick({ kind: "routine", id: selection.id });
-    else pick(null);
+    pick(null);
   };
 
   const requestBack = (): void => {
@@ -987,11 +982,7 @@ export function RoutinesView() {
           instanceId={instanceId}
           hostLabel={hostLabel}
           readOnly={readOnly}
-          onSaved={(saved) => {
-            setNewDraftSeed(null);
-            setSelection({ kind: "routine", id: saved.id });
-            setDrilled(false);
-          }}
+          onSaved={() => pick(null)}
           onDeleted={() => pick(null)}
           onOpenSession={requestOpenSession}
           onDirtyChange={handleEditorDirtyChange}
@@ -1522,10 +1513,7 @@ export function RoutinesView() {
                   instanceId={instanceId}
                   hostLabel={hostLabel}
                   readOnly={readOnly}
-                  onSaved={(saved) => {
-                    setNewDraftSeed(null);
-                    pick({ kind: "routine", id: saved.id });
-                  }}
+                  onSaved={() => pick(null)}
                   onDeleted={() => pick(null)}
                   onOpenSession={requestOpenSession}
                   onDirtyChange={handleEditorDirtyChange}
