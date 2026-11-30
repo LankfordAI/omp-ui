@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   RoutineCatalogSnapshot,
   RoutineDryRunResult,
+  RoutineInput,
+  RoutinePatch,
   RoutineRecord,
   RoutineRunRow,
   RoutinesState,
@@ -1796,5 +1798,389 @@ describe("RoutineEditor dirty-state guards, Save & Run now, and Card 2 label (#1
     await act(async () => buttonNamed("Discard changes").click());
     expect(openSession).toHaveBeenCalledWith(runTabId);
     expect(closeRoutines).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Routines authoring ergonomics, Failed filter, compact parity, and quick-run confirm (#1448)", () => {
+  function setInputValue(el: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, "value")!.set!;
+    act(() => {
+      setter.call(el, value);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  function setSelectValue(el: HTMLSelectElement, value: string): void {
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+    act(() => {
+      setter.call(el, value);
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+
+  it("renders a 5-fire preview distinguishing armed vs paused and preserves rose Never for 0-fire valid crons", async () => {
+    render();
+    await settle();
+    await openEditor();
+
+    // Armed routine shows 5 upcoming fires and armed copy.
+    const nextRun = document.querySelector("[data-next-run]")!;
+    expect(nextRun.textContent).toContain("Next 5 scheduled fires (UTC)");
+    expect(nextRun.hasAttribute("data-schedule-preview-paused")).toBe(false);
+    expect(document.querySelectorAll("[data-schedule-preview] li")).toHaveLength(5);
+
+    // Toggle paused -> paused framing with chip and muted preview.
+    const enabledSwitch = document.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Enabled"]')!;
+    act(() => enabledSwitch.click());
+    await settle();
+    const pausedRun = document.querySelector("[data-next-run]")!;
+    expect(pausedRun.hasAttribute("data-schedule-preview-paused")).toBe(true);
+    expect(pausedRun.textContent).toContain("Paused — if enabled, next 5 fires (UTC)");
+    expect(document.querySelectorAll("[data-schedule-preview] li")).toHaveLength(5);
+
+    // Valid 0-fire cron (Feb 30) shows rose "Never" and no preview list.
+    act(() => buttonNamed("Cron").click());
+    await settle();
+    setInputValue(
+      document.querySelector<HTMLInputElement>('input[aria-label="Cron expression or @macro"]')!,
+      "0 8 30 2 *",
+    );
+    await settle();
+    expect(document.querySelector("[data-next-run]")?.textContent).toBe("Never");
+    expect(document.querySelector("[data-schedule-preview]")).toBeNull();
+  });
+
+  it("edits timeZone, rejects invalid zones, saves edited zone, and preserves Save & Run now refusal across store echo", async () => {
+    let current = routine({ timeZone: "UTC" });
+    const updateRoutine = vi.fn(async (_id: string, patch: RoutinePatch) => {
+      current = { ...current, ...patch };
+      return current;
+    });
+    runRoutineNow.mockRejectedValueOnce(new Error("Host busy right now."));
+    useStore.setState({
+      routinesState: routinesState({ routines: [current] }),
+      updateRoutine,
+    });
+    render();
+    await settle();
+    await openEditor();
+
+    const tzInput = document.querySelector<HTMLInputElement>('input[aria-label="Time zone"]')!;
+    expect(tzInput.value).toBe("UTC");
+
+    // Invalid zone marks dirty and blocks Save.
+    setInputValue(tzInput, "Mars/Base");
+    await settle();
+    expect(useStore.getState().routineEditorDirty).toBe(true);
+    expect(buttonNamed("Save routine").disabled).toBe(true);
+    expect(document.querySelector("[data-next-run]")?.textContent).toContain("Enter a valid IANA time zone");
+
+    // Valid zone enables Save and Save & Run now; preserves refusal across store echo.
+    setInputValue(tzInput, "America/New_York");
+    await settle();
+    expect(buttonNamed("Save routine").disabled).toBe(false);
+    expect(document.querySelector("[data-next-run]")?.textContent).toContain("(America/New_York)");
+
+    await act(async () => buttonNamed("Save & Run now").click());
+    await settle();
+    expect(updateRoutine).toHaveBeenCalledWith(
+      current.id,
+      expect.objectContaining({ timeZone: "America/New_York" }),
+      null,
+    );
+    expect(document.querySelector("[data-routine-action-error]")?.textContent).toBe(
+      "Routine saved, not run: Host busy right now.",
+    );
+    // Simulate store echo arriving after Save & Run now.
+    act(() => useStore.setState({ routinesState: routinesState({ routines: [current] }) }));
+    await settle();
+    expect(document.querySelector("[data-routine-action-error]")?.textContent).toBe(
+      "Routine saved, not run: Host busy right now.",
+    );
+  });
+
+  it("shows advisory schedule collision banner with Same project chip without blocking Save", async () => {
+    const main = routine({ id: "a".repeat(22), name: "Morning overview", schedule: { kind: "cron", expr: "0 8 * * 1-5" }, timeZone: "UTC" });
+    const sameProj = routine({ id: "b".repeat(22), name: "Inbox digest", schedule: { kind: "cron", expr: "0 8 * * 1-5" }, timeZone: "UTC", destination: { projectCwd: PROJECT, workspace: "worktree" } });
+    const otherProj = routine({ id: "c".repeat(22), name: "Other repo check", schedule: { kind: "cron", expr: "0 8 * * 1-5" }, timeZone: "UTC", destination: { projectCwd: "/projects/two", workspace: "worktree" } });
+    useStore.setState({
+      routinesState: routinesState({ routines: [main, sameProj, otherProj] }),
+    });
+    render();
+    await settle();
+    await openEditor(main.id);
+
+    const callout = document.querySelector("[data-routine-schedule-collisions]");
+    expect(callout).not.toBeNull();
+    expect(callout!.textContent).toContain("Shares a scheduled minute with 2 enabled routines on work-laptop");
+    expect(callout!.textContent).toContain("Inbox digest");
+    expect(callout!.textContent).toContain("Other repo check");
+    expect(callout!.querySelectorAll("[data-collision-same-project]")).toHaveLength(1);
+
+    // Advisory only: editing name still allows saving.
+    setInputValue(document.querySelector<HTMLInputElement>('input[aria-label="Name"]')!, "Morning overview v2");
+    await settle();
+    expect(buttonNamed("Save routine").disabled).toBe(false);
+  });
+
+  it("duplicates from table, inspector, and editor as paused with artifact: null, and guards delayed host switch / navigation", async () => {
+    const source = routine({
+      id: "a".repeat(22),
+      name: "Morning overview",
+      enabled: true,
+      artifact: {
+        artifactId: "11111111-1111-4111-8111-111111111111",
+        datasetIds: ["inbox"],
+        autoApply: true,
+      },
+    });
+    const second = routine({ id: "b".repeat(22), name: "Second routine" });
+    let nextCopyNum = 1;
+    const createRoutine = vi.fn(async (input: RoutineInput) => {
+      const id = `${String(nextCopyNum++)}`.repeat(22);
+      return routine({ ...input, id });
+    });
+    useStore.setState({
+      routinesState: routinesState({ routines: [source, second] }),
+      createRoutine,
+    });
+    render();
+    await settle();
+
+    // 1. Table row Duplicate -> opens new paused copy in editor even before store echo arrives.
+    const row = document.querySelector<HTMLElement>(`[data-routine-row="${source.id}"]`)!;
+    const rowDup = [...row.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Duplicate")!;
+    await act(async () => rowDup.click());
+    await settle();
+    expect(createRoutine).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Morning overview (copy)", enabled: false, artifact: null }),
+      null,
+    );
+    expect(document.querySelector("[data-routine-editor]")).not.toBeNull();
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value).toBe("Morning overview (copy)");
+
+    // 2. Editor Duplicate -> creates another copy.
+    await act(async () => buttonNamed("Duplicate").click());
+    await settle();
+    expect(createRoutine).toHaveBeenCalledTimes(2);
+
+    // 3. Go back and open Inspector -> check Time zone row and Duplicate button.
+    await act(async () => buttonNamed("← All routines").click());
+    await settle();
+    // Return to gallery list (from inspector if opened, or click Inspect on source row).
+    if (document.querySelector("[data-routine-inspector]") === null) {
+      const inspectBtn = [...document.querySelector(`[data-routine-row="${source.id}"]`)!.querySelectorAll("button")].find(
+        (b) => b.textContent?.trim() === "Inspect",
+      )!;
+      await act(async () => inspectBtn.click());
+      await settle();
+    }
+    const inspector = document.querySelector("[data-routine-inspector]")!;
+    expect(inspector.textContent).toContain("Time zone");
+    expect(inspector.textContent).toContain("UTC");
+    const inspDup = [...inspector.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Duplicate")!;
+    await act(async () => inspDup.click());
+    await settle();
+    expect(createRoutine).toHaveBeenCalledTimes(3);
+
+    // 4. Delayed duplicate: navigating to another routine before resolution must NOT hijack selection.
+    let resolveNav!: (r: RoutineRecord) => void;
+    createRoutine.mockImplementationOnce(
+      () =>
+        new Promise<RoutineRecord>((resolve) => {
+          resolveNav = resolve;
+        }),
+    );
+    await act(async () => buttonNamed("← All routines").click());
+    await settle();
+    if (document.querySelector("[data-routine-inspector]") !== null) {
+      await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Close inspector"]')!.click());
+      await settle();
+    }
+    const tableDup = [...document.querySelector(`[data-routine-row="${source.id}"]`)!.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Duplicate",
+    )!;
+    act(() => tableDup.click());
+    // Navigate to second routine before duplicate resolves.
+    await openEditor(second.id);
+    await act(async () => {
+      resolveNav(routine({ id: "9".repeat(22), name: "Late copy", enabled: false, artifact: null }));
+      await Promise.resolve();
+    });
+    await settle();
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value).toBe("Second routine");
+
+    // 5. Delayed duplicate: switching host before resolution must NOT hijack or pollute new host.
+    let resolveHost!: (r: RoutineRecord) => void;
+    createRoutine.mockImplementationOnce(
+      () =>
+        new Promise<RoutineRecord>((resolve) => {
+          resolveHost = resolve;
+        }),
+    );
+    const remote = remoteInstance({ id: "inst-2", nickname: "studio-box", status: "joined", routinesEnabled: true });
+    useStore.setState({
+      state: backendState({
+        routinesEnabled: true,
+        projects: useStore.getState().state!.projects,
+        remoteInstances: [remote],
+      }),
+      routinesByInstance: { "inst-2": routinesState({ machineLabel: "studio-box", routines: [] }) },
+    });
+    await act(async () => buttonNamed("Duplicate").click());
+    act(() => useStore.setState({ routinesInstanceId: "inst-2" }));
+    await settle();
+    await act(async () => {
+      resolveHost(routine({ id: "8".repeat(22), name: "Old host copy", enabled: false, artifact: null }));
+      await Promise.resolve();
+    });
+    await settle();
+    expect(document.querySelector("[data-routine-editor]")).toBeNull();
+    expect(document.body.textContent).not.toContain("Old host copy");
+  });
+
+  it("supports Failed filter pill and consecutive failure streak indicators in table and inspector", async () => {
+    const broken = routine({ id: "a".repeat(22), name: "Broken job" });
+    const skippedAfterFail = routine({ id: "b".repeat(22), name: "Skipped after fail" });
+    const healthy = routine({ id: "c".repeat(22), name: "Healthy job" });
+    useStore.setState({
+      routinesState: routinesState({
+        routines: [broken, skippedAfterFail, healthy],
+        runs: [
+          run({ id: "f1", routineId: broken.id, firedAtMs: 300, outcome: "failed" }),
+          run({ id: "f2", routineId: broken.id, firedAtMs: 200, outcome: "failed" }),
+          run({ id: "s1", routineId: skippedAfterFail.id, firedAtMs: 300, outcome: "skipped" }),
+          run({ id: "s2", routineId: skippedAfterFail.id, firedAtMs: 200, outcome: "failed" }),
+          run({ id: "h1", routineId: healthy.id, firedAtMs: 300, outcome: "on-time" }),
+          run({ id: "h2", routineId: healthy.id, firedAtMs: 200, outcome: "failed" }),
+        ],
+      }),
+    });
+    render();
+    await settle();
+
+    const failedPill = buttonNamed("Failed (2)");
+    act(() => failedPill.click());
+    await settle();
+    const visibleIds = [...document.querySelectorAll("[data-routine-row]")].map((el) =>
+      el.getAttribute("data-routine-row"),
+    );
+    expect(visibleIds.sort()).toEqual([broken.id, skippedAfterFail.id]);
+    expect(
+      document.querySelector(`[data-routine-row="${broken.id}"] [data-routine-failure-streak="2"]`)?.textContent,
+    ).toBe("2 failed in a row");
+    expect(
+      document.querySelector(`[data-routine-row="${skippedAfterFail.id}"] [data-routine-failure-streak="1"]`)
+        ?.textContent,
+    ).toBe("Last completed failed");
+
+    // Inspector also renders the failure streak chip.
+    const inspectBroken = [...document.querySelector(`[data-routine-row="${broken.id}"]`)!.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Inspect",
+    )!;
+    await act(async () => inspectBroken.click());
+    await settle();
+    expect(
+      document.querySelector("[data-routine-inspector] [data-routine-failure-streak='2']")?.textContent,
+    ).toBe("2 failed in a row");
+  });
+
+  it("gives compact shell search/filter/sort parity and snapshot-verified quick-run confirmation", async () => {
+    // Compact shell (<900px)
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    });
+    const fast = routine({ id: "a".repeat(22), name: "Alpha clean", enabled: true, scripts: { pre: "", post: "" } });
+    const paused = routine({ id: "b".repeat(22), name: "Beta paused", enabled: false, scripts: { pre: "", post: "" } });
+    const hooked = routine({ id: "c".repeat(22), name: "Gamma hooked", enabled: true, scripts: { pre: "echo pre", post: "" } });
+    useStore.setState({
+      routinesState: routinesState({ routines: [fast, paused, hooked] }),
+    });
+    render();
+    await settle();
+
+    // Compact search + filter + sort present
+    const search = document.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const sortSelect = document.querySelector<HTMLSelectElement>('select[aria-label="Sort routines"]')!;
+    expect(search).not.toBeNull();
+    expect(sortSelect).not.toBeNull();
+
+    // Sort by name
+    setSelectValue(sortSelect, "name");
+    await settle();
+    expect([...document.querySelectorAll("[data-routine-row]")].map((el) => el.getAttribute("data-routine-row"))).toEqual([
+      fast.id,
+      paused.id,
+      hooked.id,
+    ]);
+
+    // Filter to Paused
+    act(() => buttonNamed("Paused").click());
+    await settle();
+    expect([...document.querySelectorAll("[data-routine-row]")].map((el) => el.getAttribute("data-routine-row"))).toEqual([
+      paused.id,
+    ]);
+
+    // Back to All -> quick-run on clean enabled routine runs immediately without dialog
+    act(() => buttonNamed("All").click());
+    await settle();
+    runRoutineNow.mockResolvedValue({ tabId: "tab-1" });
+    const fastRunBtn = [...document.querySelector(`[data-routine-row="${fast.id}"]`)!.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "▶ Run",
+    )!;
+    await act(async () => fastRunBtn.click());
+    await settle();
+    expect(document.querySelector("[data-routine-quick-run-dialog]")).toBeNull();
+    expect(runRoutineNow).toHaveBeenCalledWith(fast.id, null);
+
+    // Quick-run on paused routine opens confirmation dialog
+    runRoutineNow.mockClear();
+    const pausedRunBtn = [...document.querySelector(`[data-routine-row="${paused.id}"]`)!.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "▶ Run",
+    )!;
+    await act(async () => pausedRunBtn.click());
+    await settle();
+    expect(document.querySelector("[data-routine-quick-run-dialog]")?.textContent).toContain("paused");
+    expect(runRoutineNow).not.toHaveBeenCalled();
+    await act(async () => buttonNamed("Run now").click());
+    await settle();
+    expect(runRoutineNow).toHaveBeenCalledWith(paused.id, null);
+
+    // Quick-run on hooked routine: if hook changes while dialog is open, first confirm refreshes & requires re-confirm.
+    runRoutineNow.mockClear();
+    const hookedRunBtn = [...document.querySelector(`[data-routine-row="${hooked.id}"]`)!.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "▶ Run",
+    )!;
+    await act(async () => hookedRunBtn.click());
+    await settle();
+    expect(document.querySelector("[data-routine-quick-run-dialog]")?.textContent).toContain("echo pre");
+
+    // Mutate the routine's pre hook in the store while the dialog is open
+    const updatedHooked = { ...hooked, scripts: { pre: "rm -rf /tmp/changed", post: "" } };
+    act(() =>
+      useStore.setState({
+        routinesState: routinesState({ routines: [fast, paused, updatedHooked] }),
+      }),
+    );
+    await settle();
+
+    // First click must NOT dispatch; shows changed notice with updated hook text
+    await act(async () => buttonNamed("Run now").click());
+    await settle();
+    expect(runRoutineNow).not.toHaveBeenCalled();
+    expect(document.querySelector("[data-routine-quick-run-changed]")).not.toBeNull();
+    expect(document.querySelector("[data-routine-quick-run-dialog]")?.textContent).toContain("rm -rf /tmp/changed");
+
+    // Second confirm dispatches
+    await act(async () => buttonNamed("Run now").click());
+    await settle();
+    expect(runRoutineNow).toHaveBeenCalledWith(hooked.id, null);
+
+    // Filtered empty state in compact shell
+    act(() => buttonNamed("Refresh").click());
+    await settle();
+    expect(document.body.textContent).toContain("No routines match these filters");
   });
 });

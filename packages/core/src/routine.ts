@@ -8,6 +8,7 @@ import { ARTIFACT_CAPTURE_TOOL_NAME } from "./html-artifact";
 import {
   isValidCron,
   isValidTimeZone,
+  nextRunAfter,
   normalizeCronExpr,
   type PromptSchedule,
   type ScheduledPromptNotice,
@@ -1220,7 +1221,7 @@ function parseSchedule(value: unknown): PromptSchedule {
   throw new Error("routine schedule must be a cron expression");
 }
 
-function parseTimeZone(value: unknown): string {
+export function parseTimeZone(value: unknown): string {
   if (typeof value !== "string" || !isValidTimeZone(value)) {
     throw new Error("unknown time zone");
   }
@@ -1604,4 +1605,205 @@ export function isSessionRoutine(raw: unknown): raw is SessionRoutine {
     return false;
   }
   return true;
+}
+
+/* ------------------------------------------- authoring & triage helpers (#1448) */
+
+function clampCopyName(sourceName: string, suffix: string): string {
+  const suffixLen = Array.from(suffix).length;
+  const maxBase = Math.max(1, ROUTINE_NAME_MAX - suffixLen);
+  const base = Array.from(sourceName.trim()).slice(0, maxBase).join("").trimEnd();
+  return `${base === "" ? "Routine" : base}${suffix}`;
+}
+
+/**
+ * Builds a paused `RoutineInput` duplicate of `source` (#1448). Always forces
+ * `enabled: false`, clears `artifact: null` so two routines never double-refresh
+ * one managed artifact, resets `lastReviewedAt` to `nowIso`, and deduplicates
+ * the name within `ROUTINE_NAME_MAX` code points.
+ */
+export function duplicateRoutineInput(
+  source: RoutineRecord,
+  existingNames: readonly string[],
+  nowIso: string = new Date().toISOString(),
+): RoutineInput {
+  const taken = new Set(existingNames.map((n) => n.trim()));
+  let name = clampCopyName(source.name, " (copy)");
+  for (let n = 2; taken.has(name); n += 1) {
+    name = clampCopyName(source.name, ` (copy ${n})`);
+  }
+  return {
+    name,
+    instructions: source.instructions,
+    schedule: { ...source.schedule },
+    timeZone: source.timeZone,
+    destination: { ...source.destination },
+    mode: source.mode,
+    model: source.model,
+    thinkingLevel: source.thinkingLevel,
+    spend: { ...source.spend },
+    toolPolicy: {
+      allow: [...source.toolPolicy.allow],
+      deny: [...source.toolPolicy.deny],
+      lastReviewedAt: nowIso,
+      reviewedCatalog: [...source.toolPolicy.reviewedCatalog],
+    },
+    scripts: { pre: source.scripts.pre, post: source.scripts.post },
+    timeoutMinutes: source.timeoutMinutes,
+    notifications: { ...source.notifications },
+    artifact: null,
+    enabled: false,
+  };
+}
+
+export const ROUTINE_COLLISION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+export const ROUTINE_COLLISION_MAX_STEPS = 200;
+
+export interface RoutineScheduleCollision {
+  otherId: string;
+  otherName: string;
+  firstAtMs: number;
+  count: number;
+  /** True when the step cap stopped scanning before the end of the 7-day window. */
+  truncated: boolean;
+  sameProject: boolean;
+}
+
+export interface RoutineCollisionCandidate {
+  id: string | null;
+  schedule: PromptSchedule;
+  timeZone: string;
+  projectCwd: string;
+  enabled: boolean;
+}
+
+/**
+ * Finds enabled routines on the same host that share at least one scheduled
+ * minute with `candidate` within `windowMs` (default 7 days) after `nowMs`
+ * (#1448). Uses a symmetric jump-merge scan so a high-frequency routine on
+ * either side jumps directly to the slower routine's next fire.
+ */
+export function findRoutineScheduleCollisions(
+  candidate: RoutineCollisionCandidate,
+  others: readonly RoutineRecord[],
+  nowMs: number,
+  opts?: { windowMs?: number; maxStepsPerPair?: number },
+): RoutineScheduleCollision[] {
+  if (!candidate.enabled) return [];
+  const windowMs = opts?.windowMs ?? ROUTINE_COLLISION_WINDOW_MS;
+  const maxSteps = opts?.maxStepsPerPair ?? ROUTINE_COLLISION_MAX_STEPS;
+  if (windowMs <= 0 || maxSteps <= 0) return [];
+  const horizonMs = nowMs + windowMs;
+  const firstCandidate = nextRunAfter(candidate.schedule, candidate.timeZone, nowMs);
+  if (firstCandidate === null || firstCandidate > horizonMs) return [];
+
+  const collisions: RoutineScheduleCollision[] = [];
+  for (const other of others) {
+    if (other.id === candidate.id || !other.enabled) continue;
+    let a: number | null = firstCandidate;
+    let b: number | null = nextRunAfter(other.schedule, other.timeZone, Math.max(nowMs, firstCandidate - 1));
+    let firstAtMs: number | null = null;
+    let count = 0;
+    let steps = 0;
+    while (a !== null && b !== null && a <= horizonMs && b <= horizonMs && steps < maxSteps) {
+      steps += 1;
+      const ma = Math.floor(a / 60_000);
+      const mb = Math.floor(b / 60_000);
+      if (ma === mb) {
+        if (firstAtMs === null) firstAtMs = a;
+        count += 1;
+        a = nextRunAfter(candidate.schedule, candidate.timeZone, a);
+        b = nextRunAfter(other.schedule, other.timeZone, b);
+      } else if (ma < mb) {
+        a = nextRunAfter(candidate.schedule, candidate.timeZone, b - 1);
+      } else {
+        b = nextRunAfter(other.schedule, other.timeZone, a - 1);
+      }
+    }
+    if (count > 0 && firstAtMs !== null) {
+      const truncated = a !== null && b !== null && a <= horizonMs && b <= horizonMs;
+      collisions.push({
+        otherId: other.id,
+        otherName: other.name,
+        firstAtMs,
+        count,
+        truncated,
+        sameProject: other.destination.projectCwd === candidate.projectCwd,
+      });
+    }
+  }
+  return collisions.sort(
+    (x, y) =>
+      Number(y.sameProject) - Number(x.sameProject) ||
+      x.firstAtMs - y.firstAtMs ||
+      x.otherName.localeCompare(y.otherName),
+  );
+}
+
+/**
+ * Consecutive failure streak for one routine, walking runs newest-first (#1448).
+ * - "failed" increments the streak.
+ * - "on-time" and "late" reset/break the streak.
+ * - "skipped", "running", and "waiting-approval" neither count nor break it.
+ */
+export function routineFailureStreak(runs: readonly RoutineRunRow[], routineId: string): number {
+  const ordered = runs.filter((r) => r.routineId === routineId).sort((a, b) => b.firedAtMs - a.firedAtMs);
+  let streak = 0;
+  for (const run of ordered) {
+    if (run.outcome === "skipped" || run.outcome === "running" || run.outcome === "waiting-approval") {
+      continue;
+    }
+    if (run.outcome === "failed") {
+      streak += 1;
+    } else {
+      break;
+    }
+  }
+  return streak;
+}
+
+/** Map of routineId -> consecutive failure streak (> 0 only) across a run log (#1448). */
+export function routineFailureStreaks(runs: readonly RoutineRunRow[]): Map<string, number> {
+  const ordered = [...runs].sort((a, b) => b.firedAtMs - a.firedAtMs);
+  const streaks = new Map<string, number>();
+  const broken = new Set<string>();
+  for (const run of ordered) {
+    if (broken.has(run.routineId)) continue;
+    if (run.outcome === "skipped" || run.outcome === "running" || run.outcome === "waiting-approval") {
+      continue;
+    }
+    if (run.outcome === "failed") {
+      streaks.set(run.routineId, (streaks.get(run.routineId) ?? 0) + 1);
+    } else {
+      broken.add(run.routineId);
+    }
+  }
+  return streaks;
+}
+
+/**
+ * Sets every key in `toolKeys` to "ask" (removed from both allow and deny —
+ * resetting allows and clearing explicit denies back to Approval cards) or
+ * "deny" (removed from allow, added once to deny — tightening to hard deny),
+ * preserving all other keys and exact per-tool storage (#1448). Never widens
+ * to unattended "allow".
+ */
+export function applyGroupToolDecision(
+  policy: RoutineToolPolicy,
+  toolKeys: readonly string[],
+  decision: "ask" | "deny",
+): RoutineToolPolicy {
+  const target = new Set(toolKeys);
+  const nextAllow = policy.allow.filter((k) => !target.has(k));
+  const nextDeny = policy.deny.filter((k) => !target.has(k));
+  if (decision === "deny") {
+    const added = new Set<string>();
+    for (const key of toolKeys) {
+      if (!added.has(key)) {
+        added.add(key);
+        nextDeny.push(key);
+      }
+    }
+  }
+  return { ...policy, allow: nextAllow, deny: nextDeny };
 }

@@ -250,6 +250,25 @@ export function nextRunAfter(schedule: PromptSchedule, timeZone: string, afterMs
   return null;
 }
 
+/** Up to `count` occurrences strictly after `afterMs`, in ascending order. */
+export function nextRunsAfter(
+  schedule: PromptSchedule,
+  timeZone: string,
+  afterMs: number,
+  count: number,
+): number[] {
+  if (!Number.isInteger(count) || count <= 0) return [];
+  const out: number[] = [];
+  let cursor = afterMs;
+  while (out.length < count) {
+    const next = nextRunAfter(schedule, timeZone, cursor);
+    if (next === null) break;
+    out.push(next);
+    cursor = next;
+  }
+  return out;
+}
+
 /** Occurrences strictly after `fromMs` and at or before `toMs`, counted up to `cap`. */
 export function countRunsBetween(
   schedule: PromptSchedule,

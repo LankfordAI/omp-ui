@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { RoutineRecord, RoutineRunRow } from "@omp-ui/core/routine";
-import { visibleRoutines, type RoutineGalleryQuery } from "./routine-format";
+import {
+  availableTimeZones,
+  formatWhenInZone,
+  routineQuickRunNeedsConfirm,
+  visibleRoutines,
+  type RoutineGalleryQuery,
+} from "./routine-format";
 
 function routine(patch: Partial<RoutineRecord> & { id: string }): RoutineRecord {
   return {
@@ -121,5 +127,75 @@ describe("visibleRoutines (routines gallery)", () => {
     expect(ids(visibleRoutines(set, runs, query({ query: "fri at 09:00" })))).toEqual(["weekly"]);
     expect(ids(visibleRoutines(set, runs, query({ query: "digest" })))).toEqual(["evening"]);
     expect(visibleRoutines(set, runs, query({ query: "nothing matches" }))).toEqual([]);
+  });
+});
+
+describe("failed filter, zone formatters, and quick-run guard (#1448)", () => {
+  it("filters failed routines by consecutive failure streak (skipped/running preserve, on-time/late reset)", () => {
+    const broken = routine({ id: "broken", name: "Broken" });
+    const skippedAfterFail = routine({ id: "skipped-fail", name: "Skipped after fail" });
+    const recovered = routine({ id: "recovered", name: "Recovered" });
+    const lateRecovered = routine({ id: "late-recovered", name: "Late recovered" });
+    const clean = routine({ id: "clean", name: "Clean" });
+    const list = [broken, skippedAfterFail, recovered, lateRecovered, clean];
+    const history: RoutineRunRow[] = [
+      run({ id: "r1", routineId: "broken", firedAtMs: 300, outcome: "failed" }),
+      run({ id: "r2", routineId: "broken", firedAtMs: 200, outcome: "failed" }),
+      run({ id: "r3", routineId: "skipped-fail", firedAtMs: 400, outcome: "running" }),
+      run({ id: "r4", routineId: "skipped-fail", firedAtMs: 300, outcome: "skipped" }),
+      run({ id: "r5", routineId: "skipped-fail", firedAtMs: 200, outcome: "failed" }),
+      run({ id: "r6", routineId: "recovered", firedAtMs: 300, outcome: "on-time" }),
+      run({ id: "r7", routineId: "recovered", firedAtMs: 200, outcome: "failed" }),
+      run({ id: "r8", routineId: "late-recovered", firedAtMs: 300, outcome: "late" }),
+      run({ id: "r9", routineId: "late-recovered", firedAtMs: 200, outcome: "failed" }),
+    ];
+    expect(ids(visibleRoutines(list, history, query({ filter: "failed", sort: "name" })))).toEqual([
+      "broken",
+      "skipped-fail",
+    ]);
+  });
+
+  it("formatWhenInZone reflects the target timezone and DST transitions rather than local clock", () => {
+    // 2026-10-31T13:00Z is 09:00 EDT in America/New_York; 2026-11-01T14:00Z is 09:00 EST.
+    const edt = formatWhenInZone(Date.UTC(2026, 9, 31, 13, 0), "America/New_York");
+    const est = formatWhenInZone(Date.UTC(2026, 10, 1, 14, 0), "America/New_York");
+    const utc = formatWhenInZone(Date.UTC(2026, 9, 31, 13, 0), "UTC");
+    expect(edt).toContain("09:00");
+    expect(est).toContain("09:00");
+    expect(edt).not.toBe(est);
+    expect(utc).toContain("13:00");
+    expect(utc).toContain("UTC");
+  });
+
+  it("availableTimeZones always includes UTC and valid extras while ignoring invalid ones", () => {
+    const zones = availableTimeZones(["Etc/GMT+5", "Not/AZone"]);
+    expect(zones).toContain("UTC");
+    expect(zones).toContain("Etc/GMT+5");
+    expect(zones).not.toContain("Not/AZone");
+  });
+
+  it("routineQuickRunNeedsConfirm covers enabled/paused x pre/post hooks matrix", () => {
+    const base = routine({ id: "r", enabled: true, scripts: { pre: "", post: "" } });
+    expect(routineQuickRunNeedsConfirm(base)).toBeNull();
+    expect(routineQuickRunNeedsConfirm({ ...base, enabled: false })).toEqual({
+      paused: true,
+      hasPreHook: false,
+      hasPostHook: false,
+    });
+    expect(routineQuickRunNeedsConfirm({ ...base, scripts: { pre: "echo hi", post: "" } })).toEqual({
+      paused: false,
+      hasPreHook: true,
+      hasPostHook: false,
+    });
+    expect(routineQuickRunNeedsConfirm({ ...base, scripts: { pre: "", post: "echo done" } })).toEqual({
+      paused: false,
+      hasPreHook: false,
+      hasPostHook: true,
+    });
+    expect(routineQuickRunNeedsConfirm({ ...base, enabled: false, scripts: { pre: "a", post: "b" } })).toEqual({
+      paused: true,
+      hasPreHook: true,
+      hasPostHook: true,
+    });
   });
 });

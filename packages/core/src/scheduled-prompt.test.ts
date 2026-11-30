@@ -6,6 +6,7 @@ import {
   isScheduledPrompt,
   isValidCron,
   nextRunAfter,
+  nextRunsAfter,
   normalizeCronExpr,
   parseScheduledPromptRequest,
   presetCron,
@@ -144,5 +145,53 @@ describe("CRON_MACROS and normalizeCronExpr (U3)", () => {
     expect(iso(nextRunAfter(cron("@hourly"), "UTC", Date.parse("2026-06-01T08:15:00Z")))).toBe(
       "2026-06-01T09:00:00.000Z",
     );
+  });
+});
+
+describe("nextRunsAfter (#1448)", () => {
+  it("returns ascending occurrences across weekdays and DST spring-forward / fall-back transitions", () => {
+    // Weekdays at 08:00 UTC starting Friday 2026-10-30T07:00Z -> Fri, Mon, Tue, Wed, Thu
+    const weekdayStart = Date.UTC(2026, 9, 30, 7, 0);
+    expect(nextRunsAfter(cron("0 8 * * 1-5"), "UTC", weekdayStart, 5).map(iso)).toEqual([
+      "2026-10-30T08:00:00.000Z",
+      "2026-11-02T08:00:00.000Z",
+      "2026-11-03T08:00:00.000Z",
+      "2026-11-04T08:00:00.000Z",
+      "2026-11-05T08:00:00.000Z",
+    ]);
+
+    // Fall-back in America/New_York on 2026-11-01: 09:00 is 13:00Z before, 14:00Z after.
+    const fallBackStart = Date.UTC(2026, 9, 30, 12, 0);
+    expect(nextRunsAfter(cron("0 9 * * *"), "America/New_York", fallBackStart, 4).map(iso)).toEqual([
+      "2026-10-30T13:00:00.000Z",
+      "2026-10-31T13:00:00.000Z",
+      "2026-11-01T14:00:00.000Z",
+      "2026-11-02T14:00:00.000Z",
+    ]);
+
+    // Spring-forward in America/New_York on 2027-03-14: 02:30 is skipped -> lands after gap at 07:30Z (03:30 EDT), then 02:30 EDT = 06:30Z.
+    const springForwardStart = Date.UTC(2027, 2, 13, 6, 0);
+    expect(nextRunsAfter(cron("30 2 * * *"), "America/New_York", springForwardStart, 3).map(iso)).toEqual([
+      "2027-03-13T07:30:00.000Z",
+      "2027-03-14T07:30:00.000Z",
+      "2027-03-15T06:30:00.000Z",
+    ]);
+  });
+
+  it("returns [] for count <= 0, non-integer count, invalid cron, or cron with invalid timezone", () => {
+    const now = Date.UTC(2026, 9, 30, 12, 0);
+    expect(nextRunsAfter(cron("0 8 * * *"), "UTC", now, 0)).toEqual([]);
+    expect(nextRunsAfter(cron("0 8 * * *"), "UTC", now, -2)).toEqual([]);
+    expect(nextRunsAfter(cron("0 8 * * *"), "UTC", now, 1.5)).toEqual([]);
+    expect(nextRunsAfter(cron("bogus"), "UTC", now, 5)).toEqual([]);
+    expect(nextRunsAfter(cron("0 8 * * *"), "Mars/Base", now, 5)).toEqual([]);
+    expect(nextRunsAfter(cron("0 8 30 2 *"), "UTC", now, 5)).toEqual([]);
+  });
+
+  it("returns at most 1 item for future kind: once schedules (zone-independent)", () => {
+    const now = Date.UTC(2026, 9, 30, 12, 0);
+    const future = now + 60_000;
+    expect(nextRunsAfter({ kind: "once", atMs: future }, "Mars/Base", now, 5)).toEqual([future]);
+    expect(nextRunsAfter({ kind: "once", atMs: now }, "UTC", now, 5)).toEqual([]);
   });
 });

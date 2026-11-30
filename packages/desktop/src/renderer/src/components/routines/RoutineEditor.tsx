@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { nextRunAfter } from "@omp-ui/core/scheduled-prompt";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { nextRunsAfter } from "@omp-ui/core/scheduled-prompt";
 import {
   DEFAULT_ROUTINE_NOTIFICATIONS,
   ROUTINE_ARTIFACT_PLAN_MODE_ERROR,
@@ -12,6 +12,8 @@ import {
   ROUTINE_NAME_MAX,
   ROUTINE_SCRIPT_MAX,
   ROUTINE_TIMEOUT_MAX_MINUTES,
+  findRoutineScheduleCollisions,
+  parseTimeZone,
   type RoutineCatalogSnapshot,
   type RoutineDryRunResult,
   type RoutineInput,
@@ -56,10 +58,11 @@ import { ToolPolicyEditor } from "./ToolPolicyEditor";
 import {
   OUTCOME_LABEL,
   OUTCOME_TONE,
+  availableTimeZones,
   buildSchedule,
   formatTimeout,
   formatUsd,
-  formatWhen,
+  formatWhenInZone,
   runsOf,
   scheduleDraftOf,
   weekdayName,
@@ -73,6 +76,7 @@ interface Draft {
   name: string;
   instructions: string;
   schedule: ScheduleDraft;
+  timeZone: string;
   projectCwd: string;
   workspace: RoutineWorkspace;
   mode: RoutineMode;
@@ -96,12 +100,14 @@ function draftOf(
   routine: RoutineRecord | null,
   defaultProject: string,
   artifactSeed: { artifactId: string; datasetIds: string[]; projectCwd: string | null; title: string } | null = null,
+  defaultTimeZone: string = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
 ): Draft {
   if (routine === null) {
     return {
       name: artifactSeed ? `Refresh ${artifactSeed.title}`.slice(0, 80) : "",
       instructions: artifactSeed ? `Refresh the selected datasets for "${artifactSeed.title}".` : "",
       schedule: scheduleDraftOf("0 8 * * 1-5"),
+      timeZone: defaultTimeZone,
       projectCwd: artifactSeed?.projectCwd ?? defaultProject,
       workspace: "worktree",
       mode: "build",
@@ -130,6 +136,7 @@ function draftOf(
     name: routine.name,
     instructions: routine.instructions,
     schedule: scheduleDraftOf(routine.schedule.kind === "cron" ? routine.schedule.expr : ""),
+    timeZone: routine.timeZone,
     projectCwd: routine.destination.projectCwd,
     workspace: routine.destination.workspace,
     mode: routine.mode,
@@ -209,6 +216,7 @@ export function RoutineEditor({
   onDeleted,
   onOpenSession,
   onDirtyChange,
+  onDuplicate,
 }: {
   routine: RoutineRecord | null;
   artifactSeed?: { nonce: number; artifactId: string; datasetIds: string[]; projectCwd: string | null; title: string } | null;
@@ -220,6 +228,7 @@ export function RoutineEditor({
   onDeleted: () => void;
   onOpenSession: (tabId: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
+  onDuplicate?: () => Promise<unknown>;
 }) {
   const isRemote = instanceId !== null;
   const projects = useStore((s) =>
@@ -244,8 +253,10 @@ export function RoutineEditor({
     ? artifactSeed.projectCwd
     : (hostProjects[0]?.project.path ?? "");
   const effectiveSeed = routine === null && artifactSeed !== null ? { ...artifactSeed, projectCwd: seedProject } : null;
-  const seedKey = JSON.stringify([instanceId, routine?.id ?? null, effectiveSeed?.nonce ?? null, draftOf(routine, hostProjects[0]?.project.path ?? "", effectiveSeed)]);
-  const initial = useMemo(() => draftOf(routine, hostProjects[0]?.project.path ?? "", effectiveSeed), [seedKey]);
+  const clientTimeZone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", []);
+  const tzListId = useId();
+  const seedKey = JSON.stringify([instanceId, routine?.id ?? null, effectiveSeed?.nonce ?? null, draftOf(routine, hostProjects[0]?.project.path ?? "", effectiveSeed, clientTimeZone)]);
+  const initial = useMemo(() => draftOf(routine, hostProjects[0]?.project.path ?? "", effectiveSeed, clientTimeZone), [seedKey]);
   const [draft, setDraft] = useState<Draft>(initial);
   const [baseline, setBaseline] = useState<Draft>(initial);
   const preserveFeedbackForSeedRef = useRef<string | null>(null);
@@ -253,7 +264,7 @@ export function RoutineEditor({
   const [policyTouched, setPolicyTouched] = useState(false);
   const [catalog, setCatalog] = useState<RoutineCatalogSnapshot | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"save" | "run" | "dry" | "test" | null>(null);
+  const [busy, setBusy] = useState<"save" | "run" | "dry" | "test" | "duplicate" | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [skippedNow, setSkippedNow] = useState(false);
@@ -378,9 +389,52 @@ export function RoutineEditor({
     };
   }, [isRemote, draft.artifactId, artifactLibraryEnabled]);
 
-  const timeZone = routine?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const trimmedTimeZone = draft.timeZone.trim();
+  const validTimeZone = useMemo(() => {
+    try {
+      parseTimeZone(trimmedTimeZone);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [trimmedTimeZone]);
+  const timeZoneOptions = useMemo(
+    () => availableTimeZones(routine !== null ? [routine.timeZone] : undefined),
+    [routine?.timeZone],
+  );
   const schedule = buildSchedule(draft.schedule);
-  const nextRunMs = schedule === null ? null : nextRunAfter(schedule, timeZone, Date.now());
+  const scheduleExpr = schedule?.kind === "cron" ? schedule.expr : null;
+  const previewNowMs = useMemo(() => Date.now(), [scheduleExpr, trimmedTimeZone, routineId]);
+  const upcomingRuns = useMemo(
+    () => (schedule !== null && validTimeZone ? nextRunsAfter(schedule, trimmedTimeZone, previewNowMs, 5) : []),
+    [scheduleExpr, trimmedTimeZone, validTimeZone, previewNowMs],
+  );
+  const collisions = useMemo(
+    () =>
+      schedule !== null && validTimeZone && draft.enabled
+        ? findRoutineScheduleCollisions(
+            {
+              id: routineId,
+              schedule,
+              timeZone: trimmedTimeZone,
+              projectCwd: draft.projectCwd,
+              enabled: draft.enabled,
+            },
+            routinesState?.routines ?? [],
+            previewNowMs,
+          )
+        : [],
+    [
+      scheduleExpr,
+      trimmedTimeZone,
+      validTimeZone,
+      draft.enabled,
+      draft.projectCwd,
+      routineId,
+      routinesState?.routines,
+      previewNowMs,
+    ],
+  );
   const warnUsd = parseSpend(draft.warnUsd);
   const maxUsd = parseSpend(draft.maxUsd);
   const timeoutMinutes = parseTimeout(draft.timeoutMinutes);
@@ -398,7 +452,9 @@ export function RoutineEditor({
               ? draft.schedule.repeat === "cron"
                 ? "Enter a 5-field cron expression or @yearly, @monthly, @weekly, @daily, @hourly."
                 : "Enter a valid 24-hour time."
-              : draft.projectCwd === ""
+              : !validTimeZone
+                ? "Enter a valid IANA time zone (for example, UTC or America/New_York)."
+                : draft.projectCwd === ""
                 ? "Pick a destination project."
                 : Number.isNaN(warnUsd) || Number.isNaN(maxUsd)
                   ? `Spend caps are blank (host default) or 0 to ${ROUTINE_COST_MAX_USD} USD.`
@@ -418,7 +474,7 @@ export function RoutineEditor({
           name: trimmedName,
           instructions: draft.instructions,
           schedule,
-          timeZone,
+          timeZone: trimmedTimeZone,
           destination: { projectCwd: draft.projectCwd, workspace: draft.workspace },
           mode: draft.mode,
           model: draft.model,
@@ -495,7 +551,7 @@ export function RoutineEditor({
         setSaveError(displayMessage(err));
         return;
       }
-      const savedDraft = draftOf(saved, hostProjects[0]?.project.path ?? "", null);
+      const savedDraft = draftOf(saved, hostProjects[0]?.project.path ?? "", null, clientTimeZone);
       preserveFeedbackForSeedRef.current = JSON.stringify([instanceId, saved.id, null, savedDraft]);
       setDraft(savedDraft);
       setBaseline(savedDraft);
@@ -507,6 +563,16 @@ export function RoutineEditor({
         setActionError(`Routine saved, not run: ${displayMessage(err)}`);
       }
     })().finally(() => setBusy(null));
+  };
+
+  const duplicate = (): void => {
+    if (readOnly || routine === null || hasUnsavedEdits || busy !== null || onDuplicate === undefined) return;
+    preserveFeedbackForSeedRef.current = null;
+    setBusy("duplicate");
+    setActionError(null);
+    onDuplicate()
+      .catch((err: unknown) => setActionError(displayMessage(err)))
+      .finally(() => setBusy(null));
   };
 
   const testScriptFor = (phase: "pre" | "post"): void => {
@@ -899,7 +965,6 @@ export function RoutineEditor({
               <section className="studio-card space-y-2.5 rounded-xl p-3.5">
                 <div className="flex items-baseline justify-between gap-2">
                   <Label>Schedule</Label>
-                  <span className="truncate font-mono text-[11px] text-ink-faint">{timeZone}</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <ChoiceCapsule<Repeat>
@@ -955,15 +1020,122 @@ export function RoutineEditor({
                     className={cn(FIELD, "w-full font-mono")}
                   />
                 )}
-                <p data-next-run className={cn("text-xs", nextRunMs === null ? "text-rose" : "text-ink-dim")}>
-                  {schedule === null
-                    ? draft.schedule.repeat === "cron"
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="flex min-w-0 flex-1 items-center gap-2 text-xs text-ink-mid">
+                    <span className="shrink-0">Time zone</span>
+                    <input
+                      type="text"
+                      list={tzListId}
+                      value={draft.timeZone}
+                      disabled={readOnly}
+                      spellCheck={false}
+                      aria-label="Time zone"
+                      placeholder="UTC or America/New_York"
+                      onChange={(e) => set({ timeZone: e.target.value })}
+                      className={cn(FIELD, "min-w-0 flex-1 font-mono")}
+                    />
+                  </label>
+                  {trimmedTimeZone !== clientTimeZone && !readOnly && (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => set({ timeZone: clientTimeZone })}
+                      title={`Use this device's time zone (${clientTimeZone})`}
+                    >
+                      Local
+                    </Button>
+                  )}
+                  <datalist id={tzListId}>
+                    {timeZoneOptions.map((tz) => (
+                      <option key={tz} value={tz} />
+                    ))}
+                  </datalist>
+                </div>
+                {schedule === null ? (
+                  <p data-next-run className="text-xs text-rose">
+                    {draft.schedule.repeat === "cron"
                       ? "Enter a 5-field cron expression or @yearly, @monthly, @weekly, @daily, @hourly."
-                      : "Enter a valid 24-hour time."
-                    : nextRunMs === null
-                      ? "Never"
-                      : `Next run: ${formatWhen(nextRunMs)} (${timeZone})`}
-                </p>
+                      : "Enter a valid 24-hour time."}
+                  </p>
+                ) : !validTimeZone ? (
+                  <p data-next-run className="text-xs text-rose">
+                    Enter a valid IANA time zone (for example, UTC or America/New_York).
+                  </p>
+                ) : upcomingRuns.length === 0 ? (
+                  <p data-next-run className="text-xs text-rose">
+                    Never
+                  </p>
+                ) : draft.enabled ? (
+                  <div className="space-y-1.5">
+                    <p data-next-run className="text-xs text-ink-dim">
+                      {`Next ${upcomingRuns.length} scheduled fire${upcomingRuns.length === 1 ? "" : "s"} (${trimmedTimeZone})`}
+                    </p>
+                    <ul
+                      data-schedule-preview
+                      className="space-y-0.5 rounded-lg border border-line-soft bg-sunken/50 px-2.5 py-1.5 font-mono text-[11px] text-ink-mid"
+                    >
+                      {upcomingRuns.map((ms) => (
+                        <li key={ms} title={new Date(ms).toLocaleString()}>
+                          {formatWhenInZone(ms, trimmedTimeZone)}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <p
+                      data-next-run
+                      data-schedule-preview-paused=""
+                      className="flex flex-wrap items-center gap-1.5 text-xs text-ink-faint"
+                    >
+                      <Chip tone="neutral">Paused</Chip>
+                      <span>
+                        {`Paused — if enabled, next ${upcomingRuns.length} fire${upcomingRuns.length === 1 ? "" : "s"} (${trimmedTimeZone})`}
+                      </span>
+                    </p>
+                    <ul
+                      data-schedule-preview
+                      className="space-y-0.5 rounded-lg border border-line-soft bg-sunken/40 px-2.5 py-1.5 font-mono text-[11px] text-ink-faint"
+                    >
+                      {upcomingRuns.map((ms) => (
+                        <li key={ms} title={new Date(ms).toLocaleString()}>
+                          {formatWhenInZone(ms, trimmedTimeZone)}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {collisions.length > 0 && (
+                  <div
+                    role="note"
+                    data-routine-schedule-collisions
+                    className="space-y-1.5 rounded-lg border border-copper-dim bg-copper-wash px-3 py-2 text-xs leading-relaxed text-copper"
+                  >
+                    <p>
+                      {`Shares a scheduled minute with ${collisions.length} enabled routine${collisions.length === 1 ? "" : "s"} on ${hostLabel} — the host active-turn lane runs one active turn at a time, so overlapping fires may skip.`}
+                    </p>
+                    <ul className="space-y-1">
+                      {collisions.map((c) => (
+                        <li key={c.otherId} className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-medium">{c.otherName}</span>
+                          <span className="font-mono text-[11px]" title={new Date(c.firstAtMs).toLocaleString()}>
+                            {formatWhenInZone(c.firstAtMs, trimmedTimeZone)}
+                          </span>
+                          {c.count > 1 && (
+                            <span className="text-[11px]">
+                              {`(${c.count}${c.truncated ? "+" : ""} fires in 7 days)`}
+                            </span>
+                          )}
+                          {c.sameProject && (
+                            <span data-collision-same-project="" className="inline-flex">
+                              <Chip tone="copper">Same project</Chip>
+                            </span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </section>
 
               {/* Card 2 — Execution & Spend */}
@@ -1513,6 +1685,15 @@ export function RoutineEditor({
                           View run history
                         </Button>
                       )}
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        disabled={readOnly || busy !== null || hasUnsavedEdits || onDuplicate === undefined}
+                        title={hasUnsavedEdits ? "Save or reset changes before duplicating" : undefined}
+                        onClick={duplicate}
+                      >
+                        Duplicate
+                      </Button>
                       <Button size="xs" variant="ghost" tone="rose" disabled={readOnly} onClick={() => setConfirmDelete(true)}>
                         Delete routine
                       </Button>
