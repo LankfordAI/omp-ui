@@ -440,7 +440,7 @@ export function DevicePane({ tabId, placement }: { tabId: string; placement: Dev
           <button type="button" aria-haspopup="dialog" aria-expanded={pickerOpen} aria-label="Emulator"
             disabled={instanceDown || !available} onClick={() => setPickerOpen(true)}
             className="min-h-11 min-w-0 flex-1 rounded-md px-2 py-1 text-left hover:bg-hover disabled:text-ink-faint">
-            <span className="block truncate text-sm font-medium text-ink">{target?.friendlyName ?? state?.avd ?? state?.serial ?? "choose an emulator"}</span>
+            <span className="block truncate text-sm font-medium text-ink">{target?.friendlyName ?? state?.avd ?? state?.serial ?? "Choose an emulator"}</span>
             <span className="flex min-w-0 items-center gap-2">
               <span role="status" title={subtitle} className="min-w-0 flex-1 truncate text-xs text-ink-dim">{subtitle}</span>
               {acting && <span role="status" className="shrink-0 rounded border border-copper/30 px-1 text-xs text-copper">Agent acting</span>}
@@ -533,7 +533,7 @@ export function DevicePane({ tabId, placement }: { tabId: string; placement: Dev
           onBlur={releaseAll} onPaste={(event) => { event.preventDefault(); if (live) sendText(event.clipboardData.getData("text")); }}
           onCompositionStart={() => { composition.current = live ? currentInputIdentity() : null; }} onCompositionEnd={onCompositionEnd} />
         {(instanceDown || status !== null) && <div role="status" className="absolute inset-x-4 top-1/2 flex -translate-y-1/2 flex-col items-center gap-3 text-center text-xs leading-relaxed text-ink-dim">
-          <p>{instanceDown ? "showing the last frame while the instance is unreachable" : status}</p>
+          <p>{instanceDown ? "Showing the last frame while the instance is unreachable" : status}</p>
           {available && !instanceDown && phase === "unbound" && <Button onClick={() => setPickerOpen(true)} className="min-h-11">Choose an emulator</Button>}
           {!instanceDown && phase === "error" && <Button onClick={() => void refresh()} disabled={busy} className="min-h-11">Refresh emulators</Button>}
         </div>}

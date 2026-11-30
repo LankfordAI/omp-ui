@@ -320,7 +320,7 @@ describe("RpcTab plan-review takeover (issue #277)", () => {
     seedPendingReview();
     renderTab(true);
     const fresh = [...document.body.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find(
-      (button) => button.textContent?.startsWith("fresh session"),
+      (button) => button.textContent?.startsWith("Fresh session"),
     )!;
     act(() => fresh.click());
     expect(fresh.getAttribute("aria-pressed")).toBe("true");
@@ -330,7 +330,7 @@ describe("RpcTab plan-review takeover (issue #277)", () => {
     act(() => useStore.getState().showPlanReview(TAB));
 
     const reopenedFresh = [...document.body.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find(
-      (button) => button.textContent?.startsWith("fresh session"),
+      (button) => button.textContent?.startsWith("Fresh session"),
     )!;
     expect(reopenedFresh.getAttribute("aria-pressed")).toBe("true");
   });
@@ -455,7 +455,7 @@ describe("RpcTab exit overlay", () => {
 
     const text = document.body.textContent ?? "";
     expect(text).toContain("Agent exited");
-    expect(text).toContain("exit -1");
+    expect(text).toContain("Exit -1");
     expect(text.match(new RegExp(message.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"))).toHaveLength(1);
     expect(text).toContain("The live session process stopped. Resume the session to continue.");
     expect(text).toContain("Copy");
@@ -471,7 +471,7 @@ describe("RpcTab exit overlay", () => {
     );
     const overlayText = resume?.parentElement?.textContent ?? "";
     expect(overlayText).toContain("Agent exited");
-    expect(overlayText).toContain("exit -1");
+    expect(overlayText).toContain("Exit -1");
     expect(overlayText).toContain("Resume session");
     expect(overlayText).not.toContain("The live session process stopped");
     expect(overlayText).not.toContain("Copy");
@@ -624,7 +624,7 @@ describe("RpcTab model recovery picker (issue #774)", () => {
     act(() => choose.click());
     await act(async () => {});
 
-    expect(document.body.textContent).toContain("the model probe failed: omp binary not found");
+    expect(document.body.textContent).toContain("The model probe failed: omp binary not found");
     expect(
       [...document.body.querySelectorAll<HTMLButtonElement>("button")].some(
         (button) => button.textContent?.trim() === "Resume session",

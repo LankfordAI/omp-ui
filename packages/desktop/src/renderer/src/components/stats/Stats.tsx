@@ -302,7 +302,7 @@ function Filters({ query, stats }: { query: StatsQuery; stats: StatsOverview | n
     <Filter label="Range" value={String(query.rangeDays)} onChange={(value) => {
       const rangeDays = RANGES.find((range) => String(range) === value);
       if (rangeDays !== undefined) setQuery({ ...query, rangeDays });
-    }}>{RANGES.map((range) => <option key={String(range)} value={String(range)}>{range === null ? "all time" : range === 30 ? "last 30 days" : "last 7 days"}</option>)}</Filter>
+    }}>{RANGES.map((range) => <option key={String(range)} value={String(range)}>{range === null ? "All time" : range === 30 ? "Last 30 days" : "Last 7 days"}</option>)}</Filter>
     <Filter label="Project" value={JSON.stringify(query.projectKey)} onChange={(value) => setQuery({ ...query, projectKey: JSON.parse(value) as string | null })}>
       <option value="null">All Projects</option>
       {query.projectKey !== null && !projects.some((project) => project.key === query.projectKey) && <option value={JSON.stringify(query.projectKey)}>{query.projectKey}</option>}
@@ -338,12 +338,12 @@ function Coverage({ stats, collection, error }: { stats: StatsOverview | null; c
     {source && <p className="truncate" title={source.databasePath}>{`Profile: ${source.profile ?? "default"} · Database: ${source.databasePath}`}</p>}
     {differentTarget && collection?.source && <p className="truncate" title={`${collection.source.databasePath}\n${collection.source.sessionsRoot}`}>{`Collection target · Profile: ${collection.source.profile ?? "default"} · Database: ${collection.source.databasePath} · Sessions: ${collection.source.sessionsRoot}`}</p>}
     {stats && <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
-      <span title={new Date(stats.snapshotAt).toISOString()}>{`snapshot ${relativeTime(new Date(stats.snapshotAt).toISOString())}`}</span>
-      <span>{`latest recorded request: ${stats.coverage.latestRequestAt === null ? "none" : relativeTime(new Date(stats.coverage.latestRequestAt).toISOString())}`}</span>
-      <span>{`indexed files: ${stats.coverage.indexedFiles === null ? "unknown" : exactNum(stats.coverage.indexedFiles)}`}</span>
-      <span>{`archive-only files: ${stats.coverage.archiveOnlyFiles === null ? "unknown" : exactNum(stats.coverage.archiveOnlyFiles)}`}</span>
+      <span title={new Date(stats.snapshotAt).toISOString()}>{`Snapshot ${relativeTime(new Date(stats.snapshotAt).toISOString())}`}</span>
+      <span>{`Latest recorded request: ${stats.coverage.latestRequestAt === null ? "none" : relativeTime(new Date(stats.coverage.latestRequestAt).toISOString())}`}</span>
+      <span>{`Indexed files: ${stats.coverage.indexedFiles === null ? "unknown" : exactNum(stats.coverage.indexedFiles)}`}</span>
+      <span>{`Archive-only files: ${stats.coverage.archiveOnlyFiles === null ? "unknown" : exactNum(stats.coverage.archiveOnlyFiles)}`}</span>
     </div>}
-    {collection?.lastSuccessfulSyncAt !== null && collection?.lastSuccessfulSyncAt !== undefined && <p>{`last successful collection: ${relativeTime(new Date(collection.lastSuccessfulSyncAt).toISOString())}`}</p>}
+    {collection?.lastSuccessfulSyncAt !== null && collection?.lastSuccessfulSyncAt !== undefined && <p>{`Last successful collection: ${relativeTime(new Date(collection.lastSuccessfulSyncAt).toISOString())}`}</p>}
     {stats?.coverage.sourceRootMismatch && <p className="mt-1">{`The collector scans ${stats.source?.sessionsRoot ?? ""}, not omp-ui's owned sessions root: ${stats.coverage.ownedSessionsRoot}`}</p>}
     <p className="mt-1">Collection scans active transcripts, not compressed archives. Archived usage appears only if it was indexed before archiving.</p>
     {stats?.coverage.warnings.map((warning) => <p key={warning}>{`Coverage warning: ${warningLabels[warning]}`}</p>)}

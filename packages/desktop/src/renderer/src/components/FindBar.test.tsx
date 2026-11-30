@@ -63,14 +63,14 @@ describe("FindBar", () => {
 
   it("renders no matches when the query has nothing to highlight", () => {
     const { el, root } = render({ query: "abc", matchIndex: null, matchCount: 0 });
-    expect(el.textContent).toContain("no matches");
+    expect(el.textContent).toContain("No matches");
     expect(el.textContent).not.toContain("/");
     act(() => root.unmount());
   });
 
   it("renders no readout for an empty query", () => {
     const { el, root } = render({ query: "" });
-    expect(el.textContent).not.toContain("no matches");
+    expect(el.textContent).not.toContain("No matches");
     expect(el.textContent).not.toContain("/");
     act(() => root.unmount());
   });

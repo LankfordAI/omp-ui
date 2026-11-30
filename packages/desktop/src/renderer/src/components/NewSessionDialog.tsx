@@ -615,12 +615,12 @@ export function NewSessionDialog() {
                     value={source}
                     onChange={setSource}
                     options={[
-                      { value: "new", label: "new branch" },
+                      { value: "new", label: "New branch" },
                       {
                         value: "existing",
-                        label: "existing branch",
+                        label: "Existing branch",
                         disabled: otherBranches.length === 0,
-                        title: otherBranches.length === 0 ? "no other local branch to check out" : undefined,
+                        title: otherBranches.length === 0 ? "No other local branch to check out" : undefined,
                       },
                     ]}
                   />

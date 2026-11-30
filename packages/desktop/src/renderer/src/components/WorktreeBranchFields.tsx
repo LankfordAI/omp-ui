@@ -255,7 +255,7 @@ export function WorktreeBranchFields({
                   {optionRows}
                 </select>
                 <p className="mt-1 text-xs leading-snug text-ink-faint">
-                  {`creates ${(baseBranch ?? "").trim() || "…"} from ${baseRef ?? "current HEAD"}, then cuts the worktree branch from it`}
+                  {`Creates ${(baseBranch ?? "").trim() || "…"} from ${baseRef ?? "current HEAD"}, then cuts the worktree branch from it`}
                 </p>
               </div>
             </div>

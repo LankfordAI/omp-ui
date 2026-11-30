@@ -10,7 +10,7 @@ Remote access opens the running desktop app in another browser. The browser has 
 2. Set a password. omp-ui trims leading and trailing whitespace when it saves the password. The result must contain at least 8 characters and no more than 512 UTF-8 bytes. Password sign-in is the primary and safer sharing path.
 3. Choose a bind address:
    - **localhost** listens only on `127.0.0.1`. Use it for a browser on the same computer or when an HTTPS service on that computer forwards traffic to omp-ui.
-   - **local network** listens on `0.0.0.0`. Other devices on the LAN can connect.
+   - **Local network** listens on `0.0.0.0`. Other devices on the LAN can connect.
 4. Set a whole-number port from `1024` through `65535`.
 5. Turn on **Enable remote access**. Wait for the status to say `listening`.
 6. Copy the connection URL or scan the QR code. With a password set, the browser opens the sign-in page. Without a password, the displayed URL and QR code carry the access token.

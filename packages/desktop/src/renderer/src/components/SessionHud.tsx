@@ -604,10 +604,10 @@ function LimitsCluster({ limits, layout = "inline" }: { limits: LimitsView; layo
   if (layout === "list") {
     const resetText = (at: number | null): string =>
       at === null
-        ? "reset time unknown"
+        ? "Reset time unknown"
         : at <= now
-          ? "resets now"
-          : `resets ${new Date(at).toLocaleString("en")}` +
+          ? "Resets now"
+          : `Resets ${new Date(at).toLocaleString("en")}` +
             (stale ? "" : ` · resets in ${formatDuration(at - now)}`);
     return (
       <div className="titlebar-limits flex flex-col gap-1 font-mono text-xs tabular-nums" title={details}>
@@ -1457,7 +1457,7 @@ function GaugeChip({
     // A subscription-billed root advisor legitimately accrues $0. Descendant
     // usage can still make the session-tree total nonzero, which stays numeric.
     const subscribed = advisor.subscription && advisor.cost === 0;
-    const exact = `parent advisor context${advisor.model ? ` · ${advisor.model}` : ""}: ${exactNum(advisor.contextTokens)} of ${ctxWindow > 0 ? exactNum(ctxWindow) : "?"} tokens (${percent.toFixed(2)}%) · ${subscribed
+    const exact = `Parent advisor context${advisor.model ? ` · ${advisor.model}` : ""}: ${exactNum(advisor.contextTokens)} of ${ctxWindow > 0 ? exactNum(ctxWindow) : "?"} tokens (${percent.toFixed(2)}%) · ${subscribed
         ? "parent advisor uses subscription billing"
         : `session-tree advisor spend ${formatCost(advisor.cost)}`} · session-tree advisor tokens ${exactNum(advisor.totalTokens)}`;
     advisorReadout = (
@@ -1598,7 +1598,7 @@ function GaugeChip({
                         <span className="font-mono tabular-nums">{formatCost(sessionSpend.main.cost)}</span>
                       </div>
                       <div className={cn(GAUGE_HEADER, "pl-2 text-ink-dim")}>
-                        <span>{`subagents (${sessionSpend.transcripts})`}</span>
+                        <span>{`Subagents (${sessionSpend.transcripts})`}</span>
                         <span className="font-mono tabular-nums">{formatCost(sessionSpend.subagents.cost)}</span>
                       </div>
                     </>
@@ -1612,7 +1612,7 @@ function GaugeChip({
                           : undefined
                       }
                     >
-                      <span>{`dispatched (${dispatchedSpend.count})`}</span>
+                      <span>{`Dispatched (${dispatchedSpend.count})`}</span>
                       <span className="font-mono tabular-nums">
                         {dispatchedSpend.reported === 0
                           ? "unknown"

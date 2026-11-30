@@ -97,12 +97,12 @@ export function ImageViewer({
     >
       <header className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
         <h2 id={titleId} className="text-xs font-semibold text-ink">
-          {`image ${index + 1} of ${images.length}`}
+          {`Image ${index + 1} of ${images.length}`}
         </h2>
         <span className="min-w-0 truncate font-mono text-xs text-ink-faint">
           {[
             failed
-              ? "this image could not be decoded"
+              ? "This image could not be decoded"
               : size === null
                 ? image.mimeType
                 : `${image.mimeType} · ${size.width} × ${size.height} px`,

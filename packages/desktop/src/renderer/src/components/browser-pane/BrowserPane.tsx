@@ -621,7 +621,7 @@ export function BrowserPane({ tabId, posture }: { tabId: string; posture: Browse
             )}
           >
             <Dot tone={acting ? "copper" : "signal"} pulse={acting} />
-            {acting ? "agent acting" : "agent connected"}
+            {acting ? "Agent acting" : "Agent connected"}
           </span>
         )}
         {loopbackOnOwner && (
@@ -630,7 +630,7 @@ export function BrowserPane({ tabId, posture }: { tabId: string; posture: Browse
             className="flex shrink-0 items-center gap-1 rounded border border-line px-1 text-xs text-ink-mid"
           >
             <Dot tone="iris" />
-            {`loopback on ${ownerMachine}`}
+            {`Loopback on ${ownerMachine}`}
           </span>
         )}
         <span className="relative shrink-0">
@@ -745,12 +745,12 @@ export function BrowserPane({ tabId, posture }: { tabId: string; posture: Browse
         )}
         {loopbackOnOwner && !instanceDown && !picking && pickNote !== "miss" && (
           <p className="pointer-events-none absolute inset-x-0 top-0 bg-overlay/85 px-3 py-1 text-center text-xs text-ink-mid backdrop-glass">
-            {`this page is served from ${ownerMachine}’s loopback — the pane shows it through that machine`}
+            {`This page is served from ${ownerMachine}’s loopback — the pane shows it through that machine`}
           </p>
         )}
         {(picking || pickNote === "miss") && !instanceDown && (
           <p className="pointer-events-none absolute inset-x-0 top-0 bg-overlay/85 px-3 py-1 text-center text-xs text-ink-mid backdrop-glass">
-            {pickNote === "miss" ? "nothing to pick at that point" : "click an element to attach its screenshot and selector — Esc cancels"}
+            {pickNote === "miss" ? "Nothing to pick at that point" : "Click an element to attach its screenshot and selector — Esc cancels"}
           </p>
         )}
       </div>

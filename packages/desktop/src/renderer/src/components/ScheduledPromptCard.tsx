@@ -18,24 +18,24 @@ function describeSchedule(scheduled: ScheduledPrompt, now: Date): string {
 
 function describeTimes(scheduled: ScheduledPrompt, now: Date): string {
   const schedule = scheduled.schedule;
-  if (schedule.kind === "once") return `once ${formatSnoozeUntil(schedule.atMs, now)}`;
+  if (schedule.kind === "once") return `Once ${formatSnoozeUntil(schedule.atMs, now)}`;
   const preset = cronPreset(schedule.expr);
-  if (preset === null) return `cron ${schedule.expr}`;
+  if (preset === null) return `Cron ${schedule.expr}`;
   const time = `${pad(preset.hour)}:${pad(preset.minute)}`;
-  if (preset.kind === "daily") return `daily at ${time}`;
-  if (preset.kind === "weekdays") return `weekdays at ${time}`;
+  if (preset.kind === "daily") return `Daily at ${time}`;
+  if (preset.kind === "weekdays") return `Weekdays at ${time}`;
   // 2026-11-01 is a Sunday.
   const day = new Intl.DateTimeFormat("en", { weekday: "short" }).format(new Date(2026, 10, 1 + preset.weekday));
-  return `every ${day} at ${time}`;
+  return `Every ${day} at ${time}`;
 }
 
 function noticeText(notice: ScheduledPromptNotice, now: Date): string {
   const when = formatSnoozeUntil(notice.dueAtMs, now);
-  if (notice.kind === "skipped") return `skipped ${when}: a run was still in progress`;
+  if (notice.kind === "skipped") return `Skipped ${when}: a run was still in progress`;
   if (notice.kind === "late")
     return notice.missed > 0
-      ? `ran once for ${when} after omp-ui was closed; ${notice.missed} later times that passed meanwhile were not run`
-      : `ran late for ${when}: omp-ui was closed or the machine slept`;
+      ? `Ran once for ${when} after omp-ui was closed; ${notice.missed} later times that passed meanwhile were not run`
+      : `Ran late for ${when}: omp-ui was closed or the machine slept`;
   return `${when} did not run: ${notice.error ?? ""}`;
 }
 

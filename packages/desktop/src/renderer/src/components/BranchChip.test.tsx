@@ -357,7 +357,7 @@ describe("BranchChip", () => {
 
     expect(backendMock.checkoutBranch).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain("is mid-turn");
-    await act(async () => buttonByText("create & switch anyway").click());
+    await act(async () => buttonByText("Create & switch anyway").click());
     expect(backendMock.checkoutBranch).toHaveBeenCalledWith("/p", "topic", { create: true });
   });
   it("closes on an outside pointerdown, and not on one inside the popover (issue #114)", async () => {
@@ -516,17 +516,17 @@ describe("BranchChip", () => {
     [
       "detached HEAD",
       { current: null, upstreamRef: null, hasUpstream: false },
-      "detached HEAD — check out a branch to track an upstream",
+      "Detached HEAD — check out a branch to track an upstream",
     ],
     [
       "no configured upstream",
       { current: "main", upstreamRef: null, hasUpstream: false },
-      "no upstream configured for this branch",
+      "No upstream configured for this branch",
     ],
     [
       "configured but missing upstream",
       { current: "main", upstreamRef: "origin/main", hasUpstream: false },
-      "upstream origin/main is unavailable",
+      "Upstream origin/main is unavailable",
     ],
     [
       "diverged upstream",
@@ -958,7 +958,7 @@ describe("BranchChip worktree section (issue #227)", () => {
     await act(async () => worktreeRow()!.click());
     await flushMicrotasks();
     const buttons = [...document.body.querySelectorAll<HTMLButtonElement>("button")];
-    expect(buttons.some((b) => b.textContent === "create")).toBe(false);
+    expect(buttons.some((b) => b.textContent === "Create")).toBe(false);
 
     act(() => root!.unmount());
     root = null;
@@ -968,7 +968,7 @@ describe("BranchChip worktree section (issue #227)", () => {
     await act(async () => chip().click());
     await act(async () => worktreeRow()!.click());
     await flushMicrotasks();
-    expect(buttonByText("create").disabled).toBe(false);
+    expect(buttonByText("Create").disabled).toBe(false);
     createWorktreeHandler = null;
   });
 
@@ -979,7 +979,7 @@ describe("BranchChip worktree section (issue #227)", () => {
     await act(async () => chip().click());
     await act(async () => worktreeRow()!.click());
     await flushMicrotasks();
-    await act(async () => buttonByText("create").click());
+    await act(async () => buttonByText("Create").click());
     await flushMicrotasks();
     expect(calls).toHaveLength(1);
     expect(document.body.querySelector('input[aria-label="Filter branches"]')).toBeNull();
@@ -992,7 +992,7 @@ describe("BranchChip worktree section (issue #227)", () => {
     await act(async () => chip().click());
     await act(async () => worktreeRow()!.click());
     await flushMicrotasks();
-    await act(async () => buttonByText("create").click());
+    await act(async () => buttonByText("Create").click());
     await flushMicrotasks();
     expect(document.body.querySelector("#composer-worktree-branch")).not.toBeNull();
     createWorktreeHandler = null;
@@ -1005,7 +1005,7 @@ describe("BranchChip worktree section (issue #227)", () => {
     await act(async () => worktreeRow()!.click());
     await flushMicrotasks();
     await typeInto(document.body.querySelector<HTMLInputElement>("#composer-worktree-branch")!, "");
-    expect(buttonByText("create").disabled).toBe(true);
+    expect(buttonByText("Create").disabled).toBe(true);
     createWorktreeHandler = null;
   });
 
@@ -1069,13 +1069,13 @@ describe("BranchChip worktree section (issue #227)", () => {
     createWorktreeHandler = async () => true;
     await openWorktreeFields();
     await selectInto(baseSelect(), "__new__");
-    expect(buttonByText("create").disabled).toBe(true);
+    expect(buttonByText("Create").disabled).toBe(true);
 
     await typeInto(document.body.querySelector<HTMLInputElement>("#composer-worktree-new-base")!, " ");
-    expect(buttonByText("create").disabled).toBe(true);
+    expect(buttonByText("Create").disabled).toBe(true);
 
     await typeInto(document.body.querySelector<HTMLInputElement>("#composer-worktree-new-base")!, "TECH-123");
-    expect(buttonByText("create").disabled).toBe(false);
+    expect(buttonByText("Create").disabled).toBe(false);
     createWorktreeHandler = null;
   });
 
@@ -1108,7 +1108,7 @@ describe("BranchChip worktree section (issue #227)", () => {
     await act(async () => chip().click());
     await act(async () => worktreeRow()!.click());
     await flushMicrotasks();
-    expect(buttonByText("create").disabled).toBe(false);
+    expect(buttonByText("Create").disabled).toBe(false);
     createWorktreeHandler = null;
   });
 });
@@ -1211,7 +1211,7 @@ describe("BranchChip push, publish, and pull request rows (issue #414)", () => {
     render();
     await act(async () => chip().click());
 
-    expect(publishRow()?.textContent).toBe("publish main to origin");
+    expect(publishRow()?.textContent).toBe("Publish main to origin");
     await act(async () => publishRow()!.click());
     expect(backendMock.pushBranch).toHaveBeenCalledWith("/p", "main");
 
@@ -1312,7 +1312,7 @@ describe("BranchChip resolve row (issue #675)", () => {
     );
     expect(rows.map((row) => row.textContent)).toEqual(["resolve merge conflicts…"]);
     expect(document.body.textContent).toContain(
-      "a merge is in progress in this checkout — conflicts are waiting",
+      "A merge is in progress in this checkout — conflicts are waiting",
     );
 
     await act(async () => rows[0]!.click());

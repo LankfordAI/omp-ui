@@ -139,7 +139,7 @@ describe("ModelRolesSection browse picker (issue #797)", () => {
     mount(rolesEntry(), commit);
 
     await act(async () => browseButton("tiny").click());
-    expect(document.body.textContent).toContain("model list failed");
+    expect(document.body.textContent).toContain("Model list failed");
 
     await typeInto(field("tiny"), "litellm/q:low");
     await act(async () => {

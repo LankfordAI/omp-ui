@@ -828,7 +828,7 @@ describe("Composer fast mode row (issue #689)", () => {
     seedFast({ provider: "openai", fastModeEnabled: true, fastModeActive: false });
     const button = fastSwitch()!;
     expect(button.dataset.tip).toBe("Fast mode enabled but the provider declined it · click to retry");
-    expect(button.parentElement!.textContent).toContain("on — provider declined");
+    expect(button.parentElement!.textContent).toContain("On — provider declined");
   });
 
   it("offers the off/priority/ultrafast choice on an ultrafast-capable model", () => {
@@ -869,7 +869,7 @@ describe("Composer relaunch handoff", () => {
     const build = modeSegment("build");
     const plan = modeSegment("plan");
     const plus = plusTrigger();
-    const send = buttons.find((button) => button.textContent?.trim() === "send")!;
+    const send = buttons.find((button) => button.textContent?.trim() === "Send")!;
     const controls = [model, advisor, build, plan, plus, send];
     expect(controls.every((el) => el.disabled)).toBe(true);
     expect(input.getAttribute("aria-disabled")).toBe("true");
@@ -2073,7 +2073,7 @@ describe("Composer BuildPlanControl", () => {
     }
     expect(texts).toHaveLength(6);
     expect(document.body.textContent).toContain(
-      "goal — one objective this session works toward on its own",
+      "Goal — one objective this session works toward on its own",
     );
     const parent = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
       (b) => b.textContent?.trim().startsWith("/goal[") ?? false,
@@ -2108,7 +2108,7 @@ describe("Composer BuildPlanControl", () => {
       .map((b) => b.getAttribute("aria-label") ?? "")
       .filter((label) => label.startsWith("/"));
     expect(labels.filter((l) => l.startsWith("/autoresearch:"))).toEqual([
-      "/autoresearch: autoresearch experiments: start, lab, off, clear",
+      "/autoresearch: Autoresearch experiments: start, lab, off, clear",
     ]);
     expect(labels.some((l) => l.startsWith("/omp-ui-autoresearch"))).toBe(false);
     expect(labels.filter((l) => /^\/autoresearch (start|lab|off|clear):/.test(l))).toHaveLength(4);
@@ -2177,7 +2177,7 @@ describe("Composer BuildPlanControl", () => {
       .map((b) => b.getAttribute("aria-label") ?? "")
       .filter((label) => label.startsWith("/"));
     expect(labels.filter((l) => l.startsWith("/council:"))).toEqual([
-      "/council: ask the council: each member model answers independently",
+      "/council: Ask the council: each member model answers independently",
     ]);
     expect(labels.filter((l) => l.startsWith("/council review:"))).toHaveLength(1);
   });
@@ -2440,7 +2440,7 @@ describe("RpcTab hero", () => {
     seed("ready");
     desktop(); renderRpcTab();
     typeDraft("ship it");
-    const send = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === "send")!;
+    const send = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === "Send")!;
     await act(async () => send.click());
     expect(document.body.textContent).not.toContain("What's next");
     expect(sendPrompt).toHaveBeenCalledTimes(1);
@@ -3034,7 +3034,7 @@ describe("worktree conversion through the branch chip (issue #227)", () => {
     renderUnprompted();
     await enterWorktreeSection();
     typeDraft("hello");
-    await act(async () => buttonByText("send").click());
+    await act(async () => buttonByText("Send").click());
     await flush();
     expect(backendMock.convertToWorktree).toHaveBeenCalledTimes(1);
     expect(backendMock.convertToWorktree).toHaveBeenCalledWith(TAB, expect.stringMatching(/^p\/main\/[0-9a-f]{8}$/), "main", null);
@@ -3074,7 +3074,7 @@ describe("worktree conversion through the branch chip (issue #227)", () => {
     renderUnprompted();
     await enterWorktreeSection();
     const input = typeDraft("hello");
-    await act(async () => buttonByText("send").click());
+    await act(async () => buttonByText("Send").click());
     await flush();
     expect(sendPrompt).not.toHaveBeenCalled();
     expect(draftText(input)).toBe("hello");
@@ -3085,7 +3085,7 @@ describe("worktree conversion through the branch chip (issue #227)", () => {
   it("create cuts the worktree now, without a prompt", async () => {
     renderUnprompted();
     await enterWorktreeSection();
-    await act(async () => buttonByText("create").click());
+    await act(async () => buttonByText("Create").click());
     await flush();
     expect(backendMock.convertToWorktree).toHaveBeenCalledTimes(1);
     expect(backendMock.convertToWorktree).toHaveBeenCalledWith(
@@ -3104,7 +3104,7 @@ describe("worktree conversion through the branch chip (issue #227)", () => {
     backendMock.convertToWorktree.mockRejectedValueOnce(new Error("branch already exists"));
     renderUnprompted();
     await enterWorktreeSection();
-    await act(async () => buttonByText("create").click());
+    await act(async () => buttonByText("Create").click());
     await flush();
     expect(sendPrompt).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain("branch already exists");
@@ -3119,10 +3119,10 @@ describe("worktree conversion through the branch chip (issue #227)", () => {
     backendMock.convertToWorktree.mockImplementationOnce(() => neverSettled.promise);
     renderUnprompted();
     await enterWorktreeSection();
-    await act(async () => buttonByText("create").click());
+    await act(async () => buttonByText("Create").click());
     await flush();
     expect(document.body.textContent).toContain("Cutting the worktree…");
-    expect(buttonByText("creating…").disabled).toBe(true);
+    expect(buttonByText("Creating…").disabled).toBe(true);
   });
 
   it("create with a typed new base sends baseBranch and the composed branch (issue #405)", async () => {
@@ -3139,7 +3139,7 @@ describe("worktree conversion through the branch chip (issue #227)", () => {
       setter.call(name, "TECH-123");
       name.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await act(async () => buttonByText("create").click());
+    await act(async () => buttonByText("Create").click());
     await flush();
     expect(backendMock.convertToWorktree).toHaveBeenCalledWith(
       TAB,
@@ -3157,7 +3157,7 @@ describe("worktree conversion through the branch chip (issue #227)", () => {
       base.value = "__new__";
       base.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    expect(buttonByText("create").disabled).toBe(true);
+    expect(buttonByText("Create").disabled).toBe(true);
     expect(backendMock.convertToWorktree).not.toHaveBeenCalled();
   });
 
@@ -4091,7 +4091,7 @@ describe("Composer context halo (issue #1025, round-9: one outline at rest and r
     }));
     renderComposer();
     const send = [...document.body.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent?.trim() === "send")!;
+      .find((button) => button.textContent?.trim() === "Send")!;
     expect(send.parentElement!.querySelector("svg[data-progress-halo]")).not.toBeNull();
     expect(send.title).not.toContain("128,000 of 256,000");
   });

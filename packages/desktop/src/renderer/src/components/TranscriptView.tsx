@@ -102,45 +102,45 @@ const STOP_REASON_PARTS: Record<
   // already says a tool ran), and the plain words stand when none does.
   toolUse: {
     label: "tool use",
-    title: "the reply stopped to call a tool",
+    title: "The reply stopped to call a tool",
     suppressWithCard: true,
   },
   tool_use: {
     label: "tool use",
-    title: "the reply stopped to call a tool",
+    title: "The reply stopped to call a tool",
     suppressWithCard: true,
   },
   tool_calls: {
     label: "tool use",
-    title: "the reply stopped to call a tool",
+    title: "The reply stopped to call a tool",
     suppressWithCard: true,
   },
   // Out of output tokens — the provider spellings all say the same thing.
   length: {
     label: "token limit",
-    title: "the reply stopped at the output token limit",
+    title: "The reply stopped at the output token limit",
     suppressWithCard: false,
   },
   max_tokens: {
     label: "token limit",
-    title: "the reply stopped at the output token limit",
+    title: "The reply stopped at the output token limit",
     suppressWithCard: false,
   },
   maxTokens: {
     label: "token limit",
-    title: "the reply stopped at the output token limit",
+    title: "The reply stopped at the output token limit",
     suppressWithCard: false,
   },
   // The user interrupted.
   aborted: {
     label: "interrupted",
-    title: "you interrupted this reply",
+    title: "You interrupted this reply",
     suppressWithCard: false,
   },
   // The model answered with an error payload instead of a reply.
   error: {
     label: "error",
-    title: "this reply ended on an error",
+    title: "This reply ended on an error",
     suppressWithCard: false,
   },
 };
@@ -184,27 +184,27 @@ function UsageStrip({
       kind: "via",
     });
   parts.push(
-    { text: `in ${tokenCount(usage.input)}`, title: "input tokens", kind: "other" },
-    { text: `out ${tokenCount(usage.output)}`, title: "generated tokens", kind: "other" },
+    { text: `in ${tokenCount(usage.input)}`, title: "Input tokens", kind: "other" },
+    { text: `out ${tokenCount(usage.output)}`, title: "Generated tokens", kind: "other" },
   );
   if (usage.cacheRead > 0)
     parts.push({
       text: `cache ${tokenCount(usage.cacheRead)}`,
-      title: "cache reads",
+      title: "Cache reads",
       kind: "other",
     });
   if (usage.cost > 0)
-    parts.push({ text: formatCost(usage.cost), title: "cost of this reply", kind: "cost" });
+    parts.push({ text: formatCost(usage.cost), title: "Cost of this reply", kind: "cost" });
   if (item.ttftMs !== undefined && item.ttftMs > 0)
     parts.push({
       text: `first ${formatDuration(item.ttftMs)}`,
-      title: "time to the first token",
+      title: "Time to the first token",
       kind: "other",
     });
   if (item.durationMs !== undefined && item.durationMs > 0)
     parts.push({
       text: `${formatDuration(item.durationMs)} total`,
-      title: "wall-clock for the reply",
+      title: "Wall-clock for the reply",
       kind: "total",
     });
   // Decode rate: generated tokens over the post-ttft window only. Unlike omp
@@ -218,7 +218,7 @@ function UsageStrip({
     const rate = (usage.output * 1000) / (item.durationMs - item.ttftMs);
     parts.push({
       text: `${rate >= 10 ? String(Math.round(rate)) : rate.toFixed(1)} ${"t/s"}`,
-      title: "generated tokens per second after the first token",
+      title: "Generated tokens per second after the first token",
       kind: "other",
     });
   }
@@ -545,7 +545,7 @@ function UserBubble({
       (item.images ?? []).map((im, n) => ({
         src: `data:${im.mimeType};base64,${im.data}`,
         mimeType: im.mimeType,
-        label: `attached image ${n + 1}`,
+        label: `Attached image ${n + 1}`,
       })),
     [item.images],
   );
@@ -2314,7 +2314,7 @@ export function TranscriptView({
               onClick={loadOlder}
               className="self-center rounded-full border border-line px-3 py-1 text-xs text-ink-mid transition-colors hover:text-ink"
             >
-              {`show ${start} earlier`}
+              {`Show ${start} earlier`}
             </button>
           )}
 

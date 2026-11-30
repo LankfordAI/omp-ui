@@ -608,7 +608,7 @@ export function ThemeWall(props: {
   };
 
   const schemeChip = (card: WallCard): ReactNode => (
-    <Chip>{card.theme.dark ? "dark" : "light"}</Chip>
+    <Chip>{card.theme.dark ? "Dark" : "Light"}</Chip>
   );
   // Listing cards carry no kind: the group heading names the repository, and
   // an uninstalled entry's placeholder id would read as "custom".
@@ -659,10 +659,10 @@ export function ThemeWall(props: {
             {card.backdropKind !== null && (
               <Chip>
                 {card.backdropKind === "video"
-                  ? "video backdrop"
+                  ? "Video backdrop"
                   : card.backdropKind === "scene"
-                    ? "animated backdrop"
-                    : "backdrop"}
+                    ? "Animated backdrop"
+                    : "Backdrop"}
               </Chip>
             )}
             {card.meta.tags.map((tag) => (

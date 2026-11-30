@@ -219,7 +219,7 @@ export function CommandPalette() {
       id: "add-project",
       group: "Projects",
       name: "Add project…",
-      desc: "pick a directory to track",
+      desc: "Pick a directory to track",
       run: () => openProjectPicker(),
     });
     out.push(
@@ -243,7 +243,7 @@ export function CommandPalette() {
       id: "app:capabilities",
       group: "App",
       name: "View capabilities",
-      desc: "global MCP servers, skills, and tools settings",
+      desc: "Global MCP servers, skills, and tools settings",
       run: () => openCapabilitiesViewer(null, undefined, "mcp"),
     });
     if (experimentsEnabled) {
@@ -251,7 +251,7 @@ export function CommandPalette() {
         id: "app:lab",
         group: "App",
         name: "Open the Lab",
-        desc: "every project's autoresearch experiments",
+        desc: "Every project's autoresearch experiments",
         run: () => openLab(null, null),
       });
     }
@@ -261,7 +261,7 @@ export function CommandPalette() {
         id: "app:routines",
         group: "App",
         name: "Open Routines",
-        desc: "scheduled sessions and tool policies on this computer and joined hosts",
+        desc: "Scheduled sessions and tool policies on this computer and joined hosts",
         run: () => openRoutines(),
       });
     }
@@ -269,14 +269,14 @@ export function CommandPalette() {
       id: "app:stats",
       group: "App",
       name: "Open Stats",
-      desc: "cross-session model, tool, and Project usage",
+      desc: "Cross-session model, tool, and Project usage",
       run: () => openStats(),
     });
     out.push({
       id: "app:fleet",
       group: "App",
       name: "Open Fleet",
-      desc: "this app and every joined instance as places to start work",
+      desc: "This app and every joined instance as places to start work",
       run: () => openFleet(),
     });
     const tab = activeTabId === null ? undefined : tabs.find((t) => t.tabId === activeTabId);
@@ -284,7 +284,7 @@ export function CommandPalette() {
       id: "app:fleetDispatch",
       group: "App",
       name: "Dispatch fleet work",
-      desc: "start fresh sessions on one or more fleet machines",
+      desc: "Start fresh sessions on one or more fleet machines",
       run: () => {
         openFleet();
         openNewSessionDialog({ where: "fleet" });
@@ -294,7 +294,7 @@ export function CommandPalette() {
       id: "app:newSession",
       group: "App",
       name: "New session…",
-      desc: "start a session here or on the fleet, with an optional first prompt",
+      desc: "Start a session here or on the fleet, with an optional first prompt",
       run: () => openNewSessionDialog({ projectCwd: tab?.projectCwd ?? null, instanceId: tab?.instanceId ?? null }),
     });
     // Undo settle (issue #980): the palette twin of the toast's Undo button.
@@ -303,7 +303,7 @@ export function CommandPalette() {
         id: "app:undoSettle",
         group: "App",
         name: "Undo settle",
-        desc: "resume the most recently settled session(s)",
+        desc: "Resume the most recently settled session(s)",
         hint: effectiveChord(keybindings, "undoSettle"),
         run: () => void undoSettle(),
       });
@@ -427,7 +427,7 @@ export function CommandPalette() {
           id: "session:capabilities",
           group: "Session",
           name: "Capabilities for this session",
-          desc: "what this live session loaded — roster, session-local switches, MCP runtime status",
+          desc: "What this live session loaded — roster, session-local switches, MCP runtime status",
           run: () => openCapabilitiesViewer(scopeCwd, tab.tabId, "mcp"),
         });
       }
@@ -438,7 +438,7 @@ export function CommandPalette() {
           id: "session:tree",
           group: "Session",
           name: "Session tree",
-          desc: `rewind to a prompt or jump between branches of ${title}`,
+          desc: `Rewind to a prompt or jump between branches of ${title}`,
           run: () => openSessionTreeView(tab.tabId),
         });
       }
@@ -448,14 +448,14 @@ export function CommandPalette() {
       id: "app:check-updates",
       group: "App",
       name: "Check for updates",
-      desc: "look for a newer omp-ui release",
+      desc: "Look for a newer omp-ui release",
       run: () => void checkAppUpdate(),
     });
     out.push({
       id: "app:settings",
       group: "App",
       name: "Settings…",
-      desc: "appearance, updates, and omp configuration",
+      desc: "Appearance, updates, and omp configuration",
       hint: effectiveChord(keybindings, "openSettings"),
       run: () => openSettings(),
     });
@@ -470,14 +470,14 @@ export function CommandPalette() {
       id: "app:export-diagnostics",
       group: "App",
       name: "Export diagnostic bundle…",
-      desc: "package logs and breadcrumbs into a zip",
+      desc: "Package logs and breadcrumbs into a zip",
       run: () => openDiagnosticsDialog(),
     });
     out.push({
       id: "omp:check-updates",
       group: "App",
       name: "Check for omp updates",
-      desc: "look for a newer omp release",
+      desc: "Look for a newer omp release",
       run: () => void checkOmpUpdate(),
     });
 

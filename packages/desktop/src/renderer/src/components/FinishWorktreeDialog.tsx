@@ -25,12 +25,12 @@ import { NEW_BRANCH_SENTINEL } from "./WorktreeBranchFields";
  */
 
 const stepLabel: Record<FinishStep, string> = {
-  creating: "creating branch…",
-  renaming: "renaming…",
-  merging: "merging…",
-  syncing: "syncing…",
-  returning: "returning…",
-  restoring: "restoring…",
+  creating: "Creating branch…",
+  renaming: "Renaming…",
+  merging: "Merging…",
+  syncing: "Syncing…",
+  returning: "Returning…",
+  restoring: "Restoring…",
 };
 
 const fieldClass =
@@ -83,10 +83,10 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
   const blockerTab = c.resolution?.blockedByTabId ?? null;
   const label =
     c.phase.s === "loading"
-      ? "checking the repo…"
+      ? "Checking the repo…"
       : c.phase.s === "working"
         ? stepLabel[c.phase.step]
-        : (c.primaryLabel ?? "nothing to do");
+        : (c.primaryLabel ?? "Nothing to do");
 
   const mergeSublabel = (): React.ReactNode => {
     if (status === null) return null;
@@ -168,7 +168,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
               }
               onClick={() => void c.sync()}
             >
-              {`sync ${c.newBranch === null ? targetName : c.newBranch.from} into the worktree`}
+              {`Sync ${c.newBranch === null ? targetName : c.newBranch.from} into the worktree`}
             </Button>
           </>
         )}
@@ -176,7 +176,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
           status.destinationCheckout === "project" &&
           c.occupant !== null && (
             <p className={copperClass}>
-              {`session “${c.occupant.title}” ${occupantActivityPhrase(c.occupant.reason)} — merging moves ${targetName} under it`}
+              {`Session “${c.occupant.title}” ${occupantActivityPhrase(c.occupant.reason)} — merging moves ${targetName} under it`}
             </p>
           )}
         {/* The switch variant of the busy row (#431): a new-branch or
@@ -185,7 +185,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
             the two rows are disjoint, so they can never stack. */}
         {c.checkoutTarget !== null && c.occupant !== null && (
           <p className={copperClass}>
-            {`session “${c.occupant.title}” ${occupantActivityPhrase(c.occupant.reason)} — returning would move its checkout to ${c.checkoutTarget}, so the checkout is left alone`}
+            {`Session “${c.occupant.title}” ${occupantActivityPhrase(c.occupant.reason)} — returning would move its checkout to ${c.checkoutTarget}, so the checkout is left alone`}
           </p>
         )}
       </>
@@ -320,7 +320,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
             git stash apply --index, staged changes staged again. */}
         {c.discarded.length > 0 && !done && (
           <section className="space-y-1.5 rounded-md border border-line bg-raised px-3 py-2.5">
-            <p className="text-xs text-ink">{`discarded changes omp saved (${c.discarded.length})`}</p>
+            <p className="text-xs text-ink">{`Discarded changes omp saved (${c.discarded.length})`}</p>
             <p className={quietClass}>omp's git guard saved these before a git command in this worktree discarded them; untracked files are never saved, and saves expire with git's reflog</p>
             <ul className="space-y-1">
               {c.discarded.slice(0, 5).map((save) => (
@@ -508,7 +508,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
             />
             <span className="min-w-0 space-y-1">
               <span className="block text-ink">
-                {`return this session to ${record.projectCwd}`}
+                {`Return this session to ${record.projectCwd}`}
               </span>
               <span className={`block ${quietClass}`}>{returnHint()}</span>
             </span>
@@ -583,7 +583,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
                   </p>
                 )}
                 <p className={`${quietClass} [overflow-wrap:anywhere]`}>
-                  {`resolve in ${c.resolution.trigger.cwd}, then git merge --continue — or git merge --abort`}
+                  {`Resolve in ${c.resolution.trigger.cwd}, then git merge --continue — or git merge --abort`}
                 </p>
               </>
             )}
@@ -620,7 +620,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
                 {/* The chip's own busy row, in spirit: the mid-turn session is
                     either another tab on this checkout or this one itself. */}
                 <p className={copperClass}>
-                  {`session “${c.occupant?.title ?? record.title}” ${occupantActivityPhrase(c.occupant?.reason ?? "running")} — the branch is shared as it stands`}
+                  {`Session “${c.occupant?.title ?? record.title}” ${occupantActivityPhrase(c.occupant?.reason ?? "running")} — the branch is shared as it stands`}
                 </p>
                 <div className="flex gap-1.5">
                   {donePush !== null && (
@@ -638,17 +638,17 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
               <>
                 {c.pushState.result.kind === "pushed" && (
                   <p className={quietClass}>
-                    {`pushed ${commitsText(c.pushState.result.commits)} to ${c.pushState.result.upstreamRef}`}
+                    {`Pushed ${commitsText(c.pushState.result.commits)} to ${c.pushState.result.upstreamRef}`}
                   </p>
                 )}
                 {c.pushState.result.kind === "published" && (
                   <p className={quietClass}>
-                    {`published ${c.phase.destination} to ${c.pushState.result.remote}`}
+                    {`Published ${c.phase.destination} to ${c.pushState.result.remote}`}
                   </p>
                 )}
                 {c.pushState.result.kind === "up-to-date" && (
                   <p className={quietClass}>
-                    {`up to date with ${c.pushState.result.upstreamRef}`}
+                    {`Up to date with ${c.pushState.result.upstreamRef}`}
                   </p>
                 )}
                 {/* Git refused a non-fast-forward, so the remote moved: naming
@@ -676,7 +676,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
                   c.phase.destination !== c.defaultBranch &&
                   (c.prOpened ? (
                     <p className={`${quietClass} [overflow-wrap:anywhere]`}>
-                      {`compare page for ${c.phase.destination} opened in your browser`}
+                      {`Compare page for ${c.phase.destination} opened in your browser`}
                     </p>
                   ) : (
                     <Button

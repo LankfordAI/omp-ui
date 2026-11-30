@@ -257,7 +257,7 @@ describe("question series rail", () => {
     advance({ id: "p3", method: "select", title: "Three? (3/3)", options: ["E", "F"] });
     act(() => dot("Question 1 of 3, answered")!.click());
     expect(document.body.textContent).toContain("Reviewing 1 of 3");
-    act(() => button("back to question 3")!.click());
+    act(() => button("Back to question 3")!.click());
     expect(document.body.textContent).toContain("Question 3 of 3");
     act(() => dot("Question 1 of 3, answered")!.click());
     key("ArrowRight");

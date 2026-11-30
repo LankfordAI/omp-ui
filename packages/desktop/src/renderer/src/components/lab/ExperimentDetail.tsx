@@ -20,12 +20,12 @@ const EMPTY_SESSIONS: readonly SessionSummary[] = [];
 type RunVerdict = NonNullable<ExperimentRun["status"]> | "pending" | "abandoned";
 
 const RUN_LABEL: Record<RunVerdict, string> = {
-  keep: "kept",
-  discard: "discarded",
-  crash: "crashed",
-  checks_failed: "checks failed",
-  pending: "pending",
-  abandoned: "abandoned",
+  keep: "Kept",
+  discard: "Discarded",
+  crash: "Crashed",
+  checks_failed: "Checks failed",
+  pending: "Pending",
+  abandoned: "Abandoned",
 };
 
 const RUN_TONE: Record<RunVerdict, Tone> = {
@@ -135,7 +135,7 @@ export function ExperimentDetail({ target }: { target: Target }) {
     const error = detail?.value?.error ?? cache?.error ?? null;
     return (
       <div className="px-4 py-6 text-center text-xs text-ink-faint">
-        {detail === undefined || detail.load === "loading" ? "reading the experiment…" : error ?? "this experiment is no longer in the database"}
+        {detail === undefined || detail.load === "loading" ? "Reading the experiment…" : error ?? "This experiment is no longer in the database"}
       </div>
     );
   }
@@ -166,9 +166,9 @@ export function ExperimentDetail({ target }: { target: Target }) {
           <Chip mono title={record.metricUnit === "" ? undefined : record.metricUnit}>
             {record.primaryMetric} · {record.direction}
           </Chip>
-          <Chip mono>{`segment ${record.currentSegment}`}</Chip>
+          <Chip mono>{`Segment ${record.currentSegment}`}</Chip>
           {record.maxIterations !== null && (
-            <Chip mono>{`run ${progress.segmentRuns}/${record.maxIterations}`}</Chip>
+            <Chip mono>{`Run ${progress.segmentRuns}/${record.maxIterations}`}</Chip>
           )}
           {record.branch !== null && <span className="truncate">{record.branch}</span>}
           {record.baselineCommit !== null && (

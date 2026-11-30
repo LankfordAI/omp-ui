@@ -175,8 +175,8 @@ export function TranscriptPlanPicker({ tabId, onClose }: { tabId: string; onClos
                       <span className="block font-medium text-ink">{source.role === "user" ? "User" : "Assistant"}</span>
                       <time className="block text-ink-muted">{source.timestamp}</time>
                       <span className="block break-all font-mono text-ink-faint">{source.entryId}</span>
-                      <span className="block text-ink-muted">{source.contentIndex === null ? "message text" : `text part ${source.contentIndex}`}</span>
-                      <span className="block text-ink-muted">{source.start === 0 && source.end === source.text.length ? "whole document" : `UTF-16 range ${source.start}–${source.end}`}</span>
+                      <span className="block text-ink-muted">{source.contentIndex === null ? "Message text" : `Text part ${source.contentIndex}`}</span>
+                      <span className="block text-ink-muted">{source.start === 0 && source.end === source.text.length ? "Whole document" : `UTF-16 range ${source.start}–${source.end}`}</span>
                     </span>
                   </label>
                 ))}

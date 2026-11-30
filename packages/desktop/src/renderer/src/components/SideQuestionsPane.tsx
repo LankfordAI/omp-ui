@@ -45,11 +45,11 @@ const STATUS_TONE: Record<BtwTurnStatus, Tone> = {
 };
 
 const STATUS_LABEL: Record<BtwTurnStatus, string> = {
-  running: "running",
-  complete: "answered",
-  cancelled: "cancelled",
-  error: "error",
-  interrupted: "interrupted",
+  running: "Running",
+  complete: "Answered",
+  cancelled: "Cancelled",
+  error: "Error",
+  interrupted: "Interrupted",
 };
 
 const ANSWER_CLASS = "text-xs leading-relaxed text-ink-mid";
@@ -97,7 +97,7 @@ function TurnImages({ images }: { images: readonly BtwImage[] }) {
       images.map((im, n) => ({
         src: `data:${im.mimeType};base64,${im.data}`,
         mimeType: im.mimeType,
-        label: `attached image ${n + 1}`,
+        label: `Attached image ${n + 1}`,
       })),
     [images],
   );

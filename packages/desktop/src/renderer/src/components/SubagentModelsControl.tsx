@@ -268,9 +268,9 @@ export function SubagentModelsControl({ tabId }: { tabId: string }) {
                       className="ml-auto max-w-32 truncate rounded-md border border-line bg-hover px-1.5 py-0.5 font-mono text-xs text-ink-mid transition-colors hover:text-ink"
                     >
                       {sessionValue === undefined
-                        ? "unset"
+                        ? "Unset"
                         : sessionValue === SUBAGENT_MODEL_INHERIT
-                          ? "session model"
+                          ? "Session model"
                           : sessionValue}
                     </button>
                   </div>

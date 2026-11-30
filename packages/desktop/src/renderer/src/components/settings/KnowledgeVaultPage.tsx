@@ -135,8 +135,8 @@ function DetectionPanel({ load }: { load: Load<VaultDetection> }) {
         d === null
           ? null
           : d.obsidianListFile !== null
-            ? { text: "found", tone: "signal" }
-            : { text: "not found", tone: "copper" },
+            ? { text: "Found", tone: "signal" }
+            : { text: "Not found", tone: "copper" },
       detail: d?.obsidianListFile ?? undefined,
     },
     {
@@ -145,8 +145,8 @@ function DetectionPanel({ load }: { load: Load<VaultDetection> }) {
         d === null
           ? null
           : d.obsidianListFile !== null
-            ? { text: "read", tone: "signal" }
-            : { text: "none", tone: "neutral" },
+            ? { text: "Read", tone: "signal" }
+            : { text: "None", tone: "neutral" },
     },
     {
       label: "Command line",
@@ -154,8 +154,8 @@ function DetectionPanel({ load }: { load: Load<VaultDetection> }) {
         d === null
           ? null
           : d.cliRegistered
-            ? { text: "registered", tone: "signal" }
-            : { text: "not registered", tone: "neutral" },
+            ? { text: "Registered", tone: "signal" }
+            : { text: "Not registered", tone: "neutral" },
       hint:
         d === null
           ? undefined
@@ -169,8 +169,8 @@ function DetectionPanel({ load }: { load: Load<VaultDetection> }) {
         d === null
           ? null
           : d.uriHandler
-            ? { text: "handled", tone: "signal" }
-            : { text: "no handler", tone: "copper" },
+            ? { text: "Handled", tone: "signal" }
+            : { text: "No handler", tone: "copper" },
     },
   ];
 

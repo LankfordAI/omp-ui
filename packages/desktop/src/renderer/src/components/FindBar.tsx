@@ -87,7 +87,7 @@ export function FindBar({ query, onQueryChange, matchIndex, matchCount, onPrev, 
     query.trim() === ""
       ? null
       : matchCount === 0
-        ? "no matches"
+        ? "No matches"
         : `${(matchIndex ?? 0) + 1} / ${matchCount}`;
 
   return (

@@ -39,9 +39,9 @@ type Field = "main" | "advisor";
 function validateMainPin(value: string): string | null {
   const role = parseModelRole(value);
   if (role === null || !role.model.includes("/"))
-    return "use provider/model-id — omp's selectors name the provider";
+    return "Use provider/model-id — omp's selectors name the provider";
   if (role.level !== undefined)
-    return "use provider/id — the thinking level follows last-used memory";
+    return "Use provider/id — the thinking level follows last-used memory";
   return null;
 }
 
@@ -49,7 +49,7 @@ function validateMainPin(value: string): string | null {
 function validateAdvisorPin(value: string): string | null {
   const role = parseModelRole(value);
   if (role === null || !role.model.includes("/"))
-    return "use provider/model-id — omp's selectors name the provider";
+    return "Use provider/model-id — omp's selectors name the provider";
   return null;
 }
 

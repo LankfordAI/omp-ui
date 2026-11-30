@@ -35,18 +35,18 @@ const WORKSPACE_POLICY_OPTIONS = [
   { value: "checkout", label: "Checkout" },
 ] as const;
 const PLAN_FORMAT_OPTIONS = [
-  { value: "html", label: "html" },
-  { value: "md", label: "markdown" },
+  { value: "html", label: "HTML" },
+  { value: "md", label: "Markdown" },
 ] as const;
 const STALL_ABORT_OPTIONS = [
-  { value: 0, label: "off" },
+  { value: 0, label: "Off" },
   { value: 120, label: "2 min" },
   { value: 180, label: "3 min" },
   { value: 300, label: "5 min" },
   { value: 600, label: "10 min" },
 ] as const;
 const HIBERNATE_IDLE_OPTIONS = [
-  { value: 0, label: "off" },
+  { value: 0, label: "Off" },
   { value: 15, label: "15 min" },
   { value: 30, label: "30 min" },
   { value: 60, label: "1 hour" },
@@ -232,7 +232,7 @@ function DictationModelPicker({
     note?: string;
     disabled?: boolean;
   };
-  const options: Option[] = [{ id: null, label: "auto (first callable)" }];
+  const options: Option[] = [{ id: null, label: "Auto (first callable)" }];
   if (value !== null && !snapshot.models.some((m) => m.selector === value)) {
     options.push({
       id: value,
@@ -297,7 +297,7 @@ function DictationModelPicker({
       )}
       {!snapshot.discovered && (
         <p className="text-xs text-ink-faint">
-          {`model discovery failed: ${snapshot.error ?? ""}`}
+          {`Model discovery failed: ${snapshot.error ?? ""}`}
         </p>
       )}
     </div>

@@ -158,7 +158,7 @@ function ProjectExperimentsSection({ project }: { project: ScopedProject }) {
         (checkout) =>
           checkout.result.error !== null && (
             <p key={checkout.cwd} className="truncate text-xs text-rose" title={checkout.result.error}>
-              {`could not read ${checkout.cwd}: ${checkout.result.error}`}
+              {`Could not read ${checkout.cwd}: ${checkout.result.error}`}
             </p>
           ),
       )}

@@ -223,7 +223,7 @@ export function SubagentModelsSection({
 
       <div className="mt-1.5 flex items-center gap-2">
         <Button size="xs" disabled={refreshing} onClick={refreshRoster}>
-          {refreshing ? "refreshing…" : "refresh agents"}
+          {refreshing ? "Refreshing…" : "Refresh agents"}
         </Button>
         {roster.length === 0 && (
           <span className="text-sm text-ink-faint">No agents discovered yet — refresh to enumerate omp's agents</span>

@@ -285,7 +285,7 @@ describe("Getting started checklist rows (issue #623)", () => {
   it("shows the download progress while installing", async () => {
     seed({ ompUpdate: ompUpdateState({ status: "downloading", progress: 42 }) });
     await renderChecklist();
-    expect(document.body.textContent).toContain("installing — 42%");
+    expect(document.body.textContent).toContain("Installing — 42%");
   });
 
   it("keeps Install as the retry with the error message shown", async () => {

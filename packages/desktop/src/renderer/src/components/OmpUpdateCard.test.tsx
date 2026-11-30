@@ -126,7 +126,7 @@ describe("OmpUpdateCard", () => {
     });
     renderCard();
     expect(document.body.textContent).toContain("omp 1.2.0 available");
-    expect(document.body.textContent).toContain("installed: 1.0.0");
+    expect(document.body.textContent).toContain("Installed: 1.0.0");
     expect(document.body.textContent).toContain("New sessions will use it");
     click(buttonWithText("Update now"));
     expect(backendMock.downloadOmpUpdate).toHaveBeenCalled();

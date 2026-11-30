@@ -35,9 +35,9 @@ const DOT_TONE: Record<FastModeState, Tone> = {
 const CAPSULE_TONE: Record<FastModeState, Tone> = DOT_TONE;
 
 const FAST_MODE_LABEL: Record<FastModeState, string> = {
-  on: "on",
-  declined: "on — provider declined",
-  off: "off",
+  on: "On",
+  declined: "On — provider declined",
+  off: "Off",
 };
 
 const FAST_MODE_TITLE: Record<FastModeState, string> = {
@@ -112,10 +112,10 @@ export function FastModeControl({
           : choice === "off"
             ? "Fast mode off · click to enable priority serving"
             : choice === "priority"
-              ? "priority serving · click to set this tier"
+              ? "Priority serving · click to set this tier"
               : enabled && active
                 ? "Fast mode active — ultrafast serving live · click to turn off"
-                : "ultrafast serving · click to set this tier";
+                : "Ultrafast serving · click to set this tier";
       return (
         <div className={cn("flex min-h-11 items-center justify-between gap-2", className)}>
           <span className="flex min-w-0 flex-col">
@@ -127,10 +127,10 @@ export function FastModeControl({
             tone={CAPSULE_TONE[state]}
             value={tierValue}
             options={[
-              { value: "off" as const, label: "off", title: titleFor("off"), disabled },
-              { value: "priority" as const, label: "priority", title: titleFor("priority"), disabled },
+              { value: "off" as const, label: "Off", title: titleFor("off"), disabled },
+              { value: "priority" as const, label: "Priority", title: titleFor("priority"), disabled },
               ...(ultraAdvertised
-                ? [{ value: "ultrafast" as const, label: "ultrafast", title: titleFor("ultrafast"), disabled }]
+                ? [{ value: "ultrafast" as const, label: "Ultrafast", title: titleFor("ultrafast"), disabled }]
                 : []),
             ]}
             onChange={pick}

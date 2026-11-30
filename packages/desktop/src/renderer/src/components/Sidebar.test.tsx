@@ -549,7 +549,7 @@ describe("Sidebar session list", () => {
     useStore.setState({ state: mixedState });
     renderSidebar();
     expect(rowButton("Owned session")?.textContent).toContain("Project One");
-    expect(rowButton("Brainstorm names")?.textContent).toContain("chat");
+    expect(rowButton("Brainstorm names")?.textContent).toContain("Chat");
     expect(rowButton("Second owned session")).toBeUndefined();
   });
 
@@ -1682,7 +1682,7 @@ describe("Sidebar attention stack (issue #1037)", () => {
     const cardButtons = cards().filter((b) => b.getAttribute("aria-label") !== "Dismiss reminder");
     expect(cardButtons).toHaveLength(1);
     expect(cardButtons[0]!.textContent).toContain("reminded");
-    expect(cardButtons[0]!.textContent).toContain("reminder");
+    expect(cardButtons[0]!.textContent).toContain("Reminder");
     expect(cardButtons[0]!.textContent).toContain("Snooze ended — click to resume");
     expect(cards().some((b) => b.getAttribute("aria-label") === "Dismiss reminder")).toBe(true);
 

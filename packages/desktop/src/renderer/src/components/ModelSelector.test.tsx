@@ -415,7 +415,7 @@ describe("ModelPalette variants", () => {
       />,
     );
 
-    act(() => buttonByText("session model").click());
+    act(() => buttonByText("Session model").click());
     expect(pick).toHaveBeenLastCalledWith("*");
     act(() => buttonByText("omp default").click());
     expect(pick).toHaveBeenLastCalledWith(null);

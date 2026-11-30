@@ -26,12 +26,12 @@ const PHASE_TONE: Record<LiveDisplayPhase, Tone> = {
 };
 
 const PHASE_LABEL: Record<LiveDisplayPhase, (holdLabel: string) => string> = {
-  connecting: () => "connecting…",
-  listening: () => "listening",
-  working: () => "working",
-  speaking: () => "speaking",
-  ready: (holdLabel) => `hold ${holdLabel} to talk`,
-  error: () => "error",
+  connecting: () => "Connecting…",
+  listening: () => "Listening",
+  working: () => "Working",
+  speaking: () => "Speaking",
+  ready: (holdLabel) => `Hold ${holdLabel} to talk`,
+  error: () => "Error",
 };
 
 export function LiveVoiceControl({
@@ -107,8 +107,8 @@ export function LiveVoiceControl({
                 ? PHASE_LABEL[display](holdLabel)
                 : "…"
               : parked
-                ? "voice · parked"
-                : "off"}
+                ? "Voice · parked"
+                : "Off"}
           </span>
         </span>
         {active && talkButton}

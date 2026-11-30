@@ -47,7 +47,7 @@ export function SessionProjectLine({
         ) : (
           <ChatMark />
         ))}
-      {showProject && <span className="min-w-0 truncate font-semibold text-ink-mid">{project?.name ?? "chat"}</span>}
+      {showProject && <span className="min-w-0 truncate font-semibold text-ink-mid">{project?.name ?? "Chat"}</span>}
       {machine !== null && (
         machineIconOnly ? (
           <span title={machine} className="flex shrink-0 items-center text-ink-faint">

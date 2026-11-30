@@ -64,7 +64,7 @@ export function AudioDevicePicker({
         ))}
         {snapshot.error !== null && (
           <p className="text-xs text-ink-faint">
-            {`model discovery failed: ${snapshot.error}`}
+            {`Model discovery failed: ${snapshot.error}`}
           </p>
         )}
       </div>

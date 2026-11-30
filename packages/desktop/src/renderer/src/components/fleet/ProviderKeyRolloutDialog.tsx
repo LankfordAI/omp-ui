@@ -20,9 +20,9 @@ interface SourceFace {
  * their chip; null leaves the row out (project .env is omp's own read).
  */
 const ROLLOUT_SOURCE_FACE: Record<ProviderKeySource, SourceFace | null> = {
-  stored: { tone: "signal", label: "saved here" },
-  environment: { tone: "neutral", label: "environment" },
-  "login-shell": { tone: "iris", label: "shell profile" },
+  stored: { tone: "signal", label: "Saved here" },
+  environment: { tone: "neutral", label: "Environment" },
+  "login-shell": { tone: "iris", label: "Shell profile" },
   dotenv: null,
   none: null,
 };

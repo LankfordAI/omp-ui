@@ -137,7 +137,7 @@ export function ComposerOptionsContent({
             <OptionRow compact={compact} icon={<IconThinking />} label="Thinking" iconStyle={{ color: levelColour }}>
               {auto ? (
                 <span title={autoTitle} className="mr-auto min-w-0 truncate text-xs text-ink-dim">
-                  {`now ${"\u0000"}`
+                  {`Now ${"\u0000"}`
                     .split("\u0000")
                     .map((part, i) => i === 0 ? part : (
                       <span key={i}>

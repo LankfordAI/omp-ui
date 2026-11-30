@@ -35,7 +35,7 @@ dead control.
    palette on it and choose **Share live**. Once a room is up, the corner shows
    the **live** chip instead; clicking it reopens this dialog.
 2. The first share on this install shows the privacy confirmation once.
-3. Choose **full** or **view-only** and start sharing. omp types `/collab` (or
+3. Choose **Full** or **View-only** and start sharing. omp types `/collab` (or
    `/collab view`) into the session itself — the same keystroke channel as
    typing in the terminal — and omp-ui confirms the room by watching omp's
    local registry for the row.

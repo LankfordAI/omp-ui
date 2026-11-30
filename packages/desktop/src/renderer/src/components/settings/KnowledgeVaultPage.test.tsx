@@ -122,8 +122,8 @@ describe("KnowledgeVaultPage (issue #764)", () => {
     const importButton = button("Import from Obsidian…");
     expect(importButton.disabled).toBe(true);
     expect(importButton.dataset.tip).toBe("Obsidian's vault list was not found on this machine.");
-    expect(text()).toContain("not found");
-    expect(text()).toContain("none");
+    expect(text()).toContain("Not found");
+    expect(text()).toContain("None");
     // Note voice only does something once a vault exists, so the empty state hides it.
     expect(text()).not.toContain("Note voice");
   });
@@ -144,11 +144,11 @@ describe("KnowledgeVaultPage (issue #764)", () => {
       expect(text()).toContain(label);
     }
     expect(text()).toContain(LIST_FILE);
-    expect(text()).toContain("found");
-    expect(text()).toContain("read");
-    expect(text()).toContain("registered");
+    expect(text()).toContain("Found");
+    expect(text()).toContain("Read");
+    expect(text()).toContain("Registered");
     expect(text()).toContain("Optional. omp-ui works without it.");
-    expect(text()).toContain("handled");
+    expect(text()).toContain("Handled");
     expect(text()).toContain("omp's own vault:// protocol stays off in omp-ui sessions");
     expect(button("Import from Obsidian…").disabled).toBe(false);
   });

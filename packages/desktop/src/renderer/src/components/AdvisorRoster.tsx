@@ -51,12 +51,12 @@ function useRosterLoad(scopeCwd: string | null, instanceId: string | null): [Loa
 }
 
 const STATUS: Record<AdvisorMemberStatus, { label: string; tone: Tone }> = {
-  running: { label: "running", tone: "neutral" },
-  paused: { label: "paused", tone: "neutral" },
-  no_model: { label: "no model", tone: "copper" },
-  error: { label: "error", tone: "rose" },
-  quota_exhausted: { label: "quota exhausted", tone: "copper" },
-  unknown: { label: "unknown", tone: "neutral" },
+  running: { label: "Running", tone: "neutral" },
+  paused: { label: "Paused", tone: "neutral" },
+  no_model: { label: "No model", tone: "copper" },
+  error: { label: "Error", tone: "rose" },
+  quota_exhausted: { label: "Quota exhausted", tone: "copper" },
+  unknown: { label: "Unknown", tone: "neutral" },
 };
 
 export function AdvisorRosterView({

@@ -336,7 +336,7 @@ function authenticateButtons(): HTMLButtonElement[] {
 function reloadButton(): HTMLButtonElement | null {
   return (
     [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent === "reload MCP in this session" || b.textContent === "reloading…",
+      (b) => b.textContent === "Reload MCP in this session" || b.textContent === "Reloading…",
     ) ?? null
   );
 }
@@ -405,7 +405,7 @@ describe("CapabilitiesViewer — MCP tab", () => {
     });
 
     // The list refreshes from the toggle's returned result.
-    expect(document.body.textContent).toContain("disabled · config");
+    expect(document.body.textContent).toContain("Disabled · config");
   });
 
   it("renders a toggle rejection inline and keeps the previous list", async () => {
@@ -433,7 +433,7 @@ describe("CapabilitiesViewer — MCP tab", () => {
       errors: [],
     } satisfies McpServersResult);
     await renderManager();
-    expect(document.body.textContent).toContain("shadowed by native");
+    expect(document.body.textContent).toContain("Shadowed by native");
     expect(
       document.body.querySelector('button[role="switch"][aria-label="Disable dup"]'),
     ).toBeNull();
@@ -481,7 +481,7 @@ describe("CapabilitiesViewer — MCP tab", () => {
     await renderManager();
 
     const button = reloadButton();
-    expect(button?.textContent).toBe("reload MCP in this session");
+    expect(button?.textContent).toBe("Reload MCP in this session");
     expect(button?.dataset.tip).toBe(
       "Run /mcp reload in this session so it picks up the current MCP config",
     );
@@ -505,7 +505,7 @@ describe("CapabilitiesViewer — MCP tab", () => {
     });
     await renderManager();
 
-    expect(reloadButton()?.textContent).toBe("reload MCP in this session");
+    expect(reloadButton()?.textContent).toBe("Reload MCP in this session");
     await act(async () => {
       reloadButton()!.click();
     });
@@ -732,7 +732,7 @@ describe("CapabilitiesViewer — MCP tab", () => {
     // Disabled by a project-scope entry → still togglable, flipped in place.
     const skeleton = switchFor("Enable skeleton-one");
     expect(skeleton.disabled).toBe(false);
-    expect(skeleton.dataset.tip).toBe("writes enabled:true to /proj/.omp/mcp.json");
+    expect(skeleton.dataset.tip).toBe("Writes enabled:true to /proj/.omp/mcp.json");
     // Winner outside the project → the toggle writes a project-only override.
     expect(switchFor("Disable cursor-one").dataset.tip).toBe(
       "Writes a project-only override to .omp/mcp.json",
@@ -789,12 +789,12 @@ describe("CapabilitiesViewer — MCP tab", () => {
     const native = [...document.body.querySelectorAll("li")]
       .find((row) => row.textContent?.includes("native-one"));
     const shadowed = [...document.body.querySelectorAll("li")]
-      .find((row) => row.textContent?.includes("shadowed by native"));
-    expect(cursor?.textContent).toContain("authentication failed in this session");
+      .find((row) => row.textContent?.includes("Shadowed by native"));
+    expect(cursor?.textContent).toContain("Authentication failed in this session");
     expect(cursor?.textContent).toContain("Authenticate");
-    expect(native?.textContent).toContain("connection failed in this session");
+    expect(native?.textContent).toContain("Connection failed in this session");
     expect(native?.textContent).not.toContain("Authenticate");
-    expect(shadowed?.textContent).not.toContain("connection failed in this session");
+    expect(shadowed?.textContent).not.toContain("Connection failed in this session");
   });
 
   it("shows no live failure state in the global manager", async () => {
@@ -1345,7 +1345,7 @@ describe("CapabilitiesViewer — Tools tab enable/disable (issue #379)", () => {
 
     const row = rowFor("mystery");
     expect(row.querySelector('[role="switch"]')).toBeNull();
-    expect(row.textContent).toContain("unknown");
+    expect(row.textContent).toContain("Unknown");
   });
 
   it("reflects the roster's membership, not the mutation record it carries", async () => {
@@ -1384,7 +1384,7 @@ describe("CapabilitiesViewer — Tools tab enable/disable (issue #379)", () => {
   it("moves focus to the status filter when the confirmed change hides the row", async () => {
     toolsTab([baseTool("bash", { enabled: true }), baseTool("write", { enabled: true })]);
     await renderManager();
-    await chooseStatus("enabled");
+    await chooseStatus("Enabled");
     const bash = switchFor("Disable bash");
     bash.focus();
 
@@ -1532,7 +1532,7 @@ describe("CapabilitiesViewer — scope catalogs, unpinned (issue #383)", () => {
     expect(backendMock.getScopedCapabilities).toHaveBeenCalledWith(null);
     const body = document.body.textContent ?? "";
     expect(body).toContain("deploy-app");
-    expect(body).toContain("shadowed by claude");
+    expect(body).toContain("Shadowed by claude");
     expect(body).toContain("Root disabled");
     // The headline lie this issue removes: catalogs never defer to a session.
     expect(body).not.toContain("require a live native session");

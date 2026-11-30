@@ -105,7 +105,7 @@ export function ComposerPlusMenu({
               disabled={disabled || (!liveOn && liveStartBlocked)}
               onSelect={run(() => void (liveOn ? stopLiveVoice(tabId) : startLiveVoice(tabId)))}
             >
-              {liveOn ? "stop live voice" : "start live voice"}
+              {liveOn ? "Stop live voice" : "Start live voice"}
             </MenuItem>
           )}
           <MenuSeparator />
@@ -130,7 +130,7 @@ export function ComposerPlusMenu({
           </MenuItem>
           <MenuSeparator />
           <MenuItem glyph={<IconStash />} hint={stashLabel} onSelect={run(onStash)}>
-            {stash === "pick" ? "stashed drafts" : "stash draft"}
+            {stash === "pick" ? "Stashed drafts" : "Stash draft"}
           </MenuItem>
         </Menu>
       )}

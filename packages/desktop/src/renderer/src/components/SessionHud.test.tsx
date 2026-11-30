@@ -374,8 +374,8 @@ describe("wide Session HUD", () => {
     const advisor = document.body.querySelector<HTMLElement>(".gauge-advisor")!;
     expect(advisor).not.toBeNull();
     const readout = [...advisor.querySelectorAll<HTMLElement>("[title]")]
-      .find((el) => el.title.includes("parent advisor context"));
-    expect(readout?.title).toContain("parent advisor context · root/advisor");
+      .find((el) => el.title.includes("Parent advisor context"));
+    expect(readout?.title).toContain("Parent advisor context · root/advisor");
     expect(readout?.title).toContain("session-tree advisor spend $0.2730");
     expect(readout?.title).toContain("session-tree advisor tokens 320,000");
     // Main spend still reads before the advisor cluster (#107).
@@ -417,7 +417,7 @@ describe("wide Session HUD", () => {
     expect(spend().textContent).toContain("$0.7196");
     expect(spend().textContent).toContain("827.4K tok");
     expect(row("Main")?.textContent).toContain("$0.1987");
-    expect(row("subagents (2)")?.textContent).toContain("$0.5209");
+    expect(row("Subagents (2)")?.textContent).toContain("$0.5209");
 
     act(() => useStore.setState({
       rpc: { [TAB]: { ...useStore.getState().rpc[TAB]!, sessionSpend: { ...sessionSpend, available: false, unavailable: "this session is not persisted" } } },
@@ -545,8 +545,8 @@ describe("wide Session HUD", () => {
     expect(spend().textContent).toContain("1.2K tok");
     expect(spend().textContent).toContain("4 premium");
     expect(row("Main")?.textContent).toContain("$0.2000");
-    expect(row("subagents (1)")?.textContent).toContain("$0.1000");
-    expect(row("dispatched (2)")?.textContent).toContain("$0.9000");
+    expect(row("Subagents (1)")?.textContent).toContain("$0.1000");
+    expect(row("Dispatched (2)")?.textContent).toContain("$0.9000");
 
     // Partial coverage when one child is from an older remote (spend: undefined): adds + suffix and tooltip.
     const withPartial = backendState({
@@ -563,7 +563,7 @@ describe("wide Session HUD", () => {
     });
     act(() => useStore.setState({ state: withPartial }));
     expect(chip.textContent).toContain("$0.7000+");
-    const dispatchedRow = row("dispatched (2)");
+    const dispatchedRow = row("Dispatched (2)");
     expect(dispatchedRow?.textContent).toContain("$0.4000+");
     expect(dispatchedRow?.getAttribute("title")).toContain("1 of 2");
 
@@ -596,7 +596,7 @@ describe("wide Session HUD", () => {
     expect(chip.textContent).toContain("$1.1500");
     expect(chip.textContent).toContain("this run");
     expect(spend().textContent).not.toContain("subagents");
-    expect(row("dispatched (2)")?.textContent).toContain("$0.9000");
+    expect(row("Dispatched (2)")?.textContent).toContain("$0.9000");
   });
 
   it("labels the chip's spend as this-run-only and spells out the context word", () => {
@@ -2012,9 +2012,9 @@ describe("SessionHud fast mode chip (issue #677)", () => {
     expect(document.body.querySelector('[role="switch"][aria-label="Fast mode"]')).toBeNull();
     const choices = [...group.querySelectorAll<HTMLButtonElement>("button")];
     expect(choices.map((button) => button.textContent)).toEqual([
-      "off",
-      "priority",
-      "ultrafast",
+      "Off",
+      "Priority",
+      "Ultrafast",
     ]);
     expect(choices[0]!.getAttribute("aria-pressed")).toBe("true");
     await act(async () => choices[2]!.click());

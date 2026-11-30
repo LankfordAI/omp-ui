@@ -31,7 +31,7 @@ function MemoryBankPath({
         {path}
       </span>
       <Chip tone={exists ? undefined : "copper"}>
-        {exists ? "exists" : "not created"}
+        {exists ? "Exists" : "Not created"}
       </Chip>
     </div>
   );
@@ -85,8 +85,8 @@ function MemoryOverviewPanel({
         {overview.hindsightGlobalScope !== null && (
           <Chip mono>
             {overview.hindsightGlobalScope
-              ? "global scope on"
-              : "global scope off"}
+              ? "Global scope on"
+              : "Global scope off"}
           </Chip>
         )}
       </div>

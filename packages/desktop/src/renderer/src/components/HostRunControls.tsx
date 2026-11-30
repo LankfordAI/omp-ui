@@ -73,7 +73,7 @@ export function HostRunControls({ tabId, disabled }: { tabId: string; disabled: 
           className={"rounded " + (blocked ? "cursor-not-allowed opacity-60" : "")}
         >
           <Chip mono tone="signal">
-            {pending === "continue" ? "continue…" : "continue"}
+            {pending === "continue" ? "Continue…" : "Continue"}
           </Chip>
         </button>
       )}
@@ -89,7 +89,7 @@ export function HostRunControls({ tabId, disabled }: { tabId: string; disabled: 
           className={"rounded " + (blocked ? "cursor-not-allowed opacity-60" : "")}
         >
           <Chip mono tone="copper">
-            {pending === "deliver" ? "delivering…" : "deliver queue"}
+            {pending === "deliver" ? "Delivering…" : "Deliver queue"}
           </Chip>
         </button>
       )}

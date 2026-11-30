@@ -827,7 +827,7 @@ export function RunningChip({ streamStallMs }: { streamStallMs: number | undefin
     <Chip tone="copper">Running</Chip>
   ) : (
     <Chip tone="copper" mono title="No model-stream frame (text, thinking, or tool-call arguments) has arrived while the assistant response is open. Local tool execution does not reset this clock.">
-      {`stalled ${formatDuration(streamStallMs)}`}
+      {`Stalled ${formatDuration(streamStallMs)}`}
     </Chip>
   );
 }
@@ -883,7 +883,7 @@ export function ToolCard({
       (item.images ?? []).map((im, n) => ({
         src: `data:${im.mimeType};base64,${im.data}`,
         mimeType: im.mimeType,
-        label: `tool result image ${n + 1}`,
+        label: `Tool result image ${n + 1}`,
         ...(item.imageModel !== undefined ? { model: item.imageModel } : {}),
         ...(im.quality !== undefined ? { quality: im.quality } : {}),
       })),

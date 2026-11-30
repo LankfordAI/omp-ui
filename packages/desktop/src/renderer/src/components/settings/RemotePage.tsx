@@ -18,13 +18,13 @@ import { McpEndpointSection } from "./McpEndpointSection";
 function remoteStatusLine(r: RemoteState): string {
   switch (r.status) {
     case "starting":
-      return "starting…";
+      return "Starting…";
     case "listening":
-      return `listening on ${r.port}`;
+      return `Listening on ${r.port}`;
     case "error":
-      return r.error ?? "the server could not start";
+      return r.error ?? "The server could not start";
     default:
-      return "stopped";
+      return "Stopped";
   }
 }
 
@@ -182,7 +182,7 @@ export function RemotePage() {
               value={remote.bind}
               options={[
                 { value: "localhost", label: "localhost" },
-                { value: "lan", label: "local network" },
+                { value: "lan", label: "Local network" },
               ] as const}
               onChange={(value) => void setRemoteBind(value)}
               optionClassName="tab-label px-2"
@@ -227,7 +227,7 @@ export function RemotePage() {
               variant="ghost"
               onClick={() => setRevealed((v) => !v)}
             >
-              {revealed ? "hide" : "reveal"}
+              {revealed ? "Hide" : "Reveal"}
             </Button>
             <CopyButton text={remote.token} />
             <Button size="xs" onClick={() => void regenerateRemoteToken()}>

@@ -114,7 +114,7 @@ describe("CopyProjectDialog rung refusal affordance (issue #1398)", () => {
     render();
     await act(async () => {});
     const row = document.body.querySelector('[data-machine="inst-a"]')!.closest("li")!;
-    expect(row.textContent).toContain("needs the Manage projects rung on that machine");
+    expect(row.textContent).toContain("Needs the Manage projects rung on that machine");
 
     await act(async () => button("Request access…").click());
     expect(useStore.getState().grantCeremony).toEqual({
@@ -147,7 +147,7 @@ describe("CopyProjectDialog rung refusal affordance (issue #1398)", () => {
     // Two loads: the dialog's first read plus the reload after the ceremony closed.
     expect(backendMock.fleetMachines).toHaveBeenCalledTimes(2);
     const row = document.body.querySelector('[data-machine="inst-a"]')!.closest("li")!;
-    expect(row.textContent).toContain("into /srv/repos");
+    expect(row.textContent).toContain("Into /srv/repos");
   });
 
   it("reads a null-rung member as access unknown, not as a rung refusal", async () => {
@@ -158,8 +158,8 @@ describe("CopyProjectDialog rung refusal affordance (issue #1398)", () => {
     render();
     await act(async () => {});
     const row = document.body.querySelector('[data-machine="inst-a"]')!.closest("li")!;
-    expect(row.textContent).toContain("access unknown");
-    expect(row.textContent).not.toContain("needs the Manage projects rung");
+    expect(row.textContent).toContain("Access unknown");
+    expect(row.textContent).not.toContain("Needs the Manage projects rung");
     expect(row.querySelector("[data-request-access]")).toBeNull();
   });
 });

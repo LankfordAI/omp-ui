@@ -67,8 +67,8 @@ describe("AdvisorRosterView", () => {
     await mount(<AdvisorRosterView tabId="t" instanceId={null} cwd="/p" />);
     const text = document.body.textContent!;
     expect(text).toContain("writer");
-    expect(text).toContain("running");
-    expect(text).toContain("no model");
+    expect(text).toContain("Running");
+    expect(text).toContain("No model");
     expect(text).toContain("p/m");
     expect(text).toContain("Can change files");
     expect(text).toContain("read, write");

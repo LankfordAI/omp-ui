@@ -488,8 +488,8 @@ describe("Settings Updates page (issue #89)", () => {
     seed({});
     useStore.setState({ state: backendState({ appUpdateTrain: "stable" }) });
     await renderSettings();
-    expect(buttonWithText("stable")!.getAttribute("aria-pressed")).toBe("true");
-    click(buttonWithText("nightly")!);
+    expect(buttonWithText("Stable")!.getAttribute("aria-pressed")).toBe("true");
+    click(buttonWithText("Nightly")!);
     expect(backendMock.setAppUpdateTrain).toHaveBeenCalledWith("nightly");
   });
 
@@ -497,7 +497,7 @@ describe("Settings Updates page (issue #89)", () => {
     seed({});
     useStore.setState({ state: backendState({ appUpdateTrain: "nightly" }) });
     await renderSettings();
-    expect(buttonWithText("nightly")!.getAttribute("aria-pressed")).toBe("true");
+    expect(buttonWithText("Nightly")!.getAttribute("aria-pressed")).toBe("true");
   });
 
   it("starts a deb/rpm/flatpak update download from the omp-ui panel", async () => {
@@ -590,7 +590,7 @@ describe("Settings Updates page (issue #89)", () => {
     });
     await renderSettings();
 
-    expect(document.body.textContent).toContain("applying 1.2.0…");
+    expect(document.body.textContent).toContain("Applying 1.2.0…");
     expect(buttonWithText("Restart now")).toBeNull();
     expect(buttonWithText("Install when I quit")).toBeNull();
     expect(buttonWithText("Check now")?.disabled).toBe(true);
@@ -643,22 +643,22 @@ describe("Settings General page plan format (issue #109)", () => {
     seedGeneral("html");
     await renderSettings();
     expect(document.body.textContent).toContain("Plan format");
-    expect(buttonWithText("html")!.getAttribute("aria-pressed")).toBe("true");
-    expect(buttonWithText("markdown")!.getAttribute("aria-pressed")).toBe(
+    expect(buttonWithText("HTML")!.getAttribute("aria-pressed")).toBe("true");
+    expect(buttonWithText("Markdown")!.getAttribute("aria-pressed")).toBe(
       "false",
     );
 
-    click(buttonWithText("markdown")!);
+    click(buttonWithText("Markdown")!);
     expect(backendMock.setPlanFormat).toHaveBeenCalledWith("md");
   });
 
   it("reflects a persisted markdown setting", async () => {
     seedGeneral("md");
     await renderSettings();
-    expect(buttonWithText("markdown")!.getAttribute("aria-pressed")).toBe(
+    expect(buttonWithText("Markdown")!.getAttribute("aria-pressed")).toBe(
       "true",
     );
-    expect(buttonWithText("html")!.getAttribute("aria-pressed")).toBe("false");
+    expect(buttonWithText("HTML")!.getAttribute("aria-pressed")).toBe("false");
   });
 });
 
@@ -689,7 +689,7 @@ describe("Settings General page hibernate idle sessions (issue #246)", () => {
   it("reflects a persisted off setting", async () => {
     seedGeneral(0);
     await renderSettings();
-    expect(buttonWithText("off")!.getAttribute("aria-pressed")).toBe("true");
+    expect(buttonWithText("Off")!.getAttribute("aria-pressed")).toBe("true");
   });
 });
 
@@ -722,7 +722,7 @@ describe("Settings General page stream-stall watchdog (issue #248)", () => {
     // Both this row and "Hibernate idle sessions" offer "off" — scope to the watchdog's group.
     const pressed = [
       ...document.querySelectorAll('[aria-label="Stall watchdog"] [aria-pressed]'),
-    ].find((b) => b.textContent === "off");
+    ].find((b) => b.textContent === "Off");
     expect(pressed?.getAttribute("aria-pressed")).toBe("true");
   });
 });
@@ -2146,11 +2146,11 @@ describe("Settings Memory page (issue #213)", () => {
     expect(document.body.textContent).toContain("/home/a/.omp/memory");
     expect(document.body.textContent).toContain("/home/a/.omp/memory/global/db.sqlite");
     expect(document.body.textContent).toContain("/home/a/.omp/memory/project-abc/db.sqlite");
-    expect(document.body.textContent).toContain("exists");
-    expect(document.body.textContent).toContain("not created");
+    expect(document.body.textContent).toContain("Exists");
+    expect(document.body.textContent).toContain("Not created");
     // mnemopi has its own scoping story; the hindsight global-scope chip stays hidden.
-    expect(document.body.textContent).not.toContain("global scope on");
-    expect(document.body.textContent).not.toContain("global scope off");
+    expect(document.body.textContent).not.toContain("Global scope on");
+    expect(document.body.textContent).not.toContain("Global scope off");
   });
 
   it("surfaces the effective hindsight global scope on the overview (issue #1033)", async () => {
@@ -2164,8 +2164,8 @@ describe("Settings Memory page (issue #213)", () => {
     await renderSettings();
 
     expect(document.body.textContent).toContain("hindsight");
-    expect(document.body.textContent).toContain("global scope on");
-    expect(document.body.textContent).not.toContain("global scope off");
+    expect(document.body.textContent).toContain("Global scope on");
+    expect(document.body.textContent).not.toContain("Global scope off");
   });
 
   it("shows global scope off when hindsight's gate is closed (issue #1033)", async () => {
@@ -2178,8 +2178,8 @@ describe("Settings Memory page (issue #213)", () => {
     });
     await renderSettings();
 
-    expect(document.body.textContent).toContain("global scope off");
-    expect(document.body.textContent).not.toContain("global scope on");
+    expect(document.body.textContent).toContain("Global scope off");
+    expect(document.body.textContent).not.toContain("Global scope on");
   });
 
   it("writes through the existing path, then refreshes settings and overview", async () => {
@@ -2495,7 +2495,7 @@ describe("Settings Providers page subscriptions (issue #368)", () => {
       }),
     ]);
     await renderSettings();
-    expect(document.body.textContent).toContain("stored as openai-codex");
+    expect(document.body.textContent).toContain("Stored as openai-codex");
   });
 
   it("reports what is still authenticated after a sign-out", async () => {
@@ -3298,7 +3298,7 @@ describe("Settings Keyboard page (issue #998)", () => {
       recorder("findInSession").dispatchEvent(new KeyboardEvent("keydown", { key: "g", bubbles: true }));
     });
     expect(row("findInSession").querySelector('[role="alert"]')?.textContent).toContain("cannot be used");
-    expect(recorder("findInSession").textContent).toBe("press a chord…");
+    expect(recorder("findInSession").textContent).toBe("Press a chord…");
     expect(buttonWithText("Save")!.disabled).toBe(true);
   });
 
@@ -3833,7 +3833,7 @@ describe("Settings Appearance page theme wall filters, sort and paging (#1211)",
     useStore.setState({ settingsPage: "appearance", state: backendState({ storedThemes: [videoTheme] }) });
     await renderSettings();
     const card = themeCard("Autumn Ridge (custom)");
-    expect(card.textContent).toContain("video backdrop");
+    expect(card.textContent).toContain("Video backdrop");
     click(
       [...document.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Backdrop"] button')].find(
         (b) => b.textContent === "Animated",
@@ -4467,7 +4467,7 @@ describe("Settings omp page judge role row (issue #669)", () => {
     await renderSettings();
     await openBrowse();
     expect(document.body.textContent).toContain(
-      "could not read omp's judge catalog: omp binary not found",
+      "Could not read omp's judge catalog: omp binary not found",
     );
     await commitText("openrouter/manual-judge");
     expect(backendMock.writeOmpSetting).toHaveBeenCalledWith("modelRoles", {

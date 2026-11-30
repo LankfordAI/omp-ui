@@ -59,16 +59,16 @@ export function ShareSessionDialog({ tabId }: { tabId: string }) {
 
   const redactLine =
     targets.redact === true
-      ? "secrets are redacted before upload (share.redactSecrets: on)"
+      ? "Secrets are redacted before upload (share.redactSecrets: on)"
       : targets.redact === false
-        ? "secrets are NOT redacted (share.redactSecrets: off)"
-        : "secrets are redacted by default";
+        ? "Secrets are NOT redacted (share.redactSecrets: off)"
+        : "Secrets are redacted by default";
   const targetLine =
     targets.store === "gist"
-      ? "upload goes to a secret GitHub gist when gh is authenticated, else the share server"
+      ? "Upload goes to a secret GitHub gist when gh is authenticated, else the share server"
       : targets.store === "blob" && targets.serverUrl !== null
-        ? `upload goes to the share server at ${targets.serverUrl}`
-        : "upload goes to the share server, or a secret GitHub gist when gh is authenticated";
+        ? `Upload goes to the share server at ${targets.serverUrl}`
+        : "Upload goes to the share server, or a secret GitHub gist when gh is authenticated";
 
   return (
     <Modal onClose={cancel} labelledBy={titleId} width="w-[32rem]">

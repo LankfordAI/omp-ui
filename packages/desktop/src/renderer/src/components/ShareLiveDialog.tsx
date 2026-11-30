@@ -68,7 +68,7 @@ export function ShareLiveDialog({ tabId }: { tabId: string }) {
         </h2>
         <p className="mt-0.5 text-xs text-ink-dim">
           {native
-            ? "live sharing needs a terminal tab — omp's /collab lives in the TUI, and native sessions do not expose it."
+            ? "Live sharing needs a terminal tab — omp's /collab lives in the TUI, and native sessions do not expose it."
             : sharing === null
               ? "omp hosts a live room from this terminal; guests watch and steer as it runs."
               : "This session is hosting a live Collab room."}
@@ -84,8 +84,8 @@ export function ShareLiveDialog({ tabId }: { tabId: string }) {
                 label="Access"
                 value={access}
                 options={[
-                  { value: "full", label: "full" },
-                  { value: "view", label: "view-only" },
+                  { value: "full", label: "Full" },
+                  { value: "view", label: "View-only" },
                 ]}
                 onChange={setAccess}
               />
@@ -96,7 +96,7 @@ export function ShareLiveDialog({ tabId }: { tabId: string }) {
           <>
             <div className="flex flex-wrap items-center gap-2 text-xs text-ink-mid">
               <Chip tone={sharing.status === "full" ? "signal" : "copper"}>
-                {sharing.status === "full" ? "full" : "view-only"}
+                {sharing.status === "full" ? "Full" : "View-only"}
               </Chip>
               <Chip mono>
                 {`${sharing.participants} guest(s)`}

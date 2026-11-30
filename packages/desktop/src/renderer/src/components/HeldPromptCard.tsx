@@ -26,17 +26,17 @@ export function HeldPromptCard({ tabId }: { tabId: string }) {
   if (held == null) return null;
   const sent = held.sentAtMs !== null;
   const status = sent
-    ? "sent — waiting for the turn to end"
+    ? "Sent — waiting for the turn to end"
     : held.error !== null
-      ? `not sent: ${held.error}`
+      ? `Not sent: ${held.error}`
       : held.sendAtMs === null
-        ? "hit the usage limit again — waiting for the next reported reset"
+        ? "Hit the usage limit again — waiting for the next reported reset"
         : held.sendAtMs <= now
-          ? "sending…"
-          : `sends ${formatSnoozeUntil(held.sendAtMs, new Date(now))}`;
+          ? "Sending…"
+          : `Sends ${formatSnoozeUntil(held.sendAtMs, new Date(now))}`;
   const attachments = [
-    held.imageCount > 0 ? `images: ${held.imageCount}` : null,
-    held.documentCount > 0 ? `documents: ${held.documentCount}` : null,
+    held.imageCount > 0 ? `Images: ${held.imageCount}` : null,
+    held.documentCount > 0 ? `Documents: ${held.documentCount}` : null,
   ].filter((part) => part !== null);
   return (
     <div data-held-prompt className="animate-rise rounded-md border border-copper-dim/60 bg-raised px-2.5 py-1.5">
@@ -59,7 +59,7 @@ export function HeldPromptCard({ tabId }: { tabId: string }) {
       )}
       {attachments.length > 0 && <p className="mt-0.5 text-xs text-ink-dim">{attachments.join(" · ")}</p>}
       {held.attempts > 0 && !sent && (
-        <p className="mt-0.5 text-xs text-ink-dim">{`re-armed after the limit: ${held.attempts}`}</p>
+        <p className="mt-0.5 text-xs text-ink-dim">{`Re-armed after the limit: ${held.attempts}`}</p>
       )}
     </div>
   );

@@ -444,15 +444,15 @@ describe("BrowserPane browser clock (#642)", () => {
 
 describe("BrowserPane loopback ownership chip (#1023)", () => {
   const chip = (): HTMLElement | null =>
-    [...document.body.querySelectorAll("span")].find((el) => el.textContent?.startsWith("loopback on")) ?? null;
+    [...document.body.querySelectorAll("span")].find((el) => el.textContent?.startsWith("Loopback on")) ?? null;
 
   it("names the owning machine for a loopback page under a joined remote instance", () => {
     seed("joined");
     render();
-    expect(chip()?.textContent).toContain("loopback on box-a");
+    expect(chip()?.textContent).toContain("Loopback on box-a");
     // The banner tells the viewer which machine actually serves the page.
     expect(document.body.textContent).toContain(
-      "this page is served from box-a’s loopback — the pane shows it through that machine",
+      "This page is served from box-a’s loopback — the pane shows it through that machine",
     );
   });
 
@@ -460,13 +460,13 @@ describe("BrowserPane loopback ownership chip (#1023)", () => {
     seed(null);
     render();
     expect(chip()).toBeNull();
-    expect(document.body.textContent).not.toContain("loopback on");
+    expect(document.body.textContent).not.toContain("Loopback on");
   });
 
   it("says nothing when the remote page is not loopback", () => {
     seed("joined", false, "https://example.com/app");
     render();
     expect(chip()).toBeNull();
-    expect(document.body.textContent).not.toContain("loopback on");
+    expect(document.body.textContent).not.toContain("Loopback on");
   });
 });

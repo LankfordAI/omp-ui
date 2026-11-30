@@ -17,9 +17,9 @@ const CYCLE: Record<string, string> = {
 
 /** omp's task statuses (docs/phase-2-rpc-ui.md § State). An unexpected token renders raw. */
 const STATUS_LABEL: Record<string, string> = {
-  pending: "pending",
-  in_progress: "in progress",
-  completed: "completed",
+  pending: "Pending",
+  in_progress: "In progress",
+  completed: "Completed",
 };
 
 function TaskGlyph({ status }: { status: string }) {

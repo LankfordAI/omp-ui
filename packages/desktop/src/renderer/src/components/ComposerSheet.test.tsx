@@ -321,7 +321,7 @@ describe("ComposerSheet", () => {
       },
     }));
     render(true);
-    expect(document.body.textContent).toContain("on — provider declined");
+    expect(document.body.textContent).toContain("On — provider declined");
     const sw = document.querySelector<HTMLButtonElement>(
       `button[role="switch"][aria-label="Fast mode"]`,
     )!;
@@ -387,9 +387,9 @@ describe("ComposerSheet", () => {
     expect(fastSwitches()).toHaveLength(0);
     const choices = [...group.querySelectorAll<HTMLButtonElement>("button")];
     expect(choices.map((button) => button.textContent)).toEqual([
-      "off",
-      "priority",
-      "ultrafast",
+      "Off",
+      "Priority",
+      "Ultrafast",
     ]);
     await act(async () => choices[2]!.click());
     expect(setServiceTier).toHaveBeenCalledWith(TAB, "ultrafast");
@@ -401,10 +401,10 @@ describe("ComposerSheet", () => {
   });
 
   it.each([
-    { serviceTier: null, enabled: true, selected: "priority" },
-    { serviceTier: "priority" as const, enabled: true, selected: "priority" },
-    { serviceTier: "ultrafast" as const, enabled: true, selected: "ultrafast" },
-    { serviceTier: "ultrafast" as const, enabled: false, selected: "off" },
+    { serviceTier: null, enabled: true, selected: "Priority" },
+    { serviceTier: "priority" as const, enabled: true, selected: "Priority" },
+    { serviceTier: "ultrafast" as const, enabled: true, selected: "Ultrafast" },
+    { serviceTier: "ultrafast" as const, enabled: false, selected: "Off" },
   ])("selects $selected for record tier $serviceTier with enabled=$enabled", ({ serviceTier, enabled, selected }) => {
     seedTier(serviceTier, enabled, enabled);
     render(true);
@@ -420,11 +420,11 @@ describe("ComposerSheet", () => {
     render(true);
     const group = document.body.querySelector('[role="group"][aria-label="Fast mode"]')!;
     const choices = [...group.querySelectorAll<HTMLButtonElement>("button")];
-    const ultrafast = choices.find((button) => button.textContent === "ultrafast")!;
+    const ultrafast = choices.find((button) => button.textContent === "Ultrafast")!;
     expect(ultrafast.getAttribute("aria-pressed")).toBe("true");
     expect(ultrafast.dataset.tip).toBe("Fast mode enabled but the provider declined it · click to retry");
-    expect(choices.find((button) => button.textContent === "priority")!.dataset.tip)
-      .toBe("priority serving · click to set this tier");
+    expect(choices.find((button) => button.textContent === "Priority")!.dataset.tip)
+      .toBe("Priority serving · click to set this tier");
     await act(async () => ultrafast.click());
     expect(setServiceTier).toHaveBeenCalledWith(TAB, "ultrafast");
   });

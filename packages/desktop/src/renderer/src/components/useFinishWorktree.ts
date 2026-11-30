@@ -990,12 +990,12 @@ export function useFinishWorktree(tabId: string): FinishController {
     if (mergeBlocked) primaryLabel = null;
     else if (newBranch !== null && newBranch.name.trim() === "") primaryLabel = null;
     else if (returnSession)
-      primaryLabel = (status.alreadyMerged ? "return" : "merge & return");
-    else primaryLabel = status.alreadyMerged ? null : "merge";
+      primaryLabel = (status.alreadyMerged ? "Return" : "Merge & return");
+    else primaryLabel = status.alreadyMerged ? null : "Merge";
   } else {
     if (returnSession)
-      primaryLabel = (renaming ? "rename & return" : "return, keep branch");
-    else primaryLabel = renaming ? "rename" : null;
+      primaryLabel = (renaming ? "Rename & return" : "Return, keep branch");
+    else primaryLabel = renaming ? "Rename" : null;
   }
 
   return {

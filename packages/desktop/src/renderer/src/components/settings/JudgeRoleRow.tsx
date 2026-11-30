@@ -136,7 +136,7 @@ export function JudgeRoleRow({
           )}
           {!load.snapshot.discovered && (
             <p className="text-xs text-ink-faint">
-              {`could not read omp's judge catalog: ${load.snapshot.error ?? ""}`}
+              {`Could not read omp's judge catalog: ${load.snapshot.error ?? ""}`}
             </p>
           )}
         </div>

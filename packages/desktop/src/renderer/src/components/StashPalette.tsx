@@ -56,7 +56,7 @@ export function StashPalette({
   if (drafts.length === 0) {
     return (
       <div data-stash-palette className={cn(shell, "px-3 py-2.5")}>
-        <p className="text-xs text-ink-dim">{`no stashed drafts — ${stashLabel} with a draft stashes it`}</p>
+        <p className="text-xs text-ink-dim">{`No stashed drafts — ${stashLabel} with a draft stashes it`}</p>
       </div>
     );
   }

@@ -7,46 +7,46 @@ import { Button, ChoiceCapsule, Panel, Switch } from "../ui";
 function appStatusLine(u: AppUpdateState): string {
   switch (u.status) {
     case "available":
-      return `${u.latestVersion ?? "a newer release"} available`;
+      return `${u.latestVersion ?? "A newer release"} available`;
     case "downloading":
-      return `downloading ${u.latestVersion ?? ""}…`;
+      return `Downloading ${u.latestVersion ?? ""}…`;
     case "downloaded":
-      return `${u.latestVersion ?? "update"} downloaded` + (u.installOnQuit ? " — installs on quit" : "");
+      return `${u.latestVersion ?? "Update"} downloaded` + (u.installOnQuit ? " — installs on quit" : "");
     case "installing":
-      return `applying ${u.latestVersion ?? "update"}…`;
+      return `Applying ${u.latestVersion ?? "update"}…`;
     case "up-to-date":
-      return "up to date";
+      return "Up to date";
     case "checking":
-      return "checking…";
+      return "Checking…";
     case "disabled":
       return "omp-ui checks disabled in this build — omp binary updates are independent";
     case "error":
-      return u.error?.message ?? "update check failed";
+      return u.error?.message ?? "Update check failed";
     default:
-      return "no check has run yet";
+      return "No check has run yet";
   }
 }
 
 function ompStatusLine(u: OmpUpdateState): string {
   switch (u.status) {
     case "missing":
-      return "not installed";
+      return "Not installed";
     case "available":
       return u.belowMinimum
-        ? `needs omp ${MIN_SUPPORTED_OMP} or later`
-        : `${u.latestVersion ?? "a newer release"} available`;
+        ? `Needs omp ${MIN_SUPPORTED_OMP} or later`
+        : `${u.latestVersion ?? "A newer release"} available`;
     case "downloading":
-      return `installing ${u.latestVersion ?? ""}…`;
+      return `Installing ${u.latestVersion ?? ""}…`;
     case "installed":
-      return `${u.latestVersion ?? "update"} installed — new sessions use it`;
+      return `${u.latestVersion ?? "Update"} installed — new sessions use it`;
     case "up-to-date":
-      return "up to date";
+      return "Up to date";
     case "checking":
-      return "checking…";
+      return "Checking…";
     case "error":
-      return u.error?.message ?? "update check failed";
+      return u.error?.message ?? "Update check failed";
     default:
-      return "no check has run yet";
+      return "No check has run yet";
   }
 }
 
@@ -92,7 +92,7 @@ export function UpdatesPage() {
           <div className="min-w-0">
             <p className="text-sm font-medium text-ink">omp-ui</p>
             <p className="mt-0.5 font-mono text-xs text-ink-mid tabular-nums">
-              {appUpdate.currentVersion ?? "unversioned build"}
+              {appUpdate.currentVersion ?? "Unversioned build"}
             </p>
             <p className="mt-0.5 text-xs text-ink-dim">
               {appStatusLine(appUpdate)}
@@ -176,8 +176,8 @@ export function UpdatesPage() {
             label="Update train"
             value={state?.appUpdateTrain ?? "stable"}
             options={[
-              { value: "stable", label: "stable" },
-              { value: "nightly", label: "nightly" },
+              { value: "stable", label: "Stable" },
+              { value: "nightly", label: "Nightly" },
             ]}
             onChange={(value) => void setAppUpdateTrain(value as UpdateTrain)}
             optionClassName="tab-label px-2"
@@ -209,7 +209,7 @@ export function UpdatesPage() {
           <div className="min-w-0">
             <p className="text-sm font-medium text-ink">omp binary</p>
             <p className="mt-0.5 font-mono text-xs text-ink-mid tabular-nums">
-              {ompUpdate.installedVersion ?? "not installed"}
+              {ompUpdate.installedVersion ?? "Not installed"}
             </p>
             <p className="mt-0.5 text-xs text-ink-dim">
               {ompStatusLine(ompUpdate)}

@@ -88,7 +88,7 @@ describe("ShareLiveDialog", () => {
   it("a view-only choice writes /collab view through the backend", async () => {
     await render();
     const viewOption = [...document.querySelectorAll("button")].find(
-      (b) => b.textContent === "view-only",
+      (b) => b.textContent === "View-only",
     )!;
     await act(async () => viewOption.click());
     const start = [...document.querySelectorAll("button")].find((b) =>

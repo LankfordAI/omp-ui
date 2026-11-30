@@ -80,18 +80,10 @@ export function ComposerActions({
       onClick={() => onSubmit("at-reset")}
       className={layout === "compact" ? "h-11 rounded-lg px-3" : "h-7 shrink-0 rounded-full px-2.5 text-xs"}
     >
-      {`send at reset (${atReset.when})`}
+      {`Send at reset (${atReset.when})`}
     </Button>
   );
-  const label = (verb: "send" | "steer") => {
-    const word =
-      isSlash
-        ? "run"
-        : verb === "send"
-          ? "send"
-          : "steer";
-    return layout === "compact" ? word.charAt(0).toUpperCase() + word.slice(1) : word;
-  };
+  const label = (verb: "send" | "steer") => (isSlash ? "Run" : verb === "send" ? "Send" : "Steer");
 
   // The wrapper owns the halo's 3px ring as real padding, so the ring is
   // inside the layout box and never bumps the card's own padding or the

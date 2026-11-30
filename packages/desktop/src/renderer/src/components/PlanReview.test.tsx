@@ -337,7 +337,7 @@ const newNameInput = (): HTMLInputElement => {
   return input!;
 };
 
-const executeButton = (): HTMLButtonElement => buttonByText("execute in this session");
+const executeButton = (): HTMLButtonElement => buttonByText("Execute in this session");
 const originalMatchMedia = window.matchMedia;
 
 function setCompact(matches: boolean): void {
@@ -477,7 +477,7 @@ describe("PlanReview git branch section (issue #25)", () => {
 
   it("prefills the new-branch name from the plan slug", async () => {
     render();
-    await act(async () => branchOption("new branch").click());
+    await act(async () => branchOption("New branch").click());
     expect(newNameInput().value).toBe("fix-login-race");
   });
 
@@ -499,10 +499,10 @@ describe("PlanReview git branch section (issue #25)", () => {
     try {
       render();
       if (choice === "new") {
-        await act(async () => branchOption("new branch").click());
+        await act(async () => branchOption("New branch").click());
         await typeInto(newNameInput(), expectedBranch);
       } else if (choice === "existing") {
-        await act(async () => branchOption("existing branch").click());
+        await act(async () => branchOption("Existing branch").click());
         await act(async () => buttonByText(expectedBranch).click());
       }
       await act(async () => executeButton().click());
@@ -520,7 +520,7 @@ describe("PlanReview git branch section (issue #25)", () => {
 
   it("creates and switches to a new branch before answering the gate", async () => {
     render();
-    await act(async () => branchOption("new branch").click());
+    await act(async () => branchOption("New branch").click());
     await typeInto(newNameInput(), "feat/x");
     await act(async () => executeButton().click());
 
@@ -541,7 +541,7 @@ describe("PlanReview git branch section (issue #25)", () => {
       new Error("error: pathspec 'feat/x' did not match any file(s) known to git"),
     );
     render();
-    await act(async () => branchOption("new branch").click());
+    await act(async () => branchOption("New branch").click());
     await typeInto(newNameInput(), "feat/x");
     await act(async () => executeButton().click());
 
@@ -565,7 +565,7 @@ describe("PlanReview git branch section (issue #25)", () => {
     });
     render();
 
-    await act(async () => branchOption("existing branch").click());
+    await act(async () => branchOption("Existing branch").click());
     await act(async () => buttonByText("feature/y").click());
     await act(async () => executeButton().click());
 
@@ -573,7 +573,7 @@ describe("PlanReview git branch section (issue #25)", () => {
     expect(backendMock.checkoutBranch).not.toHaveBeenCalled();
     expect(verdictFrame()).toBeUndefined();
 
-    await act(async () => buttonByText("switch anyway").click());
+    await act(async () => buttonByText("Switch anyway").click());
     expect(backendMock.checkoutBranch).toHaveBeenCalledWith("/p", "feature/y", undefined);
     expect(verdictFrame()).toMatchObject({ id: "p1", value: "execute" });
   });
@@ -595,7 +595,7 @@ describe("PlanReview git branch section (issue #25)", () => {
     });
     render();
 
-    await act(async () => branchOption("existing branch").click());
+    await act(async () => branchOption("Existing branch").click());
     await act(async () => buttonByText("feature/y").click());
     await act(async () => executeButton().click());
 
@@ -609,7 +609,7 @@ describe("PlanReview git branch section (issue #25)", () => {
     backendMock.suggestBranchName.mockResolvedValue("feat/model-name");
     render();
     await act(async () => {}); // flush the suggestion's .then
-    await act(async () => branchOption("new branch").click());
+    await act(async () => branchOption("New branch").click());
     expect(newNameInput().value).toBe("feat/model-name");
   });
 
@@ -622,7 +622,7 @@ describe("PlanReview git branch section (issue #25)", () => {
       }),
     );
     render();
-    await act(async () => branchOption("new branch").click());
+    await act(async () => branchOption("New branch").click());
     await typeInto(newNameInput(), "my-branch");
     await act(async () => {
       resolveSuggest("feat/model-name");
@@ -675,14 +675,14 @@ describe("PlanReview worktree execution context (issue #313)", () => {
   it("offers four contexts; picking worktree mints a branch and shows the worktree fields", async () => {
     render();
     for (const label of [
-      "this session",
-      "this session, compacted",
-      "fresh session",
-      "worktree session",
+      "This session",
+      "This session, compacted",
+      "Fresh session",
+      "Worktree session",
     ]) {
       expect(contextRow(label)).toBeDefined();
     }
-    await act(async () => contextRow("worktree session").click());
+    await act(async () => contextRow("Worktree session").click());
 
     const input = document.body.querySelector<HTMLInputElement>("#plan-worktree-branch")!;
     expect(input).not.toBeNull();
@@ -698,7 +698,7 @@ describe("PlanReview worktree execution context (issue #313)", () => {
 
     // Re-picking the active selection keeps the current name (issue #225).
     const chosen = input.value;
-    await act(async () => contextRow("worktree session").click());
+    await act(async () => contextRow("Worktree session").click());
     expect(document.body.querySelector<HTMLInputElement>("#plan-worktree-branch")!.value).toBe(
       chosen,
     );
@@ -725,28 +725,28 @@ describe("PlanReview worktree execution context (issue #313)", () => {
       },
     });
     render();
-    const row = contextRow("worktree session");
+    const row = contextRow("Worktree session");
     expect(row.disabled).toBe(true);
     expect(row.title).toBe("The project isn't a git repo");
     // The other contexts stay offered and enabled.
-    for (const label of ["this session", "fresh session"]) {
+    for (const label of ["This session", "Fresh session"]) {
       expect(contextRow(label).disabled).toBe(false);
     }
-    expect(buttonByText("execute in this session")).toBeDefined();
+    expect(buttonByText("Execute in this session")).toBeDefined();
     expect(document.body.querySelector("#plan-worktree-branch")).toBeNull();
   });
 
   it("keeps execute disabled while the worktree branch name is empty", async () => {
     render();
-    await act(async () => contextRow("worktree session").click());
+    await act(async () => contextRow("Worktree session").click());
     await act(async () => {});
     const input = document.body.querySelector<HTMLInputElement>("#plan-worktree-branch")!;
 
-    expect(buttonByText("execute in worktree session").disabled).toBe(false);
+    expect(buttonByText("Execute in worktree session").disabled).toBe(false);
     await typeInto(input, "");
-    expect(buttonByText("execute in worktree session").disabled).toBe(true);
+    expect(buttonByText("Execute in worktree session").disabled).toBe(true);
     await typeInto(input, "omp-ui/renamed");
-    expect(buttonByText("execute in worktree session").disabled).toBe(false);
+    expect(buttonByText("Execute in worktree session").disabled).toBe(false);
   });
 
   it("executes the worktree context with the staged spec and no checkout", async () => {
@@ -755,12 +755,12 @@ describe("PlanReview worktree execution context (issue #313)", () => {
     useStore.setState({ executePlan: executePlanSpy });
     try {
       render();
-      await act(async () => contextRow("worktree session").click());
+      await act(async () => contextRow("Worktree session").click());
       await act(async () => {});
       const input = document.body.querySelector<HTMLInputElement>("#plan-worktree-branch")!;
       const base = document.body.querySelector<HTMLSelectElement>("#plan-worktree-base")!;
       await act(async () => {
-        buttonByText("execute in worktree session").click();
+        buttonByText("Execute in worktree session").click();
         await Promise.resolve();
       });
 
@@ -785,7 +785,7 @@ describe("PlanReview worktree execution context (issue #313)", () => {
     useStore.setState({ executePlan: executePlanSpy });
     try {
       render();
-      await act(async () => contextRow("worktree session").click());
+      await act(async () => contextRow("Worktree session").click());
       await act(async () => {});
       const base = document.body.querySelector<HTMLSelectElement>("#plan-worktree-base")!;
       act(() => {
@@ -797,7 +797,7 @@ describe("PlanReview worktree execution context (issue #313)", () => {
         "TECH-123",
       );
       await act(async () => {
-        buttonByText("execute in worktree session").click();
+        buttonByText("Execute in worktree session").click();
         await Promise.resolve();
       });
 
@@ -821,7 +821,7 @@ describe("PlanReview worktree execution context (issue #313)", () => {
 
   it("re-mints the worktree branch for a revised proposal", async () => {
     render();
-    await act(async () => contextRow("worktree session").click());
+    await act(async () => contextRow("Worktree session").click());
     await act(async () => {});
     const first = document.body.querySelector<HTMLInputElement>("#plan-worktree-branch")!.value;
 
@@ -844,10 +844,10 @@ describe("PlanReview worktree execution context (issue #313)", () => {
     });
     // A refined-and-reproposed gate returns to the safe visible default.
     expect(document.body.querySelector("#plan-worktree-branch")).toBeNull();
-    expect(buttonByText("execute in this session").disabled).toBe(false);
+    expect(buttonByText("Execute in this session").disabled).toBe(false);
     expect(document.body.textContent).toContain("Git branch");
 
-    await act(async () => contextRow("worktree session").click());
+    await act(async () => contextRow("Worktree session").click());
     const second = document.body.querySelector<HTMLInputElement>("#plan-worktree-branch")!.value;
     expect(second).toBe("fix-login-race");
     expect(first).toBe("fix-login-race");
@@ -889,7 +889,7 @@ describe("PlanReview worktree execution context (issue #313)", () => {
     // refresh) before the worktree context row unlocks.
     await act(async () => {});
     await act(async () => {});
-    await act(async () => contextRow("worktree session").click());
+    await act(async () => contextRow("Worktree session").click());
     await act(async () => {});
     await act(async () => {});
 
@@ -908,7 +908,7 @@ describe("PlanReview worktree execution context (issue #313)", () => {
   it("picking the worktree context from a worktree planning session prefills the planning branch and hides the base (issue #316)", async () => {
     seed({ [TAB]: { path: "/wt/planning", branch: "omp-ui/planning1", base: "main" } });
     render();
-    await act(async () => contextRow("worktree session").click());
+    await act(async () => contextRow("Worktree session").click());
 
     const input = document.body.querySelector<HTMLInputElement>("#plan-worktree-branch")!;
     // Prefilled with the planning branch, not a fresh mint.
@@ -927,10 +927,10 @@ describe("PlanReview worktree execution context (issue #313)", () => {
     try {
       seed({ [TAB]: { path: "/wt/planning", branch: "omp-ui/planning1", base: "main" } });
       render();
-      await act(async () => contextRow("worktree session").click());
+      await act(async () => contextRow("Worktree session").click());
       await act(async () => {});
       await act(async () => {
-        buttonByText("execute in worktree session").click();
+        buttonByText("Execute in worktree session").click();
         await Promise.resolve();
       });
 
@@ -952,7 +952,7 @@ describe("PlanReview worktree execution context (issue #313)", () => {
   it("editing the branch away from the planning branch restores the base select (issue #316)", async () => {
     seed({ [TAB]: { path: "/wt/planning", branch: "omp-ui/planning1", base: "main" } });
     render();
-    await act(async () => contextRow("worktree session").click());
+    await act(async () => contextRow("Worktree session").click());
     const input = document.body.querySelector<HTMLInputElement>("#plan-worktree-branch")!;
     expect(document.body.querySelector("#plan-worktree-base")).toBeNull();
 
@@ -963,9 +963,9 @@ describe("PlanReview worktree execution context (issue #313)", () => {
   });
 
   it.each([
-    ["this session", "existing"],
-    ["this session, compacted", "compacted"],
-    ["fresh session", "fresh"],
+    ["This session", "existing"],
+    ["This session, compacted", "compacted"],
+    ["Fresh session", "fresh"],
   ] as const)(
     "pins %s execution to the planning worktree",
     async (contextLabel, context) => {
@@ -986,7 +986,7 @@ describe("PlanReview worktree execution context (issue #313)", () => {
         expect(document.body.textContent).toContain("omp-ui/planning1");
         expect(document.body.textContent).not.toContain("Git branch");
 
-        await act(async () => buttonByText(`execute in ${contextLabel}`).click());
+        await act(async () => buttonByText(`Execute in ${contextLabel.toLowerCase()}`).click());
         expect(executePlanSpy).toHaveBeenCalledWith(
           TAB,
           context,
@@ -1003,7 +1003,7 @@ describe("PlanReview worktree execution context (issue #313)", () => {
 
   it("a fresh context from a non-worktree planning session keeps the git-branch section (issue #316)", async () => {
     render();
-    await act(async () => contextRow("fresh session").click());
+    await act(async () => contextRow("Fresh session").click());
     // No planning worktree: the project-checkout branch dance still applies.
     expect(document.body.textContent).toContain("Git branch");
   });
@@ -1041,7 +1041,7 @@ describe("PlanReview worktree execution context (issue #313)", () => {
   it("prefills the worktree branch from the resolved model suggestion (Slice 2)", async () => {
     backendMock.suggestBranchName.mockResolvedValue("fix/login-race");
     render();
-    await act(async () => contextRow("worktree session").click());
+    await act(async () => contextRow("Worktree session").click());
     await act(async () => {});
 
     expect(branchInput().value).toBe("fix/login-race");
@@ -1051,7 +1051,7 @@ describe("PlanReview worktree execution context (issue #313)", () => {
   it("updates an untouched slug prefill when the model suggestion arrives late", async () => {
     const { resolveSuggest } = deferredSuggestion();
     render();
-    await act(async () => contextRow("worktree session").click());
+    await act(async () => contextRow("Worktree session").click());
     await act(async () => {});
     expect(branchInput().value).toBe("fix-login-race");
 
@@ -1065,7 +1065,7 @@ describe("PlanReview worktree execution context (issue #313)", () => {
   it("prefills the new base with the plan slug and follows the model after it (issue #422)", async () => {
     const { resolveSuggest } = deferredSuggestion();
     render();
-    await act(async () => contextRow("worktree session").click());
+    await act(async () => contextRow("Worktree session").click());
     await act(async () => {});
 
     // The reveal never waits on the model: the plan's slug is already there.
@@ -1085,7 +1085,7 @@ describe("PlanReview worktree execution context (issue #313)", () => {
   it("prefills a resolved suggestion on reveal of new base", async () => {
     backendMock.suggestBranchName.mockResolvedValue("feat/x");
     render();
-    await act(async () => contextRow("worktree session").click());
+    await act(async () => contextRow("Worktree session").click());
     await act(async () => {});
     expect(branchInput().value).toBe("feat/x");
 
@@ -1096,7 +1096,7 @@ describe("PlanReview worktree execution context (issue #313)", () => {
   it("never overwrites a typed branch or base name with the suggestion (issue #422)", async () => {
     const { resolveSuggest } = deferredSuggestion();
     render();
-    await act(async () => contextRow("worktree session").click());
+    await act(async () => contextRow("Worktree session").click());
     await revealNewBase();
     await typeInto(branchInput(), "omp-ui/mine");
     await typeInto(newBaseInput(), "tech-123");
@@ -1112,7 +1112,7 @@ describe("PlanReview worktree execution context (issue #313)", () => {
   it("keeps a cleared base name cleared instead of refilling the suggestion (issue #422)", async () => {
     backendMock.suggestBranchName.mockResolvedValue("feat/x");
     render();
-    await act(async () => contextRow("worktree session").click());
+    await act(async () => contextRow("Worktree session").click());
     await act(async () => {});
     await revealNewBase();
     expect(newBaseInput().value).toBe("feat/x");
@@ -1122,7 +1122,7 @@ describe("PlanReview worktree execution context (issue #313)", () => {
     // The reveal transition was null → ""; this is "" → "", so it stays put
     // and the empty-name gate blocks execute.
     expect(newBaseInput().value).toBe("");
-    expect(buttonByText("execute in worktree session").disabled).toBe(true);
+    expect(buttonByText("Execute in worktree session").disabled).toBe(true);
   });
 
   it("leaves the planning checkout's branch alone when the suggestion lands (issue #316, #422)", async () => {
@@ -1133,13 +1133,13 @@ describe("PlanReview worktree execution context (issue #313)", () => {
       backendMock.suggestBranchName.mockResolvedValue("fix/login-race");
       seed({ [TAB]: { path: "/wt/planning", branch: "omp-ui/planning1", base: "main" } });
       render();
-      await act(async () => contextRow("worktree session").click());
+      await act(async () => contextRow("Worktree session").click());
       await act(async () => {});
 
       expect(branchInput().value).toBe("omp-ui/planning1");
 
       await act(async () => {
-        buttonByText("execute in worktree session").click();
+        buttonByText("Execute in worktree session").click();
         await Promise.resolve();
       });
       const options = executePlanSpy.mock.calls[0]![2] as {
@@ -1155,7 +1155,7 @@ describe("PlanReview worktree execution context (issue #313)", () => {
   it("falls back to the plan slug when the model declines (issue #422)", async () => {
     backendMock.suggestBranchName.mockResolvedValue(null);
     render();
-    await act(async () => contextRow("worktree session").click());
+    await act(async () => contextRow("Worktree session").click());
     await act(async () => {});
 
     expect(branchInput().value).toBe("fix-login-race");
@@ -1170,11 +1170,11 @@ describe("PlanReview worktree execution context (issue #313)", () => {
     try {
       backendMock.suggestBranchName.mockResolvedValue("fix/login-race");
       render();
-      await act(async () => contextRow("worktree session").click());
+      await act(async () => contextRow("Worktree session").click());
       await act(async () => {});
 
       await act(async () => {
-        buttonByText("execute in worktree session").click();
+        buttonByText("Execute in worktree session").click();
         await Promise.resolve();
       });
 
@@ -1197,7 +1197,7 @@ describe("PlanReview worktree execution context (issue #313)", () => {
     render();
     await act(async () => {});
     expect(document.body.querySelector("#plan-worktree-branch")).not.toBeNull();
-    expect(buttonByText("execute in worktree session")).toBeDefined();
+    expect(buttonByText("Execute in worktree session")).toBeDefined();
 
     // On a non-default feature branch with no occupant, auto keeps "existing".
     act(() => root!.unmount());
@@ -1208,7 +1208,7 @@ describe("PlanReview worktree execution context (issue #313)", () => {
     render();
     await act(async () => {});
     expect(document.body.querySelector("#plan-worktree-branch")).toBeNull();
-    expect(buttonByText("execute in this session")).toBeDefined();
+    expect(buttonByText("Execute in this session")).toBeDefined();
   });
 });
 
@@ -1987,7 +1987,7 @@ describe("PlanReview plan rendering (issue #109)", () => {
     expect(document.body.textContent).toContain("could not be displayed as a document");
     // Named from the stable code through the localized catalog, with its
     // source location and the engine's own detail.
-    expect(document.body.textContent).toContain("the document laid out no visible content");
+    expect(document.body.textContent).toContain("The document laid out no visible content");
     expect(document.body.textContent).toContain("2:7");
     expect(document.body.textContent).toContain("0 painted elements at 800px");
     // The raw plan source is shown as escaped text, and the wording sends
@@ -2164,7 +2164,7 @@ describe("PlanReview compact flow (issue #216)", () => {
     expect(document.body.querySelector('[aria-label="Implementation setup"]')).not.toBeNull();
     expect(document.body.querySelector('[aria-label="Proposed plan"]')).toBeNull();
     expect(verdictFrame()).toBeUndefined();
-    await act(async () => branchOption("new branch").click());
+    await act(async () => branchOption("New branch").click());
     await typeInto(newNameInput(), "feat/mobile-review");
     await act(async () => executeButton().click());
     expect(backendMock.checkoutBranch).toHaveBeenCalledWith("/p", "feat/mobile-review", { create: true });
@@ -2235,7 +2235,7 @@ describe("PlanReview compact flow (issue #216)", () => {
     });
     render();
     await act(async () => buttonByText("Execute…").click());
-    await act(async () => branchOption("existing branch").click());
+    await act(async () => branchOption("Existing branch").click());
     await act(async () => buttonByText("feature/y").click());
     await act(async () => executeButton().click());
     expect(step().dataset.planReviewStep).toBe("setup");
@@ -2248,7 +2248,7 @@ describe("PlanReview compact flow (issue #216)", () => {
     backendMock.checkoutBranch.mockRejectedValueOnce(new Error("checkout rejected"));
     render();
     await act(async () => buttonByText("Execute…").click());
-    await act(async () => branchOption("new branch").click());
+    await act(async () => branchOption("New branch").click());
     await typeInto(newNameInput(), "feat/rejected");
     await act(async () => executeButton().click());
     expect(step().dataset.planReviewStep).toBe("setup");
@@ -2414,7 +2414,7 @@ describe("PlanReview dev/test advisor override (issue #372)", () => {
 
   const executeAnyButton = (): HTMLButtonElement => {
     const found = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (candidate) => candidate.textContent?.startsWith("execute in"),
+      (candidate) => candidate.textContent?.startsWith("Execute in"),
     );
     expect(found).toBeDefined();
     return found!;
@@ -2472,7 +2472,7 @@ describe("PlanReview dev/test advisor override (issue #372)", () => {
     render();
     await act(async () => {
       const row = [...document.body.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find(
-        (candidate) => candidate.textContent?.startsWith("fresh session"),
+        (candidate) => candidate.textContent?.startsWith("Fresh session"),
       )!;
       row.click();
     });
@@ -2498,7 +2498,7 @@ describe("PlanReview dev/test advisor override (issue #372)", () => {
       render();
       await act(async () => {
         const row = [...document.body.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find(
-          (candidate) => candidate.textContent?.startsWith("this session, compacted"),
+          (candidate) => candidate.textContent?.startsWith("This session, compacted"),
         )!;
         row.click();
       });
@@ -2512,7 +2512,7 @@ describe("PlanReview dev/test advisor override (issue #372)", () => {
       spy.mockClear();
       await act(async () => {
         const row = [...document.body.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find(
-          (candidate) => candidate.textContent?.startsWith("worktree session"),
+          (candidate) => candidate.textContent?.startsWith("Worktree session"),
         )!;
         row.click();
       });

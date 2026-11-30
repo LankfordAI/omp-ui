@@ -130,7 +130,7 @@ export function ModelRolesSection({
         catalog.status === "loaded" &&
         !catalog.snapshot.discovered && (
           <p className="mt-1.5 text-xs text-ink-faint">
-            {`model list failed: ${catalog.snapshot.error ?? ""} — the field stays editable`}
+            {`Model list failed: ${catalog.snapshot.error ?? ""} — the field stays editable`}
           </p>
         )}
       {paletteRole !== null && catalog.status === "loaded" && catalog.snapshot.discovered && (

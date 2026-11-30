@@ -105,7 +105,7 @@ export function ArtifactDataSources({ description }: { description: ArtifactDesc
               tone={selected.provenance.trust === "agent-reported" ? "neutral" : "signal"}
               title="Source and collection-method claims are agent-reported, not verified data lineage. Host-recorded time and session identity do not verify those claims."
             >
-              {selected.provenance.trust === "agent-reported" ? "agent-reported" : "user-entered"}
+              {selected.provenance.trust === "agent-reported" ? "Agent-reported" : "User-entered"}
             </Chip>
           </div>
           <dl className="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 break-words">

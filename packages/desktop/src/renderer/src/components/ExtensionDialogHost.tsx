@@ -583,7 +583,7 @@ export function ExtensionDialogHost({
             <div className="flex items-center justify-between pt-2">
               <span className="text-xs text-ink-faint">Answers are final once sent · Esc back</span>
               <Button variant="outline" size="xs" onClick={() => dispatch({ type: "review", page: null })}>
-                {`back to question ${series.current}`}
+                {`Back to question ${series.current}`}
               </Button>
             </div>
           </div>

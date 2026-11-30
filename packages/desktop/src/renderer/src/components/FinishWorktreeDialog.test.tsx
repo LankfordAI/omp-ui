@@ -531,7 +531,7 @@ describe("FinishWorktreeDialog", () => {
     // Returning would fail in main, so the primary drops it: merge only.
     const primary = primaryButton();
     expect(primary.disabled).toBe(false);
-    expect(primary.textContent).toBe("merge");
+    expect(primary.textContent).toBe("Merge");
   });
 
   it("blocks the merge and names the overlapping files when the project checkout is dirty on them (issue #1050)", async () => {
@@ -554,7 +554,7 @@ describe("FinishWorktreeDialog", () => {
     expect(keepRadio().checked).toBe(true);
     const primary = primaryButton();
     expect(primary.disabled).toBe(false);
-    expect(primary.textContent).toBe("return, keep branch");
+    expect(primary.textContent).toBe("Return, keep branch");
 
     // The merge radio keeps its explanation as a tooltip.
     const row = merge.closest("label") as HTMLLabelElement;
@@ -570,7 +570,7 @@ describe("FinishWorktreeDialog", () => {
     await clickInput(keepRadio());
     const primary = primaryButton();
     expect(primary.disabled).toBe(false);
-    expect(primary.textContent).toBe("return, keep branch");
+    expect(primary.textContent).toBe("Return, keep branch");
   });
   it("never blocks a scratch merge on the project checkout's dirty overlap (issue #1050)", async () => {
     // The status read in new-branch mode describes the START point: main,
@@ -594,11 +594,11 @@ describe("FinishWorktreeDialog", () => {
     expect(merge.disabled).toBe(false);
     await clickInput(merge);
     expect(document.body.textContent).not.toContain(
-      "the project checkout has uncommitted changes to files this merge would overwrite",
+      "The project checkout has uncommitted changes to files this merge would overwrite",
     );
     const primary = primaryButton();
     expect(primary.disabled).toBe(false);
-    expect(primary.textContent).toBe("merge & return");
+    expect(primary.textContent).toBe("Merge & return");
   });
 
   it("presents an unreadable destination working tree as unknown, not certified clean (issue #1050)", async () => {
@@ -664,7 +664,7 @@ describe("FinishWorktreeDialog", () => {
     useStore.setState({ rpc: { [TAB]: rpcTabState() } });
 
     expect(document.body.textContent).toContain("src/a.ts");
-    const sync = buttonByText("sync main into the worktree");
+    const sync = buttonByText("Sync main into the worktree");
     expect(sync).toBeDefined();
 
     act(() => sync!.click());
@@ -696,7 +696,7 @@ describe("FinishWorktreeDialog", () => {
     useStore.setState({ rpc: { [TAB]: rpcTabState() } });
 
     expect(backendMock.listDiscardedChanges).toHaveBeenCalledWith(TAB);
-    expect(document.body.textContent).toContain("discarded changes omp saved (1)");
+    expect(document.body.textContent).toContain("Discarded changes omp saved (1)");
     expect(document.body.textContent).toContain(`git reset --hard on ${BRANCH}`);
     backendMock.getMergeBackStatus.mockResolvedValue(statusFixture({ worktreeDirty: true }));
     const statusReads = backendMock.getMergeBackStatus.mock.calls.length;
@@ -710,7 +710,7 @@ describe("FinishWorktreeDialog", () => {
     // The checkout is dirty again: the status re-read drops the return, and the list empties.
     expect(backendMock.getMergeBackStatus.mock.calls.length).toBeGreaterThan(statusReads);
     expect(returnCheckbox().disabled).toBe(true);
-    expect(document.body.textContent).not.toContain("discarded changes omp saved");
+    expect(document.body.textContent).not.toContain("Discarded changes omp saved");
     const notice = useStore.getState().rpc[TAB]!.items.find((item) => item.kind === "notice");
     expect(notice!.text).toContain("restored the changes omp saved as 05c606e into /wt/x");
   });
@@ -1032,7 +1032,7 @@ describe("FinishWorktreeDialog", () => {
           "This starts the merge of p/deadbeef into main in the project checkout.",
         );
         // The preview row keeps its sync affordance unchanged.
-        expect(buttonByText("sync main into the worktree")).toBeDefined();
+        expect(buttonByText("Sync main into the worktree")).toBeDefined();
 
         act(() => action.click());
         await act(async () => { await flushMicrotasks(); });
@@ -1141,13 +1141,13 @@ describe("FinishWorktreeDialog", () => {
       renameTo: string | null;
       expected: string | null;
     }> = [
-      { name: "merge + return", outcome: "merge", returnSession: true, alreadyMerged: false, renameTo: null, expected: "merge & return" },
-      { name: "merge + return, already in", outcome: "merge", returnSession: true, alreadyMerged: true, renameTo: null, expected: "return" },
-      { name: "merge + stay", outcome: "merge", returnSession: false, alreadyMerged: false, renameTo: null, expected: "merge" },
+      { name: "merge + return", outcome: "merge", returnSession: true, alreadyMerged: false, renameTo: null, expected: "Merge & return" },
+      { name: "merge + return, already in", outcome: "merge", returnSession: true, alreadyMerged: true, renameTo: null, expected: "Return" },
+      { name: "merge + stay", outcome: "merge", returnSession: false, alreadyMerged: false, renameTo: null, expected: "Merge" },
       { name: "merge + stay, already in", outcome: "merge", returnSession: false, alreadyMerged: true, renameTo: null, expected: null },
-      { name: "keep + return + rename", outcome: "keep", returnSession: true, alreadyMerged: false, renameTo: "feature/renamed", expected: "rename & return" },
-      { name: "keep + return", outcome: "keep", returnSession: true, alreadyMerged: false, renameTo: null, expected: "return, keep branch" },
-      { name: "keep + stay + rename", outcome: "keep", returnSession: false, alreadyMerged: false, renameTo: "feature/renamed", expected: "rename" },
+      { name: "keep + return + rename", outcome: "keep", returnSession: true, alreadyMerged: false, renameTo: "feature/renamed", expected: "Rename & return" },
+      { name: "keep + return", outcome: "keep", returnSession: true, alreadyMerged: false, renameTo: null, expected: "Return, keep branch" },
+      { name: "keep + stay + rename", outcome: "keep", returnSession: false, alreadyMerged: false, renameTo: "feature/renamed", expected: "Rename" },
       { name: "keep + stay", outcome: "keep", returnSession: false, alreadyMerged: false, renameTo: null, expected: null },
     ];
 
@@ -1272,7 +1272,7 @@ describe("FinishWorktreeDialog", () => {
       });
 
       expect(backendMock.pushBranch).toHaveBeenCalledWith("/p", "main");
-      expect(document.body.textContent).toContain("pushed 2 commits to origin/main");
+      expect(document.body.textContent).toContain("Pushed 2 commits to origin/main");
       // The destination is the repo's own default branch: a pull request would
       // compare main against itself.
       expect(buttonByText("Open pull request")).toBeUndefined();
@@ -1308,7 +1308,7 @@ describe("FinishWorktreeDialog", () => {
         await flushMicrotasks();
       });
       expect(backendMock.pushBranch).toHaveBeenCalledWith("/p", "feature/x");
-      expect(document.body.textContent).toContain("pushed 2 commits to origin/feature/x");
+      expect(document.body.textContent).toContain("Pushed 2 commits to origin/feature/x");
 
       act(() => buttonByText("Open pull request")!.click());
       await act(async () => {
@@ -1323,7 +1323,7 @@ describe("FinishWorktreeDialog", () => {
       // The handoff is evidenced: the button is replaced by a quiet line.
       expect(buttonByText("Open pull request")).toBeUndefined();
       expect(document.body.textContent).toContain(
-        "compare page for feature/x opened in your browser",
+        "Compare page for feature/x opened in your browser",
       );
       opened.mockRestore();
     });
@@ -1366,7 +1366,7 @@ describe("FinishWorktreeDialog", () => {
         await flushMicrotasks();
       });
       expect(document.body.textContent).toContain(
-        "compare page for feature/x opened in your browser",
+        "Compare page for feature/x opened in your browser",
       );
       expect(document.body.textContent).not.toContain(
         "Cannot build a pull-request URL for this remote",
@@ -1428,7 +1428,7 @@ describe("FinishWorktreeDialog", () => {
 
       // Publishing is the same `git push`, first-time and with `-u`.
       expect(backendMock.pushBranch).toHaveBeenCalledWith("/p", "main");
-      expect(document.body.textContent).toContain("published main to origin");
+      expect(document.body.textContent).toContain("Published main to origin");
     });
 
     it("offers nothing to share once the remote already has the destination", async () => {
@@ -1487,7 +1487,7 @@ describe("FinishWorktreeDialog", () => {
 
       act(() => pushRow()!.click());
       expect(document.body.textContent).toContain(
-        "session “Finish me” is mid-turn — the branch is shared as it stands",
+        "Session “Finish me” is mid-turn — the branch is shared as it stands",
       );
       expect(backendMock.pushBranch).not.toHaveBeenCalled();
 
@@ -1910,7 +1910,7 @@ describe("FinishWorktreeDialog", () => {
       await typeInto(newBranchNameInput(), "release/next");
 
       expect(document.body.textContent).toContain(
-        "session “Busy” is mid-turn — returning would move its checkout to release/next, so the checkout is left alone",
+        "Session “Busy” is mid-turn — returning would move its checkout to release/next, so the checkout is left alone",
       );
       act(() => primaryButton().click());
       await act(async () => {
@@ -2012,7 +2012,7 @@ describe("FinishWorktreeDialog", () => {
 
       const primary = primaryButton();
       expect(primary.disabled).toBe(false);
-      expect(primary.textContent).toBe("return");
+      expect(primary.textContent).toBe("Return");
 
       act(() => primary.click());
       await act(async () => {
@@ -2045,7 +2045,7 @@ describe("FinishWorktreeDialog", () => {
       expect(mergeRadio().disabled).toBe(false);
       expect(mergeRadio().checked).toBe(true);
       expect(document.body.textContent).not.toContain("checked out in another worktree");
-      expect(primaryButton().textContent).toBe("return");
+      expect(primaryButton().textContent).toBe("Return");
 
       act(() => primaryButton().click());
       await act(async () => {

@@ -719,7 +719,7 @@ describe("desktop InspectorRail", () => {
     expect(button(GROUP_LABEL("review"))?.title).toBe(`${GROUP_LABEL("review")} (1)`);
     openPane("plans");
     expect(memberTab("plans")?.title).toBe(`${paneLabel("plans")} (1)`);
-    expect(document.body.textContent).toContain("interrupted");
+    expect(document.body.textContent).toContain("Interrupted");
     const represent = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
       (b) => b.textContent === "Re-present",
     );
@@ -809,7 +809,7 @@ describe("desktop InspectorRail", () => {
     expect(document.body.querySelector("h3")?.textContent).toBe(`Phase ${1}`);
     const titles = [...document.body.querySelectorAll("[title]")].map((el) => (el as HTMLElement).title);
     expect(titles).toContain(`${0} of ${1} complete`);
-    expect(titles).toContain(`${"pending"} — click to advance`);
+    expect(titles).toContain(`${"Pending"} — click to advance`);
   });
 
   it("visibly labels the session subagent-model control (#563)", () => {
@@ -1179,12 +1179,12 @@ describe("desktop InspectorRail", () => {
     await act(async () => {});
     expect(document.body.textContent).toContain("2 file(s)");
     const toggle = () =>
-      [...document.body.querySelectorAll("button")].find((b) => /^(expand|collapse) all$/.test(b.textContent ?? ""))!;
+      [...document.body.querySelectorAll("button")].find((b) => /^(Expand|Collapse) all$/.test(b.textContent ?? ""))!;
     const expanded = () =>
       [...document.body.querySelectorAll("button[aria-expanded]")].map((b) => b.getAttribute("aria-expanded"));
     act(() => toggle().click());
     expect(expanded()).toEqual(["true", "true"]);
-    expect(toggle().textContent).toBe("collapse all");
+    expect(toggle().textContent).toBe("Collapse all");
     act(() => toggle().click());
     expect(expanded()).toEqual(["false", "false"]);
   });
@@ -1848,8 +1848,8 @@ describe("Side questions pane (issue #775)", () => {
     renderRail();
     openPane("side questions");
     expect(document.body.textContent).toContain("why is the sky blue?");
-    expect(document.body.textContent).toContain("answered");
-    expect(document.body.textContent).toContain("error");
+    expect(document.body.textContent).toContain("Answered");
+    expect(document.body.textContent).toContain("Error");
     expect(document.body.textContent).not.toContain("Rayleigh scattering");
     const row = [...document.body.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find((b) =>
       b.textContent?.includes("why is the sky blue?"),

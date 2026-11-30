@@ -81,7 +81,7 @@ describe("LiveVoiceControl (issue #778)", () => {
   it("active renders the phase and a click on it stops", () => {
     seed({ phase: "listening", levels: null, turns: [], ended: false, error: null, connectionId: null });
     const host = render();
-    expect(host.textContent).toContain("listening");
+    expect(host.textContent).toContain("Listening");
     act(() => button("Stop live voice")!.click());
     expect(stopLiveVoice).toHaveBeenCalledWith(TAB);
     expect(startLiveVoice).not.toHaveBeenCalled();
@@ -119,7 +119,7 @@ describe("LiveVoiceControl (issue #778)", () => {
   it("a muted, quiet, idle call renders hold R to talk", () => {
     seed({ phase: "muted", levels: { input: 0, output: 0 }, turns: [], ended: false, error: null, connectionId: null });
     const host = render();
-    expect(host.textContent).toContain("hold R to talk");
+    expect(host.textContent).toContain("Hold R to talk");
   });
 
   it("keeps accessible stop and talk controls available across level updates", () => {
@@ -151,7 +151,7 @@ describe("LiveVoiceControl (issue #778)", () => {
   it("the sheet row renders a switch labelled by state", () => {
     seed({ phase: "working", levels: null, turns: [], ended: false, error: null, connectionId: null });
     const host = render("sheet");
-    expect(host.textContent).toContain("working");
+    expect(host.textContent).toContain("Working");
     const switchButton = [...document.querySelectorAll("button")].find(
       (b) => b.getAttribute("role") === "switch" || b.textContent === "",
     );

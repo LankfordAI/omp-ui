@@ -289,7 +289,7 @@ function ProviderSignInRow({
                 <p className="break-words font-mono text-xs text-ink-faint">{c.detail}</p>
                 {c.provider !== row.providerId && (
                   <p className="break-words font-mono text-xs text-ink-faint">
-                    {`stored as ${c.provider}`}
+                    {`Stored as ${c.provider}`}
                   </p>
                 )}
               </div>

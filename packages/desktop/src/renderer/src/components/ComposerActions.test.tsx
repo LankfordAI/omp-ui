@@ -55,7 +55,7 @@ describe("ComposerActions desktop", () => {
     mount({ layout: "desktop" });
     const all = buttons();
     expect(all).toHaveLength(1);
-    expect(all[0]!.textContent).toBe("send");
+    expect(all[0]!.textContent).toBe("Send");
     click(all[0]!);
     expect(onSubmit).toHaveBeenCalledWith("prompt");
     expect(onAbort).not.toHaveBeenCalled();
@@ -64,7 +64,7 @@ describe("ComposerActions desktop", () => {
   it("idle: a slash draft reads run with the command title", () => {
     mount({ layout: "desktop", isSlash: true });
     const button = buttons()[0]!;
-    expect(button.textContent).toBe("run");
+    expect(button.textContent).toBe("Run");
     expect(button.dataset.tip).toBe("Run this command (enter)");
   });
 
@@ -77,7 +77,7 @@ describe("ComposerActions desktop", () => {
     mount({ layout: "desktop", running: true });
     const [steer, chevron, abort] = buttons();
     expect(buttons()).toHaveLength(3);
-    expect(steer!.textContent).toBe("steer");
+    expect(steer!.textContent).toBe("Steer");
     expect(chevron!.getAttribute("aria-haspopup")).toBe("menu");
     expect(chevron!.getAttribute("aria-expanded")).toBe("false");
     expect(abort!.dataset.tip).toBe("Stop the turn — queued messages return to the draft (esc)");
@@ -124,7 +124,7 @@ describe("ComposerActions desktop", () => {
 
   it("running: a slash draft renames steer to run", () => {
     mount({ layout: "desktop", running: true, isSlash: true });
-    expect(buttons()[0]!.textContent).toBe("run");
+    expect(buttons()[0]!.textContent).toBe("Run");
   });
 
   it("running: canSend false disables steer and its menu but not abort", () => {
@@ -272,7 +272,7 @@ describe("ComposerActions skip & send (issue #1234)", () => {
 
   it("idle without an ask: the plain send control is untouched", () => {
     mount({ layout: "desktop" });
-    expect(buttons()[0]!.textContent).toBe("send");
+    expect(buttons()[0]!.textContent).toBe("Send");
   });
 
   it("running keeps the steer cluster: a skip never dresses up a running send", () => {

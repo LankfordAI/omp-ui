@@ -270,14 +270,14 @@ describe("WorktreeChip (issue #260)", () => {
   it("renders the cut-from line verbatim for a ref base", async () => {
     render();
     await openPopover();
-    expect(menu()!.textContent).toContain("cut from main");
+    expect(menu()!.textContent).toContain("Cut from main");
   });
 
   it("shortens a 40-hex commit base in the cut-from line", async () => {
     render({ base: "a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0" });
     await openPopover();
-    expect(menu()!.textContent).toContain("cut from a1b2c3d4");
-    expect(menu()!.textContent).not.toContain("cut from a1b2c3d4e");
+    expect(menu()!.textContent).toContain("Cut from a1b2c3d4");
+    expect(menu()!.textContent).not.toContain("Cut from a1b2c3d4e");
   });
 
   it("omits the cut-from line for a null base (pre-field record)", async () => {
@@ -313,7 +313,7 @@ describe("WorktreeChip (issue #260)", () => {
     const popover = menu()!;
     expect(popover.textContent).toContain("omp/feature");
     expect(popover.textContent).toContain(worktree.path);
-    expect(popover.textContent).toContain("cut from main");
+    expect(popover.textContent).toContain("Cut from main");
     expect(
       [...popover.querySelectorAll<HTMLButtonElement>("button")].filter((el) => el.textContent === "Copy"),
     ).toHaveLength(2);

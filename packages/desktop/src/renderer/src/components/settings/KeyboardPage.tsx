@@ -151,8 +151,8 @@ export function KeyboardPage() {
                 >
                   {live
                     ? kind === "hold"
-                      ? "press a key…"
-                      : "press a chord…"
+                      ? "Press a key…"
+                      : "Press a chord…"
                     : formatHotkey(chord)}
                 </button>
                 <Button

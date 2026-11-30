@@ -35,7 +35,7 @@ export function OmpUpdateCard() {
             : `omp ${version} available`}
         </p>
         <p className="mt-0.5 text-xs text-ink-dim">
-          {`installed: ${installedVersion ?? ""}`}
+          {`Installed: ${installedVersion ?? ""}`}
         </p>
         <p className="mt-0.5 text-xs text-ink-dim">
           {belowMinimum ? "Some features are disabled until it's upgraded" : "New sessions will use it — running sessions keep their version"}

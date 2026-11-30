@@ -6,12 +6,12 @@ import { deltaLabel, type ExperimentState } from "./experiment-state";
 import { MetricSparkline } from "./MetricSparkline";
 
 const STATE_LABEL: Record<ExperimentState, string> = {
-  running: "running",
-  "awaiting-log": "awaiting log",
-  on: "on",
-  off: "off",
-  dormant: "dormant",
-  closed: "closed",
+  running: "Running",
+  "awaiting-log": "Awaiting log",
+  on: "On",
+  off: "Off",
+  dormant: "Dormant",
+  closed: "Closed",
 };
 
 // Signal is reserved for liveness (ADR-0004): only a mode-on session earns it;

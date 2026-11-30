@@ -203,7 +203,7 @@ function ModelRecoveryPicker({ tabId, failedModel }: { tabId: string; failedMode
       )}
       {open && catalog !== null && !catalog.discovered && (
         <p className="self-center whitespace-pre-wrap text-xs text-rose">
-          {`the model probe failed: ${catalog.error ?? ""}`}
+          {`The model probe failed: ${catalog.error ?? ""}`}
         </p>
       )}
       {open && catalog !== null && catalog.discovered && (
@@ -743,7 +743,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                 payload is the numeric exit code, real data. */}
             {!hibernated && (
               <Chip tone="rose" mono title={`Process exit code ${exitCode}`}>
-                {`exit ${exitCode}`}
+                {`Exit ${exitCode}`}
               </Chip>
             )}
             {hibernated && (

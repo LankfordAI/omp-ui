@@ -171,7 +171,7 @@ describe("PlanCard html plan documents (issues #285, #312)", () => {
       expect(document.body.textContent).toContain("could not be displayed as a document");
       // The finding is named from its stable code through the localized
       // catalog, with its source location and engine detail.
-      expect(document.body.textContent).toContain("no visible content after preparation");
+      expect(document.body.textContent).toContain("No visible content after preparation");
       expect(document.body.textContent).toContain("2:7");
       expect(document.body.textContent).toContain("0 painted elements at 800px");
       // Settled history gets no rewrite instruction: nothing here can send the

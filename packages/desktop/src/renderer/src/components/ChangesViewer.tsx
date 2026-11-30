@@ -128,7 +128,7 @@ function ChangesViewer({
                 )
               }
             >
-              {allOpen ? "collapse all" : "expand all"}
+              {allOpen ? "Collapse all" : "Expand all"}
             </Button>
           )}
         </span>

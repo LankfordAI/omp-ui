@@ -210,8 +210,8 @@ export function AdvisorControl({
                 gated
                   ? `${"Dev/test advisor override"}: ${effective}`
                   : effective === null
-                    ? "no advisor model configured — omp falls back to its `slow` model chain"
-                    : `advisor model: ${effective}${inherited
+                    ? "No advisor model configured — omp falls back to its `slow` model chain"
+                    : `Advisor model: ${effective}${inherited
                           ? " (from omp config)"
                           : " (pinned to this session)"} · click to change`
               }
@@ -227,7 +227,7 @@ export function AdvisorControl({
             >
               <span className="min-w-0 truncate">
                 {effective === null
-                  ? "pick model"
+                  ? "Pick model"
                   : effectiveModel?.name || effectiveModel?.id || shortModelLabel(effective)}
               </span>
             </button>
@@ -269,7 +269,7 @@ export function AdvisorControl({
                     density === "touch" && "px-3",
                   )}
                 >
-                  {effectiveLevel ?? "think —"}
+                  {effectiveLevel ?? "Think —"}
                 </button>
                 {levelMenu && (
                   <div className={cn(

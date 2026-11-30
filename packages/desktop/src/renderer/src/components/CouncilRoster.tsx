@@ -464,7 +464,7 @@ export function CouncilRosterEditor({ scopeCwd, instanceId }: { scopeCwd: string
       )}
       {pickTarget !== null && instanceId === null && catalog.status === "loaded" && !catalog.snapshot.discovered && (
         <p className="text-ink-faint">
-          {`model list failed: ${catalog.snapshot.error ?? ""} — the field stays editable`}
+          {`Model list failed: ${catalog.snapshot.error ?? ""} — the field stays editable`}
         </p>
       )}
       {pickTarget !== null && paletteModels !== null && (

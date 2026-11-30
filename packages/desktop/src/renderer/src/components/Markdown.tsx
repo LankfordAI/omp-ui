@@ -189,7 +189,7 @@ export function OpenExternalLink({ href, children }: { href: string; children: R
             role="status"
             className="ml-2 rounded border border-line bg-overlay px-1.5 py-0.5 text-[0.8em] text-ink-mid"
           >
-            {`this address only resolves on ${machine} — open it there, or use the session’s browser pane`}
+            {`This address only resolves on ${machine} — open it there, or use the session’s browser pane`}
           </span>
         )}
         {menu}
@@ -753,10 +753,10 @@ const CodeBlock = memo(function CodeBlock({
           (isDiagram && svg !== null) || (isSvg && imgSrc !== null)
             ? {
                 label: asDiagram || asImage
-                  ? "source"
+                  ? "Source"
                   : isSvg
-                    ? "image"
-                    : "diagram",
+                    ? "Image"
+                    : "Diagram",
                 onClick: () => setShowSource((s) => !s),
               }
             : undefined
@@ -829,7 +829,7 @@ function HtmlPlanBlock({ text }: { text: string }) {
         label="html"
         text={text}
         toggle={{
-          label: showSource ? "document" : "source",
+          label: showSource ? "Document" : "Source",
           onClick: () => setShowSource((s) => !s),
         }}
       />

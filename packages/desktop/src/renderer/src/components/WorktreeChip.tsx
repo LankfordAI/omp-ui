@@ -131,7 +131,7 @@ export function WorktreeChip({
               </div>
               {worktree.base !== null && (
                 <p className="px-2.5 pb-1.5 text-xs text-ink-faint" title={worktree.base}>
-                  {`cut from ${shortBase(worktree.base)}`}
+                  {`Cut from ${shortBase(worktree.base)}`}
                 </p>
               )}
               <MenuSeparator />

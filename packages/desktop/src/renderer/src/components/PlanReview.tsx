@@ -72,10 +72,10 @@ const CONTEXTS: ReadonlyArray<{
   label: string;
   hint: string;
 }> = [
-  { id: "existing", label: "this session", hint: "implement in the same chat" },
-  { id: "compacted", label: "this session, compacted", hint: "compact context, then implement here" },
-  { id: "fresh", label: "fresh session", hint: "a new chat seeded with the plan" },
-  { id: "worktree", label: "worktree session", hint: "a new chat in a dedicated checkout and branch" },
+  { id: "existing", label: "This session", hint: "Implement in the same chat" },
+  { id: "compacted", label: "This session, compacted", hint: "Compact context, then implement here" },
+  { id: "fresh", label: "Fresh session", hint: "A new chat seeded with the plan" },
+  { id: "worktree", label: "Worktree session", hint: "A new chat in a dedicated checkout and branch" },
 ];
 
 /** Stable empty array so the selector doesn't resubscribe on every store tick. */
@@ -164,7 +164,7 @@ function ExecutePlanButton({
       disabled={disabled}
       onClick={onExecute}
     >
-      {checkingOut ? "switching branch…" : `execute in ${contextLabel}`}
+      {checkingOut ? "Switching branch…" : `Execute in ${contextLabel.toLowerCase()}`}
     </Button>
   );
 }
@@ -958,9 +958,9 @@ export function PlanReview({
                         <span className="block text-xs font-medium text-ink">{option.label}</span>
                         <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
                           {option.id === "fresh" && sourceWorktree !== null
-                            ? "a new chat seeded with the plan, in this session's worktree"
+                            ? "A new chat seeded with the plan, in this session's worktree"
                             : option.id === "worktree" && sourceWorktree !== null
-                              ? "this session's worktree, or a new checkout and branch"
+                              ? "This session's worktree, or a new checkout and branch"
                               : option.hint}
                         </span>
                       </span>
@@ -1009,7 +1009,7 @@ export function PlanReview({
                       onClick={() => setLevelMenu((m) => (m === "main" ? null : "main"))}
                       className="mt-1 flex w-full items-center justify-between gap-2 rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink hover:border-line-strong"
                     >
-                      {stagedThinking ?? "think —"}
+                      {stagedThinking ?? "Think —"}
                     </button>
                     {levelMenu === "main" && (
                       <div className="animate-rise edge-lit absolute left-0 top-full z-20 mt-1 flex w-32 flex-col rounded-md border border-line-strong bg-overlay p-1">
@@ -1131,7 +1131,7 @@ export function PlanReview({
                       onClick={() => setLevelMenu((m) => (m === "advisor" ? null : "advisor"))}
                       className="mt-1 flex w-full items-center justify-between gap-2 rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink hover:border-line-strong"
                     >
-                      {advisorSplit?.level ?? "think —"}
+                      {advisorSplit?.level ?? "Think —"}
                     </button>
                     {levelMenu === "advisor" && (
                       <div className="animate-rise edge-lit absolute left-0 top-full z-20 mt-1 flex w-32 flex-col rounded-md border border-line-strong bg-overlay p-1">

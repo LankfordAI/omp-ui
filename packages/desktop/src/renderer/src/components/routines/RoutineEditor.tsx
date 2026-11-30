@@ -1733,7 +1733,7 @@ export function RoutineEditor({
                           data-hook-test-output
                           className="max-h-40 overflow-auto rounded-lg border border-line bg-raised px-2.5 py-2 font-mono text-[11px] leading-relaxed text-ink-mid"
                         >
-                          {`exit: ${testResult.result.kind} (${testResult.result.exitCode ?? "—"})`}
+                          {`Exit: ${testResult.result.kind} (${testResult.result.exitCode ?? "—"})`}
                           {testResult.result.stdout !== "" ? `\n${testResult.result.stdout}` : ""}
                           {testResult.result.stderr !== "" ? `\n[stderr]\n${testResult.result.stderr}` : ""}
                         </pre>

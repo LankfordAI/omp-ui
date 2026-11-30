@@ -145,19 +145,19 @@ function Row({
   const sessionSwitchTitle = onSessionOverride === undefined
     ? undefined
     : entry.state === "disabled" && sessionOverride !== true
-      ? "session-enable is not expressible — this server is off in mcp.json; enable it there first"
+      ? "Session-enable is not expressible — this server is off in mcp.json; enable it there first"
       : sessionOverride === true
-        ? `presents its tools in this session — click to mask them (config unchanged)`
+        ? `Presents its tools in this session — click to mask them (config unchanged)`
         : sessionOverride === false
-          ? `masked in this session — click to present its tools again`
-          : `mask this server's tools in this session (config unchanged)`;
+          ? `Masked in this session — click to present its tools again`
+          : `Mask this server's tools in this session (config unchanged)`;
   // Exactly the states the project writer rejects: nothing project-local can
   // beat the user denylist or a user-level source's enabled:false.
   const pinnedGlobally =
     projectScoped &&
     entry.state === "disabled" &&
     (entry.disabledBy === "denylist" || entry.scope === "user");
-  const inPlaceTitle = `writes enabled:${entry.state === "enabled" ? "false" : "true"} to ${entry.sourcePath}`;
+  const inPlaceTitle = `Writes enabled:${entry.state === "enabled" ? "false" : "true"} to ${entry.sourcePath}`;
   return (
     <li
       className={cn(
@@ -170,11 +170,11 @@ function Row({
           <span className="truncate text-xs font-medium text-ink">{entry.name}</span>
           <Chip mono>{entry.transport}</Chip>
           {entry.effective && entry.state === "disabled" && (
-            <Chip tone="rose">{`disabled · ${entry.disabledBy ?? ""}`}</Chip>
+            <Chip tone="rose">{`Disabled · ${entry.disabledBy ?? ""}`}</Chip>
           )}
           {!entry.effective && shadowedSource !== undefined && (
             <Chip tone="copper" title={entry.shadowedBy}>
-              {`shadowed by ${shadowedSource}`}
+              {`Shadowed by ${shadowedSource}`}
             </Chip>
           )}
           {/* Liveness is the only colored fact here: rose fails, signal
@@ -182,17 +182,17 @@ function Row({
           {entry.effective && failure !== undefined && (
             <Chip tone="rose">
               {failure.kind === "auth"
-                ? "authentication failed in this session"
-                : "connection failed in this session"}
+                ? "Authentication failed in this session"
+                : "Connection failed in this session"}
             </Chip>
           )}
           {entry.effective && failure === undefined && status !== undefined && (
             <Chip tone={status === "connected" ? "signal" : "neutral"}>
               {status === "connected"
-                ? "connected in this session"
+                ? "Connected in this session"
                 : status === "pending"
-                  ? "connecting in this session"
-                  : "status unknown"}
+                  ? "Connecting in this session"
+                  : "Status unknown"}
             </Chip>
           )}
         </div>
@@ -292,12 +292,12 @@ function RuntimeRow({
           {sessionOverride !== undefined && <Chip tone="iris">Override</Chip>}
           <Chip tone={status === "connected" ? "signal" : status === "failed" ? "rose" : "neutral"}>
             {status === "connected"
-              ? "connected in this session"
+              ? "Connected in this session"
               : status === "pending"
-                ? "connecting in this session"
+                ? "Connecting in this session"
                 : status === "unknown"
-                  ? "status unknown"
-                  : "connection failed in this session"}
+                  ? "Status unknown"
+                  : "Connection failed in this session"}
           </Chip>
         </div>
       </div>
@@ -555,9 +555,9 @@ export function McpServersPanel({
                 value={stateFilter}
                 onChange={setStateFilter}
                 options={[
-                  { value: "all", label: "all" },
-                  { value: "enabled", label: "enabled" },
-                  { value: "disabled", label: "disabled" },
+                  { value: "all", label: "All" },
+                  { value: "enabled", label: "Enabled" },
+                  { value: "disabled", label: "Disabled" },
                 ]}
               />
             </div>
@@ -781,10 +781,10 @@ export function SkillsScopePanel({
                 value={stateFilter}
                 onChange={setStateFilter}
                 options={[
-                  { value: "all", label: "all" },
-                  { value: "listed", label: "listed" },
-                  { value: "hidden", label: "hidden" },
-                  { value: "ignored", label: "ignored" },
+                  { value: "all", label: "All" },
+                  { value: "listed", label: "Listed" },
+                  { value: "hidden", label: "Hidden" },
+                  { value: "ignored", label: "Ignored" },
                 ]}
               />
             </div>
@@ -879,7 +879,7 @@ function SkillCatalogRow({
         )}
         {shadowSource !== undefined && (
           <Chip tone="copper" title={skill.shadowedBy ?? undefined}>
-            {`shadowed by ${shadowSource}`}
+            {`Shadowed by ${shadowSource}`}
           </Chip>
         )}
       </div>
@@ -1150,10 +1150,10 @@ function ToolRow({
           <Chip mono>{TOOL_SOURCE_LABELS[tool.source]}</Chip>
           <Chip>
             {tool.enabled === true
-              ? "enabled"
+              ? "Enabled"
               : tool.enabled === false
-                ? "not enabled"
-                : "unknown"}
+                ? "Not enabled"
+                : "Unknown"}
           </Chip>
           {/* Access paths: shown when true, absent when false — never a
               "disabled" label for a tool that is reachable as a mounted command
@@ -1207,7 +1207,7 @@ function ToolRow({
           )}
           {access.length > 0 && (
             <p className="text-xs text-ink-faint">
-              {`access facts not reported: ${access.join(", ")}`}
+              {`Access facts not reported: ${access.join(", ")}`}
             </p>
           )}
         </details>
@@ -1740,15 +1740,15 @@ export function CapabilitiesViewer({
                     value={skillView}
                     onChange={setSkillView}
                     options={[
-                      { value: "all", label: "all" },
-                      { value: "listed", label: "listed" },
-                      { value: "hidden", label: "hidden" },
-                      { value: "unknown", label: "unknown" },
+                      { value: "all", label: "All" },
+                      { value: "listed", label: "Listed" },
+                      { value: "hidden", label: "Hidden" },
+                      { value: "unknown", label: "Unknown" },
                     ]}
                   />
                 </div>
                 <p className="px-4 py-1 text-xs text-ink-faint">
-                  {`skill slash commands ${roster.skillCommandsEnabled === true
+                  {`Skill slash commands ${roster.skillCommandsEnabled === true
                         ? "enabled"
                         : roster.skillCommandsEnabled === false
                           ? "disabled"
@@ -1787,7 +1787,7 @@ export function CapabilitiesViewer({
                           <span className="truncate text-xs font-medium text-ink">{name}</span>
                           <Chip tone="iris">Override</Chip>
                           <Chip tone={present ? "signal" : "copper"}>
-                            {present ? "session-enabled" : "session-ignored"}
+                            {present ? "Session-enabled" : "Session-ignored"}
                           </Chip>
                         </div>
                       </div>
@@ -1856,10 +1856,10 @@ export function CapabilitiesViewer({
                       value={toolStatus}
                       onChange={setToolStatus}
                       options={[
-                        { value: "all", label: "all" },
-                        { value: "enabled", label: "enabled" },
-                        { value: "disabled", label: "not enabled" },
-                        { value: "unknown", label: "unknown" },
+                        { value: "all", label: "All" },
+                        { value: "enabled", label: "Enabled" },
+                        { value: "disabled", label: "Not enabled" },
+                        { value: "unknown", label: "Unknown" },
                       ]}
                     />
                   </span>
@@ -1959,7 +1959,7 @@ export function CapabilitiesViewer({
               title={native && busy ? "Wait for the current turn to finish" : "Run /mcp reload in this session so it picks up the current MCP config"}
               onClick={reload}
             >
-              {reloading ? "reloading…" : "reload MCP in this session"}
+              {reloading ? "Reloading…" : "Reload MCP in this session"}
             </Button>
           )}
         </footer>

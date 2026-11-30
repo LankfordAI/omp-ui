@@ -12,7 +12,7 @@ import { DispatchTether } from "./DispatchTether";
 
 const REMINDER_FACE: { tone: Tone; label: string; textClass: string } = {
   tone: "iris",
-  label: "reminder",
+  label: "Reminder",
   textClass: "text-iris",
 };
 

@@ -265,8 +265,8 @@ export function NewExperimentDialog({
           onChange={setDirection}
           tone="iris"
           options={[
-            { value: "lower", label: "lower is better" },
-            { value: "higher", label: "higher is better" },
+            { value: "lower", label: "Lower is better" },
+            { value: "higher", label: "Higher is better" },
           ]}
         />
 

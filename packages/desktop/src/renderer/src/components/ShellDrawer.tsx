@@ -178,7 +178,7 @@ export function ShellDrawer({ tabId, visible }: { tabId: string; visible: boolea
         spawnedCwdRef.current = null;
         handoffKeyRef.current = null; // and retries as the same program
         const msg = err instanceof Error ? err.message : String(err);
-        t.term.write(`\x1b[31m${staged ? "omp" : "shell"} failed to start: ${msg}\x1b[0m\r\n`);
+        t.term.write(`\x1b[31m${staged ? "omp" : "Shell"} failed to start: ${msg}\x1b[0m\r\n`);
       });
   }, [visible, tabId, projectCwd, clearShellExited, handoff?.key]);
 

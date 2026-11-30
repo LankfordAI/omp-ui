@@ -8,9 +8,9 @@ import { FIELD, Row } from "./rows";
 type ControlChoice = "ask" | "allow" | "deny";
 const CHOICES: readonly ControlChoice[] = ["ask", "allow", "deny"];
 const CHOICE_LABEL: Record<ControlChoice, string> = {
-  ask: "ask",
-  allow: "allow",
-  deny: "deny",
+  ask: "Ask",
+  allow: "Allow",
+  deny: "Deny",
 };
 
 /** omp's own reading of a policy entry: trimmed, lowercased, and anything but

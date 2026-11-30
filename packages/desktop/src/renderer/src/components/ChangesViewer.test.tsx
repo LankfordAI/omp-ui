@@ -70,8 +70,8 @@ function dialog(): HTMLElement | null {
 function toggleAll(): HTMLButtonElement | undefined {
   return [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
     (b) =>
-      b.textContent === "expand all" ||
-      b.textContent === "collapse all",
+      b.textContent === "Expand all" ||
+      b.textContent === "Collapse all",
   );
 }
 
@@ -131,10 +131,10 @@ describe("ChangesViewer", () => {
     // Multiple cards start collapsed.
     expect(expandedStates()).toEqual(["false", "false"]);
     act(() => toggleAll()!.click());
-    expect(toggleAll()!.textContent).toBe("collapse all");
+    expect(toggleAll()!.textContent).toBe("Collapse all");
     expect(expandedStates()).toEqual(["true", "true"]);
     act(() => toggleAll()!.click());
-    expect(toggleAll()!.textContent).toBe("expand all");
+    expect(toggleAll()!.textContent).toBe("Expand all");
     expect(expandedStates()).toEqual(["false", "false"]);
   });
 

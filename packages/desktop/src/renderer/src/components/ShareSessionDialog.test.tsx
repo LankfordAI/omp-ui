@@ -157,7 +157,7 @@ describe("ShareSessionDialog", () => {
     });
     await render();
     expect(document.body.textContent).toContain(
-      "upload goes to a secret GitHub gist when gh is authenticated, else the share server",
+      "Upload goes to a secret GitHub gist when gh is authenticated, else the share server",
     );
   });
 
@@ -172,10 +172,10 @@ describe("ShareSessionDialog", () => {
     });
     await render();
     expect(document.body.textContent).toContain(
-      "upload goes to the share server at https://share.example/s",
+      "Upload goes to the share server at https://share.example/s",
     );
     expect(document.body.textContent).toContain(
-      "secrets are NOT redacted (share.redactSecrets: off)",
+      "Secrets are NOT redacted (share.redactSecrets: off)",
     );
   });
 
@@ -186,7 +186,7 @@ describe("ShareSessionDialog", () => {
     });
     await render();
     expect(document.body.textContent).toContain(
-      "secrets are redacted before upload (share.redactSecrets: on)",
+      "Secrets are redacted before upload (share.redactSecrets: on)",
     );
   });
 
@@ -197,10 +197,10 @@ describe("ShareSessionDialog", () => {
     });
     await render();
     expect(document.body.textContent).toContain(
-      "secrets are redacted by default",
+      "Secrets are redacted by default",
     );
     expect(document.body.textContent).toContain(
-      "upload goes to the share server, or a secret GitHub gist when gh is authenticated",
+      "Upload goes to the share server, or a secret GitHub gist when gh is authenticated",
     );
   });
 
@@ -227,7 +227,7 @@ describe("ShareSessionDialog", () => {
     await render();
     expect(backendMock.readOmpSettings).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain(
-      "upload goes to the share server, or a secret GitHub gist when gh is authenticated",
+      "Upload goes to the share server, or a secret GitHub gist when gh is authenticated",
     );
   });
 });

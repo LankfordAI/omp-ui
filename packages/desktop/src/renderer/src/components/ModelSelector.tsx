@@ -542,13 +542,13 @@ export function ModelPalette(props: ModelPaletteProps) {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm text-ink">
                         {isSessionRow
-                          ? "session model"
+                          ? "Session model"
                           : "omp default"}
                       </span>
                       <span className="block truncate font-mono text-xs text-ink-faint">
                         {isSessionRow
                           ? "* · the subagent runs on this session's own model"
-                          : "the agent's own frontmatter model, else the session model"}
+                          : "The agent's own frontmatter model, else the session model"}
                       </span>
                     </span>
                   </button>
@@ -694,7 +694,7 @@ export function ModelPalette(props: ModelPaletteProps) {
                   // (issue #440): no settings hop from a remote palette, just
                   // the noninteractive fact of where the keys live.
                   <span className="text-ink-faint">
-                    {`provider keys are managed on ${nickname ?? props.instanceId}`}
+                    {`Provider keys are managed on ${nickname ?? props.instanceId}`}
                   </span>
                 )}
                 <span>Prices are USD per Mtok</span>

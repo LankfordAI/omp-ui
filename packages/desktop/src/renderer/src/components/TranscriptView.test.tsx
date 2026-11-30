@@ -632,7 +632,7 @@ describe("UsageStrip", () => {
     expect(strip.textContent).toContain("26.8s total");
     // Each part names itself on hover.
     const inSpan = [...strip.querySelectorAll("span[title]")].find((s) => s.textContent === "in 63.6k");
-    expect(inSpan?.getAttribute("title")).toBe("input tokens");
+    expect(inSpan?.getAttribute("title")).toBe("Input tokens");
     act(() => root.unmount());
   });
 
@@ -1726,7 +1726,7 @@ describe("stream-stall indicator (issue #228)", () => {
       rpc: { [TAB]: { ...rpcTabState(), status: "running", streamStallMs: 30_000 } },
     });
     const { el, root } = render([runningTool], TAB);
-    expect(el.textContent).toContain("stalled 30.0s");
+    expect(el.textContent).toContain("Stalled 30.0s");
     // The chip stays copper ("running, attention") with its observation-only
     // tooltip (#228, #179) — it does not flip to an error tone.
     const chip = el.querySelector('span[data-tip^="No model-stream frame"]');
@@ -2258,7 +2258,7 @@ describe("bounded tail window (issue #867)", () => {
     // Mid-scroll up: reading mode, window frozen at a250.
     scrollTo(scroller, 7000);
     expect(wrapperIds(el)).toHaveLength(150);
-    expect(earlierButton(el).textContent).toContain("show 250 earlier");
+    expect(earlierButton(el).textContent).toContain("Show 250 earlier");
     // Distance from the bottom before the click: 15000 - 7000.
     act(() => {
       earlierButton(el).dispatchEvent(new MouseEvent("click", { bubbles: true }));

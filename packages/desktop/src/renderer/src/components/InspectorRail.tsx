@@ -473,12 +473,12 @@ function VibeWorkerRow({
 }
 
 const TOKEN_ROWS: { key: keyof TokenTotals; label: string }[] = [
-  { key: "input", label: "input" },
-  { key: "output", label: "output" },
-  { key: "reasoning", label: "reasoning" },
-  { key: "cacheRead", label: "cache read" },
-  { key: "cacheWrite", label: "cache write" },
-  { key: "total", label: "total" },
+  { key: "input", label: "Input" },
+  { key: "output", label: "Output" },
+  { key: "reasoning", label: "Reasoning" },
+  { key: "cacheRead", label: "Cache read" },
+  { key: "cacheWrite", label: "Cache write" },
+  { key: "total", label: "Total" },
 ];
 
 /**
@@ -1225,7 +1225,7 @@ function SessionPane({ tabId, onJump }: { tabId: string; onJump?: () => void }) 
               </Row>
               <Row label="Auto-compact">
                 <Chip tone={session?.autoCompactionEnabled ? "signal" : "neutral"}>
-                  {session?.autoCompactionEnabled ? "on" : "off"}
+                  {session?.autoCompactionEnabled ? "On" : "Off"}
                 </Chip>
               </Row>
                 </dl>
@@ -1329,11 +1329,11 @@ const PLAN_TONE: Record<ProposedPlan["status"], Tone> = {
   dismissed: "neutral",
 };
 const PLAN_LABEL: Record<ProposedPlan["status"], string> = {
-  pending: "waiting on you",
-  executed: "executed",
-  refined: "sent back",
-  invalidated: "source changed",
-  dismissed: "dismissed",
+  pending: "Waiting on you",
+  executed: "Executed",
+  refined: "Sent back",
+  invalidated: "Source changed",
+  dismissed: "Dismissed",
 };
 
 /**
@@ -1441,7 +1441,7 @@ function PlansPane({ tabId }: { tabId: string }) {
         const actionable = plan.status === "pending" && plan.key === reviewPath;
         const interrupted = plan.status === "pending" && plan.key !== reviewPath && pendingPlanFilePath !== plan.key;
         const tone = interrupted ? "copper" : PLAN_TONE[plan.status];
-        const label = interrupted ? "interrupted" : PLAN_LABEL[plan.status];
+        const label = interrupted ? "Interrupted" : PLAN_LABEL[plan.status];
         return (
           <div key={plan.key} className="overflow-hidden rounded-md border border-line bg-raised">
             <button
@@ -1679,7 +1679,7 @@ function DiffsPane({ tabId }: { tabId: string }) {
             variant="ghost"
             onClick={() => setOpenPaths(allOpen ? new Set() : new Set(expandable.map((f) => f.path)))}
           >
-            {allOpen ? "collapse all" : "expand all"}
+            {allOpen ? "Collapse all" : "Expand all"}
           </Button>
         )}
       </div>

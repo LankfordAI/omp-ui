@@ -328,13 +328,13 @@ export function BranchChip({
    */
   const note: { text: string; tone: "quiet" | "copper" } | null =
     mergeInProgress
-      ? { text: "a merge is in progress in this checkout — conflicts are waiting", tone: "copper" }
+      ? { text: "A merge is in progress in this checkout — conflicts are waiting", tone: "copper" }
       : current === null
-      ? { text: "detached HEAD — check out a branch to track an upstream", tone: "quiet" }
+      ? { text: "Detached HEAD — check out a branch to track an upstream", tone: "quiet" }
       : upstreamRef === null
-        ? { text: "no upstream configured for this branch", tone: "quiet" }
+        ? { text: "No upstream configured for this branch", tone: "quiet" }
         : !hasUpstream
-          ? { text: `upstream ${upstreamRef} is unavailable`, tone: "copper" }
+          ? { text: `Upstream ${upstreamRef} is unavailable`, tone: "copper" }
           : diverged
             ? {
                 text: `${ahead} ahead, ${behind} behind ${upstreamRef} — merge or rebase first`,
@@ -344,7 +344,7 @@ export function BranchChip({
               ? null
               : ahead > 0
                 ? { text: `${commits(ahead)} ahead of ${upstreamRef}`, tone: "quiet" }
-                : { text: `up to date with ${upstreamRef}`, tone: "quiet" };
+                : { text: `Up to date with ${upstreamRef}`, tone: "quiet" };
 
   // The row survives the pull itself: the post-pull refresh zeroes `behind`
   // before `pulling` clears, and a row that vanished mid-operation would read
@@ -761,7 +761,7 @@ export function BranchChip({
                     tone="copper"
                     onClick={() => void attempt(confirm.branch, confirm.create)}
                   >
-                    {confirm.create ? "create & switch anyway" : "switch anyway"}
+                    {confirm.create ? "Create & switch anyway" : "Switch anyway"}
                   </Button>
                 )}
                 {!(confirm.kind === "checkout" && !confirm.create && finishTabId === undefined) && (
@@ -912,7 +912,7 @@ export function BranchChip({
                     disabled={cutting || worktreeLocked || info === undefined || workspace.branch.trim() === "" || (workspace.baseBranch !== null && workspace.baseBranch.trim() === "")}
                     onClick={() => void attemptCreate()}
                   >
-                    {cutting ? "creating…" : "create"}
+                    {cutting ? "Creating…" : "Create"}
                   </Button>
                 )}
                 <Button size="xs" variant="ghost" onClick={() => setMode("list")}>
@@ -970,7 +970,7 @@ export function BranchChip({
                   onClick={() => void attemptPublish()}
                   className="rounded px-1.5 py-0.5 text-left font-mono text-xs text-ink hover:bg-hover disabled:pointer-events-none disabled:text-ink-dim"
                 >
-                  {`publish ${current} to ${defaultRemote}`}
+                  {`Publish ${current} to ${defaultRemote}`}
                 </button>
               )}
               {showPullRequest && (

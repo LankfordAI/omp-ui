@@ -681,14 +681,14 @@ describe("Fleet view", () => {
     render();
 
     const running = row("inst-run").querySelector("[data-maintenance]")!;
-    expect(running.textContent).toBe("updating omp… 42%");
+    expect(running.textContent).toBe("Updating omp… 42%");
     const ok = row("inst-ok").querySelector("[data-maintenance]")!;
     expect(ok.textContent).toBe("omp → 18.13.1 at /home/me/.local/bin/omp");
     expect(ok.querySelector<HTMLElement>("[data-tip]")!.getAttribute("data-tip")).toBe(
       "omp 18.12.0 → 18.13.1 at /home/me/.local/bin/omp",
     );
     const bad = row("inst-bad").querySelector("[data-maintenance]")!;
-    expect(bad.textContent).toContain("failed: timed out after 600 s");
+    expect(bad.textContent).toContain("Failed: timed out after 600 s");
     expect(bad.querySelector('[class*="text-rose"]')).not.toBeNull();
   });
 
@@ -804,7 +804,7 @@ describe("Fleet view", () => {
     );
     render();
     const member = (key: string) => document.body.querySelector(`[data-update-all-member="${key}"]`)!;
-    expect(member("inst-full").textContent).toContain("updating omp-ui… 40%");
+    expect(member("inst-full").textContent).toContain("Updating omp-ui… 40%");
     expect(member("inst-full").textContent).toContain("omp → 18.14.0");
     expect(member("inst-staged").getAttribute("data-update-all-state")).toBe("failed");
     expect(member("inst-staged").querySelector('[data-update-all-step="omp-ui"] [data-tip]')!.getAttribute("data-tip")).toBe(

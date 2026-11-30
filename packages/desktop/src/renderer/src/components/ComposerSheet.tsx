@@ -135,7 +135,7 @@ export function ComposerSheet({
           />
         </div>
         <Button disabled={unavailable} onClick={onStash} className="min-h-11 w-full justify-center">
-          {stash === "pick" ? "stashed drafts" : "stash draft"}
+          {stash === "pick" ? "Stashed drafts" : "Stash draft"}
         </Button>
         <ComposerActions
           layout="sheet"

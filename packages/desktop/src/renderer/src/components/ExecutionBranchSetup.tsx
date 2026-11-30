@@ -245,9 +245,9 @@ export function ExecutionBranchSetup({
       <div className="mt-2 grid grid-cols-3 rounded-lg border border-line bg-void/40 p-1">
         {(
           [
-            { id: "current", label: "current branch", shortLabel: "current" },
-            { id: "new", label: "new branch", shortLabel: "new" },
-            { id: "existing", label: "existing branch", shortLabel: "switch" },
+            { id: "current", label: "Current branch", shortLabel: "Current" },
+            { id: "new", label: "New branch", shortLabel: "New" },
+            { id: "existing", label: "Existing branch", shortLabel: "Switch" },
           ] as const
         ).map((option) => {
           const active = branch.branchChoice === option.id;
@@ -339,7 +339,7 @@ export function ExecutionBranchSetup({
           </p>
           <div className="mt-2 flex gap-1.5">
             <Button size="xs" tone="copper" onClick={onExecute}>
-              {branch.branchChoice === "new" ? "create & switch anyway" : "switch anyway"}
+              {branch.branchChoice === "new" ? "Create & switch anyway" : "Switch anyway"}
             </Button>
             <Button size="xs" variant="ghost" onClick={branch.dismissConfirm}>
               Cancel
