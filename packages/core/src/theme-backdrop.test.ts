@@ -173,10 +173,160 @@ describe("checkBackdropBytes", () => {
 });
 
 describe("stillScene", () => {
-  it("inserts the still layer right after the opening tag", () => {
-    const still = stillScene('<svg viewBox="0 0 1 1"><rect/></svg>');
+  const extractStillLayer = (output: string): string => {
+    const match = /^<svg[^>]*><style>([\s\S]*?)<\/style>/.exec(output);
+    expect(match).not.toBeNull();
+    return match![1]!;
+  };
+
+  it("inserts the freeze-only still layer for pure-vector scenes without <image>", () => {
+    const raw =
+      '<svg viewBox="0 0 1 1"><style>.orb{animation:drift 4s linear infinite}</style><rect class="orb"/></svg>';
+    const still = stillScene(raw);
     expect(still.startsWith('<svg viewBox="0 0 1 1"><style>@layer omp-still')).toBe(true);
-    expect(still.endsWith("<rect/></svg>")).toBe(true);
+    expect(still.endsWith('<style>.orb{animation:drift 4s linear infinite}</style><rect class="orb"/></svg>')).toBe(
+      true,
+    );
+    expect(extractStillLayer(still)).toBe(
+      "@layer omp-still{*,*::before,*::after{animation:none!important;transition:none!important}}",
+    );
+  });
+
+  it("keeps freeze-only behavior when <image> only appears inside an XML comment", () => {
+    const raw =
+      '<svg viewBox="0 0 1 1"><!-- <image href="data:image/png;base64,AA=="/> --><style>.orb{animation:drift 4s infinite}</style><circle class="orb"/></svg>';
+    expect(extractStillLayer(stillScene(raw))).not.toContain("display:none!important");
+  });
+
+  it("hides CSS-animated selectors and protects svg/image/ancestors on raster-wallpaper scenes", () => {
+    const raw = [
+      '<svg viewBox="0 0 10 10">',
+      "<style>",
+      "@keyframes fall{to{transform:translateY(10px)}}",
+      ".bg{opacity:1}",
+      ".snow,.leaf{animation:fall 6s linear infinite}",
+      ".f>rect{animation:2s steps(4, end) shimmer infinite}",
+      ".spark{animation-name:none,twinkle;animation-duration:3s}",
+      ".only-dur{animation-duration:4s;animation-delay:1s}",
+      "</style>",
+      '<image href="data:image/png;base64,AA=="/>',
+      '<g class="f"><rect/></g>',
+      "</svg>",
+    ].join("");
+    const css = extractStillLayer(stillScene(raw));
+    expect(css).toContain(":is(.snow,.leaf,.f>rect,.spark,[style*=\"animation:\" i],[style*=\"animation-name\" i])");
+    expect(css).toContain(
+      ':not(svg,image,:has(image),[style*="animation:none" i],[style*="animation: none" i],[style*="animation-name:none" i],[style*="animation-name: none" i]){display:none!important}',
+    );
+    expect(css).not.toContain(".bg");
+    expect(css).not.toContain(".only-dur");
+    expect(css).not.toContain("to{");
+  });
+
+  it("recurses into conditional/grouping at-rules and skips @keyframes and prefers-reduced-motion", () => {
+    const raw = [
+      "<svg>",
+      "<style>",
+      '@charset "utf-8";',
+      "@layer base, fx;",
+      "@-webkit-keyframes k{from{opacity:0}to{opacity:1}}",
+      "@media screen{.m{animation:k 2s infinite}}",
+      "@media (prefers-reduced-motion: reduce){.rm{animation:k 2s infinite}}",
+      "@supports (display:block){@layer fx{.sup{animation-name:k}}}",
+      "@container (min-width: 1px){.ctr{animation:k 1s}}",
+      "@scope (.root){.sc{animation:k 1s}}",
+      "</style>",
+      '<image href="data:image/png;base64,AA=="/>',
+      "</svg>",
+    ].join("");
+    const css = extractStillLayer(stillScene(raw));
+    expect(css).toContain(":is(.m,.sup,.ctr,.sc,[style*=\"animation:\" i],[style*=\"animation-name\" i])");
+    expect(css).not.toContain(".rm");
+  });
+
+  it("honors animation: none / animation-name: none overrides and nameless shorthands", () => {
+    const raw = [
+      "<svg>",
+      "<style>",
+      ".off1{animation:spin 2s infinite;animation:none}",
+      ".off2{animation:spin 2s infinite;animation-name:none}",
+      ".off3{animation:2s cubic-bezier(0.4, 0, 0.2, 1) infinite}",
+      ".off4{animation:none, unset}",
+      ".off5{animation-name:inherit}",
+      ".on1{animation:none;animation:spin 2s}",
+      ".on2{animation:spin 2s !important;animation:none}",
+      "</style>",
+      '<image href="data:image/png;base64,AA=="/>',
+      "</svg>",
+    ].join("");
+    const css = extractStillLayer(stillScene(raw));
+    expect(css).toContain(':is(.on1,.on2,[style*="animation:" i],[style*="animation-name" i])');
+    for (const omitted of [".off1", ".off2", ".off3", ".off4", ".off5"]) {
+      expect(css).not.toContain(omitted);
+    }
+  });
+
+  it("resolves native CSS nesting including &, relative combinators, nested @media, and quoted &", () => {
+    const raw = [
+      "<svg>",
+      "<style>",
+      ".scene{fill:none;.snow{animation:fall 6s infinite}>.leaf{animation:fall 4s}[data-k=\"x&amp;y\"]{animation:fall 2s}}",
+      ".flake{&.active{animation:fall 3s}}",
+      ".a,.b{.petal{animation:fall 5s}}",
+      ".m-in{@media screen{animation:fall 2s}}",
+      ".rm-in{@media (prefers-reduced-motion: reduce){animation:fall 2s}}",
+      ".skip::before{.inner{animation:fall 1s}}",
+      "</style>",
+      '<image href="data:image/png;base64,AA=="/>',
+      "</svg>",
+    ].join("");
+    const css = extractStillLayer(stillScene(raw));
+    expect(css).toContain(
+      ':is(.scene .snow,.scene >.leaf,.scene [data-k="x&amp;y"],.flake.active,:is(.a,.b) .petal,.m-in,[style*="animation:" i],[style*="animation-name" i])',
+    );
+    expect(css).not.toContain(".rm-in");
+    expect(css).not.toContain(".inner");
+    // Parent `.scene` itself is not animated and must not appear bare in the selector list.
+    expect(css).not.toContain(",.scene,");
+    expect(css).not.toContain(":is(.scene,");
+  });
+
+  it("handles CDATA, XML entities, CSS comments, pseudo-elements, inline styles, and XML-safe escaping", () => {
+    const raw = [
+      "<svg>",
+      '<!-- <style>.commented-out{animation:spin 1s}</style> -->',
+      "<style><![CDATA[/* block */ .p > rect /* c */ { animation: /* c */ drift 5s; } .p::before { animation: drift 5s; }]]></style>",
+      '<style>.e&gt;circle{animation:ease/*c*/none}.g[data-a="x&amp;y"]&gt;path{animation:drift 2s}.esc[data-b="]]&gt;"]{animation:drift 2s}</style>',
+      '<image href="data:image/png;base64,AA=="/>',
+      '<rect style="animation: spin 2s infinite"/>',
+      "</svg>",
+    ].join("");
+    const css = extractStillLayer(stillScene(raw));
+    expect(css).toContain('.p > rect,.g[data-a="x&amp;y"]>path,.esc[data-b="]]&gt;"]');
+    expect(css).toContain('[style*="animation:" i],[style*="animation-name" i]');
+    expect(css).not.toContain(".commented-out");
+    expect(css).not.toContain(".p::before");
+    expect(css).not.toContain(".e>circle");
+  });
+
+  it("emits inline-animation selectors even when a raster-wallpaper scene has no <style> block", () => {
+    const raw = '<svg><image href="data:image/png;base64,AA=="/><rect style="animation: spin 2s infinite"/></svg>';
+    const css = extractStillLayer(stillScene(raw));
+    expect(css).toContain(':is([style*="animation:" i],[style*="animation-name" i])');
+    expect(css).toContain("{display:none!important}");
+  });
+
+  it("skips selectors with unsafe XML/CSS delimiters and deduplicates across multiple <style> blocks", () => {
+    const raw = [
+      "<svg>",
+      "<style>.dup{animation:a 1s}.bad&lt;x{animation:a 1s}</style>",
+      "<style>.dup{animation:b 2s}:is(.a, .b){animation:a 1s}</style>",
+      '<image href="data:image/png;base64,AA=="/>',
+      "</svg>",
+    ].join("");
+    const css = extractStillLayer(stillScene(raw));
+    expect(css).toContain(":is(.dup,:is(.a, .b),[style*=\"animation:\" i],[style*=\"animation-name\" i])");
+    expect(css).not.toContain(".bad");
   });
 
   it("returns non-SVG text unchanged", () => {
