@@ -2629,10 +2629,15 @@ export class MainBackend {
 
   /**
    * Launch-time background check — quiet unless an install/update offer
-   * exists. Gated by the same launch preference as its app-update twin.
+   * exists. Gated by the same launch preference as its app-update twin; when
+   * off, probes the local binary without network access so install facts still
+   * populate.
    */
   checkOmpUpdateBackground(): void {
-    if (!this.registry.getSetting("ompUpdateCheckOnLaunch")) return;
+    if (!this.registry.getSetting("ompUpdateCheckOnLaunch")) {
+      void this.ompUpdater.probeInstalled();
+      return;
+    }
     void this.ompUpdater.checkNow(false);
   }
 

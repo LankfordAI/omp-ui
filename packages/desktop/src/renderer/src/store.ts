@@ -1,8 +1,14 @@
 import { create } from "zustand";
 import type {
+  AppUpdateState,
   BackendState,
+  OmpUpdateState,
   PlanImplementationSource,
+  ProviderOAuthState,
+  RemoteState,
 } from "@omp-ui/core/types";
+import type { McpEndpointState } from "@omp-ui/core/mcp-endpoint";
+import type { WebhooksState } from "@omp-ui/core/webhook";
 // (core/plan, advisor-stats, mcp-status imports moved to the frame-reduction slice for #295)
 import { backend } from "./backend";
 import type { PlanExecutionOptions } from "./lib/plan-concerns";
@@ -551,7 +557,22 @@ export const useStore = create<UiStore>()((set, get, api) => {
     async init() {
       if (initialized) return;
       initialized = true;
-      backend.onStateChanged(applyAuthoritativeState);
+      let hydrating = true;
+      let pushedState: BackendState | undefined;
+      let pushedAppUpdate: AppUpdateState | undefined;
+      let pushedOmpUpdate: OmpUpdateState | undefined;
+      let pushedRemote: RemoteState | undefined;
+      let pushedWebhooks: WebhooksState | undefined;
+      let pushedMcpEndpoint: McpEndpointState | undefined;
+      let pushedProviderOAuth: ProviderOAuthState | undefined;
+
+      backend.onStateChanged((next) => {
+        if (hydrating) {
+          pushedState = next;
+          return;
+        }
+        applyAuthoritativeState(next);
+      });
       backend.onArtifactLibraryChanged((event) => {
         if (event.kind === "disabled") {
           clearTimeout(artifactSummaryTimer);
@@ -628,21 +649,53 @@ export const useStore = create<UiStore>()((set, get, api) => {
       backend.onDevicePaneFrame((tabId, frame) => devicePaneWriters.get(tabId)?.(frame));
       backend.onDevicePaneState((tabId, state) => get().handleDevicePaneState(tabId, state));
       backend.onRpcFrame((tabId, frame) => get().handleRpcFrame(tabId, frame));
-      backend.onAppUpdateState((appUpdate) =>
-        get().replaceAppUpdate(appUpdate),
-      );
-      backend.onOmpUpdateState((ompUpdate) =>
-        get().replaceOmpUpdate(ompUpdate),
-      );
-      backend.onRemoteState((remote) => get().replaceRemote(remote));
-      backend.onWebhooksState((webhooks) => get().replaceWebhooks(webhooks));
+      backend.onAppUpdateState((appUpdate) => {
+        if (hydrating) {
+          pushedAppUpdate = appUpdate;
+          return;
+        }
+        get().replaceAppUpdate(appUpdate);
+      });
+      backend.onOmpUpdateState((ompUpdate) => {
+        if (hydrating) {
+          pushedOmpUpdate = ompUpdate;
+          return;
+        }
+        get().replaceOmpUpdate(ompUpdate);
+      });
+      backend.onRemoteState((remote) => {
+        if (hydrating) {
+          pushedRemote = remote;
+          return;
+        }
+        get().replaceRemote(remote);
+      });
+      backend.onWebhooksState((webhooks) => {
+        if (hydrating) {
+          pushedWebhooks = webhooks;
+          return;
+        }
+        get().replaceWebhooks(webhooks);
+      });
       // Routines (ADR-0100, amended §8, #1306): local + joined-remote updates.
       backend.onRoutinesState((routines) => get().replaceRoutines(routines));
       backend.onRemoteRoutinesState((instanceId, routines) =>
         get().replaceRemoteRoutines(instanceId, routines),
       );
-      backend.onMcpEndpointState((mcpEndpoint) => get().replaceMcpEndpoint(mcpEndpoint));
-      backend.onProviderOAuthState((s) => get().replaceProviderOAuth(s));
+      backend.onMcpEndpointState((mcpEndpoint) => {
+        if (hydrating) {
+          pushedMcpEndpoint = mcpEndpoint;
+          return;
+        }
+        get().replaceMcpEndpoint(mcpEndpoint);
+      });
+      backend.onProviderOAuthState((s) => {
+        if (hydrating) {
+          pushedProviderOAuth = s;
+          return;
+        }
+        get().replaceProviderOAuth(s);
+      });
       backend.onCollabChanged((tabId, state) => get().applyCollabState(tabId, state));
       // The GPU process died (performance plan Phase 4): one dismissible
       // notice; recovery is relaunch and the card says so.
@@ -661,17 +714,44 @@ export const useStore = create<UiStore>()((set, get, api) => {
           for (const snap of snapshots) get().applyCollabState(snap.tabId, snap.state);
         })
         .catch(() => {});
-      const [state, appUpdate, ompUpdate, remote, webhooks, mcpEndpoint, providerOAuth] = await Promise.all([
-        backend.getState(),
-        backend.getAppUpdateState(),
-        backend.getOmpUpdateState(),
-        backend.getRemoteState(),
-        backend.getWebhooksState(),
-        backend.getMcpEndpointState(),
-        backend.getProviderOAuthState(),
-      ]);
-      set({ appUpdate, ompUpdate, remote, webhooks, mcpEndpoint, providerOAuth });
-      applyAuthoritativeState(state);
+      let state: BackendState;
+      let appUpdate: AppUpdateState;
+      let ompUpdate: OmpUpdateState;
+      let remote: RemoteState;
+      let webhooks: WebhooksState;
+      let mcpEndpoint: McpEndpointState;
+      let providerOAuth: ProviderOAuthState;
+      try {
+        [state, appUpdate, ompUpdate, remote, webhooks, mcpEndpoint, providerOAuth] = await Promise.all([
+          backend.getState(),
+          backend.getAppUpdateState(),
+          backend.getOmpUpdateState(),
+          backend.getRemoteState(),
+          backend.getWebhooksState(),
+          backend.getMcpEndpointState(),
+          backend.getProviderOAuthState(),
+        ]);
+      } catch (err) {
+        hydrating = false;
+        if (pushedAppUpdate !== undefined) get().replaceAppUpdate(pushedAppUpdate);
+        if (pushedOmpUpdate !== undefined) get().replaceOmpUpdate(pushedOmpUpdate);
+        if (pushedRemote !== undefined) get().replaceRemote(pushedRemote);
+        if (pushedWebhooks !== undefined) get().replaceWebhooks(pushedWebhooks);
+        if (pushedMcpEndpoint !== undefined) get().replaceMcpEndpoint(pushedMcpEndpoint);
+        if (pushedProviderOAuth !== undefined) get().replaceProviderOAuth(pushedProviderOAuth);
+        if (pushedState !== undefined) applyAuthoritativeState(pushedState);
+        throw err;
+      }
+      hydrating = false;
+      set({
+        appUpdate: pushedAppUpdate ?? appUpdate,
+        ompUpdate: pushedOmpUpdate ?? ompUpdate,
+        remote: pushedRemote ?? remote,
+        webhooks: pushedWebhooks ?? webhooks,
+        mcpEndpoint: pushedMcpEndpoint ?? mcpEndpoint,
+        providerOAuth: pushedProviderOAuth ?? providerOAuth,
+      });
+      applyAuthoritativeState(pushedState ?? state);
       performance.mark("omp-ui:first-state");
       await restoreDesktopView(api);
       performance.mark("omp-ui:interactive");
