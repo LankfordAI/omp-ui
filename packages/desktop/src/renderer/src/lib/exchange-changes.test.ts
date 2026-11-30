@@ -12,7 +12,12 @@ function rows(spec: [DiffRow["kind"], string][]): DiffRow[] {
   return spec.map(([kind, text], i) => (kind === "meta" ? { kind, text } : { kind, lineNum: i + 1, text }));
 }
 
-function tool(id: string, diff: DiffRow[] | undefined, path?: string): ToolItem {
+function tool(
+  id: string,
+  diff: DiffRow[] | undefined,
+  path?: string,
+  perFileDiffs?: ToolItem["perFileDiffs"],
+): ToolItem {
   return {
     kind: "tool",
     id,
@@ -22,6 +27,7 @@ function tool(id: string, diff: DiffRow[] | undefined, path?: string): ToolItem 
     status: "done",
     ...(diff !== undefined ? { diff } : {}),
     ...(path !== undefined ? { path } : {}),
+    ...(perFileDiffs !== undefined ? { perFileDiffs } : {}),
   };
 }
 
@@ -191,6 +197,59 @@ describe("summarizeExchanges", () => {
     expect(changes!.entries[0]!.path).toBe("/tmp/cache_ttl_nagger.py");
     expect(changes!.entries[0]!.op).toBe("create");
     expect(exchangeTotals(changes!)).toEqual({ added: 2, removed: 0 });
+  });
+
+  it("expands one multi-file edit call into one entry per file (#1455)", () => {
+    const perFileDiffs: ToolItem["perFileDiffs"] = [
+      { path: "src/a.ts", op: "update", rows: rows([["add", "a"], ["del", "b"]]) },
+      { path: "src/b.ts", op: "update", rows: rows([["add", "c"]]) },
+      { path: "src/c.ts", op: "update", rows: rows([["del", "d"]]) },
+    ];
+    const items: RenderItem[] = [user("u1"), tool("t1", undefined, undefined, perFileDiffs), assistant("a1")];
+    const map = summarizeExchanges(items);
+    const changes = map.get("a1")!;
+    expect(changes.entries.map((e) => e.itemId)).toEqual(["t1#0", "t1#1", "t1#2"]);
+    expect(changes.entries.map((e) => e.path)).toEqual(["src/a.ts", "src/b.ts", "src/c.ts"]);
+    expect(changes.files).toBe(3);
+    expect(exchangeTotals(changes)).toEqual({ added: 2, removed: 2 });
+    // No fake anonymous "diff" group when every file has a real path.
+    expect(groupExchangeFiles(changes).map((g) => g.key)).toEqual(["src/a.ts", "src/b.ts", "src/c.ts"]);
+  });
+
+  it("merges multi-file edit entries with a normal path'd edit in the same exchange", () => {
+    const perFileDiffs: ToolItem["perFileDiffs"] = [
+      { path: "src/a.ts", op: "update", rows: rows([["add", "a"]]) },
+      { path: "src/b.ts", op: "update", rows: rows([["del", "b"]]) },
+    ];
+    const items: RenderItem[] = [
+      user("u1"),
+      tool("t1", undefined, undefined, perFileDiffs),
+      tool("t2", rows([["add", "x"], ["del", "y"]]), "src/a.ts"),
+      assistant("a1"),
+    ];
+    const changes = summarizeExchanges(items).get("a1")!;
+    expect(changes.files).toBe(2);
+    const grouped = groupExchangeFiles(changes);
+    // src/a.ts accumulates entries from both cards; the badge shows 2.
+    const aGroup = grouped.find((g) => g.key === "src/a.ts")!;
+    expect(aGroup.entries.map((e) => e.itemId)).toEqual(["t1#0", "t2"]);
+    expect(aGroup.entries).toHaveLength(2);
+  });
+
+  it("emits no entries from a multi-file card whose perFileDiffs is empty", () => {
+    const map = summarizeExchanges([user("u1"), tool("t1", undefined, undefined, []), assistant("a1")]);
+    expect(map.size).toBe(0);
+  });
+
+  it("keeps the anonymous diff fallback for URI-scheme paths inside perFileDiffs", () => {
+    const perFileDiffs: ToolItem["perFileDiffs"] = [
+      { path: "out://reply.md", op: "update", rows: rows([["add", "a"]]) },
+    ];
+    const changes = summarizeExchanges([user("u1"), tool("t1", undefined, undefined, perFileDiffs), assistant("a1")]).get("a1")!;
+    expect(changes.entries).toHaveLength(1);
+    expect(changes.entries[0]!.path).toBeUndefined();
+    expect(changes.files).toBe(1);
+    expect(groupExchangeFiles(changes).map((g) => g.key)).toEqual(["diff"]);
   });
 });
 

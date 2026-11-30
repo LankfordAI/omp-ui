@@ -760,6 +760,63 @@ describe("reduceEvent tool executions", () => {
     expect(tool(items, "t5")).toMatchObject({ path: "src/a.ts", op: "update" });
   });
 
+  it("extracts one parsed diff per file from edit details.perFileResults", () => {
+    const perFileResults = [
+      { path: "src/a.ts", op: "update", diff: "+1|x\n-2|y" },
+      { path: "src/b.ts", op: "update", diff: "+3|z" },
+    ];
+    // Live path: tool_execution_end.
+    let items: RenderItem[] = [];
+    items = reduceEvent(items, { type: "tool_execution_start", toolCallId: "t7", toolName: "edit" });
+    items = reduceEvent(items, {
+      type: "tool_execution_end",
+      toolCallId: "t7",
+      result: { content: [], details: { diff: "+1|x\n-2|y\n+3|z", perFileResults } },
+    });
+    const live = tool(items, "t7");
+    expect(live?.perFileDiffs).toEqual([
+      {
+        path: "src/a.ts",
+        op: "update",
+        rows: [
+          { kind: "add", lineNum: 1, text: "x" },
+          { kind: "del", lineNum: 2, text: "y" },
+        ],
+      },
+      { path: "src/b.ts", op: "update", rows: [{ kind: "add", lineNum: 3, text: "z" }] },
+    ]);
+    // Persisted path: role "toolResult".
+    const history = historyToItems([
+      { role: "assistant", content: [{ type: "toolCall", id: "t7", name: "edit", arguments: { input: "x" } }] },
+      { role: "toolResult", toolCallId: "t7", content: [], details: { diff: "+1|x\n-2|y\n+3|z", perFileResults } },
+    ]);
+    expect(tool(history, "t7")?.perFileDiffs).toEqual(live?.perFileDiffs);
+  });
+
+  it("clears perFileDiffs when a later result for the same call has no perFileResults", () => {
+    let items: RenderItem[] = [];
+    items = reduceEvent(items, { type: "tool_execution_start", toolCallId: "t8", toolName: "edit" });
+    items = reduceEvent(items, {
+      type: "tool_execution_end",
+      toolCallId: "t8",
+      result: {
+        content: [],
+        details: { diff: "+1|x", perFileResults: [{ path: "src/a.ts", op: "update", diff: "+1|x" }] },
+      },
+    });
+    expect(tool(items, "t8")?.perFileDiffs).toHaveLength(1);
+    // A failed retry of the same call: diff "" + errorKind, no perFileResults.
+    items = reduceEvent(items, {
+      type: "tool_execution_end",
+      toolCallId: "t8",
+      isError: true,
+      result: { content: [{ type: "text", text: "rejected" }], details: { diff: "", errorKind: "stale_tag" } },
+    });
+    const t = tool(items, "t8");
+    expect(t?.diff).toBeUndefined();
+    expect(t?.perFileDiffs).toBeUndefined();
+  });
+
   it("extracts the read path from details.meta.source.value", () => {
     const items = reduceEvent([], {
       type: "tool_execution_end",

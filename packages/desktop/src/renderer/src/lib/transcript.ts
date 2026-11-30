@@ -160,6 +160,9 @@ export interface ToolItem {
   /** tool_execution_update.partialResult text, while running. */
   partialText?: string;
   diff?: DiffRow[];
+  /** Multi-file edit details.perFileResults (omp): one parsed diff per touched file,
+   *  present when the result has at least one usable per-file entry. */
+  perFileDiffs?: { path: string; op?: string; rows: DiffRow[] }[];
   /** edit/write details.path, or read details.meta.source.value. */
   path?: string;
   /** edit/write details.op. */
@@ -875,6 +878,29 @@ function taskFilesField(details: unknown): Pick<ToolItem, "taskFiles"> {
   return taskFiles.length > 0 ? { taskFiles } : {};
 }
 
+/** edit details.perFileResults: one {path, op, rows} per touched file; undefined
+ *  when the result has no usable per-file entry (details.path covers the
+ *  single-file case). */
+function perFileDiffsField(details: unknown): ToolItem["perFileDiffs"] {
+  const list = field(details, "perFileResults");
+  if (!Array.isArray(list)) return undefined;
+  const perFile: NonNullable<ToolItem["perFileDiffs"]> = [];
+  for (const entry of list) {
+    if (!isObj(entry)) continue;
+    const p = strField(entry, "path");
+    const diffText = strField(entry, "diff");
+    // strField returns "" for empty strings — both must be nonempty to be
+    // usable (an empty path renders a blank basename; an empty diff has no rows).
+    if (!p || !diffText) continue;
+    perFile.push({
+      path: p,
+      op: strField(entry, "op"),
+      rows: parseOmpDiff(diffText),
+    });
+  }
+  return perFile.length > 0 ? perFile : undefined;
+}
+
 function repliesField(details: unknown): Pick<ToolItem, "replies"> {
   const replies = toolResultReplies(details);
   return replies.length > 0 ? { replies } : {};
@@ -1549,6 +1575,7 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
         // the other's value (issue #1274).
         ...toolNestingFields(event, item ?? undefined),
         diff: diffText ? parseOmpDiff(diffText) : undefined,
+        perFileDiffs: perFileDiffsField(details),
         notes: notes.length > 0 ? notes : undefined,
         vault: parseVaultDetails(details) ?? undefined,
         ...(event.isError === true ? {} : parseArtifactToolDetails(details)),
@@ -1843,6 +1870,7 @@ export function historyToItems(messages: unknown[]): RenderItem[] {
         // session file carries them (result row or toolCall block).
         ...toolNestingFields(raw, item),
         diff: diffText ? parseOmpDiff(diffText) : undefined,
+        perFileDiffs: perFileDiffsField(details),
         notes: notes.length > 0 ? notes : undefined,
         vault: parseVaultDetails(details) ?? undefined,
         ...(raw.isError === true ? {} : parseArtifactToolDetails(details)),
