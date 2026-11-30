@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { nextRunAfter } from "@omp-ui/core/scheduled-prompt";
 import {
   DEFAULT_ROUTINE_NOTIFICATIONS,
@@ -208,6 +208,7 @@ export function RoutineEditor({
   onSaved,
   onDeleted,
   onOpenSession,
+  onDirtyChange,
 }: {
   routine: RoutineRecord | null;
   artifactSeed?: { nonce: number; artifactId: string; datasetIds: string[]; projectCwd: string | null; title: string } | null;
@@ -218,6 +219,7 @@ export function RoutineEditor({
   onSaved: (routine: RoutineRecord) => void;
   onDeleted: () => void;
   onOpenSession: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const isRemote = instanceId !== null;
   const projects = useStore((s) =>
@@ -245,6 +247,8 @@ export function RoutineEditor({
   const seedKey = JSON.stringify([instanceId, routine?.id ?? null, effectiveSeed?.nonce ?? null, draftOf(routine, hostProjects[0]?.project.path ?? "", effectiveSeed)]);
   const initial = useMemo(() => draftOf(routine, hostProjects[0]?.project.path ?? "", effectiveSeed), [seedKey]);
   const [draft, setDraft] = useState<Draft>(initial);
+  const [baseline, setBaseline] = useState<Draft>(initial);
+  const preserveFeedbackForSeedRef = useRef<string | null>(null);
   const [activeTab, setActiveTab] = useState<StudioTab>("config");
   const [policyTouched, setPolicyTouched] = useState(false);
   const [catalog, setCatalog] = useState<RoutineCatalogSnapshot | null>(null);
@@ -274,14 +278,20 @@ export function RoutineEditor({
 
   useEffect(() => {
     setDraft(initial);
+    setBaseline(initial);
     setPolicyTouched(false);
     setSaveError(null);
-    setActionError(null);
-    setSkippedNow(false);
     setTestResult(null);
     setDryRun(null);
     setConfirmDelete(false);
-  }, [initial]);
+    if (preserveFeedbackForSeedRef.current === seedKey) {
+      preserveFeedbackForSeedRef.current = null;
+    } else {
+      preserveFeedbackForSeedRef.current = null;
+      setActionError(null);
+      setSkippedNow(false);
+    }
+  }, [initial, seedKey]);
 
   // The live catalog of the destination project feeds the tool policy editor.
   const isNew = routine === null;
@@ -298,10 +308,12 @@ export function RoutineEditor({
         // actually offers (no vault configured → no vault rows).
         if (isNew && !policyTouched) {
           const present = new Set(snapshot.tools.map((tool) => tool.key));
-          setDraft((d) => ({
+          const filterAllow = (d: Draft): Draft => ({
             ...d,
             toolPolicy: { ...d.toolPolicy, allow: d.toolPolicy.allow.filter((k) => present.has(k)) },
-          }));
+          });
+          setDraft(filterAllow);
+          setBaseline(filterAllow);
         }
       },
       (err: unknown) => {
@@ -423,7 +435,18 @@ export function RoutineEditor({
           enabled: draft.enabled,
         }
       : null;
-  const dirty = routine === null || JSON.stringify(draft) !== JSON.stringify(initial);
+  const hasUnsavedEdits = JSON.stringify(draft) !== JSON.stringify(baseline);
+
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  useEffect(() => {
+    onDirtyChangeRef.current?.(hasUnsavedEdits);
+  }, [hasUnsavedEdits]);
+  useEffect(() => {
+    return () => {
+      onDirtyChangeRef.current?.(false);
+    };
+  }, []);
 
   const save = (): void => {
     if (readOnly || input === null || busy !== null) return;
@@ -442,7 +465,7 @@ export function RoutineEditor({
   };
 
   const runNow = (): void => {
-    if (readOnly || routine === null || busy !== null) return;
+    if (readOnly || routine === null || hasUnsavedEdits || busy !== null) return;
     setBusy("run");
     setActionError(null);
     setSkippedNow(false);
@@ -453,6 +476,34 @@ export function RoutineEditor({
       })
       .catch((err: unknown) => setActionError(displayMessage(err)))
       .finally(() => setBusy(null));
+  };
+
+  const saveAndRunNow = (): void => {
+    if (readOnly || routine === null || input === null || busy !== null) return;
+    setBusy("run");
+    setSaveError(null);
+    setActionError(null);
+    setSkippedNow(false);
+    void (async () => {
+      let saved: RoutineRecord;
+      try {
+        saved = await updateRoutine(routine.id, input, instanceId);
+      } catch (err: unknown) {
+        setSaveError(displayMessage(err));
+        return;
+      }
+      const savedDraft = draftOf(saved, hostProjects[0]?.project.path ?? "", null);
+      preserveFeedbackForSeedRef.current = JSON.stringify([instanceId, saved.id, null, savedDraft]);
+      setDraft(savedDraft);
+      setBaseline(savedDraft);
+      setPolicyTouched(false);
+      try {
+        const result = await runRoutineNow(saved.id, instanceId);
+        if (result.tabId === "") setSkippedNow(true);
+      } catch (err: unknown) {
+        setActionError(`Routine saved, not run: ${displayMessage(err)}`);
+      }
+    })().finally(() => setBusy(null));
   };
 
   const testScriptFor = (phase: "pre" | "post"): void => {
@@ -471,7 +522,7 @@ export function RoutineEditor({
   const preview = (): void => {
     if (readOnly || busy !== null) return;
     const req =
-      routine !== null && !dirty
+      routine !== null && !hasUnsavedEdits
         ? ({ kind: "saved", id: routine.id } as const)
         : input === null
           ? null
@@ -589,7 +640,8 @@ export function RoutineEditor({
       : undefined;
 
   const validationBanner =
-    saveError ?? (dirty || (draft.artifactId !== null && draft.mode === "plan") ? problem : null);
+    saveError ??
+    (routine === null || hasUnsavedEdits || (draft.artifactId !== null && draft.mode === "plan") ? problem : null);
   const visibleTab: StudioTab = routine === null && activeTab === "history" ? "config" : activeTab;
 
   return (
@@ -666,15 +718,31 @@ export function RoutineEditor({
             <Button size="xs" disabled={readOnly || busy !== null} onClick={preview}>
               Dry run
             </Button>
-            <Button size="xs" tone="signal" disabled={readOnly || routine === null || busy !== null} onClick={runNow}>
+            <Button
+              size="xs"
+              tone="signal"
+              disabled={readOnly || routine === null || hasUnsavedEdits || busy !== null}
+              title={hasUnsavedEdits ? "Save changes first or use Save & Run now" : undefined}
+              onClick={runNow}
+            >
               Run now
             </Button>
-            {routine !== null && dirty && !readOnly && (
-              <Button size="xs" variant="ghost" onClick={() => setDraft(initial)}>
+            {routine !== null && hasUnsavedEdits && !readOnly && (
+              <Button size="xs" tone="signal" disabled={input === null || busy !== null} onClick={saveAndRunNow}>
+                Save &amp; Run now
+              </Button>
+            )}
+            {routine !== null && hasUnsavedEdits && !readOnly && (
+              <Button size="xs" variant="ghost" disabled={busy !== null} onClick={() => setDraft(baseline)}>
                 Reset changes
               </Button>
             )}
-            <Button size="xs" variant="solid" disabled={readOnly || input === null || !dirty || busy !== null} onClick={save}>
+            <Button
+              size="xs"
+              variant="solid"
+              disabled={readOnly || input === null || (routine !== null && !hasUnsavedEdits) || busy !== null}
+              onClick={save}
+            >
               {routine === null ? "Create routine" : "Save routine"}
             </Button>
           </div>
@@ -889,7 +957,7 @@ export function RoutineEditor({
 
               {/* Card 2 — Execution & Spend */}
               <section className="studio-card space-y-2.5 rounded-xl p-3.5">
-                <Label>{"Schedule & execution"}</Label>
+                <Label>Execution &amp; spend</Label>
                 <div className="flex flex-col">
                   <StudioOptionRow icon={<IconModel />} label="Model">
                     {models.length === 0 ? (

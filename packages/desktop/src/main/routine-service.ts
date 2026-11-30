@@ -3,6 +3,7 @@ import {
   assertRoutineModeArtifactCompatible,
   compileRoutineToolPolicy,
   nextRunAfter,
+  normalizeCronExpr,
   resolveRoutineTimeoutMinutes,
   resolveRoutineWallClockMs,
   routineAllowsAgentNotification,
@@ -10,6 +11,7 @@ import {
   type FleetDispatchRequest,
   type FleetDispatchResult,
   type OwnedSessionRecord,
+  type PromptSchedule,
   type RoutineAgentUpdateArgs,
   type RoutineArtifactBinding,
   type RoutineCatalogSnapshot,
@@ -34,6 +36,14 @@ import type { RoutineLifecycleManager } from "./routine-lifecycle";
 import { RoutineRetention } from "./routine-retention";
 import { ROUTINES_DISABLED_ERROR, RoutineScheduler } from "./routine-scheduler";
 import { cancelAllRoutineScripts, runRoutineScript, runRoutineScriptForTest } from "./routine-scripts";
+
+function schedulesEqual(a: PromptSchedule, b: PromptSchedule): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "cron" && b.kind === "cron") {
+    return normalizeCronExpr(a.expr).replace(/\s+/g, " ") === normalizeCronExpr(b.expr).replace(/\s+/g, " ");
+  }
+  return a.kind === "once" && b.kind === "once" && a.atMs === b.atMs;
+}
 
 export interface RoutineServiceDeps {
   store: RoutineStore;
@@ -241,9 +251,10 @@ export class RoutineService {
     if (patch.toolPolicy !== undefined) {
       changes.toolPolicy = await this.reviewed(patch.toolPolicy, next.destination.projectCwd, nowMs);
     }
-    // A new schedule, zone, or re-enable starts from now: never a late fire for time spent paused.
-    const reArm =
-      patch.schedule !== undefined || patch.timeZone !== undefined || (patch.enabled === true && !current.enabled);
+    const scheduleChanged = patch.schedule !== undefined && !schedulesEqual(patch.schedule, current.schedule);
+    const timeZoneChanged = patch.timeZone !== undefined && patch.timeZone !== current.timeZone;
+    // A changed schedule, changed zone, or re-enable starts from now: never a late fire for time spent paused.
+    const reArm = scheduleChanged || timeZoneChanged || (patch.enabled === true && !current.enabled);
     if (reArm) changes.nextRunAtMs = nextRunAfter(next.schedule, next.timeZone, nowMs);
     const updated = this.deps.store.update(id, changes);
     this.scheduler.sync();

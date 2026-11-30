@@ -620,7 +620,7 @@ export function Sidebar() {
   const artifactsOpen = useStore((st) => st.artifacts !== null);
   const artifactPendingReviewCount = useStore((st) => st.artifactPendingReviewCount);
   const openRoutines = useStore((st) => st.openRoutines);
-  const closeRoutines = useStore((st) => st.closeRoutines);
+  const requestCloseRoutines = useStore((st) => st.requestCloseRoutines);
   const routinesOpen = useStore((st) => st.routinesOpen);
   const settledOpen = useSettledOpen();
   // Working now starts collapsed, #1037 — waiting sessions surface as
@@ -1418,7 +1418,7 @@ export function Sidebar() {
                 label="Routines"
                 pressed={routinesOpen}
                 onClick={() => {
-                  if (routinesOpen) closeRoutines();
+                  if (routinesOpen) requestCloseRoutines();
                   else openRoutines();
                   closeCompactSurface();
                 }}

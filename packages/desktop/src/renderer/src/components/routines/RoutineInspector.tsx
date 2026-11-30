@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import type { RoutineRecord, RoutineRunRow } from "@omp-ui/core/routine";
+import {
+  ROUTINE_CLI_BYPASS_TOOLS,
+  ROUTINE_NOTIFY_TOOL_KEY,
+  routineAllowsAgentNotification,
+  type RoutineRecord,
+  type RoutineRunRow,
+} from "@omp-ui/core/routine";
 import { backend } from "../../backend";
 import { useDismissal } from "../../lib/use-dismissal";
 import { useStore } from "../../store";
@@ -102,6 +108,20 @@ export function RoutineInspector({
   const waiting = latest !== undefined && latest.outcome === "waiting-approval";
   const reviewRun =
     waiting && latest.tabId !== null && !latest.pruned ? latest : null;
+  const cliBypassTools = routine.toolPolicy.allow
+    .filter((key) => ROUTINE_CLI_BYPASS_TOOLS.has(key))
+    .sort();
+  const cliBypass = cliBypassTools.length > 0;
+  const hasPreHook = routine.scripts.pre.trim() !== "";
+  const hasPostHook = routine.scripts.post.trim() !== "";
+  const notifications = routine.notifications;
+  const hasAnyNotification =
+    notifications.onStart ||
+    notifications.onApproval ||
+    notifications.onComplete ||
+    notifications.onFail;
+  const agentNotify = routineAllowsAgentNotification(notifications);
+  const notifyDenied = routine.toolPolicy.deny.includes(ROUTINE_NOTIFY_TOOL_KEY);
 
   const toggleEnabled = (): void => {
     updateRoutine(routine.id, { enabled: !routine.enabled }, instanceId).catch((err: unknown) =>
@@ -204,9 +224,87 @@ export function RoutineInspector({
             <ConfigRow label="Tool policy">
               {`${routine.toolPolicy.allow.length} allowed · ${routine.toolPolicy.deny.length} denied`}
             </ConfigRow>
+            {!hasAnyNotification && <ConfigRow label="Notifications">Off</ConfigRow>}
           </dl>
-          <p className="text-ink-faint">bash / eval always bypass the policy on a shell host.</p>
+          {cliBypass && (
+            <p
+              role="note"
+              data-routine-inspector-cli-bypass
+              className="rounded-lg border border-copper-dim bg-copper-wash px-3 py-2 text-xs leading-relaxed text-copper"
+            >
+              Allowing <code className="font-mono">{cliBypassTools.join(", ")}</code> permits external CLIs or scripts
+              that bypass Tool policy.
+            </p>
+          )}
         </section>
+
+        {(hasPreHook || hasPostHook) && (
+          <section aria-label="Run hooks" data-routine-inspector-hooks className="space-y-2">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">Run hooks</h3>
+            <p
+              role="note"
+              data-routine-inspector-hooks-warning
+              className="rounded-lg border border-copper-dim bg-copper-wash px-3 py-2 text-xs leading-relaxed text-copper"
+            >
+              {`Runs on ${hostLabel} as the host user, outside Tool policy. Pre hooks run in the registered Project checkout (even for worktree Routines); post hooks run in the run directory, where the finished agent may have modified files.`}
+            </p>
+            {hasPreHook && (
+              <div data-routine-inspector-hook="pre" className="space-y-1">
+                <p className="text-ink-faint">Run shell before starting</p>
+                <pre
+                  data-selectable
+                  className="max-h-40 overflow-auto rounded-lg border border-line bg-sunken px-2.5 py-2 font-mono text-[11px] leading-relaxed text-ink"
+                >
+                  {routine.scripts.pre}
+                </pre>
+              </div>
+            )}
+            {hasPostHook && (
+              <div data-routine-inspector-hook="post" className="space-y-1">
+                <p className="text-ink-faint">Run shell after the run ends</p>
+                <pre
+                  data-selectable
+                  className="max-h-40 overflow-auto rounded-lg border border-line bg-sunken px-2.5 py-2 font-mono text-[11px] leading-relaxed text-ink"
+                >
+                  {routine.scripts.post}
+                </pre>
+              </div>
+            )}
+          </section>
+        )}
+
+        {hasAnyNotification && (
+          <section aria-label="Notifications" data-routine-inspector-notifications className="space-y-2">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">Notifications</h3>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {notifications.onStart && <Chip tone="neutral">On start</Chip>}
+              {notifications.onApproval && <Chip tone="neutral">On approval</Chip>}
+              {notifications.onComplete && <Chip tone="neutral">On complete</Chip>}
+              {notifications.onFail && <Chip tone="neutral">On fail</Chip>}
+              {agentNotify && <Chip tone="copper">Agent message</Chip>}
+            </div>
+            {agentNotify && (
+              <p
+                role="note"
+                data-routine-inspector-agent-notify
+                className="rounded-lg border border-copper-dim bg-copper-wash px-3 py-2 text-xs leading-relaxed text-copper"
+              >
+                {notifyDenied ? (
+                  <>
+                    Agent completion message is enabled, but{" "}
+                    <code className="font-mono">{ROUTINE_NOTIFY_TOOL_KEY}</code> is hard-denied in Tool policy.
+                  </>
+                ) : (
+                  <>
+                    Compiles <code className="font-mono">{ROUTINE_NOTIFY_TOOL_KEY}</code> to{" "}
+                    <code className="font-mono">allow</code> without prompting. The completion message is untrusted OS
+                    display text — clicking only focuses the run tab.
+                  </>
+                )}
+              </p>
+            )}
+          </section>
+        )}
 
         {routine.artifact !== null && (
           <section aria-label="Artifact refresh" className="space-y-1" data-routine-inspector-artifact>

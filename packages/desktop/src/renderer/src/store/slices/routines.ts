@@ -46,6 +46,11 @@ export interface RoutineDraftArtifactSeed {
   projectCwd: string | null;
   title: string;
 }
+export type PendingRoutineNavigation =
+  | { kind: "close" }
+  | { kind: "host"; instanceId: string | null }
+  | { kind: "focus"; id: string; instanceId: string | null };
+
 
 export interface RoutinesSlice {
   /** The last local routines:state snapshot; null until the first read lands. */
@@ -64,6 +69,17 @@ export interface RoutinesSlice {
   routineFocusId: string | null;
   /** Pre-seeded artifact binding for a new routine draft ("Schedule refresh…", #1307). */
   routineDraftArtifact: RoutineDraftArtifactSeed | null;
+  /** Mounted RoutineEditor has unsaved local edits that need discard confirmation before leaving. */
+  routineEditorDirty: boolean;
+  /** Navigation staged behind the unsaved-changes confirmation dialog in RoutinesView. */
+  pendingRoutineDiscard: PendingRoutineNavigation | null;
+  setRoutineEditorDirty(dirty: boolean): void;
+  /** Guarded close for user-initiated close controls (header buttons, Sidebar toggle). */
+  requestCloseRoutines(): void;
+  /** Guarded host switch for RoutinesHostMenu (TitleBar and RoutinesView header). */
+  requestSelectRoutinesHost(instanceId: string | null): void;
+  clearPendingRoutineDiscard(): void;
+  confirmPendingRoutineDiscard(): void;
   openRoutines(instanceId?: string | null): void;
   selectRoutinesHost(instanceId: string | null): void;
   closeRoutines(): void;
@@ -124,6 +140,44 @@ export function createRoutinesSlice(set: SetState, get: GetState): RoutinesSlice
     routinesLoading: {},
     routineFocusId: null,
     routineDraftArtifact: null,
+    routineEditorDirty: false,
+    pendingRoutineDiscard: null,
+    setRoutineEditorDirty(dirty) {
+      if (get().routineEditorDirty === dirty) return;
+      set({ routineEditorDirty: dirty });
+    },
+    requestCloseRoutines() {
+      if (get().routinesOpen && get().routineEditorDirty) {
+        set({ pendingRoutineDiscard: { kind: "close" } });
+        return;
+      }
+      get().closeRoutines();
+    },
+    requestSelectRoutinesHost(instanceId) {
+      if (get().routinesOpen && get().routineEditorDirty) {
+        if (instanceId === get().routinesInstanceId) return;
+        set({ pendingRoutineDiscard: { kind: "host", instanceId } });
+        return;
+      }
+      get().selectRoutinesHost(instanceId);
+    },
+    clearPendingRoutineDiscard() {
+      if (get().pendingRoutineDiscard === null) return;
+      set({ pendingRoutineDiscard: null });
+    },
+    confirmPendingRoutineDiscard() {
+      const pending = get().pendingRoutineDiscard;
+      set({ pendingRoutineDiscard: null, routineEditorDirty: false });
+      if (pending === null) return;
+      if (pending.kind === "close") {
+        get().closeRoutines();
+      } else if (pending.kind === "host") {
+        get().selectRoutinesHost(pending.instanceId);
+      } else {
+        get().openRoutines(pending.instanceId);
+        if (get().routinesOpen) set({ routineFocusId: pending.id });
+      }
+    },
     openRoutines(instanceId) {
       const state = get().state;
       if (!hasAnyRoutinesHost(state)) return;
@@ -163,14 +217,35 @@ export function createRoutinesSlice(set: SetState, get: GetState): RoutinesSlice
       }
     },
     selectRoutinesHost(instanceId) {
-      set({ routinesInstanceId: instanceId, routineFocusId: null });
+      set({
+        routinesInstanceId: instanceId,
+        routineFocusId: null,
+        routineEditorDirty: false,
+        pendingRoutineDiscard: null,
+      });
       void get().refreshRoutines(instanceId);
     },
     focusRoutine(id, instanceId) {
-      if (!hasAnyRoutinesHost(get().state)) return;
+      const state = get().state;
+      if (!hasAnyRoutinesHost(state)) return;
+      const target = instanceId === undefined ? null : instanceId;
+      if (get().routinesOpen && get().routineEditorDirty) {
+        if (
+          target !== null &&
+          state?.remoteInstances.some((i) => i.id === target && i.status !== "self") !== true
+        ) {
+          return;
+        }
+        if (target !== get().routinesInstanceId) {
+          set({ pendingRoutineDiscard: { kind: "focus", id, instanceId: target } });
+          return;
+        }
+        set({ routineFocusId: id });
+        return;
+      }
       // openRoutines() is the same navigation; set the focus id after it so a
       // gate-off open leaves no stale request behind.
-      get().openRoutines(instanceId === undefined ? null : instanceId);
+      get().openRoutines(target);
       if (get().routinesOpen) set({ routineFocusId: id });
     },
     clearRoutineFocus() {
@@ -191,7 +266,12 @@ export function createRoutinesSlice(set: SetState, get: GetState): RoutinesSlice
     },
     closeRoutines() {
       bumpNavigationGeneration();
-      set({ routinesOpen: false, routineFocusId: null });
+      set({
+        routinesOpen: false,
+        routineFocusId: null,
+        routineEditorDirty: false,
+        pendingRoutineDiscard: null,
+      });
     },
     replaceRoutines(routinesState) {
       set({ routinesState });
@@ -228,10 +308,14 @@ export function createRoutinesSlice(set: SetState, get: GetState): RoutinesSlice
         if (!anyHost) {
           if (s.routinesOpen) patch.routinesOpen = false;
           if (s.routineFocusId !== null) patch.routineFocusId = null;
+          if (s.routineEditorDirty) patch.routineEditorDirty = false;
+          if (s.pendingRoutineDiscard !== null) patch.pendingRoutineDiscard = null;
           if (activeRemoved) patch.routinesInstanceId = null;
         } else if (activeRemoved) {
           patch.routinesInstanceId = defaultRoutinesHost(state);
           patch.routineFocusId = null;
+          if (s.routineEditorDirty) patch.routineEditorDirty = false;
+          if (s.pendingRoutineDiscard !== null) patch.pendingRoutineDiscard = null;
         }
         return patch;
       });

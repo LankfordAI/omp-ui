@@ -175,6 +175,10 @@ beforeEach(() => {
     }),
     routinesState: routinesState(),
     routinesOpen: true,
+    routinesInstanceId: null,
+    routineFocusId: null,
+    routineEditorDirty: false,
+    pendingRoutineDiscard: null,
     sidebarCollapsed: false,
     closeRoutines,
     runRoutineNow,
@@ -1409,5 +1413,296 @@ describe("RoutineEditor Plan-mode artifact guard (#1361)", () => {
     await settle();
     expect(document.querySelector('[role="alert"]')).toBeNull();
     expect(buttonNamed("Save routine").disabled).toBe(false);
+  });
+});
+
+describe("RoutineInspector review surface completeness (#1447)", () => {
+  async function inspectRoutine(rec: RoutineRecord): Promise<HTMLElement> {
+    useStore.setState({ routinesState: routinesState({ routines: [rec] }), routineFocusId: rec.id });
+    const host = render();
+    await settle();
+    return host.querySelector<HTMLElement>(`[data-routine-inspector="${rec.id}"]`)!;
+  }
+
+  it("shows verbatim pre/post hooks with host-named copper warning and hides section when blank", async () => {
+    const withHooks = routine({
+      scripts: { pre: "  git fetch --prune\n  echo ready", post: "npm run lint\n  # done" },
+    });
+    const inspector = await inspectRoutine(withHooks);
+    expect(inspector.querySelector("[data-routine-inspector-hooks]")).not.toBeNull();
+    expect(inspector.querySelector("[data-routine-inspector-hooks-warning]")?.textContent).toContain(
+      "Runs on work-laptop as the host user, outside Tool policy.",
+    );
+    expect(inspector.querySelector("[data-routine-inspector-hook='pre'] pre")?.textContent).toBe(
+      "  git fetch --prune\n  echo ready",
+    );
+    expect(inspector.querySelector("[data-routine-inspector-hook='post'] pre")?.textContent).toBe(
+      "npm run lint\n  # done",
+    );
+
+    act(() => root?.unmount());
+    root = null;
+    document.body.innerHTML = "";
+
+    const blankHooks = routine({ scripts: { pre: "   ", post: "\n" } });
+    const cleanInspector = await inspectRoutine(blankHooks);
+    expect(cleanInspector.querySelector("[data-routine-inspector-hooks]")).toBeNull();
+  });
+
+  it("gates the CLI-bypass note on allowed bash/eval tools", async () => {
+    const safe = await inspectRoutine(routine());
+    expect(safe.querySelector("[data-routine-inspector-cli-bypass]")).toBeNull();
+    expect(safe.textContent).not.toContain("always bypass the policy");
+
+    act(() => root?.unmount());
+    root = null;
+    document.body.innerHTML = "";
+
+    const risky = routine({
+      toolPolicy: {
+        allow: ["read", "eval", "bash"],
+        deny: [],
+        lastReviewedAt: "2026-11-01T00:00:00.000Z",
+        reviewedCatalog: ["read", "bash", "eval"],
+      },
+    });
+    const riskyInspector = await inspectRoutine(risky);
+    const note = riskyInspector.querySelector("[data-routine-inspector-cli-bypass]");
+    expect(note).not.toBeNull();
+    expect(note?.textContent).toContain("bash, eval");
+    expect(note?.textContent).toContain("bypass Tool policy");
+  });
+
+  it("displays configured notification flags, effective agentMessage, inactive agentMessage, and hard-denied override", async () => {
+    // All off -> compact Off row, no Notifications section.
+    const offInspector = await inspectRoutine(routine());
+    expect(offInspector.querySelector("[data-routine-inspector-notifications]")).toBeNull();
+    expect(offInspector.textContent).toContain("Notifications");
+    expect(offInspector.textContent).toContain("Off");
+
+    act(() => root?.unmount());
+    root = null;
+    document.body.innerHTML = "";
+
+    // onComplete: false + agentMessage: true -> no Agent message chip or warning.
+    const inactiveAgent = routine({
+      notifications: { onStart: true, onApproval: false, onComplete: false, onFail: true, agentMessage: true },
+    });
+    const inactiveInspector = await inspectRoutine(inactiveAgent);
+    const inactiveSection = inactiveInspector.querySelector("[data-routine-inspector-notifications]")!;
+    expect(inactiveSection.textContent).toContain("On start");
+    expect(inactiveSection.textContent).toContain("On fail");
+    expect(inactiveSection.textContent).not.toContain("Agent message");
+    expect(inactiveInspector.querySelector("[data-routine-inspector-agent-notify]")).toBeNull();
+
+    act(() => root?.unmount());
+    root = null;
+    document.body.innerHTML = "";
+
+    // onComplete: true + agentMessage: true -> shows Agent message chip and omp-ui_notify allow callout.
+    const effectiveAgent = routine({
+      notifications: { onStart: false, onApproval: true, onComplete: true, onFail: false, agentMessage: true },
+    });
+    const effectiveInspector = await inspectRoutine(effectiveAgent);
+    expect(effectiveInspector.querySelector("[data-routine-inspector-notifications]")?.textContent).toContain(
+      "Agent message",
+    );
+    expect(effectiveInspector.querySelector("[data-routine-inspector-agent-notify]")?.textContent).toContain(
+      "Compiles omp-ui_notify to allow without prompting.",
+    );
+
+    act(() => root?.unmount());
+    root = null;
+    document.body.innerHTML = "";
+
+    // Effective agentMessage with omp-ui_notify hard-denied -> surfaces deny override.
+    const deniedNotify = routine({
+      notifications: { onStart: false, onApproval: false, onComplete: true, onFail: false, agentMessage: true },
+      toolPolicy: {
+        allow: ["read"],
+        deny: ["omp-ui_notify"],
+        lastReviewedAt: "2026-11-01T00:00:00.000Z",
+        reviewedCatalog: ["read"],
+      },
+    });
+    const deniedInspector = await inspectRoutine(deniedNotify);
+    expect(deniedInspector.querySelector("[data-routine-inspector-agent-notify]")?.textContent).toContain(
+      "omp-ui_notify is hard-denied in Tool policy.",
+    );
+  });
+});
+
+describe("RoutineEditor dirty-state guards, Save & Run now, and Card 2 label (#1447)", () => {
+  function setInputValue(el: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, "value")!.set!;
+    act(() => {
+      setter.call(el, value);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it("renames Card 2 label to Execution & spend", async () => {
+    const host = render();
+    await settle();
+    await openEditor();
+    expect(host.textContent).toContain("Execution & spend");
+    expect(host.textContent).not.toContain("Schedule & execution");
+  });
+
+  it("treats an untouched new routine as clean after async catalog filtering and navigates back without prompting", async () => {
+    render();
+    await settle();
+    await act(async () => buttonNamed("New routine").click());
+    await settle();
+    expect(useStore.getState().routineEditorDirty).toBe(false);
+
+    await act(async () => buttonNamed("← All routines").click());
+    expect(document.querySelector("[data-routine-discard-dialog]")).toBeNull();
+    expect(document.querySelector("[data-routine-editor]")).toBeNull();
+  });
+
+  it("guards Back, Close Routines, New routine, host switch, and same-host routineFocusId when dirty, ignoring vanished focus ids", async () => {
+    const second = routine({ id: "b".repeat(22), name: "Evening wrap" });
+    const remote = remoteInstance({ id: "inst-studio", nickname: "studio", status: "joined", routinesEnabled: true });
+    const selectRoutinesHost = vi.fn((id: string | null) =>
+      useStore.setState({
+        routinesInstanceId: id,
+        routineFocusId: null,
+        routineEditorDirty: false,
+        pendingRoutineDiscard: null,
+      }),
+    );
+    useStore.setState({
+      state: { ...useStore.getState().state!, remoteInstances: [remote] },
+      routinesState: routinesState({ routines: [routine(), second] }),
+      routinesInstanceId: null,
+      selectRoutinesHost,
+    });
+    render();
+    await settle();
+    await openEditor(routine().id);
+
+    const nameInput = document.querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
+    setInputValue(nameInput, "Morning overview edited");
+    expect(useStore.getState().routineEditorDirty).toBe(true);
+
+    // 1) Vanished focus id clears without prompting.
+    act(() => useStore.setState({ routineFocusId: "z".repeat(22) }));
+    await settle();
+    expect(document.querySelector("[data-routine-discard-dialog]")).toBeNull();
+    expect(useStore.getState().routineFocusId).toBeNull();
+    expect(nameInput.value).toBe("Morning overview edited");
+
+    // 2) Back prompts -> Keep editing preserves draft.
+    await act(async () => buttonNamed("← All routines").click());
+    expect(document.querySelector("[data-routine-discard-dialog]")).not.toBeNull();
+    await act(async () => buttonNamed("Keep editing").click());
+    expect(document.querySelector("[data-routine-discard-dialog]")).toBeNull();
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value).toBe(
+      "Morning overview edited",
+    );
+
+    // 3) Close Routines prompts -> Keep editing does not close.
+    await act(async () => buttonNamed("← Sessions").click());
+    expect(document.querySelector("[data-routine-discard-dialog]")).not.toBeNull();
+    expect(closeRoutines).not.toHaveBeenCalled();
+    await act(async () => buttonNamed("Keep editing").click());
+    expect(closeRoutines).not.toHaveBeenCalled();
+
+    // 4) Host switch via RoutinesHostMenu prompts -> Keep editing stays on local host.
+    const hostTrigger = document.querySelector<HTMLButtonElement>("[data-routines-host-trigger]")!;
+    await act(async () => hostTrigger.click());
+    const studioItem = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((b) =>
+      b.textContent?.includes("studio"),
+    )!;
+    await act(async () => studioItem.click());
+    expect(selectRoutinesHost).not.toHaveBeenCalled();
+    expect(document.querySelector("[data-routine-discard-dialog]")).not.toBeNull();
+    await act(async () => buttonNamed("Keep editing").click());
+    expect(selectRoutinesHost).not.toHaveBeenCalled();
+
+    // 5) Wide toolbar New routine prompts -> Keep editing keeps draft.
+    await act(async () => buttonNamed("New routine").click());
+    expect(document.querySelector("[data-routine-discard-dialog]")).not.toBeNull();
+    await act(async () => buttonNamed("Keep editing").click());
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value).toBe(
+      "Morning overview edited",
+    );
+
+    // 6) Existing same-host routineFocusId prompts -> Discard changes focuses target routine.
+    act(() => useStore.setState({ routineFocusId: second.id }));
+    await settle();
+    expect(document.querySelector("[data-routine-discard-dialog]")).not.toBeNull();
+    await act(async () => buttonNamed("Discard changes").click());
+    await settle();
+    expect(document.querySelector("[data-routine-discard-dialog]")).toBeNull();
+    expect(document.querySelector(`[data-routine-inspector="${second.id}"]`)).not.toBeNull();
+    expect(useStore.getState().routineEditorDirty).toBe(false);
+
+    // 7) Confirming Close Routines while dirty invokes closeRoutines.
+    await openEditor(second.id);
+    setInputValue(document.querySelector<HTMLInputElement>('input[aria-label="Name"]')!, "Evening wrap edited");
+    await act(async () => buttonNamed("← Sessions").click());
+    expect(document.querySelector("[data-routine-discard-dialog]")).not.toBeNull();
+    await act(async () => buttonNamed("Discard changes").click());
+    expect(closeRoutines).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables plain Run now when dirty, offers Save & Run now, and preserves refusal across store echo", async () => {
+    let current = routine();
+    const updateRoutine = vi.fn(async (_id: string, patch: Partial<RoutineRecord>) => {
+      current = { ...current, ...patch };
+      return current;
+    });
+    useStore.setState({ updateRoutine });
+    render();
+    await settle();
+    await openEditor(current.id);
+
+    // Clean state: Run now enabled, Save & Run now absent.
+    expect(buttonNamed("Run now").disabled).toBe(false);
+    expect([...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Save & Run now")).toBe(
+      false,
+    );
+
+    // Make invalid dirty edit -> plain Run now disabled, Save & Run now disabled.
+    const nameInput = document.querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
+    setInputValue(nameInput, "   ");
+    expect(buttonNamed("Run now").disabled).toBe(true);
+    expect(buttonNamed("Run now").title).toContain("Save changes first");
+    expect(buttonNamed("Save & Run now").disabled).toBe(true);
+
+    // Make valid dirty edit -> Save fails -> runRoutineNow not called, draft stays dirty.
+    setInputValue(nameInput, "Morning overview v2");
+    expect(buttonNamed("Save & Run now").disabled).toBe(false);
+    updateRoutine.mockRejectedValueOnce(new Error("disk full"));
+    await act(async () => buttonNamed("Save & Run now").click());
+    await settle();
+    expect(runRoutineNow).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("disk full");
+    expect(useStore.getState().routineEditorDirty).toBe(true);
+
+    // Save succeeds, scheduler refuses -> message shown, editor clean, survives delayed routines:state echo.
+    runRoutineNow.mockRejectedValueOnce(new Error("Another routine is already running."));
+    await act(async () => buttonNamed("Save & Run now").click());
+    await settle();
+    expect(updateRoutine).toHaveBeenCalledWith(
+      current.id,
+      expect.objectContaining({ name: "Morning overview v2" }),
+      null,
+    );
+    expect(runRoutineNow).toHaveBeenCalledWith(current.id, null);
+    expect(useStore.getState().routineEditorDirty).toBe(false);
+    expect(document.querySelector("[data-routine-action-error]")?.textContent).toBe(
+      "Routine saved, not run: Another routine is already running.",
+    );
+
+    // Simulate delayed routines:state broadcast echo from main process.
+    act(() => useStore.setState({ routinesState: routinesState({ routines: [current] }) }));
+    await settle();
+    expect(document.querySelector("[data-routine-action-error]")?.textContent).toBe(
+      "Routine saved, not run: Another routine is already running.",
+    );
   });
 });

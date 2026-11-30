@@ -81,7 +81,7 @@ export function RoutinesHostMenu({ className }: { className?: string }) {
   const routinesState = useStore((s) => s.routinesState);
   const routinesByInstance = useStore((s) => s.routinesByInstance);
   const routinesLoadError = useStore((s) => s.routinesLoadError);
-  const selectRoutinesHost = useStore((s) => s.selectRoutinesHost);
+  const requestSelectRoutinesHost = useStore((s) => s.requestSelectRoutinesHost);
 
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
@@ -181,7 +181,7 @@ export function RoutinesHostMenu({ className }: { className?: string }) {
   };
 
   const pickHost = (id: string | null) => {
-    selectRoutinesHost(id);
+    requestSelectRoutinesHost(id);
     setOpen(false);
     triggerRef.current?.focus();
   };
