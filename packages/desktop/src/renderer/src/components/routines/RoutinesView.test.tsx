@@ -1705,4 +1705,96 @@ describe("RoutineEditor dirty-state guards, Save & Run now, and Card 2 label (#1
       "Routine saved, not run: Another routine is already running.",
     );
   });
+
+  it("guards Open session from the Run history tab while the editor has unsaved edits", async () => {
+    const openSession = vi.fn(async () => {});
+    const runTabId = "tab-run-1";
+    const baseState = useStore.getState().state!;
+    useStore.setState({
+      state: {
+        ...baseState,
+        projects: [
+          {
+            ...baseState.projects[0]!,
+            sessions: [
+              {
+                tabId: runTabId,
+                sessionId: "s-run-1",
+                lineageDir: "lineage",
+                projectCwd: PROJECT,
+                launchedAt: "t",
+                mode: "rpc-ui",
+                worktree: null,
+                planImplementationSource: null,
+                experiment: null,
+                fleet: null,
+                agentMode: "build",
+                compactionMethod: null,
+                approvalMode: null,
+                serviceTier: null,
+                model: null,
+                thinkingLevel: null,
+                advisor: false,
+                advisorModel: null,
+                subagentModels: null,
+                proposedPlans: [],
+                autoTitled: false,
+                snoozed: false,
+                snoozedUntilMs: null,
+                reminderAtMs: null,
+                pinnedAtMs: null,
+                settledAtMs: null,
+                heldPrompt: null,
+                scheduledPrompt: null,
+                routine: null,
+                pullRequests: [],
+                autoSettleOnMerge: null,
+                capabilityOverrides: null,
+                private: false,
+                chat: false,
+                askSource: null,
+                cachedTitle: "Morning run",
+                cachedModified: "t",
+                title: "Morning run",
+                status: "complete",
+                live: "live",
+                pendingPlan: null,
+                planSettle: null,
+                streamStalled: false,
+              },
+            ],
+          },
+        ],
+      },
+      routinesState: routinesState({
+        runs: [run({ id: "run-1", tabId: runTabId, outcome: "on-time", pruned: false })],
+      }),
+      openSession,
+    });
+    render();
+    await settle();
+    await openEditor();
+
+    setInputValue(document.querySelector<HTMLInputElement>('input[aria-label="Name"]')!, "Edited before history");
+    await act(async () => routineTab("history").click());
+    await act(async () => buttonNamed("Open session").click());
+
+    // Must prompt before opening session or closing Routines.
+    expect(document.querySelector("[data-routine-discard-dialog]")).not.toBeNull();
+    expect(openSession).not.toHaveBeenCalled();
+    expect(closeRoutines).not.toHaveBeenCalled();
+
+    // Keep editing preserves draft and stays in editor.
+    await act(async () => buttonNamed("Keep editing").click());
+    expect(document.querySelector("[data-routine-discard-dialog]")).toBeNull();
+    expect(openSession).not.toHaveBeenCalled();
+    expect(closeRoutines).not.toHaveBeenCalled();
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value).toBe("Edited before history");
+
+    // Discard changes opens the session and closes Routines.
+    await act(async () => buttonNamed("Open session").click());
+    await act(async () => buttonNamed("Discard changes").click());
+    expect(openSession).toHaveBeenCalledWith(runTabId);
+    expect(closeRoutines).toHaveBeenCalledTimes(1);
+  });
 });

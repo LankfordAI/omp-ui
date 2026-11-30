@@ -10,8 +10,7 @@ import { OUTCOME_LABEL, OUTCOME_TONE, POST_SCRIPT_LABEL, POST_SCRIPT_TONE, REASO
  * log, fixed strings only. A row whose session still exists opens it; a
  * pruned or never-started run says so instead of offering a dead link.
  */
-export function RunHistoryList({ runs, onOpen }: { runs: readonly RoutineRunRow[]; onOpen: () => void }) {
-  const openSession = useStore((s) => s.openSession);
+export function RunHistoryList({ runs, onOpen }: { runs: readonly RoutineRunRow[]; onOpen: (tabId: string) => void }) {
   const state = useStore((s) => s.state);
   if (runs.length === 0) return <p className="text-xs text-ink-faint">No runs yet.</p>;
   return (
@@ -46,10 +45,7 @@ export function RunHistoryList({ runs, onOpen }: { runs: readonly RoutineRunRow[
                 size="xs"
                 variant={waiting ? "solid" : "ghost"}
                 tone={waiting ? "copper" : "neutral"}
-                onClick={() => {
-                  void openSession(run.tabId!);
-                  onOpen();
-                }}
+                onClick={() => onOpen(run.tabId!)}
               >
                 {waiting ? "Review approval" : "Open session"}
               </Button>

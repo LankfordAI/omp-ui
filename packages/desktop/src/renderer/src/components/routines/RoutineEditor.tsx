@@ -218,7 +218,7 @@ export function RoutineEditor({
   readOnly?: boolean;
   onSaved: (routine: RoutineRecord) => void;
   onDeleted: () => void;
-  onOpenSession: () => void;
+  onOpenSession: (tabId: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const isRemote = instanceId !== null;
@@ -450,6 +450,7 @@ export function RoutineEditor({
 
   const save = (): void => {
     if (readOnly || input === null || busy !== null) return;
+    preserveFeedbackForSeedRef.current = null;
     setBusy("save");
     setSaveError(null);
     const pending =
@@ -466,6 +467,7 @@ export function RoutineEditor({
 
   const runNow = (): void => {
     if (readOnly || routine === null || hasUnsavedEdits || busy !== null) return;
+    preserveFeedbackForSeedRef.current = null;
     setBusy("run");
     setActionError(null);
     setSkippedNow(false);
@@ -480,6 +482,7 @@ export function RoutineEditor({
 
   const saveAndRunNow = (): void => {
     if (readOnly || routine === null || input === null || busy !== null) return;
+    preserveFeedbackForSeedRef.current = null;
     setBusy("run");
     setSaveError(null);
     setActionError(null);
@@ -733,7 +736,15 @@ export function RoutineEditor({
               </Button>
             )}
             {routine !== null && hasUnsavedEdits && !readOnly && (
-              <Button size="xs" variant="ghost" disabled={busy !== null} onClick={() => setDraft(baseline)}>
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={busy !== null}
+                onClick={() => {
+                  preserveFeedbackForSeedRef.current = null;
+                  setDraft(baseline);
+                }}
+              >
                 Reset changes
               </Button>
             )}

@@ -33,7 +33,8 @@ type Selection = { kind: "routine"; id: string } | { kind: "editor"; id: string 
 type LocalPendingDiscard =
   | { kind: "back" }
   | { kind: "new" }
-  | { kind: "focus"; id: string };
+  | { kind: "focus"; id: string }
+  | { kind: "open-session"; tabId: string };
 
 const LAYOUT_STORAGE_KEY = "omp-ui:routines-layout";
 
@@ -411,6 +412,19 @@ export function RoutinesView() {
     pick({ kind: "new" });
   };
 
+  const openRunSession = (tabId: string): void => {
+    void openSession(tabId);
+    closeRoutines();
+  };
+
+  const requestOpenSession = (tabId: string): void => {
+    if (editorMounted && editorDirty) {
+      setLocalPendingDiscard({ kind: "open-session", tabId });
+      return;
+    }
+    openRunSession(tabId);
+  };
+
   const activeDiscard = localPendingDiscard ?? pendingRoutineDiscard;
   const dismissDiscard = (): void => {
     setLocalPendingDiscard(null);
@@ -428,6 +442,8 @@ export function RoutinesView() {
         setNewDraftSeed(null);
         setNewDraftKey((n) => n + 1);
         pick({ kind: "new" });
+      } else if (pending.kind === "open-session") {
+        openRunSession(pending.tabId);
       } else {
         pick({ kind: "routine", id: pending.id });
       }
@@ -578,7 +594,7 @@ export function RoutinesView() {
             setDrilled(false);
           }}
           onDeleted={() => pick(null)}
-          onOpenSession={closeRoutines}
+          onOpenSession={requestOpenSession}
           onDirtyChange={handleEditorDirtyChange}
         />
       </div>
@@ -988,7 +1004,7 @@ export function RoutinesView() {
                     pick({ kind: "routine", id: saved.id });
                   }}
                   onDeleted={() => pick(null)}
-                  onOpenSession={closeRoutines}
+                  onOpenSession={requestOpenSession}
                   onDirtyChange={handleEditorDirtyChange}
                 />
               </div>
@@ -1012,7 +1028,7 @@ export function RoutinesView() {
                   instanceId={instanceId}
                   onClose={() => pick(null)}
                   onEdit={() => openEditorFor(inspected.id)}
-                  onOpenSession={closeRoutines}
+                  onOpenSession={requestOpenSession}
                 />
               )}
             </div>

@@ -41,7 +41,7 @@ export interface RoutineInspectorProps {
   /** Drill into the full-pane editor for this routine. */
   onEdit(): void;
   /** Open a run's session tab (and let the owner close Routines). */
-  onOpenSession(): void;
+  onOpenSession(tabId: string): void;
 }
 
 function ConfigRow({ label, children }: { label: string; children: React.ReactNode }): React.ReactNode {
@@ -68,7 +68,6 @@ export function RoutineInspector({
   const updateRoutine = useStore((s) => s.updateRoutine);
   const runRoutineNow = useStore((s) => s.runRoutineNow);
   const reportError = useStore((s) => s.reportError);
-  const openSession = useStore((s) => s.openSession);
   const backendState = useStore((s) => s.state);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -183,10 +182,7 @@ export function RoutineInspector({
                 variant="solid"
                 tone="copper"
                 className="mt-1.5"
-                onClick={() => {
-                  void openSession(reviewRun.tabId!);
-                  onOpenSession();
-                }}
+                onClick={() => onOpenSession(reviewRun.tabId!)}
               >
                 Review approval
               </Button>
