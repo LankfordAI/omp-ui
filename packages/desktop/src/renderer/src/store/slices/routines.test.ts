@@ -213,3 +213,105 @@ describe("routines slice multi-host support (issue #1306)", () => {
     expect(h.useStore.getState().routinesOpen).toBe(true);
   });
 });
+
+describe("routines slice dirty-editor discard guards (#1447)", () => {
+  it("passes through close, host switch, and focus immediately when editor is clean", () => {
+    const remote = remoteInstance({ id: "inst-studio", nickname: "studio", status: "joined", routinesEnabled: true });
+    vi.mocked(h.mockBackend.remoteInstanceRequest).mockResolvedValue(routinesStateWith(["read"], []));
+    h.useStore.setState({
+      state: { ...h.backendState, routinesEnabled: true, remoteInstances: [remote] },
+      routinesOpen: true,
+      routinesInstanceId: null,
+      routineEditorDirty: false,
+      pendingRoutineDiscard: null,
+    });
+
+    h.useStore.getState().requestSelectRoutinesHost("inst-studio");
+    expect(h.useStore.getState().routinesInstanceId).toBe("inst-studio");
+    expect(h.useStore.getState().pendingRoutineDiscard).toBeNull();
+
+    h.useStore.getState().requestCloseRoutines();
+    expect(h.useStore.getState().routinesOpen).toBe(false);
+    expect(h.useStore.getState().pendingRoutineDiscard).toBeNull();
+  });
+
+  it("stages and confirms close, host switch, and cross-host focus when dirty", () => {
+    const remote = remoteInstance({ id: "inst-studio", nickname: "studio", status: "joined", routinesEnabled: true });
+    vi.mocked(h.mockBackend.remoteInstanceRequest).mockResolvedValue(routinesStateWith(["read"], []));
+    h.useStore.setState({
+      state: { ...h.backendState, routinesEnabled: true, remoteInstances: [remote] },
+      routinesOpen: true,
+      routinesInstanceId: null,
+      routineEditorDirty: true,
+      pendingRoutineDiscard: null,
+      routineFocusId: null,
+    });
+
+    // Close is staged, not executed.
+    h.useStore.getState().requestCloseRoutines();
+    expect(h.useStore.getState().routinesOpen).toBe(true);
+    expect(h.useStore.getState().pendingRoutineDiscard).toEqual({ kind: "close" });
+    h.useStore.getState().clearPendingRoutineDiscard();
+    expect(h.useStore.getState().pendingRoutineDiscard).toBeNull();
+    expect(h.useStore.getState().routineEditorDirty).toBe(true);
+
+    // Clicking the already-active host does not stage a discard dialog.
+    h.useStore.getState().requestSelectRoutinesHost(null);
+    expect(h.useStore.getState().pendingRoutineDiscard).toBeNull();
+
+    // Switching to another host stages host discard; confirming executes it.
+    h.useStore.getState().requestSelectRoutinesHost("inst-studio");
+    expect(h.useStore.getState().routinesInstanceId).toBeNull();
+    expect(h.useStore.getState().pendingRoutineDiscard).toEqual({ kind: "host", instanceId: "inst-studio" });
+    h.useStore.getState().confirmPendingRoutineDiscard();
+    expect(h.useStore.getState().routinesInstanceId).toBe("inst-studio");
+    expect(h.useStore.getState().routineEditorDirty).toBe(false);
+    expect(h.useStore.getState().pendingRoutineDiscard).toBeNull();
+
+    // Cross-host focusRoutine while dirty stages focus without switching host; unknown remote is ignored.
+    h.useStore.getState().setRoutineEditorDirty(true);
+    h.useStore.getState().focusRoutine(ID, "inst-missing");
+    expect(h.useStore.getState().pendingRoutineDiscard).toBeNull();
+    expect(h.useStore.getState().routinesInstanceId).toBe("inst-studio");
+
+    h.useStore.getState().focusRoutine(ID, null);
+    expect(h.useStore.getState().routinesInstanceId).toBe("inst-studio");
+    expect(h.useStore.getState().routineFocusId).toBeNull();
+    expect(h.useStore.getState().pendingRoutineDiscard).toEqual({ kind: "focus", id: ID, instanceId: null });
+    h.useStore.getState().confirmPendingRoutineDiscard();
+    expect(h.useStore.getState().routinesInstanceId).toBeNull();
+    expect(h.useStore.getState().routineFocusId).toBe(ID);
+    expect(h.useStore.getState().routineEditorDirty).toBe(false);
+    expect(h.useStore.getState().pendingRoutineDiscard).toBeNull();
+
+    // Same-host focusRoutine sets routineFocusId directly so RoutinesView can verify existence before prompting.
+    h.useStore.getState().clearRoutineFocus();
+    h.useStore.getState().setRoutineEditorDirty(true);
+    h.useStore.getState().focusRoutine(ID, null);
+    expect(h.useStore.getState().pendingRoutineDiscard).toBeNull();
+    expect(h.useStore.getState().routineFocusId).toBe(ID);
+
+    // Confirming close closes Routines and clears dirty/pending flags.
+    h.useStore.getState().requestCloseRoutines();
+    expect(h.useStore.getState().pendingRoutineDiscard).toEqual({ kind: "close" });
+    h.useStore.getState().confirmPendingRoutineDiscard();
+    expect(h.useStore.getState().routinesOpen).toBe(false);
+    expect(h.useStore.getState().routineEditorDirty).toBe(false);
+    expect(h.useStore.getState().pendingRoutineDiscard).toBeNull();
+  });
+
+  it("clears dirty and pending discard state when reconcileRoutinesInstances drops the active host", () => {
+    const remote = remoteInstance({ id: "inst-studio", nickname: "studio", status: "joined", routinesEnabled: true });
+    h.useStore.setState({
+      state: { ...h.backendState, routinesEnabled: true, remoteInstances: [remote] },
+      routinesOpen: true,
+      routinesInstanceId: "inst-studio",
+      routineEditorDirty: true,
+      pendingRoutineDiscard: { kind: "close" },
+    });
+    h.useStore.getState().reconcileRoutinesInstances({ ...h.backendState, routinesEnabled: true, remoteInstances: [] });
+    expect(h.useStore.getState().routinesInstanceId).toBeNull();
+    expect(h.useStore.getState().routineEditorDirty).toBe(false);
+    expect(h.useStore.getState().pendingRoutineDiscard).toBeNull();
+  });
+});

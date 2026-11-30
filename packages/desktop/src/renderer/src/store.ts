@@ -33,8 +33,12 @@ import { createStatsSlice } from "./store/slices/stats";
 import { createFleetSlice } from "./store/slices/fleet";
 import { createLabSlice } from "./store/slices/lab";
 import { createArtifactsSlice } from "./store/slices/artifacts";
-import { createRoutinesSlice, type RoutineDraftArtifactSeed } from "./store/slices/routines";
-export type { RoutineDraftArtifactSeed };
+import {
+  createRoutinesSlice,
+  type PendingRoutineNavigation,
+  type RoutineDraftArtifactSeed,
+} from "./store/slices/routines";
+export type { PendingRoutineNavigation, RoutineDraftArtifactSeed };
 import { createArtifactReferencesSlice } from "./store/slices/artifact-references";
 import {
   createLiveAudioSlice,

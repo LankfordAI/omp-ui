@@ -512,3 +512,66 @@ describe("RoutineService artifact binding mode invariant and dryRun (#1361)", ()
     h.service.dispose();
   });
 });
+
+describe("RoutineService.update nextRunAtMs preservation (#1447)", () => {
+  it("preserves nextRunAtMs on unrelated full-input saves and equivalent cron spellings even after due time passes", async () => {
+    const h = harness();
+    const created = await h.service.create(input({ schedule: { kind: "cron", expr: "0 0 * * *" } }));
+    const originalNext = created.nextRunAtMs!;
+    expect(originalNext).toBe(Date.parse("2026-11-23T00:00:00.000Z"));
+
+    // Advance past originalNext without firing (e.g., editing instructions/name).
+    vi.setSystemTime(originalNext + 30 * 60 * 1000);
+    const sameCron = await h.service.update(
+      created.id,
+      input({
+        name: "Renamed overview",
+        instructions: "Updated instructions.",
+        schedule: { kind: "cron", expr: "  0   0 * * *  " },
+        timeZone: "UTC",
+        enabled: true,
+      }),
+    );
+    expect(sameCron.nextRunAtMs).toBe(originalNext);
+    h.service.dispose();
+
+    // Fresh harness for macro-equivalent check (the first sync above already evaluated due routines).
+    vi.setSystemTime(T0);
+    const h2 = harness();
+    const macroRoutine = await h2.service.create(input({ schedule: { kind: "cron", expr: "0 0 * * *" } }));
+    const macroOriginalNext = macroRoutine.nextRunAtMs!;
+    vi.setSystemTime(macroOriginalNext + 30 * 60 * 1000);
+    const macroEquivalent = await h2.service.update(
+      macroRoutine.id,
+      input({
+        name: "Macro equivalent",
+        schedule: { kind: "cron", expr: "@daily" },
+        timeZone: "UTC",
+        enabled: true,
+      }),
+    );
+    expect(macroEquivalent.nextRunAtMs).toBe(macroOriginalNext);
+    h2.service.dispose();
+  });
+
+  it("re-arms nextRunAtMs when schedule changes, timeZone changes, or enabled flips false to true", async () => {
+    const h = harness();
+    const created = await h.service.create(input({ schedule: { kind: "cron", expr: "0 8 * * *" }, timeZone: "UTC" }));
+    expect(created.nextRunAtMs).toBe(Date.parse("2026-11-22T08:00:00.000Z"));
+
+    // Schedule change re-arms from now.
+    const resched = await h.service.update(created.id, { schedule: { kind: "cron", expr: "0 10 * * *" } });
+    expect(resched.nextRunAtMs).toBe(Date.parse("2026-11-22T10:00:00.000Z"));
+
+    // Time zone change re-arms from now (10:00 America/New_York in Nov is 15:00 UTC).
+    const rezone = await h.service.update(created.id, { timeZone: "America/New_York" });
+    expect(rezone.nextRunAtMs).toBe(Date.parse("2026-11-22T15:00:00.000Z"));
+
+    // Pause, advance past scheduled time, then re-enable -> re-arms from new now.
+    await h.service.update(created.id, { enabled: false });
+    vi.setSystemTime(Date.parse("2026-11-22T16:00:00.000Z"));
+    const rearmed = await h.service.update(created.id, { enabled: true });
+    expect(rearmed.nextRunAtMs).toBe(Date.parse("2026-11-23T15:00:00.000Z"));
+    h.service.dispose();
+  });
+});

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RoutineRecord } from "@omp-ui/core/routine";
 import { cronPreset } from "@omp-ui/core/scheduled-prompt";
 import type { CatalogModelOption } from "@omp-ui/core/types";
@@ -6,7 +6,7 @@ import { cn } from "../../lib/cn";
 import { relativeTime } from "../../lib/format";
 import { useCompactShell } from "../../lib/responsive";
 import { findInstance, findRecord, useStore, type RoutineDraftArtifactSeed } from "../../store";
-import { Button, Chip, Empty, IconButton, IconClose, IconPlus, Panel, Switch } from "../ui";
+import { Button, Chip, ConfirmDialog, Empty, IconButton, IconClose, IconPlus, Panel, Switch } from "../ui";
 import { RoutineEditor } from "./RoutineEditor";
 import { RoutineInspector } from "./RoutineInspector";
 import { RoutinesHostMenu } from "./RoutinesHostMenu";
@@ -30,6 +30,11 @@ import {
  * Compact mode folds "routine" into the editor drill-down it always had.
  */
 type Selection = { kind: "routine"; id: string } | { kind: "editor"; id: string } | { kind: "new" } | null;
+type LocalPendingDiscard =
+  | { kind: "back" }
+  | { kind: "new" }
+  | { kind: "focus"; id: string }
+  | { kind: "open-session"; tabId: string };
 
 const LAYOUT_STORAGE_KEY = "omp-ui:routines-layout";
 
@@ -69,6 +74,11 @@ export function RoutinesView() {
     s.routinesInstanceId === null ? false : (s.routinesLoading[s.routinesInstanceId] ?? false),
   );
   const closeRoutines = useStore((s) => s.closeRoutines);
+  const requestCloseRoutines = useStore((s) => s.requestCloseRoutines);
+  const setRoutineEditorDirty = useStore((s) => s.setRoutineEditorDirty);
+  const pendingRoutineDiscard = useStore((s) => s.pendingRoutineDiscard);
+  const clearPendingRoutineDiscard = useStore((s) => s.clearPendingRoutineDiscard);
+  const confirmPendingRoutineDiscard = useStore((s) => s.confirmPendingRoutineDiscard);
   const refreshRoutines = useStore((s) => s.refreshRoutines);
   const updateRoutine = useStore((s) => s.updateRoutine);
   const runRoutineNow = useStore((s) => s.runRoutineNow);
@@ -80,6 +90,9 @@ export function RoutinesView() {
   const [selection, setSelection] = useState<Selection>(null);
   const [drilled, setDrilled] = useState(false);
   const [newDraftSeed, setNewDraftSeed] = useState<RoutineDraftArtifactSeed | null>(null);
+  const [newDraftKey, setNewDraftKey] = useState(0);
+  const [editorDirty, setEditorDirty] = useState(false);
+  const [localPendingDiscard, setLocalPendingDiscard] = useState<LocalPendingDiscard | null>(null);
   const [models, setModels] = useState<readonly CatalogModelOption[]>([]);
   const [layout, setLayout] = useState<GalleryLayout>(readInitialLayout);
   const [searchInput, setSearchInput] = useState("");
@@ -97,6 +110,8 @@ export function RoutinesView() {
     setSelection(null);
     setDrilled(false);
     setNewDraftSeed(null);
+    setEditorDirty(false);
+    setLocalPendingDiscard(null);
     setSearchInput("");
     setDebouncedQuery("");
     setFilter("all");
@@ -168,17 +183,8 @@ export function RoutinesView() {
   const readOnly = disconnected || unsupported || hostDisabled;
   const canCreate = !readOnly;
 
-  // A transcript review link (omp-ui://routine/<id>) picked a routine: select
-  // it once the list carries it, then consume the request. A vanished id
-  // (deleted between create and click) just clears.
   const routineFocusId = useStore((s) => s.routineFocusId);
   const clearRoutineFocus = useStore((s) => s.clearRoutineFocus);
-  useEffect(() => {
-    if (routineFocusId === null || state === null) return;
-    if (routines.some((routine) => routine.id === routineFocusId)) pick({ kind: "routine", id: routineFocusId });
-    clearRoutineFocus();
-    // `pick` is a stable local setter over setState; wait for active host state before consuming focus.
-  }, [routineFocusId, state]);
 
   // "Schedule refresh…" from Artifacts (ADR-0101 / #1307): copy into local state
   // before clearing the store so store clears never wipe pre-filled draft fields.
@@ -334,6 +340,120 @@ export function RoutinesView() {
   };
 
   const unavailable = hostUnavailableCard();
+  const editorMounted =
+    unavailable === null &&
+    selection !== null &&
+    (compact ? drilled : selection.kind === "new" || selection.kind === "editor");
+
+  const handleEditorDirtyChange = useCallback(
+    (dirty: boolean) => {
+      setEditorDirty(dirty);
+      setRoutineEditorDirty(dirty);
+    },
+    [setRoutineEditorDirty],
+  );
+
+  useEffect(() => {
+    if (editorMounted) return;
+    setEditorDirty(false);
+    setLocalPendingDiscard(null);
+    setRoutineEditorDirty(false);
+    clearPendingRoutineDiscard();
+  }, [editorMounted, setRoutineEditorDirty, clearPendingRoutineDiscard]);
+
+  useEffect(() => {
+    return () => {
+      setRoutineEditorDirty(false);
+      clearPendingRoutineDiscard();
+    };
+  }, [setRoutineEditorDirty, clearPendingRoutineDiscard]);
+
+  // A transcript review link (omp-ui://routine/<id>) picked a routine: select
+  // it once the list carries it, then consume the request. A vanished id
+  // (deleted between create and click) just clears; dirty edits prompt first.
+  useEffect(() => {
+    if (routineFocusId === null || state === null) return;
+    const exists = routines.some((routine) => routine.id === routineFocusId);
+    clearRoutineFocus();
+    if (!exists) return;
+    const alreadyEditingTargetInCompact =
+      compact && drilled && selection?.kind === "routine" && selection.id === routineFocusId;
+    if (alreadyEditingTargetInCompact) return;
+    if (editorMounted && editorDirty) {
+      setLocalPendingDiscard({ kind: "focus", id: routineFocusId });
+      return;
+    }
+    pick({ kind: "routine", id: routineFocusId });
+  }, [routineFocusId, state]);
+
+  const applyBack = (): void => {
+    if (compact) {
+      pick(null);
+      return;
+    }
+    if (selection?.kind === "new") pick(null);
+    else if (selection !== null) pick({ kind: "routine", id: selection.id });
+    else pick(null);
+  };
+
+  const requestBack = (): void => {
+    if (editorMounted && editorDirty) {
+      setLocalPendingDiscard({ kind: "back" });
+      return;
+    }
+    applyBack();
+  };
+
+  const requestNew = (): void => {
+    if (editorMounted && editorDirty) {
+      setLocalPendingDiscard({ kind: "new" });
+      return;
+    }
+    pick({ kind: "new" });
+  };
+
+  const openRunSession = (tabId: string): void => {
+    void openSession(tabId);
+    closeRoutines();
+  };
+
+  const requestOpenSession = (tabId: string): void => {
+    if (editorMounted && editorDirty) {
+      setLocalPendingDiscard({ kind: "open-session", tabId });
+      return;
+    }
+    openRunSession(tabId);
+  };
+
+  const activeDiscard = localPendingDiscard ?? pendingRoutineDiscard;
+  const dismissDiscard = (): void => {
+    setLocalPendingDiscard(null);
+    clearPendingRoutineDiscard();
+  };
+  const confirmDiscard = (): void => {
+    if (localPendingDiscard !== null) {
+      const pending = localPendingDiscard;
+      setLocalPendingDiscard(null);
+      setEditorDirty(false);
+      setRoutineEditorDirty(false);
+      if (pending.kind === "back") {
+        applyBack();
+      } else if (pending.kind === "new") {
+        setNewDraftSeed(null);
+        setNewDraftKey((n) => n + 1);
+        pick({ kind: "new" });
+      } else if (pending.kind === "open-session") {
+        openRunSession(pending.tabId);
+      } else {
+        pick({ kind: "routine", id: pending.id });
+      }
+      return;
+    }
+    if (pendingRoutineDiscard !== null) {
+      setEditorDirty(false);
+      confirmPendingRoutineDiscard();
+    }
+  };
 
   const routineRows = routines.map((routine) => {
     const last = runsOf(runs, routine.id)[0];
@@ -426,7 +546,7 @@ export function RoutinesView() {
             <p className="min-w-0 truncate text-xs text-ink-faint">
               {`${enabledCount} of ${routines.length} enabled`}
             </p>
-            <Button size="xs" variant="solid" disabled={!canCreate} onClick={() => pick({ kind: "new" })}>
+            <Button size="xs" variant="solid" disabled={!canCreate} onClick={requestNew}>
               <IconPlus className="size-3.5" />
               New routine
             </Button>
@@ -455,13 +575,13 @@ export function RoutinesView() {
     <div className="flex h-full min-h-0 flex-col">
       {disconnectedBanner}
       <div className="flex shrink-0 items-center gap-2 border-b border-line chrome-void px-2 py-1.5">
-        <Button size="xs" variant="ghost" onClick={() => pick(null)}>
+        <Button size="xs" variant="ghost" onClick={requestBack}>
           ← All routines
         </Button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <RoutineEditor
-          key={`${instanceId ?? "local"}:${editing?.id ?? `new:${newDraftSeed?.nonce ?? 0}`}`}
+          key={`${instanceId ?? "local"}:${editing?.id ?? `new:${newDraftSeed?.nonce ?? 0}:${newDraftKey}`}`}
           routine={selection?.kind === "new" ? null : editing}
           artifactSeed={selection?.kind === "new" ? newDraftSeed : null}
           models={models}
@@ -474,7 +594,8 @@ export function RoutinesView() {
             setDrilled(false);
           }}
           onDeleted={() => pick(null)}
-          onOpenSession={closeRoutines}
+          onOpenSession={requestOpenSession}
+          onDirtyChange={handleEditorDirtyChange}
         />
       </div>
     </div>
@@ -750,7 +871,7 @@ export function RoutinesView() {
             <RoutinesHostMenu className="min-w-0" />
             <span className="hidden sm:inline-flex">{hostChip}</span>
             <span className="flex-1" />
-            <IconButton label="Close Routines" onClick={closeRoutines}>
+            <IconButton label="Close Routines" onClick={requestCloseRoutines}>
               <IconClose />
             </IconButton>
           </header>
@@ -759,7 +880,7 @@ export function RoutinesView() {
       ) : (
         <div className="flex min-h-0 flex-1 flex-col @container">
           <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line chrome-void px-4 py-2.5">
-            <Button size="xs" variant="ghost" onClick={closeRoutines} className="-ml-1">
+            <Button size="xs" variant="ghost" onClick={requestCloseRoutines} className="-ml-1">
               ← Sessions
             </Button>
             <h1 className="text-base font-semibold tracking-tight text-ink">Routines</h1>
@@ -791,7 +912,7 @@ export function RoutinesView() {
                 List
               </button>
             </div>
-            <IconButton label="Close Routines" onClick={closeRoutines}>
+            <IconButton label="Close Routines" onClick={requestCloseRoutines}>
               <IconClose />
             </IconButton>
           </header>
@@ -849,7 +970,7 @@ export function RoutinesView() {
                 size="xs"
                 variant="solid"
                 disabled={!canCreate}
-                onClick={() => pick({ kind: "new" })}
+                onClick={requestNew}
                 className="shrink-0"
               >
                 <IconPlus className="size-3.5" />
@@ -865,17 +986,13 @@ export function RoutinesView() {
           ) : editorOpen && selection !== null ? (
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-1.5">
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => (selection.kind === "new" ? pick(null) : pick({ kind: "routine", id: selection.id }))}
-                >
+                <Button size="xs" variant="ghost" onClick={requestBack}>
                   ← All routines
                 </Button>
               </div>
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 <RoutineEditor
-                  key={`${instanceId ?? "local"}:${editing?.id ?? `new:${newDraftSeed?.nonce ?? 0}`}`}
+                  key={`${instanceId ?? "local"}:${editing?.id ?? `new:${newDraftSeed?.nonce ?? 0}:${newDraftKey}`}`}
                   routine={selection.kind === "new" ? null : editing}
                   artifactSeed={selection.kind === "new" ? newDraftSeed : null}
                   models={models}
@@ -887,7 +1004,8 @@ export function RoutinesView() {
                     pick({ kind: "routine", id: saved.id });
                   }}
                   onDeleted={() => pick(null)}
-                  onOpenSession={closeRoutines}
+                  onOpenSession={requestOpenSession}
+                  onDirtyChange={handleEditorDirtyChange}
                 />
               </div>
             </div>
@@ -910,12 +1028,34 @@ export function RoutinesView() {
                   instanceId={instanceId}
                   onClose={() => pick(null)}
                   onEdit={() => openEditorFor(inspected.id)}
-                  onOpenSession={closeRoutines}
+                  onOpenSession={requestOpenSession}
                 />
               )}
             </div>
           )}
         </div>
+      )}
+      {activeDiscard !== null && (
+        <ConfirmDialog
+          kicker="Unsaved changes"
+          title="Discard unsaved routine edits?"
+          tone="copper"
+          onClose={dismissDiscard}
+          actions={
+            <>
+              <Button size="sm" variant="ghost" onClick={dismissDiscard}>
+                Keep editing
+              </Button>
+              <Button size="sm" variant="solid" tone="copper" onClick={confirmDiscard}>
+                Discard changes
+              </Button>
+            </>
+          }
+        >
+          <p data-routine-discard-dialog className="text-xs leading-relaxed text-ink-mid">
+            You have unsaved edits in this routine. Leaving now will discard them.
+          </p>
+        </ConfirmDialog>
       )}
     </section>
   );
