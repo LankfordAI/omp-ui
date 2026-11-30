@@ -453,6 +453,7 @@ describe("collectDiagnosticsBundle", () => {
       routineCount: 1,
       enabledCount: 1,
       activeRunTabId: null,
+      activeRunTabIds: [],
       waitingApprovalCount: 0,
       recentOutcomeCounts: { running: 0, "waiting-approval": 0, "on-time": 3, late: 1, skipped: 2, failed: 0 },
     };

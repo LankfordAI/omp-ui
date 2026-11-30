@@ -125,6 +125,11 @@ export class RoutineLifecycleManager implements FrameObserver {
   private readonly runs = new Map<string, RunState>();
   /** Tabs whose post hook is live even though the run state may already be gone (§7.4 latch). */
   readonly postRunningTabs = new Set<string>();
+  /**
+   * Checkout-workspace tabs holding their Project lane from synchronous post
+   * claim through reap and post-hook completion (ADR-0100 §5/§9, #1450).
+   */
+  private readonly postRunningCheckouts = new Map<string, string>();
   /** Tabs where a human continued or resumed after finalization; fences async spend capture (#1449). */
   private readonly continuedTabs = new Set<string>();
   private disposed = false;
@@ -137,6 +142,11 @@ export class RoutineLifecycleManager implements FrameObserver {
   /** True while that tab's post-run hook is still executing (#1283). */
   postRunning(tabId: string): boolean {
     return this.postRunningTabs.has(tabId);
+  }
+
+  /** Project paths whose checkout-workspace post-run hook is claimed, reaping, or executing (#1450). */
+  postRunningCheckoutProjects(): string[] {
+    return [...this.postRunningCheckouts.values()];
   }
 
   /**
@@ -263,7 +273,7 @@ export class RoutineLifecycleManager implements FrameObserver {
     // before binding (outcome buffered in pending). That run still gets exactly
     // one hook — deferred — and settleDeadline stays untouched, since today's
     // synchronous arm already ran on the early frame.
-    if (state.finalized && this.claimPost(state)) void this.runPostScript(tabId, state);
+    if (state.finalized && this.claimPost(tabId, state)) void this.runPostScript(tabId, state);
     this.schedule(tabId, state);
   }
 
@@ -406,7 +416,7 @@ export class RoutineLifecycleManager implements FrameObserver {
     }
     // The row write only needs state.runRowId and the latch lives in
     // postRunningTabs, so removing the map entry cannot hide a live hook (#1283).
-    if (this.claimPost(state)) void this.runPostScript(tabId, state);
+    if (this.claimPost(tabId, state)) void this.runPostScript(tabId, state);
     this.runs.delete(tabId);
   }
 
@@ -568,22 +578,24 @@ export class RoutineLifecycleManager implements FrameObserver {
     });
   }
 
-  /** First finalizer wins the hook; every later path returns false (#1283). */
-  private claimPost(state: RunState): boolean {
+  /** First finalizer wins the hook; every later path returns false (#1283, #1450). */
+  private claimPost(tabId: string, state: RunState): boolean {
     if (state.postCommand.trim() === "" || state.postClaimed) return false;
     state.postClaimed = true; // synchronous, before any await
+    if (state.workspace === "checkout" && state.projectCwd !== "") {
+      this.postRunningCheckouts.set(tabId, state.projectCwd);
+    }
     return true;
   }
 
-  /** Caller owns the claim. Never throws; always releases the latch below. */
+  /** Caller owns the claim. Never throws; always releases latches below. */
   private async runPostScript(tabId: string, state: RunState): Promise<void> {
-    if (state.runDir === null || !this.deps.isEnabled()) {
-      this.writeRow(state, { postScript: "interrupted" }); // tab gone / gate off / dir lost
-      this.deps.publish();
-      return;
-    }
-    this.postRunningTabs.add(tabId);
     try {
+      if (state.runDir === null || !this.deps.isEnabled()) {
+        this.writeRow(state, { postScript: "interrupted" }); // tab gone / gate off / dir lost
+        return;
+      }
+      this.postRunningTabs.add(tabId);
       const result = await this.deps.runScript(state.postCommand, state.runDir, {
         OMP_UI_ROUTINE_ID: state.routineId,
         OMP_UI_ROUTINE_TRIGGER: state.trigger,
@@ -605,6 +617,7 @@ export class RoutineLifecycleManager implements FrameObserver {
       this.writeRow(state, { postScript: "failed" }); // latch still released below
     } finally {
       this.postRunningTabs.delete(tabId);
+      this.postRunningCheckouts.delete(tabId);
       this.deps.publish();
     }
   }
@@ -613,7 +626,7 @@ export class RoutineLifecycleManager implements FrameObserver {
   private async finishRun(tabId: string, state: RunState, patch: RowPatch): Promise<void> {
     const first = !state.finalized;
     if (first) this.finalize(tabId, state, patch); // finalize() also stores finalOutcome/finalReason
-    if (first && this.claimPost(state)) await this.runPostScript(tabId, state);
+    if (first && this.claimPost(tabId, state)) await this.runPostScript(tabId, state);
     // Fence: `agent_start`, a card, an exit, or disposeAll() may have happened during the hook.
     if (this.runs.get(tabId) !== state) return;
     state.settleDeadline =
@@ -623,24 +636,33 @@ export class RoutineLifecycleManager implements FrameObserver {
 
   /**
    * Wall-clock expiry: claim first (a synchronous statement, so it lands before
-   * the reap's own `onExit()` could steal the hook and report reason_code=error),
-   * then reap, then hook. No settle re-arm: it is already reaped (#1283).
+   * the reap's own `onExit()` could steal the hook and report reason_code=error,
+   * and holds any checkout Project lane across the reap await), then reap, then
+   * hook. No settle re-arm: it is already reaped (#1283, #1450).
    */
   private async reapThenPost(tabId: string, state: RunState): Promise<void> {
-    const owns = this.claimPost(state); // before any await: beats onExit()
-    const reaped = await this.deps.settleSession(tabId).catch(() => false);
-    if (reaped && state.awaitExitForSpend && !state.spendCaptured) {
-      state.awaitExitForSpend = false;
-      void this.captureSpend(tabId, state);
+    const owns = this.claimPost(tabId, state); // before any await: beats onExit()
+    let handedToPostScript = false;
+    try {
+      const reaped = await this.deps.settleSession(tabId).catch(() => false);
+      if (reaped && state.awaitExitForSpend && !state.spendCaptured) {
+        state.awaitExitForSpend = false;
+        void this.captureSpend(tabId, state);
+      }
+      if (!owns) return; // terminal end already owns it
+      if (!reaped) {
+        // Child still live: never run shell alongside an un-reaped agent.
+        this.writeRow(state, { postScript: "interrupted" });
+        this.deps.publish();
+        return;
+      }
+      handedToPostScript = true;
+      await this.runPostScript(tabId, state);
+    } finally {
+      if (owns && !handedToPostScript) {
+        this.postRunningCheckouts.delete(tabId);
+      }
     }
-    if (!owns) return; // terminal end already owns it
-    if (!reaped) {
-      // Child still live: never run shell alongside an un-reaped agent.
-      this.writeRow(state, { postScript: "interrupted" });
-      this.deps.publish();
-      return;
-    }
-    await this.runPostScript(tabId, state);
   }
 
   private closeApproval(tabId: string, state: RunState, frameId: string): void {

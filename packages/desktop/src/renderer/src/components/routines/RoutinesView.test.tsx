@@ -2,14 +2,15 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type {
-  RoutineCatalogSnapshot,
-  RoutineDryRunResult,
-  RoutineInput,
-  RoutinePatch,
-  RoutineRecord,
-  RoutineRunRow,
-  RoutinesState,
+import {
+  ROUTINE_HOST_MAX_CONCURRENT_RUNS,
+  type RoutineCatalogSnapshot,
+  type RoutineDryRunResult,
+  type RoutineInput,
+  type RoutinePatch,
+  type RoutineRecord,
+  type RoutineRunRow,
+  type RoutinesState,
 } from "@omp-ui/core/routine";
 import type { CatalogModelOption } from "@omp-ui/core/types";
 import { backendState, remoteInstance } from "../../test/fixtures";
@@ -221,7 +222,7 @@ describe("RoutinesView (ADR-0100, issue #1261)", () => {
 
   it("shows main's Run now refusal verbatim and starts nothing", async () => {
     runRoutineNow.mockRejectedValueOnce(
-      new Error("Error invoking remote method 'routines:runNow': Error: Another routine is running — try again in a moment"),
+      new Error("Error invoking remote method 'routines:runNow': Error: Another routine is running on this project — try again in a moment"),
     );
     render();
     await settle();
@@ -230,7 +231,7 @@ describe("RoutinesView (ADR-0100, issue #1261)", () => {
     await settle();
     expect(runRoutineNow).toHaveBeenCalledWith("a".repeat(22), null);
     expect(document.querySelector("[data-routine-action-error]")?.textContent).toBe(
-      "Another routine is running — try again in a moment",
+      "Another routine is running on this project — try again in a moment",
     );
   });
 
@@ -796,7 +797,7 @@ describe("RoutinesView configurable timeout (#1290)", () => {
     act(() => buttonNamed("Unlimited").click());
     expect(document.querySelector("[data-flight-timeout]")?.textContent).toBe("Unlimited");
     expect(timeoutInput()).toBeNull();
-    expect(document.body.textContent).toContain("No wall-clock limit");
+    expect(document.body.textContent).toContain("No wall-clock limit — a stuck run holds its project's routine lane (and one host concurrency slot)");
     await act(async () => buttonNamed("Save routine").click());
     await settle();
     expect(updateRoutine).toHaveBeenLastCalledWith(current.id, expect.objectContaining({ timeoutMinutes: 0 }), null);
@@ -1904,28 +1905,125 @@ describe("Routines authoring ergonomics, Failed filter, compact parity, and quic
     );
   });
 
-  it("shows advisory schedule collision banner with Same project chip without blocking Save", async () => {
+  it("shows advisory schedule collision banner for same-project, same-artifact (reacting to artifactId edits), and host-ceiling breaches while ignoring 2 unrelated projects (#1450)", async () => {
+    const ART_ID = "11111111-1111-4111-8111-111111111111";
+    backendMock.artifactList.mockResolvedValue({
+      artifacts: [
+        {
+          artifactId: ART_ID,
+          ownerInstanceId: "11111111-1111-4111-8111-111111111111",
+          title: "Daily metrics",
+          managed: true,
+          currentCodeRevisionId: "22222222-2222-4222-8222-222222222222",
+          currentDataSnapshotId: "33333333-3333-4333-8333-333333333333",
+          generation: 1,
+          keptAt: "2026-11-22T00:00:00.000Z",
+          createdAt: "2026-11-22T00:00:00.000Z",
+          updatedAt: "2026-11-22T00:00:00.000Z",
+          pinnedAt: null,
+        },
+      ],
+      nextCursor: null,
+      libraryBytesUsed: 0,
+      totalCount: 1,
+      pendingReviewCount: 0,
+      pendingReviewPreview: [],
+      origins: [],
+    });
+    backendMock.artifactDescribe.mockResolvedValue({
+      artifact: {
+        artifactId: ART_ID,
+        ownerInstanceId: "11111111-1111-4111-8111-111111111111",
+        title: "Daily metrics",
+        managed: true,
+        currentCodeRevisionId: "22222222-2222-4222-8222-222222222222",
+        currentDataSnapshotId: "33333333-3333-4333-8333-333333333333",
+        generation: 1,
+        keptAt: "2026-11-22T00:00:00.000Z",
+        createdAt: "2026-11-22T00:00:00.000Z",
+        updatedAt: "2026-11-22T00:00:00.000Z",
+        pinnedAt: null,
+      },
+      datasets: [{ id: "metrics", title: "Metrics", schema: "v1" }],
+    });
+
+    // 1. Two unrelated Projects sharing a minute produce NO collision banner.
     const main = routine({ id: "a".repeat(22), name: "Morning overview", schedule: { kind: "cron", expr: "0 8 * * 1-5" }, timeZone: "UTC" });
-    const sameProj = routine({ id: "b".repeat(22), name: "Inbox digest", schedule: { kind: "cron", expr: "0 8 * * 1-5" }, timeZone: "UTC", destination: { projectCwd: PROJECT, workspace: "worktree" } });
     const otherProj = routine({ id: "c".repeat(22), name: "Other repo check", schedule: { kind: "cron", expr: "0 8 * * 1-5" }, timeZone: "UTC", destination: { projectCwd: "/projects/two", workspace: "worktree" } });
     useStore.setState({
-      routinesState: routinesState({ routines: [main, sameProj, otherProj] }),
+      state: { ...useStore.getState().state!, artifactLibraryEnabled: true },
+      routinesState: routinesState({ routines: [main, otherProj] }),
     });
     render();
     await settle();
     await openEditor(main.id);
+    expect(document.querySelector("[data-routine-schedule-collisions]")).toBeNull();
 
+    // 2. Same-project routine shows the banner with Same project chip (and excludes the unrelated otherProj).
+    const sameProj = routine({ id: "b".repeat(22), name: "Inbox digest", schedule: { kind: "cron", expr: "0 8 * * 1-5" }, timeZone: "UTC", destination: { projectCwd: PROJECT, workspace: "worktree" } });
+    act(() => {
+      useStore.setState({ routinesState: routinesState({ routines: [main, sameProj, otherProj] }) });
+    });
+    await settle();
     const callout = document.querySelector("[data-routine-schedule-collisions]");
     expect(callout).not.toBeNull();
-    expect(callout!.textContent).toContain("Shares a scheduled minute with 2 enabled routines on work-laptop");
+    expect(callout!.textContent).toContain("Shares a scheduled minute with 1 enabled routine on work-laptop");
+    expect(callout!.textContent).toContain(`up to ${ROUTINE_HOST_MAX_CONCURRENT_RUNS} concurrent active runs per host`);
     expect(callout!.textContent).toContain("Inbox digest");
-    expect(callout!.textContent).toContain("Other repo check");
+    expect(callout!.textContent).not.toContain("Other repo check");
     expect(callout!.querySelectorAll("[data-collision-same-project]")).toHaveLength(1);
 
     // Advisory only: editing name still allows saving.
     setInputValue(document.querySelector<HTMLInputElement>('input[aria-label="Name"]')!, "Morning overview v2");
     await settle();
     expect(buttonNamed("Save routine").disabled).toBe(false);
+
+    // 3. Changing only draft.artifactId to match another Project's routine immediately surfaces Same artifact chip.
+    const sharedArtOther = routine({
+      id: "d".repeat(22),
+      name: "Artifact refresher",
+      schedule: { kind: "cron", expr: "0 8 * * 1-5" },
+      timeZone: "UTC",
+      destination: { projectCwd: "/projects/three", workspace: "worktree" },
+      artifact: { artifactId: ART_ID, datasetIds: ["metrics"], autoApply: false },
+    });
+    act(() => {
+      useStore.setState({ routinesState: routinesState({ routines: [main, sharedArtOther] }) });
+    });
+    await settle();
+    expect(document.querySelector("[data-routine-schedule-collisions]")).toBeNull();
+
+    const artifactSelect = document.querySelector<HTMLSelectElement>("[data-routine-artifact-select]")!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+      setter.call(artifactSelect, ART_ID);
+      artifactSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await settle();
+    const artCallout = document.querySelector("[data-routine-schedule-collisions]");
+    expect(artCallout).not.toBeNull();
+    expect(artCallout!.textContent).toContain("Artifact refresher");
+    expect(artCallout!.querySelectorAll("[data-collision-same-artifact]")).toHaveLength(1);
+
+    // 4. ROUTINE_HOST_MAX_CONCURRENT_RUNS + 1 distinct Projects at the same minute triggers host-ceiling warning.
+    const ceilingOthers = Array.from({ length: ROUTINE_HOST_MAX_CONCURRENT_RUNS }, (_, i) =>
+      routine({
+        id: `${String(i + 1).padStart(2, "0")}${"e".repeat(20)}`,
+        name: `Peer project ${i + 1}`,
+        schedule: { kind: "cron", expr: "0 8 * * 1-5" },
+        timeZone: "UTC",
+        destination: { projectCwd: `/projects/peer-${i + 1}`, workspace: "worktree" },
+      }),
+    );
+    act(() => {
+      useStore.setState({ routinesState: routinesState({ routines: [main, ...ceilingOthers] }) });
+    });
+    await settle();
+    const hostCallout = document.querySelector("[data-routine-schedule-collisions]");
+    expect(hostCallout).not.toBeNull();
+    expect(hostCallout!.textContent).toContain(
+      `Shares a scheduled minute with ${ROUTINE_HOST_MAX_CONCURRENT_RUNS} enabled routines on work-laptop`,
+    );
   });
 
   it("duplicates from table, inspector, and editor as paused with artifact: null, and guards delayed host switch / navigation", async () => {

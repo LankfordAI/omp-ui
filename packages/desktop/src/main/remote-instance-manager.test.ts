@@ -1012,7 +1012,8 @@ describe("remote routines projection and event relay (issue #1306)", () => {
       machineLabel: "remote-box",
       routines: [],
       runs: [],
-      activeRunTabId: null,
+      activeRunTabId: "tab-1",
+      activeRunTabIds: ["tab-1", "tab-2"],
       defaultWarnCostUsd: 2,
       defaultMaxCostUsd: 5,
     };
@@ -1024,6 +1025,23 @@ describe("remote routines projection and event relay (issue #1306)", () => {
       });
     });
 
+    // Older remote host omitting activeRunTabIds relays cleanly as well.
+    const legacyState = {
+      enabled: true,
+      machineLabel: "remote-box",
+      routines: [],
+      runs: [],
+      activeRunTabId: "tab-legacy",
+      defaultWarnCostUsd: 2,
+      defaultMaxCostUsd: 5,
+    };
+    host.emit(CH.onRoutinesState, [legacyState]);
+    await vi.waitFor(() => {
+      expect(h.sent).toContainEqual({
+        channel: CH.onRemoteRoutinesState,
+        args: [instance.id, legacyState],
+      });
+    });
     // Mutual join guard: an incoming remote-routines:state from B must never be re-relayed.
     const beforeCount = h.sent.length;
     host.emit(CH.onRemoteRoutinesState, ["some-other-id", sampleState]);

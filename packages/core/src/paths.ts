@@ -175,3 +175,19 @@ export function resolveOmpBinary(
   }
   return null;
 }
+
+/**
+ * Canonical checkout path key shared by SessionManager checkout reservations
+ * and RoutineScheduler per-Project concurrency lanes (#1450). Normalizes
+ * separators, strips trailing slashes (preserving root "/"), and folds case on
+ * win32 so trailing-slash or drive-letter-case variants map to the same Project.
+ */
+export function canonicalCheckoutKey(
+  cwd: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const pathApi = platform === "win32" ? path.win32 : path;
+  const resolved =
+    pathApi.resolve(cwd).replace(/[\\/]+/g, "/").replace(/\/+$/, "") || "/";
+  return platform === "win32" ? resolved.toLowerCase() : resolved;
+}

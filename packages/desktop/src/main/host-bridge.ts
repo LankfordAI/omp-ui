@@ -109,6 +109,7 @@ import {
   parseRoutineAgentDryRunArgs,
   parseRoutineTestScriptRequest,
   parseRoutineFocusUri,
+  routineActiveRunTabIds,
   routineFocusUri,
   type RoutineAgentCreateArgs,
   type RoutineAgentUpdateArgs,
@@ -838,6 +839,7 @@ export class HostBridge {
                     routine: state.routines.find((routine) => routine.id === args.id) ?? null,
                     runs: state.runs.filter((row) => row.routineId === args.id),
                     activeRunTabId: state.activeRunTabId,
+                    activeRunTabIds: routineActiveRunTabIds(state),
                   },
             ),
           );

@@ -373,7 +373,7 @@ function routineListTool(): RpcHostToolDefinition {
     description:
       "List the user's scheduled Routines with their full configuration, recent run history, and which routine run is active right now. Read-only. " +
       "Pass an id to get one routine's complete record (tool policy, scripts, caps, notifications, artifact binding). " +
-      "Answers as JSON: routines[], runs[] (audit rows: firedAtMs, trigger, outcome, reasonCode), activeRunTabId, defaultWarnCostUsd, defaultMaxCostUsd.",
+      "Answers as JSON: routines[], runs[] (audit rows: firedAtMs, trigger, outcome, reasonCode), activeRunTabId, activeRunTabIds, defaultWarnCostUsd, defaultMaxCostUsd.",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -410,7 +410,7 @@ function routineRunNowTool(): RpcHostToolDefinition {
     loadMode: "essential",
     description:
       "Trigger one Routine immediately, without advancing its schedule. Call it ONLY when the user explicitly asked to run that routine now. " +
-      "Refused when the Routines gate is off, when the routine's previous run is still open, or when another routine is turning on this host — the same guards the Routines view enforces. " +
+      "Refused when the Routines gate is off, when the routine's previous run is still open, when another routine is already active on this project or refreshing the same bound artifact, or when the host concurrency limit is reached — the same guards the Routines view enforces. " +
       "The fire starts a real session and can spend money up to the routine's caps.",
     parameters: {
       type: "object",

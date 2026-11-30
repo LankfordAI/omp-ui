@@ -2183,6 +2183,7 @@ export interface RoutinesDiagnostics {
   routineCount: number;
   enabledCount: number;
   activeRunTabId: string | null;
+  activeRunTabIds?: string[];
   waitingApprovalCount: number;
   recentOutcomeCounts: Record<"running" | "waiting-approval" | "on-time" | "late" | "skipped" | "failed", number>;
 }

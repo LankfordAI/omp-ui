@@ -58,6 +58,8 @@ export const ROUTINE_DEFAULT_ALLOW_VAULT_TOOLS = [
 ] as const;
 
 export const ROUTINE_CLI_BYPASS_TOOLS: ReadonlySet<string> = new Set(["bash", "eval"]);
+/** Non-configurable host-wide concurrent active Routine run ceiling (ADR-0100 §5 amendment, #1450). */
+export const ROUTINE_HOST_MAX_CONCURRENT_RUNS = 3;
 
 export type RoutineMode = "plan" | "build";
 export type RoutineWorkspace = "worktree" | "checkout";
@@ -73,6 +75,8 @@ export type RoutineRunOutcome =
 
 export type RoutineRunReasonCode =
   | "overlap"
+  | "project-lane-busy"
+  | "artifact-busy"
   | "host-lane-busy"
   | "cost-cap"
   | "wall-clock"
@@ -87,7 +91,6 @@ export type RoutineRunReasonCode =
   | "pre-script-skip"
   | "stopped"
   | "artifact-missing";
-
 /** Optional shell hooks run before/after every Routine run (#1283). "" disables the phase. */
 export interface RoutineScripts {
   pre: string;
@@ -120,6 +123,8 @@ export const ROUTINE_NOTIFY_TOOL_KEY = "omp-ui_notify";
 /** Shared human-readable labels for fixed routine run reason codes (main notifications + Run History). */
 export const ROUTINE_REASON_LABEL: Readonly<Record<RoutineRunReasonCode, string>> = Object.freeze({
   overlap: "Previous run still open",
+  "project-lane-busy": "Another routine is running on this project",
+  "artifact-busy": "Another routine is already refreshing this artifact",
   "host-lane-busy": "Another routine was running",
   "cost-cap": "Stopped at spend cap",
   "wall-clock": "Timed out (wall-clock limit reached)",
@@ -781,8 +786,17 @@ export interface RoutinesState {
   routines: RoutineRecord[];
   runs: RoutineRunRow[];
   activeRunTabId: string | null;
+  activeRunTabIds?: string[];
   defaultWarnCostUsd: number;
   defaultMaxCostUsd: number;
+}
+
+/** Version-skew helper: reads `activeRunTabIds` when present, else projects legacy `activeRunTabId`. */
+export function routineActiveRunTabIds(
+  state: Pick<RoutinesState, "activeRunTabId" | "activeRunTabIds">,
+): string[] {
+  if (Array.isArray(state.activeRunTabIds)) return state.activeRunTabIds;
+  return state.activeRunTabId !== null ? [state.activeRunTabId] : [];
 }
 
 export type RoutineDryRunRequest =
@@ -1174,6 +1188,8 @@ const ROUTINE_OUTCOMES = new Set<RoutineRunOutcome>([
 ]);
 const ROUTINE_REASON_CODES = new Set<RoutineRunReasonCode>([
   "overlap",
+  "project-lane-busy",
+  "artifact-busy",
   "host-lane-busy",
   "cost-cap",
   "wall-clock",
@@ -1723,6 +1739,8 @@ export interface RoutineScheduleCollision {
   /** True when the step cap stopped scanning before the end of the 7-day window. */
   truncated: boolean;
   sameProject: boolean;
+  sameArtifact: boolean;
+  exceedsHostCeiling: boolean;
 }
 
 export interface RoutineCollisionCandidate {
@@ -1731,36 +1749,83 @@ export interface RoutineCollisionCandidate {
   timeZone: string;
   projectCwd: string;
   enabled: boolean;
+  artifactId?: string | null;
+}
+
+/** Pure browser-safe Project path normalizer (no Node `path` import); resolves `.`/`..` to match `canonicalCheckoutKey`. */
+function normalizeProjectPathForCompare(cwd: string): string {
+  const winDrive = /^[A-Za-z]:/.exec(cwd)?.[0] ?? null;
+  const normalized = cwd.replace(/[\\/]+/g, "/");
+  const isAbs = winDrive !== null || normalized.startsWith("/");
+  const rest = winDrive !== null ? normalized.slice(winDrive.length) : normalized;
+  const stack: string[] = [];
+  for (const seg of rest.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") {
+      if (stack.length > 0 && stack[stack.length - 1] !== "..") {
+        stack.pop();
+      } else if (!isAbs) {
+        stack.push("..");
+      }
+    } else {
+      stack.push(seg);
+    }
+  }
+  if (winDrive !== null) {
+    const joined = stack.length > 0 ? `${winDrive}/${stack.join("/")}` : winDrive;
+    return joined.toLowerCase();
+  }
+  if (isAbs) return `/${stack.join("/")}`;
+  return stack.join("/") || ".";
 }
 
 /**
  * Finds enabled routines on the same host that share at least one scheduled
  * minute with `candidate` within `windowMs` (default 7 days) after `nowMs`
- * (#1448). Uses a symmetric jump-merge scan so a high-frequency routine on
- * either side jumps directly to the slower routine's next fire.
+ * (#1448, #1450). Uses a symmetric jump-merge scan so a high-frequency routine
+ * on either side jumps directly to the slower routine's next fire.
  */
 export function findRoutineScheduleCollisions(
   candidate: RoutineCollisionCandidate,
   others: readonly RoutineRecord[],
   nowMs: number,
-  opts?: { windowMs?: number; maxStepsPerPair?: number },
+  opts?: { windowMs?: number; maxStepsPerPair?: number; hostCeiling?: number },
 ): RoutineScheduleCollision[] {
   if (!candidate.enabled) return [];
   const windowMs = opts?.windowMs ?? ROUTINE_COLLISION_WINDOW_MS;
   const maxSteps = opts?.maxStepsPerPair ?? ROUTINE_COLLISION_MAX_STEPS;
+  const hostCeiling = opts?.hostCeiling ?? ROUTINE_HOST_MAX_CONCURRENT_RUNS;
   if (windowMs <= 0 || maxSteps <= 0) return [];
   const horizonMs = nowMs + windowMs;
   const firstCandidate = nextRunAfter(candidate.schedule, candidate.timeZone, nowMs);
   if (firstCandidate === null || firstCandidate > horizonMs) return [];
 
-  const collisions: RoutineScheduleCollision[] = [];
+  const candidateProjectKey = normalizeProjectPathForCompare(candidate.projectCwd);
+  const candidateArtifactId =
+    typeof candidate.artifactId === "string" && candidate.artifactId.trim() !== ""
+      ? candidate.artifactId.trim()
+      : null;
+  const projectsAtMinute = new Map<number, Set<string>>();
+  const raw: Array<{
+    otherId: string;
+    otherName: string;
+    firstAtMs: number;
+    count: number;
+    truncated: boolean;
+    sameProject: boolean;
+    sameArtifact: boolean;
+    minutes: number[];
+  }> = [];
+
   for (const other of others) {
     if (other.id === candidate.id || !other.enabled) continue;
+    const otherProjectKey = normalizeProjectPathForCompare(other.destination.projectCwd);
     let a: number | null = firstCandidate;
     let b: number | null = nextRunAfter(other.schedule, other.timeZone, Math.max(nowMs, firstCandidate - 1));
     let firstAtMs: number | null = null;
     let count = 0;
     let steps = 0;
+    const minutes: number[] = [];
     while (a !== null && b !== null && a <= horizonMs && b <= horizonMs && steps < maxSteps) {
       steps += 1;
       const ma = Math.floor(a / 60_000);
@@ -1768,6 +1833,13 @@ export function findRoutineScheduleCollisions(
       if (ma === mb) {
         if (firstAtMs === null) firstAtMs = a;
         count += 1;
+        minutes.push(ma);
+        let projSet = projectsAtMinute.get(ma);
+        if (projSet === undefined) {
+          projSet = new Set([candidateProjectKey]);
+          projectsAtMinute.set(ma, projSet);
+        }
+        projSet.add(otherProjectKey);
         a = nextRunAfter(candidate.schedule, candidate.timeZone, a);
         b = nextRunAfter(other.schedule, other.timeZone, b);
       } else if (ma < mb) {
@@ -1778,19 +1850,36 @@ export function findRoutineScheduleCollisions(
     }
     if (count > 0 && firstAtMs !== null) {
       const truncated = a !== null && b !== null && a <= horizonMs && b <= horizonMs;
-      collisions.push({
+      raw.push({
         otherId: other.id,
         otherName: other.name,
         firstAtMs,
         count,
         truncated,
-        sameProject: other.destination.projectCwd === candidate.projectCwd,
+        sameProject: otherProjectKey === candidateProjectKey,
+        sameArtifact:
+          candidateArtifactId !== null && other.artifact?.artifactId === candidateArtifactId,
+        minutes,
       });
     }
   }
+
+  const collisions: RoutineScheduleCollision[] = raw.map((item) => ({
+    otherId: item.otherId,
+    otherName: item.otherName,
+    firstAtMs: item.firstAtMs,
+    count: item.count,
+    truncated: item.truncated,
+    sameProject: item.sameProject,
+    sameArtifact: item.sameArtifact,
+    exceedsHostCeiling: item.minutes.some((m) => (projectsAtMinute.get(m)?.size ?? 0) > hostCeiling),
+  }));
+
   return collisions.sort(
     (x, y) =>
       Number(y.sameProject) - Number(x.sameProject) ||
+      Number(y.sameArtifact) - Number(x.sameArtifact) ||
+      Number(y.exceedsHostCeiling) - Number(x.exceedsHostCeiling) ||
       x.firstAtMs - y.firstAtMs ||
       x.otherName.localeCompare(y.otherName),
   );

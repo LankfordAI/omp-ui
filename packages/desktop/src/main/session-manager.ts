@@ -7,6 +7,7 @@ import {
   base64Bytes,
   bracketedImagePaste,
   browserPaneSetMessage,
+  canonicalCheckoutKey,
   capabilityToolMutationMessage,
   askContextArmMessage,
   askContextText,
@@ -2650,11 +2651,6 @@ export class SessionManager {
     return true;
   }
 
-  private canonicalCheckoutKey(cwd: string): string {
-    const resolved = path.resolve(cwd).replace(/[\\/]+/g, "/").replace(/\/+$/, "") || "/";
-    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
-  }
-
   private releaseCheckoutClaim(tabId: string): void {
     for (const [key, holder] of this.#checkoutClaims) {
       if (holder === tabId) this.#checkoutClaims.delete(key);
@@ -2672,7 +2668,7 @@ export class SessionManager {
     if (record.worktree !== null || record.chat || record.agentMode === "plan") {
       return { status: "claimed" };
     }
-    const key = this.canonicalCheckoutKey(record.projectCwd);
+    const key = canonicalCheckoutKey(record.projectCwd);
     const claimedBy = this.#checkoutClaims.get(key);
     if (claimedBy !== undefined && claimedBy !== tabId) {
       const holderRec = this.deps.registry.sessions.find((s) => s.tabId === claimedBy);
@@ -2688,7 +2684,7 @@ export class SessionManager {
     for (const other of this.deps.registry.sessions) {
       if (other.tabId === tabId) continue;
       if (other.worktree !== null || other.chat) continue;
-      if (this.canonicalCheckoutKey(other.projectCwd) !== key) continue;
+      if (canonicalCheckoutKey(other.projectCwd) !== key) continue;
       if (!this.live.has(other.tabId)) continue;
       if (other.settledAtMs !== null || other.snoozed) continue;
       const occupied =

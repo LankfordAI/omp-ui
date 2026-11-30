@@ -773,7 +773,7 @@ const ROWS = [
       const lane = ctx.laneRefusal;
       check(
         "while A is mid-turn, Run now on B shows inline busy refusal and spawns 0 sessions",
-        lane.refusal === "Another routine is running — try again in a moment" && lane.bSpawned === 0 && lane.bRows === 0 && lane.aTurning,
+        lane.refusal === "Another routine is running on this project — try again in a moment" && lane.bSpawned === 0 && lane.bRows === 0 && lane.aTurning,
         lane,
       );
       // Stop A's clock so later rows see no further scheduled fires.

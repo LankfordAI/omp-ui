@@ -344,3 +344,26 @@ describe("stopRoutineRun (#1449)", () => {
     expect(h.useStore.getState().settleUndo).toEqual([]);
   });
 });
+
+describe("routines slice activeRunTabIds normalization (#1450)", () => {
+  it("backfills activeRunTabIds from activeRunTabId when older local or remote hosts omit it", async () => {
+    const legacyLocal: RoutinesState = { ...routinesStateWith([], []), activeRunTabId: "tab-legacy-1" };
+    delete (legacyLocal as Partial<RoutinesState>).activeRunTabIds;
+    h.useStore.getState().replaceRoutines(legacyLocal);
+    expect(h.useStore.getState().routinesState?.activeRunTabIds).toEqual(["tab-legacy-1"]);
+
+    const legacyRemoteEmpty: RoutinesState = { ...routinesStateWith([], []), activeRunTabId: null };
+    delete (legacyRemoteEmpty as Partial<RoutinesState>).activeRunTabIds;
+    h.useStore.getState().replaceRemoteRoutines("inst-old", legacyRemoteEmpty);
+    expect(h.useStore.getState().routinesByInstance["inst-old"]?.activeRunTabIds).toEqual([]);
+
+    const modern: RoutinesState = {
+      ...routinesStateWith([], []),
+      activeRunTabId: "tab-a",
+      activeRunTabIds: ["tab-a", "tab-b"],
+    };
+    vi.mocked(h.mockBackend.getRoutinesState).mockResolvedValueOnce(modern);
+    await h.useStore.getState().refreshRoutines(null);
+    expect(h.useStore.getState().routinesState?.activeRunTabIds).toEqual(["tab-a", "tab-b"]);
+  });
+});

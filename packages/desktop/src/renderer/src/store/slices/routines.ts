@@ -4,21 +4,27 @@
 // requests ride `backendFor(instanceId)` through `remote-instance:request`.
 // Inline failures (save refusals, Run now busy refusal, Dry run, tool catalog)
 // reject to the caller instead of landing in the global error notices.
-import type {
-  RoutineCatalogSnapshot,
-  RoutineDryRunRequest,
-  RoutineDryRunResult,
-  RoutineInput,
-  RoutinePatch,
-  RoutineRecord,
-  RoutineTestScriptRequest,
-  RoutineTestScriptResult,
-  RoutinesState,
+import {
+  routineActiveRunTabIds,
+  type RoutineCatalogSnapshot,
+  type RoutineDryRunRequest,
+  type RoutineDryRunResult,
+  type RoutineInput,
+  type RoutinePatch,
+  type RoutineRecord,
+  type RoutineTestScriptRequest,
+  type RoutineTestScriptResult,
+  type RoutinesState,
 } from "@omp-ui/core/routine";
 import type { BackendState } from "@omp-ui/core/types";
 import { backend, backendFor, displayMessage } from "../../backend";
 import { dropTuiHandoff, type GetState, type SetState } from "./shared";
 import { bumpNavigationGeneration } from "./view";
+/** Populates `activeRunTabIds` from legacy `activeRunTabId` when talking to an older host (#1450). */
+function normalizeRoutinesState(state: RoutinesState): RoutinesState {
+  if (Array.isArray(state.activeRunTabIds)) return state;
+  return { ...state, activeRunTabIds: routineActiveRunTabIds(state) };
+}
 
 /** True when this computer or at least one joined remote instance has Routines enabled. */
 export function hasAnyRoutinesHost(state: BackendState | null): boolean {
@@ -276,11 +282,12 @@ export function createRoutinesSlice(set: SetState, get: GetState): RoutinesSlice
       });
     },
     replaceRoutines(routinesState) {
-      set({ routinesState });
+      set({ routinesState: normalizeRoutinesState(routinesState) });
     },
     replaceRemoteRoutines(instanceId, state) {
+      const normalized = normalizeRoutinesState(state);
       set((s) => ({
-        routinesByInstance: { ...s.routinesByInstance, [instanceId]: state },
+        routinesByInstance: { ...s.routinesByInstance, [instanceId]: normalized },
         routinesLoadError: { ...s.routinesLoadError, [instanceId]: null },
       }));
     },
@@ -325,7 +332,7 @@ export function createRoutinesSlice(set: SetState, get: GetState): RoutinesSlice
     async refreshRoutines(instanceId = get().routinesInstanceId) {
       if (instanceId === null) {
         try {
-          set({ routinesState: await backend.getRoutinesState() });
+          set({ routinesState: normalizeRoutinesState(await backend.getRoutinesState()) });
         } catch (err) {
           get().reportError(err);
         }
@@ -335,7 +342,7 @@ export function createRoutinesSlice(set: SetState, get: GetState): RoutinesSlice
         routinesLoading: { ...s.routinesLoading, [instanceId]: true },
       }));
       try {
-        const next = await backendFor(instanceId).getRoutinesState();
+        const next = normalizeRoutinesState(await backendFor(instanceId).getRoutinesState());
         set((s) => ({
           routinesByInstance: { ...s.routinesByInstance, [instanceId]: next },
           routinesLoadError: { ...s.routinesLoadError, [instanceId]: null },
@@ -378,7 +385,7 @@ export function createRoutinesSlice(set: SetState, get: GetState): RoutinesSlice
       const currentSnap = target === null ? get().routinesState : (get().routinesByInstance[target] ?? null);
       let record = currentSnap?.routines.find((r) => r.id === routineId) ?? null;
       if (record === null) {
-        const fresh = await backendFor(target).getRoutinesState();
+        const fresh = normalizeRoutinesState(await backendFor(target).getRoutinesState());
         if (target === null) {
           set({ routinesState: fresh });
         } else {

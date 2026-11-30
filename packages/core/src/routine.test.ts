@@ -6,15 +6,18 @@ import {
   DEFAULT_ROUTINE_NOTIFICATIONS,
   ROUTINE_ARTIFACT_PLAN_MODE_ERROR,
   ROUTINE_DEFAULT_TIMEOUT_MINUTES,
+  ROUTINE_HOST_MAX_CONCURRENT_RUNS,
   ROUTINE_INSTRUCTIONS_MAX,
   ROUTINE_NAME_MAX,
   ROUTINE_NOTIFY_TOOL_KEY,
+  ROUTINE_REASON_LABEL,
   ROUTINE_SCRIPT_MAX,
   ROUTINE_TIMEOUT_MAX_MINUTES,
   applyGroupToolDecision,
   duplicateRoutineInput,
   findRoutineScheduleCollisions,
   parseTimeZone,
+  routineActiveRunTabIds,
   routineFailureStreak,
   routineFailureStreaks,
   compileRoutineToolPolicy,
@@ -1210,10 +1213,12 @@ describe("authoring & triage helpers (#1448)", () => {
       [dailyOtherProj, pausedSameTime, dailyUtcSameProj, selfRecord],
       nowMs,
     );
-    // Same-project sorted first; self and paused excluded.
-    expect(hits.map((h) => [h.otherId, h.sameProject, h.count, h.truncated])).toEqual([
-      ["bbbbbbbbbbbbbbbbbbbbbb", true, 5, false],
-      ["cccccccccccccccccccccc", false, 5, false],
+    // Same-project sorted first; self and paused excluded; 2 distinct projects do not exceed host ceiling.
+    expect(
+      hits.map((h) => [h.otherId, h.sameProject, h.sameArtifact, h.exceedsHostCeiling, h.count, h.truncated]),
+    ).toEqual([
+      ["bbbbbbbbbbbbbbbbbbbbbb", true, false, false, 5, false],
+      ["cccccccccccccccccccccc", false, false, false, 5, false],
     ]);
     expect(new Date(hits[0]!.firstAtMs).toISOString()).toBe("2026-11-02T13:00:00.000Z");
 
@@ -1293,6 +1298,115 @@ describe("authoring & triage helpers (#1448)", () => {
     expect(bothFast).toHaveLength(1);
     expect(bothFast[0]!.truncated).toBe(true);
     expect(bothFast[0]!.count).toBe(200);
+  });
+
+  it("accepts project-lane-busy, artifact-busy, and legacy host-lane-busy reason codes and projects routineActiveRunTabIds (#1450)", () => {
+    expect(ROUTINE_REASON_LABEL["project-lane-busy"]).toBe("Another routine is running on this project");
+    expect(ROUTINE_REASON_LABEL["artifact-busy"]).toBe("Another routine is already refreshing this artifact");
+    expect(ROUTINE_REASON_LABEL["host-lane-busy"]).toBe("Another routine was running");
+    for (const reasonCode of ["project-lane-busy", "artifact-busy", "host-lane-busy"] as const) {
+      expect(isRoutineRunRow(sampleRunRow({ outcome: "skipped", reasonCode }))).toBe(true);
+    }
+    expect(routineActiveRunTabIds({ activeRunTabId: "t1", activeRunTabIds: ["t1", "t2"] })).toEqual(["t1", "t2"]);
+    expect(routineActiveRunTabIds({ activeRunTabId: "t1", activeRunTabIds: [] })).toEqual([]);
+    expect(routineActiveRunTabIds({ activeRunTabId: "t-legacy" })).toEqual(["t-legacy"]);
+    expect(routineActiveRunTabIds({ activeRunTabId: null })).toEqual([]);
+  });
+
+  it("findRoutineScheduleCollisions tracks sameProject (path-normalized), sameArtifact, and exceedsHostCeiling (#1450)", () => {
+    const nowMs = Date.UTC(2026, 10, 2, 0, 0);
+    const artId = "11111111-1111-4111-8111-111111111111";
+    const makeOther = (idx: number, projectCwd: string, artifactId: string | null = null): RoutineRecord => ({
+      ...sampleRecord(`${String(idx).padStart(2, "0")}${"x".repeat(20)}`),
+      name: `Other ${idx}`,
+      schedule: { kind: "cron", expr: "0 13 * * 1-5" },
+      timeZone: "UTC",
+      destination: { projectCwd, workspace: "worktree" },
+      artifact: artifactId === null ? null : { artifactId, datasetIds: ["d1"], autoApply: false },
+      enabled: true,
+    });
+
+    // Trailing-slash, dot-segment, and Windows-case variants match sameProject identically to canonicalCheckoutKey.
+    const winHits = findRoutineScheduleCollisions(
+      {
+        id: null,
+        schedule: { kind: "cron", expr: "0 13 * * 1-5" },
+        timeZone: "UTC",
+        projectCwd: "C:\\Work\\Sub\\..\\Repo\\",
+        enabled: true,
+      },
+      [makeOther(1, "c:/work/./repo/")],
+      nowMs,
+    );
+    expect(winHits).toHaveLength(1);
+    expect(winHits[0]!.sameProject).toBe(true);
+    expect(winHits[0]!.exceedsHostCeiling).toBe(false);
+
+    const posixDotHits = findRoutineScheduleCollisions(
+      {
+        id: null,
+        schedule: { kind: "cron", expr: "0 13 * * 1-5" },
+        timeZone: "UTC",
+        projectCwd: "/home/dev/sub/../repo/./",
+        enabled: true,
+      },
+      [makeOther(1, "/home/dev/repo")],
+      nowMs,
+    );
+    expect(posixDotHits).toHaveLength(1);
+    expect(posixDotHits[0]!.sameProject).toBe(true);
+
+    // Shared bound artifact across distinct Projects flags sameArtifact even below host ceiling.
+    const artHits = findRoutineScheduleCollisions(
+      {
+        id: null,
+        schedule: { kind: "cron", expr: "0 13 * * 1-5" },
+        timeZone: "UTC",
+        projectCwd: "/proj-0",
+        enabled: true,
+        artifactId: artId,
+      },
+      [makeOther(1, "/proj-1", artId), makeOther(2, "/proj-2", null)],
+      nowMs,
+    );
+    expect(artHits.map((h) => [h.otherName, h.sameProject, h.sameArtifact, h.exceedsHostCeiling])).toEqual([
+      ["Other 1", false, true, false],
+      ["Other 2", false, false, false],
+    ]);
+
+    // Exactly ROUTINE_HOST_MAX_CONCURRENT_RUNS distinct Projects at one minute stays within ceiling; +1 exceeds it.
+    const atCeilingOthers = Array.from({ length: ROUTINE_HOST_MAX_CONCURRENT_RUNS - 1 }, (_, i) =>
+      makeOther(i + 1, `/proj-${i + 1}`),
+    );
+    const atCeilingHits = findRoutineScheduleCollisions(
+      {
+        id: null,
+        schedule: { kind: "cron", expr: "0 13 * * 1-5" },
+        timeZone: "UTC",
+        projectCwd: "/proj-0",
+        enabled: true,
+      },
+      atCeilingOthers,
+      nowMs,
+    );
+    expect(atCeilingHits.every((h) => h.exceedsHostCeiling === false)).toBe(true);
+
+    const overCeilingOthers = Array.from({ length: ROUTINE_HOST_MAX_CONCURRENT_RUNS }, (_, i) =>
+      makeOther(i + 1, `/proj-${i + 1}`),
+    );
+    const overCeilingHits = findRoutineScheduleCollisions(
+      {
+        id: null,
+        schedule: { kind: "cron", expr: "0 13 * * 1-5" },
+        timeZone: "UTC",
+        projectCwd: "/proj-0",
+        enabled: true,
+      },
+      overCeilingOthers,
+      nowMs,
+    );
+    expect(overCeilingHits).toHaveLength(ROUTINE_HOST_MAX_CONCURRENT_RUNS);
+    expect(overCeilingHits.every((h) => h.exceedsHostCeiling === true)).toBe(true);
   });
 
   it("routineFailureStreak and routineFailureStreaks walk all 6 outcomes newest-first", () => {
