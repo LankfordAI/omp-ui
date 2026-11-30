@@ -101,7 +101,7 @@ export function ComposerOptionsContent({
   ...props
 }: ComposerOptionsContentProps & {
   compact?: boolean;
-  /** Render BranchChip inside the workspace footer: always in the compact sheet and loader; on desktop only while the strip hides its branch chip (on the default branch). */
+  /** Render BranchChip inside the workspace footer (true in compact sheet and compact loader; false in desktop popover where BranchChip lives on the strip). */
   showBranch?: boolean;
   branchRequest?: BranchChipExternalRequest | null;
   modelExtras?: ReactNode;

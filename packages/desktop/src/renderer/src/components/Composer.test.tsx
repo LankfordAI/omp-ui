@@ -3006,23 +3006,14 @@ describe("worktree conversion through the branch chip (issue #227)", () => {
     act(() => root!.render(<Composer tabId={TAB} active unprompted />));
   }
 
-  // Desktop mounts BranchChip on the composer strip only when the branch is
-  // worth naming; on the default branch (this fixture's `main`) it lives in
-  // the prompt options' Workspace group instead.
-  const stripChip = (): HTMLButtonElement | null =>
-    document.body.querySelector<HTMLButtonElement>('button[data-pill-segment="branch"]');
   const chipTrigger = (): HTMLButtonElement =>
-    stripChip() ??
-    document.body.querySelector<HTMLButtonElement>(
-      '[role="dialog"][aria-label="Prompt options"] section[aria-label="Workspace"] button[aria-expanded]',
-    )!;
+    document.body.querySelector<HTMLButtonElement>('button[data-pill-segment="branch"]')!;
   const buttonByText = (text: string): HTMLButtonElement =>
     [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === text)!;
 
   const flush = async (): Promise<void> => { await act(async () => {}); };
 
   async function enterWorktreeSection(): Promise<void> {
-    if (stripChip() === null) act(() => document.body.querySelector<HTMLButtonElement>('button[data-tip="Prompt options"]')!.click());
     act(() => chipTrigger().click());
     await flush();
     act(() => buttonByText("Worktree…").click());
@@ -3884,19 +3875,19 @@ describe("Composer options popover (issue #939)", () => {
     expect(pullCap()).toBeNull();
   });
 
-  it("hides the strip branch chip on an up-to-date default branch and moves it into the Workspace group", async () => {
+  it("shows the strip branch chip on an up-to-date default branch and omits it from the Workspace group", async () => {
     const listing = { ...gitBranches, behind: 0 };
     backendMock.listBranches.mockResolvedValue(listing);
     seed("ready");
     useStore.setState({ branches: { "/p": listing } });
     renderComposer();
     await act(async () => {});
-    expect(document.body.querySelector('button[data-pill-segment="branch"]')).toBeNull();
+    const chip = document.body.querySelector<HTMLButtonElement>('button[data-pill-segment="branch"]');
+    expect(chip?.textContent).toContain("main");
     const pill = document.body.querySelector<HTMLButtonElement>('button[data-tip="Prompt options"]')!;
-    expect(pill.className).toContain("rounded-md");
-    expect(pill.className).not.toContain("rounded-l-md");
-    const workspaceChip = panel().querySelector<HTMLButtonElement>('section[aria-label="Workspace"] button[aria-expanded]');
-    expect(workspaceChip?.textContent).toContain("main");
+    expect(pill.className).toContain("rounded-l-md");
+    expect(pill.className).not.toContain("rounded-md");
+    expect(panel().querySelector('section[aria-label="Workspace"] button[aria-expanded]')).toBeNull();
   });
 
   it.each([
@@ -3911,6 +3902,24 @@ describe("Composer options popover (issue #939)", () => {
     renderComposer();
     await act(async () => {});
     expect(document.body.querySelector('button[data-pill-segment="branch"]')).not.toBeNull();
+    expect(panel().querySelector('section[aria-label="Workspace"] button[aria-expanded]')).toBeNull();
+  });
+
+  it("omits the strip branch chip and keeps full pill rounding on non-git projects", async () => {
+    const listing = {
+      ...gitBranches,
+      repoRoot: null, current: null, branches: [], defaultBranch: null,
+      upstreamRef: null, upstreamRemote: null, hasUpstream: false, ahead: 0, behind: 0,
+    };
+    backendMock.listBranches.mockResolvedValue(listing);
+    seed("ready");
+    useStore.setState({ branches: { "/p": listing } });
+    renderComposer();
+    await act(async () => {});
+    expect(document.body.querySelector('button[data-pill-segment="branch"]')).toBeNull();
+    const pill = document.body.querySelector<HTMLButtonElement>('button[data-tip="Prompt options"]')!;
+    expect(pill.className).toContain("rounded-md");
+    expect(pill.className).not.toContain("rounded-l-md");
     expect(panel().querySelector('section[aria-label="Workspace"] button[aria-expanded]')).toBeNull();
   });
 
