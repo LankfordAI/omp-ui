@@ -415,6 +415,8 @@ export default function (pi: PlanExtensionApi) {
   let rootSession: PlanSession | null = null;
   ${generatedRootBindingSource("PlanSession")}
   ${generatedToolCommandEraSource()}
+  const processKey = nodeCrypto.randomUUID();
+  let statusRevision = 0;
   let unavailable: string | undefined;
   let approved = false;
   // Which format the renderer asked for on the last \`on\`. A bare \`on\` typed by
@@ -646,12 +648,15 @@ export default function (pi: PlanExtensionApi) {
     const planFilePath = enabled
       ? (state?.planFilePath || active?.getPlanReferencePath?.() || null)
       : null;
+    statusRevision += 1;
     const status = {
       enabled,
       planFilePath,
       planAbsPath: absolutePlanPath(planFilePath),
       approved,
       unavailable: unusable(),
+      processKey,
+      revision: statusRevision,
     };
     ui.setStatus(STATUS_KEY, JSON.stringify(status));
     publishTranscript();

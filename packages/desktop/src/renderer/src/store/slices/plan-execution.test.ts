@@ -95,6 +95,97 @@ describe("plan review: defer keeps the gate unanswered, verdicts answer it", () 
   });
 });
 
+describe("same-session executePlan ensures Build mode when unhydrated or stale (#1457)", () => {
+  const planReviewFrame = (id: string) => ({
+    type: "extension_ui_request",
+    id,
+    method: "select",
+    title: "omp-ui:plan-review:" + JSON.stringify({ title: "t", planFilePath: "local://p.md" }),
+  });
+
+  const seedPlanRecord = (plan: RpcTabState["plan"]) => {
+    const base = h.stateWithRecord("s1");
+    const group = base.projects[0]!;
+    const next: BackendState = {
+      ...base,
+      projects: [{ ...group, sessions: [{ ...group.sessions[0]!, agentMode: "plan" }] }],
+    };
+    h.backendState = next;
+    h.useStore.setState({
+      state: next,
+      rpc: { [h.TAB]: rpcTabState({ status: "ready", plan }) },
+    });
+    h.useStore.getState().handleRpcFrame(h.TAB, planReviewFrame("e1"));
+  };
+
+  it("drives /omp-ui-plan off when record is Plan and rpc.plan is null", async () => {
+    vi.useFakeTimers();
+    try {
+      seedPlanRecord(null);
+      h.useStore.getState().executePlan(h.TAB, "existing");
+      await vi.advanceTimersByTimeAsync(15_000);
+      await h.flushMicrotasks();
+      const offCmd = h.sent.find((s) => s.cmd.type === "prompt" && s.cmd.message === "/omp-ui-plan off");
+      expect(offCmd).toBeDefined();
+      h.respond(h.TAB, offCmd!.cmd, {});
+      h.useStore.getState().handleRpcFrame(h.TAB, {
+        type: "extension_ui_request",
+        id: "b1",
+        method: "setStatus",
+        statusKey: "omp-ui:plan",
+        statusText: JSON.stringify({ enabled: false, planFilePath: null, planAbsPath: null, approved: true }),
+      });
+      await h.flushMicrotasks();
+      expect(
+        h.sent.some(
+          (s) =>
+            (s.cmd.type === "prompt" || s.cmd.type === "follow_up") &&
+            s.cmd.message !== "/omp-ui-plan off",
+        ),
+      ).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drives /omp-ui-plan off and waits for a fresh Build publication when stale Build disagrees with Plan record", async () => {
+    vi.useFakeTimers();
+    try {
+      seedPlanRecord({ enabled: false, planFilePath: null, planAbsPath: null, approved: false });
+      h.useStore.getState().executePlan(h.TAB, "existing");
+      await vi.advanceTimersByTimeAsync(15_000);
+      await h.flushMicrotasks();
+      const offCmd = h.sent.find((s) => s.cmd.type === "prompt" && s.cmd.message === "/omp-ui-plan off");
+      expect(offCmd).toBeDefined();
+      expect(
+        h.sent.some(
+          (s) =>
+            (s.cmd.type === "prompt" || s.cmd.type === "follow_up") &&
+            s.cmd.message !== "/omp-ui-plan off",
+        ),
+      ).toBe(false);
+      h.respond(h.TAB, offCmd!.cmd, {});
+      h.useStore.getState().handleRpcFrame(h.TAB, {
+        type: "extension_ui_request",
+        id: "b2",
+        method: "setStatus",
+        statusKey: "omp-ui:plan",
+        statusText: JSON.stringify({ enabled: false, planFilePath: null, planAbsPath: null, approved: true }),
+      });
+      await h.flushMicrotasks();
+      expect(
+        h.sent.some(
+          (s) =>
+            (s.cmd.type === "prompt" || s.cmd.type === "follow_up") &&
+            s.cmd.message !== "/omp-ui-plan off",
+        ),
+      ).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("plan-review gate reconciliation (issue #215)", () => {
   const PENDING: PendingPlan = {
     title: "add auth",

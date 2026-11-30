@@ -38,6 +38,7 @@ import type { PromptRoute, SlashCommandInfo } from "../lib/rpc-types";
 import { slashCompletion } from "../lib/slash-completion";
 import {
   checkoutOccupant,
+  effectivePlanEnabled,
   effectiveWorkspacePolicy,
   findInstance,
   findOwner,
@@ -347,7 +348,7 @@ export const Composer = memo(function Composer({
   const convertSessionToWorktree = useStore((s) => s.convertSessionToWorktree);
   const moveUnpromptedSession = useStore((s) => s.moveUnpromptedSession);
   const launchSession = useStore((s) => s.launchSession);
-  const planOn = useStore((s) => s.rpc[tabId]?.plan?.enabled === true);
+  const planOn = useStore((s) => effectivePlanEnabled(s, tabId));
   const referenceSession = useStore((s) => s.referenceSession);
   const appendNotice = useStore((s) => s.appendNotice);
 

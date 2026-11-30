@@ -6111,6 +6111,66 @@ describe("agent mode persistence (issue #263)", () => {
     expect(registry.sessions[0]?.agentMode).toBe("plan");
   });
 
+  it("tracks live planStatus, rejects retired P1 after P2, and drops stale frames before forwarding (#1457)", async () => {
+    const { manager, registry, sent, broadcast } = setup({ mode: "rpc-ui" });
+    await resumeRpc(manager);
+    const revFrame = (id: string, enabled: boolean, processKey: string, revision: number) => ({
+      type: "extension_ui_request",
+      id,
+      method: "setStatus",
+      statusKey: Core.PLAN_STATUS_KEY,
+      statusText: JSON.stringify({
+        enabled,
+        planFilePath: null,
+        planAbsPath: null,
+        approved: false,
+        processKey,
+        revision,
+      }),
+    });
+
+    rpcInstances[0]!.frame(revFrame("r1", true, "P1", 1));
+    expect(manager.planStatus(TAB)).toMatchObject({ enabled: true, processKey: "P1", revision: 1 });
+    expect(registry.sessions[0]?.agentMode).toBe("plan");
+
+    // Newer process P2 adopts ownership and retires P1.
+    rpcInstances[0]!.frame(revFrame("r2", false, "P2", 1));
+    expect(manager.planStatus(TAB)).toMatchObject({ enabled: false, processKey: "P2", revision: 1 });
+    expect(registry.sessions[0]?.agentMode).toBe("build");
+
+    // Late frame from retired P1 is rejected and never forwarded to renderers.
+    sent.length = 0;
+    broadcast.mockClear();
+    rpcInstances[0]!.frame(revFrame("r3", true, "P1", 2));
+    expect(manager.planStatus(TAB)).toMatchObject({ enabled: false, processKey: "P2", revision: 1 });
+    expect(registry.sessions[0]?.agentMode).toBe("build");
+    expect(sent).toEqual([]);
+    expect(broadcast).not.toHaveBeenCalled();
+
+    // Stale lower/equal revision from P2 is also rejected and not forwarded.
+    rpcInstances[0]!.frame(revFrame("r4", true, "P2", 1));
+    expect(manager.planStatus(TAB)).toMatchObject({ enabled: false, processKey: "P2", revision: 1 });
+    expect(sent).toEqual([]);
+    // Unrevisioned legacy frames are accepted without touching owners.
+    rpcInstances[0]!.frame(planStatusFrame("u1", true));
+    expect(manager.planStatus(TAB)).toMatchObject({ enabled: true });
+    expect(registry.sessions[0]?.agentMode).toBe("plan");
+
+    // Exiting clears live planStatus and broadcasts.
+    broadcast.mockClear();
+    rpcInstances[0]!.exit(0);
+    expect(manager.planStatus(TAB)).toBeUndefined();
+    expect(broadcast).toHaveBeenCalled();
+  });
+
+  it("ignores plan status frames for an unknown tab without retaining status (#1457)", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    await resumeRpc(manager);
+    registry.removeSession(TAB);
+    rpcInstances[0]!.frame(planStatusFrame("unknown-tab", true));
+    expect(manager.planStatus(TAB)).toBeUndefined();
+  });
+
   it("restores the persisted Plan mode on an ordinary resume", async () => {
     const { manager, registry } = setup({ mode: "rpc-ui" });
     registry.updateSession(TAB, { agentMode: "plan" });

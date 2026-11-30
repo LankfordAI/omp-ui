@@ -1674,6 +1674,46 @@ describe("handleRpcFrame routing", () => {
     expect(tab.extensionStatus).toEqual({});
   });
 
+  it("ignores malformed PLAN_STATUS_KEY payloads and non-setStatus frames (#1457)", () => {
+    const validPlan = {
+      enabled: true,
+      planFilePath: "local://keep-plan.md",
+      planAbsPath: "/lineage/local/keep-plan.md",
+      approved: false,
+      processKey: "P1",
+      revision: 1,
+    };
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "extension_ui_request",
+      id: "p-valid",
+      method: "setStatus",
+      statusKey: PLAN_STATUS_KEY,
+      statusText: JSON.stringify(validPlan),
+    });
+    expect(h.useStore.getState().rpc[h.TAB]!.plan).toMatchObject({ enabled: true, processKey: "P1", revision: 1 });
+
+    // Malformed setStatus text must not clobber retained plan status.
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "extension_ui_request",
+      id: "p-bad",
+      method: "setStatus",
+      statusKey: PLAN_STATUS_KEY,
+      statusText: "not-json",
+    });
+    expect(h.useStore.getState().rpc[h.TAB]!.plan).toMatchObject({ enabled: true, processKey: "P1", revision: 1 });
+
+    // setWidget, setTitle, and id-fallback frames must not mutate rpc.plan.
+    const spoofedFrames = [
+      { type: "extension_ui_request", id: "w1", method: "setWidget", widgetKey: PLAN_STATUS_KEY, widgetLines: [JSON.stringify({ enabled: false })] },
+      { type: "extension_ui_request", id: "t1", method: "setTitle", widgetKey: PLAN_STATUS_KEY, title: JSON.stringify({ enabled: false }) },
+      { type: "extension_ui_request", id: PLAN_STATUS_KEY, method: "setStatus", statusText: JSON.stringify({ enabled: false }) },
+    ];
+    for (const frame of spoofedFrames) {
+      h.useStore.getState().handleRpcFrame(h.TAB, frame);
+    }
+    expect(h.useStore.getState().rpc[h.TAB]!.plan).toMatchObject({ enabled: true, processKey: "P1", revision: 1 });
+  });
+
   it("claims the advisor-stats frame as state, not as displayed text", () => {
     h.useStore.getState().handleRpcFrame(h.TAB, {
       type: "extension_ui_request",

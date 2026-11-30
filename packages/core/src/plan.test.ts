@@ -79,6 +79,49 @@ describe("parsePlanStatus", () => {
   it("never reports enabled from a non-boolean truthy value", () => {
     expect(parsePlanStatus(JSON.stringify({ enabled: "yes" }))?.enabled).toBe(false);
   });
+
+  it("round-trips valid processKey and revision while dropping invalid or partial metadata", () => {
+    expect(
+      parsePlanStatus(
+        JSON.stringify({
+          enabled: true,
+          planFilePath: null,
+          planAbsPath: null,
+          approved: false,
+          processKey: "proc-1",
+          revision: 3,
+        }),
+      ),
+    ).toEqual({
+      enabled: true,
+      planFilePath: null,
+      planAbsPath: null,
+      approved: false,
+      unavailable: undefined,
+      processKey: "proc-1",
+      revision: 3,
+    });
+
+    const invalidCases = [
+      { enabled: true, processKey: "", revision: 1 },
+      { enabled: true, processKey: "proc-1", revision: -1 },
+      { enabled: true, processKey: "proc-1", revision: 1.5 },
+      { enabled: true, processKey: "proc-1" },
+      { enabled: true, revision: 2 },
+    ];
+    for (const payload of invalidCases) {
+      const parsed = parsePlanStatus(JSON.stringify(payload));
+      expect(parsed).toEqual({
+        enabled: true,
+        planFilePath: null,
+        planAbsPath: null,
+        approved: false,
+        unavailable: undefined,
+      });
+      expect("processKey" in parsed!).toBe(false);
+      expect("revision" in parsed!).toBe(false);
+    }
+  });
 });
 
 describe("parsePlanReviewTitle", () => {

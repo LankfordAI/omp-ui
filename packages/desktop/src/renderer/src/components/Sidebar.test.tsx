@@ -2293,3 +2293,102 @@ describe("Sidebar session row layout (#1424)", () => {
     expect(metaLine).toBeDefined();
   });
 });
+
+describe("SessionRow live PlanStatus preference (issue #1457)", () => {
+  it("keeps SessionRow in Build when a newer Build frame precedes an older Plan broadcast", () => {
+    const olderBroadcast = backendState({
+      projects: [
+        {
+          ...state.projects[0]!,
+          sessions: state.projects[0]!.sessions.map((s) =>
+            s.tabId === "tab-1"
+              ? {
+                  ...s,
+                  mode: "rpc-ui" as const,
+                  live: "live" as const,
+                  agentMode: "plan" as const,
+                  plan: {
+                    enabled: true,
+                    planFilePath: null,
+                    planAbsPath: null,
+                    approved: false,
+                    processKey: "P1",
+                    revision: 1,
+                  },
+                }
+              : s,
+          ),
+        },
+      ],
+    });
+    const planChipSelector =
+      '[data-tip="Plan mode: read-only exploration — a plan is drafted and reviewed only when you ask"]';
+    const findRow = () =>
+      [...document.body.querySelectorAll<HTMLButtonElement>("button[title]")].find(
+        (b) => b.title === "Owned session",
+      )!;
+
+    // Baseline: live Plan row renders the plan chip.
+    useStore.setState({
+      state: olderBroadcast,
+      rpc: {
+        "tab-1": rpcTabState({
+          status: "ready",
+          plan: {
+            enabled: true,
+            planFilePath: null,
+            planAbsPath: null,
+            approved: false,
+            processKey: "P1",
+            revision: 1,
+          },
+        }),
+      },
+    });
+    renderSidebar();
+    expect(findRow().querySelector(planChipSelector)?.textContent).toBe("plan");
+
+    // Newer Build live status overrides older in-flight Plan broadcast.
+    act(() =>
+      useStore.setState({
+        state: olderBroadcast,
+        rpc: {
+          "tab-1": rpcTabState({
+            status: "ready",
+            plan: {
+              enabled: false,
+              planFilePath: null,
+              planAbsPath: null,
+              approved: false,
+              processKey: "P1",
+              revision: 2,
+            },
+          }),
+        },
+      }),
+    );
+    expect(findRow().querySelector(planChipSelector)).toBeNull();
+
+    // Any unavailable reason suppresses the plan chip even if enabled or agentMode is true.
+    act(() =>
+      useStore.setState({
+        state: olderBroadcast,
+        rpc: {
+          "tab-1": rpcTabState({
+            status: "ready",
+            plan: {
+              enabled: true,
+              planFilePath: null,
+              planAbsPath: null,
+              approved: false,
+              unavailable: "omp session is missing: setPlanModeState",
+              processKey: "P1",
+              revision: 3,
+            },
+          }),
+        },
+      }),
+    );
+    expect(findRow().querySelector(planChipSelector)).toBeNull();
+  });
+});

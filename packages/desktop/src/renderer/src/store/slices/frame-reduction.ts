@@ -101,6 +101,7 @@ import { isNewerSnapshot } from "../snapshot-acceptance";
 import {
   acceptAutoresearchSnapshot,
   acceptCapabilitySnapshot,
+  acceptPlanStatus,
   acceptVibeSnapshot,
   disposeTabRuntime,
   noteCapabilitiesSessionChange,
@@ -208,9 +209,6 @@ export function createFrameReductionSlice(
   const statusKeyHandlers: Record<string, (tabId: string, text: string | undefined) => void> = {
     // The acknowledgement belongs to main; claim the key so it skips the generic extension route.
     [FLEET_WAKE_STATUS_KEY]: () => {},
-    [PLAN_STATUS_KEY]: (tabId, text) => {
-      m.patchRpc(tabId, { plan: parsePlanStatus(text) });
-    },
     [ADVISOR_STATS_KEY]: (tabId, text) => {
       m.patchRpc(tabId, { advisorStats: parseAdvisorStats(text) });
     },
@@ -648,7 +646,7 @@ export function createFrameReductionSlice(
         // after boot sees exactly what this omp advertises.
         m.runtime(tabId).supportsBashExcludeFromContext =
           control.frame.supportsBashExcludeFromContext === true;
-        void get().bootRpcTab(tabId);
+        void get().bootRpcTab(tabId, { fromReady: true });
         return;
       }
       const tab = get().rpc[tabId];
@@ -891,6 +889,19 @@ export function createFrameReductionSlice(
             // The tool runner is blocked on this select; the approval card
             // answers it (issue #681). Never the generic queue.
             get().acceptApprovalPrompt(tabId, approval, frame);
+            return;
+          }
+          if (
+            control?.kind === "ext_request" &&
+            control.method === "setStatus" &&
+            control.frame.statusKey === PLAN_STATUS_KEY
+          ) {
+            const status = parsePlanStatus(
+              typeof control.frame.statusText === "string"
+                ? control.frame.statusText
+                : undefined,
+            );
+            if (status !== null) acceptPlanStatus(tabId, status, get, m, true);
             return;
           }
           const entry = extensionStatusEntry(frame);
