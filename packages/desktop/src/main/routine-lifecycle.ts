@@ -202,11 +202,13 @@ export class RoutineLifecycleManager implements FrameObserver {
       state.timer = undefined;
     }
     const settled = await this.deps.settleSession(tabId);
-    if (state !== undefined && state.awaitExitForSpend && !state.spendCaptured) {
-      state.awaitExitForSpend = false;
-      void this.captureSpend(tabId, state);
-    } else if (orphanRowId !== null) {
-      void this.captureSpendForRow(tabId, orphanRowId);
+    if (settled) {
+      if (state !== undefined && state.awaitExitForSpend && !state.spendCaptured) {
+        state.awaitExitForSpend = false;
+        void this.captureSpend(tabId, state);
+      } else if (orphanRowId !== null) {
+        void this.captureSpendForRow(tabId, orphanRowId);
+      }
     }
     return settled;
   }
@@ -627,7 +629,7 @@ export class RoutineLifecycleManager implements FrameObserver {
   private async reapThenPost(tabId: string, state: RunState): Promise<void> {
     const owns = this.claimPost(state); // before any await: beats onExit()
     const reaped = await this.deps.settleSession(tabId).catch(() => false);
-    if (state.awaitExitForSpend && !state.spendCaptured) {
+    if (reaped && state.awaitExitForSpend && !state.spendCaptured) {
       state.awaitExitForSpend = false;
       void this.captureSpend(tabId, state);
     }

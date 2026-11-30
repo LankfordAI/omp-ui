@@ -981,4 +981,100 @@ describe("RoutineLifecycleManager stopRun, finishedAtMs, and spend capture (#144
       premiumRequests: 1,
     });
   });
+
+  it("does not latch partial spend when settleSession returns false on stopRun or wall-clock reap, and captures on later onExit", async () => {
+    const makeTotals = (cost: number) => ({
+      requests: 1,
+      input: 10,
+      output: 5,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 15,
+      cost,
+      aiuNano: 0,
+      aiuUnknownCalls: 0,
+      premiumRequests: 0,
+    });
+
+    // 1. stopRun where reap fails (child still live): wait for onExit before capturing spend
+    const history1 = new RoutineRunHistory(path.join(dir, `routine-runs-failed-reap-stop.json`));
+    history1.record(row("run-stop-fail", "clock"));
+    const readSpend1 = vi.fn(async () => makeTotals(0.25));
+    const lm1 = new RoutineLifecycleManager({
+      history: history1,
+      isEnabled: () => true,
+      isRoutineTab: (t) => t === TAB,
+      inRun: () => true,
+      awaitingHumanAnswer: () => false,
+      isViewed: () => false,
+      openDialogIds: () => [],
+      settleSession: async () => false,
+      rpcSend: () => {},
+      runScript: async () => ({ kind: "ok" }),
+      runDirectory: () => "/work/run-dir",
+      publish: () => {},
+      readSessionSpend: readSpend1,
+      now: () => Date.now(),
+    });
+    lm1.trackStart(TAB, "run-stop-fail", "clock", T0, {
+      scripts: { pre: "", post: "" },
+      routineId: ROUTINE_ID,
+      routineName: "Inbox",
+      projectCwd: "/proj",
+      workspace: "worktree",
+      wallClockMs: ROUTINE_RUN_WALL_CLOCK_MS,
+      notifications: { ...DEFAULT_ROUTINE_NOTIFICATIONS },
+    });
+    expect(await lm1.stopRun(TAB)).toBe(false);
+    await Promise.resolve();
+    expect(readSpend1).not.toHaveBeenCalled();
+    expect(history1.list()[0]!.spend).toBeUndefined();
+
+    lm1.onExit(TAB);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(readSpend1).toHaveBeenCalledTimes(1);
+    expect(history1.list()[0]!.spend?.cost).toBe(0.25);
+
+    // 2. Wall-clock reap fails: wait for onExit before capturing spend
+    const history2 = new RoutineRunHistory(path.join(dir, `routine-runs-failed-reap-wall.json`));
+    history2.record(row("run-wall-fail", "clock"));
+    const readSpend2 = vi.fn(async () => makeTotals(0.4));
+    const lm2 = new RoutineLifecycleManager({
+      history: history2,
+      isEnabled: () => true,
+      isRoutineTab: (t) => t === TAB,
+      inRun: () => true,
+      awaitingHumanAnswer: () => false,
+      isViewed: () => false,
+      openDialogIds: () => [],
+      settleSession: async () => false,
+      rpcSend: () => {},
+      runScript: async () => ({ kind: "ok" }),
+      runDirectory: () => "/work/run-dir",
+      publish: () => {},
+      readSessionSpend: readSpend2,
+      now: () => Date.now(),
+    });
+    lm2.trackStart(TAB, "run-wall-fail", "clock", T0, {
+      scripts: { pre: "", post: "" },
+      routineId: ROUTINE_ID,
+      routineName: "Inbox",
+      projectCwd: "/proj",
+      workspace: "worktree",
+      wallClockMs: 60_000,
+      notifications: { ...DEFAULT_ROUTINE_NOTIFICATIONS },
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await Promise.resolve();
+    expect(readSpend2).not.toHaveBeenCalled();
+    expect(history2.list()[0]!.spend).toBeUndefined();
+
+    lm2.onExit(TAB);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(readSpend2).toHaveBeenCalledTimes(1);
+    expect(history2.list()[0]!.spend?.cost).toBe(0.4);
+  });
 });
