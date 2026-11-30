@@ -1326,21 +1326,35 @@ describe("authoring & triage helpers (#1448)", () => {
       enabled: true,
     });
 
-    // Trailing-slash and Windows-case variants match sameProject without Node path imports.
+    // Trailing-slash, dot-segment, and Windows-case variants match sameProject identically to canonicalCheckoutKey.
     const winHits = findRoutineScheduleCollisions(
       {
         id: null,
         schedule: { kind: "cron", expr: "0 13 * * 1-5" },
         timeZone: "UTC",
-        projectCwd: "C:\\Repo\\",
+        projectCwd: "C:\\Work\\Sub\\..\\Repo\\",
         enabled: true,
       },
-      [makeOther(1, "c:/repo/")],
+      [makeOther(1, "c:/work/./repo/")],
       nowMs,
     );
     expect(winHits).toHaveLength(1);
     expect(winHits[0]!.sameProject).toBe(true);
     expect(winHits[0]!.exceedsHostCeiling).toBe(false);
+
+    const posixDotHits = findRoutineScheduleCollisions(
+      {
+        id: null,
+        schedule: { kind: "cron", expr: "0 13 * * 1-5" },
+        timeZone: "UTC",
+        projectCwd: "/home/dev/sub/../repo/./",
+        enabled: true,
+      },
+      [makeOther(1, "/home/dev/repo")],
+      nowMs,
+    );
+    expect(posixDotHits).toHaveLength(1);
+    expect(posixDotHits[0]!.sameProject).toBe(true);
 
     // Shared bound artifact across distinct Projects flags sameArtifact even below host ceiling.
     const artHits = findRoutineScheduleCollisions(

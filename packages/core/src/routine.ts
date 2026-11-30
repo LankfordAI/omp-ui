@@ -1752,10 +1752,31 @@ export interface RoutineCollisionCandidate {
   artifactId?: string | null;
 }
 
-/** Pure browser-safe Project path normalizer (no Node `path` import). */
+/** Pure browser-safe Project path normalizer (no Node `path` import); resolves `.`/`..` to match `canonicalCheckoutKey`. */
 function normalizeProjectPathForCompare(cwd: string): string {
-  const collapsed = cwd.replace(/[\\/]+/g, "/").replace(/\/+$/, "") || "/";
-  return /^[A-Za-z]:/.test(collapsed) ? collapsed.toLowerCase() : collapsed;
+  const winDrive = /^[A-Za-z]:/.exec(cwd)?.[0] ?? null;
+  const normalized = cwd.replace(/[\\/]+/g, "/");
+  const isAbs = winDrive !== null || normalized.startsWith("/");
+  const rest = winDrive !== null ? normalized.slice(winDrive.length) : normalized;
+  const stack: string[] = [];
+  for (const seg of rest.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") {
+      if (stack.length > 0 && stack[stack.length - 1] !== "..") {
+        stack.pop();
+      } else if (!isAbs) {
+        stack.push("..");
+      }
+    } else {
+      stack.push(seg);
+    }
+  }
+  if (winDrive !== null) {
+    const joined = stack.length > 0 ? `${winDrive}/${stack.join("/")}` : winDrive;
+    return joined.toLowerCase();
+  }
+  if (isAbs) return `/${stack.join("/")}`;
+  return stack.join("/") || ".";
 }
 
 /**

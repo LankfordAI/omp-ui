@@ -158,10 +158,10 @@ function harness(routines: RoutineRecord[]): Harness {
     return preResult.current;
   };
   let listCatalogImpl: (projectCwd: string) => Promise<RoutineCatalogSnapshot> = async () => CATALOG;
-  let dispatchImpl = async (
+  let dispatchImpl: (
     req: FleetDispatchRequest,
-    _who: { kind: "routine"; routine: SessionRoutine },
-  ): Promise<FleetDispatchResult> => {
+    who: { kind: "routine"; routine: SessionRoutine },
+  ) => Promise<FleetDispatchResult> = async (req) => {
     const tabId = `tab-${++nextTab}`;
     const projectCwd = req.targets.kind === "explicit" ? (req.targets.picks[0]?.projectCwd ?? "/proj") : "/proj";
     return {
