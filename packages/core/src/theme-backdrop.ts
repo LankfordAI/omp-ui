@@ -293,12 +293,379 @@ export function checkBackdropBytes(bytes: Uint8Array): BackdropCheck {
   return { ok: true, kind: "scene", mime };
 }
 
-const STILL =
-  "<style>@layer omp-still{*,*::before,*::after{animation:none!important;transition:none!important}}</style>";
+const STILL_FREEZE = "*,*::before,*::after{animation:none!important;transition:none!important}";
+const STILL = `<style>@layer omp-still{${STILL_FREEZE}}</style>`;
 
-/** The scene with every CSS animation and transition forced off. */
+const INLINE_ANIM_SELECTORS = ['[style*="animation:" i]', '[style*="animation-name" i]'];
+
+const STILL_GUARD =
+  ':not(svg,image,:has(image),[style*="animation:none" i],[style*="animation: none" i],[style*="animation-name:none" i],[style*="animation-name: none" i])';
+
+const CONDITIONAL_AT_RULES: Readonly<Record<string, true>> = {
+  media: true,
+  supports: true,
+  layer: true,
+  container: true,
+  scope: true,
+};
+
+const CSS_WIDE_KEYWORDS: Readonly<Record<string, true>> = {
+  initial: true,
+  inherit: true,
+  unset: true,
+  revert: true,
+  "revert-layer": true,
+};
+
+const ANIMATION_SHORTHAND_KEYWORDS: Readonly<Record<string, true>> = {
+  none: true,
+  ...CSS_WIDE_KEYWORDS,
+  infinite: true,
+  linear: true,
+  ease: true,
+  "ease-in": true,
+  "ease-out": true,
+  "ease-in-out": true,
+  "step-start": true,
+  "step-end": true,
+  normal: true,
+  reverse: true,
+  alternate: true,
+  "alternate-reverse": true,
+  forwards: true,
+  backwards: true,
+  both: true,
+  running: true,
+  paused: true,
+  replace: true,
+  add: true,
+  accumulate: true,
+  auto: true,
+};
+
+const CSS_TIME_OR_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:m?s)?$/i;
+const CSS_IDENT_CHAR = /[A-Za-z0-9_-]/;
+
+function hasRasterWallpaper(svg: string): boolean {
+  const re = /<!--[\s\S]*?-->|(<image[\s/>])/gi;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(svg)) !== null) {
+    if (match[1] !== undefined) return true;
+  }
+  return false;
+}
+
+function decodeStyleXmlEntities(raw: string): string {
+  return raw
+    .replace(/&gt;/g, ">")
+    .replace(/&lt;/g, "<")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+function escapeStyleXml(css: string): string {
+  return css.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\]\]>/g, "]]&gt;");
+}
+
+function stripCssComments(css: string): string {
+  let out = "";
+  let i = 0;
+  let quote = "";
+  while (i < css.length) {
+    const ch = css[i]!;
+    if (quote !== "") {
+      out += ch;
+      if (ch === "\\" && i + 1 < css.length) {
+        out += css[i + 1]!;
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = "";
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === "/" && css[i + 1] === "*") {
+      const prev = out.length > 0 ? out[out.length - 1]! : "";
+      const close = css.indexOf("*/", i + 2);
+      if (close === -1) break;
+      const next = close + 2 < css.length ? css[close + 2]! : "";
+      if (CSS_IDENT_CHAR.test(prev) && CSS_IDENT_CHAR.test(next)) out += " ";
+      i = close + 2;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+function skipQuoted(src: string, start: number): number {
+  const quote = src[start]!;
+  let i = start + 1;
+  while (i < src.length) {
+    const ch = src[i]!;
+    if (ch === "\\" && i + 1 < src.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === quote) return i + 1;
+    i += 1;
+  }
+  return src.length;
+}
+
+function findMatchingClose(src: string, openIdx: number, _openChar: string, closeChar: string): number {
+  const stack: string[] = [closeChar];
+  let i = openIdx + 1;
+  while (i < src.length) {
+    const ch = src[i]!;
+    if (ch === "\\" && i + 1 < src.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      i = skipQuoted(src, i);
+      continue;
+    }
+    if (ch === "(") stack.push(")");
+    else if (ch === "[") stack.push("]");
+    else if (ch === "{") stack.push("}");
+    else if (ch === stack[stack.length - 1]) {
+      stack.pop();
+      if (stack.length === 0) return i;
+    }
+    i += 1;
+  }
+  return -1;
+}
+
+function findTopLevelDelimiter(src: string, start: number, targets: string): number {
+  const stack: string[] = [];
+  let i = start;
+  while (i < src.length) {
+    const ch = src[i]!;
+    if (ch === "\\" && i + 1 < src.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      i = skipQuoted(src, i);
+      continue;
+    }
+    if (stack.length === 0 && targets.includes(ch)) return i;
+    if (ch === "(") stack.push(")");
+    else if (ch === "[") stack.push("]");
+    else if (ch === "{") stack.push("}");
+    else if (stack.length > 0 && ch === stack[stack.length - 1]) stack.pop();
+    i += 1;
+  }
+  return -1;
+}
+
+function splitTopLevel(src: string, sep: string): string[] {
+  const parts: string[] = [];
+  const stack: string[] = [];
+  let start = 0;
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i]!;
+    if (ch === "\\" && i + 1 < src.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      i = skipQuoted(src, i);
+      continue;
+    }
+    if (stack.length === 0 && ch === sep) {
+      parts.push(src.slice(start, i));
+      start = i + 1;
+      i += 1;
+      continue;
+    }
+    if (ch === "(") stack.push(")");
+    else if (ch === "[") stack.push("]");
+    else if (ch === "{") stack.push("}");
+    else if (stack.length > 0 && ch === stack[stack.length - 1]) stack.pop();
+    i += 1;
+  }
+  parts.push(src.slice(start));
+  return parts;
+}
+
+function splitTopLevelWhitespace(src: string): string[] {
+  const tokens: string[] = [];
+  const stack: string[] = [];
+  let start = -1;
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i]!;
+    if (ch === "\\" && i + 1 < src.length) {
+      if (start === -1) start = i;
+      i += 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      if (start === -1) start = i;
+      i = skipQuoted(src, i);
+      continue;
+    }
+    if (stack.length === 0 && /\s/.test(ch)) {
+      if (start !== -1) {
+        tokens.push(src.slice(start, i));
+        start = -1;
+      }
+      i += 1;
+      continue;
+    }
+    if (start === -1) start = i;
+    if (ch === "(") stack.push(")");
+    else if (ch === "[") stack.push("]");
+    else if (ch === "{") stack.push("}");
+    else if (stack.length > 0 && ch === stack[stack.length - 1]) stack.pop();
+    i += 1;
+  }
+  if (start !== -1) tokens.push(src.slice(start));
+  return tokens;
+}
+
+function isActiveAnimationName(value: string): boolean {
+  const lower = value.trim().toLowerCase();
+  return lower.length > 0 && lower !== "none" && !Object.hasOwn(CSS_WIDE_KEYWORDS, lower);
+}
+
+function animationShorthandHasActiveName(layer: string): boolean {
+  for (const token of splitTopLevelWhitespace(layer)) {
+    if (token.includes("(")) continue; // steps(...), cubic-bezier(...), linear(...)
+    if (CSS_TIME_OR_NUMBER.test(token)) continue;
+    if (Object.hasOwn(ANIMATION_SHORTHAND_KEYWORDS, token.toLowerCase())) continue;
+    return true;
+  }
+  return false;
+}
+
+function declBlockHasActiveAnimation(body: string): boolean {
+  let active = false;
+  let activeImportant = false;
+  let i = 0;
+  while (i < body.length) {
+    while (i < body.length && (body[i] === ";" || /\s/.test(body[i]!))) i += 1;
+    if (i >= body.length) break;
+    const delim = findTopLevelDelimiter(body, i, ";{");
+    if (delim !== -1 && body[delim] === "{") {
+      const close = findMatchingClose(body, delim, "{", "}");
+      if (close === -1) break;
+      i = close + 1;
+      continue;
+    }
+    const end = delim === -1 ? body.length : delim;
+    const decl = body.slice(i, end).trim();
+    i = delim === -1 ? body.length : delim + 1;
+    const colon = decl.indexOf(":");
+    if (colon === -1) continue;
+    const prop = decl.slice(0, colon).trim().toLowerCase();
+    if (prop !== "animation" && prop !== "animation-name") continue;
+    const rawValue = decl.slice(colon + 1).trim();
+    const isImportant = /\s*!\s*important\s*$/i.test(rawValue);
+    if (activeImportant && !isImportant) continue;
+    const value = isImportant ? rawValue.replace(/\s*!\s*important\s*$/i, "").trim() : rawValue;
+    active =
+      prop === "animation-name"
+        ? splitTopLevel(value, ",").some(isActiveAnimationName)
+        : splitTopLevel(value, ",").some(animationShorthandHasActiveName);
+    if (isImportant) activeImportant = true;
+  }
+  return active;
+}
+
+function collectAnimatedSelectors(css: string, out: Set<string>): void {
+  let i = 0;
+  while (i < css.length) {
+    while (i < css.length && (css[i] === ";" || /\s/.test(css[i]!))) i += 1;
+    if (i >= css.length) break;
+    if (css[i] === "@") {
+      let nameEnd = i + 1;
+      while (nameEnd < css.length && CSS_IDENT_CHAR.test(css[nameEnd]!)) nameEnd += 1;
+      if (nameEnd === i + 1) {
+        i += 1;
+        continue;
+      }
+      const name = css.slice(i + 1, nameEnd).toLowerCase();
+      const delim = findTopLevelDelimiter(css, nameEnd, ";{");
+      if (delim === -1) break;
+      if (css[delim] === ";") {
+        i = delim + 1;
+        continue;
+      }
+      const prelude = css.slice(nameEnd, delim).trim();
+      const close = findMatchingClose(css, delim, "{", "}");
+      if (close === -1) break;
+      if (
+        Object.hasOwn(CONDITIONAL_AT_RULES, name) &&
+        !(name === "media" && /prefers-reduced-motion\s*:\s*reduce\b/i.test(prelude))
+      ) {
+        collectAnimatedSelectors(css.slice(delim + 1, close), out);
+      }
+      i = close + 1;
+      continue;
+    }
+    const delim = findTopLevelDelimiter(css, i, "{;");
+    if (delim === -1) break;
+    if (css[delim] === ";") {
+      i = delim + 1;
+      continue;
+    }
+    const prelude = css.slice(i, delim).trim();
+    const close = findMatchingClose(css, delim, "{", "}");
+    if (close === -1) break;
+    if (prelude.length > 0 && declBlockHasActiveAnimation(css.slice(delim + 1, close))) {
+      for (const raw of splitTopLevel(prelude, ",")) {
+        const sel = raw.trim();
+        if (sel.length === 0 || sel.includes("::") || /[<{};@]/.test(sel)) continue;
+        out.add(sel);
+      }
+    }
+    i = close + 1;
+  }
+}
+
+function extractAnimatedSelectors(svg: string): string[] {
+  const out = new Set<string>();
+  const re = /<!--[\s\S]*?-->|<style\b[^>]*>([\s\S]*?)<\/style>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(svg)) !== null) {
+    const raw = match[1];
+    if (raw === undefined) continue;
+    const unwrapped = raw.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1");
+    const decoded = decodeStyleXmlEntities(unwrapped);
+    collectAnimatedSelectors(stripCssComments(decoded), out);
+  }
+  return [...out];
+}
+
+/**
+ * The scene with every CSS animation and transition forced off. When the scene
+ * carries a raster `<image>` wallpaper, CSS-animated overlay elements are also
+ * hidden so they do not freeze over the art at `t = 0`.
+ */
 export function stillScene(svg: string): string {
-  return svg.replace(/<svg\b[^>]*>/i, (open) => open + STILL);
+  const open = /<svg\b[^>]*>/i.exec(svg);
+  if (open === null) return svg;
+  const insertAt = open.index + open[0].length;
+  if (!hasRasterWallpaper(svg)) {
+    return svg.slice(0, insertAt) + STILL + svg.slice(insertAt);
+  }
+  const selectors = [...extractAnimatedSelectors(svg), ...INLINE_ANIM_SELECTORS];
+  const hideRule = `:is(${selectors.join(",")})${STILL_GUARD}{display:none!important}`;
+  const styleTag = `<style>@layer omp-still{${STILL_FREEZE}${escapeStyleXml(hideRule)}}</style>`;
+  return svg.slice(0, insertAt) + styleTag + svg.slice(insertAt);
 }
 
 const SCENE_FRAME_CSP =
