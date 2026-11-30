@@ -124,7 +124,7 @@ export function PlanPreparing({ className }: { className?: string }) {
         className,
       )}
     >
-      <p className="text-sm text-ink-dim">preparing the plan…</p>
+      <p className="text-sm text-ink-dim">Preparing the plan…</p>
     </div>
   );
 }

@@ -214,14 +214,14 @@ export function NewExperimentDialog({
             rows={3}
             value={goal}
             maxLength={GOAL_CHAR_LIMIT}
-            placeholder="e.g. reduce the p95 latency of the /search endpoint"
+            placeholder="E.g. reduce the p95 latency of the /search endpoint"
             spellCheck={false}
             onChange={(event) => setGoal(event.target.value)}
             className={`${FIELD} resize-none`}
             data-modal-initial-focus
           />
           {attempted && goalMissing && (
-            <p className="mt-1.5 text-xs leading-snug text-rose">describe what to optimize</p>
+            <p className="mt-1.5 text-xs leading-snug text-rose">Describe what to optimize</p>
           )}
         </div>
 
@@ -238,11 +238,11 @@ export function NewExperimentDialog({
               className={FIELD}
             />
             {metricInvalid ? (
-              <p className="mt-1.5 text-xs leading-snug text-rose">metric name may only contain letters, digits, _ . and -</p>
+              <p className="mt-1.5 text-xs leading-snug text-rose">Metric name may only contain letters, digits, _ . and -</p>
             ) : attempted && metricMissing ? (
-              <p className="mt-1.5 text-xs leading-snug text-rose">name the metric</p>
+              <p className="mt-1.5 text-xs leading-snug text-rose">Name the metric</p>
             ) : (
-              <p className={HINT}>letters, digits, _ . and - (what METRIC name=value accepts)</p>
+              <p className={HINT}>Letters, digits, _ . and - (what METRIC name=value accepts)</p>
             )}
           </div>
           <div>
@@ -281,7 +281,7 @@ export function NewExperimentDialog({
             onChange={(event) => setCommand(event.target.value)}
             className={FIELD}
           />
-          <p className={HINT}>empty: the agent writes ./autoresearch.sh</p>
+          <p className={HINT}>Empty: the agent writes ./autoresearch.sh</p>
         </div>
 
         {(
@@ -340,7 +340,7 @@ export function NewExperimentDialog({
               type="button"
               id="experiment-model"
               disabled={models.length === 0}
-              title={pickedModel === null ? "session default" : `${pickedModel.provider}/${pickedModel.id}`}
+              title={pickedModel === null ? "Session default" : `${pickedModel.provider}/${pickedModel.id}`}
               onClick={() => setPickingModel(true)}
               className="mt-1.5 flex w-full items-center justify-between gap-2 rounded-md border border-line bg-void px-2 py-1.5 text-left font-mono text-xs text-ink hover:border-line-strong disabled:cursor-default disabled:text-ink-faint"
             >
@@ -352,10 +352,10 @@ export function NewExperimentDialog({
         <div>
           <span className={LABEL}>Where it runs</span>
           {repo === undefined ? (
-            <p className={HINT}>checking the repository…</p>
+            <p className={HINT}>Checking the repository…</p>
           ) : repo === "git" ? (
             <>
-              <p className={HINT}>in a new worktree on branch</p>
+              <p className={HINT}>In a new worktree on branch</p>
               <input
                 id="experiment-branch"
                 aria-label="Branch"
@@ -366,7 +366,7 @@ export function NewExperimentDialog({
               />
             </>
           ) : repo === "none" ? (
-            <p className="mt-1.5 text-xs leading-snug text-copper">not a git repository: no branch isolation, baseline reset, or auto-commits — the experiment runs at the project checkout</p>
+            <p className="mt-1.5 text-xs leading-snug text-copper">Not a git repository: no branch isolation, baseline reset, or auto-commits — the experiment runs at the project checkout</p>
           ) : (
             <p className="mt-1.5 text-xs leading-snug text-rose">Autoresearch needs a Git checkout. This is a jj-only workspace; run jj git init --colocate first.</p>
           )}

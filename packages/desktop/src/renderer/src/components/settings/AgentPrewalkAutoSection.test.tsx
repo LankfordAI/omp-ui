@@ -46,7 +46,7 @@ function mount(
 
 function field(agent: string): HTMLInputElement {
   const found = document.body.querySelector<HTMLInputElement>(
-    `input[aria-label="prewalk entry for ${agent}"]`,
+    `input[aria-label="Prewalk entry for ${agent}"]`,
   );
   if (found === null) throw new Error(`${agent} field not found`);
   return found;

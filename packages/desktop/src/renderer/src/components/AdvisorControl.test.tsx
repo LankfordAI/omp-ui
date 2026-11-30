@@ -131,7 +131,7 @@ const buttons = (): HTMLButtonElement[] => [
   ...document.body.querySelectorAll<HTMLButtonElement>("button"),
 ];
 const advisorSwitch = (): HTMLButtonElement =>
-  document.body.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="advisor"]')!;
+  document.body.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Advisor"]')!;
 
 afterEach(() => {
   if (root !== null) {
@@ -187,7 +187,7 @@ describe("advisor controls under a dev/test override (issue #372)", () => {
     // Not the stored level, not the ungated fallback — the gated value simply
     // has no effort, and the row must not imply one.
     expect(document.body.textContent ?? "").not.toContain("low");
-    expect(document.body.textContent ?? "").not.toContain("think —");
+    expect(document.body.textContent ?? "").not.toContain("Thinking —");
   });
 
   it("an off advisor under the gate shows provenance without claiming a running model", async () => {

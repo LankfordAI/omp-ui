@@ -159,7 +159,7 @@ describe("ChangesViewer", () => {
     useStore.setState({ focusRailPane });
     mount();
     open({ cards: [cardA, cardB], tabId: "tab-changes" });
-    const working = buttonByText("working-tree diff")!;
+    const working = buttonByText("Working-tree diff")!;
     act(() => working.click());
     expect(focusRailPane).toHaveBeenCalledWith("tab-changes", "diffs");
     expect(dialog()).toBeNull();
@@ -168,6 +168,6 @@ describe("ChangesViewer", () => {
   it("renders no footer button without a tabId", () => {
     mount();
     open({ cards: [cardA] });
-    expect(buttonByText("working-tree diff")).toBeUndefined();
+    expect(buttonByText("Working-tree diff")).toBeUndefined();
   });
 });

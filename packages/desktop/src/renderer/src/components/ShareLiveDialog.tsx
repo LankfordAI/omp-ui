@@ -81,7 +81,7 @@ export function ShareLiveDialog({ tabId }: { tabId: string }) {
             <div className="flex items-center justify-between gap-3">
               <Label>access</Label>
               <ChoiceCapsule
-                label="access"
+                label="Access"
                 value={access}
                 options={[
                   { value: "full", label: "full" },
@@ -90,7 +90,7 @@ export function ShareLiveDialog({ tabId }: { tabId: string }) {
                 onChange={setAccess}
               />
             </div>
-            <p className="text-xs leading-relaxed text-ink-faint">full access: guests steer and approve; view-only: they watch, and approval stays with you.</p>
+            <p className="text-xs leading-relaxed text-ink-faint">Full access: guests steer and approve; view-only: they watch, and approval stays with you.</p>
           </>
         ) : (
           <>
@@ -102,10 +102,10 @@ export function ShareLiveDialog({ tabId }: { tabId: string }) {
                 {`${sharing.participants} guest(s)`}
               </Chip>
               {!sharing.relayConnected && (
-                <Chip tone="rose">relay offline</Chip>
+                <Chip tone="rose">Relay offline</Chip>
               )}
               {sharing.inputRequired && (
-                <Chip tone="copper">waiting for input</Chip>
+                <Chip tone="copper">Waiting for input</Chip>
               )}
             </div>
             {controlUrl !== null && (
@@ -114,14 +114,14 @@ export function ShareLiveDialog({ tabId }: { tabId: string }) {
                   <Label>control link</Label>
                   <CopyButton
                     text={controlUrl}
-                    label="copy"
+                    label="Copy"
                     doneLabel="copied"
                   />
                 </div>
                 <p data-selectable className="truncate font-mono text-xs text-ink-mid">
                   {controlUrl}
                 </p>
-                <PairingQr url={controlUrl} title="scan to join" caption="opens the room with the access shown above" />
+                <PairingQr url={controlUrl} title="Scan to join" caption="Opens the room with the access shown above" />
               </div>
             )}
             {viewUrl !== null && (
@@ -130,7 +130,7 @@ export function ShareLiveDialog({ tabId }: { tabId: string }) {
                   <Label>view-only link</Label>
                   <CopyButton
                     text={viewUrl}
-                    label="copy"
+                    label="Copy"
                     doneLabel="copied"
                   />
                 </div>
@@ -148,16 +148,16 @@ export function ShareLiveDialog({ tabId }: { tabId: string }) {
 
       <footer className="flex items-center justify-end gap-2 border-t border-line px-5 py-3">
         <Button size="sm" variant="ghost" onClick={close}>
-          close
+          Close
         </Button>
         {!native && sharing === null && (
           <Button size="sm" variant="solid" onClick={() => void startCollab(tabId, access)}>
-            start sharing
+            Start sharing
           </Button>
         )}
         {sharing !== null && (
           <Button size="sm" variant="outline" tone="rose" onClick={() => void stopCollab(tabId)}>
-            stop sharing
+            Stop sharing
           </Button>
         )}
       </footer>

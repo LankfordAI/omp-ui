@@ -129,7 +129,7 @@ export function ModelRail({
       ref={railRef}
       role="tablist"
       aria-orientation={compact ? "horizontal" : "vertical"}
-      aria-label="model providers"
+      aria-label="Model providers"
       onKeyDown={onKeyDown}
       className="model-provider-rail flex w-16 shrink-0 flex-col overflow-y-auto border-r border-line bg-sunken py-1"
     >

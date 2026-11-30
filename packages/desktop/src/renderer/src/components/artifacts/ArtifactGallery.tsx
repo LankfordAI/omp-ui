@@ -270,7 +270,7 @@ export function ArtifactGallery({ onOpenArtifact, onQuickAction, onClose }: Arti
             List
           </button>
         </div>
-        <IconButton label="close dialog" onClick={onClose}>
+        <IconButton label="Close dialog" onClick={onClose}>
           <IconClose />
         </IconButton>
       </header>

@@ -33,7 +33,7 @@ export function DevicePaneSplit({ tabId }: { tabId: string }) {
       style={{ width: displayedWidth }}
     >
       <ResizeHandle
-        label="resize device pane"
+        label="Resize device pane"
         edge="left"
         value={displayedWidth}
         min={DEVICE_PANE_MIN_WIDTH}

@@ -86,7 +86,7 @@ export function DryRunPanel({
           <div key={phase} data-dry-run-hook={phase} className="rounded-lg border border-copper-dim bg-copper-wash/40 px-2.5 py-2">
             <p className="text-copper">{HOOK_PHASE_LABEL[phase]}</p>
             <pre className="mt-1 overflow-auto font-mono text-[11px] leading-relaxed text-ink-mid">{command}</pre>
-            <p className="mt-1 text-[11px] text-ink-faint">listed only — Dry run never runs hooks</p>
+            <p className="mt-1 text-[11px] text-ink-faint">Listed only — Dry run never runs hooks</p>
           </div>
         );
       })}

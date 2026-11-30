@@ -201,7 +201,7 @@ function ClientPanel({
         <Switch
           on={client.enabled}
           onChange={(next) => void updateMcpClient(client.id, { enabled: next })}
-          label={`enable MCP client ${client.name}`}
+          label={`Enable MCP client ${client.name}`}
         />
       </div>
       <div className="mt-2">

@@ -76,7 +76,7 @@ never resumes a settled session or starts another omp process. Each host origin
 retains at most 16 drafts and 16 unconfirmed submission entries, each limited to
 32,768 characters; longer text remains memory-only. An accepted handoff removes
 its unconfirmed entry without deleting a newer draft. If delivery was not
-confirmed before the app stopped, **add unconfirmed text** explicitly copies it
+confirmed before the app stopped, **Add unconfirmed text** explicitly copies it
 into the current draft; nothing is automatically resent. Check the transcript
 first: the host might already have received it.
 

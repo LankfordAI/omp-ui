@@ -46,10 +46,10 @@ export function HeldPromptCard({ tabId }: { tabId: string }) {
         {!sent && (
           <>
             <Button size="xs" variant="ghost" onClick={() => void cancelHeldPrompt(tabId)}>
-              cancel
+              Cancel
             </Button>
             <Button size="xs" tone="copper" onClick={() => void sendHeldPromptNow(tabId)}>
-              send now
+              Send now
             </Button>
           </>
         )}

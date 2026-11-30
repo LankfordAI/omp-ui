@@ -208,7 +208,7 @@ describe("ShellDrawer restart-session banner", () => {
     mocks.restartSession.mockResolvedValue(false);
     await render(true);
 
-    await act(async () => buttonByText("restart session")!.click());
+    await act(async () => buttonByText("Restart session")!.click());
 
     expect(mocks.restartSession).toHaveBeenCalledWith(mocks.TAB);
     expect(mocks.dismissTuiHandoff).not.toHaveBeenCalled();
@@ -218,7 +218,7 @@ describe("ShellDrawer restart-session banner", () => {
     mocks.restartSession.mockResolvedValue(true);
     await render(true);
 
-    await act(async () => buttonByText("restart session")!.click());
+    await act(async () => buttonByText("Restart session")!.click());
 
     expect(mocks.dismissTuiHandoff).toHaveBeenCalledWith(mocks.TAB);
   });

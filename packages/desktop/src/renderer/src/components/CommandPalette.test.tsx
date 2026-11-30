@@ -68,7 +68,7 @@ describe("CommandPalette close controls", () => {
   it("uses only the visible close control in compact mode", () => {
     renderPalette(true);
     expect(document.body.textContent).not.toContain("Esc");
-    expect(document.body.querySelector('button[aria-label="close dialog"]')).not.toBeNull();
+    expect(document.body.querySelector('button[aria-label="Close dialog"]')).not.toBeNull();
   });
 
   it("keeps empty results safe and closes them through the shared engine", () => {

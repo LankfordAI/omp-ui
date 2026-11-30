@@ -78,7 +78,7 @@ export function AgentPrewalkAutoSection({
             <CommitField
               current={typeof record[agent] === "string" ? record[agent] : ""}
               kind="text"
-              label={`prewalk entry for ${agent}`}
+              label={`Prewalk entry for ${agent}`}
               placeholder="on"
               disabled={pendingWrite}
               className="w-56 font-mono"

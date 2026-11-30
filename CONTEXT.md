@@ -328,10 +328,12 @@ of them, burying the actual content.
 _Avoid_: divider, separator, system message
 
 **Usage receipt**:
-A dim, quiet one-line receipt under an assistant message. It starts with the
-requested model and may name OMP's routed upstream provider inline, followed by
-in/out tokens, cache reads, cost, ttft, duration, and the decode rate (generated
-tokens over the post-ttft window) from `message_end.usage`.
+A dim, quiet one-line receipt under an assistant message. Collapsed (the
+default), it reads the requested model (and OMP's routed upstream provider
+inline), the reply's duration and its cost, plus a notable stop reason; the
+rest rides its tooltip. Clicked, it opens the full line: in/out tokens, cache
+reads, cost, ttft, duration, and the decode rate (generated tokens over the
+post-ttft window) from `message_end.usage`, and `Less` folds it again.
 Its hover detail may include the provider response ID when OMP supplies it. It
 is a receipt, not telemetry.
 _Avoid_: stats line, metrics, footer
@@ -523,7 +525,10 @@ _Avoid_: simulator panel, device tab, emulator window, device hub
 
 **Session HUD**:
 The status bar atop an rpc-ui tab: liveness, the session title as a menu
-button, status chips, and a gauge chip. The title menu
+button, status chips, and a gauge chip. Attention and identity chips (instance,
+fleet provenance, usage limit, quota, spend cap, pull request, a paused or
+over-budget goal) always sit in the row, first; once two or more steady chips
+show, they fold behind one **Active chip**. The title menu
 holds rename and retitle, the View toggles (console, browser pane, device pane), Session
 actions (branch, session tree, new session, compact now), Share actions
 (export HTML, encrypted snapshot, redacted copy, share live), Capabilities, queue modes and
@@ -545,6 +550,13 @@ extension delivers the values (ADR-0008), never a text parse; while OMP's
 autoresearch mode is on, an `autoresearch` chip sits beside the goal chip and
 opens the **Lab** on that experiment (ADR-0030).
 _Avoid_: toolbar, header, status bar
+
+**Active chip**:
+The Session HUD chip reading `N active` that stands in for two or more steady
+chips — worktree, active goal, vibe, jobs, autoresearch, fast mode, pinned
+approval mode — and opens a popover holding them, each still fully
+functional. With one steady chip or none, nothing folds.
+_Avoid_: overflow menu, more menu
 
 **Spend cap**:
 omp's per-session cost limits (omp 18.13): `session.warnCost` warns once and
@@ -2157,8 +2169,10 @@ _Avoid_: input bar, bottom panel, sticky composer, floating toolbar
 
 **Options pill**:
 The desktop composer footer's one settings control. It reads the session's mode · model ·
-thinking level · branch and opens a grouped popover: Model (model, thinking level, fast mode),
-Session (Build/Plan, advisor), Workspace (branch chip, machine chip). It sits beside the
+thinking level and opens a grouped popover: Model (model, thinking level, fast mode),
+Session (Build/Plan, advisor), Workspace (branch chip, machine chip). The branch chip joins
+the pill as its own segment only in a worktree, on a detached head, off the default branch,
+behind the upstream, or mid-merge; otherwise it sits in the popover's Workspace group. It sits beside the
 composer's `+` menu (attachments, voice, and the `/` `@` `!` draft triggers). The compact shell's
 equivalent is the prompt-options sheet.
 _Avoid_: settings button, model chip, composer toolbar

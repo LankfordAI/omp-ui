@@ -226,7 +226,7 @@ function RepositoryManager({ onBrowse }: { onBrowse: (repository: string) => voi
               className={cn("flex items-center gap-2 text-sm", officialThemes ? "text-ink-mid" : "text-ink-faint")}
             >
               <span className="min-w-0 flex-1 truncate font-mono">{OFFICIAL_THEME_REPOSITORY}</span>
-              <Chip>official</Chip>
+              <Chip>Official</Chip>
               <Button
                 variant="ghost"
                 disabled={!officialThemes}
@@ -481,7 +481,7 @@ export function ThemeWall(props: {
   const repoStatus = (card: WallCard): ReactNode => {
     switch (card.repoState) {
       case "installed":
-        return <Chip>installed</Chip>;
+        return <Chip>Installed</Chip>;
       case "update":
         return updateButton(card);
       case "fails":
@@ -670,8 +670,8 @@ export function ThemeWall(props: {
                 {tag}
               </Chip>
             ))}
-            {card.repoState === "install" && <Chip>not installed</Chip>}
-            {card.repoState === "update" && <Chip>update available</Chip>}
+            {card.repoState === "install" && <Chip>Not installed</Chip>}
+            {card.repoState === "update" && <Chip>Update available</Chip>}
             {card.repoState === "fails" && (
               <Chip tone="rose">
                 {`Fails ${String(card.failures.length)} colour checks; cannot be installed.`}

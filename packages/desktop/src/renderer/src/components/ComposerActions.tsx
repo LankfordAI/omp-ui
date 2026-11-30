@@ -145,7 +145,7 @@ export function ComposerActions({
       <SteerSplit steerLabel={label("steer")} canSend={canSend} onSubmit={onSubmit} />
       {haloed(
         <IconButton
-          label="stop the turn — queued messages return to the draft (esc)"
+          label="Stop the turn — queued messages return to the draft (esc)"
           tone="rose"
           onClick={onAbort}
           // The one destructive control here: readable before hover.
@@ -180,7 +180,7 @@ export function ComposerActions({
             variant="solid"
             tone="copper"
             disabled={!canSend}
-            title="settle the questions above unanswered and send this message"
+            title="Settle the questions above unanswered and send this message"
             onClick={() => onSubmit("prompt")}
             className="h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs"
           >
@@ -193,7 +193,7 @@ export function ComposerActions({
           <Button
             variant="solid"
             disabled={!canSend}
-            title={isSlash ? "run this command (enter)" : "send (enter) · shift+enter for a newline"}
+            title={isSlash ? "Run this command (enter)" : "Send (enter) · shift+enter for a newline"}
             onClick={() => onSubmit("prompt")}
             // Square in the app's 6px radius family (round-4 judge, Iconography 1):
             // the circle was the only circular control among rounded-md buttons.
@@ -260,8 +260,8 @@ function SteerSplit({
         type="button"
         aria-haspopup="menu"
         aria-expanded={routes}
-        aria-label="more ways to send"
-        title="more ways to send"
+        aria-label="More ways to send"
+        title="More ways to send"
         disabled={!canSend}
         onClick={() => setRoutes((o) => !o)}
         className={cn(
@@ -275,19 +275,19 @@ function SteerSplit({
       </button>
       {routes && (
         <Menu
-          label="more ways to send"
+          label="More ways to send"
           className="animate-pop-up origin-bottom-right edge-lit absolute bottom-full right-0 z-20 mb-1 flex w-60 flex-col rounded-md border border-line-strong bg-overlay p-1"
         >
           <MenuItem
             hint={formatHotkey("mod+enter")}
-            title="queue this for after the current turn (mod+enter)"
+            title="Queue this for after the current turn (mod+enter)"
             onSelect={() => pick("follow_up")}
           >
-            queue
+            Queue
           </MenuItem>
           <MenuItem
             hint={formatHotkey("mod+shift+enter")}
-            title="abort the current turn, then send this as a fresh prompt (mod+shift+enter)"
+            title="Abort the current turn, then send this as a fresh prompt (mod+shift+enter)"
             onSelect={() => pick("interrupt")}
           >
             {"interrupt & send"}

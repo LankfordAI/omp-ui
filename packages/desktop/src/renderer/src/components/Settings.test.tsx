@@ -721,7 +721,7 @@ describe("Settings General page stream-stall watchdog (issue #248)", () => {
     await renderSettings();
     // Both this row and "Hibernate idle sessions" offer "off" — scope to the watchdog's group.
     const pressed = [
-      ...document.querySelectorAll('[aria-label="stall watchdog"] [aria-pressed]'),
+      ...document.querySelectorAll('[aria-label="Stall watchdog"] [aria-pressed]'),
     ].find((b) => b.textContent === "off");
     expect(pressed?.getAttribute("aria-pressed")).toBe("true");
   });
@@ -748,7 +748,7 @@ describe("Settings General page default agent mode (issue #143)", () => {
 describe("Settings General page default compaction method (issue #275)", () => {
   const pickerButtons = (): HTMLButtonElement[] => [
     ...document.querySelectorAll<HTMLButtonElement>(
-      '[role="group"][aria-label="default compaction method"] button',
+      '[role="group"][aria-label="Default compaction method"] button',
     ),
   ];
   const labelOf = (button: HTMLButtonElement): string =>
@@ -2234,7 +2234,7 @@ describe("Settings Remote page password row", () => {
 
   function passwordInput(): HTMLInputElement {
     const input = document.body.querySelector<HTMLInputElement>(
-      'input[aria-label="remote access password"]',
+      'input[aria-label="Remote access password"]',
     );
     expect(input).not.toBeNull();
     return input!;
@@ -2268,7 +2268,7 @@ describe("Settings Remote page password row", () => {
     seedRemote({ hasPassword: true });
     await renderSettings();
 
-    expect(document.body.textContent).toContain("password set");
+    expect(document.body.textContent).toContain("Password set");
     click(buttonWithText("Clear")!);
     await act(async () => {});
 
@@ -2468,9 +2468,9 @@ describe("Settings Providers page subscriptions (issue #368)", () => {
   it("shows each stored credential with its own sign-out action", async () => {
     seedProviders([oauthRow({ credentials: [credential] })]);
     await renderSettings();
-    expect(document.body.textContent).toContain("signed in");
+    expect(document.body.textContent).toContain("Signed in");
     expect(document.body.textContent).toContain("me@example.com (Org)");
-    expect(buttonWithText("sign out")).not.toBeNull();
+    expect(buttonWithText("Sign out")).not.toBeNull();
   });
 
   it("signs out the clicked credential by id", async () => {
@@ -2478,7 +2478,7 @@ describe("Settings Providers page subscriptions (issue #368)", () => {
     seedProviders([oauthRow({ credentials: [credential, other] })]);
     await renderSettings();
     const buttons = [...document.querySelectorAll("button")].filter(
-      (b) => b.textContent?.trim() === "sign out",
+      (b) => b.textContent?.trim() === "Sign out",
     );
     expect(buttons).toHaveLength(2);
     click(buttons[1]!);
@@ -2505,7 +2505,7 @@ describe("Settings Providers page subscriptions (issue #368)", () => {
       remainingSource: "environment variable OPENAI_API_KEY",
     });
     await renderSettings();
-    click(buttonWithText("sign out")!);
+    click(buttonWithText("Sign out")!);
     await act(async () => {});
     expect(document.body.textContent).toContain("still authenticated");
     expect(document.body.textContent).toContain("environment variable OPENAI_API_KEY");
@@ -2514,8 +2514,8 @@ describe("Settings Providers page subscriptions (issue #368)", () => {
   it("shows an unsigned-in row with a Sign in action and no sign out", async () => {
     seedProviders([oauthRow()]);
     await renderSettings();
-    expect(document.body.textContent).toContain("not signed in");
-    expect(buttonWithText("sign out")).toBeNull();
+    expect(document.body.textContent).toContain("Not signed in");
+    expect(buttonWithText("Sign out")).toBeNull();
 
     click(buttonWithText("Sign in")!);
     expect(backendMock.startProviderOAuth).toHaveBeenCalledWith("openai-codex");
@@ -2524,8 +2524,8 @@ describe("Settings Providers page subscriptions (issue #368)", () => {
   it("says the omp update instead of \u201cnot signed in\u201d on an old binary", async () => {
     seedProviders([oauthRow({ accountsUnsupported: true })]);
     await renderSettings();
-    expect(document.body.textContent).toContain("update omp");
-    expect(document.body.textContent).not.toContain("not signed in");
+    expect(document.body.textContent).toContain("Update omp");
+    expect(document.body.textContent).not.toContain("Not signed in");
   });
 
   it("shows the terminal command and no Sign in for a risk-warning provider (#1197)", async () => {
@@ -2538,7 +2538,7 @@ describe("Settings Providers page subscriptions (issue #368)", () => {
       }),
     ]);
     await renderSettings();
-    expect(document.body.textContent).toContain("terminal login");
+    expect(document.body.textContent).toContain("Terminal login");
     expect(document.body.textContent).toContain("omp login google-antigravity");
     expect(buttonWithText("Sign in")).toBeNull();
     expect(backendMock.startProviderOAuth).not.toHaveBeenCalled();
@@ -2552,7 +2552,7 @@ describe("Settings Providers page subscriptions (issue #368)", () => {
       oauthRow({ id: "google-antigravity", providerId: "google-antigravity", label: "Google Antigravity" }),
     ]);
     await renderSettings();
-    expect(document.body.textContent).not.toContain("terminal login");
+    expect(document.body.textContent).not.toContain("Terminal login");
     expect(document.body.textContent).not.toContain("omp login google-antigravity");
     click(buttonWithText("Sign in")!);
     expect(backendMock.startProviderOAuth).toHaveBeenCalledWith("google-antigravity");
@@ -2597,9 +2597,9 @@ describe("Settings Providers page subscriptions (issue #368)", () => {
       }),
     ]);
     await renderSettings();
-    expect(document.body.textContent).toContain("signed in");
-    expect(document.body.textContent).not.toContain("terminal login");
-    expect(buttonWithText("sign out")).not.toBeNull();
+    expect(document.body.textContent).toContain("Signed in");
+    expect(document.body.textContent).not.toContain("Terminal login");
+    expect(buttonWithText("Sign out")).not.toBeNull();
   });
 
   // The terminal sign-in path (issue #1197): the row's action opens the PTY
@@ -2621,7 +2621,7 @@ describe("Settings Providers page subscriptions (issue #368)", () => {
     expect(buttonWithText("Sign in")).not.toBeNull();
     // The plain row keeps the RPC button; the risk row has no RPC button.
     const rows = [...document.body.querySelectorAll("div")].filter((d) =>
-      d.textContent?.includes("terminal login"),
+      d.textContent?.includes("Terminal login"),
     );
     expect(rows.length).toBeGreaterThan(0);
   });
@@ -2651,7 +2651,7 @@ describe("Settings Providers page subscriptions (issue #368)", () => {
       useStore.setState((s) => ({ shellExited: { ...s.shellExited, [LOGIN_PTY]: 0 } }));
     });
     expect(backendMock.readProviderOAuth).toHaveBeenCalledTimes(2);
-    expect(document.body.textContent).toContain("signed in");
+    expect(document.body.textContent).toContain("Signed in");
     expect(document.body.textContent).not.toContain("Sign in to Google Antigravity");
     expect(backendMock.shellKill).toHaveBeenCalledWith(LOGIN_PTY);
   });
@@ -2668,9 +2668,9 @@ describe("Settings Providers page subscriptions (issue #368)", () => {
     expect(document.body.textContent).toContain("login exited");
     expect(backendMock.readProviderOAuth).toHaveBeenCalledTimes(1);
     // Retry re-spawns the same program without a fresh dialog.
-    click(buttonWithText("retry")!);
+    click(buttonWithText("Retry")!);
     expect(backendMock.shellSpawn).toHaveBeenCalledTimes(2);
-    click(buttonWithText("close")!);
+    click(buttonWithText("Close")!);
     expect(document.body.textContent).not.toContain("Sign in to Google Antigravity");
     expect(backendMock.shellKill).toHaveBeenCalledWith(LOGIN_PTY);
   });
@@ -2850,7 +2850,7 @@ describe("Settings Providers page web-search order (issue #394)", () => {
     expect(select.value).toBe("exa");
     expect(
       [...document.body.querySelectorAll("span")].some(
-        (el) => el.textContent === "project",
+        (el) => el.textContent === "Project",
       ),
     ).toBe(true);
     expect(document.body.textContent).toContain(
@@ -3024,7 +3024,7 @@ describe("Settings Providers page web-search order (issue #394)", () => {
       await renderSettings();
       expect(
         [...document.body.querySelectorAll("span")].some(
-          (el) => el.textContent === "project",
+          (el) => el.textContent === "Project",
         ),
       ).toBe(true);
       expect(document.body.textContent).toContain(
@@ -3045,7 +3045,7 @@ describe("Settings Providers page web-search order (issue #394)", () => {
       await renderSettings();
       expect(
         [...document.body.querySelectorAll("span")].some(
-          (el) => el.textContent === "project",
+          (el) => el.textContent === "Project",
         ),
       ).toBe(false);
       expect(document.body.textContent).toContain(
@@ -3636,7 +3636,7 @@ describe("Settings Appearance page Theme repositories (#1178)", () => {
     await openListing(INSTALLED);
     expect(document.body.textContent).toContain("4 themes at commit ccccccc");
     expect(entryCard("Fresh").querySelector('button[aria-label="Install theme Fresh"]')).not.toBeNull();
-    expect(entryCard("Same").textContent).toContain("installed");
+    expect(entryCard("Same").textContent).toContain("Installed");
     expect(entryCard("Same").querySelector('button[aria-label^="Install"], button[aria-label^="Update"]')).toBeNull();
     expect(entryCard("Moved").querySelector('button[aria-label="Update theme Moved"]')).not.toBeNull();
     expect(entryCard("Grey").textContent).toMatch(/Fails \d+ colour checks; cannot be installed\./);
@@ -4068,7 +4068,7 @@ describe("Settings omp Subagent concurrency section (issue #569)", () => {
 
   const scopeButtons = (): HTMLButtonElement[] => [
     ...document.body.querySelectorAll<HTMLButtonElement>(
-      '[role="group"][aria-label="edit scope"] button',
+      '[role="group"][aria-label="Edit scope"] button',
     ),
   ];
 
@@ -4115,7 +4115,7 @@ describe("Settings omp Subagent concurrency section (issue #569)", () => {
       layer: { shape: "value" as const, value: "8" },
     });
     await renderSettings();
-    const clear = buttonWithText("clear")!;
+    const clear = buttonWithText("Clear")!;
     expect(clear.disabled).toBe(false);
     click(clear);
     expect(backendMock.setProjectMaxConcurrency).toHaveBeenCalledWith("/project", null);
@@ -4210,7 +4210,7 @@ describe("Settings omp Spend caps section (issue #952)", () => {
 
   const scopeButtons = (): HTMLButtonElement[] => [
     ...document.body.querySelectorAll<HTMLButtonElement>(
-      '[role="group"][aria-label="edit scope"] button',
+      '[role="group"][aria-label="Edit scope"] button',
     ),
   ];
 
@@ -4368,11 +4368,11 @@ describe("Settings omp page judge role row (issue #669)", () => {
   }
 
   const judgeField = (): HTMLInputElement =>
-    document.querySelector<HTMLInputElement>('input[aria-label="model role judge"]')!;
+    document.querySelector<HTMLInputElement>('input[aria-label="Model role judge"]')!;
 
   const judgeOptions = (): HTMLButtonElement[] => [
     ...document.querySelectorAll<HTMLButtonElement>(
-      '[role="group"][aria-label="model role judge"] button',
+      '[role="group"][aria-label="Model role judge"] button',
     ),
   ];
 
@@ -4403,10 +4403,10 @@ describe("Settings omp page judge role row (issue #669)", () => {
     await renderSettings();
     expect(judgeField()).not.toBeNull();
     expect(
-      document.querySelector('input[aria-label="model role default"]'),
+      document.querySelector('input[aria-label="Model role default"]'),
     ).not.toBeNull();
     expect(
-      document.querySelector('input[aria-label="model role advisor"]'),
+      document.querySelector('input[aria-label="Model role advisor"]'),
     ).not.toBeNull();
     expect(backendMock.readJudgeModels).not.toHaveBeenCalled();
   });
@@ -4517,7 +4517,7 @@ describe("Settings omp Tool approval section (issue #681)", () => {
 
   const forgetButton = (): HTMLButtonElement =>
     [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent === "forget remembered approvals",
+      (b) => b.textContent === "Forget remembered approvals",
     )!;
 
   const select = (): HTMLSelectElement =>
@@ -4525,7 +4525,7 @@ describe("Settings omp Tool approval section (issue #681)", () => {
 
   const scopeButtons = (): HTMLButtonElement[] => [
     ...document.body.querySelectorAll<HTMLButtonElement>(
-      '[role="group"][aria-label="edit scope"] button',
+      '[role="group"][aria-label="Edit scope"] button',
     ),
   ];
 

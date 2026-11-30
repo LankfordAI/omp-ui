@@ -120,7 +120,7 @@ export function AttentionStack({
                   ) : (
                     <>
                       {" · "}
-                      <span className="text-ink-faint">reply</span>
+                      <span className="text-ink-faint">Reply</span>
                       {" · "}
                       {a.mark.snippet ?? "The agent posted a new reply."}
                     </>

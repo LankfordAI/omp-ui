@@ -195,7 +195,7 @@ describe("DiffViewer", () => {
 
   it("labels a rename-only file without an expand toggle", () => {
     render([], "new.ts", { renamedFrom: "old.ts", patch: "diff --git a/old.ts b/new.ts\n" });
-    expect(document.body.textContent).toContain("renamed");
+    expect(document.body.textContent).toContain("Renamed");
     expect(document.body.textContent).toContain("from old.ts");
     expect(document.body.querySelector("button[aria-expanded]")).toBeNull();
   });
@@ -262,12 +262,12 @@ describe("DiffViewer", () => {
 
   it("offers a split/unified toggle once open and writes the store preference", () => {
     render(GAP_ROWS, "a.ts", { defaultOpen: true });
-    expect(layoutButton("unified view")?.getAttribute("aria-pressed")).toBe("true");
-    expect(layoutButton("split view")?.getAttribute("aria-pressed")).toBe("false");
+    expect(layoutButton("Unified view")?.getAttribute("aria-pressed")).toBe("true");
+    expect(layoutButton("Split view")?.getAttribute("aria-pressed")).toBe("false");
 
-    act(() => layoutButton("split view")!.click());
+    act(() => layoutButton("Split view")!.click());
     expect(useStore.getState().diffViewLayout).toBe("split");
-    expect(layoutButton("split view")?.getAttribute("aria-pressed")).toBe("true");
+    expect(layoutButton("Split view")?.getAttribute("aria-pressed")).toBe("true");
   });
 
   it("pairs a del run with the following add run in split layout", () => {
@@ -336,7 +336,7 @@ describe("DiffViewer", () => {
 
   it("toggles line wrap and switches unified rows to whitespace-pre-wrap (#1430)", () => {
     render([{ kind: "add", lineNum: 1, text: "const veryLongLine = true;" }], "a.ts", { defaultOpen: true });
-    const wrapBtn = layoutButton("wrap lines");
+    const wrapBtn = layoutButton("Wrap lines");
     expect(wrapBtn).not.toBeNull();
     expect(wrapBtn!.getAttribute("aria-pressed")).toBe("false");
     expect(document.body.querySelector(".whitespace-pre-wrap")).toBeNull();
@@ -404,6 +404,6 @@ describe("DiffViewer", () => {
       lines: ["+const y = 2;"],
       comment: "Rename y to total",
     });
-    expect(document.body.textContent).toContain("queued in composer");
+    expect(document.body.textContent).toContain("Queued in composer");
   });
 });

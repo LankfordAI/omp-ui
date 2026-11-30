@@ -112,7 +112,7 @@ function PinField({
               {draftError}
             </p>
           ) : (
-            <p className="text-xs text-ink-faint">leave empty to clear the pin</p>
+            <p className="text-xs text-ink-faint">Leave empty to clear the pin</p>
           )}
         </div>
       ) : (
@@ -553,7 +553,7 @@ export function ProjectSettings({
                   </p>
                 </div>
                 <ChoiceCapsule
-                  label="project default workspace"
+                  label="Project default workspace"
                   value={project.workspacePolicy ?? "inherit"}
                   options={[
                     { value: "inherit", label: `Inherit (${globalWorkspacePolicy})` },
@@ -598,7 +598,7 @@ export function ProjectSettings({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <span className="text-xs text-ink-faint">Carry mode</span>
                   <ChoiceCapsule
-                    label="worktree file carry mode"
+                    label="Worktree file carry mode"
                     value={setupMode}
                     options={[
                       { value: "copy", label: "Copy" },

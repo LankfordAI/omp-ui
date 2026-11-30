@@ -163,7 +163,7 @@ function ChangesViewer({
               onClose();
             }}
           >
-            working-tree diff
+            Working-tree diff
           </Button>
         </div>
       )}

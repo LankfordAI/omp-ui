@@ -631,22 +631,22 @@ describe("Fleet view", () => {
     expect(omp.textContent).toBe("omp 18.9.0");
 
     // Below the harness floor: same rose tone the ssh-closed chip uses.
-    const floor = chips("inst-below").find((el) => el.textContent === "below the floor")!;
+    const floor = chips("inst-below").find((el) => el.textContent === "Below the floor")!;
     expect(floor.className).toContain("text-rose");
 
     // A newer release alone badges "available"; a downloaded one badges "staged" instead.
     const available = chips("inst-below").find((el) => el.textContent === "omp-ui update available")!;
     expect(available.getAttribute("data-tip")).toContain("1.1.0");
-    const staged = chips("inst-staged").find((el) => el.textContent === "update staged")!;
+    const staged = chips("inst-staged").find((el) => el.textContent === "Update staged")!;
     expect(staged.getAttribute("data-tip")).toContain("stage-box");
     expect(row("inst-staged").textContent).not.toContain("omp-ui update available");
 
     // Both omp facts null (predates ADR-0066 or truly missing): the chip says so plainly.
     const old = row("inst-dispatch").textContent!;
     expect(old).toContain("omp not installed");
-    expect(old).not.toContain("below the floor");
+    expect(old).not.toContain("Below the floor");
     expect(old).not.toContain("update available");
-    expect(old).not.toContain("update staged");
+    expect(old).not.toContain("Update staged");
   });
 
   it("hides Update versions… on this computer and members that are not ready, and gates it on Full control", () => {
@@ -829,7 +829,7 @@ describe("Fleet view", () => {
     ]);
     render();
     const containerRow = row("inst-container");
-    expect(containerRow.textContent).toContain("container");
+    expect(containerRow.textContent).toContain("Container");
     const updateBtn = buttons(containerRow, "Update versions…")[0]!;
     expect(updateBtn.disabled).toBe(true);
     expect(updateBtn.getAttribute("data-tip")).toMatch(/redeploy the container image/i);

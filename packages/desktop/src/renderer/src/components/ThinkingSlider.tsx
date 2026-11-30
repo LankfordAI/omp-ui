@@ -183,7 +183,7 @@ export function ThinkingSliderControl({
           is held there instead of centred (issue #1138). */}
       <div
         role="group"
-        aria-label="thinking"
+        aria-label="Thinking"
         className="mx-[7px] grid font-mono text-xs text-ink-mid"
       >
         {efforts.map((effort, i) => (

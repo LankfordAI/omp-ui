@@ -263,7 +263,7 @@ describe("EditorPane", () => {
     );
     expect(saveBtn).toBeDefined();
     expect(saveBtn!.disabled).toBe(false);
-    expect(el.querySelector('[aria-label="unsaved changes"]')).not.toBeNull();
+    expect(el.querySelector('[aria-label="Unsaved changes"]')).not.toBeNull();
 
     act(() => saveBtn!.click());
     await flush();
@@ -289,6 +289,6 @@ describe("EditorPane", () => {
       "const a = 2222;\n",
       null,
     );
-    expect(el.querySelector('[aria-label="unsaved changes"]')).toBeNull();
+    expect(el.querySelector('[aria-label="Unsaved changes"]')).toBeNull();
   });
 });

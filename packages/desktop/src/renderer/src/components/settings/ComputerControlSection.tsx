@@ -79,9 +79,9 @@ export function ComputerControlSection({
           }
           badge={
             projectWins ? (
-              <Chip tone="copper">project</Chip>
+              <Chip tone="copper">Project</Chip>
             ) : globalChoice !== "ask" ? (
-              <Chip>global</Chip>
+              <Chip>Global</Chip>
             ) : null
           }
         >

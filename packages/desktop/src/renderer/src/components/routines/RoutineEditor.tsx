@@ -1245,7 +1245,7 @@ export function RoutineEditor({
                             onClick={() => openSettings("providers")}
                             className="shrink-0 text-xs text-ink-faint underline decoration-dotted hover:text-ink-mid"
                           >
-                            provider keys
+                            Provider keys
                           </button>
                         )}
                       </div>
@@ -1285,15 +1285,15 @@ export function RoutineEditor({
                             onClick={() => set({ thinkingLevel: null })}
                             className="shrink-0 rounded px-1 py-0.5 text-[11px] text-ink-faint hover:bg-hover hover:text-ink"
                           >
-                            default
+                            Default
                           </button>
                         )}
                         <span aria-hidden className="shrink-0 text-xs text-ink-dim">
-                          auto
+                          Auto
                         </span>
                         <Switch
                           on={thinkingAuto}
-                          label="auto"
+                          label="Auto"
                           disabled={readOnly || busy === "save"}
                           onChange={(next) =>
                             set({
@@ -1317,7 +1317,7 @@ export function RoutineEditor({
                             onClick={() => set({ thinkingLevel: null })}
                             className="shrink-0 rounded px-1 py-0.5 text-[11px] text-ink-faint hover:bg-hover hover:text-ink"
                           >
-                            default
+                            Default
                           </button>
                         )}
                       </div>

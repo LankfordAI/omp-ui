@@ -81,7 +81,7 @@ export function Lab({ view }: { view: LabView }) {
           </Button>
         )}
         <select
-          aria-label="project scope"
+          aria-label="Project scope"
           value={scopeKey}
           onChange={(event) => {
             const picked = all.find((p) => p.key === event.target.value);
@@ -90,7 +90,7 @@ export function Lab({ view }: { view: LabView }) {
           }}
           className="h-6 max-w-[16rem] rounded-md border border-line bg-raised px-1.5 text-xs text-ink-mid"
         >
-          <option value="">all projects</option>
+          <option value="">All projects</option>
           {all.map((p) => (
             <option key={p.key} value={p.key}>
               {p.label}
@@ -98,7 +98,7 @@ export function Lab({ view }: { view: LabView }) {
           ))}
         </select>
         <span className="flex-1" />
-        <IconButton label="refresh experiments" onClick={refresh}>
+        <IconButton label="Refresh experiments" onClick={refresh}>
           <IconRefresh />
         </IconButton>
         <Button
@@ -106,14 +106,14 @@ export function Lab({ view }: { view: LabView }) {
           variant="solid"
           size="xs"
           disabled={view.projectCwd === null}
-          title={view.projectCwd === null ? "scope the Lab to one project to start an experiment in it" : undefined}
+          title={view.projectCwd === null ? "Scope the Lab to one project to start an experiment in it" : undefined}
           onClick={() => {
             if (view.projectCwd !== null) openExperimentDialog(view.projectCwd, view.instanceId);
           }}
         >
           New experiment
         </Button>
-        <IconButton label="close the Lab" onClick={closeLab}>
+        <IconButton label="Close the Lab" onClick={closeLab}>
           <IconClose className="size-3.5" />
         </IconButton>
       </header>
@@ -148,9 +148,9 @@ function ProjectExperimentsSection({ project }: { project: ScopedProject }) {
       <div className="flex items-baseline gap-2">
         <h2 className="text-sm font-semibold">{project.label}</h2>
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink-faint">{group.project.path}</span>
-        {cache?.load === "loading" && <span className="text-xs text-ink-faint">reading experiments…</span>}
+        {cache?.load === "loading" && <span className="text-xs text-ink-faint">Reading experiments…</span>}
       </div>
-      {unsupported && <p className="text-xs text-ink-faint">this host does not support experiments</p>}
+      {unsupported && <p className="text-xs text-ink-faint">This host does not support experiments</p>}
       {!unsupported && cache?.error !== null && cache?.error !== undefined && (
         <p className="text-xs text-rose">{cache.error}</p>
       )}

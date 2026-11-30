@@ -146,7 +146,7 @@ describe("ShareSessionDialog", () => {
     expect(backendMock.readOmpSettings).toHaveBeenCalledWith("/p");
     expect(document.body.textContent).toContain("Share this session?");
     expect(document.body.textContent).toContain(
-      "the snapshot is sealed with a fresh key before upload",
+      "The snapshot is sealed with a fresh key before upload",
     );
   });
 
@@ -209,12 +209,12 @@ describe("ShareSessionDialog", () => {
     const confirm = vi.mocked(useStore.getState().confirmSharePrivacy);
     const cancel = vi.mocked(useStore.getState().cancelSharePrivacy);
     const shareButton = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent?.trim() === "share",
+      (b) => b.textContent?.trim() === "Share",
     )!;
     act(() => shareButton.click());
     expect(confirm).toHaveBeenCalledWith(TAB);
     const cancelButton = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent?.trim() === "cancel",
+      (b) => b.textContent?.trim() === "Cancel",
     )!;
     act(() => cancelButton.click());
     expect(cancel).toHaveBeenCalled();

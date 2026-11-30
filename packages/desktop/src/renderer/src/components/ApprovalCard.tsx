@@ -206,9 +206,9 @@ export function ApprovalCard({ tabId }: { tabId: string }) {
             <Switch
               on={always}
               onChange={(next) => setAlwaysFrame(next ? held!.frame : null)}
-              label="in every session"
+              label="In every session"
             />
-            in every session
+            In every session
           </span>
         </div>
       )}

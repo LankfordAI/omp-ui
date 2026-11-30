@@ -523,7 +523,7 @@ function SelectionBar({
       <div className="flex items-center gap-2">
         <span className="font-mono tabular-nums text-ink-mid">{`${tabIds.length} selected`}</span>
         <span className="ml-auto font-mono">{formatHotkey("escape")}</span>
-        <IconButton label="clear selection" onClick={onClear} className="size-5">
+        <IconButton label="Clear selection" onClick={onClear} className="size-5">
           <IconClose className="size-3.5" />
         </IconButton>
       </div>
@@ -993,7 +993,7 @@ export function Sidebar() {
               spellCheck={false}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search sessions…"
-              aria-label="filter sessions"
+              aria-label="Filter sessions"
               className="min-w-0 flex-1 bg-transparent text-xs text-ink placeholder:text-ink-dim"
             />
             {filtering && (
@@ -1003,14 +1003,14 @@ export function Sidebar() {
                     ? 0
                     : lists.pinned.length + lists.active.length + lists.working.length + lists.snoozed.length + lists.settled.length}
                 </span>
-                <IconButton label="clear filter" onClick={() => setQuery("")} className="size-5">
+                <IconButton label="Clear filter" onClick={() => setQuery("")} className="size-5">
                   <IconClose className="size-3.5" />
                 </IconButton>
               </>
             )}
           </div>
           <IconButton
-            label="new session — pick a project"
+            label="New session — pick a project"
             keys={newSessionKeys}
             onClick={() => { openProjectQuickOpen(); closeCompactSurface(); }}
             className={headerButton}
@@ -1099,7 +1099,7 @@ export function Sidebar() {
                   hint="No session title, plan, project, or machine name contains that."
                   action={
                     <Button variant="ghost" onClick={() => setQuery("")}>
-                      clear filter
+                      Clear filter
                     </Button>
                   }
                 />
@@ -1415,7 +1415,7 @@ export function Sidebar() {
       )}
       {!sheet && !resolved.pinned && (
         <ResizeHandle
-          label="resize sidebar"
+          label="Resize sidebar"
           edge="right"
           value={displayedSidebarWidth}
           min={SIDEBAR_MIN_WIDTH}
@@ -1432,7 +1432,7 @@ export function Sidebar() {
     </aside>
   );
   return sheet ? (
-    <Sheet open={surface === "sessions"} placement="left" label="sessions" onClose={closeCompactSurface}>
+    <Sheet open={surface === "sessions"} placement="left" label="Sessions" onClose={closeCompactSurface}>
       {sidebar}
     </Sheet>
   ) : sidebar;

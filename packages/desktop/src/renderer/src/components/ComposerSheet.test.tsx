@@ -204,7 +204,7 @@ describe("ComposerSheet", () => {
     }));
     render();
     const startButton = document.querySelector<HTMLButtonElement>(
-      '[role="dialog"] button[aria-label="start live voice"]',
+      '[role="dialog"] button[aria-label="Start live voice"]',
     )!;
     expect(startButton).not.toBeNull();
     expect(startButton.disabled).toBe(false);
@@ -223,7 +223,7 @@ describe("ComposerSheet", () => {
     render(true);
     const dialog = document.querySelector('[role="dialog"]')!;
     expect(dialog.querySelector('button[title="model-x"]')).not.toBeNull();
-    const thinking = dialog.querySelector('[role="group"][aria-label="thinking"]')!;
+    const thinking = dialog.querySelector('[role="group"][aria-label="Thinking"]')!;
     expect([...thinking.querySelectorAll('button[aria-pressed="true"]')].map((button) => button.textContent))
       .toEqual(["medium"]);
     expect(dialog.textContent).toContain("parked: 2");
@@ -240,8 +240,8 @@ describe("ComposerSheet", () => {
     // this test's own focus tracking (the CapabilitiesViewer.test.tsx pattern).
     await act(async () => new Promise<void>((resolveFrame) => requestAnimationFrame(() => resolveFrame())));
     const dialog = document.querySelector('[role="dialog"]')!;
-    const auto = dialog.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="auto"]')!;
-    const thinking = dialog.querySelector('[role="group"][aria-label="thinking"]')!;
+    const auto = dialog.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Auto"]')!;
+    const thinking = dialog.querySelector('[role="group"][aria-label="Thinking"]')!;
     const ticks = [...thinking.querySelectorAll<HTMLButtonElement>("button")];
 
     async function change(action: () => void): Promise<void> {
@@ -305,7 +305,7 @@ describe("ComposerSheet", () => {
   it("the sheet close control calls onClose", () => {
     seed("ready");
     render(true);
-    const close = document.querySelector<HTMLButtonElement>('button[aria-label="close prompt options"]')!;
+    const close = document.querySelector<HTMLButtonElement>('button[aria-label="Close Prompt options"]')!;
     expect(close).not.toBeNull();
     act(() => close.click());
     expect(onClose).toHaveBeenCalledOnce();
@@ -323,10 +323,10 @@ describe("ComposerSheet", () => {
     render(true);
     expect(document.body.textContent).toContain("on — provider declined");
     const sw = document.querySelector<HTMLButtonElement>(
-      `button[role="switch"][aria-label="fast mode"]`,
+      `button[role="switch"][aria-label="Fast mode"]`,
     )!;
     expect(sw).not.toBeNull();
-    expect(sw.dataset.tip).toBe("fast mode enabled but the provider declined it · click to retry");
+    expect(sw.dataset.tip).toBe("Fast mode enabled but the provider declined it · click to retry");
     expect(sw.getAttribute("aria-checked")).toBe("true");
     await act(async () => sw.click());
     expect(setFastMode).toHaveBeenCalledWith(TAB, false);
@@ -339,17 +339,17 @@ describe("ComposerSheet", () => {
     }));
     render(true);
     const sw = document.querySelector<HTMLButtonElement>(
-      `button[role="switch"][aria-label="fast mode"]`,
+      `button[role="switch"][aria-label="Fast mode"]`,
     )!;
     expect(sw.getAttribute("aria-checked")).toBe("false");
-    expect(document.body.textContent).toContain("fast mode");
+    expect(document.body.textContent).toContain("Fast mode");
     await act(async () => sw.click());
     expect(setFastMode).toHaveBeenCalledWith(TAB, true);
   });
 
   // A sheet must never present duplicate controls for the same fast setting.
   const fastSwitches = (): HTMLButtonElement[] =>
-    [...document.body.querySelectorAll<HTMLButtonElement>('button[role="switch"][aria-label="fast mode"]')];
+    [...document.body.querySelectorAll<HTMLButtonElement>('button[role="switch"][aria-label="Fast mode"]')];
 
 
   it("keeps the fast mode switch for an OpenAI model without service tiers", () => {
@@ -360,7 +360,7 @@ describe("ComposerSheet", () => {
     render(true);
     expect(fastSwitches()).toHaveLength(1);
     expect(fastSwitches()[0]!.getAttribute("aria-checked")).toBe("false");
-    expect(document.body.querySelector('[role="group"][aria-label="fast mode"]')).toBeNull();
+    expect(document.body.querySelector('[role="group"][aria-label="Fast mode"]')).toBeNull();
   });
 
   it("keeps the fast mode switch for an OpenAI model advertising only priority", () => {
@@ -376,13 +376,13 @@ describe("ComposerSheet", () => {
     render(true);
     expect(fastSwitches()).toHaveLength(1);
     expect(fastSwitches()[0]!.getAttribute("aria-checked")).toBe("false");
-    expect(document.body.querySelector('[role="group"][aria-label="fast mode"]')).toBeNull();
+    expect(document.body.querySelector('[role="group"][aria-label="Fast mode"]')).toBeNull();
   });
 
   it("offers off, priority and ultrafast and dispatches tier selection and off", async () => {
     seedTier(null, false, false);
     render(true);
-    const group = document.body.querySelector('[role="group"][aria-label="fast mode"]')!;
+    const group = document.body.querySelector('[role="group"][aria-label="Fast mode"]')!;
     expect(group).not.toBeNull();
     expect(fastSwitches()).toHaveLength(0);
     const choices = [...group.querySelectorAll<HTMLButtonElement>("button")];
@@ -408,7 +408,7 @@ describe("ComposerSheet", () => {
   ])("selects $selected for record tier $serviceTier with enabled=$enabled", ({ serviceTier, enabled, selected }) => {
     seedTier(serviceTier, enabled, enabled);
     render(true);
-    const group = document.body.querySelector('[role="group"][aria-label="fast mode"]')!;
+    const group = document.body.querySelector('[role="group"][aria-label="Fast mode"]')!;
     const choices = [...group.querySelectorAll<HTMLButtonElement>("button")];
     expect(choices.filter((button) => button.getAttribute("aria-pressed") === "true")
       .map((button) => button.textContent)).toEqual([selected]);
@@ -418,11 +418,11 @@ describe("ComposerSheet", () => {
   it("keeps declined ultrafast selected with the declined tooltip and allows retry", async () => {
     seedTier("ultrafast", true, false);
     render(true);
-    const group = document.body.querySelector('[role="group"][aria-label="fast mode"]')!;
+    const group = document.body.querySelector('[role="group"][aria-label="Fast mode"]')!;
     const choices = [...group.querySelectorAll<HTMLButtonElement>("button")];
     const ultrafast = choices.find((button) => button.textContent === "ultrafast")!;
     expect(ultrafast.getAttribute("aria-pressed")).toBe("true");
-    expect(ultrafast.dataset.tip).toBe("fast mode enabled but the provider declined it · click to retry");
+    expect(ultrafast.dataset.tip).toBe("Fast mode enabled but the provider declined it · click to retry");
     expect(choices.find((button) => button.textContent === "priority")!.dataset.tip)
       .toBe("priority serving · click to set this tier");
     await act(async () => ultrafast.click());
@@ -455,7 +455,7 @@ describe("ComposerSheet", () => {
 describe("ComposerSheet live voice gate (issue #968)", () => {
   const liveSwitch = (): HTMLButtonElement | null =>
     document.body.querySelector<HTMLButtonElement>(
-      `button[role="switch"][aria-label="${"start live voice"}"]`,
+      `button[role="switch"][aria-label="${"Start live voice"}"]`,
     );
 
   beforeEach(() => {
@@ -472,6 +472,6 @@ describe("ComposerSheet live voice gate (issue #968)", () => {
     seedLiveCapable();
     render(true);
     expect(liveSwitch()).toBeNull();
-    expect(document.body.textContent).not.toContain("start live voice");
+    expect(document.body.textContent).not.toContain("Start live voice");
   });
 });

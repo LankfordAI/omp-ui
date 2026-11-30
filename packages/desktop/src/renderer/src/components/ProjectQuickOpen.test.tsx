@@ -375,7 +375,7 @@ describe("ProjectQuickOpen pages (issue #919)", () => {
     expect(quickInput().value).toBe("");
     expect(quickInput().placeholder).toBe("Search actions…");
     expect(document.body.querySelector('[role="dialog"]')!.textContent).toContain("bravo");
-    expect(labelled("back to projects")).not.toBeNull();
+    expect(labelled("Back to projects")).not.toBeNull();
     expect(rowLabels()[0]).toBe("New session");
   });
 
@@ -391,11 +391,11 @@ describe("ProjectQuickOpen pages (issue #919)", () => {
 
   it("the row's actions button opens the project page", () => {
     renderQuickOpen();
-    act(() => labelled("actions for alpha")!.click());
+    act(() => labelled("Actions for alpha")!.click());
     expect(quickInput().placeholder).toBe("Search actions…");
     expect(rowLabels()).toContain("Remove project…");
     // Pages offer no further drill-in.
-    expect(labelled("actions for alpha")).toBeNull();
+    expect(labelled("Actions for alpha")).toBeNull();
   });
 
   it("Backspace on an empty page search returns to root with the root query restored", () => {
@@ -416,7 +416,7 @@ describe("ProjectQuickOpen pages (issue #919)", () => {
   it("the back button returns to root", () => {
     renderQuickOpen();
     drillIn();
-    act(() => labelled("back to projects")!.click());
+    act(() => labelled("Back to projects")!.click());
     expect(quickInput().placeholder).toBe("Search projects…");
     expect(rowLabels()[0]).toBe("bravo");
   });
@@ -508,7 +508,7 @@ describe("ProjectQuickOpen pages (issue #919)", () => {
 
   it("omits open rows for a remote target and never probes", () => {
     renderQuickOpen({ remoteProjects: [projectGroup("/remote/s", "sigma", null)] });
-    act(() => labelled("actions for sigma")!.click());
+    act(() => labelled("Actions for sigma")!.click());
     expect(rowLabels()).toContain("New session");
     expect(rowLabels().some((label) => label.startsWith("Open in"))).toBe(false);
     expect(backendMock.getProjectOpenAvailability).not.toHaveBeenCalled();
@@ -517,7 +517,7 @@ describe("ProjectQuickOpen pages (issue #919)", () => {
   it("offers Open in VS Code over SSH for a remote target once turned on, disabled while port 22 is closed (#995)", async () => {
     backendMock.getRemoteVsCodeTarget.mockResolvedValue({ kind: "unavailable", reason: "sshClosed", address: "box-a" });
     renderQuickOpen({ remoteProjects: [projectGroup("/remote/s", "sigma", null)], remoteVsCode: true });
-    act(() => labelled("actions for sigma")!.click());
+    act(() => labelled("Actions for sigma")!.click());
     await flush();
     expect(backendMock.getRemoteVsCodeTarget).toHaveBeenCalledWith("inst-1");
     const closed = rowByLabel("Open in VS Code")!;
@@ -531,7 +531,7 @@ describe("ProjectQuickOpen pages (issue #919)", () => {
   it("opens the remote checkout through main when the member's ssh is ready (#995)", async () => {
     backendMock.getRemoteVsCodeTarget.mockResolvedValue({ kind: "ready", host: "box-a", user: "ada" });
     renderQuickOpen({ remoteProjects: [projectGroup("/remote/s", "sigma", null)], remoteVsCode: true });
-    act(() => labelled("actions for sigma")!.click());
+    act(() => labelled("Actions for sigma")!.click());
     await flush();
     act(() => rowByLabel("Open in VS Code")!.click());
     expect(backendMock.openRemoteVsCode).toHaveBeenCalledExactlyOnceWith("inst-1", "/remote/s");
@@ -645,7 +645,7 @@ describe("ProjectQuickOpen identity colours", () => {
     expect(chip).not.toBeNull();
     expect(chip!.style.backgroundColor).not.toBe("");
     // Back to the root's empty-query order, then down onto Chat.
-    act(() => labelled("back to projects")!.click());
+    act(() => labelled("Back to projects")!.click());
     pressQuick("ArrowDown");
     drillIn();
     const chatChip = headerChip();

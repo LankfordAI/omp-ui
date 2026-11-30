@@ -195,7 +195,7 @@ describe("CornerTools (issue #1021)", () => {
     backendMock.getProjectOpenAvailability.mockResolvedValue({ vsCode: true, terminal: true });
     render();
     await openByHover();
-    expect(panel()?.getAttribute("aria-label")).toBe("tools for bravo");
+    expect(panel()?.getAttribute("aria-label")).toBe("Tools for bravo");
     const row = rowByLabel("Open in VS Code");
     expect(row).toBeDefined();
     act(() => row!.click());
@@ -311,7 +311,7 @@ describe("CornerTools (issue #1021)", () => {
     backendMock.getRemoteVsCodeTarget.mockResolvedValue({ kind: "ready", host: "box-a.local", user: "austin" });
     render({ tabs: [tabInfo({ tabId: "r1", projectCwd: "/remote/r", instanceId: "inst-1" })], remoteVsCode: true });
     await openByHover();
-    expect(panel()?.getAttribute("aria-label")).toBe("tools for rho");
+    expect(panel()?.getAttribute("aria-label")).toBe("Tools for rho");
     // The header subline lists every machine in the merged group.
     const subline = panel()!.querySelector("span.font-mono");
     expect(subline?.textContent).toContain("This computer · box-a");

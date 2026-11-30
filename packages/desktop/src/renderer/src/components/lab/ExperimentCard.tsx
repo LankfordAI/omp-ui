@@ -119,7 +119,7 @@ export function PendingExperimentCard({
           <span className="block truncate text-sm font-semibold">{title}</span>
           <span className="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-ink-mid">{experiment.goal}</span>
         </span>
-        <Chip tone="copper">setting up</Chip>
+        <Chip tone="copper">Setting up</Chip>
       </div>
       <div className="flex items-center gap-2">
         <Chip mono truncate title={`${experiment.metric} · ${experiment.direction}`}>

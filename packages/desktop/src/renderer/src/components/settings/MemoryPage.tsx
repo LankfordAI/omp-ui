@@ -69,7 +69,7 @@ function MemoryOverviewPanel({
       <Panel className="px-3 py-2.5">
         <div className="flex items-center justify-between gap-3">
           <p className="text-sm leading-relaxed text-rose">{load.message}</p>
-          <Button size="xs" onClick={retry}>retry</Button>
+          <Button size="xs" onClick={retry}>Retry</Button>
         </div>
       </Panel>
     );
@@ -93,7 +93,7 @@ function MemoryOverviewPanel({
       {overview.error !== null && (
         <div className="flex items-center justify-between gap-3 rounded border border-rose-dim/50 bg-rose-wash px-2 py-1.5">
           <p className="text-sm leading-relaxed text-rose">{overview.error}</p>
-          <Button size="xs" onClick={retry}>retry</Button>
+          <Button size="xs" onClick={retry}>Retry</Button>
         </div>
       )}
       <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-2">
@@ -183,10 +183,10 @@ export function MemoryPage({
           hint={missing ? "omp is not installed, so there is nothing to configure yet." : (failure ?? undefined)}
           action={
             <div className="flex items-center gap-2">
-              <Button size="xs" onClick={retry}>retry</Button>
+              <Button size="xs" onClick={retry}>Retry</Button>
               {missing && (
                 <Button size="xs" variant="ghost" onClick={() => openSettings("updates")}>
-                  install omp from the Updates page
+                  Install omp from the Updates page
                 </Button>
               )}
             </div>
@@ -251,7 +251,7 @@ export function MemoryFooter({ agentDir }: FooterContext) {
       {"); a project's "}
       <span className="font-mono">.omp/config.yml</span>
       {" can win and is shown as "}
-      <span className="font-mono">project</span>
+      <span className="font-mono">Project</span>
       . Memory configuration applies to sessions started after the change.
     </p>
   );

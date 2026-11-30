@@ -407,7 +407,7 @@ describe("RoutinesView (ADR-0100, issue #1261)", () => {
 
     // Catalog-reported efforts appear on ThinkingSliderControl.
     expect(document.querySelector("[data-thinking-track]")).not.toBeNull();
-    const autoSwitch = document.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="auto"]')!;
+    const autoSwitch = document.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Auto"]')!;
     act(() => autoSwitch.click());
     expect(autoSwitch.getAttribute("aria-checked")).toBe("true");
 

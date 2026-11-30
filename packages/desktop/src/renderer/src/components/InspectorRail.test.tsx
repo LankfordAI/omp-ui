@@ -335,7 +335,7 @@ describe("desktop InspectorRail", () => {
     const rows = [...railSection("failed edits")!.querySelectorAll("tr")].map((tr) =>
       [...tr.cells].map((cell) => cell.textContent),
     );
-    expect(rows).toEqual([["stale tag", "3"], ["future kind", "1"], ["total", "4"]]);
+    expect(rows).toEqual([["stale tag", "3"], ["future kind", "1"], ["Total", "4"]]);
 
     act(() => useStore.setState({ rpc: { [TAB]: runtime({ stats: sessionStats() }) } }));
     expect(railSection("failed edits")).toBeUndefined();
@@ -384,7 +384,7 @@ describe("desktop InspectorRail", () => {
     renderRail();
     openPane("session");
     const spend = railSection("spend")!;
-    expect(spend.textContent).not.toContain("subagents");
+    expect(spend.textContent).not.toContain("Subagents");
     // Round-5 judge, Clarity 1: with the bridge snapshot the headline figure is
     // the whole session, so the group titles itself as such — "run-only" is the
     // stats fallback's promise, not this one's. The header holds the grip's own
@@ -394,7 +394,7 @@ describe("desktop InspectorRail", () => {
     );
 
     act(() => useStore.setState({ rpc: { [TAB]: runtime({ sessionSpend: snapshot(0.25) }) } }));
-    expect(railSection("spend")!.textContent).toContain("subagents");
+    expect(railSection("spend")!.textContent).toContain("Subagents");
   });
 
   // Issue #1238: the breakdown appears only once a warming frame reported a
@@ -420,16 +420,16 @@ describe("desktop InspectorRail", () => {
     useStore.setState({ rpc: { [TAB]: runtime({ sessionSpend: snapshot(0.05, 2) }) } });
     renderRail();
     openPane("session");
-    expect(railSection("spend")!.textContent).not.toContain("cache warming");
+    expect(railSection("spend")!.textContent).not.toContain("Cache warming");
 
     // v19 method observed, journal attribution present.
     act(() =>
       useStore.setState({ rpc: { [TAB]: runtime({ sessionSpend: snapshot(0.05, 2), cacheWarming: "prewarm" }) } }),
     );
     let spend = railSection("spend")!;
-    expect(spend.textContent).toContain("cache warming");
+    expect(spend.textContent).toContain("Cache warming");
     expect(spend.textContent).toContain("prewarm");
-    expect(spend.textContent).toMatch(/warm cost\s*\$0\.0500/);
+    expect(spend.textContent).toMatch(/Warm cost\s*\$0\.0500/);
 
     // Method observed but nothing journaled yet: unknown, never $0.0000.
     act(() =>
@@ -438,7 +438,7 @@ describe("desktop InspectorRail", () => {
     spend = railSection("spend")!;
     expect(spend.textContent).toContain("replay");
     expect(spend.textContent).not.toContain("$0.0000");
-    expect(spend.textContent).toMatch(/warm cost\s*unknown/);
+    expect(spend.textContent).toMatch(/Warm cost\s*unknown/);
   });
 
   it("includes dispatched children spend in rail Spend headline, breakdown row, and Tokens table (#1279)", () => {
@@ -493,9 +493,9 @@ describe("desktop InspectorRail", () => {
     renderRail();
     openPane("session");
     const spend = railSection("spend")!;
-    expect(spend.textContent).toMatch(/session\s*\$1\.0000/);
-    expect(spend.textContent).toMatch(/dispatched \(1\)\s*\$0\.4000/);
-    expect(spend.textContent).toMatch(/premium reqs\s*3/);
+    expect(spend.textContent).toMatch(/Session\s*\$1\.0000/);
+    expect(spend.textContent).toMatch(/Dispatched \(1\)\s*\$0\.4000/);
+    expect(spend.textContent).toMatch(/Premium reqs\s*3/);
     const tokens = railSection("tokens")!;
     expect(tokens.textContent).toContain("850");
     expect(tokens.textContent).toContain("1.1K");
@@ -525,8 +525,8 @@ describe("desktop InspectorRail", () => {
       }),
     );
     const lagging = railSection("spend")!;
-    expect(lagging.textContent).toMatch(/this run\s*\$0\.7000/);
-    expect(lagging.textContent).toMatch(/dispatched \(1\)\s*\$0\.4000/);
+    expect(lagging.textContent).toMatch(/This run\s*\$0\.7000/);
+    expect(lagging.textContent).toMatch(/Dispatched \(1\)\s*\$0\.4000/);
   });
 
   it("leads with the run figure when the session read sits below it (round-7 judge)", () => {
@@ -557,10 +557,10 @@ describe("desktop InspectorRail", () => {
     const headline = rows.find(
       (dt) => dt.nextElementSibling?.querySelector(".text-ink") !== null,
     );
-    expect(headline?.textContent).toBe("this run");
+    expect(headline?.textContent).toBe("This run");
     expect(spend.textContent).toContain("$0.1694");
     const stale = rows.find((dt) => dt.getAttribute("title") === "Whole-session read is still catching up with this run; it will not go below the figure above.");
-    expect(stale?.textContent).toBe("session");
+    expect(stale?.textContent).toBe("Session");
   });
 
   it("names the remainder beyond user + assistant on the surface (round-7 judge)", () => {
@@ -570,9 +570,9 @@ describe("desktop InspectorRail", () => {
     renderRail();
     openPane("session");
     const messages = railSection("messages")!;
-    expect(messages.textContent).toContain("other");
+    expect(messages.textContent).toContain("Other");
     // 2 + 2 + other 1 = total 5, all visible.
-    expect(messages.textContent).toMatch(/other\s*1/);
+    expect(messages.textContent).toMatch(/Other\s*1/);
   });
 
   it("renders queue-mode and provider values proportional, numbers mono (round-2 judge)", () => {
@@ -595,13 +595,13 @@ describe("desktop InspectorRail", () => {
     )!;
     act(() => queueToggle.click());
     // Mono lives on the inner value span, not the dd wrapper.
-    expect(valueFor("steering").querySelector(".font-mono")).toBeNull();
-    expect(valueFor("interrupt").querySelector(".font-mono")).toBeNull();
-    expect(valueFor("provider").querySelector(".font-mono")).toBeNull();
+    expect(valueFor("Steering").querySelector(".font-mono")).toBeNull();
+    expect(valueFor("Interrupt").querySelector(".font-mono")).toBeNull();
+    expect(valueFor("Provider").querySelector(".font-mono")).toBeNull();
     // Identifiers keep mono (they are copy targets); counts do not — the
     // round-3 pass moved every count to proportional tabular numerals.
     expect(valueFor("id").querySelector(".font-mono")).not.toBeNull();
-    expect(valueFor("file").querySelector(".font-mono")).not.toBeNull();
+    expect(valueFor("File").querySelector(".font-mono")).not.toBeNull();
   });
 
   it("shows four labelled groups and opens one pane at a time (issues #48, #75, #940)", () => {
@@ -620,7 +620,7 @@ describe("desktop InspectorRail", () => {
     // Pressing a group opens its pane beside the strip, on its first member.
     act(() => button(GROUP_LABEL("work"))!.click());
     expect(document.body.textContent).toContain("First task");
-    expect(button("collapse inspector")).not.toBeNull();
+    expect(button("Collapse inspector")).not.toBeNull();
     expect(button(GROUP_LABEL("work"))?.getAttribute("aria-pressed")).toBe("true");
     const tabs = [...document.body.querySelectorAll('[role="tablist"] [role="tab"]')].map((el) => el.getAttribute("aria-label"));
     expect(tabs).toEqual([paneLabel("todos"), paneLabel("agents"), paneLabel("jobs")]);
@@ -640,7 +640,7 @@ describe("desktop InspectorRail", () => {
 
     // Re-pressing the active group dismisses the pane back to the strip alone.
     act(() => button(GROUP_LABEL("work"))!.click());
-    expect(button("collapse inspector")).toBeNull();
+    expect(button("Collapse inspector")).toBeNull();
     expect(document.body.textContent).not.toContain("worker");
     expect(button(GROUP_LABEL("work"))).not.toBeNull();
   });
@@ -650,7 +650,7 @@ describe("desktop InspectorRail", () => {
     act(() => button(GROUP_LABEL("info"))!.click());
     expect(document.body.querySelector('[role="tablist"]')).toBeNull();
     expect(document.body.textContent).toContain("session");
-    expect(button("collapse inspector")!.parentElement!.firstElementChild?.textContent).toBe(GROUP_LABEL("info"));
+    expect(button("Collapse inspector")!.parentElement!.firstElementChild?.textContent).toBe(GROUP_LABEL("info"));
   });
 
   it("remembers group and member per tab across a tab switch", () => {
@@ -721,10 +721,10 @@ describe("desktop InspectorRail", () => {
     expect(memberTab("plans")?.title).toBe(`${paneLabel("plans")} (1)`);
     expect(document.body.textContent).toContain("interrupted");
     const represent = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent === "re-present",
+      (b) => b.textContent === "Re-present",
     );
     const dismiss = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent === "dismiss",
+      (b) => b.textContent === "Dismiss",
     );
     expect(represent).toBeDefined();
     expect(dismiss).toBeDefined();
@@ -742,7 +742,7 @@ describe("desktop InspectorRail", () => {
     useStore.setState({ rpc: { [TAB]: runtime({ status: "running" }) } });
     act(() => button(GROUP_LABEL("review"))!.click()); // reopens on the remembered plans
     const busy = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent === "re-present",
+      (b) => b.textContent === "Re-present",
     );
     expect(busy?.disabled).toBe(true);
   });
@@ -819,7 +819,7 @@ describe("desktop InspectorRail", () => {
 
     // An aria label/tooltip alone is not discoverable to a sighted user: the
     // button itself must visibly say what it configures.
-    const models = button("subagent models");
+    const models = button("Subagent models");
     expect(models).not.toBeNull();
     expect(models!.textContent?.toLowerCase()).toContain("models");
   });
@@ -835,19 +835,19 @@ describe("desktop InspectorRail", () => {
       // Right-aligning 288px to a trigger that ends at x=100 would start at
       // x=-188: the popover clamps to the 8px viewport margin instead.
       rects.mockReturnValue(triggerRect(40, 100));
-      act(() => button("subagent models")!.click());
+      act(() => button("Subagent models")!.click());
       const popover = modelsPopover()!;
       expect(popover.closest("aside")).toBeNull();
       expect(popover.style.left).toBe("8px");
       expect(popover.style.top).toBe("108px");
       expect(popover.style.width).toBe("288px");
       expect(popover.style.maxHeight).toBe(`${window.innerHeight - 116}px`);
-      act(() => button("subagent models")!.click());
+      act(() => button("Subagent models")!.click());
       expect(modelsPopover()).toBeNull();
 
       // With room to its left, the popover's right edge meets the trigger's.
       rects.mockReturnValue(triggerRect(340, 400));
-      act(() => button("subagent models")!.click());
+      act(() => button("Subagent models")!.click());
       expect(modelsPopover()!.style.left).toBe("112px");
     } finally {
       rects.mockRestore();
@@ -858,7 +858,7 @@ describe("desktop InspectorRail", () => {
     useStore.setState({ state: { ...state, agentRoster: ["scout"] } });
     renderRail();
     openPane("agents");
-    act(() => button("subagent models")!.click());
+    act(() => button("Subagent models")!.click());
     // scout's model button: the first control inside the popover.
     const row = modelsPopover()!.querySelector<HTMLButtonElement>("button")!;
     // A press inside the portaled popover is not an outside press.
@@ -893,8 +893,8 @@ describe("desktop InspectorRail", () => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1400 });
     renderRail();
     act(() => button(GROUP_LABEL("work"))!.click());
-    const pane = button("collapse inspector")!.parentElement!.parentElement as HTMLElement;
-    const handle = document.body.querySelector<HTMLElement>('[role="separator"][aria-label="resize inspector"]')!;
+    const pane = button("Collapse inspector")!.parentElement!.parentElement as HTMLElement;
+    const handle = document.body.querySelector<HTMLElement>('[role="separator"][aria-label="Resize inspector"]')!;
     expect(pane.style.width).toBe("304px");
 
     act(() => {
@@ -906,13 +906,13 @@ describe("desktop InspectorRail", () => {
     act(() => handle.dispatchEvent(resizePointer("pointerup", 50)));
     expect(useStore.getState().inspectorWidth).toBe(354);
 
-    act(() => button("collapse inspector")!.click());
+    act(() => button("Collapse inspector")!.click());
     expect(useStore.getState().inspectorOpen).toBe(false);
     act(() => button(GROUP_LABEL("work"))!.click());
-    expect((button("collapse inspector")!.parentElement!.parentElement as HTMLElement).style.width).toBe("354px");
+    expect((button("Collapse inspector")!.parentElement!.parentElement as HTMLElement).style.width).toBe("354px");
 
     act(() => root!.render(<InspectorRail tabId="another-tab" />));
-    expect((button("collapse inspector")!.parentElement!.parentElement as HTMLElement).style.width).toBe("354px");
+    expect((button("Collapse inspector")!.parentElement!.parentElement as HTMLElement).style.width).toBe("354px");
     const sharedHandle = document.body.querySelector<HTMLElement>('[role="separator"]')!;
     act(() => sharedHandle.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
     expect(useStore.getState().inspectorWidth).toBe(304);
@@ -937,24 +937,24 @@ describe("desktop InspectorRail", () => {
     // (the dim lives on the row container, which now holds the control strip).
     expect(document.body.textContent).toContain("worker");
     expect(document.body.textContent).toContain("agent-2");
-    expect(button("open agent agent-2")?.parentElement?.parentElement?.className).toContain(
+    expect(button("Open agent agent-2")?.parentElement?.parentElement?.className).toContain(
       "opacity-50",
     );
-    expect(button("open agent worker")?.parentElement?.parentElement?.className).not.toContain(
+    expect(button("Open agent worker")?.parentElement?.parentElement?.className).not.toContain(
       "opacity-50",
     );
 
     // Clicking a row selects it — the subagent view opens in the main pane.
-    act(() => button("open agent worker")!.click());
+    act(() => button("Open agent worker")!.click());
     expect(useStore.getState().rpc[TAB]!.selectedSubagent).toBe("agent-1");
-    expect(button("close agent worker")?.getAttribute("aria-pressed")).toBe("true");
+    expect(button("Close agent worker")?.getAttribute("aria-pressed")).toBe("true");
 
     // Re-clicking the selected row returns to the main agent.
-    act(() => button("close agent worker")!.click());
+    act(() => button("Close agent worker")!.click());
     expect(useStore.getState().rpc[TAB]!.selectedSubagent).toBeNull();
 
     // Settled agents open too — their retained buffer renders in the view.
-    act(() => button("open agent agent-2")!.click());
+    act(() => button("Open agent agent-2")!.click());
     expect(useStore.getState().rpc[TAB]!.selectedSubagent).toBe("agent-2");
   });
 
@@ -969,7 +969,7 @@ describe("desktop InspectorRail", () => {
     renderRail();
     openPane("agents");
     const kill = document.body.querySelector<HTMLButtonElement>(
-      'button[aria-label="kill"]',
+      'button[aria-label="Kill"]',
     )!;
     // The strip sits inside the row; pressing it must not open the view.
     act(() => kill.click());
@@ -1009,7 +1009,7 @@ describe("desktop InspectorRail", () => {
     openPane("agents");
     expect(document.body.textContent).toContain("42%");
     expect(
-      document.body.querySelector(`[title="${"agent's own completion estimate"}"]`),
+      document.body.querySelector(`[title="${"Agent's own completion estimate"}"]`),
     ).not.toBeNull();
   });
 
@@ -1040,7 +1040,7 @@ describe("desktop InspectorRail", () => {
     expect(document.body.textContent).not.toContain("42%");
     expect(document.body.textContent).not.toContain("0%");
     expect(
-      document.body.querySelector(`[title="${"agent's own completion estimate"}"]`),
+      document.body.querySelector(`[title="${"Agent's own completion estimate"}"]`),
     ).toBeNull();
   });
   it("re-reads an open project diff only when that project's revision changes", async () => {
@@ -1078,7 +1078,7 @@ describe("desktop InspectorRail", () => {
     expect(document.body.textContent).not.toContain("initial.txt");
 
     act(() => button(GROUP_LABEL("review"))!.click());
-    expect(button("collapse inspector")).toBeNull();
+    expect(button("Collapse inspector")).toBeNull();
     expect(document.body.textContent).not.toContain("refreshed.txt");
   });
 
@@ -1197,7 +1197,7 @@ describe("desktop InspectorRail", () => {
     });
     useStore.setState({ compactSurface: "inspector", inspectorOpen: true });
     renderRail();
-    const dialog = document.body.querySelector('[role="dialog"][aria-label="inspector"]');
+    const dialog = document.body.querySelector('[role="dialog"][aria-label="Inspector"]');
     expect(dialog).not.toBeNull();
     for (const label of ["work", "review", "ask", "info"]) {
       expect(dialog!.querySelector(`button[aria-label="${GROUP_LABEL(label as "work" | "review" | "ask" | "info")}"]`)).not.toBeNull();
@@ -1252,7 +1252,7 @@ describe("compact inspector sheet ownership (issue #1117)", () => {
     seedTwoTabs();
     useStore.setState({ compactSurface: "inspector" });
     renderRails(TAB);
-    expect(document.body.querySelectorAll('[role="dialog"][aria-label="inspector"]')).toHaveLength(1);
+    expect(document.body.querySelectorAll('[role="dialog"][aria-label="Inspector"]')).toHaveLength(1);
   });
 
   it("never lets a hidden tab's pane request claim the app-global sheet", () => {
@@ -1264,10 +1264,10 @@ describe("compact inspector sheet ownership (issue #1117)", () => {
     renderRails(TAB);
     act(() => useStore.getState().focusRailPane(BG, "diffs"));
     expect(useStore.getState().compactSurface).toBeNull();
-    expect(document.body.querySelectorAll('[role="dialog"][aria-label="inspector"]')).toHaveLength(0);
+    expect(document.body.querySelectorAll('[role="dialog"][aria-label="Inspector"]')).toHaveLength(0);
     act(() => useStore.getState().focusRailPane(TAB, "diffs"));
     expect(useStore.getState().compactSurface).toBe("inspector");
-    expect(document.body.querySelectorAll('[role="dialog"][aria-label="inspector"]')).toHaveLength(1);
+    expect(document.body.querySelectorAll('[role="dialog"][aria-label="Inspector"]')).toHaveLength(1);
   });
 });
 
@@ -1433,8 +1433,8 @@ describe("Jobs pane (issue #835)", () => {
     expect(memberTab("jobs")?.title).toBe(`${paneLabel("jobs")} (1)`);
     expect(document.body.textContent).toContain("bg_1");
     expect(document.body.textContent).toContain("bg_0");
-    expect(document.body.textContent).toContain("running · 1");
-    expect(document.body.textContent).toContain("finished · 1");
+    expect(document.body.textContent).toContain("Running · 1");
+    expect(document.body.textContent).toContain("Finished · 1");
   });
 
   it("expanding a row shows command, cwd, pids, and the output tail", () => {
@@ -1473,7 +1473,7 @@ describe("Jobs pane (issue #835)", () => {
     expandRow("show details for job bg_1");
     const labels = [...document.body.querySelectorAll("dt")].map((dt) => dt.textContent);
     expect(labels).toContain("output · /tmp/smoke.log");
-    expect(document.body.textContent).toContain("no output yet");
+    expect(document.body.textContent).toContain("No output yet");
   });
 
   it("kill sends the kill frame with the job's guard and settles on the result", async () => {
@@ -1481,7 +1481,7 @@ describe("Jobs pane (issue #835)", () => {
     renderRail();
     openPane("jobs");
     const kill = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent?.trim() === "kill",
+      (b) => b.textContent?.trim() === "Kill",
     )!;
     await act(async () => kill.click());
     const frames = killFrames();
@@ -1499,7 +1499,7 @@ describe("Jobs pane (issue #835)", () => {
     renderRail();
     openPane("jobs");
     const killAll = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent?.trim() === "kill all",
+      (b) => b.textContent?.trim() === "Kill all",
     )!;
     await act(async () => killAll.click());
     const request = JSON.parse(killFrames()[0]!.message.slice("/omp-ui-async-jobs kill ".length));
@@ -1512,7 +1512,7 @@ describe("Jobs pane (issue #835)", () => {
     openPane("jobs");
     expect(
       [...document.body.querySelectorAll<HTMLButtonElement>("button")].some(
-        (b) => b.textContent?.trim() === "kill" || b.textContent?.trim() === "kill all",
+        (b) => b.textContent?.trim() === "Kill" || b.textContent?.trim() === "Kill all",
       ),
     ).toBe(false);
   });
@@ -1544,7 +1544,7 @@ describe("Jobs pane (issue #835)", () => {
   });
   const killButtons = (): HTMLButtonElement[] =>
     [...document.body.querySelectorAll<HTMLButtonElement>("button")].filter(
-      (b) => b.textContent?.trim() === "kill",
+      (b) => b.textContent?.trim() === "Kill",
     );
 
   it("a nested row without canCancelNested shows no Kill; its root-owned task still does", () => {
@@ -1552,7 +1552,7 @@ describe("Jobs pane (issue #835)", () => {
     renderRail();
     openPane("jobs");
     expect(killButtons()).toHaveLength(1);
-    expect(killButtons()[0]!.dataset.tip).toBe("cancel background job Probe0");
+    expect(killButtons()[0]!.dataset.tip).toBe("Cancel background job Probe0");
   });
 
   it("a nested row with canCancelNested offers Kill that rides the bridge", async () => {
@@ -1560,7 +1560,7 @@ describe("Jobs pane (issue #835)", () => {
     renderRail();
     openPane("jobs");
     expect(killButtons()).toHaveLength(2);
-    const nested = killButtons().find((b) => b.dataset.tip === "cancel background job bg_7")!;
+    const nested = killButtons().find((b) => b.dataset.tip === "Cancel background job bg_7")!;
     await act(async () => nested.click());
     const frames = killFrames();
     expect(frames).toHaveLength(1);
@@ -1574,7 +1574,7 @@ describe("Jobs pane (issue #835)", () => {
     openPane("jobs");
     expect(
       [...document.body.querySelectorAll<HTMLButtonElement>("button")].some(
-        (b) => b.textContent?.trim() === "kill all",
+        (b) => b.textContent?.trim() === "Kill all",
       ),
     ).toBe(true);
   });
@@ -1584,11 +1584,11 @@ describe("Jobs pane (issue #835)", () => {
     renderRail();
     openPane("jobs");
     const kill = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent?.trim() === "kill",
+      (b) => b.textContent?.trim() === "Kill",
     )!;
     await act(async () => kill.click());
     const again = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent?.trim() === "kill",
+      (b) => b.textContent?.trim() === "Kill",
     )!;
     expect(again.disabled).toBe(true);
   });
@@ -1610,7 +1610,7 @@ describe("Jobs pane (issue #835)", () => {
     });
     renderRail();
     openPane("jobs");
-    const open = document.body.querySelector<HTMLButtonElement>('button[aria-label="open agent agent-1"]')!;
+    const open = document.body.querySelector<HTMLButtonElement>('button[aria-label="Open agent agent-1"]')!;
     act(() => open.click());
     expect(useStore.getState().rpc[TAB]?.selectedSubagent).toBe("agent-1");
   });
@@ -1724,9 +1724,9 @@ describe("Jobs pane (issue #835)", () => {
     notifyFrame([bashReport({ id: "web", type: "service", pattern: "FATAL", lines: ["FATAL down"], stopped: true })]);
     renderRail();
     openPane("jobs");
-    expect(document.body.textContent).toContain("other background output · 1");
+    expect(document.body.textContent).toContain("Other background output · 1");
     expect(document.body.textContent).toContain("FATAL down");
-    expect(document.body.textContent).toContain("notices stopped");
+    expect(document.body.textContent).toContain("Notices stopped");
   });
 
   it("a notice for a job missing from the snapshot still renders", () => {
@@ -1734,7 +1734,7 @@ describe("Jobs pane (issue #835)", () => {
     notifyFrame([bashReport({ id: "bg_evicted" })]);
     renderRail();
     openPane("jobs");
-    expect(document.body.textContent).toContain("other background output · 1");
+    expect(document.body.textContent).toContain("Other background output · 1");
     expect(document.body.textContent).toContain("bg_evicted");
     expect(document.body.textContent).toContain("ERROR boom");
   });
@@ -1744,7 +1744,7 @@ describe("Jobs pane (issue #835)", () => {
     renderRail();
     openPane("jobs");
     expect(document.body.textContent).toContain("Waiting for omp");
-    expect(document.body.textContent).toContain("other background output · 1");
+    expect(document.body.textContent).toContain("Other background output · 1");
   });
 
   it("a cancelled job keeps its notices and stops pulsing", () => {
@@ -1873,7 +1873,7 @@ describe("Side questions pane (issue #775)", () => {
     expect(document.body.textContent).toContain("partial words");
     expect(document.body.querySelector<HTMLInputElement>(`input[aria-label="${"Ask a side question…"}"]`)?.disabled).toBe(true);
     const cancel = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent === "cancel",
+      (b) => b.textContent === "Cancel",
     )!;
     act(() => cancel.click());
     expect(btwCommands("btw_cancel")).toBe(1);
@@ -1970,7 +1970,7 @@ describe("Side questions pane (issue #775)", () => {
       });
     const injectButton = (): HTMLButtonElement | undefined =>
       [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-        (b) => b.textContent === "inject into main session",
+        (b) => b.textContent === "Inject into main session",
       );
     function expandTopic(question: string): void {
       const row = [...document.body.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find(
@@ -2072,9 +2072,9 @@ describe("Side questions pane (issue #775)", () => {
   it("selects and opens the pane when another surface asks for it", () => {
     useStore.setState({ rpc: { [TAB]: runtime({ capabilities: cap("18.14.0") }) } });
     renderRail();
-    expect(button("collapse inspector")).toBeNull();
+    expect(button("Collapse inspector")).toBeNull();
     act(() => useStore.getState().focusRailPane(TAB, "btw"));
-    expect(button("collapse inspector")).not.toBeNull();
+    expect(button("Collapse inspector")).not.toBeNull();
     expect(button(GROUP_LABEL("ask"))?.getAttribute("aria-pressed")).toBe("true");
     expect(document.body.textContent).toContain("No side questions yet");
   });
@@ -2114,7 +2114,7 @@ describe("Voice recordings section (issue #810)", () => {
     useStore.setState({ playLiveRecording });
     await openSessionPane();
     expect(document.body.textContent).toContain("Voice recordings");
-    const play = button("play recording");
+    const play = button("Play recording");
     expect(play).not.toBeNull();
     act(() => play!.click());
     expect(playLiveRecording).toHaveBeenCalledWith(TAB, { kind: "entry", entry: entries[0] });
@@ -2136,10 +2136,10 @@ describe("Voice recordings section (issue #810)", () => {
       rpc: { [TAB]: runtime({ live: { phase: "speaking", levels: null, turns: [], ended: false, error: null, connectionId: "conn-c" } }) },
     });
     await openSessionPane();
-    expect(button("pause recording")).not.toBeNull();
+    expect(button("Pause recording")).not.toBeNull();
     // The other row refuses honestly: disabled with the busy reason.
-    expect(button("play recording")).toBeNull();
-    const busy = button("live voice is speaking — replay waits");
+    expect(button("Play recording")).toBeNull();
+    const busy = button("Live voice is speaking — replay waits");
     expect(busy).not.toBeNull();
     expect(busy?.disabled).toBe(true);
   });
@@ -2186,7 +2186,7 @@ describe("Session pane block reorder (#1424)", () => {
 
   it("keyboard reorder moves a block in the DOM and persists the permutation", async () => {
     await openSessionPane();
-    const grip = button("reorder model")!;
+    const grip = button("Reorder model")!;
     expect(grip).not.toBeNull();
     // Space lifts, ArrowDown swaps with the next rendered block, Space drops.
     key(grip, " ");
@@ -2203,7 +2203,7 @@ describe("Session pane block reorder (#1424)", () => {
 
   it("Escape restores the order from lift start", async () => {
     await openSessionPane();
-    const grip = button("reorder model")!;
+    const grip = button("Reorder model")!;
     key(grip, " ");
     key(grip, "ArrowUp");
     key(grip, "Escape");

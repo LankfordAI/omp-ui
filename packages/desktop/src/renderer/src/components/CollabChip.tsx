@@ -20,10 +20,10 @@ export function CollabChip({ tabId }: { tabId: string }) {
       className="bg-surface/90 backdrop-glass"
       title={
         state.inputRequired
-          ? "a guest is waiting for input in this terminal"
+          ? "A guest is waiting for input in this terminal"
           : state.status === "full"
-            ? "sharing live — full access"
-            : "sharing live — view-only"
+            ? "Sharing live — full access"
+            : "Sharing live — view-only"
       }
       onClick={() => open(tabId)}
     >

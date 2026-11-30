@@ -67,14 +67,14 @@ export function JudgeRoleRow({
         <CommitField
           current={value}
           kind="text"
-          label={`model role ${OMP_JUDGE_ROLE_ID}`}
+          label={`Model role ${OMP_JUDGE_ROLE_ID}`}
           placeholder="provider/model — blank = unset"
           disabled={pending}
           className="flex-1"
           onCommit={onCommit}
         />
         <Button size="xs" disabled={pending} onClick={toggle}>
-          browse…
+          Browse…
         </Button>
       </div>
       {open && load.status === "loading" && (
@@ -84,7 +84,7 @@ export function JudgeRoleRow({
         <div className="mt-1.5 flex min-w-0 flex-col gap-2">
           <div
             role="group"
-            aria-label={`model role ${OMP_JUDGE_ROLE_ID}`}
+            aria-label={`Model role ${OMP_JUDGE_ROLE_ID}`}
             className="divide-y divide-line-soft rounded-md border border-line bg-raised"
           >
             {(() => {

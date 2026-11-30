@@ -241,15 +241,15 @@ function VaultRow({
           <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
             {row.status === "no-obsidian-dir" && (
               <Chip tone="copper" mono>
-                no .obsidian/
+                No .obsidian/
               </Chip>
             )}
-            {row.status === "missing" && <Chip tone="rose">folder missing</Chip>}
-            {row.status === "refused-root" && <Chip tone="rose">folder not allowed</Chip>}
+            {row.status === "missing" && <Chip tone="rose">Folder missing</Chip>}
+            {row.status === "refused-root" && <Chip tone="rose">Folder not allowed</Chip>}
             {row.inObsidianList ? (
-              <Chip>in Obsidian's list</Chip>
+              <Chip>In Obsidian's list</Chip>
             ) : (
-              <Chip tone="copper">not in Obsidian's list</Chip>
+              <Chip tone="copper">Not in Obsidian's list</Chip>
             )}
           </div>
           {row.status === "no-obsidian-dir" && (

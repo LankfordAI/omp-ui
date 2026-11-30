@@ -157,7 +157,7 @@ export function AppUpdateCard() {
       <>
         <p className="text-sm font-medium text-ink">{`Downloaded omp-ui ${version}`}</p>
         <p className="mt-0.5 text-xs text-ink-dim">
-          the installer was opened — finish the install there
+          The installer was opened — finish the install there
         </p>
         <div className="mt-3 flex items-center gap-2">
           <Button variant="solid" onClick={() => void showAppUpdateDownload()}>

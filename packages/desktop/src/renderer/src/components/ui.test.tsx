@@ -209,7 +209,7 @@ describe("Sheet", () => {
     const overlay = document.body.querySelector<HTMLElement>("[data-overlay-root]")!;
     act(() => overlay.dispatchEvent(new Event("pointerdown", { bubbles: true })));
     expect(close).toHaveBeenCalledTimes(1);
-    act(() => document.body.querySelector<HTMLButtonElement>('button[aria-label="close inspector"]')!.click());
+    act(() => document.body.querySelector<HTMLButtonElement>('button[aria-label="Close inspector"]')!.click());
     expect(close).toHaveBeenCalledTimes(2);
   });
 });
@@ -378,7 +378,7 @@ describe("ModelPalette favorite", () => {
       />,
     );
     const favorite = document.body.querySelector<HTMLButtonElement>(
-      'button[aria-label="remove from favorites"]',
+      'button[aria-label="Remove from favorites"]',
     )!;
     const row = favorite.parentElement!;
     expect(row.querySelectorAll(":scope > button")).toHaveLength(2);

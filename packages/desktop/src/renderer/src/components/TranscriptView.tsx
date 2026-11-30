@@ -599,7 +599,7 @@ function UserBubble({
         {fileMentions.length > 0 && (
           <div
             role="group"
-            aria-label="resolved file mentions"
+            aria-label="Resolved file mentions"
             className="flex max-w-full flex-wrap justify-end gap-1.5"
           >
             {fileMentions.map((path) => (
@@ -619,12 +619,12 @@ function UserBubble({
                 type="button"
                 className="block cursor-zoom-in rounded border-0 p-0"
                 title={`${image.mimeType} — image ${i + 1} of ${images.length}`}
-                aria-label={`enlarge image ${i + 1}`}
+                aria-label={`Enlarge image ${i + 1}`}
                 onClick={() => openImageViewer(viewerImages, i)}
               >
                 <img
                   src={`data:${image.mimeType};base64,${image.data}`}
-                  alt={`attached image ${i + 1}`}
+                  alt={`Attached image ${i + 1}`}
                   className="max-h-40 rounded border border-line-strong bg-sunken object-contain"
                 />
               </button>
@@ -634,7 +634,7 @@ function UserBubble({
         {documents.length > 0 && (
           <div
             role="group"
-            aria-label="attached documents"
+            aria-label="Attached documents"
             className="flex max-w-full flex-wrap justify-end gap-1.5"
           >
             {documents.map((document, i) => (
@@ -669,7 +669,7 @@ function UserBubble({
                 <button
                   type="button"
                   className="grid size-6 shrink-0 place-items-center rounded-md text-ink-dim transition-colors duration-150 hover:bg-hover hover:text-ink disabled:cursor-default disabled:text-ink-faint"
-                  aria-label="rewind here"
+                  aria-label="Rewind here"
                   title={rewindTitle}
                   disabled={rewindBusy}
                   onClick={() => void stageRewind(tabId, position ?? 0, false)}
@@ -679,7 +679,7 @@ function UserBubble({
                 <button
                   type="button"
                   className="grid size-6 shrink-0 place-items-center rounded-md text-ink-dim transition-colors duration-150 hover:bg-hover hover:text-ink disabled:cursor-default disabled:text-ink-faint"
-                  aria-label="edit and resend"
+                  aria-label="Edit and resend"
                   title={rewindTitle}
                   disabled={rewindBusy}
                   onClick={() => void stageRewind(tabId, position ?? 0, true)}
@@ -823,7 +823,7 @@ function NoticeLine({
           <>
             <button
               type="button"
-              title={`open ${path}`}
+              title={`Open ${path}`}
               className="min-w-0 cursor-pointer break-words text-left underline decoration-dotted underline-offset-2 hover:text-ink"
               data-selectable
               onClick={() => void backend.openPath(path).catch(reportError)}
@@ -832,8 +832,8 @@ function NoticeLine({
             </button>
             <button
               type="button"
-              title="reveal in file manager"
-              aria-label="reveal in file manager"
+              title="Reveal in file manager"
+              aria-label="Reveal in file manager"
               className="shrink-0 cursor-pointer text-ink-faint hover:text-ink"
               onClick={() => void backend.showPathInFolder(path).catch(reportError)}
             >
@@ -904,9 +904,9 @@ function AsyncNotifyCard({ item }: { item: AsyncNotifyItem }) {
             <span className="min-w-0 truncate font-mono text-xs text-ink-faint" title={report.pattern}>
               /{report.pattern}/
             </span>
-            {report.stopped && <span className="text-xs text-copper">notices stopped</span>}
+            {report.stopped && <span className="text-xs text-copper">Notices stopped</span>}
             {!report.running && !report.stopped && (
-              <span className="text-xs text-ink-faint">ended</span>
+              <span className="text-xs text-ink-faint">Ended</span>
             )}
           </div>
           {report.lines.length > 0 && (
@@ -981,7 +981,7 @@ export function TuiHandoffButton({ item, tabId }: { item: CommandItem; tabId?: s
       className="mt-1.5 rounded border border-line px-1.5 py-0.5 text-xs text-ink-mid hover:text-ink"
       onClick={() => startTuiHandoff(tabId, commandLine(item))}
     >
-      run in omp TUI
+      Run in omp TUI
     </button>
   );
 }
@@ -1076,7 +1076,7 @@ export function ShareLinkRow({ item }: { item: CommandItem }) {
   if (url === undefined || url === null) return null;
   return (
     <div className="mt-1 flex items-center gap-1.5">
-      <OpenExternalLink href={url}>open share link</OpenExternalLink>
+      <OpenExternalLink href={url}>Open share link</OpenExternalLink>
       <CopyButton text={url} label="Copy" doneLabel="Copied" />
     </div>
   );
@@ -1135,7 +1135,7 @@ function ShellRow({ item, tabId }: { item: ShellItem; tabId?: string }) {
               className="ml-auto shrink-0 rounded border border-line px-1.5 py-0.5 text-xs text-ink-mid hover:text-ink"
               onClick={() => void abortShellCommands(tabId)}
             >
-              stop
+              Stop
             </button>
           </>
         )}
@@ -1146,7 +1146,7 @@ function ShellRow({ item, tabId }: { item: ShellItem; tabId?: string }) {
           <span className="ml-auto shrink-0 text-ink-faint">✓</span>
         )}
         {item.status === "cancelled" && (
-          <span className="ml-auto shrink-0 text-ink-faint">cancelled</span>
+          <span className="ml-auto shrink-0 text-ink-faint">Cancelled</span>
         )}
       </div>
       {item.status === "failed" && item.error !== undefined && (
@@ -1160,7 +1160,7 @@ function ShellRow({ item, tabId }: { item: ShellItem; tabId?: string }) {
       {facts.length > 0 ? (
         <p className="mt-1 text-xs tabular-nums text-ink-faint">{facts.join(" · ")}</p>
       ) : item.truncated === true ? (
-        <p className="mt-1 text-xs text-ink-faint">output truncated</p>
+        <p className="mt-1 text-xs text-ink-faint">Output truncated</p>
       ) : null}
       {!!item.localDroppedChars && (
         <p className="mt-1 text-xs tabular-nums text-ink-faint">
@@ -1168,13 +1168,13 @@ function ShellRow({ item, tabId }: { item: ShellItem; tabId?: string }) {
         </p>
       )}
       {item.shared === false && (
-        <p className="mt-1 text-xs text-ink-faint">output not shared with the model</p>
+        <p className="mt-1 text-xs text-ink-faint">Output not shared with the model</p>
       )}
       {item.fork !== undefined && !item.fork.carried && (
-        <p className="mt-1 text-xs text-ink-faint">ran in a copy of the busy session shell — changes here won't persist</p>
+        <p className="mt-1 text-xs text-ink-faint">Ran in a copy of the busy session shell — changes here won't persist</p>
       )}
       {item.fork?.jobs === true && (
-        <p className="mt-1 text-xs text-ink-faint">background jobs started here stay in that copy; later commands' jobs, wait and %N won't see them</p>
+        <p className="mt-1 text-xs text-ink-faint">Background jobs started here stay in that copy; later commands' jobs, wait and %N won't see them</p>
       )}
       {item.output !== undefined && item.output !== "" && (
         <pre
@@ -2460,7 +2460,7 @@ export function TranscriptView({
           >
             <path d="M8 3v9M4.5 8.5L8 12l3.5-3.5" />
           </svg>
-          jump to latest
+          Jump to latest
         </button>
       )}
 

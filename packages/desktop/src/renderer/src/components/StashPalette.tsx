@@ -65,12 +65,12 @@ export function StashPalette({
     <PaletteList
       data-stash-palette
       role="listbox"
-      aria-label="stashed drafts"
+      aria-label="Stashed drafts"
       className={cn(shell, "max-h-[min(18rem,calc(var(--app-viewport-height,100dvh)*0.45))] py-1")}
     >
       <div className="flex items-baseline gap-2 px-3 pb-1 pt-0.5">
         <Label>stashed drafts</Label>
-        <span className="ml-auto text-xs text-ink-faint">enter applies · del deletes</span>
+        <span className="ml-auto text-xs text-ink-faint">Enter applies · del deletes</span>
       </div>
       {drafts.map((draft, i) => {
         // Refresh lines lead the preview (queue-chip vocabulary), then the text or
@@ -104,7 +104,7 @@ export function StashPalette({
             </button>
             <span onMouseDown={(e) => e.preventDefault()}>
               <IconButton
-                label="delete stashed draft"
+                label="Delete stashed draft"
                 tone="rose"
                 onClick={() => onDelete(draft)}
                 className="size-5 opacity-0 transition-opacity group-hover/stash:opacity-100 focus-visible:opacity-100"

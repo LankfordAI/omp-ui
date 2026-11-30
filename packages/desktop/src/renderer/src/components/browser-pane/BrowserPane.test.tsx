@@ -199,7 +199,7 @@ function exerciseInputs(): void {
   pointerDown();
   act(() => canvas().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 120, cancelable: true })));
   act(() => proxy().dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "a" })));
-  act(() => button("reload")?.click());
+  act(() => button("Reload")?.click());
   act(() => mocks.observers.at(-1)?.([{ contentRect: { width: 640.4, height: 400.6 } }]));
 }
 
@@ -250,12 +250,12 @@ describe("BrowserPane while the owning instance is down (issue #416)", () => {
     expect(ompBackend.browserPaneResize).not.toHaveBeenCalled();
     expect(ompBackend.browserPaneSubscribe).not.toHaveBeenCalled();
     // The toolbar reads as inert, not broken.
-    expect(button("reload")?.disabled).toBe(true);
+    expect(button("Reload")?.disabled).toBe(true);
 
     act(() => seed("joined"));
     expect(ompBackend.browserPaneSubscribe).toHaveBeenCalledTimes(1);
     expect(ompBackend.browserPaneSubscribe).toHaveBeenLastCalledWith(TAB, expect.any(String), true);
-    expect(button("reload")?.disabled).toBe(false);
+    expect(button("Reload")?.disabled).toBe(false);
 
     pointerDown();
     expect(ompBackend.browserPaneInput).toHaveBeenCalledWith(TAB, {
@@ -266,7 +266,7 @@ describe("BrowserPane while the owning instance is down (issue #416)", () => {
       clickCount: 1,
       modifiers: undefined,
     });
-    act(() => button("reload")!.click());
+    act(() => button("Reload")!.click());
     expect(ompBackend.browserPaneNavigate).toHaveBeenCalledWith(TAB, { action: "reload" });
   });
 });
@@ -367,16 +367,16 @@ describe("BrowserPane element hand-back (#544)", () => {
   it("consumes the page click, picks the mapped point, and keeps pick mode after a miss", async () => {
     seed(null);
     render();
-    act(() => button("attach an element to the prompt")!.click());
+    act(() => button("Attach an element to the prompt")!.click());
     await act(async () => {
       pointerDown();
       await Promise.resolve();
     });
     expect(ompBackend.browserPaneInput).not.toHaveBeenCalled();
     expect(ompBackend.browserPanePick).toHaveBeenCalledWith(TAB, 10, 20);
-    expect(button("attach an element to the prompt")?.getAttribute("aria-pressed")).toBe("true");
+    expect(button("Attach an element to the prompt")?.getAttribute("aria-pressed")).toBe("true");
     act(() => proxy().dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" })));
-    expect(button("attach an element to the prompt")?.getAttribute("aria-pressed")).toBe("false");
+    expect(button("Attach an element to the prompt")?.getAttribute("aria-pressed")).toBe("false");
   });
 
   it("queues the cropped element with an actionable selector and URL", async () => {
@@ -390,7 +390,7 @@ describe("BrowserPane element hand-back (#544)", () => {
     });
     seed(null);
     render();
-    act(() => button("attach an element to the prompt")!.click());
+    act(() => button("Attach an element to the prompt")!.click());
     await act(async () => {
       pointerDown();
       await Promise.resolve();
@@ -405,7 +405,7 @@ describe("BrowserPane element hand-back (#544)", () => {
 describe("BrowserPane browser clock (#642)", () => {
   const attach = async (): Promise<void> => {
     await act(async () => {
-      button("attach page to prompt")!.click();
+      button("Attach page to prompt")!.click();
       await Promise.resolve();
       await Promise.resolve();
     });

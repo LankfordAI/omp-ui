@@ -45,7 +45,7 @@ export function HostModelPicker({ tabId }: { tabId: string }) {
           <input
             data-modal-initial-focus
             value={view.query}
-            placeholder="search the host's models… (provider/ scopes, @ lists quick roles)"
+            placeholder="Search the host's models… (provider/ scopes, @ lists quick roles)"
             onChange={(event) => queryModelPicker(tabId, event.target.value)}
             onKeyDown={handleKey}
             className="min-w-0 flex-1 bg-transparent font-sans text-sm outline-none placeholder:text-ink-faint"
@@ -62,10 +62,10 @@ export function HostModelPicker({ tabId }: { tabId: string }) {
             <p className="px-3 pb-0.5 pt-1 text-[10px] uppercase tracking-wide text-ink-faint">recent</p>
           )}
           {rows.length === 0 && view.loading && (
-            <p className="px-3 py-3 text-xs text-ink-dim">asking the host…</p>
+            <p className="px-3 py-3 text-xs text-ink-dim">Asking the host…</p>
           )}
           {rows.length === 0 && !view.loading && view.error === null && (
-            <p className="px-3 py-3 text-xs text-ink-dim">nothing matches that search</p>
+            <p className="px-3 py-3 text-xs text-ink-dim">Nothing matches that search</p>
           )}
           {rows.map((row, index) => (
             <HostPickerRowView
@@ -109,7 +109,7 @@ function HostPickerRowView({
         className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left"
       >
         <span className="grid w-2 shrink-0 place-items-center">
-          {row.current === true && <Dot tone="signal" title="this session runs it" />}
+          {row.current === true && <Dot tone="signal" title="This session runs it" />}
         </span>
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-1.5">
@@ -117,12 +117,12 @@ function HostPickerRowView({
               {row.role !== undefined ? `@ ${row.name}` : row.name}
             </span>
             {(row.roles ?? []).map((role) => (
-              <Chip key={role.role} tone={role.auto === true ? "iris" : "neutral"} title={`role: ${role.role}${role.auto === true ? " (auto-selected)" : ""}`}>
+              <Chip key={role.role} tone={role.auto === true ? "iris" : "neutral"} title={`Role: ${role.role}${role.auto === true ? " (auto-selected)" : ""}`}>
                 {role.label}
               </Chip>
             ))}
             {row.overContext === true && (
-              <Chip tone="copper" title="the session's context exceeds this model's window">over context</Chip>
+              <Chip tone="copper" title="The session's context exceeds this model's window">Over context</Chip>
             )}
           </span>
           <span className="block truncate font-mono text-xs text-ink-faint">
@@ -134,7 +134,7 @@ function HostPickerRowView({
         <button
           key={step}
           type="button"
-          title={`run ${row.name} at thinking level ${step}`}
+          title={`Run ${row.name} at thinking level ${step}`}
           onClick={() => onPick(step)}
           className="shrink-0 cursor-pointer rounded"
         >
@@ -175,8 +175,8 @@ export function HostModelPickerRow({ tabId, instanceId }: { tabId: string; insta
       className="min-h-8 w-full justify-between px-2.5 text-xs"
       onClick={() => openHostModelPicker(tabId)}
     >
-      host model picker
-      <Chip mono tone="iris" title={`served by omp ${ompVersion ?? "?"}`}>alt+p</Chip>
+      Host model picker
+      <Chip mono tone="iris" title={`Served by omp ${ompVersion ?? "?"}`}>alt+p</Chip>
     </Button>
   );
 }

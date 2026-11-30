@@ -381,7 +381,7 @@ describe("HtmlArtifactCard flush posture", () => {
   it("shows a faint running line with no guest", () => {
     const host = render(artifact({ status: "running" }));
     expect(host.querySelector("webview, iframe")).toBeNull();
-    expect(host.textContent).toContain("running");
+    expect(host.textContent).toContain("Running");
     expect(host.querySelector(".animate-rise .h-px")).not.toBeNull();
   });
 

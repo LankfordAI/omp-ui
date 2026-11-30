@@ -283,7 +283,7 @@ describe("WorktreeChip (issue #260)", () => {
   it("omits the cut-from line for a null base (pre-field record)", async () => {
     render({ base: null });
     await openPopover();
-    expect(menu()!.textContent).not.toContain("cut from");
+    expect(menu()!.textContent).not.toContain("Cut from");
   });
 
   it("opens the finish dialog from the finish row with no status fetch", async () => {
@@ -292,7 +292,7 @@ describe("WorktreeChip (issue #260)", () => {
 
     // Feasibility is the dialog's business now: opening the chip probes nothing.
     expect(backendMock.getMergeBackStatus).not.toHaveBeenCalled();
-    const finish = menuItem("finish worktree…");
+    const finish = menuItem("Finish worktree…");
     expect(finish).toBeDefined();
 
     await act(async () => finish!.click());
@@ -317,13 +317,13 @@ describe("WorktreeChip (issue #260)", () => {
     expect(
       [...popover.querySelectorAll<HTMLButtonElement>("button")].filter((el) => el.textContent === "Copy"),
     ).toHaveLength(2);
-    expect(menuItem("finish worktree…")).toBeDefined();
+    expect(menuItem("Finish worktree…")).toBeDefined();
     expect(menuItem("Open in VS Code")).toBeUndefined();
     expect(menuItem("Open in Files")).toBeUndefined();
     expect(backendMock.getProjectOpenAvailability).not.toHaveBeenCalled();
     expect(backendMock.openProject).not.toHaveBeenCalled();
 
-    await act(async () => menuItem("finish worktree…")!.click());
+    await act(async () => menuItem("Finish worktree…")!.click());
 
     expect(useStore.getState().finishWorktreeTab).toBe(remoteTabId);
     expect(menu()).toBeNull();

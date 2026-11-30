@@ -32,7 +32,7 @@ export function DiffPaneSplit({ tabId }: { tabId: string }) {
       style={{ width: displayedWidth }}
     >
       <ResizeHandle
-        label="resize diff pane"
+        label="Resize diff pane"
         edge="left"
         value={displayedWidth}
         min={DIFF_PANE_MIN_WIDTH}

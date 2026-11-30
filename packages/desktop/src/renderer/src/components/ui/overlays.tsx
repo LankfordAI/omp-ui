@@ -217,7 +217,7 @@ export function Sheet({
           )}
           <div className="flex min-h-11 items-center gap-3 px-[max(1rem,var(--safe-left))] pr-[max(0.5rem,var(--safe-right))]">
             <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{label}</h2>
-            <IconButton label={`close ${label}`} onClick={onClose} className="size-11">
+            <IconButton label={`Close ${label}`} onClick={onClose} className="size-11">
               <IconClose />
             </IconButton>
           </div>
@@ -279,7 +279,7 @@ export function Modal({
         )}
       >
         {onClose && (
-          <IconButton label="close dialog" onClick={onClose} className="compact-modal-close absolute right-2 top-2 z-20 hidden bg-raised">
+          <IconButton label="Close dialog" onClick={onClose} className="compact-modal-close absolute right-2 top-2 z-20 hidden bg-raised">
             <IconClose />
           </IconButton>
         )}

@@ -46,7 +46,7 @@ function mount(
 
 function addField(): HTMLInputElement {
   const found = document.body.querySelector<HTMLInputElement>(
-    'input[aria-label="add restricted folder"]',
+    'input[aria-label="Add restricted folder"]',
   );
   if (found === null) throw new Error("add field not found");
   return found;
@@ -116,7 +116,7 @@ describe("RestrictedFoldersSection (issue #951)", () => {
   it("commits the empty array when the last folder is removed", async () => {
     const commit = vi.fn();
     mount(restrictedEntry(["/g/a"]), commit);
-    await click(button("remove"));
+    await click(button("Remove"));
     expect(commit).toHaveBeenCalledWith(RESTRICTED_FOLDERS_KEY, []);
   });
 
@@ -134,7 +134,7 @@ describe("RestrictedFoldersSection (issue #951)", () => {
   it("disables remove, the add field, and Browse while its write is pending", () => {
     mount(restrictedEntry(["/g/a", "/g/b"]), vi.fn(), RESTRICTED_FOLDERS_KEY);
     const removes = [...document.body.querySelectorAll<HTMLButtonElement>("button")].filter(
-      (candidate) => candidate.textContent?.includes("remove"),
+      (candidate) => candidate.textContent?.includes("Remove"),
     );
     expect(removes).toHaveLength(2);
     for (const remove of removes) expect(remove.disabled).toBe(true);

@@ -477,7 +477,7 @@ export function FormHtmlCard({
           This form carries no answerable controls.
         </p>
         <div className="flex justify-end">
-          <Button onClick={dismiss}>cancel</Button>
+          <Button onClick={dismiss}>Cancel</Button>
         </div>
       </div>
     );
@@ -510,10 +510,10 @@ export function FormHtmlCard({
         <span className="text-xs text-ink-faint">Esc cancels</span>
         <div className="flex gap-2">
           <Button variant="ghost" size="xs" onClick={dismiss}>
-            cancel
+            Cancel
           </Button>
           <Button type="submit" variant="solid" tone="signal" size="xs">
-            submit
+            Submit
           </Button>
         </div>
       </div>

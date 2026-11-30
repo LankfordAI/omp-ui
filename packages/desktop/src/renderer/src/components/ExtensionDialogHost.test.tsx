@@ -116,7 +116,7 @@ describe("compact ExtensionDialogHost", () => {
   it("answers confirm and select with their unchanged payloads", () => {
     renderRequest({ id: "c", method: "confirm", title: "Confirm?" });
     const button = (text: string) => [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => candidate.textContent?.trim() === text)!;
-    act(() => button("confirm").click());
+    act(() => button("Confirm").click());
     expect(lastFrame()).toMatchObject({ id: "c", confirmed: true });
 
     act(() => root!.unmount()); root = null; document.body.replaceChildren();
@@ -131,7 +131,7 @@ describe("compact ExtensionDialogHost", () => {
     const proto = method === "input" ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
     const setter = Object.getOwnPropertyDescriptor(proto, "value")!.set!;
     act(() => { setter.call(field, "typed value"); field.dispatchEvent(new Event("input", { bubbles: true })); });
-    const submit = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => candidate.textContent === "submit")!;
+    const submit = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => candidate.textContent === "Submit")!;
     act(() => submit.click());
     expect(lastFrame()).toMatchObject({ id: method, value: "typed value" });
   });
@@ -161,7 +161,7 @@ describe("compact ExtensionDialogHost", () => {
     act(() => alpha.click());
     expect(lastFrame()).toMatchObject({ value: "Alpha" });
     act(() => useStore.setState({ rpc: { [TAB]: runtime([{ id: "m2", method: "select", title: "(1 selected) Which?", options: ["Alpha", "Beta", "✔ Done selecting"] }]) } }));
-    const done = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => candidate.textContent?.trim() === "done selecting")!;
+    const done = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => candidate.textContent?.trim() === "Done selecting")!;
     act(() => done.click());
     expect(lastFrame()).toMatchObject({ id: "m2", value: "✔ Done selecting" });
   });
@@ -193,7 +193,7 @@ describe("question series rail", () => {
     );
   const railButtons = () =>
     [...document.body.querySelectorAll<HTMLButtonElement>("button")].filter((candidate) =>
-      candidate.getAttribute("aria-label")?.startsWith("question "),
+      candidate.getAttribute("aria-label")?.startsWith("Question "),
     );
   const advance = (frame: unknown) =>
     act(() => useStore.setState({ rpc: { [TAB]: runtime([frame]) } }));
@@ -214,18 +214,18 @@ describe("question series rail", () => {
     renderRequest({ id: "p1", method: "select", title: "Format? (1/2)", options: ["Alpha", "Beta"] });
     act(() => button("Alpha")!.click());
     advance({ id: "p2", method: "select", title: "Deliverable? (2/2)", options: ["X", "Y"] });
-    expect(dot("question 1 of 2, answered")).toBeDefined();
+    expect(dot("Question 1 of 2, answered")).toBeDefined();
     const current = document.body.querySelector('button[aria-current="step"]')!;
-    expect(current.getAttribute("aria-label")).toBe("question 2 of 2, current");
+    expect(current.getAttribute("aria-label")).toBe("Question 2 of 2, current");
   });
 
   it("opens a read-only review from an answered dot", () => {
     renderRequest({ id: "p1", method: "select", title: "Format? (1/2)", options: ["Alpha", "Beta"] });
     act(() => button("Alpha")!.click());
     advance({ id: "p2", method: "select", title: "Deliverable? (2/2)", options: ["X", "Y"] });
-    act(() => dot("question 1 of 2, answered")!.click());
+    act(() => dot("Question 1 of 2, answered")!.click());
     expect(document.body.querySelector("h2")!.textContent).toBe("Format?");
-    expect(document.body.textContent).toContain("answered");
+    expect(document.body.textContent).toContain("Answered");
     const alpha = [...document.body.querySelectorAll<HTMLSpanElement>("span")].find(
       (candidate) => candidate.textContent === "Alpha",
     )!;
@@ -241,7 +241,7 @@ describe("question series rail", () => {
     renderRequest({ id: "p1", method: "select", title: "Format? (1/2)", options: ["Alpha", "Beta"] });
     act(() => button("Alpha")!.click());
     advance({ id: "p2", method: "select", title: "Deliverable? (2/2)", options: ["X", "Y"] });
-    act(() => dot("question 1 of 2, answered")!.click());
+    act(() => dot("Question 1 of 2, answered")!.click());
     key("Escape");
     expect(document.body.textContent).toContain("Deliverable?");
     expect(rpcSend.mock.calls).toHaveLength(1); // no {cancelled:true} from review
@@ -255,11 +255,11 @@ describe("question series rail", () => {
     advance({ id: "p2", method: "select", title: "Two? (2/3)", options: ["C", "D"] });
     act(() => button("C")!.click());
     advance({ id: "p3", method: "select", title: "Three? (3/3)", options: ["E", "F"] });
-    act(() => dot("question 1 of 3, answered")!.click());
+    act(() => dot("Question 1 of 3, answered")!.click());
     expect(document.body.textContent).toContain("Reviewing 1 of 3");
     act(() => button("back to question 3")!.click());
     expect(document.body.textContent).toContain("Question 3 of 3");
-    act(() => dot("question 1 of 3, answered")!.click());
+    act(() => dot("Question 1 of 3, answered")!.click());
     key("ArrowRight");
     expect(document.body.textContent).toContain("Reviewing 2 of 3");
     key("ArrowLeft");
@@ -272,7 +272,7 @@ describe("question series rail", () => {
 
   it("disables dots for upcoming questions", () => {
     renderRequest({ id: "p1", method: "select", title: "Format? (1/3)", options: ["Alpha", "Beta"] });
-    expect(dot("question 3 of 3, not answered")!.disabled).toBe(true);
+    expect(dot("Question 3 of 3, not answered")!.disabled).toBe(true);
   });
 
   it("resets when a new series starts", () => {
@@ -301,10 +301,10 @@ describe("question series rail", () => {
       title: "(1 selected) Tools? (1/2)",
       options: ["Alpha", "Beta", "Gamma", "Other (type your own)"],
     });
-    act(() => button("done selecting")!.click());
+    act(() => button("Done selecting")!.click());
     expect(lastFrame()).toMatchObject({ id: "t2", value: "✔ Done selecting" });
     advance({ id: "t3", method: "select", title: "Format? (2/2)", options: ["X", "Y"] });
-    act(() => dot("question 1 of 2, answered")!.click());
+    act(() => dot("Question 1 of 2, answered")!.click());
     const alpha = [...document.body.querySelectorAll<HTMLSpanElement>("span")].find(
       (candidate) => candidate.textContent === "Alpha",
     )!;
@@ -327,14 +327,14 @@ describe("question series rail", () => {
     advance({ id: "e1", method: "editor", title: "Enter your response:" });
     // The marker-less editor frame continues the live page — rail intact.
     expect(railButtons()).toHaveLength(2);
-    expect(dot("question 1 of 2, current")).toBeDefined();
+    expect(dot("Question 1 of 2, current")).toBeDefined();
     const field = document.body.querySelector<HTMLTextAreaElement>("textarea")!;
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
     act(() => { setter.call(field, "custom answer"); field.dispatchEvent(new Event("input", { bubbles: true })); });
-    act(() => button("submit")!.click());
+    act(() => button("Submit")!.click());
     expect(lastFrame()).toMatchObject({ id: "e1", value: "custom answer" });
     advance({ id: "p2", method: "select", title: "Deliverable? (2/2)", options: ["X", "Y"] });
-    act(() => dot("question 1 of 2, answered")!.click());
+    act(() => dot("Question 1 of 2, answered")!.click());
     expect(document.body.textContent).toContain("custom answer");
   });
 
@@ -358,7 +358,7 @@ describe("omp 18.18.3 / 18.20.0 ask frames (issue #1190)", () => {
     );
   const railButtons = () =>
     [...document.body.querySelectorAll<HTMLButtonElement>("button")].filter((candidate) =>
-      candidate.getAttribute("aria-label")?.startsWith("question "),
+      candidate.getAttribute("aria-label")?.startsWith("Question "),
     );
   const advanceFrame = (frame: unknown) =>
     act(() => useStore.setState({ rpc: { [TAB]: runtime([frame]) } }));
@@ -374,7 +374,7 @@ describe("omp 18.18.3 / 18.20.0 ask frames (issue #1190)", () => {
       textAreaSetter.call(field, "45");
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    act(() => button("submit")!.click());
+    act(() => button("Submit")!.click());
     expect(lastFrame()).toMatchObject({ id: "ed", value: "45" });
   });
 
@@ -491,7 +491,7 @@ describe("omp 18.18.3 / 18.20.0 ask frames (issue #1190)", () => {
       setter.call(field, "custom answer");
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    act(() => button("submit")!.click());
+    act(() => button("Submit")!.click());
     expect(lastFrame()).toMatchObject({ id: "in", value: "custom answer" });
     advanceFrame({ id: "p2", method: "select", title: "Deliverable? (2/2)", options: ["X", "Y"] });
     expect(document.body.textContent).toContain("Question 2 of 2");
@@ -534,7 +534,7 @@ describe("composer answer path (issue #421)", () => {
     expect(ask("forty-two")).toBe("answered");
     expect(lastFrame()).toMatchObject({ type: "extension_ui_response", id: "in", value: "forty-two" });
     advance({ id: "q2", method: "select", title: "Deliverable? (2/2)", options: ["X", "Y"] });
-    act(() => dot("question 1 of 2, answered")!.click());
+    act(() => dot("Question 1 of 2, answered")!.click());
     // The follow-up's answer lands on the question page it continues.
     expect(document.body.textContent).toContain("forty-two");
   });
@@ -570,7 +570,7 @@ describe("composer answer path (issue #421)", () => {
     // The multi-line editor title survives the swap of answer surfaces.
     expect(document.body.textContent).toContain("- [ ] flagged");
     const cancel = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (candidate) => candidate.textContent?.trim() === "cancel",
+      (candidate) => candidate.textContent?.trim() === "Cancel",
     )!;
     act(() => cancel.click());
     expect(lastFrame()).toMatchObject({ id: "ed", cancelled: true });
@@ -623,7 +623,7 @@ describe("multi-question ask form (issue #1234)", () => {
     expect(document.body.textContent).toContain("Which database?");
     expect(document.body.textContent).toContain("recommended");
     const second = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((candidate) =>
-      candidate.getAttribute("aria-label")?.startsWith("edit your answer to: Which features?"),
+      candidate.getAttribute("aria-label")?.startsWith("Edit your answer to: Which features?"),
     );
     expect(second).toBeDefined();
   });
@@ -645,7 +645,7 @@ describe("multi-question ask form (issue #1234)", () => {
     act(() => row("SQLite")!.click());
     // The answer summary replaces the expanded first question…
     const collapsed = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((candidate) =>
-      candidate.getAttribute("aria-label")?.startsWith("edit your answer to: Which database?"),
+      candidate.getAttribute("aria-label")?.startsWith("Edit your answer to: Which database?"),
     )!;
     expect(collapsed.textContent).toContain("SQLite");
     // …and the second question is open for its own answer.
@@ -657,7 +657,7 @@ describe("multi-question ask form (issue #1234)", () => {
     act(() => row("SQLite")!.click());
     act(() => row("Auth")!.click()); // a multi flip stays put; nothing sends yet
     expect(rpcSend).not.toHaveBeenCalled();
-    act(() => button("submit")!.click());
+    act(() => button("Submit")!.click());
     expect(lastFrame()).toEqual({
       type: "extension_ui_response",
       id: "ask1",
@@ -678,7 +678,7 @@ describe("multi-question ask form (issue #1234)", () => {
       setter.call(field, "DuckDB");
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    act(() => button("submit")!.click());
+    act(() => button("Submit")!.click());
     expect(lastFrame()).toEqual({
       type: "extension_ui_response",
       id: "ask1",
@@ -695,7 +695,7 @@ describe("multi-question ask form (issue #1234)", () => {
     // Reopen the collapsed answer and type: the wire forbids option+text on a
     // single-select, so the typed answer replaces the pick.
     const collapsed = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((candidate) =>
-      candidate.getAttribute("aria-label")?.startsWith("edit your answer to: Which database?"),
+      candidate.getAttribute("aria-label")?.startsWith("Edit your answer to: Which database?"),
     )!;
     act(() => collapsed.click());
     const field = document.body.querySelector<HTMLInputElement>("input")!;
@@ -704,7 +704,7 @@ describe("multi-question ask form (issue #1234)", () => {
       setter.call(field, "DuckDB");
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    act(() => button("submit")!.click());
+    act(() => button("Submit")!.click());
     expect(lastFrame()).toMatchObject({
       id: "ask1",
       answers: [
@@ -762,7 +762,7 @@ describe("multi-question ask form (issue #1234)", () => {
     // Open question starts at the first; Tab opens the next.
     tab(false);
     const collapsed = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (candidate) => candidate.getAttribute("aria-label")?.startsWith("edit your answer to: Which database?"),
+      (candidate) => candidate.getAttribute("aria-label")?.startsWith("Edit your answer to: Which database?"),
     );
     expect(collapsed).toBeDefined();
     // Shift+Tab returns to the first.
@@ -816,7 +816,7 @@ describe("multi-question ask form (issue #1234)", () => {
     act(() => row("SQLite")!.click());
     advance({ ...ASK_FRAME, id: "ask2" });
     expect(document.body.querySelector("input")).not.toBeNull();
-    act(() => button("submit")!.click());
+    act(() => button("Submit")!.click());
     expect(lastFrame()).toMatchObject({
       id: "ask2",
       answers: [
@@ -863,7 +863,7 @@ describe("whole-HTML-form dialog (issue #1271)", () => {
       (input) => input.value === "pg",
     )!;
     act(() => pg.click());
-    act(() => button("submit")!.click());
+    act(() => button("Submit")!.click());
     // The untouched checkbox group carries no key at all; omp applies the
     // form's own default for a field whose answer is absent.
     expect(lastFrame()).toEqual({
@@ -891,7 +891,7 @@ describe("whole-HTML-form dialog (issue #1271)", () => {
     )!;
     act(() => pg.click());
     expect(other.value).toBe("");
-    act(() => button("submit")!.click());
+    act(() => button("Submit")!.click());
     expect(lastFrame()).toEqual({
       type: "extension_ui_response",
       id: "form1",
@@ -919,7 +919,7 @@ describe("whole-HTML-form dialog (issue #1271)", () => {
     expect(select.value).toBe("pro");
 
     // Submitting with required number empty shows validation error without sending.
-    act(() => button("submit")!.click());
+    act(() => button("Submit")!.click());
     expect(rpcSend).not.toHaveBeenCalled();
     expect(document.body.querySelector('[role="alert"]')?.textContent).toBe("Required");
 
@@ -930,7 +930,7 @@ describe("whole-HTML-form dialog (issue #1271)", () => {
       setter.call(ttl, "0");
       ttl.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    act(() => button("submit")!.click());
+    act(() => button("Submit")!.click());
     expect(rpcSend).not.toHaveBeenCalled();
     expect(document.body.querySelector('[role="alert"]')?.textContent).toBe("Must be at least 1");
 
@@ -939,7 +939,7 @@ describe("whole-HTML-form dialog (issue #1271)", () => {
       setter.call(ttl, "30");
       ttl.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    act(() => button("submit")!.click());
+    act(() => button("Submit")!.click());
     expect(lastFrame()).toEqual({
       type: "extension_ui_response",
       id: "form2",

@@ -83,13 +83,13 @@ export function ShareSessionDialog({ tabId }: { tabId: string }) {
           <span aria-hidden className="text-ink-faint">
             •
           </span>
-          <span>the snapshot is sealed with a fresh key before upload</span>
+          <span>The snapshot is sealed with a fresh key before upload</span>
         </li>
         <li className="flex gap-2">
           <span aria-hidden className="text-ink-faint">
             •
           </span>
-          <span>the key lives only in the link’s fragment — no server or gist ever sees it</span>
+          <span>The key lives only in the link’s fragment — no server or gist ever sees it</span>
         </li>
         <li className="flex gap-2">
           <span aria-hidden className="text-ink-faint">
@@ -106,10 +106,10 @@ export function ShareSessionDialog({ tabId }: { tabId: string }) {
       </ul>
       <footer className="flex justify-end gap-2 border-t border-line px-5 py-3">
         <Button size="sm" variant="ghost" onClick={cancel}>
-          cancel
+          Cancel
         </Button>
         <Button size="sm" variant="solid" onClick={() => void confirm(tabId)}>
-          share
+          Share
         </Button>
       </footer>
     </Modal>

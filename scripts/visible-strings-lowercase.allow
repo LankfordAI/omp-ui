@@ -1,0 +1,174 @@
+# Sentence-case gate allowlist (npm run copy:check, ADR-0102).
+# One entry per line: `relative/path.tsx: exact text`, path relative to
+# packages/desktop/src/renderer/src. Each entry belongs to one class of copy
+# that stays lowercase on purpose; add new entries under the matching heading.
+
+# identifiers
+App.tsx: omp-ui
+components/AdvisorRoster.tsx: omp reported no per-advisor data (older omp?) — showing session totals only.
+components/AdvisorRoster.tsx: provider/id (empty: follow advisor model)
+components/BranchChip.tsx: new-branch-name
+components/CapabilitiesViewer.tsx: mcp
+components/CapabilitiesViewer.tsx: sdk
+components/CouncilRoster.tsx: provider/id
+components/ExecutionBranchSetup.tsx: new-branch-name
+components/FinishWorktreeDialog.tsx: omp's git guard saved these before a git command in this worktree discarded them; untracked files are never saved, and saves expire with git's reflog
+components/FinishWorktreeDialog.tsx: release/next
+components/HostModelPicker.tsx: alt+p
+components/InspectorRail.tsx: id
+components/LiveVoiceStrip.tsx: omp did not expose the output audio for this reply
+components/Markdown.tsx: html
+components/MigrateSessionDialog.tsx: omp packs the transcript (with its images and artifacts) and unpacks it on the target at that directory. The session must be stopped. To another machine the source copy stays put and is marked as moved; on this machine omp consolidates the duplicate copies into the new location.
+components/OmpUpdateCard.tsx: omp is not installed
+components/ProjectSettings.tsx: modelRoles.advisor
+components/ProjectSettings.tsx: npm ci --prefer-offline
+components/ProjectSettings.tsx: provider/model-id
+components/ProjectSettings.tsx: provider/model-id[:level]
+components/ShareLiveConfirmDialog.tsx: omp opens a live Collab room. Before the first share:
+components/ShareSessionDialog.tsx: omp publishes an end-to-end-encrypted snapshot. Before the first share:
+components/browser-pane/BrowserPane.tsx: https://localhost:5173
+components/fleet/Fleet.tsx: omp-ui update available
+components/fleet/FleetUpdateDialog.tsx: omp is baked into this container image. Pull a newer image tag and redeploy the container to update omp.
+components/fleet/FleetUpdateDialog.tsx: omp is pinned by OMP_UI_OMP_PATH here; clear the pin or install into the managed path first.
+components/routines/RoutineEditor.tsx: omp-ui_artifact_capture
+components/routines/RoutineEditor.tsx: omp-ui_notify
+components/routines/RoutineInspector.tsx: allow
+components/settings/JudgeRoleRow.tsx: omp published no judge-kind models
+components/settings/JudgeRoleRow.tsx: provider/model — blank = unset
+components/settings/KnowledgeVaultPage.tsx: omp's own vault:// protocol stays off in omp-ui sessions, so every vault write goes through the home folder boundary.
+components/settings/KnowledgeVaultPage.tsx: omp-ui never uses your home folder, the filesystem root, or an omp or omp-ui data folder as a vault.
+components/settings/ModelRolesSection.tsx: model[:level] — blank = unset
+components/settings/RemoteInstancesPage.tsx: http://host:4677 or a pasted token link
+components/settings/RemotePage.tsx: http://&lt;lan-ip&gt;
+components/settings/RemotePage.tsx: npm run build:web
+components/settings/ThemeSpecimen.tsx: bash
+components/settings/ThemeSpecimen.tsx: const
+components/settings/ThemeSpecimen.tsx: lib/themes.ts
+components/settings/ThemeSpecimen.tsx: main
+components/settings/ThemeSpecimen.tsx: measure
+components/settings/ThemeSpecimen.tsx: npm test
+components/settings/ThemeSpecimen.tsx: opus
+components/settings/ThemeSpecimen.tsx: read
+components/settings/ThemeSpecimen.tsx: settings/AppearancePage.tsx
+components/settings/ThemeSpecimen.tsx: size
+components/settings/ThemeWall.tsx: omp-ui themes
+components/settings/ThemeWall.tsx: owner/repo or https://github.com/owner/repo
+components/settings/UpdatesPage.tsx: omp binary
+components/settings/UpdatesPage.tsx: omp-ui
+main.tsx: omp-ui hit a render error
+
+# uppercase-rendered (Label / chrome-label / uppercase)
+components/AdvisorControl.tsx: advisor thinking
+components/AdvisorControl.tsx: dev/test
+components/ApprovalModeControl.tsx: approval mode
+components/AskFormCard.tsx: recommended
+components/ComposerActions.tsx: while running
+components/HostModelPicker.tsx: host model picker
+components/HostModelPicker.tsx: recent
+components/InspectorRail.tsx: context
+components/InspectorRail.tsx: failed edits
+components/InspectorRail.tsx: messages
+components/InspectorRail.tsx: model
+components/InspectorRail.tsx: queue
+components/InspectorRail.tsx: session
+components/InspectorRail.tsx: spend
+components/InspectorRail.tsx: stats
+components/InspectorRail.tsx: tokens
+components/JobsPane.tsx: command
+components/JobsPane.tsx: directory
+components/JobsPane.tsx: pids
+components/ModelSelector.tsx: advisor model
+components/PlanCard.tsx: plan proposed
+components/PlanCard.tsx: show plan
+components/PlanReview.tsx: advisor thinking
+components/PlanReview.tsx: dev/test
+components/PlanReview.tsx: implementation setup
+components/PlanReview.tsx: ready to dispatch
+components/PlanReview.tsx: send it back
+components/PlanReview.tsx: thinking
+components/QueuedMessageList.tsx: follow-up
+components/QueuedMessageList.tsx: steering
+components/SessionHud.tsx: actions
+components/SessionHud.tsx: advisor
+components/SessionHud.tsx: advisor total
+components/SessionHud.tsx: cap
+components/SessionHud.tsx: context
+components/SessionHud.tsx: extension status
+components/SessionHud.tsx: memory
+components/SessionHud.tsx: quota
+components/SessionHud.tsx: spend
+components/SessionHud.tsx: worktree
+components/ShareLiveDialog.tsx: access
+components/ShareLiveDialog.tsx: control link
+components/ShareLiveDialog.tsx: view-only link
+components/StashPalette.tsx: stashed drafts
+components/SubagentView.tsx: read-only subagent view
+components/ToolCard.tsx: all arguments
+components/ToolCard.tsx: stages
+components/ToolCard.tsx: streaming
+components/ToolCard.tsx: task file
+components/ToolCard.tsx: tool commands
+components/ToolCard.tsx: writing
+components/TranscriptView.tsx: called by this tool
+components/TranscriptView.tsx: message failed to render
+components/TranscriptView.tsx: thinking
+components/fleet/Fleet.tsx: fleet
+components/fleet/FleetUpdateDialog.tsx: omp binary
+components/fleet/FleetUpdateDialog.tsx: omp-ui app
+components/fleet/GrantCeremonyDialog.tsx: fleet access
+components/lab/ExperimentDetail.tsx: command
+components/lab/ExperimentDetail.tsx: commit
+components/lab/ExperimentDetail.tsx: constraints
+components/lab/ExperimentDetail.tsx: description
+components/lab/ExperimentDetail.tsx: duration
+components/lab/ExperimentDetail.tsx: metric
+components/lab/ExperimentDetail.tsx: notes
+components/lab/ExperimentDetail.tsx: off-limits
+components/lab/ExperimentDetail.tsx: runs
+components/lab/ExperimentDetail.tsx: scope paths
+components/lab/ExperimentDetail.tsx: status
+components/lab/Lab.tsx: lab
+components/routines/RoutineInspector.tsx: refresh
+components/routines/RoutinesView.tsx: refresh
+components/settings/MemoryPage.tsx: base
+components/settings/MemoryPage.tsx: global
+components/settings/MemoryPage.tsx: project
+components/settings/ThemeSpecimen.tsx: omp-ui
+components/stats/Stats.tsx: stats
+
+# mode and record-kind tags
+components/FastModeControl.tsx: fast
+components/MentionPalette.tsx: dir
+components/SessionHud.tsx: fork
+components/SessionRow.tsx: fork
+components/SessionRow.tsx: impl
+components/SessionRow.tsx: plan
+components/ToolCard.tsx: help
+components/ToolCard.tsx: plan
+
+# value fragments and units
+components/GrantRaiseCard.tsx: never stored or shown to the agent.
+components/ScheduleDialog.tsx: e.g. Audit dependencies and open issues for anything outdated
+components/SessionHud.tsx: settings stay. Queued input does not run in the cleared conversation.
+components/Sidebar.tsx: days at
+components/routines/RoutineInspector.tsx: display text — clicking only focuses the run tab.
+components/routines/RoutineInspector.tsx: that bypass Tool policy.
+components/routines/RoutinesView.tsx: details and confirm again.
+components/routines/RoutinesView.tsx: notifications.
+components/routines/RoutinesView.tsx: paused
+components/routines/RoutinesView.tsx: starts one immediate run without enabling its schedule.
+components/settings/RemoteInstancesPage.tsx: by that machine
+components/settings/RemoteInstancesPage.tsx: by the OS credential store.
+components/settings/RemoteInstancesPage.tsx: dispatcher holds on this machine is set in this section.
+components/settings/RemoteInstancesPage.tsx: here
+components/settings/RemoteInstancesPage.tsx: via its own settings.
+
+# speaker labels
+components/InspectorRail.tsx: assistant
+components/InspectorRail.tsx: user
+components/TranscriptView.tsx: assistant
+components/TranscriptView.tsx: you
+
+# keys and compared values
+components/PlanReview.tsx: auto
+components/settings/AgentPrewalkAutoSection.tsx: on

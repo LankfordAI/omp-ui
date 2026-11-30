@@ -63,13 +63,13 @@ export function ScheduledPromptCard({ tabId }: { tabId: string }) {
           {describeSchedule(scheduled, now)} · {next}
         </span>
         <Button size="xs" variant="ghost" onClick={() => openScheduleDialog(tabId)}>
-          edit
+          Edit
         </Button>
         <Button size="xs" variant="ghost" onClick={() => void clearScheduledPrompt(tabId)}>
-          remove
+          Remove
         </Button>
         <Button size="xs" tone="iris" onClick={() => void runScheduledPromptNow(tabId)}>
-          run now
+          Run now
         </Button>
       </div>
       <p className="mt-1 line-clamp-2 whitespace-pre-wrap text-xs text-ink">{scheduled.text}</p>

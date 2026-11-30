@@ -144,7 +144,7 @@ export function SubagentModelsSection({
       <div className="flex items-center gap-2">
         <Label>Subagent models</Label>
         {layerBadge(entry.layer)}
-        <span className="ml-auto flex items-center gap-1" role="group" aria-label="edit scope">
+        <span className="ml-auto flex items-center gap-1" role="group" aria-label="Edit scope">
           {(["global", "project"] as const).map((choice) => (
             <button
               key={choice}
@@ -226,7 +226,7 @@ export function SubagentModelsSection({
           {refreshing ? "refreshing…" : "refresh agents"}
         </Button>
         {roster.length === 0 && (
-          <span className="text-sm text-ink-faint">no agents discovered yet — refresh to enumerate omp's agents</span>
+          <span className="text-sm text-ink-faint">No agents discovered yet — refresh to enumerate omp's agents</span>
         )}
       </div>
 

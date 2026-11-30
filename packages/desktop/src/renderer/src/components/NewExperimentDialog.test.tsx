@@ -178,7 +178,7 @@ describe("NewExperimentDialog", () => {
 
   it("warns and launches at the project checkout when the project is not a git repository", async () => {
     await render("none");
-    expect(document.body.textContent).toContain("not a git repository: no branch isolation, baseline reset, or auto-commits — the experiment runs at the project checkout");
+    expect(document.body.textContent).toContain("Not a git repository: no branch isolation, baseline reset, or auto-commits — the experiment runs at the project checkout");
     expect(document.body.querySelector("#experiment-branch")).toBeNull();
     await fillRequired();
     await act(async () => {
@@ -200,7 +200,7 @@ describe("NewExperimentDialog", () => {
     await render("git");
     await typeInto(field<HTMLTextAreaElement>("#experiment-goal"), "Reduce p95");
     await typeInto(field<HTMLInputElement>("#experiment-metric"), "p95 ms");
-    expect(document.body.textContent).toContain("metric name may only contain letters, digits, _ . and -");
+    expect(document.body.textContent).toContain("Metric name may only contain letters, digits, _ . and -");
     await act(async () => {
       launchButton().click();
       await flushMicrotasks();

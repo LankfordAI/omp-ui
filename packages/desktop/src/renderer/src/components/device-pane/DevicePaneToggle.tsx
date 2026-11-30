@@ -17,7 +17,7 @@ export function DevicePaneToggle({ tabId, className }: { tabId: string; classNam
   const toggleDevicePane = useStore((s) => s.toggleDevicePane);
   return (
     <IconButton
-      label={open ? "close device pane" : "open device pane"}
+      label={open ? "Close device pane" : "Open device pane"}
       pressed={open}
       className={className}
       onClick={() => toggleDevicePane(tabId)}

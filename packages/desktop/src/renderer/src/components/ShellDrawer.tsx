@@ -251,7 +251,7 @@ export function ShellDrawer({ tabId, visible }: { tabId: string; visible: boolea
                 size="xs"
                 onClick={() => sendTuiHandoff(tabId)}
               >
-                send
+                Send
               </Button>
             ) : (
               <Button
@@ -268,11 +268,11 @@ export function ShellDrawer({ tabId, visible }: { tabId: string; visible: boolea
                   })
                 }
               >
-                restart session
+                Restart session
               </Button>
             )}
             <Button variant="ghost" size="xs" onClick={() => dismissTuiHandoff(tabId)}>
-              dismiss
+              Dismiss
             </Button>
           </div>
         </div>
@@ -291,7 +291,7 @@ export function ShellDrawer({ tabId, visible }: { tabId: string; visible: boolea
             </span>
           </p>
           <Button tone="signal" variant="outline" onClick={restart}>
-            restart shell
+            Restart shell
           </Button>
         </div>
       )}

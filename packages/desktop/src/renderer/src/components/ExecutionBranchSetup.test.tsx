@@ -551,11 +551,11 @@ describe("ExecutionBranchSetup fieldset", () => {
       return found!;
     };
     await act(async () => option("new branch").click());
-    expect(document.body.querySelector<HTMLInputElement>('input[aria-label="new branch name"]')!.value).toBe(
+    expect(document.body.querySelector<HTMLInputElement>('input[aria-label="New branch name"]')!.value).toBe(
       "fix-login-race",
     );
     await act(async () => option("existing branch").click());
-    expect(document.body.querySelector('input[aria-label="filter branches"]')).not.toBeNull();
+    expect(document.body.querySelector('input[aria-label="Filter branches"]')).not.toBeNull();
     expect(document.body.textContent).not.toContain("No checkout. Existing working-tree changes stay in place.");
     await act(async () => option("current branch").click());
     expect(document.body.textContent).toContain("Implement on");
@@ -576,9 +576,9 @@ describe("ExecutionBranchSetup fieldset", () => {
     expect(rows()).toHaveLength(2);
     const current = rows()[0]!;
     expect(current.disabled).toBe(true);
-    expect(current.textContent).toContain("current");
+    expect(current.textContent).toContain("Current");
 
-    const filter = document.body.querySelector<HTMLInputElement>('input[aria-label="filter branches"]')!;
+    const filter = document.body.querySelector<HTMLInputElement>('input[aria-label="Filter branches"]')!;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
     await act(async () => {
       setter.call(filter, "feature");
@@ -603,7 +603,7 @@ describe("ExecutionBranchSetup fieldset", () => {
     expect(backendMock.checkoutBranch).not.toHaveBeenCalled();
     expect(verdict).not.toHaveBeenCalled();
 
-    await act(async () => fieldsetButton("cancel").click());
+    await act(async () => fieldsetButton("Cancel").click());
     expect(document.body.textContent).not.toContain("is mid-turn");
     expect(verdict).not.toHaveBeenCalled();
     expect(backendMock.checkoutBranch).not.toHaveBeenCalled();

@@ -63,8 +63,8 @@ export function VaultImportDialog({
                     <span className="flex flex-wrap items-center gap-1.5">
                       <span className="text-sm font-semibold text-ink">{vaultNameFromPath(entry.path)}</span>
                       <span className="font-mono text-xs text-ink-faint">{entry.id}</span>
-                      {entry.open && <Chip>open</Chip>}
-                      {added && <Chip tone="signal">added</Chip>}
+                      {entry.open && <Chip>Open</Chip>}
+                      {added && <Chip tone="signal">Added</Chip>}
                     </span>
                     <span className="block break-all font-mono text-xs text-ink-dim">{entry.path}</span>
                   </span>

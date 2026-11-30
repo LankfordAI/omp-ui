@@ -190,19 +190,19 @@ function imagePicker(): HTMLInputElement {
 
 function modeSegments(): HTMLButtonElement[] {
   const group = document.body.querySelector<HTMLElement>(
-    '[role="group"][aria-label="session mode"]',
+    '[role="group"][aria-label="Session mode"]',
   )!;
   return [...group.querySelectorAll<HTMLButtonElement>("button")];
 }
 
 function modeSegment(name: "build" | "plan"): HTMLButtonElement {
-  return modeSegments().find((button) => button.textContent?.trim() === name)!;
+  return modeSegments().find((button) => button.textContent?.trim().toLowerCase() === name)!;
 }
 
 
 /** The desktop options pill trigger (issue #939). */
 function optionsTrigger(): HTMLButtonElement {
-  return document.body.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"][data-tip="prompt options"]')!;
+  return document.body.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"][data-tip="Prompt options"]')!;
 }
 
 function openOptions(): void {
@@ -220,7 +220,7 @@ function pullCap(): HTMLButtonElement | null {
 /** The desktop `+` menu trigger (issue #939). */
 function plusTrigger(): HTMLButtonElement {
   return document.body.querySelector<HTMLButtonElement>(
-    'button[aria-haspopup="menu"][aria-label="attach, voice, and commands"]',
+    'button[aria-haspopup="menu"][aria-label="Attach, voice, and commands"]',
   )!;
 }
 
@@ -302,7 +302,7 @@ describe("compact Composer", () => {
     const byText = (text: string) => [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === text)!;
     expect(byText("Steer")).toBeDefined();
     expect(byText("Abort")).toBeDefined();
-    act(() => document.body.querySelector<HTMLButtonElement>('button[data-tip="prompt options"]')!.click());
+    act(() => document.body.querySelector<HTMLButtonElement>('button[data-tip="Prompt options"]')!.click());
     await act(async () => byText("Queue").click());
     expect(sendPrompt).toHaveBeenCalledWith(TAB, "running draft", "follow_up", [], [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
 
@@ -318,14 +318,14 @@ describe("compact Composer", () => {
     }));
     renderComposer();
     openOptions();
-    const sheet = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="prompt options"]:not([hidden])')!;
-    const thinking = sheet.querySelector('[role="group"][aria-label="thinking"]')!;
+    const sheet = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Prompt options"]:not([hidden])')!;
+    const thinking = sheet.querySelector('[role="group"][aria-label="Thinking"]')!;
     const selected = [...thinking.querySelectorAll<HTMLButtonElement>('button[aria-pressed="true"]')];
     expect(selected.map((button) => button.textContent)).toEqual(["medium"]);
-    expect(sheet.querySelector('button[role="switch"][aria-label="auto"]')!.getAttribute("aria-checked")).toBe("false");
-    const modes = [...sheet.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="session mode"] button')];
-    expect(modes.find((button) => button.textContent === "build")!.getAttribute("aria-pressed")).toBe("true");
-    expect(modes.find((button) => button.textContent === "plan")!.getAttribute("aria-pressed")).toBe("false");
+    expect(sheet.querySelector('button[role="switch"][aria-label="Auto"]')!.getAttribute("aria-checked")).toBe("false");
+    const modes = [...sheet.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Session mode"] button')];
+    expect(modes.find((button) => button.textContent === "Build")!.getAttribute("aria-pressed")).toBe("true");
+    expect(modes.find((button) => button.textContent === "Plan")!.getAttribute("aria-pressed")).toBe("false");
   });
 
   it("loops the copper ring around the compact input box while busy", () => {
@@ -407,12 +407,12 @@ describe("compact Composer options ownership", () => {
   }
 
   function openDisplayedOptions(tabId = TAB): void {
-    const trigger = document.querySelector<HTMLButtonElement>(`[data-tab-id="${tabId}"] button[data-tip="prompt options"]`)!;
+    const trigger = document.querySelector<HTMLButtonElement>(`[data-tab-id="${tabId}"] button[data-tip="Prompt options"]`)!;
     act(() => trigger.click());
   }
 
   function dialogs(): HTMLElement[] {
-    return [...document.querySelectorAll<HTMLElement>('[role="dialog"][aria-label="prompt options"]')]
+    return [...document.querySelectorAll<HTMLElement>('[role="dialog"][aria-label="Prompt options"]')]
       .filter((dialog) => !dialog.closest("[hidden]"));
   }
 
@@ -589,7 +589,7 @@ describe("Android composer process recovery", () => {
     expect(sendPrompt).toHaveBeenCalledTimes(1);
     expect(document.body.textContent).toContain("unconfirmed delivery");
     typeDraft("new draft");
-    const recover = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "add unconfirmed text")!;
+    const recover = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Add unconfirmed text")!;
     act(() => recover.click());
     expect(draftText()).toBe("new draft\n\ndelivery was not confirmed");
     expect(sendPrompt).toHaveBeenCalledTimes(1);
@@ -678,16 +678,16 @@ describe("Composer auto thinking selector", () => {
   };
   // The slider's ticks live in the options popover's model section.
   const ladder = (): HTMLButtonElement[] => [
-    ...document.body.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="thinking"] button'),
+    ...document.body.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Thinking"] button'),
   ];
   const autoSwitch = (): HTMLButtonElement =>
-    document.body.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="auto"]')!;
+    document.body.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Auto"]')!;
 
   it("reads auto while the selector is configured, with the resolution in the tooltip", () => {
     asDesktop();
     seedEfforts({ thinkingLevel: "xhigh", thinkingConfigured: "auto" });
     renderComposer();
-    expect(segment().textContent).toBe("think: auto");
+    expect(segment().textContent).toBe("Thinking: auto");
     expect(segment().title).toContain("this turn: xhigh");
   });
 
@@ -695,7 +695,7 @@ describe("Composer auto thinking selector", () => {
     asDesktop();
     seedEfforts({ thinkingLevel: "medium", thinkingConfigured: null });
     renderComposer();
-    expect(segment().textContent).toBe("think: medium");
+    expect(segment().textContent).toBe("Thinking: medium");
     expect(segment().title).toBe("");
   });
 
@@ -803,7 +803,7 @@ describe("Composer fast mode row (issue #689)", () => {
     renderComposer();
   };
   const fastSwitch = (): HTMLButtonElement | null =>
-    document.body.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="fast mode"]');
+    document.body.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Fast mode"]');
 
   it("stays quiet on an unsupported model with no fast state", () => {
     seedFast({});
@@ -814,20 +814,20 @@ describe("Composer fast mode row (issue #689)", () => {
     seedFast({ provider: "openai" });
     const button = fastSwitch();
     expect(button).not.toBeNull();
-    expect(button!.dataset.tip).toBe("fast mode off · click to enable priority serving");
+    expect(button!.dataset.tip).toBe("Fast mode off · click to enable priority serving");
     await act(async () => button!.click());
     expect(setFastMode).toHaveBeenCalledWith(TAB, true);
   });
 
   it("reads on for a quiet provider whose session has active tier state (arm 2)", () => {
     seedFast({ fastModeActive: true });
-    expect(fastSwitch()!.dataset.tip).toBe("fast mode active — priority serving live · click to turn off");
+    expect(fastSwitch()!.dataset.tip).toBe("Fast mode active — priority serving live · click to turn off");
   });
 
   it("states the declined pair beside the switch", () => {
     seedFast({ provider: "openai", fastModeEnabled: true, fastModeActive: false });
     const button = fastSwitch()!;
-    expect(button.dataset.tip).toBe("fast mode enabled but the provider declined it · click to retry");
+    expect(button.dataset.tip).toBe("Fast mode enabled but the provider declined it · click to retry");
     expect(button.parentElement!.textContent).toContain("on — provider declined");
   });
 
@@ -838,7 +838,7 @@ describe("Composer fast mode row (issue #689)", () => {
       fastModeEnabled: true,
       fastModeActive: true,
     });
-    const group = document.body.querySelector<HTMLElement>('[role="group"][aria-label="fast mode"]');
+    const group = document.body.querySelector<HTMLElement>('[role="group"][aria-label="Fast mode"]');
     expect(group).not.toBeNull();
     expect(group!.querySelectorAll("button")).toHaveLength(3);
   });
@@ -909,7 +909,7 @@ describe("Composer advisor model palette", () => {
       },
     }));
     renderComposer();
-    act(() => document.body.querySelector<HTMLButtonElement>('button[data-tip="prompt options"]')!.click());
+    act(() => document.body.querySelector<HTMLButtonElement>('button[data-tip="Prompt options"]')!.click());
     const advisorButton = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.textContent?.trim() === "Advisor A",
     )!;
@@ -920,9 +920,9 @@ describe("Composer advisor model palette", () => {
     expect(palette.querySelector<HTMLButtonElement>('button[title="Favorites"]')!.getAttribute("aria-selected")).toBe("true");
     expect(palette.querySelector<HTMLButtonElement>('button[title="p"]')!.getAttribute("aria-selected")).toBe("false");
     await act(async () => palette.querySelector<HTMLButtonElement>('button[title="p"]')!.click());
-    expect(palette.textContent).toContain("use omp's configured advisor");
+    expect(palette.textContent).toContain("Use omp's configured advisor");
     expect(palette.textContent).toContain("picking one restarts this session and resumes it");
-    expect(palette.textContent).toContain("project default:");
+    expect(palette.textContent).toContain("Project default:");
     expect(palette.textContent).toContain("q/default");
     const advisorRow = [...palette.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.textContent?.includes("Advisor A"),
@@ -938,7 +938,7 @@ describe("Composer advisor model palette", () => {
     );
 
     const configured = [...palette.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.textContent?.includes("use omp's configured advisor"),
+      (button) => button.textContent?.includes("Use omp's configured advisor"),
     )!;
     await act(async () => configured.click());
     expect(backendMock.setSessionAdvisor).toHaveBeenCalledWith(TAB, true, null);
@@ -1013,7 +1013,7 @@ describe("Composer attachment picker", () => {
   it("exposes a compact, multi-image picker control with a 44px hit target", () => {
     seed("ready"); renderComposer();
     const input = imagePicker();
-    const button = document.body.querySelector<HTMLButtonElement>('button[data-tip="attach files"]')!;
+    const button = document.body.querySelector<HTMLButtonElement>('button[data-tip="Attach files"]')!;
     const click = vi.spyOn(input, "click");
 
     expect(input.accept).toBe("image/*,application/pdf,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov");
@@ -1070,7 +1070,7 @@ describe("Composer attachment picker", () => {
 
     expect(clipboardImageMock.readImageFiles).toHaveBeenNthCalledWith(1, [file]);
     expect(clipboardImageMock.readImageFiles).toHaveBeenNthCalledWith(2, [file]);
-    expect(document.body.querySelectorAll('img[alt^="attachment "]')).toHaveLength(2);
+    expect(document.body.querySelectorAll('img[alt^="Attachment "]')).toHaveLength(2);
   });
 
   it("shows picker rejections without adding an image payload", async () => {
@@ -1122,7 +1122,7 @@ describe("Composer clipboard paste", () => {
     });
 
     expect(clipboardImageMock.readClipboardImages).toHaveBeenCalledWith(clipboardData);
-    expect(document.body.querySelectorAll('img[alt^="attachment "]')).toHaveLength(1);
+    expect(document.body.querySelectorAll('img[alt^="Attachment "]')).toHaveLength(1);
 
     typeDraft("look");
     await act(async () => {
@@ -1157,7 +1157,7 @@ describe("Composer file drop (issue #1310)", () => {
     expect(document.body.textContent).toContain("3B");
 
     const remove = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.getAttribute("aria-label") === "remove document 1",
+      (button) => button.getAttribute("aria-label") === "Remove document 1",
     );
     expect(remove).toBeDefined();
     act(() => remove!.click());
@@ -1192,7 +1192,7 @@ describe("Composer annotation chips (issue #983)", () => {
   const sendButton = (): HTMLButtonElement =>
     [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Send")!;
   const chipGroup = (): HTMLElement | null =>
-    document.body.querySelector<HTMLElement>('[role="group"][aria-label="annotations"]');
+    document.body.querySelector<HTMLElement>('[role="group"][aria-label="Annotations"]');
 
   it("sends a queued annotation alone and returns it to the draft when the prompt is rejected", async () => {
     seed("ready"); renderComposer();
@@ -1227,7 +1227,7 @@ describe("Composer session references (issue #984)", () => {
   const REF = { sessionId: "s-other", title: "Deploy fix", machine: "box", path: "/s/other.jsonl", instanceId: null };
   const OTHER = "tab-other";
   const referenceGroup = (): HTMLElement | null =>
-    document.body.querySelector<HTMLElement>('[role="group"][aria-label="session references"]');
+    document.body.querySelector<HTMLElement>('[role="group"][aria-label="Session references"]');
   const sendButton = (): HTMLButtonElement =>
     [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Send")!;
   const withOther = (): void => {
@@ -1382,7 +1382,7 @@ describe("Composer action row overflow", () => {
 
     const steer = document.querySelector<HTMLButtonElement>('button[data-tip^="Inject this"]')!;
     expect(steer.parentElement!.classList.contains("shrink-0")).toBe(true);
-    const stop = document.querySelector<HTMLButtonElement>('button[data-tip^="stop the turn"]')!;
+    const stop = document.querySelector<HTMLButtonElement>('button[data-tip^="Stop the turn"]')!;
     expect(stop.classList.contains("shrink-0")).toBe(true);
   });
 });
@@ -1442,7 +1442,7 @@ describe("Composer dictation (issue #647)", () => {
 
   const micButton = (): HTMLButtonElement | undefined =>
     [...document.body.querySelectorAll<HTMLButtonElement>("button")]
-      .find((b) => b.getAttribute("aria-label")?.startsWith("dictate a message"));
+      .find((b) => b.getAttribute("aria-label")?.startsWith("Dictate a message"));
 
   function enableVoice(): void {
     useStore.setState((s) => ({ state: { ...s.state!, voiceInputEnabled: true }, activeTabId: TAB }));
@@ -1457,7 +1457,7 @@ describe("Composer dictation (issue #647)", () => {
 
   function stopButton(): HTMLButtonElement | undefined {
     return [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
-      b.getAttribute("aria-label")?.startsWith("recording"),
+      b.getAttribute("aria-label")?.startsWith("Recording"),
     );
   }
 
@@ -1676,7 +1676,7 @@ describe("Composer dictation (issue #647)", () => {
     expect(micButton()).toBeUndefined();
     expect(
       [...document.body.querySelectorAll<HTMLButtonElement>("button")].some(
-        (b) => b.getAttribute("aria-label") === "start live voice",
+        (b) => b.getAttribute("aria-label") === "Start live voice",
       ),
     ).toBe(true);
   });
@@ -1698,7 +1698,7 @@ describe("Composer dictation (issue #647)", () => {
 
   const liveCapsule = (): HTMLButtonElement | undefined =>
     [...document.body.querySelectorAll<HTMLButtonElement>("button")]
-      .find((b) => b.getAttribute("aria-label") === "start live voice");
+      .find((b) => b.getAttribute("aria-label") === "Start live voice");
 
   const sentLiveStart = (): boolean =>
     backendMock.rpcSend.mock.calls
@@ -1784,7 +1784,7 @@ describe("Composer focus treatment", () => {
     // The compact shell's prompt-options control is the only action-row button
     // that survives the ready→running row swap with an empty draft — Send is
     // disabled without a draft and the running row replaces it.
-    const options = document.body.querySelector<HTMLButtonElement>('button[data-tip="prompt options"]')!;
+    const options = document.body.querySelector<HTMLButtonElement>('button[data-tip="Prompt options"]')!;
     act(() => options.focus());
     expect(document.activeElement).toBe(options);
     setStatus("running"); // unavailable stays false: no re-arm
@@ -1827,7 +1827,7 @@ describe("Composer BuildPlanControl", () => {
     renderComposer();
     expect(
       modeSegments().map((button) => button.textContent?.trim()),
-    ).toEqual(["plan", "build"]);
+    ).toEqual(["Plan", "Build"]);
   });
 
   it("mounts no mode control in a chat tab, which is Build-only (issue #894)", () => {
@@ -1837,7 +1837,7 @@ describe("Composer BuildPlanControl", () => {
       return { state: { ...s.state!, projects: [], chats: [record] } };
     });
     renderComposer();
-    expect(document.body.querySelector('[role="group"][aria-label="session mode"]')).toBeNull();
+    expect(document.body.querySelector('[role="group"][aria-label="Session mode"]')).toBeNull();
     expect(pillSegment("mode")).toBeNull();
     expect(pillSegment("branch")).toBeNull();
   });
@@ -1858,7 +1858,7 @@ describe("Composer BuildPlanControl", () => {
 
     expect(
       modeSegments().map((button) => button.textContent?.trim()),
-    ).toEqual(["build", "plan"]);
+    ).toEqual(["Build", "Plan"]);
     expect(modeSegment("build").className).not.toContain("bg-iris-wash");
 
     act(() => useStore.setState((s) => ({
@@ -1959,7 +1959,7 @@ describe("Composer BuildPlanControl", () => {
     expect(build.disabled).toBe(false);
     expect(plan.getAttribute("aria-pressed")).toBe("false");
     expect(plan.disabled).toBe(true);
-    expect(plan.dataset.tip).toBe("plan mode unavailable: no active omp session");
+    expect(plan.dataset.tip).toBe("Plan mode unavailable: no active omp session");
   });
 
   it("shows one canonical plan row in the palette and runs it", () => {
@@ -2014,7 +2014,7 @@ describe("Composer BuildPlanControl", () => {
     renderComposer();
     const plan = modeSegment("plan");
     expect(plan.disabled).toBe(true);
-    expect(plan.dataset.tip).toBe("drop the current goal before entering plan mode");
+    expect(plan.dataset.tip).toBe("Drop the current goal before entering plan mode");
     act(() => plan.click());
     expect(setPlanMode).not.toHaveBeenCalled();
   });
@@ -2045,7 +2045,7 @@ describe("Composer BuildPlanControl", () => {
     renderComposer();
     const plan = modeSegment("plan");
     expect(plan.disabled).toBe(false);
-    expect(plan.title).not.toContain("drop the current goal");
+    expect(plan.title).not.toContain("Drop the current goal");
   });
 
   it("offers the goal family once, with its subcommands", () => {
@@ -2532,9 +2532,9 @@ describe("Composer queue chip list (issue #714)", () => {
   const chipButton = (): HTMLButtonElement | null =>
     [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "parked: 2") ?? null;
   const promoteButtons = (): HTMLButtonElement[] =>
-    [...document.body.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === "promote");
+    [...document.body.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === "Promote");
   const editButtons = (): HTMLButtonElement[] =>
-    [...document.body.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === "edit");
+    [...document.body.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === "Edit");
 
   it("lists both queues with cleaned text and promotes the raw follow-up", async () => {
     desktop();
@@ -3014,7 +3014,7 @@ describe("worktree conversion through the branch chip (issue #227)", () => {
   const chipTrigger = (): HTMLButtonElement =>
     stripChip() ??
     document.body.querySelector<HTMLButtonElement>(
-      '[role="dialog"][aria-label="prompt options"] section[aria-label="workspace"] button[aria-expanded]',
+      '[role="dialog"][aria-label="Prompt options"] section[aria-label="Workspace"] button[aria-expanded]',
     )!;
   const buttonByText = (text: string): HTMLButtonElement =>
     [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === text)!;
@@ -3022,10 +3022,10 @@ describe("worktree conversion through the branch chip (issue #227)", () => {
   const flush = async (): Promise<void> => { await act(async () => {}); };
 
   async function enterWorktreeSection(): Promise<void> {
-    if (stripChip() === null) act(() => document.body.querySelector<HTMLButtonElement>('button[data-tip="prompt options"]')!.click());
+    if (stripChip() === null) act(() => document.body.querySelector<HTMLButtonElement>('button[data-tip="Prompt options"]')!.click());
     act(() => chipTrigger().click());
     await flush();
-    act(() => buttonByText("worktree…").click());
+    act(() => buttonByText("Worktree…").click());
     // Let WorktreeBranchFields default the base to the checkout's current branch.
     await flush();
   }
@@ -3053,15 +3053,15 @@ describe("worktree conversion through the branch chip (issue #227)", () => {
     document.body.append(host);
     root = createRoot(host);
     act(() => root!.render(<RpcTab tabId={TAB} active />));
-    act(() => document.querySelector<HTMLButtonElement>('button[data-tip="prompt options"]')!.click());
-    const sheet = document.querySelector<HTMLElement>('[data-overlay-root] [role="dialog"][aria-label="prompt options"]')!;
-    act(() => sheet.querySelector<HTMLButtonElement>('section[aria-label="workspace"] button[aria-expanded]')!.click());
+    act(() => document.querySelector<HTMLButtonElement>('button[data-tip="Prompt options"]')!.click());
+    const sheet = document.querySelector<HTMLElement>('[data-overlay-root] [role="dialog"][aria-label="Prompt options"]')!;
+    act(() => sheet.querySelector<HTMLButtonElement>('section[aria-label="Workspace"] button[aria-expanded]')!.click());
     await flush();
     const worktree = [...sheet.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent?.trim() === "worktree…")!;
+      .find((button) => button.textContent?.trim() === "Worktree…")!;
     act(() => worktree.click());
     await flush();
-    act(() => sheet.querySelector<HTMLButtonElement>('button[aria-label="close prompt options"]')!.click());
+    act(() => sheet.querySelector<HTMLButtonElement>('button[aria-label="Close Prompt options"]')!.click());
     const box = typeDraft("hello from compact");
     await act(async () => { press(box, "Enter"); });
     await flush();
@@ -3079,7 +3079,7 @@ describe("worktree conversion through the branch chip (issue #227)", () => {
     expect(sendPrompt).not.toHaveBeenCalled();
     expect(draftText(input)).toBe("hello");
     expect(document.body.textContent).toContain("branch already exists");
-    expect(document.body.querySelector('button[aria-label="dismiss worktree error"]')).not.toBeNull();
+    expect(document.body.querySelector('button[aria-label="Dismiss worktree error"]')).not.toBeNull();
 
   });
   it("create cuts the worktree now, without a prompt", async () => {
@@ -3108,7 +3108,7 @@ describe("worktree conversion through the branch chip (issue #227)", () => {
     await flush();
     expect(sendPrompt).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain("branch already exists");
-    expect(document.body.querySelector('button[aria-label="dismiss worktree error"]')).not.toBeNull();
+    expect(document.body.querySelector('button[aria-label="Dismiss worktree error"]')).not.toBeNull();
     // The worktree selection survives for a fix-and-retry.
     expect(chipTrigger().textContent).toContain("worktree");
   });
@@ -3121,7 +3121,7 @@ describe("worktree conversion through the branch chip (issue #227)", () => {
     await enterWorktreeSection();
     await act(async () => buttonByText("create").click());
     await flush();
-    expect(document.body.textContent).toContain("cutting the worktree…");
+    expect(document.body.textContent).toContain("Cutting the worktree…");
     expect(buttonByText("creating…").disabled).toBe(true);
   });
 
@@ -3319,11 +3319,11 @@ describe("Composer answers pending questions (desktop, issue #421)", () => {
     desktop();
     seedQueue([{ id: "q", method: "select", title: "Pick?", options: ["Alpha", OTHER] }]);
     renderRpcTab();
-    expect(composerInput().getAttribute("aria-placeholder")).toContain("answer the question");
+    expect(composerInput().getAttribute("aria-placeholder")).toContain("Answer the question");
     act(() => useStore.setState((s) => ({
       rpc: { ...s.rpc, [TAB]: { ...s.rpc[TAB]!, extensionQueue: [{ id: "c", method: "confirm", title: "Run it?" }] } },
     })));
-    expect(composerInput().getAttribute("aria-placeholder")).toContain("message the agent");
+    expect(composerInput().getAttribute("aria-placeholder")).toContain("Message the agent");
   });
 
   it("keeps steering from the composer in the compact shell", () => {
@@ -3784,7 +3784,7 @@ describe("Composer + menu (issue #939)", () => {
     seed("ready");
     renderComposer();
     openPlus();
-    act(() => row("commands").click());
+    act(() => row("Commands").click());
     const input = composerInput();
     expect(draftText(input)).toBe("/");
     expect(document.activeElement).toBe(input);
@@ -3800,11 +3800,11 @@ describe("Composer + menu (issue #939)", () => {
     renderComposer();
     typeDraft("prose already here");
     openPlus();
-    for (const label of ["commands", "shell command"]) {
+    for (const label of ["Commands", "Shell command"]) {
       expect(row(label).disabled).toBe(true);
-      expect(row(label).dataset.tip).toBe("starts a new draft — clear the current draft first");
+      expect(row(label).dataset.tip).toBe("Starts a new draft — clear the current draft first");
     }
-    expect(row("mention a file").disabled).toBe(false);
+    expect(row("Mention a file").disabled).toBe(false);
   });
 
   it("appends an @ after a word and opens the mention palette", async () => {
@@ -3815,7 +3815,7 @@ describe("Composer + menu (issue #939)", () => {
     selectDraft(input, 7);
     await act(async () => {});
     openPlus();
-    act(() => row("mention a file").click());
+    act(() => row("Mention a file").click());
     await act(async () => {});
     expect(draftText(input)).toBe("look at @");
     expect(editor(input).state.selection.main.head).toBe(9);
@@ -3830,7 +3830,7 @@ describe("Composer + menu (issue #939)", () => {
     renderComposer();
     const click = vi.spyOn(imagePicker(), "click").mockImplementation(() => {});
     openPlus();
-    act(() => row("attach files").click());
+    act(() => row("Attach files").click());
     expect(click).toHaveBeenCalledOnce();
     expect(document.body.querySelector('[role="menu"]')).toBeNull();
   });
@@ -3857,7 +3857,7 @@ describe("Composer options popover (issue #939)", () => {
     useStore.setState({ branchActivity: {} });
   });
   const panel = (): HTMLElement =>
-    document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="prompt options"]')!;
+    document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Prompt options"]')!;
   const escape = (): void => {
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
@@ -3892,10 +3892,10 @@ describe("Composer options popover (issue #939)", () => {
     renderComposer();
     await act(async () => {});
     expect(document.body.querySelector('button[data-pill-segment="branch"]')).toBeNull();
-    const pill = document.body.querySelector<HTMLButtonElement>('button[data-tip="prompt options"]')!;
+    const pill = document.body.querySelector<HTMLButtonElement>('button[data-tip="Prompt options"]')!;
     expect(pill.className).toContain("rounded-md");
     expect(pill.className).not.toContain("rounded-l-md");
-    const workspaceChip = panel().querySelector<HTMLButtonElement>('section[aria-label="workspace"] button[aria-expanded]');
+    const workspaceChip = panel().querySelector<HTMLButtonElement>('section[aria-label="Workspace"] button[aria-expanded]');
     expect(workspaceChip?.textContent).toContain("main");
   });
 
@@ -3911,7 +3911,7 @@ describe("Composer options popover (issue #939)", () => {
     renderComposer();
     await act(async () => {});
     expect(document.body.querySelector('button[data-pill-segment="branch"]')).not.toBeNull();
-    expect(panel().querySelector('section[aria-label="workspace"] button[aria-expanded]')).toBeNull();
+    expect(panel().querySelector('section[aria-label="Workspace"] button[aria-expanded]')).toBeNull();
   });
 
   it("clicking the pull cap fast-forwards in one click without opening the options dialog", async () => {
@@ -4500,7 +4500,7 @@ describe("Composer skip & send with a multi-question ask (issue #1234)", () => {
     const pill = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
       (candidate) => candidate.textContent?.trim() === "skip & send",
     )!;
-    expect(pill.dataset.tip).toContain("settle the questions above unanswered");
+    expect(pill.dataset.tip).toContain("Settle the questions above unanswered");
   });
 
   it("leaves the keyboard to the form when the tab mounts over a waiting ask", () => {
@@ -4694,7 +4694,7 @@ describe("Composer next-message prediction ghost (issue #1239)", () => {
     await settleAndArm({ version: 1, processKey: "p", revision: 1, available: true, unavailable: null, result: null });
     expect(asked).toEqual([[TAB, expect.any(String)]]);
     // The idle placeholder stays ordinary while nothing has answered yet.
-    expect(placeholderText()).toBe("message the agent… · / commands · @ files");
+    expect(placeholderText()).toBe("Message the agent… · / commands · @ files");
   });
 
   it("paints the correlated choice as the empty composer's placeholder and chips the billed request", async () => {
@@ -4704,7 +4704,7 @@ describe("Composer next-message prediction ghost (issue #1239)", () => {
     // The empty draft shows only choices[0]; the rest wait for Tab (#1030).
     expect(document.body.textContent).not.toContain("Run the tests first");
     const chip = [...document.body.querySelectorAll<HTMLElement>("*")].find(
-      (element) => element.textContent?.trim() === "next message",
+      (element) => element.textContent?.trim() === "Next message",
     );
     expect(chip).toBeDefined();
     expect(chip!.dataset.tip).toContain("one extra model request");
@@ -4762,13 +4762,13 @@ describe("Composer next-message prediction ghost (issue #1239)", () => {
       result: null,
     });
     expect(asked).toHaveLength(0);
-    expect(placeholderText()).toBe("message the agent… · / commands · @ files");
+    expect(placeholderText()).toBe("Message the agent… · / commands · @ files");
   });
 
   it("a declined prediction leaves the placeholder ordinary", async () => {
     await settleAndArm({ version: 1, processKey: "p", revision: 1, available: true, unavailable: null, result: null });
     publishResult(asked[0]![1], false);
-    expect(placeholderText()).toBe("message the agent… · / commands · @ files");
+    expect(placeholderText()).toBe("Message the agent… · / commands · @ files");
     expect(press(composerInput(), "Tab").defaultPrevented).toBe(false);
   });
 

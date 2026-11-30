@@ -166,7 +166,7 @@ export function KeyboardPage() {
                     edit(rest);
                   }}
                 >
-                  reset
+                  Reset
                 </Button>
               </div>
               {others.length > 0 && (

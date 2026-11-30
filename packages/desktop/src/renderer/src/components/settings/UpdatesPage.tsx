@@ -189,7 +189,7 @@ export function UpdatesPage() {
           <Switch
             on={state?.appUpdateCheckOnLaunch ?? true}
             onChange={(next) => void setAppUpdateCheckOnLaunch(next)}
-            label="check for omp-ui updates on launch"
+            label="Check for omp-ui updates on launch"
           />
         </div>
         {typeof state?.dismissedAppUpdateVersion === "string" && (
@@ -248,7 +248,7 @@ export function UpdatesPage() {
           <Switch
             on={state?.ompUpdateCheckOnLaunch ?? true}
             onChange={(next) => void setOmpUpdateCheckOnLaunch(next)}
-            label="check for omp updates on launch"
+            label="Check for omp updates on launch"
           />
         </div>
         <div className="mt-3 flex items-center justify-between gap-3">
@@ -258,7 +258,7 @@ export function UpdatesPage() {
           <Switch
             on={state?.ompAutoUpgrade ?? true}
             onChange={(next) => void setOmpAutoUpgrade(next)}
-            label="auto-upgrade omp when it is below the required version"
+            label="Auto-upgrade omp when it is below the required version"
           />
         </div>
         {typeof state?.dismissedOmpUpdateVersion === "string" && (

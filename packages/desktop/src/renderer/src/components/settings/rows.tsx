@@ -67,8 +67,8 @@ export function Row({
 
 /** `default` stays unbadged — it is the quiet common case. */
 export function layerBadge(layer: OmpSettingLayer): ReactNode {
-  if (layer === "project") return <Chip tone="copper">project</Chip>;
-  if (layer === "global") return <Chip>global</Chip>;
+  if (layer === "project") return <Chip tone="copper">Project</Chip>;
+  if (layer === "global") return <Chip>Global</Chip>;
   return null;
 }
 
@@ -230,7 +230,7 @@ export function SettingControl({
       >
         {value === "" && (
           <option value="" disabled>
-            unset
+            Unset
           </option>
         )}
         {entry.options.map((option) => (

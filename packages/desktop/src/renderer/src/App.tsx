@@ -52,14 +52,14 @@ import { findInstance, findOwner, findRecord, hasAnyRoutinesHost, isChatTab, isH
 
 /** The shortcuts the chrome actually registers, spelled out for newcomers in their effective chords. */
 const HINTS: [action: KeybindingActionId, what: string][] = [
-  ["commandPalette", "command palette"],
-  ["newSession", "new session — pick a project"],
-  ["newChat", "new chat — no project"],
-  ["newSessionDialog", "new session — full options dialog"],
-  ["togglePlanMode", "switch Build / Plan mode"],
-  ["toggleConsole", "toggle console"],
-  ["findInSession", "search within a session"],
-  ["textLarger", "larger transcript text"],
+  ["commandPalette", "Command palette"],
+  ["newSession", "New session — pick a project"],
+  ["newChat", "New chat — no project"],
+  ["newSessionDialog", "New session — full options dialog"],
+  ["togglePlanMode", "Switch Build / Plan mode"],
+  ["toggleConsole", "Toggle console"],
+  ["findInSession", "Search within a session"],
+  ["textLarger", "Larger transcript text"],
 ];
 
 /** Stable fallback so the selector never hands App a fresh array before state lands. */
@@ -187,7 +187,7 @@ function TitleBar() {
           omp<span className="text-ink-faint">-ui</span>
         </span>
         <IconButton
-          label={sidebarCollapsed ? "expand sidebar" : "collapse sidebar"}
+          label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
           onClick={toggleSidebarCollapsed}
         >
           <Chevron open={false} className={cn("size-3.5", !sidebarCollapsed && "rotate-180")} />
@@ -195,7 +195,7 @@ function TitleBar() {
         {/* The sidebar header owns New session; collapsed, the aside is gone,
             so the title bar carries it — exactly one is visible at a time. */}
         {sidebarCollapsed && !routinesOpen && (
-          <IconButton label="new session — pick a project" keys={newSessionKeys} onClick={() => openProjectQuickOpen()}>
+          <IconButton label="New session — pick a project" keys={newSessionKeys} onClick={() => openProjectQuickOpen()}>
             <IconPlus />
           </IconButton>
         )}
@@ -624,14 +624,14 @@ export default function App() {
       : artifacts !== null
       ? "Artifacts"
       : stats !== null
-      ? "stats"
+      ? "Stats"
       : fleetOpen
-        ? "fleet"
+        ? "Fleet"
         : shownFleetTerminal !== null
           ? `Terminal on ${fleetTerminals.find((ft) => ft.terminalId === shownFleetTerminal)?.nickname ?? ""}`
           : lab !== null
-            ? "lab"
-            : activeTitle ?? "sessions";
+            ? "Lab"
+            : activeTitle ?? "Sessions";
 
   return (
     <RoutineFocusProvider>
@@ -654,7 +654,7 @@ export default function App() {
         >
           <Button variant="ghost" className="h-11 min-w-11 justify-center px-2 text-ink-mid [app-region:no-drag]" onClick={docked ? toggleSidebarCollapsed : () => showCompactSurface("sessions")}>
             <IconMenu />
-            <span className="sr-only">{docked ? sidebarCollapsed ? "expand sidebar" : "collapse sidebar" : "sessions"}</span>
+            <span className="sr-only">{docked ? sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar" : "Sessions"}</span>
           </Button>
           <span className="min-w-0 flex-1 text-center">
             {docked ? (
@@ -666,7 +666,7 @@ export default function App() {
           {artifacts === null && !routinesOpen && lab === null && stats === null && !fleetOpen && shownFleetTerminal === null && activeTab?.mode === "rpc-ui" ? (
             <Button variant="ghost" className="relative h-11 min-w-11 justify-center px-2 text-ink-mid [app-region:no-drag]" onClick={() => showCompactSurface("inspector")}>
               <IconInspect className="size-4" />
-              <span className="sr-only">inspector</span>
+              <span className="sr-only">Inspector</span>
               {inspectorCount > 0 && (
                 <span aria-hidden className="absolute right-1 top-1.5 min-w-3.5 rounded-full bg-copper-wash px-1 text-center font-mono text-xs leading-3.5 text-copper">
                   {inspectorCount > 99 ? "99+" : inspectorCount}

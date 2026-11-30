@@ -170,7 +170,7 @@ export function OpenExternalLink({ href, children }: { href: string; children: R
         <a
           role="link"
           tabIndex={0}
-          title={`lives on ${machine}: this loopback address only resolves there, not on this computer`}
+          title={`Lives on ${machine}: this loopback address only resolves there, not on this computer`}
           onClick={() => setExplained(true)}
           onContextMenu={openMenu}
           onKeyDown={(e) => {
@@ -778,7 +778,7 @@ const CodeBlock = memo(function CodeBlock({
         <div
           className="md-diagram"
           role="img"
-          aria-label="mermaid diagram"
+          aria-label="Mermaid diagram"
           dangerouslySetInnerHTML={{ __html: svg }}
         />
       ) : (
@@ -791,9 +791,9 @@ const CodeBlock = memo(function CodeBlock({
             // keeps it one line; the title carries the full detail.
             <p
               className="flex items-baseline gap-1.5 border-b border-line-soft px-2 py-0.5 text-xs leading-snug text-copper"
-              title={`diagram failed to render — ${diagramError}`}
+              title={`Diagram failed to render — ${diagramError}`}
             >
-              <strong className="shrink-0">diagram failed to render</strong>
+              <strong className="shrink-0">Diagram failed to render</strong>
               <span className="min-w-0 truncate font-mono">
                 {diagramError.replace(/\s+/g, " ").trim()}
               </span>
@@ -834,7 +834,7 @@ function HtmlPlanBlock({ text }: { text: string }) {
         }}
       />
       <div className={cn("p-1.5", showSource && "hidden")}>
-        <PlanDocument html={text} title="html plan" className="h-[28rem]" />
+        <PlanDocument html={text} title="Html plan" className="h-[28rem]" />
       </div>
       {showSource && <CodePre text={text} tokens={tokens} />}
     </div>

@@ -608,7 +608,7 @@ describe("ProjectSettings", () => {
     await renderDialog();
 
     await act(async () => {
-      switchFor("disable native-one").click();
+      switchFor("Disable native-one").click();
     });
     expect(backendMock.setMcpServerEnabled).toHaveBeenCalledWith({
       projectCwd: PROJECT,

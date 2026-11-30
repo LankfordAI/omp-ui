@@ -32,7 +32,7 @@ export function BrowserPaneClearDialog() {
         title="Browser pane data cleared"
         tone="signal"
         onClose={close}
-        actions={<Button size="sm" onClick={close}>close dialog</Button>}
+        actions={<Button size="sm" onClick={close}>Close dialog</Button>}
       >
         <p className="text-xs text-ink-mid">Browser pane data cleared</p>
       </ConfirmDialog>

@@ -525,7 +525,7 @@ describe("FinishWorktreeDialog", () => {
     await openDialog();
 
     expect(document.body.textContent).toContain(
-      "uncommitted changes in the checkout — commit them, or discard them, before returning",
+      "Uncommitted changes in the checkout — commit them, or discard them, before returning",
     );
     expect(returnCheckbox().disabled).toBe(true);
     // Returning would fail in main, so the primary drops it: merge only.
@@ -542,11 +542,11 @@ describe("FinishWorktreeDialog", () => {
 
     // The refusal explanation, and the exact files git would overwrite.
     expect(document.body.textContent).toContain(
-      "the project checkout has uncommitted changes to files this merge would overwrite — commit or stash them in the project checkout first",
+      "The project checkout has uncommitted changes to files this merge would overwrite — commit or stash them in the project checkout first",
     );
     expect(document.body.textContent).toContain("packages/desktop/src/renderer/src/App.tsx");
     // The preview no longer claims the doomed merge is safe.
-    expect(document.body.textContent).not.toContain("no conflicts predicted");
+    expect(document.body.textContent).not.toContain("No conflicts predicted");
 
     const merge = mergeRadio();
     expect(merge.disabled).toBe(true);
@@ -608,10 +608,10 @@ describe("FinishWorktreeDialog", () => {
     await openDialog();
 
     expect(document.body.textContent).toContain(
-      "the project checkout's working tree could not be read — the merge may still stop there; commit or stash local edits to be sure",
+      "The project checkout's working tree could not be read — the merge may still stop there; commit or stash local edits to be sure",
     );
     // Unknown must never sign the doomed-merge claim.
-    expect(document.body.textContent).not.toContain("no conflicts predicted");
+    expect(document.body.textContent).not.toContain("No conflicts predicted");
     // It warns without blocking: refusing every merge over an unreadable tree
     // would deny valid ones, and git's own guard stays the authority.
     expect(outcomeRadios()[0]!.disabled).toBe(false);
@@ -624,7 +624,7 @@ describe("FinishWorktreeDialog", () => {
     );
     await openDialog();
 
-    expect(document.body.textContent).toContain("no conflicts predicted");
+    expect(document.body.textContent).toContain("No conflicts predicted");
     expect(outcomeRadios()[0]!.disabled).toBe(false);
     expect(primaryButton().disabled).toBe(false);
   });
@@ -701,7 +701,7 @@ describe("FinishWorktreeDialog", () => {
     backendMock.getMergeBackStatus.mockResolvedValue(statusFixture({ worktreeDirty: true }));
     const statusReads = backendMock.getMergeBackStatus.mock.calls.length;
 
-    act(() => buttonByText("restore")!.click());
+    act(() => buttonByText("Restore")!.click());
     await act(async () => {
       await flushMicrotasks();
     });
@@ -725,9 +725,9 @@ describe("FinishWorktreeDialog", () => {
       await flushMicrotasks();
     });
 
-    const restore = buttonByText("restore")!;
+    const restore = buttonByText("Restore")!;
     expect(restore.disabled).toBe(true);
-    expect(restore.dataset.tip).toBe("this session is mid-turn — pause it before restoring");
+    expect(restore.dataset.tip).toBe("This session is mid-turn — pause it before restoring");
     expect(backendMock.applyDiscardedChange).not.toHaveBeenCalled();
   });
 
@@ -1108,7 +1108,7 @@ describe("FinishWorktreeDialog", () => {
 
         expect(resolutionButton()).toBeUndefined();
         expect(document.body.textContent).toContain(
-          "the project checkout has uncommitted changes to files this merge would overwrite",
+          "The project checkout has uncommitted changes to files this merge would overwrite",
         );
         expect(mergeRadio().disabled).toBe(true);
         expect(backendMock.mergeWorktreeBranch).not.toHaveBeenCalled();
@@ -1202,7 +1202,7 @@ describe("FinishWorktreeDialog", () => {
       expect(backendMock.settleSession).not.toHaveBeenCalled();
       // The row is inert: the finish already ran, so the footer offers only
       // dismissal, never a second merge.
-      expect(doneButton().textContent).toBe("done");
+      expect(doneButton().textContent).toBe("Done");
     });
 
     it("closes an already-merged return with no done row to push from", async () => {
@@ -1275,7 +1275,7 @@ describe("FinishWorktreeDialog", () => {
       expect(document.body.textContent).toContain("pushed 2 commits to origin/main");
       // The destination is the repo's own default branch: a pull request would
       // compare main against itself.
-      expect(buttonByText("open pull request")).toBeUndefined();
+      expect(buttonByText("Open pull request")).toBeUndefined();
     });
 
     it("opens the host's pull request for a pushed destination that is not the default branch", async () => {
@@ -1310,7 +1310,7 @@ describe("FinishWorktreeDialog", () => {
       expect(backendMock.pushBranch).toHaveBeenCalledWith("/p", "feature/x");
       expect(document.body.textContent).toContain("pushed 2 commits to origin/feature/x");
 
-      act(() => buttonByText("open pull request")!.click());
+      act(() => buttonByText("Open pull request")!.click());
       await act(async () => {
         await flushMicrotasks();
       });
@@ -1321,7 +1321,7 @@ describe("FinishWorktreeDialog", () => {
         "noopener,noreferrer",
       );
       // The handoff is evidenced: the button is replaced by a quiet line.
-      expect(buttonByText("open pull request")).toBeUndefined();
+      expect(buttonByText("Open pull request")).toBeUndefined();
       expect(document.body.textContent).toContain(
         "compare page for feature/x opened in your browser",
       );
@@ -1349,19 +1349,19 @@ describe("FinishWorktreeDialog", () => {
 
       // First attempt: a transport failure says so in place, button survives.
       backendMock.pullRequestUrl.mockRejectedValueOnce(new Error("transport"));
-      act(() => buttonByText("open pull request")!.click());
+      act(() => buttonByText("Open pull request")!.click());
       await act(async () => {
         await flushMicrotasks();
       });
       expect(document.body.textContent).toContain(
-        "cannot build a pull-request URL for this remote",
+        "Cannot build a pull-request URL for this remote",
       );
-      expect(buttonByText("open pull request")).toBeDefined();
+      expect(buttonByText("Open pull request")).toBeDefined();
 
       // Retry succeeds: the confirmation line replaces the button and the
       // stale failure line is gone — never two contradictory lines.
       opened.mockReturnValue({} as Window);
-      act(() => buttonByText("open pull request")!.click());
+      act(() => buttonByText("Open pull request")!.click());
       await act(async () => {
         await flushMicrotasks();
       });
@@ -1369,9 +1369,9 @@ describe("FinishWorktreeDialog", () => {
         "compare page for feature/x opened in your browser",
       );
       expect(document.body.textContent).not.toContain(
-        "cannot build a pull-request URL for this remote",
+        "Cannot build a pull-request URL for this remote",
       );
-      expect(buttonByText("open pull request")).toBeUndefined();
+      expect(buttonByText("Open pull request")).toBeUndefined();
       opened.mockRestore();
     });
 
@@ -1395,13 +1395,13 @@ describe("FinishWorktreeDialog", () => {
         await flushMicrotasks();
       });
 
-      act(() => buttonByText("open pull request")!.click());
+      act(() => buttonByText("Open pull request")!.click());
       await act(async () => {
         await flushMicrotasks();
       });
 
       expect(document.body.textContent).toContain(
-        "cannot build a pull-request URL for this remote",
+        "Cannot build a pull-request URL for this remote",
       );
       expect(opened).not.toHaveBeenCalled();
       opened.mockRestore();
@@ -1458,7 +1458,7 @@ describe("FinishWorktreeDialog", () => {
         "origin/main has commits this branch lacks — pull first, then push",
       );
       expect(document.body.textContent).toContain("! [rejected] main -> main (fetch first)");
-      expect(buttonByText("open pull request")).toBeUndefined();
+      expect(buttonByText("Open pull request")).toBeUndefined();
     });
 
     it("pushes nothing when the done row is dismissed", async () => {
@@ -1492,7 +1492,7 @@ describe("FinishWorktreeDialog", () => {
       expect(backendMock.pushBranch).not.toHaveBeenCalled();
 
       // Cancel leaves the branch unshared and the row back where it was.
-      act(() => buttonByText("cancel")!.click());
+      act(() => buttonByText("Cancel")!.click());
       expect(backendMock.pushBranch).not.toHaveBeenCalled();
       expect(pushRow()).toBeDefined();
 
@@ -1981,7 +1981,7 @@ describe("FinishWorktreeDialog", () => {
     expect(document.body.textContent).toContain(`kept branch ${BRANCH}`);
     // Closing a kept finish leaves the session live (never calls settleSession).
     const doneBtn = [...document.body.querySelectorAll<HTMLButtonElement>("footer button")].find(
-      (b) => b.textContent?.trim() === "done",
+      (b) => b.textContent?.trim() === "Done",
     )!;
     act(() => doneBtn.click());
     expect(backendMock.settleSession).not.toHaveBeenCalled();

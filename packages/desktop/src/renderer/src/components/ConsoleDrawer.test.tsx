@@ -112,7 +112,7 @@ function renderDrawer(): void {
   act(() => root!.render(<ConsoleDrawer tabId={mocks.TAB} />));
 }
 
-const clearButton = () => document.querySelector<HTMLButtonElement>('button[data-tip="clear the terminal"]');
+const clearButton = () => document.querySelector<HTMLButtonElement>('button[data-tip="Clear the terminal"]');
 
 beforeEach(() => {
   mocks.consoleOpen = true;

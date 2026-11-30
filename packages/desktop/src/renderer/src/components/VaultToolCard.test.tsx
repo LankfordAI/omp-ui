@@ -190,7 +190,7 @@ describe("VaultToolCard", () => {
     const text = host.textContent ?? "";
 
     expect(text).toContain("Pending Note");
-    expect(text).toContain("running");
+    expect(text).toContain("Running");
     expect(text).not.toContain("Open in Obsidian");
     expect(openButton(host)).toBeUndefined();
   });

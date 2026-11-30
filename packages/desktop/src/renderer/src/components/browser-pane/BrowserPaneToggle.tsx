@@ -17,7 +17,7 @@ export function BrowserPaneToggle({ tabId, className }: { tabId: string; classNa
   const toggleBrowserPane = useStore((s) => s.toggleBrowserPane);
   return (
     <IconButton
-      label={open ? "close browser pane" : "open browser pane"}
+      label={open ? "Close browser pane" : "Open browser pane"}
       pressed={open}
       className={className}
       onClick={() => toggleBrowserPane(tabId)}

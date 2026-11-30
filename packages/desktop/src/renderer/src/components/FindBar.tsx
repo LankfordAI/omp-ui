@@ -103,19 +103,19 @@ export function FindBar({ query, onQueryChange, matchIndex, matchCount, onPrev, 
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="search"
-          aria-label="search"
+          placeholder="Search"
+          aria-label="Search"
           spellCheck={false}
           className="find-bar-input min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink-faint"
         />
         {readout !== null && <span className="shrink-0 font-mono text-ink-dim tabular-nums">{readout}</span>}
-        <IconButton label="previous match" onClick={onPrev}>
+        <IconButton label="Previous match" onClick={onPrev}>
           <IconUp />
         </IconButton>
-        <IconButton label="next match" onClick={onNext}>
+        <IconButton label="Next match" onClick={onNext}>
           <IconDown />
         </IconButton>
-        <IconButton label="close find" onClick={onClose}>
+        <IconButton label="Close find" onClick={onClose}>
           <IconClose className="size-3.5" />
         </IconButton>
       </div>

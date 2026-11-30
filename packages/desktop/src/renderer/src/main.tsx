@@ -28,7 +28,7 @@ function AppCrash({ error }: { error: Error }) {
         onClick={() => window.location.reload()}
         className="rounded border border-line-strong bg-overlay px-3 py-1 text-sm text-ink transition-colors hover:bg-hover"
       >
-        reload
+        Reload
       </button>
     </div>
   );

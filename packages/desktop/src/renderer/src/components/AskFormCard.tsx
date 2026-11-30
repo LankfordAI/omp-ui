@@ -181,7 +181,7 @@ export function AskFormCard({
         <p className="rounded-md border border-line p-3 text-xs text-ink-dim">No choices are available for this request.</p>
         <div className="flex justify-end pt-2">
           <Button variant="outline" size="xs" onClick={dismiss}>
-            cancel
+            Cancel
           </Button>
         </div>
       </div>
@@ -209,7 +209,7 @@ export function AskFormCard({
                 <button
                   type="button"
                   onClick={() => dispatch({ type: "open", id: question.id })}
-                  aria-label={`edit your answer to: ${question.question}`}
+                  aria-label={`Edit your answer to: ${question.question}`}
                   className="flex w-full items-baseline gap-2 rounded-lg border border-line px-2.5 py-1.5 text-left transition-colors hover:bg-hover"
                 >
                   <span className="min-w-0 flex-1 truncate text-xs text-ink-mid">{question.question}</span>
@@ -292,7 +292,7 @@ export function AskFormCard({
                   })}
                   <input
                     value={answer?.customInput ?? ""}
-                    aria-label={`your own answer to: ${question.question}`}
+                    aria-label={`Your own answer to: ${question.question}`}
                     placeholder="Other — type your own…"
                     onChange={(e) => dispatch({ type: "custom", id: question.id, value: e.target.value })}
                     onKeyDown={(e) => {
@@ -319,10 +319,10 @@ export function AskFormCard({
         <span className="text-xs text-ink-faint">Tab moves between questions · Enter answers and moves on · Esc dismisses</span>
         <span className="flex items-center gap-2">
           <Button variant="ghost" size="xs" onClick={dismiss}>
-            cancel
+            Cancel
           </Button>
-          <Button type="submit" variant="solid" tone="signal" size="xs" title="send the answers you chose">
-            submit
+          <Button type="submit" variant="solid" tone="signal" size="xs" title="Send the answers you chose">
+            Submit
           </Button>
         </span>
       </div>

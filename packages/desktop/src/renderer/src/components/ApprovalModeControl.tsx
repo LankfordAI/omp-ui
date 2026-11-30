@@ -81,7 +81,7 @@ export function ApprovalModeControl({
   return (
     <Capsule
       tone="copper"
-      title={`approval mode pinned to ${mode} · change it under session modes`}
+      title={`Approval mode pinned to ${mode} · change it under session modes`}
       className={cn("h-6", className)}
     >
       <span className="px-1.5 font-mono text-xs">{mode}</span>
@@ -140,7 +140,7 @@ function ApprovalSheet({
       </div>
       <div
         role="group"
-        aria-label="approval mode"
+        aria-label="Approval mode"
         className="mt-1 flex items-center gap-0.5 rounded-md border border-line bg-void p-0.5"
       >
         {[null, ...APPROVAL_MODES].map((choice) => {

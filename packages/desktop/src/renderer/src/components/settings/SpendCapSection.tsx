@@ -182,7 +182,7 @@ export function SpendCapSection({
             onCommit={(raw) => commitValue(entry, child, raw)}
           />
           <Button size="xs" disabled={disabled || !clearable} onClick={() => clearValue(entry, child)}>
-            clear
+            Clear
           </Button>
         </span>
       </div>
@@ -196,7 +196,7 @@ export function SpendCapSection({
         <span
           className="ml-auto flex items-center gap-1"
           role="group"
-          aria-label="edit scope"
+          aria-label="Edit scope"
         >
           {(["global", "project"] as const).map((choice) => (
             <button

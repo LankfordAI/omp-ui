@@ -258,7 +258,7 @@ describe("LiveVoiceStrip replay controls (issue #810)", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    const play = el.querySelector<HTMLButtonElement>('button[aria-label="play recording"]');
+    const play = el.querySelector<HTMLButtonElement>('button[aria-label="Play recording"]');
     expect(play).not.toBeNull();
     expect(play?.disabled).toBe(false);
     act(() => play!.click());
@@ -287,7 +287,7 @@ describe("LiveVoiceStrip replay controls (issue #810)", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    const pause = el.querySelector<HTMLButtonElement>('button[aria-label="pause recording"]');
+    const pause = el.querySelector<HTMLButtonElement>('button[aria-label="Pause recording"]');
     expect(pause).not.toBeNull();
     act(() => pause!.click());
     expect(pauseLiveReplay).toHaveBeenCalled();
@@ -319,7 +319,7 @@ describe("LiveVoiceStrip replay controls (issue #810)", () => {
       await Promise.resolve();
     });
     const busy = el.querySelector<HTMLButtonElement>(
-      'button[aria-label="live voice is speaking — replay waits"]',
+      'button[aria-label="Live voice is speaking — replay waits"]',
     );
     expect(busy).not.toBeNull();
     expect(busy?.disabled).toBe(true);
@@ -343,7 +343,7 @@ describe("LiveVoiceStrip replay controls (issue #810)", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    const play = el.querySelector<HTMLButtonElement>('button[aria-label="play recording"]');
+    const play = el.querySelector<HTMLButtonElement>('button[aria-label="Play recording"]');
     expect(play).not.toBeNull();
     expect(play?.disabled).toBe(false);
     act(() => play!.click());
@@ -430,7 +430,7 @@ describe("LiveVoiceStrip persisted history (issue #817)", () => {
     seed(snapshot([], { connectionId: B }));
     const el = render();
     await settle();
-    const play = el.querySelector<HTMLButtonElement>('button[aria-label="play recording"]');
+    const play = el.querySelector<HTMLButtonElement>('button[aria-label="Play recording"]');
     expect(play).not.toBeNull();
     act(() => play!.click());
     expect(playLiveRecording).toHaveBeenCalledWith(TAB, {

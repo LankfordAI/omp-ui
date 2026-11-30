@@ -650,13 +650,13 @@ export function CommandPalette() {
       <div className="flex items-center gap-1.5 border-t border-line px-3.5 py-2 text-sm text-ink-faint">
         <Kbd>{formatHotkey("arrowup")}</Kbd>
         <Kbd>{formatHotkey("arrowdown")}</Kbd>
-        <span className="mr-1.5">navigate</span>
+        <span className="mr-1.5">Navigate</span>
         <Kbd>{formatHotkey("enter")}</Kbd>
-        <span className="mr-1.5">run</span>
+        <span className="mr-1.5">Run</span>
         <Kbd>Ctrl+N</Kbd>
         <span>/</span>
         <Kbd>Ctrl+P</Kbd>
-        <span>also move</span>
+        <span>Also move</span>
       </div>
     </Modal>
   );

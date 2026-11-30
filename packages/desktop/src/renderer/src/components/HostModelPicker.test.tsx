@@ -106,11 +106,11 @@ describe("HostModelPicker dialog", () => {
     expect(document.body.textContent).toContain("@ Gaterati");
     expect(document.body.textContent).toContain("switches the advisor role");
     expect(document.body.textContent).toContain("recent");
-    expect(document.body.textContent).toContain("over context");
+    expect(document.body.textContent).toContain("Over context");
     // The count admits the host holds more rows than it sent.
     expect(document.body.textContent).toContain("3/41");
     // Only the `current` row carries the in-use dot.
-    expect(document.body.querySelectorAll('[title="this session runs it"]')).toHaveLength(1);
+    expect(document.body.querySelectorAll('[title="This session runs it"]')).toHaveLength(1);
   });
 
   it("typing re-queries the host instead of filtering locally", () => {
@@ -163,7 +163,7 @@ describe("HostModelPickerRow", () => {
     useStore.setState({ openHostModelPicker });
     setTab();
     mount(<HostModelPickerRow tabId={TAB} instanceId={INSTANCE} />);
-    click(byText("host model picker")[0]);
+    click(byText("Host model picker")[0]);
     expect(openHostModelPicker).toHaveBeenCalledWith(TAB);
   });
 
@@ -176,7 +176,7 @@ describe("HostModelPickerRow", () => {
   it("stays visible but disabled with the upgrade hint once a verb refused", () => {
     setTab({ capabilities: withVersion("19.0.1"), hostControlsUnsupported: true });
     mount(<HostModelPickerRow tabId={TAB} instanceId={INSTANCE} />);
-    const button = byText("host model picker")[0];
+    const button = byText("Host model picker")[0];
     expect(button.disabled).toBe(true);
     expect(button.dataset.tip).toContain("update omp to 19.1.0");
   });

@@ -75,11 +75,11 @@ export function PredictionPickList({
     <PaletteList
       data-prediction-picklist
       role="listbox"
-      aria-label="predicted next messages"
+      aria-label="Predicted next messages"
       className={cn(shell, "max-h-[min(14rem,calc(var(--app-viewport-height,100dvh)*0.35))] py-1")}
     >
       <div className="flex items-baseline gap-2 px-3 pb-1 pt-0.5">
-        <span className="text-xs text-ink-dim">predicted next messages</span>
+        <span className="text-xs text-ink-dim">Predicted next messages</span>
         <span className="ml-auto text-xs text-ink-faint">↑↓ move · enter/tab swaps in · esc closes</span>
       </div>
       {choices.map((choice, i) => (

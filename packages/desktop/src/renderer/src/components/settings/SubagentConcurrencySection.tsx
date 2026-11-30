@@ -123,7 +123,7 @@ export function SubagentConcurrencySection({
         <span
           className="ml-auto flex items-center gap-1"
           role="group"
-          aria-label="edit scope"
+          aria-label="Edit scope"
         >
           {(["global", "project"] as const).map((choice) => (
             <button
@@ -182,7 +182,7 @@ export function SubagentConcurrencySection({
             disabled={pendingWrite || !projectEditable || projectRead?.layer.shape !== "value"}
             onClick={() => writeProject(null)}
           >
-            clear
+            Clear
           </Button>
         )}
       </div>

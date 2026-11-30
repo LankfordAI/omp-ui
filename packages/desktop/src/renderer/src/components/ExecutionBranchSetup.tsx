@@ -287,7 +287,7 @@ export function ExecutionBranchSetup({
               id="plan-new-branch"
               value={branch.newName}
               placeholder="new-branch-name"
-              aria-label="new branch name"
+              aria-label="New branch name"
               onChange={(e) => branch.onNewNameChange(e.target.value)}
               className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
             />
@@ -299,8 +299,8 @@ export function ExecutionBranchSetup({
           <div>
             <input
               value={branch.branchFilter}
-              placeholder="filter branches…"
-              aria-label="filter branches"
+              placeholder="Filter branches…"
+              aria-label="Filter branches"
               onChange={(e) => branch.onBranchFilterChange(e.target.value)}
               className="w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
             />
@@ -322,7 +322,7 @@ export function ExecutionBranchSetup({
                   >
                     <span className={cn("size-1 rounded-full", b === branch.existingName ? "bg-ink-mid" : "bg-line-strong")} />
                     <span className="truncate">{b}</span>
-                    {b === branch.currentBranch && <span className="ml-auto font-sans text-xs text-ink-faint">current</span>}
+                    {b === branch.currentBranch && <span className="ml-auto font-sans text-xs text-ink-faint">Current</span>}
                   </button>
                 ))}
             </div>
@@ -342,7 +342,7 @@ export function ExecutionBranchSetup({
               {branch.branchChoice === "new" ? "create & switch anyway" : "switch anyway"}
             </Button>
             <Button size="xs" variant="ghost" onClick={branch.dismissConfirm}>
-              cancel
+              Cancel
             </Button>
           </div>
         </div>

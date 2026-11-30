@@ -408,10 +408,10 @@ export const TerminalTab = memo(function TerminalTab({ tabId, active }: { tabId:
               variant="outline"
               tone="neutral"
               className="bg-surface/90 backdrop-glass max-[899px]:h-11 max-[899px]:px-3"
-              title="host a live Collab room from this terminal session"
+              title="Host a live Collab room from this terminal session"
               onClick={() => shareLive(tabId)}
             >
-              share live
+              Share live
             </Button>
           )
         )}
@@ -435,7 +435,7 @@ export const TerminalTab = memo(function TerminalTab({ tabId, active }: { tabId:
               strokeLinejoin="round"
             />
           </svg>
-          attach files
+          Attach files
         </Button>
       </span>
       <input
@@ -462,7 +462,7 @@ export const TerminalTab = memo(function TerminalTab({ tabId, active }: { tabId:
             {note.text}
           </span>
           <IconButton
-            label="dismiss"
+            label="Dismiss"
             tone={note.bad ? "rose" : "signal"}
             onClick={() => setNote(null)}
           >
@@ -479,16 +479,16 @@ export const TerminalTab = memo(function TerminalTab({ tabId, active }: { tabId:
             </span>
           </p>
           <Button tone="signal" variant="outline" onClick={() => void resumeDead(tabId)}>
-            resume session
+            Resume session
           </Button>
           {canRestore && (
             <Button
               tone="signal"
               variant="solid"
-              title="continue the interrupted turn and its subagents, not just the transcript"
+              title="Continue the interrupted turn and its subagents, not just the transcript"
               onClick={() => void resumeDead(tabId, { restore: true })}
             >
-              restore session
+              Restore session
             </Button>
           )}
         </div>

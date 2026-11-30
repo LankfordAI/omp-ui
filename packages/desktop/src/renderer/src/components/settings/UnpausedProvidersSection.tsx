@@ -78,7 +78,7 @@ export function UnpausedProvidersSection({
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-semibold text-ink">{spec.label}</span>
-                    {on && <Chip tone="copper">unpaused</Chip>}
+                    {on && <Chip tone="copper">Unpaused</Chip>}
                   </div>
                   <p className="mt-0.5 text-sm leading-relaxed text-ink-faint">{spec.risk}</p>
                 </div>
@@ -90,7 +90,7 @@ export function UnpausedProvidersSection({
                     disabled={pendingWrite}
                     onClick={() => write(globalList.filter((id) => id !== spec.id))}
                   >
-                    pause again
+                    Pause again
                   </Button>
                 ) : accepting === spec.id ? (
                   <Button
@@ -99,7 +99,7 @@ export function UnpausedProvidersSection({
                     disabled={pendingWrite}
                     onClick={() => write([...globalList, spec.id])}
                   >
-                    accept the risk and enable
+                    Accept the risk and enable
                   </Button>
                 ) : (
                   <Button
@@ -108,7 +108,7 @@ export function UnpausedProvidersSection({
                     disabled={pendingWrite}
                     onClick={() => setAccepting(spec.id)}
                   >
-                    enable…
+                    Enable…
                   </Button>
                 )}
               </div>
@@ -128,7 +128,7 @@ export function UnpausedProvidersSection({
               disabled={pendingWrite}
               onClick={() => write(globalList.filter((stored) => stored !== id))}
             >
-              pause again
+              Pause again
             </Button>
           </div>
         ))}

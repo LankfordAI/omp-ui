@@ -154,7 +154,7 @@ function MaintenanceChip({ record }: { record: FleetMaintenanceRecord }) {
   return (
     <span data-maintenance="revoked">
       <Chip tone="neutral" title="Full control was lost on this machine before the update committed, so nothing was replaced.">
-        revoked
+        Revoked
       </Chip>
     </span>
   );
@@ -185,7 +185,7 @@ function MachineRow({
         <span className="truncate text-xs text-ink">{name}</span>
         {report !== null && <Chip mono>{`omp-ui ${report.version}`}</Chip>}
         {report !== null && report.packageFormat === "container" && (
-          <Chip title="Running in a container image; update by pulling and redeploying the image.">container</Chip>
+          <Chip title="Running in a container image; update by pulling and redeploying the image.">Container</Chip>
         )}
         {/* ADR-0066: what each member runs, so skew is visible before dispatching to it. */}
         {report !== null && (report.ompVersion !== null || report.ompPath === null) && (
@@ -197,13 +197,13 @@ function MachineRow({
         )}
         {report !== null && report.ompBelowMinimum && (
           <Chip tone="rose" title="This omp is older than the minimum omp-ui requires; update it before sending work here.">
-            below the floor
+            Below the floor
           </Chip>
         )}
         {report !== null &&
           (report.appUpdateStaged ? (
             <Chip title={`An omp-ui update is staged on ${name}; it installs the next time that app quits.`}>
-              update staged
+              Update staged
             </Chip>
           ) : (
             fleetAppUpdateAvailable(report.version, report.appLatestVersion) && (
@@ -582,7 +582,8 @@ function DispatchGroup({ batchId, rows }: { batchId: string | null; rows: FleetR
           <span className="min-w-0 flex-1 truncate font-medium text-ink">{rows[0]!.summary.title}</span>
           {[...counts].map(([state, count]) => (
             <span key={state} className={SESSION_FACE[state].textClass}>
-              {`${count} ${SESSION_FACE[state].label}`}
+              {/* Mid-phrase after the count: the state word reads lowercase. */}
+              {`${count} ${SESSION_FACE[state].label.toLowerCase()}`}
             </span>
           ))}
         </div>
@@ -726,13 +727,13 @@ export function Fleet() {
       <header className="sticky top-0 z-10 flex h-9 items-center gap-2 border-b border-line chrome-void px-3">
         <Label>fleet</Label>
         <span className="flex-1" />
-        <IconButton label="refresh machines" disabled={loading} onClick={() => void refreshFleet()}>
+        <IconButton label="Refresh machines" disabled={loading} onClick={() => void refreshFleet()}>
           <IconRefresh />
         </IconButton>
         <Button tone="signal" variant="solid" size="xs" onClick={() => openNewSessionDialog({ where: "fleet" })}>
           Dispatch
         </Button>
-        <IconButton label="close the Fleet view" onClick={closeFleet}>
+        <IconButton label="Close the Fleet view" onClick={closeFleet}>
           <IconClose />
         </IconButton>
       </header>

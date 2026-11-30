@@ -54,15 +54,15 @@ export function ConsoleDrawer({ tabId }: { tabId: string }) {
             <Button
               size="xs"
               variant="ghost"
-              title="clear the terminal"
+              title="Clear the terminal"
               // `cls` is accepted by cmd and PowerShell alike (it is a built-in
               // Clear-Host alias there), while `clear` is the Unix spelling —
               // sending the wrong one makes the shell reject it (issue #166).
               onClick={() => backend.shellWrite(tabId, IS_WINDOWS ? "cls\n" : "clear\n")}
             >
-              clear
+              Clear
             </Button>
-            <IconButton label="close console (mod+j)" onClick={() => toggleConsole(tabId)}>
+            <IconButton label="Close console (mod+j)" onClick={() => toggleConsole(tabId)}>
               <IconClose className="size-3" />
             </IconButton>
           </div>

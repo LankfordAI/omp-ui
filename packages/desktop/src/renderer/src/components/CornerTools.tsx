@@ -323,7 +323,7 @@ export function CornerTools() {
         createPortal(
           <Menu
             ref={panelRef}
-            label={`tools for ${face.name}`}
+            label={`Tools for ${face.name}`}
             // A hover-opened card must not steal focus; a click pins it and focuses.
             autoFocus={pinned}
             className="fixed z-40"

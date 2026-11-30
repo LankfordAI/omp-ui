@@ -83,17 +83,17 @@ describe("UnpausedProvidersSection (issue #1206)", () => {
     const commit = vi.fn();
     const host = mount(unpausedEntry([]), commit);
     expect(host.textContent).toContain(PAUSED.risk);
-    await click(button("enable…"));
+    await click(button("Enable…"));
     // The first click arms the acceptance; nothing is written yet.
     expect(commit).not.toHaveBeenCalled();
-    await click(button("accept the risk and enable"));
+    await click(button("Accept the risk and enable"));
     expect(commit).toHaveBeenCalledWith(UNPAUSED_PROVIDERS_KEY, [PAUSED.id]);
   });
 
   it("pauses an unpaused provider again with the id removed from the Global list", async () => {
     const commit = vi.fn();
     mount(unpausedEntry([PAUSED.id]), commit);
-    await click(button("pause again"));
+    await click(button("Pause again"));
     expect(commit).toHaveBeenCalledWith(UNPAUSED_PROVIDERS_KEY, []);
   });
 
@@ -102,8 +102,8 @@ describe("UnpausedProvidersSection (issue #1206)", () => {
     const host = mount(unpausedEntry(["other"], [], "project"), commit);
     expect(host.textContent).toContain("omp disregards");
     expect(host.textContent).toContain("other");
-    await click(button("enable…"));
-    await click(button("accept the risk and enable"));
+    await click(button("Enable…"));
+    await click(button("Accept the risk and enable"));
     // The write merges against globalValue ([]), never the disregarded project list.
     expect(commit).toHaveBeenCalledWith(UNPAUSED_PROVIDERS_KEY, [PAUSED.id]);
   });
@@ -119,13 +119,13 @@ describe("UnpausedProvidersSection (issue #1206)", () => {
     expect(row).toBeDefined();
     expect(
       [...row!.querySelectorAll<HTMLButtonElement>("button")].map((b) => b.textContent),
-    ).toEqual(["pause again"]);
-    await click(button("pause again"));
+    ).toEqual(["Pause again"]);
+    await click(button("Pause again"));
     expect(commit).toHaveBeenCalledWith(UNPAUSED_PROVIDERS_KEY, []);
   });
 
   it("disables every control while its write is pending", () => {
     mount(unpausedEntry([PAUSED.id]), vi.fn(), UNPAUSED_PROVIDERS_KEY);
-    expect(button("pause again").disabled).toBe(true);
+    expect(button("Pause again").disabled).toBe(true);
   });
 });

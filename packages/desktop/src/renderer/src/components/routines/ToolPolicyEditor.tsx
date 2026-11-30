@@ -433,7 +433,7 @@ export function ToolPolicyEditor({
                           {allowedInGroup}/{tools.length}
                         </span>
                         {group.startsWith("mcp:") && staleServers.includes(label) && (
-                          <Chip tone="copper">last known</Chip>
+                          <Chip tone="copper">Last known</Chip>
                         )}
                       </button>
                     ) : (
@@ -443,7 +443,7 @@ export function ToolPolicyEditor({
                           {allowedInGroup}/{tools.length}
                         </span>
                         {group.startsWith("mcp:") && staleServers.includes(label) && (
-                          <Chip tone="copper">last known</Chip>
+                          <Chip tone="copper">Last known</Chip>
                         )}
                       </div>
                     )}

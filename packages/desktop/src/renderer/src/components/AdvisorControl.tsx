@@ -261,7 +261,7 @@ export function AdvisorControl({
                   type="button"
                   disabled={disabled}
                   aria-expanded={levelMenu}
-                  title={`advisor thinking level — click to pick (${efforts.join(", ")}) · restarts the session`}
+                  title={`Advisor thinking level — click to pick (${efforts.join(", ")}) · restarts the session`}
                   onClick={() => setLevelMenu((m) => !m)}
                   className={cn(
                     CAPSULE_SEGMENT,
@@ -286,9 +286,9 @@ export function AdvisorControl({
                         type="button"
                         onClick={() => setLevel("")}
                         className="rounded px-1.5 py-0.5 text-left text-xs text-ink-faint hover:bg-hover"
-                        title="return to omp's default thinking level for this model"
+                        title="Return to omp's default thinking level for this model"
                       >
-                        default —
+                        Default —
                       </button>
                     )}
                     {efforts.map((effort) => (
@@ -320,7 +320,7 @@ export function AdvisorControl({
             dev/test
           </span>
         )}
-        <Switch on={on} label="advisor" title={title} disabled={disabled} onChange={toggle} />
+        <Switch on={on} label="Advisor" title={title} disabled={disabled} onChange={toggle} />
       </span>
 
       {picking && !gated && (

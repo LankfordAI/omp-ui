@@ -53,7 +53,7 @@ function mount(entry: OmpSettingEntry, commit = vi.fn()): HTMLDivElement {
 
 function field(role: string): HTMLInputElement {
   const found = document.body.querySelector<HTMLInputElement>(
-    `input[aria-label="model role ${role}"]`,
+    `input[aria-label="Model role ${role}"]`,
   );
   if (found === null) throw new Error(`field not found: ${role}`);
   return found;

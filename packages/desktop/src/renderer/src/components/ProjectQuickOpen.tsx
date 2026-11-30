@@ -447,7 +447,7 @@ export function ProjectQuickOpen() {
           <IconSearch className="size-4 shrink-0 text-ink-dim" />
         ) : (
           <>
-            <IconButton label="back to projects" onClick={goRoot}>
+            <IconButton label="Back to projects" onClick={goRoot}>
               <Chevron open={false} className="rotate-180" />
             </IconButton>
             {/* Project pages wash the header chip with the project's identity
@@ -541,7 +541,7 @@ export function ProjectQuickOpen() {
                   {onRoot && emptyQuery && i < 9 && <Kbd>{formatHotkey(`mod+${i + 1}`)}</Kbd>}
                 </button>
                 {drillable && (
-                  <IconButton label={`actions for ${row.label}`} onClick={() => openPage(row)}>
+                  <IconButton label={`Actions for ${row.label}`} onClick={() => openPage(row)}>
                     <Chevron open={false} />
                   </IconButton>
                 )}
@@ -553,7 +553,7 @@ export function ProjectQuickOpen() {
 
       <div className="flex items-center gap-3 border-t border-line px-3.5 py-2 text-xs text-ink-faint">
         <span className="font-mono">{formatHotkey("arrowup")}{formatHotkey("arrowdown")}</span>
-        <span>navigate</span>
+        <span>Navigate</span>
         <span className="font-mono">{formatHotkey("enter")}</span>
         <span>Select</span>
         {onRoot && (

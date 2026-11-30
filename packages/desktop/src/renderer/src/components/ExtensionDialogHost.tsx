@@ -513,13 +513,13 @@ export function ExtensionDialogHost({
           />
         )}
         <div className="flex items-start gap-2">
-          <Dot tone="signal" pulse className="mt-1.5" title="the agent is waiting on this answer" />
+          <Dot tone="signal" pulse className="mt-1.5" title="The agent is waiting on this answer" />
           <h2 className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm leading-snug text-ink">
             {reviewEntry !== undefined ? reviewEntry.title : displayTitle}
           </h2>
-          {reviewEntry !== undefined && <Chip tone="signal">answered</Chip>}
+          {reviewEntry !== undefined && <Chip tone="signal">Answered</Chip>}
           {inMultiLoop && (plan.count ?? 0) + (picked?.length ?? 0) > 0 && (
-            <Chip tone="iris" mono title="answers picked so far — picking again removes one">
+            <Chip tone="iris" mono title="Answers picked so far — picking again removes one">
               {`${plan.count ?? picked?.length ?? 0} selected`}
             </Chip>
           )}
@@ -581,7 +581,7 @@ export function ExtensionDialogHost({
                 (o) => o.label === reviewEntry.answer[0] || o.value === reviewEntry.answer[0],
               ) && <p className="mt-2 text-xs text-ink-dim">{reviewEntry.answer[0]}</p>}
             <div className="flex items-center justify-between pt-2">
-              <span className="text-xs text-ink-faint">answers are final once sent · Esc back</span>
+              <span className="text-xs text-ink-faint">Answers are final once sent · Esc back</span>
               <Button variant="outline" size="xs" onClick={() => dispatch({ type: "review", page: null })}>
                 {`back to question ${series.current}`}
               </Button>
@@ -627,14 +627,14 @@ export function ExtensionDialogHost({
             {method === "confirm" && (
               <div className="flex justify-end gap-2">
                 <Button onClick={() => answerExtension(tabId, current, { confirmed: false })}>
-                  cancel
+                  Cancel
                 </Button>
                 <Button
                   variant="solid"
                   tone="signal"
                   onClick={() => answerExtension(tabId, current, { confirmed: true })}
                 >
-                  confirm
+                  Confirm
                 </Button>
               </div>
             )}
@@ -711,7 +711,7 @@ export function ExtensionDialogHost({
                   </span>
                   <span className="flex items-center gap-2">
                     <Button variant="ghost" size="xs" onClick={cancel}>
-                      cancel
+                      Cancel
                     </Button>
                     {plan.doneValue !== null && (
                       <Button
@@ -719,9 +719,9 @@ export function ExtensionDialogHost({
                         tone="signal"
                         size="xs"
                         onClick={finishMulti}
-                        title="finish selecting and send the answer"
+                        title="Finish selecting and send the answer"
                       >
-                        done selecting
+                        Done selecting
                       </Button>
                     )}
                   </span>
@@ -789,9 +789,9 @@ export function ExtensionDialogHost({
                       />
                     )}
                     <div className="flex justify-end gap-2">
-                      <Button onClick={cancel}>cancel</Button>
+                      <Button onClick={cancel}>Cancel</Button>
                       <Button type="submit" variant="solid" tone="signal">
-                        submit
+                        Submit
                       </Button>
                     </div>
                   </form>
@@ -801,7 +801,7 @@ export function ExtensionDialogHost({
                       Type your answer in the box below — Enter sends it.
                     </span>
                     <Button variant="ghost" size="xs" onClick={cancel}>
-                      cancel
+                      Cancel
                     </Button>
                   </div>
                 )}
@@ -847,7 +847,7 @@ function SeriesRail({
   }
   return (
     <div className="mb-2 flex items-center gap-2">
-      <ol className="flex items-center gap-1.5" aria-label="question series progress">
+      <ol className="flex items-center gap-1.5" aria-label="Question series progress">
         {Array.from({ length: state.total }, (_, i) => i + 1).map((page) => {
           const answered = isAnswered(state, page);
           const isCurrent = page === state.current;
@@ -858,7 +858,7 @@ function SeriesRail({
                 type="button"
                 disabled={!answered && !isCurrent}
                 aria-current={isCurrent ? "step" : undefined}
-                aria-label={`question ${page} of ${state.total}, ${isCurrent ? "current" : answered ? "answered" : "not answered"}` + (isViewing ? ", reviewing" : "")}
+                aria-label={`Question ${page} of ${state.total}, ${isCurrent ? "current" : answered ? "answered" : "not answered"}` + (isViewing ? ", reviewing" : "")}
                 onClick={() => (isCurrent ? onJumpToCurrent() : onReview(page))}
                 className={cn(
                   "grid place-items-center rounded-full transition-colors",

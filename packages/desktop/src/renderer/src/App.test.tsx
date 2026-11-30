@@ -223,7 +223,7 @@ describe("compact App shell", () => {
     const sessions = document.body.querySelector<HTMLButtonElement>('button .sr-only')?.parentElement as HTMLButtonElement;
     act(() => sessions.click());
     expect(useStore.getState().compactSurface).toBe("sessions");
-    const inspector = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("inspector"))!;
+    const inspector = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("Inspector"))!;
     act(() => inspector.click());
     expect(useStore.getState().compactSurface).toBe("inspector");
     act(() => useStore.setState({ activeTabId: "pty" }));
@@ -291,11 +291,11 @@ describe("compact App shell", () => {
     expect(title.tagName).toBe("SPAN");
     expect(title.closest("button")).toBeNull();
     const hamburger = controls[0]!;
-    expect(hamburger.querySelector(".sr-only")?.textContent).toBe("collapse sidebar");
+    expect(hamburger.querySelector(".sr-only")?.textContent).toBe("Collapse sidebar");
     act(() => hamburger.click());
     expect(useStore.getState().sidebarCollapsed).toBe(true);
     expect(useStore.getState().compactSurface).toBeNull();
-    expect(hamburger.querySelector(".sr-only")?.textContent).toBe("expand sidebar");
+    expect(hamburger.querySelector(".sr-only")?.textContent).toBe("Expand sidebar");
     act(() => hamburger.click());
     expect(useStore.getState().sidebarCollapsed).toBe(false);
   });
@@ -327,11 +327,11 @@ describe("desktop merged title bar (issues #59/#60)", () => {
   it("packs sidebar chrome and the session HUD into one flat strip", () => {
     renderApp();
     const header = document.body.querySelector("header")!;
-    expect(header.querySelector('button[aria-label="collapse sidebar"]')).not.toBeNull();
+    expect(header.querySelector('button[aria-label="Collapse sidebar"]')).not.toBeNull();
     // New session and Add project live in the sidebar header now (issue #919):
     // an expanded sidebar leaves the strip with neither.
     expect(header.querySelector('button[aria-label="add project"]')).toBeNull();
-    expect(header.querySelector('button[aria-label="new session — pick a project"]')).toBeNull();
+    expect(header.querySelector('button[aria-label="New session — pick a project"]')).toBeNull();
     // the rpc-ui HUD rides the same strip: its title menu
     expect(header.querySelector('[aria-haspopup="menu"]')).not.toBeNull();
     // no noise texture — the overlay can only paint a flat colour (#59); the
@@ -356,8 +356,8 @@ describe("desktop merged title bar (issues #59/#60)", () => {
     act(() => useStore.setState({ activeTabId: "pty" }));
     const header = document.body.querySelector("header")!;
     expect(header.querySelector('[aria-haspopup="menu"]')).toBeNull();
-    expect(header.querySelector('button[aria-label="collapse sidebar"]')).not.toBeNull();
-    act(() => (header.querySelector('button[aria-label="collapse sidebar"]') as HTMLButtonElement).click());
+    expect(header.querySelector('button[aria-label="Collapse sidebar"]')).not.toBeNull();
+    act(() => (header.querySelector('button[aria-label="Collapse sidebar"]') as HTMLButtonElement).click());
     expect(useStore.getState().sidebarCollapsed).toBe(true);
   });
 
@@ -365,7 +365,7 @@ describe("desktop merged title bar (issues #59/#60)", () => {
     useStore.setState({ tabs: [], activeTabId: null, state: projectState() });
     renderApp();
     const header = document.body.querySelector("header")!;
-    expect(header.querySelector('button[aria-label="collapse sidebar"]')).not.toBeNull();
+    expect(header.querySelector('button[aria-label="Collapse sidebar"]')).not.toBeNull();
   });
 });
 
@@ -427,13 +427,13 @@ describe("new-session entry points (issues #915/#919)", () => {
     renderApp();
     const header = document.body.querySelector("header")!;
     const newSession = (): HTMLButtonElement | null =>
-      header.querySelector<HTMLButtonElement>('button[aria-label="new session — pick a project"]');
+      header.querySelector<HTMLButtonElement>('button[aria-label="New session — pick a project"]');
     // Expanded: the sidebar header carries the one New session button.
     expect(newSession()).toBeNull();
 
     act(() => useStore.setState({ sidebarCollapsed: true }));
     // Collapsed: it sits right after the toggle and opens the overlay.
-    const toggle = header.querySelector<HTMLButtonElement>('button[aria-label="expand sidebar"]')!;
+    const toggle = header.querySelector<HTMLButtonElement>('button[aria-label="Expand sidebar"]')!;
     expect(toggle.nextElementSibling).toBe(newSession());
     act(() => newSession()!.click());
     expect(useStore.getState().projectQuickOpen).not.toBeNull();
@@ -749,8 +749,8 @@ describe("Routines desktop sidebar takeover & TitleBar (issue #1284)", () => {
 
     act(() => useStore.setState({ sidebarCollapsed: true }));
 
-    const newSessionLabel = "new session — pick a project";
-    const expandLabel = "expand sidebar";
+    const newSessionLabel = "New session — pick a project";
+    const expandLabel = "Expand sidebar";
     expect(document.body.querySelector(`button[aria-label="${newSessionLabel}"]`)).toBeNull();
     const expandBtn = document.body.querySelector<HTMLButtonElement>(`button[aria-label="${expandLabel}"]`);
     expect(expandBtn).not.toBeNull();

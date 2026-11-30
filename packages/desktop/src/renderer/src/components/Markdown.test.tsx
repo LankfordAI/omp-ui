@@ -152,7 +152,7 @@ describe("Markdown mermaid blocks (issue #361)", () => {
     // Issue #878: the silent fallback is gone — the parser's own message rides
     // the strip and the full detail sits in the title.
     const strip = Array.from(el.querySelectorAll("p")).find((p) =>
-      p.textContent?.includes("diagram failed to render"),
+      p.textContent?.includes("Diagram failed to render"),
     );
     expect(strip).toBeDefined();
     expect(strip!.textContent).toContain("Parse error on line 1");
@@ -240,7 +240,7 @@ describe("Markdown raw pre.mermaid blocks (issue #878)", () => {
     // No silent fallback: the source stays and the reason rides above it.
     expect(el.querySelector("pre")?.textContent).toContain("fail");
     const strip = Array.from(el.querySelectorAll("p")).find((p) =>
-      p.textContent?.includes("diagram failed to render"),
+      p.textContent?.includes("Diagram failed to render"),
     );
     expect(strip).toBeDefined();
     expect(strip!.textContent).toContain("Parse error on line 1");
@@ -674,7 +674,7 @@ describe("Markdown html plan documents", () => {
   const PLAN =
     "<!doctype html>\n<html><head><title>p</title></head><body><h1>Pasted</h1><p>plan-body</p></body></html>\n";
   const frameIn = (el: HTMLElement): HTMLIFrameElement | null =>
-    el.querySelector<HTMLIFrameElement>('iframe[title="html plan"]');
+    el.querySelector<HTMLIFrameElement>('iframe[title="Html plan"]');
   const srcdocOf = (el: HTMLElement): string => frameIn(el)?.getAttribute("srcdoc") ?? "";
   const buttonIn = (el: HTMLElement, text: string): HTMLButtonElement | undefined =>
     Array.from(el.querySelectorAll("button")).find((b) => b.textContent === text);
@@ -942,7 +942,7 @@ describe("owner-loopback transcript links (#1023)", () => {
     const { el, root } = withMachine("see [the app](http://localhost:5173/)", "box-a");
     const anchor = el.querySelector('a[role="link"]')!;
     expect(anchor.textContent).toContain("box-a");
-    expect(anchor.getAttribute("title")).toContain("lives on box-a");
+    expect(anchor.getAttribute("title")).toContain("Lives on box-a");
     act(() => {
       anchor.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });

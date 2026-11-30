@@ -141,7 +141,7 @@ export function WorktreeChip({
                   openFinishWorktree(tabId);
                 }}
               >
-                finish worktree…
+                Finish worktree…
               </MenuItem>
               {hostLocalActions && (
                 <>

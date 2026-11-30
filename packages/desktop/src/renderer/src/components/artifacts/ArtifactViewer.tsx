@@ -337,7 +337,7 @@ export function ArtifactViewer({
           )}
         </div>
 
-        <IconButton label="close dialog" onClick={onCloseArtifacts}>
+        <IconButton label="Close dialog" onClick={onCloseArtifacts}>
           <IconClose />
         </IconButton>
       </header>
@@ -547,7 +547,7 @@ export function ArtifactViewer({
                                 {request.status}
                               </Chip>
                               {request.scheduledBy && <Chip tone="neutral">{request.scheduledBy}</Chip>}
-                              {request.autoApply && <Chip tone="neutral">auto-apply</Chip>}
+                              {request.autoApply && <Chip tone="neutral">Auto-apply</Chip>}
                               <span
                                 className="ml-auto text-ink-faint"
                                 title={request.failure?.recordedAt ?? request.createdAt}
@@ -643,7 +643,7 @@ export function ArtifactViewer({
                           >
                             <span className="font-mono font-medium">{`v${rev.revisionNumber}`}</span>
                             <span className="flex items-center gap-1.5">
-                              {isCurrent && <Chip tone="signal">current</Chip>}
+                              {isCurrent && <Chip tone="signal">Current</Chip>}
                               <span className="text-ink-faint" title={rev.createdAt}>
                                 {relativeTime(rev.createdAt)}
                               </span>
@@ -683,7 +683,7 @@ export function ArtifactViewer({
                             >
                               <Chip tone="neutral">{CAUSE_LABELS[snap.cause] ?? snap.cause}</Chip>
                               <span className="font-mono text-ink-dim">{`r${snap.stateRevision}`}</span>
-                              {isCurrent && <Chip tone="signal">current</Chip>}
+                              {isCurrent && <Chip tone="signal">Current</Chip>}
                               <span className="ml-auto text-ink-faint" title={snap.createdAt}>
                                 {relativeTime(snap.createdAt)}
                               </span>

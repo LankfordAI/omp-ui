@@ -28,11 +28,11 @@ export function PlanCard({ item }: { item: PlanItem }) {
         <span className="min-w-0 flex-1 truncate text-xs text-ink" title={item.title}>
           {item.title}
         </span>
-        {item.status === "pending" && <Chip tone="copper">pending</Chip>}
-        {item.status === "executed" && <Chip tone="signal">executed</Chip>}
-        {item.status === "refined" && <Chip>refined</Chip>}
-        {item.status === "invalidated" && <Chip tone="rose">invalidated</Chip>}
-        {item.status === "dismissed" && <Chip>dismissed</Chip>}
+        {item.status === "pending" && <Chip tone="copper">Pending</Chip>}
+        {item.status === "executed" && <Chip tone="signal">Executed</Chip>}
+        {item.status === "refined" && <Chip>Refined</Chip>}
+        {item.status === "invalidated" && <Chip tone="rose">Invalidated</Chip>}
+        {item.status === "dismissed" && <Chip>Dismissed</Chip>}
       </div>
       <div className="border-t border-line-soft px-2.5 py-2">
         {item.text !== null ? (
@@ -42,7 +42,7 @@ export function PlanCard({ item }: { item: PlanItem }) {
                 <PreparedPlanView
                   prepared={prepared}
                   source={item.text}
-                  title="proposed plan"
+                  title="Proposed plan"
                   className="h-[28rem]"
                 />
               ) : (

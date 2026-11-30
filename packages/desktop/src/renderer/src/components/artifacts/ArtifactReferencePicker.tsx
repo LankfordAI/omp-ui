@@ -173,7 +173,7 @@ export function ArtifactReferencePicker({
     <Modal onClose={() => { if (!busy) onClose(); }} labelledBy={titleId} width="w-[min(36rem,96vw)]" className="flex max-h-[90dvh] flex-col">
       <header className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-3">
         <h2 id={titleId} className="min-w-0 flex-1 text-base font-semibold">{mode === "refresh" ? "Refresh data" : "Reference in session"}</h2>
-        <IconButton label="close dialog" onClick={onClose} disabled={busy}><IconClose /></IconButton>
+        <IconButton label="Close dialog" onClick={onClose} disabled={busy}><IconClose /></IconButton>
       </header>
       <div className="min-h-0 space-y-4 overflow-y-auto p-4">
         <p className="break-words text-sm text-ink-mid">{description.artifact.title}</p>

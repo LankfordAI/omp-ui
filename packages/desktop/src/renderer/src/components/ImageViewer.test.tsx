@@ -110,8 +110,8 @@ describe("ImageViewer", () => {
       { src: JPEG, mimeType: "image/jpeg", label: "2" },
     ];
     act(() => openImageViewer(images, 0));
-    const next = button("next image")!;
-    const prev = button("previous image")!;
+    const next = button("Next image")!;
+    const prev = button("Previous image")!;
     expect(prev.disabled).toBe(true);
     expect(img()?.getAttribute("src")).toBe(PNG);
 
@@ -154,7 +154,7 @@ describe("ImageViewer", () => {
     expect(dialog()?.textContent).toContain("1600");
     expect(dialog()?.textContent).toContain("1900");
 
-    act(() => button("actual size")!.click());
+    act(() => button("Actual size")!.click());
     const after = img()!;
     expect(after.className).not.toContain("object-contain");
     expect(after.className).toContain("cursor-zoom-out");
@@ -210,7 +210,7 @@ describe("ImageViewer", () => {
   it("the close button closes it", async () => {
     await mount();
     act(() => openImageViewer([{ src: PNG, mimeType: "image/png", label: "x" }], 0));
-    act(() => button("close dialog")!.click());
+    act(() => button("Close dialog")!.click());
     expect(dialog()).toBeNull();
   });
 });

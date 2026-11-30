@@ -128,7 +128,7 @@ export function AdvisorRosterView({
                     <div className="font-mono text-ink">{row.name}</div>
                     <div className="mt-0.5 flex flex-wrap gap-1">
                       <Chip tone={st.tone}>{st.label}</Chip>
-                      {mutates && <Chip tone="rose">can change files</Chip>}
+                      {mutates && <Chip tone="rose">Can change files</Chip>}
                     </div>
                     <div className="mt-0.5 break-words font-mono text-xs text-ink-faint">
                       {file ? file.tools.join(", ") || "—" : "—"}
@@ -357,7 +357,7 @@ export function AdvisorRosterEditor({ scopeCwd, instanceId }: { scopeCwd: string
             )}
           </div>
           {a.model !== null && a.model !== "" && !modelShapeOk(a.model) && (
-            <p className="text-xs text-rose">use provider/model-id — omp's selectors name the provider</p>
+            <p className="text-xs text-rose">Use provider/model-id — omp's selectors name the provider</p>
           )}
           <div className="flex flex-wrap items-center gap-1">
             <Button

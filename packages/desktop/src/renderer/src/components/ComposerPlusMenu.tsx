@@ -76,8 +76,8 @@ export function ComposerPlusMenu({
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label="attach, voice, and commands"
-        {...tipProps("attach, voice, and commands")}
+        aria-label="Attach, voice, and commands"
+        {...tipProps("Attach, voice, and commands")}
         disabled={disabled}
         onClick={() => setOpen((o) => !o)}
         // Round-5 judge, Iconography 2: the strip's four controls share one
@@ -88,15 +88,15 @@ export function ComposerPlusMenu({
       </button>
       {open && (
         <Menu
-          label="attach, voice, and commands"
+          label="Attach, voice, and commands"
           className="animate-pop-up origin-bottom-left edge-lit absolute bottom-full left-0 z-20 mb-1 flex w-60 flex-col rounded-md border border-line-strong bg-overlay p-1"
         >
           <MenuItem glyph={<IconPaperclip />} hint="images · pdf" onSelect={run(onAttach)}>
-            attach files
+            Attach files
           </MenuItem>
           {voiceRow === "dictate" && (
             <MenuItem glyph={<IconMic />} hint={`hold ${holdLabel}`} disabled={dictateDisabled} onSelect={run(onDictate)}>
-              dictate
+              Dictate
             </MenuItem>
           )}
           {voiceRow === "live" && (
@@ -112,21 +112,21 @@ export function ComposerPlusMenu({
           <MenuItem
             glyph={<TriggerGlyph>/</TriggerGlyph>}
             disabled={!draftEmpty}
-            title={draftEmpty ? undefined : "starts a new draft — clear the current draft first"}
+            title={draftEmpty ? undefined : "Starts a new draft — clear the current draft first"}
             onSelect={run(() => onInsert("/"))}
           >
-            commands
+            Commands
           </MenuItem>
           <MenuItem glyph={<TriggerGlyph>@</TriggerGlyph>} onSelect={run(() => onInsert("@"))}>
-            mention a file
+            Mention a file
           </MenuItem>
           <MenuItem
             glyph={<TriggerGlyph>!</TriggerGlyph>}
             disabled={!draftEmpty}
-            title={draftEmpty ? undefined : "starts a new draft — clear the current draft first"}
+            title={draftEmpty ? undefined : "Starts a new draft — clear the current draft first"}
             onSelect={run(() => onInsert("!"))}
           >
-            shell command
+            Shell command
           </MenuItem>
           <MenuSeparator />
           <MenuItem glyph={<IconStash />} hint={stashLabel} onSelect={run(onStash)}>

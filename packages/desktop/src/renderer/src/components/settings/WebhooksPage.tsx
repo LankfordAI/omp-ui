@@ -389,7 +389,7 @@ function WebhookPanel({
         <Switch
           on={webhook.enabled}
           onChange={(next) => void updateWebhook(webhook.id, { enabled: next })}
-          label={`enable webhook ${webhook.name}`}
+          label={`Enable webhook ${webhook.name}`}
         />
       </div>
       <div className="mt-2 space-y-0.5">

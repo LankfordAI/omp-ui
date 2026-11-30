@@ -611,7 +611,7 @@ export function NewSessionDialog() {
               {worktreeHere && (
                 <>
                   <ChoiceCapsule
-                    label="branch"
+                    label="Branch"
                     value={source}
                     onChange={setSource}
                     options={[
@@ -639,7 +639,7 @@ export function NewSessionDialog() {
                   ) : (
                     <div>
                       <label htmlFor="newsession-existing" className="block text-xs text-ink-faint">
-                        branch to check out
+                        Branch to check out
                       </label>
                       <select
                         id="newsession-existing"
@@ -654,7 +654,7 @@ export function NewSessionDialog() {
                         ))}
                       </select>
                       <p className="mt-1.5 text-xs leading-snug text-ink-faint">
-                        cut point for diffs and merge-back is the repo's default branch
+                        Cut point for diffs and merge-back is the repo's default branch
                       </p>
                     </div>
                   )}

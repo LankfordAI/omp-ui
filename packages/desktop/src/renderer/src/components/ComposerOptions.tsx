@@ -3,6 +3,7 @@ import { cn } from "../lib/cn";
 import { projectKey } from "../lib/project-key";
 import { useDismissal } from "../lib/use-dismissal";
 import { checkoutOccupant, useStore } from "../store";
+import { MODE_LABEL } from "./BuildPlanControl";
 import { BranchChip, type BranchChipExternalRequest } from "./BranchChip";
 import {
   ComposerOptionsContent,
@@ -177,14 +178,14 @@ export function ComposerOptions({
     }
   };
   const mode = planEnabled ? "plan" : "build";
-  const autoTitle = `auto — omp classifies each prompt; this turn: ${thinkingLevel ?? "—"}`;
-  const levelText = thinkingLevel ?? "think —";
+  const autoTitle = `Auto — omp classifies each prompt; this turn: ${thinkingLevel ?? "—"}`;
+  const levelText = thinkingLevel ?? "Thinking —";
   // Round-7 judge, Clarity 1: a bare `low` beside the model read as priority,
   // budget, or quota. The pill spells out what the word answers for.
   const pillThinking =
     thinkingLevel === null && !auto
       ? levelText
-      : `think: ${auto ? "auto" : levelText}`;
+      : `Thinking: ${auto ? "auto" : levelText}`;
   const dot = <span aria-hidden className="text-ink-faint">·</span>;
 
   return (
@@ -195,7 +196,7 @@ export function ComposerOptions({
         disabled={compact !== undefined && disabled}
         aria-haspopup="dialog"
         aria-expanded={compact?.open ?? open}
-        {...tipProps("prompt options")}
+        {...tipProps("Prompt options")}
         onClick={() => {
           if (compact !== undefined) {
             compact.onOpen();
@@ -223,7 +224,7 @@ export function ComposerOptions({
               data-pill-segment="mode"
               className={cn("shrink-0", mode !== defaultAgentMode ? "text-iris" : "text-ink")}
             >
-              {mode}
+              {MODE_LABEL[mode]}
             </span>
             {dot}
           </>
@@ -233,7 +234,7 @@ export function ComposerOptions({
           title={model !== null && !held ? `${model.provider}/${model.id}` : undefined}
           className={cn("min-w-0 truncate", compact !== undefined && "max-w-full flex-1 basis-24", held && "text-copper")}
         >
-          {held ? "pick a model" : model === null ? "no model" : model.name || model.id}
+          {held ? "Pick a model" : model === null ? "No model" : model.name || model.id}
         </span>
         {dot}
         <span
@@ -253,7 +254,7 @@ export function ComposerOptions({
                   mono island mid-pill read as code that wasn't. The `⎇` glyph
                   matches every other branch mark in the app (issue #1046). */}
               <span className="max-w-40 truncate">
-                ⎇ {workspace?.mode === "worktree" ? workspace.branch : info?.current ?? "detached"}
+                ⎇ {workspace?.mode === "worktree" ? workspace.branch : info?.current ?? "Detached"}
               </span>
             </span>
           </>
@@ -288,17 +289,17 @@ export function ComposerOptions({
               ? "Pulling…"
               : diverged && info?.upstreamRef != null
                 ? `${ahead} ahead, ${behind} behind ${info.upstreamRef} — merge or rebase first`
-                : `pull ${commits(behind)}`
+                : `Pull ${commits(behind)}`
           }
           title={
             pulling
               ? "Pulling…"
               : mergeInProgress
-                ? "a merge is in progress in this checkout — conflicts are waiting"
+                ? "A merge is in progress in this checkout — conflicts are waiting"
                 : diverged && info?.upstreamRef != null
                   ? `${ahead} ahead, ${behind} behind ${info.upstreamRef} — merge or rebase first`
                   : info?.upstreamRef != null
-                    ? `${`pull ${commits(behind)}`} (${`${commits(behind)} behind ${info.upstreamRef}`})`
+                    ? `${`Pull ${commits(behind)}`} (${`${commits(behind)} behind ${info.upstreamRef}`})`
                     : undefined
           }
           onClick={() => void handlePullCapClick()}
@@ -316,7 +317,7 @@ export function ComposerOptions({
         ref={panelRef}
         hidden={compact !== undefined || !open}
         role={compact === undefined ? "dialog" : undefined}
-        aria-label={compact === undefined ? "prompt options" : undefined}
+        aria-label={compact === undefined ? "Prompt options" : undefined}
         // Desktop nested menus can extend above the panel; sheet content
         // adapts those same menus to its native scroller instead.
         className={compact === undefined ? "animate-pop-up origin-bottom-left edge-lit absolute bottom-full left-0 z-20 mb-1 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-visible rounded-md border border-line-strong bg-overlay p-1" : undefined}

@@ -70,7 +70,7 @@ describe("AdvisorRosterView", () => {
     expect(text).toContain("running");
     expect(text).toContain("no model");
     expect(text).toContain("p/m");
-    expect(text).toContain("can change files");
+    expect(text).toContain("Can change files");
     expect(text).toContain("read, write");
   });
 

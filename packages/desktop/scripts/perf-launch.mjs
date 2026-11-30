@@ -12,7 +12,7 @@
 // ships out/**). Linux only: Chromium's headless Ozone platform.
 //
 // Every function passed to `cdp.run` is serialized and evaluated in the page.
-/* global window, document, performance, requestAnimationFrame */
+/* global window, document, requestAnimationFrame */
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -170,6 +170,7 @@ async function oneRun(index) {
     throw new Error(
       `run ${index + 1} failed while waiting for ${stage.name}: ${err.message}. ` +
         "Another headless instance may hold the single-instance lock of the @omp-ui/desktop-dev-headless userData.",
+      { cause: err },
     );
   } finally {
     cdp?.close();

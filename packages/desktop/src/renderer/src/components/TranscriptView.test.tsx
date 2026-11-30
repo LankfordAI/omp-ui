@@ -214,7 +214,7 @@ describe("TranscriptView follow mode", () => {
 
   function jumpButton(el: HTMLDivElement): HTMLButtonElement {
     const button = [...el.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("jump to latest"),
+      b.textContent?.includes("Jump to latest"),
     );
     if (!button) throw new Error("jump to latest button not found");
     return button;
@@ -239,7 +239,7 @@ describe("TranscriptView follow mode", () => {
 
     // The echo of our own pin is not user intent: no "jump to latest".
     scrollTo(scroller, 1400);
-    expect(el.textContent).not.toContain("jump to latest");
+    expect(el.textContent).not.toContain("Jump to latest");
     act(() => root.unmount());
   });
 
@@ -254,7 +254,7 @@ describe("TranscriptView follow mode", () => {
       resizeCallback!({} as never, {} as never);
     });
     expect(scroller.scrollTop).toBe(1600);
-    expect(el.textContent).not.toContain("jump to latest");
+    expect(el.textContent).not.toContain("Jump to latest");
     act(() => root.unmount());
   });
 
@@ -265,7 +265,7 @@ describe("TranscriptView follow mode", () => {
 
     // Distance 600 > 64 and moving upward: deliberate leave of the tail.
     scrollTo(scroller, 300);
-    expect(el.textContent).toContain("jump to latest");
+    expect(el.textContent).toContain("Jump to latest");
 
     const five = [...three, assistant("a4", "four"), assistant("a5", "five")];
     setGeometry(scroller, 1800, 500);
@@ -273,7 +273,7 @@ describe("TranscriptView follow mode", () => {
       root.render(<TranscriptView items={five} />);
     });
     expect(scroller.scrollTop).toBe(300);
-    expect(el.textContent).toContain("jump to latest");
+    expect(el.textContent).toContain("Jump to latest");
     act(() => root.unmount());
   });
 
@@ -301,7 +301,7 @@ describe("TranscriptView follow mode", () => {
       act(() => { resizeCallback!({} as never, {} as never); });
       expect(scroller.scrollTop).toBe(220);
       expect(paragraph.getBoundingClientRect().top).toBe(-20);
-      expect(el.textContent).toContain("jump to latest");
+      expect(el.textContent).toContain("Jump to latest");
     } finally {
       if (hitTest) Object.defineProperty(document, "elementFromPoint", hitTest);
       else delete (document as Partial<Document>).elementFromPoint;
@@ -314,11 +314,11 @@ describe("TranscriptView follow mode", () => {
     const three = [assistant("a1", "one"), assistant("a2", "two"), assistant("a3", "three")];
     const { el, root, scroller } = renderPinned(three, 1800, 500);
     scrollTo(scroller, 300);
-    expect(el.textContent).toContain("jump to latest");
+    expect(el.textContent).toContain("Jump to latest");
 
     // Distance 50 ≤ 64: back at the tail, follow resumes and re-pins.
     scrollTo(scroller, 1250);
-    expect(el.textContent).not.toContain("jump to latest");
+    expect(el.textContent).not.toContain("Jump to latest");
     expect(scroller.scrollTop).toBe(1800);
     act(() => root.unmount());
   });
@@ -327,13 +327,13 @@ describe("TranscriptView follow mode", () => {
     const three = [assistant("a1", "one"), assistant("a2", "two"), assistant("a3", "three")];
     const { el, root, scroller } = renderPinned(three, 1800, 500);
     scrollTo(scroller, 300);
-    expect(el.textContent).toContain("jump to latest");
+    expect(el.textContent).toContain("Jump to latest");
 
     // scrollTop 1800 is exactly the value the last pin wrote (the clamped
     // max, where a browser terminates "reach the bottom"). Without the guard
     // removal this event is misread as the pin's echo and follow stays off.
     scrollTo(scroller, 1800);
-    expect(el.textContent).not.toContain("jump to latest");
+    expect(el.textContent).not.toContain("Jump to latest");
     expect(scroller.scrollTop).toBe(1800);
     act(() => root.unmount());
   });
@@ -342,11 +342,11 @@ describe("TranscriptView follow mode", () => {
     const three = [assistant("a1", "one"), assistant("a2", "two"), assistant("a3", "three")];
     const { el, root, scroller } = renderPinned(three, 1800, 500);
     scrollTo(scroller, 300);
-    expect(el.textContent).toContain("jump to latest");
+    expect(el.textContent).toContain("Jump to latest");
 
     // Exact-bottom re-entry resumes follow.
     scrollTo(scroller, 1800);
-    expect(el.textContent).not.toContain("jump to latest");
+    expect(el.textContent).not.toContain("Jump to latest");
     expect(scroller.scrollTop).toBe(1800);
 
     // A burst arriving right after re-entry must stay pinned.
@@ -355,7 +355,7 @@ describe("TranscriptView follow mode", () => {
       root.render(<TranscriptView items={[...three, assistant("a4", "four")]} />);
     });
     expect(scroller.scrollTop).toBe(2000);
-    expect(el.textContent).not.toContain("jump to latest");
+    expect(el.textContent).not.toContain("Jump to latest");
     act(() => root.unmount());
   });
 
@@ -363,12 +363,12 @@ describe("TranscriptView follow mode", () => {
     const three = [assistant("a1", "one"), assistant("a2", "two"), assistant("a3", "three")];
     const { el, root, scroller } = renderPinned(three, 1800, 500);
     scrollTo(scroller, 300);
-    expect(el.textContent).toContain("jump to latest");
+    expect(el.textContent).toContain("Jump to latest");
 
     act(() => {
       jumpButton(el).dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
-    expect(el.textContent).not.toContain("jump to latest");
+    expect(el.textContent).not.toContain("Jump to latest");
     expect(scroller.scrollTop).toBe(1800);
     act(() => root.unmount());
   });
@@ -812,7 +812,7 @@ describe("UserBubble resolved file mentions", () => {
     expect(el.textContent).not.toContain("<file");
     expect(el.textContent).not.toContain("raw short body");
     expect(el.textContent).not.toContain("raw long body");
-    const group = el.querySelector('[role="group"][aria-label="resolved file mentions"]');
+    const group = el.querySelector('[role="group"][aria-label="Resolved file mentions"]');
     expect(group).not.toBeNull();
     const chips = group!.querySelectorAll<HTMLElement>("span[data-tip]");
     expect([...chips].map((chip) => chip.getAttribute("data-tip"))).toEqual([
@@ -1041,8 +1041,8 @@ describe("NoticeLine path actions (issue #84)", () => {
   it("opens the file on text click and reveals it on the glyph click", () => {
     const { el, root } = render([notice("exported to /tmp/session.html", "/tmp/session.html")]);
 
-    const open = el.querySelector<HTMLButtonElement>('button[title="open /tmp/session.html"]');
-    const reveal = el.querySelector<HTMLButtonElement>('button[aria-label="reveal in file manager"]');
+    const open = el.querySelector<HTMLButtonElement>('button[title="Open /tmp/session.html"]');
+    const reveal = el.querySelector<HTMLButtonElement>('button[aria-label="Reveal in file manager"]');
     expect(open).not.toBeNull();
     expect(reveal).not.toBeNull();
     expect(open!.textContent).toBe("exported to /tmp/session.html");
@@ -1520,7 +1520,7 @@ describe("PlanCard (issue #93)", () => {
   it("renders the inline plan proposal with its title and pending status", () => {
     const { el, root } = render([planProposalItem("Auth refresh", "local://auth-plan.md", null)]);
     expect(el.textContent).toContain("Auth refresh");
-    expect(el.textContent).toContain("pending");
+    expect(el.textContent).toContain("Pending");
     // No text loaded yet — the card falls back to the plan's path.
     expect(el.textContent).toContain("local://auth-plan.md");
     act(() => root.unmount());
@@ -1545,7 +1545,7 @@ describe("PlanCard (issue #93)", () => {
       await act(async () => {});
     }
 
-    const frame = el.querySelector<HTMLIFrameElement>('iframe[title="proposed plan"]');
+    const frame = el.querySelector<HTMLIFrameElement>('iframe[title="Proposed plan"]');
     expect(frame).not.toBeNull();
     expect(frame!.getAttribute("sandbox")).toBe("");
     expect(frame!.getAttribute("srcdoc")).toContain(html);
@@ -1675,7 +1675,7 @@ describe("tool groups (issue #1186)", () => {
       tool("r3", "read", { path: "c.ts" }),
     ]);
     expect(wrappers(el)).toEqual(["r1", "r2", "r3"]);
-    expect(el.querySelector('[data-item-id="r2"]')!.textContent).toContain("error");
+    expect(el.querySelector('[data-item-id="r2"]')!.textContent).toContain("Error");
     act(() => root.unmount());
   });
 
@@ -1683,11 +1683,11 @@ describe("tool groups (issue #1186)", () => {
     const done = tool("r1", "read", { path: "a.ts" });
     const running = tool("r2", "read", { path: "b.ts" }, { status: "running", resultText: undefined });
     const { el, root } = render([done, running]);
-    expect(el.textContent).toContain("running");
+    expect(el.textContent).toContain("Running");
     expect(el.querySelector("[data-progress-sweep]")).not.toBeNull();
 
     act(() => root.render(<TranscriptView items={[done, { ...running, status: "done", resultText: "ok" }]} />));
-    expect(el.textContent).not.toContain("running");
+    expect(el.textContent).not.toContain("Running");
     expect(el.querySelector("[data-progress-sweep]")).toBeNull();
     expect(el.textContent).toContain("2 files read");
     act(() => root.unmount());
@@ -1741,7 +1741,7 @@ describe("stream-stall indicator (issue #228)", () => {
       rpc: { [TAB]: { ...rpcTabState(), status: "running" } },
     });
     const { el, root } = render([runningTool], TAB);
-    expect(el.textContent).toContain("running");
+    expect(el.textContent).toContain("Running");
     expect(el.textContent).not.toContain("stalled");
     const sweep = el.querySelector("[data-progress-sweep]");
     expect(sweep?.hasAttribute("data-paused")).toBe(false);
@@ -1750,7 +1750,7 @@ describe("stream-stall indicator (issue #228)", () => {
 
   it("mounts without a tab (SubagentView shape) and shows plain running", () => {
     const { el, root } = render([runningTool]);
-    expect(el.textContent).toContain("running");
+    expect(el.textContent).toContain("Running");
     expect(el.textContent).not.toContain("stalled");
     act(() => root.unmount());
   });
@@ -1766,7 +1766,7 @@ describe("command rows (slash-command parity)", () => {
   const TUI_REFUSAL = "/mcp reauth requires OAuth or browser flows only available in the TUI client.";
 
   function handoffButton(el: HTMLDivElement): HTMLButtonElement | undefined {
-    return [...el.querySelectorAll("button")].find((b) => b.textContent === "run in omp TUI");
+    return [...el.querySelectorAll("button")].find((b) => b.textContent === "Run in omp TUI");
   }
 
   beforeEach(() => {
@@ -1862,7 +1862,7 @@ describe("command rows (slash-command parity)", () => {
     expect(preLink).toBeDefined();
     // The dedicated affordance row: open + copy the URL alone.
     const openLink = [...el.querySelectorAll("a")].find(
-      (a) => a.textContent === "open share link",
+      (a) => a.textContent === "Open share link",
     );
     expect(openLink).toBeDefined();
     expect(openLink!.getAttribute("title")).toBe("https://my.omp.sh/s/abc123#kZ9_a");
@@ -1890,7 +1890,7 @@ describe("command rows (slash-command parity)", () => {
 
   it("adds no share row for output without a Share URL line", () => {
     const { el, root } = render([command("done", { output: "Share URL: not-a-url" })], TAB);
-    expect([...el.querySelectorAll("a")].some((a) => a.textContent === "open share link")).toBe(false);
+    expect([...el.querySelectorAll("a")].some((a) => a.textContent === "Open share link")).toBe(false);
     expect(el.textContent).toContain("Share URL: not-a-url");
     act(() => root.unmount());
   });
@@ -1952,7 +1952,7 @@ describe("in-session find (issue #270)", () => {
       nonce: 1,
     });
     // The active match is mid-list: centreing it leaves the tail behind.
-    expect(el.textContent).toContain("jump to latest");
+    expect(el.textContent).toContain("Jump to latest");
     expect(wrapper(el, "a2").className).toBe("find-hit find-hit-active");
     expect(wrapper(el, "a1").className).toBe("find-hit");
     expect(wrapper(el, "a3").className).toBe("find-hit");
@@ -1968,7 +1968,7 @@ describe("in-session find (issue #270)", () => {
       activeId: "a4",
       nonce: 1,
     });
-    expect(el.textContent).not.toContain("jump to latest");
+    expect(el.textContent).not.toContain("Jump to latest");
     expect(wrapper(el, "a4").className).toBe("find-hit find-hit-active");
     expect(scrollIntoViewSpy).toHaveBeenCalledWith({ block: "center" });
     act(() => root.unmount());
@@ -2003,7 +2003,7 @@ describe("in-session find (issue #270)", () => {
   it("renders plain rows with no find prop: no wash, no scroll, no follow change", () => {
     const { el, root } = renderFind(four());
     expect(el.querySelector(".find-hit")).toBeNull();
-    expect(el.textContent).not.toContain("jump to latest");
+    expect(el.textContent).not.toContain("Jump to latest");
     expect(scrollIntoViewSpy).not.toHaveBeenCalled();
     act(() => root.unmount());
   });
@@ -2026,17 +2026,17 @@ describe("in-session find (issue #270)", () => {
       expect(member.className).toContain("find-hit-active");
       expect(member.textContent).toContain("out-r2");
       expect(scrollIntoViewSpy.mock.contexts.at(-1)).toBe(member);
-      expect(el.textContent).toContain("jump to latest");
+      expect(el.textContent).toContain("Jump to latest");
       act(() => root.unmount());
     });
 
     it("exits follow mode for a non-final member of the final group only", () => {
       const mid = renderFind(reads(false), { ids: ["r2"], activeId: "r2", nonce: 1 });
-      expect(mid.el.textContent).toContain("jump to latest");
+      expect(mid.el.textContent).toContain("Jump to latest");
       act(() => mid.root.unmount());
 
       const last = renderFind(reads(false), { ids: ["r3"], activeId: "r3", nonce: 2 });
-      expect(last.el.textContent).not.toContain("jump to latest");
+      expect(last.el.textContent).not.toContain("Jump to latest");
       act(() => last.root.unmount());
     });
 
@@ -2123,8 +2123,8 @@ describe("rewind affordances (issue #680)", () => {
     const user: RenderItem = { kind: "user", id: "u1", text: "hello" };
     liveRpcState();
     const { el, root } = render([user], TAB);
-    expect(rewindButton(el, "rewind here")).toBeDefined();
-    expect(rewindButton(el, "edit and resend")).toBeDefined();
+    expect(rewindButton(el, "Rewind here")).toBeDefined();
+    expect(rewindButton(el, "Edit and resend")).toBeDefined();
     act(() => root.unmount());
 
     // A dormant tab has no process to branch: no affordance.
@@ -2140,13 +2140,13 @@ describe("rewind affordances (issue #680)", () => {
       },
     });
     const second = render([user], TAB);
-    expect(rewindButton(second.el, "rewind here")).toBeUndefined();
+    expect(rewindButton(second.el, "Rewind here")).toBeUndefined();
     act(() => second.root.unmount());
 
     // No tabId (the subagent read-only view) shows nothing either.
     liveRpcState();
     const third = render([user]);
-    expect(rewindButton(third.el, "rewind here")).toBeUndefined();
+    expect(rewindButton(third.el, "Rewind here")).toBeUndefined();
     act(() => third.root.unmount());
   });
 
@@ -2164,7 +2164,7 @@ describe("rewind affordances (issue #680)", () => {
     const rows = [...el.querySelectorAll(".speaker-run.items-end")];
     const secondBubble = rows[1]!;
     const button = [...secondBubble.querySelectorAll("button")].find(
-      (b) => b.getAttribute("aria-label") === "edit and resend",
+      (b) => b.getAttribute("aria-label") === "Edit and resend",
     )!;
     act(() => button.click());
     expect(stageRewind).toHaveBeenCalledWith(TAB, 1, true);
@@ -2173,7 +2173,7 @@ describe("rewind affordances (issue #680)", () => {
     // Running: the affordances render but are disabled (the guard re-checks).
     liveRpcState("running");
     const second = render(items, TAB);
-    const running = rewindButton(second.el, "rewind here");
+    const running = rewindButton(second.el, "Rewind here");
     expect(running?.hasAttribute("disabled")).toBe(true);
     act(() => second.root.unmount());
   });
@@ -2227,7 +2227,7 @@ describe("bounded tail window (issue #867)", () => {
 
   function jumpButton(el: HTMLDivElement): HTMLButtonElement {
     const button = [...el.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("jump to latest"),
+      b.textContent?.includes("Jump to latest"),
     );
     if (!button) throw new Error("jump to latest button not found");
     return button;
@@ -2249,7 +2249,7 @@ describe("bounded tail window (issue #867)", () => {
     expect(ids[0]).toBe("a260");
     expect(ids[149]).toBe("a409");
     // Following never left, so no "jump to latest".
-    expect(el.textContent).not.toContain("jump to latest");
+    expect(el.textContent).not.toContain("Jump to latest");
     act(() => root.unmount());
   });
 
@@ -2268,7 +2268,7 @@ describe("bounded tail window (issue #867)", () => {
     expect(ids[0]).toBe("a100");
     // The rows added above pushed content down; the captured distance holds.
     expect(scroller.scrollTop).toBe(30000 - 8000);
-    expect(el.textContent).toContain("jump to latest");
+    expect(el.textContent).toContain("Jump to latest");
     act(() => root.unmount());
   });
 
@@ -2294,7 +2294,7 @@ describe("bounded tail window (issue #867)", () => {
     const ids = wrapperIds(el);
     expect(ids).toHaveLength(150);
     expect(ids[149]).toBe("a399");
-    expect(el.textContent).not.toContain("jump to latest");
+    expect(el.textContent).not.toContain("Jump to latest");
     act(() => root.unmount());
   });
 
@@ -2311,7 +2311,7 @@ describe("bounded tail window (issue #867)", () => {
     expect(ids[0]).toBe("a0");
     expect(ids).toContain("a10");
     expect(scrollIntoViewSpy).toHaveBeenCalledWith({ block: "center" });
-    expect(el.textContent).toContain("jump to latest");
+    expect(el.textContent).toContain("Jump to latest");
     act(() => root.unmount());
   });
 
@@ -2670,7 +2670,7 @@ describe("shell truncation provenance", () => {
     expect(text).toContain(`line limit ${1024} UTF-8 bytes`);
     expect(text).toContain(`artifact lines ${2}–${8}`);
     expect(text).toContain(`omp dropped ${"4.0KB"} from columns`);
-    expect(text).not.toContain("output truncated");
+    expect(text).not.toContain("Output truncated");
     expect(el.querySelector("pre")?.textContent).toBe("retained output");
     act(() => root.unmount());
   });
@@ -2680,7 +2680,7 @@ describe("shell truncation provenance", () => {
       kind: "shell", id: "shell-legacy", command: "legacy", status: "done",
       output: "prefix", truncated: true, localDroppedChars: 256,
     }]);
-    expect(el.textContent).toContain("output truncated");
+    expect(el.textContent).toContain("Output truncated");
     expect(el.textContent).toContain(`omp-ui display omitted ${256} characters`);
     act(() => root.unmount());
   });
@@ -2704,8 +2704,8 @@ describe("shell fork outcome notes", () => {
       kind: "shell", id: "shell-fork-lost", command: "export X=1", status: "done", output: "",
       fork: { carried: false, jobs: false },
     }]);
-    expect(el.textContent).toContain("ran in a copy of the busy session shell — changes here won't persist");
-    expect(el.textContent).not.toContain("background jobs started here stay in that copy; later commands' jobs, wait and %N won't see them");
+    expect(el.textContent).toContain("Ran in a copy of the busy session shell — changes here won't persist");
+    expect(el.textContent).not.toContain("Background jobs started here stay in that copy; later commands' jobs, wait and %N won't see them");
     act(() => root.unmount());
   });
 
@@ -2714,8 +2714,8 @@ describe("shell fork outcome notes", () => {
       kind: "shell", id: "shell-fork-jobs", command: "sleep 60 &", status: "done", output: "",
       fork: { carried: true, jobs: true },
     }]);
-    expect(el.textContent).toContain("background jobs started here stay in that copy; later commands' jobs, wait and %N won't see them");
-    expect(el.textContent).not.toContain("ran in a copy of the busy session shell — changes here won't persist");
+    expect(el.textContent).toContain("Background jobs started here stay in that copy; later commands' jobs, wait and %N won't see them");
+    expect(el.textContent).not.toContain("Ran in a copy of the busy session shell — changes here won't persist");
     act(() => root.unmount());
   });
 
@@ -2724,8 +2724,8 @@ describe("shell fork outcome notes", () => {
       kind: "shell", id: "shell-fork-both", command: "cd /tmp && sleep 60 &", status: "done", output: "",
       fork: { carried: false, jobs: true },
     }]);
-    expect(el.textContent).toContain("ran in a copy of the busy session shell — changes here won't persist");
-    expect(el.textContent).toContain("background jobs started here stay in that copy; later commands' jobs, wait and %N won't see them");
+    expect(el.textContent).toContain("Ran in a copy of the busy session shell — changes here won't persist");
+    expect(el.textContent).toContain("Background jobs started here stay in that copy; later commands' jobs, wait and %N won't see them");
     act(() => root.unmount());
   });
 

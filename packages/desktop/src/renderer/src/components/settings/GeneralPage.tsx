@@ -143,7 +143,7 @@ function CompactionMethodPicker({
     <div className="flex min-w-0 flex-col gap-2">
       <div
         role="group"
-        aria-label="default compaction method"
+        aria-label="Default compaction method"
         // `line`, not `line-soft`: on Dark's raised modal the soft hairline is
         // invisible (rgb 36,36,36 on #2d2d30), so the same list read as divided
         // cards in Light and a borderless stack in Dark (round-7 judge,
@@ -255,7 +255,7 @@ function DictationModelPicker({
     <div className="flex min-w-0 flex-col gap-2">
       <div
         role="group"
-        aria-label="dictation model"
+        aria-label="Dictation model"
         // Same visible-hairline rule as the compaction list above.
         className="divide-y divide-line rounded-md border border-line bg-raised"
       >
@@ -393,7 +393,7 @@ export function GeneralPage() {
         hint="How a new session opens — an embedded terminal, or the native transcript."
       >
         <ChoiceCapsule
-          label="default session mode"
+          label="Default session mode"
           value={mode}
           options={SESSION_MODE_OPTIONS}
           onChange={(value) => void setDefaultMode(value)}
@@ -405,7 +405,7 @@ export function GeneralPage() {
         hint="How a new native session starts — read-only Plan, or write-enabled Build."
       >
         <ChoiceCapsule
-          label="default agent mode"
+          label="Default agent mode"
           value={agentMode}
           options={AGENT_MODE_OPTIONS}
           onChange={(value) => void setDefaultAgentMode(value)}
@@ -417,7 +417,7 @@ export function GeneralPage() {
         hint="Shared checkout for a lone session or Plan mode; automatic worktree when another Build session is active."
       >
         <ChoiceCapsule
-          label="default workspace"
+          label="Default workspace"
           value={workspacePolicy}
           options={WORKSPACE_POLICY_OPTIONS}
           onChange={(value) => void setWorkspacePolicy(value)}
@@ -440,7 +440,7 @@ export function GeneralPage() {
         hint="How the agent authors a plan for review — one self-contained HTML document rendered in the review modal, or markdown."
       >
         <ChoiceCapsule
-          label="plan format"
+          label="Plan format"
           value={planFormat}
           options={PLAN_FORMAT_OPTIONS}
           onChange={(value) => void setPlanFormat(value)}
@@ -452,7 +452,7 @@ export function GeneralPage() {
         hint="Off by default: a native session stays live until you stop it by hand. When a window is set, the agent process of a native session quiet this long is stopped. The tab you are looking at, each project's most recently active session, and terminal tabs are never hibernated. Its transcript stays on disk; resuming the session continues it."
       >
         <ChoiceCapsule
-          label="hibernate idle sessions"
+          label="Hibernate idle sessions"
           value={state?.hibernateIdleMinutes ?? 0}
           options={HIBERNATE_IDLE_OPTIONS}
           onChange={(value) => void setHibernateIdleMinutes(value)}
@@ -474,7 +474,7 @@ export function GeneralPage() {
         hint="Abort a running turn after this much model-stream silence. The clock runs only while a model request is in flight: local tool execution suspends it for as long as the tool runs, and tool completion, compaction, retry backoff, and human answers each restart a full window. The session stays live — stall auto-continue or any prompt resumes it."
       >
         <ChoiceCapsule
-          label="stall watchdog"
+          label="Stall watchdog"
           value={state?.streamStallAbortSeconds ?? 180}
           options={STALL_ABORT_OPTIONS}
           onChange={(value) => void setStreamStallAbortSeconds(value)}
@@ -653,7 +653,7 @@ export function GeneralPage() {
         hint="Native transcripts only — the rest of the chrome is an app, not a document."
       >
         <select
-          aria-label="transcript text size"
+          aria-label="Transcript text size"
           value={String(scale)}
           onChange={(e) => setTranscriptScale(Number(e.target.value))}
           className={FIELD}

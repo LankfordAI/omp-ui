@@ -38,7 +38,7 @@ export function OmpUpdateCard() {
           {`installed: ${installedVersion ?? ""}`}
         </p>
         <p className="mt-0.5 text-xs text-ink-dim">
-          {belowMinimum ? "some features are disabled until it's upgraded" : "new sessions will use it — running sessions keep their version"}
+          {belowMinimum ? "Some features are disabled until it's upgraded" : "New sessions will use it — running sessions keep their version"}
         </p>
         <div className="mt-3 flex items-center gap-2">
           <Button variant="solid" onClick={() => void downloadOmpUpdate()}>
@@ -56,7 +56,7 @@ export function OmpUpdateCard() {
       <>
         <p className="text-sm font-medium text-ink">omp is not installed</p>
         <p className="mt-0.5 text-xs text-ink-dim">
-          new sessions can't run until omp-ui installs its managed copy
+          New sessions can't run until omp-ui installs its managed copy
         </p>
         <div className="mt-3 flex items-center gap-2">
           <Button variant="solid" onClick={() => void downloadOmpUpdate()}>
@@ -93,7 +93,7 @@ export function OmpUpdateCard() {
       <>
         <p className="text-sm font-medium text-ink">{`omp ${version} installed`}</p>
         <p className="mt-0.5 text-xs text-ink-dim">
-          new sessions will use it — running sessions are unaffected
+          New sessions will use it — running sessions are unaffected
         </p>
         <div className="mt-3 flex items-center gap-2">
           <Button variant="ghost" onClick={() => void dismissOmpUpdate(version, false)}>

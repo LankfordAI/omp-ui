@@ -357,7 +357,7 @@ export function DirectoryPicker({ mode, instanceId, banner, onClose, onSubmit }:
           {vault && obsidianCheck !== null && obsidianCheck.path === resolvedPath && (obsidianCheck.found ? (
             <Chip tone="signal" mono>.obsidian/ found</Chip>
           ) : (
-            <Chip tone="copper">not a vault yet</Chip>
+            <Chip tone="copper">Not a vault yet</Chip>
           ))}
           <Button variant="solid" disabled={!resolvedPath || browseError !== null} onClick={() => submit(resolvedPath)}>
             {copy.add}
@@ -365,13 +365,13 @@ export function DirectoryPicker({ mode, instanceId, banner, onClose, onSubmit }:
         </div>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-faint">
           <span className="font-mono">{formatHotkey("arrowup")}{formatHotkey("arrowdown")}</span>
-          <span>navigate</span>
+          <span>Navigate</span>
           <span className="font-mono">{formatHotkey("enter")}</span>
-          <span>open/add</span>
+          <span>Open/add</span>
           <span className="font-mono">{formatHotkey("tab")}</span>
-          <span>open/complete</span>
+          <span>Open/complete</span>
           <span className="font-mono">{formatHotkey("mod+enter")}</span>
-          <span>add typed path</span>
+          <span>Add typed path</span>
         </div>
       </div>
     </Modal>

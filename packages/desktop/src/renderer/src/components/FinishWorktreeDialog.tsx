@@ -101,7 +101,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
     if (c.newBranch === null && status.destinationCheckout === "other")
       return <p className={copperClass}>{`${targetName} is checked out in another worktree — pick another destination`}</p>;
     if (c.newBranch === null && status.destinationCheckout === "project" && status.mergeInProgress)
-      return <p className={copperClass}>a merge is already in progress in the project — finish it there: git merge --continue or git merge --abort</p>;
+      return <p className={copperClass}>A merge is already in progress in the project — finish it there: git merge --continue or git merge --abort</p>;
     const preview = status.preview;
     // blind to these files, and git refuses the merge on them before any
     // strategy runs. They take the row over — "no conflicts predicted"
@@ -119,7 +119,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
       <>
         {destinationDirty.length > 0 && (
           <>
-            <p className={copperClass}>the project checkout has uncommitted changes to files this merge would overwrite — commit or stash them in the project checkout first</p>
+            <p className={copperClass}>The project checkout has uncommitted changes to files this merge would overwrite — commit or stash them in the project checkout first</p>
             <ul className="mt-1 space-y-0.5">
               {destinationDirty.slice(0, 5).map((file) => (
                 <li key={file} className="truncate font-mono text-xs text-copper" title={file}>
@@ -133,12 +133,12 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
           </>
         )}
         {destinationDirtyUnknown && (
-          <p className={copperClass}>the project checkout's working tree could not be read — the merge may still stop there; commit or stash local edits to be sure</p>
+          <p className={copperClass}>The project checkout's working tree could not be read — the merge may still stop there; commit or stash local edits to be sure</p>
         )}
         {preview.kind === "clean" && destinationDirty.length === 0 && !destinationDirtyUnknown && (
-          <p className={quietClass}>no conflicts predicted</p>
+          <p className={quietClass}>No conflicts predicted</p>
         )}
-        {preview.kind === "unknown" && <p className={quietClass}>this git cannot predict conflicts — the merge may still stop</p>}
+        {preview.kind === "unknown" && <p className={quietClass}>This git cannot predict conflicts — the merge may still stop</p>}
         {preview.kind === "conflicts" && (
           <>
             <p className={copperClass}>
@@ -161,9 +161,9 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
               disabled={working || done || c.resolutionBusy || c.ownRunning || dirty}
               title={
                 c.ownRunning
-                  ? "this session is mid-turn — pause it before syncing"
+                  ? "This session is mid-turn — pause it before syncing"
                   : dirty
-                    ? "the checkout is dirty — commit or discard before syncing"
+                    ? "The checkout is dirty — commit or discard before syncing"
                     : undefined
               }
               onClick={() => void c.sync()}
@@ -257,7 +257,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
             disabled={c.resolutionBusy || c.pushState.s === "busy"}
             onClick={c.close}
           >
-            done
+            Done
           </Button>
         ) : (
           <>
@@ -295,7 +295,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
           </p>
           {dirty && (
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs leading-snug text-copper">uncommitted changes in the checkout — commit them, or discard them, before returning</p>
+              <p className="text-xs leading-snug text-copper">Uncommitted changes in the checkout — commit them, or discard them, before returning</p>
               <Button
                 size="xs"
                 variant="ghost"
@@ -304,7 +304,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
                   if (!consoleIsOpen) toggleConsole(tabId);
                 }}
               >
-                open console
+                Open console
               </Button>
             </div>
           )}
@@ -338,10 +338,10 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
                     size="xs"
                     variant="ghost"
                     disabled={working || c.resolutionBusy || c.ownRunning}
-                    title={c.ownRunning ? "this session is mid-turn — pause it before restoring" : undefined}
+                    title={c.ownRunning ? "This session is mid-turn — pause it before restoring" : undefined}
                     onClick={() => void c.restoreDiscarded(save.commit)}
                   >
-                    restore
+                    Restore
                   </Button>
                 </li>
               ))}
@@ -365,11 +365,11 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
             />
             <span className="min-w-0 flex-1 space-y-1">
               <span className="block text-ink">Push &amp; PR (keep branch)</span>
-              <span className={`block ${quietClass}`}>the branch survives the finish; rename it, then publish or open a pull request</span>
+              <span className={`block ${quietClass}`}>The branch survives the finish; rename it, then publish or open a pull request</span>
               {c.outcome === "keep" && (
                 <span className="block">
                   <label htmlFor={`${ids}-rename`} className={labelClass}>
-                    rename branch to
+                    Rename branch to
                   </label>
                   <input
                     id={`${ids}-rename`}
@@ -393,9 +393,9 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
                   : status !== null &&
                       status.destinationCheckout === "project" &&
                       status.mergeInProgress
-                    ? "a merge is already in progress in the project — finish it there: git merge --continue or git merge --abort"
+                    ? "A merge is already in progress in the project — finish it there: git merge --continue or git merge --abort"
                     : (c.destinationDirtyFiles?.length ?? 0) > 0
-                      ? "the project checkout has uncommitted changes to files this merge would overwrite — commit or stash them in the project checkout first"
+                      ? "The project checkout has uncommitted changes to files this merge would overwrite — commit or stash them in the project checkout first"
                       : undefined
             }
           >
@@ -420,7 +420,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
         {(c.outcome === "merge" || mergeBlocked || c.newBranch !== null) && (
           <div>
             <label htmlFor={`${ids}-dest`} className={labelClass}>
-              where the work goes
+              Where the work goes
             </label>
             <select
               id={`${ids}-dest`}
@@ -437,7 +437,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
             >
               {c.destination === null && c.newBranch === null && (
                 <option value="" disabled>
-                  checking the repo…
+                  Checking the repo…
                 </option>
               )}
               {c.destination !== null && !c.branches.includes(c.destination) && (
@@ -448,13 +448,13 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
                   {name}
                 </option>
               ))}
-              <option value={NEW_BRANCH_SENTINEL}>new branch…</option>
+              <option value={NEW_BRANCH_SENTINEL}>New branch…</option>
             </select>
             {c.newBranch !== null && (
               <div className="mt-2 space-y-2">
                 <div>
                   <label htmlFor={`${ids}-nb-name`} className={labelClass}>
-                    branch name
+                    Branch name
                   </label>
                   <input
                     id={`${ids}-nb-name`}
@@ -468,7 +468,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
                 </div>
                 <div>
                   <label htmlFor={`${ids}-nb-from`} className={labelClass}>
-                    cut from
+                    Cut from
                   </label>
                   <select
                     id={`${ids}-nb-from`}
@@ -497,7 +497,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
         <div>
           <label
             className={radioRowClass}
-            title={dirty ? "the checkout is dirty — commit or discard the changes first" : undefined}
+            title={dirty ? "The checkout is dirty — commit or discard the changes first" : undefined}
           >
             <input
               type="checkbox"
@@ -534,7 +534,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
                   </p>
                 ) : (
                   !(c.phase.s === "conflict" && c.phase.leftIn === "project") && (
-                    <p className={copperClass}>a merge is already in progress in the project — finish it there: git merge --continue or git merge --abort</p>
+                    <p className={copperClass}>A merge is already in progress in the project — finish it there: git merge --continue or git merge --abort</p>
                   )
                 )}
                 <p className={`${quietClass} [overflow-wrap:anywhere]`}>
@@ -612,7 +612,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
             )}
             {c.pushState.s === "busy" && (
               <Button size="xs" disabled>
-                pushing…
+                Pushing…
               </Button>
             )}
             {c.pushState.s === "confirm" && (
@@ -629,7 +629,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
                     </Button>
                   )}
                   <Button size="xs" variant="ghost" onClick={c.dismissPushConfirm}>
-                    cancel
+                    Cancel
                   </Button>
                 </div>
               </>
@@ -684,7 +684,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
                       variant="ghost"
                       onClick={() => void c.openPullRequest()}
                     >
-                      open pull request
+                      Open pull request
                     </Button>
                   ))}
               </>
@@ -695,7 +695,7 @@ export function FinishWorktreeDialog({ tabId }: { tabId: string }) {
               </p>
             )}
             {c.prUnavailable && (
-              <p className={quietClass}>cannot build a pull-request URL for this remote</p>
+              <p className={quietClass}>Cannot build a pull-request URL for this remote</p>
             )}
           </div>
         )}

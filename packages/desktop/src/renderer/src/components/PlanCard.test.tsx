@@ -101,7 +101,7 @@ afterEach(() => {
 
 describe("PlanCard html plan documents (issues #285, #312)", () => {
   const planFrame = (): HTMLIFrameElement | null =>
-    document.body.querySelector<HTMLIFrameElement>('iframe[title="proposed plan"]');
+    document.body.querySelector<HTMLIFrameElement>('iframe[title="Proposed plan"]');
 
   it("renders a mermaid block inside the guardrailed document once opened", async () => {
     // The card is collapsed by default: the iframe mounts only after the
@@ -193,7 +193,7 @@ describe("PlanCard html plan documents (issues #285, #312)", () => {
 
       const disclosure = document.body.querySelector<HTMLButtonElement>("button")!;
       await act(async () => disclosure.click());
-      await until(() => document.body.textContent!.includes("preparing the plan"));
+      await until(() => document.body.textContent!.includes("Preparing the plan"));
 
       expect(planFrame()).toBeNull();
       expect(document.body.querySelector("iframe")).toBeNull();
