@@ -551,41 +551,70 @@ function animationShorthandHasActiveName(layer: string): boolean {
   return false;
 }
 
-function declBlockHasActiveAnimation(body: string): boolean {
-  let active = false;
-  let activeImportant = false;
-  let i = 0;
-  while (i < body.length) {
-    while (i < body.length && (body[i] === ";" || /\s/.test(body[i]!))) i += 1;
-    if (i >= body.length) break;
-    const delim = findTopLevelDelimiter(body, i, ";{");
-    if (delim !== -1 && body[delim] === "{") {
-      const close = findMatchingClose(body, delim, "{", "}");
-      if (close === -1) break;
-      i = close + 1;
-      continue;
-    }
-    const end = delim === -1 ? body.length : delim;
-    const decl = body.slice(i, end).trim();
-    i = delim === -1 ? body.length : delim + 1;
-    const colon = decl.indexOf(":");
-    if (colon === -1) continue;
-    const prop = decl.slice(0, colon).trim().toLowerCase();
-    if (prop !== "animation" && prop !== "animation-name") continue;
-    const rawValue = decl.slice(colon + 1).trim();
-    const isImportant = /\s*!\s*important\s*$/i.test(rawValue);
-    if (activeImportant && !isImportant) continue;
-    const value = isImportant ? rawValue.replace(/\s*!\s*important\s*$/i, "").trim() : rawValue;
-    active =
-      prop === "animation-name"
-        ? splitTopLevel(value, ",").some(isActiveAnimationName)
-        : splitTopLevel(value, ",").some(animationShorthandHasActiveName);
-    if (isImportant) activeImportant = true;
+const MAX_CSS_NESTING_DEPTH = 16;
+
+function filterSelectors(rawSelectors: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const raw of rawSelectors) {
+    const sel = raw.trim();
+    if (sel.length === 0 || sel.includes("::") || /[<{};@]/.test(sel)) continue;
+    out.push(sel);
   }
-  return active;
+  return out;
 }
 
-function collectAnimatedSelectors(css: string, out: Set<string>): void {
+function replaceAmpersand(sel: string, replacement: string): { text: string; replaced: boolean } {
+  let out = "";
+  let replaced = false;
+  let i = 0;
+  while (i < sel.length) {
+    const ch = sel[i]!;
+    if (ch === "\\" && i + 1 < sel.length) {
+      out += sel.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const end = skipQuoted(sel, i);
+      out += sel.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === "&") {
+      out += replacement;
+      replaced = true;
+      i += 1;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return { text: out, replaced };
+}
+
+function combineNestedSelectors(parents: readonly string[], children: readonly string[]): string[] {
+  const parentGroup = parents.length === 1 ? parents[0]! : `:is(${parents.join(",")})`;
+  const parentRef =
+    parents.length === 1 && /^[.#[:]/.test(parents[0]!) && !/[\s>+~,]/.test(parents[0]!)
+      ? parents[0]!
+      : `:is(${parents.join(",")})`;
+  const combined: string[] = [];
+  for (const child of children) {
+    const { text, replaced } = replaceAmpersand(child, parentRef);
+    combined.push(replaced ? text : `${parentGroup} ${child}`);
+  }
+  return combined;
+}
+
+function collectAnimatedSelectors(
+  css: string,
+  out: Set<string>,
+  parents: readonly string[] | null = null,
+  depth = 0,
+): void {
+  if (depth > MAX_CSS_NESTING_DEPTH) return;
+  let active = false;
+  let activeImportant = false;
   let i = 0;
   while (i < css.length) {
     while (i < css.length && (css[i] === ";" || /\s/.test(css[i]!))) i += 1;
@@ -611,28 +640,43 @@ function collectAnimatedSelectors(css: string, out: Set<string>): void {
         Object.hasOwn(CONDITIONAL_AT_RULES, name) &&
         !(name === "media" && /prefers-reduced-motion\s*:\s*reduce\b/i.test(prelude))
       ) {
-        collectAnimatedSelectors(css.slice(delim + 1, close), out);
+        collectAnimatedSelectors(css.slice(delim + 1, close), out, parents, depth + 1);
       }
       i = close + 1;
       continue;
     }
     const delim = findTopLevelDelimiter(css, i, "{;");
-    if (delim === -1) break;
-    if (css[delim] === ";") {
-      i = delim + 1;
+    if (delim !== -1 && css[delim] === "{") {
+      const prelude = css.slice(i, delim).trim();
+      const close = findMatchingClose(css, delim, "{", "}");
+      if (close === -1) break;
+      const sels = filterSelectors(splitTopLevel(prelude, ","));
+      const nextParents =
+        parents === null ? sels : parents.length === 0 ? [] : combineNestedSelectors(parents, sels);
+      collectAnimatedSelectors(css.slice(delim + 1, close), out, nextParents, depth + 1);
+      i = close + 1;
       continue;
     }
-    const prelude = css.slice(i, delim).trim();
-    const close = findMatchingClose(css, delim, "{", "}");
-    if (close === -1) break;
-    if (prelude.length > 0 && declBlockHasActiveAnimation(css.slice(delim + 1, close))) {
-      for (const raw of splitTopLevel(prelude, ",")) {
-        const sel = raw.trim();
-        if (sel.length === 0 || sel.includes("::") || /[<{};@]/.test(sel)) continue;
-        out.add(sel);
-      }
-    }
-    i = close + 1;
+    const end = delim === -1 ? css.length : delim;
+    const decl = css.slice(i, end).trim();
+    i = delim === -1 ? css.length : delim + 1;
+    if (parents === null || parents.length === 0) continue;
+    const colon = decl.indexOf(":");
+    if (colon === -1) continue;
+    const prop = decl.slice(0, colon).trim().toLowerCase();
+    if (prop !== "animation" && prop !== "animation-name") continue;
+    const rawValue = decl.slice(colon + 1).trim();
+    const isImportant = /\s*!\s*important\s*$/i.test(rawValue);
+    if (activeImportant && !isImportant) continue;
+    const value = isImportant ? rawValue.replace(/\s*!\s*important\s*$/i, "").trim() : rawValue;
+    active =
+      prop === "animation-name"
+        ? splitTopLevel(value, ",").some(isActiveAnimationName)
+        : splitTopLevel(value, ",").some(animationShorthandHasActiveName);
+    if (isImportant) activeImportant = true;
+  }
+  if (active && parents !== null) {
+    for (const sel of parents) out.add(sel);
   }
 }
 

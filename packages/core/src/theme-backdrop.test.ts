@@ -255,16 +255,40 @@ describe("stillScene", () => {
       ".off5{animation-name:inherit}",
       ".on1{animation:none;animation:spin 2s}",
       ".on2{animation:spin 2s !important;animation:none}",
-      ".nest{fill:red;.child{animation:spin 2s}}",
       "</style>",
       '<image href="data:image/png;base64,AA=="/>',
       "</svg>",
     ].join("");
     const css = extractStillLayer(stillScene(raw));
-    expect(css).toContain(":is(.on1,.on2,[style*=\"animation:\" i],[style*=\"animation-name\" i])");
-    for (const omitted of [".off1", ".off2", ".off3", ".off4", ".off5", ".nest", ".child"]) {
+    expect(css).toContain(':is(.on1,.on2,[style*="animation:" i],[style*="animation-name" i])');
+    for (const omitted of [".off1", ".off2", ".off3", ".off4", ".off5"]) {
       expect(css).not.toContain(omitted);
     }
+  });
+
+  it("resolves native CSS nesting including &, relative combinators, nested @media, and quoted &", () => {
+    const raw = [
+      "<svg>",
+      "<style>",
+      ".scene{fill:none;.snow{animation:fall 6s infinite}>.leaf{animation:fall 4s}[data-k=\"x&amp;y\"]{animation:fall 2s}}",
+      ".flake{&.active{animation:fall 3s}}",
+      ".a,.b{.petal{animation:fall 5s}}",
+      ".m-in{@media screen{animation:fall 2s}}",
+      ".rm-in{@media (prefers-reduced-motion: reduce){animation:fall 2s}}",
+      ".skip::before{.inner{animation:fall 1s}}",
+      "</style>",
+      '<image href="data:image/png;base64,AA=="/>',
+      "</svg>",
+    ].join("");
+    const css = extractStillLayer(stillScene(raw));
+    expect(css).toContain(
+      ':is(.scene .snow,.scene >.leaf,.scene [data-k="x&amp;y"],.flake.active,:is(.a,.b) .petal,.m-in,[style*="animation:" i],[style*="animation-name" i])',
+    );
+    expect(css).not.toContain(".rm-in");
+    expect(css).not.toContain(".inner");
+    // Parent `.scene` itself is not animated and must not appear bare in the selector list.
+    expect(css).not.toContain(",.scene,");
+    expect(css).not.toContain(":is(.scene,");
   });
 
   it("handles CDATA, XML entities, CSS comments, pseudo-elements, inline styles, and XML-safe escaping", () => {
