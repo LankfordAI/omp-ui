@@ -112,6 +112,7 @@ const dryRunRoutine = vi.fn();
 const loadRoutineToolCatalog = vi.fn(async () => CATALOG);
 const readChatModels = vi.fn(async () => ({ models: [] as CatalogModelOption[], discovered: true, error: null }));
 const closeRoutines = vi.fn();
+const startGuidedRoutine = vi.fn<() => Promise<string | null>>(async () => "chat-guided");
 let root: Root | null = null;
 
 function render(): HTMLElement {
@@ -192,6 +193,7 @@ beforeEach(() => {
     dryRunRoutine,
     loadRoutineToolCatalog,
     readChatModels,
+    startGuidedRoutine,
   });
 });
 
@@ -2610,5 +2612,97 @@ describe("Routines live Cancel control, duration/spend observability, and passiv
     expect(rowStopped.textContent).toContain("Stopped by user");
     expect(rowStopped.textContent).toContain("15s");
     expect(rowStopped.querySelector("[data-routine-failure-streak]")).toBeNull();
+  });
+});
+
+describe("Guided routine entry in RoutinesView", () => {
+  it("invokes startGuidedRoutine in wide and compact layouts and disables while in flight", async () => {
+    const launch = Promise.withResolvers<string | null>();
+    startGuidedRoutine.mockImplementationOnce(() => launch.promise);
+    render();
+    await settle();
+
+    const btn = buttonNamed("Guided routine");
+    expect(btn.disabled).toBe(false);
+    act(() => btn.click());
+    expect(startGuidedRoutine).toHaveBeenCalledTimes(1);
+
+    // Button shows in-flight state and ignores duplicate clicks until settled.
+    const startingBtn = buttonNamed("Starting…");
+    expect(startingBtn.disabled).toBe(true);
+    act(() => startingBtn.click());
+    expect(startGuidedRoutine).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      launch.resolve(null);
+      await Promise.resolve();
+    });
+    expect(buttonNamed("Guided routine").disabled).toBe(false);
+
+    // Compact layout parity.
+    act(() => root?.unmount());
+    root = null;
+    document.body.innerHTML = "";
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn((query: string) => ({
+        matches: query.includes("max-width"),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    });
+    startGuidedRoutine.mockClear();
+    render();
+    await settle();
+    const compactBtn = buttonNamed("Guided routine");
+    expect(compactBtn.disabled).toBe(false);
+    await act(async () => compactBtn.click());
+    expect(startGuidedRoutine).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables Guided routine with an explanatory tooltip when viewing a remote host", async () => {
+    const remote = remoteInstance({ id: "inst-studio", nickname: "studio", status: "joined", routinesEnabled: true });
+    useStore.setState({
+      state: { ...useStore.getState().state!, remoteInstances: [remote] },
+      routinesInstanceId: "inst-studio",
+      routinesByInstance: { "inst-studio": routinesState({ machineLabel: "studio" }) },
+    });
+    render();
+    await settle();
+
+    const btn = buttonNamed("Guided routine");
+    expect(btn.disabled).toBe(true);
+    expect(btn.getAttribute("data-tip")).toContain("local Chat");
+    act(() => btn.click());
+    expect(startGuidedRoutine).not.toHaveBeenCalled();
+  });
+
+  it("guards unsaved RoutineEditor edits before launching a guided routine", async () => {
+    render();
+    await settle();
+    await openEditor(routine().id);
+
+    const nameInput = document.querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    act(() => {
+      setter.call(nameInput, "Morning overview dirty");
+      nameInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(useStore.getState().routineEditorDirty).toBe(true);
+
+    // Clicking Guided routine prompts instead of launching immediately.
+    await act(async () => buttonNamed("Guided routine").click());
+    expect(document.querySelector("[data-routine-discard-dialog]")).not.toBeNull();
+    expect(startGuidedRoutine).not.toHaveBeenCalled();
+
+    // Keep editing preserves the draft.
+    await act(async () => buttonNamed("Keep editing").click());
+    expect(document.querySelector("[data-routine-discard-dialog]")).toBeNull();
+    expect(startGuidedRoutine).not.toHaveBeenCalled();
+
+    // Confirming Discard changes launches startGuidedRoutine.
+    await act(async () => buttonNamed("Guided routine").click());
+    await act(async () => buttonNamed("Discard changes").click());
+    expect(startGuidedRoutine).toHaveBeenCalledTimes(1);
   });
 });

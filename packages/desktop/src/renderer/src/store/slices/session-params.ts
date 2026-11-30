@@ -21,6 +21,8 @@ import {
   guidedGoalPrompt,
   parseGoalState,
 } from "@omp-ui/core/goal";
+import { guidedRoutinePrompt } from "@omp-ui/core/routine";
+import { isOutsideSenderKind } from "@omp-ui/core/fleet";
 import { goalDetails } from "../../lib/goal-format";
 import {
   VIBE_ARGS_BYTE_LIMIT,
@@ -195,6 +197,7 @@ export type SessionParamsSlice = Pick<
   | "predictWord"
   | "sendWordPredictionFeedback"
   | "runGoalCommand"
+  | "runGuidedRoutineCommand"
   | "runCouncilCommand"
   | "runVibeCommand"
   | "runHiddenCommand"
@@ -344,6 +347,14 @@ const localCommands: readonly LocalCommand[] = [
       const tab = get().tabs.find((candidate) => candidate.tabId === tabId);
       if (tab?.mode !== "rpc-ui") return false;
       return get().runGoalCommand(tabId, line);
+    },
+  },
+  {
+    match: /^\/guided-routine(?:\s[\s\S]*)?$/,
+    run(tabId, get, line) {
+      const tab = get().tabs.find((candidate) => candidate.tabId === tabId);
+      if (tab?.mode !== "rpc-ui") return false;
+      return get().runGuidedRoutineCommand(tabId, line);
     },
   },
   {
@@ -2787,6 +2798,71 @@ export function createSessionParamsSlice(
     );
   };
 
+  const runGuidedRoutineCommand = async (tabId: string, line: string): Promise<void> => {
+    const message = line.startsWith("/") ? line : `/${line}`;
+    const body = message.slice(1).trim();
+    const spaceAt = body.search(/\s/);
+    const name = spaceAt === -1 ? body : body.slice(0, spaceAt);
+    const args = spaceAt === -1 ? "" : body.slice(spaceAt + 1).trim();
+    const item = commandItem(name, args);
+    m.appendItem(tabId, item);
+    const settle = (patch: Partial<CommandItem>): void => {
+      m.patchItems(tabId, (i) =>
+        i.kind === "command" && i.id === item.id && i.status === "running"
+          ? { ...i, ...patch }
+          : i,
+      );
+    };
+    const fail = (error: string): void => settle({ status: "failed", error });
+    const done = (output: string): void => settle({ status: "done", output });
+
+    if (!m.acceptsCommands(tabId)) {
+      fail("The session is not ready for commands yet.");
+      return;
+    }
+    const state = get().state;
+    const owner = findOwner(state, tabId);
+    const hostRoutinesEnabled =
+      owner === undefined || owner.instanceId === null
+        ? state?.routinesEnabled === true
+        : findInstance(state, owner.instanceId)?.routinesEnabled === true;
+    if (!hostRoutinesEnabled) {
+      fail(
+        owner !== undefined && owner.instanceId !== null
+          ? "Routines are turned off on this host."
+          : "Routines are turned off. Enable Settings → Routines first.",
+      );
+      return;
+    }
+    if (isOutsideSenderKind(owner?.record.fleet?.requestedBy.kind)) {
+      fail("Routine authoring tools are not available in this session.");
+      return;
+    }
+    if (get().rpc[tabId]?.plan?.enabled === true) {
+      fail("Exit plan mode before starting a guided routine.");
+      return;
+    }
+
+    const projectCwd = owner === undefined || owner.record.chat ? null : owner.record.projectCwd;
+    let timeZone: string | null = null;
+    if (owner === undefined || owner.instanceId === null) {
+      try {
+        const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if (typeof detected === "string" && detected !== "") timeZone = detected;
+      } catch {
+        timeZone = null;
+      }
+    }
+
+    const sent = await get().sendPrompt(
+      tabId,
+      guidedRoutinePrompt(args, { projectCwd, timeZone }),
+      "prompt",
+    );
+    if (!sent) fail("The session is not ready for commands yet.");
+    else done("Guided routine interview started. The agent will ask before creating a routine.");
+  };
+
   /** Refuse locally unless this process has a council and advertises its bridge. */
   const runCouncilCommand = async (tabId: string, line: string): Promise<void> => {
     const message = line.startsWith("/") ? line : `/${line}`;
@@ -3197,6 +3273,7 @@ export function createSessionParamsSlice(
     predictWord,
     sendWordPredictionFeedback,
     runGoalCommand,
+    runGuidedRoutineCommand,
     runCouncilCommand,
     runVibeCommand,
     runHiddenCommand,

@@ -46,7 +46,8 @@ type LocalPendingDiscard =
   | { kind: "back" }
   | { kind: "new" }
   | { kind: "focus"; id: string }
-  | { kind: "open-session"; tabId: string };
+  | { kind: "open-session"; tabId: string }
+  | { kind: "guided" };
 
 interface PendingQuickRun {
   instanceId: string | null;
@@ -120,6 +121,7 @@ export function RoutinesView() {
   const reconnectRemoteInstance = useStore((s) => s.reconnectRemoteInstance);
   const openSettings = useStore((s) => s.openSettings);
   const openSession = useStore((s) => s.openSession);
+  const startGuidedRoutine = useStore((s) => s.startGuidedRoutine);
   const [selection, setSelection] = useState<Selection>(null);
   const [drilled, setDrilled] = useState(false);
   const [newDraftSeed, setNewDraftSeed] = useState<RoutineDraftArtifactSeed | null>(null);
@@ -134,6 +136,7 @@ export function RoutinesView() {
   const [sort, setSort] = useState<RoutineSort>("next");
   const [pendingCreated, setPendingCreated] = useState<{ instanceId: string | null; record: RoutineRecord } | null>(null);
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
+  const [startingGuided, setStartingGuided] = useState(false);
   const [pendingQuickRun, setPendingQuickRun] = useState<PendingQuickRun | null>(null);
   const [pendingCancelRun, setPendingCancelRun] = useState<PendingCancelRun | null>(null);
   const [stoppingTabIds, setStoppingTabIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -230,6 +233,11 @@ export function RoutinesView() {
   const hostDisabled = !disconnected && !unsupported && !hostEnabled;
   const readOnly = disconnected || unsupported || hostDisabled;
   const canCreate = !readOnly;
+  const isLocalHost = instanceId === null;
+  const canStartGuided = isLocalHost && canCreate && !startingGuided;
+  const guidedDisabledTitle = !isLocalHost
+    ? "Guided routines open a local Chat and create routines on this computer."
+    : undefined;
 
   const routineFocusId = useStore((s) => s.routineFocusId);
   const clearRoutineFocus = useStore((s) => s.clearRoutineFocus);
@@ -655,6 +663,23 @@ export function RoutinesView() {
     pick({ kind: "new" });
   };
 
+  const launchGuided = (): void => {
+    if (!canStartGuided) return;
+    setStartingGuided(true);
+    void startGuidedRoutine().finally(() => {
+      setStartingGuided(false);
+    });
+  };
+
+  const requestGuided = (): void => {
+    if (!canStartGuided) return;
+    if (editorMounted && editorDirty) {
+      setLocalPendingDiscard({ kind: "guided" });
+      return;
+    }
+    launchGuided();
+  };
+
   const openRunSession = (tabId: string): void => {
     void openSession(tabId);
     closeRoutines();
@@ -687,6 +712,8 @@ export function RoutinesView() {
         pick({ kind: "new" });
       } else if (pending.kind === "open-session") {
         openRunSession(pending.tabId);
+      } else if (pending.kind === "guided") {
+        launchGuided();
       } else {
         pick({ kind: "routine", id: pending.id });
       }
@@ -895,10 +922,21 @@ export function RoutinesView() {
             <p className="min-w-0 truncate text-xs text-ink-faint">
               {`${enabledCount} of ${routines.length} enabled`}
             </p>
-            <Button size="xs" variant="solid" disabled={!canCreate} onClick={requestNew}>
-              <IconPlus className="size-3.5" />
-              New routine
-            </Button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={!canStartGuided}
+                title={guidedDisabledTitle}
+                onClick={requestGuided}
+              >
+                {startingGuided ? "Starting…" : "Guided routine"}
+              </Button>
+              <Button size="xs" variant="solid" disabled={!canCreate} onClick={requestNew}>
+                <IconPlus className="size-3.5" />
+                New routine
+              </Button>
+            </div>
           </div>
           <div className="space-y-1.5 border-b border-line bg-sunken/40 px-3 py-2">
             <div className="flex items-center gap-1.5">
@@ -1480,6 +1518,16 @@ export function RoutinesView() {
                 </select>
               </label>
               <span className="flex-1" />
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={!canStartGuided}
+                title={guidedDisabledTitle}
+                onClick={requestGuided}
+                className="shrink-0"
+              >
+                {startingGuided ? "Starting…" : "Guided routine"}
+              </Button>
               <Button
                 size="xs"
                 variant="solid"

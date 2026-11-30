@@ -16,6 +16,8 @@ import { ASYNC_JOBS_COMMAND } from "@omp-ui/core/async-jobs";
 import { SESSION_SPEND_COMMAND } from "@omp-ui/core/session-spend";
 import { SIDE_COMMANDS_COMMAND } from "@omp-ui/core/side-commands";
 import { COMPOSER_PREDICTIONS_COMMAND } from "@omp-ui/core/composer-predictions";
+import { GUIDED_ROUTINE_COMMAND } from "@omp-ui/core/routine";
+import { isOutsideSenderKind } from "@omp-ui/core/fleet";
 import { backend, backendFor, displayMessage } from "../backend";
 import type { ArtifactRecord } from "@omp-ui/core/artifacts";
 import { cn } from "../lib/cn";
@@ -145,6 +147,12 @@ export const Composer = memo(function Composer({
   }, [contextUsage]);
   const experimentsEnabled = useStore((s) => s.state?.experimentsEnabled === true);
   const councilEnabled = useStore((s) => s.state?.councilEnabled === true);
+  const routinesCommandAllowed = useStore((s) => {
+    const owner = findOwner(s.state, tabId);
+    if (isOutsideSenderKind(owner?.record.fleet?.requestedBy.kind)) return false;
+    if (owner === undefined || owner.instanceId === null) return s.state?.routinesEnabled === true;
+    return findInstance(s.state, owner.instanceId)?.routinesEnabled === true;
+  });
   // A chat has no plan mode and no project for autoresearch to key on (#894).
   const chat = useStore((s) => isChatTab(s.state, tabId));
   // UI_PLAN_COMMAND is the palette's one canonical plan entry: omp's own
@@ -168,6 +176,7 @@ export const Composer = memo(function Composer({
         })),
       },
       { ...UI_GUIDED_GOAL_COMMAND, description: "The agent interviews you, then sets the goal it agrees on" },
+      ...(routinesCommandAllowed ? [UI_GUIDED_ROUTINE_COMMAND] : []),
       { ...UI_BTW_COMMAND, description: "Ask a side question without touching the transcript" },
       {
         ...UI_VIBE_COMMAND,
@@ -224,7 +233,7 @@ export const Composer = memo(function Composer({
           !owned.has(c.name),
       ),
     ];
-  }, [chat, commands, councilEnabled, experimentsEnabled]);
+  }, [chat, commands, councilEnabled, experimentsEnabled, routinesCommandAllowed]);
   const queued = useStore((s) => {
     const session = s.rpc[tabId]?.session;
     return session ? queueChipCount(session) : 0;
@@ -746,9 +755,21 @@ export const Composer = memo(function Composer({
     addAnnotations(queued.annotations ?? []);
     addReferences(queued.references ?? []);
     const lines = queued.text.join("\n");
-    if (lines !== "") setText((prev) => (prev === "" ? lines : `${prev}\n${lines}`));
-    editor.current?.focus({ preventScroll: true });
-  }, [composerQueue, tabId, drainComposerQueue, addImages, addDocuments, addAnnotations, addReferences]);
+    if (lines !== "") {
+      const input = editor.current;
+      if (input !== null && !unavailable && moving === null) {
+        const before = input.read().text;
+        const next = before === "" ? lines : `${before}\n${lines}`;
+        input.edit(
+          { from: 0, to: before.length, insert: next, caret: next.length },
+          { noteEdit: false },
+        );
+      } else {
+        setText((prev) => (prev === "" ? lines : `${prev}\n${lines}`));
+      }
+    }
+    if (active) editor.current?.focus({ preventScroll: true });
+  }, [composerQueue, tabId, active, unavailable, moving, drainComposerQueue, addImages, addDocuments, addAnnotations, addReferences]);
   useDismissal({
     open: queueMenu,
     refs: queueAnchor,
@@ -2254,6 +2275,13 @@ const UI_GUIDED_GOAL_COMMAND: SlashCommandInfo = {
   description: "The agent interviews you, then sets the goal it agrees on",
   source: "omp-ui",
   input: { hint: "[rough objective]" },
+};
+
+const UI_GUIDED_ROUTINE_COMMAND: SlashCommandInfo = {
+  name: GUIDED_ROUTINE_COMMAND,
+  description: "The agent interviews you, then saves a disabled routine for review",
+  source: "omp-ui",
+  input: { hint: "[what the routine should do]" },
 };
 
 /**

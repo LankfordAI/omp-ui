@@ -25,6 +25,7 @@ import type {
   ProjectWorktreeSetup,
 } from "@omp-ui/core/types";
 import { LOCAL_MACHINE_KEY } from "@omp-ui/core/fleet";
+import { GUIDED_ROUTINE_COMMAND } from "@omp-ui/core/routine";
 import { backend, backendFor } from "../../backend";
 import {
   composeImplementationPrompt,
@@ -118,6 +119,7 @@ export type LifecycleSlice = Pick<
   | "toggleFavorite"
   | "newSession"
   | "newChat"
+  | "startGuidedRoutine"
   | "askAboutSession"
   | "newWorktreeSession"
   | "launchSession"
@@ -1169,6 +1171,24 @@ export function createLifecycleSlice(
       if (landed === null) get().reportError(err);
     }
     return landed;
+  };
+
+  const startGuidedRoutine = async (): Promise<string | null> => {
+    if (get().state?.routinesEnabled !== true) {
+      get().reportError(new Error("Turn on Settings → Routines before starting a guided routine."));
+      return null;
+    }
+    const tabId = await newChat();
+    // null: newChat already reported the failure or timeout and left Routines open.
+    if (tabId === null) return null;
+    // bootRpcTab resets the slot (freshRpcTabState has no composerQueue), so wait
+    // for boot to settle before queueing the prefill — same invariant as moveUnpromptedSession.
+    await m.pollUntilSettled(tabId);
+    const rpc = get().rpc[tabId];
+    if (rpc !== undefined && rpc.status !== "error" && get().exited[tabId] === undefined) {
+      get().queueComposerText(tabId, `/${GUIDED_ROUTINE_COMMAND} `);
+    }
+    return tabId;
   };
 
   // Privacy and the pinned summary are decided in main from the source record.
@@ -2413,6 +2433,7 @@ export function createLifecycleSlice(
     toggleFavorite,
     newSession,
     newChat,
+    startGuidedRoutine,
     askAboutSession,
     newWorktreeSession,
     launchSession,

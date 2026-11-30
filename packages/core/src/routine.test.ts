@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { keywordsIn } from "./magic-keywords";
 import {
   DEFAULT_ROUTINE_NOTIFICATIONS,
   ROUTINE_ARTIFACT_PLAN_MODE_ERROR,
@@ -16,6 +17,12 @@ import {
   applyGroupToolDecision,
   duplicateRoutineInput,
   findRoutineScheduleCollisions,
+  GUIDED_ROUTINE_COMMAND,
+  GUIDED_ROUTINE_DRAFT_CLOSE,
+  GUIDED_ROUTINE_DRAFT_LABEL,
+  GUIDED_ROUTINE_INTERVIEW,
+  guidedRoutineDefaultsBlock,
+  guidedRoutinePrompt,
   parseTimeZone,
   routineActiveRunTabIds,
   routineFailureStreak,
@@ -1542,5 +1549,53 @@ describe("bundled RoutineRunRow observability schema & stopped streak transparen
     expect(map.has(rSolo)).toBe(false);
     expect(map.get(rBetween)).toBe(2);
     expect(map.has(rAfterWin)).toBe(false);
+  });
+});
+
+describe("guidedRoutinePrompt", () => {
+  it("returns bare interview instructions with no defaults or draft when called empty", () => {
+    expect(GUIDED_ROUTINE_COMMAND).toBe("guided-routine");
+    expect(guidedRoutineDefaultsBlock()).toBe("");
+    const prompt = guidedRoutinePrompt("   ");
+    expect(prompt).toBe(GUIDED_ROUTINE_INTERVIEW);
+    expect(prompt).not.toContain("Session defaults");
+    expect(prompt).not.toContain("<routine-draft>");
+  });
+
+  it("includes projectCwd and valid timeZone in session defaults and omits invalid timeZone", () => {
+    const withBoth = guidedRoutinePrompt("", {
+      projectCwd: "/work/my-app",
+      timeZone: "America/New_York",
+    });
+    expect(withBoth).toContain("Session defaults (override if the user specifies otherwise):");
+    expect(withBoth).toContain("- Default project: /work/my-app");
+    expect(withBoth).toContain("- Local time zone: America/New_York");
+
+    const invalidTz = guidedRoutinePrompt("", {
+      projectCwd: "  ",
+      timeZone: "Mars/Olympus_Mons",
+    });
+    expect(invalidTz).toBe(GUIDED_ROUTINE_INTERVIEW);
+    expect(invalidTz).not.toContain("Local time zone");
+    expect(invalidTz).not.toContain("Default project");
+  });
+
+  it("fences trimmed rough text in <routine-draft> tags", () => {
+    const prompt = guidedRoutinePrompt("  check open PRs every weekday at 9am  ", {
+      timeZone: "UTC",
+    });
+    expect(prompt).toContain("- Local time zone: UTC");
+    expect(prompt).toContain(
+      `\n\n${GUIDED_ROUTINE_DRAFT_LABEL}check open PRs every weekday at 9am${GUIDED_ROUTINE_DRAFT_CLOSE}`,
+    );
+  });
+
+  it("neutralizes accidental magic keywords in rough request and project path", () => {
+    const prompt = guidedRoutinePrompt("please ultrathink about my daily digest", {
+      projectCwd: "/repos/ultrathink/app",
+      timeZone: "UTC",
+    });
+    expect(keywordsIn(prompt).size).toBe(0);
+    expect(prompt).toContain("ultrathink");
   });
 });
