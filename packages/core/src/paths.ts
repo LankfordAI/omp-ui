@@ -186,7 +186,11 @@ export function canonicalCheckoutKey(
   cwd: string,
   platform: NodeJS.Platform = process.platform,
 ): string {
-  const pathApi = platform === "win32" ? path.win32 : path;
+  // The explicit parameter must be deterministic on any host: `path` is
+  // path.win32 on a Windows runner, so a "linux" call resolved with drive
+  // injection (D:/…) in the nightly's core lane. `path.posix` is the same
+  // module object as `path` on POSIX hosts.
+  const pathApi = platform === "win32" ? path.win32 : path.posix;
   const resolved =
     pathApi.resolve(cwd).replace(/[\\/]+/g, "/").replace(/\/+$/, "") || "/";
   return platform === "win32" ? resolved.toLowerCase() : resolved;
