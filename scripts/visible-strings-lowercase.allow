@@ -37,6 +37,7 @@ components/settings/JudgeRoleRow.tsx: omp published no judge-kind models
 components/settings/JudgeRoleRow.tsx: provider/model — blank = unset
 components/settings/KnowledgeVaultPage.tsx: omp's own vault:// protocol stays off in omp-ui sessions, so every vault write goes through the home folder boundary.
 components/settings/KnowledgeVaultPage.tsx: omp-ui never uses your home folder, the filesystem root, or an omp or omp-ui data folder as a vault.
+components/settings/OmpPage.tsx: no RPC for the scheduler.
 components/settings/ModelRolesSection.tsx: model[:level] — blank = unset
 components/settings/RemoteInstancesPage.tsx: http://host:4677 or a pasted token link
 components/settings/RemotePage.tsx: http://&lt;lan-ip&gt;
