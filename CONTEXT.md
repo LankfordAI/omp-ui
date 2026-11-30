@@ -2171,11 +2171,10 @@ _Avoid_: input bar, bottom panel, sticky composer, floating toolbar
 **Options pill**:
 The desktop composer footer's one settings control. It reads the session's mode · model ·
 thinking level and opens a grouped popover: Model (model, thinking level, fast mode),
-Session (Build/Plan, advisor), Workspace (branch chip, machine chip). The branch chip joins
-the pill as its own segment only in a worktree, on a detached head, off the default branch,
-behind the upstream, or mid-merge; otherwise it sits in the popover's Workspace group. It sits beside the
-composer's `+` menu (attachments, voice, and the `/` `@` `!` draft triggers). The compact shell's
-equivalent is the prompt-options sheet.
+Session (Build/Plan, advisor), Workspace (machine chip on desktop; branch chip and machine
+chip in the compact sheet). On desktop git projects the branch chip always joins the pill as
+its own segment. It sits beside the composer's `+` menu (attachments, voice, and the `/` `@`
+`!` draft triggers). The compact shell's equivalent is the prompt-options sheet.
 _Avoid_: settings button, model chip, composer toolbar
 
 **Goal**:
