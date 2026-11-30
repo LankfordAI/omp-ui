@@ -113,6 +113,12 @@ function renderApp(): void {
   act(() => root!.render(<App />));
 }
 
+/** Lets App's lazily loaded views (Settings, RoutinesView, Fleet, …) resolve and commit. */
+const settleLazy = () =>
+  act(async () => {
+    await vi.dynamicImportSettled();
+  });
+
 // One registered project, no sessions: the shell's "projects exist but none
 // are open" fixture (issues #915/#916).
 const projectState = (): BackendState =>
@@ -689,12 +695,14 @@ describe("Routines view gate (ADR-0100, issue #1261)", () => {
     compact = false;
   });
 
-  it("renders the Routines view only while the gate is on and closes it when the gate turns off", () => {
+  it("renders the Routines view only while the gate is on and closes it when the gate turns off", async () => {
     useStore.setState({ state: backendState({ routinesEnabled: true }), routinesOpen: true });
     renderApp();
+    await settleLazy();
     expect(document.body.querySelector("[data-routines-view-mock]")).not.toBeNull();
     expect(document.body.querySelector('[data-tab-id="rpc"]')!.getAttribute("style")).toContain("display: none");
     act(() => useStore.setState({ state: backendState({ routinesEnabled: false }) }));
+    await settleLazy();
     expect(document.body.querySelector("[data-routines-view-mock]")).toBeNull();
     expect(useStore.getState().routinesOpen).toBe(false);
   });
@@ -717,7 +725,7 @@ describe("Routines desktop sidebar takeover & TitleBar (issue #1284)", () => {
     defaultMaxCostUsd: 5,
   });
 
-  it("keeps the app Sidebar mounted while RoutinesView is open on desktop, updates TitleBar host label, hides collapsed New session button, and keeps RoutinesView mounted", () => {
+  it("keeps the app Sidebar mounted while RoutinesView is open on desktop, updates TitleBar host label, hides collapsed New session button, and keeps RoutinesView mounted", async () => {
     compact = false;
     useStore.setState({
       state: backendState({ routinesEnabled: true }),
@@ -728,9 +736,11 @@ describe("Routines desktop sidebar takeover & TitleBar (issue #1284)", () => {
     renderApp();
 
     expect(document.body.querySelector("[data-sidebar-mock]")).not.toBeNull();
+    await settleLazy();
     expect(document.body.querySelector("[data-routines-view-mock]")).toBeNull();
 
     act(() => useStore.setState({ routinesOpen: true }));
+    await settleLazy();
 
     // Like Artifacts, Routines no longer replaces the app Sidebar.
     expect(document.body.querySelector("[data-sidebar-mock]")).not.toBeNull();
@@ -749,11 +759,12 @@ describe("Routines desktop sidebar takeover & TitleBar (issue #1284)", () => {
     expect(useStore.getState().sidebarCollapsed).toBe(false);
 
     act(() => useStore.getState().closeRoutines());
+    await settleLazy();
     expect(document.body.querySelector("[data-sidebar-mock]")).not.toBeNull();
     expect(document.body.querySelector("[data-routines-view-mock]")).toBeNull();
   });
 
-  it("keeps the app Sidebar mounted on compact shells while Routines is open", () => {
+  it("keeps the app Sidebar mounted on compact shells while Routines is open", async () => {
     compact = true;
     useStore.setState({
       state: backendState({ routinesEnabled: true }),
@@ -761,6 +772,7 @@ describe("Routines desktop sidebar takeover & TitleBar (issue #1284)", () => {
       routinesState: routinesSnapshot("work-laptop"),
     });
     renderApp();
+    await settleLazy();
 
     expect(document.body.querySelector("[data-sidebar-mock]")).not.toBeNull();
     expect(document.body.querySelector("[data-routines-view-mock]")).not.toBeNull();
@@ -827,7 +839,7 @@ describe("Routines top-bar host dropdown (issue #1306)", () => {
 });
 
 describe("Home navigation (issue #1327)", () => {
-  it("goHome returns the main pane to Welcome while keeping mounted tabs in the DOM hidden", () => {
+  it("goHome returns the main pane to Welcome while keeping mounted tabs in the DOM hidden", async () => {
     compact = false;
     useStore.setState({
       state: projectState(),
@@ -856,9 +868,11 @@ describe("Home navigation (issue #1327)", () => {
 
     // Also works from a full-pane overlay like Routines or Fleet.
     act(() => useStore.setState({ fleet: { machines: null, loading: false, error: null, audit: null, updateAll: null } }));
+    await settleLazy();
     expect(document.body.querySelector("h1")?.textContent).not.toBe("omp-ui");
 
     act(() => useStore.getState().goHome());
+    await settleLazy();
     expect(useStore.getState().fleet).toBeNull();
     expect(tabHost.isConnected).toBe(true);
     expect(tabHost.style.display).toBe("none");

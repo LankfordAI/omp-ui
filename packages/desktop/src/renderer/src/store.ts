@@ -667,7 +667,9 @@ export const useStore = create<UiStore>()((set, get, api) => {
       ]);
       set({ appUpdate, ompUpdate, remote, webhooks, mcpEndpoint, providerOAuth });
       applyAuthoritativeState(state);
+      performance.mark("omp-ui:first-state");
       await restoreDesktopView(api);
+      performance.mark("omp-ui:interactive");
       installDesktopViewPersistence(api);
       installViewedTabReporter(api);
       // Live voice parks in background tabs and resumes on return (#811);

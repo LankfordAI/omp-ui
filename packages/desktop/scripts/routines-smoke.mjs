@@ -29,6 +29,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as zlib from "node:zlib";
+import { Cdp, pageTarget, waitFor } from "./lib/cdp.mjs";
 
 const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -233,86 +234,6 @@ fs.writeFileSync(
 );
 fs.writeFileSync(path.join(home, ".omp", "agent", "config.yml"), "startup:\n  checkUpdate: false\nretry:\n  enabled: false\n");
 fs.writeFileSync(registryPath, JSON.stringify({ schemaVersion: 1, settings: { gettingStartedSeen: true } }), { mode: 0o600 });
-
-// ---------------------------------------------------------------- CDP
-
-class Cdp {
-  static async connect(wsUrl) {
-    const ws = new WebSocket(wsUrl);
-    await new Promise((resolve, reject) => {
-      ws.addEventListener("open", resolve, { once: true });
-      ws.addEventListener("error", () => reject(new Error(`CDP connect failed: ${wsUrl}`)), { once: true });
-    });
-    return new Cdp(ws);
-  }
-  constructor(ws) {
-    this.ws = ws;
-    this.seq = 0;
-    this.pending = new Map();
-    ws.addEventListener("message", (ev) => {
-      const msg = JSON.parse(String(ev.data));
-      const waiter = msg.id === undefined ? undefined : this.pending.get(msg.id);
-      if (waiter === undefined) return;
-      this.pending.delete(msg.id);
-      if (msg.error) waiter.reject(new Error(`${msg.error.message} (${waiter.method})`));
-      else waiter.resolve(msg.result);
-    });
-  }
-  send(method, params = {}) {
-    const id = ++this.seq;
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject, method });
-      this.ws.send(JSON.stringify({ id, method, params }));
-    });
-  }
-  /** Evaluates `fn(arg)` in the page's main world; promises are awaited. */
-  async run(fn, arg) {
-    const res = await this.send("Runtime.evaluate", {
-      expression: `(${fn.toString()})(${JSON.stringify(arg ?? null)})`,
-      awaitPromise: true,
-      returnByValue: true,
-    });
-    if (res.exceptionDetails) {
-      throw new Error(`page threw: ${res.exceptionDetails.exception?.description ?? res.exceptionDetails.text}`);
-    }
-    return res.result.value;
-  }
-  async screenshot(file) {
-    const { data } = await this.send("Page.captureScreenshot", { format: "png" });
-    fs.writeFileSync(file, Buffer.from(data, "base64"));
-    return path.relative(desktopDir, file);
-  }
-  async key(key, code, keyCode, modifiers) {
-    for (const type of ["keyDown", "keyUp"]) {
-      await this.send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: keyCode, modifiers });
-    }
-  }
-  close() {
-    this.ws.close();
-  }
-}
-
-async function waitFor(probe, timeoutMs, what) {
-  const start = Date.now();
-  let last;
-  for (;;) {
-    try {
-      // A throwing probe is just "not ready yet" (e.g. pageTarget's fetch
-      // racing the pane client's CDP bind); only a plain timeout fails.
-      last = await probe();
-    } catch {
-      last = undefined;
-    }
-    if (last !== undefined && last !== null && last !== false) return last;
-    if (Date.now() - start > timeoutMs) throw new Error(`timeout waiting for ${what}`);
-    await sleep(250);
-  }
-}
-
-async function pageTarget(port, accept) {
-  const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-  return list.find((t) => t.type === "page" && accept(t.url)) ?? null;
-}
 
 // ---------------------------------------------------------------- page helpers (run in the page)
 
@@ -869,7 +790,7 @@ app.whenReady().then(() => {
       const port = await freePort();
       launch(require("electron"), [helper, `--remote-debugging-port=${port}`, "--ozone-platform=headless", "--ozone-override-screen-size=1600,1000", ...chromiumArgs], baseEnv, "pane-client");
       const target = await waitFor(() => pageTarget(port, (u) => u.startsWith("http://127.0.0.1")), 60_000, "pane client page");
-      remote = await Cdp.connect(target.webSocketDebuggerUrl);
+      remote = await Cdp.connect(target.webSocketDebuggerUrl, { baseDir: desktopDir });
       await remote.send("Page.enable");
       const machine = (await routines()).machineLabel;
       const header = `Routines on ${machine}`;
@@ -1093,7 +1014,7 @@ try {
   const portFile = path.join(userData, "dev-cdp-port.txt");
   const port = await waitFor(() => (fs.existsSync(portFile) ? fs.readFileSync(portFile, "utf8").trim() : null), 240_000, "app CDP port file");
   const target = await waitFor(() => pageTarget(port, (u) => !u.startsWith("devtools:")), 120_000, "app page");
-  app = await Cdp.connect(target.webSocketDebuggerUrl);
+  app = await Cdp.connect(target.webSocketDebuggerUrl, { baseDir: desktopDir });
   await app.send("Page.enable");
   await waitFor(() => app.run(() => typeof window.ompBackend === "object" && document.querySelector("aside") !== null), 120_000, "renderer mounted");
   await app.run((cwd) => window.ompBackend.addProject(cwd), project);

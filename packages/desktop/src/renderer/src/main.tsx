@@ -4,6 +4,8 @@ import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./style.css";
 
+performance.mark("omp-ui:entry-evaluated");
+
 /**
  * The last-resort surface when the app shell itself throws — per-row damage is
  * absorbed by the transcript's own boundaries and never reaches this. Plain
