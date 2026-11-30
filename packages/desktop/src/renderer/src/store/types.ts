@@ -1569,6 +1569,8 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   ): Promise<string | null>;
   /** Spawns a fresh Chat (local only) and lands its tab; resolves its tabId, or null when it never landed. */
   newChat(opts?: { private?: boolean; background?: boolean; askSource?: { tabId: string; title: string } }): Promise<string | null>;
+  /** Spawns a fresh local Chat, waits for RPC boot, and pre-fills `/guided-routine ` in the composer. */
+  startGuidedRoutine(): Promise<string | null>;
   /** "Ask about this session" (#895): a fresh Chat with the source's summary pinned. Local sources only. */
   askAboutSession(sourceTabId: string): Promise<void>;
   /**
@@ -2164,6 +2166,10 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
    * (ADR-0046). Never sends goal prose to the model; a refusal settles the
    * row with omp's reason. */
   runGoalCommand(tabId: string, line: string): Promise<void>;
+  /**
+   * One `/guided-routine` line: validates host Routines gate, sender kind, and
+   * plan mode, then starts the guided Routine authoring interview. */
+  runGuidedRoutineCommand(tabId: string, line: string): Promise<void>;
   /**
    * One `/council` line (ADR-0088): an empty launchable roster refuses here
    * with a failed row carrying the Council-settings action and sends nothing;

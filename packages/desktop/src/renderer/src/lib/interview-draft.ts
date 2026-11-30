@@ -1,10 +1,15 @@
 // Display-only recognition of the synthetic interview kickoffs that carry the
-// user's rough text in an XML draft tag (/guided-goal, the New-experiment
-// interview). The wire bytes stay canonical — the tag fences arbitrary user
+// user's rough text in an XML draft tag (/guided-goal, /guided-routine, the
+// New-experiment interview). The wire bytes stay canonical — the tag fences arbitrary user
 // text as data, never instructions, and an XML tag cannot be escaped-out-of
 // the way a Markdown fence can — so the reformating happens at render time,
 // in UserBubble, on the exact boilerplate both builders emit.
 import { GUIDED_INTERVIEW } from "@omp-ui/core/goal";
+import {
+  GUIDED_ROUTINE_DRAFT_CLOSE,
+  GUIDED_ROUTINE_DRAFT_LABEL,
+  GUIDED_ROUTINE_INTERVIEW,
+} from "@omp-ui/core/routine";
 import { EXPERIMENT_INTERVIEW_HEAD } from "./experiment-kickoff";
 
 /** One recognized synthetic interview kickoff carrying a draft block. */
@@ -12,7 +17,7 @@ export interface InterviewDraft {
   /** Everything before the label line — omp-ui's own boilerplate. */
   preamble: string;
   /** Caption above the draft body. */
-  caption: "rough objective" | "rough description";
+  caption: "rough objective" | "rough description" | "rough request";
   /** The user's rough text, tag-free. */
   draft: string;
 }
@@ -33,6 +38,9 @@ const SPECS = [
   },
 ];
 
+const GUIDED_ROUTINE_DEFAULTS_RE =
+  /^\n\nSession defaults \(override if the user specifies otherwise\):\n(?:- Default project: [^\n]+(?:\n- Local time zone: [^\n]+)?|- Local time zone: [^\n]+)$/;
+
 /**
  * Split a user message into boilerplate + draft block when it is exactly one
  * of the recognized kickoffs; null for anything else. Prefix-anchored on the
@@ -49,6 +57,27 @@ export function splitInterviewDraft(text: string): InterviewDraft | null {
     const draft = text.slice(open.length, text.length - spec.close.length);
     if (draft === "") continue; // never emitted by the builders; never render an empty block
     return { preamble: spec.head.trimEnd(), caption: spec.caption, draft };
+  }
+  if (
+    text.startsWith(GUIDED_ROUTINE_INTERVIEW) &&
+    text.endsWith(GUIDED_ROUTINE_DRAFT_CLOSE)
+  ) {
+    const openNeedle = `\n\n${GUIDED_ROUTINE_DRAFT_LABEL}`;
+    const openIdx = text.indexOf(openNeedle, GUIDED_ROUTINE_INTERVIEW.length);
+    if (openIdx !== -1) {
+      const middle = text.slice(GUIDED_ROUTINE_INTERVIEW.length, openIdx);
+      if (middle === "" || GUIDED_ROUTINE_DEFAULTS_RE.test(middle)) {
+        const bodyStart = openIdx + openNeedle.length;
+        const bodyEnd = text.length - GUIDED_ROUTINE_DRAFT_CLOSE.length;
+        if (bodyStart < bodyEnd) {
+          return {
+            preamble: text.slice(0, openIdx).trimEnd(),
+            caption: "rough request",
+            draft: text.slice(bodyStart, bodyEnd),
+          };
+        }
+      }
+    }
   }
   return null;
 }

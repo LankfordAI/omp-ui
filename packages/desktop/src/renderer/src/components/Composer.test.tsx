@@ -2195,6 +2195,104 @@ describe("Composer BuildPlanControl", () => {
     expect(draftText()).toBe("/guided-goal ");
   });
 
+  it("offers /guided-routine iff owning host has routinesEnabled and sender is not outside-sender", () => {
+    // 1) Local host with routinesEnabled: false -> omitted.
+    seed("ready");
+    useStore.setState({ state: { ...state, routinesEnabled: false } });
+    renderComposer();
+    typeDraft("/guided-r");
+    const findRow = () =>
+      [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes("/guided-routine"),
+      );
+    expect(findRow()).toBeUndefined();
+
+    // 2) Local host with routinesEnabled: true -> shown and picking inserts trailing space.
+    act(() => useStore.setState({ state: { ...state, routinesEnabled: true } }));
+    typeDraft("/guided-r");
+    const row = findRow();
+    expect(row).toBeDefined();
+    act(() => row!.click());
+    expect(draftText()).toBe("/guided-routine ");
+    expect(editor().state.selection.main.head).toBe("/guided-routine ".length);
+
+    // 3) Outside-sender session (routine run) -> omitted even when routinesEnabled is true.
+    const outsideState = backendState({
+      routinesEnabled: true,
+      projects: [
+        {
+          project: state.projects[0]!.project,
+          sessions: [
+            {
+              ...state.projects[0]!.sessions[0]!,
+              fleet: {
+                batchId: "b1",
+                dispatchId: "d1",
+                dispatchedAt: "2026-11-30T00:00:00.000Z",
+                requestedBy: { kind: "routine", label: "Daily", instanceId: "local", sourceTabId: null },
+              },
+            },
+          ],
+        },
+      ],
+    });
+    act(() => useStore.setState({ state: outsideState }));
+    typeDraft("/guided-r");
+    expect(findRow()).toBeUndefined();
+
+    // 4) Remote host owns tab: follows remote instance's routinesEnabled, not local.
+    const baseRemote = remoteOwnedState(TAB, "inst-r");
+    const remoteOn = {
+      ...baseRemote,
+      routinesEnabled: false,
+      remoteInstances: [{ ...baseRemote.remoteInstances[0]!, routinesEnabled: true }],
+    };
+    act(() => useStore.setState({ state: remoteOn }));
+    typeDraft("/guided-r");
+    expect(findRow()).toBeDefined();
+
+    const remoteOff = {
+      ...baseRemote,
+      routinesEnabled: true,
+      remoteInstances: [{ ...baseRemote.remoteInstances[0]!, routinesEnabled: false }],
+    };
+    act(() => useStore.setState({ state: remoteOff }));
+    typeDraft("/guided-r");
+    expect(findRow()).toBeUndefined();
+  });
+
+  it("drains queued '/guided-routine ' with caret at the end, slash palette closed, and focus gated on active", () => {
+    seed("ready");
+    useStore.setState({ state: { ...state, routinesEnabled: true } });
+    renderComposer(true);
+
+    act(() => useStore.getState().queueComposerText(TAB, "/guided-routine "));
+    expect(draftText()).toBe("/guided-routine ");
+    expect(editor().state.selection.main.head).toBe("/guided-routine ".length);
+    // Trailing space keeps the slash palette closed (no subcommands on /guided-routine).
+    const slashButtons = [...document.body.querySelectorAll<HTMLButtonElement>("button")].filter((b) =>
+      (b.getAttribute("aria-label") ?? "").startsWith("/"),
+    );
+    expect(slashButtons).toEqual([]);
+
+    // Inactive tab: populates with caret at the end without stealing focus.
+    act(() => root?.unmount());
+    root = null;
+    document.body.innerHTML = "";
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    outside.focus();
+
+    seed("ready");
+    useStore.setState({ state: { ...state, routinesEnabled: true } });
+    renderComposer(false);
+    outside.focus();
+    act(() => useStore.getState().queueComposerText(TAB, "/guided-routine "));
+    expect(draftText()).toBe("/guided-routine ");
+    expect(editor().state.selection.main.head).toBe("/guided-routine ".length);
+    expect(document.activeElement).not.toBe(composerInput());
+  });
+
 });
 
 describe("Composer slash completion (#382)", () => {
