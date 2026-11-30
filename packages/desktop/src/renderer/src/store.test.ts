@@ -530,6 +530,34 @@ describe("needs-attention raise on message_end (issue #1037)", () => {
     });
     expect(h.useStore.getState().unread).toEqual({});
   });
+
+  it("does not mark a Routine run unread on an out-of-view assistant message_end", () => {
+    const base = h.stateWithRecord(null);
+    const routine = {
+      id: "r".repeat(22),
+      name: "Morning overview",
+      approvalEntries: {},
+      deniedBuiltins: [],
+      warnCostUsd: 2,
+      maxCostUsd: 5,
+    };
+    const state = {
+      ...base,
+      projects: [
+        {
+          ...base.projects[0]!,
+          sessions: [{ ...base.projects[0]!.sessions[0]!, routine }],
+        },
+      ],
+    };
+    h.useStore.setState({ state, rpc: { [h.TAB]: rpcTabState() }, activeTabId: "tab-other" });
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "message_end",
+      message: { role: "assistant", content: [{ type: "text", text: "Routine finished cleanly" }] },
+    });
+    expect(h.useStore.getState().unread[h.TAB]).toBeUndefined();
+    expect(h.storageMap["omp-ui.unreadSessions"]).toBeUndefined();
+  });
 });
 
 describe("plan review relaunch lifetime", () => {

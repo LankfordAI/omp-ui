@@ -74,6 +74,7 @@ import {
   parseSessionStats,
 } from "../../lib/rpc-types";
 import { reduceSubagentFrame, SUBAGENT_BUFFER_CAP, subagentKey } from "../../lib/subagent-events";
+import { isRoutineRun } from "../../lib/sidebar-sessions";
 import {
   markerItem,
   noticeItem,
@@ -621,8 +622,11 @@ export function createFrameReductionSlice(
         message.role === "assistant" &&
         unreadRaisePredicate(tabId, get().activeTabId)
       ) {
-        const content = "content" in message ? message.content : undefined;
-        get().markUnread(tabId, firstAssistantText(content));
+        const record = findRecord(get().state, tabId);
+        if (record === undefined || !isRoutineRun(record)) {
+          const content = "content" in message ? message.content : undefined;
+          get().markUnread(tabId, firstAssistantText(content));
+        }
       }
     }
 

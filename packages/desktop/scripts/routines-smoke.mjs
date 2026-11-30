@@ -174,7 +174,7 @@ async function scriptedReply(body) {
       toolCalls: [{ id: "call_write", name: "mcp__probe_routines_probe_write", args: { note: "smoke" } }],
     };
   }
-  // The final reply lands after the driver moves focus off the run (S5 unread mark).
+  // The final reply lands after the driver moves focus off the run (S5 verifies no Attention stack entry).
   await sleep(5_000);
   return { text: "Routine A finished: probe_write was not run." };
 }
@@ -654,7 +654,7 @@ const ROWS = [
         const t = await app.run(DOM.attentionText);
         return t.includes(rec.title) ? t : null;
       }, 15_000, "Attention stack entry");
-      check("Attention stack shows A naming routine & probe_write", attention.includes(NAME_A) && attention.includes("probe_write"), attention);
+      check("Attention stack shows A with Answer needed & Approval required", attention.includes(NAME_A) && attention.includes("Answer needed") && attention.includes("Approval required"), attention);
       const chip = await app.run(() => {
         const el = document.querySelector('aside button[aria-label="Routines"] [data-routines-waiting]');
         return el === null ? null : { text: el.innerText, copper: el.className.includes("text-copper") };
@@ -722,6 +722,12 @@ const ROWS = [
         return !s.awaiting && !s.turnRunning && providerLog.some((e) => e.tag === "A" && e.turns === 2);
       }, 60_000, "A finishes after Deny");
       check("probe_write server call count stays 0", mcpCalls("probe_write") === 0);
+      const beforeSettleAttention = await app.run(DOM.attentionText);
+      check(
+        "completed routine run is absent from the Attention stack before self-Settle",
+        !beforeSettleAttention.includes(rec.title),
+        beforeSettleAttention,
+      );
       const row = await waitFor(
         async () => (await routines()).runs.find((x) => x.tabId === ctx.runA1 && x.outcome === "on-time"),
         15_000,
@@ -736,11 +742,11 @@ const ROWS = [
         return s.settledAtMs !== null && s.live === "dormant" ? s : null;
       }, 100_000, "self-Settle after 60 s grace");
       check("after 60 s grace, settledAtMs !== null and process is dormant", settled.settledAtMs !== null && settled.live === "dormant", settled.settledAtMs);
-      // The view's own close returns to the sidebar: once self-Settled, the
-      // routine run has left the Attention stack (#1305).
+      // The view's own close returns to the sidebar: after self-Settle, the
+      // routine run remains absent from the Attention stack (#1305, #1465).
       await clickLabel(app, "Close Routines");
       const afterSettleAttention = await app.run(DOM.attentionText);
-      check("settled routine run has left the Attention stack", !afterSettleAttention.includes(rec.title), afterSettleAttention);
+      check("settled routine run stays absent from the Attention stack", !afterSettleAttention.includes(rec.title), afterSettleAttention);
       const settledShot = await shot(app, "S5-settled-cleared");
       await app.run(DOM.blur);
       await app.key("z", "KeyZ", 90, 2);

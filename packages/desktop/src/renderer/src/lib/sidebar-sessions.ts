@@ -292,8 +292,9 @@ export interface AttentionEntry {
  * - Every unsettled, non-snoozed session (local or joined remote, including dormant)
  *   whose timed snooze expired (`reminderAtMs !== null`), surfaced as `"reminder"`
  *   unless a higher-priority live `awaiting-answer` state applies.
- * - Every live Routine run parked on an Approval card (local or joined remote) as
- *   `awaiting-answer` without needing a mark (ADR-0100, #1304, #1305).
+ * - Every live, non-snoozed Routine run waiting on user interaction (local or
+ *   joined remote, `derive(session) === "awaiting-answer"`) as `awaiting-answer`
+ *   without needing a mark; completed Routine runs never enter the stack (ADR-0100, #1304).
  * The stack is unfiltered by the sidebar search query on purpose — a flagged
  * session surfaces even while the user is filtering or a section is collapsed.
  * Newest mark first.
@@ -313,21 +314,38 @@ export function buildAttentionEntries(
   ): void => {
     // A snoozed row never sits in Needs attention (#1323).
     if (session.snoozed === true) return;
-    // A Routine run parked on an Approval card needs a person whether or not
-    // this renderer saw the reply that raised it (a client that connected
-    // later, or a joined remote host, holds no mark): it is attention-only, so
-    // this card is its one place in the sidebar (ADR-0100, #1255, #1304).
-    const waitingRun = isRoutineRun(session) && session.live === "live" && session.awaitingHumanAnswer === true;
+    // A Routine run surfaces in Needs attention only while live and waiting on
+    // user interaction (Approval card, blocking dialog, or pending plan gate) —
+    // never on a completed reply or during its 60 s self-Settle grace (ADR-0100).
+    if (isRoutineRun(session)) {
+      if (session.live !== "live") return;
+      if (derive(session) !== "awaiting-answer") return;
+      out.push({
+        entry: {
+          session,
+          instanceId,
+          nickname,
+          project,
+          reachable: true,
+          handoff: NO_HANDOFF,
+          dispatch: dispatch.get(session.tabId) ?? NO_DISPATCH,
+        },
+        mark: {
+          atMs: Number.isFinite(openOrderOf(session)) ? openOrderOf(session) : 0,
+          snippet: null,
+        },
+        state: "awaiting-answer",
+      });
+      return;
+    }
     // A host-persisted timed-snooze reminder surfaces even while dormant (#1323).
-    const reminderDue = !isRoutineRun(session) && !isSessionSettled(session) && typeof session.reminderAtMs === "number";
+    const reminderDue = !isSessionSettled(session) && typeof session.reminderAtMs === "number";
     const unreadMark = instanceId === null ? unread[session.tabId] : undefined;
     const mark =
       unreadMark ??
-      (waitingRun
-        ? { atMs: Number.isFinite(openOrderOf(session)) ? openOrderOf(session) : 0, snippet: null }
-        : reminderDue
-          ? { atMs: session.reminderAtMs as number, snippet: null }
-          : undefined);
+      (reminderDue
+        ? { atMs: session.reminderAtMs as number, snippet: null }
+        : undefined);
     if (mark === undefined) return;
     const derived = derive(session);
     let kept: AttentionEntry["state"] | null;
@@ -338,11 +356,6 @@ export function buildAttentionEntries(
       kept = "reminder";
       entryMark = { atMs: session.reminderAtMs as number, snippet: null };
     } else if (derived === "ready") {
-      kept = "ready";
-    } else if (isRoutineRun(session) && session.live === "live" && derived === "live") {
-      // A live Routine run in its 60 s post-end grace that no tab ever mounted
-      // derives bare idle "live" — keep it as "ready" while live, and drop it as
-      // soon as self-Settle makes it dormant (#1305).
       kept = "ready";
     } else {
       kept = null;
@@ -370,9 +383,15 @@ export function buildAttentionEntries(
     if (instance.status !== "joined") continue;
     for (const group of instance.projects) {
       for (const session of group.sessions) {
-        const waitingRun = isRoutineRun(session) && session.live === "live" && session.awaitingHumanAnswer === true;
-        const reminderDue = !isRoutineRun(session) && !isSessionSettled(session) && session.snoozed !== true && typeof session.reminderAtMs === "number";
-        if (!waitingRun && !reminderDue) continue;
+        if (isRoutineRun(session)) {
+          if (session.live !== "live") continue;
+        } else {
+          const reminderDue =
+            !isSessionSettled(session) &&
+            session.snoozed !== true &&
+            typeof session.reminderAtMs === "number";
+          if (!reminderDue) continue;
+        }
         visit(
           session,
           projectFaceFor(state, instance.id, group.project),

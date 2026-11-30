@@ -721,11 +721,14 @@ export function Sidebar() {
     const parts: string[] = [];
     const visit = (s: SessionSummary, instanceId: string | null): void => {
       if (s.snoozed === true) return;
-      const waitingRun =
-        isRoutineRun(s) && s.live === "live" && s.awaitingHumanAnswer === true;
-      const reminderDue =
-        !isRoutineRun(s) && !isSessionSettled(s) && typeof s.reminderAtMs === "number";
-      if ((instanceId !== null || st.unread[s.tabId] === undefined) && !waitingRun && !reminderDue) return;
+      if (isRoutineRun(s)) {
+        if (s.live !== "live") return;
+        if (deriveSidebarSessionState(s, st.rpc[s.tabId]) !== "awaiting-answer") return;
+        parts.push(`${instanceId ?? "local"}:${s.tabId}|awaiting-answer|`);
+        return;
+      }
+      const reminderDue = !isSessionSettled(s) && typeof s.reminderAtMs === "number";
+      if ((instanceId !== null || st.unread[s.tabId] === undefined) && !reminderDue) return;
       parts.push(
         `${instanceId ?? "local"}:${s.tabId}|${deriveSidebarSessionState(s, st.rpc[s.tabId])}|${reminderDue ? s.reminderAtMs : ""}`,
       );
@@ -736,10 +739,13 @@ export function Sidebar() {
       if (instance.status !== "joined") continue;
       for (const g of instance.projects) {
         for (const s of g.sessions) {
-          const waitingRun = isRoutineRun(s) && s.live === "live" && s.awaitingHumanAnswer === true;
-          const reminderDue = !isRoutineRun(s) && !isSessionSettled(s) && s.snoozed !== true && typeof s.reminderAtMs === "number";
-          if (!waitingRun && !reminderDue) continue;
-          visit(s, instance.id);
+          if (isRoutineRun(s)) {
+            if (s.live === "live") visit(s, instance.id);
+            continue;
+          }
+          if (!isSessionSettled(s) && s.snoozed !== true && typeof s.reminderAtMs === "number") {
+            visit(s, instance.id);
+          }
         }
       }
     }

@@ -434,6 +434,58 @@ describe("CommandPalette session ranking (round-10 judge, Clarity 2)", () => {
     useStore.setState({ unread: {}, rpc: {} });
   });
 
+  it("does not promote a finished routine run with a stale unread mark above a working session, while still ranking a waiting routine run first (#1465)", () => {
+    const routine = {
+      id: "r".repeat(22),
+      name: "Morning overview",
+      approvalEntries: {},
+      deniedBuiltins: [],
+      warnCostUsd: 2,
+      maxCostUsd: 5,
+    };
+    const finishedRun = {
+      ...CWD_RECORD,
+      tabId: "tab-run-finished",
+      sessionId: "s-run-finished",
+      lineageDir: "omp-ui--p--s-run-finished",
+      launchedAt: "2026-11-03T10:00:00.000Z",
+      title: "Morning overview · finished",
+      routine,
+    };
+    const waitingRun = {
+      ...CWD_RECORD,
+      tabId: "tab-run-waiting",
+      sessionId: "s-run-waiting",
+      lineageDir: "omp-ui--p--s-run-waiting",
+      launchedAt: "2026-11-01T10:00:00.000Z",
+      title: "Morning overview · waiting",
+      routine,
+      awaitingHumanAnswer: true,
+    };
+    const worker = {
+      ...CWD_RECORD,
+      tabId: "tab-worker",
+      sessionId: "s-worker",
+      lineageDir: "omp-ui--p--s-worker",
+      launchedAt: "2026-11-02T10:00:00.000Z",
+      title: "Active coding turn",
+      turnRunning: true,
+    };
+    useStore.setState({
+      projectPickerOpen: false,
+      unread: { "tab-run-finished": { atMs: 1_730_000_000_000, snippet: "stale" } },
+      rpc: { "tab-run-finished": rpcTabState() },
+      state: backendState({
+        projects: [project("/omp-ui", "omp-ui", [finishedRun, worker, waitingRun])],
+      }),
+    });
+    const titles = renderRanked();
+    const indexOf = (title: string): number => titles.findIndex((text) => text.includes(title));
+    expect(indexOf("Morning overview · waiting")).toBeLessThan(indexOf("Active coding turn"));
+    expect(indexOf("Active coding turn")).toBeLessThan(indexOf("Morning overview · finished"));
+    useStore.setState({ unread: {}, rpc: {} });
+  });
+
   it("opens the top-ranked live session with Ctrl+K then Enter", () => {
     const openSession = vi.fn(async () => {});
     const settled = {

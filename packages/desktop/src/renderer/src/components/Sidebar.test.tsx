@@ -1933,6 +1933,68 @@ describe("Sidebar Routine runs and the Routines button (ADR-0100, issue #1261)",
     expect(openRoutines).toHaveBeenCalled();
   });
 
+  it("keeps finished local routine runs out of Needs attention even with an unread mark, while surfacing waiting runs (#1465)", () => {
+    const group = state.projects[0]!;
+    const mountedReady: SessionSummary = {
+      ...group.sessions[0]!,
+      tabId: "tab-run-ready",
+      title: "Morning overview · ready",
+      routine,
+      live: "live",
+      awaitingHumanAnswer: false,
+    };
+    const graceLive: SessionSummary = {
+      ...group.sessions[0]!,
+      tabId: "tab-run-grace",
+      title: "Morning overview · grace",
+      routine,
+      live: "live",
+      awaitingHumanAnswer: false,
+    };
+    const waiting: SessionSummary = {
+      ...group.sessions[0]!,
+      tabId: "tab-run-waiting",
+      title: "Morning overview · waiting",
+      routine,
+      live: "live",
+      awaitingHumanAnswer: true,
+    };
+    useStore.setState({
+      state: {
+        ...state,
+        routinesEnabled: true,
+        projects: [{ ...group, sessions: [...group.sessions, mountedReady, graceLive] }],
+      },
+      rpc: { "tab-run-ready": rpcTabState() },
+      unread: {
+        "tab-run-ready": { atMs: 100, snippet: "Finished mounted" },
+        "tab-run-grace": { atMs: 200, snippet: "Finished unmounted" },
+      },
+    });
+    renderSidebar();
+    expect(document.body.querySelector('[role="group"]')).toBeNull();
+    expect(document.body.textContent).not.toContain("Morning overview · ready");
+    expect(document.body.textContent).not.toContain("Morning overview · grace");
+
+    act(() => {
+      useStore.setState({
+        state: {
+          ...state,
+          routinesEnabled: true,
+          projects: [{ ...group, sessions: [...group.sessions, mountedReady, graceLive, waiting] }],
+        },
+      });
+    });
+    const stack = document.body.querySelector('[role="group"]');
+    expect(stack).not.toBeNull();
+    expect(stack?.textContent).toContain("Morning overview · waiting");
+    expect(stack?.textContent).toContain("Answer needed");
+    expect(stack?.textContent).toContain("Approval required");
+    expect(stack?.textContent).not.toContain("Morning overview · ready");
+    expect(stack?.textContent).not.toContain("Morning overview · grace");
+    useStore.setState({ unread: {}, rpc: {} });
+  });
+
   it("hides remote routine runs from rows and surfaces remote approval-waiting runs in Needs attention (#1304)", () => {
     const remoteGroup = {
       project: { ...state.projects[0]!.project, path: "/projects/remote", name: "omp-ui" },
