@@ -185,6 +185,7 @@ describe("routines channels (ADR-0100 §8 amendment, #1306)", () => {
     "routines:getState",
     "routines:remove",
     "routines:runNow",
+    "routines:stopRun",
     "routines:testScript",
     "routines:toolCatalog",
     "routines:update",
@@ -197,7 +198,7 @@ describe("routines channels (ADR-0100 §8 amendment, #1306)", () => {
     "settings:setRoutinesEnabled",
   ];
 
-  it("proxies the eight routines:* request channels and models:readChat while keeping routine settings and events off the allowlist", () => {
+  it("proxies the nine routines:* request channels and models:readChat while keeping routine settings and events off the allowlist", () => {
     const routineChannels = Object.values(BACKEND_CHANNELS)
       .map((d) => d.channel)
       .filter(

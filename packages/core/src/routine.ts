@@ -83,7 +83,9 @@ export type RoutineRunReasonCode =
   | "interrupted"
   | "error"
   | "pre-script"
+  | "pre-script-timeout"
   | "pre-script-skip"
+  | "stopped"
   | "artifact-missing";
 
 /** Optional shell hooks run before/after every Routine run (#1283). "" disables the phase. */
@@ -128,7 +130,9 @@ export const ROUTINE_REASON_LABEL: Readonly<Record<RoutineRunReasonCode, string>
   interrupted: "Interrupted when app quit",
   error: "Ended with error",
   "pre-script": "Pre-run script failed",
+  "pre-script-timeout": "Pre-run script timed out",
   "pre-script-skip": "Pre-run script reported nothing to do",
+  stopped: "Stopped by user",
   "artifact-missing": "Artifact or datasets unavailable",
 });
 
@@ -259,12 +263,22 @@ export interface SessionRoutine {
   artifact?: RoutineArtifactBinding;
 }
 
+/** Compact spend snapshot frozen on a RoutineRunRow at first finalization (#1449). */
+export interface RoutineRunSpend {
+  cost: number;
+  aiuNano: number;
+  aiuUnknownCalls: number;
+  premiumRequests: number;
+}
+
 /** One audit row in routine-runs.json. Fixed strings only — never prompt/arg/secret content (#1254). */
 export interface RoutineRunRow {
   id: string;
   routineId: string;
   routineName: string;
   firedAtMs: number;
+  /** Wall-clock completion time stamped at first terminal outcome (#1449); absent while live or crash-interrupted. */
+  finishedAtMs?: number;
   scheduledForMs: number | null;
   trigger: RoutineRunTrigger;
   outcome: RoutineRunOutcome;
@@ -280,6 +294,10 @@ export interface RoutineRunRow {
   staleCatalog: boolean;
   /** Fixed post-run hook status (#1283); absent = "no post status recorded". */
   postScript?: RoutinePostScriptStatus;
+  /** Count of newly discovered catalog tools compiled to prompt at fire (#1449). */
+  addedLaterCount?: number;
+  /** Compact spend snapshot captured asynchronously after finalization (#1449). */
+  spend?: RoutineRunSpend;
 }
 
 export interface RoutineCatalogTool {
@@ -1166,7 +1184,9 @@ const ROUTINE_REASON_CODES = new Set<RoutineRunReasonCode>([
   "interrupted",
   "error",
   "pre-script",
+  "pre-script-timeout",
   "pre-script-skip",
+  "stopped",
   "artifact-missing",
 ]);
 const POST_SCRIPT_STATUSES = new Set<RoutinePostScriptStatus>(["ok", "failed", "timeout", "interrupted"]);
@@ -1516,11 +1536,32 @@ export function isRoutineRecord(raw: unknown): raw is RoutineRecord {
   return true;
 }
 
+const ROUTINE_RUN_SPEND_KEYS = new Set(["cost", "aiuNano", "aiuUnknownCalls", "premiumRequests"]);
+
+export function isRoutineRunSpend(raw: unknown): raw is RoutineRunSpend {
+  if (!isPlainObject(raw)) return false;
+  const keys = Object.keys(raw);
+  if (keys.length !== ROUTINE_RUN_SPEND_KEYS.size) return false;
+  for (const key of keys) {
+    if (!ROUTINE_RUN_SPEND_KEYS.has(key)) return false;
+  }
+  if (typeof raw.cost !== "number" || !Number.isFinite(raw.cost) || raw.cost < 0) return false;
+  if (typeof raw.aiuNano !== "number" || !Number.isFinite(raw.aiuNano) || raw.aiuNano < 0) return false;
+  if (typeof raw.aiuUnknownCalls !== "number" || !Number.isInteger(raw.aiuUnknownCalls) || raw.aiuUnknownCalls < 0) {
+    return false;
+  }
+  if (typeof raw.premiumRequests !== "number" || !Number.isFinite(raw.premiumRequests) || raw.premiumRequests < 0) {
+    return false;
+  }
+  return true;
+}
+
 const ROUTINE_RUN_ROW_KEYS = new Set([
   "id",
   "routineId",
   "routineName",
   "firedAtMs",
+  "finishedAtMs",
   "scheduledForMs",
   "trigger",
   "outcome",
@@ -1530,6 +1571,8 @@ const ROUTINE_RUN_ROW_KEYS = new Set([
   "pruned",
   "staleCatalog",
   "postScript",
+  "addedLaterCount",
+  "spend",
 ]);
 
 export function isRoutineRunRow(raw: unknown): raw is RoutineRunRow {
@@ -1541,6 +1584,12 @@ export function isRoutineRunRow(raw: unknown): raw is RoutineRunRow {
   if (typeof raw.routineId !== "string" || !ROUTINE_ID_PATTERN.test(raw.routineId)) return false;
   if (typeof raw.routineName !== "string" || raw.routineName.trim() === "") return false;
   if (typeof raw.firedAtMs !== "number" || !Number.isFinite(raw.firedAtMs)) return false;
+  if (
+    raw.finishedAtMs !== undefined &&
+    (typeof raw.finishedAtMs !== "number" || !Number.isFinite(raw.finishedAtMs) || raw.finishedAtMs < 0)
+  ) {
+    return false;
+  }
   if (raw.scheduledForMs !== null && (typeof raw.scheduledForMs !== "number" || !Number.isFinite(raw.scheduledForMs))) {
     return false;
   }
@@ -1562,6 +1611,13 @@ export function isRoutineRunRow(raw: unknown): raw is RoutineRunRow {
   ) {
     return false;
   }
+  if (
+    raw.addedLaterCount !== undefined &&
+    (typeof raw.addedLaterCount !== "number" || !Number.isInteger(raw.addedLaterCount) || raw.addedLaterCount < 0)
+  ) {
+    return false;
+  }
+  if (raw.spend !== undefined && !isRoutineRunSpend(raw.spend)) return false;
   return true;
 }
 
@@ -1742,15 +1798,20 @@ export function findRoutineScheduleCollisions(
 
 /**
  * Consecutive failure streak for one routine, walking runs newest-first (#1448).
- * - "failed" increments the streak.
+ * - "failed" increments the streak, except user-stopped runs (reasonCode === "stopped") which are transparent (#1449).
  * - "on-time" and "late" reset/break the streak.
- * - "skipped", "running", and "waiting-approval" neither count nor break it.
+ * - "skipped", "running", "waiting-approval", and user-stopped runs neither count nor break it.
  */
 export function routineFailureStreak(runs: readonly RoutineRunRow[], routineId: string): number {
   const ordered = runs.filter((r) => r.routineId === routineId).sort((a, b) => b.firedAtMs - a.firedAtMs);
   let streak = 0;
   for (const run of ordered) {
-    if (run.outcome === "skipped" || run.outcome === "running" || run.outcome === "waiting-approval") {
+    if (
+      run.outcome === "skipped" ||
+      run.outcome === "running" ||
+      run.outcome === "waiting-approval" ||
+      (run.outcome === "failed" && run.reasonCode === "stopped")
+    ) {
       continue;
     }
     if (run.outcome === "failed") {
@@ -1769,7 +1830,12 @@ export function routineFailureStreaks(runs: readonly RoutineRunRow[]): Map<strin
   const broken = new Set<string>();
   for (const run of ordered) {
     if (broken.has(run.routineId)) continue;
-    if (run.outcome === "skipped" || run.outcome === "running" || run.outcome === "waiting-approval") {
+    if (
+      run.outcome === "skipped" ||
+      run.outcome === "running" ||
+      run.outcome === "waiting-approval" ||
+      (run.outcome === "failed" && run.reasonCode === "stopped")
+    ) {
       continue;
     }
     if (run.outcome === "failed") {

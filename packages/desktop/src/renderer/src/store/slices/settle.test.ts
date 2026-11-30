@@ -245,3 +245,36 @@ describe("undoSettle (issue #980)", () => {
     );
   });
 });
+
+describe("settleSessions routine run undo exclusion (#1449)", () => {
+  it("never pushes settled Routine runs into settleUndo or settleToastId while still clearing unread and tuiHandoff", async () => {
+    const routineMarker = {
+      id: "AAAAAAAAAAAAAAAAAAAAAA",
+      name: "Morning overview",
+      approvalEntries: {},
+      deniedBuiltins: [],
+      warnCostUsd: 2,
+      maxCostUsd: 5,
+    };
+    h.useStore.setState({
+      state: twoSessions({ routine: routineMarker }, { routine: null }),
+      unread: { [h.TAB]: { atMs: 1_000, snippet: null } },
+      tuiHandoff: { [h.TAB]: { line: "/mcp reauth", key: 1, phase: "running" } },
+    });
+
+    // Routine run alone: settles via backend, clears unread + handoff, leaves settleUndo empty.
+    await store().settleSessions([h.TAB]);
+    expect(h.mockBackend.settleSession).toHaveBeenCalledWith(h.TAB);
+    expect(store().unread[h.TAB]).toBeUndefined();
+    expect(store().tuiHandoff[h.TAB]).toBeUndefined();
+    expect(store().settleUndo).toEqual([]);
+    expect(store().settleToastId).toBeNull();
+
+    // Mixed bulk settle: only the non-routine coding session enters settleUndo.
+    h.mockBackend.settleSession.mockClear();
+    await store().settleSessions([h.TAB, OTHER]);
+    expect(store().settleUndo).toHaveLength(1);
+    expect(store().settleUndo[0]!.sessions.map((s) => s.tabId)).toEqual([OTHER]);
+    expect(store().settleToastId).toBe(store().settleUndo[0]!.id);
+  });
+});

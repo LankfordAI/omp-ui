@@ -43,8 +43,9 @@ export function createSettleSlice(set: SetState, get: GetState): SettleSlice {
     settleToastId: null,
 
     async settleSessions(tabIds, opts) {
+      type SettleTarget = SettleUndoEntry["sessions"][number] & { isRoutine: boolean };
       const s0 = get();
-      const targets: SettleUndoEntry["sessions"] = [];
+      const targets: SettleTarget[] = [];
       const runningTitles: string[] = [];
       for (const tabId of tabIds) {
         const rec = findRecord(s0.state, tabId);
@@ -57,6 +58,7 @@ export function createSettleSlice(set: SetState, get: GetState): SettleSlice {
           wasLive: rec.live === "live",
           snoozed: rec.snoozed === true,
           snoozedUntilMs: rec.snoozed === true ? rec.snoozedUntilMs : null,
+          isRoutine: rec.routine !== null,
         });
       }
       if (targets.length === 0) return;
@@ -66,7 +68,7 @@ export function createSettleSlice(set: SetState, get: GetState): SettleSlice {
         return;
       }
       for (const target of targets) inFlight.add(target.tabId);
-      const settled: SettleUndoEntry["sessions"] = [];
+      const settled: SettleTarget[] = [];
       // A bulk settle (#988) reports every failed row in one notice.
       const failures: BulkFailure[] = [];
       await Promise.all(
@@ -99,7 +101,12 @@ export function createSettleSlice(set: SetState, get: GetState): SettleSlice {
       if (settled.length === 0) return;
       // Request order, not completion order: the toast names the first one.
       settled.sort((a, b) => targets.indexOf(a) - targets.indexOf(b));
-      const entry: SettleUndoEntry = { id: randomId(), sessions: settled };
+      // Routine runs never join renderer Mod+Z Settle undo (ADR-0100 §7, #1449).
+      const undoable: SettleUndoEntry["sessions"] = settled
+        .filter((t) => !t.isRoutine)
+        .map(({ isRoutine: _isRoutine, ...item }) => item);
+      if (undoable.length === 0) return;
+      const entry: SettleUndoEntry = { id: randomId(), sessions: undoable };
       set((s) => ({
         settleUndo: [...s.settleUndo, entry].slice(-SETTLE_UNDO_LIMIT),
         settleToastId: entry.id,

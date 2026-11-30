@@ -1038,6 +1038,7 @@ function TitleMenu({
     const rec = findRecord(s.state, tabId);
     return rec !== undefined && canSettle(rec);
   });
+  const routineName = useStore((s) => findRecord(s.state, tabId)?.routine?.name ?? null);
   // Settle on merge (issue #985): only worktree sessions link pull requests.
   // The record's override wins; null follows Settings → General.
   const hasWorktree = useStore((s) => findRecord(s.state, tabId)?.worktree != null);
@@ -1258,7 +1259,11 @@ function TitleMenu({
                     <button
                       type="button"
                       role="menuitem"
-                      title={`done with this session: stop it and move it to Settled (${undoSettleLabel} undoes)`}
+                      title={
+                        routineName !== null
+                          ? "stop this routine run"
+                          : `done with this session: stop it and move it to Settled (${undoSettleLabel} undoes)`
+                      }
                       onClick={act(() => void settleSessions([tabId]))}
                       className={MENU_ROW}
                     >

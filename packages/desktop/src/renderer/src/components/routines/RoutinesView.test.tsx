@@ -105,6 +105,8 @@ function routinesState(patch: Partial<RoutinesState> = {}): RoutinesState {
 }
 
 const runRoutineNow = vi.fn();
+const stopRoutineRun = vi.fn(async () => true);
+const reportError = vi.fn();
 const dryRunRoutine = vi.fn();
 const loadRoutineToolCatalog = vi.fn(async () => CATALOG);
 const readChatModels = vi.fn(async () => ({ models: [] as CatalogModelOption[], discovered: true, error: null }));
@@ -184,6 +186,8 @@ beforeEach(() => {
     sidebarCollapsed: false,
     closeRoutines,
     runRoutineNow,
+    stopRoutineRun,
+    reportError,
     dryRunRoutine,
     loadRoutineToolCatalog,
     readChatModels,
@@ -2182,5 +2186,260 @@ describe("Routines authoring ergonomics, Failed filter, compact parity, and quic
     act(() => buttonNamed("Refresh").click());
     await settle();
     expect(document.body.textContent).toContain("No routines match these filters");
+  });
+});
+
+describe("Routines live Cancel control, duration/spend observability, and passive drift (#1449)", () => {
+  function attachLiveSession(tabId: string, spend: { cost: number; aiuNano: number; aiuUnknownCalls: number; premiumRequests: number; requests?: number } | null = null): void {
+    const baseState = useStore.getState().state!;
+    useStore.setState({
+      state: {
+        ...baseState,
+        projects: [
+          {
+            ...baseState.projects[0]!,
+            sessions: [
+              {
+                tabId,
+                sessionId: `s-${tabId}`,
+                lineageDir: "lineage",
+                projectCwd: PROJECT,
+                launchedAt: "t",
+                mode: "rpc-ui",
+                worktree: null,
+                planImplementationSource: null,
+                experiment: null,
+                fleet: null,
+                agentMode: "build",
+                compactionMethod: null,
+                approvalMode: null,
+                serviceTier: null,
+                model: null,
+                thinkingLevel: null,
+                advisor: false,
+                advisorModel: null,
+                subagentModels: null,
+                proposedPlans: [],
+                autoTitled: false,
+                snoozed: false,
+                snoozedUntilMs: null,
+                reminderAtMs: null,
+                pinnedAtMs: null,
+                settledAtMs: null,
+                heldPrompt: null,
+                scheduledPrompt: null,
+                routine: {
+                  id: "a".repeat(22),
+                  name: "Morning overview",
+                  approvalEntries: {},
+                  deniedBuiltins: [],
+                  warnCostUsd: 2,
+                  maxCostUsd: 5,
+                },
+                pullRequests: [],
+                autoSettleOnMerge: null,
+                capabilityOverrides: null,
+                private: true,
+                chat: false,
+                askSource: null,
+                cachedTitle: "Morning overview · 2026-11-21 08:00",
+                cachedModified: "t",
+                title: "Morning overview · 2026-11-21 08:00",
+                status: null,
+                live: "live",
+                forkSourceTabId: null,
+                spend:
+                  spend === null
+                    ? null
+                    : {
+                        requests: spend.requests ?? 2,
+                        input: 100,
+                        output: 50,
+                        reasoning: 0,
+                        cacheRead: 0,
+                        cacheWrite: 0,
+                        totalTokens: 150,
+                        cost: spend.cost,
+                        aiuNano: spend.aiuNano,
+                        aiuUnknownCalls: spend.aiuUnknownCalls,
+                        premiumRequests: spend.premiumRequests,
+                      },
+                pendingPlan: null,
+                planSettle: null,
+                streamStalled: false,
+                turnRunning: true,
+                turnAwaitingAsyncWork: false,
+                awaitingHumanAnswer: false,
+                pendingDialogs: [],
+                projectRequest: null,
+                cloneProgress: null,
+                grantRaiseRequest: null,
+                modelHold: null,
+              },
+            ],
+          },
+        ],
+      },
+    });
+  }
+
+  it("surfaces live-runs strip independent of filters, supports Open live run and confirm-once Cancel run with stale-run guard", async () => {
+    const openSession = vi.fn(async () => {});
+    const r1 = routine({ id: "a".repeat(22), name: "Stalled monitor", enabled: true, scripts: { pre: "", post: "echo done" } });
+    const r2 = routine({ id: "b".repeat(22), name: "Paused other", enabled: false });
+    const liveRun = run({
+      id: "run-live-1",
+      routineId: r1.id,
+      routineName: r1.name,
+      firedAtMs: Date.now() - 95_000,
+      outcome: "running",
+      tabId: "tab-live-1",
+    });
+    attachLiveSession("tab-live-1", { cost: 0.0421, aiuNano: 0, aiuUnknownCalls: 0, premiumRequests: 0 });
+    useStore.setState({
+      openSession,
+      routinesState: routinesState({ routines: [r1, r2], runs: [liveRun] }),
+    });
+    render();
+    await settle();
+
+    // Live-runs strip is visible even when filtered to Paused (hiding r1 from the table).
+    act(() => buttonNamed("Paused").click());
+    await settle();
+    const strip = document.querySelector("[data-routines-live-strip]")!;
+    expect(strip).not.toBeNull();
+    expect(strip.textContent).toContain("Stalled monitor");
+    expect(strip.textContent).toContain("$0.0421");
+    expect(strip.querySelector("[data-run-duration]")?.textContent).toMatch(/1m \d+s/);
+
+    // Open live run opens session and closes Routines.
+    const openBtn = [...strip.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Open live run")!;
+    act(() => openBtn.click());
+    expect(openSession).toHaveBeenCalledWith("tab-live-1");
+    expect(closeRoutines).toHaveBeenCalled();
+
+    // Cancel run opens confirm-once dialog mentioning post hook skip.
+    const cancelBtn = [...strip.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Cancel run")!;
+    act(() => cancelBtn.click());
+    await settle();
+    const dialog = document.querySelector("[data-routine-cancel-run-dialog]")!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.textContent).toContain("Stopped by user");
+    expect(dialog.textContent).toContain("post-run hook will be skipped");
+    expect(stopRoutineRun).not.toHaveBeenCalled();
+
+    // Confirm calls stopRoutineRun.
+    const confirmBtn = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Cancel run" && !strip.contains(b),
+    )!;
+    await act(async () => confirmBtn.click());
+    await settle();
+    expect(stopRoutineRun).toHaveBeenCalledWith("tab-live-1", null);
+
+    // Stale-run guard: if run finishes while confirmation dialog is open, confirming does nothing.
+    stopRoutineRun.mockClear();
+    act(() => cancelBtn.click());
+    await settle();
+    expect(document.querySelector("[data-routine-cancel-run-dialog]")).not.toBeNull();
+    act(() =>
+      useStore.setState({
+        routinesState: routinesState({
+          routines: [r1, r2],
+          runs: [{ ...liveRun, outcome: "on-time", finishedAtMs: Date.now() }],
+        }),
+      }),
+    );
+    await settle();
+    const staleConfirmBtn = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Cancel run",
+    )!;
+    await act(async () => staleConfirmBtn.click());
+    await settle();
+    expect(stopRoutineRun).not.toHaveBeenCalled();
+  });
+
+  it("degrades gracefully with an update-required message on older remote hosts returning unknown channel", async () => {
+    const remote = remoteInstance({ id: "inst-old", nickname: "Old Box", status: "joined", routinesEnabled: true });
+    const r1 = routine({ id: "a".repeat(22), name: "Remote worker" });
+    const liveRun = run({
+      id: "run-rem-1",
+      routineId: r1.id,
+      routineName: r1.name,
+      firedAtMs: Date.now() - 10_000,
+      outcome: "running",
+      tabId: "tab-rem-1",
+    });
+    const baseState = useStore.getState().state!;
+    useStore.setState({
+      state: { ...baseState, skipTerminateConfirmation: true, remoteInstances: [remote] },
+      routinesInstanceId: "inst-old",
+      routinesByInstance: { "inst-old": routinesState({ machineLabel: "Old Box", routines: [r1], runs: [liveRun] }) },
+    });
+    stopRoutineRun.mockRejectedValueOnce(new Error("unknown channel routines:stopRun"));
+    render();
+    await settle();
+
+    const strip = document.querySelector("[data-routines-live-strip]")!;
+    const cancelBtn = [...strip.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Cancel run")!;
+    await act(async () => cancelBtn.click());
+    await settle();
+    expect(reportError).toHaveBeenCalledWith("Cancelling live runs requires updating omp-ui on Old Box.");
+  });
+
+  it("shows persisted duration, Copilot AIU spend on pruned rows, neutral Stopped chip, and passive drift without calling loadRoutineToolCatalog", async () => {
+    const tFire = Date.UTC(2026, 10, 21, 8, 0, 0);
+    const rDrifted = routine({
+      id: "a".repeat(22),
+      name: "Inbox digest",
+      toolPolicy: {
+        allow: ["read"],
+        deny: [],
+        lastReviewedAt: new Date(tFire - 60_000).toISOString(),
+        reviewedCatalog: ["read"],
+      },
+    });
+    const rStopped = routine({ id: "b".repeat(22), name: "Manual stopped" });
+    const prunedAiuRun = run({
+      id: "run-pruned-aiu",
+      routineId: rDrifted.id,
+      routineName: rDrifted.name,
+      firedAtMs: tFire,
+      finishedAtMs: tFire + 134_000,
+      outcome: "on-time",
+      tabId: "tab-gone",
+      pruned: true,
+      addedLaterCount: 2,
+      spend: { cost: 0, aiuNano: 1_500_000_000, aiuUnknownCalls: 1, premiumRequests: 2 },
+    });
+    const stoppedRun = run({
+      id: "run-stopped-1",
+      routineId: rStopped.id,
+      routineName: rStopped.name,
+      firedAtMs: tFire,
+      finishedAtMs: tFire + 15_000,
+      outcome: "failed",
+      reasonCode: "stopped",
+      tabId: "tab-stopped",
+    });
+    loadRoutineToolCatalog.mockClear();
+    useStore.setState({
+      routinesState: routinesState({ routines: [rDrifted, rStopped], runs: [prunedAiuRun, stoppedRun] }),
+    });
+    render();
+    await settle();
+
+    // Zero live catalog probes on gallery open!
+    expect(loadRoutineToolCatalog).not.toHaveBeenCalled();
+
+    const rowDrifted = document.querySelector(`[data-routine-row="${rDrifted.id}"]`)!;
+    expect(rowDrifted.textContent).toContain("2m 14s");
+    expect(rowDrifted.textContent).toContain("1.50+ AI Credits");
+    expect(rowDrifted.querySelector("[data-routine-policy-drift]")?.textContent).toContain("2 new tools · as of last fire");
+
+    const rowStopped = document.querySelector(`[data-routine-row="${rStopped.id}"]`)!;
+    expect(rowStopped.textContent).toContain("Stopped");
+    expect(rowStopped.textContent).toContain("Stopped by user");
+    expect(rowStopped.textContent).toContain("15s");
+    expect(rowStopped.querySelector("[data-routine-failure-streak]")).toBeNull();
   });
 });

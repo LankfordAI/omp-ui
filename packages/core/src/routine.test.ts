@@ -1345,3 +1345,88 @@ describe("authoring & triage helpers (#1448)", () => {
     expect(denied.allow.filter((k) => denied.deny.includes(k))).toEqual([]);
   });
 });
+
+describe("bundled RoutineRunRow observability schema & stopped streak transparency (#1449)", () => {
+  it("accepts valid finishedAtMs, addedLaterCount, spend, stopped, and pre-script-timeout", () => {
+    expect(
+      isRoutineRunRow(
+        sampleRunRow({
+          outcome: "failed",
+          reasonCode: "stopped",
+          finishedAtMs: 1_760_000_005_000,
+          addedLaterCount: 2,
+          spend: { cost: 0.042, aiuNano: 1_500_000_000, aiuUnknownCalls: 1, premiumRequests: 3 },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isRoutineRunRow(
+        sampleRunRow({
+          outcome: "failed",
+          reasonCode: "pre-script-timeout",
+          finishedAtMs: 0,
+          addedLaterCount: 0,
+          spend: { cost: 0, aiuNano: 0, aiuUnknownCalls: 0, premiumRequests: 0 },
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("rejects invalid finishedAtMs, addedLaterCount, spend, or unknown keys", () => {
+    expect(isRoutineRunRow({ ...sampleRunRow(), finishedAtMs: -1 })).toBe(false);
+    expect(isRoutineRunRow({ ...sampleRunRow(), finishedAtMs: Number.NaN })).toBe(false);
+    expect(isRoutineRunRow({ ...sampleRunRow(), addedLaterCount: -1 })).toBe(false);
+    expect(isRoutineRunRow({ ...sampleRunRow(), addedLaterCount: 1.5 })).toBe(false);
+    expect(
+      isRoutineRunRow({
+        ...sampleRunRow(),
+        spend: { cost: -0.01, aiuNano: 0, aiuUnknownCalls: 0, premiumRequests: 0 },
+      }),
+    ).toBe(false);
+    expect(
+      isRoutineRunRow({
+        ...sampleRunRow(),
+        spend: { cost: 0, aiuNano: 0, aiuUnknownCalls: 0.5, premiumRequests: 0 },
+      }),
+    ).toBe(false);
+    expect(
+      isRoutineRunRow({
+        ...sampleRunRow(),
+        spend: { cost: 0, aiuNano: 0, aiuUnknownCalls: 0, premiumRequests: 0, extra: 1 },
+      }),
+    ).toBe(false);
+    expect(
+      isRoutineRunRow({
+        ...sampleRunRow(),
+        spend: { cost: 0, aiuNano: 0, aiuUnknownCalls: 0 },
+      }),
+    ).toBe(false);
+  });
+
+  it("treats user-stopped runs as transparent in routineFailureStreak and routineFailureStreaks", () => {
+    const rSolo = "1".repeat(22);
+    const rBetween = "2".repeat(22);
+    const rAfterWin = "3".repeat(22);
+    const runs: RoutineRunRow[] = [
+      // Only stopped: streak stays 0
+      sampleRunRow({ id: "s1", routineId: rSolo, firedAtMs: 200, outcome: "failed", reasonCode: "stopped" }),
+      // Stopped between two failures: streak stays 2 (never increments, never resets)
+      sampleRunRow({ id: "b1", routineId: rBetween, firedAtMs: 400, outcome: "failed", reasonCode: "stopped" }),
+      sampleRunRow({ id: "b2", routineId: rBetween, firedAtMs: 300, outcome: "failed", reasonCode: "error" }),
+      sampleRunRow({ id: "b3", routineId: rBetween, firedAtMs: 200, outcome: "failed", reasonCode: "stopped" }),
+      sampleRunRow({ id: "b4", routineId: rBetween, firedAtMs: 100, outcome: "failed", reasonCode: "wall-clock" }),
+      // Stopped after on-time: streak stays 0
+      sampleRunRow({ id: "w1", routineId: rAfterWin, firedAtMs: 300, outcome: "failed", reasonCode: "stopped" }),
+      sampleRunRow({ id: "w2", routineId: rAfterWin, firedAtMs: 200, outcome: "on-time", reasonCode: null }),
+      sampleRunRow({ id: "w3", routineId: rAfterWin, firedAtMs: 100, outcome: "failed", reasonCode: "error" }),
+    ];
+    expect(routineFailureStreak(runs, rSolo)).toBe(0);
+    expect(routineFailureStreak(runs, rBetween)).toBe(2);
+    expect(routineFailureStreak(runs, rAfterWin)).toBe(0);
+
+    const map = routineFailureStreaks(runs);
+    expect(map.has(rSolo)).toBe(false);
+    expect(map.get(rBetween)).toBe(2);
+    expect(map.has(rAfterWin)).toBe(false);
+  });
+});

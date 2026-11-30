@@ -575,3 +575,33 @@ describe("RoutineService.update nextRunAtMs preservation (#1447)", () => {
     h.service.dispose();
   });
 });
+
+describe("RoutineService.stopRun (#1449)", () => {
+  it("refuses when gate is off or tabId is not a routine run, and delegates to lifecycle.stopRun for routine tabs", async () => {
+    const h = harness();
+    const created = await h.service.create(input());
+    const fired = await h.service.runNow(created.id);
+
+    // Non-routine coding session tab is refused.
+    await expect(Promise.resolve().then(() => h.service.stopRun("tab-coding"))).rejects.toThrow(
+      "unknown routine run tab-coding",
+    );
+
+    // Gate off refuses.
+    h.enabled.value = false;
+    await expect(Promise.resolve().then(() => h.service.stopRun(fired.tabId))).rejects.toThrow(
+      "Routines is disabled",
+    );
+
+    // Gate on delegates to lifecycle.stopRun and settles the live run as stopped.
+    h.enabled.value = true;
+    const stopped = await h.service.stopRun(fired.tabId);
+    expect(stopped).toBe(true);
+    expect(h.settleSession).toHaveBeenCalledWith(fired.tabId);
+    expect(h.history.list().find((r) => r.id === fired.runId)).toMatchObject({
+      outcome: "failed",
+      reasonCode: "stopped",
+    });
+    h.service.dispose();
+  });
+});

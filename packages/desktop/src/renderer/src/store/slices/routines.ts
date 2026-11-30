@@ -17,7 +17,7 @@ import type {
 } from "@omp-ui/core/routine";
 import type { BackendState } from "@omp-ui/core/types";
 import { backend, backendFor, displayMessage } from "../../backend";
-import type { GetState, SetState } from "./shared";
+import { dropTuiHandoff, type GetState, type SetState } from "./shared";
 import { bumpNavigationGeneration } from "./view";
 
 /** True when this computer or at least one joined remote instance has Routines enabled. */
@@ -99,6 +99,8 @@ export interface RoutinesSlice {
   removeRoutine(id: string, instanceId?: string | null): Promise<{ releasedSessions: number }>;
   /** Rejects with main's inline refusal (busy lane, gate off) verbatim. */
   runRoutineNow(id: string, instanceId?: string | null): Promise<{ tabId: string; runId: string }>;
+  /** Cancels a live Routine run cleanly without joining Settle undo (#1449). */
+  stopRoutineRun(tabId: string, instanceId?: string | null): Promise<boolean>;
   dryRunRoutine(req: RoutineDryRunRequest, instanceId?: string | null): Promise<RoutineDryRunResult>;
   /** Attended "Test script" editor action (#1283); nothing is persisted. */
   testRoutineScript(
@@ -354,6 +356,14 @@ export function createRoutinesSlice(set: SetState, get: GetState): RoutinesSlice
       backendFor(instanceId).removeRoutine(id),
     runRoutineNow: (id, instanceId = get().routinesInstanceId) =>
       backendFor(instanceId).runRoutineNow(id),
+    async stopRoutineRun(tabId, instanceId = get().routinesInstanceId) {
+      const stopped = await backendFor(instanceId).stopRoutineRun(tabId);
+      if (stopped) {
+        get().clearUnread(tabId);
+        set((s) => ({ tuiHandoff: dropTuiHandoff(s.tuiHandoff, tabId) }));
+      }
+      return stopped;
+    },
     dryRunRoutine: (req, instanceId = get().routinesInstanceId) =>
       backendFor(instanceId).dryRunRoutine(req),
     testRoutineScript: (input, instanceId = get().routinesInstanceId) =>

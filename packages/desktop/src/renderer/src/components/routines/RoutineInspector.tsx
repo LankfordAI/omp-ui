@@ -9,17 +9,21 @@ import {
 } from "@omp-ui/core/routine";
 import { backend } from "../../backend";
 import { useDismissal } from "../../lib/use-dismissal";
-import { useStore } from "../../store";
+import { findRecord, useStore } from "../../store";
 import { Button, Chip, IconButton, IconClose, Switch } from "../ui";
 import { RunHistoryList } from "./RunHistoryList";
 import {
   describeSchedule,
+  formatRunDuration,
+  formatRunSpend,
   formatTimeout,
   formatUsd,
   formatWhen,
+  liveRoutineRuns,
+  passiveDriftCount,
+  resolveRunSpend,
   runsOf,
 } from "./routine-format";
-
 /**
  * The routines gallery's slide-over inspector (ports the Artifacts page's
  * detail surface): everything a row can answer without leaving the list —
@@ -45,6 +49,10 @@ export interface RoutineInspectorProps {
   onDuplicate?(): Promise<unknown>;
   /** Open a run's session tab (and let the owner close Routines). */
   onOpenSession(tabId: string): void;
+  /** Cancel a live run via the host's routines:stopRun path (#1449). */
+  onCancelRun?(run: RoutineRunRow): void;
+  /** Live run tabIds currently being stopped (#1449). */
+  stoppingTabIds?: ReadonlySet<string>;
 }
 
 function ConfigRow({ label, children }: { label: string; children: React.ReactNode }): React.ReactNode {
@@ -67,6 +75,8 @@ export function RoutineInspector({
   onEdit,
   onDuplicate,
   onOpenSession,
+  onCancelRun,
+  stoppingTabIds,
 }: RoutineInspectorProps): React.ReactNode {
   const panelRef = useRef<HTMLDivElement>(null);
   const updateRoutine = useStore((s) => s.updateRoutine);
@@ -106,12 +116,26 @@ export function RoutineInspector({
     };
   }, [artifactId, instanceId, backendState?.artifactLibraryEnabled]);
 
-  const recent = runsOf(runs, routine.id).slice(0, 5);
+  const routineRuns = runsOf(runs, routine.id);
+  const recent = routineRuns.slice(0, 5);
   const latest = recent[0];
+  const liveRun = liveRoutineRuns(routineRuns)[0] ?? null;
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (liveRun === null) return;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [liveRun !== null]);
   const failureStreak = routineFailureStreak(runs, routine.id);
   const waiting = latest !== undefined && latest.outcome === "waiting-approval";
-  const reviewRun =
-    waiting && latest.tabId !== null && !latest.pruned ? latest : null;
+  const reviewRun = waiting && latest.tabId !== null && !latest.pruned ? latest : null;
+  const liveSummary = liveRun?.tabId != null ? findRecord(backendState, liveRun.tabId) : undefined;
+  const liveReachable = liveSummary !== undefined;
+  const liveDuration = liveRun !== null ? formatRunDuration(liveRun.firedAtMs, undefined, nowMs) : null;
+  const liveSpend = liveRun !== null ? formatRunSpend(resolveRunSpend(liveRun, liveSummary)) : null;
+  const liveStopping = liveRun?.tabId != null && stoppingTabIds?.has(liveRun.tabId) === true;
+  const policyDrift = passiveDriftCount(routine, runs);
   const cliBypassTools = routine.toolPolicy.allow
     .filter((key) => ROUTINE_CLI_BYPASS_TOOLS.has(key))
     .sort();
@@ -187,23 +211,75 @@ export function RoutineInspector({
       </header>
 
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3 text-xs">
-        {waiting && (
+        {waiting ? (
           <div data-routine-inspector-waiting className="rounded-lg border border-copper/40 bg-copper-wash/30 px-3 py-2">
-            <p className="font-medium text-copper">Run waiting on an Approval card.</p>
-            {reviewRun !== null && (
-              <Button
-                size="xs"
-                variant="solid"
-                tone="copper"
-                className="mt-1.5"
-                onClick={() => onOpenSession(reviewRun.tabId!)}
-              >
-                Review approval
-              </Button>
-            )}
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <p className="font-medium text-copper">Run waiting on an Approval card.</p>
+              {(liveDuration !== null || liveSpend !== null) && (
+                <span className="tabular-nums text-ink-mid">
+                  {[liveDuration, liveSpend].filter((part): part is string => part !== null).join(" · ")}
+                </span>
+              )}
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              {reviewRun !== null && (
+                <Button
+                  size="xs"
+                  variant="solid"
+                  tone="copper"
+                  onClick={() => onOpenSession(reviewRun.tabId!)}
+                >
+                  Review approval
+                </Button>
+              )}
+              {!readOnly && onCancelRun !== undefined && latest.tabId !== null && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  tone="rose"
+                  disabled={liveStopping}
+                  onClick={() => onCancelRun(latest)}
+                >
+                  {liveStopping ? "Cancelling…" : "Cancel run"}
+                </Button>
+              )}
+            </div>
           </div>
-        )}
-
+        ) : liveRun !== null ? (
+          <div data-routine-inspector-live className="rounded-lg border border-iris/40 bg-iris/10 px-3 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <p className="font-medium text-iris">Run in progress.</p>
+              {(liveDuration !== null || liveSpend !== null) && (
+                <span className="tabular-nums text-ink-mid">
+                  {[liveDuration, liveSpend].filter((part): part is string => part !== null).join(" · ")}
+                </span>
+              )}
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              {liveReachable && liveRun.tabId !== null && (
+                <Button
+                  size="xs"
+                  variant="solid"
+                  tone="iris"
+                  onClick={() => onOpenSession(liveRun.tabId!)}
+                >
+                  Open live run
+                </Button>
+              )}
+              {!readOnly && onCancelRun !== undefined && liveRun.tabId !== null && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  tone="rose"
+                  disabled={liveStopping}
+                  onClick={() => onCancelRun(liveRun)}
+                >
+                  {liveStopping ? "Cancelling…" : "Cancel run"}
+                </Button>
+              )}
+            </div>
+          </div>
+        ) : null}
         <section aria-label="Schedule" className="space-y-1">
           <h3 className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">Schedule</h3>
           <dl className="divide-y divide-line-soft rounded-lg border border-line-soft bg-raised/60 px-3">
@@ -247,6 +323,15 @@ export function RoutineInspector({
             >
               Allowing <code className="font-mono">{cliBypassTools.join(", ")}</code> permits external CLIs or scripts
               that bypass Tool policy.
+            </p>
+          )}
+          {policyDrift > 0 && (
+            <p
+              role="note"
+              data-routine-policy-drift
+              className="rounded-lg border border-copper-dim bg-copper-wash px-3 py-2 text-xs leading-relaxed text-copper"
+            >
+              {`${policyDrift} new tool${policyDrift === 1 ? "" : "s"} compiled to Ask as of last fire — open Tool policy to review.`}
             </p>
           )}
         </section>
@@ -347,13 +432,19 @@ export function RoutineInspector({
               <span data-routine-failure-streak={failureStreak} className="inline-flex">
                 <Chip tone="rose">{`${failureStreak} failed in a row`}</Chip>
               </span>
-            ) : failureStreak === 1 && latest?.outcome !== "failed" ? (
+            ) : failureStreak === 1 && (latest?.outcome !== "failed" || latest?.reasonCode === "stopped") ? (
               <span data-routine-failure-streak={1} className="inline-flex">
                 <Chip tone="rose">Last completed failed</Chip>
               </span>
             ) : null}
           </div>
-          <RunHistoryList runs={recent} onOpen={onOpenSession} />
+          <RunHistoryList
+            runs={recent}
+            onOpen={onOpenSession}
+            onCancelRun={onCancelRun}
+            stoppingTabIds={stoppingTabIds}
+            readOnly={readOnly}
+          />
         </section>
       </div>
 
