@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import type { AdvisorStatsView } from "@omp-ui/core/advisor-stats";
@@ -1290,6 +1290,87 @@ interface MainSpend {
 const GAUGE_SECTION = "mt-2.5 border-t border-line-soft pt-2.5 first:mt-0 first:border-t-0 first:pt-0";
 const GAUGE_HEADER = "flex items-center justify-between gap-3";
 
+/** One steady chip folded behind the Active chip. */
+interface SteadyChip {
+  key: string;
+  label: string;
+  node: ReactNode;
+}
+
+/**
+ * The Active chip (CONTEXT.md): stands in for two or more steady chips —
+ * worktree, active goal, vibe, jobs, autoresearch, fast mode, pinned approval
+ * mode — and opens a popover holding them, each still fully functional.
+ * Portaled like GaugeChip: the HUD root is overflow-hidden. Nested popovers
+ * opened from inside it carry data-hud-fold-layer so they do not dismiss it.
+ */
+function ActiveChip({ items }: { items: readonly SteadyChip[] }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const rect = anchor.current?.getBoundingClientRect();
+      if (rect) setPos({ top: rect.bottom + 6, left: Math.max(8, Math.min(rect.left, window.innerWidth - 328)) });
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open]);
+  const close = (): void => setOpen(false);
+  useDismissal({
+    open,
+    refs: [anchor, panelRef],
+    onClose: close,
+    onEscape: close,
+    restoreFocus: () => buttonRef.current?.focus(),
+    exemptSelector: "[data-hud-fold-layer]",
+  });
+  const names = items.map((item) => item.label).join(", ");
+
+  return (
+    <div ref={anchor} className="relative shrink-0 [app-region:no-drag]">
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`${items.length} active: ${names}`}
+        {...tipProps(names)}
+        onClick={() => setOpen((o) => !o)}
+        className={cn(
+          "inline-flex items-center gap-1 rounded border px-1.5 py-px font-mono text-xs leading-4 tabular-nums transition-colors",
+          TONE_CHIP.neutral,
+          TONE_BORDER_OUTLINE_HOVER.neutral,
+        )}
+      >
+        {`${items.length} active`}
+        <Chevron open={false} className="rotate-90 text-ink-faint" />
+      </button>
+      {open &&
+        pos !== null &&
+        createPortal(
+          <div ref={panelRef} role="dialog" aria-label="Active modes" data-hud-fold-layer className="fixed z-[70]" style={pos}>
+            <Panel className="edge-lit animate-pop-down origin-top-left w-80 max-w-[calc(100vw-1rem)] p-2">
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
+                {items.map((item) => (
+                  <Fragment key={item.key}>
+                    <dt className="text-sm text-ink-dim">{item.label}</dt>
+                    <dd className="flex min-w-0 justify-end">{item.node}</dd>
+                  </Fragment>
+                ))}
+              </dl>
+            </Panel>
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
 /**
  * The wide face's gauge chip (#941): context ring, rounded fill and
  * whole-session spend. Its popover holds every readout the title bar used to
@@ -2140,6 +2221,25 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   // blanket no-drag here left the strip ungrabbable except for two 4px gaps.
   // Draggable regions swallow every pointer event, so a new control added to
   // this row MUST sit inside a no-drag box — and never wrap `flex-1`.
+  // Steady chips (worktree, active goal, vibe, jobs, autoresearch, fast mode,
+  // pinned approval mode) fold behind one Active chip once two or more show;
+  // attention and identity chips never fold and come first.
+  const goalSteady = goal != null && goal.goal.status === "active";
+  const steady: SteadyChip[] = [];
+  if (worktree) {
+    steady.push({
+      key: "worktree",
+      label: "Worktree",
+      node: <WorktreeChip worktree={worktree} tabId={tabId} hostLocalActions={instanceId === null} className="[app-region:no-drag]" />,
+    });
+  }
+  if (goalChip && goalSteady) steady.push({ key: "goal", label: "Goal", node: goalChip });
+  if (vibeChip) steady.push({ key: "vibe", label: "Vibe", node: vibeChip });
+  if (jobsChip) steady.push({ key: "jobs", label: "Jobs", node: jobsChip });
+  if (autoresearchChip) steady.push({ key: "autoresearch", label: "Autoresearch", node: autoresearchChip });
+  if (fastChip) steady.push({ key: "fast", label: "Fast mode", node: fastChip });
+  if (approvalChip) steady.push({ key: "approval", label: "Approval", node: approvalChip });
+  const fold = steady.length >= 2;
   return (
     <div className="titlebar-hud flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden px-2 [app-region:drag]">
       <LivenessBadge
@@ -2174,29 +2274,19 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         />
         {instanceChip}
         {fleetChip}
-        {/* Remote sessions retain the informational and finish-capable chip;
-            only host-local open rows are suppressed (issue #435). */}
-        {worktree && (
-          <WorktreeChip
-            worktree={worktree}
-            tabId={tabId}
-            hostLocalActions={instanceId === null}
-            className="[app-region:no-drag]"
-          />
-        )}
-        {pullRequestChip}
-        {goalChip}
-        {vibeChip}
-        {jobsChip}
-        {autoresearchChip}
-        {fastChip}
-        {approvalChip}
-        {/* Quota attention states stay in the row: the account-stage chip
-            (issue #777), the transient rotation/wait chip (issue #673), and
-            omp's spend-cap stop (issue #952). */}
+        {/* Quota attention states stay in the row and come before the steady
+            chips, so they clip last: the account-stage chip (issue #777), the
+            transient rotation/wait chip (issue #673), and omp's spend-cap stop
+            (issue #952). */}
         {usageLimitChip}
         {quotaChip}
         {costCapChip}
+        {pullRequestChip}
+        {!goalSteady && goalChip}
+        {/* Remote sessions retain the informational and finish-capable
+            worktree chip; only host-local open rows are suppressed (issue #435). */}
+        {/* key: an open popover closes when the HUD switches to another tab. */}
+        {fold ? <ActiveChip key={`active:${tabId}`} items={steady} /> : steady.map((s) => <Fragment key={s.key}>{s.node}</Fragment>)}
       </div>
       <span className="min-w-0 flex-1" />
       <GaugeChip

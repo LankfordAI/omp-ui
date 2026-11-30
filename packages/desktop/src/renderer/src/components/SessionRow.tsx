@@ -576,13 +576,12 @@ export const SessionRow = memo(function SessionRow({
     dispatch: dispatchChip(),
   };
 
-  // The lane layout (#1424). Fixed internal rank per density reproduces
-  // today's push order, so defaults are byte-identical; the ranks are the
-  // acceptance spec in the plan (§1.2), not an implementation choice.
+  // The lane layout (#1424). The ranks fix the order within a lane; the
+  // default lanes live in DEFAULT_ROW_LAYOUT (lib/sidebar-row-layout.ts).
   const laneOf = (chip: RowChipId): "top" | "middle" | "bottom" | "hidden" => layout.lanes[chip];
-  // Tile top slot = the project line: project, instance, dispatch, time
-  // (trailing). Only these four may take the top lane (CHIP_LANES).
-  const TILE_TOP_RANK: Partial<Record<RowChipId, number>> = { project: 0, instance: 1, dispatch: 2, time: 3 };
+  // Tile top slot = the project line: project, instance, dispatch, state,
+  // time (trailing). Only these five may take the top lane (CHIP_LANES).
+  const TILE_TOP_RANK: Partial<Record<RowChipId, number>> = { project: 0, instance: 1, dispatch: 2, state: 3, time: 4 };
   // Tile meta (bottom): the fixed five, then any chip degraded down to the
   // meta line (CHIP_LANES keeps pr out of top; fork's tile slot is the strip).
   const TILE_BOTTOM_RANK: Partial<Record<RowChipId, number>> = {
@@ -622,6 +621,16 @@ export const SessionRow = memo(function SessionRow({
     entries.sort(([a], [b]) => (TILE_BOTTOM_RANK[a] ?? 0) - (TILE_BOTTOM_RANK[b] ?? 0));
     meta.push(...entries.map(([, node]) => node));
   }
+  // On tiles, the row tooltip names what the layout hides (branch, model,
+  // thinking), so the default quiet row still answers "which model?" on hover.
+  const hiddenParts = slim
+    ? []
+    : [
+        s.worktree && laneOf("branch") === "hidden" ? `⎇ ${s.worktree.branch}` : null,
+        model !== null && laneOf("model") === "hidden" ? model : null,
+        s.thinkingLevel !== null && laneOf("thinking") === "hidden" ? `${s.thinkingLevel} thinking` : null,
+      ].filter((part) => part !== null);
+  const hiddenDetail = hiddenParts.length > 0 ? hiddenParts.join(" · ") : null;
   // Timed snooze (#979) names its deadline: "snoozed until Tue 09:00". These
   // labels are fixed non-configurable meta items and always end the line.
   const snoozedLabel =
@@ -706,7 +715,7 @@ export const SessionRow = memo(function SessionRow({
         title={
           missing && !strandedSettle
             ? "session files are gone from disk — delete the record"
-            : [s.title, implementsNote, forkNote].filter((x) => x !== null).join(" — ")
+            : [s.title, implementsNote, forkNote, hiddenDetail].filter((x) => x !== null).join(" — ")
         }
         // Shift+click extends the selection: keep the browser from also
         // selecting the text between the anchor and this row (issue #988).
@@ -750,6 +759,7 @@ export const SessionRow = memo(function SessionRow({
             nickname={laneOf("instance") === "top" ? instanceNickname || null : null}
             machineIconOnly={layout.display.instance === "icon"}
             dispatchedBy={laneOf("dispatch") === "top" ? dispatchedBy : null}
+            state={laneOf("state") === "top" ? chipNode.state : null}
             className={cn(layout.spacers.top && "mt-1")}
             trailing={
               laneOf("time") === "top" && when !== "" ? (

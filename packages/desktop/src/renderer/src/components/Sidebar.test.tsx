@@ -553,17 +553,39 @@ describe("Sidebar session list", () => {
     expect(rowButton("Second owned session")).toBeUndefined();
   });
 
-  it("shows the model on a main-list tile but not on a slim Settled row (issue #938)", () => {
+  it("hides the model on tiles by default, naming it in the row tooltip; a stored layout shows it (issue #938)", () => {
     const sessions = mixedState.projects[0]!.sessions.map((s) => ({ ...s, model: "p/claude-x" }));
     useStore.setState({
       state: { ...mixedState, projects: [{ ...mixedState.projects[0]!, sessions }] },
     });
     act(() => setSettledOpen(true));
     renderSidebar();
-    expect(rowButton("Owned session")?.textContent).toContain("claude-x");
+    const tile = () =>
+      [...document.body.querySelectorAll<HTMLButtonElement>("button[title]")].find((b) => b.title.startsWith("Owned session"))!;
+    expect(tile().textContent).not.toContain("claude-x");
+    expect(tile().title).toBe("Owned session — claude-x");
+    // Slim Settled rows never carry the model, in text or tooltip.
     const settled = rowButton("Second owned session");
     expect(settled).toBeDefined();
     expect(settled!.textContent).not.toContain("claude-x");
+
+    act(() => setSidebarRowLayout({ ...DEFAULT_ROW_LAYOUT, lanes: { ...DEFAULT_ROW_LAYOUT.lanes, model: "bottom" } }));
+    expect(tile().textContent).toContain("claude-x");
+    expect(tile().title).toBe("Owned session");
+    act(() => resetSidebarRowLayout());
+  });
+
+  it("puts the state word on the project line by default, and on the meta line when its lane is bottom", () => {
+    useStore.setState({ state: mixedState });
+    renderSidebar();
+    const row = () => rowButton("Owned session")!;
+    const word = row().querySelector("[data-session-project] [data-session-state]")?.textContent ?? "";
+    expect(word).not.toBe("");
+    act(() => setSidebarRowLayout({ ...DEFAULT_ROW_LAYOUT, lanes: { ...DEFAULT_ROW_LAYOUT.lanes, state: "bottom" } }));
+    expect(row().querySelector("[data-session-state]")).toBeNull();
+    const metaLine = [...row().querySelectorAll("span")].find((el) => el.className.includes("block truncate"));
+    expect(metaLine?.textContent).toContain(word);
+    act(() => resetSidebarRowLayout());
   });
 
   it("collapses Settled by default with its count, and the toggle survives a fresh render", () => {
@@ -2167,7 +2189,11 @@ describe("Sidebar session row layout (#1424)", () => {
         ],
       },
     });
-    setSidebarRowLayout({ ...DEFAULT_ROW_LAYOUT, display: { branch: "icon", instance: "label" } });
+    setSidebarRowLayout({
+      ...DEFAULT_ROW_LAYOUT,
+      lanes: { ...DEFAULT_ROW_LAYOUT.lanes, branch: "bottom" },
+      display: { branch: "icon", instance: "label" },
+    });
     renderSidebar();
     const row = rowButton("Owned session")!;
     expect(row.querySelector('[title="⎇ omp/feature"]')).not.toBeNull();
@@ -2201,7 +2227,7 @@ describe("Sidebar session row layout (#1424)", () => {
     const row = rowButton("Owned session")!;
     // The chip strip (middle) no longer carries it; the meta line does. The
     // meta line is the ` · `-joined text-xs block inside the row button.
-    const metaLine = [...row.querySelectorAll("span")].find((el) => el.textContent?.includes("· #7"));
+    const metaLine = [...row.querySelectorAll("span")].find((el) => el.className.includes("block truncate") && el.textContent?.includes("#7"));
     expect(metaLine).toBeDefined();
   });
 });

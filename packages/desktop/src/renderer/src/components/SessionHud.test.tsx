@@ -1817,8 +1817,9 @@ describe("SessionHud provider quota readout (issue #673)", () => {
     const cluster = document.body.querySelector<HTMLElement>(".titlebar-limits")!;
     expect(cluster.textContent).toContain("Max 20x");
     expect(cluster.getAttribute("title")).toContain("plan: Max 20x");
-    host.remove();
+    act(() => root!.unmount());
     root = null;
+    host.remove();
     // Without a plan the cluster stays quiet.
     seedLimits({
       available: true,
@@ -1866,8 +1867,9 @@ describe("SessionHud provider quota readout (issue #673)", () => {
     seedLimits(null, { at: Date.now(), kind: "rotation" });
     const host = renderWide();
     expect(host.textContent).toContain("credential switched");
-    host.remove();
+    act(() => root!.unmount());
     root = null;
+    host.remove();
     seedLimits(null, { at: Date.now(), kind: "wait", delayMs: 65_000 });
     const host2 = renderWide();
     expect(host2.textContent).toContain("rate limit — waiting for 1m 05s");
@@ -2216,7 +2218,9 @@ describe("SessionHud approval mode control (issue #681)", () => {
   });
 
   it("shows the resolved omp value while inheriting", async () => {
-    readOmpSettings.mockResolvedValueOnce({
+    // Every read answers with the snapshot: the HUD's compaction-settings read
+    // on mount may come first, so a one-shot value would be consumed by it.
+    const snapshot: OmpSettingsSnapshot = {
       entries: [
         {
           key: "tools.approvalMode",
@@ -2231,14 +2235,20 @@ describe("SessionHud approval mode control (issue #681)", () => {
       agentDir: null,
       projectConfigPath: null,
       error: null,
-    });
-    seedApproval(null);
-    const host = renderWide();
-    openModes(host);
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(document.body.textContent).toContain("omp resolves: always-ask");
+    };
+    const fallback = readOmpSettings.getMockImplementation()!;
+    readOmpSettings.mockImplementation(() => Promise.resolve(snapshot));
+    try {
+      seedApproval(null);
+      const host = renderWide();
+      openModes(host);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(document.body.textContent).toContain("omp resolves: always-ask");
+    } finally {
+      readOmpSettings.mockImplementation(fallback);
+    }
   });
 });
 
@@ -2415,7 +2425,108 @@ describe("SessionHud dispatcher chip (#1226)", () => {
     useStore.setState({ state: withSessions([...sessions]) });
     wideMedia();
     const host = mountHud();
-    expect(host.querySelector(`button[title="${"Open the session that dispatched this one"}"]`)).toBeNull();
+    expect(host.querySelector(`button[data-tip="${"Open the session that dispatched this one"}"]`)).toBeNull();
     expect(plainChip(host)).toBe(true);
+  });
+});
+
+describe("SessionHud Active chip", () => {
+  const runningJobs = (): AsyncJobsSnapshot => ({
+    version: ASYNC_JOBS_SNAPSHOT_VERSION, rootId: null, agents: [], processKey: "p", revision: 1, available: true, unavailable: null,
+    canInspect: true, canCancel: true, canCancelNested: false, recent: [], result: null,
+    running: [{
+      id: "bg_1", type: "bash", status: "running", label: "sleep", command: "sleep 300", cwd: "/tmp", startTime: 1, endTime: null,
+      agentId: null, ownerId: null, pids: [], exitCode: null, outputTail: "", outputTruncated: false, widget: null,
+      completionPercent: null, stage: null, intent: null, caption: null, outputFile: null,
+    }],
+  });
+  const goal = (status: NativeGoal["status"]): GoalState => ({
+    enabled: status === "active",
+    exiting: false,
+    goal: { id: "g1", objective: "ship it", status, tokenBudget: null, tokensUsed: 1, timeUsedSeconds: 1, createdAt: 1, updatedAt: 1 },
+  });
+  const seed = (opts: {
+    worktree?: boolean;
+    jobs?: boolean;
+    goalStatus?: NativeGoal["status"];
+    costCap?: boolean;
+    pullRequest?: boolean;
+  }): void => {
+    const group = state.projects[0]!;
+    const session = {
+      ...group.sessions[0]!,
+      worktree: opts.worktree ? { path: "/p/.worktrees/feature", branch: "omp/feature", base: "main" } : null,
+      pullRequests: opts.pullRequest
+        ? [{ number: 7, url: "https://github.com/o/r/pull/7", state: "open" as const, checks: null }]
+        : [],
+    };
+    useStore.setState({
+      state: { ...state, projects: [{ ...group, sessions: [session] }] },
+      rpc: {
+        [TAB]: {
+          ...useStore.getState().rpc[TAB]!,
+          asyncJobs: opts.jobs ? runningJobs() : null,
+          goal: opts.goalStatus === undefined ? null : goal(opts.goalStatus),
+          costCap: opts.costCap ? { message: "Cost cap reached", at: 1 } : null,
+        },
+      },
+    });
+  };
+  const status = (host: HTMLElement) => host.querySelector<HTMLElement>(".titlebar-status")!;
+  const activeChip = (host: HTMLElement) => host.querySelector<HTMLButtonElement>('button[aria-label$=" active: " i], button[aria-label*=" active: "]');
+
+  it("folds a worktree and a running job behind one Active chip whose popover holds both", () => {
+    seed({ worktree: true, jobs: true });
+    wideMedia();
+    const host = mountHud();
+    const chip = activeChip(host);
+    expect(chip?.getAttribute("aria-label")).toMatch(/^2 active/);
+    expect(status(host).textContent).not.toContain("⎇");
+    act(() => chip!.click());
+    const popover = document.body.querySelector('[role="dialog"][aria-label="Active modes"]');
+    expect(popover?.textContent).toContain("⎇");
+    expect(popover?.querySelector('button[aria-label*="background job"]')).not.toBeNull();
+  });
+
+  it("leaves a lone worktree chip in the row", () => {
+    seed({ worktree: true });
+    wideMedia();
+    const host = mountHud();
+    expect(status(host).textContent).toContain("⎇ omp/feature");
+    expect(activeChip(host)).toBeNull();
+  });
+
+  it("keeps a paused goal in the row while worktree and jobs fold", () => {
+    seed({ worktree: true, jobs: true, goalStatus: "paused" });
+    wideMedia();
+    const host = mountHud();
+    expect(status(host).querySelector('button[aria-label^="goal paused"]')).not.toBeNull();
+    expect(activeChip(host)?.textContent).toContain("2 active");
+  });
+
+  it("orders the spend-cap chip before the pull-request chip", () => {
+    seed({ costCap: true, pullRequest: true });
+    wideMedia();
+    const host = mountHud();
+    const cap = [...status(host).querySelectorAll<HTMLElement>("[data-tip]")].find((el) => el.textContent?.trim() === "spend cap reached")!;
+    const pr = status(host).querySelector<HTMLElement>('[aria-label^="Open pull request #7"]')!;
+    expect(cap).toBeDefined();
+    expect(pr).not.toBeNull();
+    expect(cap.compareDocumentPosition(pr) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("stays open on a pointerdown inside another fold layer", () => {
+    seed({ worktree: true, jobs: true });
+    wideMedia();
+    const host = mountHud();
+    act(() => activeChip(host)!.click());
+    const layer = document.createElement("div");
+    layer.setAttribute("data-hud-fold-layer", "");
+    document.body.append(layer);
+    act(() => void layer.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
+    expect(document.body.querySelector('[aria-label="Active modes"]')).not.toBeNull();
+    act(() => void host.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
+    expect(document.body.querySelector('[aria-label="Active modes"]')).toBeNull();
+    layer.remove();
   });
 });

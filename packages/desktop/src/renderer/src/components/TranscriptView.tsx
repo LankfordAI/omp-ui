@@ -150,7 +150,10 @@ const STOP_REASON_PARTS: Record<
  * latency are always answerable without opening a panel — which means every
  * value has to decode at a glance (issue #1042): the old `↑4 ↓536 $0.08` run
  * was undecodable at its size, so each part now names itself and carries its
- * own hover meaning, and the line sits at `ink-dim`, not faint.
+ * own hover meaning, and the line sits at `ink-dim`, not faint. Collapsed by
+ * default to three facts (model, duration, cost — plus the upstream and a
+ * notable stop reason); a click opens the full line, `Less` folds it again.
+ * The state is per mounted row and never persisted.
  */
 function UsageStrip({
   item,
@@ -161,40 +164,48 @@ function UsageStrip({
    *  tool ran, so the receipt's `tool use` tail would only repeat it. */
   toolCallFollows: boolean;
 }) {
+  const [open, setOpen] = useState(false);
+  // Focus follows the toggle once the user has used it, never on first render.
+  const toggled = useRef(false);
   const usage = item.usage;
   if (!usage) return null;
-  const parts: { text: string; title?: string }[] = [];
+  type Part = { text: string; title?: string; kind: "model" | "via" | "cost" | "stop" | "total" | "other" };
+  const parts: Part[] = [];
   // item.model is the requested selector, not an inferred routed model. The
   // receipt keeps the compact tail rather than the catalog's pretty name —
   // it is data, and hover carries the full selector — but drops the provider
   // prefix so the row matches how the composer names the same model (#1042).
   // Round-4 mono hygiene: the whole strip is proportional now; mono no longer
   // owns any chrome value (round-3 judge, Typography 2).
-  if (item.model) parts.push({ text: shortModelLabel(item.model), title: item.model });
+  if (item.model) parts.push({ text: shortModelLabel(item.model), title: item.model, kind: "model" });
   if (item.upstreamProvider)
     parts.push({
       text: `via ${item.upstreamProvider}`,
+      kind: "via",
     });
   parts.push(
-    { text: `in ${tokenCount(usage.input)}`, title: "input tokens" },
-    { text: `out ${tokenCount(usage.output)}`, title: "generated tokens" },
+    { text: `in ${tokenCount(usage.input)}`, title: "input tokens", kind: "other" },
+    { text: `out ${tokenCount(usage.output)}`, title: "generated tokens", kind: "other" },
   );
   if (usage.cacheRead > 0)
     parts.push({
       text: `cache ${tokenCount(usage.cacheRead)}`,
       title: "cache reads",
+      kind: "other",
     });
   if (usage.cost > 0)
-    parts.push({ text: formatCost(usage.cost), title: "cost of this reply" });
+    parts.push({ text: formatCost(usage.cost), title: "cost of this reply", kind: "cost" });
   if (item.ttftMs !== undefined && item.ttftMs > 0)
     parts.push({
       text: `first ${formatDuration(item.ttftMs)}`,
       title: "time to the first token",
+      kind: "other",
     });
   if (item.durationMs !== undefined && item.durationMs > 0)
     parts.push({
       text: `${formatDuration(item.durationMs)} total`,
       title: "wall-clock for the reply",
+      kind: "total",
     });
   // Decode rate: generated tokens over the post-ttft window only. Unlike omp
   // stats' tokens/s this excludes time to first token, and it renders only
@@ -208,12 +219,13 @@ function UsageStrip({
     parts.push({
       text: `${rate >= 10 ? String(Math.round(rate)) : rate.toFixed(1)} ${"t/s"}`,
       title: "generated tokens per second after the first token",
+      kind: "other",
     });
   }
   const stopPart =
     item.stopReason === undefined ? undefined : STOP_REASON_PARTS[item.stopReason];
   if (stopPart !== undefined && !(stopPart.suppressWithCard && toolCallFollows)) {
-    parts.push({ text: stopPart.label, title: stopPart.title });
+    parts.push({ text: stopPart.label, title: stopPart.title, kind: "stop" });
   }
   // Wall-clock anchor: local short time inline, full locale date+time on hover.
   const at = item.timestamp === undefined ? null : new Date(item.timestamp);
@@ -228,26 +240,75 @@ function UsageStrip({
   ]
     .filter(Boolean)
     .join(" · ");
+  const dot = <span aria-hidden className="text-ink-faint">·</span>;
+  // Proportional with tabular numerals (round-3 judge, Typography 2 /
+  // Consistency 3): the receipt is chrome, not code. Mono stays reserved
+  // for code and identifiers app-wide.
+  const lineClass = "flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs tabular-nums text-ink-dim";
+
+  if (!open) {
+    const shown: string[] = [];
+    for (const part of parts) {
+      if (part.kind === "model" || part.kind === "via") shown.push(part.text);
+    }
+    if (item.durationMs !== undefined && item.durationMs > 0) shown.push(formatDuration(item.durationMs));
+    for (const part of parts) {
+      if (part.kind === "cost" || part.kind === "stop") shown.push(part.text);
+    }
+    const detail = [
+      ...parts.filter((part) => part.kind === "other").map((part) => part.text),
+      ...(atText === undefined ? [] : [atText]),
+    ].join(" · ");
+    return (
+      <button
+        type="button"
+        data-usage-receipt
+        aria-expanded={false}
+        autoFocus={toggled.current}
+        onClick={() => {
+          toggled.current = true;
+          setOpen(true);
+        }}
+        title={detail}
+        className={cn(lineClass, "rounded text-left transition-colors hover:text-ink-mid")}
+      >
+        {shown.map((text, i) => (
+          <Fragment key={i}>
+            {i > 0 ? dot : null}
+            <span>{text}</span>
+          </Fragment>
+        ))}
+      </button>
+    );
+  }
+
   return (
-    <div
-      data-usage-receipt
-      // Proportional with tabular numerals (round-3 judge, Typography 2 /
-      // Consistency 3): the receipt is chrome, not code. Mono stays reserved
-      // for code and identifiers app-wide.
-      className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs tabular-nums text-ink-dim"
-    >
+    <div data-usage-receipt className={lineClass}>
       {parts.map((part, i) => (
         <Fragment key={i}>
-          {i > 0 ? <span aria-hidden className="text-ink-faint">·</span> : null}
+          {i > 0 ? dot : null}
           <span title={part.title}>{part.text}</span>
         </Fragment>
       ))}
       {at && (
         <>
-          <span aria-hidden className="text-ink-faint">·</span>
+          {dot}
           <span title={clockTitle || undefined}>{atText}</span>
         </>
       )}
+      {dot}
+      <button
+        type="button"
+        aria-expanded={true}
+        autoFocus={toggled.current}
+        onClick={() => {
+          toggled.current = true;
+          setOpen(false);
+        }}
+        className="rounded text-ink-faint hover:text-ink-mid"
+      >
+        Less
+      </button>
     </div>
   );
 }

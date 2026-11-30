@@ -481,7 +481,63 @@ describe("TranscriptView follow mode", () => {
 });
 
 describe("UsageStrip", () => {
-  const receipt = (el: HTMLElement) => el.querySelector<HTMLDivElement>("[data-usage-receipt]");
+  /** The receipt's full line: clicks the collapsed receipt open first. */
+  const receipt = (el: HTMLElement) => {
+    const collapsed = el.querySelector<HTMLButtonElement>("button[data-usage-receipt]");
+    if (collapsed !== null) act(() => collapsed.click());
+    return el.querySelector<HTMLDivElement>("[data-usage-receipt]");
+  };
+  /** Visible text spans: separator dots are aria-hidden, `Less` is a button. */
+  const textSpans = (strip: HTMLElement) => [...strip.querySelectorAll<HTMLSpanElement>("span:not([aria-hidden])")];
+
+  it("collapses to model, duration and cost, with the rest in its tooltip", () => {
+    const item: RenderItem = {
+      kind: "assistant",
+      id: "a1",
+      text: "done",
+      thinking: "",
+      narration: "",
+      streaming: false,
+      model: "anthropic/claude-sonnet-4.5",
+      usage: { input: 63_600, output: 1513, cacheRead: 46_800, cacheWrite: 0, total: 65_113, cost: 0.0808 },
+      ttftMs: 340,
+      durationMs: 26_800,
+    };
+    const { el, root } = render([item]);
+    const collapsed = el.querySelector<HTMLButtonElement>("button[data-usage-receipt]")!;
+    expect(collapsed.getAttribute("aria-expanded")).toBe("false");
+    expect(textSpans(collapsed).map((s) => s.textContent)).toEqual(["claude-sonnet-4.5", "26.8s", "$0.0808"]);
+    expect(collapsed.title).toContain("in 63.6k");
+    expect(collapsed.title).toContain("first 340ms");
+
+    act(() => collapsed.click());
+    const less = [...el.querySelectorAll<HTMLButtonElement>("[data-usage-receipt] button")].find((b) => b.textContent === "Less")!;
+    expect(el.querySelector("[data-usage-receipt]")!.textContent).toContain("in 63.6k");
+    expect(document.activeElement).toBe(less);
+    act(() => less.click());
+    const again = el.querySelector<HTMLButtonElement>("button[data-usage-receipt]");
+    expect(again).not.toBeNull();
+    expect(document.activeElement).toBe(again);
+    act(() => root.unmount());
+  });
+
+  it("keeps an interrupted reply's stop word on the collapsed receipt", () => {
+    const item: RenderItem = {
+      kind: "assistant",
+      id: "a1",
+      text: "",
+      thinking: "",
+      narration: "",
+      streaming: false,
+      model: "local/qwen3-8b",
+      usage: { input: 120, output: 0, cacheRead: 0, cacheWrite: 0, total: 120, cost: 0 },
+      durationMs: 6_200,
+      stopReason: "aborted",
+    };
+    const { el, root } = render([item]);
+    expect(el.querySelector("button[data-usage-receipt]")!.textContent).toContain("interrupted");
+    act(() => root.unmount());
+  });
 
   it("ends the receipt with the turn's local completion time", () => {
     const timestamp = new Date(2026, 7, 5, 14, 32, 7).getTime();
@@ -501,7 +557,7 @@ describe("UsageStrip", () => {
     const at = new Date(timestamp);
     const expected = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     const strip = receipt(el)!;
-    const allSpans = [...strip.querySelectorAll("span")];
+    const allSpans = textSpans(strip);
     const stamp = allSpans[allSpans.length - 1]!;
     expect(stamp.textContent).toBe(expected);
     expect(stamp.getAttribute("title")).toBe(at.toLocaleString());
@@ -539,7 +595,7 @@ describe("UsageStrip", () => {
     // Hover facts ride the trailing clock, in order: gateway, upstream,
     // response, completion time.
     const at = new Date(timestamp);
-    const allSpans = [...strip!.querySelectorAll("span")];
+    const allSpans = textSpans(strip!);
     const tooltip = allSpans[allSpans.length - 1]!.getAttribute("title") ?? "";
     const gateway = tooltip.indexOf("gateway: openrouter");
     const upstream = tooltip.indexOf("upstream: Anthropic");

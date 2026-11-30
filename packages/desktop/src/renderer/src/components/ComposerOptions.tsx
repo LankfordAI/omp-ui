@@ -130,6 +130,21 @@ export function ComposerOptions({
   const diverged = resolvable && ahead > 0 && behind > 0;
   const mergeInProgress = info?.mergeInProgress === true;
   const showPullCap = branchVisible && (pulling || (resolvable && behind > 0));
+  // The strip names the branch only when it is not the obvious one: a worktree,
+  // a detached head, a non-default branch, or a checkout behind its upstream.
+  const onDefaultBranch =
+    workspace?.mode !== "worktree" && info !== undefined && info.current !== null &&
+    info.defaultBranch !== null && info.current === info.defaultBranch;
+  const stripWanted = branchVisible && !(onDefaultBranch && !showPullCap && !mergeInProgress);
+  // Picking a worktree from the popover's chip makes the strip want it; moving
+  // it mid-pick would remount it and drop the half-filled worktree fields, so
+  // the chip stays where it was when the popover opened until it closes.
+  const [branchInPopover, setBranchInPopover] = useState(false);
+  useEffect(() => {
+    setBranchInPopover(open && !stripWanted);
+    // Latch on open only: stripWanted changing while open must not move it.
+  }, [open]);
+  const stripBranch = stripWanted && !(open && branchInPopover);
   const pullCapDisabled = refreshing || pulling || pushing;
 
   const closeBranchPopover = (): void => {
@@ -198,7 +213,7 @@ export function ComposerOptions({
           // `+`, this, Voice, and send are all bordered boxes at the 6px radius;
           // the pill was a third shape among two.
           "tap-target inline-flex h-7 min-w-0 shrink items-center gap-1 border border-line px-2.5 text-sm text-ink-mid transition-colors duration-150 hover:bg-hover hover:text-ink aria-expanded:bg-hover",
-          (compact === undefined ? branchVisible : showPullCap) ? "rounded-l-md" : "rounded-md",
+          (compact === undefined ? stripBranch : showPullCap) ? "rounded-l-md" : "rounded-md",
           compact !== undefined && "h-auto min-h-11 flex-1 flex-wrap justify-start gap-x-1 gap-y-0 py-1",
         )}
       >
@@ -245,7 +260,7 @@ export function ComposerOptions({
         )}
         <Chevron open={false} className="rotate-90 text-ink-faint" />
       </button>
-      {compact === undefined && !chat && (
+      {compact === undefined && !chat && stripBranch && (
         <BranchChip
           tabId={tabId}
           projectCwd={projectCwd}
@@ -310,7 +325,9 @@ export function ComposerOptions({
         <ComposerOptionsContent
           key={compactLayout ? "loader" : "popover"}
           hotkeyOpens={!compactLayout}
-          showBranch={compactLayout}
+          // Exactly one BranchChip is mounted on desktop: the strip's when the
+          // branch is worth naming, otherwise this one in the Workspace group.
+          showBranch={compactLayout || !stripBranch}
           tabId={tabId}
           disabled={disabled}
           chat={chat}

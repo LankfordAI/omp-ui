@@ -3006,15 +3006,23 @@ describe("worktree conversion through the branch chip (issue #227)", () => {
     act(() => root!.render(<Composer tabId={TAB} active unprompted />));
   }
 
-  // Desktop mounts BranchChip directly on the composer strip beside prompt options.
+  // Desktop mounts BranchChip on the composer strip only when the branch is
+  // worth naming; on the default branch (this fixture's `main`) it lives in
+  // the prompt options' Workspace group instead.
+  const stripChip = (): HTMLButtonElement | null =>
+    document.body.querySelector<HTMLButtonElement>('button[data-pill-segment="branch"]');
   const chipTrigger = (): HTMLButtonElement =>
-    document.body.querySelector<HTMLButtonElement>('button[data-pill-segment="branch"]')!;
+    stripChip() ??
+    document.body.querySelector<HTMLButtonElement>(
+      '[role="dialog"][aria-label="prompt options"] section[aria-label="workspace"] button[aria-expanded]',
+    )!;
   const buttonByText = (text: string): HTMLButtonElement =>
     [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === text)!;
 
   const flush = async (): Promise<void> => { await act(async () => {}); };
 
   async function enterWorktreeSection(): Promise<void> {
+    if (stripChip() === null) act(() => document.body.querySelector<HTMLButtonElement>('button[data-tip="prompt options"]')!.click());
     act(() => chipTrigger().click());
     await flush();
     act(() => buttonByText("worktree…").click());
@@ -3874,6 +3882,36 @@ describe("Composer options popover (issue #939)", () => {
     useStore.setState({ branches: { "/p": { ...gitBranches, behind: 0 } } });
     renderComposer();
     expect(pullCap()).toBeNull();
+  });
+
+  it("hides the strip branch chip on an up-to-date default branch and moves it into the Workspace group", async () => {
+    const listing = { ...gitBranches, behind: 0 };
+    backendMock.listBranches.mockResolvedValue(listing);
+    seed("ready");
+    useStore.setState({ branches: { "/p": listing } });
+    renderComposer();
+    await act(async () => {});
+    expect(document.body.querySelector('button[data-pill-segment="branch"]')).toBeNull();
+    const pill = document.body.querySelector<HTMLButtonElement>('button[data-tip="prompt options"]')!;
+    expect(pill.className).toContain("rounded-md");
+    expect(pill.className).not.toContain("rounded-l-md");
+    const workspaceChip = panel().querySelector<HTMLButtonElement>('section[aria-label="workspace"] button[aria-expanded]');
+    expect(workspaceChip?.textContent).toContain("main");
+  });
+
+  it.each([
+    ["off the default branch", { current: "feature/x" }],
+    ["on a detached head", { current: null }],
+    ["behind the upstream", { behind: 2 }],
+  ] as const)("shows the strip branch chip %s", async (_label, patch) => {
+    const listing = { ...gitBranches, behind: 0, ...patch };
+    backendMock.listBranches.mockResolvedValue(listing);
+    seed("ready");
+    useStore.setState({ branches: { "/p": listing } });
+    renderComposer();
+    await act(async () => {});
+    expect(document.body.querySelector('button[data-pill-segment="branch"]')).not.toBeNull();
+    expect(panel().querySelector('section[aria-label="workspace"] button[aria-expanded]')).toBeNull();
   });
 
   it("clicking the pull cap fast-forwards in one click without opening the options dialog", async () => {

@@ -61,24 +61,25 @@ describe("SessionRowsTab (#1424)", () => {
   it("a segmented-control lane change persists and reflects in the preview", () => {
     setSidebarRowLayout({ ...DEFAULT_ROW_LAYOUT });
     render();
+    // Branch is hidden by default; the preview names no branch until it is shown.
+    expect(document.body.textContent).not.toContain("⎇ omp/auth");
     const branch = laneGroup("Branch lane");
-    const hidden = [...branch.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent === "Hidden",
+    const bottom = [...branch.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "Bottom",
     )!;
-    expect(hidden.disabled).toBe(false); // branch may hide
-    act(() => hidden.click());
+    act(() => bottom.click());
     expect(sidebarRowLayoutIsDefault()).toBe(false);
     const stored = JSON.parse(window.localStorage.getItem("omp-ui.sidebarRowLayout.v1") ?? "{}");
-    expect(stored).toEqual({ lanes: { branch: "hidden" } });
-    // The preview reflects it: no branch text anywhere.
-    expect(document.body.textContent).not.toContain("⎇ omp/auth");
+    expect(stored).toEqual({ lanes: { branch: "bottom" } });
+    expect(document.body.textContent).toContain("⎇ omp/auth");
   });
 
-  it("disallows lanes CHIP_LANES forbids (state cannot ride Top)", () => {
+  it("disallows lanes CHIP_LANES forbids (model cannot ride Top) and offers Top for the state word", () => {
     render();
-    const group = laneGroup("State word lane");
-    const top = [...group.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Top")!;
-    expect(top.disabled).toBe(true);
+    const model = laneGroup("Model lane");
+    expect([...model.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Top")!.disabled).toBe(true);
+    const state = laneGroup("State word lane");
+    expect([...state.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Top")!.disabled).toBe(false);
   });
 
   it("row height, display mode, and Reset work against the store", () => {

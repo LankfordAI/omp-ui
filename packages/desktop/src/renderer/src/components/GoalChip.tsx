@@ -108,7 +108,7 @@ export function GoalChip({
         </Chip>
       </button>
       {open && pos && createPortal(
-        <div ref={panelRef} className="fixed z-[70]" style={pos}>
+        <div ref={panelRef} data-hud-fold-layer className="fixed z-[70]" style={pos}>
           <Panel className="edge-lit animate-pop-down origin-top w-[18rem] p-2.5">
             <p className="max-h-40 overflow-y-auto whitespace-pre-wrap text-xs text-ink">
               {goal.objective}
