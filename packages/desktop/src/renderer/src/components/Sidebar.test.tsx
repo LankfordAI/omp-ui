@@ -2368,5 +2368,27 @@ describe("SessionRow live PlanStatus preference (issue #1457)", () => {
       }),
     );
     expect(findRow().querySelector(planChipSelector)).toBeNull();
+
+    // Any unavailable reason suppresses the plan chip even if enabled or agentMode is true.
+    act(() =>
+      useStore.setState({
+        state: olderBroadcast,
+        rpc: {
+          "tab-1": rpcTabState({
+            status: "ready",
+            plan: {
+              enabled: true,
+              planFilePath: null,
+              planAbsPath: null,
+              approved: false,
+              unavailable: "omp session is missing: setPlanModeState",
+              processKey: "P1",
+              revision: 3,
+            },
+          }),
+        },
+      }),
+    );
+    expect(findRow().querySelector(planChipSelector)).toBeNull();
   });
 });

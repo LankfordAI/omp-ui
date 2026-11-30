@@ -790,7 +790,7 @@ export function effectivePlanEnabled(
   tabId: string,
 ): boolean {
   const tab = state.rpc[tabId];
-  if (tab?.plan != null) return tab.plan.enabled;
+  if (tab?.plan != null) return tab.plan.unavailable === undefined && tab.plan.enabled;
   if (tab?.status === "starting") return false;
   const rec = findRecord(state.state, tabId);
   return (

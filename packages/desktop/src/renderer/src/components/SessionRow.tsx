@@ -381,8 +381,8 @@ export const SessionRow = memo(function SessionRow({
   const planMode =
     rpc &&
     !s.chat &&
-    (livePlan !== null && livePlan.unavailable !== "bridge-unavailable"
-      ? livePlan.enabled
+    (livePlan !== null
+      ? livePlan.unavailable === undefined && livePlan.enabled
       : s.bridgeAvailability?.plan !== false && s.agentMode === "plan");
   const impl = source !== null || orphanSource !== null;
 
