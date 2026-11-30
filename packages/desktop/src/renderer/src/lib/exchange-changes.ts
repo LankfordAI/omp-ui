@@ -22,32 +22,44 @@ function splitLines(text: string): string[] {
 }
 
 /**
- * Extracts a diff entry from a tool item. Tools that ship `details.diff` (such
- * as `edit` and vault writes) pass their rows through by reference. Completed
- * `write` calls in omp often omit `details.diff` and carry the written file in
- * `args.content` — synthesize numbered `add` rows so newly written files appear
- * in the end-of-turn card and Diff pane (#1429). Virtual URIs (`out://`,
- * `local://`, `artifact://`) and failed/in-flight writes are excluded.
+ * Extracts diff entries from a tool item. Tools that ship `details.diff` (such
+ * as `edit` and vault writes) pass their rows through by reference; a
+ * multi-file `edit` result carries `perFileDiffs` instead — one entry per
+ * touched file. Completed `write` calls in omp often omit `details.diff` and
+ * carry the written file in `args.content` — synthesize numbered `add` rows so
+ * newly written files appear in the end-of-turn card and Diff pane (#1429).
+ * Virtual URIs (`out://`, `local://`, `artifact://`) and failed/in-flight
+ * writes are excluded.
  */
-function entryFromTool(item: ToolItem): ExchangeChangeEntry | null {
-  if (item.diff !== undefined) {
-    return {
-      itemId: item.id,
-      path: item.path ?? pathFromArgs(item.args),
-      op: item.op,
-      rows: item.diff,
-    };
+function entryFromTool(item: ToolItem): ExchangeChangeEntry[] {
+  if (item.perFileDiffs !== undefined) {
+    return item.perFileDiffs.map((f, i) => ({
+      itemId: `${item.id}#${i}`,
+      path: URI_SCHEME_RE.test(f.path) ? undefined : f.path,
+      op: f.op,
+      rows: f.rows,
+    }));
   }
-  if (item.status !== "done") return null;
+  if (item.diff !== undefined) {
+    return [
+      {
+        itemId: item.id,
+        path: item.path ?? pathFromArgs(item.args),
+        op: item.op,
+        rows: item.diff,
+      },
+    ];
+  }
+  if (item.status !== "done") return [];
 
   const toolName = item.name.toLowerCase();
   const targetPath = item.path ?? pathFromArgs(item.args);
-  if (!targetPath || URI_SCHEME_RE.test(targetPath)) return null;
+  if (!targetPath || URI_SCHEME_RE.test(targetPath)) return [];
 
   if (WRITE_TOOL_NAMES.has(toolName)) {
-    if (isReplyWrite(item.name, item.args) === true) return null;
+    if (isReplyWrite(item.name, item.args) === true) return [];
     const content = strField(item.args, "content");
-    if (content === undefined) return null;
+    if (content === undefined) return [];
     let rows = syntheticDiffCache.get(item);
     if (rows === undefined) {
       rows = splitLines(content).map((text, i) => ({
@@ -57,17 +69,19 @@ function entryFromTool(item: ToolItem): ExchangeChangeEntry | null {
       }));
       syntheticDiffCache.set(item, rows);
     }
-    return {
-      itemId: item.id,
-      path: targetPath,
-      op: item.op ?? "create",
-      rows,
-    };
+    return [
+      {
+        itemId: item.id,
+        path: targetPath,
+        op: item.op ?? "create",
+        rows,
+      },
+    ];
   }
 
   if (EDIT_TOOL_NAMES.has(toolName)) {
     const newText = strField(item.args, "newText");
-    if (newText === undefined) return null;
+    if (newText === undefined) return [];
     let rows = syntheticDiffCache.get(item);
     if (rows === undefined) {
       const oldText = strField(item.args, "oldText") ?? "";
@@ -85,15 +99,17 @@ function entryFromTool(item: ToolItem): ExchangeChangeEntry | null {
       ];
       syntheticDiffCache.set(item, rows);
     }
-    return {
-      itemId: item.id,
-      path: targetPath,
-      op: item.op ?? "update",
-      rows,
-    };
+    return [
+      {
+        itemId: item.id,
+        path: targetPath,
+        op: item.op ?? "update",
+        rows,
+      },
+    ];
   }
 
-  return null;
+  return [];
 }
 
 /** One diff-bearing tool card folded into an exchange's change rollup. */
@@ -256,8 +272,7 @@ export function summarizeExchanges(items: readonly RenderItem[]): Map<string, Ex
       anchorId = item.id;
     }
     if (item.kind === "tool") {
-      const entry = entryFromTool(item);
-      if (entry !== null) entries.push(entry);
+      entries.push(...entryFromTool(item));
     }
   }
   flush();
