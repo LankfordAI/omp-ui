@@ -748,3 +748,237 @@ describe("RoutineLifecycleManager notifications (#1294)", () => {
     ]);
   });
 });
+
+describe("RoutineLifecycleManager stopRun, finishedAtMs, and spend capture (#1449)", () => {
+  it("stopRun finalizes synchronously before settleSession, suppresses onFail, skips unstarted post hook with interrupted, and omits postScript when no hook is configured", async () => {
+    const allOn: RoutineNotifications = {
+      onStart: true,
+      onComplete: true,
+      onFail: true,
+      onApproval: true,
+      agentMessage: false,
+    };
+    const h = harness("clock", ROUTINE_RUN_WALL_CLOCK_MS, allOn);
+    h.withPostHook("echo post");
+    expect(h.lifecycle.isActiveRun(TAB)).toBe(true);
+
+    let rowDuringSettle: RoutineRunRow | null = null;
+    h.settleSession.mockImplementationOnce(async () => {
+      rowDuringSettle = h.rowNow();
+      h.lifecycle.onExit(TAB);
+      return true;
+    });
+
+    vi.setSystemTime(T0 + 12_000);
+    const settled = await h.lifecycle.stopRun(TAB);
+    expect(settled).toBe(true);
+    expect(rowDuringSettle).toMatchObject({
+      outcome: "failed",
+      reasonCode: "stopped",
+      postScript: "interrupted",
+      finishedAtMs: T0 + 12_000,
+    });
+    expect(h.postRuns).toHaveLength(0);
+    expect(h.routineNotifications).toHaveLength(0);
+    expect(h.clearedNotifications).toContain(TAB);
+    expect(h.lifecycle.isActiveRun(TAB)).toBe(false);
+
+    // Without a post hook configured, postScript stays omitted.
+    const noPost = harness("clock", ROUTINE_RUN_WALL_CLOCK_MS, allOn);
+    await noPost.lifecycle.stopRun(TAB);
+    expect(noPost.rowNow().postScript).toBeUndefined();
+    expect(noPost.rowNow()).toMatchObject({ outcome: "failed", reasonCode: "stopped" });
+    expect(noPost.routineNotifications).toHaveLength(0);
+  });
+
+  it("stopRun on an already-finalized run settles without altering outcome, reasonCode, or finishedAtMs", async () => {
+    const h = harness();
+    vi.setSystemTime(T0 + 5_000);
+    h.frame({ type: "agent_end" });
+    expect(h.lifecycle.isActiveRun(TAB)).toBe(false);
+    expect(h.rowNow()).toMatchObject({ outcome: "on-time", reasonCode: null, finishedAtMs: T0 + 5_000 });
+
+    vi.setSystemTime(T0 + 9_000);
+    const settled = await h.lifecycle.stopRun(TAB);
+    expect(settled).toBe(true);
+    expect(h.settleSession).toHaveBeenCalledWith(TAB);
+    expect(h.rowNow()).toMatchObject({ outcome: "on-time", reasonCode: null, finishedAtMs: T0 + 5_000 });
+  });
+
+  it("freezes finishedAtMs across continuations and captures spend once while fencing agent_start and trackResume", async () => {
+    // 1. Clean capture on terminal end
+    const history = new RoutineRunHistory(path.join(dir, `routine-runs-spend-1.json`));
+    history.record(row("run-1", "clock"));
+    const readSpend = vi.fn(async () => ({
+      requests: 2,
+      input: 100,
+      output: 50,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 150,
+      cost: 0.0421,
+      aiuNano: 0,
+      aiuUnknownCalls: 0,
+      premiumRequests: 0,
+    }));
+    const lm = new RoutineLifecycleManager({
+      history,
+      isEnabled: () => true,
+      isRoutineTab: (t) => t === TAB,
+      inRun: () => false,
+      awaitingHumanAnswer: () => false,
+      isViewed: () => false,
+      openDialogIds: () => [],
+      settleSession: async () => true,
+      rpcSend: () => {},
+      runScript: async () => ({ kind: "ok" }),
+      runDirectory: () => "/work/run-dir",
+      publish: () => {},
+      readSessionSpend: readSpend,
+      now: () => Date.now(),
+    });
+    lm.trackStart(TAB, "run-1", "clock", T0, {
+      scripts: { pre: "", post: "" },
+      routineId: ROUTINE_ID,
+      routineName: "Inbox",
+      projectCwd: "/proj",
+      workspace: "worktree",
+      wallClockMs: ROUTINE_RUN_WALL_CLOCK_MS,
+      notifications: { ...DEFAULT_ROUTINE_NOTIFICATIONS },
+    });
+    vi.setSystemTime(T0 + 4_000);
+    lm.onFrame(TAB, { type: "agent_end" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(history.list()[0]).toMatchObject({
+      outcome: "on-time",
+      finishedAtMs: T0 + 4_000,
+      spend: { cost: 0.0421, aiuNano: 0, aiuUnknownCalls: 0, premiumRequests: 0 },
+    });
+
+    // Continuation turn does not overwrite finishedAtMs or spend
+    vi.setSystemTime(T0 + 20_000);
+    lm.onFrame(TAB, { type: "agent_start" });
+    lm.onFrame(TAB, { type: "agent_end" });
+    await Promise.resolve();
+    expect(history.list()[0]!.finishedAtMs).toBe(T0 + 4_000);
+    expect(readSpend).toHaveBeenCalledTimes(1);
+
+    // 2. Human continuation arriving while async readSessionSpend is in flight drops the write
+    const history2 = new RoutineRunHistory(path.join(dir, `routine-runs-spend-2.json`));
+    history2.record(row("run-2", "clock"));
+    const deferred = Promise.withResolvers<{
+      requests: number;
+      input: number;
+      output: number;
+      reasoning: number;
+      cacheRead: number;
+      cacheWrite: number;
+      totalTokens: number;
+      cost: number;
+      aiuNano: number;
+      aiuUnknownCalls: number;
+      premiumRequests: number;
+    } | null>();
+    const lm2 = new RoutineLifecycleManager({
+      history: history2,
+      isEnabled: () => true,
+      isRoutineTab: (t) => t === TAB,
+      inRun: () => false,
+      awaitingHumanAnswer: () => false,
+      isViewed: () => false,
+      openDialogIds: () => [],
+      settleSession: async () => true,
+      rpcSend: () => {},
+      runScript: async () => ({ kind: "ok" }),
+      runDirectory: () => "/work/run-dir",
+      publish: () => {},
+      readSessionSpend: () => deferred.promise,
+      now: () => Date.now(),
+    });
+    lm2.trackStart(TAB, "run-2", "clock", T0, {
+      scripts: { pre: "", post: "" },
+      routineId: ROUTINE_ID,
+      routineName: "Inbox",
+      projectCwd: "/proj",
+      workspace: "worktree",
+      wallClockMs: ROUTINE_RUN_WALL_CLOCK_MS,
+      notifications: { ...DEFAULT_ROUTINE_NOTIFICATIONS },
+    });
+    lm2.onFrame(TAB, { type: "agent_end" });
+    lm2.onFrame(TAB, { type: "agent_start" }); // human continuation during read
+    deferred.resolve({
+      requests: 3,
+      input: 100,
+      output: 50,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 150,
+      cost: 1.5,
+      aiuNano: 0,
+      aiuUnknownCalls: 0,
+      premiumRequests: 0,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(history2.list()[0]!.spend).toBeUndefined();
+
+    // 3. Deferred spend capture on stopRun waits until exit / settleSession
+    const history3 = new RoutineRunHistory(path.join(dir, `routine-runs-spend-3.json`));
+    history3.record(row("run-3", "clock"));
+    const readSpend3 = vi.fn(async () => ({
+      requests: 1,
+      input: 10,
+      output: 5,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 15,
+      cost: 0,
+      aiuNano: 2_000_000_000,
+      aiuUnknownCalls: 0,
+      premiumRequests: 1,
+    }));
+    const lm3 = new RoutineLifecycleManager({
+      history: history3,
+      isEnabled: () => true,
+      isRoutineTab: (t) => t === TAB,
+      inRun: () => true,
+      awaitingHumanAnswer: () => false,
+      isViewed: () => false,
+      openDialogIds: () => [],
+      settleSession: async () => {
+        expect(readSpend3).not.toHaveBeenCalled();
+        lm3.onExit(TAB);
+        return true;
+      },
+      rpcSend: () => {},
+      runScript: async () => ({ kind: "ok" }),
+      runDirectory: () => "/work/run-dir",
+      publish: () => {},
+      readSessionSpend: readSpend3,
+      now: () => Date.now(),
+    });
+    lm3.trackStart(TAB, "run-3", "clock", T0, {
+      scripts: { pre: "", post: "" },
+      routineId: ROUTINE_ID,
+      routineName: "Inbox",
+      projectCwd: "/proj",
+      workspace: "worktree",
+      wallClockMs: ROUTINE_RUN_WALL_CLOCK_MS,
+      notifications: { ...DEFAULT_ROUTINE_NOTIFICATIONS },
+    });
+    await lm3.stopRun(TAB);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(readSpend3).toHaveBeenCalledTimes(1);
+    expect(history3.list()[0]!.spend).toEqual({
+      cost: 0,
+      aiuNano: 2_000_000_000,
+      aiuUnknownCalls: 0,
+      premiumRequests: 1,
+    });
+  });
+});

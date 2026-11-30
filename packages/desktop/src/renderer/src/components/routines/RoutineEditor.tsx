@@ -20,6 +20,7 @@ import {
   type RoutineMode,
   type RoutineNotifications,
   type RoutineRecord,
+  type RoutineRunRow,
   type RoutineToolPolicy,
   type RoutineTestScriptResult,
   type RoutineWorkspace,
@@ -30,7 +31,7 @@ import { backend, displayMessage } from "../../backend";
 import { cn } from "../../lib/cn";
 import { relativeTime } from "../../lib/format";
 import { thinkingLevelColor } from "../../lib/thinking-colors";
-import { findInstance, useStore } from "../../store";
+import { findInstance, findRecord, useStore } from "../../store";
 import { ModelPalette } from "../ModelSelector";
 import { FIELD } from "../settings/rows";
 import { ThinkingSliderControl } from "../ThinkingSlider";
@@ -56,13 +57,16 @@ import { DryRunPanel } from "./DryRunPanel";
 import { RunHistoryList } from "./RunHistoryList";
 import { ToolPolicyEditor } from "./ToolPolicyEditor";
 import {
-  OUTCOME_LABEL,
-  OUTCOME_TONE,
   availableTimeZones,
   buildSchedule,
+  formatRunDuration,
+  formatRunSpend,
   formatTimeout,
   formatUsd,
   formatWhenInZone,
+  liveRoutineRuns,
+  outcomeDisplay,
+  resolveRunSpend,
   runsOf,
   scheduleDraftOf,
   weekdayName,
@@ -217,6 +221,8 @@ export function RoutineEditor({
   onOpenSession,
   onDirtyChange,
   onDuplicate,
+  onCancelRun,
+  stoppingTabIds,
 }: {
   routine: RoutineRecord | null;
   artifactSeed?: { nonce: number; artifactId: string; datasetIds: string[]; projectCwd: string | null; title: string } | null;
@@ -229,8 +235,11 @@ export function RoutineEditor({
   onOpenSession: (tabId: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
   onDuplicate?: () => Promise<unknown>;
+  onCancelRun?: (run: RoutineRunRow) => void;
+  stoppingTabIds?: ReadonlySet<string>;
 }) {
   const isRemote = instanceId !== null;
+  const backendState = useStore((s) => s.state);
   const projects = useStore((s) =>
     instanceId === null ? s.state?.projects : findInstance(s.state, instanceId)?.projects,
   );
@@ -660,6 +669,19 @@ export function RoutineEditor({
   const projectName = selectedProject?.name ?? draft.projectCwd;
   const runs = routine === null ? [] : runsOf(routinesState?.runs ?? [], routine.id);
   const latestRun = runs[0] ?? null;
+  const liveRun = routine === null ? null : (liveRoutineRuns(runs)[0] ?? null);
+  const [liveNowMs, setLiveNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (liveRun === null) return;
+    setLiveNowMs(Date.now());
+    const id = setInterval(() => setLiveNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [liveRun !== null]);
+  const liveSummary = liveRun?.tabId != null ? findRecord(backendState, liveRun.tabId) : undefined;
+  const liveReachable = liveSummary !== undefined;
+  const liveDuration = liveRun !== null ? formatRunDuration(liveRun.firedAtMs, undefined, liveNowMs) : null;
+  const liveSpend = liveRun !== null ? formatRunSpend(resolveRunSpend(liveRun, liveSummary)) : null;
+  const liveStopping = liveRun?.tabId != null && stoppingTabIds?.has(liveRun.tabId) === true;
   const defaults = { warn: routinesState?.defaultWarnCostUsd ?? 2, max: routinesState?.defaultMaxCostUsd ?? 5 };
   const effectiveWarn = warnUsd !== null && !Number.isNaN(warnUsd) ? warnUsd : defaults.warn;
   const effectiveMax = maxUsd !== null && !Number.isNaN(maxUsd) ? maxUsd : defaults.max;
@@ -842,6 +864,57 @@ export function RoutineEditor({
           </p>
         )}
       </div>
+
+      {liveRun !== null && (
+        <div
+          data-routine-editor-live-bar
+          className={cn(
+            "flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2 text-xs sm:px-5",
+            liveRun.outcome === "waiting-approval" ? "bg-copper-wash/40" : "bg-iris/10",
+          )}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <Chip tone={outcomeDisplay(liveRun).tone}>{outcomeDisplay(liveRun).label}</Chip>
+            {liveDuration !== null && (
+              <span
+                data-run-duration
+                title="Elapsed time since fire (includes pre-run setup and approval waits)"
+                className="tabular-nums text-ink-mid"
+              >
+                {liveDuration}
+              </span>
+            )}
+            {liveSpend !== null && (
+              <span data-run-spend className="tabular-nums text-ink-mid">
+                {`· ${liveSpend}`}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {liveReachable && liveRun.tabId !== null && (
+              <Button
+                size="xs"
+                variant={liveRun.outcome === "waiting-approval" ? "solid" : "ghost"}
+                tone={liveRun.outcome === "waiting-approval" ? "copper" : "neutral"}
+                onClick={() => onOpenSession(liveRun.tabId!)}
+              >
+                {liveRun.outcome === "waiting-approval" ? "Review approval" : "Open live run"}
+              </Button>
+            )}
+            {!readOnly && onCancelRun !== undefined && liveRun.tabId !== null && (
+              <Button
+                size="xs"
+                variant="ghost"
+                tone="rose"
+                disabled={liveStopping}
+                onClick={() => onCancelRun(liveRun)}
+              >
+                {liveStopping ? "Cancelling…" : "Cancel run"}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Dry run preview sits directly below the hero on any tab */}
       {dryRun !== null && (
@@ -1670,7 +1743,7 @@ export function RoutineEditor({
                       <Label>Latest run</Label>
                       {latestRun !== null ? (
                         <>
-                          <Chip tone={OUTCOME_TONE[latestRun.outcome]}>{OUTCOME_LABEL[latestRun.outcome]}</Chip>
+                          <Chip tone={outcomeDisplay(latestRun).tone}>{outcomeDisplay(latestRun).label}</Chip>
                           <span className="tabular-nums text-ink-faint">
                             {relativeTime(new Date(latestRun.firedAtMs).toISOString())}
                           </span>
@@ -1732,7 +1805,13 @@ export function RoutineEditor({
               </div>
               <p className="text-xs text-ink-faint">Audit entries keep 30 days of outcomes; finished runs self-settle after 60 s.</p>
             </div>
-            <RunHistoryList runs={runs} onOpen={onOpenSession} />
+            <RunHistoryList
+              runs={runs}
+              onOpen={onOpenSession}
+              onCancelRun={onCancelRun}
+              stoppingTabIds={stoppingTabIds}
+              readOnly={readOnly}
+            />
           </section>
         </div>
       )}

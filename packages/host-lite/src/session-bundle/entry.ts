@@ -19,6 +19,7 @@ import {
   FLEET_LABEL_MAX,
   RoutineRunHistory,
   RoutineStore,
+  SessionSpendDiskCache,
   TITLE_MODEL_ROLES,
   checkoutBranch,
   createBranch,
@@ -108,6 +109,7 @@ import {
   type SessionSummary,
   type SpawnGateState,
   type SpawnRequest,
+  type SpendTotals,
   type SubagentModelMap,
   type WatchdogWriteRequest,
   type WorkspacePolicy,
@@ -316,6 +318,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
   const baseEnv = input.env ?? process.env;
   const dataDir = path.dirname(input.registryFile);
   const routineHistory = new RoutineRunHistory(input.routineRunsFile ?? path.join(dataDir, "routine-runs.json"));
+  const spendCache = new SessionSpendDiskCache();
   const machineLabel =
     input.machineLabel ?? (() => [...os.hostname()].slice(0, FLEET_LABEL_MAX).join("") || "omp-ui");
 
@@ -386,6 +389,13 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
         history: routineHistory,
         isEnabled: () => input.registry.getSetting("routinesEnabled"),
         publish: () => routinesRef?.publish(),
+        readSessionSpend: async (tabId) => {
+          const record = input.registry.sessions.find((s) => s.tabId === tabId);
+          if (!record) return null;
+          const loc = await resolveSessionLocation(sessionsRoot, archiveRoot, record.lineageDir, record.sessionId);
+          if (loc.where === "missing") return null;
+          return spendCache.read(loc);
+        },
       });
       return routineLifecycle;
     },
@@ -524,6 +534,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
   async function summarize(
     record: OwnedSessionRecord,
     tabByLineage: ReadonlyMap<string, string>,
+    seenSpendFiles: Set<string>,
   ): Promise<SessionSummary> {
     const loc = await resolveSessionLocation(sessionsRoot, archiveRoot, record.lineageDir, record.sessionId);
     const live: LiveState = manager.isLive(record.tabId)
@@ -562,6 +573,18 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
         // Vanished mid-hydrate — render from cached fields.
       }
     }
+    const liveSpend = manager.sessionSpendSnapshot(record.tabId);
+    let spend: SpendTotals | null = null;
+    if (liveSpend?.available === true) {
+      spend = liveSpend.total;
+    } else if (loc.where === "active" || loc.where === "archived") {
+      seenSpendFiles.add(loc.filePath);
+      try {
+        spend = await spendCache.read(loc);
+      } catch {
+        spend = null;
+      }
+    }
     const sourceTabId = forkParentDir === null ? undefined : tabByLineage.get(forkParentDir);
     const forkSourceTabId =
       sourceTabId !== undefined && sourceTabId !== record.tabId ? sourceTabId : null;
@@ -576,6 +599,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       status,
       live,
       forkSourceTabId,
+      spend,
       pendingPlan: gate?.pending ?? null,
       planSettle: gate?.settle ?? null,
       ...(bridgeAvailability === undefined ? {} : { bridgeAvailability }),
@@ -607,14 +631,16 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       if (group) group.push(record);
       else byProject.set(record.projectCwd, [record]);
     }
+    const seenSpendFiles = new Set<string>();
     const groups: ProjectGroup[] = [];
     for (const project of input.registry.projects) {
       const sessions = await Promise.all(
-        (byProject.get(project.path) ?? []).map((record) => summarize(record, tabByLineage)),
+        (byProject.get(project.path) ?? []).map((record) => summarize(record, tabByLineage, seenSpendFiles)),
       );
       groups.push({ project, sessions });
     }
-    const chats = await Promise.all(chatRecords.map((record) => summarize(record, tabByLineage)));
+    const chats = await Promise.all(chatRecords.map((record) => summarize(record, tabByLineage, seenSpendFiles)));
+    spendCache.prune(seenSpendFiles);
     const settings: Record<string, unknown> = { ...input.registry.settingsSnapshot() };
     for (const key of NON_BROADCAST_SETTINGS) delete settings[key];
     const broadcastSettings = settings as unknown as Omit<
@@ -863,7 +889,10 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     [CH.spawnSession]: (req: SpawnRequest) => manager.spawn(req),
     [CH.restartSession]: (tabId: string, carryoverContext?: string) =>
       manager.restart(tabId, carryoverContext === "" ? undefined : carryoverContext),
-    [CH.settleSession]: (tabId: string) => manager.settleSession(tabId),
+    [CH.settleSession]: (tabId: string) =>
+      routineLifecycle?.isActiveRun(tabId)
+        ? routineLifecycle.stopRun(tabId)
+        : manager.settleSession(tabId),
     [CH.unsettleSession]: (tabId: string) => {
       input.registry.updateSession(tabId, { settledAtMs: null });
       void broadcast();
@@ -982,7 +1011,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     [CH.collabShare]: (tabId: string, access: CollabAccess) => manager.collabShare(tabId, access),
     [CH.collabStop]: (tabId: string) => manager.collabStop(tabId),
     [CH.collabLink]: (tabId: string, view: boolean) => manager.collabLink(tabId, view),
-    // Routines (ADR-0100, #1368): all 8 proxied routine channels ride here;
+    // Routines (ADR-0100, #1368, #1449): all 9 proxied routine channels ride here;
     // settings:setRoutinesEnabled and settings:setRoutineSpendDefaults stay OFF
     // the LAN WebSocket table and mutate only via LocalControlServer.
     [CH.getRoutinesState]: () => routines.state(),
@@ -990,6 +1019,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     [CH.updateRoutine]: (id: string, patch: RoutinePatch) => routines.update(id, patch),
     [CH.removeRoutine]: (id: string) => routines.remove(id),
     [CH.runRoutineNow]: (id: string) => routines.runNow(id),
+    [CH.stopRoutineRun]: (tabId: string) => routines.stopRun(tabId),
     [CH.testRoutineScript]: (req: RoutineTestScriptRequest) => routines.testScript(req),
     [CH.dryRunRoutine]: (req: RoutineDryRunRequest) => routines.dryRun(req),
     [CH.listRoutineToolCatalog]: (projectCwd: string) => routines.toolCatalog(projectCwd),

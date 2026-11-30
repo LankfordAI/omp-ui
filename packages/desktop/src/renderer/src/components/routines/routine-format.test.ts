@@ -1,13 +1,20 @@
 import { describe, expect, it } from "vitest";
-import type { RoutineRecord, RoutineRunRow } from "@omp-ui/core/routine";
+import type { RoutineRecord, RoutineRunReasonCode, RoutineRunRow } from "@omp-ui/core/routine";
+import type { SessionSummary } from "@omp-ui/core/types";
 import {
   availableTimeZones,
+  formatRunDuration,
+  formatRunSpend,
   formatWhenInZone,
+  liveRoutineRuns,
+  outcomeDisplay,
+  passiveDriftCount,
+  reasonLabel,
+  resolveRunSpend,
   routineQuickRunNeedsConfirm,
   visibleRoutines,
   type RoutineGalleryQuery,
 } from "./routine-format";
-
 function routine(patch: Partial<RoutineRecord> & { id: string }): RoutineRecord {
   return {
     name: patch.id,
@@ -197,5 +204,98 @@ describe("failed filter, zone formatters, and quick-run guard (#1448)", () => {
       hasPreHook: true,
       hasPostHook: true,
     });
+  });
+});
+
+describe("run observability formatters and passive drift (#1449)", () => {
+  it("formatRunDuration formats sub-second, seconds, minutes, hours, clamps negative, and returns null when unknown", () => {
+    expect(formatRunDuration(10_000)).toBeNull();
+    expect(formatRunDuration(10_000, 9_000)).toBe("<1s");
+    expect(formatRunDuration(10_000, 10_400)).toBe("<1s");
+    expect(formatRunDuration(10_000, 42_000)).toBe("32s");
+    expect(formatRunDuration(0, 60_000)).toBe("1m");
+    expect(formatRunDuration(0, 134_000)).toBe("2m 14s");
+    expect(formatRunDuration(0, 3_600_000)).toBe("1h");
+    expect(formatRunDuration(0, 3_900_000)).toBe("1h 5m");
+    expect(formatRunDuration(10_000, undefined, 25_000)).toBe("15s");
+  });
+
+  it("formatRunSpend handles USD, AI Credits (with/without +), premium reqs only, and returns null for zero totals", () => {
+    expect(formatRunSpend(null)).toBeNull();
+    expect(formatRunSpend({ cost: 0, aiuNano: 0, aiuUnknownCalls: 0, premiumRequests: 0 })).toBeNull();
+    expect(formatRunSpend({ cost: 0.0421, aiuNano: 0, aiuUnknownCalls: 0, premiumRequests: 0 })).toBe("$0.0421");
+    expect(formatRunSpend({ cost: 0, aiuNano: 1_500_000_000, aiuUnknownCalls: 0, premiumRequests: 2 })).toBe(
+      "1.50 AI Credits",
+    );
+    expect(formatRunSpend({ cost: 0, aiuNano: 500_000_000, aiuUnknownCalls: 1, premiumRequests: 1 })).toBe(
+      "0.50+ AI Credits",
+    );
+    expect(formatRunSpend({ cost: 0.12, aiuNano: 1_000_000_000, aiuUnknownCalls: 0, premiumRequests: 0 })).toBe(
+      "$0.1200 · 1.00 AI Credits",
+    );
+    expect(formatRunSpend({ cost: 0, aiuNano: 0, aiuUnknownCalls: 0, premiumRequests: 1 })).toBe("1 premium req");
+    expect(formatRunSpend({ cost: 0, aiuNano: 0, aiuUnknownCalls: 0, premiumRequests: 4 })).toBe("4 premium reqs");
+  });
+
+  it("resolveRunSpend prefers persisted run.spend over summary.spend and ignores summary on pruned rows", () => {
+    const persisted = { cost: 0.05, aiuNano: 0, aiuUnknownCalls: 0, premiumRequests: 0 };
+    const liveTotals = {
+      requests: 3,
+      input: 100,
+      output: 50,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 150,
+      cost: 0.99,
+      aiuNano: 0,
+      aiuUnknownCalls: 0,
+      premiumRequests: 0,
+    };
+    const summary = { spend: liveTotals } as unknown as SessionSummary;
+    expect(resolveRunSpend(run({ routineId: "r", tabId: "t1", spend: persisted }), summary)).toBe(persisted);
+    expect(resolveRunSpend(run({ routineId: "r", tabId: "t1", pruned: false }), summary)).toBe(liveTotals);
+    expect(resolveRunSpend(run({ routineId: "r", tabId: "t1", pruned: true }), summary)).toBeNull();
+    expect(resolveRunSpend(run({ routineId: "r", tabId: "t1", pruned: true, spend: persisted }), summary)).toBe(persisted);
+  });
+
+  it("passiveDriftCount uses newest fire with addedLaterCount and clears once reviewed after that fire", () => {
+    const tFire = Date.UTC(2026, 10, 20, 8, 0);
+    const beforeReview = routine({
+      id: "r",
+      toolPolicy: { allow: [], deny: [], lastReviewedAt: new Date(tFire - 60_000).toISOString(), reviewedCatalog: [] },
+    });
+    const afterReview = routine({
+      id: "r",
+      toolPolicy: { allow: [], deny: [], lastReviewedAt: new Date(tFire + 60_000).toISOString(), reviewedCatalog: [] },
+    });
+    const history: RoutineRunRow[] = [
+      // Newest run was skipped before catalog compile (addedLaterCount omitted)
+      run({ id: "skip", routineId: "r", firedAtMs: tFire + 10_000, outcome: "skipped" }),
+      // Last compiled fire had 3 addedLater tools
+      run({ id: "compiled", routineId: "r", firedAtMs: tFire, outcome: "on-time", addedLaterCount: 3 }),
+    ];
+    expect(passiveDriftCount(beforeReview, history)).toBe(3);
+    expect(passiveDriftCount(afterReview, history)).toBe(0);
+    expect(
+      passiveDriftCount(beforeReview, [run({ id: "clean", routineId: "r", firedAtMs: tFire, addedLaterCount: 0 })]),
+    ).toBe(0);
+  });
+
+  it("reasonLabel falls back to raw code on version skew, outcomeDisplay neutralizes stopped, and liveRoutineRuns filters/sorts", () => {
+    expect(reasonLabel("stopped")).toBe("Stopped by user");
+    expect(reasonLabel("pre-script-timeout")).toBe("Pre-run script timed out");
+    expect(reasonLabel("future-host-code" as RoutineRunReasonCode)).toBe("future-host-code");
+    expect(outcomeDisplay({ outcome: "failed", reasonCode: "stopped" })).toEqual({ label: "Stopped", tone: "neutral" });
+    expect(outcomeDisplay({ outcome: "failed", reasonCode: "error" })).toEqual({ label: "Failed", tone: "rose" });
+
+    const live = liveRoutineRuns([
+      run({ id: "done", routineId: "r", firedAtMs: 500, outcome: "on-time", tabId: "t0" }),
+      run({ id: "old", routineId: "r", firedAtMs: 100, outcome: "running", tabId: "t1" }),
+      run({ id: "new", routineId: "r", firedAtMs: 300, outcome: "waiting-approval", tabId: "t2" }),
+      run({ id: "pruned", routineId: "r", firedAtMs: 400, outcome: "running", tabId: "t3", pruned: true }),
+      run({ id: "no-tab", routineId: "r", firedAtMs: 450, outcome: "running", tabId: null }),
+    ]);
+    expect(live.map((r) => r.id)).toEqual(["new", "old"]);
   });
 });

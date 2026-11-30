@@ -2489,6 +2489,8 @@ export const BACKEND_CHANNELS = {
   removeRoutine: { channel: "routines:remove", ...request<[id: string], { releasedSessions: number }>([str()]) },
   /** Fires once without advancing the schedule; refuses inline when another routine is turning. */
   runRoutineNow: { channel: "routines:runNow", ...request<[id: string], { tabId: string; runId: string }>([str()]) },
+  /** Cancels a live Routine run cleanly: marks Stopped by user, skips unstarted post hook, settles session (#1449). */
+  stopRoutineRun: { channel: "routines:stopRun", ...request<[tabId: string], boolean>([str()]) },
   /** Attended editor action (#1283): runs one hook command on demand, tails capped, nothing persisted. */
   testRoutineScript: {
     channel: "routines:testScript",

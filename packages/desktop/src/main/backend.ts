@@ -805,6 +805,18 @@ export class MainBackend {
             publish: () => this.routines?.publish(),
             notifyRoutine: (payload) => this.notifier.notifyRoutine(payload),
             clearRoutineNotification: (tabId) => this.notifier.clearRoutine(tabId),
+            readSessionSpend: async (tabId) => {
+              const record = this.registry.findSession(tabId);
+              if (!record) return null;
+              const loc = await resolveSessionLocation(
+                this.sessionsRoot,
+                this.archiveRoot,
+                record.lineageDir,
+                record.sessionId,
+              );
+              if (loc.where === "missing") return null;
+              return this.spendCache.read(loc);
+            },
           });
           return this.routineLifecycle;
         },
@@ -1754,7 +1766,10 @@ export class MainBackend {
         },
         [CH.hibernatePlanSource]: (sourceTabId: string, implementationTabId: string) =>
           this.sessions.hibernatePlanSource(sourceTabId, implementationTabId),
-        [CH.settleSession]: (tabId: string) => this.sessions.settleSession(tabId),
+        [CH.settleSession]: (tabId: string) =>
+          this.routineLifecycle?.isActiveRun(tabId)
+            ? this.routineLifecycle.stopRun(tabId)
+            : this.sessions.settleSession(tabId),
         [CH.unsettleSession]: (tabId: string) => {
           this.registry.updateSession(tabId, { settledAtMs: null });
           void this.broadcast();
@@ -2193,6 +2208,7 @@ export class MainBackend {
         [CH.updateRoutine]: (id: string, patch: RoutinePatch) => this.routines.update(id, patch),
         [CH.removeRoutine]: (id: string) => this.routines.remove(id),
         [CH.runRoutineNow]: (id: string) => this.routines.runNow(id),
+        [CH.stopRoutineRun]: (tabId: string) => this.routines.stopRun(tabId),
         [CH.testRoutineScript]: (input: RoutineTestScriptRequest) => this.routines.testScript(input),
         [CH.dryRunRoutine]: (req: RoutineDryRunRequest) => this.routines.dryRun(req),
         [CH.listRoutineToolCatalog]: (projectCwd: string) => this.routines.toolCatalog(projectCwd),

@@ -396,7 +396,7 @@ describe("RoutineScheduler pre-run hook (#1283)", () => {
     const h = harness([routine(ID_A, { nextRunAtMs: null, scripts: { pre: "sleep 999", post: "" } })]);
     h.preResult.current = { kind: "failed", timedOut: true, exitCode: null };
     await expect(h.scheduler.runNow(ID_A)).rejects.toThrow("Pre-run script timed out");
-    expect(h.history.list()[0]).toMatchObject({ outcome: "failed", reasonCode: "pre-script" });
+    expect(h.history.list()[0]).toMatchObject({ outcome: "failed", reasonCode: "pre-script-timeout" });
     h.scheduler.dispose();
   });
 
@@ -797,6 +797,97 @@ describe("RoutineScheduler notifications (#1294)", () => {
 
     await expect(scheduler.runNow(ID_A)).rejects.toThrow("Could not start session: spawn git ENOENT while creating worktree");
     expect(history.list()[0]).toMatchObject({ outcome: "failed", reasonCode: "dispatch-failed", tabId: null });
+    scheduler.dispose();
+  });
+});
+
+describe("RoutineScheduler observability & pre-script-timeout (#1449)", () => {
+  it("distinguishes pre-script-timeout from pre-script and pre-script-skip, and stamps finishedAtMs on skips/failures only", async () => {
+    const h = harness([
+      routine(ID_A, { scripts: { pre: "check.sh", post: "" }, nextRunAtMs: null }),
+    ]);
+
+    h.preResult.current = { kind: "failed", timedOut: true, exitCode: null };
+    await expect(h.scheduler.runNow(ID_A)).rejects.toThrow("Pre-run script timed out");
+    expect(h.history.list()[0]).toMatchObject({
+      outcome: "failed",
+      reasonCode: "pre-script-timeout",
+      finishedAtMs: T0,
+    });
+    expect(h.history.list()[0]!.addedLaterCount).toBeUndefined();
+
+    h.preResult.current = { kind: "failed", timedOut: false, exitCode: 2 };
+    await expect(h.scheduler.runNow(ID_A)).rejects.toThrow("Pre-run script failed");
+    expect(h.history.list()[0]).toMatchObject({
+      outcome: "failed",
+      reasonCode: "pre-script",
+      finishedAtMs: T0,
+    });
+
+    h.preResult.current = { kind: "skip" };
+    const skipped = await h.scheduler.runNow(ID_A);
+    expect(skipped.tabId).toBe("");
+    expect(h.history.list()[0]).toMatchObject({
+      outcome: "skipped",
+      reasonCode: "pre-script-skip",
+      finishedAtMs: T0,
+    });
+    h.scheduler.dispose();
+  });
+
+  it("stamps addedLaterCount from compiled.addedLater.length on started rows and omits finishedAtMs while running", async () => {
+    const store = new RoutineStore(path.join(dir, "routines-drift.json"));
+    store.add(
+      routine(ID_A, {
+        nextRunAtMs: null,
+        toolPolicy: {
+          allow: ["read"],
+          deny: [],
+          lastReviewedAt: new Date(T0).toISOString(),
+          reviewedCatalog: ["read"],
+        },
+      }),
+    );
+    const history = new RoutineRunHistory(path.join(dir, "routine-runs-drift.json"));
+    const catalogWithNewTools: RoutineCatalogSnapshot = {
+      tools: [
+        ...CATALOG.tools,
+        { key: "mcp__gmail_send", source: "mcp", group: "mcp:gmail", groupLabel: "gmail", description: "" },
+      ],
+      staleServers: [],
+      enumerationError: null,
+      capturedAt: new Date(T0).toISOString(),
+    };
+    const scheduler = new RoutineScheduler({
+      store,
+      history,
+      isEnabled: () => true,
+      defaultWarnCostUsd: () => 2,
+      defaultMaxCostUsd: () => 5,
+      hasProject: () => true,
+      sessions: () => [],
+      isLive: () => false,
+      isTurnRunning: () => false,
+      awaitingHumanAnswer: () => false,
+      listCatalog: async () => catalogWithNewTools,
+      artifactRefreshBlocked: () => null,
+      dispatch: async () =>
+        ({
+          batchId: null,
+          outcomes: [{ dispatchId: "d", machineKey: "local", projectCwd: "/proj", status: "started", tabId: "tab-drift", choice: null }],
+        }) as unknown as FleetDispatchResult,
+      runScript: async () => ({ kind: "ok" }),
+      postRunning: () => false,
+      onRunStarted: () => {},
+      publish: () => {},
+      now: () => T0,
+    });
+    await scheduler.runNow(ID_A);
+    const startedRow = history.list()[0]!;
+    expect(startedRow.outcome).toBe("running");
+    expect(startedRow.finishedAtMs).toBeUndefined();
+    // bash and mcp__gmail_send were absent from reviewedCatalog ["read"]
+    expect(startedRow.addedLaterCount).toBe(2);
     scheduler.dispose();
   });
 });

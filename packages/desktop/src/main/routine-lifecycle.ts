@@ -19,6 +19,7 @@ import {
   type RoutineScripts,
   type RoutineWorkspace,
   type RpcFrame,
+  type SpendTotals,
 } from "@omp-ui/core";
 import type { RoutineNotificationPayload } from "./desktop-notifier";
 import type { FrameObserver } from "./frame-observer";
@@ -27,7 +28,7 @@ import type { RoutineScriptEnv, RoutineScriptResult } from "./routine-scripts";
 /** Longest single wait for any per-run timer, so OS sleep/wake never drifts a deadline past a minute. */
 export const ROUTINE_LIFECYCLE_MAX_WAIT_MS = 60_000;
 
-type RowPatch = Partial<Pick<RoutineRunRow, "outcome" | "reasonCode" | "postScript">>;
+type RowPatch = Partial<Pick<RoutineRunRow, "outcome" | "reasonCode" | "postScript" | "finishedAtMs" | "spend">>;
 
 /** Fire-time pin handed by the scheduler at bind (#1283): mid-run edits and
  *  deletes can neither change nor skip an in-flight post hook. */
@@ -70,6 +71,8 @@ export interface RoutineLifecycleDeps {
   notifyRoutine?: (payload: RoutineNotificationPayload) => void;
   /** Clears a routine tab's notification (e.g. when an Approval card closes). */
   clearRoutineNotification?: (tabId: string) => void;
+  /** Reads disk spend totals for a finalized session (#1449). */
+  readSessionSpend?: (tabId: string) => Promise<SpendTotals | null>;
   now?: () => number;
 }
 
@@ -105,6 +108,10 @@ interface RunState {
   /** Outcome/reason recorded by finalize(); every post call reads these, never a caller argument. */
   finalOutcome: "on-time" | "late" | "failed" | null;
   finalReason: RoutineRunReasonCode | null;
+  /** Spend snapshot has already been captured (or attempted) for this run (#1449). */
+  spendCaptured: boolean;
+  /** Defer spend capture until child exits (reap/stop paths) so JSONL flushes first (#1449). */
+  awaitExitForSpend: boolean;
 }
 
 /**
@@ -118,6 +125,9 @@ export class RoutineLifecycleManager implements FrameObserver {
   private readonly runs = new Map<string, RunState>();
   /** Tabs whose post hook is live even though the run state may already be gone (§7.4 latch). */
   readonly postRunningTabs = new Set<string>();
+  /** Tabs where a human continued or resumed after finalization; fences async spend capture (#1449). */
+  private readonly continuedTabs = new Set<string>();
+  private disposed = false;
   private readonly now: () => number;
 
   constructor(private readonly deps: RoutineLifecycleDeps) {
@@ -127,6 +137,78 @@ export class RoutineLifecycleManager implements FrameObserver {
   /** True while that tab's post-run hook is still executing (#1283). */
   postRunning(tabId: string): boolean {
     return this.postRunningTabs.has(tabId);
+  }
+
+  /**
+   * True while `tabId` is a live, not-yet-finalized Routine run (#1449).
+   * Returns false for non-routine tabs and already-finalized runs (including
+   * runs in 60 s self-settle grace or human-resumed runs).
+   */
+  isActiveRun(tabId: string): boolean {
+    const state = this.runs.get(tabId);
+    if (state !== undefined) return !state.finalized;
+    return this.deps.history
+      .list()
+      .some((row) => row.tabId === tabId && (row.outcome === "running" || row.outcome === "waiting-approval"));
+  }
+
+  /**
+   * User-initiated cancellation for an active Routine run (#1449, ADR-0100 §7/§9):
+   * finalizes synchronously as `failed` / `stopped` before `settleSession`,
+   * suppresses `notifications.onFail`, skips any unstarted post-run hook with
+   * `postScript: "interrupted"` (omitted when no post hook is configured), and
+   * captures spend once the child has settled.
+   */
+  async stopRun(tabId: string): Promise<boolean> {
+    const state = this.runs.get(tabId);
+    let orphanRowId: string | null = null;
+    if (state !== undefined && !state.finalized) {
+      state.wallDeadline = null;
+      state.settleDeadline = null;
+      state.approvals.clear();
+      state.pendingApprovalTool = null;
+      clearTimeout(state.timer);
+      state.timer = undefined;
+      this.deps.clearRoutineNotification?.(tabId);
+      const hadUnstartedPost = state.postCommand.trim() !== "" && !state.postClaimed;
+      state.postClaimed = true;
+      this.finalize(
+        tabId,
+        state,
+        {
+          outcome: "failed",
+          reasonCode: "stopped",
+          ...(hadUnstartedPost ? { postScript: "interrupted" } : {}),
+        },
+        { deferSpendUntilExit: true },
+      );
+    } else if (state === undefined) {
+      const openRow = this.deps.history
+        .list()
+        .find((row) => row.tabId === tabId && (row.outcome === "running" || row.outcome === "waiting-approval"));
+      if (openRow !== undefined) {
+        orphanRowId = openRow.id;
+        this.deps.history.update(openRow.id, {
+          outcome: "failed",
+          reasonCode: "stopped",
+          finishedAtMs: this.now(),
+        });
+        this.deps.publish();
+      }
+      this.deps.clearRoutineNotification?.(tabId);
+    } else {
+      state.settleDeadline = null;
+      clearTimeout(state.timer);
+      state.timer = undefined;
+    }
+    const settled = await this.deps.settleSession(tabId);
+    if (state !== undefined && state.awaitExitForSpend && !state.spendCaptured) {
+      state.awaitExitForSpend = false;
+      void this.captureSpend(tabId, state);
+    } else if (orphanRowId !== null) {
+      void this.captureSpendForRow(tabId, orphanRowId);
+    }
+    return settled;
   }
 
   /** Records that the run posted a notification via omp-ui_notify (#1294). */
@@ -163,6 +245,9 @@ export class RoutineLifecycleManager implements FrameObserver {
       state.pending = {};
       this.deps.publish();
     }
+    if (state.finalized && !state.spendCaptured && !state.awaitExitForSpend) {
+      void this.captureSpend(tabId, state);
+    }
     if (state.finalized) {
       this.emitTerminalNotification(tabId, state);
     } else if (state.approvals.size > 0 && state.pendingApprovalTool !== null) {
@@ -187,6 +272,7 @@ export class RoutineLifecycleManager implements FrameObserver {
    * self-Settle 60 s after no client views it.
    */
   trackResume(tabId: string): void {
+    this.continuedTabs.add(tabId);
     const state = this.state(tabId);
     state.finalized = true;
     state.postClaimed = true;
@@ -270,6 +356,7 @@ export class RoutineLifecycleManager implements FrameObserver {
 
     switch (frame.type) {
       case "agent_start":
+        if (state.finalized) this.continuedTabs.add(tabId);
         state.settleDeadline = null;
         this.schedule(tabId, state);
         return;
@@ -309,7 +396,12 @@ export class RoutineLifecycleManager implements FrameObserver {
     if (state === undefined) return;
     clearTimeout(state.timer);
     // A run that died before its terminal end (pre-turn failure, quit) still gets a fixed outcome.
-    if (!state.finalized) this.finalize(tabId, state, { outcome: "failed", reasonCode: state.failure ?? "error" });
+    if (!state.finalized) {
+      this.finalize(tabId, state, { outcome: "failed", reasonCode: state.failure ?? "error" });
+    } else if (state.awaitExitForSpend && !state.spendCaptured) {
+      state.awaitExitForSpend = false;
+      void this.captureSpend(tabId, state);
+    }
     // The row write only needs state.runRowId and the latch lives in
     // postRunningTabs, so removing the map entry cannot hide a live hook (#1283).
     if (this.claimPost(state)) void this.runPostScript(tabId, state);
@@ -319,11 +411,14 @@ export class RoutineLifecycleManager implements FrameObserver {
   dispose(tabId: string): void {
     clearTimeout(this.runs.get(tabId)?.timer);
     this.runs.delete(tabId);
+    this.continuedTabs.delete(tabId);
   }
 
   disposeAll(): void {
+    this.disposed = true;
     this.parkAll();
     this.runs.clear();
+    this.continuedTabs.clear();
   }
 
   private state(tabId: string): RunState {
@@ -354,6 +449,8 @@ export class RoutineLifecycleManager implements FrameObserver {
         postClaimed: false,
         finalOutcome: null,
         finalReason: null,
+        spendCaptured: false,
+        awaitExitForSpend: false,
       };
       this.runs.set(tabId, state);
     }
@@ -369,14 +466,69 @@ export class RoutineLifecycleManager implements FrameObserver {
     this.deps.publish();
   }
 
-  private finalize(tabId: string, state: RunState, patch: RowPatch): void {
+  private finalize(
+    tabId: string,
+    state: RunState,
+    patch: RowPatch,
+    opts?: { deferSpendUntilExit?: boolean },
+  ): void {
+    if (state.finalized) return;
     state.finalized = true;
+    state.awaitExitForSpend = opts?.deferSpendUntilExit === true;
     if (patch.outcome !== undefined && patch.outcome !== "running" && patch.outcome !== "waiting-approval") {
       state.finalOutcome = patch.outcome === "late" ? "late" : patch.outcome === "on-time" ? "on-time" : "failed";
       state.finalReason = patch.reasonCode ?? null;
     }
-    this.writeRow(state, patch);
+    const stamped: RowPatch = { ...patch, finishedAtMs: patch.finishedAtMs ?? this.now() };
+    this.writeRow(state, stamped);
     if (state.bound) this.emitTerminalNotification(tabId, state);
+    if (!state.awaitExitForSpend) void this.captureSpend(tabId, state);
+  }
+
+  private async captureSpend(tabId: string, state: RunState): Promise<void> {
+    if (
+      state.spendCaptured ||
+      this.disposed ||
+      state.runRowId === null ||
+      this.deps.readSessionSpend === undefined ||
+      this.continuedTabs.has(tabId)
+    ) {
+      return;
+    }
+    state.spendCaptured = true;
+    await this.captureSpendForRow(tabId, state.runRowId);
+  }
+
+  private async captureSpendForRow(tabId: string, runRowId: string): Promise<void> {
+    if (this.disposed || this.deps.readSessionSpend === undefined || this.continuedTabs.has(tabId)) {
+      return;
+    }
+    let totals: SpendTotals | null;
+    try {
+      totals = await this.deps.readSessionSpend(tabId);
+    } catch (err) {
+      console.warn(`[routines] ${tabId}: spend read failed:`, err);
+      return;
+    }
+    if (this.disposed || this.continuedTabs.has(tabId) || totals === null) return;
+    if (
+      totals.requests === 0 &&
+      totals.cost === 0 &&
+      totals.aiuNano === 0 &&
+      totals.aiuUnknownCalls === 0 &&
+      totals.premiumRequests === 0
+    ) {
+      return;
+    }
+    const updated = this.deps.history.update(runRowId, {
+      spend: {
+        cost: totals.cost,
+        aiuNano: totals.aiuNano,
+        aiuUnknownCalls: totals.aiuUnknownCalls,
+        premiumRequests: totals.premiumRequests,
+      },
+    });
+    if (updated !== null) this.deps.publish();
   }
 
   private emitApprovalNotification(tabId: string, state: RunState, toolName: string): void {
@@ -393,12 +545,14 @@ export class RoutineLifecycleManager implements FrameObserver {
     if (state.completionNotified || state.finalOutcome === null) return;
     state.completionNotified = true;
     if (state.finalOutcome === "failed") {
+      if (state.finalReason === "stopped") return;
       if (!state.notifications.onFail) return;
+      const reasonKey = state.finalReason ?? "error";
       this.deps.notifyRoutine?.({
         routineId: state.routineId,
         tabId,
         title: state.routineName,
-        body: `Failed — ${ROUTINE_REASON_LABEL[state.finalReason ?? "error"]}`,
+        body: `Failed — ${ROUTINE_REASON_LABEL[reasonKey] ?? reasonKey}`,
       });
       return;
     }
@@ -473,6 +627,10 @@ export class RoutineLifecycleManager implements FrameObserver {
   private async reapThenPost(tabId: string, state: RunState): Promise<void> {
     const owns = this.claimPost(state); // before any await: beats onExit()
     const reaped = await this.deps.settleSession(tabId).catch(() => false);
+    if (state.awaitExitForSpend && !state.spendCaptured) {
+      state.awaitExitForSpend = false;
+      void this.captureSpend(tabId, state);
+    }
     if (!owns) return; // terminal end already owns it
     if (!reaped) {
       // Child still live: never run shell alongside an un-reaped agent.
@@ -531,7 +689,7 @@ export class RoutineLifecycleManager implements FrameObserver {
       state.wallDeadline = null;
       state.settleDeadline = null;
       state.approvals.clear();
-      this.finalize(tabId, state, { outcome: "failed", reasonCode: "wall-clock" });
+      this.finalize(tabId, state, { outcome: "failed", reasonCode: "wall-clock" }, { deferSpendUntilExit: true });
       void this.reapThenPost(tabId, state);
       return;
     }

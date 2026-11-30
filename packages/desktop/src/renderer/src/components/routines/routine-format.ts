@@ -14,7 +14,11 @@ import {
   type RoutineRunOutcome,
   type RoutineRunReasonCode,
   type RoutineRunRow,
+  type RoutineRunSpend,
 } from "@omp-ui/core/routine";
+import type { SpendTotals } from "@omp-ui/core/session-spend";
+import type { SessionSummary } from "@omp-ui/core/types";
+import { exactNum, formatCost } from "../../lib/format";
 import { formatSnoozeUntil } from "../../lib/snooze-until";
 import type { Tone } from "../ui";
 
@@ -152,6 +156,80 @@ export const OUTCOME_TONE: Record<RoutineRunOutcome, Tone> = {
 
 export const REASON_LABEL: Readonly<Record<RoutineRunReasonCode, string>> = ROUTINE_REASON_LABEL;
 
+/** Version-skew-safe reason label: falls back to raw code from newer hosts (#1449). */
+export function reasonLabel(code: RoutineRunReasonCode): string {
+  return Object.hasOwn(REASON_LABEL, code) ? REASON_LABEL[code] : code;
+}
+
+/** Display label and tone for a run outcome; user-stopped runs render neutrally (#1449). */
+export function outcomeDisplay(run: Pick<RoutineRunRow, "outcome" | "reasonCode">): { label: string; tone: Tone } {
+  if (run.outcome === "failed" && run.reasonCode === "stopped") {
+    return { label: "Stopped", tone: "neutral" };
+  }
+  return { label: OUTCOME_LABEL[run.outcome], tone: OUTCOME_TONE[run.outcome] };
+}
+
+/** True while a run has not reached a terminal outcome. */
+export function isLiveRunOutcome(outcome: RoutineRunOutcome): boolean {
+  return outcome === "running" || outcome === "waiting-approval";
+}
+
+/** Live, unpruned runs that still have a tab id, newest fire first (#1449). */
+export function liveRoutineRuns(runs: readonly RoutineRunRow[]): RoutineRunRow[] {
+  return runs
+    .filter((r) => isLiveRunOutcome(r.outcome) && r.tabId !== null && !r.pruned)
+    .sort((a, b) => b.firedAtMs - a.firedAtMs);
+}
+
+/** Elapsed duration from fire to terminal completion (or `nowMs` while live); null when unknown (#1449). */
+export function formatRunDuration(firedAtMs: number, finishedAtMs?: number, nowMs?: number): string | null {
+  const endMs = finishedAtMs ?? nowMs;
+  if (endMs === undefined) return null;
+  const elapsedMs = Math.max(0, endMs - firedAtMs);
+  if (elapsedMs < 1000) return "<1s";
+  const totalSec = Math.floor(elapsedMs / 1000);
+  if (totalSec < 60) return `${totalSec}s`;
+  const totalMin = Math.floor(totalSec / 60);
+  if (totalMin < 60) {
+    const s = totalSec % 60;
+    return s === 0 ? `${totalMin}m` : `${totalMin}m ${s}s`;
+  }
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  return m === 0 ? `${h}h` : `${h}h ${m}m`;
+}
+
+/** Prefers persisted run spend frozen at first finalization; falls back to live summary spend (#1449). */
+export function resolveRunSpend(
+  run: RoutineRunRow,
+  summary: SessionSummary | undefined,
+): RoutineRunSpend | SpendTotals | null {
+  if (run.spend !== undefined) return run.spend;
+  if (run.tabId !== null && !run.pruned) return summary?.spend ?? null;
+  return null;
+}
+
+/** Formats run spend matching SessionHud / InspectorRail labels; omits zero totals (#1449). */
+export function formatRunSpend(spend: RoutineRunSpend | SpendTotals | null | undefined): string | null {
+  if (spend == null) return null;
+  const parts: string[] = [];
+  if (spend.cost > 0) parts.push(formatCost(spend.cost));
+  if (spend.aiuNano > 0 || spend.aiuUnknownCalls > 0) {
+    parts.push(`${(spend.aiuNano / 1e9).toFixed(2)}${spend.aiuUnknownCalls > 0 ? "+" : ""} AI Credits`);
+  } else if (spend.cost === 0 && spend.premiumRequests > 0) {
+    parts.push(`${exactNum(spend.premiumRequests)} premium req${spend.premiumRequests === 1 ? "" : "s"}`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+/** Passive policy-drift count from the newest fire with `addedLaterCount`, suppressed once reviewed (#1449). */
+export function passiveDriftCount(routine: RoutineRecord, runs: readonly RoutineRunRow[]): number {
+  const latestWithCount = runsOf(runs, routine.id).find((r) => r.addedLaterCount !== undefined);
+  if (latestWithCount === undefined || !latestWithCount.addedLaterCount) return 0;
+  const reviewedAtMs = Date.parse(routine.toolPolicy.lastReviewedAt);
+  if (Number.isFinite(reviewedAtMs) && reviewedAtMs > latestWithCount.firedAtMs) return 0;
+  return latestWithCount.addedLaterCount;
+}
 export const POST_SCRIPT_LABEL: Record<RoutinePostScriptStatus, string> = {
   ok: "Post hook ok",
   failed: "Post hook failed",

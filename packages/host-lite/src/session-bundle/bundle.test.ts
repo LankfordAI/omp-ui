@@ -332,7 +332,7 @@ describe("session bundle", () => {
     );
   });
 
-  it("registers the 8 routines:* channels, models:readChat, and plan:read, while keeping settings:setRoutines* absent (#1368)", async () => {
+  it("registers the 9 routines:* channels, models:readChat, and plan:read, while keeping settings:setRoutines* absent (#1368, #1449)", async () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-lite-routines-ch-"));
     try {
       const { deps, registry } = fakeDeps(bundle, base);
@@ -345,6 +345,7 @@ describe("session bundle", () => {
         "updateRoutine",
         "removeRoutine",
         "runRoutineNow",
+        "stopRoutineRun",
         "testRoutineScript",
         "dryRunRoutine",
         "listRoutineToolCatalog",
@@ -631,6 +632,84 @@ describe("session bundle", () => {
       expect(dueRec?.routine).toMatchObject({ warnCostUsd: 0.75, maxCostUsd: 2.25 });
 
       await lite2.dispose();
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it("routes routines:stopRun and session:settle on an active Routine run through stopRun with spend wiring (#1449)", { skip: process.platform === "win32", timeout: 30_000 }, async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-lite-routines-stop-"));
+    try {
+      const projectCwd = path.join(base, "proj");
+      // Fake omp that starts a turn and stays open (no agent_end) until stopped.
+      const fakeOmp = writeFakeOmpScript(base, { hangOnPrompt: true });
+      const { deps } = fakeDeps(bundle, base);
+      deps.getOmpPath = () => fakeOmp;
+      deps.routineCatalog = {
+        list: async () => ({
+          tools: [{ key: "read", source: "builtin", group: "builtin", groupLabel: "Built-in tools", description: "" }],
+          staleServers: [],
+          enumerationError: null,
+          capturedAt: new Date().toISOString(),
+        }),
+      };
+      const lite = bundle.createSessionBundle({ ...deps, pullRequestsEnabled: false });
+      const CH = bundle.CH;
+      await lite.routinesControl.enable();
+
+      const createRoutine = lite.handlers[CH.createRoutine as string] as (input: unknown) => Promise<{ id: string }>;
+      const runNow = lite.handlers[CH.runRoutineNow as string] as (id: string) => Promise<{ tabId: string; runId: string }>;
+      const stopRun = lite.handlers[CH.stopRoutineRun as string] as (tabId: string) => Promise<boolean>;
+      const settleSession = lite.handlers[CH.settleSession as string] as (tabId: string) => Promise<boolean>;
+      const getRoutinesState = lite.handlers[CH.getRoutinesState as string] as () => {
+        runs: Array<{ id: string; outcome: string; reasonCode: string | null; finishedAtMs?: number; postScript?: string }>;
+      };
+
+      // 1. Cancel via routines:stopRun skips unstarted post hook and marks stopped.
+      const r1 = await createRoutine(
+        sampleRoutineInput(projectCwd, {
+          name: "Stop via stopRun",
+          scripts: { pre: "", post: "echo should-not-run" },
+          destination: { projectCwd, workspace: "checkout" },
+        }),
+      );
+      const fired1 = await runNow(r1.id);
+      // Non-routine tab is refused by routines:stopRun.
+      await expect(Promise.resolve().then(() => stopRun("tab-not-a-routine"))).rejects.toThrow("unknown routine run");
+      expect(await stopRun(fired1.tabId)).toBe(true);
+      const row1 = getRoutinesState().runs.find((r) => r.id === fired1.runId);
+      expect(row1).toMatchObject({
+        outcome: "failed",
+        reasonCode: "stopped",
+        postScript: "interrupted",
+      });
+      expect(typeof row1?.finishedAtMs).toBe("number");
+
+      // 2. Cancel via session:settle on an active Routine run converges on the same user-stopped finalizer.
+      const r2 = await createRoutine(
+        sampleRoutineInput(projectCwd, {
+          name: "Stop via settle",
+          destination: { projectCwd, workspace: "checkout" },
+        }),
+      );
+      const fired2 = await runNow(r2.id);
+      expect(await settleSession(fired2.tabId)).toBe(true);
+      const row2 = getRoutinesState().runs.find((r) => r.id === fired2.runId);
+      expect(row2).toMatchObject({
+        outcome: "failed",
+        reasonCode: "stopped",
+      });
+      expect(row2?.postScript).toBeUndefined();
+      expect(typeof row2?.finishedAtMs).toBe("number");
+
+      // State summaries expose the spend field (null when no transcript yet).
+      const st = (await lite.state()) as {
+        projects: Array<{ sessions: Array<Record<string, unknown> & { tabId: string }> }>;
+      };
+      const sess = st.projects.flatMap((g) => g.sessions).find((s) => s.tabId === fired1.tabId);
+      expect(sess).toBeDefined();
+      expect("spend" in sess!).toBe(true);
+      await lite.dispose();
     } finally {
       fs.rmSync(base, { recursive: true, force: true });
     }
@@ -1051,9 +1130,10 @@ function sampleRoutineInput(projectCwd: string, overrides: Record<string, unknow
   };
 }
 
-function writeFakeOmpScript(baseDir: string): string {
+function writeFakeOmpScript(baseDir: string, opts: { hangOnPrompt?: boolean } = {}): string {
   const scriptPath = path.join(baseDir, "fake-omp.mjs");
   const logPath = path.join(baseDir, "fake-omp-cmds.log");
+  const emitEnd = opts.hangOnPrompt ? "" : `emit({ type: "agent_end", messages: [{ role: "assistant", content: "Done." }] });`;
   fs.writeFileSync(
     scriptPath,
     `#!${process.execPath}
@@ -1080,7 +1160,7 @@ rl.on("line", (line) => {
     emit({ type: "response", id: msg.id, command: "prompt", success: true });
     if (typeof msg.id === "string" && msg.id.startsWith("omp-ui-fleet-prompt-")) {
       emit({ type: "agent_start" });
-      emit({ type: "agent_end", messages: [{ role: "assistant", content: "Done." }] });
+      ${emitEnd}
     }
   }
 });

@@ -305,6 +305,7 @@ export class RoutineScheduler {
       routineId: routine.id,
       routineName: routine.name,
       firedAtMs: nowMs,
+      finishedAtMs: nowMs,
       scheduledForMs: dueAtMs,
       trigger,
       outcome: "skipped",
@@ -346,6 +347,7 @@ export class RoutineScheduler {
       routineId: routine.id,
       routineName: routine.name,
       firedAtMs,
+      finishedAtMs: this.now(),
       scheduledForMs,
       trigger,
       outcome: "skipped",
@@ -388,6 +390,7 @@ export class RoutineScheduler {
     this.inFlightByRoutine.add(routine.id);
     this.inFlightHostDispatches += 1;
     let staleCatalog = false;
+    let addedLaterCount: number | undefined;
     try {
       if (!this.deps.hasProject(routine.destination.projectCwd)) {
         return this.handleDispatchFailure(
@@ -440,7 +443,7 @@ export class RoutineScheduler {
             firedAtMs,
             scheduledForMs,
             missed,
-            "pre-script",
+            result.timedOut ? "pre-script-timeout" : "pre-script",
             result.timedOut ? "Pre-run script timed out" : "Pre-run script failed",
             false,
             throwOnFailure,
@@ -482,6 +485,7 @@ export class RoutineScheduler {
         allowAgentNotify,
         allowArtifactCapture: routine.artifact !== null,
       });
+      addedLaterCount = compiled.addedLater.length;
       const warnCostUsd = routine.spend.warnUsd ?? this.deps.defaultWarnCostUsd();
       const maxCostUsd = routine.spend.maxUsd ?? this.deps.defaultMaxCostUsd();
       const sessionRoutine: SessionRoutine = {
@@ -548,6 +552,7 @@ export class RoutineScheduler {
           message,
           staleCatalog,
           throwOnFailure,
+          addedLaterCount,
         );
       }
 
@@ -575,6 +580,7 @@ export class RoutineScheduler {
         missed,
         pruned: false,
         staleCatalog,
+        addedLaterCount,
       };
       this.deps.history.record(row);
       if (routine.notifications.onStart) {
@@ -612,6 +618,7 @@ export class RoutineScheduler {
         "Could not start session",
         staleCatalog,
         throwOnFailure,
+        addedLaterCount,
       );
     } finally {
       this.inFlightByRoutine.delete(routine.id);
@@ -629,13 +636,15 @@ export class RoutineScheduler {
     fixedMessage: string,
     staleCatalog: boolean,
     throwOnFailure: boolean,
+    addedLaterCount?: number,
   ): never | { tabId: string; runId: string } {
+    const nowMs = this.now();
     const current = this.deps.store.get(routine.id);
     if (current !== null) {
       this.deps.store.replaceScheduleState(routine.id, {
         notices: prependNotice(current.notices, {
           kind: "failed",
-          atMs: this.now(),
+          atMs: nowMs,
           dueAtMs: scheduledForMs ?? firedAtMs,
           missed: 0,
           error: fixedMessage,
@@ -647,6 +656,7 @@ export class RoutineScheduler {
       routineId: routine.id,
       routineName: routine.name,
       firedAtMs,
+      finishedAtMs: nowMs,
       scheduledForMs,
       trigger,
       outcome: "failed",
@@ -655,6 +665,7 @@ export class RoutineScheduler {
       missed,
       pruned: false,
       staleCatalog,
+      ...(addedLaterCount === undefined ? {} : { addedLaterCount }),
     };
     this.deps.history.record(row);
     this.deps.publish();

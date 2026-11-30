@@ -52,7 +52,7 @@ export interface RoutineServiceDeps {
   /** The per-run timer owner registered in SessionManager's frame observers. */
   lifecycle: Pick<
     RoutineLifecycleManager,
-    "trackStart" | "parkAll" | "resumeAll" | "waitingApprovalCount" | "postRunning"
+    "trackStart" | "parkAll" | "resumeAll" | "waitingApprovalCount" | "postRunning" | "stopRun"
   >;
   /** The `routinesEnabled` registry setting. */
   isEnabled: () => boolean;
@@ -302,6 +302,16 @@ export class RoutineService {
 
   runNow(id: string): Promise<{ tabId: string; runId: string }> {
     return this.scheduler.runNow(id);
+  }
+
+  /** Cancels a live Routine run cleanly: marks Stopped by user, skips unstarted post hook, settles session (#1449). */
+  stopRun(tabId: string): Promise<boolean> {
+    this.assertEnabled();
+    const isRoutine =
+      this.deps.sessions().some((s) => s.tabId === tabId && s.routine !== null) ||
+      this.deps.history.list().some((row) => row.tabId === tabId);
+    if (!isRoutine) throw new Error(`unknown routine run ${tabId}`);
+    return this.deps.lifecycle.stopRun(tabId);
   }
 
   /** The exact fire-time compiler over the live catalog; writes nothing and starts no session. */

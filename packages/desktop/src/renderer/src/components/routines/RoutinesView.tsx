@@ -7,6 +7,7 @@ import {
 } from "@omp-ui/core/routine";
 import { cronPreset } from "@omp-ui/core/scheduled-prompt";
 import type { CatalogModelOption } from "@omp-ui/core/types";
+import { displayMessage } from "../../backend";
 import { cn } from "../../lib/cn";
 import { relativeTime } from "../../lib/format";
 import { useCompactShell } from "../../lib/responsive";
@@ -16,11 +17,16 @@ import { RoutineEditor } from "./RoutineEditor";
 import { RoutineInspector } from "./RoutineInspector";
 import { RoutinesHostMenu } from "./RoutinesHostMenu";
 import {
-  OUTCOME_LABEL,
-  OUTCOME_TONE,
-  REASON_LABEL,
   describeSchedule,
+  formatRunDuration,
+  formatRunSpend,
   formatWhen,
+  isLiveRunOutcome,
+  liveRoutineRuns,
+  outcomeDisplay,
+  passiveDriftCount,
+  reasonLabel,
+  resolveRunSpend,
   routineQuickRunNeedsConfirm,
   runsOf,
   visibleRoutines,
@@ -50,6 +56,13 @@ interface PendingQuickRun {
   preScript: string;
   postScript: string;
   changedNotice: boolean;
+}
+
+interface PendingCancelRun {
+  instanceId: string | null;
+  run: RoutineRunRow;
+  routineName: string;
+  hasPostHook: boolean;
 }
 
 const LAYOUT_STORAGE_KEY = "omp-ui:routines-layout";
@@ -99,6 +112,8 @@ export function RoutinesView() {
   const createRoutine = useStore((s) => s.createRoutine);
   const updateRoutine = useStore((s) => s.updateRoutine);
   const runRoutineNow = useStore((s) => s.runRoutineNow);
+  const stopRoutineRun = useStore((s) => s.stopRoutineRun);
+  const rpc = useStore((s) => s.rpc);
   const reportError = useStore((s) => s.reportError);
   const readChatModels = useStore((s) => s.readChatModels);
   const reconnectRemoteInstance = useStore((s) => s.reconnectRemoteInstance);
@@ -119,6 +134,10 @@ export function RoutinesView() {
   const [pendingCreated, setPendingCreated] = useState<{ instanceId: string | null; record: RoutineRecord } | null>(null);
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
   const [pendingQuickRun, setPendingQuickRun] = useState<PendingQuickRun | null>(null);
+  const [pendingCancelRun, setPendingCancelRun] = useState<PendingCancelRun | null>(null);
+  const [stoppingTabIds, setStoppingTabIds] = useState<ReadonlySet<string>>(() => new Set());
+  const stoppingTabIdsRef = useRef<ReadonlySet<string>>(stoppingTabIds);
+  stoppingTabIdsRef.current = stoppingTabIds;
   const activeInstanceRef = useRef(instanceId);
   activeInstanceRef.current = instanceId;
   const navGenRef = useRef(0);
@@ -134,6 +153,7 @@ export function RoutinesView() {
     setPendingCreated(null);
     setDuplicatingId(null);
     setPendingQuickRun(null);
+    setPendingCancelRun(null);
     setSelection(null);
     setDrilled(false);
     setNewDraftSeed(null);
@@ -241,6 +261,22 @@ export function RoutinesView() {
             : null))
         : null;
   const waitingRuns = useMemo(() => runs.filter((r) => r.outcome === "waiting-approval"), [runs]);
+  const liveRuns = useMemo(() => liveRoutineRuns(runs), [runs]);
+  const runningRuns = useMemo(() => liveRuns.filter((r) => r.outcome === "running"), [liveRuns]);
+  const liveRunByRoutineId = useMemo(() => {
+    const map = new Map<string, RoutineRunRow>();
+    for (const run of liveRuns) {
+      if (!map.has(run.routineId)) map.set(run.routineId, run);
+    }
+    return map;
+  }, [liveRuns]);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (liveRuns.length === 0) return;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [liveRuns.length > 0]);
   // The wide pane drills into the full editor only from an explicit entry:
   // "new" (draft) or "editor" (reached by direct row/card click, the drawer's
   // "Edit full routine →", or a row Inspect → Edit).
@@ -351,6 +387,76 @@ export function RoutinesView() {
     runNowFromRow(latest);
   };
 
+  const executeCancelRun = (run: RoutineRunRow, targetInstanceId: string | null): void => {
+    const tabId = run.tabId;
+    if (tabId === null || stoppingTabIdsRef.current.has(tabId)) return;
+    const targetHostLabel =
+      targetInstanceId === null
+        ? (state?.machineLabel ?? "this computer")
+        : (findInstance(backendState, targetInstanceId)?.nickname ?? targetInstanceId);
+    setStoppingTabIds((prev) => {
+      const next = new Set(prev);
+      next.add(tabId);
+      return next;
+    });
+    void stopRoutineRun(tabId, targetInstanceId)
+      .then(
+        (stopped) => {
+          if (!stopped) {
+            reportError("Could not cancel routine run — its process did not stop.");
+          }
+        },
+        (err: unknown) => {
+          const msg = displayMessage(err);
+          if (msg.startsWith("unknown channel")) {
+            reportError(`Cancelling live runs requires updating omp-ui on ${targetHostLabel}.`);
+          } else {
+            reportError(err);
+          }
+        },
+      )
+      .finally(() => {
+        setStoppingTabIds((prev) => {
+          if (!prev.has(tabId)) return prev;
+          const next = new Set(prev);
+          next.delete(tabId);
+          return next;
+        });
+      });
+  };
+
+  const requestCancelRun = (run: RoutineRunRow): void => {
+    if (readOnly || run.tabId === null || stoppingTabIdsRef.current.has(run.tabId)) return;
+    const summary = findRecord(backendState, run.tabId);
+    const interruptsTurn =
+      isLiveRunOutcome(run.outcome) ||
+      summary?.turnRunning === true ||
+      rpc[run.tabId]?.status === "running";
+    if (interruptsTurn && backendState?.skipTerminateConfirmation !== true) {
+      const routine = routines.find((r) => r.id === run.routineId);
+      setPendingCancelRun({
+        instanceId,
+        run,
+        routineName: routine?.name ?? run.routineName,
+        hasPostHook: (routine?.scripts.post.trim() ?? "") !== "",
+      });
+      return;
+    }
+    executeCancelRun(run, instanceId);
+  };
+
+  const confirmCancelRun = (): void => {
+    if (pendingCancelRun === null) return;
+    const pending = pendingCancelRun;
+    setPendingCancelRun(null);
+    if (instanceId !== pending.instanceId || readOnly) return;
+    const latestRun = runs.find((r) => r.id === pending.run.id);
+    if (latestRun === undefined || !isLiveRunOutcome(latestRun.outcome) || latestRun.tabId === null) {
+      return;
+    }
+    executeCancelRun(latestRun, pending.instanceId);
+  };
+
   const duplicateFromHost = async (source: RoutineRecord): Promise<RoutineRecord> => {
     const startInstanceId = instanceId;
     const startNavGen = navGenRef.current;
@@ -373,7 +479,7 @@ export function RoutinesView() {
         </span>
       );
     }
-    if (streak === 1 && last?.outcome !== "failed") {
+    if (streak === 1 && (last?.outcome !== "failed" || last?.reasonCode === "stopped")) {
       return (
         <span data-routine-failure-streak={1} className="inline-flex">
           <Chip tone="rose">Last completed failed</Chip>
@@ -599,6 +705,11 @@ export function RoutinesView() {
 
   const routineRows = visible.map((routine) => {
     const last = runsOf(runs, routine.id)[0];
+    const liveRun = liveRunByRoutineId.get(routine.id);
+    const liveReachable =
+      liveRun !== undefined && liveRun.tabId !== null && findRecord(backendState, liveRun.tabId) !== undefined;
+    const liveStopping = liveRun?.tabId != null && stoppingTabIds.has(liveRun.tabId);
+    const drift = passiveDriftCount(routine, runs);
     const active = drilled && selection !== null && "id" in selection && selection.id === routine.id;
     return (
       <div
@@ -658,21 +769,47 @@ export function RoutinesView() {
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {last !== undefined ? (
               <>
-                <Chip tone={OUTCOME_TONE[last.outcome]}>{OUTCOME_LABEL[last.outcome]}</Chip>
+                <Chip tone={outcomeDisplay(last).tone}>{outcomeDisplay(last).label}</Chip>
                 {renderFailureStreakChip(routine.id, last)}
+                {drift > 0 && (
+                  <span data-routine-policy-drift={drift} className="inline-flex">
+                    <Chip tone="copper">{`${drift} new tool${drift === 1 ? "" : "s"} · as of last fire`}</Chip>
+                  </span>
+                )}
                 <span className="truncate text-ink-faint">{relativeTime(new Date(last.firedAtMs).toISOString())}</span>
               </>
             ) : (
               <span className="text-ink-faint">No runs yet.</span>
             )}
           </div>
-          {!readOnly && (
-            <span onClick={(event) => event.stopPropagation()}>
-              <Button size="xs" variant="ghost" onClick={() => requestQuickRun(routine)}>
-                ▶ Run
-              </Button>
-            </span>
-          )}
+          <span className="inline-flex items-center gap-1" onClick={(event) => event.stopPropagation()}>
+            {liveRun !== undefined ? (
+              <>
+                {liveReachable && liveRun.tabId !== null && (
+                  <Button size="xs" variant="ghost" onClick={() => requestOpenSession(liveRun.tabId!)}>
+                    Open live run
+                  </Button>
+                )}
+                {!readOnly && liveRun.tabId !== null && (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    tone="rose"
+                    disabled={liveStopping}
+                    onClick={() => requestCancelRun(liveRun)}
+                  >
+                    {liveStopping ? "Cancelling…" : "Cancel run"}
+                  </Button>
+                )}
+              </>
+            ) : (
+              !readOnly && (
+                <Button size="xs" variant="ghost" onClick={() => requestQuickRun(routine)}>
+                  ▶ Run
+                </Button>
+              )
+            )}
+          </span>
         </div>
       </div>
     );
@@ -686,6 +823,71 @@ export function RoutinesView() {
         {`Remote · ${hostLabel}`}
       </Chip>
     );
+
+  const liveRunsStrip = runningRuns.length > 0 && (
+    <section
+      aria-label="Live routine runs"
+      data-routines-live-strip
+      className={cn(
+        "flex flex-wrap items-center gap-2 border-iris/40 bg-iris/10 px-3 py-2 text-xs",
+        compact ? "border-b border-line" : "mb-4 rounded-lg border",
+      )}
+    >
+      <span className="font-semibold text-iris">
+        {`${runningRuns.length} routine run${runningRuns.length === 1 ? "" : "s"} in progress`}
+      </span>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+        {runningRuns.map((run) => {
+          const routine = routines.find((r) => r.id === run.routineId);
+          const name = routine?.name ?? run.routineName;
+          const summary = run.tabId !== null ? findRecord(backendState, run.tabId) : undefined;
+          const reachable = summary !== undefined;
+          const duration = formatRunDuration(run.firedAtMs, undefined, nowMs);
+          const spendText = formatRunSpend(resolveRunSpend(run, summary));
+          const stopping = run.tabId !== null && stoppingTabIds.has(run.tabId);
+          return (
+            <div
+              key={run.id}
+              data-live-run-item={run.id}
+              className="flex flex-wrap items-center gap-1.5 rounded-md border border-line bg-surface/85 px-2 py-1"
+            >
+              <span className="max-w-xs truncate font-medium text-ink">{name}</span>
+              {duration !== null && (
+                <span
+                  data-run-duration
+                  title="Elapsed time since fire (includes pre-run setup and approval waits)"
+                  className="tabular-nums text-ink-faint"
+                >
+                  {duration}
+                </span>
+              )}
+              {spendText !== null && (
+                <span data-run-spend className="tabular-nums text-ink-faint">
+                  {`· ${spendText}`}
+                </span>
+              )}
+              {reachable && run.tabId !== null && (
+                <Button size="xs" variant="ghost" onClick={() => requestOpenSession(run.tabId!)}>
+                  Open live run
+                </Button>
+              )}
+              {!readOnly && run.tabId !== null && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  tone="rose"
+                  disabled={stopping}
+                  onClick={() => requestCancelRun(run)}
+                >
+                  {stopping ? "Cancelling…" : "Cancel run"}
+                </Button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
 
   const compactList = (
     <div className="flex h-full min-h-0 flex-col">
@@ -742,6 +944,7 @@ export function RoutinesView() {
               ))}
             </div>
           </div>
+          {liveRunsStrip}
           {waitingCount > 0 && (
             <p className="border-b border-line bg-copper-wash/60 px-3 py-2 text-xs font-medium text-copper">
               {`${waitingCount} routine run waiting on an Approval card`}
@@ -793,6 +996,8 @@ export function RoutinesView() {
           onOpenSession={requestOpenSession}
           onDirtyChange={handleEditorDirtyChange}
           onDuplicate={editing !== null ? () => duplicateFromHost(editing) : undefined}
+          onCancelRun={requestCancelRun}
+          stoppingTabIds={stoppingTabIds}
         />
       </div>
     </div>
@@ -814,23 +1019,36 @@ export function RoutinesView() {
           const routine = routines.find((r) => r.id === run.routineId);
           if (routine === undefined) return null;
           const reachable = run.tabId !== null && !run.pruned && findRecord(backendState, run.tabId) !== undefined;
+          const stopping = run.tabId !== null && stoppingTabIds.has(run.tabId);
           return (
-            <Button
-              key={run.id}
-              size="xs"
-              variant="ghost"
-              className="max-w-xs truncate bg-surface/80"
-              onClick={() => {
-                if (reachable && run.tabId !== null) {
-                  void openSession(run.tabId);
-                  return;
-                }
-                pick({ kind: "routine", id: routine.id });
-                focusRow(routine.id);
-              }}
-            >
-              {reachable ? `${routine.name} · Review approval →` : `${routine.name} →`}
-            </Button>
+            <span key={run.id} className="inline-flex items-center gap-1">
+              <Button
+                size="xs"
+                variant="ghost"
+                className="max-w-xs truncate bg-surface/80"
+                onClick={() => {
+                  if (reachable && run.tabId !== null) {
+                    void openSession(run.tabId);
+                    return;
+                  }
+                  pick({ kind: "routine", id: routine.id });
+                  focusRow(routine.id);
+                }}
+              >
+                {reachable ? `${routine.name} · Review approval →` : `${routine.name} →`}
+              </Button>
+              {!readOnly && run.tabId !== null && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  tone="rose"
+                  disabled={stopping}
+                  onClick={() => requestCancelRun(run)}
+                >
+                  {stopping ? "Cancelling…" : "Cancel run"}
+                </Button>
+              )}
+            </span>
           );
         })}
       </div>
@@ -869,6 +1087,18 @@ export function RoutinesView() {
         <tbody className="divide-y divide-line-soft">
           {visible.map((routine) => {
             const last = runsOf(runs, routine.id)[0];
+            const liveRun = liveRunByRoutineId.get(routine.id);
+            const liveReachable =
+              liveRun !== undefined && liveRun.tabId !== null && findRecord(backendState, liveRun.tabId) !== undefined;
+            const liveStopping = liveRun?.tabId != null && stoppingTabIds.has(liveRun.tabId);
+            const drift = passiveDriftCount(routine, runs);
+            const lastSummary =
+              last !== undefined && last.tabId !== null && !last.pruned ? findRecord(backendState, last.tabId) : undefined;
+            const lastDuration =
+              last !== undefined
+                ? formatRunDuration(last.firedAtMs, last.finishedAtMs, isLiveRunOutcome(last.outcome) ? nowMs : undefined)
+                : null;
+            const lastSpend = last !== undefined ? formatRunSpend(resolveRunSpend(last, lastSummary)) : null;
             const isInspected = selection?.kind === "routine" && selection.id === routine.id;
             return (
               <tr
@@ -924,39 +1154,83 @@ export function RoutinesView() {
                 <td className="whitespace-nowrap px-3 py-2">
                   {last !== undefined ? (
                     <span className="inline-flex flex-wrap items-center gap-1.5">
-                      <Chip tone={OUTCOME_TONE[last.outcome]}>{OUTCOME_LABEL[last.outcome]}</Chip>
+                      <Chip tone={outcomeDisplay(last).tone}>{outcomeDisplay(last).label}</Chip>
                       {renderFailureStreakChip(routine.id, last)}
+                      {drift > 0 && (
+                        <span data-routine-policy-drift={drift} className="inline-flex">
+                          <Chip tone="copper">{`${drift} new tool${drift === 1 ? "" : "s"} · as of last fire`}</Chip>
+                        </span>
+                      )}
                       <span className="text-ink-faint">{relativeTime(new Date(last.firedAtMs).toISOString())}</span>
-                      {last.reasonCode !== null && <span className="text-ink-mid">{REASON_LABEL[last.reasonCode]}</span>}
+                      {lastDuration !== null && (
+                        <span
+                          data-run-duration
+                          title="Elapsed time since fire (includes pre-run setup and approval waits)"
+                          className="tabular-nums text-ink-faint"
+                        >
+                          {`· ${lastDuration}`}
+                        </span>
+                      )}
+                      {lastSpend !== null && (
+                        <span data-run-spend className="tabular-nums text-ink-faint">
+                          {`· ${lastSpend}`}
+                        </span>
+                      )}
+                      {last.reasonCode !== null && <span className="text-ink-mid">{reasonLabel(last.reasonCode)}</span>}
                     </span>
                   ) : (
                     <span className="text-ink-faint">No runs yet.</span>
                   )}
                 </td>
                 <td className="whitespace-nowrap px-3 py-2 text-right" onClick={(event) => event.stopPropagation()}>
-                  {!readOnly && (
-                    <div className="inline-flex items-center gap-1">
-                      <Button size="xs" variant="ghost" onClick={() => requestQuickRun(routine)}>
-                        ▶ Run
-                      </Button>
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        disabled={duplicatingId === routine.id}
-                        onClick={() => {
-                          setDuplicatingId(routine.id);
-                          duplicateFromHost(routine)
-                            .catch((err: unknown) => reportError(err))
-                            .finally(() => setDuplicatingId((curr) => (curr === routine.id ? null : curr)));
-                        }}
-                      >
-                        Duplicate
-                      </Button>
-                      <Button size="xs" onClick={() => pick({ kind: "routine", id: routine.id })}>
-                        Inspect
-                      </Button>
-                    </div>
-                  )}
+                  <div className="inline-flex items-center gap-1">
+                    {liveRun !== undefined ? (
+                      <>
+                        {liveReachable && liveRun.tabId !== null && (
+                          <Button size="xs" variant="ghost" onClick={() => requestOpenSession(liveRun.tabId!)}>
+                            Open live run
+                          </Button>
+                        )}
+                        {!readOnly && liveRun.tabId !== null && (
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            tone="rose"
+                            disabled={liveStopping}
+                            onClick={() => requestCancelRun(liveRun)}
+                          >
+                            {liveStopping ? "Cancelling…" : "Cancel run"}
+                          </Button>
+                        )}
+                      </>
+                    ) : (
+                      !readOnly && (
+                        <Button size="xs" variant="ghost" onClick={() => requestQuickRun(routine)}>
+                          ▶ Run
+                        </Button>
+                      )
+                    )}
+                    {!readOnly && (
+                      <>
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={duplicatingId === routine.id}
+                          onClick={() => {
+                            setDuplicatingId(routine.id);
+                            duplicateFromHost(routine)
+                              .catch((err: unknown) => reportError(err))
+                              .finally(() => setDuplicatingId((curr) => (curr === routine.id ? null : curr)));
+                          }}
+                        >
+                          Duplicate
+                        </Button>
+                        <Button size="xs" onClick={() => pick({ kind: "routine", id: routine.id })}>
+                          Inspect
+                        </Button>
+                      </>
+                    )}
+                  </div>
                 </td>
               </tr>
             );
@@ -970,6 +1244,11 @@ export function RoutinesView() {
     <div className="grid grid-cols-1 gap-4 @[36rem]:grid-cols-2 @[56rem]:grid-cols-3 @[78rem]:grid-cols-4">
       {visible.map((routine) => {
         const last = runsOf(runs, routine.id)[0];
+        const liveRun = liveRunByRoutineId.get(routine.id);
+        const liveReachable =
+          liveRun !== undefined && liveRun.tabId !== null && findRecord(backendState, liveRun.tabId) !== undefined;
+        const liveStopping = liveRun?.tabId != null && stoppingTabIds.has(liveRun.tabId);
+        const drift = passiveDriftCount(routine, runs);
         const preset = routine.schedule.kind === "cron" ? cronPreset(routine.schedule.expr) : null;
         const activeDays =
           preset === null
@@ -1023,7 +1302,7 @@ export function RoutinesView() {
               className="pointer-events-none absolute left-2 top-2"
             >
               {last !== undefined ? (
-                <Chip tone={OUTCOME_TONE[last.outcome]}>{OUTCOME_LABEL[last.outcome]}</Chip>
+                <Chip tone={outcomeDisplay(last).tone}>{outcomeDisplay(last).label}</Chip>
               ) : routine.artifact !== null ? (
                 <Chip tone="copper">↻ refresh</Chip>
               ) : (
@@ -1039,20 +1318,52 @@ export function RoutinesView() {
               />
             </div>
             <div className="pointer-events-none absolute inset-x-0 top-9 flex items-center justify-end gap-1 bg-gradient-to-b from-void/85 to-transparent px-2 pb-3 pt-1.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-              {!readOnly && (
+              {liveRun !== undefined ? (
                 <>
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    className="pointer-events-auto bg-overlay/90 backdrop-glass"
-                    onClick={() => requestQuickRun(routine)}
-                  >
-                    ▶ Run now
-                  </Button>
-                  <Button size="xs" variant="solid" className="pointer-events-auto" onClick={() => pick({ kind: "routine", id: routine.id })}>
-                    Inspect
-                  </Button>
+                  {liveReachable && liveRun.tabId !== null && (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      className="pointer-events-auto bg-overlay/90 backdrop-glass"
+                      onClick={() => requestOpenSession(liveRun.tabId!)}
+                    >
+                      Open live run
+                    </Button>
+                  )}
+                  {!readOnly && liveRun.tabId !== null && (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      tone="rose"
+                      disabled={liveStopping}
+                      className="pointer-events-auto bg-overlay/90 backdrop-glass"
+                      onClick={() => requestCancelRun(liveRun)}
+                    >
+                      {liveStopping ? "Cancelling…" : "Cancel run"}
+                    </Button>
+                  )}
+                  {!readOnly && (
+                    <Button size="xs" variant="solid" className="pointer-events-auto" onClick={() => pick({ kind: "routine", id: routine.id })}>
+                      Inspect
+                    </Button>
+                  )}
                 </>
+              ) : (
+                !readOnly && (
+                  <>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      className="pointer-events-auto bg-overlay/90 backdrop-glass"
+                      onClick={() => requestQuickRun(routine)}
+                    >
+                      ▶ Run now
+                    </Button>
+                    <Button size="xs" variant="solid" className="pointer-events-auto" onClick={() => pick({ kind: "routine", id: routine.id })}>
+                      Inspect
+                    </Button>
+                  </>
+                )
               )}
             </div>
             <div className="flex min-w-0 flex-1 flex-col justify-between gap-1 p-2.5 text-xs">
@@ -1062,6 +1373,15 @@ export function RoutinesView() {
               </span>
               <div className="flex flex-wrap items-center gap-1.5">
                 {renderFailureStreakChip(routine.id, last)}
+                {drift > 0 && (
+                  <span
+                    data-routine-policy-drift={drift}
+                    title={`${drift} new tool${drift === 1 ? "" : "s"} · as of last fire`}
+                    className="inline-flex"
+                  >
+                    <Chip tone="copper">{`${drift} new tool${drift === 1 ? "" : "s"}`}</Chip>
+                  </span>
+                )}
                 {last !== undefined && (
                   <span className="text-ink-faint">{relativeTime(new Date(last.firedAtMs).toISOString())}</span>
                 )}
@@ -1210,6 +1530,8 @@ export function RoutinesView() {
                   onOpenSession={requestOpenSession}
                   onDirtyChange={handleEditorDirtyChange}
                   onDuplicate={editing !== null ? () => duplicateFromHost(editing) : undefined}
+                  onCancelRun={requestCancelRun}
+                  stoppingTabIds={stoppingTabIds}
                 />
               </div>
             </div>
@@ -1219,6 +1541,7 @@ export function RoutinesView() {
                 className="absolute inset-0 overflow-y-auto px-4 py-4 [scrollbar-gutter:stable]"
                 aria-label="Routines"
               >
+                {liveRunsStrip}
                 {attentionStrip}
                 {galleryEmpty !== null ? galleryEmpty : layout === "list" ? routineTable : routineGrid}
               </main>
@@ -1234,6 +1557,8 @@ export function RoutinesView() {
                   onEdit={() => openEditorFor(inspected.id)}
                   onDuplicate={() => duplicateFromHost(inspected)}
                   onOpenSession={requestOpenSession}
+                  onCancelRun={requestCancelRun}
+                  stoppingTabIds={stoppingTabIds}
                 />
               )}
             </div>
@@ -1318,6 +1643,37 @@ export function RoutinesView() {
                 </pre>
               </div>
             )}
+          </div>
+        </ConfirmDialog>
+      )}
+      {pendingCancelRun !== null && (
+        <ConfirmDialog
+          kicker="Cancel routine run"
+          title={`Cancel "${pendingCancelRun.routineName}"?`}
+          tone="rose"
+          onClose={() => setPendingCancelRun(null)}
+          actions={
+            <>
+              <Button size="sm" variant="ghost" onClick={() => setPendingCancelRun(null)}>
+                Keep running
+              </Button>
+              <Button size="sm" variant="solid" tone="rose" onClick={confirmCancelRun}>
+                Cancel run
+              </Button>
+            </>
+          }
+        >
+          <div data-routine-cancel-run-dialog className="space-y-2 text-xs leading-relaxed text-ink-mid">
+            <p>
+              Cancelling stops the live run immediately, records it as{" "}
+              <strong className="font-semibold text-ink">Stopped by user</strong>, and suppresses failure
+              notifications.
+            </p>
+            <p>
+              {pendingCancelRun.hasPostHook
+                ? "This routine's configured post-run hook will be skipped."
+                : "Any configured post-run hook will be skipped."}
+            </p>
           </div>
         </ConfirmDialog>
       )}

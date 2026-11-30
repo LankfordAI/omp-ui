@@ -579,6 +579,7 @@ const VALID_ARGS = {
   updateRoutine: ["AAAAAAAAAAAAAAAAAAAAAA", { enabled: false }],
   removeRoutine: ["AAAAAAAAAAAAAAAAAAAAAA"],
   runRoutineNow: ["AAAAAAAAAAAAAAAAAAAAAA"],
+  stopRoutineRun: ["tab-routine-1"],
   testRoutineScript: [{ projectCwd: "/tmp/p", command: "true" }],
   dryRunRoutine: [{ kind: "draft", input: ROUTINE_INPUT }],
   listRoutineToolCatalog: ["/project"],

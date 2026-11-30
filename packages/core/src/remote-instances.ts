@@ -317,6 +317,7 @@ export const REMOTE_PROXY_CHANNELS: ReadonlySet<string> = new Set<string>([
   "routines:update",
   "routines:remove",
   "routines:runNow",
+  "routines:stopRun",
   "routines:testScript",
   "routines:dryRun",
   "routines:toolCatalog",

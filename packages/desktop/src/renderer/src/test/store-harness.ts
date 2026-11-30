@@ -437,6 +437,7 @@ const mockBackend = {
   updateRoutine: vi.fn<(id: string, patch: RoutinePatch) => Promise<RoutineRecord>>(async () => {
     throw new Error("updateRoutine not mocked");
   }),
+  stopRoutineRun: vi.fn<(tabId: string) => Promise<boolean>>(async () => true),
   getMcpEndpointState: vi.fn(async () => ({ enabled: false, clients: [], calls: [] })),
   setMcpEndpointEnabled: vi.fn(async () => {}),
   createMcpClient: vi.fn(async (): Promise<McpTokenReveal> => {

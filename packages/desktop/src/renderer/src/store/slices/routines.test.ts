@@ -315,3 +315,32 @@ describe("routines slice dirty-editor discard guards (#1447)", () => {
     expect(h.useStore.getState().pendingRoutineDiscard).toBeNull();
   });
 });
+
+describe("stopRoutineRun (#1449)", () => {
+  it("routes to backendFor(instanceId), clears unread and tuiHandoff, and never touches settleUndo", async () => {
+    const tabLocal = "tab-routine-local";
+    const tabRemote = "tab-routine-remote";
+    h.useStore.setState({
+      routinesInstanceId: null,
+      unread: { [tabLocal]: { atMs: 1_000, snippet: null }, [tabRemote]: { atMs: 1_000, snippet: null } },
+      tuiHandoff: { [tabLocal]: { line: "/mcp reauth", key: 1, phase: "running" } },
+      settleUndo: [],
+      settleToastId: null,
+    });
+
+    vi.mocked(h.mockBackend.stopRoutineRun).mockResolvedValueOnce(true);
+    expect(await h.useStore.getState().stopRoutineRun(tabLocal)).toBe(true);
+    expect(h.mockBackend.stopRoutineRun).toHaveBeenCalledWith(tabLocal);
+    expect(h.useStore.getState().unread[tabLocal]).toBeUndefined();
+    expect(h.useStore.getState().tuiHandoff[tabLocal]).toBeUndefined();
+    expect(h.useStore.getState().settleUndo).toEqual([]);
+    expect(h.useStore.getState().settleToastId).toBeNull();
+
+    // Remote host routes through remoteInstanceRequest("inst-remote", "routines:stopRun", [tabRemote]).
+    vi.mocked(h.mockBackend.remoteInstanceRequest).mockResolvedValueOnce(true);
+    expect(await h.useStore.getState().stopRoutineRun(tabRemote, "inst-remote")).toBe(true);
+    expect(h.mockBackend.remoteInstanceRequest).toHaveBeenCalledWith("inst-remote", "routines:stopRun", [tabRemote]);
+    expect(h.useStore.getState().unread[tabRemote]).toBeUndefined();
+    expect(h.useStore.getState().settleUndo).toEqual([]);
+  });
+});
