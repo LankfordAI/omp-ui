@@ -10,8 +10,31 @@
 // their defaults), and src/tools/index.ts + src/sdk.ts (each tool's gate key).
 // Bump with the pinned binary; guarded by omp-capability-keys.test.ts
 // (live-binary parity, skipped when no binary is resolvable).
+//
+// omp 19.3.0 retired two of the mirrored user roots (issue #1463): the codex
+// skills loader registers only the project root (cwd/.codex/skills), and the
+// claude skills loader walks up from cwd skipping $HOME — neither scans the
+// user home any more, and both `skills.enableCodexUser` and
+// `skills.enableClaudeUser` dropped out of `config list` (the keys survive in
+// the binary only as foreign-config migration markers). The keys stay in the
+// tables below because the support floor (19.2.1) still publishes them; the
+// consumer gates the retirement on the live binary's version.
 
 export type SkillOrigin = "pi" | "claude" | "agents" | "codex" | "managed" | "custom";
+
+/**
+ * `skills.*` gate keys omp 19.3.0 stopped publishing (issue #1463): the gates
+ * and their user roots are gone upstream. A binary at or above this version
+ * must not list those roots as gate-disabled or offer writes against them;
+ * older binaries still publish the keys and keep every row.
+ */
+export const RETIRED_SKILL_GATE_KEYS: Readonly<Record<string, true>> = {
+  "skills.enableCodexUser": true,
+  "skills.enableClaudeUser": true,
+};
+
+/** The first omp version that no longer publishes the retired gate keys. */
+export const RETIRED_SKILL_GATE_KEYS_OMP_VERSION = "19.3.0";
 
 export interface SkillSourceSpec {
   origin: SkillOrigin;

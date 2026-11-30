@@ -87,11 +87,12 @@ function configMap(over: Record<string, unknown> = {}): Record<string, unknown> 
 function fakeRunner(
   maps: Maps,
   projectCwd: string | null,
+  ompVersion = "18.1.10",
 ): OmpConfigRunner & { calls: string[][] } {
   const calls: string[][] = [];
   const run: OmpConfigRunner & { calls: string[][] } = async (args, opts) => {
     calls.push([...args]);
-    if (args[0] === "--version") return "omp/18.1.10\n";
+    if (args[0] === "--version") return `omp/${ompVersion}\n`;
     if (!args.includes("--json")) return "";
     const which =
       maps.reject ??
@@ -204,6 +205,50 @@ describe("getScopedCapabilities — skills catalog", () => {
       expect(roots).toContain(path.join(f.cwd, ".omp", "skills"));
       expect(roots).toContain(path.join(f.home, ".claude", "skills"));
       expect(result.skills.note).toBe("bundles-not-listed");
+    });
+  });
+
+  it("drops the retired codex/claude user roots on a 19.3.0 binary and refuses their gate writes", async () => {
+    const f = fixture();
+    mkSkill(path.join(f.home, ".claude", "skills"), "claude-user", "name: claude-user");
+    mkSkill(path.join(f.home, ".codex", "skills"), "codex-user", "name: codex-user");
+    await withHome(f.home, async () => {
+      // At 19.2.1 both user roots still scan and stay gate-pinned.
+      const older = await getScopedCapabilities(f.cwd, "/bin/omp", f.env, fakeRunner({}, f.cwd, "19.2.1"));
+      if (older.skills.status !== "available") throw new Error("unreachable");
+      expect(older.skills.items.map((i) => i.name).sort()).toEqual(["claude-user", "codex-user"]);
+      expect(older.skills.roots.filter((r) => r.origin === "claude" && r.scope === "user").map((r) => r.gateEnabled)).toEqual([false]);
+
+      // At 19.3.0 the loaders no longer scan the user home and the gate keys
+      // are unknown settings: the catalog honestly omits both.
+      const newer = await getScopedCapabilities(f.cwd, "/bin/omp", f.env, fakeRunner({}, f.cwd, "19.3.0"));
+      if (newer.skills.status !== "available") throw new Error("unreachable");
+      expect(newer.skills.items).toEqual([]);
+      // Codex keeps only its project root; the gated user root is gone.
+      expect(newer.skills.roots.filter((r) => r.origin === "codex").map((r) => r.scope)).toEqual(["project"]);
+      // Claude keeps only project roots (walk-up from cwd); the user root and
+      // its gate are gone with the key.
+      const claudeRoots = newer.skills.roots.filter((r) => r.origin === "claude");
+      expect(claudeRoots.every((r) => r.scope === "project")).toBe(true);
+
+      // A write against a retired gate never reaches a subprocess or a file.
+      await expect(
+        setScopedCapability(
+          { scopeCwd: null, kind: "skill-gate", key: "skills.enableCodexUser", enabled: true },
+          "/bin/omp",
+          f.env,
+          fakeRunner({}, f.cwd, "19.3.0"),
+        ),
+      ).rejects.toThrow("refusing to write non-gate skills setting: skills.enableCodexUser");
+      // An older binary still accepts the same write.
+      await expect(
+        setScopedCapability(
+          { scopeCwd: null, kind: "skill-gate", key: "skills.enableCodexUser", enabled: true },
+          "/bin/omp",
+          f.env,
+          fakeRunner(configMap({ "skills.enableCodexUser": entry(true) }), f.cwd, "19.2.1"),
+        ),
+      ).resolves.toBeTruthy();
     });
   });
 

@@ -5,10 +5,13 @@ import { Minimatch } from "minimatch";
 import { CAPABILITY_DESCRIPTION_LIMIT } from "./capabilities";
 import {
   CUSTOM_SKILLS_PRIORITY,
+  RETIRED_SKILL_GATE_KEYS,
+  RETIRED_SKILL_GATE_KEYS_OMP_VERSION,
   SKILL_GATE_DEFAULTS,
   SKILL_GATE_KEYS,
   SKILL_SOURCES,
   TOOL_ENABLED_KEYS,
+  type SkillSourceSpec,
 } from "./omp-capability-keys";
 import { getOmpAgentDir } from "./omp-config";
 import {
@@ -18,6 +21,7 @@ import {
   type OmpConfigRunner,
 } from "./omp-settings";
 import { readProjectConfigValue, setProjectConfigValue } from "./project-config-writer";
+import { compareVersions } from "./semver";
 import type {
   OmpSettingEntry,
   ScopedCapabilitiesResult,
@@ -77,6 +81,26 @@ function boolOf(settings: SettingsView, key: string): boolean {
   const value = settings.value(key);
   if (typeof value === "boolean") return value;
   return SKILL_GATE_DEFAULTS[key] === true;
+}
+
+/** True when omp `<version>` no longer publishes the `skills.*` gate `key` (issue #1463). */
+export function gateKeyRetiredOn(key: string, ompVersion: string | null): boolean {
+  return (
+    RETIRED_SKILL_GATE_KEYS[key] === true &&
+    ompVersion !== null &&
+    compareVersions(ompVersion, RETIRED_SKILL_GATE_KEYS_OMP_VERSION) >= 0
+  );
+}
+
+/**
+ * omp 19.3.0 retired the codex and claude USER skill roots (issue #1463): the
+ * loaders no longer scan those directories and the `skills.enableX` keys
+ * dropped out of `config list`. A binary at or above 19.3.0 therefore gets
+ * neither the root rows nor gate switches for them — an unknown setting a
+ * switch would write. Older binaries publish the keys and keep every row.
+ */
+export function rootAdvertised(spec: SkillSourceSpec, ompVersion: string | null): boolean {
+  return spec.gateKey === null || !gateKeyRetiredOn(spec.gateKey, ompVersion);
 }
 
 function stringsOf(settings: SettingsView, key: string): string[] {
@@ -296,7 +320,7 @@ export async function getScopedCapabilities(
     };
   }
   const settings = settingsView(snapshot.entries);
-  const skills = await skillsAtScope(scopeCwd, settings, env);
+  const skills = await skillsAtScope(scopeCwd, settings, env, version);
   return {
     skills,
     tools: toolsAtScope(settings),
@@ -342,6 +366,7 @@ async function skillsAtScope(
   scopeCwd: string | null,
   settings: SettingsView,
   env: NodeJS.ProcessEnv,
+  ompVersion: string | null,
 ): Promise<SkillsAtScope> {
   const home = os.homedir();
   const agentDir = getOmpAgentDir(env);
@@ -383,6 +408,7 @@ async function skillsAtScope(
   }
   for (const spec of SKILL_SOURCES) {
     if (spec.scope === "project" && scopeCwd === null) continue;
+    if (!rootAdvertised(spec, ompVersion)) continue;
     const bases =
       spec.base === "cwd"
         ? scopeCwd === null
@@ -480,7 +506,11 @@ export async function setScopedCapability(
   if (req.kind === "tool" && !TOOL_ENABLED_KEYS.some((gate) => gate.tool === req.tool)) {
     throw new Error(`refusing to toggle unknown tool gate: ${req.tool}`);
   }
-  if (req.kind === "skill-gate" && !SKILL_GATE_KEYS.includes(req.key)) {
+  if (
+    req.kind === "skill-gate" &&
+    (!SKILL_GATE_KEYS.includes(req.key) ||
+      gateKeyRetiredOn(req.key, await readOmpVersion(run, env, ompPath)))
+  ) {
     throw new Error(`refusing to write non-gate skills setting: ${req.key}`);
   }
   if (req.kind === "skill-ignore" && req.name.trim().length === 0) {
