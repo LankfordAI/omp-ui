@@ -361,6 +361,7 @@ export {
   countRunsBetween,
   isScheduledPrompt,
   nextRunAfter,
+  nextRunsAfter,
   normalizeCronExpr,
   parseScheduledPromptRequest,
   scheduledPromptCommandId,

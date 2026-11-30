@@ -174,3 +174,77 @@ describe("ToolPolicyEditor decision filter", () => {
     expect(visibleRows()).toEqual([]);
   });
 });
+
+describe("ToolPolicyEditor safe per-group bulk actions (#1448)", () => {
+  it("provides Ask all and Deny all without nested buttons or any Allow all control", () => {
+    renderEditor();
+    const askBtn = document.querySelector<HTMLButtonElement>('[data-group-ask-all="builtin"]')!;
+    const denyBtn = document.querySelector<HTMLButtonElement>('[data-group-deny-all="builtin"]')!;
+    expect(askBtn).not.toBeNull();
+    expect(denyBtn).not.toBeNull();
+    // Bulk buttons must never be nested inside another <button>.
+    expect(askBtn.parentElement?.closest("button")).toBeNull();
+    expect(denyBtn.parentElement?.closest("button")).toBeNull();
+    // Zero Allow all buttons anywhere.
+    const allButtons = [...document.querySelectorAll("button")].map((b) => b.textContent?.trim().toLowerCase() ?? "");
+    expect(allButtons.some((text) => text.includes("allow all"))).toBe(false);
+    // Ask all tooltip discloses clearing denied rows when deniedInGroup > 0.
+    expect(askBtn.title).toContain("clears 1 denied");
+
+    // Clicking Ask all resets both allowed ("read") and denied ("bash") in builtin back to Ask.
+    click(askBtn);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0]![0]).toMatchObject({ allow: [], deny: [] });
+
+    // Clicking Deny all denies both visible builtin tools while leaving mcp__demo_ping untouched.
+    onChange.mockClear();
+    click(denyBtn);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0]![0]).toMatchObject({ allow: [], deny: ["read", "bash"] });
+  });
+
+  it("works in single-source view and scopes strictly to currently visible filtered tools", () => {
+    renderEditor({
+      policy: policy({ allow: ["read", "mcp__demo_ping"], deny: ["bash"] }),
+    });
+    // Switch to Built-in tools single-source view
+    click(document.querySelector<HTMLButtonElement>('[data-tool-source="builtin"]')!);
+    expect(document.querySelector('[data-group-ask-all="builtin"]')).not.toBeNull();
+    expect(document.querySelector('[data-group-deny-all="builtin"]')).not.toBeNull();
+
+    // Filter text to "read" only -> Deny all must only deny "read", leaving "bash" and "mcp__demo_ping" intact.
+    typeFilter("read");
+    expect(visibleRows()).toEqual(["read"]);
+    click(document.querySelector<HTMLButtonElement>('[data-group-deny-all="builtin"]')!);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0]![0]).toMatchObject({
+      allow: ["mcp__demo_ping"],
+      deny: ["bash", "read"],
+    });
+
+    // Filter by decision view (Allowed) on all sources: Ask all in builtin only touches "read", leaving "bash" denied.
+    onChange.mockClear();
+    typeFilter("");
+    click(document.querySelector<HTMLButtonElement>('[data-tool-source="all"]')!);
+    click(chip("Allowed"));
+    expect(visibleRows().sort()).toEqual(["mcp__demo_ping", "read"]);
+    click(document.querySelector<HTMLButtonElement>('[data-group-ask-all="builtin"]')!);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0]![0]).toMatchObject({
+      allow: ["mcp__demo_ping"],
+      deny: ["bash"],
+    });
+  });
+
+  it("disables Ask all when all visible tools are Ask, and Deny all when all visible tools are Denied", () => {
+    // mcp:demo has only mcp__demo_ping which is Ask -> Ask all disabled, Deny all enabled.
+    renderEditor({
+      policy: policy({ allow: [], deny: ["read", "bash"] }),
+    });
+    expect(document.querySelector<HTMLButtonElement>('[data-group-ask-all="mcp:demo"]')!.disabled).toBe(true);
+    expect(document.querySelector<HTMLButtonElement>('[data-group-deny-all="mcp:demo"]')!.disabled).toBe(false);
+    // builtin has all tools denied -> Deny all disabled, Ask all enabled.
+    expect(document.querySelector<HTMLButtonElement>('[data-group-deny-all="builtin"]')!.disabled).toBe(true);
+    expect(document.querySelector<HTMLButtonElement>('[data-group-ask-all="builtin"]')!.disabled).toBe(false);
+  });
+});

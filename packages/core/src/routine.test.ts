@@ -11,6 +11,12 @@ import {
   ROUTINE_NOTIFY_TOOL_KEY,
   ROUTINE_SCRIPT_MAX,
   ROUTINE_TIMEOUT_MAX_MINUTES,
+  applyGroupToolDecision,
+  duplicateRoutineInput,
+  findRoutineScheduleCollisions,
+  parseTimeZone,
+  routineFailureStreak,
+  routineFailureStreaks,
   compileRoutineToolPolicy,
   isRoutineRecord,
   isRoutineRunRow,
@@ -1102,5 +1108,240 @@ describe("scheduled artifact refresh (ADR-0101)", () => {
         now,
       ),
     ).toMatchObject({ mode: "build", artifact: binding });
+  });
+});
+
+describe("authoring & triage helpers (#1448)", () => {
+  it("exports parseTimeZone validating valid IANA zones and rejecting invalid ones", () => {
+    expect(parseTimeZone("UTC")).toBe("UTC");
+    expect(parseTimeZone("America/New_York")).toBe("America/New_York");
+    expect(() => parseTimeZone("Mars/Base")).toThrow(/time zone/i);
+    expect(() => parseTimeZone(" UTC ")).toThrow(/time zone/i);
+    expect(() => parseTimeZone(123)).toThrow(/time zone/i);
+  });
+
+  it("duplicateRoutineInput preserves config, forces paused + artifact null, resets review timestamp, deduplicates, and clamps Unicode names", () => {
+    const source: RoutineRecord = {
+      ...sampleRecord(),
+      name: "Morning triage",
+      mode: "build",
+      artifact: {
+        artifactId: "11111111-1111-4111-8111-111111111111",
+        datasetIds: ["inbox"],
+        autoApply: true,
+      },
+      scripts: { pre: "echo pre", post: "echo post" },
+      notifications: { onStart: true, onComplete: true, onFail: false, onApproval: true, agentMessage: true },
+      enabled: true,
+    };
+    const nowIso = "2026-11-29T10:00:00.000Z";
+    const copy1 = duplicateRoutineInput(source, ["Morning triage"], nowIso);
+    expect(copy1.name).toBe("Morning triage (copy)");
+    expect(copy1.enabled).toBe(false);
+    expect(copy1.artifact).toBeNull();
+    expect(copy1.instructions).toBe(source.instructions);
+    expect(copy1.schedule).toEqual(source.schedule);
+    expect(copy1.timeZone).toBe(source.timeZone);
+    expect(copy1.destination).toEqual(source.destination);
+    expect(copy1.spend).toEqual(source.spend);
+    expect(copy1.scripts).toEqual(source.scripts);
+    expect(copy1.notifications).toEqual(source.notifications);
+    expect(copy1.toolPolicy.allow).toEqual(source.toolPolicy.allow);
+    expect(copy1.toolPolicy.deny).toEqual(source.toolPolicy.deny);
+    expect(copy1.toolPolicy.lastReviewedAt).toBe(nowIso);
+    expect(copy1.toolPolicy.reviewedCatalog).toEqual(source.toolPolicy.reviewedCatalog);
+    // Valid wire payload
+    expect(() => parseRoutineInput(copy1)).not.toThrow();
+
+    const copy2 = duplicateRoutineInput(source, ["Morning triage", "Morning triage (copy)"], nowIso);
+    expect(copy2.name).toBe("Morning triage (copy 2)");
+
+    // 80-code-point emoji/CJK name clamping
+    const longEmoji = "🚀".repeat(ROUTINE_NAME_MAX);
+    const clamped = duplicateRoutineInput({ ...source, name: longEmoji }, [longEmoji], nowIso);
+    expect(Array.from(clamped.name).length).toBeLessThanOrEqual(ROUTINE_NAME_MAX);
+    expect(clamped.name.endsWith(" (copy)")).toBe(true);
+    expect(() => parseRoutineInput(clamped)).not.toThrow();
+  });
+
+  it("findRoutineScheduleCollisions detects host-wide, same-project, cross-TZ, DST, and high-frequency collisions symmetrically", () => {
+    // 2026-11-02 is Monday in EST (UTC-5): 08:00 America/New_York === 13:00 UTC.
+    const nowMs = Date.UTC(2026, 10, 2, 0, 0);
+    const dailyUtcSameProj: RoutineRecord = {
+      ...sampleRecord("bbbbbbbbbbbbbbbbbbbbbb"),
+      name: "Daily UTC",
+      schedule: { kind: "cron", expr: "0 13 * * 1-5" },
+      timeZone: "UTC",
+      destination: { projectCwd: "/home/dev/repo", workspace: "worktree" },
+      enabled: true,
+    };
+    const dailyOtherProj: RoutineRecord = {
+      ...sampleRecord("cccccccccccccccccccccc"),
+      name: "Other project",
+      schedule: { kind: "cron", expr: "0 13 * * 1-5" },
+      timeZone: "UTC",
+      destination: { projectCwd: "/home/dev/other", workspace: "worktree" },
+      enabled: true,
+    };
+    const pausedSameTime: RoutineRecord = {
+      ...sampleRecord("dddddddddddddddddddddd"),
+      name: "Paused overlap",
+      schedule: { kind: "cron", expr: "0 13 * * 1-5" },
+      timeZone: "UTC",
+      enabled: false,
+    };
+    const selfRecord: RoutineRecord = {
+      ...sampleRecord(VALID_ID),
+      name: "Self",
+      schedule: { kind: "cron", expr: "0 8 * * 1-5" },
+      timeZone: "America/New_York",
+      destination: { projectCwd: "/home/dev/repo", workspace: "worktree" },
+      enabled: true,
+    };
+
+    const hits = findRoutineScheduleCollisions(
+      {
+        id: VALID_ID,
+        schedule: { kind: "cron", expr: "0 8 * * 1-5" },
+        timeZone: "America/New_York",
+        projectCwd: "/home/dev/repo",
+        enabled: true,
+      },
+      [dailyOtherProj, pausedSameTime, dailyUtcSameProj, selfRecord],
+      nowMs,
+    );
+    // Same-project sorted first; self and paused excluded.
+    expect(hits.map((h) => [h.otherId, h.sameProject, h.count, h.truncated])).toEqual([
+      ["bbbbbbbbbbbbbbbbbbbbbb", true, 5, false],
+      ["cccccccccccccccccccccc", false, 5, false],
+    ]);
+    expect(new Date(hits[0]!.firstAtMs).toISOString()).toBe("2026-11-02T13:00:00.000Z");
+
+    // Paused candidate returns no collisions.
+    expect(
+      findRoutineScheduleCollisions(
+        {
+          id: null,
+          schedule: { kind: "cron", expr: "0 13 * * 1-5" },
+          timeZone: "UTC",
+          projectCwd: "/home/dev/repo",
+          enabled: false,
+        },
+        [dailyUtcSameProj],
+        nowMs,
+      ),
+    ).toEqual([]);
+
+    // Symmetric high-frequency jump-merge: * * * * * on candidate side vs daily other
+    const dailyOther: RoutineRecord = {
+      ...sampleRecord("eeeeeeeeeeeeeeeeeeeeee"),
+      name: "Daily 8",
+      schedule: { kind: "cron", expr: "0 8 * * *" },
+      timeZone: "UTC",
+      enabled: true,
+    };
+    const fastCandidateHits = findRoutineScheduleCollisions(
+      {
+        id: null,
+        schedule: { kind: "cron", expr: "* * * * *" },
+        timeZone: "UTC",
+        projectCwd: "/home/dev/repo",
+        enabled: true,
+      },
+      [dailyOther],
+      nowMs,
+    );
+    expect(fastCandidateHits).toHaveLength(1);
+    expect(fastCandidateHits[0]!.count).toBe(7);
+    expect(fastCandidateHits[0]!.truncated).toBe(false);
+
+    // Symmetric high-frequency jump-merge: * * * * * on other side vs daily candidate
+    const fastOther: RoutineRecord = {
+      ...sampleRecord("ffffffffffffffffffffff"),
+      name: "Every minute",
+      schedule: { kind: "cron", expr: "* * * * *" },
+      timeZone: "UTC",
+      enabled: true,
+    };
+    const fastOtherHits = findRoutineScheduleCollisions(
+      {
+        id: null,
+        schedule: { kind: "cron", expr: "0 8 * * *" },
+        timeZone: "UTC",
+        projectCwd: "/home/dev/repo",
+        enabled: true,
+      },
+      [fastOther],
+      nowMs,
+    );
+    expect(fastOtherHits).toHaveLength(1);
+    expect(fastOtherHits[0]!.count).toBe(7);
+    expect(fastOtherHits[0]!.truncated).toBe(false);
+
+    // Two every-minute schedules hit the step cap and set truncated: true
+    const bothFast = findRoutineScheduleCollisions(
+      {
+        id: null,
+        schedule: { kind: "cron", expr: "* * * * *" },
+        timeZone: "UTC",
+        projectCwd: "/home/dev/repo",
+        enabled: true,
+      },
+      [fastOther],
+      nowMs,
+    );
+    expect(bothFast).toHaveLength(1);
+    expect(bothFast[0]!.truncated).toBe(true);
+    expect(bothFast[0]!.count).toBe(200);
+  });
+
+  it("routineFailureStreak and routineFailureStreaks walk all 6 outcomes newest-first", () => {
+    const rA = "a".repeat(22);
+    const rB = "b".repeat(22);
+    const rC = "c".repeat(22);
+    const runs: RoutineRunRow[] = [
+      // rA: running -> skipped -> failed -> waiting-approval -> failed -> on-time -> failed (streak = 2)
+      sampleRunRow({ id: "a1", routineId: rA, firedAtMs: 700, outcome: "running" }),
+      sampleRunRow({ id: "a2", routineId: rA, firedAtMs: 600, outcome: "skipped" }),
+      sampleRunRow({ id: "a3", routineId: rA, firedAtMs: 500, outcome: "failed" }),
+      sampleRunRow({ id: "a4", routineId: rA, firedAtMs: 400, outcome: "waiting-approval" }),
+      sampleRunRow({ id: "a5", routineId: rA, firedAtMs: 300, outcome: "failed" }),
+      sampleRunRow({ id: "a6", routineId: rA, firedAtMs: 200, outcome: "on-time" }),
+      sampleRunRow({ id: "a7", routineId: rA, firedAtMs: 100, outcome: "failed" }),
+      // rB: late breaks an older failure (streak = 0)
+      sampleRunRow({ id: "b1", routineId: rB, firedAtMs: 300, outcome: "late" }),
+      sampleRunRow({ id: "b2", routineId: rB, firedAtMs: 200, outcome: "failed" }),
+      // rC: single failure under skipped (streak = 1)
+      sampleRunRow({ id: "c1", routineId: rC, firedAtMs: 200, outcome: "skipped" }),
+      sampleRunRow({ id: "c2", routineId: rC, firedAtMs: 100, outcome: "failed" }),
+    ];
+    expect(routineFailureStreak(runs, rA)).toBe(2);
+    expect(routineFailureStreak(runs, rB)).toBe(0);
+    expect(routineFailureStreak(runs, rC)).toBe(1);
+
+    const map = routineFailureStreaks(runs);
+    expect(map.get(rA)).toBe(2);
+    expect(map.has(rB)).toBe(false);
+    expect(map.get(rC)).toBe(1);
+  });
+
+  it("applyGroupToolDecision keeps allow/deny disjoint, resets allow & deny on ask, and leaves other keys untouched", () => {
+    const initial = {
+      allow: ["read", "mcp__gmail_list", "mcp__jira_get"],
+      deny: ["bash", "mcp__gmail_send"],
+      lastReviewedAt: "2026-11-20T12:00:00.000Z",
+      reviewedCatalog: ["read", "bash", "mcp__gmail_list", "mcp__gmail_send"],
+    };
+    const asked = applyGroupToolDecision(initial, ["mcp__gmail_list", "mcp__gmail_send"], "ask");
+    expect(asked.allow).toEqual(["read", "mcp__jira_get"]);
+    expect(asked.deny).toEqual(["bash"]);
+    expect(asked.lastReviewedAt).toBe(initial.lastReviewedAt);
+    expect(asked.reviewedCatalog).toEqual(initial.reviewedCatalog);
+
+    const denied = applyGroupToolDecision(initial, ["mcp__gmail_list", "mcp__gmail_send", "mcp__gmail_list"], "deny");
+    expect(denied.allow).toEqual(["read", "mcp__jira_get"]);
+    expect(denied.deny).toEqual(["bash", "mcp__gmail_list", "mcp__gmail_send"]);
+    // Disjointness invariant
+    expect(denied.allow.filter((k) => denied.deny.includes(k))).toEqual([]);
   });
 });

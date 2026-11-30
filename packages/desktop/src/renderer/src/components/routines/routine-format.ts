@@ -1,5 +1,6 @@
 import {
   cronPreset,
+  isValidTimeZone,
   isValidCron,
   normalizeCronExpr,
   presetCron,
@@ -7,6 +8,7 @@ import {
 } from "@omp-ui/core/scheduled-prompt";
 import {
   ROUTINE_REASON_LABEL,
+  routineFailureStreaks,
   type RoutinePostScriptStatus,
   type RoutineRecord,
   type RoutineRunOutcome,
@@ -80,6 +82,56 @@ export function formatWhen(ms: number): string {
   return formatSnoozeUntil(ms, new Date());
 }
 
+/** Formats `ms` directly in the routine's IANA `timeZone`, including short zone/DST label (#1448). */
+export function formatWhenInZone(ms: number, timeZone: string, locale = "en"): string {
+  return new Intl.DateTimeFormat(locale, {
+    timeZone,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZoneName: "short",
+  }).format(new Date(ms));
+}
+
+/** IANA time-zone suggestions for the editor datalist: always includes UTC, local zone, and valid extras (#1448). */
+export function availableTimeZones(extra?: readonly string[]): string[] {
+  const zones = new Set<string>(["UTC"]);
+  try {
+    if ("supportedValuesOf" in Intl && typeof Intl.supportedValuesOf === "function") {
+      for (const z of Intl.supportedValuesOf("timeZone")) zones.add(z);
+    }
+  } catch {
+    // fall back to local + UTC + extras
+  }
+  const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (typeof local === "string" && local !== "" && isValidTimeZone(local)) {
+    zones.add(local);
+  }
+  if (extra !== undefined) {
+    for (const z of extra) {
+      const trimmed = z.trim();
+      if (trimmed !== "" && isValidTimeZone(trimmed)) zones.add(trimmed);
+    }
+  }
+  return [...zones].sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Whether a gallery quick-run button should show a confirmation dialog before
+ * firing (#1448): paused routines or routines with pre/post shell hooks confirm.
+ */
+export function routineQuickRunNeedsConfirm(
+  routine: RoutineRecord,
+): { paused: boolean; hasPreHook: boolean; hasPostHook: boolean } | null {
+  const paused = !routine.enabled;
+  const hasPreHook = routine.scripts.pre.trim() !== "";
+  const hasPostHook = routine.scripts.post.trim() !== "";
+  return paused || hasPreHook || hasPostHook ? { paused, hasPreHook, hasPostHook } : null;
+}
+
 export const OUTCOME_LABEL: Record<RoutineRunOutcome, string> = {
   running: "Running",
   "waiting-approval": "Waiting on approval",
@@ -120,7 +172,7 @@ export function runsOf(runs: readonly RoutineRunRow[], routineId: string): Routi
 }
 
 /** The gallery's filter pill; "waiting" means a run of the routine paused on an Approval card. */
-export type RoutineFilter = "all" | "enabled" | "paused" | "waiting" | "refresh";
+export type RoutineFilter = "all" | "enabled" | "paused" | "waiting" | "failed" | "refresh";
 /** The gallery's sort selector: next scheduled fire, name, or newest fire. */
 export type RoutineSort = "next" | "name" | "lastrun";
 
@@ -142,6 +194,7 @@ export function visibleRoutines(
   const waitingIds = new Set(
     runs.filter((r) => r.outcome === "waiting-approval").map((r) => r.routineId),
   );
+  const streaks = routineFailureStreaks(runs);
   const lastFired = new Map<string, number>();
   for (const run of runs) {
     const prev = lastFired.get(run.routineId);
@@ -161,6 +214,8 @@ export function visibleRoutines(
         return !routine.enabled;
       case "waiting":
         return waitingIds.has(routine.id);
+      case "failed":
+        return (streaks.get(routine.id) ?? 0) > 0;
       case "refresh":
         return routine.artifact !== null;
     }

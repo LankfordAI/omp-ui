@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { RoutineRecord } from "@omp-ui/core/routine";
+import {
+  duplicateRoutineInput,
+  routineFailureStreaks,
+  type RoutineRecord,
+  type RoutineRunRow,
+} from "@omp-ui/core/routine";
 import { cronPreset } from "@omp-ui/core/scheduled-prompt";
 import type { CatalogModelOption } from "@omp-ui/core/types";
 import { cn } from "../../lib/cn";
@@ -16,6 +21,7 @@ import {
   REASON_LABEL,
   describeSchedule,
   formatWhen,
+  routineQuickRunNeedsConfirm,
   runsOf,
   visibleRoutines,
   type RoutineFilter,
@@ -35,6 +41,16 @@ type LocalPendingDiscard =
   | { kind: "new" }
   | { kind: "focus"; id: string }
   | { kind: "open-session"; tabId: string };
+
+interface PendingQuickRun {
+  instanceId: string | null;
+  id: string;
+  name: string;
+  paused: boolean;
+  preScript: string;
+  postScript: string;
+  changedNotice: boolean;
+}
 
 const LAYOUT_STORAGE_KEY = "omp-ui:routines-layout";
 
@@ -80,6 +96,7 @@ export function RoutinesView() {
   const clearPendingRoutineDiscard = useStore((s) => s.clearPendingRoutineDiscard);
   const confirmPendingRoutineDiscard = useStore((s) => s.confirmPendingRoutineDiscard);
   const refreshRoutines = useStore((s) => s.refreshRoutines);
+  const createRoutine = useStore((s) => s.createRoutine);
   const updateRoutine = useStore((s) => s.updateRoutine);
   const runRoutineNow = useStore((s) => s.runRoutineNow);
   const reportError = useStore((s) => s.reportError);
@@ -99,6 +116,12 @@ export function RoutinesView() {
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [filter, setFilter] = useState<RoutineFilter>("all");
   const [sort, setSort] = useState<RoutineSort>("next");
+  const [pendingCreated, setPendingCreated] = useState<{ instanceId: string | null; record: RoutineRecord } | null>(null);
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
+  const [pendingQuickRun, setPendingQuickRun] = useState<PendingQuickRun | null>(null);
+  const activeInstanceRef = useRef(instanceId);
+  activeInstanceRef.current = instanceId;
+  const navGenRef = useRef(0);
 
   const remoteInstance = instanceId === null ? null : (findInstance(backendState, instanceId) ?? null);
   const remoteStatus = remoteInstance?.status ?? null;
@@ -107,6 +130,10 @@ export function RoutinesView() {
   // Switching hosts clears selection and query state so nothing crosses hosts
   // looking empty; the Grid|List layout is a display preference and persists.
   useEffect(() => {
+    navGenRef.current += 1;
+    setPendingCreated(null);
+    setDuplicatingId(null);
+    setPendingQuickRun(null);
     setSelection(null);
     setDrilled(false);
     setNewDraftSeed(null);
@@ -206,7 +233,12 @@ export function RoutinesView() {
     selection?.kind === "new"
       ? null
       : selection !== null
-        ? (routines.find((r) => r.id === selection.id) ?? null)
+        ? (routines.find((r) => r.id === selection.id) ??
+          (pendingCreated !== null &&
+          pendingCreated.instanceId === instanceId &&
+          pendingCreated.record.id === selection.id
+            ? pendingCreated.record
+            : null))
         : null;
   const waitingRuns = useMemo(() => runs.filter((r) => r.outcome === "waiting-approval"), [runs]);
   // The wide pane drills into the full editor only from an explicit entry:
@@ -215,6 +247,25 @@ export function RoutinesView() {
   const editorOpen = selection !== null && (selection.kind === "new" || selection.kind === "editor");
   const waitingCount = waitingRuns.length;
   const enabledCount = routines.filter((r) => r.enabled).length;
+  const failureStreaks = useMemo(() => routineFailureStreaks(runs), [runs]);
+  const failedCount = useMemo(
+    () => routines.filter((r) => (failureStreaks.get(r.id) ?? 0) > 0).length,
+    [routines, failureStreaks],
+  );
+  const filterPills: readonly { id: RoutineFilter; label: string }[] = [
+    { id: "all", label: "All" },
+    { id: "enabled", label: "Enabled" },
+    { id: "paused", label: "Paused" },
+    {
+      id: "waiting",
+      label: waitingCount > 0 ? `Waiting approval (${waitingCount})` : "Waiting approval",
+    },
+    {
+      id: "failed",
+      label: failedCount > 0 ? `Failed (${failedCount})` : "Failed",
+    },
+    { id: "refresh", label: "Refresh" },
+  ];
   const visible = useMemo(
     () => visibleRoutines(routines, runs, { query: debouncedQuery, filter, sort }),
     [routines, runs, debouncedQuery, filter, sort],
@@ -222,13 +273,25 @@ export function RoutinesView() {
   const unfilteredAll = filter === "all" && !debouncedQuery;
   const showAttentionStrip = unfilteredAll && waitingCount > 0;
 
+
+  useEffect(() => {
+    if (pendingCreated === null) return;
+    const arrived = routines.some((r) => r.id === pendingCreated.record.id);
+    const stillSelected =
+      selection !== null && selection.kind !== "new" && selection.id === pendingCreated.record.id;
+    if (arrived || !stillSelected || pendingCreated.instanceId !== instanceId) {
+      setPendingCreated(null);
+    }
+  }, [pendingCreated, routines, selection, instanceId]);
   const pick = (next: Selection): void => {
+    navGenRef.current += 1;
     if (next?.kind !== "new") setNewDraftSeed(null);
     setSelection(next);
     setDrilled(next !== null);
   };
 
   const openEditorFor = (id: string): void => {
+    navGenRef.current += 1;
     setNewDraftSeed(null);
     setSelection({ kind: "editor", id });
     setDrilled(true);
@@ -240,6 +303,84 @@ export function RoutinesView() {
 
   const runNowFromRow = (routine: RoutineRecord): void => {
     runRoutineNow(routine.id, instanceId).catch((err: unknown) => reportError(err));
+  };
+
+  const requestQuickRun = (routine: RoutineRecord): void => {
+    if (readOnly) return;
+    if (routineQuickRunNeedsConfirm(routine) === null) {
+      runNowFromRow(routine);
+      return;
+    }
+    setPendingQuickRun({
+      instanceId,
+      id: routine.id,
+      name: routine.name,
+      paused: !routine.enabled,
+      preScript: routine.scripts.pre,
+      postScript: routine.scripts.post,
+      changedNotice: false,
+    });
+  };
+
+  const confirmQuickRun = (): void => {
+    if (pendingQuickRun === null) return;
+    const latest = routines.find((r) => r.id === pendingQuickRun.id);
+    if (instanceId !== pendingQuickRun.instanceId || readOnly || latest === undefined) {
+      setPendingQuickRun(null);
+      reportError("Routine is no longer available on this host.");
+      return;
+    }
+    const latestPaused = !latest.enabled;
+    if (
+      latestPaused !== pendingQuickRun.paused ||
+      latest.scripts.pre !== pendingQuickRun.preScript ||
+      latest.scripts.post !== pendingQuickRun.postScript
+    ) {
+      setPendingQuickRun({
+        instanceId,
+        id: latest.id,
+        name: latest.name,
+        paused: latestPaused,
+        preScript: latest.scripts.pre,
+        postScript: latest.scripts.post,
+        changedNotice: true,
+      });
+      return;
+    }
+    setPendingQuickRun(null);
+    runNowFromRow(latest);
+  };
+
+  const duplicateFromHost = async (source: RoutineRecord): Promise<RoutineRecord> => {
+    const startInstanceId = instanceId;
+    const startNavGen = navGenRef.current;
+    const existingNames = routines.map((r) => r.name);
+    const created = await createRoutine(duplicateRoutineInput(source, existingNames), startInstanceId);
+    if (activeInstanceRef.current === startInstanceId && navGenRef.current === startNavGen) {
+      setPendingCreated({ instanceId: startInstanceId, record: created });
+      if (compact) pick({ kind: "routine", id: created.id });
+      else openEditorFor(created.id);
+    }
+    return created;
+  };
+
+  const renderFailureStreakChip = (routineId: string, last: RoutineRunRow | undefined): React.ReactNode => {
+    const streak = failureStreaks.get(routineId) ?? 0;
+    if (streak >= 2) {
+      return (
+        <span data-routine-failure-streak={streak} className="inline-flex">
+          <Chip tone="rose">{`${streak} failed in a row`}</Chip>
+        </span>
+      );
+    }
+    if (streak === 1 && last?.outcome !== "failed") {
+      return (
+        <span data-routine-failure-streak={1} className="inline-flex">
+          <Chip tone="rose">Last completed failed</Chip>
+        </span>
+      );
+    }
+    return null;
   };
 
   const focusRow = (id: string): void => {
@@ -363,6 +504,7 @@ export function RoutinesView() {
 
   useEffect(() => {
     return () => {
+      navGenRef.current += 1;
       setRoutineEditorDirty(false);
       clearPendingRoutineDiscard();
     };
@@ -455,7 +597,7 @@ export function RoutinesView() {
     }
   };
 
-  const routineRows = routines.map((routine) => {
+  const routineRows = visible.map((routine) => {
     const last = runsOf(runs, routine.id)[0];
     const active = drilled && selection !== null && "id" in selection && selection.id === routine.id;
     return (
@@ -513,13 +655,23 @@ export function RoutinesView() {
           />
         </div>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 border-t border-line-soft pt-1.5 pl-1 text-xs">
-          {last !== undefined ? (
-            <>
-              <Chip tone={OUTCOME_TONE[last.outcome]}>{OUTCOME_LABEL[last.outcome]}</Chip>
-              <span className="truncate text-ink-faint">{relativeTime(new Date(last.firedAtMs).toISOString())}</span>
-            </>
-          ) : (
-            <span className="text-ink-faint">No runs yet.</span>
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            {last !== undefined ? (
+              <>
+                <Chip tone={OUTCOME_TONE[last.outcome]}>{OUTCOME_LABEL[last.outcome]}</Chip>
+                {renderFailureStreakChip(routine.id, last)}
+                <span className="truncate text-ink-faint">{relativeTime(new Date(last.firedAtMs).toISOString())}</span>
+              </>
+            ) : (
+              <span className="text-ink-faint">No runs yet.</span>
+            )}
+          </div>
+          {!readOnly && (
+            <span onClick={(event) => event.stopPropagation()}>
+              <Button size="xs" variant="ghost" onClick={() => requestQuickRun(routine)}>
+                ▶ Run
+              </Button>
+            </span>
           )}
         </div>
       </div>
@@ -551,6 +703,45 @@ export function RoutinesView() {
               New routine
             </Button>
           </div>
+          <div className="space-y-1.5 border-b border-line bg-sunken/40 px-3 py-2">
+            <div className="flex items-center gap-1.5">
+              <label className="min-w-0 flex-1">
+                <span className="sr-only">Search routines</span>
+                <input
+                  type="search"
+                  placeholder="Search routines, projects, schedules…"
+                  value={searchInput}
+                  onChange={(event) => setSearchInput(event.target.value)}
+                  className="w-full min-w-0 rounded-md border border-line bg-raised px-2.5 py-1 text-xs text-ink outline-none focus-visible:border-copper"
+                />
+              </label>
+              <label className="shrink-0 text-xs text-ink-dim">
+                <span className="sr-only">Sort routines</span>
+                <select
+                  aria-label="Sort routines"
+                  value={sort}
+                  onChange={(event) => setSort(event.target.value as RoutineSort)}
+                  className="rounded-md border border-line bg-raised px-2 py-1 text-xs text-ink"
+                >
+                  <option value="next">Next run</option>
+                  <option value="name">Name</option>
+                  <option value="lastrun">Last run</option>
+                </select>
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Routine filter">
+              {filterPills.map((pill) => (
+                <Button
+                  key={pill.id}
+                  size="xs"
+                  selected={filter === pill.id}
+                  onClick={() => setFilter(pill.id)}
+                >
+                  {pill.label}
+                </Button>
+              ))}
+            </div>
+          </div>
           {waitingCount > 0 && (
             <p className="border-b border-line bg-copper-wash/60 px-3 py-2 text-xs font-medium text-copper">
               {`${waitingCount} routine run waiting on an Approval card`}
@@ -561,6 +752,11 @@ export function RoutinesView() {
               <Empty
                 title="No routines on this host"
                 hint="omp-ui ships no built-in routines. Add one to run your own instructions on a schedule."
+              />
+            ) : visible.length === 0 ? (
+              <Empty
+                title="No routines match these filters"
+                hint="Clear the search or switch filters to see all routines on this host."
               />
             ) : (
               routineRows
@@ -596,6 +792,7 @@ export function RoutinesView() {
           onDeleted={() => pick(null)}
           onOpenSession={requestOpenSession}
           onDirtyChange={handleEditorDirtyChange}
+          onDuplicate={editing !== null ? () => duplicateFromHost(editing) : undefined}
         />
       </div>
     </div>
@@ -728,6 +925,7 @@ export function RoutinesView() {
                   {last !== undefined ? (
                     <span className="inline-flex flex-wrap items-center gap-1.5">
                       <Chip tone={OUTCOME_TONE[last.outcome]}>{OUTCOME_LABEL[last.outcome]}</Chip>
+                      {renderFailureStreakChip(routine.id, last)}
                       <span className="text-ink-faint">{relativeTime(new Date(last.firedAtMs).toISOString())}</span>
                       {last.reasonCode !== null && <span className="text-ink-mid">{REASON_LABEL[last.reasonCode]}</span>}
                     </span>
@@ -738,8 +936,21 @@ export function RoutinesView() {
                 <td className="whitespace-nowrap px-3 py-2 text-right" onClick={(event) => event.stopPropagation()}>
                   {!readOnly && (
                     <div className="inline-flex items-center gap-1">
-                      <Button size="xs" variant="ghost" onClick={() => runNowFromRow(routine)}>
+                      <Button size="xs" variant="ghost" onClick={() => requestQuickRun(routine)}>
                         ▶ Run
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        disabled={duplicatingId === routine.id}
+                        onClick={() => {
+                          setDuplicatingId(routine.id);
+                          duplicateFromHost(routine)
+                            .catch((err: unknown) => reportError(err))
+                            .finally(() => setDuplicatingId((curr) => (curr === routine.id ? null : curr)));
+                        }}
+                      >
+                        Duplicate
                       </Button>
                       <Button size="xs" onClick={() => pick({ kind: "routine", id: routine.id })}>
                         Inspect
@@ -834,7 +1045,7 @@ export function RoutinesView() {
                     size="xs"
                     variant="ghost"
                     className="pointer-events-auto bg-overlay/90 backdrop-glass"
-                    onClick={() => runNowFromRow(routine)}
+                    onClick={() => requestQuickRun(routine)}
                   >
                     ▶ Run now
                   </Button>
@@ -849,9 +1060,12 @@ export function RoutinesView() {
               <span className="block truncate text-ink-faint" title={routine.destination.projectCwd}>
                 {routine.destination.projectCwd.split("/").filter(Boolean).pop() ?? routine.destination.projectCwd}
               </span>
-              {last !== undefined && (
-                <span className="text-ink-faint">{relativeTime(new Date(last.firedAtMs).toISOString())}</span>
-              )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {renderFailureStreakChip(routine.id, last)}
+                {last !== undefined && (
+                  <span className="text-ink-faint">{relativeTime(new Date(last.firedAtMs).toISOString())}</span>
+                )}
+              </div>
             </div>
           </article>
         );
@@ -930,18 +1144,7 @@ export function RoutinesView() {
                 />
               </label>
               <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Routine filter">
-                {(
-                  [
-                    { id: "all", label: "All" },
-                    { id: "enabled", label: "Enabled" },
-                    { id: "paused", label: "Paused" },
-                    {
-                      id: "waiting",
-                      label: waitingCount > 0 ? `Waiting approval (${waitingCount})` : "Waiting approval",
-                    },
-                    { id: "refresh", label: "Refresh" },
-                  ] as const
-                ).map((pill) => (
+                {filterPills.map((pill) => (
                   <Button
                     key={pill.id}
                     size="xs"
@@ -1006,6 +1209,7 @@ export function RoutinesView() {
                   onDeleted={() => pick(null)}
                   onOpenSession={requestOpenSession}
                   onDirtyChange={handleEditorDirtyChange}
+                  onDuplicate={editing !== null ? () => duplicateFromHost(editing) : undefined}
                 />
               </div>
             </div>
@@ -1028,6 +1232,7 @@ export function RoutinesView() {
                   instanceId={instanceId}
                   onClose={() => pick(null)}
                   onEdit={() => openEditorFor(inspected.id)}
+                  onDuplicate={() => duplicateFromHost(inspected)}
                   onOpenSession={requestOpenSession}
                 />
               )}
@@ -1055,6 +1260,65 @@ export function RoutinesView() {
           <p data-routine-discard-dialog className="text-xs leading-relaxed text-ink-mid">
             You have unsaved edits in this routine. Leaving now will discard them.
           </p>
+        </ConfirmDialog>
+      )}
+      {pendingQuickRun !== null && (
+        <ConfirmDialog
+          kicker="Confirm run"
+          title={`Run "${pendingQuickRun.name}" now?`}
+          tone="copper"
+          onClose={() => setPendingQuickRun(null)}
+          actions={
+            <>
+              <Button size="sm" variant="ghost" onClick={() => setPendingQuickRun(null)}>
+                Cancel
+              </Button>
+              <Button size="sm" variant="solid" tone="copper" onClick={confirmQuickRun}>
+                Run now
+              </Button>
+            </>
+          }
+        >
+          <div data-routine-quick-run-dialog className="space-y-2.5 text-xs leading-relaxed text-ink-mid">
+            {pendingQuickRun.changedNotice && (
+              <p
+                role="alert"
+                data-routine-quick-run-changed
+                className="rounded-md border border-copper-dim bg-copper-wash px-2.5 py-2 text-copper"
+              >
+                This routine&apos;s enabled state or run hooks changed while this dialog was open — review the updated
+                details and confirm again.
+              </p>
+            )}
+            {pendingQuickRun.paused && (
+              <p>
+                This routine is currently <strong className="font-semibold text-ink">paused</strong>. Running it now
+                starts one immediate run without enabling its schedule.
+              </p>
+            )}
+            {pendingQuickRun.preScript.trim() !== "" && (
+              <div className="space-y-1">
+                <p className="font-medium text-ink">Pre-run hook</p>
+                <pre
+                  data-selectable
+                  className="max-h-32 overflow-auto rounded-lg border border-line bg-sunken px-2.5 py-2 font-mono text-[11px] leading-relaxed text-ink"
+                >
+                  {pendingQuickRun.preScript}
+                </pre>
+              </div>
+            )}
+            {pendingQuickRun.postScript.trim() !== "" && (
+              <div className="space-y-1">
+                <p className="font-medium text-ink">Post-run hook</p>
+                <pre
+                  data-selectable
+                  className="max-h-32 overflow-auto rounded-lg border border-line bg-sunken px-2.5 py-2 font-mono text-[11px] leading-relaxed text-ink"
+                >
+                  {pendingQuickRun.postScript}
+                </pre>
+              </div>
+            )}
+          </div>
         </ConfirmDialog>
       )}
     </section>

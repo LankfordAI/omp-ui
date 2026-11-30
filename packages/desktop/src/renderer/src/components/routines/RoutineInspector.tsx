@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   ROUTINE_CLI_BYPASS_TOOLS,
   ROUTINE_NOTIFY_TOOL_KEY,
+  routineFailureStreak,
   routineAllowsAgentNotification,
   type RoutineRecord,
   type RoutineRunRow,
@@ -40,6 +41,8 @@ export interface RoutineInspectorProps {
   onClose(): void;
   /** Drill into the full-pane editor for this routine. */
   onEdit(): void;
+  /** Create a paused duplicate on the same host and open it. */
+  onDuplicate?(): Promise<unknown>;
   /** Open a run's session tab (and let the owner close Routines). */
   onOpenSession(tabId: string): void;
 }
@@ -62,6 +65,7 @@ export function RoutineInspector({
   instanceId,
   onClose,
   onEdit,
+  onDuplicate,
   onOpenSession,
 }: RoutineInspectorProps): React.ReactNode {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -104,6 +108,7 @@ export function RoutineInspector({
 
   const recent = runsOf(runs, routine.id).slice(0, 5);
   const latest = recent[0];
+  const failureStreak = routineFailureStreak(runs, routine.id);
   const waiting = latest !== undefined && latest.outcome === "waiting-approval";
   const reviewRun =
     waiting && latest.tabId !== null && !latest.pruned ? latest : null;
@@ -133,6 +138,15 @@ export function RoutineInspector({
     setBusy(true);
     setActionError(null);
     runRoutineNow(routine.id, instanceId)
+      .catch((err: unknown) => setActionError(err instanceof Error ? err.message : String(err)))
+      .finally(() => setBusy(false));
+  };
+
+  const duplicate = (): void => {
+    if (readOnly || busy || onDuplicate === undefined) return;
+    setBusy(true);
+    setActionError(null);
+    onDuplicate()
       .catch((err: unknown) => setActionError(err instanceof Error ? err.message : String(err)))
       .finally(() => setBusy(false));
   };
@@ -194,6 +208,9 @@ export function RoutineInspector({
           <h3 className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">Schedule</h3>
           <dl className="divide-y divide-line-soft rounded-lg border border-line-soft bg-raised/60 px-3">
             <ConfigRow label="Repeats">{describeSchedule(routine.schedule) || routine.timeZone}</ConfigRow>
+            <ConfigRow label="Time zone">
+              <span className="font-mono">{routine.timeZone}</span>
+            </ConfigRow>
             <ConfigRow label="Next">
               {routine.enabled && routine.nextRunAtMs !== null ? (
                 <span className="font-mono" title={new Date(routine.nextRunAtMs).toLocaleString()}>
@@ -324,7 +341,18 @@ export function RoutineInspector({
         )}
 
         <section aria-label="Recent runs" className="space-y-1.5">
-          <h3 className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">Recent runs</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">Recent runs</h3>
+            {failureStreak >= 2 ? (
+              <span data-routine-failure-streak={failureStreak} className="inline-flex">
+                <Chip tone="rose">{`${failureStreak} failed in a row`}</Chip>
+              </span>
+            ) : failureStreak === 1 && latest?.outcome !== "failed" ? (
+              <span data-routine-failure-streak={1} className="inline-flex">
+                <Chip tone="rose">Last completed failed</Chip>
+              </span>
+            ) : null}
+          </div>
           <RunHistoryList runs={recent} onOpen={onOpenSession} />
         </section>
       </div>
@@ -338,6 +366,11 @@ export function RoutineInspector({
         />
         <span className="text-xs text-ink-faint">{routine.enabled ? "Enabled" : "Paused"}</span>
         <span className="flex-1" />
+        {!readOnly && onDuplicate !== undefined && (
+          <Button size="xs" variant="ghost" disabled={busy} onClick={duplicate}>
+            Duplicate
+          </Button>
+        )}
         {!readOnly && (
           <Button size="xs" variant="ghost" disabled={busy} onClick={runNow}>
             ▶ Run now

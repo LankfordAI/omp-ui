@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   ROUTINE_CLI_BYPASS_TOOLS,
+  applyGroupToolDecision,
   compileRoutineToolPolicy,
   type RoutineCatalogSnapshot,
   type RoutineCatalogTool,
@@ -404,47 +405,77 @@ export function ToolPolicyEditor({
               <p className="text-xs text-ink-faint">Reading the project's tools…</p>
             )}
 
-            {selectedSource === "all" ? (
-              groups.map(({ group, label, tools }) => {
-                const collapsed = collapsedGroups.has(group);
-                const allowedInGroup = tools.filter((tool) => allow.has(tool.key)).length;
-                return (
-                  <section key={group} className="overflow-hidden rounded-lg border border-line-soft bg-raised/45">
-                    <button
-                      type="button"
-                      aria-expanded={!collapsed}
-                      onClick={() => toggleGroup(group)}
-                      className="flex w-full flex-wrap items-center gap-2 border-b border-line-soft bg-raised/65 px-3 py-2 text-left transition-colors hover:bg-hover/45"
-                    >
-                      <Chevron open={!collapsed} className="text-ink-faint" />
-                      <span className="min-w-0 truncate text-xs font-semibold text-ink">{label}</span>
-                      <span className="font-mono text-xs tabular-nums text-ink-faint">
-                        {allowedInGroup}/{tools.length}
-                      </span>
-                      {group.startsWith("mcp:") && staleServers.includes(label) && (
-                        <Chip tone="copper">last known</Chip>
-                      )}
-                    </button>
-                    {!collapsed && <ul className="divide-y divide-line-soft">{tools.map(renderToolRow)}</ul>}
-                  </section>
-                );
-              })
-            ) : (
-              groups.map(({ group, label, tools }) => (
+            {groups.map(({ group, label, tools }) => {
+              const collapsible = selectedSource === "all";
+              const collapsed = collapsible && collapsedGroups.has(group);
+              const allowedInGroup = tools.filter((tool) => allow.has(tool.key)).length;
+              const deniedInGroup = tools.filter((tool) => deny.has(tool.key)).length;
+              const allVisibleAreAsk = tools.every((tool) => !allow.has(tool.key) && !deny.has(tool.key));
+              const allVisibleAreDeny = tools.every((tool) => deny.has(tool.key));
+              const visibleKeys = tools.map((tool) => tool.key);
+              const askTitle =
+                deniedInGroup > 0
+                  ? `Reset ${tools.length} visible tool${tools.length === 1 ? "" : "s"} in ${label} to Ask (clears ${deniedInGroup} denied)`
+                  : `Reset ${tools.length} visible tool${tools.length === 1 ? "" : "s"} in ${label} to Ask`;
+              return (
                 <section key={group} className="overflow-hidden rounded-lg border border-line-soft bg-raised/45">
-                  <div className="flex flex-wrap items-center gap-2 border-b border-line-soft bg-raised/65 px-3 py-2">
-                    <span className="min-w-0 truncate text-xs font-semibold text-ink">{label}</span>
-                    <span className="font-mono text-xs tabular-nums text-ink-faint">
-                      {tools.filter((tool) => allow.has(tool.key)).length}/{tools.length}
-                    </span>
-                    {group.startsWith("mcp:") && staleServers.includes(label) && (
-                      <Chip tone="copper">last known</Chip>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft bg-raised/65 px-3 py-2">
+                    {collapsible ? (
+                      <button
+                        type="button"
+                        aria-expanded={!collapsed}
+                        onClick={() => toggleGroup(group)}
+                        className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left transition-colors hover:text-ink"
+                      >
+                        <Chevron open={!collapsed} className="text-ink-faint" />
+                        <span className="min-w-0 truncate text-xs font-semibold text-ink">{label}</span>
+                        <span className="font-mono text-xs tabular-nums text-ink-faint">
+                          {allowedInGroup}/{tools.length}
+                        </span>
+                        {group.startsWith("mcp:") && staleServers.includes(label) && (
+                          <Chip tone="copper">last known</Chip>
+                        )}
+                      </button>
+                    ) : (
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                        <span className="min-w-0 truncate text-xs font-semibold text-ink">{label}</span>
+                        <span className="font-mono text-xs tabular-nums text-ink-faint">
+                          {allowedInGroup}/{tools.length}
+                        </span>
+                        {group.startsWith("mcp:") && staleServers.includes(label) && (
+                          <Chip tone="copper">last known</Chip>
+                        )}
+                      </div>
                     )}
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        data-group-ask-all={group}
+                        aria-label={`Ask all in ${label}`}
+                        disabled={disabled || allVisibleAreAsk}
+                        title={askTitle}
+                        onClick={() => onChange(applyGroupToolDecision(policy, visibleKeys, "ask"))}
+                        className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded-md border border-transparent bg-transparent px-2 py-px text-xs font-medium text-ink-mid transition-colors hover:bg-hover hover:text-ink disabled:pointer-events-none disabled:text-ink-dim"
+                      >
+                        Ask all
+                      </button>
+                      <button
+                        type="button"
+                        data-group-deny-all={group}
+                        aria-label={`Deny all in ${label}`}
+                        disabled={disabled || allVisibleAreDeny}
+                        title={`Deny ${tools.length} visible tool${tools.length === 1 ? "" : "s"} in ${label}`}
+                        onClick={() => onChange(applyGroupToolDecision(policy, visibleKeys, "deny"))}
+                        className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded-md border border-transparent bg-transparent px-2 py-px text-xs font-medium text-rose transition-colors hover:bg-hover disabled:pointer-events-none disabled:text-ink-dim"
+                      >
+                        Deny all
+                      </button>
+                    </div>
                   </div>
-                  <ul className="divide-y divide-line-soft">{tools.map(renderToolRow)}</ul>
+                  {!collapsed && <ul className="divide-y divide-line-soft">{tools.map(renderToolRow)}</ul>}
                 </section>
-              ))
-            )}
+              );
+            })}
 
             {groups.length === 0 && catalog !== null && catalogError === null && (
               <p className="text-xs text-ink-faint" data-policy-empty>
