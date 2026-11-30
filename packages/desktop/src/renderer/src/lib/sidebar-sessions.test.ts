@@ -643,43 +643,94 @@ describe("Routine runs (ADR-0100, issue #1261)", () => {
     });
   });
 
-  it("drops a settled routine run from the attention stack even when marked unread, while keeping a live unmounted run in grace (#1305)", () => {
+  it("excludes finished, working, errored, stalled, snoozed, and settled routine runs even when marked unread (#1305, #1465)", () => {
     const state = backendState({
       projects: [
         group("/a", "alpha", [
-          session("run-settled", { routine, live: "dormant", settledAtMs: 100 }),
+          session("run-ready", { routine, live: "live", settledAtMs: null }),
           session("run-grace", { routine, live: "live", settledAtMs: null }),
-          session("coding", { live: "dormant", settledAtMs: 100 }),
+          session("run-settled", { routine, live: "dormant", settledAtMs: 100 }),
+          session("run-working", { routine, live: "live", turnRunning: true }),
+          session("run-error", { routine, live: "live" }),
+          session("run-stalled", { routine, live: "live" }),
+          session("run-snoozed-wait", { routine, live: "live", snoozed: true, awaitingHumanAnswer: true }),
+          session("coding-ready", { live: "live" }),
         ]),
       ],
     });
     const mark = { atMs: 10, snippet: "done" };
-    const derive = (s: SessionSummary): string => s.live;
+    const derivedByTab: Record<string, string> = {
+      "run-ready": "ready",
+      "run-grace": "live",
+      "run-settled": "dormant",
+      "run-working": "working",
+      "run-error": "error",
+      "run-stalled": "stalled",
+      "run-snoozed-wait": "awaiting-answer",
+      "coding-ready": "ready",
+    };
+    const derive = (s: SessionSummary): string => derivedByTab[s.tabId] ?? s.live;
     const marked = buildAttentionEntries(
       state,
-      { "run-settled": mark, "run-grace": mark, coding: mark },
+      {
+        "run-ready": mark,
+        "run-grace": mark,
+        "run-settled": mark,
+        "run-working": mark,
+        "run-error": mark,
+        "run-stalled": mark,
+        "run-snoozed-wait": mark,
+        "coding-ready": mark,
+      },
       derive,
     );
-    expect(marked.map((a) => [a.entry.session.tabId, a.state])).toEqual([["run-grace", "ready"]]);
+    expect(marked.map((a) => [a.entry.session.tabId, a.state])).toEqual([["coding-ready", "ready"]]);
     expect(buildAttentionEntries(state, {}, derive)).toEqual([]);
   });
 
-  it("surfaces a routine run parked on an Approval card without any mark", () => {
+  it("surfaces live local and joined-remote routine runs in awaiting-answer (approval, pendingPlan, or dialog) with snippet: null", () => {
     const state = backendState({
       projects: [
         group("/a", "alpha", [
-          session("run", { routine, awaitingHumanAnswer: true }),
+          session("run-approval", { routine, live: "live", awaitingHumanAnswer: true, launchedAt: "2026-11-30T10:00:00.000Z" }),
+          session("run-plan", { routine, live: "live", awaitingHumanAnswer: false, launchedAt: "2026-11-30T10:01:00.000Z" }),
+          session("run-dialog", { routine, live: "live", awaitingHumanAnswer: false, launchedAt: "2026-11-30T10:02:00.000Z" }),
           session("coding", { awaitingHumanAnswer: true }),
         ]),
       ],
+      remoteInstances: [
+        remoteInstance({
+          id: "inst-fw",
+          nickname: "FW-Desktop",
+          status: "joined",
+          projects: [
+            group("/r", "omp-ui", [
+              session("remote-plan", { routine, live: "live", awaitingHumanAnswer: false, launchedAt: "2026-11-30T10:03:00.000Z" }),
+              session("remote-ready", { routine, live: "live", awaitingHumanAnswer: false, launchedAt: "2026-11-30T10:04:00.000Z" }),
+            ]),
+          ],
+        }),
+      ],
     });
-    const entries = buildAttentionEntries(state, {}, (s) => (s.awaitingHumanAnswer === true ? "awaiting-answer" : "live"));
-    expect(entries.map((a) => [a.entry.session.tabId, a.state])).toEqual([["run", "awaiting-answer"]]);
-  });
-
-  it("drops a marked routine run while its turn is working", () => {
-    const state = backendState({ projects: [group("/a", "alpha", [session("run", { routine, turnRunning: true })])] });
-    expect(buildAttentionEntries(state, { run: { atMs: 1, snippet: null } }, () => "working")).toEqual([]);
+    const waitingIds: Record<string, true> = {
+      "run-approval": true,
+      "run-plan": true,
+      "run-dialog": true,
+      coding: true,
+      "remote-plan": true,
+    };
+    const derive = (s: SessionSummary): string => (waitingIds[s.tabId] ? "awaiting-answer" : "ready");
+    const entries = buildAttentionEntries(
+      state,
+      { "run-approval": { atMs: 999, snippet: "leaked text" } },
+      derive,
+    );
+    expect(entries.map((a) => [a.entry.session.tabId, a.state, a.mark.snippet, a.entry.instanceId])).toEqual([
+      ["remote-plan", "awaiting-answer", null, "inst-fw"],
+      ["run-dialog", "awaiting-answer", null, null],
+      ["run-plan", "awaiting-answer", null, null],
+      ["run-approval", "awaiting-answer", null, null],
+    ]);
   });
 });
 

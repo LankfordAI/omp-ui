@@ -488,9 +488,11 @@ skipped while the same routine's previous run is still open.
 A routine run is an ordinary native session titled "{name} · YYYY-MM-DD
 HH:mm". Its Session HUD reads "Started by the routine {name}". It does not
 appear in any sidebar section. It surfaces in the
-**Attention stack** when it waits on an Approval card or another answer, and
-after it finishes it holds its unread mark there until you open it. The
-Routines view also shows a banner with **Review approval** while a run waits.
+**Attention stack** only while live and waiting on user interaction (an
+Approval card, a blocking dialog, or a pending plan review); finished runs
+never enter the Attention stack and are listed in the Routines view's **Run
+history**. The Routines view also shows a banner with **Review approval** while
+a run waits.
 
 On a routine run the Approval card offers **Deny** and **Allow once** only. A
 card nobody answers is denied automatically after 24 hours. Each answered card

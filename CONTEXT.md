@@ -187,10 +187,11 @@ ends, and a **Settled** session holds none. The stack hides entirely when
 empty, lists newest reply first with the row's state band and verb, and opens
 the session on click. The mark is renderer-local view state — never a count,
 never on the session record, never synced across renderers (issue #1037).
-A **Routine run** waiting on an Approval card (local or on a joined remote
-instance) joins the stack; opening its row opens the session to its card. A
-finished Routine run leaves the stack once it self-settles — its history lives
-in the Routines view's run history (#1304, #1305).
+A **Routine run** (local or on a joined remote instance) joins the stack only
+while live and waiting on user interaction (an Approval card, a blocking
+dialog, or a pending plan review); opening its row opens the session to that
+gate. A finished Routine run never enters the stack — its history lives in the
+Routines view's run history (#1304, #1305, #1465).
 An unsettled session whose timed snooze expired (`OwnedSessionRecord.reminderAtMs
 !== null`, local or on a joined remote instance, including dormant rows) also
 joins the stack as a **reminder** card; clicking resumes it in one click,

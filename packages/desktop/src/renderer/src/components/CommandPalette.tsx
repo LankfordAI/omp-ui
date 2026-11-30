@@ -6,6 +6,7 @@ import { fuzzyBest, highlightRuns } from "../lib/fuzzy";
 import { useCompactShell } from "../lib/responsive";
 import { formatHotkey } from "../lib/hotkeys";
 import { useActionHotkeys, useKeybindingOverrides } from "../lib/keybindings";
+import { isRoutineRun } from "../lib/sidebar-sessions";
 import { effectiveChord } from "@omp-ui/core/keybindings";
 import { canSettle, deriveSidebarSessionState, findOwner, findRecord, hasAnyRoutinesHost, isChatTab, sessionCwd, useStore, type SidebarSessionState } from "../store";
 import { parseTitleCard } from "@omp-ui/core/title-card";
@@ -153,7 +154,9 @@ export function CommandPalette() {
       // owner heads the palette. A marked mid-turn session has no card, so it
       // stays at working rank like its row does.
       const attention =
-        unread[s.tabId] !== undefined && (derived === "ready" || derived === "awaiting-answer");
+        !isRoutineRun(s) &&
+        unread[s.tabId] !== undefined &&
+        (derived === "ready" || derived === "awaiting-answer");
       const rank =
         attention || derived === "awaiting-answer" || derived === "stalled"
           ? 0
