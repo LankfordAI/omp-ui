@@ -259,7 +259,7 @@ describe("EditorPane", () => {
     await flush();
 
     const saveBtn = Array.from(el.querySelectorAll("button")).find(
-      (b) => b.getAttribute("title") === "Save file (Mod+S)",
+      (b) => b.getAttribute("data-tip") === "Save file (Mod+S)",
     );
     expect(saveBtn).toBeDefined();
     expect(saveBtn!.disabled).toBe(false);

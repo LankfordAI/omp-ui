@@ -479,7 +479,7 @@ export function Artifacts() {
                     void rename();
                   }
                 }}
-                className="w-full min-w-0 rounded border border-line bg-raised px-3 py-2 text-sm outline-none focus-visible:border-copper"
+                className="w-full min-w-0 rounded border border-line bg-raised px-3 py-2 text-sm outline-none focus-visible:border-ink-mid"
               />
             </label>
             {error && <p role="alert" className="text-sm text-rose">{error}</p>}

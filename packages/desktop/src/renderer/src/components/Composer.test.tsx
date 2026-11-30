@@ -202,7 +202,7 @@ function modeSegment(name: "build" | "plan"): HTMLButtonElement {
 
 /** The desktop options pill trigger (issue #939). */
 function optionsTrigger(): HTMLButtonElement {
-  return document.body.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"][title="prompt options"]')!;
+  return document.body.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"][data-tip="prompt options"]')!;
 }
 
 function openOptions(): void {
@@ -302,7 +302,7 @@ describe("compact Composer", () => {
     const byText = (text: string) => [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === text)!;
     expect(byText("Steer")).toBeDefined();
     expect(byText("Abort")).toBeDefined();
-    act(() => document.body.querySelector<HTMLButtonElement>('button[title="prompt options"]')!.click());
+    act(() => document.body.querySelector<HTMLButtonElement>('button[data-tip="prompt options"]')!.click());
     await act(async () => byText("Queue").click());
     expect(sendPrompt).toHaveBeenCalledWith(TAB, "running draft", "follow_up", [], [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
 
@@ -407,7 +407,7 @@ describe("compact Composer options ownership", () => {
   }
 
   function openDisplayedOptions(tabId = TAB): void {
-    const trigger = document.querySelector<HTMLButtonElement>(`[data-tab-id="${tabId}"] button[title="prompt options"]`)!;
+    const trigger = document.querySelector<HTMLButtonElement>(`[data-tab-id="${tabId}"] button[data-tip="prompt options"]`)!;
     act(() => trigger.click());
   }
 
@@ -814,20 +814,20 @@ describe("Composer fast mode row (issue #689)", () => {
     seedFast({ provider: "openai" });
     const button = fastSwitch();
     expect(button).not.toBeNull();
-    expect(button!.title).toBe("fast mode off · click to enable priority serving");
+    expect(button!.dataset.tip).toBe("fast mode off · click to enable priority serving");
     await act(async () => button!.click());
     expect(setFastMode).toHaveBeenCalledWith(TAB, true);
   });
 
   it("reads on for a quiet provider whose session has active tier state (arm 2)", () => {
     seedFast({ fastModeActive: true });
-    expect(fastSwitch()!.title).toBe("fast mode active — priority serving live · click to turn off");
+    expect(fastSwitch()!.dataset.tip).toBe("fast mode active — priority serving live · click to turn off");
   });
 
   it("states the declined pair beside the switch", () => {
     seedFast({ provider: "openai", fastModeEnabled: true, fastModeActive: false });
     const button = fastSwitch()!;
-    expect(button.title).toBe("fast mode enabled but the provider declined it · click to retry");
+    expect(button.dataset.tip).toBe("fast mode enabled but the provider declined it · click to retry");
     expect(button.parentElement!.textContent).toContain("on — provider declined");
   });
 
@@ -865,7 +865,7 @@ describe("Composer relaunch handoff", () => {
     const input = composerInput();
     const buttons = [...document.body.querySelectorAll<HTMLButtonElement>("button")];
     const model = document.body.querySelector<HTMLButtonElement>('button[title="model-x"]')!;
-    const advisor = buttons.find((button) => button.title.startsWith("advisor off"))!;
+    const advisor = buttons.find((button) => button.dataset.tip?.startsWith("advisor off"))!;
     const build = modeSegment("build");
     const plan = modeSegment("plan");
     const plus = plusTrigger();
@@ -909,7 +909,7 @@ describe("Composer advisor model palette", () => {
       },
     }));
     renderComposer();
-    act(() => document.body.querySelector<HTMLButtonElement>('button[title="prompt options"]')!.click());
+    act(() => document.body.querySelector<HTMLButtonElement>('button[data-tip="prompt options"]')!.click());
     const advisorButton = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.textContent?.trim() === "Advisor A",
     )!;
@@ -1013,7 +1013,7 @@ describe("Composer attachment picker", () => {
   it("exposes a compact, multi-image picker control with a 44px hit target", () => {
     seed("ready"); renderComposer();
     const input = imagePicker();
-    const button = document.body.querySelector<HTMLButtonElement>('button[title="attach files"]')!;
+    const button = document.body.querySelector<HTMLButtonElement>('button[data-tip="attach files"]')!;
     const click = vi.spyOn(input, "click");
 
     expect(input.accept).toBe("image/*,application/pdf,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov");
@@ -1380,9 +1380,9 @@ describe("Composer action row overflow", () => {
     expect(model.classList.contains("min-w-0")).toBe(true);
     expect(pill.parentElement!.classList.contains("shrink")).toBe(true);
 
-    const steer = document.querySelector<HTMLButtonElement>('button[title^="inject this"]')!;
+    const steer = document.querySelector<HTMLButtonElement>('button[data-tip^="Inject this"]')!;
     expect(steer.parentElement!.classList.contains("shrink-0")).toBe(true);
-    const stop = document.querySelector<HTMLButtonElement>('button[title^="stop the turn"]')!;
+    const stop = document.querySelector<HTMLButtonElement>('button[data-tip^="stop the turn"]')!;
     expect(stop.classList.contains("shrink-0")).toBe(true);
   });
 });
@@ -1784,7 +1784,7 @@ describe("Composer focus treatment", () => {
     // The compact shell's prompt-options control is the only action-row button
     // that survives the ready→running row swap with an empty draft — Send is
     // disabled without a draft and the running row replaces it.
-    const options = document.body.querySelector<HTMLButtonElement>('button[title="prompt options"]')!;
+    const options = document.body.querySelector<HTMLButtonElement>('button[data-tip="prompt options"]')!;
     act(() => options.focus());
     expect(document.activeElement).toBe(options);
     setStatus("running"); // unavailable stays false: no re-arm
@@ -1959,7 +1959,7 @@ describe("Composer BuildPlanControl", () => {
     expect(build.disabled).toBe(false);
     expect(plan.getAttribute("aria-pressed")).toBe("false");
     expect(plan.disabled).toBe(true);
-    expect(plan.title).toBe("plan mode unavailable: no active omp session");
+    expect(plan.dataset.tip).toBe("plan mode unavailable: no active omp session");
   });
 
   it("shows one canonical plan row in the palette and runs it", () => {
@@ -2014,7 +2014,7 @@ describe("Composer BuildPlanControl", () => {
     renderComposer();
     const plan = modeSegment("plan");
     expect(plan.disabled).toBe(true);
-    expect(plan.title).toBe("drop the current goal before entering plan mode");
+    expect(plan.dataset.tip).toBe("drop the current goal before entering plan mode");
     act(() => plan.click());
     expect(setPlanMode).not.toHaveBeenCalled();
   });
@@ -2568,9 +2568,9 @@ describe("Composer queue chip list (issue #714)", () => {
     expect(promoteButtons()).toHaveLength(1);
     expect(editButtons()).toHaveLength(2);
     expect(promoteButtons()[0]!.disabled).toBe(true);
-    expect(promoteButtons()[0]!.title).toContain("18.4.6");
+    expect(promoteButtons()[0]!.dataset.tip).toContain("18.4.6");
     expect(editButtons()[0]!.disabled).toBe(true);
-    expect(editButtons()[0]!.title).toContain("18.6.3");
+    expect(editButtons()[0]!.dataset.tip).toContain("18.6.3");
   });
 
   it("gates edit at 18.6.3: every row edits, and the follow-up sends its raw text", async () => {
@@ -2593,7 +2593,7 @@ describe("Composer queue chip list (issue #714)", () => {
     expect(promoteButtons()[0]!.disabled).toBe(false);
     expect(editButtons()).toHaveLength(2);
     expect(editButtons().every((b) => b.disabled)).toBe(true);
-    expect(editButtons()[0]!.title).toContain("18.6.3");
+    expect(editButtons()[0]!.dataset.tip).toContain("18.6.3");
   });
 
   it("keeps the plain chip when the runtime reports no queue text", () => {
@@ -3045,7 +3045,7 @@ describe("worktree conversion through the branch chip (issue #227)", () => {
     document.body.append(host);
     root = createRoot(host);
     act(() => root!.render(<RpcTab tabId={TAB} active />));
-    act(() => document.querySelector<HTMLButtonElement>('button[title="prompt options"]')!.click());
+    act(() => document.querySelector<HTMLButtonElement>('button[data-tip="prompt options"]')!.click());
     const sheet = document.querySelector<HTMLElement>('[data-overlay-root] [role="dialog"][aria-label="prompt options"]')!;
     act(() => sheet.querySelector<HTMLButtonElement>('section[aria-label="workspace"] button[aria-expanded]')!.click());
     await flush();
@@ -3753,10 +3753,10 @@ describe("Composer machine chip (issue #936)", () => {
     renderUnprompted();
     act(() => machineChip()!.click());
     const rows = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitemradio"]')];
-    expect(rows.map((row) => row.children[0]!.textContent)).toEqual(["This computer", "box-a", "box-b"]);
+    expect(rows.map((row) => row.querySelector(".font-mono")!.textContent)).toEqual(["This computer", "box-a", "box-b"]);
     expect(rows.map((row) => row.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
     expect(rows.map((row) => row.disabled)).toEqual([false, false, true]);
-    expect(rows[2]!.title).toBe("Not connected");
+    expect(rows[2]!.getAttribute("data-tip")).toBe("Not connected");
   });
 });
 
@@ -3794,7 +3794,7 @@ describe("Composer + menu (issue #939)", () => {
     openPlus();
     for (const label of ["commands", "shell command"]) {
       expect(row(label).disabled).toBe(true);
-      expect(row(label).title).toBe("starts a new draft — clear the current draft first");
+      expect(row(label).dataset.tip).toBe("starts a new draft — clear the current draft first");
     }
     expect(row("mention a file").disabled).toBe(false);
   });
@@ -4186,8 +4186,8 @@ describe("Composer artifact references", () => {
     const chip = document.body.querySelector('[aria-label="' + `Refresh request: ${REFRESH.title}` + '"]')!;
     expect(chip.textContent).toContain(REFRESH.title);
     expect(chip.textContent).not.toContain(REFRESH.refreshRequestId);
-    expect(chip.getAttribute("title")).toContain(REFRESH.refreshRequestId);
-    expect(chip.getAttribute("title")).toContain(REFRESH.datasetIds.join(", "));
+    expect(chip.getAttribute("data-tip")).toContain(REFRESH.refreshRequestId);
+    expect(chip.getAttribute("data-tip")).toContain(REFRESH.datasetIds.join(", "));
     expect(sendPrompt).not.toHaveBeenCalled();
     const remove = document.body.querySelector<HTMLButtonElement>('button[aria-label="' + `Remove refresh request for ${REFRESH.title}` + '"]')!;
     act(() => remove.click());
@@ -4462,7 +4462,7 @@ describe("Composer skip & send with a multi-question ask (issue #1234)", () => {
     const pill = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
       (candidate) => candidate.textContent?.trim() === "skip & send",
     )!;
-    expect(pill.title).toContain("settle the questions above unanswered");
+    expect(pill.dataset.tip).toContain("settle the questions above unanswered");
   });
 
   it("leaves the keyboard to the form when the tab mounts over a waiting ask", () => {
@@ -4669,7 +4669,7 @@ describe("Composer next-message prediction ghost (issue #1239)", () => {
       (element) => element.textContent?.trim() === "next message",
     );
     expect(chip).toBeDefined();
-    expect(chip!.title).toContain("one extra model request");
+    expect(chip!.dataset.tip).toContain("one extra model request");
   });
 
   it("Tab inserts the prediction into the draft and never sends it", async () => {

@@ -765,7 +765,7 @@ describe("Chip truncate", () => {
     const chip = document.querySelector("#root > span")!;
     expect(chip.className).toContain("shrink-0");
     expect(chip.querySelector("span")).toBeNull();
-    expect(chip.getAttribute("title")).toBe("t");
+    expect(chip.getAttribute("data-tip")).toBe("t");
   });
 
   it("caps at the container and ellipsizes when truncate", async () => {
@@ -776,7 +776,7 @@ describe("Chip truncate", () => {
     expect(chip.className).toContain("max-w-full");
     expect(chip.className).not.toContain("shrink-0");
     expect(chip.querySelector("span.truncate")?.textContent).toBe(token);
-    expect(chip.getAttribute("title")).toBe(token);
+    expect(chip.getAttribute("data-tip")).toBe(token);
   });
 });
 

@@ -258,7 +258,7 @@ function ArtifactActions({
       <span className="text-xs text-ink-dim">{publishable.status === "kept" ? "Kept" : publishable.candidate ? "Draft candidate" : "Draft"}</span>
       {titling && publishable.status === "draft"
         ? <>
-          <label className="flex items-center gap-1"><span className="sr-only">Artifact title</span><input autoFocus type="text" maxLength={ARTIFACT_LIMITS.titleChars} value={keepTitle} onChange={(event) => setKeepTitle(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); setTitling(false); void keep(false); } if (event.key === "Escape") { event.preventDefault(); setTitling(false); } }} className="w-48 min-w-0 rounded border border-line bg-raised px-2 py-0.5 text-xs outline-none focus-visible:border-copper" aria-label="Artifact title" /></label>
+          <label className="flex items-center gap-1"><span className="sr-only">Artifact title</span><input autoFocus type="text" maxLength={ARTIFACT_LIMITS.titleChars} value={keepTitle} onChange={(event) => setKeepTitle(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); setTitling(false); void keep(false); } if (event.key === "Escape") { event.preventDefault(); setTitling(false); } }} className="w-48 min-w-0 rounded border border-line bg-raised px-2 py-0.5 text-xs outline-none focus-visible:border-ink-mid" aria-label="Artifact title" /></label>
           <Button disabled={busy} onClick={() => { setTitling(false); void keep(false); }}>Confirm</Button>
           <Button disabled={busy} onClick={() => setTitling(false)}>Cancel</Button>
         </>
@@ -289,7 +289,7 @@ function ArtifactActions({
         <div className="flex flex-wrap items-center gap-1.5">
           {titling ? (
             <>
-              <label className="flex items-center gap-1"><span className="sr-only">Artifact title</span><input autoFocus type="text" maxLength={ARTIFACT_LIMITS.titleChars} value={keepTitle} onChange={(event) => setKeepTitle(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); setTitling(false); void keep(false); } if (event.key === "Escape") { event.preventDefault(); setTitling(false); } }} className="w-48 min-w-0 rounded border border-line bg-surface px-2 py-0.5 text-xs text-ink outline-none focus-visible:border-copper" aria-label="Artifact title" /></label>
+              <label className="flex items-center gap-1"><span className="sr-only">Artifact title</span><input autoFocus type="text" maxLength={ARTIFACT_LIMITS.titleChars} value={keepTitle} onChange={(event) => setKeepTitle(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); setTitling(false); void keep(false); } if (event.key === "Escape") { event.preventDefault(); setTitling(false); } }} className="w-48 min-w-0 rounded border border-line bg-surface px-2 py-0.5 text-xs text-ink outline-none focus-visible:border-ink-mid" aria-label="Artifact title" /></label>
               <Button size="xs" variant="solid" disabled={busy} onClick={() => { setTitling(false); void keep(false); }}>Confirm</Button>
               <Button size="xs" variant="ghost" disabled={busy} onClick={() => setTitling(false)}>Cancel</Button>
             </>

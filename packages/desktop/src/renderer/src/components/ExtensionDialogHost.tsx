@@ -769,7 +769,7 @@ export function ExtensionDialogHost({
                             answerExtension(tabId, current, { value: inputValue });
                           }
                         }}
-                        className="mb-3 w-full resize-y rounded-md border border-line bg-void px-2 py-1.5 text-sm text-ink outline-none focus:border-signal-dim"
+                        className="mb-3 w-full resize-y rounded-md border border-line bg-void px-2 py-1.5 text-sm text-ink outline-none focus:border-ink-mid"
                       />
                     ) : (
                       <input
@@ -785,7 +785,7 @@ export function ExtensionDialogHost({
                             cancel();
                           }
                         }}
-                        className="mb-3 w-full rounded-md border border-line bg-void px-2 py-1.5 text-sm text-ink outline-none focus:border-signal-dim"
+                        className="mb-3 w-full rounded-md border border-line bg-void px-2 py-1.5 text-sm text-ink outline-none focus:border-ink-mid"
                       />
                     )}
                     <div className="flex justify-end gap-2">

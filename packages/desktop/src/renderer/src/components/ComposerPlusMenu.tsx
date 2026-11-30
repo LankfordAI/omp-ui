@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useKeybindingLabel } from "../lib/keybindings";
 import { useDismissal } from "../lib/use-dismissal";
 import { useStore } from "../store";
-import { MenuRow } from "./MenuRow";
-import { ICON_STROKE, IconMic, IconPlus } from "./ui";
+import { ICON_STROKE, IconMic, IconPlus, Menu, MenuItem, MenuSeparator, tipProps } from "./ui";
 
 /**
  * The desktop composer footer's `+` menu (issue #939): attachments, the one
@@ -78,7 +77,7 @@ export function ComposerPlusMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="attach, voice, and commands"
-        title="attach, voice, and commands"
+        {...tipProps("attach, voice, and commands")}
         disabled={disabled}
         onClick={() => setOpen((o) => !o)}
         // Round-5 judge, Iconography 2: the strip's four controls share one
@@ -88,78 +87,54 @@ export function ComposerPlusMenu({
         <IconPlus />
       </button>
       {open && (
-        <PlusMenuPanel>
-          <MenuRow
-            glyph={<IconPaperclip />}
-            label="attach files"
-            hint="images · pdf"
-            onClick={run(onAttach)}
-          />
+        <Menu
+          label="attach, voice, and commands"
+          className="animate-pop-up origin-bottom-left edge-lit absolute bottom-full left-0 z-20 mb-1 flex w-60 flex-col rounded-md border border-line-strong bg-overlay p-1"
+        >
+          <MenuItem glyph={<IconPaperclip />} hint="images · pdf" onSelect={run(onAttach)}>
+            attach files
+          </MenuItem>
           {voiceRow === "dictate" && (
-            <MenuRow
-              glyph={<IconMic />}
-              label="dictate"
-              hint={`hold ${holdLabel}`}
-              disabled={dictateDisabled}
-              onClick={run(onDictate)}
-            />
+            <MenuItem glyph={<IconMic />} hint={`hold ${holdLabel}`} disabled={dictateDisabled} onSelect={run(onDictate)}>
+              dictate
+            </MenuItem>
           )}
           {voiceRow === "live" && (
-            <MenuRow
+            <MenuItem
               glyph={<IconMic />}
-              label={liveOn ? "stop live voice" : "start live voice"}
               disabled={disabled || (!liveOn && liveStartBlocked)}
-              onClick={run(() => void (liveOn ? stopLiveVoice(tabId) : startLiveVoice(tabId)))}
-            />
+              onSelect={run(() => void (liveOn ? stopLiveVoice(tabId) : startLiveVoice(tabId)))}
+            >
+              {liveOn ? "stop live voice" : "start live voice"}
+            </MenuItem>
           )}
-          <div className="my-1 border-t border-line" />
-          <MenuRow
+          <MenuSeparator />
+          <MenuItem
             glyph={<TriggerGlyph>/</TriggerGlyph>}
-            label="commands"
             disabled={!draftEmpty}
             title={draftEmpty ? undefined : "starts a new draft — clear the current draft first"}
-            onClick={run(() => onInsert("/"))}
-          />
-          <MenuRow
-            glyph={<TriggerGlyph>@</TriggerGlyph>}
-            label="mention a file"
-            onClick={run(() => onInsert("@"))}
-          />
-          <MenuRow
+            onSelect={run(() => onInsert("/"))}
+          >
+            commands
+          </MenuItem>
+          <MenuItem glyph={<TriggerGlyph>@</TriggerGlyph>} onSelect={run(() => onInsert("@"))}>
+            mention a file
+          </MenuItem>
+          <MenuItem
             glyph={<TriggerGlyph>!</TriggerGlyph>}
-            label="shell command"
             disabled={!draftEmpty}
             title={draftEmpty ? undefined : "starts a new draft — clear the current draft first"}
-            onClick={run(() => onInsert("!"))}
-          />
-          <div className="my-1 border-t border-line" />
-          <MenuRow
-            glyph={<IconStash />}
-            label={stash === "pick" ? "stashed drafts" : "stash draft"}
-            hint={stashLabel}
-            onClick={run(onStash)}
-          />
-        </PlusMenuPanel>
+            onSelect={run(() => onInsert("!"))}
+          >
+            shell command
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem glyph={<IconStash />} hint={stashLabel} onSelect={run(onStash)}>
+            {stash === "pick" ? "stashed drafts" : "stash draft"}
+          </MenuItem>
+        </Menu>
       )}
     </span>
-  );
-}
-
-/** The menu surface; focuses its first enabled row once, on mount. */
-function PlusMenuPanel({ children }: { children: ReactNode }) {
-  const menuRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    menuRef.current?.querySelector<HTMLElement>("[role='menuitem']:not(:disabled)")?.focus();
-  }, []);
-  return (
-    <div
-      ref={menuRef}
-      role="menu"
-      aria-label="attach, voice, and commands"
-      className="animate-pop-up origin-bottom-left edge-lit absolute bottom-full left-0 z-20 mb-1 flex w-56 flex-col rounded-md border border-line-strong bg-overlay p-1"
-    >
-      {children}
-    </div>
   );
 }
 

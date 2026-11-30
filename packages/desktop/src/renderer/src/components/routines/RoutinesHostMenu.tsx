@@ -6,7 +6,7 @@ import { cn } from "../../lib/cn";
 import { isRoutineRun } from "../../lib/sidebar-sessions";
 import { useDismissal } from "../../lib/use-dismissal";
 import { useStore } from "../../store";
-import { Chevron, Dot, ICON_STROKE, Label, Panel, type Tone } from "../ui";
+import { Chevron, Dot, ICON_STROKE, Label, Menu, MenuItem, Panel, type Tone } from "../ui";
 
 function waitingApprovalCount(
   projects: readonly ProjectGroup[] | undefined,
@@ -161,25 +161,6 @@ export function RoutinesHostMenu({ className }: { className?: string }) {
     setOpen(true);
   };
 
-  const handleMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? [])];
-    if (items.length === 0) return;
-    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      items[(currentIndex + 1 + items.length) % items.length]?.focus();
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      items[(currentIndex - 1 + items.length) % items.length]?.focus();
-    } else if (e.key === "Home") {
-      e.preventDefault();
-      items[0]?.focus();
-    } else if (e.key === "End") {
-      e.preventDefault();
-      items[items.length - 1]?.focus();
-    }
-  };
-
   const pickHost = (id: string | null) => {
     requestSelectRoutinesHost(id);
     setOpen(false);
@@ -227,12 +208,10 @@ export function RoutinesHostMenu({ className }: { className?: string }) {
       {open &&
         pos !== null &&
         createPortal(
-          <div
+          <Menu
             ref={menuRef}
-            role="menu"
-            aria-label="Routines host"
+            label="Routines host"
             data-routines-host-menu
-            onKeyDown={handleMenuKeyDown}
             className="fixed z-50"
             style={{
               left: Math.max(8, Math.min(pos.left, Math.max(8, window.innerWidth - 280))),
@@ -243,16 +222,12 @@ export function RoutinesHostMenu({ className }: { className?: string }) {
               <div className="px-2 pt-1 pb-1.5">
                 <Label>Routines host</Label>
               </div>
-              <button
-                type="button"
+              <MenuItem
                 role="menuitemradio"
                 aria-checked={routinesInstanceId === null}
                 data-routines-host-option="local"
-                onClick={() => pickHost(null)}
-                className={cn(
-                  "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-hover focus:bg-hover focus:outline-none",
-                  routinesInstanceId === null && "bg-raised/85",
-                )}
+                onSelect={() => pickHost(null)}
+                className={cn(routinesInstanceId === null && "bg-raised/85")}
               >
                 <Dot tone={hostDotTone(localEnabled, "local", null)} className="mt-0.5 self-start" />
                 <span className="min-w-0 flex-1">
@@ -280,7 +255,7 @@ export function RoutinesHostMenu({ className }: { className?: string }) {
                     </svg>
                   )}
                 </span>
-              </button>
+              </MenuItem>
               <div role="separator" className="my-1 h-px bg-line-soft" />
               <div className="max-h-64 space-y-0.5 overflow-y-auto">
                 {remotes.map((instance) => {
@@ -290,17 +265,13 @@ export function RoutinesHostMenu({ className }: { className?: string }) {
                   const badge = remoteBadge(instance, snapshot, loadError, waiting);
                   const selected = routinesInstanceId === instance.id;
                   return (
-                    <button
+                    <MenuItem
                       key={instance.id}
-                      type="button"
                       role="menuitemradio"
                       aria-checked={selected}
                       data-routines-host-option={instance.id}
-                      onClick={() => pickHost(instance.id)}
-                      className={cn(
-                        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-hover focus:bg-hover focus:outline-none",
-                        selected && "bg-raised/85",
-                      )}
+                      onSelect={() => pickHost(instance.id)}
+                      className={cn(selected && "bg-raised/85")}
                     >
                       <Dot
                         tone={hostDotTone(instance.routinesEnabled === true, instance.status, loadError)}
@@ -331,12 +302,12 @@ export function RoutinesHostMenu({ className }: { className?: string }) {
                           </svg>
                         )}
                       </span>
-                    </button>
+                    </MenuItem>
                   );
                 })}
               </div>
             </Panel>
-          </div>,
+          </Menu>,
           document.body,
         )}
     </span>

@@ -1761,7 +1761,7 @@ export const Composer = memo(function Composer({
         <div
           className={cn(
             "relative rounded-md border border-line transition-colors",
-            "focus-within:border-line-strong",
+            "focus-within:border-ink-mid",
             compact
               ? "bg-raised"
               // A floating frosted card (round-4 owner directive, restoring

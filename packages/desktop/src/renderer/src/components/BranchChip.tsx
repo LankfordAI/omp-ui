@@ -6,7 +6,7 @@ import { projectKey } from "../lib/project-key";
 import type { GitResolutionTrigger } from "../lib/git-resolution-prompt";
 import { useDismissal } from "../lib/use-dismissal";
 import { checkoutOccupant, findWorktreeHolderSession, occupantActivityPhrase, useStore } from "../store";
-import { Button, ICON_STROKE } from "./ui";
+import { Button, ICON_STROKE, tipProps } from "./ui";
 import {
   baseBranchSegment,
   mintBranchName,
@@ -622,14 +622,14 @@ export function BranchChip({
         type="button"
         data-pill-segment={triggerVariant === "strip" ? "branch" : undefined}
         aria-expanded={menuOpen}
-        title={
+        {...tipProps(
           workspace?.mode === "worktree"
             ? `worktree — the first prompt cuts ${workspace.branch} from ${baseBranchSegment(workspace.baseBranch, workspace.baseRef, current) ??
                   "current HEAD"}`
             : behindReading === null
               ? `branch — ${current ?? "detached HEAD"} (click to switch)`
-              : `branch — ${current ?? "detached HEAD"} · ${behindReading} (click to switch)`
-        }
+              : `branch — ${current ?? "detached HEAD"} · ${behindReading} (click to switch)`,
+        )}
         onClick={toggleMenu}
         className={cn(
           triggerVariant === "strip"
@@ -840,7 +840,7 @@ export function BranchChip({
                     void attempt(name.trim(), true);
                   }
                 }}
-                className="mx-1 mb-1 rounded border border-line bg-void px-1.5 py-1 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
+                className="mx-1 mb-1 rounded border border-line bg-void px-1.5 py-1 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
               />
               <span className="px-1.5 pb-1 text-xs text-ink-faint">
                 {createStartPoint !== null
@@ -1069,7 +1069,7 @@ export function BranchChip({
                     }
                   }
                 }}
-                className="mx-1 mb-1 rounded border border-line bg-void px-1.5 py-1 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
+                className="mx-1 mb-1 rounded border border-line bg-void px-1.5 py-1 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
               />
               <div className="flex max-h-64 flex-col overflow-y-auto">
                 {filtered.map((branch) => {

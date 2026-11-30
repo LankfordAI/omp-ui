@@ -146,7 +146,7 @@ function panel(): Element | null {
   return document.querySelector('[role="menu"]');
 }
 
-/** The card's MenuRow buttons; labels are the second span (glyph first). */
+/** The card's MenuItem buttons; labels are the second span (glyph first). */
 function rowLabels(): string[] {
   return [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')].map(
     (b) => b.children[1]?.textContent ?? "",
@@ -269,7 +269,7 @@ describe("CornerTools (issue #1021)", () => {
     expect(row).toBeDefined();
     expect(row!.disabled).toBe(true);
     // remotevscode.reason.sshClosed with {at} interpolated from the address.
-    expect(row!.title).toBe("SSH port 22 did not answer on box-a");
+    expect(row!.dataset.tip).toBe("SSH port 22 did not answer on box-a");
   });
 
   it("stays hidden in the compact shell", () => {
@@ -320,7 +320,7 @@ describe("CornerTools (issue #1021)", () => {
     expect(rowLabels().filter((label) => label.startsWith("Open in"))).toEqual(["Open in VS Code"]);
     expect(rowLabels()).toEqual(["New session", "Open in VS Code", "Project settings…"]);
     expect(backendMock.getProjectOpenAvailability).not.toHaveBeenCalled();
-    // Ready target: enabled row whose hint is the Remote-SSH sub (MenuRow puts
+    // Ready target: enabled row whose hint is the Remote-SSH sub (MenuItem puts
     // `hint` in a trailing font-mono span; title stays empty when reason is null).
     const row = rowByLabel("Open in VS Code");
     expect(row).toBeDefined();

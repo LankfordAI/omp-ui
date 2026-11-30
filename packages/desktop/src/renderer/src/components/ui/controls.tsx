@@ -5,6 +5,7 @@ import { copyFallback } from "../../lib/clipboard";
 import { PANEL_KEYBOARD_STEP } from "../../lib/panel-layout";
 import { CheckIcon, Chevron, IconClose } from "./icons";
 import { TONE_BORDER_FULL, TONE_BORDER_FULL_HOVER, TONE_BORDER_OUTLINE_HOVER, TONE_BORDER_RAISED, TONE_CAPSULE, TONE_CHIP, TONE_TEXT, type Tone } from "./tone";
+import { tipProps } from "./tooltip";
 
 /* ------------------------------------------------------------------ Button */
 
@@ -19,6 +20,7 @@ export function Button({
   selected,
   disabled,
   title,
+  keys,
   "aria-label": ariaLabel,
   type = "button",
   className,
@@ -34,6 +36,8 @@ export function Button({
   selected?: boolean;
   disabled?: boolean;
   title?: string;
+  /** A formatted shortcut chord shown as a keycap in the tooltip. */
+  keys?: string;
   "aria-label"?: string;
   type?: "button" | "submit";
   className?: string;
@@ -65,7 +69,7 @@ export function Button({
   return (
     <button
       type={type}
-      title={title}
+      {...tipProps(title, keys)}
       disabled={disabled}
       aria-pressed={selected}
       aria-label={ariaLabel}
@@ -99,6 +103,7 @@ export function IconButton({
   children,
   onClick,
   label,
+  keys,
   tone = "neutral",
   disabled,
   pressed,
@@ -107,6 +112,8 @@ export function IconButton({
   children: ReactNode;
   onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
   label: string;
+  /** A formatted shortcut chord shown as a keycap in the tooltip. */
+  keys?: string;
   tone?: Tone;
   disabled?: boolean;
   /** A toggle's state: sets `aria-pressed` and the raised face while on. */
@@ -118,7 +125,7 @@ export function IconButton({
       type="button"
       aria-label={label}
       aria-pressed={pressed}
-      title={label}
+      {...tipProps(label, keys)}
       disabled={disabled}
       onClick={onClick}
       className={cn(
@@ -191,8 +198,9 @@ export function ResizeHandle({
       aria-valuemax={max}
       aria-valuenow={Math.round(value)}
       tabIndex={0}
+      data-focus-ring="none"
       className={cn(
-        "group absolute inset-y-0 z-20 w-3 touch-none cursor-col-resize focus-visible:outline-none",
+        "group absolute inset-y-0 z-20 w-3 touch-none cursor-col-resize",
         edge === "right" ? "-right-1.5" : "-left-1.5",
       )}
       onPointerDown={(event) => {
@@ -241,7 +249,7 @@ export function ResizeHandle({
       <span
         aria-hidden
         className={cn(
-          "pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-line-strong opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100",
+          "pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-ink-mid opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:w-0.5 group-focus-visible:opacity-100",
           dragging && "opacity-100",
         )}
       />
@@ -365,7 +373,7 @@ export function Chip({
 }) {
   return (
     <span
-      title={title}
+      {...tipProps(title)}
       aria-label={ariaLabel}
       style={style}
       className={cn(
@@ -379,6 +387,11 @@ export function Chip({
       {truncate ? <span className="min-w-0 truncate">{children}</span> : children}
     </span>
   );
+}
+
+/** A keycap: the one key-hint idiom. */
+export function Kbd({ children }: { children: ReactNode }) {
+  return <Chip mono>{children}</Chip>;
 }
 
 const CAPSULE_FRAME = "inline-flex h-6 min-w-0 shrink-0 items-stretch divide-x rounded-md border";
@@ -403,7 +416,7 @@ export function Capsule({
 }) {
   return (
     <span
-      title={title}
+      {...tipProps(title)}
       className={cn(
         CAPSULE_FRAME,
         TONE_CAPSULE[tone],
@@ -484,7 +497,7 @@ export function ChoiceCapsule<T extends string | number>({
               buttons.current[index] = button;
             }}
             type="button"
-            title={option.title}
+            {...tipProps(option.title)}
             disabled={disabled || option.disabled}
             aria-pressed={selected}
             tabIndex={selected && !disabled && option.disabled !== true ? 0 : -1}
@@ -593,7 +606,7 @@ export function Switch({
       role="switch"
       aria-checked={on}
       aria-label={label}
-      title={title ?? label}
+      {...tipProps(title ?? label)}
       disabled={disabled}
       onClick={() => onChange(!on)}
       className={cn(

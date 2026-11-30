@@ -1345,7 +1345,7 @@ describe("RoutineEditor Plan-mode artifact guard (#1361)", () => {
 
     expect(modeButtons().build.getAttribute("aria-pressed")).toBe("true");
     expect(modeButtons().plan.disabled).toBe(true);
-    expect(modeButtons().plan.title).toContain("Build mode");
+    expect(modeButtons().plan.dataset.tip).toContain("Build mode");
 
     await act(async () => {
       selectSetter.call(select, "");
@@ -1677,7 +1677,7 @@ describe("RoutineEditor dirty-state guards, Save & Run now, and Card 2 label (#1
     const nameInput = document.querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
     setInputValue(nameInput, "   ");
     expect(buttonNamed("Run now").disabled).toBe(true);
-    expect(buttonNamed("Run now").title).toContain("Save changes first");
+    expect(buttonNamed("Run now").dataset.tip).toContain("Save changes first");
     expect(buttonNamed("Save & Run now").disabled).toBe(true);
 
     // Make valid dirty edit -> Save fails -> runRoutineNow not called, draft stays dirty.

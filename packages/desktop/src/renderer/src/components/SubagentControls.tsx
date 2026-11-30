@@ -182,7 +182,7 @@ export function SubagentControls({
                   sendSteer();
                 }
               }}
-              className="w-full resize-none rounded-md border border-line bg-transparent px-1.5 py-1 text-xs text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
+              className="w-full resize-none rounded-md border border-line bg-transparent px-1.5 py-1 text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
             />
             <div className="mt-1 flex justify-end">
               <button

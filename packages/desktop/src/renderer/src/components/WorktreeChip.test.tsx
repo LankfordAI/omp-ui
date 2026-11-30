@@ -154,7 +154,7 @@ describe("WorktreeChip (issue #260)", () => {
     render();
     const button = trigger();
     expect(button.textContent).toContain("⎇ omp/feature");
-    expect(button.title).toBe(worktree.path);
+    expect(button.dataset.tip).toBe(worktree.path);
     expect(button.getAttribute("aria-expanded")).toBe("false");
     expect(menu()).toBeNull();
   });
@@ -307,7 +307,7 @@ describe("WorktreeChip (issue #260)", () => {
     render({}, false, remoteTabId);
 
     expect(trigger().textContent).toContain("⎇ omp/feature");
-    expect(trigger().title).toBe(worktree.path);
+    expect(trigger().dataset.tip).toBe(worktree.path);
     await openPopover();
 
     const popover = menu()!;

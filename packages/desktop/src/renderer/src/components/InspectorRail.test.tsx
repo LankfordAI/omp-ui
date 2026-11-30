@@ -783,7 +783,7 @@ describe("desktop InspectorRail", () => {
       renderRail();
       openPane("plans");
       const dismiss = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-        (b) => b.title === "Decline this plan — the agent's turn ends without executing or revising it; the file stays on disk",
+        (b) => b.dataset.tip === "Decline this plan — the agent's turn ends without executing or revising it; the file stays on disk",
       );
       expect(dismiss).toBeDefined();
 
@@ -1128,7 +1128,7 @@ describe("desktop InspectorRail", () => {
       (el) => el.textContent === "since main",
     );
     expect(chip).toBeDefined();
-    expect(chip!.title).toBe(MERGE_BASE);
+    expect(chip!.dataset.tip).toBe(MERGE_BASE);
   });
 
   it("labels an auto-resolved default base in a plain checkout (issue #711)", async () => {
@@ -1147,7 +1147,7 @@ describe("desktop InspectorRail", () => {
       (el) => el.textContent === "since main",
     );
     expect(chip).toBeDefined();
-    expect(chip!.title).toBe(MERGE_BASE);
+    expect(chip!.dataset.tip).toBe(MERGE_BASE);
   });
 
   it("names the auto-resolved base in the clean-state hint (issue #711)", async () => {
@@ -1552,7 +1552,7 @@ describe("Jobs pane (issue #835)", () => {
     renderRail();
     openPane("jobs");
     expect(killButtons()).toHaveLength(1);
-    expect(killButtons()[0]!.title).toBe("cancel background job Probe0");
+    expect(killButtons()[0]!.dataset.tip).toBe("cancel background job Probe0");
   });
 
   it("a nested row with canCancelNested offers Kill that rides the bridge", async () => {
@@ -1560,7 +1560,7 @@ describe("Jobs pane (issue #835)", () => {
     renderRail();
     openPane("jobs");
     expect(killButtons()).toHaveLength(2);
-    const nested = killButtons().find((b) => b.title === "cancel background job bg_7")!;
+    const nested = killButtons().find((b) => b.dataset.tip === "cancel background job bg_7")!;
     await act(async () => nested.click());
     const frames = killFrames();
     expect(frames).toHaveLength(1);

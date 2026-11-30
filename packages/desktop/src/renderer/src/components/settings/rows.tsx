@@ -14,7 +14,7 @@ import { Chip, Switch } from "../ui";
 
 export const FIELD =
   "h-7 min-w-0 rounded-md border border-line bg-raised px-2 text-sm text-ink " +
-  "transition-colors duration-150 focus:border-line-strong focus:outline-none " +
+  "transition-colors duration-150 focus:border-ink-mid " +
   "disabled:pointer-events-none disabled:opacity-35";
 
 export function Row({

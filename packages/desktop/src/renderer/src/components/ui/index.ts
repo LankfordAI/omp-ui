@@ -33,5 +33,7 @@ export {
   StarIcon,
 } from "./icons";
 export * from "./indicators";
+export * from "./menu";
 export * from "./overlays";
+export * from "./tooltip";
 export type { Tone } from "./tone";

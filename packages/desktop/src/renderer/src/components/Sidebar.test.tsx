@@ -851,7 +851,7 @@ describe("Sidebar plan handoffs (issue #238)", () => {
     const child = row("Implement dark mode");
     const implChip = chip(child, "impl");
     expect(implChip).toBeDefined();
-    expect(implChip!.title).toBe("Implements “Ship dark mode” from Plan dark mode");
+    expect(implChip!.dataset.tip).toBe("Implements “Ship dark mode” from Plan dark mode");
     expect(child.textContent).not.toContain("source unavailable");
     expect(child.title).toBe(
       "Implement dark mode — Implements “Ship dark mode” from Plan dark mode",
@@ -1292,6 +1292,31 @@ describe("Sidebar Working and Snoozed sections (issue #935)", () => {
 
     act(() => sectionToggle("Snoozed")!.click());
     expect(document.body.textContent).toMatch(/snoozed until \w+ \d\d:\d\d/);
+  });
+
+  it("drives the session row menu and its Snooze submenu from the keyboard", () => {
+    useStore.setState({ state: stateWith([sess("parked")]) });
+    renderSidebar();
+    openContextMenu(rowButton("parked")!);
+    const press = (key: string) =>
+      act(() => void document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
+    const rows = openMenuItems();
+    expect(document.activeElement).toBe(rows[0]);
+    press("ArrowDown");
+    expect(document.activeElement).toBe(rows[1]);
+
+    const snooze = rows.find((b) => b.textContent?.startsWith("Snooze"))!;
+    act(() => snooze.focus());
+    press("ArrowRight");
+    const submenu = document.body.querySelector('[role="menu"][aria-label="Snooze duration"]');
+    expect(submenu).not.toBeNull();
+    expect(document.activeElement?.textContent).toMatch(/^In 1 hour/);
+    expect(submenu!.contains(document.activeElement)).toBe(true);
+
+    press("ArrowLeft");
+    expect(document.body.querySelector('[aria-label="Snooze duration"]')).toBeNull();
+    expect(document.activeElement).toBe(snooze);
+    expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
   });
 
   it("persists the Snoozed collapse choice to its own localStorage key", () => {
@@ -1992,7 +2017,7 @@ describe("Sidebar footer (Variant A — Equal Flex Tiles, #1316)", () => {
       "Fleet",
     ]);
     for (const btn of buttons) {
-      expect(btn.getAttribute("title")).toBe(btn.getAttribute("aria-label"));
+      expect(btn.getAttribute("data-tip")).toBe(btn.getAttribute("aria-label"));
       expect(btn.textContent).toBe("");
       expect(btn.querySelector("svg")).not.toBeNull();
       expect(btn.className.split(/\s+/)).toContain("flex-1");

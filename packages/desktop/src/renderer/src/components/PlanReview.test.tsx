@@ -1230,7 +1230,7 @@ describe("PlanReview refine attachment picker (issue #65)", () => {
   it("offers a paperclip that opens a multi-image picker", () => {
     render();
     const input = imagePicker();
-    const button = document.body.querySelector<HTMLButtonElement>('button[title="attach files"]')!;
+    const button = document.body.querySelector<HTMLButtonElement>('button[data-tip="attach files"]')!;
     const click = vi.spyOn(input, "click");
 
     expect(button).not.toBeNull();
@@ -1432,7 +1432,7 @@ describe("PlanReview council review", () => {
     seedCouncil({ enabled: true, status: AVAILABLE, bridge: true });
     render();
     await act(async () => {});
-    expect(councilButton()?.title).toContain("2-model council");
+    expect(councilButton()?.dataset.tip).toContain("2-model council");
     expect(backendMock.getSessionCouncilStatus).toHaveBeenCalledWith(TAB);
   });
 
@@ -1564,7 +1564,7 @@ describe("PlanReview model + orchestrate staging (issues #95, #96)", () => {
       'button[role="switch"][aria-label="workflowz the implementation"]',
     )!;
     expect(workflowSwitch.disabled).toBe(true);
-    expect(workflowSwitch.getAttribute("title")).toBe(
+    expect(workflowSwitch.getAttribute("data-tip")).toBe(
       "Off in omp's magicKeywords settings — omp would ignore it.",
     );
     // The switch is inert: clicking cannot arm it, and execute stays clean.
@@ -1632,7 +1632,7 @@ describe("PlanReview model + orchestrate staging (issues #95, #96)", () => {
       const goalSwitch = document.body.querySelector<HTMLButtonElement>(
         'button[role="switch"][aria-label="run the implementation as a goal"]',
       )!;
-      expect(goalSwitch.getAttribute("title")).toBe(
+      expect(goalSwitch.getAttribute("data-tip")).toBe(
         "Off in omp's goal.enabled setting — omp would refuse it.",
       );
       await act(async () => {
@@ -1681,7 +1681,7 @@ describe("PlanReview model + orchestrate staging (issues #95, #96)", () => {
         'button[role="switch"][aria-label="run the implementation as a goal"]',
       )!;
       expect(goalSwitch.disabled).toBe(true);
-      expect(goalSwitch.getAttribute("title")).toBe(
+      expect(goalSwitch.getAttribute("data-tip")).toBe(
         "This session already has a goal — drop it before running one.",
       );
       await act(async () => {

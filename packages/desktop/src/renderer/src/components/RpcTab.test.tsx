@@ -380,7 +380,7 @@ describe("RpcTab plan-review takeover (issue #277)", () => {
     const box = composerInput();
     typeDraft("draft before review");
     act(() => {
-      document.body.querySelector<HTMLButtonElement>('button[title="prompt options"]')!.click();
+      document.body.querySelector<HTMLButtonElement>('button[data-tip="prompt options"]')!.click();
     });
     const sheet = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="prompt options"]')!;
     expect(sheet).not.toBeNull();

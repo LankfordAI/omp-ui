@@ -82,7 +82,7 @@ function AskBox({
         placeholder={placeholder}
         aria-label={placeholder}
         disabled={disabled}
-        className="min-w-0 flex-1 rounded-md border border-line bg-raised px-2 py-1 text-xs text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none disabled:opacity-50"
+        className="min-w-0 flex-1 rounded-md border border-line bg-raised px-2 py-1 text-xs text-ink placeholder:text-ink-faint focus:border-ink-mid disabled:opacity-50"
       />
       <Button type="submit" size="xs" variant="outline" disabled={disabled || draft.trim() === ""}>
         {buttonLabel}

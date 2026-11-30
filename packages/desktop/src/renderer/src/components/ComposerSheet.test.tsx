@@ -326,7 +326,7 @@ describe("ComposerSheet", () => {
       `button[role="switch"][aria-label="fast mode"]`,
     )!;
     expect(sw).not.toBeNull();
-    expect(sw.title).toBe("fast mode enabled but the provider declined it · click to retry");
+    expect(sw.dataset.tip).toBe("fast mode enabled but the provider declined it · click to retry");
     expect(sw.getAttribute("aria-checked")).toBe("true");
     await act(async () => sw.click());
     expect(setFastMode).toHaveBeenCalledWith(TAB, false);
@@ -422,8 +422,8 @@ describe("ComposerSheet", () => {
     const choices = [...group.querySelectorAll<HTMLButtonElement>("button")];
     const ultrafast = choices.find((button) => button.textContent === "ultrafast")!;
     expect(ultrafast.getAttribute("aria-pressed")).toBe("true");
-    expect(ultrafast.title).toBe("fast mode enabled but the provider declined it · click to retry");
-    expect(choices.find((button) => button.textContent === "priority")!.title)
+    expect(ultrafast.dataset.tip).toBe("fast mode enabled but the provider declined it · click to retry");
+    expect(choices.find((button) => button.textContent === "priority")!.dataset.tip)
       .toBe("priority serving · click to set this tier");
     await act(async () => ultrafast.click());
     expect(setServiceTier).toHaveBeenCalledWith(TAB, "ultrafast");

@@ -65,7 +65,7 @@ describe("ComposerActions desktop", () => {
     mount({ layout: "desktop", isSlash: true });
     const button = buttons()[0]!;
     expect(button.textContent).toBe("run");
-    expect(button.title).toBe("run this command (enter)");
+    expect(button.dataset.tip).toBe("run this command (enter)");
   });
 
   it("idle: the send button is disabled without a draft", () => {
@@ -80,7 +80,7 @@ describe("ComposerActions desktop", () => {
     expect(steer!.textContent).toBe("steer");
     expect(chevron!.getAttribute("aria-haspopup")).toBe("menu");
     expect(chevron!.getAttribute("aria-expanded")).toBe("false");
-    expect(abort!.title).toBe("stop the turn — queued messages return to the draft (esc)");
+    expect(abort!.dataset.tip).toBe("stop the turn — queued messages return to the draft (esc)");
 
     click(steer!);
     expect(onSubmit).toHaveBeenCalledWith("steer");
@@ -200,7 +200,7 @@ describe("ComposerActions context halo", () => {
     const all = buttons();
     expect(all).toHaveLength(1);
     expect(all[0]!.parentElement!.querySelector("svg[data-progress-halo]")).not.toBeNull();
-    expect(all[0]!.title).toBe("send (enter) · shift+enter for a newline");
+    expect(all[0]!.dataset.tip).toBe("send (enter) · shift+enter for a newline");
   });
 
   it("idle desktop without the readout renders plain unwrapped controls", () => {
@@ -214,7 +214,7 @@ describe("ComposerActions context halo", () => {
     const [steer, , abort] = buttons();
     expect(steer!.parentElement!.querySelector("svg[data-progress-halo]")).toBeNull();
     expect(abort!.parentElement!.querySelector("svg[data-progress-halo]")).not.toBeNull();
-    expect(abort!.title).toBe("stop the turn — queued messages return to the draft (esc)");
+    expect(abort!.dataset.tip).toBe("stop the turn — queued messages return to the draft (esc)");
     expect(document.body.querySelectorAll("svg[data-progress-halo]")).toHaveLength(1);
   });
 
@@ -265,7 +265,7 @@ describe("ComposerActions skip & send (issue #1234)", () => {
     const all = buttons();
     expect(all).toHaveLength(1);
     expect(all[0]!.textContent).toBe("skip & send");
-    expect(all[0]!.title).toBe("settle the questions above unanswered and send this message");
+    expect(all[0]!.dataset.tip).toBe("settle the questions above unanswered and send this message");
     click(all[0]!);
     expect(onSubmit).toHaveBeenCalledWith("prompt");
   });

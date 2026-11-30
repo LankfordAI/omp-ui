@@ -4,8 +4,7 @@ import type { SubmitRoute } from "./Composer";
 import { cn } from "../lib/cn";
 import { formatHotkey } from "../lib/hotkeys";
 import { useDismissal } from "../lib/use-dismissal";
-import { MenuRow } from "./MenuRow";
-import { Button, Chevron, IconButton, Label, ProgressHalo } from "./ui";
+import { Button, Chevron, IconButton, Label, Menu, MenuItem, ProgressHalo } from "./ui";
 
 /**
  * The composer's running/idle send cluster, one component across all three
@@ -226,7 +225,6 @@ function SteerSplit({
   const [routes, setRoutes] = useState(false);
   const splitRoot = useRef<HTMLSpanElement | null>(null);
   const chevron = useRef<HTMLButtonElement | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
   const close = () => setRoutes(false);
   useDismissal({
     open: routes,
@@ -235,9 +233,6 @@ function SteerSplit({
     onEscape: close,
     restoreFocus: () => chevron.current?.focus(),
   });
-  useEffect(() => {
-    if (routes) menuRef.current?.querySelector<HTMLElement>("[role='menuitem']")?.focus();
-  }, [routes]);
   useEffect(() => {
     if (!canSend) setRoutes(false);
   }, [canSend]);
@@ -252,7 +247,8 @@ function SteerSplit({
         size="xs"
         tone="copper"
         disabled={!canSend}
-        title="inject this into the running turn (enter)"
+        title="Inject this into the running turn"
+        keys={formatHotkey("enter")}
         onClick={() => onSubmit("steer")}
         className="rounded-r-none"
       >
@@ -278,25 +274,25 @@ function SteerSplit({
         <Chevron open={false} className="rotate-90" />
       </button>
       {routes && (
-        <div
-          ref={menuRef}
-          role="menu"
-          aria-label="more ways to send"
+        <Menu
+          label="more ways to send"
           className="animate-pop-up origin-bottom-right edge-lit absolute bottom-full right-0 z-20 mb-1 flex w-60 flex-col rounded-md border border-line-strong bg-overlay p-1"
         >
-          <MenuRow
-            label="queue"
+          <MenuItem
             hint={formatHotkey("mod+enter")}
             title="queue this for after the current turn (mod+enter)"
-            onClick={() => pick("follow_up")}
-          />
-          <MenuRow
-            label={"interrupt & send"}
+            onSelect={() => pick("follow_up")}
+          >
+            queue
+          </MenuItem>
+          <MenuItem
             hint={formatHotkey("mod+shift+enter")}
             title="abort the current turn, then send this as a fresh prompt (mod+shift+enter)"
-            onClick={() => pick("interrupt")}
-          />
-        </div>
+            onSelect={() => pick("interrupt")}
+          >
+            {"interrupt & send"}
+          </MenuItem>
+        </Menu>
       )}
     </span>
   );

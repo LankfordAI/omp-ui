@@ -141,7 +141,7 @@ export function KeyboardPage() {
                   }}
                   className={cn(
                     "min-w-24 rounded-md border px-2 py-1 text-center font-mono text-xs transition-colors duration-150",
-                    "focus-visible:outline-none focus-visible:border-line-strong",
+                    "focus-visible:border-line-strong",
                     live
                       ? "border-copper text-copper"
                       : others.length > 0

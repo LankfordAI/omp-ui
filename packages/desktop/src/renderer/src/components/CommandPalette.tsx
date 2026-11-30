@@ -9,7 +9,7 @@ import { useActionHotkeys, useKeybindingOverrides } from "../lib/keybindings";
 import { effectiveChord } from "@omp-ui/core/keybindings";
 import { canSettle, deriveSidebarSessionState, findOwner, findRecord, hasAnyRoutinesHost, isChatTab, sessionCwd, useStore, type SidebarSessionState } from "../store";
 import { parseTitleCard } from "@omp-ui/core/title-card";
-import { Chip, Dot, IconSearch, Label, Modal, type Tone } from "./ui";
+import { Dot, IconSearch, Kbd, Label, Modal, type Tone } from "./ui";
 import { SESSION_FACE } from "./SessionRow";
 import { PaletteEmpty, PaletteList, PaletteSearchHeader, usePaletteNav } from "./palette";
 
@@ -544,9 +544,9 @@ export function CommandPalette() {
             setQuery(e.target.value);
           }}
           onKeyDown={handleKey}
-          className="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-ink-faint focus:outline-none"
+          className="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-ink-faint"
         />
-        {!compact && <Chip mono>{formatHotkey("escape")}</Chip>}
+        {!compact && <Kbd>{formatHotkey("escape")}</Kbd>}
       </PaletteSearchHeader>
 
       <PaletteList>
@@ -635,7 +635,7 @@ export function CommandPalette() {
                     {action.desc}
                   </span>
                 )}
-                {action.hint && <Chip mono>{formatHotkey(action.hint)}</Chip>}
+                {action.hint && <Kbd>{formatHotkey(action.hint)}</Kbd>}
               </button>
             </div>
           );
@@ -648,14 +648,14 @@ export function CommandPalette() {
           Keycaps stay 12px mono (true metadata); the words that name them sit
           at the 14px chrome floor (round-3 judge, Typography 1). */}
       <div className="flex items-center gap-1.5 border-t border-line px-3.5 py-2 text-sm text-ink-faint">
-        <Chip mono>{formatHotkey("arrowup")}</Chip>
-        <Chip mono>{formatHotkey("arrowdown")}</Chip>
+        <Kbd>{formatHotkey("arrowup")}</Kbd>
+        <Kbd>{formatHotkey("arrowdown")}</Kbd>
         <span className="mr-1.5">navigate</span>
-        <Chip mono>{formatHotkey("enter")}</Chip>
+        <Kbd>{formatHotkey("enter")}</Kbd>
         <span className="mr-1.5">run</span>
-        <Chip mono>Ctrl+N</Chip>
+        <Kbd>Ctrl+N</Kbd>
         <span>/</span>
-        <Chip mono>Ctrl+P</Chip>
+        <Kbd>Ctrl+P</Kbd>
         <span>also move</span>
       </div>
     </Modal>

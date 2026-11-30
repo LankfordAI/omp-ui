@@ -34,7 +34,7 @@ import { WorktreeBranchFields } from "./WorktreeBranchFields";
  */
 
 const FIELD =
-  "mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-line-strong";
+  "mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid";
 const LABEL = "block text-xs text-ink-faint";
 const HINT = "mt-1.5 text-xs leading-snug text-ink-faint";
 
@@ -645,7 +645,7 @@ export function NewSessionDialog() {
                         id="newsession-existing"
                         value={existingBranch}
                         onChange={(event) => setExistingBranch(event.target.value)}
-                        className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none focus:border-line-strong"
+                        className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none focus:border-ink-mid"
                       >
                         {otherBranches.map((name) => (
                           <option key={name} value={name}>

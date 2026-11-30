@@ -20,9 +20,8 @@ import { useCompactShell } from "../lib/responsive";
 import { remoteVsCodeRow, useRemoteVsCodeTarget } from "../lib/remote-vscode";
 import { useDismissal } from "../lib/use-dismissal";
 import { isChatTab, useStore } from "../store";
-import { MenuRow } from "./MenuRow";
 import { ProjectMonogram } from "./ProjectMonogram";
-import { IconOpenIn, IconPlus, IconTune, Panel } from "./ui";
+import { IconOpenIn, IconPlus, IconTune, Menu, MenuItem, MenuSeparator, Panel, tipProps } from "./ui";
 
 /**
  * The title bar's corner tools card (issue #1021): a quiet icon button at the
@@ -283,12 +282,13 @@ export function CornerTools() {
   if (compact || face === null) return null;
 
   const openRow = (targetKind: ProjectOpenTarget, label: string): ReactElement => (
-    <MenuRow
+    <MenuItem
       key={targetKind}
       glyph={<IconOpenIn className="size-3" />}
-      label={label}
-      onClick={() => pick(() => void backend.openProject(p, targetKind).catch(reportError))}
-    />
+      onSelect={() => pick(() => void backend.openProject(p, targetKind).catch(reportError))}
+    >
+      {label}
+    </MenuItem>
   );
 
   const remoteRow =
@@ -309,7 +309,7 @@ export function CornerTools() {
         aria-label="Project tools"
         aria-haspopup="menu"
         aria-expanded={open}
-        title="Project tools"
+        {...tipProps("Project tools")}
         onClick={onTriggerClick}
         className={
           "grid size-6 shrink-0 place-items-center rounded-md text-ink-dim " +
@@ -321,16 +321,17 @@ export function CornerTools() {
       {open &&
         pos !== null &&
         createPortal(
-          <div
+          <Menu
             ref={panelRef}
-            role="menu"
-            aria-label={`tools for ${face.name}`}
+            label={`tools for ${face.name}`}
+            // A hover-opened card must not steal focus; a click pins it and focuses.
+            autoFocus={pinned}
             className="fixed z-40"
             style={{ left: pos.right, top: pos.y }}
             onPointerEnter={clearGrace}
             onPointerLeave={armGrace}
           >
-            <Panel className="edge-lit animate-pop-down origin-top-right w-64 max-w-[calc(100vw-1rem)] p-1 -translate-x-full">
+            <Panel className="edge-lit animate-pop-down origin-top-right w-72 max-w-[calc(100vw-1rem)] p-1 -translate-x-full">
               <div className="flex items-center gap-2 px-1.5 py-1.5">
                 <ProjectMonogram seed={face.seed} name={face.name} icon={face.icon} />
                 <span className="min-w-0 flex-1">
@@ -340,11 +341,9 @@ export function CornerTools() {
                   <span className="block truncate font-mono text-xs text-ink-faint">{face.sub}</span>
                 </span>
               </div>
-              <MenuRow
-                glyph={<IconPlus className="size-3" />}
-                label="New session"
-                onClick={() => pick(() => void newSession(p, undefined, i))}
-              />
+              <MenuItem glyph={<IconPlus className="size-3" />} onSelect={() => pick(() => void newSession(p, undefined, i))}>
+                New session
+              </MenuItem>
               {i === null && (
                 <>
                   {availability?.vsCode === true &&
@@ -358,23 +357,22 @@ export function CornerTools() {
               {i !== null &&
                 remoteRow.show &&
                 (
-                  <MenuRow
+                  <MenuItem
                     glyph={<IconOpenIn className="size-3" />}
-                    label={`Open in ${"VS Code"}`}
                     hint={remoteRow.reason === null ? "Remote-SSH" : undefined}
                     title={remoteRow.reason ?? undefined}
                     disabled={remoteRow.reason !== null}
-                    onClick={() => pick(() => void backend.openRemoteVsCode(i, p).catch(reportError))}
-                  />
+                    onSelect={() => pick(() => void backend.openRemoteVsCode(i, p).catch(reportError))}
+                  >
+                    {`Open in ${"VS Code"}`}
+                  </MenuItem>
                 )}
-              <div className="my-1 border-t border-line-soft" />
-              <MenuRow
-                glyph={<IconTune className="size-3" />}
-                label="Project settings…"
-                onClick={() => pick(() => openProjectSettings(p, i))}
-              />
+              <MenuSeparator />
+              <MenuItem glyph={<IconTune className="size-3" />} onSelect={() => pick(() => openProjectSettings(p, i))}>
+                Project settings…
+              </MenuItem>
             </Panel>
-          </div>,
+          </Menu>,
           document.body,
         )}
     </span>

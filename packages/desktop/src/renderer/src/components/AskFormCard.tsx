@@ -307,7 +307,7 @@ export function AskFormCard({
                         advanceFromText(question.id);
                       }
                     }}
-                    className="mt-1 w-full rounded-md border border-line bg-void px-2 py-1.5 text-sm text-ink outline-none focus:border-signal-dim"
+                    className="mt-1 w-full rounded-md border border-line bg-void px-2 py-1.5 text-sm text-ink outline-none focus:border-ink-mid"
                   />
                 </div>
               </div>

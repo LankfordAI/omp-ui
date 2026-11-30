@@ -41,7 +41,7 @@ import { ApprovalModeControl } from "./ApprovalModeControl";
 import { GoalChip } from "./GoalChip";
 import { WorktreeChip } from "./WorktreeChip";
 import { PullRequestChip } from "./PullRequestChip";
-import { Button, Chevron, Chip, ConfirmDialog, CopyButton, Dot, ICON_STROKE, IconButton, IconLock, IconRefresh, IconSessionTree, Label, Meter, Panel, ProgressRing, Sheet, Switch, type Tone } from "./ui";
+import { Button, Chevron, Chip, ConfirmDialog, CopyButton, Dot, ICON_STROKE, IconButton, IconLock, IconRefresh, IconSessionTree, Label, Menu, MenuGroup, MenuItem, MenuSeparator, Meter, Panel, ProgressRing, Sheet, Switch, tipProps, type Tone } from "./ui";
 import { TONE_BORDER_OUTLINE_HOVER, TONE_CHIP, TONE_TEXT } from "./ui/tone";
 import { resolveDispatchLinks } from "../lib/dispatched-sessions";
 import { dispatchedSpendFingerprint, dispatchedSpendForTab, type DispatchedSpendSummary } from "../lib/dispatched-spend";
@@ -437,7 +437,7 @@ function LivenessBadge({
     return <StreamStallChip stallMs={stallMs} short={short} className={className} />;
   }
   return (
-    <span className={cn("flex items-center gap-1.5 text-xs text-ink-dim", className)} title={title}>
+    <span className={cn("flex items-center gap-1.5 text-xs text-ink-dim", className)} {...tipProps(title)}>
       <Dot tone={face.tone} pulse={face.pulse} />
       {label}
     </span>
@@ -470,7 +470,7 @@ function TitleRenameInput({ tabId, title, onDone }: { tabId: string; title: stri
           onDone();
         }
       }}
-      className="min-w-0 flex-1 rounded border border-line-strong bg-void px-1.5 py-0.5 text-sm text-ink outline-none focus:border-signal-dim [app-region:no-drag]"
+      className="min-w-0 flex-1 rounded border border-line-strong bg-void px-1.5 py-0.5 text-sm text-ink outline-none focus:border-ink-mid [app-region:no-drag]"
     />
   );
 }
@@ -501,7 +501,7 @@ function TitleField({ tabId, title }: { tabId: string; title: string }) {
         aria-label="retitle"
         title={`${title} — regenerate the title from this session's transcript`}
         onClick={() => void regenerateSessionTitle(tabId)}
-        className="grid size-5 shrink-0 place-items-center rounded text-ink-dim opacity-0 transition-opacity duration-150 hover:bg-hover hover:text-ink group-hover/title:opacity-100 focus-visible:opacity-100 focus-visible:outline-none [app-region:no-drag]"
+        className="grid size-5 shrink-0 place-items-center rounded text-ink-dim opacity-0 transition-opacity duration-150 hover:bg-hover hover:text-ink group-hover/title:opacity-100 focus-visible:opacity-100 [app-region:no-drag]"
       >
         <IconRetitle />
       </button>
@@ -894,23 +894,6 @@ function CompactModes({
   );
 }
 
-/** One title-menu row: WorktreeChip's row text plus a trailing slot. */
-const MENU_ROW =
-  "flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-xs text-ink-mid transition-colors duration-150 hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink focus-visible:outline-none disabled:pointer-events-none disabled:text-ink-faint";
-
-function MenuGroup({ heading, children }: { heading: string; children: ReactNode }) {
-  return (
-    <div role="group" aria-label={heading}>
-      <div aria-hidden className="px-2.5 pb-1 pt-2">
-        <Label>{heading}</Label>
-      </div>
-      {children}
-    </div>
-  );
-}
-
-const MENU_SEPARATOR = <div className="my-1 border-t border-line-soft" />;
-
 /**
  * The title menu's Open in VS Code row for a remote session (issue #995,
  * ADR-0083): asks main for the member's ssh target while the menu is open;
@@ -932,42 +915,13 @@ function RemoteVsCodeRow({
   if (!row.show) return null;
   return (
     <>
-      {MENU_SEPARATOR}
-      <button
-        type="button"
-        role="menuitem"
-        disabled={row.reason !== null}
-        title={row.reason ?? "Remote-SSH"}
-        onClick={onOpen}
-        className={MENU_ROW}
-      >
-        <span className="min-w-0">
-          {`Open in ${"VS Code"}`}
-          {row.reason !== null && <span className="block text-xs text-ink-faint">{row.reason}</span>}
-        </span>
-      </button>
+      <MenuSeparator />
+      <MenuItem disabled={row.reason !== null} title={row.reason ?? "Remote-SSH"} onSelect={onOpen}>
+        {`Open in ${"VS Code"}`}
+        {row.reason !== null && <span className="block text-xs text-ink-faint">{row.reason}</span>}
+      </MenuItem>
     </>
   );
-}
-
-/** Arrow/Home/End roving focus over the menu's enabled items; Escape stays with useDismissal. */
-function rovingFocus(e: React.KeyboardEvent<HTMLDivElement>): void {
-  if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
-  e.preventDefault();
-  const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)'));
-  if (items.length === 0) return;
-  const current = items.indexOf(document.activeElement as HTMLElement);
-  const next =
-    e.key === "Home"
-      ? 0
-      : e.key === "End"
-        ? items.length - 1
-        : e.key === "ArrowDown"
-          ? (current + 1) % items.length
-          : current <= 0
-            ? items.length - 1
-            : current - 1;
-  items[next]?.focus();
 }
 
 /**
@@ -1089,21 +1043,12 @@ function TitleMenu({
     restoreFocus: () => triggerRef.current?.focus(),
   });
 
-  useEffect(() => {
-    if (surface !== "menu") return;
-    panelRef.current?.querySelector<HTMLElement>('[role^="menuitem"]:not(:disabled)')?.focus();
-  }, [surface]);
-
   const consoleLabel = useKeybindingLabel("toggleConsole");
   const undoSettleLabel = useKeybindingLabel("undoSettle");
   const checkRow = (label: string, checked: boolean, hotkey: string | null, onClick: () => void): ReactNode => (
-    <button type="button" role="menuitemcheckbox" aria-checked={checked} onClick={act(onClick)} className={MENU_ROW}>
-      <span className={cn("flex min-w-0 items-center gap-1.5", checked && "text-ink")}>
-        {checked && <span aria-hidden>✓</span>}
-        {label}
-      </span>
-      {hotkey !== null && <span className="font-mono text-xs text-ink-faint">{hotkey}</span>}
-    </button>
+    <MenuItem checked={checked} hint={hotkey ?? undefined} onSelect={act(onClick)} className={checked ? "text-ink" : undefined}>
+      {label}
+    </MenuItem>
   );
   const anonNeedsOmp = `this omp has no anonymize — update omp to ${ANONYMIZE_MIN_OMP} or later`;
 
@@ -1117,7 +1062,7 @@ function TitleMenu({
           type="button"
           aria-haspopup="menu"
           aria-expanded={surface === "menu"}
-          title={`${title} — session menu`}
+          {...tipProps(`${title} — session menu`)}
           onClick={toggle}
           className="flex min-w-0 max-w-[28rem] items-center gap-1 rounded px-1 py-0.5 text-sm text-ink transition-colors hover:bg-hover"
         >
@@ -1137,233 +1082,162 @@ function TitleMenu({
             ref={panelRef}
             className="fixed z-[70]"
             style={{ left: pos.x, top: pos.y }}
-            {...(surface === "menu"
-              ? { role: "menu", "aria-label": "session menu", onKeyDown: rovingFocus }
-              : { role: "dialog", "aria-label": "queue modes and retry" })}
+            {...(surface === "menu" ? {} : { role: "dialog", "aria-label": "queue modes and retry" })}
           >
             {surface === "menu" ? (
-              <Panel className="edge-lit animate-pop-down origin-top-left max-h-[calc(100vh-3rem)] w-64 overflow-y-auto p-1">
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    close();
-                    setEditing(true);
-                  }}
-                  className={MENU_ROW}
-                >
-                  Rename…
-                </button>
-                {/* Never disabled: a fresh session retitles too (#788). */}
-                <button
-                  type="button"
-                  role="menuitem"
-                  title={`${title} — regenerate the title from this session's transcript`}
-                  onClick={act(() => void regenerateSessionTitle(tabId))}
-                  className={MENU_ROW}
-                >
-                  Retitle from transcript
-                </button>
-                <MenuGroup heading="View">
-                  {checkRow("Console", consoleOpen, consoleLabel, () => toggleConsole(tabId))}
-                  {checkRow("Browser pane", paneOpen, null, () => toggleBrowserPane(tabId))}
-                  {checkRow("Device pane", deviceOpen, null, () => toggleDevicePane(tabId))}
-                  {checkRow("Diff pane", diffOpen, null, () => toggleDiffPane(tabId, { scope: "branch" }))}
-                  {checkRow("Editor pane", editorOpen, null, () => toggleEditorPane(tabId))}
-                </MenuGroup>
-                {MENU_SEPARATOR}
-                <MenuGroup heading="Session">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    title="fork this session into a new tab — the original keeps running"
-                    onClick={act(() => void forkIntoNewTab(tabId))}
-                    className={MENU_ROW}
+              <Menu label="Session menu">
+                <Panel className="edge-lit animate-pop-down origin-top-left max-h-[calc(100vh-3rem)] w-72 overflow-y-auto p-1">
+                  <MenuItem
+                    onSelect={() => {
+                      close();
+                      setEditing(true);
+                    }}
                   >
-                    Fork into a new tab
-                  </button>
-                  {forkSource !== null && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      title={forkNote ?? undefined}
-                      onClick={act(() => void openSession(forkSource.tabId))}
-                      className={MENU_ROW}
-                    >
-                      Open original session
-                    </button>
-                  )}
-                  {/* The tree navigator needs a live process (#680). */}
-                  {treeAvailable && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      title="show the session tree — rewind to any prompt or jump between branches"
-                      onClick={act(() => openSessionTreeView(tabId))}
-                      className={MENU_ROW}
-                    >
-                      Session tree
-                    </button>
-                  )}
-                  {/* Same command as the composer's bare /new and mod+shift+n: a
-                      new live session tab in this project, not an in-tab reset (#82). */}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={!chat && projectCwd === undefined}
-                    onClick={act(() => {
-                      if (chat) void newChat();
-                      else if (projectCwd !== undefined) void newSession(projectCwd, undefined, instanceId);
-                    })}
-                    className={MENU_ROW}
+                    Rename…
+                  </MenuItem>
+                  {/* Never disabled: a fresh session retitles too (#788). */}
+                  <MenuItem
+                    title={`${title} — regenerate the title from this session's transcript`}
+                    onSelect={act(() => void regenerateSessionTitle(tabId))}
                   >
-                    {chat ? "New chat" : "New session here"}
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    title="compact the conversation now"
-                    disabled={compacting}
-                    onClick={act(() => void compactSession(tabId))}
-                    className={MENU_ROW}
-                  >
-                    Compact now
-                  </button>
-                  {/* omp 19.3 clear_context: irreversible for the model while
-                      the transcript stays — confirm first. Hidden below 19.3. */}
-                  {clearContextAvailable && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      title="drop the model's working context — the transcript stays; irreversible for the model"
-                      onClick={act(() => setConfirmClear(true))}
-                      className={MENU_ROW}
+                    Retitle from transcript
+                  </MenuItem>
+                  <MenuGroup heading="View">
+                    {checkRow("Console", consoleOpen, consoleLabel, () => toggleConsole(tabId))}
+                    {checkRow("Browser pane", paneOpen, null, () => toggleBrowserPane(tabId))}
+                    {checkRow("Device pane", deviceOpen, null, () => toggleDevicePane(tabId))}
+                    {checkRow("Diff pane", diffOpen, null, () => toggleDiffPane(tabId, { scope: "branch" }))}
+                    {checkRow("Editor pane", editorOpen, null, () => toggleEditorPane(tabId))}
+                  </MenuGroup>
+                  <MenuSeparator />
+                  <MenuGroup heading="Session">
+                    <MenuItem
+                      title="fork this session into a new tab — the original keeps running"
+                      onSelect={act(() => void forkIntoNewTab(tabId))}
                     >
-                      Clear context…
-                    </button>
-                  )}
-                  {/* Scheduled prompts (issue #987): native sessions only — a
-                      terminal has no prompt channel main may inject into. */}
-                  {scheduleable && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      title="send a prompt into this session at a time or on a recurring schedule"
-                      onClick={act(() => openScheduleDialog(tabId))}
-                      className={MENU_ROW}
-                    >
-                      {hasSchedule ? "Edit schedule…" : "Schedule…"}
-                    </button>
-                  )}
-                  {settleable && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      title={
-                        routineName !== null
-                          ? "stop this routine run"
-                          : `done with this session: stop it and move it to Settled (${undoSettleLabel} undoes)`
-                      }
-                      onClick={act(() => void settleSessions([tabId]))}
-                      className={MENU_ROW}
-                    >
-                      Settle
-                    </button>
-                  )}
-                  {hasWorktree && (
-                    <>
-                      {checkRow("Settle when pull requests merge", autoSettleOnMerge, null, () =>
-                        void setSessionAutoSettleOnMerge(tabId, !autoSettleOnMerge),
-                      )}
-                      <button
-                        type="button"
-                        role="menuitem"
-                        title="read this branch's pull requests from GitHub now instead of waiting for the next check"
-                        onClick={act(() => void refreshPullRequests(tabId))}
-                        className={MENU_ROW}
+                      Fork into a new tab
+                    </MenuItem>
+                    {forkSource !== null && (
+                      <MenuItem title={forkNote ?? undefined} onSelect={act(() => void openSession(forkSource.tabId))}>
+                        Open original session
+                      </MenuItem>
+                    )}
+                    {/* The tree navigator needs a live process (#680). */}
+                    {treeAvailable && (
+                      <MenuItem
+                        title="show the session tree — rewind to any prompt or jump between branches"
+                        onSelect={act(() => openSessionTreeView(tabId))}
                       >
-                        Check pull requests now
-                      </button>
-                    </>
+                        Session tree
+                      </MenuItem>
+                    )}
+                    {/* Same command as the composer's bare /new and mod+shift+n: a
+                        new live session tab in this project, not an in-tab reset (#82). */}
+                    <MenuItem
+                      disabled={!chat && projectCwd === undefined}
+                      onSelect={act(() => {
+                        if (chat) void newChat();
+                        else if (projectCwd !== undefined) void newSession(projectCwd, undefined, instanceId);
+                      })}
+                    >
+                      {chat ? "New chat" : "New session here"}
+                    </MenuItem>
+                    <MenuItem title="compact the conversation now" disabled={compacting} onSelect={act(() => void compactSession(tabId))}>
+                      Compact now
+                    </MenuItem>
+                    {/* omp 19.3 clear_context: irreversible for the model while
+                        the transcript stays — confirm first. Hidden below 19.3. */}
+                    {clearContextAvailable && (
+                      <MenuItem
+                        title="drop the model's working context — the transcript stays; irreversible for the model"
+                        onSelect={act(() => setConfirmClear(true))}
+                      >
+                        Clear context…
+                      </MenuItem>
+                    )}
+                    {/* Scheduled prompts (issue #987): native sessions only — a
+                        terminal has no prompt channel main may inject into. */}
+                    {scheduleable && (
+                      <MenuItem
+                        title="send a prompt into this session at a time or on a recurring schedule"
+                        onSelect={act(() => openScheduleDialog(tabId))}
+                      >
+                        {hasSchedule ? "Edit schedule…" : "Schedule…"}
+                      </MenuItem>
+                    )}
+                    {settleable && (
+                      <MenuItem
+                        title={
+                          routineName !== null
+                            ? "stop this routine run"
+                            : `done with this session: stop it and move it to Settled (${undoSettleLabel} undoes)`
+                        }
+                        onSelect={act(() => void settleSessions([tabId]))}
+                      >
+                        Settle
+                      </MenuItem>
+                    )}
+                    {hasWorktree && (
+                      <>
+                        {checkRow("Settle when pull requests merge", autoSettleOnMerge, null, () =>
+                          void setSessionAutoSettleOnMerge(tabId, !autoSettleOnMerge),
+                        )}
+                        <MenuItem
+                          title="read this branch's pull requests from GitHub now instead of waiting for the next check"
+                          onSelect={act(() => void refreshPullRequests(tabId))}
+                        >
+                          Check pull requests now
+                        </MenuItem>
+                      </>
+                    )}
+                  </MenuGroup>
+                  {instanceId !== null && remoteVsCodeEnabled && remoteTree !== undefined && (
+                    <RemoteVsCodeRow
+                      instanceId={instanceId}
+                      nickname={remoteNickname}
+                      open={surface === "menu"}
+                      onOpen={act(() => void backend.openRemoteVsCode(instanceId, remoteTree).catch(reportError))}
+                    />
                   )}
-                </MenuGroup>
-                {instanceId !== null && remoteVsCodeEnabled && remoteTree !== undefined && (
-                  <RemoteVsCodeRow
-                    instanceId={instanceId}
-                    nickname={remoteNickname}
-                    open={surface === "menu"}
-                    onOpen={act(() => void backend.openRemoteVsCode(instanceId, remoteTree).catch(reportError))}
-                  />
-                )}
-                {MENU_SEPARATOR}
-                <MenuGroup heading="Share">
-                  <button type="button" role="menuitem" onClick={act(() => void exportHtml(tabId))} className={MENU_ROW}>
-                    Export HTML
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    title="publish an encrypted snapshot of this session"
-                    onClick={act(() => void shareSession(tabId))}
-                    className={MENU_ROW}
-                  >
-                    Publish encrypted snapshot
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    title="open the live Collab room dialog — hosting needs a terminal tab; native sessions do not expose omp's /collab"
-                    onClick={act(() => openShareLive(tabId))}
-                    className={MENU_ROW}
-                  >
-                    Share live
-                  </button>
-                  {/* A disabled row gets no hover title (pointer-events-none), so
-                      the needs-omp reason also renders as a second line (#834). */}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={!anonAvailable}
-                    title={anonAvailable ? "write a redacted copy of this session beside the transcripts" : anonNeedsOmp}
-                    onClick={act(() => void anonymizeSession(tabId))}
-                    className={MENU_ROW}
-                  >
-                    <span className="min-w-0">
+                  <MenuSeparator />
+                  <MenuGroup heading="Share">
+                    <MenuItem onSelect={act(() => void exportHtml(tabId))}>Export HTML</MenuItem>
+                    <MenuItem title="publish an encrypted snapshot of this session" onSelect={act(() => void shareSession(tabId))}>
+                      Publish encrypted snapshot
+                    </MenuItem>
+                    <MenuItem
+                      title="open the live Collab room dialog — hosting needs a terminal tab; native sessions do not expose omp's /collab"
+                      onSelect={act(() => openShareLive(tabId))}
+                    >
+                      Share live
+                    </MenuItem>
+                    {/* The needs-omp reason also renders as a second line, so it
+                        reads without hovering (#834). */}
+                    <MenuItem
+                      disabled={!anonAvailable}
+                      title={anonAvailable ? "write a redacted copy of this session beside the transcripts" : anonNeedsOmp}
+                      onSelect={act(() => void anonymizeSession(tabId))}
+                    >
                       Write redacted copy
                       {!anonAvailable && <span className="block text-xs text-ink-faint">{anonNeedsOmp}</span>}
-                    </span>
-                  </button>
-                </MenuGroup>
-                {MENU_SEPARATOR}
-                {/* The global catalog (#383); the count is THIS session's failed MCP servers. */}
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={act(() => openCapabilitiesViewer(null, undefined, "mcp", instanceId))}
-                  className={MENU_ROW}
-                >
-                  Capabilities
-                  {mcpFailureCount > 0 && <Chip tone="rose">{`${mcpFailureCount} failed`}</Chip>}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  aria-haspopup="dialog"
-                  onClick={() => setSurface("modes")}
-                  className={MENU_ROW}
-                >
-                  {"Queue modes & retry…"}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  title="refresh state and stats"
-                  onClick={act(onRefresh)}
-                  className={MENU_ROW}
-                >
-                  Refresh state
-                </button>
-              </Panel>
+                    </MenuItem>
+                  </MenuGroup>
+                  <MenuSeparator />
+                  {/* The global catalog (#383); the count is THIS session's failed MCP servers. */}
+                  <MenuItem
+                    onSelect={act(() => openCapabilitiesViewer(null, undefined, "mcp", instanceId))}
+                    hint={mcpFailureCount > 0 ? <Chip tone="rose">{`${mcpFailureCount} failed`}</Chip> : undefined}
+                  >
+                    Capabilities
+                  </MenuItem>
+                  <MenuItem aria-haspopup="dialog" onSelect={() => setSurface("modes")}>
+                    {"Queue modes & retry…"}
+                  </MenuItem>
+                  <MenuItem title="refresh state and stats" onSelect={act(onRefresh)}>
+                    Refresh state
+                  </MenuItem>
+                </Panel>
+              </Menu>
             ) : (
               <ModesPanel tabId={tabId} autoRetry={autoRetry} onAutoRetry={onAutoRetry} />
             )}
@@ -2095,7 +1969,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   const projectChip = projectFace !== null && (
     <span
       data-session-project-chip
-      title={projectCwd}
+      {...tipProps(projectCwd)}
       style={identityWash(projectFace.seed)}
       className={cn(
         "inline-flex min-w-0 shrink-0 items-center gap-1.5 rounded-full border py-px pr-2 pl-0.5 text-xs font-semibold text-ink-mid",
@@ -2115,7 +1989,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
     dispatcher !== null ? (
       <button
         type="button"
-        title="Open the session that dispatched this one"
+        {...tipProps("Open the session that dispatched this one")}
         onClick={() => void openDispatcher(dispatcher.tabId)}
         className={cn(
           "inline-flex max-w-64 shrink-0 items-center gap-1 rounded border px-1.5 py-px text-xs leading-4 transition-colors",

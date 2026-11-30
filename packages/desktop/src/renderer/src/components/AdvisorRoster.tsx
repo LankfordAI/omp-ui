@@ -163,7 +163,7 @@ function modelShapeOk(value: string): boolean {
 }
 
 const inputClass =
-  "w-full rounded border border-line bg-void px-2 py-1 font-mono text-xs text-ink outline-none focus:border-line-strong disabled:opacity-60";
+  "w-full rounded border border-line bg-void px-2 py-1 font-mono text-xs text-ink outline-none focus:border-ink-mid disabled:opacity-60";
 
 export function AdvisorRosterEditor({ scopeCwd, instanceId }: { scopeCwd: string | null; instanceId: string | null }) {
   const [scope, setScope] = useState<WatchdogScope>(scopeCwd === null ? "user" : "project");

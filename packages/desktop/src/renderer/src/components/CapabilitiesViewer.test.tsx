@@ -482,7 +482,7 @@ describe("CapabilitiesViewer — MCP tab", () => {
 
     const button = reloadButton();
     expect(button?.textContent).toBe("reload MCP in this session");
-    expect(button?.title).toBe(
+    expect(button?.dataset.tip).toBe(
       "run /mcp reload in this session so it picks up the current MCP config",
     );
     await act(async () => {
@@ -527,7 +527,7 @@ describe("CapabilitiesViewer — MCP tab", () => {
     await renderManager();
     const native = reloadButton();
     expect(native?.disabled).toBe(true);
-    expect(native?.title).toBe("wait for the current turn to finish");
+    expect(native?.dataset.tip).toBe("wait for the current turn to finish");
     act(() => root?.unmount());
     root = null;
     document.body.innerHTML = "";
@@ -616,7 +616,7 @@ describe("CapabilitiesViewer — MCP tab", () => {
     for (const label of ["enable denied-one", "enable off-one"]) {
       const pinned = switchFor(label);
       expect(pinned.disabled).toBe(true);
-      expect(pinned.title).toContain("enable it globally from Settings");
+      expect(pinned.dataset.tip).toContain("enable it globally from Settings");
     }
     act(() => root?.unmount());
     root = null;
@@ -649,9 +649,9 @@ describe("CapabilitiesViewer — MCP tab", () => {
     // the allowlist at the user level, so the disable clears it.
     const forced = switchFor("disable forced-one");
     expect(forced.disabled).toBe(false);
-    expect(forced.title).toContain("clears that global override");
+    expect(forced.dataset.tip).toContain("clears that global override");
     // A row without the pin keeps the plain project-override wording.
-    expect(switchFor("disable cursor-one").title).toBe(
+    expect(switchFor("disable cursor-one").dataset.tip).toBe(
       "writes a project-only override to .omp/mcp.json",
     );
 
@@ -708,10 +708,10 @@ describe("CapabilitiesViewer — MCP tab", () => {
 
     // Tool-owned winner: nothing project-local can hold it, so the disable
     // clears the global override (#326).
-    expect(switchFor("disable reach-global").title).toContain("source config is tool-owned");
+    expect(switchFor("disable reach-global").dataset.tip).toContain("source config is tool-owned");
     // Writable winner: core flips it on in its own config first, so only this
     // project turns off.
-    expect(switchFor("disable reach-project").title).toContain(
+    expect(switchFor("disable reach-project").dataset.tip).toContain(
       "enables it in its own config first",
     );
   });
@@ -732,9 +732,9 @@ describe("CapabilitiesViewer — MCP tab", () => {
     // Disabled by a project-scope entry → still togglable, flipped in place.
     const skeleton = switchFor("enable skeleton-one");
     expect(skeleton.disabled).toBe(false);
-    expect(skeleton.title).toBe("writes enabled:true to /proj/.omp/mcp.json");
+    expect(skeleton.dataset.tip).toBe("writes enabled:true to /proj/.omp/mcp.json");
     // Winner outside the project → the toggle writes a project-only override.
-    expect(switchFor("disable cursor-one").title).toBe(
+    expect(switchFor("disable cursor-one").dataset.tip).toBe(
       "writes a project-only override to .omp/mcp.json",
     );
     // Project-scope footer names the blast radius.
@@ -752,7 +752,7 @@ describe("CapabilitiesViewer — MCP tab", () => {
     const buttons = authenticateButtons();
     expect(buttons).toHaveLength(1);
     expect(buttons[0]!.closest("li")?.textContent).toContain("cursor-one");
-    expect(buttons[0]!.title).toBe(
+    expect(buttons[0]!.dataset.tip).toBe(
       "hand this session to omp's TUI and run /mcp reauth there — omp refuses OAuth flows over rpc",
     );
     expect(document.body.textContent).toContain(
@@ -1605,7 +1605,7 @@ describe("CapabilitiesViewer — scope catalogs, unpinned (issue #383)", () => {
     await renderManager();
 
     const gateSwitch = switchFor("Enable the root behind gated");
-    expect(gateSwitch.getAttribute("title")).toContain("skills.enableClaudeUser");
+    expect(gateSwitch.getAttribute("data-tip")).toContain("skills.enableClaudeUser");
     await act(async () => {
       gateSwitch.click();
     });

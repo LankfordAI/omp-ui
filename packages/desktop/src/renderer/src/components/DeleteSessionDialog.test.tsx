@@ -789,7 +789,7 @@ describe("DeleteSessionDialog", () => {
     // the primary button disables with the reason instead of falling through.
     const deleteButton = buttonByText("merge & delete");
     expect(deleteButton.disabled).toBe(true);
-    expect(deleteButton.title).toBe("session “Busy” is mid-turn");
+    expect(deleteButton.dataset.tip).toBe("session “Busy” is mid-turn");
     expect(backendMock.mergeWorktreeBranch).not.toHaveBeenCalled();
     expect(confirmDeleteSession).not.toHaveBeenCalled();
     unmountDialog();

@@ -62,7 +62,7 @@ export function ExperimentCard({
     <button
       type="button"
       onClick={onOpen}
-      className={cn(CARD_CLASS, "hover:border-line-strong focus-visible:border-line-strong focus-visible:outline-none")}
+      className={cn(CARD_CLASS, "hover:border-line-strong focus-visible:border-line-strong")}
     >
       <div className="flex items-start justify-between gap-2">
         <span className="min-w-0 flex-1">

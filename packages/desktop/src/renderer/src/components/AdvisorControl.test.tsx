@@ -200,7 +200,7 @@ describe("advisor controls under a dev/test override (issue #372)", () => {
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     // Off shows no model capsule: nothing claims a running model.
     expect(text).not.toContain("Gaterati");
-    expect(toggle.title).toContain("When the advisor is enabled");
+    expect(toggle.dataset.tip).toContain("When the advisor is enabled");
     await act(async () => {
       toggle.click();
     });
@@ -211,7 +211,7 @@ describe("advisor controls under a dev/test override (issue #372)", () => {
     seed({ gate: GATE, models: [gatedCatalog], recordPatch: { live: "dormant" } });
     await render();
     const toggle = advisorSwitch();
-    expect(toggle.title).toContain("On resume");
+    expect(toggle.dataset.tip).toContain("On resume");
   });
 
 

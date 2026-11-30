@@ -121,7 +121,7 @@ describe("KnowledgeVaultPage (issue #764)", () => {
     expect(button("Add vault…").disabled).toBe(false);
     const importButton = button("Import from Obsidian…");
     expect(importButton.disabled).toBe(true);
-    expect(importButton.title).toBe("Obsidian's vault list was not found on this machine.");
+    expect(importButton.dataset.tip).toBe("Obsidian's vault list was not found on this machine.");
     expect(text()).toContain("not found");
     expect(text()).toContain("none");
     // Note voice only does something once a vault exists, so the empty state hides it.

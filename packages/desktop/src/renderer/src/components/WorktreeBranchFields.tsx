@@ -191,7 +191,7 @@ export function WorktreeBranchFields({
           id={`${idPrefix}-branch`}
           value={branch}
           onChange={(event) => onBranchChange(event.target.value)}
-          className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
+          className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
         />
       </div>
       {showBase !== false && (
@@ -216,7 +216,7 @@ export function WorktreeBranchFields({
               onBaseBranchChange?.(null);
               onBaseRefChange(value === "" ? null : value);
             }}
-            className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none focus:border-line-strong"
+            className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none focus:border-ink-mid"
           >
             {optionRows}
             {onBaseBranchChange !== undefined && (
@@ -235,7 +235,7 @@ export function WorktreeBranchFields({
                   spellCheck={false}
                   value={baseBranch ?? ""}
                   onChange={(event) => onBaseBranchChange?.(event.target.value)}
-                  className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
+                  className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
                 />
               </div>
               <div>
@@ -250,7 +250,7 @@ export function WorktreeBranchFields({
                     markTouched();
                     onBaseRefChange(event.target.value === "" ? null : event.target.value);
                   }}
-                  className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none focus:border-line-strong"
+                  className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none focus:border-ink-mid"
                 >
                   {optionRows}
                 </select>

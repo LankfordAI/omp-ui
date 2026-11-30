@@ -289,7 +289,7 @@ export function ExecutionBranchSetup({
               placeholder="new-branch-name"
               aria-label="new branch name"
               onChange={(e) => branch.onNewNameChange(e.target.value)}
-              className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
+              className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
             />
             <p className="mt-1.5 text-xs leading-relaxed text-ink-faint">Uncommitted work carries into the new branch.</p>
           </div>
@@ -302,7 +302,7 @@ export function ExecutionBranchSetup({
               placeholder="filter branches…"
               aria-label="filter branches"
               onChange={(e) => branch.onBranchFilterChange(e.target.value)}
-              className="w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
+              className="w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
             />
             <div className="mt-1.5 flex max-h-36 flex-col overflow-y-auto">
               {branch.branches

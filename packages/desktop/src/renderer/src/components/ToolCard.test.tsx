@@ -331,7 +331,7 @@ describe("ToolCard search args", () => {
     expect(chip).toBeDefined();
     // Full pattern survives in the DOM (selectable) and in the hover title.
     expect(chip!.querySelector(".truncate")?.textContent).toBe(pattern);
-    expect(chip!.getAttribute("title")).toBe(pattern);
+    expect(chip!.getAttribute("data-tip")).toBe(pattern);
     act(() => root.unmount());
   });
 });
@@ -622,13 +622,13 @@ describe("generate_image captions (issue #672)", () => {
 
 describe("ToolCard edit rejection reason (issue #953)", () => {
   const reasonChip = (el: HTMLElement) =>
-    el.querySelector<HTMLElement>('span[title^="Why omp refused this edit"]');
+    el.querySelector<HTMLElement>('span[data-tip^="Why omp refused this edit"]');
 
   it("labels a failed edit with omp's reason, humanizing an unknown kind", () => {
     for (const [kind, label] of [["stale_tag", "stale tag"], ["future_kind", "future kind"]] as const) {
       const { el, root } = renderCard(tool({ name: "edit", status: "error", errorKind: kind, resultText: "rejected" }));
       expect(reasonChip(el)?.textContent).toBe(label);
-      expect(reasonChip(el)?.getAttribute("title")).toBe(`Why omp refused this edit: ${kind}`);
+      expect(reasonChip(el)?.getAttribute("data-tip")).toBe(`Why omp refused this edit: ${kind}`);
       act(() => root.unmount());
     }
   });
@@ -661,7 +661,7 @@ describe("ToolCard task files (issue #975)", () => {
     expect(text).toContain("task file");
     expect(text).toContain("Pine");
     expect(el.querySelector('[title="/tmp/briefs/pine.md"]')).not.toBeNull();
-    const hash = el.querySelector<HTMLElement>(`[title$="${sha}"]`);
+    const hash = el.querySelector<HTMLElement>(`[data-tip$="${sha}"]`);
     expect(hash?.textContent).toBe(`sha256 ${sha.slice(0, 12)}`);
     act(() => root.unmount());
   });

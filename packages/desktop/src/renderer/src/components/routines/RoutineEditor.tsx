@@ -750,7 +750,7 @@ export function RoutineEditor({
             placeholder="Untitled routine"
             aria-label="Name"
             onChange={(e) => set({ name: e.target.value })}
-            className="min-w-48 flex-1 rounded-md border border-transparent bg-transparent px-1.5 py-0.5 font-display text-lg font-semibold text-ink transition-colors placeholder:text-ink-faint hover:border-line focus:border-line-strong focus:bg-raised/70 focus:outline-none disabled:opacity-60"
+            className="min-w-48 flex-1 rounded-md border border-transparent bg-transparent px-1.5 py-0.5 font-display text-lg font-semibold text-ink transition-colors placeholder:text-ink-faint hover:border-line focus:border-ink-mid focus:bg-raised/70 disabled:opacity-60"
           />
           <div
             role="tablist"

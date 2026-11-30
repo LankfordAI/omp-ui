@@ -1,9 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../lib/cn";
 import { useDismissal } from "../lib/use-dismissal";
-import { Panel } from "./ui";
-import { MENU_ITEM_CLASS } from "./SelectionContextMenu";
+import { Menu, MenuItem, Panel } from "./ui";
 
 /**
  * Right-click menu for a transcript link (issue #1359): copy the target URL.
@@ -26,17 +25,11 @@ export function LinkContextMenu({
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
 
-  // Focus the first item on open (mount-only, as in SelectionContextMenu).
-  useEffect(() => {
-    menuRef.current?.querySelector<HTMLElement>("[role='menuitem']")?.focus();
-  }, []);
-
   useDismissal({ open: true, refs: menuRef, onClose, onEscape: onClose });
 
   return createPortal(
-    <div
+    <Menu
       ref={menuRef}
-      role="menu"
       className="fixed z-50"
       style={{ left: x, top: y }}
       onContextMenu={(event) => event.preventDefault()}
@@ -48,19 +41,16 @@ export function LinkContextMenu({
           y > window.innerHeight / 2 && "-translate-y-full",
         )}
       >
-        <button
-          type="button"
-          role="menuitem"
-          className={MENU_ITEM_CLASS}
-          onClick={() => {
+        <MenuItem
+          onSelect={() => {
             onCopy();
             onClose();
           }}
         >
           Copy link
-        </button>
+        </MenuItem>
       </Panel>
-    </div>,
+    </Menu>,
     document.body,
   );
 }

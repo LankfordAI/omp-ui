@@ -178,7 +178,7 @@ describe("HostModelPickerRow", () => {
     mount(<HostModelPickerRow tabId={TAB} instanceId={INSTANCE} />);
     const button = byText("host model picker")[0];
     expect(button.disabled).toBe(true);
-    expect(button.title).toContain("update omp to 19.1.0");
+    expect(button.dataset.tip).toContain("update omp to 19.1.0");
   });
 });
 

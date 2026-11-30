@@ -34,7 +34,7 @@ const stepLabel: Record<FinishStep, string> = {
 };
 
 const fieldClass =
-  "mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-line-strong";
+  "mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid";
 const labelClass = "block text-xs text-ink-faint";
 const quietClass = "text-xs leading-snug text-ink-faint";
 const copperClass = "text-xs leading-snug text-copper";

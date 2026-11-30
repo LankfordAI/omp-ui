@@ -33,7 +33,7 @@ export function ReorderGrip({ label, lifted, onGripMouseDown, onGripMouseUp, onG
       title={`reorder ${label} — Space lifts, arrows move, Space drops`}
       className={cn(
         "-ml-0.5 grid size-4 shrink-0 cursor-grab place-items-center rounded text-ink-faint",
-        "transition-colors duration-150 hover:text-ink focus-visible:text-ink focus-visible:outline-none",
+        "transition-colors duration-150 hover:text-ink focus-visible:text-ink",
         lifted === true && "bg-raised text-ink",
       )}
       onMouseDown={onGripMouseDown}

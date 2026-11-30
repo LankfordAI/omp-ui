@@ -333,7 +333,7 @@ describe("wide Session HUD", () => {
     expect(text.indexOf("Remote worktree session")).toBeLessThan(text.indexOf("build-box"));
     expect(text.indexOf("build-box")).toBeLessThan(text.indexOf("⎇ omp/remote-feature"));
 
-    const worktreeTrigger = host.querySelector<HTMLButtonElement>('button[title="/remote/worktrees/feature"]')!;
+    const worktreeTrigger = host.querySelector<HTMLButtonElement>('button[data-tip="/remote/worktrees/feature"]')!;
     act(() => worktreeTrigger.click());
     expect(document.body.textContent).toContain("finish worktree…");
     expect(document.body.textContent).not.toContain("Open in VS Code");
@@ -666,9 +666,9 @@ describe("wide Session HUD", () => {
       }
       return false;
     };
-    const controls = [...hud.querySelectorAll<HTMLElement>('button, input, [role="switch"], [title]')];
+    const controls = [...hud.querySelectorAll<HTMLElement>('button, input, [role="switch"], [title], [data-tip]')];
     for (const el of controls) {
-      expect(carvedOut(el), el.getAttribute("aria-label") ?? el.getAttribute("title") ?? el.textContent ?? "").toBe(true);
+      expect(carvedOut(el), el.getAttribute("aria-label") ?? el.getAttribute("title") ?? el.getAttribute("data-tip") ?? el.textContent ?? "").toBe(true);
     }
     // The two fixed controls of the #941 face are present and carved out.
     const required = [
@@ -761,11 +761,11 @@ describe("SessionHud title menu (issue #941)", () => {
     const host = render();
     const trigger = host.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    expect(trigger.title).toBe("Mobile session — session menu");
+    expect(trigger.dataset.tip).toBe("Mobile session — session menu");
     expect(trigger.textContent).toContain("Mobile session");
     openTitleMenu(host);
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    const menu = document.body.querySelector<HTMLElement>('[role="menu"][aria-label="session menu"]')!;
+    const menu = document.body.querySelector<HTMLElement>('[role="menu"][aria-label="Session menu"]')!;
     expect(menu).not.toBeNull();
     expect(host.contains(menu)).toBe(false);
     const expected = [
@@ -932,7 +932,7 @@ describe("SessionHud title menu (issue #941)", () => {
     const host = render();
     const forkNote = `Fork of “${"Original work"}”`;
     const trigger = host.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
-    expect(trigger.querySelector(`[title="${forkNote}"]`)?.textContent).toBe("fork");
+    expect(trigger.querySelector(`[data-tip="${forkNote}"]`)?.textContent).toBe("fork");
     openTitleMenu(host);
     act(() => menuItem("Open original session")!.click());
     expect(openSession).toHaveBeenCalledWith(source.tabId);
@@ -964,7 +964,7 @@ describe("SessionHud gauge chip (issue #941)", () => {
   it("compacts from the popover", () => {
     const host = render();
     openGauge(host);
-    const compact = document.body.querySelector<HTMLButtonElement>('button[title="compact the conversation now"]')!;
+    const compact = document.body.querySelector<HTMLButtonElement>('button[data-tip="compact the conversation now"]')!;
     expect(compact.disabled).toBe(false);
     act(() => compact.click());
     expect(compactSession).toHaveBeenCalledWith(TAB);
@@ -1015,12 +1015,12 @@ describe("SessionHud gauge chip (issue #941)", () => {
       });
     };
     const capChip = (host: HTMLElement): HTMLElement | undefined =>
-      [...host.querySelectorAll<HTMLElement>("[title]")].find((el) => el.textContent?.trim() === "spend cap reached");
+      [...host.querySelectorAll<HTMLElement>("[data-tip]")].find((el) => el.textContent?.trim() === "spend cap reached");
 
     it("shows a rose chip in the wide row titled with omp's message, and tints the gauge spend", () => {
       seedCap();
       const host = render();
-      expect(capChip(host)?.title).toBe(MESSAGE);
+      expect(capChip(host)?.dataset.tip).toBe(MESSAGE);
       const gauge = host.querySelector<HTMLButtonElement>('button[aria-label="context and spend"]')!;
       expect(gauge.title).toContain(MESSAGE);
       expect(gauge.querySelector(".titlebar-gauge-cost")?.classList.contains("text-rose")).toBe(true);
@@ -1075,7 +1075,7 @@ describe("compact Session HUD", () => {
   it("keeps the console control directly in the HUD and toggles this tab", () => {
     const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
     act(() => root!.render(<SessionHud tabId={TAB} />));
-    const consoleToggles = document.body.querySelectorAll<HTMLButtonElement>('button[aria-label="toggle console (mod+j)"]');
+    const consoleToggles = document.body.querySelectorAll<HTMLButtonElement>('button[aria-label="Toggle console"]');
     expect(consoleToggles).toHaveLength(1);
     const consoleToggle = consoleToggles[0]!;
     expect(consoleToggle.closest("header")).not.toBeNull();
@@ -1205,10 +1205,10 @@ describe("SessionHud stream-stall chip (issue #228)", () => {
     const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
     act(() => root!.render(<SessionHud tabId={TAB} />));
     expect(host.textContent).toContain("no stream activity for 30.0s");
-    const chip = host.querySelector<HTMLSpanElement>('span[title^="The renderer has received no model-stream"]');
+    const chip = host.querySelector<HTMLSpanElement>('span[data-tip^="The renderer has received no model-stream"]');
     // Observation-only tooltip (#179): claims the renderer's observation,
     // never a cause.
-    expect(chip?.title).toContain("The session may still recover");
+    expect(chip?.dataset.tip).toContain("The session may still recover");
     // Copper "attention" tone (ADR-0004) and the wide-row drag exemption.
     expect(chip?.className).toContain("text-copper");
     expect(chip?.className).toContain("[app-region:no-drag]");
@@ -1277,7 +1277,7 @@ describe("SessionHud stream-stall chip (issue #228)", () => {
     act(() => root!.render(<SessionHud tabId={TAB} />));
     expect(host.textContent).toContain("compacting");
     openGauge(host);
-    const compact = document.body.querySelector<HTMLButtonElement>('button[title="compact the conversation now"]')!;
+    const compact = document.body.querySelector<HTMLButtonElement>('button[data-tip="compact the conversation now"]')!;
     expect(compact.disabled).toBe(true);
     openTitleMenu(host);
     expect(menuItem("Compact now")?.disabled).toBe(true);
@@ -1302,7 +1302,7 @@ describe("SessionHud hibernated label (issue #246)", () => {
     });
     const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
     act(() => root!.render(<SessionHud tabId={TAB} />));
-    const span = host.querySelector('span[title="rpc status: hibernated"]')!;
+    const span = host.querySelector('span[data-tip="rpc status: hibernated"]')!;
     expect(span?.textContent?.trim()).toBe("hibernated");
     // Neutral, no pulse: liveness styling stays with the signal accent.
     expect(span?.querySelector("span")?.className).not.toContain("active-halo");
@@ -1994,7 +1994,7 @@ describe("SessionHud fast mode chip (issue #677)", () => {
     )!;
     expect(sw).not.toBeNull();
     expect(sw.getAttribute("role")).toBe("switch");
-    expect(sw.getAttribute("title")).toBe("fast mode off · click to enable priority serving");
+    expect(sw.getAttribute("data-tip")).toBe("fast mode off · click to enable priority serving");
     act(() => sw.click());
     expect(setFastMode).toHaveBeenCalledWith(TAB, true);
   });
@@ -2068,10 +2068,10 @@ describe("SessionHud usage-limit chip", () => {
     const resetsAtSec = Math.floor(Date.now() / 1000) + 3600;
     seedSlow({ usageLimit: { stage: "low_priority", resetsAtSec, allowanceLeftPercent: 33, extraUsage: false } });
     const host = renderWide();
-    const chip = host.querySelector(`[title*="${"low priority"}"]`)!;
+    const chip = host.querySelector(`[data-tip*="${"low priority"}"]`)!;
     expect(chip).not.toBeNull();
     expect(chip.textContent).toContain("low priority");
-    expect(chip.getAttribute("title")).toContain("33% allowance left");
+    expect(chip.getAttribute("data-tip")).toContain("33% allowance left");
   });
 
   it("renders no usage-limit chip when usageLimit is null", () => {
@@ -2124,7 +2124,7 @@ describe("SessionHud approval mode control (issue #681)", () => {
     seedApproval("write");
     const host = renderWide();
     expect(
-      host.querySelector('[title="approval mode pinned to write · change it under session modes"]'),
+      host.querySelector('[data-tip="approval mode pinned to write · change it under session modes"]'),
     ).not.toBeNull();
   });
 
@@ -2366,7 +2366,7 @@ describe("SessionHud background-jobs chip (issue #835)", () => {
     });
     let host = renderWide();
     expect(
-      host.querySelector('[title*="rpc status"]')?.getAttribute("title"),
+      host.querySelector('[data-tip*="rpc status"]')?.getAttribute("data-tip"),
     ).toBe(`rpc status: ${"working"}`);
     act(() => root!.unmount());
     seedJobs({
@@ -2378,7 +2378,7 @@ describe("SessionHud background-jobs chip (issue #835)", () => {
     });
     host = renderWide();
     expect(
-      host.querySelector('[title*="rpc status"]')?.getAttribute("title"),
+      host.querySelector('[data-tip*="rpc status"]')?.getAttribute("data-tip"),
     ).toBe(`rpc status: ${"ready"}`);
   });
 });
@@ -2401,7 +2401,7 @@ describe("SessionHud dispatcher chip (#1226)", () => {
     useStore.setState({ state: withSessions([{ ...me, fleet: fleet("tab-parent") }, parent]), openSession });
     wideMedia();
     const host = mountHud();
-    const chip = host.querySelector<HTMLButtonElement>(`button[title="${"Open the session that dispatched this one"}"]`)!;
+    const chip = host.querySelector<HTMLButtonElement>(`button[data-tip="${"Open the session that dispatched this one"}"]`)!;
     expect(chip.textContent).toContain(`Dispatched by ${"Parent session"}`);
     act(() => chip.click());
     expect(openSession).toHaveBeenCalledWith("tab-parent");

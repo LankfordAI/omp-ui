@@ -187,7 +187,7 @@ export function SelectionCommentPopover({
           aria-label="comment on the selection"
           onChange={(event) => setComment(event.target.value)}
           onKeyDown={onKeyDown}
-          className="block w-full resize-none rounded border border-line bg-raised px-2 py-1.5 text-xs leading-relaxed text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none"
+          className="block w-full resize-none rounded border border-line bg-raised px-2 py-1.5 text-xs leading-relaxed text-ink placeholder:text-ink-faint focus:border-ink-mid"
         />
         <div className="flex items-center justify-end gap-1.5">
           <Button size="xs" variant="ghost" onClick={onClose}>

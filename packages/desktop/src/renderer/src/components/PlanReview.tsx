@@ -819,7 +819,7 @@ export function PlanReview({
                   <AttachmentButton disabled={false} label="attach files" onClick={() => filePicker.current?.click()} />
                 </div>
               </div>
-              <div className="mt-2 rounded-lg border border-line bg-raised focus-within:border-line-strong">
+              <div className="mt-2 rounded-lg border border-line bg-raised focus-within:border-ink-mid">
                 {images.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-2 pt-2 pb-1.5">
                     {images.map((image, i) => (
@@ -886,7 +886,7 @@ export function PlanReview({
                   onChange={(e) => setChanges(e.target.value)}
                   onKeyDown={onKeyDown}
                   onPaste={(e) => void onPaste(e)}
-                  className="block w-full resize-none bg-transparent px-3 py-2.5 text-sm leading-relaxed text-ink placeholder:text-ink-faint focus:outline-none"
+                  className="block w-full resize-none bg-transparent px-3 py-2.5 text-sm leading-relaxed text-ink placeholder:text-ink-faint"
                 />
                 <input
                   ref={filePicker}

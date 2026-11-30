@@ -170,7 +170,7 @@ function CompactionMethodPicker({
                   ? "cursor-not-allowed opacity-45"
                   : selected
                     ? "bg-hover text-ink"
-                    : "text-ink-mid hover:bg-hover/50 focus-visible:bg-hover/50 focus-visible:outline-none",
+                    : "text-ink-mid hover:bg-hover/50 focus-visible:bg-hover/50",
               )}
             >
               <span className={cn("min-w-0 truncate text-sm", selected && "font-medium")} title={option.label}>
@@ -276,7 +276,7 @@ function DictationModelPicker({
                   ? "cursor-not-allowed opacity-45"
                   : selected
                     ? "bg-hover text-ink"
-                    : "text-ink-mid hover:bg-hover/50 focus-visible:bg-hover/50 focus-visible:outline-none",
+                    : "text-ink-mid hover:bg-hover/50 focus-visible:bg-hover/50",
               )}
             >
               <span className={cn("min-w-0 shrink truncate text-sm", selected && "font-medium")}>
@@ -511,7 +511,7 @@ export function GeneralPage() {
               key={preview.cue}
               type="button"
               onClick={() => playNotificationCue(preview.cue)}
-              className="rounded-md border border-line bg-raised px-2 py-1 text-xs text-ink-mid transition-colors duration-150 hover:bg-hover/50 hover:text-ink focus-visible:outline-none"
+              className="rounded-md border border-line bg-raised px-2 py-1 text-xs text-ink-mid transition-colors duration-150 hover:bg-hover/50 hover:text-ink"
             >
               {preview.label}
             </button>

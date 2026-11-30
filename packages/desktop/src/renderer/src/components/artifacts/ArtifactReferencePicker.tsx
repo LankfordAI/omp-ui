@@ -188,7 +188,7 @@ export function ArtifactReferencePicker({
               placeholder="Filter sessions…"
               aria-label="Filter sessions"
               disabled={busy}
-              className="w-52 max-w-full rounded border border-line bg-raised px-2 py-1 text-xs text-ink outline-none focus-visible:border-copper"
+              className="w-52 max-w-full rounded border border-line bg-raised px-2 py-1 text-xs text-ink outline-none focus-visible:border-ink-mid"
             />
           </div>
           <div role="listbox" aria-label={mode === "refresh" ? "Run refresh in" : "Session on this machine"} className="max-h-56 space-y-2.5 overflow-y-auto rounded-md border border-line bg-sunken/40 p-2">

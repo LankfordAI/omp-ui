@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CURATED_THEME_SOURCES } from "@omp-ui/core/theme-sources";
 import {
   THEME_TOKEN_NAMES,
+  contrastRatio,
   deriveCode,
   deriveTerminal,
   deriveTheme,
@@ -216,6 +217,21 @@ describe("theme contrast", () => {
     // make one theme unreachable.
     const ids = THEMES.map((t) => t.id);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("keeps the focus ring (--color-ink-mid) at 3:1 or better against every plane", () => {
+    // style.css draws every keyboard focus ring in --focus-ring = ink-mid
+    // (ADR-0102); a non-text indicator needs 3:1 against what it sits on.
+    const planes = ["--color-void", "--color-sunken", "--color-surface", "--color-raised", "--color-overlay", "--color-hover"] as const;
+    const failures: string[] = [];
+    for (const theme of THEMES) {
+      const tokens = theme.tokens as Record<string, string>;
+      for (const plane of planes) {
+        const ratio = contrastRatio(tokens["--color-ink-mid"]!, tokens[plane]!);
+        if (ratio < 3) failures.push(`${theme.id} ${plane} ${ratio.toFixed(2)}`);
+      }
+    }
+    expect(failures).toEqual([]);
   });
 });
 

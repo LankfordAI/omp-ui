@@ -254,7 +254,7 @@ export function Settings() {
                 onClick={() => openSettings(p.id)}
                 className={cn(
                   "block w-full rounded-md px-2.5 py-1.5 text-left text-sm transition-colors duration-150",
-                  "hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink focus-visible:outline-none",
+                  "hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink",
                   page === p.id ? "bg-hover text-ink" : "text-ink-mid",
                 )}
               >

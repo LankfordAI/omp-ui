@@ -98,7 +98,7 @@ function PinField({
                 if (event.key === "Enter") onSubmit();
                 else if (event.key === "Escape") onCancel();
               }}
-              className="h-9 min-w-0 flex-1 rounded-md border border-line bg-void px-2.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
+              className="h-9 min-w-0 flex-1 rounded-md border border-line bg-void px-2.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
             />
             <Button size="xs" variant="solid" onClick={onSubmit}>
               Set
@@ -592,7 +592,7 @@ export function ProjectSettings({
                       setSetupPathsText(event.target.value);
                       setSetupSaved(false);
                     }}
-                    className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
+                    className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
                   />
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -625,7 +625,7 @@ export function ProjectSettings({
                       setSetupCmd(event.target.value);
                       setSetupSaved(false);
                     }}
-                    className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-line-strong"
+                    className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
                   />
                 </div>
                 <div className="flex items-center gap-2">

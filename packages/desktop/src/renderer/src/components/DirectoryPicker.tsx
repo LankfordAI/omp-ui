@@ -6,7 +6,7 @@ import { fuzzyMatch, highlightRuns } from "../lib/fuzzy";
 import { useCompactShell } from "../lib/responsive";
 import { formatHotkey } from "../lib/hotkeys";
 import { PaletteEmpty, PaletteList, PaletteSearchHeader, usePaletteNav } from "./palette";
-import { Button, Chip, Modal } from "./ui";
+import { Button, Chip, Kbd, Modal } from "./ui";
 
 /**
  * In-app, keyboard-driven directory picker for "Add project" (issue #16),
@@ -289,9 +289,9 @@ export function DirectoryPicker({ mode, instanceId, banner, onClose, onSubmit }:
           aria-label={copy.pathLabel}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={handleInputKey}
-          className="min-w-0 flex-1 bg-transparent font-mono text-sm text-ink placeholder:text-ink-faint focus:outline-none"
+          className="min-w-0 flex-1 bg-transparent font-mono text-sm text-ink placeholder:text-ink-faint"
         />
-        {!compact && <Chip mono>{formatHotkey("escape")}</Chip>}
+        {!compact && <Kbd>{formatHotkey("escape")}</Kbd>}
       </PaletteSearchHeader>
 
       <PaletteList>

@@ -727,7 +727,7 @@ describe("FinishWorktreeDialog", () => {
 
     const restore = buttonByText("restore")!;
     expect(restore.disabled).toBe(true);
-    expect(restore.title).toBe("this session is mid-turn — pause it before restoring");
+    expect(restore.dataset.tip).toBe("this session is mid-turn — pause it before restoring");
     expect(backendMock.applyDiscardedChange).not.toHaveBeenCalled();
   });
 

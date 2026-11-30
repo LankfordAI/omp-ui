@@ -9,7 +9,7 @@ import { checkoutEntries, groupByRepository, projectIdentitySeed, type CheckoutE
 import { useCompactShell } from "../lib/responsive";
 import { remoteVsCodeRow, useRemoteVsCodeTarget } from "../lib/remote-vscode";
 import { isChatTab, useStore } from "../store";
-import { Chevron, Chip, IconButton, IconSearch, Label, Modal } from "./ui";
+import { Chevron, Chip, IconButton, IconSearch, Kbd, Label, Modal } from "./ui";
 import { ProjectMonogram } from "./ProjectMonogram";
 import { PaletteEmpty, PaletteList, PaletteSearchHeader, usePaletteNav } from "./palette";
 
@@ -470,9 +470,9 @@ export function ProjectQuickOpen() {
             setQuery(e.target.value);
           }}
           onKeyDown={handleInputKey}
-          className="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-ink-faint focus:outline-none"
+          className="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-ink-faint"
         />
-        {!compact && <Chip mono>{formatHotkey("escape")}</Chip>}
+        {!compact && <Kbd>{formatHotkey("escape")}</Kbd>}
       </PaletteSearchHeader>
 
       <PaletteList>
@@ -538,7 +538,7 @@ export function ProjectQuickOpen() {
                       {row.sub}
                     </span>
                   )}
-                  {onRoot && emptyQuery && i < 9 && <Chip mono>{formatHotkey(`mod+${i + 1}`)}</Chip>}
+                  {onRoot && emptyQuery && i < 9 && <Kbd>{formatHotkey(`mod+${i + 1}`)}</Kbd>}
                 </button>
                 {drillable && (
                   <IconButton label={`actions for ${row.label}`} onClick={() => openPage(row)}>

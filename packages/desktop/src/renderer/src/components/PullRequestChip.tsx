@@ -1,6 +1,7 @@
 import type { PullRequestLink } from "@omp-ui/core/types";
 import { cn } from "../lib/cn";
 import { TONE_BORDER_OUTLINE_HOVER, TONE_CHIP, type Tone } from "./ui/tone";
+import { tipProps } from "./ui/tooltip";
 
 /**
  * A linked pull request's face (issue #985). Failing checks outrank an open
@@ -62,7 +63,7 @@ export function PullRequestChip({
   );
   if (!interactive) {
     return (
-      <span className={chipClass} title={title}>
+      <span className={chipClass} {...tipProps(title)}>
         {body}
       </span>
     );
@@ -71,7 +72,7 @@ export function PullRequestChip({
     <button
       type="button"
       className={cn(chipClass, "transition-colors", TONE_BORDER_OUTLINE_HOVER[face.tone])}
-      title={`${title}\n${"open it in the browser"}`}
+      {...tipProps(`${title}\n${"open it in the browser"}`)}
       aria-label={`Open pull request #${first.number} (${face.label})`}
       onClick={() => openPullRequest(first)}
     >

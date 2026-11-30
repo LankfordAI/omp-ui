@@ -889,7 +889,7 @@ describe("BranchChip worktree section (issue #227)", () => {
 
     expect(chip().textContent).toContain(minted);
     expect(chip().textContent).toContain("worktree");
-    expect(chip().title.startsWith("worktree —")).toBe(true);
+    expect(chip().dataset.tip).toMatch(/^worktree —/);
   });
 
   it("escaping peels worktree to list, keeping the selection", async () => {

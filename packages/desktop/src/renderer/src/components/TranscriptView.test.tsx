@@ -758,8 +758,8 @@ describe("UserBubble resolved file mentions", () => {
     expect(el.textContent).not.toContain("raw long body");
     const group = el.querySelector('[role="group"][aria-label="resolved file mentions"]');
     expect(group).not.toBeNull();
-    const chips = group!.querySelectorAll<HTMLElement>("span[title]");
-    expect([...chips].map((chip) => chip.getAttribute("title"))).toEqual([
+    const chips = group!.querySelectorAll<HTMLElement>("span[data-tip]");
+    expect([...chips].map((chip) => chip.getAttribute("data-tip"))).toEqual([
       "src/short.ts",
       longPath,
     ]);
@@ -1673,7 +1673,7 @@ describe("stream-stall indicator (issue #228)", () => {
     expect(el.textContent).toContain("stalled 30.0s");
     // The chip stays copper ("running, attention") with its observation-only
     // tooltip (#228, #179) — it does not flip to an error tone.
-    const chip = el.querySelector('span[title^="No model-stream frame"]');
+    const chip = el.querySelector('span[data-tip^="No model-stream frame"]');
     expect(chip?.className).toContain("text-copper");
     const sweep = el.querySelector("[data-progress-sweep]");
     expect(sweep?.getAttribute("data-paused")).toBe("true");

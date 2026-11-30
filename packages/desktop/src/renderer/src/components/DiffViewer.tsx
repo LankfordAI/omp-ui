@@ -497,7 +497,7 @@ function InlineCommentBox({
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
         placeholder="Leave review feedback for the agent…"
-        className="w-full resize-y rounded-md border border-line bg-sunken px-2.5 py-1.5 text-xs text-ink placeholder:text-ink-faint focus:border-iris focus:outline-none"
+        className="w-full resize-y rounded-md border border-line bg-sunken px-2.5 py-1.5 text-xs text-ink placeholder:text-ink-faint focus:border-iris"
       />
       <div className="mt-1.5 flex items-center justify-end gap-1.5">
         <Button size="xs" variant="ghost" onClick={onCancel}>

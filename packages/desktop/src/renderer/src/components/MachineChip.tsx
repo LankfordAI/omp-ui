@@ -3,7 +3,7 @@ import { cn } from "../lib/cn";
 import { repositoryMembers, type CheckoutEntry } from "../lib/repository-members";
 import { useDismissal } from "../lib/use-dismissal";
 import { findInstance, findOwner, useStore } from "../store";
-import { ICON_STROKE } from "./ui";
+import { ICON_STROKE, Menu, MenuItem, tipProps } from "./ui";
 
 /**
  * The composer's machine chip (issue #936): on an unprompted native session
@@ -68,7 +68,7 @@ export function MachineChip({
         disabled={disabled}
         aria-expanded={open}
         aria-label="Machine"
-        title="Run this session on another machine with the same repository"
+        {...tipProps("Run this session on another machine with the same repository")}
         onClick={() => setOpen((v) => !v)}
         className="inline-flex h-6 min-w-0 items-center gap-1 rounded-md border border-line px-1.5 font-mono text-xs leading-4 text-ink-mid transition-colors duration-150 hover:bg-hover hover:text-ink disabled:pointer-events-none disabled:text-ink-dim"
       >
@@ -82,9 +82,8 @@ export function MachineChip({
       </button>
 
       {open && (
-        <div
-          role="menu"
-          aria-label="Machine"
+        <Menu
+          label="Machine"
           className={cn(
             "animate-rise edge-lit z-20 flex flex-col rounded-md border border-line-strong bg-overlay p-1",
             placement === "flow" ? "mt-1 w-full basis-full" : "absolute bottom-full left-0 mb-1 w-60",
@@ -97,33 +96,26 @@ export function MachineChip({
             const showPath =
               m.instanceId !== null || members.filter((o) => o.instanceId === m.instanceId).length > 1;
             return (
-              <button
+              <MenuItem
                 key={`${m.instanceId ?? "local"}\u0000${m.projectCwd}`}
-                type="button"
                 role="menuitemradio"
                 aria-checked={current}
                 disabled={unreachable}
                 title={unreachable ? "Not connected" : m.projectCwd}
-                onClick={() => {
+                onSelect={() => {
                   setOpen(false);
                   if (!current) onPick(m);
                 }}
-                className={cn(
-                  "flex flex-col rounded px-1.5 py-0.5 text-left font-mono text-xs hover:bg-hover",
-                  // No pointer-events-none: the disabled row carries its hint
-                  // as a tooltip, which hover must still reach.
-                  "disabled:text-ink-dim disabled:hover:bg-transparent",
-                  current ? "text-iris" : "text-ink-mid",
-                )}
+                className={cn("flex-col items-start", current && "text-iris")}
               >
-                <span className="truncate">
+                <span className="block truncate font-mono text-xs">
                   {m.instanceId === null ? local : (nicknames.get(m.instanceId) ?? m.instanceId)}
                 </span>
-                {showPath && <span className="truncate text-xs text-ink-faint">{m.projectCwd}</span>}
-              </button>
+                {showPath && <span className="block truncate font-mono text-xs text-ink-faint">{m.projectCwd}</span>}
+              </MenuItem>
             );
           })}
-        </div>
+        </Menu>
       )}
     </span>
   );

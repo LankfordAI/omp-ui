@@ -9,7 +9,7 @@ import {
   useComposerOptionsState,
   type ComposerOptionsContentProps,
 } from "./ComposerOptionsContent";
-import { Chevron } from "./ui";
+import { Chevron, tipProps } from "./ui";
 
 /**
  * One summary pill for the desktop popover and compact options sheet.
@@ -180,7 +180,7 @@ export function ComposerOptions({
         disabled={compact !== undefined && disabled}
         aria-haspopup="dialog"
         aria-expanded={compact?.open ?? open}
-        title="prompt options"
+        {...tipProps("prompt options")}
         onClick={() => {
           if (compact !== undefined) {
             compact.onOpen();

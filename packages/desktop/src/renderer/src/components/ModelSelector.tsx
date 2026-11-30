@@ -7,7 +7,7 @@ import { fuzzyBest } from "../lib/fuzzy";
 import type { ModelInfo } from "../lib/rpc-types";
 import { SUBAGENT_MODEL_INHERIT } from "@omp-ui/core/subagent-model";
 import { findInstance, findOwner, useStore } from "../store";
-import { CAPSULE_SEGMENT, Chevron, Chip, Dot, IconButton, IconSearch, Label, Modal, StarIcon } from "./ui";
+import { CAPSULE_SEGMENT, Chevron, Chip, Dot, IconButton, IconSearch, Kbd, Label, Modal, StarIcon } from "./ui";
 import { ModelRail } from "./ModelRail";
 import { usePaletteNav } from "./palette";
 
@@ -651,28 +651,28 @@ export function ModelPalette(props: ModelPaletteProps) {
             {/* Round-7 judge, Consistency 3: same bordered-chip key idiom as
                 the command palette footer and the empty state. */}
             <span className="model-palette-kbd flex items-center gap-1">
-              <Chip mono>{formatHotkey("arrowup")}</Chip>
-              <Chip mono>{formatHotkey("arrowdown")}</Chip>
+              <Kbd>{formatHotkey("arrowup")}</Kbd>
+              <Kbd>{formatHotkey("arrowdown")}</Kbd>
               move
             </span>
             <span className="model-palette-kbd flex items-center gap-1">
-              <Chip mono>{formatHotkey("enter")}</Chip>
+              <Kbd>{formatHotkey("enter")}</Kbd>
               pick
             </span>
             <span className="model-palette-kbd flex items-center gap-1">
-              <Chip mono>{formatHotkey("escape")}</Chip>
+              <Kbd>{formatHotkey("escape")}</Kbd>
               close
             </span>
             <span className="model-palette-kbd flex items-center gap-1">
               {/* The chord is literally ctrl on every platform (omp's own), so
                   no mod substitution here. */}
-              <Chip mono>Ctrl+[</Chip>
-              <Chip mono>Ctrl+]</Chip>
+              <Kbd>Ctrl+[</Kbd>
+              <Kbd>Ctrl+]</Kbd>
               tabs
             </span>
             <span className="model-palette-kbd flex items-center gap-1">
-              <Chip mono>{formatHotkey("arrowleft")}</Chip>
-              <Chip mono>{formatHotkey("arrowright")}</Chip>
+              <Kbd>{formatHotkey("arrowleft")}</Kbd>
+              <Kbd>{formatHotkey("arrowright")}</Kbd>
               panes
             </span>
             {(props.variant === "main" || props.variant === "routine") && (

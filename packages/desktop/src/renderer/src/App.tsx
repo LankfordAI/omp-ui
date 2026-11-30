@@ -37,7 +37,7 @@ import { RpcTab } from "./components/RpcTab";
 import { SessionHud } from "./components/SessionHud";
 import { Sidebar } from "./components/Sidebar";
 import { TerminalTab } from "./components/TerminalTab";
-import { Button, Chevron, IconButton, IconInspect, IconPlus, UpdateCard } from "./components/ui";
+import { Button, Chevron, IconButton, IconInspect, IconPlus, TooltipLayer, UpdateCard } from "./components/ui";
 import { cn } from "./lib/cn";
 import { AndroidBackTab } from "./lib/android-back";
 import { formatHotkey } from "./lib/hotkeys";
@@ -172,6 +172,7 @@ function TitleBar() {
   const activeTab = tabs.find((t) => t.tabId === activeTabId);
   const artifactsOpen = useStore((s) => s.artifacts !== null);
   const routinesOpen = useStore((s) => s.routinesOpen && hasAnyRoutinesHost(s.state));
+  const newSessionKeys = useKeybindingLabel("newSession");
 
   return (
     <header
@@ -194,7 +195,7 @@ function TitleBar() {
         {/* The sidebar header owns New session; collapsed, the aside is gone,
             so the title bar carries it — exactly one is visible at a time. */}
         {sidebarCollapsed && !routinesOpen && (
-          <IconButton label="new session — pick a project" onClick={() => openProjectQuickOpen()}>
+          <IconButton label="new session — pick a project" keys={newSessionKeys} onClick={() => openProjectQuickOpen()}>
             <IconPlus />
           </IconButton>
         )}
@@ -723,6 +724,7 @@ export default function App() {
         </div>
       </div>
       <CommandPalette />
+      <TooltipLayer />
       <ImageViewerHost />
       <ChangesViewerHost />
       {/* Both update cards share one corner stack (issue #19): cards that

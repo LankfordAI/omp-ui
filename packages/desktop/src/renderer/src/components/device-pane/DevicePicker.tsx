@@ -138,7 +138,7 @@ export function DevicePicker({ inventory, state, ownerName, disabled, onAction, 
               }
               handleKey(event);
             }}
-            className="h-11 w-full min-w-0 bg-transparent text-sm text-ink placeholder:text-ink-faint focus:outline-none" />}
+            className="h-11 w-full min-w-0 bg-transparent text-sm text-ink placeholder:text-ink-faint" />}
         </div>
         <IconButton label="Close device picker" onClick={onClose} className="size-11 motion-reduce:transition-none"><IconClose /></IconButton>
       </PaletteSearchHeader>
@@ -155,7 +155,7 @@ export function DevicePicker({ inventory, state, ownerName, disabled, onAction, 
               <button type="button" ref={index === active ? activeRef : null} aria-disabled={busy || row.reason !== null}
                 onMouseMove={() => setActive(index)} onFocus={() => setActive(index)} onClick={() => pick(row)}
                 onKeyDown={handleKey}
-                className={cn("flex min-h-11 w-full items-center gap-2 px-3.5 py-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-line-strong", index === active ? "bg-hover" : "hover:bg-hover/50")}>
+                className={cn("flex min-h-11 w-full items-center gap-2 px-3.5 py-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ink-mid", index === active ? "bg-hover" : "hover:bg-hover/50")}>
                 <span className="min-w-0 flex-1">
                   <span className={cn("block text-sm", busy || row.reason !== null ? "text-ink-dim" : "text-ink")}>{row.label}</span>
                   <span className="block break-words text-xs text-ink-dim">{busy ? "Wait for the current device operation." : row.reason ?? row.detail}</span>
@@ -177,7 +177,7 @@ export function DevicePicker({ inventory, state, ownerName, disabled, onAction, 
                 setImagePackage(value);
                 const image = profile?.images.find((candidate) => candidate.packageId === value);
                 if (image !== undefined && profile !== null && !nameEdited) setName(proposeAvdName(profile.id, image.api, inventory?.targets.map((target) => target.avd) ?? []));
-              }} className="mt-1 min-h-11 w-full rounded-md border border-line bg-surface px-2 text-sm text-ink focus:border-line-strong focus:outline-none">
+              }} className="mt-1 min-h-11 w-full rounded-md border border-line bg-surface px-2 text-sm text-ink focus:border-ink-mid">
               <option value="" disabled>Choose an installed system image</option>
               {profile?.images.map((image) => <option key={image.packageId} value={image.packageId}>{image.label} · {image.packageId}</option>)}
             </select>
@@ -185,7 +185,7 @@ export function DevicePicker({ inventory, state, ownerName, disabled, onAction, 
           <div>
             <label htmlFor={nameId} className="block text-xs text-ink-dim">Device name</label>
             <input id={nameId} value={name} onChange={(event) => { setName(event.target.value); setNameEdited(true); }} autoComplete="off" spellCheck={false}
-              aria-invalid={!nameValid || nameExists} className="mt-1 min-h-11 w-full rounded-md border border-line bg-surface px-2 text-sm text-ink focus:border-line-strong focus:outline-none" />
+              aria-invalid={!nameValid || nameExists} className="mt-1 min-h-11 w-full rounded-md border border-line bg-surface px-2 text-sm text-ink focus:border-ink-mid" />
             {(!nameValid || nameExists) && <p role="alert" className="mt-1 text-xs text-rose">{nameExists ? "A device with this name already exists." : "Use letters, numbers, dots, underscores or hyphens."}</p>}
           </div>
           <p className="text-xs leading-relaxed text-ink-dim">Nothing is created until you confirm. New devices have separate app data; existing devices are unchanged.</p>
