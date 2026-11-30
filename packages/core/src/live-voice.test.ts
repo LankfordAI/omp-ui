@@ -7,6 +7,7 @@ import {
   applyLiveTranscript,
   appendLiveRecap,
   buildLiveInstructions,
+  escapeLiveTemplateText,
   formatLiveAudioRef,
   isLiveConnectionId,
   isLiveSessionActive,
@@ -459,6 +460,34 @@ describe("buildLiveInstructions (#811)", () => {
     expect(reviewed.instructions).toBe(ordinary.instructions);
     expect(reviewed.pendingUsed).toBe(ordinary.pendingUsed);
     expect(planText(reviewed.contextAppends)).toBe(text);
+  });
+
+  it("escapes Handlebars/Jinja template openers in instructions while keeping raw contextAppends (#1482)", () => {
+    const tricky = "Fix {{ undefinedVar }}, {% if x %}branch{% endif %}, and {# comment #} right away.";
+    const built = buildLiveInstructions({
+      recap: [turn("user", 0, tricky)],
+      pending: [tricky],
+    });
+    // Base prompt placeholders stay intact.
+    expect(built.instructions).toContain("{{firstName}}");
+    expect(built.instructions).toContain("{{username}}");
+    // Stripping the two known base placeholders leaves zero template openers anywhere.
+    const withoutBasePlaceholders = built.instructions
+      .replace(/\{\{firstName\}\}/g, "")
+      .replace(/\{\{username\}\}/g, "");
+    expect(withoutBasePlaceholders).not.toMatch(/\{\{|\{%|\{#/);
+    expect(built.instructions.length).toBeLessThanOrEqual(LIVE_INSTRUCTION_LIMITS.totalChars);
+    // contextAppends never goes through Jinja and preserves the original unescaped text.
+    expect(built.contextAppends.some((a) => a.text.includes("{{ undefinedVar }}"))).toBe(true);
+    expect(built.contextAppends.some((a) => a.text.includes("{% if x %}"))).toBe(true);
+    expect(escapeLiveTemplateText("plain {x} {{a}} {%b%} {#c#}")).toBe("plain {x} { {a}} { %b%} { #c#}");
+  });
+
+  it("keeps LIVE_BASE_INSTRUCTIONS synced with omp 19.4.0 live-instructions.md (#1482)", () => {
+    expect(LIVE_BASE_INSTRUCTIONS).not.toContain("<conventions>");
+    expect(LIVE_BASE_INSTRUCTIONS).toContain("{{firstName}}");
+    expect(LIVE_BASE_INSTRUCTIONS).toContain("{{username}}");
+    expect(LIVE_BASE_INSTRUCTIONS).toContain("MUST preserve one-assistant continuity");
   });
 });
 

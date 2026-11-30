@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import type { Readable, Writable } from "node:stream";
 import { ompChildEnv } from "../omp-process";
 import { withFdSweep } from "../fd-sweep";
-import { RpcChunkReassembler, type RpcFrame } from "./codec";
+import { RpcChunkReassembler, serializeRpcCommand, type RpcFrame } from "./codec";
 
 export interface RpcChildProcess {
   stdin: Writable;
@@ -301,9 +301,12 @@ export class RpcClient {
     this.#armReadyTimer(candidate - elapsed);
   }
 
-  send(cmd: object): void {
-    if (this.#dead || this.#proc.stdin.destroyed || this.#proc.stdin.writableEnded) return;
-    this.#proc.stdin.write(`${JSON.stringify(cmd)}\n`);
+  send(cmd: object): boolean {
+    if (this.#dead || this.#proc.stdin.destroyed || this.#proc.stdin.writableEnded) return false;
+    const serialized = serializeRpcCommand(cmd);
+    if (!serialized.ok) return false;
+    this.#proc.stdin.write(serialized.line);
+    return true;
   }
 
   kill(signal?: NodeJS.Signals): void {

@@ -4,10 +4,29 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptySessionRuntime } from "../lib/rpc-types";
 import type { RpcTabState } from "../store";
+import type { CapabilitySnapshot } from "@omp-ui/core/capabilities";
+import type { DiagramRenderer } from "../lib/plan-diagrams";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 const rpcSend = vi.fn();
 Object.assign(window, { ompBackend: { rpcSend } });
+const diagramStub = vi.hoisted(() => ({
+  pending: new Map<string, { resolve: (svg: string) => void; reject: (err: Error) => void }>(),
+}));
+
+vi.mock("../lib/plan-diagrams", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../lib/plan-diagrams")>();
+  const render: DiagramRenderer = async (id, source) => {
+    if (source.includes("FAIL_DIAGRAM")) throw new Error("Parse error on line 1");
+    if (source.includes("DEFER_DIAGRAM")) {
+      const { promise, resolve, reject } = Promise.withResolvers<string>();
+      diagramStub.pending.set(source, { resolve, reject });
+      return promise;
+    }
+    return `<svg data-diagram="${id}" data-source="${source.replace(/"/g, "")}" viewBox="0 0 10 10"></svg>`;
+  };
+  return { ...original, renderMermaid: render };
+});
 // Dynamic import is required because store.ts captures window.ompBackend at module evaluation.
 const { useStore } = await import("../store");
 const { ExtensionDialogHost, INITIAL_EXTENSION_DIALOG_STATE, reduceExtensionDialog, answerPendingQuestion, freeTextTarget, skipPendingQuestion } = await import("./ExtensionDialogHost");
@@ -17,7 +36,7 @@ const OTHER = "Other (type your own)";
 const DONE = "✔ Done selecting";
 let root: Root | null = null;
 
-function runtime(queue: unknown[]): RpcTabState {
+function runtime(queue: unknown[], ompVersion?: string | null): RpcTabState {
   return { status: "ready", items: [], transcriptRevision: 0, todos: [], model: null, availableModels: [], commands: [],
     activeTurnKeywords: [],
     session: emptySessionRuntime(), stats: null, subagents: [], subagentItems: {}, selectedSubagent: null,
@@ -25,7 +44,9 @@ function runtime(queue: unknown[]): RpcTabState {
     extensionQueue: queue, busy: false, initialPrompt: null, hasRenamed: true, titleAttempt: null,
     plan: null, planReview: null, planReadiness: null, experimentProposal: null, approvalPrompt: null,
     planSourceKey: null, planVoice: { ready: false, busy: false, error: null },
-    planHtml: null, planText: null, planDeferred: false, advisorStats: null, mcpStatus: null, advisorReply: true, capabilities: null, capabilitiesLoad: "idle", goal: null, vibe: null, sideQuestions: null, sideCommands: null, live: null, autoresearch: null, limits: null,
+    planHtml: null, planText: null, planDeferred: false, advisorStats: null, mcpStatus: null, advisorReply: true,
+    capabilities: ompVersion === undefined ? null : ({ ompVersion } as unknown as CapabilitySnapshot),
+    capabilitiesLoad: "idle", goal: null, vibe: null, sideQuestions: null, sideCommands: null, live: null, autoresearch: null, limits: null,
     asyncJobs: null, asyncNotices: {}, asyncJobsKill: null, asyncJobsKillError: null, sessionSpend: null, composerPredictions: null, cacheWarming: null,
     subagentControlBusy: {}, subagentControlError: null,
     browserPane: { open: false, fullscreen: false, agentOpened: false, ensure: "idle", unavailableReason: null, state: null, frame: null },
@@ -42,9 +63,9 @@ function renderRequest(...queue: unknown[]): void {
 
 /** Desktop geometry (matchMedia override like Composer.test.tsx) with the
  *  floating composer present — the surfaces issue #421 changes. */
-function renderDesktopHost(queue: unknown[], composerVisible = true): void {
+function renderDesktopHost(queue: unknown[], composerVisible = true, ompVersion?: string | null): void {
   Object.defineProperty(window, "matchMedia", { configurable: true, value: vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })) });
-  useStore.setState({ rpc: { [TAB]: runtime(queue) } });
+  useStore.setState({ rpc: { [TAB]: runtime(queue, ompVersion) } });
   const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   act(() => root!.render(<ExtensionDialogHost tabId={TAB} composerVisible={composerVisible} />));
 }
@@ -966,18 +987,287 @@ describe("whole-HTML-form dialog (issue #1271)", () => {
     expect(lastFrame()).toMatchObject({ type: "extension_ui_response", id: "form1", cancelled: true });
   });
 
-  it("never renders external image URLs or inline SVG elements from untrusted form HTML", () => {
+  it("never renders external image URLs or host-DOM inline SVG elements from untrusted form HTML", () => {
     renderDesktopHost([
       {
         id: "form-xss",
         method: "form",
         html:
-          '<form><img src="https://evil.example/x.png" alt="remote"><svg aria-label="chart"><script>alert(1)</script></svg><label><input name="a"></label></form>',
+          '<form><img src="https://evil.example/x.png" alt="remote"><svg aria-label="chart"><script>alert(1)</script><rect width="10" height="10"/></svg><label><input name="a"></label></form>',
       },
     ]);
-    expect(document.body.querySelector("img")).toBeNull();
     expect(document.body.querySelector("svg")).toBeNull();
     expect(document.body.textContent).toContain("[Image: remote]");
-    expect(document.body.textContent).toContain("[Image: chart]");
+    const imgs = [...document.body.querySelectorAll<HTMLImageElement>("img")];
+    expect(imgs).toHaveLength(1);
+    expect(imgs[0]!.src).toMatch(/^data:image\/svg\+xml;charset=utf-8,/);
+    expect(imgs[0]!.alt).toBe("chart");
+    const decoded = decodeURIComponent(imgs[0]!.src.slice("data:image/svg+xml;charset=utf-8,".length));
+    expect(decoded).not.toMatch(/<script/i);
+  });
+});
+
+describe("booldeck swipe deck, keyboard, conflicts, and mermaid (issue #1480)", () => {
+  const button = (text: string) =>
+    [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
+      (candidate) => candidate.textContent?.trim() === text,
+    );
+
+  const dispatchPointer = (
+    target: Element,
+    type: "pointerdown" | "pointermove" | "pointerup" | "pointercancel",
+    init: { pointerId?: number; clientX?: number; clientY?: number; button?: number; pointerType?: string } = {},
+  ): void => {
+    const ev = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperties(ev, {
+      pointerId: { value: init.pointerId ?? 1 },
+      clientX: { value: init.clientX ?? 0 },
+      clientY: { value: init.clientY ?? 0 },
+      button: { value: init.button ?? 0 },
+      pointerType: { value: init.pointerType ?? "mouse" },
+    });
+    target.dispatchEvent(ev);
+  };
+
+  const DECK_HTML =
+    '<form><p>Which findings should I fix?</p><booldeck yes="Fix" no="Ignore">' +
+    '<card name="n_plus_one"><p>N+1 queries in /orders</p></card>' +
+    '<card name="stale_badge"><p>Badge count lags after logout</p></card>' +
+    '<card name="unused_css"><p>Unused CSS rules</p></card>' +
+    "</booldeck></form>";
+
+  beforeEach(() => {
+    diagramStub.pending.clear();
+  });
+
+  it("walks booldeck via buttons, Back, review row jump, and submits booleans omitting skipped cards", () => {
+    renderDesktopHost([{ id: "deck1", method: "form", html: DECK_HTML }]);
+    expect(document.body.textContent).toContain("Card 1 of 3");
+    expect(document.body.textContent).toContain("N+1 queries in /orders");
+    expect(button("Back")!.disabled).toBe(true);
+
+    act(() => button("Fix")!.click());
+    expect(document.body.textContent).toContain("Card 2 of 3");
+    act(() => button("Ignore")!.click());
+    expect(document.body.textContent).toContain("Card 3 of 3");
+    act(() => button("Back")!.click());
+    expect(document.body.textContent).toContain("Card 2 of 3");
+    act(() => button("Skip")!.click());
+    expect(document.body.textContent).toContain("Card 3 of 3");
+    act(() => button("Ignore")!.click());
+
+    // Review step: jump back to card 2 and verify verdicts before submitting.
+    expect(document.body.textContent).toContain("Review — 2 of 3 answered");
+    const reviewRow = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Badge count lags after logout"),
+    )!;
+    act(() => reviewRow.click());
+    expect(document.body.textContent).toContain("Card 2 of 3");
+    act(() => button("Skip")!.click());
+    act(() => button("Ignore")!.click());
+    act(() => button("Submit")!.click());
+    expect(lastFrame()).toEqual({
+      type: "extension_ui_response",
+      id: "deck1",
+      data: { n_plus_one: true, unused_css: false },
+    });
+  });
+
+  it("submits empty data when every card is skipped", () => {
+    renderDesktopHost([{ id: "deck-skip", method: "form", html: DECK_HTML }]);
+    act(() => button("Skip")!.click());
+    act(() => button("Skip")!.click());
+    act(() => button("Skip")!.click());
+    expect(document.body.textContent).toContain("Review — 0 of 3 answered");
+    act(() => button("Submit")!.click());
+    expect(lastFrame()).toEqual({
+      type: "extension_ui_response",
+      id: "deck-skip",
+      data: {},
+    });
+  });
+
+  it("supports pointer swipe right (yes), left (no), up (skip), ignoring sub-threshold releases and pointercancel", () => {
+    renderDesktopHost([{ id: "deck-swipe", method: "form", html: DECK_HTML }]);
+    const cardEl = () => document.body.querySelector("[data-booldeck-card]")!;
+
+    // Sub-threshold drag does not advance.
+    act(() => {
+      dispatchPointer(cardEl(), "pointerdown", { clientX: 100, clientY: 100 });
+      dispatchPointer(cardEl(), "pointermove", { clientX: 130, clientY: 100 });
+      dispatchPointer(cardEl(), "pointerup", { clientX: 130, clientY: 100 });
+    });
+    expect(document.body.textContent).toContain("Card 1 of 3");
+
+    // Cancelled drag does not advance.
+    act(() => {
+      dispatchPointer(cardEl(), "pointerdown", { clientX: 100, clientY: 100 });
+      dispatchPointer(cardEl(), "pointermove", { clientX: 220, clientY: 100 });
+      dispatchPointer(cardEl(), "pointercancel", { clientX: 220, clientY: 100 });
+    });
+    expect(document.body.textContent).toContain("Card 1 of 3");
+
+    // Swipe right → yes
+    act(() => {
+      dispatchPointer(cardEl(), "pointerdown", { clientX: 100, clientY: 100 });
+      dispatchPointer(cardEl(), "pointermove", { clientX: 190, clientY: 105 });
+      dispatchPointer(cardEl(), "pointerup", { clientX: 190, clientY: 105 });
+    });
+    expect(document.body.textContent).toContain("Card 2 of 3");
+
+    // Swipe left → no
+    act(() => {
+      dispatchPointer(cardEl(), "pointerdown", { clientX: 200, clientY: 100 });
+      dispatchPointer(cardEl(), "pointermove", { clientX: 110, clientY: 100 });
+      dispatchPointer(cardEl(), "pointerup", { clientX: 110, clientY: 100 });
+    });
+    expect(document.body.textContent).toContain("Card 3 of 3");
+
+    // Swipe up → skip
+    act(() => {
+      dispatchPointer(cardEl(), "pointerdown", { clientX: 100, clientY: 200 });
+      dispatchPointer(cardEl(), "pointermove", { clientX: 100, clientY: 120 });
+      dispatchPointer(cardEl(), "pointerup", { clientX: 100, clientY: 120 });
+    });
+    expect(document.body.textContent).toContain("Review — 2 of 3 answered");
+    act(() => button("Submit")!.click());
+    expect(lastFrame()).toEqual({
+      type: "extension_ui_response",
+      id: "deck-swipe",
+      data: { n_plus_one: true, stale_badge: false },
+    });
+  });
+
+  it("handles keyboard arrows, ignores key repeat, recovers focus, avoids Enter double-answer on buttons, and cancels once on Escape", () => {
+    renderDesktopHost([{ id: "deck-keys", method: "form", html: DECK_HTML }]);
+    const deck = document.body.querySelector<HTMLElement>('[tabindex="-1"]')!;
+    expect(deck.contains(document.activeElement)).toBe(true);
+
+    // Repeat keydown is ignored.
+    act(() => {
+      deck.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", repeat: true, bubbles: true, cancelable: true }));
+    });
+    expect(document.body.textContent).toContain("Card 1 of 3");
+
+    // ArrowRight -> card 2, ArrowLeft -> card 3, Backspace -> card 2, ArrowUp -> card 3, ArrowRight -> review
+    act(() => {
+      deck.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    });
+    expect(document.body.textContent).toContain("Card 2 of 3");
+    expect(deck.contains(document.activeElement)).toBe(true);
+    act(() => {
+      deck.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+    });
+    act(() => {
+      deck.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }));
+    });
+    expect(document.body.textContent).toContain("Card 2 of 3");
+    act(() => {
+      deck.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+    });
+    act(() => {
+      deck.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+    });
+    expect(document.body.textContent).toContain("Review — 2 of 3 answered");
+    expect(deck.contains(document.activeElement)).toBe(true);
+
+    // Enter while focused on Back button must NOT trigger container submit.
+    const backBtn = button("Back")!;
+    backBtn.focus();
+    act(() => {
+      backBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(rpcSend).not.toHaveBeenCalled();
+
+    // Enter on the deck container itself submits cleanly.
+    deck.focus();
+    act(() => {
+      deck.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(rpcSend).toHaveBeenCalledTimes(1);
+    expect(lastFrame()).toEqual({
+      type: "extension_ui_response",
+      id: "deck-keys",
+      data: { n_plus_one: true, unused_css: false },
+    });
+
+    // Escape cancels once.
+    act(() => root!.unmount());
+    root = null;
+    document.body.replaceChildren();
+    rpcSend.mockClear();
+    renderDesktopHost([{ id: "deck-esc", method: "form", html: DECK_HTML }]);
+    const deck2 = document.body.querySelector<HTMLElement>('[tabindex="-1"]')!;
+    act(() => {
+      deck2.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(rpcSend).toHaveBeenCalledTimes(1);
+    expect(lastFrame()).toMatchObject({ type: "extension_ui_response", id: "deck-esc", cancelled: true });
+  });
+
+  it("blocks conflicting card/field names with Cancel-only and preserves pre-19.4 control traversal", () => {
+    renderDesktopHost([
+      {
+        id: "deck-conflict",
+        method: "form",
+        html:
+          '<form><label><input name="dup"></label><booldeck><card name="dup"><p>A</p></card><card name="dup"><p>B</p></card></booldeck></form>',
+      },
+    ]);
+    expect(document.body.querySelector('[role="alert"]')?.textContent).toContain("dup");
+    expect(button("Submit")).toBeUndefined();
+    act(() => button("Cancel")!.click());
+    expect(lastFrame()).toMatchObject({ type: "extension_ui_response", id: "deck-conflict", cancelled: true });
+
+    act(() => root!.unmount());
+    root = null;
+    document.body.replaceChildren();
+    rpcSend.mockClear();
+    renderDesktopHost(
+      [
+        {
+          id: "deck-pre194",
+          method: "form",
+          html: '<form><booldeck><card name="a"><label>Note <input name="note" value="ok"></label></card></booldeck></form>',
+        },
+      ],
+      true,
+      "19.3.0",
+    );
+    expect(document.body.querySelector('input[type="text"]')).not.toBeNull();
+    act(() => button("Submit")!.click());
+    expect(lastFrame()).toEqual({
+      type: "extension_ui_response",
+      id: "deck-pre194",
+      data: { note: "ok" },
+    });
+  });
+
+  it("renders Mermaid diagrams, avoids stale SVG across card switches, and shows parse-error fallback", async () => {
+    const html =
+      '<form><booldeck>' +
+      '<card name="first"><pre class="mermaid">flowchart LR\n  A --&gt; B</pre><p>First</p></card>' +
+      '<card name="second"><pre class="mermaid">flowchart LR\n  DEFER_DIAGRAM --&gt; C</pre><p>Second</p></card>' +
+      '<card name="third"><pre class="mermaid">FAIL_DIAGRAM</pre><p>Third</p></card>' +
+      "</booldeck></form>";
+    renderDesktopHost([{ id: "deck-mermaid", method: "form", html }]);
+    await act(async () => {});
+    expect(document.body.querySelector(".md-diagram svg")?.getAttribute("data-source")).toContain("A --> B");
+
+    // Advance to second card whose Mermaid promise has not settled yet: must NOT show first card's SVG.
+    act(() => button("Yes")!.click());
+    expect(document.body.querySelector(".md-diagram")).toBeNull();
+    expect(document.body.querySelector("pre")?.textContent).toContain("DEFER_DIAGRAM");
+    await act(async () => {
+      const entry = [...diagramStub.pending.values()][0]!;
+      entry.resolve('<svg data-diagram="deferred" viewBox="0 0 10 10"></svg>');
+    });
+    expect(document.body.querySelector('.md-diagram svg[data-diagram="deferred"]')).not.toBeNull();
+
+    // Advance to third card whose Mermaid render rejects: shows copper error + raw <pre>.
+    act(() => button("Yes")!.click());
+    await act(async () => {});
+    expect(document.body.textContent).toContain("Diagram failed to render: Parse error on line 1");
+    expect(document.body.querySelector("pre")?.textContent).toContain("FAIL_DIAGRAM");
   });
 });

@@ -684,11 +684,14 @@ export {
 } from "./worktree-lifecycle";
 export { rebindSessionCwd } from "./session-rebind";
 export {
+  MAX_RPC_REASSEMBLED_BYTES,
   RpcChunkReassembler,
   isObject,
   normalizeControlFrame,
+  serializeRpcCommand,
   type RpcControlFrame,
   type RpcFrame,
+  type SerializeRpcCommandResult,
 } from "./rpc/codec";
 export { modelStreamCheckpointLabel } from "./stream-activity";
 export {

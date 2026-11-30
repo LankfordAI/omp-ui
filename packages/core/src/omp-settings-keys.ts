@@ -433,6 +433,9 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // omp 19.3 (issue #1417): opt-in fullscreen TUI (enum inline|fullscreen,
       // options ride in via parseEnumOptions); applies live.
       "tui.screen",
+      // omp 19.4 (issue #1481): draws dashed language-labeled code frames in
+      // terminal TUI instead of triple-backtick fence rows. Plain boolean row.
+      "tui.codeFrame",
     ],
   },
   {
@@ -500,6 +503,10 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // such as `90s`, or `none` (only a finished job, message, or interrupt
       // ends it). Enum-style options ride in via parseEnumOptions.
       "wait.idleTimeout",
+      // omp 19.4 (issue #1481): enables judge-driven tab.act/tab.expect and
+      // win.act/win.expect (enum auto|on|off, default auto). Options ride in
+      // via parseEnumOptions.
+      "act.enabled",
     ],
   },
   {
@@ -574,6 +581,10 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // with 19.2, so fleet users who want isolation get this row instead of
       // a hand-edited config.yaml. A plain boolean Switch row.
       "task.crossInstance",
+      // omp 19.4 (issue #1481): default flipped from 2 to 1 — prevents
+      // subagents from spawning nested subagents unless raised to 2+ or -1
+      // (unlimited); 0 disables subagents. Plain number row.
+      "task.maxRecursionDepth",
     ],
   },
   GIT_SETTING_GROUP,

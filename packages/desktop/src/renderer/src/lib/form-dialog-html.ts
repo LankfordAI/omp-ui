@@ -1,4 +1,8 @@
-import type { FormDialogChoiceField, FormDialogTextField } from "@omp-ui/core/form-dialog";
+import type {
+  FormDialogCardField,
+  FormDialogChoiceField,
+  FormDialogTextField,
+} from "@omp-ui/core/form-dialog";
 
 /**
  * The renderer-side half of the whole-HTML-form dialog (issue #1271): parse
@@ -68,14 +72,24 @@ export interface ParsedFormText {
 
 export type ParsedFormField = ParsedFormChoice | ParsedFormText;
 
-/** One renderable unit inside a section, in document order. */
+/** One swipeable boolean card inside a `<booldeck>` (omp 19.4, issue #1480). */
+export interface ParsedFormCard {
+  kind: "card";
+  field: FormDialogCardField & { id: string };
+  blocks: ParsedFormBlock[];
+}
+
+/** One renderable unit inside a section or booldeck card, in document order. */
 export type ParsedFormBlock =
   | { kind: "text"; spans: FormSpan[]; heading: boolean }
   | { kind: "list"; items: FormSpan[][]; ordered: boolean }
   | { kind: "pre"; text: string }
+  | { kind: "mermaid"; source: string }
   | { kind: "table"; rows: FormSpan[][][]; headerRows: number }
   /** Safe raster data-URI image (or alt-only placeholder when `safeDataSrc` is null). */
   | { kind: "image"; safeDataSrc: string | null; alt: string }
+  /** Sanitized inline SVG markup rendered as a static `<img>` data URI. */
+  | { kind: "svg"; markup: string; alt: string }
   | { kind: "field"; field: ParsedFormField };
 
 /** One `<fieldset>` (titled by `<legend>`) or loose content run between fieldsets. */
@@ -85,12 +99,18 @@ export interface ParsedFormSection {
   fieldset: boolean;
 }
 
-/** The whole readable form: structured sections in document order, plus flat fields. */
+/** The whole readable form: structured sections in document order, flat fields, and booldeck cards. */
 export interface ParsedFormHtml {
   /** Leading plain-text prose before the first control (for callers/summaries). */
   intro: string;
   sections: ParsedFormSection[];
   fields: ParsedFormField[];
+  cards: ParsedFormCard[];
+}
+
+export interface ParseFormHtmlOptions {
+  /** True for omp >= 19.4 or unknown version; false preserves ordinary traversal on pre-19.4 sessions. */
+  enableBooldeck?: boolean;
 }
 
 const SKIPPED: Record<string, true> = {
@@ -204,19 +224,102 @@ function svgTitle(svg: Element): string {
   return (title?.textContent ?? "").replace(/\s+/g, " ").trim();
 }
 
+const MERMAID_CLASS_RE = /(?:^|\s)(?:language-)?mermaid(?:\s|$)/i;
+const SVG_STRIPPED_TAGS: Record<string, true> = {
+  script: true,
+  foreignobject: true,
+  iframe: true,
+  object: true,
+  embed: true,
+};
+
+function mermaidSource(pre: Element): string | undefined {
+  const preClass = pre.getAttribute("class") ?? "";
+  const loneChild = pre.children.length === 1 ? pre.children[0] : undefined;
+  const codeClass =
+    loneChild !== undefined && loneChild.localName.toLowerCase() === "code"
+      ? (loneChild.getAttribute("class") ?? "")
+      : "";
+  if (!MERMAID_CLASS_RE.test(preClass) && !MERMAID_CLASS_RE.test(codeClass)) return undefined;
+  const text = (pre.textContent ?? "").trim();
+  return text !== "" ? text : undefined;
+}
+
+function sideLabel(el: Element, name: "yes" | "no"): string | undefined {
+  const raw = el.getAttribute(name)?.replace(/\s+/g, " ").trim();
+  return raw ? raw : undefined;
+}
+
+function sanitizeSvgMarkup(svg: Element): string | null {
+  const clone = svg.cloneNode(true) as Element;
+  for (const el of Array.from(clone.querySelectorAll("*"))) {
+    if (SVG_STRIPPED_TAGS[el.localName.toLowerCase()]) {
+      el.remove();
+    }
+  }
+  for (const el of [clone, ...Array.from(clone.querySelectorAll("*"))]) {
+    for (const attr of Array.from(el.attributes)) {
+      const lower = attr.name.toLowerCase();
+      if (lower.startsWith("on")) {
+        el.removeAttribute(attr.name);
+        continue;
+      }
+      if (lower === "href" || lower === "xlink:href" || attr.localName.toLowerCase() === "href") {
+        if (!attr.value.trim().startsWith("#")) {
+          el.removeAttribute(attr.name);
+        }
+      }
+    }
+  }
+  // HTML5 DOMParser already places inline <svg> in the SVG namespace, so
+  // XMLSerializer emits xmlns="http://www.w3.org/2000/svg" automatically.
+  // Calling setAttribute("xmlns", ...) would duplicate the attribute and
+  // trigger an XML <parsererror> inside svgImageSrc.
+  if (clone.namespaceURI !== "http://www.w3.org/2000/svg") {
+    clone.setAttributeNS("http://www.w3.org/2000/xmlns/", "xmlns", "http://www.w3.org/2000/svg");
+  }
+  try {
+    const serialized = new XMLSerializer().serializeToString(clone);
+    return serialized !== "" ? serialized : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Primary human-readable label for a booldeck card (review list & aria labels). */
+export function cardQuestionText(card: ParsedFormCard): string {
+  for (const block of card.blocks) {
+    if (block.kind === "text") {
+      const text = spansPlainText(block.spans).trim();
+      if (text !== "") return text;
+    }
+  }
+  for (const block of card.blocks) {
+    if (block.kind === "image" || block.kind === "svg") {
+      const alt = block.alt.trim();
+      if (alt !== "") return alt;
+    }
+  }
+  return card.field.name;
+}
+
 class FormHtmlBuilder {
   readonly #root: Element;
+  readonly #enableBooldeck: boolean;
   readonly #sections: ParsedFormSection[] = [];
   readonly #fields: ParsedFormField[] = [];
+  readonly #cards: ParsedFormCard[] = [];
   readonly #groups = new Map<string, ParsedFormChoice>();
   readonly #labelFor = new Map<string, Element>();
   #section: ParsedFormSection = { title: [], blocks: [], fieldset: false };
   #inline: FormSpan[] = [];
   #fieldsetDepth = 0;
+  #inCard = false;
   #nextId = 0;
 
-  constructor(root: Element) {
+  constructor(root: Element, enableBooldeck: boolean) {
     this.#root = root;
+    this.#enableBooldeck = enableBooldeck;
     this.#sections.push(this.#section);
   }
 
@@ -263,6 +366,7 @@ class FormHtmlBuilder {
       intro: introParts.join(" "),
       sections,
       fields: this.#fields,
+      cards: this.#cards,
     };
   }
 
@@ -296,8 +400,18 @@ class FormHtmlBuilder {
         this.#label(el, style);
         return;
       case "fieldset":
+        if (this.#inCard) break;
         this.#fieldset(el);
         return;
+      case "booldeck":
+        if (this.#enableBooldeck && !this.#inCard) {
+          this.#deck(el);
+          return;
+        }
+        break;
+      case "card":
+        if (this.#inCard) return;
+        break;
       case "legend":
         this.#flush(false);
         this.#children(el, style);
@@ -307,13 +421,19 @@ class FormHtmlBuilder {
       case "ol":
         this.#list(el, tag === "ol");
         return;
-      case "pre":
+      case "pre": {
         this.#flush(false);
-        this.#section.blocks.push({
-          kind: "pre",
-          text: (el.textContent ?? "").replace(/^\r?\n/, "").trimEnd(),
-        });
+        const source = mermaidSource(el);
+        if (source !== undefined) {
+          this.#section.blocks.push({ kind: "mermaid", source });
+        } else {
+          this.#section.blocks.push({
+            kind: "pre",
+            text: (el.textContent ?? "").replace(/^\r?\n/, "").trimEnd(),
+          });
+        }
         return;
+      }
       case "table":
         this.#table(el);
         return;
@@ -331,7 +451,10 @@ class FormHtmlBuilder {
       case "svg": {
         this.#flush(false);
         const alt = svgTitle(el);
-        if (alt !== "") {
+        const markup = sanitizeSvgMarkup(el);
+        if (markup !== null) {
+          this.#section.blocks.push({ kind: "svg", markup, alt });
+        } else if (alt !== "") {
           this.#section.blocks.push({ kind: "image", safeDataSrc: null, alt });
         }
         return;
@@ -343,7 +466,7 @@ class FormHtmlBuilder {
       this.#flush(true);
       return;
     }
-    if (BLOCK[tag]) {
+    if (BLOCK[tag] || tag === "fieldset") {
       this.#flush(false);
       this.#children(el, style);
       this.#flush(false);
@@ -415,6 +538,40 @@ class FormHtmlBuilder {
     if (this.#fieldsetDepth === 0) this.#startSection([], false);
   }
 
+  #deck(deck: Element): void {
+    this.#flush(false);
+    const deckYes = sideLabel(deck, "yes") ?? "Yes";
+    const deckNo = sideLabel(deck, "no") ?? "No";
+    const outer = this.#section;
+    this.#inCard = true;
+    try {
+      for (const card of Array.from(deck.querySelectorAll("card"))) {
+        const name = (card.getAttribute("name") ?? "").trim();
+        if (name === "") continue;
+        this.#section = { title: [], blocks: [], fieldset: false };
+        this.#inline = [];
+        this.#children(card, undefined);
+        this.#flush(false);
+        const id = `c${this.#nextId++}`;
+        this.#cards.push({
+          kind: "card",
+          field: {
+            kind: "card",
+            id,
+            name,
+            yes: sideLabel(card, "yes") ?? deckYes,
+            no: sideLabel(card, "no") ?? deckNo,
+          },
+          blocks: this.#section.blocks,
+        });
+      }
+    } finally {
+      this.#inCard = false;
+      this.#section = outer;
+      this.#inline = [];
+    }
+  }
+
   #startSection(title: FormSpan[], fieldset: boolean): void {
     if (this.#section.blocks.length === 0 && this.#section.title.length === 0) {
       this.#section.title = title;
@@ -427,7 +584,7 @@ class FormHtmlBuilder {
 
   #list(list: Element, ordered: boolean): void {
     this.#flush(false);
-    if (list.querySelector(CONTROL_SELECTOR)) {
+    if (!this.#inCard && list.querySelector(CONTROL_SELECTOR)) {
       this.#children(list, undefined);
       this.#flush(false);
       return;
@@ -447,7 +604,7 @@ class FormHtmlBuilder {
         const t = cell.localName.toLowerCase();
         return t === "td" || t === "th";
       });
-    if (!table.querySelector(CONTROL_SELECTOR)) {
+    if (this.#inCard || !table.querySelector(CONTROL_SELECTOR)) {
       const cells = rows.map(row => cellsOf(row).map(cell => this.#spansOf(cell)));
       let headerRows = 0;
       while (
@@ -500,6 +657,7 @@ class FormHtmlBuilder {
 
   #control(control: Element, wrappingLabel: string | undefined): void {
     this.#flush(false);
+    if (this.#inCard) return;
     const name = control.getAttribute("name") ?? "";
     if (name === "") return;
     const tag = control.localName.toLowerCase();
@@ -645,15 +803,17 @@ class FormHtmlBuilder {
   }
 }
 
-export function parseFormHtml(html: unknown): ParsedFormHtml {
-  if (typeof html !== "string" || html === "") return { intro: "", sections: [], fields: [] };
+export function parseFormHtml(html: unknown, opts?: ParseFormHtmlOptions): ParsedFormHtml {
+  if (typeof html !== "string" || html === "") {
+    return { intro: "", sections: [], fields: [], cards: [] };
+  }
   let doc: Document;
   try {
     doc = new DOMParser().parseFromString(html, "text/html");
   } catch {
-    return { intro: "", sections: [], fields: [] };
+    return { intro: "", sections: [], fields: [], cards: [] };
   }
   const root = doc.querySelector("form") ?? doc.body;
-  if (!root) return { intro: "", sections: [], fields: [] };
-  return new FormHtmlBuilder(root).build();
+  if (!root) return { intro: "", sections: [], fields: [], cards: [] };
+  return new FormHtmlBuilder(root, opts?.enableBooldeck ?? true).build();
 }

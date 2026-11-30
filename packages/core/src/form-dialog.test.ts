@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  formCardNameConflicts,
   formDialogResponse,
   formFieldError,
+  supportsFormBooldeck,
   validateFormDialog,
+  type FormDialogCardField,
   type FormDialogChoiceField,
   type FormDialogTextField,
 } from "./form-dialog";
@@ -35,6 +38,13 @@ const checks = (
 const text = (name: string, opts: Partial<FormDialogTextField> = {}): FormDialogTextField => ({
   kind: "text",
   name,
+  ...opts,
+});
+const card = (name: string, opts: Partial<FormDialogCardField> = {}): FormDialogCardField => ({
+  kind: "card",
+  name,
+  yes: "Yes",
+  no: "No",
   ...opts,
 });
 
@@ -194,5 +204,76 @@ describe("validateFormDialog / formFieldError (issue #1271)", () => {
       disabledOptions: [true, false, false],
     });
     expect(formFieldError(withEnabledDup, { other: "basic" })).toBeUndefined();
+  });
+});
+
+describe("booldeck cards and version gate (issue #1480)", () => {
+  it("emits JSON booleans for answered cards, omits skipped cards, and returns empty data when all skipped", () => {
+    const fields = [
+      card("fix_n_plus_one", { id: "c0", yes: "Fix", no: "Ignore" }),
+      card("stale_badge", { id: "c1", yes: "Fix", no: "Ignore" }),
+      card("drop_unused", { id: "c2", yes: "Fix", no: "Ignore" }),
+    ];
+    expect(
+      formDialogResponse(fields, {
+        c0: { verdict: true },
+        c1: { verdict: false },
+        c2: {},
+      }),
+    ).toEqual({
+      data: { fix_n_plus_one: true, stale_badge: false },
+    });
+    expect(formDialogResponse(fields, {})).toEqual({ data: {} });
+  });
+
+  it("never falls back to field.name when a card with an explicit id is skipped (id/name collision)", () => {
+    const fields = [
+      card("approve", { id: "c0" }),
+      card("c0", { id: "c1" }),
+    ];
+    // Card c1 (named "c0") is skipped; it must not inherit c0's verdict.
+    expect(formDialogResponse(fields, { c0: { verdict: true } })).toEqual({
+      data: { approve: true },
+    });
+  });
+
+  it("keeps __proto__ card names safe, never fails validation on cards, and serializes mixed disjoint forms", () => {
+    const fields = [
+      card("__proto__", { id: "c0" }),
+      radio("db", ["sqlite", "pg"], { id: "f0" }),
+      text("notes", { id: "f1" }),
+    ];
+    expect(validateFormDialog(fields, {})).toEqual({});
+    expect(formFieldError(card("anything"), {})).toBeUndefined();
+    const res = formDialogResponse(fields, {
+      c0: { verdict: true },
+      f0: { values: ["pg"] },
+      f1: { text: "ok" },
+    });
+    expect(JSON.stringify(res.data)).toBe('{"__proto__":true,"db":"pg","notes":"ok"}');
+    expect(Object.getPrototypeOf(res.data)).toBe(Object.prototype);
+  });
+
+  it("detects duplicate card names and card/field wire name collisions", () => {
+    expect(
+      formCardNameConflicts(
+        [radio("store", ["sqlite", "pg"]), text("notes")],
+        [card("fix_a", { id: "c0" }), card("fix_b", { id: "c1" })],
+      ),
+    ).toEqual([]);
+    expect(
+      formCardNameConflicts(
+        [radio("store", ["sqlite", "pg"])],
+        [card("dup", { id: "c0" }), card("dup", { id: "c1" }), card("store", { id: "c2" })],
+      ),
+    ).toEqual(["dup", "store"]);
+  });
+
+  it("gates booldeck support at omp 19.4.0 while keeping null/unknown enabled", () => {
+    expect(supportsFormBooldeck("19.2.1")).toBe(false);
+    expect(supportsFormBooldeck("19.3.0")).toBe(false);
+    expect(supportsFormBooldeck("19.4.0")).toBe(true);
+    expect(supportsFormBooldeck("19.5.0")).toBe(true);
+    expect(supportsFormBooldeck(null)).toBe(true);
   });
 });

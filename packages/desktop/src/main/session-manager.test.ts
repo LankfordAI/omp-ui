@@ -7927,6 +7927,46 @@ describe("merged-finish settle (issue #924)", () => {
     });
   });
 
+  it("refuses an oversized multi-image prompt over 64 MiB with a correlated error without writing to stdin or clearing snooze (#1483)", async () => {
+    const { manager, registry, sent } = setup({ mode: "rpc-ui" });
+    await resumeRpc(manager);
+    const rpc = rpcInstances.at(-1)!;
+    rpc.send.mockClear();
+    sent.length = 0;
+    const snoozeUntil = Date.now() + 60_000;
+    registry.updateSession(TAB, { snoozed: true, snoozedUntilMs: snoozeUntil, reminderAtMs: null });
+
+    const chunk = "A".repeat(22 * 1024 * 1024);
+    manager.rpcSend(TAB, {
+      type: "prompt",
+      id: "oversized-prompt-1",
+      message: "inspect these images",
+      images: [
+        { type: "image", mimeType: "image/png", data: chunk },
+        { type: "image", mimeType: "image/png", data: chunk },
+        { type: "image", mimeType: "image/png", data: chunk },
+      ],
+    });
+
+    expect(rpc.send).not.toHaveBeenCalled();
+    expect(registry.sessions.find((s) => s.tabId === TAB)).toMatchObject({
+      snoozed: true,
+      snoozedUntilMs: snoozeUntil,
+    });
+    const responseFrames = sent
+      .filter((entry) => entry.channel === Core.CH.onRpcFrame)
+      .map((entry) => entry.args[1] as Record<string, unknown>);
+    expect(responseFrames).toContainEqual(
+      expect.objectContaining({
+        type: "response",
+        id: "oversized-prompt-1",
+        command: "prompt",
+        success: false,
+        error: expect.stringContaining("64 MiB"),
+      }),
+    );
+  });
+
   it("snooze-park leaves a live PTY session running (#1323)", async () => {
     const { manager, registry } = setup({ mode: "pty" });
     await manager.spawn({ origin: "resume", resumeTabId: TAB, cols: 80, rows: 24 });

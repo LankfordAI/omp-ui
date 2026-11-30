@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { setImmediate as tick } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RpcClient, type RpcChildProcess, type RpcSinks } from "./client";
+import { MAX_RPC_REASSEMBLED_BYTES, serializeRpcCommand } from "./codec";
 
 interface FakeProc {
   proc: RpcChildProcess;
@@ -788,6 +789,34 @@ describe("RpcClient lifecycle", () => {
     h.client.send({ type: "prompt", message: "hi", id: "1" });
     await tick();
     expect(h.stdinText()).toContain('{"type":"prompt","message":"hi","id":"1"}\n');
+  });
+
+  it("enforces the 64 MiB outbound RPC input cap in serializeRpcCommand and RpcClient.send (#1483)", async () => {
+    const exactPayload = "a".repeat(100 - '{"type":"p","m":""}'.length);
+    const atCap = serializeRpcCommand({ type: "p", m: exactPayload }, 100);
+    expect(atCap.ok).toBe(true);
+    if (atCap.ok) {
+      expect(atCap.byteLength).toBe(100);
+      expect(atCap.line.endsWith("\n")).toBe(true);
+    }
+    // Multi-byte UTF-8 counts bytes, not UTF-16 code units.
+    const overCap = serializeRpcCommand({ type: "p", m: `${exactPayload}é` }, 100);
+    expect(overCap.ok).toBe(false);
+    if (!overCap.ok) {
+      expect(overCap.byteLength).toBe(102);
+      expect(overCap.error).toContain("RPC input limit");
+    }
+
+    const h = harness();
+    h.fake.stdout.write(readyFrame());
+    await tick();
+    // Drain the initial negotiate_protocol frame so we can verify nothing new is written.
+    h.stdinText();
+    const oversized = { type: "prompt", id: "big-1", message: "x".repeat(MAX_RPC_REASSEMBLED_BYTES) };
+    expect(h.client.send(oversized)).toBe(false);
+    await tick();
+    expect(h.stdinText()).toBe("");
+    h.client.kill();
   });
 
   it("reports a non-zero exit with the stderr tail, then onExit", async () => {
