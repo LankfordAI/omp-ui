@@ -6662,26 +6662,34 @@ describe("initialization snapshot ordering", () => {
     expect(freshStore.getState().ompUpdate).toEqual(afterInitOmp);
   });
 
-  it("clears the hydration buffer latch if a startup read rejects", async () => {
-    h.mockBackend.getState.mockRejectedValueOnce(new Error("startup read failed"));
+  it("flushes buffered pushes and clears the hydration latch if a startup read rejects", async () => {
+    const stateRead = Promise.withResolvers<BackendState>();
+    h.mockBackend.getState.mockImplementationOnce(() => stateRead.promise);
 
     // Fresh store evaluation resets init()'s module-scoped StrictMode latch.
     vi.resetModules();
     const { useStore: freshStore } = await import("../../store");
 
-    await expect(freshStore.getState().init()).rejects.toThrow("startup read failed");
-
+    const init = freshStore.getState().init();
     const onOmpUpdateState = h.mockBackend.onOmpUpdateState.mock.calls[0]![0] as (
       state: OmpUpdateState,
     ) => void;
-    const liveOmp: OmpUpdateState = {
+    const bufferedOmp: OmpUpdateState = {
       ...h.idleOmpUpdate,
       status: "idle",
       installPath: "/managed/omp",
       installedVersion: "19.4.0",
     };
-    onOmpUpdateState(liveOmp);
-    expect(freshStore.getState().ompUpdate).toEqual(liveOmp);
+    onOmpUpdateState(bufferedOmp);
+    expect(freshStore.getState().ompUpdate).toEqual(h.idleOmpUpdate);
+
+    stateRead.reject(new Error("startup read failed"));
+    await expect(init).rejects.toThrow("startup read failed");
+    expect(freshStore.getState().ompUpdate).toEqual(bufferedOmp);
+
+    const afterRejectOmp: OmpUpdateState = { ...bufferedOmp, status: "up-to-date" };
+    onOmpUpdateState(afterRejectOmp);
+    expect(freshStore.getState().ompUpdate).toEqual(afterRejectOmp);
   });
 });
 

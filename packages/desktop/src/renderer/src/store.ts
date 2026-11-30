@@ -731,9 +731,18 @@ export const useStore = create<UiStore>()((set, get, api) => {
           backend.getMcpEndpointState(),
           backend.getProviderOAuthState(),
         ]);
-      } finally {
+      } catch (err) {
         hydrating = false;
+        if (pushedAppUpdate !== undefined) get().replaceAppUpdate(pushedAppUpdate);
+        if (pushedOmpUpdate !== undefined) get().replaceOmpUpdate(pushedOmpUpdate);
+        if (pushedRemote !== undefined) get().replaceRemote(pushedRemote);
+        if (pushedWebhooks !== undefined) get().replaceWebhooks(pushedWebhooks);
+        if (pushedMcpEndpoint !== undefined) get().replaceMcpEndpoint(pushedMcpEndpoint);
+        if (pushedProviderOAuth !== undefined) get().replaceProviderOAuth(pushedProviderOAuth);
+        if (pushedState !== undefined) applyAuthoritativeState(pushedState);
+        throw err;
       }
+      hydrating = false;
       set({
         appUpdate: pushedAppUpdate ?? appUpdate,
         ompUpdate: pushedOmpUpdate ?? ompUpdate,
