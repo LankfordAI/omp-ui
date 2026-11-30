@@ -282,6 +282,22 @@ export function OmpPage({
         );
       })}
 
+      {/* omp 19.4's /schedule is interactive-TUI/CLI only: no RPC surface
+          (issue #1462), so omp-ui can only document it until upstream exposes
+          the scheduler over RPC. */}
+      <p className="px-4 pt-3 text-xs text-ink-faint">
+        omp 19.4 adds{" "}
+        <span className="font-mono">/schedule &lt;when&gt; &lt;prompt&gt;</span>{" "}
+        to send a prompt later — after a duration, at a clock time, or when the
+        provider's usage limit resets. The scheduler runs only in omp's
+        interactive TUI (a PTY/terminal tab or standalone CLI), where{" "}
+        <span className="font-mono">/schedule</span> lists pending prompts,{" "}
+        <span className="font-mono">/schedule cancel &lt;id&gt;|all</span>{" "}
+        cancels them, and the status line counts down to the next one. Native
+        transcript tabs run omp in RPC mode, which exposes neither{" "}
+        <span className="font-mono">/schedule</span> nor its scheduler.
+      </p>
+
       <div className="mt-1 flex flex-wrap items-center justify-between gap-3 px-4 py-3">
         <p className="text-xs text-ink-faint">
           MCP servers resolve per project from native and translated tool configs (issue #36); the global list applies to every project.
