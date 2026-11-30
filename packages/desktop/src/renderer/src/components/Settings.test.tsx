@@ -625,6 +625,59 @@ describe("Settings Updates page (issue #89)", () => {
     click(buttonWithText("Update now")!);
     expect(backendMock.downloadOmpUpdate).toHaveBeenCalledTimes(1);
   });
+
+  it("renders a dash and Checking… instead of Not installed during an initial omp check", async () => {
+    seed({
+      ompUpdate: {
+        ...idleOmpUpdate,
+        status: "checking",
+        installPath: null,
+        installedVersion: null,
+      },
+    });
+    await renderSettings();
+    const heading = [...document.body.querySelectorAll("p")].find(
+      (p) => p.textContent === "omp binary",
+    );
+    const lines = [...heading!.parentElement!.querySelectorAll("p")].map((p) => p.textContent);
+    expect(lines).toEqual(["omp binary", "—", "Checking…"]);
+    expect(document.body.textContent).not.toContain("Not installed");
+  });
+
+  it("renders Unknown version when an omp binary exists on disk without a readable version", async () => {
+    seed({
+      ompUpdate: {
+        ...idleOmpUpdate,
+        status: "idle",
+        installPath: "/managed/omp",
+        installedVersion: null,
+      },
+    });
+    await renderSettings();
+    const heading = [...document.body.querySelectorAll("p")].find(
+      (p) => p.textContent === "omp binary",
+    );
+    const lines = [...heading!.parentElement!.querySelectorAll("p")].map((p) => p.textContent);
+    expect(lines).toEqual(["omp binary", "Unknown version", "No check has run yet"]);
+  });
+
+  it("renders Not installed when omp is missing", async () => {
+    seed({
+      ompUpdate: {
+        ...idleOmpUpdate,
+        status: "missing",
+        installPath: null,
+        installedVersion: null,
+        latestVersion: "19.4.0",
+      },
+    });
+    await renderSettings();
+    const heading = [...document.body.querySelectorAll("p")].find(
+      (p) => p.textContent === "omp binary",
+    );
+    const lines = [...heading!.parentElement!.querySelectorAll("p")].map((p) => p.textContent);
+    expect(lines).toEqual(["omp binary", "Not installed", "Not installed"]);
+  });
 });
 
 describe("Settings General page plan format (issue #109)", () => {

@@ -8,6 +8,8 @@ import type {
   ProviderOAuthState,
   RemoteState,
 } from "@omp-ui/core/types";
+import type { McpEndpointState } from "@omp-ui/core/mcp-endpoint";
+import type { WebhooksState } from "@omp-ui/core/webhook";
 import type { CapabilitySnapshot } from "@omp-ui/core/capabilities";
 import type { LivePhase, LiveSnapshot } from "@omp-ui/core/live-voice";
 import { LIVE_ORPHAN_SETTLE_MS } from "@omp-ui/core/live-voice";
@@ -6516,6 +6518,170 @@ describe("initialization snapshot ordering", () => {
       remote: initialRemote,
       providerOAuth: initialOauth,
     });
+  });
+
+  it("keeps live pushes received during hydration instead of clobbering with stale reads", async () => {
+    const stateRead = h.deferred<BackendState>();
+    const appRead = h.deferred<AppUpdateState>();
+    const ompRead = h.deferred<OmpUpdateState>();
+    const remoteRead = h.deferred<RemoteState>();
+    const webhooksRead = h.deferred<WebhooksState>();
+    const mcpRead = h.deferred<McpEndpointState>();
+    const oauthRead = h.deferred<ProviderOAuthState>();
+
+    const staleState = makeBackendState({ ompUpdateCheckOnLaunch: true });
+    const staleApp: AppUpdateState = { ...h.idleAppUpdate, status: "checking" };
+    const staleOmp: OmpUpdateState = {
+      ...h.idleOmpUpdate,
+      status: "checking",
+      installPath: null,
+      installedVersion: null,
+    };
+    const staleRemote: RemoteState = { ...h.idleRemoteState, enabled: false };
+    const staleWebhooks: WebhooksState = {
+      enabled: false,
+      credentialStore: false,
+      webhooks: [],
+      deliveries: [],
+    };
+    const staleMcp: McpEndpointState = { enabled: false, clients: [], calls: [] };
+    const staleOauth: ProviderOAuthState = { ...h.idleProviderOAuth, phase: "idle" };
+
+    const pushedState = makeBackendState({ ompUpdateCheckOnLaunch: false });
+    const pushedApp: AppUpdateState = {
+      ...h.idleAppUpdate,
+      status: "up-to-date",
+      currentVersion: "0.41.0",
+    };
+    const pushedOmp: OmpUpdateState = {
+      ...h.idleOmpUpdate,
+      status: "idle",
+      installPath: "/managed/omp",
+      installedVersion: "19.4.0",
+    };
+    const pushedRemote: RemoteState = {
+      ...h.idleRemoteState,
+      status: "listening",
+      enabled: true,
+    };
+    const pushedWebhooks: WebhooksState = {
+      enabled: true,
+      credentialStore: true,
+      webhooks: [],
+      deliveries: [],
+    };
+    const pushedMcp: McpEndpointState = { enabled: true, clients: [], calls: [] };
+    const pushedOauth: ProviderOAuthState = {
+      ...h.idleProviderOAuth,
+      providerId: "anthropic",
+      phase: "done",
+    };
+
+    h.mockBackend.getState.mockImplementationOnce(() => stateRead.promise);
+    h.mockBackend.getAppUpdateState.mockImplementationOnce(() => appRead.promise);
+    h.mockBackend.getOmpUpdateState.mockImplementationOnce(() => ompRead.promise);
+    h.mockBackend.getRemoteState.mockImplementationOnce(() => remoteRead.promise);
+    h.mockBackend.getWebhooksState.mockImplementationOnce(() => webhooksRead.promise);
+    h.mockBackend.getMcpEndpointState.mockImplementationOnce(() => mcpRead.promise);
+    h.mockBackend.getProviderOAuthState.mockImplementationOnce(() => oauthRead.promise);
+
+    // Fresh store evaluation resets init()'s module-scoped StrictMode latch.
+    vi.resetModules();
+    const { useStore: freshStore } = await import("../../store");
+
+    const init = freshStore.getState().init();
+
+    const onStateChanged = h.mockBackend.onStateChanged.mock.calls[0]![0] as (
+      state: BackendState,
+    ) => void;
+    const onAppUpdateState = h.mockBackend.onAppUpdateState.mock.calls[0]![0] as (
+      state: AppUpdateState,
+    ) => void;
+    const onOmpUpdateState = h.mockBackend.onOmpUpdateState.mock.calls[0]![0] as (
+      state: OmpUpdateState,
+    ) => void;
+    const onRemoteState = h.mockBackend.onRemoteState.mock.calls[0]![0] as (
+      state: RemoteState,
+    ) => void;
+    const onWebhooksState = h.mockBackend.onWebhooksState.mock.calls[0]![0] as (
+      state: WebhooksState,
+    ) => void;
+    const onMcpEndpointState = h.mockBackend.onMcpEndpointState.mock.calls[0]![0] as (
+      state: McpEndpointState,
+    ) => void;
+    const onProviderOAuthState = h.mockBackend.onProviderOAuthState.mock.calls[0]![0] as (
+      state: ProviderOAuthState,
+    ) => void;
+
+    // Fast synchronous getters resolve early while getState() is still in flight.
+    ompRead.resolve(staleOmp);
+    appRead.resolve(staleApp);
+    remoteRead.resolve(staleRemote);
+    webhooksRead.resolve(staleWebhooks);
+    mcpRead.resolve(staleMcp);
+    oauthRead.resolve(staleOauth);
+    await h.flushMicrotasks();
+
+    // Live pushes arrive before getState() finishes.
+    onOmpUpdateState(pushedOmp);
+    onAppUpdateState(pushedApp);
+    onRemoteState(pushedRemote);
+    onWebhooksState(pushedWebhooks);
+    onMcpEndpointState(pushedMcp);
+    onProviderOAuthState(pushedOauth);
+    onStateChanged(pushedState);
+    await h.flushMicrotasks();
+
+    // Atomic initial commit holds until getState() settles.
+    expect(freshStore.getState()).toMatchObject({
+      state: null,
+      appUpdate: h.idleAppUpdate,
+      ompUpdate: h.idleOmpUpdate,
+      remote: { ...h.idleRemoteState, token: "" },
+      webhooks: staleWebhooks,
+      mcpEndpoint: staleMcp,
+      providerOAuth: h.idleProviderOAuth,
+    });
+
+    stateRead.resolve(staleState);
+    await init;
+
+    expect(freshStore.getState()).toMatchObject({
+      state: pushedState,
+      appUpdate: pushedApp,
+      ompUpdate: pushedOmp,
+      remote: pushedRemote,
+      webhooks: pushedWebhooks,
+      mcpEndpoint: pushedMcp,
+      providerOAuth: pushedOauth,
+    });
+
+    // Subsequent post-init pushes continue applying immediately.
+    const afterInitOmp: OmpUpdateState = { ...pushedOmp, status: "up-to-date" };
+    onOmpUpdateState(afterInitOmp);
+    expect(freshStore.getState().ompUpdate).toEqual(afterInitOmp);
+  });
+
+  it("clears the hydration buffer latch if a startup read rejects", async () => {
+    h.mockBackend.getState.mockRejectedValueOnce(new Error("startup read failed"));
+
+    // Fresh store evaluation resets init()'s module-scoped StrictMode latch.
+    vi.resetModules();
+    const { useStore: freshStore } = await import("../../store");
+
+    await expect(freshStore.getState().init()).rejects.toThrow("startup read failed");
+
+    const onOmpUpdateState = h.mockBackend.onOmpUpdateState.mock.calls[0]![0] as (
+      state: OmpUpdateState,
+    ) => void;
+    const liveOmp: OmpUpdateState = {
+      ...h.idleOmpUpdate,
+      status: "idle",
+      installPath: "/managed/omp",
+      installedVersion: "19.4.0",
+    };
+    onOmpUpdateState(liveOmp);
+    expect(freshStore.getState().ompUpdate).toEqual(liveOmp);
   });
 });
 

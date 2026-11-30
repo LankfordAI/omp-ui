@@ -474,3 +474,84 @@ describe("OmpUpdater harness floor (auto-upgrade below MIN_SUPPORTED_OMP)", () =
     expect(updater.state.belowMinimum).toBe(false);
   });
 });
+
+describe("OmpUpdater.probeInstalled and stale-op guards", () => {
+  it("probes the local binary without network calls, keeps status idle, and stamps ownership", async () => {
+    const fetchImpl = vi.fn<FetchLike>();
+    const { updater, dismissed, stamped } = makeUpdater({
+      installPath: "/managed/omp",
+      targetPath: "/managed/bin/omp",
+      runner: async () => "omp/18.0.0",
+      fetchImpl,
+    });
+    dismissed.value = "18.0.0";
+
+    const result = await updater.probeInstalled();
+
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(result.status).toBe("idle");
+    expect(result.installPath).toBe("/managed/omp");
+    expect(result.installedVersion).toBe("18.0.0");
+    expect(result.belowMinimum).toBe(true);
+    expect(stamped).toEqual(["/managed/bin/omp"]);
+    expect(dismissed.value).toBeNull();
+    expect(statuses()).toEqual(["idle"]);
+  });
+
+  it("ignores a stale probeInstalled() that settles after checkNow(true) begins", async () => {
+    const probeGate = Promise.withResolvers<string>();
+    let runnerCalls = 0;
+    const { updater } = makeUpdater({
+      installPath: "/managed/omp",
+      fetchImpl: registryFetch({ version: "19.4.0" }),
+      runner: () => {
+        runnerCalls++;
+        return runnerCalls === 1 ? probeGate.promise : Promise.resolve("omp/19.4.0");
+      },
+    });
+
+    const probe = updater.probeInstalled();
+    await updater.checkNow(true);
+    expect(updater.state.status).toBe("up-to-date");
+    expect(updater.state.installedVersion).toBe("19.4.0");
+    const pushCountAfterManual = sent.length;
+
+    probeGate.resolve("omp/18.0.0");
+    await probe;
+
+    expect(updater.state.status).toBe("up-to-date");
+    expect(updater.state.installedVersion).toBe("19.4.0");
+    expect(updater.state.belowMinimum).toBe(false);
+    expect(sent).toHaveLength(pushCountAfterManual);
+  });
+
+  it("ignores a slower checkNow(false) superseded by a faster checkNow(true)", async () => {
+    const bgGate = Promise.withResolvers<void>();
+    let fetchCalls = 0;
+    const { updater } = makeUpdater({
+      installPath: "/managed/omp",
+      runner: async () => "omp/19.4.0",
+      fetchImpl: async (url) => {
+        fetchCalls++;
+        if (fetchCalls === 1) {
+          await bgGate.promise;
+          return registryFetch({ version: "19.5.0" })(url);
+        }
+        return registryFetch({ version: "19.4.0" })(url);
+      },
+    });
+
+    const bg = updater.checkNow(false);
+    await updater.checkNow(true);
+    expect(updater.state.status).toBe("up-to-date");
+    expect(updater.state.installedVersion).toBe("19.4.0");
+    const pushCountAfterManual = sent.length;
+
+    bgGate.resolve();
+    await bg;
+
+    expect(updater.state.status).toBe("up-to-date");
+    expect(updater.state.latestVersion).toBeNull();
+    expect(sent).toHaveLength(pushCountAfterManual);
+  });
+});

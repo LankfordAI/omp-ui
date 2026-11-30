@@ -5,6 +5,8 @@ import {
   managedOmpPath,
   MIN_SUPPORTED_OMP,
   ompPinActive,
+  readInstalledOmpVersion,
+  resolveOmpBinary,
   stampOmpManager,
   type DownloadFetchLike,
   type FetchLike,
@@ -43,7 +45,7 @@ export interface OmpUpdaterDeps extends UpdateControllerDeps<OmpUpdateState> {
 }
 
 export class OmpUpdater extends UpdateController<OmpUpdateState> {
-
+  private opGen = 0;
   constructor(private readonly deps: OmpUpdaterDeps) {
     super(
       {
@@ -61,18 +63,43 @@ export class OmpUpdater extends UpdateController<OmpUpdateState> {
 
 
   /**
+   * Local-only install probe (no network): reads the resolved binary's version
+   * and records install facts while keeping status `"idle"`. Used on launch when
+   * `ompUpdateCheckOnLaunch` is off so Settings and version-gated controls still
+   * learn what binary is installed without touching the registry.
+   */
+  async probeInstalled(): Promise<OmpUpdateState> {
+    const gen = ++this.opGen;
+    const installPath =
+      this.deps.installPath !== undefined ? this.deps.installPath : resolveOmpBinary();
+    const installedVersion = installPath
+      ? await readInstalledOmpVersion(installPath, this.deps.runner)
+      : null;
+    if (this.opGen !== gen) return this.state;
+    const belowMinimum =
+      installedVersion !== null && compareVersions(installedVersion, MIN_SUPPORTED_OMP) < 0;
+    const pinned = (this.deps.pinActive ?? ompPinActive)();
+    this.stampOwnership(this.deps.targetPath ?? managedOmpPath(), pinned);
+    this.reapDismissed(installedVersion);
+    this.set({ installPath, installedVersion, belowMinimum });
+    return this.state;
+  }
+
+  /**
    * One check against the npm registry's latest omp release. `manual`
    * (palette) bypasses the per-version dismissal and reports outcomes the
    * background check swallows: up-to-date, unreachable. A missing binary is
    * an install offer, not an update — decided before the no-update branch.
    */
   async checkNow(manual: boolean): Promise<OmpUpdateState> {
+    const gen = ++this.opGen;
     this.set({ status: "checking", error: null, progress: null });
     const info = await coreCheckOmpUpdate({
       installPath: this.deps.installPath,
       fetchImpl: this.deps.fetchImpl,
       runner: this.deps.runner,
     });
+    if (this.opGen !== gen) return this.state;
     // Every outcome carries the resolved install facts (issue #76): without
     // them a present, up-to-date omp leaves installPath/installedVersion null
     // and the Settings row falls back to its "not installed" placeholder.
@@ -140,6 +167,7 @@ export class OmpUpdater extends UpdateController<OmpUpdateState> {
     if (this.state.status !== "available" && this.state.status !== "missing") return;
     const version = this.state.latestVersion;
     if (version === null) return;
+    ++this.opGen;
     const target = this.deps.targetPath ?? managedOmpPath();
     this.set({ status: "downloading", progress: null, error: null });
     try {
@@ -192,6 +220,7 @@ export class OmpUpdater extends UpdateController<OmpUpdateState> {
    * violated the hide is always transient: a requirement returns next check.
    */
   dismiss(version: string, remember: boolean): void {
+    ++this.opGen;
     this.dismissState(version, remember && !this.state.belowMinimum, {
       status: "idle",
       latestVersion: null,

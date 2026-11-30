@@ -50,6 +50,14 @@ function ompStatusLine(u: OmpUpdateState): string {
   }
 }
 
+function ompVersionLine(u: OmpUpdateState): string {
+  if (u.installedVersion !== null) return u.installedVersion;
+  if (u.status === "missing") return "Not installed";
+  if (u.installPath !== null) return "Unknown version";
+  if (u.status === "checking") return "—";
+  return "Not installed";
+}
+
 export function UpdatesPage() {
   const state = useStore((s) => s.state);
   const appUpdate = useStore((s) => s.appUpdate);
@@ -209,7 +217,7 @@ export function UpdatesPage() {
           <div className="min-w-0">
             <p className="text-sm font-medium text-ink">omp binary</p>
             <p className="mt-0.5 font-mono text-xs text-ink-mid tabular-nums">
-              {ompUpdate.installedVersion ?? "Not installed"}
+              {ompVersionLine(ompUpdate)}
             </p>
             <p className="mt-0.5 text-xs text-ink-dim">
               {ompStatusLine(ompUpdate)}

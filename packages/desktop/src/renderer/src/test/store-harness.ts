@@ -3,8 +3,8 @@
 // store module evaluates, and the dynamic import below preserves that
 // ordering. Every store test file imports the single `h` namespace and
 // nothing else from here — no test file may import ../store directly.
-import type { WebhookSecretReveal } from "@omp-ui/core/webhook";
-import type { McpTokenReveal } from "@omp-ui/core/mcp-endpoint";
+import type { WebhookSecretReveal, WebhooksState } from "@omp-ui/core/webhook";
+import type { McpEndpointState, McpTokenReveal } from "@omp-ui/core/mcp-endpoint";
 import { beforeEach, vi } from "vitest";
 import type {
   AppUpdateState,
@@ -417,7 +417,14 @@ const mockBackend = {
   setRemotePassword: vi.fn(async () => {}),
   clearRemotePassword: vi.fn(async () => {}),
   onRemoteState: vi.fn(),
-  getWebhooksState: vi.fn(async () => ({ enabled: false, credentialStore: false, webhooks: [], deliveries: [] })),
+  getWebhooksState: vi.fn(
+    async (): Promise<WebhooksState> => ({
+      enabled: false,
+      credentialStore: false,
+      webhooks: [],
+      deliveries: [],
+    }),
+  ),
   setWebhooksEnabled: vi.fn(async () => {}),
   createWebhook: vi.fn(async (): Promise<WebhookSecretReveal> => {
     throw new Error("createWebhook not mocked");
@@ -438,7 +445,9 @@ const mockBackend = {
     throw new Error("updateRoutine not mocked");
   }),
   stopRoutineRun: vi.fn<(tabId: string) => Promise<boolean>>(async () => true),
-  getMcpEndpointState: vi.fn(async () => ({ enabled: false, clients: [], calls: [] })),
+  getMcpEndpointState: vi.fn(
+    async (): Promise<McpEndpointState> => ({ enabled: false, clients: [], calls: [] }),
+  ),
   setMcpEndpointEnabled: vi.fn(async () => {}),
   createMcpClient: vi.fn(async (): Promise<McpTokenReveal> => {
     throw new Error("createMcpClient not mocked");
