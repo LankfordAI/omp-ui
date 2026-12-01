@@ -2065,12 +2065,26 @@ export class SwarmManager implements FrameObserver {
     const member = runtime.meta.members.find((m) => m.memberId === ref.memberId);
     this.pruneWakeIdsForMember(ref.memberId);
     if (!member || member.state === "retired" || member.state === "paused") return;
-    if (member.state === "active" || member.state === "booting") {
+    const wasActive = member.state === "active" || member.state === "booting";
+    if (wasActive) {
       member.state = "waiting";
       member.lastActivityMs = this.now();
       runtime.activityGen++;
       this.persistAndEmitMeta(runtime, tabId);
       this.notifyStatusWaiters(runtime);
+    }
+    const rt = this.memberRuntime.get(member.memberId);
+    if (
+      runtime.meta.status === "active" &&
+      rt?.pendingWake !== null &&
+      rt?.pendingWake !== undefined
+    ) {
+      if (rt.pendingWake.timer === null && rt.pendingWake.retryTimer === null) {
+        void this.flushWake(runtime, member);
+      }
+      return;
+    }
+    if (wasActive) {
       this.maybeArmQuiescence(runtime);
     }
   }

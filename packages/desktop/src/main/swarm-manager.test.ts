@@ -858,6 +858,23 @@ describe("SwarmManager", () => {
     expect(h.mgr.getDetailByTab("tab-coord")!.meta.totalWakes).toBe(wakesBeforeEnd);
     expect(h.sentRpc.slice(sentBefore).filter((s) => s.tabId === worker.tabId)).toHaveLength(2);
 
+    // 3b. Abnormal process exit while busy flushes deferred wake via resumeWorker instead of leaking pendingWake
+    h.runningTabs.add(worker.tabId);
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-dw-crash",
+      toolCallId: "t-dw-crash",
+      toolName: SWARM_POST_TOOL_NAME,
+      args: { to: ["worker-a"], body: "Wake before crash" },
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    const resumedBeforeCrash = h.resumed.length;
+    h.runningTabs.delete(worker.tabId);
+    h.liveTabs.delete(worker.tabId);
+    h.mgr.onExit(worker.tabId);
+    await Promise.resolve();
+    expect(h.resumed.length).toBe(resumedBeforeCrash + 1);
+    expect(h.resumed.at(-1)?.tabId).toBe(worker.tabId);
+
     // 4. Closing swarm cancels deferred wake so zero post-close ghost turns fire
     h.runningTabs.add(worker.tabId);
     await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
