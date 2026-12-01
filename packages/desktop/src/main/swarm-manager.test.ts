@@ -29,8 +29,10 @@ function createHarness(opts: {
   swarmEnabled?: boolean;
   hostToolsAck?: boolean;
   modeConflict?: string | null;
-  checkoutDirty?: boolean;
+  checkoutDirty?: boolean | null;
   landedOk?: boolean;
+  failSpawn?: boolean;
+  resumeFailCount?: number;
   limits?: SwarmManagerDeps["limits"];
 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-swarm-mgr-"));
@@ -40,6 +42,7 @@ function createHarness(opts: {
   let enabled = opts.swarmEnabled ?? true;
   let nowMs = 10_000;
   let workerSeq = 0;
+  let resumeFailuresRemaining = opts.resumeFailCount ?? 0;
 
   const sessions = new Map<string, OwnedSessionRecord>();
   const liveTabs = new Set<string>();
@@ -88,6 +91,7 @@ function createHarness(opts: {
     setCoordinatorHostTools: async () => hostToolsAck,
     sendRpc: (tabId, cmd) => sentRpc.push({ tabId, cmd }),
     spawnWorker: async ({ request, model, thinkingLevel, approvalMode }) => {
+      if (opts.failSpawn) throw new Error("worktree mint failed");
       const tabId = `tab-w-${++workerSeq}`;
       const wt =
         request.worktree && "mint" in request.worktree
@@ -117,6 +121,10 @@ function createHarness(opts: {
       return { tabId };
     },
     resumeWorker: async (tabId, initialCommands) => {
+      if (resumeFailuresRemaining > 0) {
+        resumeFailuresRemaining--;
+        throw new Error("transient spawn failure");
+      }
       resumed.push({ tabId, initialCommands });
       liveTabs.add(tabId);
     },
@@ -137,7 +145,7 @@ function createHarness(opts: {
       if (rec) sessions.set(tabId, { ...rec, model, thinkingLevel });
     },
     resolveModelChoice: async (model, thinkingLevel) => ({ ok: true, model, thinkingLevel }),
-    checkCheckoutDirty: async () => opts.checkoutDirty ?? false,
+    checkCheckoutDirty: async () => (opts.checkoutDirty === undefined ? false : opts.checkoutDirty),
     getHeadRef: async () => ({ baseRef: "deadbeef", baseBranch: "main" }),
     landedFinishWorktree: async (tabId) => {
       if (!landedOk) return { ok: false, reason: "branch has 2 unlanded commits" };
@@ -477,5 +485,55 @@ describe("SwarmManager", () => {
     expect(h.mgr.getDetailByTab("tab-coord")!.meta.status).toBe("closed");
     expect(h.settled).toContain(worker.tabId);
     expect(h.sessions.get(worker.tabId)?.worktree).not.toBeNull();
+  });
+
+  it("does not leave orphan brief posts on failed spawn, warns when dirty check is unknown, and counts wake budget once across resume retries", async () => {
+    vi.useFakeTimers();
+    // 1. Failed spawn leaves zero orphan posts and unchanged postCount
+    const hFail = createHarness({ failSpawn: true });
+    await hFail.mgr.start("tab-coord", "Spawn failure test");
+    await expect(
+      hFail.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+        id: "c1",
+        toolCallId: "t1",
+        toolName: SWARM_COORDINATOR_TOOL_NAME,
+        args: { action: "add_member", handle: "broken", role: "worker", brief: "Will fail" },
+      }),
+    ).rejects.toThrow(/worktree mint failed/);
+    expect(hFail.mgr.getDetailByTab("tab-coord")!.meta.postCount).toBe(1);
+    expect(hFail.mgr.listPostsByTab("tab-coord", 0, 50).posts).toHaveLength(1);
+
+    // 2. Unknown dirty check surfaces explicit warning in add_member reply
+    const hUnknown = createHarness({ checkoutDirty: null, resumeFailCount: 2, limits: { wakeDebounceMs: 50 } });
+    await hUnknown.mgr.start("tab-coord", "Retry and dirty check test");
+    const addRes = await hUnknown.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c2",
+      toolCallId: "t2",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker-a", role: "worker", brief: "Do work" },
+    });
+    expect(addRes.ok).toBe(true);
+    expect(addRes.ok && addRes.text).toContain("could not verify");
+
+    // 3. Dormant resume failing twice before succeeding on attempt 3 counts exactly 1 wake (not 3)
+    const worker = hUnknown.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+    hUnknown.liveTabs.delete(worker.tabId);
+    await hUnknown.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c3",
+      toolCallId: "t3",
+      toolName: SWARM_POST_TOOL_NAME,
+      args: { to: ["worker-a"], body: "Wake with retries" },
+    });
+    // Debounce (50ms) -> attempt 1 fails -> backoff 2000ms -> attempt 2 fails -> backoff 5000ms -> attempt 3 succeeds
+    await vi.advanceTimersByTimeAsync(100);
+    expect(hUnknown.mgr.getDetailByTab("tab-coord")!.meta.totalWakes).toBe(0);
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(hUnknown.mgr.getDetailByTab("tab-coord")!.meta.totalWakes).toBe(0);
+    await vi.advanceTimersByTimeAsync(5_100);
+    expect(hUnknown.resumed).toHaveLength(1);
+    expect(hUnknown.mgr.getDetailByTab("tab-coord")!.meta.totalWakes).toBe(1);
+    expect(
+      hUnknown.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!.wakeCount,
+    ).toBe(1);
   });
 });

@@ -439,6 +439,7 @@ const mockBackend = {
   onWebhooksState: vi.fn(),
   onRoutinesState: vi.fn(),
   onRemoteRoutinesState: vi.fn(),
+  onSwarmEvent: vi.fn(),
   getRoutinesState: vi.fn(async (): Promise<RoutinesState> => {
     throw new Error("getRoutinesState not mocked");
   }),

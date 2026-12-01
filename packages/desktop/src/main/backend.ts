@@ -1173,9 +1173,9 @@ export class MainBackend {
       },
       checkCheckoutDirty: async (projectCwd) => {
         try {
-          return (await readWorktreeDirty(projectCwd, projectCwd)) === true;
+          return await readWorktreeDirty(projectCwd, projectCwd);
         } catch {
-          return false;
+          return null;
         }
       },
       getHeadRef: async (projectCwd) => {

@@ -44,7 +44,6 @@ import {
   type SwarmMeta,
   type SwarmPost,
   type SwarmPostsPage,
-  type SwarmRole,
   type SwarmStartOptions,
   type SwarmSummary,
   type SwarmWakeCard,
@@ -111,7 +110,7 @@ export interface SwarmManagerDeps {
     | { ok: true; model: string; thinkingLevel: string | null }
     | { ok: false; reason: string }
   >;
-  checkCheckoutDirty: (projectCwd: string) => Promise<boolean>;
+  checkCheckoutDirty: (projectCwd: string) => Promise<boolean | null>;
   getHeadRef: (projectCwd: string) => Promise<{ baseRef: string | null; baseBranch: string | null }>;
   landedFinishWorktree: (
     tabId: string,
@@ -780,10 +779,17 @@ export class SwarmManager implements FrameObserver {
 
     const memberId = `m-${randomUUID().slice(0, 12)}`;
     const coordRecord = this.deps.getSession(runtime.meta.coordinatorTabId);
-    const dirtyWarning =
-      workspace === "worktree" && (await this.deps.checkCheckoutDirty(runtime.meta.projectCwd))
-        ? " Warning: the coordinator checkout has uncommitted changes that are NOT present in the new worktree (cut from HEAD)."
-        : "";
+    let dirtyWarning = "";
+    if (workspace === "worktree") {
+      const dirtyState = await this.deps.checkCheckoutDirty(runtime.meta.projectCwd);
+      if (dirtyState === true) {
+        dirtyWarning =
+          " Warning: the coordinator checkout has uncommitted changes that are NOT present in the new worktree (cut from HEAD).";
+      } else if (dirtyState === null) {
+        dirtyWarning =
+          " Warning: could not verify whether the coordinator checkout has uncommitted changes; the new worktree was cut from HEAD.";
+      }
+    }
 
     let spawnWorktree: NewRpcSpawnRequest["worktree"] = null;
     let branchName: string | null = null;
@@ -800,17 +806,7 @@ export class SwarmManager implements FrameObserver {
     }
 
     const now = this.now();
-    // Append brief post to board
-    const briefPost = this.appendPost(runtime, {
-      postId: `brief-${runtime.meta.swarmId}-${memberId}`,
-      fromMemberId: coordinator.memberId,
-      fromHandle: coordinator.handle,
-      to: [handle],
-      resolvedMemberIds: [memberId],
-      kind: "brief",
-      body: validBrief.body,
-    });
-
+    const expectedBriefSeq = runtime.meta.postCount + 1;
     const newMember: SwarmMember = {
       memberId,
       handle,
@@ -826,9 +822,9 @@ export class SwarmManager implements FrameObserver {
       state: "booting",
       pauseReason: null,
       resetsAtMs: null,
-      briefPostSeq: briefPost.seq,
-      lastReadSeq: briefPost.seq,
-      deliveredSeq: briefPost.seq,
+      briefPostSeq: expectedBriefSeq,
+      lastReadSeq: expectedBriefSeq,
+      deliveredSeq: expectedBriefSeq,
       lastPostSeq: 0,
       wakeCount: 0,
       lastActivityMs: now,
@@ -862,12 +858,23 @@ export class SwarmManager implements FrameObserver {
       },
     };
 
+    // Spawn before appending to the board so a failed spawn never leaves an orphan brief post.
     const spawned = await this.deps.spawnWorker({
       request: spawnRequest,
       initialCommands: [briefCommand],
       model: resolvedModel,
       thinkingLevel: resolvedThinking,
       approvalMode: runtime.meta.approvalMode,
+    });
+
+    const briefPost = this.appendPost(runtime, {
+      postId: `brief-${runtime.meta.swarmId}-${memberId}`,
+      fromMemberId: coordinator.memberId,
+      fromHandle: coordinator.handle,
+      to: [handle],
+      resolvedMemberIds: [memberId],
+      kind: "brief",
+      body: validBrief.body,
     });
 
     const spawnedRecord = this.deps.getSession(spawned.tabId);
@@ -877,6 +884,9 @@ export class SwarmManager implements FrameObserver {
     newMember.worktreePath = spawnedRecord?.worktree?.path ?? null;
     newMember.model = spawnedRecord?.model ?? resolvedModel;
     newMember.thinkingLevel = spawnedRecord?.thinkingLevel ?? resolvedThinking;
+    newMember.briefPostSeq = briefPost.seq;
+    newMember.lastReadSeq = briefPost.seq;
+    newMember.deliveredSeq = briefPost.seq;
 
     runtime.meta.members.push(newMember);
     this.tabToSwarm.set(spawned.tabId, { swarmId: runtime.meta.swarmId, memberId });
@@ -1381,27 +1391,34 @@ export class SwarmManager implements FrameObserver {
       toSeq,
     });
 
-    member.wakeCount++;
-    runtime.meta.totalWakes++;
-    member.lastActivityMs = this.now();
-    runtime.activityGen++;
-    this.cancelQuiescenceTimer(runtime);
-    this.persistAndEmitMeta(runtime, member.tabId);
-
     if (this.deps.isLive(member.tabId)) {
+      member.wakeCount++;
+      runtime.meta.totalWakes++;
+      member.lastActivityMs = this.now();
+      runtime.activityGen++;
+      this.cancelQuiescenceTimer(runtime);
       rt.pendingWake = null;
+      this.persistAndEmitMeta(runtime, member.tabId);
       this.deps.sendRpc(member.tabId, cmd);
       return;
     }
 
-    // Dormant-parked member: resume immediately (exponential backoff only on spawn failure)
+    // Dormant-parked member: resume immediately (exponential backoff only on spawn failure).
+    // Count the wake only once resume succeeds so failed retries never double-count wake budgets.
     try {
       member.state = "booting";
       this.persistAndEmitMeta(runtime, member.tabId);
       await this.deps.resumeWorker(member.tabId, [cmd]);
+      member.wakeCount++;
+      runtime.meta.totalWakes++;
+      member.lastActivityMs = this.now();
+      runtime.activityGen++;
+      this.cancelQuiescenceTimer(runtime);
       rt.pendingWake = null;
+      this.persistAndEmitMeta(runtime, member.tabId);
       void this.enforceLiveWorkerCap(runtime);
     } catch (err) {
+      this.wakeIdToMember.delete(wakeId);
       const attempt = batch.retryAttempt;
       if (attempt < RESUME_RETRY_BACKOFF_MS.length) {
         const delay = RESUME_RETRY_BACKOFF_MS[attempt]!;

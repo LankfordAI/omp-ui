@@ -80,6 +80,7 @@ const backendMock = {
   onWebhooksState: vi.fn(),
   onRoutinesState: vi.fn(),
   onRemoteRoutinesState: vi.fn(),
+  onSwarmEvent: vi.fn(),
   getMcpEndpointState: vi.fn(async () => ({ enabled: false, clients: [], calls: [] })),
   onMcpEndpointState: vi.fn(),
   onProviderOAuthState: vi.fn(),
