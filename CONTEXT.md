@@ -2215,8 +2215,8 @@ screen is the runtime surface a worker lives on)
 
 **Swarm stage**:
 The main-column surface of a swarm coordinator's tab while the swarm gate is
-on. It replaces the transcript and composer with a header, one view (Board or
-Lanes) and a steer bar. The coordinator's transcript stays one switch away.
+on. It replaces the transcript and composer with a header, one view (Board,
+Lanes, or Constellation) and a steer bar. The coordinator's transcript stays one switch away.
 _Avoid_: swarm dashboard, mission control, swarm tab
 
 **Swarm activity log**:
