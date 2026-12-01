@@ -87,6 +87,7 @@ import type {
   ProjectWorktreeSetup,
   WorktreeSetupState,
 } from "@omp-ui/core/types";
+import type { SwarmSlice } from "./slices/swarm";
 import type { Annotation } from "../lib/annotations";
 import type { DraftSessionReference } from "../lib/session-references";
 import type { ArtifactReference, ArtifactRefreshEntry, DraftArtifactReference } from "@omp-ui/core/artifacts";
@@ -880,6 +881,8 @@ export interface SettingsSlice {
   setAutoresearchEnabled(on: boolean): Promise<void>;
   /** Routines gate (ADR-0100); default off. Host-local, never proxied. */
   setRoutinesEnabled(on: boolean): Promise<void>;
+  /** Experimental /swarm orchestration gate (ADR-0103, #1492); default off. Host-local, never proxied. */
+  setSwarmEnabled(on: boolean): Promise<void>;
   /** Host-wide default per-run routine spend caps in USD (0 = uncapped). */
   setRoutineSpendDefaults(warnUsd: number, maxUsd: number): Promise<void>;
   /** Council subsystem gate (issue #1052); default on; enabling seeds an
@@ -1258,7 +1261,7 @@ export interface PromptAttachments {
   refreshes?: ArtifactRefreshEntry[];
 }
 
-export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSlice, FleetSlice, UnreadSlice, ArtifactReferencesSlice, ArtifactsSlice, RoutinesSlice {
+export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSlice, FleetSlice, UnreadSlice, ArtifactReferencesSlice, ArtifactsSlice, RoutinesSlice, SwarmSlice {
   /** Resolves a saved session and adds its reference chip to the target composer. */
   referenceSession(targetTabId: string, sourceTabId: string): Promise<void>;
   state: BackendState | null;

@@ -66,6 +66,7 @@ type SettingsHandlerChannels =
   | typeof CH.setExperimentsEnabled
   | typeof CH.setAutoresearchEnabled
   | typeof CH.setRoutinesEnabled
+  | typeof CH.setSwarmEnabled
   | typeof CH.setRoutineSpendDefaults
   | typeof CH.setCouncilEnabled
   | typeof CH.setAutoSettleMergedPullRequests
@@ -119,6 +120,8 @@ interface SettingsHandlerDependencies {
   onArtifactLibraryChanged?: (enabled: boolean) => void;
   /** Routines gate moved (ADR-0100): park or resume timers and the clock; never reaps. */
   onRoutinesEnabledChanged?: (enabled: boolean) => void;
+  /** Experimental /swarm gate moved (ADR-0103): pause active swarms and fence timers on disable. */
+  onSwarmEnabledChanged?: (enabled: boolean) => void;
   /** Default routine spend caps moved: republish `routines:state`. */
   onRoutineSpendDefaultsChanged?: () => void;
   /** Council graduation (amends #1055): seed the global roster from favorites. */
@@ -189,6 +192,11 @@ export function registerSettingsHandlers(
     [CH.setRoutinesEnabled]: async (value: boolean) => {
       deps.registry.setSetting("routinesEnabled", value);
       try { deps.onRoutinesEnabledChanged?.(value); }
+      finally { await deps.broadcast(); }
+    },
+    [CH.setSwarmEnabled]: async (value: boolean) => {
+      deps.registry.setSetting("swarmEnabled", value);
+      try { deps.onSwarmEnabledChanged?.(value); }
       finally { await deps.broadcast(); }
     },
     // Edited only while the gate is on (ADR-0100 §9); the codec bounds both caps.

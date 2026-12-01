@@ -9,6 +9,7 @@ import { SESSION_FACE } from "./SessionRow";
 import { SessionProjectLine } from "./SessionProjectLine";
 import { withTitleCard } from "./TitleCardChip";
 import { DispatchTether } from "./DispatchTether";
+import { SwarmTether } from "./swarm/SwarmTether";
 
 const REMINDER_FACE: { tone: Tone; label: string; textClass: string } = {
   tone: "iris",
@@ -145,6 +146,14 @@ export function AttentionStack({
                 parentTabId={session.tabId}
                 parentTitle={session.title}
                 children={dispatch.children}
+                onActivate={onActivate}
+              />
+            )}
+            {session.swarm?.role === "coordinator" && (
+              <SwarmTether
+                coordinatorTabId={session.tabId}
+                swarmId={session.swarm.swarmId}
+                parentTitle={session.title}
                 onActivate={onActivate}
               />
             )}

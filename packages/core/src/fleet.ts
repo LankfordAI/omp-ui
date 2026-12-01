@@ -264,6 +264,8 @@ export interface FleetToolAccessInput {
   agentDispatchEnabled: boolean;
   /** `record.fleet?.requestedBy.kind ?? null`: how this session was started; null for a human one. */
   requestedByKind: FleetRequester["kind"] | null;
+  /** True for non-coordinator /swarm workers (ADR-0103): withheld as agent-recursion. */
+  swarmMember?: boolean;
 }
 
 /**
@@ -276,6 +278,7 @@ export interface FleetToolAccessInput {
  */
 export function fleetToolAccess(input: FleetToolAccessInput): FleetToolAccess {
   if (input.chat) return "granted";
+  if (input.swarmMember) return "agent-recursion";
   if (input.requestedByKind === "agent") return "agent-recursion";
   if (isOutsideSenderKind(input.requestedByKind)) return "external-sender";
   return input.agentDispatchEnabled ? "granted" : "setting-off";

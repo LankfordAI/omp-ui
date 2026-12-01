@@ -58,6 +58,9 @@ import {
   type SpendTotals,
   readModelsFileModelProviders,
   resolveModelHold,
+  resolveFleetModelChoice,
+  readWorktreeDirty,
+  type SwarmStartOptions,
   readModelSelectorError,
   readMergeBackStatus,
   resolveMergeDestination,
@@ -292,6 +295,7 @@ import { RoutineCatalogService } from "./routine-catalog";
 import { RoutineLifecycleManager } from "./routine-lifecycle";
 import { runRoutineScript } from "./routine-scripts";
 import { RoutineService } from "./routine-service";
+import { SwarmManager } from "./swarm-manager";
 import { registerVaultHandlers } from "./vault-handlers";
 import { DESKTOP_PANE_PORT, DESKTOP_PANE_PORT_REQUEST, type DesktopFrameDelivery, type DesktopMediaMessage } from "../browser-pane-desktop-protocol";
 import { createDesktopPaneStream } from "./browser-pane-desktop-stream";
@@ -389,6 +393,8 @@ export class MainBackend {
   private readonly routines: RoutineService;
   /** Created before the session manager registers it as a frame observer. */
   private routineLifecycle: RoutineLifecycleManager | null = null;
+  /** Experimental /swarm multi-agent orchestration (ADR-0103, #1492). */
+  private readonly swarms: SwarmManager;
   /** Joined remote instances (issue #416): their sockets, credentials, and merged registries. */
   private readonly remoteInstances: RemoteInstanceManager;
   /** Fleet dispatch, dispatching side (issue #899, ADR-0061). */
@@ -753,6 +759,8 @@ export class MainBackend {
         grantRaiseRequests: () => this.grantRaiseRequests,
         // Lazy for the same reason: the wake coordinator follows the fleet server.
         fleetWake: () => this.fleetWake,
+        // Lazy like `fleet`: constructed right after sessions so it can drive spawn/resume/park/settle.
+        swarm: () => this.swarms,
         browserPane: {
           // Cache the app window's real page dpr; screen.scaleFactor lies on Wayland
           // fractional scaling (reports 1 while the page renders at 1.5) (#557).
@@ -1101,6 +1109,96 @@ export class MainBackend {
       send: (state) => this.send(CH.onRoutinesState, state),
       broadcast: () => void this.broadcast(),
     });
+    this.swarms = new SwarmManager({
+      registryFile: this.registryFile,
+      isEnabled: () => this.registry.getSetting("swarmEnabled"),
+      getSessions: () => this.registry.sessions,
+      getSession: (tabId) => this.registry.sessions.find((s) => s.tabId === tabId),
+      updateSession: (tabId, patch) => this.registry.updateSession(tabId, patch),
+      isLive: (tabId) => this.sessions.isLive(tabId),
+      isTurnRunning: (tabId) => this.sessions.isTurnRunning(tabId),
+      isTurnAwaitingAsyncWork: (tabId) => this.sessions.isTurnAwaitingAsyncWork(tabId),
+      awaitingHumanAnswer: (tabId) => this.sessions.pendingAnswer(tabId),
+      isViewed: (tabId) => this.sessions.isViewedInDesktop(tabId),
+      activeModeConflict: (tabId) => this.sessions.activeModeConflictForSwarm(tabId),
+      setCoordinatorHostTools: (tabId, role) => this.sessions.setSwarmHostRole(tabId, role),
+      sendRpc: (tabId, cmd) => this.sessions.rpcSend(tabId, cmd),
+      spawnWorker: (opts) => this.sessions.spawnSwarmWorker(opts),
+      resumeWorker: (tabId, initialCommands) => this.sessions.resumeForSwarm(tabId, initialCommands),
+      parkWorker: (tabId) => this.sessions.parkForSwarm(tabId),
+      settleMember: (tabId) => this.sessions.settleSession(tabId, { reclaimWorktree: false }),
+      abortMember: (tabId) => this.sessions.abortTab(tabId),
+      setSessionModel: async (tabId, model, thinkingLevel) => {
+        if (this.sessions.isLive(tabId)) {
+          const slash = model.indexOf("/");
+          if (slash > 0 && slash < model.length - 1) {
+            this.sessions.rpcSend(tabId, {
+              id: `omp-ui-swarm-model-${randomUUID()}`,
+              type: "set_model",
+              provider: model.slice(0, slash),
+              modelId: model.slice(slash + 1),
+            });
+          }
+          if (thinkingLevel !== null) {
+            this.sessions.rpcSend(tabId, {
+              id: `omp-ui-swarm-thinking-${randomUUID()}`,
+              type: "set_thinking_level",
+              level: thinkingLevel,
+            });
+          }
+        }
+        if (this.registry.setSessionModel(tabId, model, thinkingLevel)) {
+          this.sessions.syncModelOverlay(tabId);
+        }
+        void this.broadcast();
+      },
+      resolveModelChoice: async (model, thinkingLevel) => {
+        const catalog = await readModelCatalog({ ompPath: this.ompPath, env: this.providerProbeEnv() });
+        const res = await resolveFleetModelChoice({
+          requestedModel: model,
+          requestedLevel: thinkingLevel,
+          favoritesFirst: false,
+          catalog,
+          favorites: this.registry.getFavorites(),
+          projectModel: null,
+          seedLevel: null,
+          reachable: async (selector) => (await resolveModelHold(selector)) === null,
+        });
+        if (!res.ok) return { ok: false, reason: res.reason };
+        return {
+          ok: true,
+          model: res.choice.model ?? model,
+          thinkingLevel: res.choice.thinkingLevel,
+        };
+      },
+      checkCheckoutDirty: async (projectCwd) => {
+        try {
+          return await readWorktreeDirty(projectCwd, projectCwd);
+        } catch {
+          return null;
+        }
+      },
+      getHeadRef: async (projectCwd) => {
+        const [baseRef, baseBranch] = await Promise.all([
+          git(projectCwd, ["rev-parse", "HEAD"], { timeoutMs: 5_000 }).then(
+            (out) => out.trim() || null,
+            () => null,
+          ),
+          git(projectCwd, ["symbolic-ref", "--short", "HEAD"], { timeoutMs: 5_000 }).then(
+            (out) => out.trim() || null,
+            () => null,
+          ),
+        ]);
+        return { baseRef, baseBranch };
+      },
+      landedFinishWorktree: (tabId, landedOn) =>
+        this.sessions.landedFinishSwarmWorktree(tabId, landedOn),
+      broadcast: () => void this.broadcast(),
+      emitEvent: (event) => this.send(CH.onSwarmEvent, event),
+      notifyUser: (tabId, title, message) => {
+        this.notifier.notifyNow(tabId, title, message);
+      },
+    });
     // The node half of the fleet ladder (issue #901): the owner answers for
     // its own machine, so it shares the registry and log dir with everything else.
     this.fleetServer = new FleetServer({
@@ -1218,6 +1316,7 @@ export class MainBackend {
     // Routines (ADR-0100): a fire missed while the app was closed runs once
     // now, late; retention catches up. Both are no-ops while the gate is off.
     this.routines.boot();
+    this.swarms.loadFromDisk();
     // Pull request links (#985): one gh call per repository, now and on a
     // focus-dependent cadence. Never throws; a missing or logged-out gh only logs.
     this.pullRequests.start();
@@ -1616,6 +1715,7 @@ export class MainBackend {
               console.warn("[artifacts] host tool reconciliation failed:", error));
           },
           onRoutinesEnabledChanged: (enabled) => this.routines.onEnabledChanged(enabled),
+          onSwarmEnabledChanged: (enabled) => this.swarms.onEnabledChanged(enabled),
           onRoutineSpendDefaultsChanged: () => this.routines.publish(),
           themes: this.storedThemeDeps,
           themeRepositories: this.themeRepositories,
@@ -2213,6 +2313,23 @@ export class MainBackend {
         [CH.testRoutineScript]: (input: RoutineTestScriptRequest) => this.routines.testScript(input),
         [CH.dryRunRoutine]: (req: RoutineDryRunRequest) => this.routines.dryRun(req),
         [CH.listRoutineToolCatalog]: (projectCwd: string) => this.routines.toolCatalog(projectCwd),
+        // Experimental /swarm orchestration (ADR-0103, #1492): tab-routed to owning desktop host.
+        [CH.startSwarm]: (tabId: string, task: string, opts?: SwarmStartOptions) =>
+          this.swarms.start(tabId, task, opts),
+        [CH.getSwarm]: (tabId: string) => this.swarms.getDetailByTab(tabId),
+        [CH.listSwarmPosts]: (tabId: string, afterSeq: number, limit: number) =>
+          this.swarms.listPostsByTab(tabId, afterSeq, limit),
+        [CH.setSwarmMemberModel]: (
+          tabId: string,
+          memberId: string,
+          model: string,
+          thinkingLevel: string | null,
+        ) => this.swarms.setMemberModelFromUi(tabId, memberId, model, thinkingLevel),
+        [CH.removeSwarmMember]: (tabId: string, memberId: string, forceKeepWorktree?: boolean) =>
+          this.swarms.removeMemberFromUi(tabId, memberId, forceKeepWorktree),
+        [CH.messageSwarmMember]: (tabId: string, memberId: string, text: string) =>
+          this.swarms.messageMemberFromUi(tabId, memberId, text),
+        [CH.stopSwarm]: (tabId: string) => this.swarms.stopFromUi(tabId),
         // MCP endpoint (issue #996, ADR-0080): host-local like remote:*; the state never carries a token.
         [CH.getMcpEndpointState]: () => this.mcp.state(),
         [CH.setMcpEndpointEnabled]: (on: boolean) => {
@@ -3362,6 +3479,7 @@ export class MainBackend {
     this.clockStamper.dispose();
     this.snoozeClock.dispose();
     this.routines.dispose();
+    this.swarms.dispose();
     const prsSettled = this.pullRequests.dispose();
     this.transfers.dispose();
     this.sessions.killAll();
@@ -3838,6 +3956,7 @@ export class MainBackend {
       experimentsEnabled: this.registry.getSetting("experimentsEnabled"),
       autoresearchEnabled: this.registry.getSetting("autoresearchEnabled"),
       routinesEnabled: this.registry.getSetting("routinesEnabled"),
+      swarmEnabled: this.registry.getSetting("swarmEnabled"),
       routineWarnCostUsd: this.registry.getSetting("routineWarnCostUsd"),
       routineMaxCostUsd: this.registry.getSetting("routineMaxCostUsd"),
       councilEnabled: this.registry.getSetting("councilEnabled"),
@@ -3869,6 +3988,7 @@ export class MainBackend {
       fleetProjectRoots: this.registry.getSetting("fleetProjectRoots"),
       fleetPending: this.fleet.pending(),
       fleetTerminals: this.fleetTerminals.list(),
+      swarms: this.swarms.listSummaries(),
     };
   }
 

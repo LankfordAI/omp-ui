@@ -770,3 +770,69 @@ describe("Snooze reminders in Attention stack (issue #1323)", () => {
     expect(ids(lists.settled)).toEqual(["local-settled"]);
   });
 });
+
+describe("Swarm workers (ADR-0103, issue #1492)", () => {
+  const coordSwarm = {
+    swarmId: "sw-1",
+    role: "coordinator" as const,
+    handle: "coordinator",
+    group: null,
+    coordinatorTabId: "tab-coord",
+  };
+  const workerSwarm = {
+    swarmId: "sw-1",
+    role: "worker" as const,
+    handle: "parser",
+    group: "fix",
+    coordinatorTabId: "tab-coord",
+  };
+  const verifierSwarm = {
+    swarmId: "sw-1",
+    role: "verifier" as const,
+    handle: "verifier",
+    group: null,
+    coordinatorTabId: "tab-coord",
+  };
+
+  it("omits non-coordinator swarm workers from all top-level sidebar sections while keeping the coordinator", () => {
+    const state = backendState({
+      swarmEnabled: true,
+      projects: [
+        group("/repo", "omp-ui", [
+          session("tab-coord", { live: "live", swarm: coordSwarm, launchedAt: "2026-12-01T10:00:00.000Z" }),
+          session("tab-worker", { live: "live", turnRunning: true, swarm: workerSwarm, launchedAt: "2026-12-01T10:01:00.000Z" }),
+          session("tab-verifier", { live: "dormant", settledAtMs: null, swarm: verifierSwarm, launchedAt: "2026-12-01T10:02:00.000Z" }),
+        ]),
+      ],
+    });
+    const lists = buildSidebarLists(state, "");
+    expect(ids(lists.active)).toEqual(["tab-coord"]);
+    expect(ids(lists.working)).toEqual([]);
+    expect(ids(lists.pinned)).toEqual([]);
+    expect(ids(lists.snoozed)).toEqual([]);
+    expect(ids(lists.settled)).toEqual([]);
+  });
+
+  it("surfaces swarm workers in Attention stack ONLY when live and awaiting-answer", () => {
+    const state = backendState({
+      swarmEnabled: true,
+      projects: [
+        group("/repo", "omp-ui", [
+          session("tab-coord", { live: "live", swarm: coordSwarm, launchedAt: "2026-12-01T10:00:00.000Z" }),
+          session("tab-worker-ask", { live: "live", awaitingHumanAnswer: true, swarm: workerSwarm, launchedAt: "2026-12-01T10:01:00.000Z" }),
+          session("tab-worker-ready", { live: "live", awaitingHumanAnswer: false, swarm: verifierSwarm, launchedAt: "2026-12-01T10:02:00.000Z" }),
+          session("tab-worker-dormant", { live: "dormant", awaitingHumanAnswer: true, swarm: workerSwarm, launchedAt: "2026-12-01T10:03:00.000Z" }),
+        ]),
+      ],
+    });
+    const derive = (s: SessionSummary) => (s.awaitingHumanAnswer ? "awaiting-answer" : "ready");
+    const entries = buildAttentionEntries(
+      state,
+      { "tab-worker-ready": { atMs: 9_999, snippet: "finished" } },
+      derive,
+    );
+    expect(entries.map((a) => [a.entry.session.tabId, a.state])).toEqual([
+      ["tab-worker-ask", "awaiting-answer"],
+    ]);
+  });
+});

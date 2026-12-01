@@ -6,7 +6,7 @@ import { fuzzyBest, highlightRuns } from "../lib/fuzzy";
 import { useCompactShell } from "../lib/responsive";
 import { formatHotkey } from "../lib/hotkeys";
 import { useActionHotkeys, useKeybindingOverrides } from "../lib/keybindings";
-import { isRoutineRun } from "../lib/sidebar-sessions";
+import { isRoutineRun, isSwarmWorker } from "../lib/sidebar-sessions";
 import { effectiveChord } from "@omp-ui/core/keybindings";
 import { canSettle, deriveSidebarSessionState, findOwner, findRecord, hasAnyRoutinesHost, isChatTab, sessionCwd, useStore, type SidebarSessionState } from "../store";
 import { parseTitleCard } from "@omp-ui/core/title-card";
@@ -155,6 +155,7 @@ export function CommandPalette() {
       // stays at working rank like its row does.
       const attention =
         !isRoutineRun(s) &&
+        !isSwarmWorker(s) &&
         unread[s.tabId] !== undefined &&
         (derived === "ready" || derived === "awaiting-answer");
       const rank =

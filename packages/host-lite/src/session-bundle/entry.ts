@@ -652,11 +652,12 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     for (const key of NON_BROADCAST_SETTINGS) delete settings[key];
     const broadcastSettings = settings as unknown as Omit<
       BackendState,
-      "projects" | "chats" | "spawnGate" | "remoteInstances" | "fleetPending" | "fleetTerminals" | "telemetryThemesEnabled"
+      "projects" | "chats" | "spawnGate" | "remoteInstances" | "fleetPending" | "fleetTerminals" | "swarms" | "telemetryThemesEnabled"
     >;
     return {
       ...broadcastSettings,
       artifactLibraryEnabled: false,
+      swarmEnabled: false,
       telemetryThemesEnabled: false,
       projects: groups,
       chats,
@@ -666,6 +667,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       remoteInstances: [],
       fleetPending: [],
       fleetTerminals: [],
+      swarms: [],
     };
   }
 
@@ -1080,6 +1082,23 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       return renderSessionSummary(record, input.registry.projects, (dir, sid) =>
         resolveSessionLocation(sessionsRoot, archiveRoot, dir, sid),
       );
+    },
+    [CH.startSwarm]: () => {
+      throw new Error("Experimental /swarm orchestration is only supported on the desktop host (ADR-0103).");
+    },
+    [CH.getSwarm]: () => null,
+    [CH.listSwarmPosts]: () => ({ posts: [], hasMore: false, headSeq: 0 }),
+    [CH.setSwarmMemberModel]: () => {
+      throw new Error("Experimental /swarm orchestration is only supported on the desktop host (ADR-0103).");
+    },
+    [CH.removeSwarmMember]: () => {
+      throw new Error("Experimental /swarm orchestration is only supported on the desktop host (ADR-0103).");
+    },
+    [CH.messageSwarmMember]: () => {
+      throw new Error("Experimental /swarm orchestration is only supported on the desktop host (ADR-0103).");
+    },
+    [CH.stopSwarm]: () => {
+      throw new Error("Experimental /swarm orchestration is only supported on the desktop host (ADR-0103).");
     },
     [CH.getBranchDiff]: (projectCwd: string, base?: string | null) => {
       registeredProjectOrWorktreePath(projectCwd);

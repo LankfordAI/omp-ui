@@ -118,6 +118,16 @@ export function isRoutineRun(s: SessionSummary): boolean {
 }
 
 /**
+ * Whether a session is a non-coordinator /swarm worker (ADR-0103, #1492):
+ * omitted from top-level sidebar sections and footer live/working counts,
+ * surfaced only via the coordinator's Swarm tether, the Attention stack while
+ * live and awaiting human input, and the Inspector Rail Swarm pane.
+ */
+export function isSwarmWorker(s: SessionSummary): boolean {
+  return s.swarm != null && s.swarm.role !== "coordinator";
+}
+
+/**
  * Whether a session belongs to Settled (issue #1137):
  * - A live session is never settled.
  * - Archived and missing transcripts cannot run in place and always file to Settled.
@@ -168,7 +178,7 @@ export function buildSidebarLists(
   const localHandoffs = resolveSessionHandoffs(local);
   for (const group of state.projects) {
     for (const session of group.sessions) {
-      if (isRoutineRun(session)) continue;
+      if (isRoutineRun(session) || isSwarmWorker(session)) continue;
       entries.push({
         session,
         instanceId: null,
@@ -181,7 +191,7 @@ export function buildSidebarLists(
     }
   }
   for (const session of state.chats) {
-    if (isRoutineRun(session)) continue;
+    if (isRoutineRun(session) || isSwarmWorker(session)) continue;
     entries.push({
       session,
       instanceId: null,
@@ -199,7 +209,7 @@ export function buildSidebarLists(
     const reachable = instance.status === "joined";
     for (const group of instance.projects) {
       for (const session of group.sessions) {
-        if (isRoutineRun(session)) continue;
+        if (isRoutineRun(session) || isSwarmWorker(session)) continue;
         entries.push({
           session,
           instanceId: instance.id,
@@ -317,7 +327,7 @@ export function buildAttentionEntries(
     // A Routine run surfaces in Needs attention only while live and waiting on
     // user interaction (Approval card, blocking dialog, or pending plan gate) —
     // never on a completed reply or during its 60 s self-Settle grace (ADR-0100).
-    if (isRoutineRun(session)) {
+    if (isRoutineRun(session) || isSwarmWorker(session)) {
       if (session.live !== "live") return;
       if (derive(session) !== "awaiting-answer") return;
       out.push({
@@ -383,7 +393,7 @@ export function buildAttentionEntries(
     if (instance.status !== "joined") continue;
     for (const group of instance.projects) {
       for (const session of group.sessions) {
-        if (isRoutineRun(session)) {
+        if (isRoutineRun(session) || isSwarmWorker(session)) {
           if (session.live !== "live") continue;
         } else {
           const reminderDue =

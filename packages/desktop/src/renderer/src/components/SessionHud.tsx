@@ -1838,6 +1838,20 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
     }),
   );
   const openDispatcher = useStore((s) => s.openSession);
+  const swarmReturn = useStore(
+    useShallow((s) => {
+      const rec = findRecord(s.state, tabId);
+      if (!rec?.swarm || rec.swarm.role === "coordinator") return null;
+      const swarmSummary =
+        s.state?.swarms.find((sw) => sw.swarmId === rec.swarm!.swarmId) ??
+        s.state?.remoteInstances.flatMap((i) => i.swarms ?? []).find((sw) => sw.swarmId === rec.swarm!.swarmId);
+      return {
+        coordinatorTabId: rec.swarm.coordinatorTabId,
+        handle: rec.swarm.handle,
+        title: swarmSummary?.title ?? "Swarm",
+      };
+    }),
+  );
   const compactSession = useStore((s) => s.compactSession);
   const setAutoCompaction = useStore((s) => s.setAutoCompaction);
   const exportHtml = useStore((s) => s.exportHtml);
@@ -2067,7 +2081,21 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
     </Chip>
   );
   const fleetChip =
-    dispatcher !== null ? (
+    swarmReturn !== null ? (
+      <button
+        type="button"
+        {...tipProps("Return to the swarm coordinator session")}
+        onClick={() => void openDispatcher(swarmReturn.coordinatorTabId)}
+        className={cn(
+          "inline-flex max-w-64 shrink-0 items-center gap-1 rounded border px-1.5 py-px text-xs leading-4 transition-colors",
+          TONE_CHIP.iris,
+          TONE_BORDER_OUTLINE_HOVER.iris,
+          !compact && "[app-region:no-drag]",
+        )}
+      >
+        ↩ <span className="truncate">{`Swarm: ${swarmReturn.title}`}</span>
+      </button>
+    ) : dispatcher !== null ? (
       <button
         type="button"
         {...tipProps("Open the session that dispatched this one")}

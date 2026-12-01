@@ -60,6 +60,8 @@ export interface HibernationTrackerDeps {
   getLive: (tabId: string) => LiveEntry | undefined;
   awaitingHumanAnswer: (tabId: string) => boolean;
   isViewed: (tabId: string) => boolean;
+  /** Suppresses desktop turnEnded notifications for active swarm workers (ADR-0103). */
+  suppressTurnEnded?: (tabId: string) => boolean;
   /**
    * True while omp reports an enabled, active goal (issue #381, ADR-0046) or a
    * live vibe worker. omp's continuation runs in the child, so hibernating here
@@ -200,7 +202,7 @@ export class HibernationTracker implements FrameObserver {
         // Public agent_end is authoritative idle. Only a terminal end
         // announces completion; a pending plan gate, blocking answer, or
         // snoozed drain suppresses turn-complete attention (#1323).
-        if (!snoozed && !this.deps.awaitingHumanAnswer(tabId))
+        if (!snoozed && !this.deps.awaitingHumanAnswer(tabId) && this.deps.suppressTurnEnded?.(tabId) !== true)
           this.deps.attention?.turnEnded(tabId);
         if (snoozed) {
           this.stopSnoozeTimer(tabId);

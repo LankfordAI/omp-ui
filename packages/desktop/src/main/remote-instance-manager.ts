@@ -78,6 +78,10 @@ interface Entry {
   modelFavorites: string[];
   /** Whether Settings → Routines is enabled on the remote host (issue #1306). */
   routinesEnabled: boolean;
+  /** Whether experimental /swarm orchestration is enabled on the remote host (ADR-0103). */
+  swarmEnabled: boolean;
+  /** Compact swarm summaries owned by the remote host (ADR-0103). */
+  swarms: BackendState["swarms"];
   tabIds: Set<string>;
   /** Consecutive failed connects since the last join; drives the backoff. */
   attempt: number;
@@ -125,6 +129,8 @@ export class RemoteInstanceManager {
         projects: e.projects,
         modelFavorites: e.modelFavorites,
         routinesEnabled: e.routinesEnabled,
+        swarmEnabled: e.swarmEnabled,
+        swarms: e.swarms,
       });
     }
     return out;
@@ -337,6 +343,8 @@ export class RemoteInstanceManager {
       projects: [],
       modelFavorites: [],
       routinesEnabled: false,
+      swarmEnabled: false,
+      swarms: [],
       tabIds: new Set(),
       attempt: 0,
       timer: null,
@@ -486,6 +494,8 @@ export class RemoteInstanceManager {
     this.#adopt(entry, state.projects);
     entry.modelFavorites = this.#favorites(state.modelFavorites);
     entry.routinesEnabled = state.routinesEnabled === true;
+    entry.swarmEnabled = state.swarmEnabled === true;
+    entry.swarms = Array.isArray(state.swarms) ? state.swarms : [];
     entry.attempt = 0;
     this.#set(entry, { status: "joined", error: null, version: identity.version });
   }
@@ -502,10 +512,14 @@ export class RemoteInstanceManager {
       const hasProjects = Array.isArray(projects);
       const hasFavorites = Array.isArray(favorites);
       const hasRoutinesEnabled = typeof partial?.routinesEnabled === "boolean";
+      const hasSwarmEnabled = typeof partial?.swarmEnabled === "boolean";
+      const hasSwarms = Array.isArray(partial?.swarms);
       if (hasProjects) this.#adopt(entry, projects as ProjectGroup[]);
       if (hasFavorites) entry.modelFavorites = this.#favorites(favorites);
       if (hasRoutinesEnabled) entry.routinesEnabled = partial.routinesEnabled === true;
-      if (hasProjects || hasFavorites || hasRoutinesEnabled) this.#set(entry, {});
+      if (hasSwarmEnabled) entry.swarmEnabled = partial.swarmEnabled === true;
+      if (hasSwarms) entry.swarms = partial.swarms as BackendState["swarms"];
+      if (hasProjects || hasFavorites || hasRoutinesEnabled || hasSwarmEnabled || hasSwarms) this.#set(entry, {});
       return;
     }
     // #498: a host branch:changed is host-scoped (instanceId null). Re-stamp it

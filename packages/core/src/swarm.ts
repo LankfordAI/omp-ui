@@ -1,0 +1,782 @@
+import type { ApprovalMode } from "./types";
+import { isObject } from "./guards";
+import { FLEET_WAKE_TEXT_MAX } from "./fleet-wake";
+
+export type SwarmRole = "coordinator" | "worker" | "verifier";
+export type SwarmStatus = "active" | "paused" | "closed";
+export type SwarmMemberState = "booting" | "active" | "waiting" | "paused" | "retired";
+export type SwarmPostKind = "brief" | "message" | "system" | "user-steer";
+export type SwarmWorkspace = "shared" | "worktree";
+
+export const SWARM_COORDINATOR_TOOL_NAME = "omp-ui_swarm";
+export const SWARM_POST_TOOL_NAME = "omp-ui_swarm_post";
+export const SWARM_READ_TOOL_NAME = "omp-ui_swarm_read";
+export const SWARM_TOOLS = [
+  SWARM_COORDINATOR_TOOL_NAME,
+  SWARM_POST_TOOL_NAME,
+  SWARM_READ_TOOL_NAME,
+] as const;
+
+export const SWARM_LIMITS = {
+  maxMembers: 8,             // including coordinator
+  maxConcurrentLive: 6,      // live worker processes before parking oldest waiting
+  maxPostsPerSwarm: 120,
+  maxPostBodyBytes: 16_384,
+  maxWakesPerMember: 20,
+  maxWakesPerSwarm: 80,
+  wakeDebounceMs: 400,
+  quiescenceMs: 30_000,
+  warmParkGraceMs: 180_000,  // 3 min warm idle before intent="park"
+  defaultReadLimit: 30,
+  maxReadLimit: 100,
+} as const;
+
+export const SWARM_HANDLE_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
+export const SWARM_GROUP_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
+export const SWARM_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+export const SWARM_RESERVED_HANDLES: Readonly<Record<string, true>> = {
+  all: true,
+  system: true,
+  user: true,
+  group: true,
+};
+
+export interface SessionSwarmMembership {
+  swarmId: string;
+  role: SwarmRole;
+  handle: string;
+  group: string | null;
+  coordinatorTabId: string;
+}
+
+export interface SwarmSpawnSpec {
+  swarmId: string;
+  memberId: string;
+  role: "worker" | "verifier";
+  handle: string;
+  group: string | null;
+  coordinatorTabId: string;
+  initialBrief: string;
+}
+
+export interface SwarmMember {
+  memberId: string;          // stable UUID
+  handle: string;            // lowercase slug ^[a-z][a-z0-9-]{0,31}$ (without '@')
+  group: string | null;      // optional group slug e.g. "fix" for @fix-1..4
+  role: SwarmRole;
+  tabId: string;
+  sessionId: string | null;  // bound on materialization; mismatch fences authority
+  workspace: SwarmWorkspace;
+  worktreeBranch: string | null;
+  worktreePath: string | null;
+  model: string | null;
+  thinkingLevel: string | null;
+  state: SwarmMemberState;
+  pauseReason: string | null;
+  resetsAtMs: number | null;
+  briefPostSeq: number | null;
+  lastReadSeq: number;       // advanced ONLY on confirmed wake delivery or explicit read
+  deliveredSeq: number;      // highest seq confirmed in transcript via message_end
+  lastPostSeq: number;
+  wakeCount: number;
+  lastActivityMs: number;
+  retiredAtMs: number | null;
+  spendUsd?: number;
+}
+
+export interface SwarmPost {
+  seq: number;               // strictly monotonic 1..N assigned by main
+  postId: string;            // idempotency key (client/tool-supplied or minted)
+  fromMemberId: string | null; // null for system/user-steer
+  fromHandle: string;        // e.g. "coordinator", "parser", "system", "user"
+  to: string[];              // raw normalized targets: ["verifier"], ["group:fix"], ["all"]
+  resolvedMemberIds: string[]; // frozen at append time
+  kind: SwarmPostKind;
+  body: string;
+  createdAtMs: number;
+}
+
+export interface SwarmMeta {
+  schemaVersion: 1;
+  swarmId: string;
+  title: string;
+  projectCwd: string;
+  coordinatorTabId: string;
+  status: SwarmStatus;
+  pauseReason: string | null;
+  revision: number;
+  postCount: number;
+  totalWakes: number;
+  totalSpendUsd: number;
+  spendCapUsd: number | null;
+  approvalMode: ApprovalMode | null;
+  lastQuiescencePostSeq: number;
+  members: SwarmMember[];
+  deliveredWakeIds: string[];
+  createdAtMs: number;
+  closedAtMs: number | null;
+}
+
+export interface SwarmSummary {
+  swarmId: string;
+  title: string;
+  projectCwd: string;
+  coordinatorTabId: string;
+  status: SwarmStatus;
+  revision: number;
+  postCount: number;
+  activeCount: number;
+  waitingCount: number;
+  pausedCount: number;
+  retiredCount: number;
+  pendingApprovalTabIds: string[];
+  totalSpendUsd: number;
+  spendCapUsd: number | null;
+  createdAtMs: number;
+  closedAtMs: number | null;
+}
+
+export interface SwarmDetail {
+  meta: SwarmMeta;
+  summary: SwarmSummary;
+}
+
+export interface SwarmPostsPage {
+  posts: SwarmPost[];
+  hasMore: boolean;
+  headSeq: number;
+}
+
+export interface SwarmStartOptions {
+  approvalMode?: ApprovalMode | null;
+  spendCapUsd?: number | null;
+}
+
+export interface SwarmEvent {
+  tabId: string;
+  swarmId: string;
+  revision: number;
+  kind: "meta" | "post";
+  post?: SwarmPost;
+  detail?: SwarmDetail;
+}
+
+export type SwarmWakeKind = "mention" | "quiescence" | "quota-pause" | "system";
+
+export interface SwarmWakeCard {
+  wakeId: string;
+  swarmId: string;
+  swarmTitle: string;
+  memberId: string;
+  handle: string;
+  fromSeq: number;
+  toSeq: number;
+  postCount: number;
+  kind: SwarmWakeKind;
+}
+
+const VALID_ROLES: Readonly<Record<string, true>> = { coordinator: true, worker: true, verifier: true };
+const VALID_STATUSES: Readonly<Record<string, true>> = { active: true, paused: true, closed: true };
+const VALID_MEMBER_STATES: Readonly<Record<string, true>> = {
+  booting: true,
+  active: true,
+  waiting: true,
+  paused: true,
+  retired: true,
+};
+const VALID_POST_KINDS: Readonly<Record<string, true>> = {
+  brief: true,
+  message: true,
+  system: true,
+  "user-steer": true,
+};
+const VALID_WORKSPACES: Readonly<Record<string, true>> = { shared: true, worktree: true };
+
+export function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x7f) {
+      bytes += 1;
+    } else if (code <= 0x7ff) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i++;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+export function normalizeSwarmHandle(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.trim().replace(/^@+/, "").toLowerCase();
+  if (!SWARM_HANDLE_PATTERN.test(cleaned)) return null;
+  return cleaned;
+}
+
+export function validateNewMemberHandle(raw: unknown): { ok: true; handle: string } | { ok: false; reason: string } {
+  const handle = normalizeSwarmHandle(raw);
+  if (!handle) {
+    return { ok: false, reason: "handle must match ^[a-z][a-z0-9-]{0,31}$" };
+  }
+  if (handle === "coordinator" || Object.hasOwn(SWARM_RESERVED_HANDLES, handle)) {
+    return { ok: false, reason: `handle "@${handle}" is reserved` };
+  }
+  return { ok: true, handle };
+}
+
+export function normalizeSwarmGroup(raw: unknown): string | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.trim().replace(/^@+/, "").replace(/^group:/i, "").toLowerCase();
+  if (!SWARM_GROUP_PATTERN.test(cleaned)) return null;
+  return cleaned;
+}
+
+export function normalizeSwarmTarget(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().replace(/^@+/, "").toLowerCase();
+  if (!trimmed) return null;
+  if (trimmed === "all") return "all";
+  if (trimmed.startsWith("group:")) {
+    const group = trimmed.slice("group:".length);
+    return SWARM_GROUP_PATTERN.test(group) ? `group:${group}` : null;
+  }
+  return SWARM_HANDLE_PATTERN.test(trimmed) ? trimmed : null;
+}
+
+export interface SwarmTargetResolution {
+  normalizedTargets: string[];
+  resolvedMemberIds: string[];
+  unknownTargets: string[];
+}
+
+/**
+ * Resolve raw mention targets (`handle`, `group:<name>`, `all`, with optional
+ * leading `@`) against a roster snapshot. Freezes target `memberId`s at append
+ * time, always excludes the sender and retired members, and never resolves
+ * paused members through `all`.
+ */
+export function resolveSwarmTargets(
+  rawTargets: readonly string[],
+  members: readonly SwarmMember[],
+  senderMemberId: string | null,
+  opts: { allowGroupBroadcastToPaused?: boolean } = {},
+): SwarmTargetResolution {
+  const normalizedTargets: string[] = [];
+  const seenTargets = new Set<string>();
+  const resolvedSet = new Set<string>();
+  const unknownTargets: string[] = [];
+
+  for (const raw of rawTargets) {
+    const target = normalizeSwarmTarget(raw);
+    if (!target) {
+      unknownTargets.push(String(raw));
+      continue;
+    }
+    if (seenTargets.has(target)) continue;
+    seenTargets.add(target);
+    normalizedTargets.push(target);
+
+    if (target === "all") {
+      for (const m of members) {
+        if (m.memberId === senderMemberId) continue;
+        if (m.state === "retired" || m.state === "paused") continue;
+        resolvedSet.add(m.memberId);
+      }
+      continue;
+    }
+
+    if (target.startsWith("group:")) {
+      const groupName = target.slice("group:".length);
+      let matched = 0;
+      for (const m of members) {
+        if (m.group !== groupName) continue;
+        if (m.state === "retired") continue;
+        matched++;
+        if (m.memberId === senderMemberId) continue;
+        if (m.state === "paused" && !opts.allowGroupBroadcastToPaused) continue;
+        resolvedSet.add(m.memberId);
+      }
+      if (matched === 0) unknownTargets.push(target);
+      continue;
+    }
+
+    const member = members.find((m) => m.handle === target && m.state !== "retired");
+    if (!member) {
+      unknownTargets.push(target);
+      continue;
+    }
+    if (member.memberId !== senderMemberId) {
+      resolvedSet.add(member.memberId);
+    }
+  }
+
+  const resolvedMemberIds = members
+    .filter((m) => resolvedSet.has(m.memberId))
+    .map((m) => m.memberId);
+
+  return { normalizedTargets, resolvedMemberIds, unknownTargets };
+}
+
+export function validateSwarmPostBody(raw: unknown): { ok: true; body: string } | { ok: false; reason: string } {
+  if (typeof raw !== "string") {
+    return { ok: false, reason: "post body must be a string" };
+  }
+  const body = raw.trim();
+  if (body.length === 0) {
+    return { ok: false, reason: "post body must not be empty" };
+  }
+  const bytes = utf8ByteLength(body);
+  if (bytes > SWARM_LIMITS.maxPostBodyBytes) {
+    return {
+      ok: false,
+      reason: `post body exceeds ${SWARM_LIMITS.maxPostBodyBytes} bytes (${bytes} bytes)`,
+    };
+  }
+  return { ok: true, body };
+}
+
+export function checkSwarmPostCaps(
+  meta: SwarmMeta,
+  body: string,
+): { ok: true } | { ok: false; reason: string; swarmWide?: boolean } {
+  const valid = validateSwarmPostBody(body);
+  if (!valid.ok) return valid;
+  if (meta.postCount >= SWARM_LIMITS.maxPostsPerSwarm) {
+    return {
+      ok: false,
+      reason: `swarm post limit reached (${SWARM_LIMITS.maxPostsPerSwarm} posts)`,
+      swarmWide: true,
+    };
+  }
+  return { ok: true };
+}
+
+export function checkSwarmWakeCaps(
+  meta: SwarmMeta,
+  member: SwarmMember,
+  limits?: { maxWakesPerSwarm?: number; maxWakesPerMember?: number },
+): { ok: true } | { ok: false; reason: string; swarmWide?: boolean } {
+  const maxSwarm = limits?.maxWakesPerSwarm ?? SWARM_LIMITS.maxWakesPerSwarm;
+  const maxMember = limits?.maxWakesPerMember ?? SWARM_LIMITS.maxWakesPerMember;
+  if (meta.totalWakes >= maxSwarm) {
+    return {
+      ok: false,
+      reason: `swarm wake budget exhausted (${maxSwarm} wakes)`,
+      swarmWide: true,
+    };
+  }
+  if (member.wakeCount >= maxMember) {
+    return {
+      ok: false,
+      reason: `member @${member.handle} wake limit reached (${maxMember} wakes)`,
+      swarmWide: false,
+    };
+  }
+  return { ok: true };
+}
+
+export function checkSwarmSpendCap(meta: SwarmMeta): { ok: true } | { ok: false; reason: string } {
+  if (meta.spendCapUsd !== null && meta.totalSpendUsd >= meta.spendCapUsd) {
+    return {
+      ok: false,
+      reason: `swarm spend cap reached ($${meta.totalSpendUsd.toFixed(2)} / $${meta.spendCapUsd.toFixed(2)})`,
+    };
+  }
+  return { ok: true };
+}
+
+export function deriveSwarmTitle(task: string): string {
+  const firstLine =
+    task
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l.length > 0) ?? "Swarm";
+  const chars = [...firstLine];
+  if (chars.length <= 80) return firstLine;
+  return `${chars.slice(0, 79).join("").trimEnd()}…`;
+}
+
+export function deriveSwarmSummary(
+  meta: SwarmMeta,
+  pendingApprovalTabIds: readonly string[] = [],
+): SwarmSummary {
+  let activeCount = 0;
+  let waitingCount = 0;
+  let pausedCount = 0;
+  let retiredCount = 0;
+  for (const m of meta.members) {
+    if (m.state === "booting" || m.state === "active") activeCount++;
+    else if (m.state === "waiting") waitingCount++;
+    else if (m.state === "paused") pausedCount++;
+    else if (m.state === "retired") retiredCount++;
+  }
+  return {
+    swarmId: meta.swarmId,
+    title: meta.title,
+    projectCwd: meta.projectCwd,
+    coordinatorTabId: meta.coordinatorTabId,
+    status: meta.status,
+    revision: meta.revision,
+    postCount: meta.postCount,
+    activeCount,
+    waitingCount,
+    pausedCount,
+    retiredCount,
+    pendingApprovalTabIds: [...pendingApprovalTabIds],
+    totalSpendUsd: meta.totalSpendUsd,
+    spendCapUsd: meta.spendCapUsd,
+    createdAtMs: meta.createdAtMs,
+    closedAtMs: meta.closedAtMs,
+  };
+}
+
+export function isSessionSwarmMembership(value: unknown): value is SessionSwarmMembership {
+  if (!isObject(value)) return false;
+  if (typeof value.swarmId !== "string" || !SWARM_ID_PATTERN.test(value.swarmId)) return false;
+  if (typeof value.role !== "string" || !Object.hasOwn(VALID_ROLES, value.role)) return false;
+  if (typeof value.handle !== "string" || !SWARM_HANDLE_PATTERN.test(value.handle)) return false;
+  if (value.group !== null && (typeof value.group !== "string" || !SWARM_GROUP_PATTERN.test(value.group))) return false;
+  if (typeof value.coordinatorTabId !== "string" || value.coordinatorTabId.length === 0) return false;
+  return true;
+}
+
+export function parseSwarmSpawnSpec(value: unknown): SwarmSpawnSpec {
+  if (!isObject(value)) {
+    throw new Error("spawn request.swarm must be an object");
+  }
+  const allowed: Record<string, true> = {
+    swarmId: true,
+    memberId: true,
+    role: true,
+    handle: true,
+    group: true,
+    coordinatorTabId: true,
+    initialBrief: true,
+  };
+  for (const key of Object.keys(value)) {
+    if (!Object.hasOwn(allowed, key)) {
+      throw new Error(`spawn request.swarm has unknown field ${key}`);
+    }
+  }
+  const { swarmId, memberId, role, handle, group, coordinatorTabId, initialBrief } = value;
+  if (typeof swarmId !== "string" || !SWARM_ID_PATTERN.test(swarmId)) {
+    throw new Error("spawn request.swarm.swarmId must be a valid swarm id");
+  }
+  if (typeof memberId !== "string" || memberId.length === 0 || memberId.length > 128) {
+    throw new Error("spawn request.swarm.memberId must be a non-empty string");
+  }
+  if (role !== "worker" && role !== "verifier") {
+    throw new Error("spawn request.swarm.role must be worker or verifier");
+  }
+  if (typeof handle !== "string" || !SWARM_HANDLE_PATTERN.test(handle)) {
+    throw new Error("spawn request.swarm.handle must be a valid swarm handle");
+  }
+  if (group !== null && (typeof group !== "string" || !SWARM_GROUP_PATTERN.test(group))) {
+    throw new Error("spawn request.swarm.group must be null or a valid group slug");
+  }
+  if (typeof coordinatorTabId !== "string" || coordinatorTabId.length === 0) {
+    throw new Error("spawn request.swarm.coordinatorTabId must be a non-empty string");
+  }
+  if (typeof initialBrief !== "string" || initialBrief.trim().length === 0) {
+    throw new Error("spawn request.swarm.initialBrief must be a non-empty string");
+  }
+  return {
+    swarmId,
+    memberId,
+    role,
+    handle,
+    group,
+    coordinatorTabId,
+    initialBrief,
+  };
+}
+
+export function parseSwarmMember(raw: unknown): SwarmMember | null {
+  if (!isObject(raw)) return null;
+  if (typeof raw.memberId !== "string" || raw.memberId.length === 0) return null;
+  if (typeof raw.handle !== "string" || !SWARM_HANDLE_PATTERN.test(raw.handle)) return null;
+  if (raw.group !== null && (typeof raw.group !== "string" || !SWARM_GROUP_PATTERN.test(raw.group))) return null;
+  if (typeof raw.role !== "string" || !Object.hasOwn(VALID_ROLES, raw.role)) return null;
+  if (typeof raw.tabId !== "string" || raw.tabId.length === 0) return null;
+  if (raw.sessionId !== null && typeof raw.sessionId !== "string") return null;
+  if (typeof raw.workspace !== "string" || !Object.hasOwn(VALID_WORKSPACES, raw.workspace)) return null;
+  if (raw.worktreeBranch !== null && typeof raw.worktreeBranch !== "string") return null;
+  if (raw.worktreePath !== null && typeof raw.worktreePath !== "string") return null;
+  if (raw.model !== null && typeof raw.model !== "string") return null;
+  if (raw.thinkingLevel !== null && typeof raw.thinkingLevel !== "string") return null;
+  if (typeof raw.state !== "string" || !Object.hasOwn(VALID_MEMBER_STATES, raw.state)) return null;
+  if (raw.pauseReason !== null && typeof raw.pauseReason !== "string") return null;
+  if (raw.resetsAtMs !== null && (typeof raw.resetsAtMs !== "number" || !Number.isFinite(raw.resetsAtMs))) return null;
+  if (raw.briefPostSeq !== null && (typeof raw.briefPostSeq !== "number" || !Number.isInteger(raw.briefPostSeq))) return null;
+  if (typeof raw.lastReadSeq !== "number" || !Number.isInteger(raw.lastReadSeq) || raw.lastReadSeq < 0) return null;
+  if (typeof raw.deliveredSeq !== "number" || !Number.isInteger(raw.deliveredSeq) || raw.deliveredSeq < 0) return null;
+  if (typeof raw.lastPostSeq !== "number" || !Number.isInteger(raw.lastPostSeq) || raw.lastPostSeq < 0) return null;
+  if (typeof raw.wakeCount !== "number" || !Number.isInteger(raw.wakeCount) || raw.wakeCount < 0) return null;
+  if (typeof raw.lastActivityMs !== "number" || !Number.isFinite(raw.lastActivityMs)) return null;
+  if (raw.retiredAtMs !== null && (typeof raw.retiredAtMs !== "number" || !Number.isFinite(raw.retiredAtMs))) return null;
+  if (raw.spendUsd !== undefined && (typeof raw.spendUsd !== "number" || !Number.isFinite(raw.spendUsd) || raw.spendUsd < 0)) {
+    return null;
+  }
+
+  return {
+    memberId: raw.memberId,
+    handle: raw.handle,
+    group: raw.group,
+    role: raw.role as SwarmRole,
+    tabId: raw.tabId,
+    sessionId: raw.sessionId,
+    workspace: raw.workspace as SwarmWorkspace,
+    worktreeBranch: raw.worktreeBranch,
+    worktreePath: raw.worktreePath,
+    model: raw.model,
+    thinkingLevel: raw.thinkingLevel,
+    state: raw.state as SwarmMemberState,
+    pauseReason: raw.pauseReason,
+    resetsAtMs: raw.resetsAtMs,
+    briefPostSeq: raw.briefPostSeq,
+    lastReadSeq: raw.lastReadSeq,
+    deliveredSeq: raw.deliveredSeq,
+    lastPostSeq: raw.lastPostSeq,
+    wakeCount: raw.wakeCount,
+    lastActivityMs: raw.lastActivityMs,
+    retiredAtMs: raw.retiredAtMs,
+    ...(raw.spendUsd !== undefined ? { spendUsd: raw.spendUsd } : {}),
+  };
+}
+
+export function parseSwarmPost(raw: unknown): SwarmPost | null {
+  if (!isObject(raw)) return null;
+  if (typeof raw.seq !== "number" || !Number.isInteger(raw.seq) || raw.seq < 1) return null;
+  if (typeof raw.postId !== "string" || raw.postId.length === 0) return null;
+  if (raw.fromMemberId !== null && typeof raw.fromMemberId !== "string") return null;
+  if (typeof raw.fromHandle !== "string" || raw.fromHandle.length === 0) return null;
+  if (!Array.isArray(raw.to) || !raw.to.every((v) => typeof v === "string")) return null;
+  if (!Array.isArray(raw.resolvedMemberIds) || !raw.resolvedMemberIds.every((v) => typeof v === "string")) return null;
+  if (typeof raw.kind !== "string" || !Object.hasOwn(VALID_POST_KINDS, raw.kind)) return null;
+  if (typeof raw.body !== "string") return null;
+  if (typeof raw.createdAtMs !== "number" || !Number.isFinite(raw.createdAtMs)) return null;
+
+  return {
+    seq: raw.seq,
+    postId: raw.postId,
+    fromMemberId: raw.fromMemberId,
+    fromHandle: raw.fromHandle,
+    to: [...raw.to],
+    resolvedMemberIds: [...raw.resolvedMemberIds],
+    kind: raw.kind as SwarmPostKind,
+    body: raw.body,
+    createdAtMs: raw.createdAtMs,
+  };
+}
+
+export function parseSwarmMeta(raw: unknown): SwarmMeta | null {
+  if (!isObject(raw)) return null;
+  if (raw.schemaVersion !== 1) return null;
+  if (typeof raw.swarmId !== "string" || !SWARM_ID_PATTERN.test(raw.swarmId)) return null;
+  if (typeof raw.title !== "string" || raw.title.length === 0) return null;
+  if (typeof raw.projectCwd !== "string" || raw.projectCwd.length === 0) return null;
+  if (typeof raw.coordinatorTabId !== "string" || raw.coordinatorTabId.length === 0) return null;
+  if (typeof raw.status !== "string" || !Object.hasOwn(VALID_STATUSES, raw.status)) return null;
+  if (raw.pauseReason !== null && raw.pauseReason !== undefined && typeof raw.pauseReason !== "string") return null;
+  if (typeof raw.revision !== "number" || !Number.isInteger(raw.revision) || raw.revision < 0) return null;
+  if (typeof raw.postCount !== "number" || !Number.isInteger(raw.postCount) || raw.postCount < 0) return null;
+  if (typeof raw.totalWakes !== "number" || !Number.isInteger(raw.totalWakes) || raw.totalWakes < 0) return null;
+  if (typeof raw.totalSpendUsd !== "number" || !Number.isFinite(raw.totalSpendUsd) || raw.totalSpendUsd < 0) return null;
+  if (
+    raw.spendCapUsd !== null &&
+    (typeof raw.spendCapUsd !== "number" || !Number.isFinite(raw.spendCapUsd) || raw.spendCapUsd <= 0)
+  ) {
+    return null;
+  }
+  if (typeof raw.createdAtMs !== "number" || !Number.isFinite(raw.createdAtMs)) return null;
+  if (raw.closedAtMs !== null && (typeof raw.closedAtMs !== "number" || !Number.isFinite(raw.closedAtMs))) return null;
+  if (!Array.isArray(raw.members)) return null;
+
+  const members: SwarmMember[] = [];
+  for (const m of raw.members) {
+    const parsed = parseSwarmMember(m);
+    if (!parsed) return null;
+    members.push(parsed);
+  }
+
+  const deliveredWakeIds = Array.isArray(raw.deliveredWakeIds)
+    ? raw.deliveredWakeIds.filter((v): v is string => typeof v === "string")
+    : [];
+
+  const approvalMode =
+    raw.approvalMode === "always-ask" ||
+    raw.approvalMode === "always-ask-cached" ||
+    raw.approvalMode === "write" ||
+    raw.approvalMode === "yolo"
+      ? (raw.approvalMode as ApprovalMode)
+      : null;
+
+  const lastQuiescencePostSeq =
+    typeof raw.lastQuiescencePostSeq === "number" &&
+    Number.isInteger(raw.lastQuiescencePostSeq) &&
+    raw.lastQuiescencePostSeq >= 0
+      ? raw.lastQuiescencePostSeq
+      : 0;
+
+  return {
+    schemaVersion: 1,
+    swarmId: raw.swarmId,
+    title: raw.title,
+    projectCwd: raw.projectCwd,
+    coordinatorTabId: raw.coordinatorTabId,
+    status: raw.status as SwarmStatus,
+    pauseReason: typeof raw.pauseReason === "string" ? raw.pauseReason : null,
+    revision: raw.revision,
+    postCount: raw.postCount,
+    totalWakes: raw.totalWakes,
+    totalSpendUsd: raw.totalSpendUsd,
+    spendCapUsd: raw.spendCapUsd,
+    approvalMode,
+    lastQuiescencePostSeq,
+    members,
+    deliveredWakeIds,
+    createdAtMs: raw.createdAtMs,
+    closedAtMs: raw.closedAtMs,
+  };
+}
+
+/**
+ * Parse a composer `@<handle> <message>` off-board direct steering input.
+ * Returns null if the message does not start with `@<handle> ` matching a
+ * non-retired non-coordinator swarm member.
+ */
+export function parseSwarmSteerInput(
+  input: string,
+  members: readonly SwarmMember[],
+): { member: SwarmMember; message: string } | null {
+  const match = input.match(/^@([a-z][a-z0-9-]{0,31})\s+([\s\S]+)$/i);
+  if (!match) return null;
+  const handle = match[1].toLowerCase();
+  const message = match[2].trim();
+  if (!message) return null;
+  const member = members.find(
+    (m) => m.handle === handle && m.state !== "retired" && m.role !== "coordinator",
+  );
+  if (!member) return null;
+  return { member, message };
+}
+
+export function formatSwarmRosterSummary(meta: SwarmMeta): string {
+  const lines = meta.members.map((m) => {
+    const groupPart = m.group ? ` group:${m.group}` : "";
+    const wsPart =
+      m.workspace === "worktree" && m.worktreeBranch
+        ? ` worktree:${m.worktreeBranch}${m.worktreePath ? ` (${m.worktreePath})` : ""}`
+        : ` ${m.workspace}`;
+    const modelPart = m.model ? ` model:${m.model}${m.thinkingLevel ? `:${m.thinkingLevel}` : ""}` : "";
+    const pausePart = m.pauseReason ? ` pause:${m.pauseReason}` : "";
+    return `- @${m.handle} [${m.role}${groupPart}] state=${m.state}${wsPart}${modelPart} lastRead=#${m.lastReadSeq} wakes=${m.wakeCount}/${SWARM_LIMITS.maxWakesPerMember}${pausePart}`;
+  });
+  const spendPart =
+    meta.spendCapUsd !== null
+      ? `$${meta.totalSpendUsd.toFixed(2)} / $${meta.spendCapUsd.toFixed(2)}`
+      : `$${meta.totalSpendUsd.toFixed(2)}`;
+  return [
+    `Swarm "${meta.title}" (${meta.swarmId}) — status: ${meta.status}, posts: ${meta.postCount}/${SWARM_LIMITS.maxPostsPerSwarm}, wakes: ${meta.totalWakes}/${SWARM_LIMITS.maxWakesPerSwarm}, spend: ${spendPart}`,
+    ...lines,
+  ].join("\n");
+}
+
+export function formatSwarmWakeDigest(
+  meta: SwarmMeta,
+  member: SwarmMember,
+  posts: readonly SwarmPost[],
+): string {
+  const header = `[Swarm "${meta.title}" board updates for @${member.handle}]`;
+  const formatted = posts.map((p) => {
+    const targets = p.to.length > 0 ? p.to.map((t) => (t.startsWith("@") ? t : `@${t}`)).join(", ") : "@all";
+    return `#${p.seq} [${p.kind}] @${p.fromHandle} -> ${targets}:\n${p.body}`;
+  });
+  const footer =
+    "Use omp-ui_swarm_post to reply on the board, or omp-ui_swarm_read if you need earlier context. Only mention members who need to act.";
+  const sep = "\n\n---\n\n";
+  const full = `${header}\n\n${formatted.join(sep)}\n\n${footer}`;
+  if (full.length <= FLEET_WAKE_TEXT_MAX) return full;
+
+  const firstSeq = posts[0]?.seq ?? 1;
+  const truncationNote = `[Digest truncated to fit wake transport limit — call omp-ui_swarm_read(sinceSeq: ${Math.max(0, firstSeq - 1)}) for full posts.]`;
+  const overhead = header.length + 2 + 2 + truncationNote.length + 2 + footer.length;
+  let remaining = Math.max(0, FLEET_WAKE_TEXT_MAX - overhead);
+  const kept: string[] = [];
+
+  for (const entry of formatted) {
+    const prefixLen = kept.length > 0 ? sep.length : 0;
+    if (remaining <= prefixLen) break;
+    const avail = remaining - prefixLen;
+    if (entry.length <= avail) {
+      kept.push(entry);
+      remaining -= prefixLen + entry.length;
+    } else if (avail > 32) {
+      const suffix = "… [truncated]";
+      kept.push(entry.slice(0, Math.max(0, avail - suffix.length)) + suffix);
+      break;
+    } else {
+      break;
+    }
+  }
+
+  const body = kept.length > 0 ? `${kept.join(sep)}\n\n${truncationNote}` : truncationNote;
+  const bounded = `${header}\n\n${body}\n\n${footer}`;
+  return bounded.length <= FLEET_WAKE_TEXT_MAX ? bounded : bounded.slice(0, FLEET_WAKE_TEXT_MAX);
+}
+
+export function formatSwarmCoordinatorKickoff(swarmId: string, title: string, task: string): string {
+  return [
+    `[omp-ui swarm mode activated — "${title}" (${swarmId})]`,
+    "",
+    "You are now the @coordinator of an omp-ui swarm. You have three swarm host tools:",
+    "- `omp-ui_swarm`: add_member, set_model, remove_member, status, close",
+    "- `omp-ui_swarm_post`: post updates or requests to @handle, @group:<name>, or @all",
+    "- `omp-ui_swarm_read`: read board history and roster state",
+    "",
+    "Coordinator playbook:",
+    "1. Decompose the task into clear, non-overlapping ownership boundaries before adding workers.",
+    '2. Add named workers (`role: "worker"`, isolated git worktree by default) for implementation slices, and add a verifier (`role: "verifier"`, shared checkout by default) to independently inspect diffs and run checks.',
+    "3. Keep all cross-agent coordination on the board via `omp-ui_swarm_post`. Idle members stay parked at zero token cost and wake automatically when mentioned.",
+    "4. Respect the swarm limits (max 8 members, 120 posts, 80 wakes, and any spend cap). Avoid broadcast `@all` churn; mention only the members who must act.",
+    '5. Never auto-merge or discard unlanded worker worktrees blindly — inspect commits/diffs first, and when done call `omp-ui_swarm` with `action: "close"` and a concise summary for the user.',
+    "",
+    "User task (posted as board #1):",
+    "```text",
+    task,
+    "```",
+  ].join("\n");
+}
+
+export function formatSwarmMemberBriefPrompt(
+  meta: SwarmMeta,
+  member: SwarmMember,
+  brief: string,
+): string {
+  const wsNote =
+    member.workspace === "worktree" && member.worktreePath
+      ? `You are working in an isolated git worktree on branch \`${member.worktreeBranch}\` at \`${member.worktreePath}\`. Commit your work cleanly on this branch when ready.`
+      : `You are running on the shared project checkout at \`${meta.projectCwd}\`.${member.role === "verifier" ? " Treat it as read-only verification unless explicitly instructed otherwise." : ""}`;
+  return [
+    `[omp-ui swarm member — @${member.handle} (${member.role}) in "${meta.title}"]`,
+    "",
+    wsNote,
+    "Coordinate with @coordinator and other members using `omp-ui_swarm_post` and `omp-ui_swarm_read`.",
+    "Only mention handles that need to wake up. Post a concise update mentioning @coordinator (or @verifier) when your slice is ready or if you hit a blocker.",
+    "",
+    `Your brief (board #${member.briefPostSeq ?? 1}):`,
+    "```text",
+    brief,
+    "```",
+  ].join("\n");
+}

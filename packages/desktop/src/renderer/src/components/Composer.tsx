@@ -18,6 +18,7 @@ import { SIDE_COMMANDS_COMMAND } from "@omp-ui/core/side-commands";
 import { COMPOSER_PREDICTIONS_COMMAND } from "@omp-ui/core/composer-predictions";
 import { GUIDED_ROUTINE_COMMAND } from "@omp-ui/core/routine";
 import { isOutsideSenderKind } from "@omp-ui/core/fleet";
+import { parseSwarmSteerInput } from "@omp-ui/core/swarm";
 import { backend, backendFor, displayMessage } from "../backend";
 import type { ArtifactRecord } from "@omp-ui/core/artifacts";
 import { cn } from "../lib/cn";
@@ -154,6 +155,25 @@ export const Composer = memo(function Composer({
     if (owner === undefined || owner.instanceId === null) return s.state?.routinesEnabled === true;
     return findInstance(s.state, owner.instanceId)?.routinesEnabled === true;
   });
+  const swarmEnabled = useStore((s) => {
+    const owner = findOwner(s.state, tabId);
+    if (owner === undefined || owner.instanceId === null) return s.state?.swarmEnabled === true;
+    return findInstance(s.state, owner.instanceId)?.swarmEnabled === true;
+  });
+  const isRoutine = useStore((s) => findOwner(s.state, tabId)?.record.routine != null);
+  const swarmMembership = useStore((s) => findOwner(s.state, tabId)?.record.swarm ?? null);
+  const isSwarmWorker = swarmMembership !== null && swarmMembership.role !== "coordinator";
+  const swarmMembers = useStore((s) =>
+    swarmMembership ? s.swarmsById[swarmMembership.swarmId]?.detail?.meta.members : undefined,
+  );
+  const swarmStatus = useStore((s) => {
+    if (!swarmMembership) return null;
+    return (
+      s.swarmsById[swarmMembership.swarmId]?.detail?.meta.status ??
+      s.state?.swarms?.find((sw) => sw.swarmId === swarmMembership.swarmId)?.status ??
+      null
+    );
+  });
   // A chat has no plan mode and no project for autoresearch to key on (#894).
   const chat = useStore((s) => isChatTab(s.state, tabId));
   // UI_PLAN_COMMAND is the palette's one canonical plan entry: omp's own
@@ -213,6 +233,9 @@ export const Composer = memo(function Composer({
             },
           ]
         : []),
+      ...(swarmEnabled && !chat && !isRoutine && !isSwarmWorker
+        ? [{ ...UI_SWARM_COMMAND, description: "Start a multi-agent swarm coordinated from this session" }]
+        : []),
     ];
     const owned = new Set(uiEntries.map((entry) => entry.name));
     return [
@@ -234,7 +257,7 @@ export const Composer = memo(function Composer({
           !owned.has(c.name),
       ),
     ];
-  }, [chat, commands, councilEnabled, experimentsEnabled, routinesCommandAllowed]);
+  }, [chat, commands, councilEnabled, experimentsEnabled, isRoutine, isSwarmWorker, routinesCommandAllowed, swarmEnabled]);
   const queued = useStore((s) => {
     const session = s.rpc[tabId]?.session;
     return session ? queueChipCount(session) : 0;
@@ -351,6 +374,8 @@ export const Composer = memo(function Composer({
   const planOn = useStore((s) => effectivePlanEnabled(s, tabId));
   const referenceSession = useStore((s) => s.referenceSession);
   const appendNotice = useStore((s) => s.appendNotice);
+  const startSwarm = useStore((s) => s.startSwarm);
+  const messageSwarmMember = useStore((s) => s.messageSwarmMember);
 
   const [text, setText, {
     pendingText: unconfirmedText,
@@ -1036,6 +1061,29 @@ export const Composer = memo(function Composer({
       // holding them back would be worse, since the draft is already cleared.
       // Annotation chips stay: they are the next prompt's (ADR-0077).
       if (message.startsWith("/")) {
+        const swarmMatch = message.match(/^\/swarm(?:\s+([\s\S]*))?$/i);
+        if (swarmMatch) {
+          const task = (swarmMatch[1] ?? "").trim();
+          if (!swarmEnabled) {
+            appendNotice(tabId, "Experimental /swarm orchestration is disabled. Enable it in Settings → Experimental.", "error");
+          } else if (chat) {
+            appendNotice(tabId, "/swarm is not supported in Chat sessions; open a project session.", "error");
+          } else if (isRoutine) {
+            appendNotice(tabId, "/swarm cannot start inside a Routine run.", "error");
+          } else if (swarmMembership !== null && !(swarmMembership.role === "coordinator" && swarmStatus === "closed")) {
+            appendNotice(tabId, "This session already belongs to a swarm.", "error");
+          } else if (busy) {
+            appendNotice(tabId, "Wait for the current turn to finish before starting /swarm.", "error");
+          } else if (planOn) {
+            appendNotice(tabId, "Exit Plan mode before starting /swarm.", "error");
+          } else if (!task) {
+            appendNotice(tabId, "Usage: /swarm <task>", "error");
+          } else {
+            void startSwarm(tabId, task);
+          }
+          editor.current?.focus({ preventScroll: true });
+          return;
+        }
         addAnnotations(annotations);
         addReferences(references);
         void runSlashCommand(tabId, message);
@@ -1043,6 +1091,18 @@ export const Composer = memo(function Composer({
         return;
       }
 
+      if (swarmMembership?.role === "coordinator" && swarmMembers && message.startsWith("@")) {
+        const steer = parseSwarmSteerInput(message, swarmMembers);
+        if (steer) {
+          editor.current?.focus({ preventScroll: true });
+          void messageSwarmMember(tabId, steer.member.memberId, steer.message).then((ok) => {
+            if (ok) {
+              appendNotice(tabId, `Sent direct steer to @${steer.member.handle}: ${steer.message}`, "info");
+            }
+          });
+          return;
+        }
+      }
       // omp only extracts @mentions on the idle prompt path; steer/follow_up
       // queue verbatim, so omp-ui resolves and inlines the contents itself on
       // those routes. Idle and interrupt (abort_and_prompt re-enters idle)
@@ -1106,6 +1166,14 @@ export const Composer = memo(function Composer({
       hasWorktree,
       chat,
       planOn,
+      swarmEnabled,
+      isRoutine,
+      swarmMembership,
+      swarmMembers,
+      swarmStatus,
+      busy,
+      startSwarm,
+      messageSwarmMember,
       workspace,
       workspacePolicy,
       workspaceTouched,
@@ -2360,6 +2428,14 @@ const UI_COUNCIL_COMMAND: SlashCommandInfo = {
 const UI_COUNCIL_SUBCOMMANDS: { name: string; usage?: string; description: string }[] = [
   { name: "review", usage: "[pr N | REF | FROM..TO]", description: "Council code review with a score per member" },
 ];
+
+const UI_SWARM_COMMAND: SlashCommandInfo = {
+  name: "swarm",
+  description: "Start a multi-agent swarm",
+  source: "omp-ui",
+  input: { hint: "<task>" },
+  subcommands: [],
+};
 
 /** Stable empties keep the per-field selectors from firing on every store tick. */
 const NO_COMMANDS: never[] = [];

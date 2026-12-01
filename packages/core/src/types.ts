@@ -22,6 +22,40 @@ import type { SessionRoutine } from "./routine";
 import type { ProjectRequestPrompt } from "./project-request";
 import type { FleetGrantRaisePrompt } from "./grant-raise-request";
 import type { SpendTotals } from "./session-spend";
+import type {
+  SessionSwarmMembership,
+  SwarmDetail,
+  SwarmEvent,
+  SwarmMember,
+  SwarmMemberState,
+  SwarmMeta,
+  SwarmPost,
+  SwarmPostKind,
+  SwarmPostsPage,
+  SwarmRole,
+  SwarmSpawnSpec,
+  SwarmStartOptions,
+  SwarmStatus,
+  SwarmSummary,
+  SwarmWorkspace,
+} from "./swarm";
+export type {
+  SessionSwarmMembership,
+  SwarmDetail,
+  SwarmEvent,
+  SwarmMember,
+  SwarmMemberState,
+  SwarmMeta,
+  SwarmPost,
+  SwarmPostKind,
+  SwarmPostsPage,
+  SwarmRole,
+  SwarmSpawnSpec,
+  SwarmStartOptions,
+  SwarmStatus,
+  SwarmSummary,
+  SwarmWorkspace,
+};
 export type {
   CheckoutExperiments,
   ExperimentDetail,
@@ -635,6 +669,10 @@ export interface OwnedSessionRecord {
    *  null for ordinary coding sessions. Post-dates schema-1: absent or
    *  malformed normalizes to null. */
   routine: SessionRoutine | null;
+  /** Experimental /swarm membership (ADR-0103, #1492); null for non-swarm sessions.
+   *  Forking or branching a session always writes swarm: null. Post-dates schema-1:
+   *  absent or malformed normalizes to null at parse time. */
+  swarm?: SessionSwarmMembership | null;
   /** Pull requests whose head is this session's worktree branch, newest
    *  first, as the owning host's poll last saw them on the forge (issue
    *  #985). Post-dates schema-1: absent or malformed normalizes to []. */
@@ -958,6 +996,8 @@ export interface BackendState extends BackendBroadcastSettings {
   fleetPending: FleetPendingDispatch[];
   /** Fleet terminals this app opened on members (issue #991): in memory only, never persisted. */
   fleetTerminals: FleetTerminalRecord[];
+  /** Active and recent swarms owned by this host (ADR-0103, #1492); compact summaries only. */
+  swarms: SwarmSummary[];
 }
 
 /**
@@ -1125,6 +1165,7 @@ export interface NewPtySpawnRequest extends NewSpawnRequestBase {
   planMode?: never;
   chat?: never;
   fleet?: never;
+  swarm?: never;
 }
 
 export interface NewRpcSpawnRequest extends NewSpawnRequestBase {
@@ -1135,6 +1176,8 @@ export interface NewRpcSpawnRequest extends NewSpawnRequestBase {
   /** A Fleet dispatch (issue #899, ADR-0061): the owner records the
    *  provenance, stages the prompt, and delivers it as the first turn. */
   fleet?: FleetSpawnSpec;
+  /** Internal /swarm worker spawn spec (ADR-0103, #1492); rejected on pty, chat, resume, or fleet requests. */
+  swarm?: SwarmSpawnSpec;
 }
 
 interface ResumeSpawnRequestBase {
@@ -1677,6 +1720,10 @@ export interface RemoteInstanceSummary {
   modelFavorites: string[];
   /** Whether Settings → Routines is enabled on this host (omitted by older servers). */
   routinesEnabled?: boolean;
+  /** Whether experimental /swarm orchestration is enabled on this host (omitted by older servers). */
+  swarmEnabled?: boolean;
+  /** Compact swarm summaries owned by this remote host (omitted by older servers). */
+  swarms?: SwarmSummary[];
 }
 
 /** Answer to `instance:identity`; lets a joiner detect itself and version skew. */

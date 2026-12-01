@@ -16,6 +16,7 @@ import {
   ROUTINE_DEFAULT_WARN_COST_USD,
   isSessionRoutine,
 } from "./routine";
+import { isSessionSwarmMembership } from "./swarm";
 import { parseWorktreeSetup, validateWorktreeSetup } from "./worktree-setup";
 import { isProjectIcon } from "./project-icon";
 import { parsePullRequestLinks } from "./pull-requests";
@@ -122,6 +123,8 @@ export interface RegistrySettings {
   autoresearchEnabled: boolean;
   /** Routines subsystem gate (ADR-0100, #1244); opt-in, default off. */
   routinesEnabled: boolean;
+  /** Experimental /swarm multi-agent orchestration gate (ADR-0103, #1492); default off. */
+  swarmEnabled: boolean;
   /** Default per-run spend warning threshold in USD (0 = uncapped); default 2. */
   routineWarnCostUsd: number;
   /** Default per-run spend stop cap in USD (0 = uncapped); default 5. */
@@ -423,6 +426,10 @@ export const SETTINGS: SettingDescriptors = {
     (value): value is boolean => typeof value === "boolean",
   ),
   autoresearchEnabled: validatedSetting(
+    () => false,
+    (value): value is boolean => typeof value === "boolean",
+  ),
+  swarmEnabled: validatedSetting(
     () => false,
     (value): value is boolean => typeof value === "boolean",
   ),
@@ -1033,6 +1040,8 @@ function parseRegistryData(raw: unknown): RegistryData | null {
         scheduledPrompt: isScheduledPrompt(s.scheduledPrompt) ? s.scheduledPrompt : null,
         // Same rule (ADR-0100, #1263): a malformed routine pin drops, never the session.
         routine: isSessionRoutine(s.routine) ? s.routine : null,
+        // Same rule (ADR-0103, #1492): malformed swarm membership drops, never the session.
+        swarm: isSessionSwarmMembership(s.swarm) ? s.swarm : null,
         // Never a validity gate: a malformed link drops only itself (issue #985).
         pullRequests: parsePullRequestLinks(s.pullRequests),
         autoSettleOnMerge: s.autoSettleOnMerge ?? null,

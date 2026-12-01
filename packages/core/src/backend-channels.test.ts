@@ -584,6 +584,14 @@ const VALID_ARGS = {
   testRoutineScript: [{ projectCwd: "/tmp/p", command: "true" }],
   dryRunRoutine: [{ kind: "draft", input: ROUTINE_INPUT }],
   listRoutineToolCatalog: ["/project"],
+  setSwarmEnabled: [true],
+  startSwarm: ["tab-1", "Refactor auth", { approvalMode: "write", spendCapUsd: 5 }],
+  getSwarm: ["tab-1"],
+  listSwarmPosts: ["tab-1", 0, 30],
+  setSwarmMemberModel: ["tab-1", "m-1", "openai/gpt-6.2-sol", "high"],
+  removeSwarmMember: ["tab-1", "m-1", true],
+  messageSwarmMember: ["tab-1", "m-1", "Focus on edge cases"],
+  stopSwarm: ["tab-1"],
 } satisfies { [Method in InboundMethod]: MethodArgs<Method> };
 
 function recordingTransport() {

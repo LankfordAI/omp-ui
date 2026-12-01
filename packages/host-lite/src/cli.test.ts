@@ -35,6 +35,7 @@ const noSessions: LiteSessions = {
       remoteInstances: [],
       fleetPending: [],
       fleetTerminals: [],
+      swarms: [],
     }) as unknown as BackendState,
   on: () => () => {},
   dispose: async () => {},

@@ -98,6 +98,12 @@ import type {
   WorktreeSyncResult,
   WorktreeSetupState,
   WorkspacePolicy,
+  SwarmDetail,
+  SwarmEvent,
+  SwarmMember,
+  SwarmPostsPage,
+  SwarmStartOptions,
+  SwarmSummary,
 } from "./types";
 import type { LiveAudioEntry, LiveAudioLoad, LiveHistoryEntry, LiveHistoryTurn } from "./live-voice";
 import type { SubagentModelMap } from "./subagent-model";
@@ -280,6 +286,7 @@ import {
   routineDryRunRequestCodec,
   routineSpendDefaultsCodec,
   routineTestScriptRequestCodec,
+  swarmStartOptionsCodec,
 } from "./backend-arg-codecs";
 import type { SpillReadResult } from "./spill";
 import type { HeldPromptPayload, HeldPromptRequest } from "./held-prompt";
@@ -699,6 +706,11 @@ export const BACKEND_CHANNELS = {
    */
   setRoutinesEnabled: {
     channel: "settings:setRoutinesEnabled",
+    ...request<[on: boolean], void>([bool()]),
+  },
+  /** Experimental /swarm orchestration gate (ADR-0103, #1492); default off. Host-local: never proxied. */
+  setSwarmEnabled: {
+    channel: "settings:setSwarmEnabled",
     ...request<[on: boolean], void>([bool()]),
   },
   /** Host-wide default per-run spend caps for routines (USD; 0 = uncapped). */
@@ -2519,6 +2531,52 @@ export const BACKEND_CHANNELS = {
   },
   /** OS notification click for a pre-spawn routine failure (#1294): opens Routines and selects the routine. */
   onFocusRoutine: { channel: "routines:focus", ...event<[routineId: string]>() },
+  /** Experimental /swarm orchestration (ADR-0103, #1492). Tab-routed to the owning desktop host. */
+  startSwarm: {
+    channel: "swarm:start",
+    ...request<[tabId: string, task: string, opts?: SwarmStartOptions], SwarmSummary>([
+      str(),
+      str(),
+      trailingOptional(swarmStartOptionsCodec),
+    ]),
+  },
+  getSwarm: {
+    channel: "swarm:get",
+    ...request<[tabId: string], SwarmDetail | null>([str()]),
+  },
+  listSwarmPosts: {
+    channel: "swarm:posts",
+    ...request<[tabId: string, afterSeq: number, limit: number], SwarmPostsPage>([str(), num(), num()]),
+  },
+  setSwarmMemberModel: {
+    channel: "swarm:setMemberModel",
+    ...request<[tabId: string, memberId: string, model: string, thinkingLevel: string | null], SwarmMember>([
+      str(),
+      str(),
+      str(),
+      nullable(str()),
+    ]),
+  },
+  removeSwarmMember: {
+    channel: "swarm:removeMember",
+    ...request<[tabId: string, memberId: string, forceKeepWorktree?: boolean], SwarmMember>([
+      str(),
+      str(),
+      trailingOptional(bool()),
+    ]),
+  },
+  messageSwarmMember: {
+    channel: "swarm:messageMember",
+    ...request<[tabId: string, memberId: string, text: string], void>([str(), str(), str()]),
+  },
+  stopSwarm: {
+    channel: "swarm:stop",
+    ...request<[tabId: string], SwarmSummary>([str()]),
+  },
+  onSwarmEvent: {
+    channel: "swarm:event",
+    ...event<[payload: SwarmEvent]>(),
+  },
   /**
    * MCP endpoint (issue #996, ADR-0080). Host-local like the remote:* channels:
    * never in REMOTE_PROXY_CHANNELS, and the state carries no token.

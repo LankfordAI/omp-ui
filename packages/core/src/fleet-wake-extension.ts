@@ -4,6 +4,7 @@ import { writeLineageArtifact } from "./lineage-artifact";
 import {
   FLEET_WAKE_COMMAND,
   FLEET_WAKE_CUSTOM_TYPE,
+  SWARM_WAKE_CUSTOM_TYPE,
   FLEET_WAKE_STATUS_KEY,
   FLEET_WAKE_TEXT_MAX,
 } from "./fleet-wake";
@@ -29,6 +30,7 @@ export function fleetWakeExtensionSource(): string {
 
 const COMMAND = ${JSON.stringify(FLEET_WAKE_COMMAND)};
 const CUSTOM_TYPE = ${JSON.stringify(FLEET_WAKE_CUSTOM_TYPE)};
+const SWARM_CUSTOM_TYPE = ${JSON.stringify(SWARM_WAKE_CUSTOM_TYPE)};
 const STATUS_KEY = ${JSON.stringify(FLEET_WAKE_STATUS_KEY)};
 const TEXT_MAX = ${FLEET_WAKE_TEXT_MAX};
 const CARD_JSON_MAX = 4096;
@@ -97,7 +99,7 @@ export default function (pi: FleetWakeExtensionApi) {
   }
 
   /** True when any entry of the whole branch already holds this wake; compaction does not end the walk. */
-  function alreadyDelivered(root: FleetWakeSession, wakeId: string): boolean {
+  function alreadyDelivered(root: FleetWakeSession, wakeId: string, customType: string): boolean {
     let branch: unknown;
     try {
       const getBranch = root.sessionManager?.getBranch;
@@ -110,15 +112,15 @@ export default function (pi: FleetWakeExtensionApi) {
     for (const raw of branch) {
       const entry = raw as FleetWakeBranchEntry | null;
       if (entry === null || typeof entry !== "object") continue;
-      if (entry.type !== "custom_message" || entry.customType !== CUSTOM_TYPE) continue;
+      if (entry.type !== "custom_message" || entry.customType !== customType) continue;
       const details = entry.details as { wakeId?: unknown } | null | undefined;
       if (details !== null && typeof details === "object" && details.wakeId === wakeId) return true;
     }
     return false;
   }
 
-  /** Strict parse of the deliver payload: exactly { text, card }. */
-  function parseDeliverArgs(args: string): { text: string; card: FleetWakeCard } | null {
+  /** Strict parse of the deliver payload: { text, card } or { text, card, customType }. */
+  function parseDeliverArgs(args: string): { text: string; card: FleetWakeCard; customType: string } | null {
     let parsed: unknown;
     try {
       parsed = JSON.parse(args);
@@ -126,15 +128,19 @@ export default function (pi: FleetWakeExtensionApi) {
       return null;
     }
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
-    if (!("text" in parsed) || !("card" in parsed) || Object.keys(parsed).length !== 2) return null;
+    const keys = Object.keys(parsed);
+    if (!("text" in parsed) || !("card" in parsed)) return null;
+    if (keys.length !== 2 && !(keys.length === 3 && "customType" in parsed)) return null;
     const text: unknown = parsed.text;
     const card: unknown = parsed.card;
+    const rawCustomType: unknown = "customType" in parsed ? parsed.customType : CUSTOM_TYPE;
+    if (rawCustomType !== CUSTOM_TYPE && rawCustomType !== SWARM_CUSTOM_TYPE) return null;
     if (typeof text !== "string" || text.length < 1 || text.length > TEXT_MAX) return null;
     if (typeof card !== "object" || card === null || Array.isArray(card)) return null;
-    const wakeId: unknown = (card as { wakeId?: unknown }).wakeId;
+    const wakeId: unknown = "wakeId" in card ? card.wakeId : undefined;
     if (typeof wakeId !== "string" || !WAKE_ID.test(wakeId)) return null;
     if (JSON.stringify(card).length > CARD_JSON_MAX) return null;
-    return { text, card: card as FleetWakeCard };
+    return { text, card: card as FleetWakeCard, customType: rawCustomType };
   }
 
   // Idle arms each run a turn; one after another, never interleaved.
@@ -171,20 +177,21 @@ export default function (pi: FleetWakeExtensionApi) {
           return;
         }
         const wakeId = payload.card.wakeId;
-        if (handed.has(wakeId)) return;
-        if (alreadyDelivered(root, wakeId)) {
+        const handedKey = payload.customType + ":" + wakeId;
+        if (handed.has(handedKey)) return;
+        if (alreadyDelivered(root, wakeId, payload.customType)) {
           ctx.ui.setStatus(STATUS_KEY, JSON.stringify({ wakeId }));
           return;
         }
-        handed.add(wakeId);
+        handed.add(handedKey);
         try {
           await root.sendCustomMessage(
-            { customType: CUSTOM_TYPE, content: payload.text, display: true, attribution: "agent", details: payload.card },
+            { customType: payload.customType, content: payload.text, display: true, attribution: "agent", details: payload.card },
             { deliverAs: root.isStreaming ? "followUp" : "nextTurn", triggerTurn: true },
           );
         } catch {
           // main re-arms on the next process.
-          handed.delete(wakeId);
+          handed.delete(handedKey);
         }
       }),
   });

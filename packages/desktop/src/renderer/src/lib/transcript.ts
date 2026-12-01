@@ -10,7 +10,14 @@ import { splitDocumentContext, type DocumentRef } from "./document-context";
 import { parseOmpDiff, type DiffRow } from "./omp-diff";
 import { parseVaultDetails, type VaultToolDetails } from "@omp-ui/core/vault-shared";
 import type { SessionReference } from "@omp-ui/core/types";
-import { FLEET_WAKE_CUSTOM_TYPE, parseFleetWakeCard, type FleetWakeCard } from "@omp-ui/core/fleet-wake";
+import {
+  FLEET_WAKE_CUSTOM_TYPE,
+  SWARM_WAKE_CUSTOM_TYPE,
+  parseFleetWakeCard,
+  parseSwarmWakeCard,
+  type FleetWakeCard,
+} from "@omp-ui/core/fleet-wake";
+import type { SwarmWakeCard } from "@omp-ui/core/swarm";
 import {
   isAsyncNotifyMessage,
   parseAsyncNotifyReports,
@@ -381,6 +388,14 @@ export interface FleetWakeItem {
   text: string;
 }
 
+/** A Swarm board digest wake omp-ui posted into a swarm member session (ADR-0103). */
+export interface SwarmWakeItem {
+  kind: "swarmWake";
+  id: string;
+  card: SwarmWakeCard;
+  text: string;
+}
+
 /**
  * One omp 19 `async-notify` delivery (issue #1235): background output lines a
  * job or service was asked to report (`notify` on `bash`), rendered as a
@@ -407,6 +422,7 @@ export type RenderItem =
   | CommandItem
   | ShellItem
   | FleetWakeItem
+  | SwarmWakeItem
   | AsyncNotifyItem;
 
 let counter = 0;
@@ -584,6 +600,9 @@ export function itemSearchText(item: RenderItem): string {
       break;
     case "fleetWake":
       fields.push(item.card.title, item.card.machine, item.text);
+      break;
+    case "swarmWake":
+      fields.push(item.card.swarmTitle, item.card.handle, item.text);
       break;
     case "asyncNotify":
       fields.push(...item.reports.flatMap((r) => [r.id, r.pattern, ...r.lines]));
@@ -1105,6 +1124,19 @@ function appendFleetWake(items: RenderItem[], message: Record<string, unknown>):
   return [...items, { kind: "fleetWake", id: `fleet-wake-${++counter}`, card, text: textFromContent(message.content) }];
 }
 
+function isSwarmWakeMessage(message: Record<string, unknown>): boolean {
+  return message.role === "custom" && message.customType === SWARM_WAKE_CUSTOM_TYPE;
+}
+
+/** message_start and message_end both carry the swarm wake — one card per wakeId. */
+function appendSwarmWake(items: RenderItem[], message: Record<string, unknown>): RenderItem[] {
+  if (!isSwarmWakeMessage(message)) return items;
+  const card = parseSwarmWakeCard(message.details);
+  if (card === null) return items;
+  if (items.some((i) => i.kind === "swarmWake" && i.card.wakeId === card.wakeId)) return items;
+  return [...items, { kind: "swarmWake", id: `swarm-wake-${++counter}`, card, text: textFromContent(message.content) }];
+}
+
 /**
  * One async-notify delivery as a card. message_start and message_end both
  * carry the complete message; the fingerprint (reports + omp's build-time
@@ -1151,6 +1183,12 @@ function appendLiveFleetWake(items: RenderItem[], message: Record<string, unknow
   const next = appendFleetWake(items, message);
   if (next === items || !runHasNoContent(items)) return next;
   return [...next, markerItem("fleet result started the run", "copper")];
+}
+
+function appendLiveSwarmWake(items: RenderItem[], message: Record<string, unknown>): RenderItem[] {
+  const next = appendSwarmWake(items, message);
+  if (next === items || !runHasNoContent(items)) return next;
+  return [...next, markerItem("swarm board update started the run", "copper")];
 }
 
 /**
@@ -1304,6 +1342,7 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
       if (!message) return items;
       if (isAdvisorMessage(message)) return appendAdvisory(items, message);
       if (isFleetWakeMessage(message)) return appendLiveFleetWake(items, message);
+      if (isSwarmWakeMessage(message)) return appendLiveSwarmWake(items, message);
       if (isAsyncNotifyMessage(message)) return appendAsyncNotify(items, message);
       const role = str(message.role);
       if (role === "user") {
@@ -1405,6 +1444,7 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
       const message = isObj(event.message) ? event.message : null;
       if (message && isAdvisorMessage(message)) return appendAdvisory(items, message);
       if (message && isFleetWakeMessage(message)) return appendLiveFleetWake(items, message);
+      if (message && isSwarmWakeMessage(message)) return appendLiveSwarmWake(items, message);
       // Before the assistant reconciliation: a notice's rendered <system-notice>
       // text must never flow into a streaming assistant item.
       if (message && isAsyncNotifyMessage(message)) return appendAsyncNotify(items, message);
@@ -1777,6 +1817,11 @@ export function historyToItems(messages: unknown[]): RenderItem[] {
     }
     if (isFleetWakeMessage(raw)) {
       const next = appendFleetWake(items, raw);
+      if (next !== items) items.push(next.at(-1)!);
+      continue;
+    }
+    if (isSwarmWakeMessage(raw)) {
+      const next = appendSwarmWake(items, raw);
       if (next !== items) items.push(next.at(-1)!);
       continue;
     }

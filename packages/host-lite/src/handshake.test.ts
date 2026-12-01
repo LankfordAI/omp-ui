@@ -69,6 +69,7 @@ function emptyState(overrides: Partial<BackendState> = {}): BackendState {
     remoteInstances: [],
     fleetPending: [],
     fleetTerminals: [],
+    swarms: [],
     ...overrides,
   } as BackendState;
 }

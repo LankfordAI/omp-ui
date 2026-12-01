@@ -30,7 +30,7 @@ export const DESKTOP_CONTENT_MIN_WIDTH = 560;
 export const PANEL_KEYBOARD_STEP = 16;
 
 /** The inspector rail's panes; InspectorRail groups them (Work, Review, Ask, Info). */
-export type RailTab = "todos" | "agents" | "jobs" | "session" | "plans" | "diffs" | "btw";
+export type RailTab = "todos" | "agents" | "jobs" | "swarm" | "session" | "plans" | "diffs" | "btw";
 
 export type DesktopPanel = "sidebar" | "inspector" | "browserPane" | "devicePane" | "diffPane" | "editorPane";
 
