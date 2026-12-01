@@ -74,7 +74,7 @@ export interface CleanWorkTurn {
   kind: "turn";
   /** Stable key: assistant.id, `${finalReply.id}:thinking`, or first tool row's item.id. */
   key: string;
-  /** Single-line Level-1 headline derived from narration/prose, tool intent, or thinking heading. */
+  /** Single-line Level-1 headline derived from narration/prose, explicit thinking heading, tool/group summary, or fallback. */
   headline: string;
   /** True when the headline already states the step breakdown (single ToolGroup turn). */
   headlineCoversSteps: boolean;
@@ -406,7 +406,18 @@ function finalizeTurn({
     }
   }
 
-  // 2. First tool / ToolGroup summary when tools exist.
+  // 2. Explicit line-1 thinking heading (# Heading or standalone **Title**).
+  if (headline === "") {
+    const thinkingText =
+      foldedThinking?.text ??
+      (assistant !== undefined ? shownThinkingFor(assistant, narrationEnabled) : "");
+    const heading = extractThinkingHeading(thinkingText);
+    if (heading !== null) {
+      headline = capHeadline(heading);
+    }
+  }
+
+  // 3. First tool / ToolGroup summary when tools exist.
   if (headline === "" && toolRows.length > 0) {
     const firstRow = toolRows[0]!;
     if (firstRow.group !== undefined) {
@@ -417,13 +428,9 @@ function finalizeTurn({
     }
   }
 
-  // 3. Thinking-only turn: explicit line-1 heading or bold title, else Thinking… / Thought.
+  // 4. Fallback for unheaded thinking-only or empty turns.
   if (headline === "") {
-    const thinkingText =
-      foldedThinking?.text ??
-      (assistant !== undefined ? shownThinkingFor(assistant, narrationEnabled) : "");
-    const heading = extractThinkingHeading(thinkingText);
-    headline = heading !== null ? capHeadline(heading) : isActive ? "Thinking…" : "Thought";
+    headline = isActive ? "Thinking…" : "Thought";
   }
 
   const key =
