@@ -126,6 +126,17 @@ export function SwarmStageHeader({
               >
                 Lanes
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === "constellation"}
+                onClick={() => setSwarmStageView("constellation")}
+                className={`rounded px-2 py-0.5 text-xs font-medium transition-colors ${
+                  view === "constellation" ? "bg-hover text-ink" : "text-ink-dim hover:text-ink"
+                }`}
+              >
+                Constellation
+              </button>
             </div>
           )}
 

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-export type SwarmStageView = "board" | "lanes";
+export type SwarmStageView = "board" | "lanes" | "constellation";
 
 const STORAGE_KEY = "omp-ui:swarm-stage-view";
 
@@ -14,7 +14,7 @@ let store: ViewStore | null = null;
 function readSaved(): SwarmStageView {
   try {
     const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (saved === "board" || saved === "lanes") return saved;
+    if (saved === "board" || saved === "lanes" || saved === "constellation") return saved;
   } catch {
     // Storage unavailable: fallback applies.
   }

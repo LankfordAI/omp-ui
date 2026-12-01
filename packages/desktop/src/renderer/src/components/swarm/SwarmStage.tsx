@@ -4,6 +4,7 @@ import { useStore } from "../../store";
 import { Button, Empty, Panel } from "../ui";
 import { SwarmMemberDrawer } from "./SwarmMemberDrawer";
 import { SwarmStageBoard } from "./SwarmStageBoard";
+import { SwarmStageConstellation } from "./SwarmStageConstellation";
 import { SwarmStageLanes } from "./SwarmStageLanes";
 import { SwarmSteerBar } from "./SwarmSteerBar";
 import { useSwarmStage } from "./useSwarmStage";
@@ -93,8 +94,20 @@ export function SwarmStage({
             onLoadOlder={() => void loadMoreSwarmPosts(tabId, swarmId)}
             onOpenMember={setDrawerMemberId}
           />
-        ) : (
+        ) : view === "lanes" ? (
           <SwarmStageLanes
+            tabId={tabId}
+            active={active}
+            meta={detail.meta}
+            posts={posts}
+            activity={activity}
+            pendingApprovalTabIds={pendingApprovalTabIds}
+            error={cache.error}
+            onFillPosts={handleFillPosts}
+            onOpenMember={setDrawerMemberId}
+          />
+        ) : (
+          <SwarmStageConstellation
             tabId={tabId}
             active={active}
             meta={detail.meta}

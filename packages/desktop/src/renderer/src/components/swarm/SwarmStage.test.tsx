@@ -499,4 +499,199 @@ describe("SwarmStage", () => {
     });
     expect(onShowTranscript).toHaveBeenCalledTimes(1);
   });
+
+  it("switches to Constellation, persists choice, defaults to Latest bubbles, opens member drawer, locks channel, and filters ticker milestones", () => {
+    const { container, fillSwarmPosts } = seedStage();
+
+    // Add a non-milestone worker->verifier post so All vs Milestones differs
+    act(() => {
+      const cur = useStore.getState();
+      const entry = cur.swarmsById["sw-1"]!;
+      const extraPost: SwarmPost = {
+        seq: 3,
+        postId: "p-3",
+        fromMemberId: "m-parser",
+        fromHandle: "parser",
+        to: ["verifier"],
+        resolvedMemberIds: ["m-verifier"],
+        kind: "message",
+        body: "Ready for smoke verification",
+        createdAtMs: 8_000,
+      };
+      useStore.setState({
+        swarmsById: {
+          ...cur.swarmsById,
+          "sw-1": {
+            ...entry,
+            headSeq: 3,
+            posts: [...entry.posts, extraPost],
+          },
+        },
+      });
+    });
+
+    const constellationTab = [...container.querySelectorAll('button[role="tab"]')].find(
+      (b) => b.textContent === "Constellation",
+    ) as HTMLButtonElement;
+    expect(constellationTab).toBeDefined();
+
+    act(() => {
+      constellationTab.click();
+    });
+
+    expect(window.localStorage.getItem("omp-ui:swarm-stage-view")).toBe("constellation");
+    expect(fillSwarmPosts).toHaveBeenCalledWith("tab-coord", "sw-1");
+    expect(container.querySelector("[data-swarm-constellation]")).not.toBeNull();
+    expect(container.querySelector('[data-constellation-node="you"]')).not.toBeNull();
+    expect(container.querySelector('[data-constellation-handle="coordinator"]')).not.toBeNull();
+    expect(container.querySelector('[data-constellation-handle="parser"]')).not.toBeNull();
+    expect(container.querySelector('[data-constellation-handle="verifier"]')).not.toBeNull();
+
+    // Default bubble density is Latest -> 1 bubble rendered
+    const bubbleGroup = container.querySelector('[aria-label="Speech bubbles"]')!;
+    const latestBtn = [...bubbleGroup.querySelectorAll("button")].find(
+      (b) => b.textContent?.toLowerCase() === "latest",
+    ) as HTMLButtonElement;
+    const recentBtn = [...bubbleGroup.querySelectorAll("button")].find(
+      (b) => b.textContent?.toLowerCase() === "recent",
+    ) as HTMLButtonElement;
+    const hoverBtn = [...bubbleGroup.querySelectorAll("button")].find(
+      (b) => b.textContent?.toLowerCase() === "hover",
+    ) as HTMLButtonElement;
+
+    expect(latestBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelectorAll("[data-constellation-bubble]")).toHaveLength(1);
+
+    // Switch to Recent -> 2 distinct speakers (parser and user)
+    act(() => {
+      recentBtn.click();
+    });
+    expect(recentBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelectorAll("[data-constellation-bubble]")).toHaveLength(2);
+
+    // Switch to Hover -> 0 bubbles while idle
+    act(() => {
+      hoverBtn.click();
+    });
+    expect(container.querySelectorAll("[data-constellation-bubble]")).toHaveLength(0);
+
+    // Ticker All vs Milestones filtering
+    expect(container.querySelectorAll("[data-constellation-ticker-post]")).toHaveLength(3);
+    const tickerFilterGroup = container.querySelector('[aria-label="Ticker filter"]')!;
+    const milestonesBtn = [...tickerFilterGroup.querySelectorAll("button")].find(
+      (b) => b.textContent?.toLowerCase() === "milestones",
+    ) as HTMLButtonElement;
+    const allBtn = [...tickerFilterGroup.querySelectorAll("button")].find(
+      (b) => b.textContent?.toLowerCase() === "all",
+    ) as HTMLButtonElement;
+
+    act(() => {
+      milestonesBtn.click();
+    });
+    // Posts #1 (to coordinator) and #2 (to coordinator) are milestones; #3 (parser->verifier) is not
+    expect(container.querySelectorAll("[data-constellation-ticker-post]")).toHaveLength(2);
+    expect(container.querySelector('[data-constellation-ticker-post="3"]')).toBeNull();
+
+    act(() => {
+      allBtn.click();
+    });
+    expect(container.querySelectorAll("[data-constellation-ticker-post]")).toHaveLength(3);
+
+    // Click member node -> opens SwarmMemberDrawer
+    const parserNode = container.querySelector(
+      '[data-constellation-handle="parser"]',
+    ) as SVGGElement;
+    act(() => {
+      parserNode.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(container.querySelector('aside[aria-label="Member details for @parser"]')).not.toBeNull();
+
+    // Click parser<->verifier edge -> locks channel and filters ticker to post #3
+    const pvEdge = container.querySelector(
+      '[data-constellation-edge="m-parser::m-verifier"]',
+    ) as SVGGElement;
+    expect(pvEdge).not.toBeNull();
+    act(() => {
+      pvEdge.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(container.querySelector("[data-constellation-channel-pill]")).not.toBeNull();
+    expect(container.querySelectorAll("[data-constellation-ticker-post]")).toHaveLength(1);
+    expect(container.querySelector('[data-constellation-ticker-post="3"]')).not.toBeNull();
+
+    // Pressing Escape clears channel lock WITHOUT closing SwarmMemberDrawer
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(container.querySelector("[data-constellation-channel-pill]")).toBeNull();
+    expect(container.querySelectorAll("[data-constellation-ticker-post]")).toHaveLength(3);
+    expect(container.querySelector('aside[aria-label="Member details for @parser"]')).not.toBeNull();
+  });
+
+  it("renders zero-post Constellation cleanly with no You node and empty ticker state", () => {
+    setSwarmStageView("constellation");
+    const { container } = seedStage();
+
+    act(() => {
+      const cur = useStore.getState();
+      const entry = cur.swarmsById["sw-1"]!;
+      useStore.setState({
+        swarmsById: {
+          ...cur.swarmsById,
+          "sw-1": { ...entry, headSeq: 0, posts: [] },
+        },
+      });
+    });
+
+    expect(container.querySelector('[data-constellation-node="you"]')).toBeNull();
+    expect(container.querySelector('[data-constellation-handle="coordinator"]')).not.toBeNull();
+    expect(container.textContent).toContain("No board posts");
+  });
+
+  it("double-clicking a pinned Constellation node snaps it back without opening SwarmMemberDrawer", () => {
+    vi.useFakeTimers();
+    try {
+      setSwarmStageView("constellation");
+      const { container } = seedStage();
+      const parserNode = container.querySelector(
+        '[data-constellation-handle="parser"]',
+      ) as SVGGElement;
+      const initialTransform = parserNode.getAttribute("transform");
+
+      // Drag > 4px to pin the node
+      act(() => {
+        parserNode.dispatchEvent(
+          new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 100, clientY: 100 }),
+        );
+        parserNode.dispatchEvent(
+          new MouseEvent("pointermove", { bubbles: true, button: 0, clientX: 160, clientY: 140 }),
+        );
+        parserNode.dispatchEvent(
+          new MouseEvent("pointerup", { bubbles: true, button: 0, clientX: 160, clientY: 140 }),
+        );
+      });
+      act(() => {
+        vi.advanceTimersByTime(10);
+      });
+
+      expect(parserNode.getAttribute("transform")).not.toBe(initialTransform);
+      expect(
+        [...container.querySelectorAll("button")].some((b) => b.textContent === "Reset layout"),
+      ).toBe(true);
+
+      // Pure double-click sequence: click(detail=1), click(detail=2), dblclick
+      act(() => {
+        parserNode.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+        parserNode.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+        parserNode.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 }));
+      });
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+
+      expect(parserNode.getAttribute("transform")).toBe(initialTransform);
+      expect(container.querySelector('aside[aria-label="Member details for @parser"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
