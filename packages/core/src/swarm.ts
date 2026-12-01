@@ -1,5 +1,6 @@
 import type { ApprovalMode } from "./types";
 import { isObject } from "./guards";
+import { FLEET_WAKE_TEXT_MAX } from "./fleet-wake";
 
 export type SwarmRole = "coordinator" | "worker" | "verifier";
 export type SwarmStatus = "active" | "paused" | "closed";
@@ -689,13 +690,41 @@ export function formatSwarmWakeDigest(
   posts: readonly SwarmPost[],
 ): string {
   const header = `[Swarm "${meta.title}" board updates for @${member.handle}]`;
-  const lines = posts.map((p) => {
+  const formatted = posts.map((p) => {
     const targets = p.to.length > 0 ? p.to.map((t) => (t.startsWith("@") ? t : `@${t}`)).join(", ") : "@all";
     return `#${p.seq} [${p.kind}] @${p.fromHandle} -> ${targets}:\n${p.body}`;
   });
   const footer =
     "Use omp-ui_swarm_post to reply on the board, or omp-ui_swarm_read if you need earlier context. Only mention members who need to act.";
-  return `${header}\n\n${lines.join("\n\n---\n\n")}\n\n${footer}`;
+  const sep = "\n\n---\n\n";
+  const full = `${header}\n\n${formatted.join(sep)}\n\n${footer}`;
+  if (full.length <= FLEET_WAKE_TEXT_MAX) return full;
+
+  const firstSeq = posts[0]?.seq ?? 1;
+  const truncationNote = `[Digest truncated to fit wake transport limit — call omp-ui_swarm_read(afterSeq: ${Math.max(0, firstSeq - 1)}) for full posts.]`;
+  const overhead = header.length + 2 + 2 + truncationNote.length + 2 + footer.length;
+  let remaining = Math.max(0, FLEET_WAKE_TEXT_MAX - overhead);
+  const kept: string[] = [];
+
+  for (const entry of formatted) {
+    const prefixLen = kept.length > 0 ? sep.length : 0;
+    if (remaining <= prefixLen) break;
+    const avail = remaining - prefixLen;
+    if (entry.length <= avail) {
+      kept.push(entry);
+      remaining -= prefixLen + entry.length;
+    } else if (avail > 32) {
+      const suffix = "… [truncated]";
+      kept.push(entry.slice(0, Math.max(0, avail - suffix.length)) + suffix);
+      break;
+    } else {
+      break;
+    }
+  }
+
+  const body = kept.length > 0 ? `${kept.join(sep)}\n\n${truncationNote}` : truncationNote;
+  const bounded = `${header}\n\n${body}\n\n${footer}`;
+  return bounded.length <= FLEET_WAKE_TEXT_MAX ? bounded : bounded.slice(0, FLEET_WAKE_TEXT_MAX);
 }
 
 export function formatSwarmCoordinatorKickoff(swarmId: string, title: string, task: string): string {

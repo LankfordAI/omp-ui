@@ -561,4 +561,28 @@ describe("SwarmManager", () => {
     expect(!r2.ok && r2.error).toContain("member limit");
     expect(h.mgr.getDetailByTab("tab-coord")!.meta.members).toHaveLength(2);
   });
+
+  it("allows starting a new swarm in a coordinator session after its previous swarm is closed, while refusing retired workers", async () => {
+    const h = createHarness();
+    const first = await h.mgr.start("tab-coord", "First swarm");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-add",
+      toolCallId: "t-add",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker-a", role: "worker", workspace: "shared", brief: "Work" },
+    });
+    const worker = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+    await h.mgr.stopFromUi("tab-coord");
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.status).toBe("closed");
+
+    // Coordinator session can start a fresh swarm after closing the previous one
+    const second = await h.mgr.start("tab-coord", "Second swarm");
+    expect(second.swarmId).not.toBe(first.swarmId);
+    expect(second.status).toBe("active");
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.swarmId).toBe(second.swarmId);
+
+    // Retired worker still cannot host a swarm
+    h.liveTabs.add(worker.tabId);
+    await expect(h.mgr.start(worker.tabId, "Unauthorized swarm")).rejects.toThrow(/already belongs to a swarm/);
+  });
 });

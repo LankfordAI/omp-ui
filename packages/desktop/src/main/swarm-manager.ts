@@ -171,9 +171,20 @@ export class SwarmManager implements FrameObserver {
     const validTabs = new Set(sessions.map((s) => s.tabId));
     this.store.pruneOrphanedSwarms(validTabs);
 
+    const loaded: SwarmMeta[] = [];
     for (const swarmId of this.store.listSwarmIds()) {
       const meta = this.store.readMeta(swarmId);
-      if (!meta) continue;
+      if (meta) loaded.push(meta);
+    }
+    // Hydrate closed/older swarms before active/newer ones so tabToSwarm always resolves to the latest swarm for a coordinator tab.
+    loaded.sort((a, b) => {
+      const aClosed = a.status === "closed" ? 0 : 1;
+      const bClosed = b.status === "closed" ? 0 : 1;
+      if (aClosed !== bClosed) return aClosed - bClosed;
+      return a.createdAtMs - b.createdAtMs;
+    });
+    for (const meta of loaded) {
+      const swarmId = meta.swarmId;
       // On fresh boot, any previously "booting" or "active" members start as "waiting" until live frames arrive.
       let changed = false;
       for (const m of meta.members) {
@@ -391,8 +402,16 @@ export class SwarmManager implements FrameObserver {
     if (record.routine != null) throw new Error("/swarm cannot start inside a Routine run.");
     if (record.mode !== "rpc-ui") throw new Error("/swarm requires a native (rpc-ui) session.");
     if (!this.deps.isLive(tabId)) throw new Error("/swarm requires a live session.");
-    if (record.swarm != null || this.tabToSwarm.has(tabId)) {
-      throw new Error("This session already belongs to a swarm.");
+    const prevTabRef = this.tabToSwarm.get(tabId);
+    const prevSwarm = record.swarm ?? null;
+    if (prevSwarm !== null || prevTabRef !== undefined) {
+      const existingRuntime = prevTabRef ? this.swarms.get(prevTabRef.swarmId) : undefined;
+      const canRestartClosedCoordinator =
+        existingRuntime?.meta.status === "closed" &&
+        (prevSwarm === null || prevSwarm.role === "coordinator");
+      if (!canRestartClosedCoordinator) {
+        throw new Error("This session already belongs to a swarm.");
+      }
     }
     if (this.deps.isTurnRunning(tabId)) {
       throw new Error("Wait for the current turn to finish before starting /swarm.");
@@ -492,8 +511,12 @@ export class SwarmManager implements FrameObserver {
     const toolsAcked = await this.deps.setCoordinatorHostTools(tabId, "coordinator");
     if (!toolsAcked) {
       this.swarms.delete(swarmId);
-      this.tabToSwarm.delete(tabId);
-      this.deps.updateSession(tabId, { swarm: null });
+      if (prevTabRef !== undefined) {
+        this.tabToSwarm.set(tabId, prevTabRef);
+      } else {
+        this.tabToSwarm.delete(tabId);
+      }
+      this.deps.updateSession(tabId, { swarm: prevSwarm });
       this.store.deleteSwarm(swarmId);
       this.deps.broadcast();
       throw new Error("OMP rejected or timed out registering swarm coordinator host tools.");

@@ -8,6 +8,7 @@ import {
   checkSwarmSpendCap,
   checkSwarmWakeCaps,
   deriveSwarmSummary,
+  formatSwarmWakeDigest,
   parseSwarmMeta,
   parseSwarmSpawnSpec,
   parseSwarmSteerInput,
@@ -19,6 +20,7 @@ import {
 } from "./swarm";
 import { SwarmStore, swarmsRootDir } from "./swarm-store";
 import {
+  FLEET_WAKE_TEXT_MAX,
   SWARM_WAKE_CUSTOM_TYPE,
   parseSwarmWakeCard,
   swarmWakeArmMessage,
@@ -256,5 +258,36 @@ describe("SwarmStore persistence", () => {
     // Prune orphans
     expect(store.pruneOrphanedSwarms(new Set(["other-tab"]))).toEqual(["swarm-1"]);
     expect(store.readMeta("swarm-1")).toBeNull();
+  });
+});
+
+describe("formatSwarmWakeDigest", () => {
+  it("clamps oversized single posts and bursts strictly within FLEET_WAKE_TEXT_MAX with read-back guidance", () => {
+    const meta = makeMeta();
+    const worker = meta.members.find((m) => m.handle === "parser")!;
+    const hugePost: SwarmPost = {
+      seq: 10,
+      postId: "p-huge",
+      fromMemberId: "m-coord",
+      fromHandle: "coordinator",
+      to: ["parser"],
+      resolvedMemberIds: [worker.memberId],
+      kind: "message",
+      body: "x".repeat(SWARM_LIMITS.maxPostBodyBytes),
+      createdAtMs: 5_000,
+    };
+    const singleDigest = formatSwarmWakeDigest(meta, worker, [hugePost]);
+    expect(singleDigest.length).toBeLessThanOrEqual(FLEET_WAKE_TEXT_MAX);
+    expect(singleDigest).toContain("omp-ui_swarm_read(afterSeq: 9)");
+
+    const burst = Array.from({ length: 12 }, (_, idx) => ({
+      ...hugePost,
+      seq: 20 + idx,
+      postId: `p-burst-${idx}`,
+      body: `Post ${idx}: ${"y".repeat(3_000)}`,
+    }));
+    const burstDigest = formatSwarmWakeDigest(meta, worker, burst);
+    expect(burstDigest.length).toBeLessThanOrEqual(FLEET_WAKE_TEXT_MAX);
+    expect(burstDigest).toContain("omp-ui_swarm_read(afterSeq: 19)");
   });
 });
