@@ -170,7 +170,7 @@ describe("buildCleanExchanges (issue #1487)", () => {
     expect(ex!.finalReply?.item.id).toBe("a1");
   });
 
-  it("keeps errors, ask, render_html artifacts, out:// replies, warnings, and bash replies visible on surface", () => {
+  it("folds errored tools into work while keeping ask, render_html artifacts, out:// replies, warnings, and bash replies visible on surface", () => {
     const u1 = user("u1", "Run checks");
     const tErr = tool("t-err", "bash", { command: "test" }, { status: "error", resultText: "failed" });
     const tAsk = tool("t-ask", "ask", { html: "<form/>" }, { status: "done" });
@@ -194,14 +194,23 @@ describe("buildCleanExchanges (issue #1487)", () => {
       toolCardFollows: new Set(),
     });
 
-    expect(ex!.pinnedRows.map((r) => r.item.id)).toEqual(["t-err", "t-ask", "t-out", "n-warn"]);
+    expect(ex!.pinnedRows.map((r) => r.item.id)).toEqual(["t-ask", "t-out", "n-warn"]);
     expect(ex!.postReplyPinnedRows.map((r) => r.item.id)).toEqual(["t-art"]);
     expect(ex!.surfaceReplies).toEqual([{ itemId: "t-bash", replies: ["Bash progress"] }]);
     expect(ex!.finalReply?.item.id).toBe("a-final");
+    expect(ex!.work!.toolCount).toBe(2);
+    expect(ex!.work!.errorCount).toBe(1);
     expect(ex!.work!.entries.map((e) => `${e.kind}:${e.key}`)).toEqual([
-      "turn:t-bash",
+      "turn:t-err",
       "meta:n-info",
     ]);
+    const firstTurn = ex!.work!.entries[0];
+    expect(firstTurn?.kind).toBe("turn");
+    if (firstTurn?.kind === "turn") {
+      expect(firstTurn.toolRows.map((r) => r.item.id)).toEqual(["t-err", "t-bash"]);
+      expect(firstTurn.stepCount).toBe(2);
+      expect(firstTurn.errorCount).toBe(1);
+    }
   });
 
   it("computes full-history toolCount and elapsedMs even when tail window slices off earlier items", () => {
@@ -345,7 +354,7 @@ describe("buildCleanExchanges (issue #1487)", () => {
     }
   });
 
-  it("preserves assistant->tool pairing across meta rows and pinned errors, while flushing completed turns before meta", () => {
+  it("preserves assistant->tool pairing across meta rows and keeps errored tools in chronological turn order", () => {
     const u1 = user("u1", "Do work");
     const a1 = assistant("a1", "Step one");
     const mBetween: RenderItem = { kind: "marker", id: "m-mid", label: "session renamed" };
@@ -369,7 +378,8 @@ describe("buildCleanExchanges (issue #1487)", () => {
       toolCardFollows: new Set(),
     });
 
-    expect(ex!.pinnedRows.map((r) => r.item.id)).toEqual(["t-err"]);
+    expect(ex!.pinnedRows).toEqual([]);
+    expect(ex!.work!.errorCount).toBe(1);
     expect(ex!.work!.entries.map((e) => `${e.kind}:${e.key}`)).toEqual([
       "meta:m-mid",
       "turn:a1",
@@ -379,8 +389,9 @@ describe("buildCleanExchanges (issue #1487)", () => {
     const turn1 = ex!.work!.entries[1];
     expect(turn1?.kind).toBe("turn");
     if (turn1?.kind === "turn") {
-      expect(turn1.toolRows.map((r) => r.item.id)).toEqual(["t1", "t2"]);
-      expect(turn1.stepCount).toBe(2);
+      expect(turn1.toolRows.map((r) => r.item.id)).toEqual(["t1", "t-err", "t2"]);
+      expect(turn1.stepCount).toBe(3);
+      expect(turn1.errorCount).toBe(1);
     }
   });
 
@@ -554,5 +565,114 @@ describe("buildCleanExchanges (issue #1487)", () => {
         isThinkingOnly: true,
       },
     ]);
+  });
+
+  it("computes full-history errorCount across tail-window slicing without double-counting nested child errors", () => {
+    const u1 = user("u1", "Run checks", 10_000);
+    const t1 = tool("t1", "bash", { command: "test 1" }, { status: "error", timestamp: 11_000 });
+    const ev = tool("ev", "eval", { code: "tool.bash()" }, { status: "error", timestamp: 13_000 });
+    const child = tool(
+      "child",
+      "bash",
+      { command: "false" },
+      { status: "error", parentToolCallId: "ev", timestamp: 13_500 },
+    );
+    const t3 = tool("t3", "read", { path: "a.ts" }, { status: "done", timestamp: 15_000 });
+    const tPinnedErr = tool("t-ask-err", "ask", { html: "<form/>" }, { status: "error", timestamp: 16_000 });
+    const a1 = assistant("a1", "Done.", { timestamp: 20_000 });
+
+    const fullItems: RenderItem[] = [u1, t1, ev, child, t3, tPinnedErr, a1];
+    // Tail window drops u1 and t1, leaving [ev, t3, tPinnedErr, a1].
+    const visibleRuns = simpleRuns([ev, t3, tPinnedErr, a1]);
+    const nestedItems = new Map<string, readonly NestedToolNode[]>([
+      ["ev", [{ item: child, children: [] }]],
+    ]);
+
+    const [ex] = buildCleanExchanges({
+      items: fullItems,
+      runs: visibleRuns,
+      nestedItems,
+      exchangeChanges: new Map(),
+      exchangeAnchors: anchorsFor(fullItems),
+      turnActive: false,
+      replyWrites: true,
+      narrationEnabled: false,
+      toolCardFollows: new Set(),
+    });
+
+    // Top-level non-pinned tools are t1 (error), ev (error), t3 (done); child is nested and tPinnedErr is pinned.
+    expect(ex!.pinnedRows.map((r) => r.item.id)).toEqual(["t-ask-err"]);
+    expect(ex!.work!.toolCount).toBe(3);
+    expect(ex!.work!.errorCount).toBe(2);
+    expect(ex!.work!.containedIds.has("child")).toBe(true);
+    const turn = ex!.work!.entries[0];
+    expect(turn?.kind).toBe("turn");
+    if (turn?.kind === "turn") {
+      expect(turn.stepCount).toBe(2);
+      expect(turn.errorCount).toBe(1);
+    }
+  });
+
+  it("keeps mid-turn prose inside work when followed by an errored tool during an active turn", () => {
+    const u1 = user("u1", "Fix build", 1_000);
+    const a1 = assistant("a1", "Running the test suite now.", { timestamp: 1_500 });
+    const tErr = tool("t-err", "bash", { command: "npm test" }, { status: "error", timestamp: 2_000 });
+    const items: RenderItem[] = [u1, a1, tErr];
+
+    const [ex] = buildCleanExchanges({
+      items,
+      runs: simpleRuns(items),
+      nestedItems: new Map(),
+      exchangeChanges: new Map(),
+      exchangeAnchors: anchorsFor(items),
+      turnActive: true,
+      replyWrites: true,
+      narrationEnabled: false,
+      toolCardFollows: new Set(["a1"]),
+    });
+
+    expect(ex!.isWorking).toBe(true);
+    expect(ex!.finalReply).toBeNull();
+    expect(ex!.pinnedRows).toEqual([]);
+    expect(ex!.work!.toolCount).toBe(1);
+    expect(ex!.work!.errorCount).toBe(1);
+    expect(ex!.work!.entries).toHaveLength(1);
+    expect(ex!.work!.entries[0]).toMatchObject({
+      kind: "turn",
+      key: "a1",
+      headline: "Running the test suite now.",
+      stepCount: 1,
+      errorCount: 1,
+    });
+  });
+
+  it("hoists out:// replies from a failed bash call while folding the tool card into work", () => {
+    const u1 = user("u1", "Run script");
+    const tBashErr = tool(
+      "t-bash-err",
+      "bash",
+      { command: "echo progress > out:// && exit 1" },
+      { status: "error", resultText: "exit 1", replies: ["Partial progress"] },
+    );
+    const aFinal = assistant("a-final", "Recovered.");
+    const items: RenderItem[] = [u1, tBashErr, aFinal];
+
+    const [ex] = buildCleanExchanges({
+      items,
+      runs: simpleRuns(items),
+      nestedItems: new Map(),
+      exchangeChanges: new Map(),
+      exchangeAnchors: anchorsFor(items),
+      turnActive: false,
+      replyWrites: true,
+      narrationEnabled: false,
+      toolCardFollows: new Set(),
+    });
+
+    expect(ex!.pinnedRows).toEqual([]);
+    expect(ex!.surfaceReplies).toEqual([{ itemId: "t-bash-err", replies: ["Partial progress"] }]);
+    expect(ex!.work!.toolCount).toBe(1);
+    expect(ex!.work!.errorCount).toBe(1);
+    expect(ex!.work!.entries.map((e) => `${e.kind}:${e.key}`)).toEqual(["turn:t-bash-err"]);
   });
 });

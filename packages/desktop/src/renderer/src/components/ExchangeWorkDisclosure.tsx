@@ -89,6 +89,8 @@ const WorkTurnRow = memo(function WorkTurnRow({
   }
 
   const showSteps = turn.stepCount > 1 && !turn.headlineCoversSteps;
+  const showErrors = turn.errorCount > 0;
+  const errorLabel = turn.errorCount === 1 ? "1 error" : `${turn.errorCount} errors`;
   const durationText = turn.durationMs !== undefined ? formatDuration(turn.durationMs) : undefined;
 
   return (
@@ -104,15 +106,28 @@ const WorkTurnRow = memo(function WorkTurnRow({
         )}
       >
         <Chevron open={open} className="shrink-0 text-ink-faint" />
-        {turn.isActive && (
+        {turn.isActive ? (
           <span
             aria-hidden="true"
             className="size-1.5 shrink-0 animate-pulse rounded-full bg-signal"
           />
-        )}
+        ) : showErrors ? (
+          <span
+            aria-hidden="true"
+            className="size-1.5 shrink-0 rounded-full bg-rose"
+          />
+        ) : null}
         <span className="min-w-0 flex-1 truncate">{turn.headline}</span>
-        {(showSteps || durationText !== undefined) && (
+        {(showErrors || showSteps || durationText !== undefined) && (
           <span className="flex shrink-0 items-center gap-1 text-ink-faint tabular-nums">
+            {showErrors && (
+              <span data-work-turn-errors className="text-rose">
+                {errorLabel}
+              </span>
+            )}
+            {showErrors && (showSteps || durationText !== undefined) && (
+              <span aria-hidden="true">·</span>
+            )}
             {showSteps && <span>{`${turn.stepCount} steps`}</span>}
             {showSteps && durationText !== undefined && <span aria-hidden="true">·</span>}
             {durationText !== undefined && <span>{durationText}</span>}
@@ -234,6 +249,12 @@ export const ExchangeWorkDisclosure = memo(function ExchangeWorkDisclosure({
         ? "1 step"
         : `${work.toolCount} steps`
       : null;
+  const errorsLabel =
+    work.errorCount > 0
+      ? work.errorCount === 1
+        ? "1 error"
+        : `${work.errorCount} errors`
+      : null;
 
   let primaryLabel: string;
   if (isWorking) {
@@ -291,6 +312,18 @@ export const ExchangeWorkDisclosure = memo(function ExchangeWorkDisclosure({
             <span className="inline-flex shrink-0 items-center gap-1 tabular-nums">
               <StepCircleIcon />
               <span>{stepsLabel}</span>
+            </span>
+          </>
+        )}
+        {errorsLabel !== null && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span
+              data-exchange-work-errors
+              className="inline-flex shrink-0 items-center gap-1 text-rose tabular-nums"
+            >
+              <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-rose" />
+              <span>{errorsLabel}</span>
             </span>
           </>
         )}

@@ -3196,7 +3196,7 @@ describe("Clean native transcript style (issue #1487)", () => {
     }
   });
 
-  it("keeps errored tools and render_html artifacts visible on surface in Clean mode", () => {
+  it("folds errored tools into ExchangeWorkDisclosure while keeping render_html artifacts on surface in Clean mode", () => {
     applyTranscriptStyle("clean");
     const items: RenderItem[] = [
       { kind: "user", id: "u1", text: "Plot data" },
@@ -3206,9 +3206,28 @@ describe("Clean native transcript style (issue #1487)", () => {
     ];
     const { el, root } = render(items);
 
-    expect(el.querySelector('[data-item-id="t-err"]')).not.toBeNull();
+    expect(el.querySelector('[data-item-id="t-err"]')).toBeNull();
     expect(el.querySelector('[data-item-id="t-art"]')).not.toBeNull();
-    expect(el.querySelector("[data-exchange-work]")).toBeNull();
+
+    const level0 = el.querySelector<HTMLButtonElement>("[data-exchange-work] > button")!;
+    expect(level0).not.toBeNull();
+    expect(level0.textContent).toContain("1 step");
+    expect(level0.querySelector("[data-exchange-work-errors]")?.textContent).toBe("1 error");
+
+    // Click 1: Level 1 shows the failing turn with rose error count and dot, without mounting the ToolCard.
+    click(level0);
+    const turnBtn = el.querySelector<HTMLButtonElement>('[data-work-turn="t-err"]')!;
+    expect(turnBtn).not.toBeNull();
+    expect(turnBtn.querySelector("[data-work-turn-errors]")?.textContent).toBe("1 error");
+    expect(turnBtn.querySelector(".bg-rose")).not.toBeNull();
+    expect(el.querySelector('[data-item-id="t-err"]')).toBeNull();
+
+    // Click 2: single-tool failing turn mounts its ToolCard open with the error output.
+    click(turnBtn);
+    const errRow = el.querySelector<HTMLElement>('[data-item-id="t-err"]')!;
+    expect(errRow).not.toBeNull();
+    expect(errRow.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
+    expect(errRow.textContent).toContain("boom");
     act(() => root.unmount());
   });
 
@@ -3359,5 +3378,106 @@ describe("Clean native transcript style (issue #1487)", () => {
       HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
       act(() => root.unmount());
     }
+  });
+
+  it("shows multi-error counts at Level 0 and Level 1, keeps multi-tool failed cards closed, and auto-opens on Cmd+F", () => {
+    applyTranscriptStyle("clean");
+    const items: RenderItem[] = [
+      { kind: "user", id: "u1", text: "Run checks", timestamp: 1_000 },
+      assistant("a1", "Checking git state and tests."),
+      tool("t1", "bash", { command: "git fetch --tags" }, { status: "error", resultText: "tag conflict" }),
+      tool("t2", "bash", { command: "npm test" }, { status: "error", resultText: "1 test failed" }),
+      tool("t3", "read", { path: "src/index.ts" }, { status: "done", resultText: "ok" }),
+      assistant("a2", "Resolved both issues."),
+    ];
+    const { el, root } = render(items);
+
+    expect(el.querySelector('[data-item-id="t1"]')).toBeNull();
+    expect(el.querySelector('[data-item-id="t2"]')).toBeNull();
+
+    const level0 = el.querySelector<HTMLButtonElement>("[data-exchange-work] > button")!;
+    expect(level0.textContent).toContain("3 steps");
+    expect(level0.querySelector("[data-exchange-work-errors]")?.textContent).toBe("2 errors");
+
+    click(level0);
+    const turnBtn = el.querySelector<HTMLButtonElement>('[data-work-turn="a1"]')!;
+    expect(turnBtn.querySelector("[data-work-turn-errors]")?.textContent).toBe("2 errors");
+    expect(turnBtn.textContent).toContain("3 steps");
+
+    // Multi-tool turn mounts failed cards closed so parallel failures don't flood the expanded turn.
+    click(turnBtn);
+    const t1Row = el.querySelector<HTMLElement>('[data-item-id="t1"]')!;
+    const t2Row = el.querySelector<HTMLElement>('[data-item-id="t2"]')!;
+    expect(t1Row.querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
+    expect(t2Row.querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
+    act(() => root.unmount());
+
+    // Cmd+F targeting a folded errored tool opens Level 0, Level 1, and that ToolCard synchronously.
+    const findEl = document.createElement("div");
+    document.body.appendChild(findEl);
+    const findRoot = createRoot(findEl);
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    try {
+      act(() => {
+        findRoot.render(
+          <TranscriptView
+            items={items}
+            find={{ ids: ["t2"], activeId: "t2", nonce: 1 }}
+          />,
+        );
+      });
+
+      expect(
+        findEl.querySelector<HTMLButtonElement>("[data-exchange-work] > button")?.getAttribute("aria-expanded"),
+      ).toBe("true");
+      expect(
+        findEl.querySelector<HTMLButtonElement>('[data-work-turn="a1"]')?.getAttribute("aria-expanded"),
+      ).toBe("true");
+      const targetRow = findEl.querySelector<HTMLElement>('[data-item-id="t2"]')!;
+      expect(targetRow).not.toBeNull();
+      expect(targetRow.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
+      expect(targetRow.textContent).toContain("1 test failed");
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+      act(() => findRoot.unmount());
+      findEl.remove();
+    }
+  });
+
+  it("keeps a settled exchange with failed tools and no finalReply folded behind ExchangeWorkDisclosure", () => {
+    applyTranscriptStyle("clean");
+    const items: RenderItem[] = [
+      { kind: "user", id: "u1", text: "Run build", timestamp: 1_000 },
+      tool("t-err", "bash", { command: "npm run build" }, { status: "error", resultText: "compile error", timestamp: 4_000 }),
+    ];
+    const { el, root } = render(items);
+
+    expect(el.querySelector('[data-item-id="t-err"]')).toBeNull();
+    const level0 = el.querySelector<HTMLButtonElement>("[data-exchange-work] > button")!;
+    expect(level0.getAttribute("aria-expanded")).toBe("false");
+    expect(level0.textContent).toContain("Worked for 3s");
+    expect(level0.textContent).toContain("1 step");
+    expect(level0.querySelector("[data-exchange-work-errors]")?.textContent).toBe("1 error");
+    act(() => root.unmount());
+  });
+
+  it("keeps errored ToolCards expanded on the surface in Detailed mode", () => {
+    applyTranscriptStyle("detailed");
+    const items: RenderItem[] = [
+      { kind: "user", id: "u1", text: "Run build" },
+      tool("t-err", "bash", { command: "false" }, { status: "error", resultText: "detailed boom" }),
+      assistant("a1", "Failed."),
+    ];
+    const { el, root } = render(items);
+
+    expect(el.querySelector("[data-exchange-work]")).toBeNull();
+    const errRow = el.querySelector<HTMLElement>('[data-item-id="t-err"]')!;
+    expect(errRow).not.toBeNull();
+    expect(errRow.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
+    expect(errRow.textContent).toContain("detailed boom");
+    act(() => root.unmount());
   });
 });
