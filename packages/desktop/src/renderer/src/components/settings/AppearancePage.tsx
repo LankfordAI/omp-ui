@@ -9,7 +9,7 @@ import {
   THEME_FILE_BYTES_MAX,
 } from "@omp-ui/core/theme-file";
 import { seedsOfTheme, type ThemeSeeds } from "@omp-ui/core/theme-seeds";
-import type { GlassChrome, TranscriptWidth } from "@omp-ui/core/types";
+import type { GlassChrome, TranscriptStyle, TranscriptWidth } from "@omp-ui/core/types";
 import type { VsCodeImportResult } from "@omp-ui/core/vscode-theme";
 import { backend, displayMessage } from "../../backend";
 import { downloadBlob, safeDownloadName } from "../../lib/artifact-parts";
@@ -21,6 +21,10 @@ import {
   TRANSCRIPT_WIDTHS,
   resolveTranscriptWidth,
 } from "../../lib/transcript-width";
+import {
+  TRANSCRIPT_STYLES,
+  resolveTranscriptStyle,
+} from "../../lib/transcript-style";
 import { SessionRowsTab } from "./SessionRowsTab";
 import { useStore } from "../../store";
 import { Switch } from "../ui";
@@ -87,6 +91,48 @@ function WidthMock({ col }: { col: number }) {
         fill="currentColor"
         fillOpacity={0.12}
       />
+    </svg>
+  );
+}
+
+/** Label and one-line hint each transcript-style card paints (issue #1487). */
+const STYLE_CARDS: Record<TranscriptStyle, { label: string; hint: string }> = {
+  detailed: {
+    label: "Detailed",
+    hint: "Shows speaker labels, thinking blocks, every tool card, and inline receipts.",
+  },
+  clean: {
+    label: "Clean",
+    hint: "Folds intermediate work into one quiet summary line, uses soft prompt pills, and keeps replies uncluttered.",
+  },
+};
+
+/** Compact wireframe schematic for each transcript style card. */
+function StyleMock({ style }: { style: TranscriptStyle }) {
+  return (
+    <svg
+      className="block h-9 w-full"
+      viewBox="0 0 120 36"
+      width="100%"
+      height="36"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {style === "detailed" ? (
+        <>
+          <rect x={70} y={2} width={46} height={7} rx={1.5} fill="currentColor" fillOpacity={0.22} stroke="currentColor" strokeOpacity={0.45} strokeWidth={0.75} />
+          <rect x={4} y={13} width={22} height={3} rx={1} fill="currentColor" fillOpacity={0.35} />
+          <rect x={4} y={19} width={112} height={6} rx={1.5} fill="currentColor" fillOpacity={0.14} stroke="currentColor" strokeOpacity={0.35} strokeWidth={0.75} />
+          <rect x={4} y={28} width={84} height={5} rx={1} fill="currentColor" fillOpacity={0.28} />
+        </>
+      ) : (
+        <>
+          <rect x={74} y={2} width={42} height={7} rx={3.5} fill="currentColor" fillOpacity={0.22} stroke="currentColor" strokeOpacity={0.45} strokeWidth={0.75} />
+          <rect x={4} y={14} width={46} height={3.5} rx={1.5} fill="currentColor" fillOpacity={0.32} />
+          <rect x={4} y={22} width={96} height={4} rx={1} fill="currentColor" fillOpacity={0.3} />
+          <rect x={4} y={29} width={68} height={4} rx={1} fill="currentColor" fillOpacity={0.22} />
+        </>
+      )}
     </svg>
   );
 }
@@ -345,12 +391,15 @@ function DisplaySection() {
   const setFontFamilyId = useStore((s) => s.setFontFamilyId);
   const transcriptWidth = useStore((s) => s.state?.transcriptWidth);
   const setTranscriptWidth = useStore((s) => s.setTranscriptWidth);
+  const transcriptStyle = useStore((s) => s.state?.transcriptStyle);
+  const setTranscriptStyle = useStore((s) => s.setTranscriptStyle);
   const glassChrome = useStore((s) => s.state?.glassChrome);
   const setGlassChrome = useStore((s) => s.setGlassChrome);
   const backdropMotion = useStore((s) => s.state?.backdropMotion);
   const setBackdropMotion = useStore((s) => s.setBackdropMotion);
   const activeFamilyId = resolveFontFamily(fontFamilyId).id;
   const activeWidthId = resolveTranscriptWidth(transcriptWidth).id;
+  const activeStyleId = resolveTranscriptStyle(transcriptStyle);
   const activeGlassId = resolveGlassChrome(glassChrome).id;
 
   return (
@@ -428,6 +477,40 @@ function DisplaySection() {
                 <span className="mt-2 block text-ink-dim">
                   <WidthMock col={WIDTH_CARD_MOCKS[w.id]} />
                 </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="mt-4 border-t border-line-soft pt-3">
+        <h3 className="text-base font-semibold text-ink">Transcript style</h3>
+        <p className="mt-0.5 text-sm leading-relaxed text-ink-faint">
+          How native transcripts present each exchange. Detailed keeps every step expanded in flow; Clean folds intermediate work behind a single summary line.
+        </p>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          {TRANSCRIPT_STYLES.map((styleId) => {
+            const active = styleId === activeStyleId;
+            const card = STYLE_CARDS[styleId];
+            return (
+              <button
+                key={styleId}
+                type="button"
+                aria-label={`${card.label} transcript style`}
+                aria-pressed={active}
+                onClick={() => void setTranscriptStyle(styleId)}
+                className={cn(
+                  "rounded-lg border p-3 text-left transition-colors duration-150",
+                  active
+                    ? "border-line-strong bg-hover"
+                    : "border-line bg-raised hover:border-line-strong",
+                )}
+              >
+                <span className="text-sm font-medium text-ink">{card.label}</span>
+                <span className="mt-2 block text-ink-dim">
+                  <StyleMock style={styleId} />
+                </span>
+                <span className="mt-1.5 block text-sm leading-snug text-ink-dim">{card.hint}</span>
               </button>
             );
           })}

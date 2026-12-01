@@ -10,6 +10,11 @@ import {
   resolveTranscriptWidth,
 } from "../../lib/transcript-width";
 import {
+  applyTranscriptStyle,
+  currentTranscriptStyleId,
+  resolveTranscriptStyle,
+} from "../../lib/transcript-style";
+import {
   applyGlassChrome,
   currentGlassChromeId,
   resolveGlassChrome,
@@ -501,6 +506,17 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
         await backend.setTranscriptWidth(width);
       } catch (err) {
         applyTranscriptWidth(resolveTranscriptWidth(previousId));
+        get().reportError(err);
+      }
+    },
+
+    async setTranscriptStyle(style) {
+      const previousId = currentTranscriptStyleId();
+      applyTranscriptStyle(resolveTranscriptStyle(style));
+      try {
+        await backend.setTranscriptStyle(style);
+      } catch (err) {
+        applyTranscriptStyle(resolveTranscriptStyle(previousId));
         get().reportError(err);
       }
     },

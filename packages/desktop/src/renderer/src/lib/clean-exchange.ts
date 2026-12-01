@@ -1,0 +1,559 @@
+import { HTML_ARTIFACT_TOOL_NAME } from "@omp-ui/core/html-artifact";
+import { isReplyWrite } from "@omp-ui/core/out-replies";
+import { toolIntentLabel } from "@omp-ui/core/tool-intent-label";
+import type { ExchangeChanges } from "./exchange-changes";
+import { strField } from "./fields";
+import { buildToolNesting } from "./tool-nesting";
+import type { AssistantItem, RenderItem, ToolItem } from "./transcript";
+
+/**
+ * Pure exchange partitioning for Clean native transcript mode (issue #1487).
+ *
+ * Groups visible transcript runs into user-bounded exchanges, separates the
+ * final prose reply and always-visible pinned signals (errors, asks, artifacts,
+ * out:// replies, plans, commands, shells, advisories, warnings) from
+ * collapsible intermediate work, and computes full-history step counts,
+ * wall-clock durations, and summed exchange receipts so tail-window slicing
+ * (ADR-0057) never corrupts summary counts.
+ */
+
+/** `count` > 1 only for a collapsed run of identical markers. */
+export interface TranscriptRowEntry {
+  item: RenderItem;
+  count: number;
+  /** ≥ 2 back-to-back eligible tool calls from one assistant message (issue #1186); the first is `item`. */
+  group?: ToolItem[];
+  /** Coalesced totals when ≥ 2 `toolCommandMount` notices fold into this row (issue #1415). */
+  toolCommandAdded?: number;
+  toolCommandRemoved?: number;
+}
+
+export interface TranscriptRun {
+  key: string;
+  speaker: string;
+  rows: TranscriptRowEntry[];
+}
+
+export interface NestedToolNode {
+  readonly item: ToolItem;
+  readonly children: readonly NestedToolNode[];
+}
+
+export interface CleanExchangeReceipt {
+  /** Model name of the last assistant item in the exchange (if any). */
+  model?: string;
+  provider?: string;
+  upstreamProvider?: string;
+  responseId?: string;
+  /** Sum of assistant.durationMs across the exchange when available. */
+  durationMs?: number;
+  /** Completion timestamp of the final reply (epoch ms). */
+  timestamp?: number;
+  /** Summed token and cost usage across all assistant turns in the exchange. */
+  usage?: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    total: number;
+    cost: number;
+  };
+}
+
+export type CleanWorkRow =
+  | { kind: "row"; row: TranscriptRowEntry }
+  | { kind: "thinking"; item: AssistantItem; text: string };
+
+export interface CleanToolRepliesEntry {
+  itemId: string;
+  replies: readonly string[];
+}
+
+export interface CleanExchangeWork {
+  /** Stable key (user item id or first work item id) for disclosure state. */
+  key: string;
+  /** Rows collapsed inside the disclosure (in original transcript order). */
+  rows: readonly CleanWorkRow[];
+  /** All item ids contained in `rows` (including ToolGroupCard members and nested children), for Cmd+F and reveal auto-open. */
+  containedIds: ReadonlySet<string>;
+  /** Total top-level tool calls across the full (unwindowed) exchange. */
+  toolCount: number;
+  /** True when thinking text exists in the exchange (even if toolCount === 0). */
+  hasThinking: boolean;
+  /** Earliest timestamp in the exchange (prompt or first work item), for live ticking elapsed time. */
+  startedAtMs?: number;
+  /** Wall-clock ms (lastTimestamp - firstTimestamp) when settled, falling back to summed assistant durationMs. */
+  elapsedMs?: number;
+  /** Active tool headline or "Thinking…" while this trailing exchange is working. */
+  liveStatus?: string;
+}
+
+export interface CleanExchange {
+  key: string;
+  /** Opening user run, or null for leading preamble items before the first user prompt. */
+  userRun: TranscriptRun | null;
+  /** Collapsed intermediate work; null when the exchange has no thinking, tools, or intermediate turns. */
+  work: CleanExchangeWork | null;
+  /** Final prose-bearing assistant item, if present. */
+  finalReply: {
+    item: AssistantItem;
+    toolCallFollows: boolean;
+    /** True when the reply's own thinking was moved into `work`. */
+    thinkingFolded: boolean;
+  } | null;
+  /** Always-visible surface items appearing before or without `finalReply`. */
+  pinnedRows: readonly TranscriptRowEntry[];
+  /** Always-visible surface items appearing after `finalReply` (e.g. deferred HTML artifacts). */
+  postReplyPinnedRows: readonly TranscriptRowEntry[];
+  /** Bash `> out://` reply prose hoisted to the visible surface while the bash tool card stays in `work`. */
+  surfaceReplies: readonly CleanToolRepliesEntry[];
+  /** Aggregated exchange telemetry for the quiet footer receipt toggle. */
+  receipt: CleanExchangeReceipt;
+  /** End-of-exchange diff rollup (from `summarizeExchanges`), if any. */
+  changes?: ExchangeChanges;
+  /** True only for the final exchange when `turnActive` is true. */
+  isWorking: boolean;
+}
+
+export interface BuildCleanExchangesInput {
+  /** Full unwindowed transcript item list (used for accurate counts, durations, and receipts). */
+  items: readonly RenderItem[];
+  /** Grouped runs built from the visible tail window. */
+  runs: readonly TranscriptRun[];
+  /** Window-resolved nested tool children by top-level host item id. */
+  nestedItems: ReadonlyMap<string, readonly NestedToolNode[]>;
+  /** Full-list exchange diff rollups from `summarizeExchanges(items)`. */
+  exchangeChanges: ReadonlyMap<string, ExchangeChanges>;
+  /** Exchange boundary anchor lookup matching `summarizeExchanges`. */
+  exchangeAnchors: {
+    byUserId: ReadonlyMap<string, string>;
+    tailAnchor: string | null;
+  };
+  /** Trailing exchange diff rollup (undefined while active or on subagent views). */
+  trailingReceipt?: ExchangeChanges;
+  /** True when the session is actively running a turn. */
+  turnActive: boolean;
+  /** True when `write` to `out://` is presented as assistant prose. */
+  replyWrites: boolean;
+  /** True when the tab's omp supports between-tool narration as reply prose. */
+  narrationEnabled: boolean;
+  /** Assistant item ids followed by a rendered tool card. */
+  toolCardFollows: ReadonlySet<string>;
+}
+
+function isPresentedReplyWrite(item: RenderItem, replyWrites: boolean): boolean {
+  return replyWrites && item.kind === "tool" && isReplyWrite(item.name, item.args) === true;
+}
+
+function isPinnedTool(item: ToolItem, replyWrites: boolean): boolean {
+  if (item.name === HTML_ARTIFACT_TOOL_NAME) return true;
+  if (item.artifactCapture !== undefined) return true;
+  if (isPresentedReplyWrite(item, replyWrites)) return true;
+  if (item.status === "error") return true;
+  if (item.name === "ask") return true;
+  return false;
+}
+
+export function isPinnedRow(row: TranscriptRowEntry, replyWrites: boolean): boolean {
+  if (row.group !== undefined) return false;
+  const { item } = row;
+  switch (item.kind) {
+    case "tool":
+      return isPinnedTool(item, replyWrites);
+    case "notice":
+      return (
+        item.level === "error" ||
+        item.level === "warn" ||
+        item.costCap === true ||
+        item.path !== undefined
+      );
+    case "plan":
+    case "command":
+    case "shell":
+    case "fleetWake":
+    case "asyncNotify":
+    case "irc":
+    case "advisory":
+      return true;
+    case "assistant":
+    case "marker":
+    case "user":
+      return false;
+  }
+}
+
+function hasVisibleProse(item: AssistantItem, narrationEnabled: boolean): boolean {
+  return item.text !== "" || (narrationEnabled && item.narration !== "");
+}
+
+function shownThinkingFor(item: AssistantItem, narrationEnabled: boolean): string {
+  return narrationEnabled
+    ? item.thinking
+    : [item.thinking, item.narration].filter(Boolean).join("\n");
+}
+
+function itemTimestamp(item: RenderItem): number | undefined {
+  switch (item.kind) {
+    case "user":
+    case "assistant":
+    case "tool":
+    case "marker":
+      return typeof item.timestamp === "number" && Number.isFinite(item.timestamp)
+        ? item.timestamp
+        : undefined;
+    default:
+      return undefined;
+  }
+}
+
+function activeToolLabel(item: ToolItem): string {
+  if (item.toolIntentLabel !== undefined && item.toolIntentLabel !== "") {
+    return item.toolIntentLabel;
+  }
+  const rawIntent = item.intent ?? strField(item.args, "i");
+  if (rawIntent !== undefined && rawIntent !== "") {
+    return toolIntentLabel(rawIntent);
+  }
+  return item.name;
+}
+
+function collectNestedIds(nodes: readonly NestedToolNode[] | undefined, out: Set<string>): void {
+  if (nodes === undefined) return;
+  for (const node of nodes) {
+    out.add(node.item.id);
+    if (node.children.length > 0) collectNestedIds(node.children, out);
+  }
+}
+
+interface FullExchangeMetrics {
+  toolCount: number;
+  hasThinking: boolean;
+  startedAtMs?: number;
+  elapsedMs?: number;
+  liveStatus?: string;
+  receipt: CleanExchangeReceipt;
+}
+
+function computeFullExchangeMetrics(
+  bucket: readonly RenderItem[],
+  nestedChildIds: ReadonlyMap<string, string>,
+  replyWrites: boolean,
+  narrationEnabled: boolean,
+  isWorking: boolean,
+): FullExchangeMetrics {
+  let toolCount = 0;
+  let hasThinking = false;
+  let firstTs: number | undefined;
+  let lastNonUserTs: number | undefined;
+  let sumDurationMs = 0;
+  let hasDurationMs = false;
+  let activeTool: ToolItem | undefined;
+
+  let model: string | undefined;
+  let provider: string | undefined;
+  let upstreamProvider: string | undefined;
+  let responseId: string | undefined;
+  let receiptTimestamp: number | undefined;
+  let hasUsage = false;
+  let usageInput = 0;
+  let usageOutput = 0;
+  let usageCacheRead = 0;
+  let usageCacheWrite = 0;
+  let usageTotal = 0;
+  let usageCost = 0;
+
+  for (const item of bucket) {
+    const ts = itemTimestamp(item);
+    if (ts !== undefined) {
+      if (firstTs === undefined || ts < firstTs) firstTs = ts;
+      if (item.kind !== "user" && (lastNonUserTs === undefined || ts > lastNonUserTs)) {
+        lastNonUserTs = ts;
+      }
+    }
+
+    if (item.kind === "tool") {
+      if (item.status === "running") activeTool = item;
+      if (!nestedChildIds.has(item.id) && !isPinnedTool(item, replyWrites)) {
+        toolCount += 1;
+      }
+    } else if (item.kind === "assistant") {
+      if (shownThinkingFor(item, narrationEnabled) !== "") {
+        hasThinking = true;
+      }
+      if (item.model !== undefined) model = item.model;
+      if (item.provider !== undefined) provider = item.provider;
+      if (item.upstreamProvider !== undefined) upstreamProvider = item.upstreamProvider;
+      if (item.responseId !== undefined) responseId = item.responseId;
+      if (ts !== undefined) receiptTimestamp = ts;
+      if (item.durationMs !== undefined && Number.isFinite(item.durationMs) && item.durationMs > 0) {
+        sumDurationMs += item.durationMs;
+        hasDurationMs = true;
+      }
+      if (item.usage !== undefined) {
+        hasUsage = true;
+        usageInput += item.usage.input;
+        usageOutput += item.usage.output;
+        usageCacheRead += item.usage.cacheRead;
+        usageCacheWrite += item.usage.cacheWrite;
+        usageTotal += item.usage.total;
+        usageCost += item.usage.cost;
+      }
+    }
+  }
+
+  let elapsedMs: number | undefined;
+  if (!isWorking) {
+    if (firstTs !== undefined && lastNonUserTs !== undefined && lastNonUserTs > firstTs) {
+      elapsedMs = lastNonUserTs - firstTs;
+    } else if (hasDurationMs) {
+      elapsedMs = sumDurationMs;
+    }
+  }
+
+  const receipt: CleanExchangeReceipt = {
+    ...(model !== undefined ? { model } : {}),
+    ...(provider !== undefined ? { provider } : {}),
+    ...(upstreamProvider !== undefined ? { upstreamProvider } : {}),
+    ...(responseId !== undefined ? { responseId } : {}),
+    ...(hasDurationMs ? { durationMs: sumDurationMs } : {}),
+    ...(receiptTimestamp !== undefined ? { timestamp: receiptTimestamp } : {}),
+    ...(hasUsage
+      ? {
+          usage: {
+            input: usageInput,
+            output: usageOutput,
+            cacheRead: usageCacheRead,
+            cacheWrite: usageCacheWrite,
+            total: usageTotal,
+            cost: usageCost,
+          },
+        }
+      : {}),
+  };
+
+  const liveStatus = isWorking
+    ? activeTool !== undefined
+      ? activeToolLabel(activeTool)
+      : "Thinking…"
+    : undefined;
+
+  return {
+    toolCount,
+    hasThinking,
+    ...(firstTs !== undefined ? { startedAtMs: firstTs } : {}),
+    ...(elapsedMs !== undefined ? { elapsedMs } : {}),
+    ...(liveStatus !== undefined ? { liveStatus } : {}),
+    receipt,
+  };
+}
+
+/**
+ * Split the full `items` array into user-run-bounded buckets matching `buildRuns`
+ * so any visible row can look up its full unwindowed exchange slice in O(1).
+ */
+function indexFullExchanges(items: readonly RenderItem[]): Map<string, RenderItem[]> {
+  const byItemId = new Map<string, RenderItem[]>();
+  let current: RenderItem[] = [];
+  let prevWasUser = false;
+
+  for (const item of items) {
+    if (item.kind === "user") {
+      if (!prevWasUser && current.length > 0) {
+        current = [];
+      }
+      prevWasUser = true;
+    } else {
+      prevWasUser = false;
+    }
+    current.push(item);
+    byItemId.set(item.id, current);
+  }
+  return byItemId;
+}
+
+/**
+ * Partition visible runs into Clean-mode exchanges.
+ */
+export function buildCleanExchanges({
+  items,
+  runs,
+  nestedItems,
+  exchangeChanges,
+  exchangeAnchors,
+  trailingReceipt,
+  turnActive,
+  replyWrites,
+  narrationEnabled,
+  toolCardFollows,
+}: BuildCleanExchangesInput): CleanExchange[] {
+  if (runs.length === 0) return [];
+
+  const fullNesting = buildToolNesting(items);
+  const fullBucketByItemId = indexFullExchanges(items);
+
+  // Split visible runs into exchange segments on every user-run boundary.
+  const segments: Array<{ userRun: TranscriptRun | null; nonUserRows: TranscriptRowEntry[] }> = [];
+  for (const run of runs) {
+    if (run.speaker === "user") {
+      segments.push({ userRun: run, nonUserRows: [] });
+    } else {
+      if (segments.length === 0) {
+        segments.push({ userRun: null, nonUserRows: [] });
+      }
+      segments[segments.length - 1]!.nonUserRows.push(...run.rows);
+    }
+  }
+
+  return segments.map((segment, segIndex) => {
+    const isLast = segIndex === segments.length - 1;
+    const isWorking = isLast && turnActive;
+    const { userRun, nonUserRows } = segment;
+
+    // Resolve the full unwindowed item bucket for this exchange.
+    const probeId =
+      userRun?.rows[0]?.item.id ??
+      nonUserRows[0]?.item.id;
+    const fullBucket = probeId !== undefined ? (fullBucketByItemId.get(probeId) ?? []) : [];
+    const metrics = computeFullExchangeMetrics(
+      fullBucket,
+      fullNesting.parentIdByChildId,
+      replyWrites,
+      narrationEnabled,
+      isWorking,
+    );
+
+    // 1. Identify `finalReply`: walk non-user rows backward.
+    //    When working, a prose assistant item is `finalReply` only if no running
+    //    tool or non-pinned tool work follows it. When settled, the last
+    //    prose-bearing assistant item is `finalReply`.
+    let finalReplyIndex = -1;
+    let sawPostReplyWorkTool = false;
+    for (let i = nonUserRows.length - 1; i >= 0; i -= 1) {
+      const row = nonUserRows[i]!;
+      if (row.group !== undefined) {
+        sawPostReplyWorkTool = true;
+        continue;
+      }
+      const { item } = row;
+      if (item.kind === "tool") {
+        if (item.status === "running" || !isPinnedTool(item, replyWrites)) {
+          sawPostReplyWorkTool = true;
+        }
+        continue;
+      }
+      if (item.kind === "assistant" && hasVisibleProse(item, narrationEnabled)) {
+        if (!isWorking || !sawPostReplyWorkTool) {
+          finalReplyIndex = i;
+        }
+        break;
+      }
+    }
+
+    const workRows: CleanWorkRow[] = [];
+    const pinnedRows: TranscriptRowEntry[] = [];
+    const postReplyPinnedRows: TranscriptRowEntry[] = [];
+    const surfaceReplies: CleanToolRepliesEntry[] = [];
+    const containedIds = new Set<string>();
+    let hasSubstantiveWorkRow = false;
+
+    let finalReply: CleanExchange["finalReply"] = null;
+    if (finalReplyIndex !== -1) {
+      const finalItem = nonUserRows[finalReplyIndex]!.item as AssistantItem;
+      const thinking = shownThinkingFor(finalItem, narrationEnabled);
+      const thinkingFolded = thinking !== "";
+      finalReply = {
+        item: finalItem,
+        toolCallFollows: toolCardFollows.has(finalItem.id),
+        thinkingFolded,
+      };
+    }
+
+    // 2. Classify every non-user row in original transcript order.
+    for (let i = 0; i < nonUserRows.length; i += 1) {
+      const row = nonUserRows[i]!;
+      if (i === finalReplyIndex) {
+        if (finalReply !== null && finalReply.thinkingFolded) {
+          const thinking = shownThinkingFor(finalReply.item, narrationEnabled);
+          workRows.push({ kind: "thinking", item: finalReply.item, text: thinking });
+          containedIds.add(finalReply.item.id);
+          hasSubstantiveWorkRow = true;
+        }
+        continue;
+      }
+
+      if (isPinnedRow(row, replyWrites)) {
+        if (finalReplyIndex !== -1 && i > finalReplyIndex) {
+          postReplyPinnedRows.push(row);
+        } else {
+          pinnedRows.push(row);
+        }
+        continue;
+      }
+
+      // Special case: bash `> out://` replies hoist prose to the visible surface
+      // while the bash tool card stays inside `work`.
+      if (
+        row.group === undefined &&
+        row.item.kind === "tool" &&
+        row.item.replies !== undefined &&
+        row.item.replies.length > 0
+      ) {
+        surfaceReplies.push({ itemId: row.item.id, replies: row.item.replies });
+      }
+
+      workRows.push({ kind: "row", row });
+      containedIds.add(row.item.id);
+      if (row.group !== undefined) {
+        hasSubstantiveWorkRow = true;
+        for (const member of row.group) containedIds.add(member.id);
+      } else {
+        collectNestedIds(nestedItems.get(row.item.id), containedIds);
+        if (row.item.kind !== "marker") hasSubstantiveWorkRow = true;
+      }
+    }
+
+    const exchangeKey = userRun?.key ?? nonUserRows[0]?.item.id ?? `exchange-${segIndex}`;
+    const shouldShowWork =
+      isWorking ||
+      metrics.toolCount > 0 ||
+      metrics.hasThinking ||
+      hasSubstantiveWorkRow;
+
+    const work: CleanExchangeWork | null = shouldShowWork
+      ? {
+          key: exchangeKey,
+          rows: workRows,
+          containedIds,
+          toolCount: metrics.toolCount,
+          hasThinking: metrics.hasThinking,
+          ...(metrics.startedAtMs !== undefined ? { startedAtMs: metrics.startedAtMs } : {}),
+          ...(metrics.elapsedMs !== undefined ? { elapsedMs: metrics.elapsedMs } : {}),
+          ...(metrics.liveStatus !== undefined ? { liveStatus: metrics.liveStatus } : {}),
+        }
+      : null;
+
+    // 3. Attach the matching ExchangeChanges rollup.
+    let changes: ExchangeChanges | undefined;
+    if (isLast) {
+      changes = trailingReceipt;
+    } else {
+      const nextSegment = segments[segIndex + 1];
+      const nextUserKey = nextSegment?.userRun?.key;
+      const anchor = nextUserKey !== undefined ? exchangeAnchors.byUserId.get(nextUserKey) : undefined;
+      changes = anchor !== undefined ? exchangeChanges.get(anchor) : undefined;
+    }
+
+    return {
+      key: exchangeKey,
+      userRun,
+      work,
+      finalReply,
+      pinnedRows,
+      postReplyPinnedRows,
+      surfaceReplies,
+      receipt: metrics.receipt,
+      ...(changes !== undefined ? { changes } : {}),
+      isWorking,
+    };
+  });
+}

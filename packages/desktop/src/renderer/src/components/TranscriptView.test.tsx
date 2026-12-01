@@ -17,6 +17,7 @@ import { backend } from "../backend";
 import { backendState, remoteOwnedState, rpcTabState, tabInfo } from "../test/fixtures";
 import { useStore } from "../store";
 import { TranscriptView, type FindState } from "./TranscriptView";
+import { applyTranscriptStyle } from "../lib/transcript-style";
 import { guidedGoalPrompt } from "@omp-ui/core/goal";
 import type { CapabilitySnapshot } from "@omp-ui/core/capabilities";
 import { HTML_ARTIFACT_TOOL_NAME } from "@omp-ui/core/html-artifact";
@@ -3065,6 +3066,138 @@ describe("assistant copy button and thinking sheen (#1423)", () => {
     expect(el.querySelector(".animate-caret")).toBeNull();
     expect(el.textContent).not.toContain("▍");
     expect(el.querySelectorAll(".animate-stream-chunk").length).toBeGreaterThan(0);
+    act(() => root.unmount());
+  });
+});
+
+describe("Clean native transcript style (issue #1487)", () => {
+  afterEach(() => {
+    applyTranscriptStyle("detailed");
+  });
+
+  const multiStepItems = (): RenderItem[] => [
+    { kind: "user", id: "u1", text: "Refactor the parser", timestamp: 1_000_000 },
+    tool("t1", "read", { path: "src/parser.ts" }, { timestamp: 1_002_000 }),
+    tool(
+      "t2",
+      "edit",
+      { path: "src/parser.ts" },
+      {
+        timestamp: 1_010_000,
+        path: "/repo/src/parser.ts",
+        op: "update",
+        diff: [
+          { kind: "add", lineNum: 10, text: "export const ok = true;" },
+          { kind: "del", lineNum: 10, text: "export const ok = false;" },
+        ],
+      },
+    ),
+    {
+      kind: "assistant",
+      id: "a1",
+      text: "Refactored the parser cleanly.",
+      thinking: "Double checked all edge cases.",
+      narration: "",
+      streaming: false,
+      timestamp: 1_014_000,
+      durationMs: 3_200,
+      model: "claude-opus-4",
+      usage: { input: 500, output: 120, cacheRead: 50, cacheWrite: 0, total: 670, cost: 0.02 },
+    },
+  ];
+
+  it("hides speaker labels, uses pill prompts, folds tools/thinking, defaults changes closed, and renders quiet receipt footer", () => {
+    applyTranscriptStyle("clean");
+    useStore.setState({
+      state: backendState({ transcriptStyle: "clean" }),
+      rpc: { "tab-clean": rpcTabState({ status: "ready", busy: false }) },
+    });
+    const { el, root } = render(multiStepItems(), "tab-clean");
+
+    expect(el.querySelectorAll(".speaker-label").length).toBe(0);
+    const userBubble = el.querySelector<HTMLElement>('[data-markdown-source="Refactor the parser"]');
+    expect(userBubble?.className).toContain("rounded-full");
+
+    const disclosureBtn = el.querySelector<HTMLButtonElement>("[data-exchange-work] button");
+    expect(disclosureBtn).not.toBeNull();
+    expect(disclosureBtn!.getAttribute("aria-expanded")).toBe("false");
+    expect(disclosureBtn!.textContent).toContain("Worked for 14s");
+    expect(disclosureBtn!.textContent).toContain("2 steps");
+    // Collapsed work unmounts hidden tool/thinking DOM.
+    expect(el.textContent).not.toContain("Double checked all edge cases.");
+    expect(el.textContent).toContain("Refactored the parser cleanly.");
+
+    // ExchangeChangesCard starts collapsed in Clean mode.
+    const changesToggle = el.querySelector<HTMLButtonElement>('[data-item-id="a1:receipt"] button');
+    expect(changesToggle?.getAttribute("aria-expanded")).toBe("false");
+
+    // Quiet footer hides UsageStrip until the relative timestamp is clicked.
+    expect(el.querySelector("[data-usage-receipt]")).toBeNull();
+    const receiptToggle = el.querySelector<HTMLButtonElement>("[data-clean-receipt-toggle]");
+    expect(receiptToggle).not.toBeNull();
+    click(receiptToggle);
+    expect(el.querySelector("[data-usage-receipt]")?.textContent).toContain("claude-opus-4");
+
+    // Clicking the work disclosure mounts the folded tools and thinking.
+    click(disclosureBtn);
+    expect(disclosureBtn!.getAttribute("aria-expanded")).toBe("true");
+    expect(el.textContent).toContain("Double checked all edge cases.");
+    act(() => root.unmount());
+  });
+
+  it("auto-opens ExchangeWorkDisclosure synchronously when Cmd+F targets a collapsed tool", () => {
+    applyTranscriptStyle("clean");
+    const items = multiStepItems();
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    try {
+      act(() => {
+        root.render(
+          <TranscriptView
+            items={items}
+            find={{ ids: ["t1"], activeId: "t1", nonce: 1 }}
+          />,
+        );
+      });
+
+      const disclosureBtn = el.querySelector<HTMLButtonElement>("[data-exchange-work] button");
+      expect(disclosureBtn?.getAttribute("aria-expanded")).toBe("true");
+      expect(el.querySelector('[data-item-id="t1"]')).not.toBeNull();
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+      act(() => root.unmount());
+    }
+  });
+
+  it("keeps errored tools and render_html artifacts visible on surface in Clean mode", () => {
+    applyTranscriptStyle("clean");
+    const items: RenderItem[] = [
+      { kind: "user", id: "u1", text: "Plot data" },
+      tool("t-err", "bash", { command: "false" }, { status: "error", resultText: "boom" }),
+      assistant("a1", "Here is the chart."),
+      tool("t-art", HTML_ARTIFACT_TOOL_NAME, { title: "Demo Chart", html: "<div>hi</div>" }),
+    ];
+    const { el, root } = render(items);
+
+    expect(el.querySelector('[data-item-id="t-err"]')).not.toBeNull();
+    expect(el.querySelector('[data-item-id="t-art"]')).not.toBeNull();
+    expect(el.querySelector("[data-exchange-work]")).toBeNull();
+    act(() => root.unmount());
+  });
+
+  it("leaves Detailed mode completely unchanged with speaker labels and expanded cards", () => {
+    applyTranscriptStyle("detailed");
+    const { el, root } = render(multiStepItems());
+
+    expect(el.querySelectorAll(".speaker-label").length).toBeGreaterThan(0);
+    expect(el.querySelector("[data-exchange-work]")).toBeNull();
+    expect(el.querySelector('[data-item-id="t1"]')).not.toBeNull();
+    expect(el.querySelector("[data-usage-receipt]")).not.toBeNull();
     act(() => root.unmount());
   });
 });

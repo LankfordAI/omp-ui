@@ -24,6 +24,11 @@ import {
   resolveTranscriptWidth,
 } from "./lib/transcript-width";
 import {
+  applyTranscriptStyle,
+  currentTranscriptStyleId,
+  resolveTranscriptStyle,
+} from "./lib/transcript-style";
+import {
   applyGlassChrome,
   currentGlassChromeId,
   resolveGlassChrome,
@@ -281,6 +286,15 @@ export const useStore = create<UiStore>()((set, get, api) => {
   };
 
   /**
+   * Re-applies the registry's persisted transcriptStyle (issue #1487) — the
+   * same registry-authoritative, localStorage-mirror split as syncTranscriptWidth.
+   */
+  const syncTranscriptStyle = (s: BackendState): void => {
+    const style = resolveTranscriptStyle(s.transcriptStyle);
+    if (style !== currentTranscriptStyleId()) applyTranscriptStyle(style);
+  };
+
+  /**
    * Re-applies the registry's persisted glassChrome — the same
    * registry-authoritative, localStorage-mirror split as syncTheme.
    */
@@ -463,6 +477,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
     syncTheme(state);
     syncFontFamily(state);
     syncTranscriptWidth(state);
+    syncTranscriptStyle(state);
     syncGlassChrome(state);
     syncBackdropMotion(state);
     reconcilePlanGates(state);

@@ -12,7 +12,7 @@ import { backend } from "../backend";
 import { cn } from "../lib/cn";
 import { copyFallback } from "../lib/clipboard";
 import { isAndroidShell } from "../lib/android-shell";
-import { formatDuration } from "../lib/duration";
+import { formatDuration, formatRelativeTime } from "../lib/duration";
 import { summarizeExchanges } from "../lib/exchange-changes";
 import { formatBytes, formatCost, shortModelLabel, tokenCount } from "../lib/format";
 import { splitInterviewDraft } from "../lib/interview-draft";
@@ -20,6 +20,15 @@ import { supportsNarration } from "../lib/narration";
 import { isReplyWrite, replyWriteContent, supportsOutReplies } from "@omp-ui/core/out-replies";
 import { useTranscriptScale } from "../lib/text-scale";
 import { columnCapFor, useTranscriptWidth } from "../lib/transcript-width";
+import { useTranscriptStyle } from "../lib/transcript-style";
+import {
+  buildCleanExchanges,
+  type CleanExchangeReceipt,
+  type CleanWorkRow,
+  type NestedToolNode,
+  type TranscriptRowEntry,
+  type TranscriptRun,
+} from "../lib/clean-exchange";
 import type {
   AssistantItem,
   AsyncNotifyItem,
@@ -44,6 +53,7 @@ import {
 } from "../lib/transcript-window";
 import { findOwner, findRecord, sessionCwd, useStore } from "../store";
 import { ExchangeChangesCard } from "./ExchangeChangesCard";
+import { ExchangeWorkDisclosure } from "./ExchangeWorkDisclosure";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Markdown, linkify, OpenExternalLink } from "./Markdown";
 import { openImageViewer } from "./ImageViewer";
@@ -158,14 +168,18 @@ const STOP_REASON_PARTS: Record<
 function UsageStrip({
   item,
   toolCallFollows,
+  defaultOpen = false,
+  onCollapse,
 }: {
   item: AssistantItem;
   /** A tool card follows this message in the transcript: it already says a
    *  tool ran, so the receipt's `tool use` tail would only repeat it. */
   toolCallFollows: boolean;
+  /** Clean mode opens the full receipt directly when toggled from the footer. */
+  defaultOpen?: boolean;
+  onCollapse?: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  // Focus follows the toggle once the user has used it, never on first render.
+  const [open, setOpen] = useState(defaultOpen);
   const toggled = useRef(false);
   const usage = item.usage;
   if (!usage) return null;
@@ -304,8 +318,8 @@ function UsageStrip({
         onClick={() => {
           toggled.current = true;
           setOpen(false);
+          onCollapse?.();
         }}
-        className="rounded text-ink-faint hover:text-ink-mid"
       >
         Less
       </button>
@@ -337,15 +351,120 @@ function ThinkingPane({ text, live }: { text: string; live: boolean }) {
   );
 }
 
+/**
+ * Clean-mode quiet reply footer (issue #1487): always-visible muted Copy +
+ * clickable relative timestamp that toggles the aggregated exchange receipt
+ * inline so model, duration, tokens, and cost stay one click away.
+ */
+function CleanReplyFooter({
+  item,
+  markdownSource,
+  exchangeReceipt,
+}: {
+  item: AssistantItem;
+  markdownSource: string;
+  exchangeReceipt?: CleanExchangeReceipt;
+}) {
+  const [receiptOpen, setReceiptOpen] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const receiptTimestamp = exchangeReceipt?.timestamp ?? item.timestamp;
+
+  useEffect(() => {
+    if (receiptTimestamp === undefined) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [receiptTimestamp]);
+
+  const receiptItem: AssistantItem = exchangeReceipt
+    ? {
+        ...item,
+        model: exchangeReceipt.model ?? item.model,
+        provider: exchangeReceipt.provider ?? item.provider,
+        upstreamProvider: exchangeReceipt.upstreamProvider ?? item.upstreamProvider,
+        responseId: exchangeReceipt.responseId ?? item.responseId,
+        durationMs: exchangeReceipt.durationMs ?? item.durationMs,
+        timestamp: receiptTimestamp,
+        usage: exchangeReceipt.usage ?? item.usage,
+      }
+    : item;
+
+  const hasReceipt = receiptItem.usage !== undefined;
+  const relativeText =
+    receiptTimestamp !== undefined ? formatRelativeTime(receiptTimestamp, nowMs) : "";
+  const fullTimeTitle =
+    receiptTimestamp !== undefined ? new Date(receiptTimestamp).toLocaleString("en") : undefined;
+
+  if (markdownSource === "" && relativeText === "" && !hasReceipt) return null;
+
+  return (
+    <div
+      data-clean-reply-footer
+      className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5 text-xs text-ink-faint"
+    >
+      {markdownSource !== "" && <CopyButton text={markdownSource} />}
+      {relativeText !== "" ? (
+        hasReceipt ? (
+          <button
+            type="button"
+            data-clean-receipt-toggle
+            aria-expanded={receiptOpen}
+            title={fullTimeTitle}
+            onClick={() => setReceiptOpen((prev) => !prev)}
+            className="rounded tabular-nums text-ink-faint transition-colors hover:text-ink-mid"
+          >
+            {relativeText}
+          </button>
+        ) : (
+          <span title={fullTimeTitle} className="tabular-nums text-ink-faint">
+            {relativeText}
+          </span>
+        )
+      ) : (
+        hasReceipt && (
+          <button
+            type="button"
+            data-clean-receipt-toggle
+            aria-expanded={receiptOpen}
+            onClick={() => setReceiptOpen((prev) => !prev)}
+            className="rounded text-ink-faint transition-colors hover:text-ink-mid"
+          >
+            Details
+          </button>
+        )
+      )}
+      {receiptOpen && hasReceipt && (
+        <UsageStrip
+          item={receiptItem}
+          toolCallFollows={false}
+          defaultOpen={true}
+          onCollapse={() => setReceiptOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
+
 function AssistantBlock({
   item,
   tabId,
   toolCallFollows,
+  clean = false,
+  suppressThinking = false,
+  exchangeReceipt,
 }: {
   item: AssistantItem;
   tabId?: string;
   /** A tool card follows this message; quiets the receipt's tool-use tail. */
   toolCallFollows: boolean;
+  /** Clean native transcript presentation (issue #1487). */
+  clean?: boolean;
+  /** Thinking was folded into ExchangeWorkDisclosure above this final reply. */
+  suppressThinking?: boolean;
+  /** Aggregated exchange telemetry for Clean mode's quiet footer toggle. */
+  exchangeReceipt?: CleanExchangeReceipt;
 }) {
   // omp 18.12+ tags between-tool narration (issue #884): it reads as reply
   // prose and leaves the thinking pane. On older or unknown harnesses the
@@ -375,7 +494,7 @@ function AssistantBlock({
       className="group/assistant relative animate-rise space-y-2.5"
       data-markdown-source={markdownSource !== "" ? markdownSource : undefined}
     >
-      {shownThinking !== "" && (
+      {!suppressThinking && shownThinking !== "" && (
         <Disclosure
           // Follow working→idle transitions smoothly via autoOpen instead of
           // remounting with `key`, so thinking folds closed without a layout
@@ -415,7 +534,15 @@ function AssistantBlock({
       {item.text !== "" && (
         <Markdown text={item.text} className="text-ink" streaming={item.streaming} />
       )}
-      {item.usage ? (
+      {clean ? (
+        !item.streaming && (
+          <CleanReplyFooter
+            item={item}
+            markdownSource={markdownSource}
+            exchangeReceipt={exchangeReceipt}
+          />
+        )
+      ) : item.usage ? (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <UsageStrip item={item} toolCallFollows={toolCallFollows} />
           {showCopy && (
@@ -510,6 +637,7 @@ function UserBubble({
   first,
   tabId,
   position,
+  clean = false,
 }: {
   item: UserItem;
   first: boolean;
@@ -517,6 +645,8 @@ function UserBubble({
   tabId?: string;
   /** Index among the tab's user items; the rewind correlation's positional key. */
   position?: number;
+  /** Clean native transcript presentation: pill prompt, no speaker label (issue #1487). */
+  clean?: boolean;
 }) {
   const stageRewind = useStore((s) => s.stageRewind);
   // The affordances exist only on a live native tab (issue #680): a PTY tab
@@ -554,6 +684,20 @@ function UserBubble({
   const documents = item.documents ?? [];
   const annotations = item.annotations ?? [];
   const references = item.references ?? [];
+  const isSingleLinePill =
+    clean &&
+    draft === null &&
+    images.length === 0 &&
+    documents.length === 0 &&
+    fileMentions.length === 0 &&
+    annotations.length === 0 &&
+    references.length === 0 &&
+    (item.artifactReferences?.length ?? 0) === 0 &&
+    (item.artifactRefreshes?.length ?? 0) === 0 &&
+    item.legacyArtifactRefresh === undefined &&
+    !item.text.includes("\n") &&
+    item.text.length > 0 &&
+    item.text.length <= 80;
   return (
     // The run frame hugs the column edge (issue #1059); the bubble inside
     // keeps PROSE_MEASURE, so user prose stays within the reading measure
@@ -563,14 +707,19 @@ function UserBubble({
           ink-dim so a new exchange announces itself without a turn marker;
           the fill behind it drops to 70% so in Light the bubble stops being
           the loudest surface next to the answer it prompted. */}
-      {first && <span className="tab-label speaker-label speaker-label-right text-ink-dim">you</span>}
+      {first && !clean && <span className="tab-label speaker-label speaker-label-right text-ink-dim">you</span>}
       <div
         className={cn(
-          // Round-5 judge, Hierarchy 1: the bubble is a neutral raised card
-          // with an iris left rule, not a saturated lavender plane — in Light
-          // the wash was the loudest surface in the view, outranking the
-          // answer it prompted. The rule keeps user identity without the hue.
-          "group relative min-w-0 space-y-2 rounded-md border border-line border-l-2 border-l-iris-dim/70 bg-raised/70 px-3 py-2 text-ink",
+          clean
+            ? cn(
+                "group relative min-w-0 space-y-2 border border-line-soft/70 bg-raised/90 px-4 py-2 text-ink",
+                isSingleLinePill ? "rounded-full" : "rounded-2xl",
+              )
+            : // Round-5 judge, Hierarchy 1: the bubble is a neutral raised card
+              // with an iris left rule, not a saturated lavender plane — in Light
+              // the wash was the loudest surface in the view, outranking the
+              // answer it prompted. The rule keeps user identity without the hue.
+              "group relative min-w-0 space-y-2 rounded-md border border-line border-l-2 border-l-iris-dim/70 bg-raised/70 px-3 py-2 text-ink",
           PROSE_MEASURE,
           "has-[.md-plan]:w-full has-[.md-plan]:max-w-full",
         )}
@@ -1215,16 +1364,7 @@ function BrokenRow({ error }: { error: Error }) {
 /* --------------------------------------------------------------- grouping */
 
 /** `count` > 1 only for a collapsed run of identical markers. */
-interface Row {
-  item: RenderItem;
-  count: number;
-  /** ≥ 2 back-to-back eligible tool calls from one assistant message (issue #1186); the first is `item`. */
-  group?: ToolItem[];
-  /** Coalesced totals when ≥ 2 `toolCommandMount` notices fold into this row (issue #1415);
-   *  plain numbers keep `TranscriptRow`'s shallow memo stable on stream ticks (#187). */
-  toolCommandAdded?: number;
-  toolCommandRemoved?: number;
-}
+type Row = TranscriptRowEntry;
 
 /** A group row's find highlight: active when any member is the active match. */
 function groupFindClass(
@@ -1242,18 +1382,11 @@ function groupFindClass(
   return hit ? "find-hit" : undefined;
 }
 
-interface Run {
-  key: string;
-  speaker: string;
-  rows: Row[];
-}
+type Run = TranscriptRun;
 
 /** One nested child with its own descendants, built per window pass; the
  *  tree is what a host row receives, so no card needs the full nesting map. */
-interface NestedNode {
-  readonly item: ToolItem;
-  readonly children: readonly NestedNode[];
-}
+type NestedNode = NestedToolNode;
 
 /** Window-resolved nesting view state derived from `buildToolNesting` (issue #1274). */
 interface NestedToolMaps {
@@ -1552,6 +1685,10 @@ const TranscriptRow = memo(function TranscriptRow({
   nestedItems,
   toolCommandAdded,
   toolCommandRemoved,
+  clean = false,
+  suppressThinking = false,
+  exchangeReceipt,
+  suppressToolReplies = false,
 }: {
   item: RenderItem;
   count: number;
@@ -1576,6 +1713,14 @@ const TranscriptRow = memo(function TranscriptRow({
   /** Coalesced `toolCommandMount` totals from `buildRuns` (issue #1415). */
   toolCommandAdded?: number;
   toolCommandRemoved?: number;
+  /** Clean native transcript presentation (issue #1487). */
+  clean?: boolean;
+  /** Thinking was moved into ExchangeWorkDisclosure above the final reply. */
+  suppressThinking?: boolean;
+  /** Aggregated exchange telemetry for Clean mode's quiet footer toggle. */
+  exchangeReceipt?: CleanExchangeReceipt;
+  /** Bash `> out://` replies already hoisted to the visible surface in Clean mode. */
+  suppressToolReplies?: boolean;
 }) {
   // Children nest inside the generic card's body (collapse follows the parent,
   // issue #1274); the shapes without a collapsible body — reply prose, the
@@ -1591,9 +1736,18 @@ const TranscriptRow = memo(function TranscriptRow({
     );
   switch (item.kind) {
     case "user":
-      return <UserBubble item={item} first={first} tabId={tabId} position={userPosition} />;
+      return <UserBubble item={item} first={first} tabId={tabId} position={userPosition} clean={clean} />;
     case "assistant":
-      return <AssistantBlock item={item} tabId={tabId} toolCallFollows={toolCallFollows} />;
+      return (
+        <AssistantBlock
+          item={item}
+          tabId={tabId}
+          toolCallFollows={toolCallFollows}
+          clean={clean}
+          suppressThinking={suppressThinking}
+          exchangeReceipt={exchangeReceipt}
+        />
+      );
     case "tool":
       if (isPresentedReplyWrite(item, replyWrites))
         return (
@@ -1624,7 +1778,7 @@ const TranscriptRow = memo(function TranscriptRow({
           {item.status === "done" && item.artifactCapture && tabId && (item.artifactCapture.status === "captured"
             ? <ArtifactCaptureTranscriptCard tabId={tabId} artifactId={item.artifactCapture.artifactId} captureId={item.artifactCapture.captureId} />
             : <ArtifactCaptureFailure message={item.artifactCapture.message} />)}
-          {item.replies !== undefined && <ToolReplies replies={item.replies} />}
+          {!suppressToolReplies && item.replies !== undefined && <ToolReplies replies={item.replies} />}
         </>
       );
     case "advisory":
@@ -2023,6 +2177,41 @@ export function TranscriptView({
   }, [trailingReceipt, exchangeAnchors.byUserId, exchangeChanges]);
   const scale = useTranscriptScale();
   const widthStep = useTranscriptWidth();
+  const transcriptStyle = useTranscriptStyle();
+  const clean = transcriptStyle === "clean";
+  const narrationEnabled = useStore(
+    (s) => tabId !== undefined && supportsNarration(s.rpc[tabId]?.capabilities?.ompVersion ?? null),
+  );
+  const cleanExchanges = useMemo(
+    () =>
+      clean
+        ? buildCleanExchanges({
+            items,
+            runs,
+            nestedItems: nesting.nestedItems,
+            exchangeChanges,
+            exchangeAnchors,
+            trailingReceipt,
+            turnActive,
+            replyWrites,
+            narrationEnabled,
+            toolCardFollows,
+          })
+        : null,
+    [
+      clean,
+      items,
+      runs,
+      nesting.nestedItems,
+      exchangeChanges,
+      exchangeAnchors,
+      trailingReceipt,
+      turnActive,
+      replyWrites,
+      narrationEnabled,
+      toolCardFollows,
+    ],
+  );
 
   // Length alone misses streaming, which mutates the last item in place.
   const last = items.at(-1);
@@ -2239,6 +2428,72 @@ export function TranscriptView({
     scrollTarget.scrollIntoView({ block: "center" });
   }, [reveal, start, items]);
 
+  const renderCleanRow = (
+    row: Row,
+    index: number,
+    options?: { cleanUser?: boolean; suppressToolReplies?: boolean },
+  ) => {
+    const { item, count, group, toolCommandAdded, toolCommandRemoved } = row;
+    if (group !== undefined) {
+      const findInGroup = find !== null && group.some((m) => m.id === find.activeId);
+      return (
+        <div
+          key={item.id}
+          data-item-id={item.id}
+          className={groupFindClass(group, findClassById)}
+        >
+          <ErrorBoundary fallback={(error) => <BrokenRow error={error} />}>
+            <ToolGroupCard
+              items={group}
+              tabId={tabId}
+              findActiveId={findInGroup ? find.activeId : undefined}
+              findNonce={findInGroup ? find.nonce : undefined}
+            />
+          </ErrorBoundary>
+        </div>
+      );
+    }
+    const findClass = findClassById?.get(item.id);
+    return (
+      <div key={item.id} data-item-id={item.id} className={findClass}>
+        <ErrorBoundary fallback={(error) => <BrokenRow error={error} />}>
+          <TranscriptRow
+            item={item}
+            count={count}
+            first={index === 0}
+            tabId={tabId}
+            userPosition={item.kind === "user" ? userPositions.get(item.id) : undefined}
+            replyWrites={replyWrites}
+            toolCallFollows={toolCardFollows.has(item.id)}
+            artifactDeferred={deferredArtifacts?.has(item.id) === true}
+            nestedItems={nesting.nestedItems.get(item.id)}
+            toolCommandAdded={toolCommandAdded}
+            toolCommandRemoved={toolCommandRemoved}
+            clean={options?.cleanUser === true}
+            suppressToolReplies={options?.suppressToolReplies === true}
+          />
+        </ErrorBoundary>
+      </div>
+    );
+  };
+
+  const renderCleanWorkEntry = (entry: CleanWorkRow, index: number) => {
+    if (entry.kind === "thinking") {
+      const live = entry.item.streaming && entry.item.text === "";
+      return (
+        <div
+          key={`${entry.item.id}:thinking`}
+          data-thinking-item-id={entry.item.id}
+          className="rounded-md border border-line-soft bg-sunken px-2.5 py-1.5"
+        >
+          <Label className={live ? "thinking-sheen" : undefined}>thinking</Label>
+          <ThinkingPane text={entry.text} live={live} />
+        </div>
+      );
+    }
+    return renderCleanRow(entry.row, index, { suppressToolReplies: true });
+  };
+
   return (
     <div ref={viewRef} className="ambient relative min-h-0 flex-1 stage-surface">
       <div
@@ -2288,7 +2543,8 @@ export function TranscriptView({
       >
         <div
           ref={contentRef}
-          data-hanging={hanging}
+          data-hanging={!clean && hanging}
+          data-transcript-style={transcriptStyle}
           className={cn(
             "transcript-column relative mx-auto flex w-full max-w-[var(--transcript-max)] flex-col gap-5",
             (items.length > 0 || hasPendingPrompt) && "reading-card",
@@ -2318,103 +2574,185 @@ export function TranscriptView({
             </button>
           )}
 
-          {runs.map((run, runIndex) => {
-            // The exchange-ending boundary (issue #933): a receipt rides the
-            // last run before a user prompt, looked up by that exchange's
-            // anchor — the ambient-skipped walk mirrors summarizeExchanges.
-            const next = runs[runIndex + 1];
-            const boundaryAnchor =
-              next?.speaker === "user" ? exchangeAnchors.byUserId.get(next.key) : undefined;
-            const receipt =
-              boundaryAnchor === undefined ? undefined : exchangeChanges.get(boundaryAnchor);
-            return (
-              <Fragment key={run.key}>
-                <div
-                  className={cn("speaker-run flex flex-col", run.speaker === "meta" ? "gap-1" : "gap-1.5")}
-                >
-                  {/* The assistant's hanging speaker label, mirroring the user's
-                      "you" (issue #32): with turn markers deliberately absent, this
-                      is the quiet cue that a new exchange begins. Only the run
-                      that opens the exchange gets it — assistant fragments after
-                      a tool run are the same reply, and labeling each one would
-                      rebuild the marker-noise problem the markers solved. */}
-                  {run.speaker === "assistant" && opensExchange(runs, runIndex) && (
-                    // Speaker labels are a distinct role from section headers
-                    // (round-3 judge, Typography 4): sentence words at the
-                    // faint tier, not tracked caps — five roles no longer
-                    // share one style.
-                    <span className="tab-label speaker-label speaker-label-left text-ink-dim">
-                      assistant
-                    </span>
-                  )}
-                  {run.rows.map(({ item, count, group, toolCommandAdded, toolCommandRemoved }, i) => {
-                    if (group !== undefined) {
-                      const findInGroup = find !== null && group.some((m) => m.id === find.activeId);
-                      return (
-                        <div
-                          key={item.id}
-                          data-item-id={item.id}
-                          className={groupFindClass(group, findClassById)}
-                        >
-                          <ErrorBoundary fallback={(error) => <BrokenRow error={error} />}>
-                            <ToolGroupCard
-                              items={group}
-                              tabId={tabId}
-                              findActiveId={findInGroup ? find.activeId : undefined}
-                              findNonce={findInGroup ? find.nonce : undefined}
-                            />
-                          </ErrorBoundary>
-                        </div>
-                      );
-                    }
-                    const findClass = findClassById?.get(item.id);
-                    return (
-                      <div key={item.id} data-item-id={item.id} className={findClass}>
-                        <ErrorBoundary fallback={(error) => <BrokenRow error={error} />}>
-                          <TranscriptRow
-                            item={item}
-                            count={count}
-                            first={i === 0}
-                            tabId={tabId}
-                            userPosition={
-                              item.kind === "user" ? userPositions.get(item.id) : undefined
-                            }
-                            replyWrites={replyWrites}
-                            toolCallFollows={toolCardFollows.has(item.id)}
-                            artifactDeferred={deferredArtifacts?.has(item.id) === true}
-                            nestedItems={nesting.nestedItems.get(item.id)}
-                            toolCommandAdded={toolCommandAdded}
-                            toolCommandRemoved={toolCommandRemoved}
-                          />
-                        </ErrorBoundary>
-                      </div>
-                    );
-                  })}
-                </div>
-                {receipt !== undefined && (
-                  <div data-item-id={`${receipt.anchorId}:receipt`}>
+          {clean && cleanExchanges !== null ? (
+            cleanExchanges.map((exchange) => (
+              <div
+                key={exchange.key}
+                data-clean-exchange={exchange.key}
+                className="flex flex-col gap-3"
+              >
+                {exchange.userRun !== null && (
+                  <div className="speaker-run flex flex-col gap-1.5">
+                    {exchange.userRun.rows.map((row, i) =>
+                      renderCleanRow(row, i, { cleanUser: true }),
+                    )}
+                  </div>
+                )}
+                {exchange.work !== null && (
+                  <ExchangeWorkDisclosure
+                    work={exchange.work}
+                    isWorking={exchange.isWorking}
+                    findActiveId={find?.activeId}
+                    findNonce={find?.nonce}
+                    revealId={reveal?.id}
+                    revealSeq={reveal?.seq}
+                    hostByChildId={nesting.hostByChildId}
+                    findClassById={findClassById}
+                    renderWorkRow={renderCleanWorkEntry}
+                  />
+                )}
+                {exchange.pinnedRows.length > 0 && (
+                  <div className="flex flex-col gap-1.5">
+                    {exchange.pinnedRows.map((row, i) => renderCleanRow(row, i))}
+                  </div>
+                )}
+                {exchange.surfaceReplies.length > 0 && (
+                  <div className="flex flex-col gap-1.5">
+                    {exchange.surfaceReplies.map((entry) => (
+                      <ToolReplies key={`${entry.itemId}:replies`} replies={entry.replies} />
+                    ))}
+                  </div>
+                )}
+                {exchange.finalReply !== null && (
+                  <div
+                    data-item-id={exchange.finalReply.item.id}
+                    className={findClassById?.get(exchange.finalReply.item.id)}
+                  >
+                    <ErrorBoundary fallback={(error) => <BrokenRow error={error} />}>
+                      <TranscriptRow
+                        item={exchange.finalReply.item}
+                        count={1}
+                        first={true}
+                        tabId={tabId}
+                        replyWrites={replyWrites}
+                        toolCallFollows={exchange.finalReply.toolCallFollows}
+                        artifactDeferred={false}
+                        clean={true}
+                        suppressThinking={exchange.finalReply.thinkingFolded}
+                        exchangeReceipt={exchange.receipt}
+                      />
+                    </ErrorBoundary>
+                  </div>
+                )}
+                {exchange.postReplyPinnedRows.length > 0 && (
+                  <div className="flex flex-col gap-1.5">
+                    {exchange.postReplyPinnedRows.map((row, i) => renderCleanRow(row, i))}
+                  </div>
+                )}
+                {exchange.changes !== undefined && (
+                  <div data-item-id={`${exchange.changes.anchorId}:receipt`}>
                     <ExchangeChangesCard
-                      changes={receipt}
+                      changes={exchange.changes}
                       tabId={tabId}
                       projectCwd={projectCwd}
-                      isLatest={receipt.anchorId === latestReceiptAnchorId}
+                      isLatest={exchange.changes.anchorId === latestReceiptAnchorId}
+                      defaultOpen={false}
                     />
                   </div>
                 )}
-              </Fragment>
-            );
-          })}
-          {/* The tail card for the trailing exchange (#933, #1429): held back
-              until the turn settles, because its diffs are still arriving. */}
-          {trailingReceipt !== undefined && (
-            <div data-item-id={`${trailingReceipt.anchorId}:receipt`}>
-              <ExchangeChangesCard
-                changes={trailingReceipt}
-                tabId={tabId}
-                projectCwd={projectCwd}
-                isLatest={trailingReceipt.anchorId === latestReceiptAnchorId}
-              />
-            </div>
+              </div>
+            ))
+          ) : (
+            <>
+              {runs.map((run, runIndex) => {
+                // The exchange-ending boundary (issue #933): a receipt rides the
+                // last run before a user prompt, looked up by that exchange's
+                // anchor — the ambient-skipped walk mirrors summarizeExchanges.
+                const next = runs[runIndex + 1];
+                const boundaryAnchor =
+                  next?.speaker === "user" ? exchangeAnchors.byUserId.get(next.key) : undefined;
+                const receipt =
+                  boundaryAnchor === undefined ? undefined : exchangeChanges.get(boundaryAnchor);
+                return (
+                  <Fragment key={run.key}>
+                    <div
+                      className={cn("speaker-run flex flex-col", run.speaker === "meta" ? "gap-1" : "gap-1.5")}
+                    >
+                      {/* The assistant's hanging speaker label, mirroring the user's
+                          "you" (issue #32): with turn markers deliberately absent, this
+                          is the quiet cue that a new exchange begins. Only the run
+                          that opens the exchange gets it — assistant fragments after
+                          a tool run are the same reply, and labeling each one would
+                          rebuild the marker-noise problem the markers solved. */}
+                      {run.speaker === "assistant" && opensExchange(runs, runIndex) && (
+                        // Speaker labels are a distinct role from section headers
+                        // (round-3 judge, Typography 4): sentence words at the
+                        // faint tier, not tracked caps — five roles no longer
+                        // share one style.
+                        <span className="tab-label speaker-label speaker-label-left text-ink-dim">
+                          assistant
+                        </span>
+                      )}
+                      {run.rows.map(({ item, count, group, toolCommandAdded, toolCommandRemoved }, i) => {
+                        if (group !== undefined) {
+                          const findInGroup = find !== null && group.some((m) => m.id === find.activeId);
+                          return (
+                            <div
+                              key={item.id}
+                              data-item-id={item.id}
+                              className={groupFindClass(group, findClassById)}
+                            >
+                              <ErrorBoundary fallback={(error) => <BrokenRow error={error} />}>
+                                <ToolGroupCard
+                                  items={group}
+                                  tabId={tabId}
+                                  findActiveId={findInGroup ? find.activeId : undefined}
+                                  findNonce={findInGroup ? find.nonce : undefined}
+                                />
+                              </ErrorBoundary>
+                            </div>
+                          );
+                        }
+                        const findClass = findClassById?.get(item.id);
+                        return (
+                          <div key={item.id} data-item-id={item.id} className={findClass}>
+                            <ErrorBoundary fallback={(error) => <BrokenRow error={error} />}>
+                              <TranscriptRow
+                                item={item}
+                                count={count}
+                                first={i === 0}
+                                tabId={tabId}
+                                userPosition={
+                                  item.kind === "user" ? userPositions.get(item.id) : undefined
+                                }
+                                replyWrites={replyWrites}
+                                toolCallFollows={toolCardFollows.has(item.id)}
+                                artifactDeferred={deferredArtifacts?.has(item.id) === true}
+                                nestedItems={nesting.nestedItems.get(item.id)}
+                                toolCommandAdded={toolCommandAdded}
+                                toolCommandRemoved={toolCommandRemoved}
+                              />
+                            </ErrorBoundary>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {receipt !== undefined && (
+                      <div data-item-id={`${receipt.anchorId}:receipt`}>
+                        <ExchangeChangesCard
+                          changes={receipt}
+                          tabId={tabId}
+                          projectCwd={projectCwd}
+                          isLatest={receipt.anchorId === latestReceiptAnchorId}
+                        />
+                      </div>
+                    )}
+                  </Fragment>
+                );
+              })}
+              {/* The tail card for the trailing exchange (#933, #1429): held back
+                  until the turn settles, because its diffs are still arriving. */}
+              {trailingReceipt !== undefined && (
+                <div data-item-id={`${trailingReceipt.anchorId}:receipt`}>
+                  <ExchangeChangesCard
+                    changes={trailingReceipt}
+                    tabId={tabId}
+                    projectCwd={projectCwd}
+                    isLatest={trailingReceipt.anchorId === latestReceiptAnchorId}
+                  />
+                </div>
+              )}
+            </>
           )}
           {/* Send at reset (issue #986): the prompt the host holds goes last. */}
           {tabId !== undefined && <HeldPromptCard tabId={tabId} />}

@@ -88,6 +88,7 @@ import type {
   SttTranscribeRequest,
   SttTranscribeResult,
   TranscriptWidth,
+  TranscriptStyle,
   UpdateTrain,
   VaultDetection,
   VaultNoteVoice,
@@ -230,6 +231,7 @@ import {
   sttTranscribeRequestCodec,
   trailingOptional,
   transcriptWidthCodec,
+  transcriptStyleCodec,
   updateTrainCodec,
   vaultNoteVoiceCodec,
   workspacePolicyCodec,
@@ -817,6 +819,10 @@ export const BACKEND_CHANNELS = {
   setTranscriptWidth: {
     channel: "settings:setTranscriptWidth",
     ...request<[width: TranscriptWidth], void>([transcriptWidthCodec]),
+  },
+  setTranscriptStyle: {
+    channel: "settings:setTranscriptStyle",
+    ...request<[style: TranscriptStyle], void>([transcriptStyleCodec]),
   },
   setGlassChrome: {
     channel: "settings:setGlassChrome",

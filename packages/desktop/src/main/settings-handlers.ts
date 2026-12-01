@@ -22,6 +22,7 @@ import {
   type VsCodeImportResult,
   type VsCodeThemeFileInput,
   type TranscriptWidth,
+  type TranscriptStyle,
   type UpdateTrain,
   type VaultNoteVoice,
   type RoutineSpendDefaultsInput,
@@ -91,6 +92,7 @@ type SettingsHandlerChannels =
   | typeof CH.setIssueAgentAccess
   | typeof CH.setFontFamilyId
   | typeof CH.setTranscriptWidth
+  | typeof CH.setTranscriptStyle
   | typeof CH.setGlassChrome
   | typeof CH.setKeybindings
   | typeof CH.setAppUpdateCheckOnLaunch
@@ -245,6 +247,7 @@ export function registerSettingsHandlers(
     [CH.setIssueAgentAccess]: (value: boolean) => commit("issueAgentAccess", value),
     [CH.setFontFamilyId]: (value: string) => commit("fontFamilyId", value),
     [CH.setTranscriptWidth]: (value: TranscriptWidth) => commit("transcriptWidth", value),
+    [CH.setTranscriptStyle]: (value: TranscriptStyle) => commit("transcriptStyle", value),
     [CH.setGlassChrome]: (value: GlassChrome) => commit("glassChrome", value),
     // The codec already refused conflicts and reserved chords; defaults drop
     // so the registry stores only what the user changed.

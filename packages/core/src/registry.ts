@@ -58,6 +58,7 @@ import type {
   ServiceTier,
   UpdateTrain,
   TranscriptWidth,
+  TranscriptStyle,
   VaultNoteVoice,
   VaultRegistry,
   WorkspacePolicy,
@@ -188,6 +189,8 @@ export interface RegistrySettings {
   fontFamilyId: string;
   /** Transcript column width step (see renderer lib/transcript-width.ts); default wide (issue #391). */
   transcriptWidth: TranscriptWidth;
+  /** Native transcript presentation style (see renderer lib/transcript-style.ts); default detailed (issue #1487). */
+  transcriptStyle: TranscriptStyle;
   /** Chrome translucency step (see renderer lib/glass-chrome.ts); default subtle (issue #393). */
   glassChrome: GlassChrome;
   /** Lets a theme's scene animate (issue #1168); default on. */
@@ -527,6 +530,10 @@ export const SETTINGS: SettingDescriptors = {
   transcriptWidth: validatedSetting<TranscriptWidth>(
     () => "wide",
     (value): value is TranscriptWidth => value === "comfortable" || value === "full",
+  ),
+  transcriptStyle: validatedSetting<TranscriptStyle>(
+    () => "detailed",
+    (value): value is TranscriptStyle => value === "clean",
   ),
   glassChrome: validatedSetting<GlassChrome>(
     () => "subtle",

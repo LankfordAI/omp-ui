@@ -12,6 +12,7 @@ import type {
   RemoteBind,
   SessionMode,
   TranscriptWidth,
+  TranscriptStyle,
 } from "@omp-ui/core";
 
 interface RegistrySettings {
@@ -62,6 +63,7 @@ interface RegistrySettings {
   issueAgentAccess: boolean;
   fontFamilyId: string;
   transcriptWidth: TranscriptWidth;
+  transcriptStyle: TranscriptStyle;
   glassChrome: GlassChrome;
   keybindings: Record<string, string>;
   appUpdateCheckOnLaunch: boolean;
@@ -206,6 +208,7 @@ export function seedRegistry(file: string, patch: RegistrySeedPatch = {}): void 
     issueAgentAccess: false,
     fontFamilyId: "default",
     transcriptWidth: "wide",
+    transcriptStyle: "detailed",
     glassChrome: "subtle",
     keybindings: {},
     appUpdateCheckOnLaunch: true,
