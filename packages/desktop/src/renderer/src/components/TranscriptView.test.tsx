@@ -34,13 +34,22 @@ vi.mock("./ToolCard", async (importOriginal) => {
       item,
       tabId,
       nestedBody,
+      defaultOpen,
     }: {
       item: ToolItem;
       tabId?: string;
       nestedBody?: ReactNode;
+      defaultOpen?: boolean;
     }) {
       toolCardRenders.push(item.id);
-      return <actual.ToolCard item={item} tabId={tabId} nestedBody={nestedBody} />;
+      return (
+        <actual.ToolCard
+          item={item}
+          tabId={tabId}
+          nestedBody={nestedBody}
+          defaultOpen={defaultOpen}
+        />
+      );
     },
   };
 });
@@ -3138,9 +3147,17 @@ describe("Clean native transcript style (issue #1487)", () => {
     click(receiptToggle);
     expect(el.querySelector("[data-usage-receipt]")?.textContent).toContain("claude-opus-4");
 
-    // Clicking the work disclosure mounts the folded tools and thinking.
+    // Clicking Level 0 reveals the Level-1 turn outline without mounting Level-2 bodies.
     click(disclosureBtn);
     expect(disclosureBtn!.getAttribute("aria-expanded")).toBe("true");
+    const workTurns = [...el.querySelectorAll<HTMLButtonElement>("[data-work-turn]")];
+    expect(workTurns.map((b) => b.getAttribute("data-work-turn"))).toEqual(["t1", "a1:thinking"]);
+    expect(el.textContent).not.toContain("Double checked all edge cases.");
+    expect(el.querySelector('[data-item-id="t1"]')).toBeNull();
+
+    // Clicking the folded thinking turn mounts its ThinkingPane directly.
+    click(workTurns[1]!);
+    expect(workTurns[1]!.getAttribute("aria-expanded")).toBe("true");
     expect(el.textContent).toContain("Double checked all edge cases.");
     act(() => root.unmount());
   });
@@ -3164,9 +3181,14 @@ describe("Clean native transcript style (issue #1487)", () => {
         );
       });
 
-      const disclosureBtn = el.querySelector<HTMLButtonElement>("[data-exchange-work] button");
+      const disclosureBtn = el.querySelector<HTMLButtonElement>("[data-exchange-work] > button");
       expect(disclosureBtn?.getAttribute("aria-expanded")).toBe("true");
-      expect(el.querySelector('[data-item-id="t1"]')).not.toBeNull();
+      const turnBtn = el.querySelector<HTMLButtonElement>('[data-work-turn="t1"]');
+      expect(turnBtn?.getAttribute("aria-expanded")).toBe("true");
+      const targetRow = el.querySelector('[data-item-id="t1"]');
+      expect(targetRow).not.toBeNull();
+      // Targeted tool inside a multi-tool turn mounts open on Cmd+F.
+      expect(targetRow!.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
       expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
     } finally {
       HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
@@ -3199,5 +3221,143 @@ describe("Clean native transcript style (issue #1487)", () => {
     expect(el.querySelector('[data-item-id="t1"]')).not.toBeNull();
     expect(el.querySelector("[data-usage-receipt]")).not.toBeNull();
     act(() => root.unmount());
+  });
+
+  it("opens single-tool turns in 2 clicks with thinking collapsed, while keeping multi-tool short-output cards closed", () => {
+    applyTranscriptStyle("clean");
+    const items: RenderItem[] = [
+      { kind: "user", id: "u1", text: "Run checks", timestamp: 1_000 },
+      {
+        kind: "assistant",
+        id: "a1",
+        text: "",
+        thinking: "First check git status.",
+        narration: "",
+        streaming: false,
+        durationMs: 600,
+        usage: { input: 50, output: 10, cacheRead: 0, cacheWrite: 0, total: 60, cost: 0.001 },
+      },
+      tool(
+        "t1",
+        "bash",
+        { i: "Checking status", command: "git status" },
+        { resultText: "clean working tree", wallTimeMs: 200 },
+      ),
+      {
+        kind: "assistant",
+        id: "a2",
+        text: "Now run lint and build.",
+        thinking: "Need both commands.",
+        narration: "",
+        streaming: false,
+        durationMs: 400,
+        usage: { input: 80, output: 15, cacheRead: 0, cacheWrite: 0, total: 95, cost: 0.002 },
+      },
+      tool("t2", "bash", { command: "npm run lint" }, { resultText: "ok", wallTimeMs: 300 }),
+      tool("t3", "bash", { command: "npm run build" }, { resultText: "built", wallTimeMs: 500 }),
+      assistant("a3", "Everything passed."),
+    ];
+    const { el, root } = render(items);
+
+    const level0 = el.querySelector<HTMLButtonElement>("[data-exchange-work] > button")!;
+    click(level0);
+
+    // Level 1 shows one compact row per turn: no UsageStrip, no THINKING plates, no ToolCard DOM.
+    const turns = [...el.querySelectorAll<HTMLButtonElement>("[data-work-turn]")];
+    expect(turns.map((b) => b.getAttribute("data-work-turn"))).toEqual(["a1", "a2"]);
+    expect(turns[0]!.textContent).toContain("Checking status");
+    expect(turns[1]!.textContent).toContain("Now run lint and build.");
+    expect(turns[1]!.textContent).toContain("2 steps");
+    expect(el.querySelectorAll("[data-usage-receipt]").length).toBe(0);
+    expect(el.querySelector('[data-item-id="t1"]')).toBeNull();
+    expect(el.querySelector('[data-item-id="t2"]')).toBeNull();
+
+    // Click 2 on 1-tool turn: ToolCard mounts open directly, thinking stays collapsed above it.
+    click(turns[0]!);
+    const t1Row = el.querySelector<HTMLElement>('[data-item-id="t1"]')!;
+    expect(t1Row.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
+    expect(t1Row.textContent).toContain("clean working tree");
+    const a1Row = el.querySelector<HTMLElement>('[data-item-id="a1"]')!;
+    expect(a1Row.querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
+    expect(a1Row.textContent).not.toContain("First check git status.");
+
+    // Click 2 on multi-tool turn: short-output bash cards start collapsed.
+    click(turns[1]!);
+    const t2Row = el.querySelector<HTMLElement>('[data-item-id="t2"]')!;
+    const t3Row = el.querySelector<HTMLElement>('[data-item-id="t3"]')!;
+    expect(t2Row.querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
+    expect(t3Row.querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
+    act(() => root.unmount());
+  });
+
+  it("bypasses Level 1 when an exchange has only a single thinking-only turn (1-click shortcut)", () => {
+    applyTranscriptStyle("clean");
+    const items: RenderItem[] = [
+      { kind: "user", id: "u1", text: "Explain monads", timestamp: 1_000 },
+      {
+        kind: "assistant",
+        id: "a1",
+        text: "A monad is a monoid in the category of endofunctors.",
+        thinking: "Keep the explanation concise and clear.",
+        narration: "",
+        streaming: false,
+        timestamp: 9_000,
+      },
+    ];
+    const { el, root } = render(items);
+
+    const level0 = el.querySelector<HTMLButtonElement>("[data-exchange-work] > button")!;
+    expect(level0.textContent).toContain("Thought for 8s");
+    expect(el.textContent).not.toContain("Keep the explanation concise and clear.");
+
+    // Single click opens ThinkingPane directly with no redundant Level-1 turn button.
+    click(level0);
+    expect(el.querySelectorAll("[data-work-turn]").length).toBe(0);
+    expect(el.querySelector('[data-thinking-item-id="a1"]')).not.toBeNull();
+    expect(el.textContent).toContain("Keep the explanation concise and clear.");
+    act(() => root.unmount());
+  });
+
+  it("auto-opens Level 0, Level 1, and nested thinking disclosure synchronously when Cmd+F targets intermediate thinking", () => {
+    applyTranscriptStyle("clean");
+    const items: RenderItem[] = [
+      { kind: "user", id: "u1", text: "Debug issue" },
+      {
+        kind: "assistant",
+        id: "a1",
+        text: "",
+        thinking: "Look for needle-token inside reasoning.",
+        narration: "",
+        streaming: false,
+      },
+      tool("t1", "read", { path: "src/index.ts" }),
+      assistant("a2", "Fixed."),
+    ];
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    try {
+      act(() => {
+        root.render(
+          <TranscriptView
+            items={items}
+            find={{ ids: ["a1"], activeId: "a1", nonce: 1 }}
+          />,
+        );
+      });
+
+      expect(el.querySelector<HTMLButtonElement>("[data-exchange-work] > button")?.getAttribute("aria-expanded")).toBe("true");
+      expect(el.querySelector<HTMLButtonElement>('[data-work-turn="a1"]')?.getAttribute("aria-expanded")).toBe("true");
+      const a1Row = el.querySelector<HTMLElement>('[data-item-id="a1"]')!;
+      expect(a1Row.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
+      expect(a1Row.textContent).toContain("Look for needle-token inside reasoning.");
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+      act(() => root.unmount());
+    }
   });
 });

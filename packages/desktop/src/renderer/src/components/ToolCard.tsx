@@ -13,7 +13,7 @@ import { editErrorKindLabel } from "../lib/edit-rejections";
 import type { ThemedToken } from "shiki/core";
 import type { AdvisorNote, AskFacts, RecordedTaskFile, ToolItem } from "../lib/transcript";
 import { cwdText } from "../lib/transcript";
-import { pathFromArgs } from "../lib/tool-groups";
+import { argSummary, pathFromArgs } from "../lib/tool-groups";
 import { isPlanArtifactPath } from "@omp-ui/core/plan";
 import { supportsSpillRead } from "@omp-ui/core/spill";
 import { toolIntentLabel } from "@omp-ui/core/tool-intent-label";
@@ -670,29 +670,6 @@ function jsonText(value: unknown, pretty = true): string {
   }
 }
 
-/**
- * Falls back to a short arg summary when the event carried no `intent`.
- * Replayed history is the common case: `tool_execution_start.intent` only
- * exists on the live stream, but omp puts the same text in the tool's own `i`
- * argument, which survives in the session file.
- *
- * Returns "" rather than the tool name when nothing descriptive exists — the
- * header already renders the name, and echoing it read as "edit edit".
- */
-export function argSummary(args: unknown): string {
-  const first =
-    strField(args, "i") ??
-    strField(args, "command") ??
-    strField(args, "path") ??
-    strField(args, "file_path") ??
-    strField(args, "pattern") ??
-    strField(args, "query") ??
-    strField(args, "url") ??
-    strField(args, "agent");
-  if (!first) return "";
-  return first.length > 90 ? `${first.slice(0, 90)}…` : first;
-}
-
 /** generate_image provenance for one thumbnail (issue #672); null when nothing is known. */
 function imageCaption(
   model: string | undefined,
@@ -852,6 +829,7 @@ export function ToolCard({
   item,
   tabId,
   nestedBody,
+  defaultOpen,
 }: {
   item: ToolItem;
   tabId?: string;
@@ -859,6 +837,8 @@ export function ToolCard({
    *  view; rendered inside this card's body so collapsing the parent collapses
    *  its children with it. */
   nestedBody?: ReactNode;
+  /** Explicit initial open state (e.g. Clean-mode turn drilldown); omitted keeps the default heuristic. */
+  defaultOpen?: boolean;
 }) {
   const streamStallMs = useStore(
     tabId === undefined ? readNoStall : (s) => s.rpc[tabId]?.streamStallMs,
@@ -894,7 +874,7 @@ export function ToolCard({
   // A finished, quiet card earns its silence; anything unresolved or reviewable
   // stays open so the user never has to hunt for what needs attention.
   const [open, setOpen] = useState(
-    item.status !== "done" || hasDiff || (item.notes?.length ?? 0) > 0 || !longOutput,
+    defaultOpen ?? (item.status !== "done" || hasDiff || (item.notes?.length ?? 0) > 0 || !longOutput),
   );
 
   // Upstream's brief-label rule (issue #1274) via the shared headline helper.

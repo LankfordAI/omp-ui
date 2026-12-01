@@ -105,12 +105,33 @@ describe("buildCleanExchanges (issue #1487)", () => {
     expect(ex.work!.toolCount).toBe(2);
     expect(ex.work!.hasThinking).toBe(true);
     expect(ex.work!.elapsedMs).toBe(6_000);
-    expect(ex.work!.rows.map((r) => (r.kind === "thinking" ? `thinking:${r.item.id}` : r.row.item.id))).toEqual([
-      "a1",
-      "t1",
-      "t2",
-      "thinking:a2",
-    ]);
+    expect(ex.work!.entries).toHaveLength(2);
+    const [turn1, turn2] = ex.work!.entries;
+    expect(turn1).toMatchObject({
+      kind: "turn",
+      key: "a1",
+      headline: "Inspecting files",
+      headlineCoversSteps: false,
+      stepCount: 2,
+      isThinkingOnly: false,
+      durationMs: 900,
+      isActive: false,
+    });
+    if (turn1?.kind === "turn") {
+      expect(turn1.toolRows.map((r) => r.item.id)).toEqual(["t1", "t2"]);
+      expect(turn1.containedIds.has("a1")).toBe(true);
+      expect(turn1.containedIds.has("t1")).toBe(true);
+      expect(turn1.containedIds.has("t2")).toBe(true);
+    }
+    expect(turn2).toMatchObject({
+      kind: "turn",
+      key: "a2:thinking",
+      headline: "Thought",
+      headlineCoversSteps: false,
+      stepCount: 0,
+      isThinkingOnly: true,
+      isActive: false,
+    });
     expect(ex.work!.containedIds.has("a2")).toBe(true);
     expect(ex.work!.containedIds.has("t1")).toBe(true);
     expect(ex.receipt.model).toBe("claude-opus");
@@ -177,9 +198,9 @@ describe("buildCleanExchanges (issue #1487)", () => {
     expect(ex!.postReplyPinnedRows.map((r) => r.item.id)).toEqual(["t-art"]);
     expect(ex!.surfaceReplies).toEqual([{ itemId: "t-bash", replies: ["Bash progress"] }]);
     expect(ex!.finalReply?.item.id).toBe("a-final");
-    expect(ex!.work!.rows.map((r) => (r.kind === "row" ? r.row.item.id : r.item.id))).toEqual([
-      "t-bash",
-      "n-info",
+    expect(ex!.work!.entries.map((e) => `${e.kind}:${e.key}`)).toEqual([
+      "turn:t-bash",
+      "meta:n-info",
     ]);
   });
 
@@ -277,6 +298,261 @@ describe("buildCleanExchanges (issue #1487)", () => {
     expect(ex!.isWorking).toBe(true);
     expect(ex!.finalReply).toBeNull();
     expect(ex!.work!.liveStatus).toBe("Running test suite");
-    expect(ex!.work!.rows.map((r) => (r.kind === "row" ? r.row.item.id : r.item.id))).toEqual(["a1", "t1"]);
+    expect(ex!.work!.entries).toHaveLength(1);
+    expect(ex!.work!.entries[0]).toMatchObject({
+      kind: "turn",
+      key: "a1",
+      headline: "Let me run the tests.",
+      stepCount: 1,
+      isActive: true,
+    });
+  });
+
+  it("groups orphan leading tools after a tail-window cut into one turn keyed by the first tool", () => {
+    const u1 = user("u1", "Big task", 1_000);
+    const a1 = assistant("a1", "Reading files", { timestamp: 1_500 });
+    const t1 = tool("t1", "read", { path: "a.ts" }, { wallTimeMs: 120 });
+    const t2 = tool("t2", "bash", { command: "npm test" }, { wallTimeMs: 450 });
+    const a2 = assistant("a2", "All green.", { timestamp: 5_000 });
+
+    const fullItems: RenderItem[] = [u1, a1, t1, t2, a2];
+    // Tail window drops u1 and a1, leaving leading orphan tools [t1, t2] before a2.
+    const [ex] = buildCleanExchanges({
+      items: fullItems,
+      runs: simpleRuns([t1, t2, a2]),
+      nestedItems: new Map(),
+      exchangeChanges: new Map(),
+      exchangeAnchors: anchorsFor(fullItems),
+      turnActive: false,
+      replyWrites: true,
+      narrationEnabled: false,
+      toolCardFollows: new Set(),
+    });
+
+    expect(ex!.work!.entries).toHaveLength(1);
+    const [turn] = ex!.work!.entries;
+    expect(turn).toMatchObject({
+      kind: "turn",
+      key: "t1",
+      headline: "read a.ts",
+      stepCount: 2,
+      durationMs: 450,
+      isThinkingOnly: false,
+    });
+    if (turn?.kind === "turn") {
+      expect(turn.assistant).toBeUndefined();
+      expect(turn.toolRows.map((r) => r.item.id)).toEqual(["t1", "t2"]);
+    }
+  });
+
+  it("preserves assistant->tool pairing across meta rows and pinned errors, while flushing completed turns before meta", () => {
+    const u1 = user("u1", "Do work");
+    const a1 = assistant("a1", "Step one");
+    const mBetween: RenderItem = { kind: "marker", id: "m-mid", label: "session renamed" };
+    const t1 = tool("t1", "read", { path: "a.ts" });
+    const tErr = tool("t-err", "bash", { command: "false" }, { status: "error" });
+    const t2 = tool("t2", "edit", { path: "a.ts" });
+    const nAfter: RenderItem = { kind: "notice", id: "n-after", text: "Tools updated", level: "info" };
+    const t3 = tool("t3", "bash", { command: "npm test" });
+    const aFinal = assistant("a-final", "Done.");
+
+    const items: RenderItem[] = [u1, a1, mBetween, t1, tErr, t2, nAfter, t3, aFinal];
+    const [ex] = buildCleanExchanges({
+      items,
+      runs: simpleRuns(items),
+      nestedItems: new Map(),
+      exchangeChanges: new Map(),
+      exchangeAnchors: anchorsFor(items),
+      turnActive: false,
+      replyWrites: true,
+      narrationEnabled: false,
+      toolCardFollows: new Set(),
+    });
+
+    expect(ex!.pinnedRows.map((r) => r.item.id)).toEqual(["t-err"]);
+    expect(ex!.work!.entries.map((e) => `${e.kind}:${e.key}`)).toEqual([
+      "meta:m-mid",
+      "turn:a1",
+      "meta:n-after",
+      "turn:t3",
+    ]);
+    const turn1 = ex!.work!.entries[1];
+    expect(turn1?.kind).toBe("turn");
+    if (turn1?.kind === "turn") {
+      expect(turn1.toolRows.map((r) => r.item.id)).toEqual(["t1", "t2"]);
+      expect(turn1.stepCount).toBe(2);
+    }
+  });
+
+  it("derives turn headlines by priority (prose > tool/group > thinking heading > fallback) and combines duration", () => {
+    const u1 = user("u1", "Analyze");
+    const aProse = assistant("a-prose", "## **Inspecting `src/app.ts`**\nMore detail", {
+      narration: "",
+      durationMs: 1_000,
+    });
+    const tProse = tool("t-prose", "read", { path: "src/app.ts" }, { wallTimeMs: 300 });
+
+    const aNarration = assistant("a-narr", "fallback text", {
+      narration: "- Checking **build** and **lint**",
+      durationMs: 500,
+    });
+    const tNarr = tool("t-narr", "bash", { command: "npm run lint" }, { wallTimeMs: 700 });
+
+    const aGroup = assistant("a-group", "", { durationMs: 400 });
+    const r1 = tool("r1", "read", { path: "a.ts" }, { wallTimeMs: 100 });
+    const r2 = tool("r2", "read", { path: "b.ts" }, { wallTimeMs: 250 });
+
+    const aMixed = assistant("a-mixed", "");
+    const r3 = tool("r3", "read", { path: "c.ts" });
+    const r4 = tool("r4", "read", { path: "d.ts" });
+    const tExtra = tool("t-extra", "edit", { path: "d.ts" });
+
+    const aToolIntent = assistant("a-intent", "");
+    const tIntent = tool("t-intent", "bash", { i: "Running unit tests" }, { toolIntentLabel: "Running tests" });
+
+    const aThinkHeading = assistant("a-think-h", "", {
+      thinking: "\n### Planning the migration\nDetailed reasoning here.",
+    });
+    const aThinkBold = assistant("a-think-b", "", {
+      thinking: "**Checking invariants**\nBody text.",
+    });
+    const aThinkPlain = assistant("a-think-p", "", {
+      thinking: "Private raw reasoning line that must not leak into level 1.",
+    });
+    const aFinal = assistant("a-final", "Complete.");
+
+    const items: RenderItem[] = [
+      u1,
+      aProse,
+      tProse,
+      aNarration,
+      tNarr,
+      aGroup,
+      r1,
+      r2,
+      aMixed,
+      r3,
+      r4,
+      tExtra,
+      aToolIntent,
+      tIntent,
+      aThinkHeading,
+      aThinkBold,
+      aThinkPlain,
+      aFinal,
+    ];
+    const runs: TranscriptRun[] = [
+      { key: "u1", speaker: "user", rows: [{ item: u1, count: 1 }] },
+      { key: "a-prose", speaker: "assistant", rows: [{ item: aProse, count: 1 }] },
+      { key: "t-prose", speaker: "tool", rows: [{ item: tProse, count: 1 }] },
+      { key: "a-narr", speaker: "assistant", rows: [{ item: aNarration, count: 1 }] },
+      { key: "t-narr", speaker: "tool", rows: [{ item: tNarr, count: 1 }] },
+      { key: "a-group", speaker: "assistant", rows: [{ item: aGroup, count: 1 }] },
+      { key: "r1", speaker: "tool", rows: [{ item: r1, count: 1, group: [r1, r2] }] },
+      { key: "a-mixed", speaker: "assistant", rows: [{ item: aMixed, count: 1 }] },
+      {
+        key: "r3",
+        speaker: "tool",
+        rows: [
+          { item: r3, count: 1, group: [r3, r4] },
+          { item: tExtra, count: 1 },
+        ],
+      },
+      { key: "a-intent", speaker: "assistant", rows: [{ item: aToolIntent, count: 1 }] },
+      { key: "t-intent", speaker: "tool", rows: [{ item: tIntent, count: 1 }] },
+      { key: "a-think-h", speaker: "assistant", rows: [{ item: aThinkHeading, count: 1 }] },
+      { key: "a-think-b", speaker: "assistant", rows: [{ item: aThinkBold, count: 1 }] },
+      { key: "a-think-p", speaker: "assistant", rows: [{ item: aThinkPlain, count: 1 }] },
+      { key: "a-final", speaker: "assistant", rows: [{ item: aFinal, count: 1 }] },
+    ];
+
+    const [ex] = buildCleanExchanges({
+      items,
+      runs,
+      nestedItems: new Map(),
+      exchangeChanges: new Map(),
+      exchangeAnchors: anchorsFor(items),
+      turnActive: false,
+      replyWrites: true,
+      narrationEnabled: true,
+      toolCardFollows: new Set(),
+    });
+
+    const turns = ex!.work!.entries.filter((e) => e.kind === "turn");
+    expect(
+      turns.map((t) => ({
+        key: t.key,
+        headline: t.headline,
+        headlineCoversSteps: t.headlineCoversSteps,
+        stepCount: t.stepCount,
+        durationMs: t.durationMs,
+        isThinkingOnly: t.isThinkingOnly,
+      })),
+    ).toEqual([
+      {
+        key: "a-prose",
+        headline: "Inspecting src/app.ts",
+        headlineCoversSteps: false,
+        stepCount: 1,
+        durationMs: 1_300,
+        isThinkingOnly: false,
+      },
+      {
+        key: "a-narr",
+        headline: "Checking **build** and **lint**",
+        headlineCoversSteps: false,
+        stepCount: 1,
+        durationMs: 1_200,
+        isThinkingOnly: false,
+      },
+      {
+        key: "a-group",
+        headline: "2 files read",
+        headlineCoversSteps: true,
+        stepCount: 2,
+        durationMs: 650,
+        isThinkingOnly: false,
+      },
+      {
+        key: "a-mixed",
+        headline: "2 files read",
+        headlineCoversSteps: false,
+        stepCount: 3,
+        durationMs: undefined,
+        isThinkingOnly: false,
+      },
+      {
+        key: "a-intent",
+        headline: "Running tests",
+        headlineCoversSteps: false,
+        stepCount: 1,
+        durationMs: undefined,
+        isThinkingOnly: false,
+      },
+      {
+        key: "a-think-h",
+        headline: "Planning the migration",
+        headlineCoversSteps: false,
+        stepCount: 0,
+        durationMs: undefined,
+        isThinkingOnly: true,
+      },
+      {
+        key: "a-think-b",
+        headline: "Checking invariants",
+        headlineCoversSteps: false,
+        stepCount: 0,
+        durationMs: undefined,
+        isThinkingOnly: true,
+      },
+      {
+        key: "a-think-p",
+        headline: "Thought",
+        headlineCoversSteps: false,
+        stepCount: 0,
+        durationMs: undefined,
+        isThinkingOnly: true,
+      },
+    ]);
   });
 });

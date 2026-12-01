@@ -2,15 +2,14 @@ import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
 import { cn } from "../lib/cn";
 import { strField } from "../lib/fields";
 import {
+  argSummary,
+  formatToolGroupSummary,
   pathFromArgs,
   toolGroupCategory,
-  toolGroupCounts,
-  type ToolGroupCategory,
 } from "../lib/tool-groups";
 import type { ToolItem } from "../lib/transcript";
 import { useStore } from "../store";
 import {
-  argSummary,
   CheckGlyph,
   glyphFor,
   PathChip,
@@ -31,13 +30,6 @@ interface ToolGroupCardProps {
   /** The find jump counter, passed only alongside findActiveId; a new value is a new jump. */
   findNonce?: number;
 }
-
-const SUMMARY_FORMAT: Record<ToolGroupCategory, { one: string; many: (count: number) => string }> = {
-  read: { one: "1 file read", many: (count) => `${count} files read` },
-  search: { one: "1 search", many: (count) => `${count} searches` },
-  web: { one: "1 web search", many: (count) => `${count} web searches` },
-  vault: { one: "1 vault lookup", many: (count) => `${count} vault lookups` },
-};
 
 /**
  * `buildRuns` builds a new member array every render while `reduceEvent` keeps
@@ -89,12 +81,7 @@ export const ToolGroupCard = memo(function ToolGroupCard({
     }
   }
 
-  const counts = useMemo(() => toolGroupCounts(items), [items]);
-  const summary = counts
-    .map(({ category, count }) =>
-      count === 1 ? SUMMARY_FORMAT[category].one : SUMMARY_FORMAT[category].many(count),
-    )
-    .join(" · ");
+  const summary = useMemo(() => formatToolGroupSummary(items), [items]);
   const running = items.some((item) => item.status === "running");
 
   return (

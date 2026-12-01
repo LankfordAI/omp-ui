@@ -24,7 +24,8 @@ import { useTranscriptStyle } from "../lib/transcript-style";
 import {
   buildCleanExchanges,
   type CleanExchangeReceipt,
-  type CleanWorkRow,
+  type CleanWorkMeta,
+  type CleanWorkTurn,
   type NestedToolNode,
   type TranscriptRowEntry,
   type TranscriptRun,
@@ -1689,6 +1690,7 @@ const TranscriptRow = memo(function TranscriptRow({
   suppressThinking = false,
   exchangeReceipt,
   suppressToolReplies = false,
+  toolDefaultOpen,
 }: {
   item: RenderItem;
   count: number;
@@ -1721,6 +1723,8 @@ const TranscriptRow = memo(function TranscriptRow({
   exchangeReceipt?: CleanExchangeReceipt;
   /** Bash `> out://` replies already hoisted to the visible surface in Clean mode. */
   suppressToolReplies?: boolean;
+  /** Explicit initial open state forwarded to ToolCard (Clean-mode turn drilldown). */
+  toolDefaultOpen?: boolean;
 }) {
   // Children nest inside the generic card's body (collapse follows the parent,
   // issue #1274); the shapes without a collapsible body — reply prose, the
@@ -1767,6 +1771,7 @@ const TranscriptRow = memo(function TranscriptRow({
             <ToolCard
               item={item}
               tabId={tabId}
+              defaultOpen={toolDefaultOpen}
               nestedBody={
                 !genericCard || nestedItems === undefined ? undefined : (
                   <NestedToolSection nodes={nestedItems} tabId={tabId} />
@@ -2431,7 +2436,7 @@ export function TranscriptView({
   const renderCleanRow = (
     row: Row,
     index: number,
-    options?: { cleanUser?: boolean; suppressToolReplies?: boolean },
+    options?: { cleanUser?: boolean; suppressToolReplies?: boolean; toolDefaultOpen?: boolean },
   ) => {
     const { item, count, group, toolCommandAdded, toolCommandRemoved } = row;
     if (group !== undefined) {
@@ -2471,27 +2476,127 @@ export function TranscriptView({
             toolCommandRemoved={toolCommandRemoved}
             clean={options?.cleanUser === true}
             suppressToolReplies={options?.suppressToolReplies === true}
+            toolDefaultOpen={options?.toolDefaultOpen}
           />
         </ErrorBoundary>
       </div>
     );
   };
 
-  const renderCleanWorkEntry = (entry: CleanWorkRow, index: number) => {
-    if (entry.kind === "thinking") {
-      const live = entry.item.streaming && entry.item.text === "";
+  const renderCleanMetaRow = (entry: CleanWorkMeta, index: number) =>
+    renderCleanRow(entry.row, index, { suppressToolReplies: true });
+
+  const renderCleanWorkTurn = (turn: CleanWorkTurn) => {
+    if (turn.foldedThinking !== undefined) {
+      const { item, text } = turn.foldedThinking;
+      const live = item.streaming && item.text === "";
       return (
         <div
-          key={`${entry.item.id}:thinking`}
-          data-thinking-item-id={entry.item.id}
+          key={`${item.id}:thinking`}
+          data-thinking-item-id={item.id}
           className="rounded-md border border-line-soft bg-sunken px-2.5 py-1.5"
         >
-          <Label className={live ? "thinking-sheen" : undefined}>thinking</Label>
-          <ThinkingPane text={entry.text} live={live} />
+          <ThinkingPane text={text} live={live} />
         </div>
       );
     }
-    return renderCleanRow(entry.row, index, { suppressToolReplies: true });
+
+    if (turn.assistant !== undefined && turn.isThinkingOnly) {
+      const assistant = turn.assistant;
+      const shownThinking = narrationEnabled
+        ? assistant.thinking
+        : [assistant.thinking, assistant.narration].filter(Boolean).join("\n");
+      const live = assistant.streaming && assistant.text === "";
+      return (
+        <div
+          key={assistant.id}
+          data-item-id={assistant.id}
+          className={cn("flex flex-col gap-1.5", findClassById?.get(assistant.id))}
+        >
+          {shownThinking !== "" && (
+            <div className="rounded-md border border-line-soft bg-sunken px-2.5 py-1.5">
+              <ThinkingPane text={shownThinking} live={live} />
+            </div>
+          )}
+          {assistant.usage !== undefined && (
+            <UsageStrip item={assistant} toolCallFollows={false} />
+          )}
+        </div>
+      );
+    }
+
+    const assistant = turn.assistant;
+    const shownThinking =
+      assistant !== undefined
+        ? narrationEnabled
+          ? assistant.thinking
+          : [assistant.thinking, assistant.narration].filter(Boolean).join("\n")
+        : "";
+    const shownNarration = assistant !== undefined && narrationEnabled ? assistant.narration : "";
+    const shownText = assistant?.text ?? "";
+    const hasAssistantContent = shownThinking !== "" || shownNarration !== "" || shownText !== "";
+    const live = assistant !== undefined && assistant.streaming && assistant.text === "";
+
+    const targetMatches = (id: string): boolean => {
+      if (find?.activeId === id || reveal?.id === id) return true;
+      if (find?.activeId !== undefined && nesting.hostByChildId.get(find.activeId) === id) {
+        return true;
+      }
+      if (reveal?.id !== undefined && nesting.hostByChildId.get(reveal.id) === id) {
+        return true;
+      }
+      return false;
+    };
+
+    const isAssistantTarget = assistant !== undefined && targetMatches(assistant.id);
+
+    return (
+      <>
+        {assistant !== undefined && hasAssistantContent && (
+          <div
+            data-item-id={assistant.id}
+            className={cn("flex flex-col gap-1.5", findClassById?.get(assistant.id))}
+          >
+            {shownThinking !== "" && (
+              <Disclosure
+                autoOpen={live || isAssistantTarget}
+                chevronClassName="text-think-warm"
+                className="rounded-md border border-line-soft bg-sunken px-2 py-1"
+                summary={<Label className={live ? "thinking-sheen" : undefined}>thinking</Label>}
+              >
+                <ThinkingPane text={shownThinking} live={live} />
+              </Disclosure>
+            )}
+            {shownNarration !== "" && (
+              <Markdown
+                text={shownNarration}
+                className="text-ink"
+                streaming={assistant.streaming && assistant.text === ""}
+              />
+            )}
+            {shownText !== "" && (
+              <Markdown text={shownText} className="text-ink" streaming={assistant.streaming} />
+            )}
+          </div>
+        )}
+        {turn.toolRows.map((row, i) => {
+          const isSingleUngrouped = turn.toolRows.length === 1 && row.group === undefined;
+          const isRowTarget = targetMatches(row.item.id);
+          return renderCleanRow(row, i, {
+            suppressToolReplies: true,
+            toolDefaultOpen: isSingleUngrouped || isRowTarget,
+          });
+        })}
+        {assistant?.usage !== undefined && (
+          <div
+            data-item-id={!hasAssistantContent ? assistant.id : undefined}
+            className={!hasAssistantContent ? findClassById?.get(assistant.id) : undefined}
+          >
+            <UsageStrip item={assistant} toolCallFollows={turn.toolRows.length > 0} />
+          </div>
+        )}
+      </>
+    );
   };
 
   return (
@@ -2598,7 +2703,8 @@ export function TranscriptView({
                     revealSeq={reveal?.seq}
                     hostByChildId={nesting.hostByChildId}
                     findClassById={findClassById}
-                    renderWorkRow={renderCleanWorkEntry}
+                    renderTurnBody={renderCleanWorkTurn}
+                    renderMetaRow={renderCleanMetaRow}
                   />
                 )}
                 {exchange.pinnedRows.length > 0 && (
