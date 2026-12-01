@@ -646,4 +646,52 @@ describe("SwarmStage", () => {
     expect(container.querySelector('[data-constellation-handle="coordinator"]')).not.toBeNull();
     expect(container.textContent).toContain("No board posts");
   });
+
+  it("double-clicking a pinned Constellation node snaps it back without opening SwarmMemberDrawer", () => {
+    vi.useFakeTimers();
+    try {
+      setSwarmStageView("constellation");
+      const { container } = seedStage();
+      const parserNode = container.querySelector(
+        '[data-constellation-handle="parser"]',
+      ) as SVGGElement;
+      const initialTransform = parserNode.getAttribute("transform");
+
+      // Drag > 4px to pin the node
+      act(() => {
+        parserNode.dispatchEvent(
+          new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 100, clientY: 100 }),
+        );
+        parserNode.dispatchEvent(
+          new MouseEvent("pointermove", { bubbles: true, button: 0, clientX: 160, clientY: 140 }),
+        );
+        parserNode.dispatchEvent(
+          new MouseEvent("pointerup", { bubbles: true, button: 0, clientX: 160, clientY: 140 }),
+        );
+      });
+      act(() => {
+        vi.advanceTimersByTime(10);
+      });
+
+      expect(parserNode.getAttribute("transform")).not.toBe(initialTransform);
+      expect(
+        [...container.querySelectorAll("button")].some((b) => b.textContent === "Reset layout"),
+      ).toBe(true);
+
+      // Pure double-click sequence: click(detail=1), click(detail=2), dblclick
+      act(() => {
+        parserNode.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+        parserNode.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+        parserNode.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 }));
+      });
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+
+      expect(parserNode.getAttribute("transform")).toBe(initialTransform);
+      expect(container.querySelector('aside[aria-label="Member details for @parser"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -567,6 +567,7 @@ export function SwarmStageConstellation({
   const dragRef = useRef<DragState | null>(null);
   const dragRafRef = useRef<number | null>(null);
   const suppressClickRef = useRef(false);
+  const pendingOpenTimerRef = useRef<number | null>(null);
 
   const flushDragFrame = useCallback(() => {
     dragRafRef.current = null;
@@ -624,6 +625,9 @@ export function SwarmStageConstellation({
       if (dragRafRef.current !== null) {
         cancelAnimationFrame(dragRafRef.current);
       }
+      if (pendingOpenTimerRef.current !== null) {
+        window.clearTimeout(pendingOpenTimerRef.current);
+      }
     };
   }, []);
 
@@ -633,6 +637,10 @@ export function SwarmStageConstellation({
       const pos = positions.get(node.key);
       if (!pos) return;
       e.stopPropagation();
+      if (pendingOpenTimerRef.current !== null) {
+        window.clearTimeout(pendingOpenTimerRef.current);
+        pendingOpenTimerRef.current = null;
+      }
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
       } catch {
@@ -717,6 +725,10 @@ export function SwarmStageConstellation({
   const handleNodeDoubleClick = useCallback(
     (node: ConstellationNode, e: React.MouseEvent<SVGGElement>) => {
       e.stopPropagation();
+      if (pendingOpenTimerRef.current !== null) {
+        window.clearTimeout(pendingOpenTimerRef.current);
+        pendingOpenTimerRef.current = null;
+      }
       if (!pinnedPositions.has(node.key)) return;
       setPinState((cur) => {
         const next = new Map(cur.swarmId === meta.swarmId ? cur.pins : undefined);
@@ -1128,6 +1140,23 @@ export function SwarmStageConstellation({
                       e.stopPropagation();
                       if (suppressClickRef.current) {
                         suppressClickRef.current = false;
+                        return;
+                      }
+                      if (e.detail >= 2) {
+                        if (pendingOpenTimerRef.current !== null) {
+                          window.clearTimeout(pendingOpenTimerRef.current);
+                          pendingOpenTimerRef.current = null;
+                        }
+                        return;
+                      }
+                      if (isPinned) {
+                        if (pendingOpenTimerRef.current !== null) {
+                          window.clearTimeout(pendingOpenTimerRef.current);
+                        }
+                        pendingOpenTimerRef.current = window.setTimeout(() => {
+                          pendingOpenTimerRef.current = null;
+                          onOpenMember(member.memberId);
+                        }, 220);
                         return;
                       }
                       onOpenMember(member.memberId);
