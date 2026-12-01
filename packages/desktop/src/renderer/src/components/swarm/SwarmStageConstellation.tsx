@@ -880,7 +880,7 @@ export function SwarmStageConstellation({
             width={canvasSize.width}
             height={canvasSize.height}
             viewBox={`0 0 ${canvasSize.width} ${canvasSize.height}`}
-            role="img"
+            role="group"
             aria-label="Swarm communication constellation"
             onClick={() => {
               if (lockedEdgeKey !== null) setLockedEdgeKey(null);
