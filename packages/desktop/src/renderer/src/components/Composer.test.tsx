@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import type { BranchList, RemoteInstanceSummary, ServiceTier } from "@omp-ui/core/types";
+import type { BranchList, CheckoutReservationResult, RemoteInstanceSummary, ServiceTier } from "@omp-ui/core/types";
 import type { CapabilitySnapshot } from "@omp-ui/core/capabilities";
 import { MAGIC_KEYWORDS, type MagicKeyword } from "@omp-ui/core/magic-keywords";
 import { backendState, remoteInstance, remoteOwnedState, rpcTabState } from "../test/fixtures";
@@ -89,6 +89,7 @@ const backendMock = {
   setProjectDefaultAdvisorModel: vi.fn(async () => {}),
   setSessionAdvisor: vi.fn(async () => {}),
   convertToWorktree: vi.fn(async () => {}),
+  reserveCheckout: vi.fn(async (): Promise<CheckoutReservationResult> => ({ status: "claimed" })),
   pullBranch: vi.fn(async () => {}),
   rpcSend: vi.fn(),
   transcribeAudio: vi.fn(async () => ({ text: "dictated words" })),
@@ -3318,6 +3319,137 @@ describe("worktree conversion through the branch chip (issue #227)", () => {
     expect(backendMock.convertToWorktree).not.toHaveBeenCalled();
   });
 
+});
+
+describe("workspacePolicy defaults (issue #1460)", () => {
+  const gitBranches = {
+    repoRoot: "/p", current: "main", branches: ["main", "feature/x"], defaultBranch: "main",
+    upstreamRef: null, upstreamRemote: null, hasUpstream: false, ahead: 0, behind: 0,
+    mergeInProgress: false, upstreamFetchedAt: null, upstreamRefreshError: null, defaultRemote: "origin",
+  };
+
+  const chipTrigger = (): HTMLButtonElement =>
+    document.body.querySelector<HTMLButtonElement>('button[data-pill-segment="branch"]')!;
+  const buttonByText = (text: string): HTMLButtonElement =>
+    [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === text)!;
+  const flush = async (): Promise<void> => { await act(async () => {}); };
+
+  function setupPolicy(opts: {
+    workspacePolicy: "auto" | "worktree" | "checkout";
+    agentMode?: "build" | "plan";
+    occupied?: boolean;
+  }): void {
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    });
+    seed("ready");
+    backendMock.listBranches.mockResolvedValue(gitBranches);
+    const baseSession = state.projects[0]!.sessions[0]!;
+    const sessions = [
+      { ...baseSession, agentMode: opts.agentMode ?? ("build" as const) },
+      ...(opts.occupied
+        ? [{
+            ...baseSession,
+            tabId: "tab-other",
+            sessionId: "s-other",
+            lineageDir: "lineage-other",
+            title: "Other Build",
+            cachedTitle: "Other Build",
+            agentMode: "build" as const,
+            live: "live" as const,
+          }]
+        : []),
+    ];
+    useStore.setState({
+      branches: { "/p": gitBranches },
+      state: {
+        ...state,
+        workspacePolicy: opts.workspacePolicy,
+        projects: [{ ...state.projects[0]!, sessions }],
+      },
+    });
+    const host = document.createElement("div"); host.dataset.tabId = TAB; document.body.append(host); root = createRoot(host);
+    act(() => root!.render(<Composer tabId={TAB} active unprompted />));
+  }
+
+  it("auto + Build mode + free checkout stays on shared checkout and reserves without converting", async () => {
+    setupPolicy({ workspacePolicy: "auto" });
+    await flush();
+    expect(chipTrigger().textContent).not.toContain("worktree");
+    typeDraft("hello");
+    await act(async () => buttonByText("Send").click());
+    await flush();
+    expect(backendMock.reserveCheckout).toHaveBeenCalledTimes(1);
+    expect(backendMock.reserveCheckout).toHaveBeenCalledWith(TAB);
+    expect(backendMock.convertToWorktree).not.toHaveBeenCalled();
+    expect(sendPrompt).toHaveBeenCalledWith(TAB, "hello", "prompt", [], [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
+  });
+
+  it("auto + Build mode + occupied checkout pre-arms a worktree and converts on first prompt", async () => {
+    setupPolicy({ workspacePolicy: "auto", occupied: true });
+    await flush();
+    expect(chipTrigger().textContent).toContain("worktree");
+    typeDraft("hello");
+    await act(async () => buttonByText("Send").click());
+    await flush();
+    expect(backendMock.convertToWorktree).toHaveBeenCalledTimes(1);
+    expect(backendMock.convertToWorktree).toHaveBeenCalledWith(TAB, expect.stringMatching(/^p\/main\/[0-9a-f]{8}$/), "main", null);
+    expect(sendPrompt).toHaveBeenCalledWith(TAB, "hello", "prompt", [], [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
+  });
+
+  it("auto + Build mode + host reservation conflict converts to a worktree on first prompt", async () => {
+    setupPolicy({ workspacePolicy: "auto" });
+    await flush();
+    expect(chipTrigger().textContent).not.toContain("worktree");
+    backendMock.reserveCheckout.mockResolvedValueOnce({
+      status: "occupied",
+      occupantTabId: "tab-other",
+      occupantTitle: "Other",
+    });
+    typeDraft("hello");
+    await act(async () => buttonByText("Send").click());
+    await flush();
+    expect(backendMock.reserveCheckout).toHaveBeenCalledWith(TAB);
+    expect(backendMock.convertToWorktree).toHaveBeenCalledTimes(1);
+    expect(backendMock.convertToWorktree).toHaveBeenCalledWith(TAB, expect.stringMatching(/^p\/main\/[0-9a-f]{8}$/), "main", null);
+    expect(sendPrompt).toHaveBeenCalledWith(TAB, "hello", "prompt", [], [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
+  });
+
+  it("worktree + Build mode + free checkout pre-arms a worktree and converts on first prompt", async () => {
+    setupPolicy({ workspacePolicy: "worktree" });
+    await flush();
+    expect(chipTrigger().textContent).toContain("worktree");
+    typeDraft("hello");
+    await act(async () => buttonByText("Send").click());
+    await flush();
+    expect(backendMock.convertToWorktree).toHaveBeenCalledTimes(1);
+    expect(sendPrompt).toHaveBeenCalledWith(TAB, "hello", "prompt", [], [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
+  });
+
+  it("checkout + Build mode + occupied checkout stays on shared checkout without reserving or converting", async () => {
+    setupPolicy({ workspacePolicy: "checkout", occupied: true });
+    await flush();
+    expect(chipTrigger().textContent).not.toContain("worktree");
+    typeDraft("hello");
+    await act(async () => buttonByText("Send").click());
+    await flush();
+    expect(backendMock.reserveCheckout).not.toHaveBeenCalled();
+    expect(backendMock.convertToWorktree).not.toHaveBeenCalled();
+    expect(sendPrompt).toHaveBeenCalledWith(TAB, "hello", "prompt", [], [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
+  });
+
+  it("auto + Plan mode + occupied checkout stays on shared checkout without reserving or converting", async () => {
+    setupPolicy({ workspacePolicy: "auto", agentMode: "plan", occupied: true });
+    await flush();
+    expect(chipTrigger().textContent).not.toContain("worktree");
+    typeDraft("hello");
+    await act(async () => buttonByText("Send").click());
+    await flush();
+    expect(backendMock.reserveCheckout).not.toHaveBeenCalled();
+    expect(backendMock.convertToWorktree).not.toHaveBeenCalled();
+    expect(sendPrompt).toHaveBeenCalledWith(TAB, "hello", "prompt", [], [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
+  });
 });
 
 describe("Composer answers pending questions (desktop, issue #421)", () => {

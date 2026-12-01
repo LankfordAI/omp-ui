@@ -489,21 +489,16 @@ export function PlanReview({
   // session is on the shared project checkout in a git repo.
   useEffect(() => {
     if (review == null || contextTouched || sourceWorktree !== null || !branch.isRepo) return;
-    const onDefault =
-      branchInfo !== undefined &&
-      branchInfo.current !== null &&
-      branchInfo.defaultBranch !== null &&
-      branchInfo.current === branchInfo.defaultBranch;
     const shouldUseWorktree =
       workspacePolicy === "worktree" ||
-      (workspacePolicy === "auto" && (checkoutBusy || onDefault));
+      (workspacePolicy === "auto" && checkoutBusy);
     if (shouldUseWorktree) {
       setContext("worktree");
       setWorktreeSel((prev) => prev ?? buildInitialWorktreeSel());
     } else {
       setContext("existing");
     }
-  }, [review, contextTouched, sourceWorktree, branch.isRepo, workspacePolicy, checkoutBusy, branchInfo, buildInitialWorktreeSel]);
+  }, [review, contextTouched, sourceWorktree, branch.isRepo, workspacePolicy, checkoutBusy, buildInitialWorktreeSel]);
 
   useEffect(() => {
     if (suggestion === null) return;

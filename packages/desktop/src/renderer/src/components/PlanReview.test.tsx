@@ -1189,9 +1189,21 @@ describe("PlanReview worktree execution context (issue #313)", () => {
     }
   });
 
-  it("defaults PlanReview context to worktree under auto policy when on defaultBranch or when checkout is occupied", async () => {
+  it("defaults PlanReview context to existing under auto policy on a free checkout, and to worktree when occupied or under worktree policy", async () => {
+    // Free checkout on defaultBranch under auto keeps "existing".
     useStore.setState({
       state: stateWithSessions({ [TAB]: "Planning session" }, {}, "auto"),
+      branches: { "/p": { ...branches, current: "main", defaultBranch: "main" } },
+    });
+    render();
+    await act(async () => {});
+    expect(document.body.querySelector("#plan-worktree-branch")).toBeNull();
+    expect(buttonByText("Execute in this session")).toBeDefined();
+
+    // Occupied checkout under auto defaults to "worktree".
+    act(() => root!.unmount());
+    useStore.setState({
+      state: stateWithSessions({ [TAB]: "Planning session", "tab-other": "Other Build" }, {}, "auto"),
       branches: { "/p": { ...branches, current: "main", defaultBranch: "main" } },
     });
     render();
@@ -1199,11 +1211,22 @@ describe("PlanReview worktree execution context (issue #313)", () => {
     expect(document.body.querySelector("#plan-worktree-branch")).not.toBeNull();
     expect(buttonByText("Execute in worktree session")).toBeDefined();
 
-    // On a non-default feature branch with no occupant, auto keeps "existing".
+    // Explicit worktree policy on a free checkout defaults to "worktree".
     act(() => root!.unmount());
     useStore.setState({
-      state: stateWithSessions({ [TAB]: "Planning session" }, {}, "auto"),
-      branches: { "/p": { ...branches, current: "feature/y", defaultBranch: "main" } },
+      state: stateWithSessions({ [TAB]: "Planning session" }, {}, "worktree"),
+      branches: { "/p": { ...branches, current: "main", defaultBranch: "main" } },
+    });
+    render();
+    await act(async () => {});
+    expect(document.body.querySelector("#plan-worktree-branch")).not.toBeNull();
+    expect(buttonByText("Execute in worktree session")).toBeDefined();
+
+    // Explicit checkout policy keeps "existing" even when checkout is occupied.
+    act(() => root!.unmount());
+    useStore.setState({
+      state: stateWithSessions({ [TAB]: "Planning session", "tab-other": "Other Build" }, {}, "checkout"),
+      branches: { "/p": { ...branches, current: "main", defaultBranch: "main" } },
     });
     render();
     await act(async () => {});
