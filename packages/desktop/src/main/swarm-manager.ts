@@ -205,6 +205,9 @@ export class SwarmManager implements FrameObserver {
       this.swarms.set(swarmId, runtime);
       for (const m of meta.members) {
         this.tabToSwarm.set(m.tabId, { swarmId, memberId: m.memberId });
+        if (typeof m.spendUsd === "number" && Number.isFinite(m.spendUsd) && m.spendUsd > 0) {
+          this.getMemberRuntime(m.memberId).spendUsd = m.spendUsd;
+        }
       }
     }
   }
@@ -1198,9 +1201,11 @@ export class SwarmManager implements FrameObserver {
     if (!ref) throw new Error("No swarm for this session.");
     const runtime = this.swarms.get(ref.swarmId);
     if (!runtime) throw new Error("Swarm not found.");
-    const member = runtime.meta.members.find((m) => m.memberId === memberId);
-    if (!member) throw new Error("Swarm member not found.");
-    return this.setMemberModelInternal(runtime, member, model, thinkingLevel);
+    return this.serializeSwarmOp(runtime, () => {
+      const member = runtime.meta.members.find((m) => m.memberId === memberId);
+      if (!member) throw new Error("Swarm member not found.");
+      return this.setMemberModelInternal(runtime, member, model, thinkingLevel);
+    });
   }
 
   async removeMemberFromUi(
@@ -1212,9 +1217,11 @@ export class SwarmManager implements FrameObserver {
     if (!ref) throw new Error("No swarm for this session.");
     const runtime = this.swarms.get(ref.swarmId);
     if (!runtime) throw new Error("Swarm not found.");
-    const member = runtime.meta.members.find((m) => m.memberId === memberId);
-    if (!member) throw new Error("Swarm member not found.");
-    return this.removeMemberInternal(runtime, member, { forceKeepWorktree });
+    return this.serializeSwarmOp(runtime, () => {
+      const member = runtime.meta.members.find((m) => m.memberId === memberId);
+      if (!member) throw new Error("Swarm member not found.");
+      return this.removeMemberInternal(runtime, member, { forceKeepWorktree });
+    });
   }
 
   async messageMemberFromUi(tabId: string, memberId: string, rawText: string): Promise<void> {
@@ -1272,8 +1279,10 @@ export class SwarmManager implements FrameObserver {
     if (!ref) throw new Error("No swarm for this session.");
     const runtime = this.swarms.get(ref.swarmId);
     if (!runtime) throw new Error("Swarm not found.");
-    await this.closeSwarmInternal(runtime, "Swarm stopped by user.", true);
-    return this.buildSummary(runtime.meta);
+    return this.serializeSwarmOp(runtime, async () => {
+      await this.closeSwarmInternal(runtime, "Swarm stopped by user.", true);
+      return this.buildSummary(runtime.meta);
+    });
   }
 
   async onCoordinatorDeletedOrArchived(tabId: string): Promise<void> {
@@ -1283,7 +1292,9 @@ export class SwarmManager implements FrameObserver {
     if (!runtime) return;
     if (runtime.meta.coordinatorTabId !== tabId) return;
     // Close swarm, fence wakes, settle live workers, preserve any unlanded worktrees.
-    await this.closeSwarmInternal(runtime, "Coordinator session deleted or archived.", true);
+    await this.serializeSwarmOp(runtime, () =>
+      this.closeSwarmInternal(runtime, "Coordinator session deleted or archived.", true),
+    );
   }
 
   // ── Board Append & Coalesced Mention Routing ──────────────────────────────
@@ -1663,15 +1674,20 @@ export class SwarmManager implements FrameObserver {
     if (!ref) return;
     const runtime = this.swarms.get(ref.swarmId);
     if (!runtime || runtime.meta.status === "closed") return;
+    const member = runtime.meta.members.find((m) => m.memberId === ref.memberId);
+    if (!member) return;
     const rt = this.getMemberRuntime(ref.memberId);
-    if (rt.spendUsd === totalCostUsd) return;
-    rt.spendUsd = Math.max(0, totalCostUsd);
+    const nextMemberSpend = Math.max(member.spendUsd ?? 0, rt.spendUsd, Math.max(0, totalCostUsd));
+    if (rt.spendUsd === nextMemberSpend && member.spendUsd === nextMemberSpend) return;
+    rt.spendUsd = nextMemberSpend;
+    member.spendUsd = nextMemberSpend;
 
     let sum = 0;
     for (const m of runtime.meta.members) {
-      sum += this.memberRuntime.get(m.memberId)?.spendUsd ?? 0;
+      sum += Math.max(m.spendUsd ?? 0, this.memberRuntime.get(m.memberId)?.spendUsd ?? 0);
     }
-    runtime.meta.totalSpendUsd = Math.round(sum * 10_000) / 10_000;
+    const rounded = Math.round(sum * 10_000) / 10_000;
+    runtime.meta.totalSpendUsd = Math.max(runtime.meta.totalSpendUsd, rounded);
     this.store.writeMeta(runtime.meta);
 
     const spendCheck = checkSwarmSpendCap(runtime.meta);

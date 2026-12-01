@@ -165,6 +165,7 @@ function createHarness(opts: {
 
   return {
     mgr,
+    registryFile,
     sessions,
     liveTabs,
     runningTabs,
@@ -584,5 +585,55 @@ describe("SwarmManager", () => {
     // Retired worker still cannot host a swarm
     h.liveTabs.add(worker.tabId);
     await expect(h.mgr.start(worker.tabId, "Unauthorized swarm")).rejects.toThrow(/already belongs to a swarm/);
+  });
+
+  it("persists per-member spend across restarts and enforces spendCapUsd without dropping other members", async () => {
+    const h = createHarness();
+    await h.mgr.start("tab-coord", "Spend persistence test", { spendCapUsd: 2.0 });
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-sp-1",
+      toolCallId: "t-sp-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker-a", role: "worker", workspace: "shared", brief: "Slice A" },
+    });
+    const workerA = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+    h.mgr.onSpendChanged(workerA.tabId, 1.4);
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.totalSpendUsd).toBe(1.4);
+
+    // Simulate restart: new SwarmManager hydrating from the same registryFile
+    const reloaded = new SwarmManager({
+      registryFile: h.registryFile,
+      isEnabled: () => true,
+      getSessions: () => Array.from(h.sessions.values()),
+      getSession: (id) => h.sessions.get(id),
+      updateSession: () => {},
+      isLive: (id) => h.liveTabs.has(id),
+      isTurnRunning: () => false,
+      isTurnAwaitingAsyncWork: () => false,
+      awaitingHumanAnswer: () => false,
+      isViewed: () => false,
+      activeModeConflict: () => null,
+      setCoordinatorHostTools: async () => true,
+      sendRpc: () => {},
+      spawnWorker: async () => ({ tabId: "unused" }),
+      resumeWorker: async () => {},
+      parkWorker: async () => true,
+      settleMember: async () => true,
+      abortMember: () => {},
+      setSessionModel: async () => {},
+      resolveModelChoice: async (model, thinkingLevel) => ({ ok: true, model, thinkingLevel }),
+      checkCheckoutDirty: async () => false,
+      getHeadRef: async () => ({ baseRef: "deadbeef", baseBranch: "main" }),
+      landedFinishWorktree: async () => ({ ok: true, destination: "main" }),
+      broadcast: () => {},
+      emitEvent: () => {},
+    });
+    managers.push(reloaded);
+    reloaded.loadFromDisk();
+
+    // Coordinator reports $0.70 after restart: must combine with worker-a's persisted $1.40 -> $2.10 >= $2.00 cap!
+    reloaded.onSpendChanged("tab-coord", 0.7);
+    expect(reloaded.getDetailByTab("tab-coord")!.meta.totalSpendUsd).toBe(2.1);
+    expect(reloaded.getDetailByTab("tab-coord")!.meta.status).toBe("paused");
   });
 });

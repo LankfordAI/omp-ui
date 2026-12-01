@@ -166,6 +166,14 @@ export const Composer = memo(function Composer({
   const swarmMembers = useStore((s) =>
     swarmMembership ? s.swarmsById[swarmMembership.swarmId]?.detail?.meta.members : undefined,
   );
+  const swarmStatus = useStore((s) => {
+    if (!swarmMembership) return null;
+    return (
+      s.swarmsById[swarmMembership.swarmId]?.detail?.meta.status ??
+      s.state?.swarms?.find((sw) => sw.swarmId === swarmMembership.swarmId)?.status ??
+      null
+    );
+  });
   // A chat has no plan mode and no project for autoresearch to key on (#894).
   const chat = useStore((s) => isChatTab(s.state, tabId));
   // UI_PLAN_COMMAND is the palette's one canonical plan entry: omp's own
@@ -1062,7 +1070,7 @@ export const Composer = memo(function Composer({
             appendNotice(tabId, "/swarm is not supported in Chat sessions; open a project session.", "error");
           } else if (isRoutine) {
             appendNotice(tabId, "/swarm cannot start inside a Routine run.", "error");
-          } else if (swarmMembership !== null) {
+          } else if (swarmMembership !== null && !(swarmMembership.role === "coordinator" && swarmStatus === "closed")) {
             appendNotice(tabId, "This session already belongs to a swarm.", "error");
           } else if (busy) {
             appendNotice(tabId, "Wait for the current turn to finish before starting /swarm.", "error");
@@ -1162,6 +1170,7 @@ export const Composer = memo(function Composer({
       isRoutine,
       swarmMembership,
       swarmMembers,
+      swarmStatus,
       busy,
       startSwarm,
       messageSwarmMember,

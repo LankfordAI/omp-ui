@@ -81,6 +81,7 @@ export interface SwarmMember {
   wakeCount: number;
   lastActivityMs: number;
   retiredAtMs: number | null;
+  spendUsd?: number;
 }
 
 export interface SwarmPost {
@@ -520,6 +521,9 @@ export function parseSwarmMember(raw: unknown): SwarmMember | null {
   if (typeof raw.wakeCount !== "number" || !Number.isInteger(raw.wakeCount) || raw.wakeCount < 0) return null;
   if (typeof raw.lastActivityMs !== "number" || !Number.isFinite(raw.lastActivityMs)) return null;
   if (raw.retiredAtMs !== null && (typeof raw.retiredAtMs !== "number" || !Number.isFinite(raw.retiredAtMs))) return null;
+  if (raw.spendUsd !== undefined && (typeof raw.spendUsd !== "number" || !Number.isFinite(raw.spendUsd) || raw.spendUsd < 0)) {
+    return null;
+  }
 
   return {
     memberId: raw.memberId,
@@ -543,6 +547,7 @@ export function parseSwarmMember(raw: unknown): SwarmMember | null {
     wakeCount: raw.wakeCount,
     lastActivityMs: raw.lastActivityMs,
     retiredAtMs: raw.retiredAtMs,
+    ...(raw.spendUsd !== undefined ? { spendUsd: raw.spendUsd } : {}),
   };
 }
 
