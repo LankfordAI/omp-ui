@@ -17,6 +17,8 @@ export interface SessionSpendTrackerDeps {
   throttleMs?: number;
   /** Clock seam for deterministic throttle tests; defaults to Date.now. */
   now?: () => number;
+  /** Optional hook notified with the latest live total cost in USD (used by SwarmManager spend caps). */
+  onSpend?: (tabId: string, totalCostUsd: number) => void;
 }
 
 function sameSummarySpend(a: SpendTotals | null, b: SpendTotals | null): boolean {
@@ -43,10 +45,12 @@ export class SessionSpendTracker implements FrameObserver {
   private readonly lastBroadcastAt = new Map<string, number>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
 
+  private readonly onSpend?: (tabId: string, totalCostUsd: number) => void;
   constructor(deps: SessionSpendTrackerDeps) {
     this.broadcast = deps.broadcast;
     this.throttleMs = deps.throttleMs ?? SESSION_SPEND_POLL_MS;
     this.now = deps.now ?? Date.now;
+    this.onSpend = deps.onSpend;
     this.snapshots = new BridgeSnapshotTracker({
       statusKey: SESSION_SPEND_STATUS_KEY,
       parse: (value) => parseSessionSpendSnapshot(typeof value === "string" ? value : undefined),
@@ -82,6 +86,7 @@ export class SessionSpendTracker implements FrameObserver {
 
   private handleAccept(tabId: string, snapshot: SessionSpendSnapshot): void {
     const next: SpendTotals | null = snapshot.available ? snapshot.total : null;
+    if (next !== null) this.onSpend?.(tabId, next.cost);
     const prev = this.lastBroadcasted.get(tabId) ?? null;
     if (sameSummarySpend(prev, next)) {
       const pending = this.timers.get(tabId);

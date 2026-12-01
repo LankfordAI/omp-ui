@@ -79,6 +79,7 @@ function fakeSessions(): LiteSessions {
         remoteInstances: [],
         fleetPending: [],
         fleetTerminals: [],
+        swarms: [],
       }) as never,
   };
 }

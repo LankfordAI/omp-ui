@@ -1,0 +1,260 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  SWARM_LIMITS,
+  checkSwarmPostCaps,
+  checkSwarmSpendCap,
+  checkSwarmWakeCaps,
+  deriveSwarmSummary,
+  parseSwarmMeta,
+  parseSwarmSpawnSpec,
+  parseSwarmSteerInput,
+  resolveSwarmTargets,
+  validateNewMemberHandle,
+  type SwarmMember,
+  type SwarmMeta,
+  type SwarmPost,
+} from "./swarm";
+import { SwarmStore, swarmsRootDir } from "./swarm-store";
+import {
+  SWARM_WAKE_CUSTOM_TYPE,
+  parseSwarmWakeCard,
+  swarmWakeArmMessage,
+  swarmWakeDeliveredCard,
+} from "./fleet-wake";
+
+const tempDirs: string[] = [];
+function makeTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-swarm-test-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function makeMember(overrides: Partial<SwarmMember> = {}): SwarmMember {
+  return {
+    memberId: "m-1",
+    handle: "parser",
+    group: null,
+    role: "worker",
+    tabId: "tab-1",
+    sessionId: "sess-1",
+    workspace: "worktree",
+    worktreeBranch: "swarm/parser",
+    worktreePath: "/tmp/wt-parser",
+    model: null,
+    thinkingLevel: null,
+    state: "waiting",
+    pauseReason: null,
+    resetsAtMs: null,
+    briefPostSeq: 2,
+    lastReadSeq: 0,
+    deliveredSeq: 0,
+    lastPostSeq: 0,
+    wakeCount: 0,
+    lastActivityMs: 1_000,
+    retiredAtMs: null,
+    ...overrides,
+  };
+}
+
+function makeMeta(overrides: Partial<SwarmMeta> = {}): SwarmMeta {
+  return {
+    schemaVersion: 1,
+    swarmId: "swarm-1",
+    title: "Auth Refactor",
+    projectCwd: "/repo",
+    coordinatorTabId: "tab-coord",
+    status: "active",
+    pauseReason: null,
+    revision: 1,
+    postCount: 1,
+    totalWakes: 0,
+    totalSpendUsd: 0,
+    spendCapUsd: null,
+    approvalMode: null,
+    lastQuiescencePostSeq: 0,
+    members: [
+      makeMember({ memberId: "m-coord", handle: "coordinator", role: "coordinator", tabId: "tab-coord", workspace: "shared", worktreeBranch: null, worktreePath: null }),
+      makeMember({ memberId: "m-parser", handle: "parser", group: "fix", tabId: "tab-parser" }),
+      makeMember({ memberId: "m-lexer", handle: "lexer", group: "fix", tabId: "tab-lexer" }),
+      makeMember({ memberId: "m-verifier", handle: "verifier", role: "verifier", tabId: "tab-ver", workspace: "shared", worktreeBranch: null, worktreePath: null }),
+    ],
+    deliveredWakeIds: [],
+    createdAtMs: 1_000,
+    closedAtMs: null,
+    ...overrides,
+  };
+}
+
+describe("swarm pure helpers", () => {
+  it("resolves @handle, @group, and @all with self-exclusion and frozen targets", () => {
+    const members = [
+      makeMember({ memberId: "m-coord", handle: "coordinator", role: "coordinator" }),
+      makeMember({ memberId: "m-fix-1", handle: "fix-1", group: "fix", state: "waiting" }),
+      makeMember({ memberId: "m-fix-2", handle: "fix-2", group: "fix", state: "paused" }),
+      makeMember({ memberId: "m-ver", handle: "verifier", role: "verifier", state: "waiting" }),
+      makeMember({ memberId: "m-old", handle: "old", state: "retired", retiredAtMs: 2_000 }),
+    ];
+
+    const byHandle = resolveSwarmTargets(["@verifier", "@fix-1"], members, "m-fix-1");
+    expect(byHandle.normalizedTargets).toEqual(["verifier", "fix-1"]);
+    // Self-excluded (m-fix-1), only verifier resolved
+    expect(byHandle.resolvedMemberIds).toEqual(["m-ver"]);
+    expect(byHandle.unknownTargets).toEqual([]);
+
+    const byGroup = resolveSwarmTargets(["@group:fix"], members, "m-coord");
+    expect(byGroup.normalizedTargets).toEqual(["group:fix"]);
+    // Paused member skipped by group broadcast by default
+    expect(byGroup.resolvedMemberIds).toEqual(["m-fix-1"]);
+
+    const byAll = resolveSwarmTargets(["@all"], members, "m-coord");
+    // Excludes sender, paused, and retired
+    expect(byAll.resolvedMemberIds).toEqual(["m-fix-1", "m-ver"]);
+
+    const retiredTarget = resolveSwarmTargets(["@old", "@ghost"], members, "m-coord");
+    expect(retiredTarget.resolvedMemberIds).toEqual([]);
+    expect(retiredTarget.unknownTargets).toEqual(["old", "ghost"]);
+  });
+
+  it("validates handles and refuses reserved names", () => {
+    expect(validateNewMemberHandle("@Parser-1")).toEqual({ ok: true, handle: "parser-1" });
+    expect(validateNewMemberHandle("coordinator").ok).toBe(false);
+    expect(validateNewMemberHandle("all").ok).toBe(false);
+    expect(validateNewMemberHandle("system").ok).toBe(false);
+    expect(validateNewMemberHandle("user").ok).toBe(false);
+    expect(validateNewMemberHandle("1bad").ok).toBe(false);
+  });
+
+  it("enforces post, wake, and spend caps", () => {
+    const meta = makeMeta({ postCount: SWARM_LIMITS.maxPostsPerSwarm });
+    expect(checkSwarmPostCaps(meta, "hello").ok).toBe(false);
+
+    const oversized = "a".repeat(SWARM_LIMITS.maxPostBodyBytes + 1);
+    expect(checkSwarmPostCaps(makeMeta(), oversized).ok).toBe(false);
+
+    const memberCapped = makeMember({ wakeCount: SWARM_LIMITS.maxWakesPerMember });
+    expect(checkSwarmWakeCaps(makeMeta(), memberCapped)).toMatchObject({ ok: false, swarmWide: false });
+
+    const swarmCapped = makeMeta({ totalWakes: SWARM_LIMITS.maxWakesPerSwarm });
+    expect(checkSwarmWakeCaps(swarmCapped, makeMember())).toMatchObject({ ok: false, swarmWide: true });
+
+    const spendCapped = makeMeta({ totalSpendUsd: 5.0, spendCapUsd: 5.0 });
+    expect(checkSwarmSpendCap(spendCapped).ok).toBe(false);
+  });
+
+  it("parses composer @handle off-board steering and ignores coordinator or retired", () => {
+    const meta = makeMeta();
+    meta.members.push(makeMember({ memberId: "m-ret", handle: "old", state: "retired", retiredAtMs: 5_000 }));
+    expect(parseSwarmSteerInput("@parser focus on edge cases", meta.members)).toMatchObject({
+      member: { memberId: "m-parser" },
+      message: "focus on edge cases",
+    });
+    expect(parseSwarmSteerInput("@coordinator hello", meta.members)).toBeNull();
+    expect(parseSwarmSteerInput("@old hello", meta.members)).toBeNull();
+    expect(parseSwarmSteerInput("@unknown hello", meta.members)).toBeNull();
+  });
+
+  it("validates SwarmSpawnSpec strictly", () => {
+    const spec = parseSwarmSpawnSpec({
+      swarmId: "swarm-1",
+      memberId: "m-2",
+      role: "worker",
+      handle: "parser",
+      group: "fix",
+      coordinatorTabId: "tab-coord",
+      initialBrief: "Fix the parser",
+    });
+    expect(spec.handle).toBe("parser");
+    expect(() => parseSwarmSpawnSpec({ ...spec, role: "coordinator" })).toThrow();
+    expect(() => parseSwarmSpawnSpec({ ...spec, extra: 1 })).toThrow();
+  });
+
+  it("round-trips swarm wake card and frame parsing", () => {
+    const card = {
+      wakeId: "swarm.swarm-1.m-ver.14",
+      swarmId: "swarm-1",
+      swarmTitle: "Auth Refactor",
+      memberId: "m-ver",
+      handle: "verifier",
+      fromSeq: 12,
+      toSeq: 14,
+      postCount: 2,
+      kind: "mention" as const,
+    };
+    expect(parseSwarmWakeCard(card)).toEqual(card);
+    const arm = swarmWakeArmMessage("digest text", card);
+    expect(arm).toContain(SWARM_WAKE_CUSTOM_TYPE);
+    const frame = {
+      type: "message_end",
+      message: {
+        role: "custom",
+        customType: SWARM_WAKE_CUSTOM_TYPE,
+        details: card,
+      },
+    };
+    expect(swarmWakeDeliveredCard(frame)).toEqual(card);
+  });
+});
+
+describe("SwarmStore persistence", () => {
+  it("atomically persists meta.json, appends posts.jsonl, and recovers from a truncated trailing line", () => {
+    const root = makeTempDir();
+    const store = new SwarmStore(swarmsRootDir(path.join(root, "registry.json")));
+    const meta = makeMeta();
+    store.writeMeta(meta);
+
+    const loaded = store.readMeta("swarm-1");
+    expect(loaded).toEqual(meta);
+    expect(parseSwarmMeta(loaded)).toEqual(meta);
+    expect(deriveSwarmSummary(meta, ["tab-parser"]).pendingApprovalTabIds).toEqual(["tab-parser"]);
+
+    const p1: SwarmPost = {
+      seq: 1,
+      postId: "p1",
+      fromMemberId: "m-coord",
+      fromHandle: "coordinator",
+      to: ["all"],
+      resolvedMemberIds: ["m-parser", "m-lexer", "m-verifier"],
+      kind: "brief",
+      body: "Initial task",
+      createdAtMs: 1_000,
+    };
+    const p2: SwarmPost = {
+      seq: 2,
+      postId: "p2",
+      fromMemberId: "m-parser",
+      fromHandle: "parser",
+      to: ["verifier"],
+      resolvedMemberIds: ["m-verifier"],
+      kind: "message",
+      body: "Ready for check",
+      createdAtMs: 2_000,
+    };
+    store.appendPost("swarm-1", p1);
+    store.appendPost("swarm-1", p2);
+
+    // Simulate power-loss truncated trailing line
+    fs.appendFileSync(store.postsPath("swarm-1"), '{"seq":3,"postId":"p3","fromHandle":"ver', "utf8");
+
+    const posts = store.readPosts("swarm-1");
+    expect(posts).toEqual([p1, p2]);
+
+    const page = store.readPostsPage("swarm-1", { sinceSeq: 1, limit: 10 });
+    expect(page).toEqual({ posts: [p2], hasMore: false, headSeq: 2 });
+
+    const filtered = store.readPostsPage("swarm-1", { from: "@parser", to: "verifier", limit: 10 });
+    expect(filtered.posts).toEqual([p2]);
+
+    // Prune orphans
+    expect(store.pruneOrphanedSwarms(new Set(["other-tab"]))).toEqual(["swarm-1"]);
+    expect(store.readMeta("swarm-1")).toBeNull();
+  });
+});

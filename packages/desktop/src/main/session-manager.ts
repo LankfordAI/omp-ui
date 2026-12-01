@@ -207,6 +207,7 @@ import {
   GRANT_RAISES_PER_RUN,
   type FleetGrantRaisePrompt,
   type FleetGrantRaiseDecision,
+  type NewRpcSpawnRequest,
 } from "@omp-ui/core";
 import { CollabTracker } from "./collab-tracker";
 import type { Attention } from "./desktop-notifier";
@@ -230,7 +231,8 @@ import { CapabilityControlTracker } from "./capability-control-tracker";
 import { HostBridge, type HostBridgeDeps, type HostCallControl } from "./host-bridge";
 import { IssueBridge } from "./issue-bridge";
 import type { ArtifactService } from "./artifact-service";
-import { ArtifactHostTools } from "./artifact-host-tools";
+import { HostToolController } from "./host-tool-controller";
+import type { SwarmManager } from "./swarm-manager";
 import { parseArtifactPromptReferences } from "@omp-ui/core/artifact-references";
 import { isPlanStatusFrame, PlanGateTracker, type PlanGate } from "./plan-gate-tracker";
 import { ProjectRequestGate } from "./project-request-gate";
@@ -491,6 +493,8 @@ export interface SessionManagerDependencies {
   routineLifecycle?: (access: RoutineLifecycleAccess) => RoutineLifecycleObserver;
   /** The routine authoring tool's answerer (ADR-0100 amendment); absent = the tool answers as unavailable. */
   routines?: HostBridgeDeps["routines"];
+  /** Experimental /swarm orchestration manager (ADR-0103, #1492); lazy like `fleet`. */
+  swarm?: () => SwarmManager | undefined;
   /** Forces the plan proposal format regardless of registry setting (Host Lite pins "md"). */
   planFormatOverride?: PlanFormat;
   /** Controls whether vault host tools may register (default true; Host Lite passes false). */
@@ -527,14 +531,24 @@ export class SessionManager {
   private readonly vaultProjects = new Map<string, VaultProjectIdentity>();
   /** The main-process answerer for host tool/URI frames (issue #688, ADR-0043). */
   private readonly hostBridge: HostBridge;
-  private readonly artifactHostTools = new ArtifactHostTools({
+  private readonly hostToolController = new HostToolController({
     enabled: () => this.deps.registry.getSetting("artifactLibraryEnabled"),
     current: (tabId) => {
       const entry = this.live.get(tabId);
       return entry?.kind === "rpc-ui" ? entry : null;
     },
-    error: (tabId, message) => this.deps.send(CH.onRpcFrame, tabId, {type: "omp_ui_error", message}),
+    error: (tabId, message) => this.deps.send(CH.onRpcFrame, tabId, { type: "omp_ui_error", message }),
   });
+  /** Per-member spawn overrides staged by spawnSwarmWorker and consumed during spawnInner. */
+  readonly #pendingSwarmSpawnOpts = new Map<
+    string,
+    {
+      initialCommands: RpcFrame[];
+      model: string | null;
+      thinkingLevel: string | null;
+      approvalMode: ApprovalMode | null;
+    }
+  >();
   /** One in-flight execute re-check per tab (§6: atomic settle reservation). */
   private readonly planAnswerReservations = new Set<string>();
   /** Synchronous in-memory checkout reservations keyed by canonical projectCwd -> tabId. */
@@ -675,7 +689,10 @@ export class SessionManager {
       }),
       runSerialized: (tabId, work) => this.enqueueOp(tabId, "hibernate", work),
       preventsHibernation: (tabId) =>
-        this.goals.preventsHibernation(tabId) || this.vibes.preventsHibernation(tabId),
+        this.goals.preventsHibernation(tabId) ||
+        this.vibes.preventsHibernation(tabId) ||
+        this.deps.swarm?.()?.preventsSettleHibernation(tabId) === true,
+      suppressTurnEnded: (tabId) => this.deps.swarm?.()?.suppressesTurnEnded(tabId) === true,
     });
     this.planGates = new PlanGateTracker({
       registry: deps.registry,
@@ -798,6 +815,11 @@ export class SessionManager {
       // The routine authoring tool (ADR-0100 amendment); the backend builds
       // the service after this manager, so its dep is a late-bound closure.
       routines: deps.routines,
+      swarm: (tabId, sessionId, call) => {
+        const swarm = deps.swarm?.();
+        if (!swarm) return Promise.resolve({ ok: false, error: "swarm tools are unavailable" });
+        return swarm.handleHostToolCall(tabId, sessionId, call);
+      },
       device: {
         run: (tabId, args) => {
           const record = deps.registry.findSession(tabId);
@@ -870,7 +892,10 @@ export class SessionManager {
     this.goals = new GoalStatusTracker({ broadcast: () => this.deps.broadcast() });
     this.vibes = new VibeStatusTracker({ broadcast: () => this.deps.broadcast() });
     this.autoresearch = new AutoresearchStatusTracker({ broadcast: () => this.deps.broadcast() });
-    this.sessionSpends = new SessionSpendTracker({ broadcast: () => this.deps.broadcast() });
+    this.sessionSpends = new SessionSpendTracker({
+      broadcast: () => this.deps.broadcast(),
+      onSpend: (tabId, totalCostUsd) => this.deps.swarm?.()?.onSpendChanged(tabId, totalCostUsd),
+    });
     this.heldPrompts = new HeldPromptScheduler({
       sessions: () => deps.registry.sessions,
       updateSession: (tabId, patch) => deps.registry.updateSession(tabId, patch),
@@ -949,6 +974,11 @@ export class SessionManager {
       ...(this.routineLifecycle === null ? [] : [this.routineLifecycle]),
       this.heldPrompts,
       this.scheduledPrompts,
+      {
+        onFrame: (tabId, frame) => this.deps.swarm?.()?.onFrame(tabId, frame),
+        onExit: (tabId) => this.deps.swarm?.()?.onExit(tabId),
+        dispose: () => {},
+      },
     ];
     this.collab = new CollabTracker({
       getOmpPath: deps.getOmpPath,
@@ -1010,7 +1040,7 @@ export class SessionManager {
     const entry = this.live.get(tabId);
     return entry?.kind === "rpc-ui" && entry.hostToolsReady &&
       entry.hostToolOptions?.artifacts === true &&
-      entry.artifactHostToolsEpoch === this.artifactHostTools.currentEpoch &&
+      entry.artifactHostToolsEpoch === this.hostToolController.currentEpoch &&
       entry.artifactAuthoringError === null && this.deps.registry.getSetting("artifactLibraryEnabled");
   }
 
@@ -1020,9 +1050,15 @@ export class SessionManager {
   }
 
   syncArtifactHostTools(enabled: boolean): Promise<void> {
-    const settled = this.artifactHostTools.sync(enabled);
+    const settled = this.hostToolController.sync(enabled);
     this.heldPrompts.sync();
     return settled;
+  }
+
+  setSwarmHostRole(tabId: string, role: "coordinator" | "none"): Promise<boolean> {
+    const entry = this.live.get(tabId);
+    if (entry?.kind !== "rpc-ui") return Promise.resolve(false);
+    return this.hostToolController.setSwarmRole(entry, role);
   }
 
   private admitArtifactPrompt(tabId: string, text: string, bindRefresh = true): void {
@@ -1051,7 +1087,7 @@ export class SessionManager {
   }
 
   killAll(): void {
-    this.artifactHostTools.close();
+    this.hostToolController.close();
     // A quit is not a session death: announcing these exits would mark every
     // tab exited in a still-attached renderer and persist an empty desktop
     // view, so the update relaunch would restore nothing (issue #99).
@@ -1097,7 +1133,7 @@ export class SessionManager {
 
   private handleExit(tabId: string, entry: LiveEntry, exitCode: number): void {
     entry.markExited();
-    if (entry.kind === "rpc-ui") this.artifactHostTools.forget(entry);
+    if (entry.kind === "rpc-ui") this.hostToolController.forget(entry);
     if (entry.kind === "rpc-ui" && this.live.get(tabId) === entry) {
       try { this.deps.artifacts?.sourceExited({lineageDir: path.resolve(this.deps.getSessionsRoot(), entry.record.lineageDir), runtimeKey: entry.runtimeKey}); }
       catch (error) { this.deps.send(CH.onRpcFrame, tabId, {type: "omp_ui_error", message: `Could not record interrupted artifact refresh: ${String(error)}`}); }
@@ -1469,6 +1505,8 @@ export class SessionManager {
           req.experiment == null &&
           // A fleet dispatch always boots cold (ADR-0061).
           req.fleet == null &&
+          // A swarm worker always boots cold with its own initial brief and host tools (ADR-0103).
+          req.swarm == null &&
           gateSelector(this.gate) === null &&
           this.gate.advisorModel === null &&
           // The plan key includes projectCwd, and a chat cwd is never reused.
@@ -1519,14 +1557,26 @@ export class SessionManager {
           agentMode: "build",
           compactionMethod:
             req.mode === "rpc-ui" ? this.deps.registry.getSetting("defaultCompactionMethod") : null,
-          approvalMode: req.fleet?.routine ? "always-ask" : null,
+          approvalMode: req.fleet?.routine
+            ? "always-ask"
+            : req.swarm
+              ? (this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)?.approvalMode ?? null)
+              : null,
+          // (approvalMode set above)
           serviceTier: null,
           model: chat
             ? this.deps.registry.getSetting("chatLastModel")
-            : fleetChoice !== null
-              ? fleetChoice.model
-              : (project?.defaultModel ?? project?.lastModel ?? null),
-          thinkingLevel: fleetChoice !== null ? fleetChoice.thinkingLevel : thinkingSeed,
+            : req.swarm && this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)?.model
+              ? this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)!.model
+              : fleetChoice !== null
+                ? fleetChoice.model
+                : (project?.defaultModel ?? project?.lastModel ?? null),
+          thinkingLevel:
+            req.swarm && this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)?.model
+              ? this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)!.thinkingLevel
+              : fleetChoice !== null
+                ? fleetChoice.thinkingLevel
+                : thinkingSeed,
           advisor: req.advisor,
           advisorModel: req.advisorModel ?? null,
           subagentModels: null,
@@ -1556,6 +1606,15 @@ export class SessionManager {
                 ...(req.fleet.routine.artifact === undefined ? {} : { artifact: structuredClone(req.fleet.routine.artifact) }),
               }
             : null,
+          swarm: req.swarm
+            ? {
+                swarmId: req.swarm.swarmId,
+                role: req.swarm.role,
+                handle: req.swarm.handle,
+                group: req.swarm.group,
+                coordinatorTabId: req.swarm.coordinatorTabId,
+              }
+            : null,
           settledAtMs: null,
           heldPrompt: null,
           scheduledPrompt: null,
@@ -1564,7 +1623,10 @@ export class SessionManager {
           private: req.private === true || req.fleet?.routine != null,
           chat,
           askSource: ask?.source ?? null,
-          cachedTitle: req.fleet?.title ?? ask?.title ?? null,
+          cachedTitle:
+            req.fleet?.title ??
+            ask?.title ??
+            (req.swarm ? `@${req.swarm.handle} (${req.swarm.role})` : null),
           cachedModified: null,
         });
         this.deps.registry.setSessionAdvisor(record.tabId, record.advisor, record.advisorModel);
@@ -1573,6 +1635,13 @@ export class SessionManager {
         if (ask) stageAskContext(path.join(this.deps.getSessionsRoot(), record.lineageDir), ask.text);
         // The dispatch prompt waits on disk until omp acknowledges it (ADR-0061).
         if (req.fleet) stageFleetPrompt(path.join(this.deps.getSessionsRoot(), record.lineageDir), req.fleet.prompt);
+        if (req.swarm) {
+          const staged = this.#pendingSwarmSpawnOpts.get(req.swarm.memberId);
+          if (staged && staged.initialCommands.length > 0) {
+            const existing = this.#pendingResumeCommands.get(record.tabId) ?? [];
+            this.#pendingResumeCommands.set(record.tabId, [...existing, ...staged.initialCommands]);
+          }
+        }
       }
 
       const mode = req.origin === "resume" ? (req.mode ?? record.mode) : req.mode;
@@ -1927,6 +1996,7 @@ export class SessionManager {
       chat: record.chat,
       agentDispatchEnabled: this.deps.registry.getSetting("fleetAgentDispatch"),
       requestedByKind: record.fleet?.requestedBy.kind ?? null,
+      swarmMember: record.swarm != null && record.swarm.role !== "coordinator",
     });
     const entry = createRpcLiveEntry(record, fleetAccess);
     const { paths: extensions, loaded: bridgeLoaded } = writeRpcExtensions(absLineageDir, {
@@ -2257,8 +2327,8 @@ export class SessionManager {
         if (this.live.get(record.tabId) === entry) this.hostBridge.noteFrame(record.tabId, frame);
         const control = normalizeControlFrame(frame);
         if (this.live.get(record.tabId) === entry) {
-          this.artifactHostTools.observe(entry, frame);
-          if (frame.type === "ready") this.artifactHostTools.ready(entry);
+          this.hostToolController.observe(entry, frame);
+          if (frame.type === "ready") this.hostToolController.ready(entry);
         }
         if (
           !eventFilterWarned &&
@@ -2417,12 +2487,13 @@ export class SessionManager {
         chat: current.chat,
         agentDispatchEnabled: this.deps.registry.getSetting("fleetAgentDispatch"),
         requestedByKind: current.fleet?.requestedBy.kind ?? null,
+        swarmMember: current.swarm != null && current.swarm.role !== "coordinator",
       });
       // Same access value as the fleet tool registration below (#1226), read
       // from the record as it is now, so a worktree relaunch names its checkout.
       const scopeArm = bridgeLoaded.projectScope ? this.projectScopeArm(current, entry.fleetToolAccess) : null;
       const commands = [...initialCommands];
-      const tools = this.artifactHostTools.initial(entry, {
+      const tools = this.hostToolController.initial(entry, {
         vault: this.deps.vaultsEnabled !== false && this.deps.registry.getSetting("vaultRegistry").vaults.length > 0,
         fleet: fleetToolsRegistered(entry.fleetToolAccess),
         device: this.deps.registry.getSetting("deviceAgentAccess") &&
@@ -2441,6 +2512,7 @@ export class SessionManager {
         // exclusion — a routine run, webhook, or MCP sender never mints routines.
         routines: this.deps.registry.getSetting("routinesEnabled") &&
           !isOutsideSenderKind(current.fleet?.requestedBy.kind),
+        swarmRole: this.deps.swarm?.()?.hostToolRoleForRecord(current) ?? "none",
       });
       commands.splice(registrationIndex + 2, 0, tools);
       // Ahead of set_event_filter, the tool registration, and the fleet prompt.
@@ -4191,7 +4263,10 @@ export class SessionManager {
     // Park is only valid while the record is still snoozed: recheck right
     // before sending SIGTERM so a concurrent unsnooze/pin/prompt/expiry can
     // never kill an active process (#1323).
-    if (intent === "park" && this.deps.registry.sessions.find((s) => s.tabId === tabId)?.snoozed !== true) {
+    const parkRec = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+    const canPark =
+      parkRec?.snoozed === true || (parkRec?.swarm != null && parkRec.swarm.role !== "coordinator");
+    if (intent === "park" && !canPark) {
       return false;
     }
     if (intent === "park") this.killShell(tabId);
@@ -4231,6 +4306,20 @@ export class SessionManager {
       try { this.admitArtifactPrompt(tabId, cmd.message, false); }
       catch (error) {
         this.refuseArtifactPrompt(tabId, cmd, error);
+        return;
+      }
+    }
+    if (this.deps.swarm?.()?.preventsModeTransition(tabId) === true) {
+      const msg = typeof cmd.message === "string" ? cmd.message.trim() : "";
+      const isBlockedModeCmd =
+        cmd.type === "goal" ||
+        /^\/(plan|vibe|goal|omp-ui-plan|omp-ui-vibe)(\s|$)/i.test(msg);
+      if (isBlockedModeCmd) {
+        this.refuseArtifactPrompt(
+          tabId,
+          cmd,
+          new Error("Stop or close the active swarm before entering Plan, Vibe, or Goal mode."),
+        );
         return;
       }
     }
@@ -4510,6 +4599,9 @@ export class SessionManager {
   private async deleteInner(tabId: string): Promise<void> {
     const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
     if (!record) return;
+    if (record.swarm?.role === "coordinator") {
+      await this.deps.swarm?.()?.onCoordinatorDeletedOrArchived(tabId);
+    }
     const entry = this.live.get(tabId);
     if (entry) await this.killAndReap(tabId, entry);
     // Fail before irreversible lineage deletion; accepted artifacts are independent.
@@ -4632,6 +4724,7 @@ export class SessionManager {
       cachedModified: new Date().toISOString(),
       autoTitled: source.autoTitled,
       routine: null,
+      swarm: null,
       snoozed: false,
       snoozedUntilMs: null,
       reminderAtMs: null,
@@ -4704,6 +4797,109 @@ export class SessionManager {
       await this.deps.broadcast();
       throw err;
     }
+  }
+
+  /** Spawn a /swarm worker or verifier with staged initial brief and overrides (ADR-0103). */
+  async spawnSwarmWorker(opts: {
+    request: NewRpcSpawnRequest;
+    initialCommands: RpcFrame[];
+    model: string | null;
+    thinkingLevel: string | null;
+    approvalMode: ApprovalMode | null;
+  }): Promise<{ tabId: string }> {
+    const memberId = opts.request.swarm?.memberId;
+    if (!memberId) throw new Error("spawnSwarmWorker requires request.swarm");
+    this.#pendingSwarmSpawnOpts.set(memberId, {
+      initialCommands: opts.initialCommands,
+      model: opts.model,
+      thinkingLevel: opts.thinkingLevel,
+      approvalMode: opts.approvalMode,
+    });
+    try {
+      const answer = await this.spawn(opts.request);
+      return { tabId: answer.tabId };
+    } finally {
+      this.#pendingSwarmSpawnOpts.delete(memberId);
+    }
+  }
+
+  /** Resume a dormant-parked swarm member immediately with wake commands on its ready rail. */
+  async resumeForSwarm(tabId: string, initialCommands: RpcFrame[]): Promise<void> {
+    if (initialCommands.length > 0) {
+      const existing = this.#pendingResumeCommands.get(tabId) ?? [];
+      this.#pendingResumeCommands.set(tabId, [...existing, ...initialCommands]);
+    }
+    await this.spawn({ origin: "resume", resumeTabId: tabId, cols: 120, rows: 36 });
+  }
+
+  /** Warm-park an idle non-coordinator swarm member without stamping settledAtMs. */
+  async parkForSwarm(tabId: string): Promise<boolean> {
+    return this.enqueueOp(tabId, "hibernate", async () => {
+      const entry = this.live.get(tabId);
+      if (entry?.kind !== "rpc-ui") return false;
+      const rec = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+      if (!rec?.swarm || rec.swarm.role === "coordinator") return false;
+      if (this.viewTracker.isViewed(tabId)) return false;
+      if (this.turns.isRunning(tabId) || this.turns.isAwaitingAsyncWork(tabId)) return false;
+      if (this.awaitingHumanAnswer(tabId)) return false;
+      return this.hibernate(tabId, entry, "park");
+    });
+  }
+
+  /** Returns a refusal string if the tab is in Plan, Vibe, or unfinished Goal mode. */
+  activeModeConflictForSwarm(tabId: string): string | null {
+    const rec = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+    if (rec?.agentMode === "plan") {
+      return "Exit Plan mode before starting /swarm.";
+    }
+    const plan = this.planStatus(tabId);
+    if (plan?.enabled === true) {
+      return "Exit Plan mode before starting /swarm.";
+    }
+    const vibe = this.vibes.snapshot(tabId);
+    if (vibe?.enabled === true) {
+      return "Exit Vibe mode before starting /swarm.";
+    }
+    const goal = this.goals.state(tabId);
+    if (goal && goal.enabled && !goal.exiting) {
+      return "Complete or drop the active Goal before starting /swarm.";
+    }
+    return null;
+  }
+
+  /** Abort a running turn on a swarm member tab. */
+  abortTab(tabId: string): void {
+    const entry = this.live.get(tabId);
+    if (entry?.kind === "rpc-ui" && entry.rpc !== null) {
+      entry.rpc.send({ id: `omp-ui-swarm-abort-${randomUUID()}`, type: "abort" });
+    }
+  }
+
+  /** Verify worktree landing containment (ADR-0069), settle, and release a swarm worker's worktree. */
+  async landedFinishSwarmWorktree(
+    tabId: string,
+    landedOn?: string,
+  ): Promise<{ ok: true; destination: string } | { ok: false; reason: string }> {
+    const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+    if (!record) return { ok: false, reason: "member session not found" };
+    const wt = record.worktree;
+    if (wt === null) {
+      await this.settleSession(tabId, { reclaimWorktree: false });
+      return { ok: true, destination: "" };
+    }
+    const first = await this.worktreeOps.landedFinish(record.projectCwd, wt, landedOn);
+    if (!first.ok) return { ok: false, reason: first.reason };
+    if (!(await this.settleSession(tabId, { reclaimWorktree: false }))) {
+      return { ok: false, reason: "member process did not stop" };
+    }
+    const current = this.deps.registry.sessions.find((s) => s.tabId === tabId)?.worktree;
+    if (current?.path !== wt.path) {
+      return { ok: false, reason: "member worktree changed while retiring" };
+    }
+    const landed = await this.worktreeOps.landedFinish(record.projectCwd, wt, landedOn);
+    if (!landed.ok) return { ok: false, reason: landed.reason };
+    await this.releaseWorktree(tabId, { keepBranch: false, mergedInto: landed.destination });
+    return { ok: true, destination: landed.destination };
   }
 }
 

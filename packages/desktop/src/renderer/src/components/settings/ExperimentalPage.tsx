@@ -11,6 +11,7 @@ export function ExperimentalPage() {
   const state = useStore((s) => s.state);
   const setExperimentsEnabled = useStore((s) => s.setExperimentsEnabled);
   const setAutoresearchEnabled = useStore((s) => s.setAutoresearchEnabled);
+  const setSwarmEnabled = useStore((s) => s.setSwarmEnabled);
   return (
     <div className="px-4 py-3">
       <Row
@@ -31,6 +32,16 @@ export function ExperimentalPage() {
           on={state?.autoresearchEnabled === true}
           onChange={(next) => void setAutoresearchEnabled(next)}
           label="Autoresearch bridge (beta)"
+        />
+      </Row>
+      <Row
+        title="Swarm orchestration (experimental)"
+        hint="Enables /swarm in native Build-mode project sessions to coordinate named workers and a verifier over a shared durable board with isolated worktrees and an Inspector Rail Swarm pane."
+      >
+        <Switch
+          on={state?.swarmEnabled === true}
+          onChange={(next) => void setSwarmEnabled(next)}
+          label="Swarm orchestration (experimental)"
         />
       </Row>
     </div>

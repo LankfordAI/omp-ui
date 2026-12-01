@@ -14,7 +14,7 @@ import {
   resolveDesktopPanelWidths,
   resolveDockedSidebarWidth,
 } from "../lib/panel-layout";
-import { buildAttentionEntries, buildSidebarLists, isRoutineRun, isSessionSettled, sidebarListsSignature, type AttentionEntry, type SidebarEntry, type SidebarLists } from "../lib/sidebar-sessions";
+import { buildAttentionEntries, buildSidebarLists, isRoutineRun, isSessionSettled, isSwarmWorker, sidebarListsSignature, type AttentionEntry, type SidebarEntry, type SidebarLists } from "../lib/sidebar-sessions";
 import { useSidebarRowFlip } from "../lib/sidebar-flip";
 import type { UnreadMark } from "../store/slices/unread";
 import { setSettledOpen, useSettledOpen } from "../lib/sidebar-settled";
@@ -721,7 +721,7 @@ export function Sidebar() {
     const parts: string[] = [];
     const visit = (s: SessionSummary, instanceId: string | null): void => {
       if (s.snoozed === true) return;
-      if (isRoutineRun(s)) {
+      if (isRoutineRun(s) || isSwarmWorker(s)) {
         if (s.live !== "live") return;
         if (deriveSidebarSessionState(s, st.rpc[s.tabId]) !== "awaiting-answer") return;
         parts.push(`${instanceId ?? "local"}:${s.tabId}|awaiting-answer|`);
@@ -739,7 +739,7 @@ export function Sidebar() {
       if (instance.status !== "joined") continue;
       for (const g of instance.projects) {
         for (const s of g.sessions) {
-          if (isRoutineRun(s)) {
+          if (isRoutineRun(s) || isSwarmWorker(s)) {
             if (s.live === "live") visit(s, instance.id);
             continue;
           }

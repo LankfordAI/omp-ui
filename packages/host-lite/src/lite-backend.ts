@@ -354,6 +354,7 @@ export function registryOnlySessions(registry: Registry): LiteSessions {
       remoteInstances: [],
       fleetPending: [],
       fleetTerminals: [],
+      swarms: [],
     }),
     on: () => () => {},
     dispose: async () => {},

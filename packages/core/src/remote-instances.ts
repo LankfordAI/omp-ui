@@ -154,6 +154,14 @@ export const TAB_ROUTED_REQUESTS: ReadonlySet<string> = new Set<string>([
   "liveTranscript:read",
   "liveAudio:list",
   "liveAudio:read",
+  // Experimental /swarm orchestration (ADR-0103, #1492): tab-routed to the swarm's owning desktop host.
+  "swarm:start",
+  "swarm:get",
+  "swarm:posts",
+  "swarm:setMemberModel",
+  "swarm:removeMember",
+  "swarm:messageMember",
+  "swarm:stop",
 ]);
 
 /** Notify channels whose first argument is the owning tabId. */
@@ -340,4 +348,5 @@ export const REMOTE_TAB_EVENTS: ReadonlySet<string> = new Set<string>([
   "device-pane:state",
   "collab:changed",
   "worktree:setupState",
+  "swarm:event",
 ]);

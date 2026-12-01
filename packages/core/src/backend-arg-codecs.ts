@@ -54,6 +54,7 @@ import {
 } from "./device-pane";
 import { parseDeviceSystemImagePackage } from "./device-profiles";
 import type { HeldPromptRequest } from "./held-prompt";
+import type { SwarmStartOptions } from "./swarm";
 import { parseScheduledPromptRequest, type ScheduledPromptRequest } from "./scheduled-prompt";
 import {
   parseRoutineDryRunRequest,
@@ -1309,3 +1310,36 @@ export const machineKeyCodec: ArgCodec<string> = codec(
   "a machine key of 1 to 64 characters",
   (value) => typeof value === "string" && value.length >= 1 && value.length <= 64,
 );
+
+/** Optional start overrides for `/swarm` (ADR-0103, #1492). */
+export const swarmStartOptionsCodec: ArgCodec<SwarmStartOptions> = {
+  expected: "a valid swarm start options object",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, this.expected);
+    for (const key of Object.keys(value)) {
+      if (key !== "approvalMode" && key !== "spendCapUsd") {
+        return fail(path, `${this.expected} (unknown field ${key})`);
+      }
+    }
+    const out: SwarmStartOptions = {};
+    if ("approvalMode" in value && value.approvalMode !== undefined) {
+      if (value.approvalMode === null) {
+        out.approvalMode = null;
+      } else if (typeof value.approvalMode === "string" && (APPROVAL_MODES as readonly string[]).includes(value.approvalMode)) {
+        out.approvalMode = value.approvalMode as SwarmStartOptions["approvalMode"];
+      } else {
+        return fail(`${path}.approvalMode`, "a valid approval mode or null");
+      }
+    }
+    if ("spendCapUsd" in value && value.spendCapUsd !== undefined) {
+      if (value.spendCapUsd === null) {
+        out.spendCapUsd = null;
+      } else if (typeof value.spendCapUsd === "number" && Number.isFinite(value.spendCapUsd) && value.spendCapUsd > 0) {
+        out.spendCapUsd = value.spendCapUsd;
+      } else {
+        return fail(`${path}.spendCapUsd`, "a positive finite USD amount or null");
+      }
+    }
+    return out;
+  },
+};

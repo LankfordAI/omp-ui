@@ -1,0 +1,249 @@
+import type { StateCreator } from "zustand";
+import type {
+  SwarmDetail,
+  SwarmEvent,
+  SwarmMember,
+  SwarmPost,
+  SwarmStartOptions,
+  SwarmSummary,
+} from "@omp-ui/core/types";
+import { backend } from "../../backend";
+import type { UiStore } from "../types";
+
+export interface SwarmTabCache {
+  detail: SwarmDetail | null;
+  posts: SwarmPost[];
+  hasMore: boolean;
+  headSeq: number;
+  loading: boolean;
+  error: string | null;
+  lastRevision: number;
+}
+
+export interface SwarmSlice {
+  /** Cached swarm details + board posts keyed by swarmId. */
+  swarmsById: Record<string, SwarmTabCache>;
+  startSwarm(tabId: string, task: string, opts?: SwarmStartOptions): Promise<SwarmSummary | null>;
+  loadSwarm(tabId: string): Promise<void>;
+  loadMoreSwarmPosts(tabId: string, swarmId: string): Promise<void>;
+  applySwarmEvent(event: SwarmEvent): void;
+  setSwarmMemberModel(
+    tabId: string,
+    memberId: string,
+    model: string,
+    thinkingLevel: string | null,
+  ): Promise<SwarmMember | null>;
+  removeSwarmMember(
+    tabId: string,
+    memberId: string,
+    forceKeepWorktree?: boolean,
+  ): Promise<SwarmMember | null>;
+  messageSwarmMember(tabId: string, memberId: string, text: string): Promise<boolean>;
+  stopSwarm(tabId: string): Promise<SwarmSummary | null>;
+}
+
+const EMPTY_CACHE: SwarmTabCache = {
+  detail: null,
+  posts: [],
+  hasMore: false,
+  headSeq: 0,
+  loading: false,
+  error: null,
+  lastRevision: 0,
+};
+
+function mergePostsOrdered(existing: readonly SwarmPost[], incoming: readonly SwarmPost[]): SwarmPost[] {
+  const bySeq = new Map<number, SwarmPost>();
+  for (const p of existing) bySeq.set(p.seq, p);
+  for (const p of incoming) bySeq.set(p.seq, p);
+  return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+}
+
+export const createSwarmSlice = (
+  set: Parameters<StateCreator<UiStore, [], [], SwarmSlice>>[0],
+  get: Parameters<StateCreator<UiStore, [], [], SwarmSlice>>[1],
+): SwarmSlice => ({
+  swarmsById: {},
+
+  async startSwarm(tabId, task, opts) {
+    try {
+      const summary = await backend.startSwarm(tabId, task, opts);
+      void get().loadSwarm(tabId);
+      get().focusRailPane(tabId, "swarm");
+      return summary;
+    } catch (err) {
+      get().reportError(err);
+      return null;
+    }
+  },
+
+  async loadSwarm(tabId) {
+    try {
+      const detail = await backend.getSwarm(tabId);
+      if (!detail) return;
+      const swarmId = detail.meta.swarmId;
+      set((s) => ({
+        swarmsById: {
+          ...s.swarmsById,
+          [swarmId]: {
+            ...(s.swarmsById[swarmId] ?? EMPTY_CACHE),
+            detail,
+            loading: true,
+            error: null,
+            lastRevision: Math.max(s.swarmsById[swarmId]?.lastRevision ?? 0, detail.meta.revision),
+          },
+        },
+      }));
+      const page = await backend.listSwarmPosts(tabId, 0, 50);
+      set((s) => {
+        const prev = s.swarmsById[swarmId] ?? EMPTY_CACHE;
+        return {
+          swarmsById: {
+            ...s.swarmsById,
+            [swarmId]: {
+              ...prev,
+              detail,
+              posts: mergePostsOrdered(prev.posts, page.posts),
+              hasMore: page.hasMore,
+              headSeq: page.headSeq,
+              loading: false,
+              error: null,
+              lastRevision: Math.max(prev.lastRevision, detail.meta.revision),
+            },
+          },
+        };
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const record = get().state?.projects
+        .flatMap((g) => g.sessions)
+        .find((s) => s.tabId === tabId);
+      const swarmId = record?.swarm?.swarmId;
+      if (swarmId) {
+        set((s) => ({
+          swarmsById: {
+            ...s.swarmsById,
+            [swarmId]: {
+              ...(s.swarmsById[swarmId] ?? EMPTY_CACHE),
+              loading: false,
+              error: msg,
+            },
+          },
+        }));
+      }
+    }
+  },
+
+  async loadMoreSwarmPosts(tabId, swarmId) {
+    const cur = get().swarmsById[swarmId];
+    if (!cur || cur.loading || !cur.hasMore) return;
+    const earliest = cur.posts[0]?.seq;
+    if (earliest === undefined || earliest <= 1) return;
+    set((s) => ({
+      swarmsById: {
+        ...s.swarmsById,
+        [swarmId]: { ...(s.swarmsById[swarmId] ?? EMPTY_CACHE), loading: true },
+      },
+    }));
+    try {
+      // Negative afterSeq requests posts strictly before `earliest`
+      const page = await backend.listSwarmPosts(tabId, -earliest, 50);
+      set((s) => {
+        const prev = s.swarmsById[swarmId] ?? EMPTY_CACHE;
+        return {
+          swarmsById: {
+            ...s.swarmsById,
+            [swarmId]: {
+              ...prev,
+              posts: mergePostsOrdered(prev.posts, page.posts),
+              hasMore: page.hasMore,
+              headSeq: Math.max(prev.headSeq, page.headSeq),
+              loading: false,
+              error: null,
+            },
+          },
+        };
+      });
+    } catch (err) {
+      set((s) => ({
+        swarmsById: {
+          ...s.swarmsById,
+          [swarmId]: {
+            ...(s.swarmsById[swarmId] ?? EMPTY_CACHE),
+            loading: false,
+            error: err instanceof Error ? err.message : String(err),
+          },
+        },
+      }));
+    }
+  },
+
+  applySwarmEvent(event) {
+    const prev = get().swarmsById[event.swarmId];
+    // Detect revision gap: re-fetch full detail & posts
+    if (prev && prev.lastRevision > 0 && event.revision > prev.lastRevision + 1) {
+      void get().loadSwarm(event.tabId);
+    }
+    set((s) => {
+      const existing = s.swarmsById[event.swarmId] ?? EMPTY_CACHE;
+      const nextPosts = event.post ? mergePostsOrdered(existing.posts, [event.post]) : existing.posts;
+      const nextHeadSeq = event.post ? Math.max(existing.headSeq, event.post.seq) : existing.headSeq;
+      return {
+        swarmsById: {
+          ...s.swarmsById,
+          [event.swarmId]: {
+            ...existing,
+            detail: event.detail ?? existing.detail,
+            posts: nextPosts,
+            headSeq: nextHeadSeq,
+            lastRevision: Math.max(existing.lastRevision, event.revision),
+            error: null,
+          },
+        },
+      };
+    });
+  },
+
+  async setSwarmMemberModel(tabId, memberId, model, thinkingLevel) {
+    try {
+      const member = await backend.setSwarmMemberModel(tabId, memberId, model, thinkingLevel);
+      void get().loadSwarm(tabId);
+      return member;
+    } catch (err) {
+      get().reportError(err);
+      return null;
+    }
+  },
+
+  async removeSwarmMember(tabId, memberId, forceKeepWorktree) {
+    try {
+      const member = await backend.removeSwarmMember(tabId, memberId, forceKeepWorktree);
+      void get().loadSwarm(tabId);
+      return member;
+    } catch (err) {
+      get().reportError(err);
+      return null;
+    }
+  },
+
+  async messageSwarmMember(tabId, memberId, text) {
+    try {
+      await backend.messageSwarmMember(tabId, memberId, text);
+      return true;
+    } catch (err) {
+      get().reportError(err);
+      return false;
+    }
+  },
+
+  async stopSwarm(tabId) {
+    try {
+      const summary = await backend.stopSwarm(tabId);
+      void get().loadSwarm(tabId);
+      return summary;
+    } catch (err) {
+      get().reportError(err);
+      return null;
+    }
+  },
+});

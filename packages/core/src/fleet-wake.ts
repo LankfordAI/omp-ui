@@ -2,6 +2,7 @@ import type { SessionStatus, SessionSummary } from "./types";
 import type { RpcControlFrame } from "./rpc/control-frames";
 import { fleetSessionState } from "./fleet";
 import { isObject } from "./guards";
+import type { SwarmWakeCard, SwarmWakeKind } from "./swarm";
 
 /**
  * Fleet results (issue #957, ADR-0069): the visible message omp-ui posts into
@@ -11,6 +12,7 @@ import { isObject } from "./guards";
  */
 
 export const FLEET_WAKE_CUSTOM_TYPE = "omp-ui:fleet-wake";
+export const SWARM_WAKE_CUSTOM_TYPE = "omp-ui:swarm-wake";
 export const FLEET_WAKE_COMMAND = "omp-ui-fleet-wake";
 /** Inclusive UTF-16 ceiling on one wake message's text (bridge and main agree). */
 export const FLEET_WAKE_TEXT_MAX = 16_000;
@@ -45,6 +47,11 @@ export function fleetWakeArmMessage(msg: FleetWakeMessage): string {
   return `/${FLEET_WAKE_COMMAND} deliver ${JSON.stringify({ text: msg.text, card: msg.card })}`;
 }
 
+export const swarmWakeCommandId = (wakeId: string): string => `omp-ui-swarm-wake-${wakeId}`;
+export function swarmWakeArmMessage(text: string, card: SwarmWakeCard): string {
+  return `/${FLEET_WAKE_COMMAND} deliver ${JSON.stringify({ text, card, customType: SWARM_WAKE_CUSTOM_TYPE })}`;
+}
+
 const CARD_KEYS = ["wakeId", "dispatchId", "kind", "title", "machine", "childTabId", "outcome"] as const;
 
 function cardField(value: unknown): value is string {
@@ -71,6 +78,56 @@ export function fleetWakeDeliveredId(frame: unknown): string | null {
   const message = frame.message;
   if (!isObject(message) || message.role !== "custom" || message.customType !== FLEET_WAKE_CUSTOM_TYPE) return null;
   return parseFleetWakeCard(message.details)?.wakeId ?? null;
+}
+
+const SWARM_WAKE_KEYS = [
+  "wakeId",
+  "swarmId",
+  "swarmTitle",
+  "memberId",
+  "handle",
+  "fromSeq",
+  "toSeq",
+  "postCount",
+  "kind",
+] as const;
+const VALID_SWARM_WAKE_KINDS: Readonly<Record<string, true>> = {
+  mention: true,
+  quiescence: true,
+  "quota-pause": true,
+  system: true,
+};
+
+export function parseSwarmWakeCard(value: unknown): SwarmWakeCard | null {
+  if (!isObject(value)) return null;
+  const keys = Object.keys(value);
+  if (keys.length !== SWARM_WAKE_KEYS.length || !SWARM_WAKE_KEYS.every((k) => Object.hasOwn(value, k))) return null;
+  const { wakeId, swarmId, swarmTitle, memberId, handle, fromSeq, toSeq, postCount, kind } = value;
+  if (typeof wakeId !== "string" || !WAKE_ID.test(wakeId)) return null;
+  if (!cardField(swarmId) || !cardField(swarmTitle) || !cardField(memberId) || !cardField(handle)) return null;
+  if (typeof fromSeq !== "number" || !Number.isInteger(fromSeq) || fromSeq < 0) return null;
+  if (typeof toSeq !== "number" || !Number.isInteger(toSeq) || toSeq < fromSeq) return null;
+  if (typeof postCount !== "number" || !Number.isInteger(postCount) || postCount < 0) return null;
+  if (typeof kind !== "string" || !Object.hasOwn(VALID_SWARM_WAKE_KINDS, kind)) return null;
+  return {
+    wakeId,
+    swarmId,
+    swarmTitle,
+    memberId,
+    handle,
+    fromSeq,
+    toSeq,
+    postCount,
+    kind: kind as SwarmWakeKind,
+  };
+}
+
+/** The SwarmWakeCard of a message_end frame carrying a swarm-wake custom message; else null. */
+export function swarmWakeDeliveredCard(frame: unknown): SwarmWakeCard | null {
+  if (!isObject(frame) || frame.type !== "message_end") return null;
+  const message = frame.message;
+  if (!isObject(message) || message.role !== "custom" || message.customType !== SWARM_WAKE_CUSTOM_TYPE) return null;
+  return parseSwarmWakeCard(message.details);
 }
 
 /**

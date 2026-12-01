@@ -31,6 +31,7 @@ interface RegistrySettings {
   experimentsEnabled: boolean;
   autoresearchEnabled: boolean;
   routinesEnabled: boolean;
+  swarmEnabled: boolean;
   routineWarnCostUsd: number;
   routineMaxCostUsd: number;
   councilEnabled: boolean;
@@ -135,6 +136,7 @@ export function ownedSessionRecord(
     heldPrompt: null,
     scheduledPrompt: null,
     routine: null,
+    swarm: null,
     pullRequests: [],
     autoSettleOnMerge: null,
     capabilityOverrides: null,
@@ -170,6 +172,7 @@ export function seedRegistry(file: string, patch: RegistrySeedPatch = {}): void 
     experimentsEnabled: false,
     autoresearchEnabled: false,
     routinesEnabled: false,
+    swarmEnabled: false,
     routineWarnCostUsd: 2,
     routineMaxCostUsd: 5,
     councilEnabled: false,

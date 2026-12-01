@@ -1,0 +1,292 @@
+import { randomUUID } from "node:crypto";
+import {
+  setHostToolsCommand,
+  type HostToolOptions,
+  type SwarmHostToolRole,
+} from "@omp-ui/core/host-bridge";
+import { normalizeControlFrame, type RpcFrame } from "@omp-ui/core";
+import type { RpcLiveEntry } from "./live-entry";
+
+interface PendingCommand {
+  id: string;
+  epoch: number;
+  rev: number;
+  enabled: boolean;
+  swarmRole: SwarmHostToolRole;
+  timer: NodeJS.Timeout;
+}
+
+interface SwarmWaiter {
+  targetRev: number;
+  resolve: (ok: boolean) => void;
+}
+
+interface Registration {
+  entry: RpcLiveEntry;
+  desiredEpoch: number;
+  desiredEnabled: boolean;
+  desiredSwarmRole: SwarmHostToolRole;
+  desiredRev: number;
+  ackedRev: number;
+  pending: PendingCommand | null;
+  waiters: Array<() => void>;
+  swarmWaiters: SwarmWaiter[];
+  queued: boolean;
+}
+
+/**
+ * Serializes `set_host_tools` updates per live `rpc-ui` process across global
+ * artifact toggles and per-session `/swarm` role transitions so concurrent
+ * updates never clobber `entry.hostToolOptions`. Correlates control replies
+ * with the owning process, never the tab's successor.
+ */
+export class HostToolController {
+  private epoch = 0;
+  private readonly entries = new Map<RpcLiveEntry, Registration>();
+
+  constructor(
+    private readonly deps: {
+      enabled: () => boolean;
+      current: (tabId: string) => RpcLiveEntry | null;
+      error: (tabId: string, message: string) => void;
+    },
+  ) {}
+
+  get currentEpoch(): number {
+    return this.epoch;
+  }
+
+  initial(entry: RpcLiveEntry, options: HostToolOptions): object {
+    this.forget(entry);
+    const swarmRole: SwarmHostToolRole = options.swarmRole ?? "none";
+    entry.hostToolOptions = { ...options, swarmRole };
+    const registration: Registration = {
+      entry,
+      desiredEpoch: this.epoch,
+      desiredEnabled: options.artifacts,
+      desiredSwarmRole: swarmRole,
+      desiredRev: 1,
+      ackedRev: 0,
+      pending: null,
+      waiters: [],
+      swarmWaiters: [],
+      queued: false,
+    };
+    this.entries.set(entry, registration);
+    return this.command(registration);
+  }
+
+  /** Called only on the protocol ready rail; no hot command can precede it. */
+  ready(entry: RpcLiveEntry): void {
+    entry.hostToolsReady = true;
+    const registration = this.entries.get(entry);
+    if (registration !== undefined) this.schedule(registration);
+  }
+
+  sync(enabled: boolean): Promise<void> {
+    this.epoch++;
+    const pending: Promise<void>[] = [];
+    for (const registration of this.entries.values()) {
+      registration.desiredEpoch = this.epoch;
+      registration.desiredEnabled = enabled;
+      registration.desiredRev++;
+      registration.entry.artifactAuthoringError = enabled
+        ? "Artifact tool registration is pending"
+        : null;
+      const { promise, resolve } = Promise.withResolvers<void>();
+      registration.waiters.push(resolve);
+      pending.push(promise);
+      this.schedule(registration);
+    }
+    return Promise.allSettled(pending).then(() => undefined);
+  }
+
+  /**
+   * Upgrade or clear one session's swarm host tool role mid-session.
+   * Resolves `true` only once OMP acknowledges `set_host_tools` with `success: true`
+   * for this or a newer revision; resolves `false` on refusal, timeout, send error,
+   * or if the entry is no longer registered.
+   */
+  setSwarmRole(entry: RpcLiveEntry, role: SwarmHostToolRole): Promise<boolean> {
+    const registration = this.entries.get(entry);
+    if (registration === undefined || this.deps.current(entry.record.tabId) !== entry) {
+      return Promise.resolve(false);
+    }
+    if (
+      registration.desiredSwarmRole === role &&
+      registration.ackedRev === registration.desiredRev &&
+      registration.pending === null
+    ) {
+      return Promise.resolve(true);
+    }
+    registration.desiredSwarmRole = role;
+    registration.desiredRev++;
+    const targetRev = registration.desiredRev;
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    registration.swarmWaiters.push({ targetRev, resolve });
+    this.schedule(registration);
+    return promise;
+  }
+
+  observe(entry: RpcLiveEntry, frame: RpcFrame): void {
+    const registration = this.entries.get(entry);
+    const control = normalizeControlFrame(frame);
+    if (registration === undefined || control?.kind !== "response") return;
+    const pending = registration.pending;
+    if (pending === null || pending.id !== control.id) return;
+    clearTimeout(pending.timer);
+    registration.pending = null;
+    if (this.deps.current(entry.record.tabId) !== entry) {
+      this.forget(entry);
+      return;
+    }
+    const ok = control.success === true;
+    registration.ackedRev = pending.rev;
+    if (
+      pending.epoch === registration.desiredEpoch &&
+      pending.enabled === registration.desiredEnabled
+    ) {
+      entry.artifactHostToolsEpoch = pending.epoch;
+      entry.artifactAuthoringError = ok
+        ? null
+        : typeof control.error === "string"
+          ? control.error
+          : "OMP rejected host tool registration";
+      if (!ok) this.deps.error(entry.record.tabId, entry.artifactAuthoringError!);
+    } else if (!ok) {
+      const msg =
+        typeof control.error === "string" ? control.error : "OMP rejected host tool registration";
+      this.deps.error(entry.record.tabId, msg);
+    }
+    this.settleSwarmWaiters(registration, pending.rev, ok);
+    if (
+      entry.artifactHostToolsEpoch === registration.desiredEpoch &&
+      registration.ackedRev === registration.desiredRev
+    ) {
+      this.settleArtifactWaiters(registration);
+    }
+    this.schedule(registration);
+  }
+
+  private command(registration: Registration): object {
+    const { entry } = registration;
+    const options: HostToolOptions = {
+      ...entry.hostToolOptions!,
+      artifacts: registration.desiredEnabled,
+      swarmRole: registration.desiredSwarmRole,
+    };
+    entry.hostToolOptions = options;
+    entry.artifactAuthoringError = options.artifacts
+      ? "Artifact tool registration is pending"
+      : null;
+    const id = `omp-ui-host-tools-${randomUUID()}`;
+    const pending: PendingCommand = {
+      id,
+      epoch: registration.desiredEpoch,
+      rev: registration.desiredRev,
+      enabled: options.artifacts,
+      swarmRole: registration.desiredSwarmRole,
+      timer: setTimeout(() => {
+        if (registration.pending !== pending) return;
+        registration.pending = null;
+        if (this.deps.current(entry.record.tabId) !== entry) {
+          this.forget(entry);
+          return;
+        }
+        registration.ackedRev = pending.rev;
+        if (pending.epoch === registration.desiredEpoch) {
+          entry.artifactHostToolsEpoch = pending.epoch;
+          entry.artifactAuthoringError =
+            "OMP host tool registration timed out after 30 seconds";
+          this.deps.error(entry.record.tabId, entry.artifactAuthoringError);
+          this.settleArtifactWaiters(registration);
+        } else {
+          this.deps.error(
+            entry.record.tabId,
+            "OMP host tool registration timed out after 30 seconds",
+          );
+        }
+        this.settleSwarmWaiters(registration, pending.rev, false);
+        this.schedule(registration);
+      }, 30_000),
+    };
+    pending.timer.unref?.();
+    registration.pending = pending;
+    return setHostToolsCommand(options, id);
+  }
+
+  private schedule(registration: Registration): void {
+    if (
+      registration.queued ||
+      registration.pending !== null ||
+      !registration.entry.hostToolsReady
+    ) {
+      return;
+    }
+    const { entry } = registration;
+    if (
+      entry.artifactHostToolsEpoch === registration.desiredEpoch &&
+      registration.ackedRev === registration.desiredRev
+    ) {
+      this.settleArtifactWaiters(registration);
+      this.settleSwarmWaiters(registration, registration.ackedRev, true);
+      return;
+    }
+    registration.queued = true;
+    queueMicrotask(() => {
+      registration.queued = false;
+      if (this.entries.get(entry) !== registration || registration.pending !== null) return;
+      if (this.deps.current(entry.record.tabId) !== entry || entry.rpc === null) {
+        this.forget(entry);
+        return;
+      }
+      // Read current artifact desire after coalescing flips in this turn while keeping desiredSwarmRole intact.
+      registration.desiredEnabled = this.deps.enabled();
+      try {
+        entry.rpc.send(this.command(registration));
+      } catch (error) {
+        this.cancelPending(registration);
+        registration.ackedRev = registration.desiredRev;
+        entry.artifactHostToolsEpoch = registration.desiredEpoch;
+        entry.artifactAuthoringError = String(error);
+        this.deps.error(entry.record.tabId, entry.artifactAuthoringError);
+        this.settleArtifactWaiters(registration);
+        this.settleSwarmWaiters(registration, registration.desiredRev, false);
+      }
+    });
+  }
+
+  private cancelPending(registration: Registration): void {
+    if (registration.pending !== null) clearTimeout(registration.pending.timer);
+    registration.pending = null;
+  }
+
+  private settleArtifactWaiters(registration: Registration): void {
+    for (const resolve of registration.waiters.splice(0)) resolve();
+  }
+
+  private settleSwarmWaiters(registration: Registration, upToRev: number, ok: boolean): void {
+    const remaining: SwarmWaiter[] = [];
+    for (const waiter of registration.swarmWaiters) {
+      if (waiter.targetRev <= upToRev) {
+        waiter.resolve(ok);
+      } else {
+        remaining.push(waiter);
+      }
+    }
+    registration.swarmWaiters = remaining;
+  }
+
+  forget(entry: RpcLiveEntry): void {
+    const registration = this.entries.get(entry);
+    if (registration === undefined) return;
+    if (registration.pending !== null) clearTimeout(registration.pending.timer);
+    this.entries.delete(entry);
+    this.settleArtifactWaiters(registration);
+    for (const waiter of registration.swarmWaiters.splice(0)) waiter.resolve(false);
+  }
+
+  close(): void {
+    for (const entry of this.entries.keys()) this.forget(entry);
+  }
+}

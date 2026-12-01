@@ -1,0 +1,195 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { SwarmMember, SwarmPost } from "@omp-ui/core/types";
+import { relativeTime } from "../../lib/format";
+import { Button, Chip, Empty, type Tone } from "../ui";
+
+const KIND_TONE: Record<SwarmPost["kind"], Tone> = {
+  brief: "iris",
+  message: "neutral",
+  system: "copper",
+  "user-steer": "signal",
+};
+
+export function SwarmBoardTab({
+  posts,
+  members,
+  viewedMember,
+  hasMore,
+  loading,
+  onLoadOlder,
+}: {
+  posts: readonly SwarmPost[];
+  members: readonly SwarmMember[];
+  viewedMember: SwarmMember | null;
+  hasMore: boolean;
+  loading: boolean;
+  onLoadOlder: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [fromFilter, setFromFilter] = useState<string>("all");
+  const [toFilter, setToFilter] = useState<string>("all");
+  const [follow, setFollow] = useState(true);
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  const handles = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const m of members) {
+      if (!seen.has(m.handle)) {
+        seen.add(m.handle);
+        list.push(m.handle);
+      }
+    }
+    return list;
+  }, [members]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return posts.filter((p) => {
+      if (fromFilter !== "all" && p.fromHandle.toLowerCase() !== fromFilter) return false;
+      if (toFilter !== "all") {
+        const hit = p.to.some((t) => t.toLowerCase() === toFilter || t.toLowerCase() === `group:${toFilter}`);
+        if (!hit) return false;
+      }
+      if (q.length > 0) {
+        const hay = `#${p.seq} @${p.fromHandle} ${p.to.join(" ")} ${p.body}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [posts, fromFilter, toFilter, query]);
+
+  const unreadCutoff = viewedMember?.lastReadSeq ?? 0;
+  const firstUnreadSeq = useMemo(() => {
+    if (!viewedMember) return null;
+    const first = filtered.find((p) => p.seq > unreadCutoff);
+    return first ? first.seq : null;
+  }, [filtered, unreadCutoff, viewedMember]);
+
+  useEffect(() => {
+    if (follow && bottomRef.current && typeof bottomRef.current.scrollIntoView === "function") {
+      bottomRef.current.scrollIntoView({ block: "end" });
+    }
+  }, [follow, filtered.length]);
+
+  return (
+    <div className="flex flex-col gap-2 px-2.5 py-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <input
+          type="search"
+          aria-label="Filter board posts"
+          placeholder="Filter by @member or text..."
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          className="min-w-0 flex-1 rounded border border-line bg-sunken px-2 py-1 text-xs text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none"
+        />
+        <button
+          type="button"
+          aria-pressed={follow}
+          onClick={() => setFollow((f) => !f)}
+          className={`shrink-0 rounded border px-2 py-1 text-xs transition-colors ${
+            follow
+              ? "border-signal/40 bg-signal-wash text-signal"
+              : "border-line bg-raised text-ink-dim hover:text-ink"
+          }`}
+        >
+          Follow
+        </button>
+      </div>
+
+      <div className="flex items-center gap-1.5 text-xs">
+        <label className="flex min-w-0 flex-1 items-center gap-1 text-ink-faint">
+          <span className="shrink-0">From</span>
+          <select
+            aria-label="Filter by sender"
+            value={fromFilter}
+            onChange={(e) => setFromFilter(e.target.value)}
+            className="min-w-0 flex-1 rounded border border-line bg-sunken px-1.5 py-0.5 text-xs text-ink"
+          >
+            <option value="all">Anyone</option>
+            <option value="user">user</option>
+            <option value="system">system</option>
+            {handles.map((h) => (
+              <option key={h} value={h}>
+                @{h}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex min-w-0 flex-1 items-center gap-1 text-ink-faint">
+          <span className="shrink-0">To</span>
+          <select
+            aria-label="Filter by recipient"
+            value={toFilter}
+            onChange={(e) => setToFilter(e.target.value)}
+            className="min-w-0 flex-1 rounded border border-line bg-sunken px-1.5 py-0.5 text-xs text-ink"
+          >
+            <option value="all">Any target</option>
+            {handles.map((h) => (
+              <option key={h} value={h}>
+                @{h}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      {hasMore && (
+        <Button size="xs" disabled={loading} onClick={onLoadOlder} className="self-center">
+          {loading ? "Loading..." : "Load older"}
+        </Button>
+      )}
+
+      {filtered.length === 0 ? (
+        <Empty title="No board posts" hint="Board updates from the coordinator and workers appear here." />
+      ) : (
+        <ol className="flex flex-col gap-1.5">
+          {filtered.map((post) => {
+            const showUnreadDivider = firstUnreadSeq !== null && post.seq === firstUnreadSeq;
+            const targets =
+              post.to.length > 0
+                ? post.to.map((t) => (t.startsWith("@") ? t : `@${t}`)).join(", ")
+                : "@all";
+            return (
+              <li key={post.seq} className="flex flex-col gap-1.5">
+                {showUnreadDivider && viewedMember && (
+                  <div
+                    role="separator"
+                    aria-label={`New for @${viewedMember.handle}`}
+                    className="flex items-center gap-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-copper"
+                  >
+                    <span className="h-px flex-1 border-t border-dashed border-copper/50" />
+                    <span>{`New for @${viewedMember.handle}`}</span>
+                    <span className="h-px flex-1 border-t border-dashed border-copper/50" />
+                  </div>
+                )}
+                <article className="rounded-md border border-line bg-raised px-2 py-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1">
+                      <span className="font-mono text-ink-faint">{`#${post.seq}`}</span>
+                      <span className="font-mono font-medium text-ink">{`@${post.fromHandle}`}</span>
+                      <span className="text-ink-faint">→</span>
+                      <span className="truncate font-mono text-ink-mid">{targets}</span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Chip tone={KIND_TONE[post.kind]} className="text-[10px]">
+                        {post.kind}
+                      </Chip>
+                      <span className="text-[10px] text-ink-faint">
+                        {relativeTime(new Date(post.createdAtMs).toISOString())}
+                      </span>
+                    </div>
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap break-words text-xs text-ink-mid">
+                    {post.body}
+                  </p>
+                </article>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      <div ref={bottomRef} />
+    </div>
+  );
+}

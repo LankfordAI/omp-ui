@@ -35,6 +35,7 @@ import type {
   AsyncNotifyItem,
   CommandItem,
   FleetWakeItem,
+  SwarmWakeItem,
   IrcItem,
   MarkerItem,
   NoticeItem,
@@ -1035,6 +1036,42 @@ function FleetWakeCard({ item }: { item: FleetWakeItem }) {
   );
 }
 
+function SwarmWakeCard({ item, tabId }: { item: SwarmWakeItem; tabId?: string }) {
+  const focusRailPane = useStore((s) => s.focusRailPane);
+  const range =
+    item.card.fromSeq === item.card.toSeq
+      ? `#${item.card.toSeq}`
+      : `#${item.card.fromSeq}–#${item.card.toSeq}`;
+  const tone =
+    item.card.kind === "quota-pause"
+      ? "rose"
+      : item.card.kind === "quiescence"
+        ? "copper"
+        : "signal";
+  return (
+    <div className="animate-rise rounded-md border border-line bg-raised px-2.5 py-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-1.5">
+          <Chip tone={tone}>{`Swarm board ${range}`}</Chip>
+          <span className="min-w-0 truncate text-ink-mid">
+            {`${item.card.swarmTitle} · @${item.card.handle}`}
+          </span>
+        </div>
+        {tabId && (
+          <button
+            type="button"
+            onClick={() => focusRailPane(tabId, "swarm")}
+            className="shrink-0 rounded px-1.5 py-0.5 text-xs text-signal hover:bg-hover"
+          >
+            Open Swarm
+          </button>
+        )}
+      </div>
+      <Markdown text={item.text} className="mt-1 text-xs" />
+    </div>
+  );
+}
+
 /**
  * One omp 19 background-output notice (issue #1235): the lines a job or
  * service matched its `notify` regex, as a compact card per source — never
@@ -1447,6 +1484,7 @@ const SPEAKER: Record<RenderItem["kind"], string> = {
   command: "command",
   shell: "shell",
   fleetWake: "meta",
+  swarmWake: "meta",
   asyncNotify: "meta",
 };
 
@@ -1813,6 +1851,8 @@ const TranscriptRow = memo(function TranscriptRow({
       return <ShellRow item={item} tabId={tabId} />;
     case "fleetWake":
       return <FleetWakeCard item={item} />;
+    case "swarmWake":
+      return <SwarmWakeCard item={item} tabId={tabId} />;
     case "asyncNotify":
       return <AsyncNotifyCard item={item} />;
   }

@@ -51,6 +51,7 @@ import {
   type RoutineDraftArtifactSeed,
 } from "./store/slices/routines";
 export type { PendingRoutineNavigation, RoutineDraftArtifactSeed };
+import { createSwarmSlice } from "./store/slices/swarm";
 import { createArtifactReferencesSlice } from "./store/slices/artifact-references";
 import {
   createLiveAudioSlice,
@@ -531,6 +532,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
     ...fleet,
     ...createArtifactsSlice(set, get),
     ...createRoutinesSlice(set, get),
+    ...createSwarmSlice(set, get),
     worktreeSetupState: {},
     dismissWorktreeSetupState: (tabId) =>
       set((s) => {
@@ -700,6 +702,8 @@ export const useStore = create<UiStore>()((set, get, api) => {
       backend.onRemoteRoutinesState((instanceId, routines) =>
         get().replaceRemoteRoutines(instanceId, routines),
       );
+      // Experimental /swarm orchestration (ADR-0103, #1492)
+      backend.onSwarmEvent((event) => get().applySwarmEvent(event));
       backend.onMcpEndpointState((mcpEndpoint) => {
         if (hydrating) {
           pushedMcpEndpoint = mcpEndpoint;
@@ -814,6 +818,11 @@ export const useStore = create<UiStore>()((set, get, api) => {
       }
       applyAuthoritativeState(state);
       if (state.artifactLibraryEnabled === true) void get().refreshArtifactSummary();
+      for (const tab of get().tabs) {
+        if (tab.hidden) continue;
+        const rec = findRecord(state, tab.tabId);
+        if (rec?.swarm) void get().loadSwarm(tab.tabId);
+      }
       for (const tab of get().tabs) {
         if (tab.hidden) continue;
         const record = findRecord(state, tab.tabId);

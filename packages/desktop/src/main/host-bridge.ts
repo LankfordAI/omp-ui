@@ -119,6 +119,9 @@ import {
   type RoutineTestScriptRequest,
   type RoutineTestScriptResult,
   type RoutinesState,
+  SWARM_COORDINATOR_TOOL_NAME,
+  SWARM_POST_TOOL_NAME,
+  SWARM_READ_TOOL_NAME,
 } from "@omp-ui/core";
 import type { ConfinedPlanRead } from "./plan-file";
 import type { ArtifactService } from "./artifact-service";
@@ -228,6 +231,12 @@ export interface HostBridgeDeps {
     testScript(input: RoutineTestScriptRequest): Promise<RoutineTestScriptResult>;
   };
   artifacts?: ArtifactService;
+  /** Experimental /swarm host tools (ADR-0103, #1492); absent means swarm tools answer as unavailable. */
+  swarm?: (
+    tabId: string,
+    sessionId: string | null,
+    call: HostToolCall,
+  ) => Promise<{ ok: true; text: string } | { ok: false; error: string }>;
 }
 
 /** One line per gate failure, in English: the agent reads it to adjust and call again (#1168). */
@@ -873,6 +882,31 @@ export class HostBridge {
         }
       } catch (error) {
         frame = hostToolErrorResult(call.id, `${label} refused: ${error instanceof Error ? error.message : "unavailable"}`);
+      }
+      this.answer(call.id, frame, send);
+      return;
+    }
+    if (
+      call.toolName === SWARM_COORDINATOR_TOOL_NAME ||
+      call.toolName === SWARM_POST_TOOL_NAME ||
+      call.toolName === SWARM_READ_TOOL_NAME
+    ) {
+      const swarm = this.deps.swarm;
+      if (swarm === undefined) {
+        this.answer(call.id, hostToolErrorResult(call.id, "swarm tools are unavailable"), send);
+        return;
+      }
+      let frame: RpcFrame;
+      try {
+        const outcome = await swarm(tabId, this.deps.capabilitySessionId(tabId), call);
+        frame = outcome.ok
+          ? hostToolTextResult(call.id, outcome.text)
+          : hostToolErrorResult(call.id, outcome.error);
+      } catch (error) {
+        frame = hostToolErrorResult(
+          call.id,
+          error instanceof Error ? error.message : "swarm tool failed",
+        );
       }
       this.answer(call.id, frame, send);
       return;

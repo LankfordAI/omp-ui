@@ -93,7 +93,9 @@
     "./theme-sources": "./src/theme-sources.ts",
     "./theme-origin": "./src/theme-origin.ts",
     "./theme-repository-format": "./src/theme-repository-format.ts",
-    "./mcp-endpoint": "./src/mcp-endpoint.ts"
+    "./mcp-endpoint": "./src/mcp-endpoint.ts",
+    "./swarm": "./src/swarm.ts",
+    "./swarm-store": "./src/swarm-store.ts"
   },
   "scripts": {
     "test": "vitest run --passWithNoTests",

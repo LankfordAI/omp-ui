@@ -20,7 +20,7 @@ import {
   type RpcFrame,
   type RpcSinks,
 } from "@omp-ui/core";
-import { ArtifactHostTools } from "./artifact-host-tools";
+import { HostToolController } from "./host-tool-controller";
 import { artifactSourceHash } from "./artifact-source";
 import { ArtifactService } from "./artifact-service";
 import { HostBridge } from "./host-bridge";
@@ -56,7 +56,7 @@ interface Scope {
   errors: string[];
   client: RpcClient;
   entry: RpcLiveEntry;
-  controller: ArtifactHostTools;
+  controller: HostToolController;
   artifacts: ArtifactService;
   provider: Provider;
   gate: { enabled: boolean; reject: boolean };
@@ -193,7 +193,7 @@ async function spawnScope(deferred = false): Promise<Scope> {
   const transcript = { path: null as string | null };
   const entry = createRpcLiveEntry(ownedSessionRecord({ tabId: TAB, mode: "rpc-ui", projectCwd: project, lineageDir: "lineage", sessionId: null }), "setting-off");
   let current: RpcLiveEntry | null = entry;
-  const controller = new ArtifactHostTools({ enabled: () => gate.enabled, current: () => current, error: (_tabId, message) => errors.push(message) });
+  const controller = new HostToolController({ enabled: () => gate.enabled, current: () => current, error: (_tabId, message) => errors.push(message) });
   const artifacts = new ArtifactService({
     registryFile: path.join(base, "registry.json"),
     ownerInstanceId: () => OWNER,

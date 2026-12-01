@@ -604,3 +604,48 @@ describe("routine tool schemas (#1311)", () => {
     expect(byName.get("omp-ui_routines_test_script")!.parameters.required).toEqual(["projectCwd", "command"]);
   });
 });
+
+describe("swarm tool schemas (ADR-0103)", () => {
+  const baseOpts = {
+    vault: false,
+    fleet: false,
+    device: false,
+    theme: false,
+    issues: false,
+    artifacts: false,
+    routines: false,
+  };
+
+  it("omits swarm tools when swarmRole is absent or none", () => {
+    const noneNames = hostToolsDefinition({ ...baseOpts, swarmRole: "none" }).map((t) => t.name);
+    expect(noneNames.filter((n) => n.startsWith("omp-ui_swarm"))).toEqual([]);
+    const omittedNames = hostToolsDefinition(baseOpts).map((t) => t.name);
+    expect(omittedNames.filter((n) => n.startsWith("omp-ui_swarm"))).toEqual([]);
+  });
+
+  it("registers post + read for member and adds coordinator tool for coordinator, all essential", () => {
+    const memberTools = hostToolsDefinition({ ...baseOpts, swarmRole: "member" }).filter((t) =>
+      t.name.startsWith("omp-ui_swarm"),
+    );
+    expect(memberTools.map((t) => t.name)).toEqual(["omp-ui_swarm_post", "omp-ui_swarm_read"]);
+    expect(memberTools.every((t) => t.loadMode === "essential")).toBe(true);
+
+    const coordTools = hostToolsDefinition({ ...baseOpts, swarmRole: "coordinator" }).filter((t) =>
+      t.name.startsWith("omp-ui_swarm"),
+    );
+    expect(coordTools.map((t) => t.name)).toEqual([
+      "omp-ui_swarm",
+      "omp-ui_swarm_post",
+      "omp-ui_swarm_read",
+    ]);
+    expect(coordTools.every((t) => t.loadMode === "essential")).toBe(true);
+
+    const coordTool = coordTools.find((t) => t.name === "omp-ui_swarm")!;
+    expect(coordTool.parameters.required).toEqual(["action"]);
+    const props = coordTool.parameters.properties as Record<string, unknown>;
+    expect(props.action).toMatchObject({
+      type: "string",
+      enum: ["add_member", "set_model", "remove_member", "status", "close"],
+    });
+  });
+});

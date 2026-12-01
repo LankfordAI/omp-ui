@@ -37,6 +37,12 @@ import {
   HTML_ARTIFACT_TITLE_MAX,
   HTML_ARTIFACT_TOOL_NAME,
 } from "./html-artifact";
+import {
+  SWARM_COORDINATOR_TOOL_NAME,
+  SWARM_LIMITS,
+  SWARM_POST_TOOL_NAME,
+  SWARM_READ_TOOL_NAME,
+} from "./swarm";
 
 /** The one scheme omp-ui registers. Not in omp's reserved built-in set. */
 export const HOST_URI_SCHEME = "omp-ui";
@@ -93,7 +99,17 @@ export function hostUriSchemeDefinition(): RpcHostUriSchemeDefinition {
   };
 }
 
-export interface HostToolOptions { vault: boolean; fleet: boolean; device: boolean; theme: boolean; issues: boolean; artifacts: boolean; routines: boolean }
+export type SwarmHostToolRole = "none" | "coordinator" | "member";
+export interface HostToolOptions {
+  vault: boolean;
+  fleet: boolean;
+  device: boolean;
+  theme: boolean;
+  issues: boolean;
+  artifacts: boolean;
+  routines: boolean;
+  swarmRole?: SwarmHostToolRole;
+}
 /** The routine host tools (ADR-0100 amendments, extended by #1311): the full Routines surface; only create and an explicit update arm decision stay constrained. */
 export const ROUTINE_CREATE_TOOL_NAME = "omp-ui_routines_create";
 export const ROUTINE_UPDATE_TOOL_NAME = "omp-ui_routines_update";
@@ -150,6 +166,12 @@ export function hostToolsDefinition(
       routineToolCatalogTool(),
       routineTestScriptTool(),
     );
+  const swarmRole = opts.swarmRole ?? "none";
+  if (swarmRole === "coordinator") {
+    tools.push(swarmCoordinatorTool(), swarmPostTool(), swarmReadTool());
+  } else if (swarmRole === "member") {
+    tools.push(swarmPostTool(), swarmReadTool());
+  }
   return tools;
 }
 
@@ -1014,6 +1036,141 @@ function fleetTools(): RpcHostToolDefinition[] {
       },
     },
   ];
+}
+
+function swarmCoordinatorTool(): RpcHostToolDefinition {
+  return {
+    name: SWARM_COORDINATOR_TOOL_NAME,
+    loadMode: "essential",
+    description:
+      "Manage the active omp-ui swarm (coordinator only). Actions: " +
+      "add_member (spawn a named worker or verifier; idempotent on handle; workers default to isolated git worktrees, verifiers to shared checkout; returns immediately once spawn is accepted), " +
+      "set_model (swap model/thinkingLevel on an idle or dormant member; refuses busy members), " +
+      "remove_member (retire a member; verifies worktree work is landed before removing its worktree and refuses if unlanded commits or dirty changes remain), " +
+      "status (compact roster, spend, wake budget, and approval/paused state), " +
+      "close (post final summary, fence future wakes, settle idle workers, and report any unlanded worktrees).",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["action"],
+      properties: {
+        action: {
+          type: "string",
+          enum: ["add_member", "set_model", "remove_member", "status", "close"],
+          description: "Swarm lifecycle action.",
+        },
+        handle: {
+          type: "string",
+          pattern: "^@?[a-z][a-z0-9-]{0,31}$",
+          description: "Member handle slug (add_member, set_model, remove_member).",
+        },
+        group: {
+          type: "string",
+          pattern: "^[a-z][a-z0-9-]{0,31}$",
+          description: "Optional group slug for add_member (e.g. fix).",
+        },
+        role: {
+          type: "string",
+          enum: ["worker", "verifier"],
+          description: "Member role for add_member.",
+        },
+        brief: {
+          type: "string",
+          description: "Initial task brief posted to the board for add_member.",
+        },
+        workspace: {
+          type: "string",
+          enum: ["worktree", "shared"],
+          description: 'Workspace mode for add_member; defaults to "worktree" for worker and "shared" for verifier.',
+        },
+        model: {
+          type: "string",
+          description: "Model selector provider/id for add_member or set_model.",
+        },
+        thinkingLevel: {
+          type: "string",
+          description: "Optional thinking level (low, medium, high, auto) for add_member or set_model.",
+        },
+        landedOn: {
+          type: "string",
+          description: "Optional local branch the member's worktree commits already landed on (remove_member).",
+        },
+        summary: {
+          type: "string",
+          description: "Final summary posted when closing the swarm (close).",
+        },
+      },
+    },
+  };
+}
+
+function swarmPostTool(): RpcHostToolDefinition {
+  return {
+    name: SWARM_POST_TOOL_NAME,
+    loadMode: "essential",
+    description:
+      "Post a numbered update to the swarm's shared append-only board and wake mentioned members. " +
+      "Targets accept handle, group:<name>, or all (leading @ stripped). Mention only members who need to act. " +
+      `Body must be non-empty and at most ${SWARM_LIMITS.maxPostBodyBytes} UTF-8 bytes.`,
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["to", "body"],
+      properties: {
+        to: {
+          type: "array",
+          minItems: 1,
+          maxItems: 16,
+          items: { type: "string" },
+          description: 'Recipient targets: member handles, "group:<name>", or "all".',
+        },
+        body: {
+          type: "string",
+          description: "Markdown message body.",
+        },
+        postId: {
+          type: "string",
+          maxLength: 128,
+          description: "Optional idempotency key to prevent duplicate posts on retries.",
+        },
+      },
+    },
+  };
+}
+
+function swarmReadTool(): RpcHostToolDefinition {
+  return {
+    name: SWARM_READ_TOOL_NAME,
+    loadMode: "essential",
+    description:
+      "Read a bounded page of posts from the swarm board together with the current roster summary and unread count. " +
+      `Advances your read cursor to the highest returned post seq (default limit ${SWARM_LIMITS.defaultReadLimit}, max ${SWARM_LIMITS.maxReadLimit}).`,
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        sinceSeq: {
+          type: "integer",
+          minimum: 0,
+          description: "Return posts strictly newer than this sequence number.",
+        },
+        from: {
+          type: "string",
+          description: "Optional sender handle filter.",
+        },
+        to: {
+          type: "string",
+          description: "Optional target handle/group filter.",
+        },
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: SWARM_LIMITS.maxReadLimit,
+          description: `Maximum posts to return (1..${SWARM_LIMITS.maxReadLimit}).`,
+        },
+      },
+    },
+  };
 }
 
 /**

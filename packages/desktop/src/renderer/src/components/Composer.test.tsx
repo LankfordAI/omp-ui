@@ -5242,3 +5242,297 @@ describe("Composer next-message prediction ghost (issue #1239)", () => {
     expect(pickList()).toBeNull();
   });
 });
+
+describe("Composer /swarm command and @handle steering (ADR-0103)", () => {
+  it("gates /swarm on swarmEnabled, refuses mid-turn/worker/chat, and calls startSwarm when valid", async () => {
+    const startSwarm = vi.fn(async () => null);
+    const appendNotice = vi.fn();
+    seed("ready");
+    useStore.setState({
+      state: backendState({
+        swarmEnabled: false,
+        projects: [
+          {
+            project: {
+              path: "/repo",
+              name: "repo",
+              lastModel: null,
+              addedAt: "2026-12-01T10:00:00.000Z",
+              lastThinkingLevel: null,
+              lastAdvisor: null,
+              lastAdvisorModel: null,
+              defaultModel: null,
+              defaultAdvisorModel: null,
+              browserClock: false,
+              councilRoster: null,
+              knowledgeHome: null,
+              repositoryKey: null,
+              icon: null,
+              workspacePolicy: null,
+              lastFinishOutcome: null,
+              worktreeSetup: null,
+            },
+            sessions: [
+              {
+                tabId: TAB,
+                sessionId: "s-1",
+                lineageDir: "lin-1",
+                projectCwd: "/repo",
+                worktree: null,
+                planImplementationSource: null,
+                experiment: null,
+                fleet: null,
+                launchedAt: "2026-12-01T10:00:00.000Z",
+                mode: "rpc-ui",
+                agentMode: "build",
+                compactionMethod: null,
+                approvalMode: null,
+                serviceTier: null,
+                model: null,
+                thinkingLevel: null,
+                advisor: false,
+                advisorModel: null,
+                subagentModels: null,
+                proposedPlans: [],
+                autoTitled: false,
+                snoozed: false,
+                snoozedUntilMs: null,
+                reminderAtMs: null,
+                pinnedAtMs: null,
+                settledAtMs: null,
+                heldPrompt: null,
+                scheduledPrompt: null,
+                routine: null,
+                swarm: null,
+                pullRequests: [],
+                autoSettleOnMerge: null,
+                capabilityOverrides: null,
+                private: false,
+                chat: false,
+                askSource: null,
+                cachedTitle: "Main",
+                cachedModified: null,
+                title: "Main",
+                status: "complete",
+                live: "live",
+                pendingPlan: null,
+                planSettle: null,
+                streamStalled: false,
+              },
+            ],
+          },
+        ],
+      }),
+      startSwarm,
+      appendNotice,
+    });
+
+    renderComposer();
+    const box = typeDraft("/swarm refactor auth");
+    press(box, "Enter");
+    expect(startSwarm).not.toHaveBeenCalled();
+    expect(appendNotice).toHaveBeenCalledWith(TAB, expect.stringMatching(/disabled/i), "error");
+
+    // Enable swarmEnabled -> invokes startSwarm
+    appendNotice.mockClear();
+    useStore.setState({
+      state: { ...useStore.getState().state!, swarmEnabled: true },
+    });
+    const box2 = typeDraft("/swarm refactor auth");
+    press(box2, "Enter");
+    expect(startSwarm).toHaveBeenCalledWith(TAB, "refactor auth");
+  });
+
+  it("routes @<handle> direct steering off-board when viewing a swarm coordinator tab", async () => {
+    const messageSwarmMember = vi.fn(async () => true);
+    const appendNotice = vi.fn();
+    seed("ready");
+    useStore.setState({
+      state: backendState({
+        swarmEnabled: true,
+        projects: [
+          {
+            project: {
+              path: "/repo",
+              name: "repo",
+              addedAt: "2026-12-01T10:00:00.000Z",
+              lastModel: null,
+              lastThinkingLevel: null,
+              lastAdvisor: null,
+              lastAdvisorModel: null,
+              defaultModel: null,
+              defaultAdvisorModel: null,
+              browserClock: false,
+              councilRoster: null,
+              knowledgeHome: null,
+              repositoryKey: null,
+              icon: null,
+              workspacePolicy: null,
+              lastFinishOutcome: null,
+              worktreeSetup: null,
+            },
+            sessions: [
+              {
+                tabId: TAB,
+                sessionId: "s-1",
+                lineageDir: "lin-1",
+                projectCwd: "/repo",
+                worktree: null,
+                planImplementationSource: null,
+                experiment: null,
+                fleet: null,
+                launchedAt: "2026-12-01T10:00:00.000Z",
+                mode: "rpc-ui",
+                agentMode: "build",
+                compactionMethod: null,
+                approvalMode: null,
+                serviceTier: null,
+                model: null,
+                thinkingLevel: null,
+                advisor: false,
+                advisorModel: null,
+                subagentModels: null,
+                proposedPlans: [],
+                autoTitled: false,
+                snoozed: false,
+                snoozedUntilMs: null,
+                reminderAtMs: null,
+                pinnedAtMs: null,
+                settledAtMs: null,
+                heldPrompt: null,
+                scheduledPrompt: null,
+                routine: null,
+                swarm: {
+                  swarmId: "sw-1",
+                  role: "coordinator",
+                  handle: "coordinator",
+                  group: null,
+                  coordinatorTabId: TAB,
+                },
+                pullRequests: [],
+                autoSettleOnMerge: null,
+                capabilityOverrides: null,
+                private: false,
+                chat: false,
+                askSource: null,
+                cachedTitle: "Coord",
+                cachedModified: null,
+                title: "Coord",
+                status: "complete",
+                live: "live",
+                pendingPlan: null,
+                planSettle: null,
+                streamStalled: false,
+              },
+            ],
+          },
+        ],
+      }),
+      swarmsById: {
+        "sw-1": {
+          detail: {
+            meta: {
+              schemaVersion: 1,
+              swarmId: "sw-1",
+              title: "Refactor Auth",
+              projectCwd: "/repo",
+              coordinatorTabId: TAB,
+              status: "active",
+              pauseReason: null,
+              revision: 2,
+              postCount: 2,
+              totalWakes: 0,
+              totalSpendUsd: 0,
+              spendCapUsd: null,
+              approvalMode: null,
+              lastQuiescencePostSeq: 0,
+              members: [
+                {
+                  memberId: "m-coord",
+                  handle: "coordinator",
+                  group: null,
+                  role: "coordinator",
+                  tabId: TAB,
+                  sessionId: "s-1",
+                  workspace: "shared",
+                  worktreeBranch: null,
+                  worktreePath: null,
+                  model: null,
+                  thinkingLevel: null,
+                  state: "waiting",
+                  pauseReason: null,
+                  resetsAtMs: null,
+                  briefPostSeq: 1,
+                  lastReadSeq: 1,
+                  deliveredSeq: 1,
+                  lastPostSeq: 0,
+                  wakeCount: 0,
+                  lastActivityMs: 1_000,
+                  retiredAtMs: null,
+                },
+                {
+                  memberId: "m-parser",
+                  handle: "parser",
+                  group: null,
+                  role: "worker",
+                  tabId: "tab-parser",
+                  sessionId: "s-2",
+                  workspace: "worktree",
+                  worktreeBranch: "swarm/parser",
+                  worktreePath: "/tmp/wt",
+                  model: null,
+                  thinkingLevel: null,
+                  state: "waiting",
+                  pauseReason: null,
+                  resetsAtMs: null,
+                  briefPostSeq: 2,
+                  lastReadSeq: 2,
+                  deliveredSeq: 2,
+                  lastPostSeq: 0,
+                  wakeCount: 0,
+                  lastActivityMs: 1_000,
+                  retiredAtMs: null,
+                },
+              ],
+              deliveredWakeIds: [],
+              createdAtMs: 1_000,
+              closedAtMs: null,
+            },
+            summary: {
+              swarmId: "sw-1",
+              title: "Refactor Auth",
+              projectCwd: "/repo",
+              coordinatorTabId: TAB,
+              status: "active",
+              revision: 2,
+              postCount: 2,
+              activeCount: 0,
+              waitingCount: 2,
+              pausedCount: 0,
+              retiredCount: 0,
+              pendingApprovalTabIds: [],
+              totalSpendUsd: 0,
+              spendCapUsd: null,
+              createdAtMs: 1_000,
+              closedAtMs: null,
+            },
+          },
+          posts: [],
+          hasMore: false,
+          headSeq: 2,
+          loading: false,
+          error: null,
+          lastRevision: 2,
+        },
+      },
+      messageSwarmMember,
+      appendNotice,
+    });
+
+    renderComposer();
+    const box = typeDraft("@parser handle edge case");
+    press(box, "Enter");
+    expect(messageSwarmMember).toHaveBeenCalledWith(TAB, "m-parser", "handle edge case");
+    expect(sendPrompt).not.toHaveBeenCalled();
+  });
+});

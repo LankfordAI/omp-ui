@@ -8,6 +8,7 @@ import type {
 } from "./types";
 import { parseFleetSpawnSpec, type FleetSpawnSpec } from "./fleet";
 import { CARRYOVER_CONTEXT_CHAR_MAX } from "./carryover-context";
+import { parseSwarmSpawnSpec, type SwarmSpawnSpec } from "./swarm";
 
 type ObjectValue = Record<string, unknown>;
 function hasOwn(value: ObjectValue, key: string): boolean {
@@ -199,6 +200,7 @@ const NEW_KEYS = [
   "private",
   "capabilityOverrides",
   "fleet",
+  "swarm",
 ] as const;
 
 const CHAT_KEYS = ["origin", "chat", "mode", "advisor", "advisorModel", "cols", "rows", "private", "askSource"] as const;
@@ -324,6 +326,16 @@ export function parseSpawnRequest(raw: unknown): SpawnRequest {
     }
     if (hasOwn(value, "experiment")) throw new Error("spawn request.fleet cannot carry experiment");
   }
+  let swarm: SwarmSpawnSpec | undefined;
+  if (hasOwn(value, "swarm")) {
+    swarm = parseSwarmSpawnSpec(value.swarm);
+    if (mode !== "rpc-ui") throw new Error("spawn request.swarm requires rpc-ui");
+    if (fleet !== undefined) throw new Error("spawn request.swarm cannot carry fleet");
+    if (hasOwn(value, "planImplementationSource")) {
+      throw new Error("spawn request.swarm cannot carry planImplementationSource");
+    }
+    if (hasOwn(value, "experiment")) throw new Error("spawn request.swarm cannot carry experiment");
+  }
   const common = {
     origin: "new" as const,
     projectCwd: requiredString(value, "projectCwd"),
@@ -344,5 +356,6 @@ export function parseSpawnRequest(raw: unknown): SpawnRequest {
         mode,
         ...(planMode === undefined ? {} : { planMode }),
         ...(fleet === undefined ? {} : { fleet }),
+        ...(swarm === undefined ? {} : { swarm }),
       };
 }

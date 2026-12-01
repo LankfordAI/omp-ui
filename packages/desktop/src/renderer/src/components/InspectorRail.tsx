@@ -28,6 +28,7 @@ import { DiffViewer } from "./DiffViewer";
 import { TranscriptPlanPicker } from "./TranscriptPlanPicker";
 import { transcriptPlanStatus, transcriptPlanUnavailable } from "../store/slices/plan-execution";
 import { JobsPane } from "./JobsPane";
+import { SwarmPane } from "./swarm/SwarmPane";
 import { useSplitSlot } from "./split-slot";
 import { AGENT_TONE } from "../lib/agent-tone";
 import { compactNum, exactNum, formatCost, relativeTime, sessionSpendTrustworthy, shortBase } from "../lib/format";
@@ -83,7 +84,7 @@ type RailGroup = "work" | "review" | "ask" | "info";
 
 /** Strip order; members in pane order. */
 const GROUPS: readonly { id: RailGroup; label: string; members: readonly RailTab[] }[] = [
-  { id: "work", label: "Work", members: ["todos", "agents", "jobs"] },
+  { id: "work", label: "Work", members: ["todos", "agents", "jobs", "swarm"] },
   { id: "review", label: "Review", members: ["plans", "diffs"] },
   { id: "ask", label: "Ask", members: ["btw"] },
   { id: "info", label: "Info", members: ["session"] },
@@ -128,6 +129,14 @@ function TabIcon({ tab }: { tab: RailTab }) {
         <>
           <path d="M2.6 3.4h10.8a1 1 0 0 1 1 1v7.2a1 1 0 0 1-1 1H2.6a1 1 0 0 1-1-1V4.4a1 1 0 0 1 1-1z" {...ICON_STROKE} />
           <path d="M4.4 6.4l1.8 1.6-1.8 1.6M7.8 9.8h3.4" {...ICON_STROKE} />
+        </>
+      )}
+      {tab === "swarm" && (
+        <>
+          <circle cx="8" cy="3.5" r="1.8" {...ICON_STROKE} />
+          <circle cx="3.8" cy="11.5" r="1.8" {...ICON_STROKE} />
+          <circle cx="12.2" cy="11.5" r="1.8" {...ICON_STROKE} />
+          <path d="M7.1 5.1L4.7 9.9M8.9 5.1l2.4 4.8M5.6 11.5h4.8" {...ICON_STROKE} />
         </>
       )}
       {tab === "plans" && (
@@ -1732,6 +1741,7 @@ const TABS: { id: RailTab; label: string }[] = [
   { id: "todos", label: "Todos" },
   { id: "agents", label: "Agents" },
   { id: "jobs", label: "Jobs" },
+  { id: "swarm", label: "Swarm" },
   { id: "session", label: "Session" },
   { id: "plans", label: "Plans" },
   { id: "diffs", label: "Diffs" },
@@ -1752,6 +1762,7 @@ export function inspectorBadges(
     session: 0,
     plans: pendingPlanCount(record, runtime?.planReview?.request.planFilePath),
     jobs: runningJobCount(runtime?.asyncJobs ?? null, runtime?.subagents ?? []),
+    swarm: record?.swarm != null ? 1 : 0,
     diffs: 0,
     // Answered topics: what the user can read back.
     btw: (runtime?.sideQuestions?.topics ?? []).filter((topic) => topic.status === "complete").length,
@@ -1904,11 +1915,19 @@ export const InspectorRail = memo(function InspectorRail({ tabId, active = true 
   const displayedInspectorWidth = previewWidth ?? resolvedWidths.inspectorWidth;
   const badges = useStore(useShallow((s) => inspectorBadges(s.rpc[tabId], findRecord(s.state, tabId))));
   const chat = useStore((s) => findRecord(s.state, tabId)?.chat === true);
+  const hasSwarmPane = useStore((s) => {
+    const owner = findOwner(s.state, tabId);
+    const enabled =
+      owner === undefined || owner.instanceId === null
+        ? s.state?.swarmEnabled === true
+        : s.state?.remoteInstances.find((i) => i.id === owner.instanceId)?.swarmEnabled === true;
+    return enabled && owner?.record.swarm != null;
+  });
   const groups = GROUPS
     .map((group) => ({
       ...group,
       members: group.members.filter(
-        (p) => !chat || (p !== "plans" && p !== "diffs"),
+        (p) => (!chat || (p !== "plans" && p !== "diffs")) && (p !== "swarm" || hasSwarmPane),
       ),
     }))
     .filter((group) => group.members.length > 0);
@@ -1940,6 +1959,7 @@ export const InspectorRail = memo(function InspectorRail({ tabId, active = true 
       )}
       {shownTab === "session" && <SessionPane tabId={tabId} onJump={compact ? closeCompactSurface : undefined} />}
       {shownTab === "jobs" && <JobsPane tabId={tabId} />}
+      {shownTab === "swarm" && <SwarmPane tabId={tabId} onJump={compact ? closeCompactSurface : undefined} />}
       {shownTab === "plans" && <PlansPane tabId={tabId} />}
       {shownTab === "diffs" && <DiffsPane tabId={tabId} />}
       {shownTab === "btw" && <SideQuestionsPane tabId={tabId} />}

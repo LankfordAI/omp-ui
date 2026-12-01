@@ -111,6 +111,8 @@ describe("fleetToolAccess (#1076)", () => {
     ["a routine-started session with the setting off", { chat: false, agentDispatchEnabled: false, requestedByKind: "routine" }, "external-sender"],
     ["a user-dispatched session with the setting on", { chat: false, agentDispatchEnabled: true, requestedByKind: "user" }, "granted"],
     ["a user-dispatched session with the setting off", { chat: false, agentDispatchEnabled: false, requestedByKind: "user" }, "setting-off"],
+    ["a non-coordinator swarm worker with the setting on", { chat: false, agentDispatchEnabled: true, requestedByKind: null, swarmMember: true }, "agent-recursion"],
+    ["a non-coordinator swarm worker with the setting off", { chat: false, agentDispatchEnabled: false, requestedByKind: null, swarmMember: true }, "agent-recursion"],
   ] as const)("registers for %s exactly when granted", (_label, input, expected) => {
     expect(fleetToolAccess(input)).toBe(expected);
     expect(fleetToolsRegistered(fleetToolAccess(input))).toBe(expected === "granted");
