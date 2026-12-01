@@ -776,7 +776,7 @@ export function stopOwnedLiveCallsForUnload(): void {
  * own "assistant response open" flag. The label claims observation only —
  * "no stream activity", never a cause (issue #179).
  */
-export const STREAM_STALL_THRESHOLD_MS = 30_000;
+export const STREAM_STALL_THRESHOLD_MS = 60_000;
 export const STREAM_STALL_TICK_MS = 1_000;
 
 /**

@@ -48,9 +48,9 @@ export interface StallWatchdogDeps {
 
 /**
  * Aborts a turn whose model stream has gone silently dead (issue #248).
- * Display-only detection (#228) assumed omp's idle watchdog recovers
- * stalls; OpenRouter's SSE keep-alives defeat it, so main carries the
- * backstop.
+ * Acts as an app-side abort ceiling when a turn produces no model-stream
+ * activity within the configured window, including when omp's own provider
+ * stream idle timeout is disabled or longer.
  */
 export class StallWatchdog implements FrameObserver {
   /**
@@ -163,9 +163,9 @@ export class StallWatchdog implements FrameObserver {
       message:
         `omp-ui aborted a stalled turn #${rec.abortCount} — no model-stream activity ` +
         `for ${Math.round(quietMs / 1_000)}s (last: ${since}; window ${minutes}m). ` +
-        `omp's provider watchdog never fired — OpenRouter's stream keep-alives can defeat it. ` +
+        `Some providers and gateways buffer large tool calls or quiet reasoning without streaming deltas. ` +
         `Stall auto-continue resumes the turn if enabled; any prompt also continues it. ` +
-        `Tune or disable under Settings → General → stall watchdog.`,
+        `Tune or disable under Settings → General → Stream-stall watchdog.`,
     });
     void this.deps.broadcast();
   }

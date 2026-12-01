@@ -78,6 +78,7 @@ type BroadcastSettings = Omit<
   | "hibernateManualDefaultSeeded"
   | "councilDefaultOnSeeded"
   | "themeAgentAccessDefaultOnSeeded"
+  | "streamStallTenMinDefaultSeeded"
   | "remoteEnabled"
   | "remoteBind"
   | "remotePort"
@@ -104,6 +105,7 @@ export function broadcastSettings(registry: Registry): BroadcastSettings {
     hibernateManualDefaultSeeded: _m3,
     councilDefaultOnSeeded: _m4,
     themeAgentAccessDefaultOnSeeded: _m5,
+    streamStallTenMinDefaultSeeded: _m6,
     remoteEnabled: _e,
     remoteBind: _b,
     remotePort: _p,

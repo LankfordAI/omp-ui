@@ -40,10 +40,10 @@ const PLAN_FORMAT_OPTIONS = [
 ] as const;
 const STALL_ABORT_OPTIONS = [
   { value: 0, label: "Off" },
-  { value: 120, label: "2 min" },
   { value: 180, label: "3 min" },
   { value: 300, label: "5 min" },
   { value: 600, label: "10 min" },
+  { value: 900, label: "15 min" },
 ] as const;
 const HIBERNATE_IDLE_OPTIONS = [
   { value: 0, label: "Off" },
@@ -471,11 +471,11 @@ export function GeneralPage() {
       </Row>
       <Row
         title="Stream-stall watchdog"
-        hint="Abort a running turn after this much model-stream silence. The clock runs only while a model request is in flight: local tool execution suspends it for as long as the tool runs, and tool completion, compaction, retry backoff, and human answers each restart a full window. The session stays live — stall auto-continue or any prompt resumes it."
+        hint="Abort a running turn after this much model-stream silence. Some providers and gateways buffer large tool calls or quiet reasoning before sending deltas. The clock runs only while a model request is in flight: local tool execution suspends it for as long as the tool runs, and tool completion, compaction, retry backoff, and human answers each restart a full window. The session stays live — stall auto-continue or any prompt resumes it."
       >
         <ChoiceCapsule
           label="Stall watchdog"
-          value={state?.streamStallAbortSeconds ?? 180}
+          value={state?.streamStallAbortSeconds ?? 600}
           options={STALL_ABORT_OPTIONS}
           onChange={(value) => void setStreamStallAbortSeconds(value)}
           optionClassName="tab-label px-2"

@@ -762,25 +762,31 @@ describe("Settings General page stream-stall watchdog (issue #248)", () => {
     });
   };
 
+  const watchdogButton = (label: string): HTMLButtonElement | undefined =>
+    [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[aria-label="Stall watchdog"] [aria-pressed]',
+      ),
+    ].find((b) => b.textContent === label);
+
   it("shows the persisted window and persists a change", async () => {
-    seedGeneral(180);
+    seedGeneral(600);
     await renderSettings();
     expect(document.body.textContent).toContain("Stream-stall watchdog");
-    expect(buttonWithText("3 min")!.getAttribute("aria-pressed")).toBe("true");
-    expect(buttonWithText("5 min")!.getAttribute("aria-pressed")).toBe("false");
+    expect(watchdogButton("10 min")!.getAttribute("aria-pressed")).toBe("true");
+    expect(watchdogButton("15 min")!.getAttribute("aria-pressed")).toBe("false");
 
-    click(buttonWithText("5 min")!);
-    expect(backendMock.setStreamStallAbortSeconds).toHaveBeenCalledWith(300);
+    click(watchdogButton("15 min")!);
+    expect(backendMock.setStreamStallAbortSeconds).toHaveBeenCalledWith(900);
+
+    click(watchdogButton("3 min")!);
+    expect(backendMock.setStreamStallAbortSeconds).toHaveBeenCalledWith(180);
   });
 
   it("reflects a persisted off setting", async () => {
     seedGeneral(0);
     await renderSettings();
-    // Both this row and "Hibernate idle sessions" offer "off" — scope to the watchdog's group.
-    const pressed = [
-      ...document.querySelectorAll('[aria-label="Stall watchdog"] [aria-pressed]'),
-    ].find((b) => b.textContent === "Off");
-    expect(pressed?.getAttribute("aria-pressed")).toBe("true");
+    expect(watchdogButton("Off")?.getAttribute("aria-pressed")).toBe("true");
   });
 });
 

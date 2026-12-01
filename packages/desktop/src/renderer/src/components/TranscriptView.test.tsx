@@ -1733,14 +1733,15 @@ describe("stream-stall indicator (issue #228)", () => {
 
   it("reads the tab's stall field into the running chip and freezes the sweep", () => {
     useStore.setState({
-      rpc: { [TAB]: { ...rpcTabState(), status: "running", streamStallMs: 30_000 } },
+      rpc: { [TAB]: { ...rpcTabState(), status: "running", streamStallMs: 60_000 } },
     });
     const { el, root } = render([runningTool], TAB);
-    expect(el.textContent).toContain("Stalled 30.0s");
+    expect(el.textContent).toContain("Quiet 1m 00s");
     // The chip stays copper ("running, attention") with its observation-only
     // tooltip (#228, #179) — it does not flip to an error tone.
     const chip = el.querySelector('span[data-tip^="No model-stream frame"]');
     expect(chip?.className).toContain("text-copper");
+    expect(chip?.getAttribute("data-tip")).toContain("buffer large tool calls or quiet reasoning");
     const sweep = el.querySelector("[data-progress-sweep]");
     expect(sweep?.getAttribute("data-paused")).toBe("true");
     act(() => root.unmount());
@@ -1752,7 +1753,7 @@ describe("stream-stall indicator (issue #228)", () => {
     });
     const { el, root } = render([runningTool], TAB);
     expect(el.textContent).toContain("Running");
-    expect(el.textContent).not.toContain("stalled");
+    expect(el.textContent).not.toContain("Quiet");
     const sweep = el.querySelector("[data-progress-sweep]");
     expect(sweep?.hasAttribute("data-paused")).toBe(false);
     act(() => root.unmount());
@@ -1761,7 +1762,7 @@ describe("stream-stall indicator (issue #228)", () => {
   it("mounts without a tab (SubagentView shape) and shows plain running", () => {
     const { el, root } = render([runningTool]);
     expect(el.textContent).toContain("Running");
-    expect(el.textContent).not.toContain("stalled");
+    expect(el.textContent).not.toContain("Quiet");
     act(() => root.unmount());
   });
 });

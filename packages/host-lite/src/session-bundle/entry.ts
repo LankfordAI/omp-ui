@@ -179,6 +179,7 @@ const NON_BROADCAST_SETTINGS: readonly string[] = [
   "telemetryThemesConsentId",
   "hibernateManualDefaultSeeded",
   "themeAgentAccessDefaultOnSeeded",
+  "streamStallTenMinDefaultSeeded",
   "remoteEnabled",
   "remoteBind",
   "remotePort",

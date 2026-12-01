@@ -245,10 +245,10 @@ function StreamStallChip({
   className?: string;
 }) {
   return (
-    <Chip tone="copper" mono title="The renderer has received no model-stream frames — text, thinking, or tool-call arguments — for the shown time while the assistant response is open. Local tool execution does not count. The session may still recover; if it does not, omp's idle watchdog posts a retry notice." className={cn("shrink-0", className)}>
+    <Chip tone="copper" mono title="The renderer has received no model-stream frames — text, thinking, or tool-call arguments — for the shown time while the assistant response is open. Some providers and gateways buffer large tool calls or quiet reasoning before sending deltas. Local tool execution does not count. The session may still recover; if it does not, the stall watchdog or omp's provider timeout will abort it." className={cn("shrink-0", className)}>
       <Dot tone="copper" />
       {short
-        ? `Stalled ${formatDuration(stallMs)}`
+        ? `Quiet ${formatDuration(stallMs)}`
         : `No stream activity for ${formatDuration(stallMs)}`}
     </Chip>
   );

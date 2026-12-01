@@ -798,13 +798,13 @@ function ToolTruncationFacts({ item }: { item: ToolItem }) {
  *  must stay unconditional. */
 export const readNoStall = (): undefined => undefined;
 
-/** The running chip, or the stalled readout while the model stream is silent (issue #228). */
+/** The running chip, or the quiet-stream readout while the model stream is silent (issue #228). */
 export function RunningChip({ streamStallMs }: { streamStallMs: number | undefined }) {
   return streamStallMs === undefined ? (
     <Chip tone="copper">Running</Chip>
   ) : (
-    <Chip tone="copper" mono title="No model-stream frame (text, thinking, or tool-call arguments) has arrived while the assistant response is open. Local tool execution does not reset this clock.">
-      {`Stalled ${formatDuration(streamStallMs)}`}
+    <Chip tone="copper" mono title="No model-stream frame (text, thinking, or tool-call arguments) has arrived while the assistant response is open. Some providers and gateways buffer large tool calls or quiet reasoning before sending deltas. Local tool execution does not reset this clock.">
+      {`Quiet ${formatDuration(streamStallMs)}`}
     </Chip>
   );
 }

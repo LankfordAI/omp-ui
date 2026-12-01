@@ -7295,8 +7295,8 @@ describe("live stream-stall indicator (issue #228)", () => {
     vi.useRealTimers();
   });
 
-  it("pins the 30s threshold and 1Hz tick from the plan", () => {
-    expect(h.STREAM_STALL_THRESHOLD_MS).toBe(30_000);
+  it("pins the 60s threshold and 1Hz tick from the plan", () => {
+    expect(h.STREAM_STALL_THRESHOLD_MS).toBe(60_000);
     expect(h.STREAM_STALL_TICK_MS).toBe(1_000);
   });
 
