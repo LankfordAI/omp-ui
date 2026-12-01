@@ -11736,3 +11736,76 @@ describe("capability overrides refuse busy at send time (PR review)", () => {
     expect(overridePrompts).toHaveLength(0);
   });
 });
+
+describe("swarm worker spawn & resume hardening (#1499, #1500)", { timeout: 30_000 }, () => {
+  it("forces Build mode on spawnSwarmWorker and resumeForSwarm even when defaultAgentMode is plan, and builds brief after worktree minting", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    registry.setSetting("defaultAgentMode", "plan");
+    const project = await gitProject(base);
+    registry.addProject(project);
+
+    const seenWorktrees: Array<Core.SessionWorktree | null> = [];
+    const { tabId } = await manager.spawnSwarmWorker({
+      request: {
+        origin: "new",
+        mode: "rpc-ui",
+        projectCwd: project,
+        advisor: false,
+        cols: 120,
+        rows: 36,
+        worktree: { mint: { branch: "swarm/test-worker", baseRef: "main", baseBranch: null } },
+        swarm: {
+          swarmId: "sw-test",
+          memberId: "m-test",
+          role: "worker",
+          handle: "core-worker",
+          group: null,
+          coordinatorTabId: TAB,
+          initialBrief: "Build slice",
+        },
+      },
+      buildInitialCommands: (wt) => {
+        seenWorktrees.push(wt);
+        return [
+          {
+            id: "omp-ui-swarm-brief-m-test",
+            type: "prompt",
+            message: `Brief in ${wt?.path ?? "MISSING"}`,
+          },
+        ];
+      },
+      model: null,
+      thinkingLevel: null,
+      approvalMode: null,
+    });
+
+    const rec = registry.sessions.find((s) => s.tabId === tabId)!;
+    expect(rec.worktree).not.toBeNull();
+    expect(seenWorktrees).toEqual([rec.worktree]);
+
+    const spawnInitial = RpcClientMock.mock.calls.at(-1)?.[0].initialCommands as Core.RpcFrame[];
+    const spawnArms = armMessages(spawnInitial);
+    expect(spawnArms).toContainEqual(Core.planMessage(false, "html"));
+    expect(spawnArms).not.toContainEqual(Core.planMessage(true, "html"));
+    expect(
+      spawnInitial.some(
+        (c) =>
+          c.type === "prompt" &&
+          typeof c.message === "string" &&
+          c.message.includes(`Brief in ${rec.worktree!.path}`),
+      ),
+    ).toBe(true);
+
+    // Park/exit then resumeForSwarm — must still force Build mode even if record had agentMode="plan"
+    const rpc = rpcInstances.at(-1)!;
+    rpc.kill.mockImplementation(() => rpc.exit(0));
+    await manager.settleSession(tabId, { reclaimWorktree: false });
+    registry.updateSession(tabId, { agentMode: "plan" });
+
+    await manager.resumeForSwarm(tabId, [{ id: "wake-1", type: "prompt", message: "Wake up" }]);
+    const resumeInitial = RpcClientMock.mock.calls.at(-1)?.[0].initialCommands as Core.RpcFrame[];
+    const resumeArms = armMessages(resumeInitial);
+    expect(resumeArms).toContainEqual(Core.planMessage(false, "html"));
+    expect(resumeArms).not.toContainEqual(Core.planMessage(true, "html"));
+  });
+});

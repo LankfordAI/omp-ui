@@ -8,6 +8,9 @@ import {
   checkSwarmSpendCap,
   checkSwarmWakeCaps,
   deriveSwarmSummary,
+  formatSwarmCoordinatorKickoff,
+  formatSwarmMemberBriefPrompt,
+  formatSwarmRosterSummary,
   formatSwarmWakeDigest,
   parseSwarmMeta,
   parseSwarmSpawnSpec,
@@ -289,5 +292,72 @@ describe("formatSwarmWakeDigest", () => {
     const burstDigest = formatSwarmWakeDigest(meta, worker, burst);
     expect(burstDigest.length).toBeLessThanOrEqual(FLEET_WAKE_TEXT_MAX);
     expect(burstDigest).toContain("omp-ui_swarm_read(sinceSeq: 19)");
+  });
+});
+
+describe("swarm hardening helpers (#1500, #1501, #1503, #1504)", () => {
+  it("formats worktree vs shared briefs accurately even without worktreePath and honors baseCwd", () => {
+    const meta = makeMeta({ projectCwd: "/repo", baseCwd: "/wt/coord" });
+    const wtWithPath = makeMember({
+      workspace: "worktree",
+      worktreeBranch: "swarm/abc-parser",
+      worktreePath: "/wt/parser",
+    });
+    const wtNoPath = makeMember({
+      workspace: "worktree",
+      worktreeBranch: "swarm/abc-parser",
+      worktreePath: null,
+    });
+    const verifier = makeMember({
+      handle: "verifier",
+      role: "verifier",
+      workspace: "shared",
+      worktreeBranch: null,
+      worktreePath: null,
+    });
+
+    const promptWithPath = formatSwarmMemberBriefPrompt(meta, wtWithPath, "Fix parser");
+    expect(promptWithPath).toContain("isolated git worktree");
+    expect(promptWithPath).toContain("`swarm/abc-parser`");
+    expect(promptWithPath).toContain("`/wt/parser`");
+
+    const promptNoPath = formatSwarmMemberBriefPrompt(meta, wtNoPath, "Fix parser");
+    expect(promptNoPath).toContain("isolated git worktree");
+    expect(promptNoPath).toContain("`swarm/abc-parser`");
+    expect(promptNoPath).not.toContain("shared project checkout");
+
+    const verifierPrompt = formatSwarmMemberBriefPrompt(meta, verifier, "Verify diffs");
+    expect(verifierPrompt).toContain("shared project checkout at `/wt/coord`");
+    expect(verifierPrompt).toContain("read-only verification");
+  });
+
+  it("persists baseCwd and extra headroom fields in parseSwarmMeta and honors them in cap checks", () => {
+    const meta = makeMeta({
+      baseCwd: "/wt/coord",
+      postCount: SWARM_LIMITS.maxPostsPerSwarm,
+      totalWakes: SWARM_LIMITS.maxWakesPerSwarm,
+      extraPostHeadroom: 60,
+      extraWakeHeadroom: 40,
+    });
+    const parsed = parseSwarmMeta(meta);
+    expect(parsed).toEqual(meta);
+    expect(checkSwarmPostCaps(meta, "still allowed").ok).toBe(true);
+    expect(checkSwarmWakeCaps(meta, makeMember()).ok).toBe(true);
+    expect(formatSwarmRosterSummary(meta)).toContain(
+      `posts: ${SWARM_LIMITS.maxPostsPerSwarm}/${SWARM_LIMITS.maxPostsPerSwarm + 60}`,
+    );
+    expect(formatSwarmRosterSummary(meta)).toContain(
+      `wakes: ${SWARM_LIMITS.maxWakesPerSwarm}/${SWARM_LIMITS.maxWakesPerSwarm + 40}`,
+    );
+
+    const cappedAgain = { ...meta, postCount: SWARM_LIMITS.maxPostsPerSwarm + 60 };
+    expect(checkSwarmPostCaps(cappedAgain, "over headroom").ok).toBe(false);
+  });
+
+  it("includes yielding, status waitMs, and worker-ownership guidance in coordinator kickoff", () => {
+    const kickoff = formatSwarmCoordinatorKickoff("sw-1", "Title", "Ship feature");
+    expect(kickoff).toContain("End your turn after spawning workers");
+    expect(kickoff).toContain("waitMs: 30000");
+    expect(kickoff).toContain("task");
   });
 });

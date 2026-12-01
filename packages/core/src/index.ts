@@ -690,6 +690,8 @@ export {
   RpcChunkReassembler,
   isObject,
   normalizeControlFrame,
+  observedFrameModel,
+  observedFrameThinkingLevel,
   serializeRpcCommand,
   type RpcControlFrame,
   type RpcFrame,

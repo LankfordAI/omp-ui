@@ -70,6 +70,15 @@ export function SwarmTether({
   }
 
   if (workers.length === 0 && !swarmSummary) return null;
+  if (swarmSummary?.status === "closed") {
+    const allWorkersRetired =
+      cachedDetail !== null
+        ? cachedDetail.meta.members
+            .filter((m) => m.role !== "coordinator")
+            .every((m) => m.state === "retired")
+        : swarmSummary.retiredCount >= workers.length;
+    if (allWorkersRetired) return null;
+  }
   const totalMembers = Math.max(workers.length, (swarmSummary?.activeCount ?? 0) + (swarmSummary?.waitingCount ?? 0) + pausedCount);
 
   return (

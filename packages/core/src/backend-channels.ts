@@ -103,6 +103,7 @@ import type {
   SwarmMember,
   SwarmPostsPage,
   SwarmStartOptions,
+  SwarmResumeOptions,
   SwarmSummary,
 } from "./types";
 import type { LiveAudioEntry, LiveAudioLoad, LiveHistoryEntry, LiveHistoryTurn } from "./live-voice";
@@ -287,6 +288,7 @@ import {
   routineSpendDefaultsCodec,
   routineTestScriptRequestCodec,
   swarmStartOptionsCodec,
+  swarmResumeOptionsCodec,
 } from "./backend-arg-codecs";
 import type { SpillReadResult } from "./spill";
 import type { HeldPromptPayload, HeldPromptRequest } from "./held-prompt";
@@ -2572,6 +2574,13 @@ export const BACKEND_CHANNELS = {
   stopSwarm: {
     channel: "swarm:stop",
     ...request<[tabId: string], SwarmSummary>([str()]),
+  },
+  resumeSwarm: {
+    channel: "swarm:resume",
+    ...request<[tabId: string, opts?: SwarmResumeOptions], SwarmSummary>([
+      str(),
+      trailingOptional(swarmResumeOptionsCodec),
+    ]),
   },
   onSwarmEvent: {
     channel: "swarm:event",

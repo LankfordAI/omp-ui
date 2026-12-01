@@ -8,11 +8,12 @@ vi.mock("../../backend", () => ({
     setWindowChrome: vi.fn(async () => {}),
   },
   backendFor: () => ({}),
+  displayMessage: (e: unknown) => (e instanceof Error ? e.message : String(e)),
 }));
 import { backendState } from "../../test/fixtures";
 import { useStore } from "../../store";
 import { SwarmPane } from "./SwarmPane";
-
+import { SwarmTether } from "./SwarmTether";
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 HTMLElement.prototype.scrollIntoView = vi.fn();
 
@@ -197,13 +198,35 @@ const POSTS: SwarmPost[] = [
   },
 ];
 
-function seedSwarmStore(viewedTabId: string) {
-  const detail = makeDetail();
+function seedSwarmStore(
+  viewedTabId: string,
+  overrides: {
+    detail?: SwarmDetail;
+    posts?: SwarmPost[];
+    swapResult?: SwarmDetail["meta"]["members"][number] | null;
+    sendResult?: boolean;
+  } = {},
+) {
+  const detail = overrides.detail ?? makeDetail();
+  const posts = overrides.posts ?? POSTS;
   const openSession = vi.fn(async () => {});
-  const setSwarmMemberModel = vi.fn(async () => null);
+  const setSwarmMemberModel = vi.fn(async () =>
+    overrides.swapResult !== undefined ? overrides.swapResult : detail.meta.members[2]!,
+  );
+  const removeSwarmMember = vi.fn(async () => detail.meta.members[2]!);
+  const messageSwarmMember = vi.fn(async () => overrides.sendResult ?? true);
   const loadSwarm = vi.fn(async () => {});
   const stopSwarm = vi.fn(async () => null);
-
+  const resumeSwarm = vi.fn(async () => null);
+  const readChatModels = vi.fn(async () => ({
+    discovered: true,
+    error: null,
+    models: [
+      { provider: "anthropic", id: "claude-opus-5.5", name: "Claude Opus 5.5" },
+      { provider: "openai", id: "gpt-6.2-sol", name: "GPT 6.2 Sol" },
+      { provider: "google", id: "gemini-4-neon", name: "Gemini 4 Neon" },
+    ],
+  }));
   useStore.setState({
     state: backendState({
       swarmEnabled: true,
@@ -290,18 +313,22 @@ function seedSwarmStore(viewedTabId: string) {
     swarmsById: {
       "sw-1": {
         detail,
-        posts: POSTS,
+        posts,
         hasMore: false,
-        headSeq: 3,
+        headSeq: posts.length,
         loading: false,
         error: null,
-        lastRevision: 4,
+        lastRevision: detail.meta.revision,
       },
     },
     openSession,
     setSwarmMemberModel,
+    removeSwarmMember,
+    messageSwarmMember,
     loadSwarm,
     stopSwarm,
+    resumeSwarm,
+    readChatModels,
   });
 
   const container = document.createElement("div");
@@ -311,7 +338,18 @@ function seedSwarmStore(viewedTabId: string) {
   act(() => {
     root!.render(<SwarmPane tabId={viewedTabId} onJump={onJump} />);
   });
-  return { container, openSession, setSwarmMemberModel, loadSwarm, stopSwarm, onJump };
+  return {
+    container,
+    openSession,
+    setSwarmMemberModel,
+    removeSwarmMember,
+    messageSwarmMember,
+    loadSwarm,
+    stopSwarm,
+    resumeSwarm,
+    readChatModels,
+    onJump,
+  };
 }
 
 describe("SwarmPane", () => {
@@ -367,19 +405,36 @@ describe("SwarmPane", () => {
     act(() => retiredToggle.click());
     expect(container.querySelector('[data-swarm-member-handle="docs"]')).not.toBeNull();
 
-    // Open inline model swap for @verifier and apply
+    // Busy member (@parser) has Swap and Retire disabled with tooltip
+    const parserRow = container.querySelector('[data-swarm-member-handle="parser"]')!;
+    const parserSwap = [...parserRow.querySelectorAll("button")].find((b) => b.textContent === "Swap") as HTMLButtonElement;
+    const parserRetire = [...parserRow.querySelectorAll("button")].find((b) => b.textContent === "Retire") as HTMLButtonElement;
+    expect(parserSwap.disabled).toBe(true);
+    expect(parserSwap.title).toContain("Wait until idle");
+    expect(parserRetire.disabled).toBe(true);
+
+    // Open inline model swap for idle @verifier, pick via ModelPalette, and apply
     const verifierRow = container.querySelector('[data-swarm-member-handle="verifier"]')!;
     const swapBtn = [...verifierRow.querySelectorAll("button")].find((b) => b.textContent === "Swap")!;
-    act(() => swapBtn.click());
-
-    const modelInput = verifierRow.querySelector<HTMLInputElement>(
-      'input[aria-label="Model selector for @verifier"]',
-    )!;
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-    act(() => {
-      setter.call(modelInput, "anthropic/claude-opus-5.5");
-      modelInput.dispatchEvent(new Event("input", { bubbles: true }));
+    await act(async () => {
+      swapBtn.click();
+      await Promise.resolve();
     });
+
+    const chooseBtn = verifierRow.querySelector<HTMLButtonElement>(
+      'button[aria-label="Choose model for @verifier"]',
+    )!;
+    act(() => chooseBtn.click());
+    const anthropicTab = [...document.body.querySelectorAll('button[role="tab"]')].find((b) =>
+      b.textContent?.toLowerCase().includes("anthropic"),
+    ) as HTMLButtonElement | undefined;
+    expect(anthropicTab).toBeDefined();
+    act(() => anthropicTab!.click());
+    const opusOption = [...document.body.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Claude Opus 5.5"),
+    )!;
+    expect(opusOption).toBeDefined();
+    act(() => opusOption.click());
     const applyBtn = [...verifierRow.querySelectorAll("button")].find((b) => b.textContent === "Apply")!;
     await act(async () => {
       applyBtn.click();
@@ -390,5 +445,167 @@ describe("SwarmPane", () => {
       "anthropic/claude-opus-5.5",
       null,
     );
+    // Succeeded -> inline editor closed
+    expect(verifierRow.querySelector('button[aria-label="Choose model for @verifier"]')).toBeNull();
+  });
+
+  it("keeps inline model swap open on failure, renders Markdown + collapsible long briefs, and supports Board composer & Message jump", async () => {
+    const longBrief = Array.from({ length: 12 }, (_, i) => `Line ${i + 1}: detail about slice ${i + 1}`).join("\n");
+    const customPosts: SwarmPost[] = [
+      {
+        seq: 1,
+        postId: "p-long",
+        fromMemberId: null,
+        fromHandle: "user",
+        to: ["coordinator"],
+        resolvedMemberIds: ["m-coord"],
+        kind: "brief",
+        body: longBrief,
+        createdAtMs: 1_000,
+      },
+      {
+        seq: 2,
+        postId: "p-md",
+        fromMemberId: "m-parser",
+        fromHandle: "parser",
+        to: ["coordinator"],
+        resolvedMemberIds: ["m-coord"],
+        kind: "message",
+        body: "Finished **bold** with `inline-code`",
+        createdAtMs: 2_000,
+      },
+    ];
+    const { container, messageSwarmMember } = seedSwarmStore("tab-coord", {
+      posts: customPosts,
+      swapResult: null,
+    });
+
+    // Markdown rendered (strong + code elements)
+    expect(container.querySelector("strong")?.textContent).toBe("bold");
+    expect(container.querySelector("code")?.textContent).toBe("inline-code");
+
+    // Long brief is collapsed initially, then expands on toggle
+    expect(container.textContent).not.toContain("Line 12:");
+    const toggleBrief = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent === "Show full brief",
+    )!;
+    act(() => toggleBrief.click());
+    expect(container.textContent).toContain("Line 12:");
+    expect(toggleBrief.textContent).toBe("Collapse brief");
+
+    // Switch to Members tab: test swap failure keeps editor open, then click Message -> jumps to Board with @verifier pre-selected
+    const membersTab = [...container.querySelectorAll('[role="tab"]')].find((b) =>
+      b.textContent?.startsWith("Members"),
+    ) as HTMLButtonElement;
+    act(() => membersTab.click());
+    const verifierRow = container.querySelector('[data-swarm-member-handle="verifier"]')!;
+    const swapBtn = [...verifierRow.querySelectorAll("button")].find((b) => b.textContent === "Swap")!;
+    await act(async () => {
+      swapBtn.click();
+      await Promise.resolve();
+    });
+    const applyBtn = [...verifierRow.querySelectorAll("button")].find((b) => b.textContent === "Apply")!;
+    await act(async () => {
+      applyBtn.click();
+    });
+    // Failed (swapResult === null) -> inline editor stays open
+    expect(verifierRow.querySelector('button[aria-label="Choose model for @verifier"]')).not.toBeNull();
+
+    // Two-step Retire confirmation
+    const retireBtn = [...verifierRow.querySelectorAll("button")].find((b) => b.textContent === "Retire")!;
+    act(() => retireBtn.click());
+    const confirmRetireBtn = [...verifierRow.querySelectorAll("button")].find(
+      (b) => b.textContent === "Confirm retire",
+    );
+    expect(confirmRetireBtn).toBeDefined();
+
+    // Click Message on @verifier -> switches to Board with @verifier selected in composer
+    const msgBtn = [...verifierRow.querySelectorAll("button")].find((b) => b.textContent === "Message")!;
+    act(() => msgBtn.click());
+
+    const targetSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Target member"]')!;
+    expect(targetSelect.value).toBe("m-verifier");
+    const msgInput = container.querySelector<HTMLInputElement>('input[aria-label="Message member"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    act(() => {
+      setter.call(msgInput, "Please run vitest");
+      msgInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const form = msgInput.closest("form")!;
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(messageSwarmMember).toHaveBeenCalledWith("tab-coord", "m-verifier", "Please run vitest");
+    expect(msgInput.value).toBe("");
+  });
+
+  it("requires two-step Stop confirmation, shows Resume / Clear cap & resume when paused, and hides closed SwarmTether", async () => {
+    // 1. Paused on wake cap -> shows Resume and two-step Stop
+    const pausedWake = makeDetail();
+    pausedWake.meta.status = "paused";
+    pausedWake.meta.pauseReason = "swarm wake budget exhausted (80 wakes)";
+    pausedWake.summary.status = "paused";
+    const { container, stopSwarm, resumeSwarm } = seedSwarmStore("tab-coord", { detail: pausedWake });
+
+    const resumeBtn = [...container.querySelectorAll("button")].find((b) => b.textContent === "Resume")!;
+    await act(async () => {
+      resumeBtn.click();
+    });
+    expect(resumeSwarm).toHaveBeenCalledWith("tab-coord");
+
+    const stopBtn = [...container.querySelectorAll("button")].find((b) => b.textContent === "Stop")!;
+    act(() => stopBtn.click());
+    expect(stopSwarm).not.toHaveBeenCalled();
+    const confirmStopBtn = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "Confirm stop",
+    )!;
+    await act(async () => {
+      confirmStopBtn.click();
+    });
+    expect(stopSwarm).toHaveBeenCalledWith("tab-coord");
+
+    // 2. Paused on spend cap -> shows Clear cap & resume
+    act(() => root!.unmount());
+    root = null;
+    document.body.replaceChildren();
+    const pausedSpend = makeDetail();
+    pausedSpend.meta.status = "paused";
+    pausedSpend.meta.pauseReason = "swarm spend cap reached ($5.10 / $5.00)";
+    pausedSpend.meta.totalSpendUsd = 5.1;
+    pausedSpend.summary.status = "paused";
+    pausedSpend.summary.totalSpendUsd = 5.1;
+    const spendRun = seedSwarmStore("tab-coord", { detail: pausedSpend });
+    const clearCapBtn = [...spendRun.container.querySelectorAll("button")].find(
+      (b) => b.textContent === "Clear cap & resume",
+    )!;
+    await act(async () => {
+      clearCapBtn.click();
+    });
+    expect(spendRun.resumeSwarm).toHaveBeenCalledWith("tab-coord", { spendCapUsd: null });
+
+    // 3. Closed SwarmTether with all workers retired renders null
+    act(() => root!.unmount());
+    root = null;
+    document.body.replaceChildren();
+    const closedDetail = makeDetail();
+    closedDetail.meta.status = "closed";
+    closedDetail.summary.status = "closed";
+    for (const m of closedDetail.meta.members) {
+      if (m.role !== "coordinator") m.state = "retired";
+    }
+    closedDetail.summary.activeCount = 0;
+    closedDetail.summary.waitingCount = 1;
+    closedDetail.summary.retiredCount = 3;
+    seedSwarmStore("tab-coord", { detail: closedDetail });
+    act(() => root!.unmount());
+    const tetherHost = document.createElement("div");
+    document.body.appendChild(tetherHost);
+    root = createRoot(tetherHost);
+    act(() => {
+      root!.render(
+        <SwarmTether coordinatorTabId="tab-coord" swarmId="sw-1" parentTitle="Auth Refactor" />,
+      );
+    });
+    expect(tetherHost.innerHTML).toBe("");
   });
 });

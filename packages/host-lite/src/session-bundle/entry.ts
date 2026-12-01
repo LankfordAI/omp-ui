@@ -1100,6 +1100,9 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     [CH.stopSwarm]: () => {
       throw new Error("Experimental /swarm orchestration is only supported on the desktop host (ADR-0103).");
     },
+    [CH.resumeSwarm]: () => {
+      throw new Error("Experimental /swarm orchestration is only supported on the desktop host (ADR-0103).");
+    },
     [CH.getBranchDiff]: (projectCwd: string, base?: string | null) => {
       registeredProjectOrWorktreePath(projectCwd);
       return readBranchDiff(projectCwd, base ?? null);

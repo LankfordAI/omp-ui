@@ -76,3 +76,51 @@ export function normalizeControlFrame(wire: unknown): RpcControlFrame | null {
       return null;
   }
 }
+
+/**
+ * Extracts the active `provider/id` model from an RPC frame when present (#1329):
+ * `config_update` carries `frame.model`, and successful `get_state` / `set_model`
+ * responses carry `frame.data.model` or `frame.data` respectively.
+ */
+export function observedFrameModel(frame: WireRecord): string | null {
+  const pick = (candidate: unknown): string | null => {
+    if (!isObject(candidate)) return null;
+    const provider = typeof candidate.provider === "string" ? candidate.provider.trim() : "";
+    const id = typeof candidate.id === "string" ? candidate.id.trim() : "";
+    return provider !== "" && id !== "" ? `${provider}/${id}` : null;
+  };
+  if (frame.type === "config_update") return pick(frame.model);
+  if (frame.type === "response" && frame.success !== false) {
+    if (frame.command === "set_model") return pick(frame.data);
+    if (frame.command === "get_state" && isObject(frame.data)) {
+      return pick(frame.data.model);
+    }
+  }
+  return null;
+}
+
+/**
+ * Extracts the active thinking level from an RPC frame when present (#1505):
+ * `config_update` carries `frame.thinkingLevel`, and successful `get_state`,
+ * `set_model`, or `set_thinking_level` responses carry `frame.data.thinkingLevel`
+ * (or `frame.data.level` for `set_thinking_level`).
+ */
+export function observedFrameThinkingLevel(frame: WireRecord): string | null {
+  const pick = (value: unknown): string | null => {
+    if (typeof value !== "string") return null;
+    const trimmed = value.trim();
+    return trimmed !== "" ? trimmed : null;
+  };
+  if (frame.type === "config_update") {
+    return pick(frame.thinkingLevel);
+  }
+  if (frame.type === "response" && frame.success !== false && isObject(frame.data)) {
+    if (frame.command === "set_thinking_level") {
+      return pick(frame.data.thinkingLevel) ?? pick(frame.data.level);
+    }
+    if (frame.command === "get_state" || frame.command === "set_model") {
+      return pick(frame.data.thinkingLevel);
+    }
+  }
+  return null;
+}
