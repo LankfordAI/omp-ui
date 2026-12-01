@@ -26,7 +26,6 @@ import {
   type ConstellationBubbleMode,
   type ConstellationNode,
   type EdgeGeometry,
-  type NodePosition,
   type NormalizedPin,
 } from "../../lib/swarm-constellation";
 import {
