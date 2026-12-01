@@ -978,6 +978,7 @@ type BackendBroadcastSettings = Omit<
   | "councilDefaultOnSeeded"
   | "themeAgentAccessDefaultOnSeeded"
   | "artifactLibraryDefaultOnSeeded"
+  | "streamStallTenMinDefaultSeeded"
   | "remoteEnabled"
   | "remoteBind"
   | "remotePort"

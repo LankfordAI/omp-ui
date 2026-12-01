@@ -198,6 +198,8 @@ describe("registry file mode", () => {
           experimentsFlagSplitSeeded: true,
           councilDefaultOnSeeded: true,
           themeAgentAccessDefaultOnSeeded: true,
+          artifactLibraryDefaultOnSeeded: true,
+          streamStallTenMinDefaultSeeded: true,
         },
       }),
       { mode: 0o644 },
@@ -231,6 +233,8 @@ describe("Registry.load", () => {
     expect(reg.getSetting("experimentsFlagSplitSeeded")).toBe(true);
     expect(reg.getSetting("councilDefaultOnSeeded")).toBe(true);
     expect(reg.getSetting("themeAgentAccessDefaultOnSeeded")).toBe(true);
+    expect(reg.getSetting("streamStallTenMinDefaultSeeded")).toBe(true);
+    expect(reg.getSetting("streamStallAbortSeconds")).toBe(600);
     // Issue #647: the mic button is off, and the dictation model auto-resolves.
     expect(reg.getSetting("voiceInputEnabled")).toBe(false);
     expect(reg.getSetting("sttModel")).toBeNull();
@@ -945,6 +949,7 @@ describe("Registry persistence", () => {
           hibernateManualDefaultSeeded: true,
           themeAgentAccessDefaultOnSeeded: true,
           artifactLibraryDefaultOnSeeded: true,
+          streamStallTenMinDefaultSeeded: true,
         },
       }),
     );
@@ -1034,7 +1039,7 @@ describe("Registry persistence", () => {
     expect(Registry.load(file).getSetting("themeAgentAccess")).toBe(false);
   });
 
-  it("round-trips the stall watchdog window and falls back to 180 for anything unknown", () => {
+  it("round-trips the stall watchdog window and falls back to 600 for anything unknown", () => {
     const file = tmpFile();
     const reg = Registry.load(file);
     reg.setSetting("streamStallAbortSeconds", 0);
@@ -1048,11 +1053,59 @@ describe("Registry persistence", () => {
         f,
         JSON.stringify({ schemaVersion: 1, settings: { streamStallAbortSeconds: junk } }),
       );
-      expect(Registry.load(f).getSetting("streamStallAbortSeconds")).toBe(180);
+      expect(Registry.load(f).getSetting("streamStallAbortSeconds")).toBe(600);
     }
     const absent = tmpFile();
     fs.writeFileSync(absent, JSON.stringify({ schemaVersion: 1, settings: {} }));
-    expect(Registry.load(absent).getSetting("streamStallAbortSeconds")).toBe(180);
+    expect(Registry.load(absent).getSetting("streamStallAbortSeconds")).toBe(600);
+  });
+
+  it("migrates a legacy 180s stall watchdog default to 600s once without rewriting on reload", () => {
+    const file = tmpFile();
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ schemaVersion: 1, settings: { streamStallAbortSeconds: 180 } }),
+    );
+    expect(Registry.load(file).getSetting("streamStallAbortSeconds")).toBe(600);
+    const onDisk = JSON.parse(fs.readFileSync(file, "utf8")) as {
+      settings: Record<string, unknown>;
+    };
+    expect(onDisk.settings.streamStallTenMinDefaultSeeded).toBe(true);
+    expect(onDisk.settings.streamStallAbortSeconds).toBe(600);
+    // Second load is byte-identical.
+    const bytes = fs.readFileSync(file, "utf8");
+    Registry.load(file);
+    expect(fs.readFileSync(file, "utf8")).toBe(bytes);
+  });
+
+  it("preserves non-180 legacy stall watchdog values while setting the migration marker", () => {
+    for (const explicit of [0, 120, 300, 900]) {
+      const file = tmpFile();
+      fs.writeFileSync(
+        file,
+        JSON.stringify({ schemaVersion: 1, settings: { streamStallAbortSeconds: explicit } }),
+      );
+      const reg = Registry.load(file);
+      expect(reg.getSetting("streamStallAbortSeconds")).toBe(explicit);
+      expect(reg.getSetting("streamStallTenMinDefaultSeeded")).toBe(true);
+      const onDisk = JSON.parse(fs.readFileSync(file, "utf8")) as {
+        settings: Record<string, unknown>;
+      };
+      expect(onDisk.settings.streamStallAbortSeconds).toBe(explicit);
+      expect(onDisk.settings.streamStallTenMinDefaultSeeded).toBe(true);
+    }
+  });
+
+  it("keeps an explicit 180s stall watchdog window once seeded", () => {
+    const file = tmpFile();
+    const reg = Registry.load(file);
+    expect(reg.getSetting("streamStallAbortSeconds")).toBe(600);
+    reg.setSetting("streamStallAbortSeconds", 180);
+    const bytes = fs.readFileSync(file, "utf8");
+    const reloaded = Registry.load(file);
+    expect(reloaded.getSetting("streamStallAbortSeconds")).toBe(180);
+    expect(reloaded.getSetting("streamStallTenMinDefaultSeeded")).toBe(true);
+    expect(fs.readFileSync(file, "utf8")).toBe(bytes);
   });
 
   it("round-trips advisor auto-reply and defaults to on for anything unknown", () => {
@@ -1239,7 +1292,7 @@ describe("Registry persistence", () => {
       ["defaultAgentMode", (registry) => registry.setSetting("defaultAgentMode", "plan")],
       ["planFormat", (registry) => registry.setSetting("planFormat", "html")],
       ["hibernateIdleMinutes", (registry) => registry.setSetting("hibernateIdleMinutes", 0)],
-      ["streamStallAbortSeconds", (registry) => registry.setSetting("streamStallAbortSeconds", 180)],
+      ["streamStallAbortSeconds", (registry) => registry.setSetting("streamStallAbortSeconds", 600)],
       ["advisorAutoReply", (registry) => registry.setSetting("advisorAutoReply", true)],
       ["stallAutoContinue", (registry) => registry.setSetting("stallAutoContinue", true)],
       ["desktopNotifications", (registry) => registry.setSetting("desktopNotifications", true)],

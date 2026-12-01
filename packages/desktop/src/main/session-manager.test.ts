@@ -5434,8 +5434,8 @@ describe("release worktree (issue #334)", () => {
 });
 
 describe("stream-stall watchdog (issue #248)", () => {
-  /** Fixture default: 180s window; the sweep ticks every 15s. */
-  const STALL_WINDOW = 180_000;
+  /** Fixture default: 600s window; the sweep ticks every 15s. */
+  const STALL_WINDOW = 600_000;
 
   const resumeRpc = (manager: SessionManager): Promise<{ tabId: string }> =>
     manager.spawn({
@@ -5489,7 +5489,7 @@ describe("stream-stall watchdog (issue #248)", () => {
       rpc.frame({ type: "tool_execution_start", toolCallId: "t1" });
       rpc.frame({ type: "tool_execution_end", toolCallId: "t1" });
       rpc.frame(blockingDialog("q1"));
-      await vi.advanceTimersByTimeAsync(6 * 60_000);
+      await vi.advanceTimersByTimeAsync(STALL_WINDOW * 2);
 
       expect(rpc.send).not.toHaveBeenCalledWith({ type: "abort" });
       expect(stallNotices(sent)).toHaveLength(0);
@@ -5511,7 +5511,7 @@ describe("stream-stall watchdog (issue #248)", () => {
       rpc.frame({ type: "tool_execution_start", toolCallId: "t1" });
       rpc.frame({ type: "tool_execution_end", toolCallId: "t1" });
       rpc.frame(proposalFrame("p1"));
-      await vi.advanceTimersByTimeAsync(6 * 60_000);
+      await vi.advanceTimersByTimeAsync(STALL_WINDOW * 2);
 
       expect(manager.planGate(TAB)?.pending).not.toBeNull();
       expect(rpc.send).not.toHaveBeenCalledWith({ type: "abort" });
@@ -5532,7 +5532,7 @@ describe("stream-stall watchdog (issue #248)", () => {
       rpc.frame({ type: "agent_start" });
       rpc.frame({ type: "turn_start" });
       rpc.frame(blockingDialog("q1"));
-      await vi.advanceTimersByTimeAsync(6 * 60_000);
+      await vi.advanceTimersByTimeAsync(STALL_WINDOW * 2);
       answerDialog(manager, "q1");
 
       await vi.advanceTimersByTimeAsync(STALL_WINDOW - 15_000);
@@ -5557,7 +5557,7 @@ describe("stream-stall watchdog (issue #248)", () => {
       rpc.frame({ type: "turn_start" });
       rpc.frame(blockingDialog("q1"));
       rpc.frame(blockingDialog("q2"));
-      await vi.advanceTimersByTimeAsync(6 * 60_000);
+      await vi.advanceTimersByTimeAsync(STALL_WINDOW * 2);
       answerDialog(manager, "q1");
       await vi.advanceTimersByTimeAsync(STALL_WINDOW * 2);
       expect(rpc.send).not.toHaveBeenCalledWith({ type: "abort" });
@@ -5588,10 +5588,13 @@ describe("stream-stall watchdog (issue #248)", () => {
       expect(rpc.send).toHaveBeenCalledWith({ type: "abort" });
       const notices = stallNotices(sent);
       expect(notices).toHaveLength(1);
-      expect(notices[0]).toMatchObject({
+      const notice = notices[0] as { level: string; message: string };
+      expect(notice).toMatchObject({
         level: "warn",
-        message: expect.stringMatching(/stalled turn #1.*turn started/),
+        message: expect.stringMatching(/stalled turn #1.*turn started.*window 10m/),
       });
+      expect(notice.message).toMatch(/buffer large tool calls or quiet reasoning/);
+      expect(notice.message).not.toMatch(/keep-alives/i);
       expect(manager.isStreamStalled(TAB)).toBe(true);
       expect(broadcast).toHaveBeenCalled();
     } finally {
@@ -5692,7 +5695,7 @@ describe("stream-stall watchdog (issue #248)", () => {
       rpc.frame({ type: "turn_start" });
       // The start frame was lost; the update proves a tool is open.
       rpc.frame({ type: "tool_execution_update", toolCallId: "t9" });
-      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      await vi.advanceTimersByTimeAsync(STALL_WINDOW * 2);
       expect(rpc.send).not.toHaveBeenCalledWith({ type: "abort" });
 
       rpc.frame({ type: "tool_execution_end", toolCallId: "t9" });
@@ -5738,12 +5741,12 @@ describe("stream-stall watchdog (issue #248)", () => {
 
       rpc.frame({ type: "agent_start" });
       rpc.frame({ type: "turn_start" });
-      await vi.advanceTimersByTimeAsync(170_000);
+      await vi.advanceTimersByTimeAsync(STALL_WINDOW - 15_000);
       rpc.frame({ type: "auto_compaction_start" });
-      // 340s of total stream silence, but the compaction boundary rebased:
-      // rebase — never suspend — so a wedged compaction still trips the
-      // watchdog one full window later.
-      await vi.advanceTimersByTimeAsync(170_000);
+      // Nearly two windows of total stream silence, but the compaction boundary
+      // rebased: rebase — never suspend — so a wedged compaction still trips
+      // the watchdog one full window later.
+      await vi.advanceTimersByTimeAsync(STALL_WINDOW - 15_000);
       expect(rpc.send).not.toHaveBeenCalledWith({ type: "abort" });
 
       rpc.frame({ type: "auto_compaction_end" });
@@ -5892,7 +5895,7 @@ describe("stream-stall watchdog (issue #248)", () => {
 
       rpc.frame({ type: "agent_start" });
       rpc.frame({ type: "turn_start" });
-      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      await vi.advanceTimersByTimeAsync(STALL_WINDOW * 2);
 
       expect(rpc.send).not.toHaveBeenCalledWith({ type: "abort" });
       expect(manager.isStreamStalled(TAB)).toBe(false);

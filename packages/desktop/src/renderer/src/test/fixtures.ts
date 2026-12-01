@@ -12,7 +12,7 @@ export function backendState(patch: Partial<BackendState> = {}): BackendState {
     defaultCompactionMethod: null,
     planFormat: "html",
     hibernateIdleMinutes: 30,
-    streamStallAbortSeconds: 180,
+    streamStallAbortSeconds: 600,
     advisorAutoReply: true,
     stallAutoContinue: true,
     desktopNotifications: true,

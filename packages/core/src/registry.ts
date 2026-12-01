@@ -85,7 +85,7 @@ export interface RegistrySettings {
    *  disables. The shipped default is 0 (issue #923): sessions settle only
    *  when the user stops them by hand; a window is opt-in in Settings. */
   hibernateIdleMinutes: number;
-  /** Silence window before a running turn is aborted as stream-stalled (issue #248); 0 disables. */
+  /** Silence window before a running turn is aborted as stream-stalled (issue #248); default 600s (10 min), 0 disables. */
   streamStallAbortSeconds: number;
   /** Auto-answer a late advisor review (issue #111); app-level, default on. */
   advisorAutoReply: boolean;
@@ -170,6 +170,10 @@ export interface RegistrySettings {
   /** One-time seed marker (#1307): legacy registries persisted the old off
    *  default; the first load on a new build flips the artifact library on once. */
   artifactLibraryDefaultOnSeeded: boolean;
+  /** One-time migration marker: legacy registries persisted the old 180s
+   *  stream-stall watchdog default; the first load on a new build raises
+   *  persisted 180s to 600s once while preserving every other explicit value. */
+  streamStallTenMinDefaultSeeded: boolean;
   /**
    * App-wide Council roster for /council (ADR-0088): null = unset. Members
    * resolve project → global → empty, so with neither document set no
@@ -318,7 +322,7 @@ export const SETTINGS: SettingDescriptors = {
       typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 1440,
   ),
   streamStallAbortSeconds: validatedSetting(
-    () => 180,
+    () => 600,
     (value): value is number =>
       typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 3600,
   ),
@@ -497,6 +501,10 @@ export const SETTINGS: SettingDescriptors = {
     (value): value is boolean => typeof value === "boolean",
   ),
   artifactLibraryDefaultOnSeeded: validatedSetting(
+    () => false,
+    (value): value is boolean => typeof value === "boolean",
+  ),
+  streamStallTenMinDefaultSeeded: validatedSetting(
     () => false,
     (value): value is boolean => typeof value === "boolean",
   ),
@@ -710,6 +718,7 @@ function emptyRegistry(): RegistryData {
       councilDefaultOnSeeded: true,
       themeAgentAccessDefaultOnSeeded: true,
       artifactLibraryDefaultOnSeeded: true,
+      streamStallTenMinDefaultSeeded: true,
     },
     projects: [],
     sessions: [],
@@ -1204,6 +1213,22 @@ function seedArtifactLibraryDefaultOn(file: string, data: RegistryData): void {
 }
 
 /**
+ * One-time default raise: legacy registries persisted the old 180s (3 min)
+ * stream-stall watchdog default, which aborts healthy turns on providers and
+ * gateways that buffer large tool calls or quiet reasoning. Bump persisted
+ * 180s to 600s (10 min) once while preserving every other explicit value
+ * (including 0/Off); a 180s choice set after seeding persists untouched.
+ */
+function seedStreamStallTenMinDefault(file: string, data: RegistryData): void {
+  if (data.settings.streamStallTenMinDefaultSeeded) return;
+  data.settings.streamStallTenMinDefaultSeeded = true;
+  if (data.settings.streamStallAbortSeconds === 180) {
+    data.settings.streamStallAbortSeconds = 600;
+  }
+  writeRegistry(file, data);
+}
+
+/**
  * omp-ui's own state (projects + owned sessions), persisted as JSON.
  * Records are per lineage (one per spawned process); `sessionId: null` is
  * valid at every layer — a session can live minutes or forever without a file.
@@ -1257,6 +1282,7 @@ export class Registry {
       seedCouncilDefaultOn(file, data);
       seedThemeAgentAccessDefaultOn(file, data);
       seedArtifactLibraryDefaultOn(file, data);
+      seedStreamStallTenMinDefault(file, data);
       return registry;
     }
     // Corrupt (or unknown schemaVersion): quarantine and start empty.

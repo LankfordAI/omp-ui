@@ -40,6 +40,7 @@ interface RegistrySettings {
   experimentsFlagSplitSeeded: boolean;
   councilDefaultOnSeeded: boolean;
   themeAgentAccessDefaultOnSeeded: boolean;
+  streamStallTenMinDefaultSeeded: boolean;
   autoSettleMergedPullRequests: boolean;
   remoteVsCodeEnabled: boolean;
   deviceAgentAccess: boolean;
@@ -158,7 +159,7 @@ export function seedRegistry(file: string, patch: RegistrySeedPatch = {}): void 
     defaultAgentMode: "plan",
     planFormat: "html",
     defaultCompactionMethod: null,
-    streamStallAbortSeconds: 180,
+    streamStallAbortSeconds: 600,
     advisorAutoReply: true,
     stallAutoContinue: true,
     defaultAdvisor: false,
@@ -188,6 +189,8 @@ export function seedRegistry(file: string, patch: RegistrySeedPatch = {}): void 
     // Default true so seeds exercise post-flip registries (#1177); themeAgentAccess
     // below models an explicit opt-out rather than the legacy off default.
     themeAgentAccessDefaultOnSeeded: true,
+    // Default true so seeds exercise post-migration registries.
+    streamStallTenMinDefaultSeeded: true,
     autoSettleMergedPullRequests: true,
     remoteVsCodeEnabled: false,
     deviceAgentAccess: false,

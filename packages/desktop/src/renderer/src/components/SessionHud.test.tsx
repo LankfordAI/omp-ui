@@ -1201,14 +1201,15 @@ describe("SessionHud stream-stall chip (issue #228)", () => {
 
   it("shows the live stall label while running and stalled (wide HUD)", () => {
     desktop();
-    seedRunning({ streamStallMs: 30_000 });
+    seedRunning({ streamStallMs: 60_000 });
     const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
     act(() => root!.render(<SessionHud tabId={TAB} />));
-    expect(host.textContent).toContain("No stream activity for 30.0s");
+    expect(host.textContent).toContain("No stream activity for 1m 00s");
     const chip = host.querySelector<HTMLSpanElement>('span[data-tip^="The renderer has received no model-stream"]');
     // Observation-only tooltip (#179): claims the renderer's observation,
     // never a cause.
     expect(chip?.dataset.tip).toContain("The session may still recover");
+    expect(chip?.dataset.tip).toContain("buffer large tool calls or quiet reasoning");
     // Copper "attention" tone (ADR-0004) and the wide-row drag exemption.
     expect(chip?.className).toContain("text-copper");
     expect(chip?.className).toContain("[app-region:no-drag]");
@@ -1217,10 +1218,10 @@ describe("SessionHud stream-stall chip (issue #228)", () => {
   });
 
   it("shows the short stall label in the compact shell", () => {
-    seedRunning({ streamStallMs: 30_000 });
+    seedRunning({ streamStallMs: 60_000 });
     const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
     act(() => root!.render(<SessionHud tabId={TAB} />));
-    expect(host.querySelector("header")?.textContent).toContain("Stalled 30.0s");
+    expect(host.querySelector("header")?.textContent).toContain("Quiet 1m 00s");
     expect(host.textContent).not.toContain("No stream activity");
   });
 
@@ -1232,7 +1233,7 @@ describe("SessionHud stream-stall chip (issue #228)", () => {
     // The chip word comes from the catalog (round-2 vocabulary: the HUD's
     // in-turn label is "working"; pinning the literal would re-pin churn).
     expect(host.textContent).toContain("Working");
-    expect(host.textContent).not.toContain("Stalled");
+    expect(host.textContent).not.toContain("Quiet");
   });
 
   // Issue #1204: a run paused with only background work able to wake it gets
@@ -1250,7 +1251,7 @@ describe("SessionHud stream-stall chip (issue #228)", () => {
   it("lets the compacting chip take priority over the stall chip", () => {
     desktop();
     seedRunning({
-      streamStallMs: 30_000,
+      streamStallMs: 60_000,
       session: { ...emptySessionRuntime(), isCompacting: true },
     });
     const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
