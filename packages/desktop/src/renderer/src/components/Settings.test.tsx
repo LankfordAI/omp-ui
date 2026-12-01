@@ -5092,3 +5092,208 @@ describe("Settings omp Computer control section (issue #976)", () => {
     expect(document.body.textContent).not.toContain("Computer control");
   });
 });
+
+describe("Settings omp 19.4.1 rows (issue #1511)", () => {
+  function seed(page: "memory" | "omp", entries: OmpSettingsSnapshot["entries"]): void {
+    backendMock.readOmpSettings.mockResolvedValue({
+      ...emptyOmpSettings,
+      agentDir: "/home/a/.omp",
+      entries,
+    });
+    const tab = tabInfo();
+    useStore.setState({
+      settingsPage: page,
+      state: backendState(),
+      tabs: [tab],
+      activeTabId: tab.tabId,
+      appUpdate: appUpdateState({}),
+      ompUpdate: idleOmpUpdate,
+    });
+  }
+
+  async function commitNumber(key: string, value: string): Promise<void> {
+    const field = document.querySelector<HTMLInputElement>(`input[aria-label="${key}"]`)!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      field.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+    });
+  }
+
+  it("shows the localized hindsight.mentalModelMaxTokens hint and commits numbers", async () => {
+    backendMock.memoryOverview.mockResolvedValue({
+      backend: "hindsight",
+      scoping: "per-project-tagged",
+      hindsightGlobalScope: null,
+      baseDir: "/home/a/.omp/memory",
+      global: {
+        bank: "global",
+        dbPath: "/home/a/.omp/memory/global/db.sqlite",
+        exists: false,
+        sizeBytes: 0,
+        workingCount: 0,
+        episodicCount: 0,
+        lastWrite: null,
+      },
+      project: {
+        bank: "project-abc",
+        dbPath: "/home/a/.omp/memory/project-abc/db.sqlite",
+        exists: false,
+        sizeBytes: 0,
+        workingCount: 0,
+        episodicCount: 0,
+        lastWrite: null,
+      },
+      error: null,
+    });
+    seed("memory", [
+      {
+        key: "hindsight.mentalModelMaxTokens",
+        type: "number",
+        description: "",
+        value: undefined,
+        globalValue: undefined,
+        options: null,
+        layer: "default",
+      },
+    ]);
+    await renderSettings();
+
+    expect(document.body.textContent).toContain("hindsight.mentalModelMaxTokens");
+    // The ROW_HINTS copy wins over omp's empty description.
+    expect(document.body.textContent).toContain(
+      "Token budget for Hindsight mental-model refreshes",
+    );
+    expect(document.body.textContent).toContain("HINDSIGHT_MENTAL_MODEL_MAX_TOKENS");
+
+    await commitNumber("hindsight.mentalModelMaxTokens", "4096");
+    expect(backendMock.writeOmpSetting).toHaveBeenCalledWith(
+      "hindsight.mentalModelMaxTokens",
+      4096,
+    );
+  });
+
+  it("renders and commits the ssh.multiplexing switch", async () => {
+    seed("omp", [
+      {
+        key: "ssh.multiplexing",
+        type: "boolean",
+        description: "Share one OpenSSH ControlMaster connection per host",
+        value: true,
+        globalValue: undefined,
+        options: null,
+        layer: "default",
+      },
+    ]);
+    await renderSettings();
+
+    const toggle = document.querySelector<HTMLElement>(
+      '[role="switch"][aria-label="ssh.multiplexing"]',
+    )!;
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    await act(async () => click(toggle));
+    expect(backendMock.writeOmpSetting).toHaveBeenCalledWith("ssh.multiplexing", false);
+  });
+
+  it("renders and commits the gitlab.enabled switch", async () => {
+    seed("omp", [
+      {
+        key: "gitlab.enabled",
+        type: "boolean",
+        description: "Enable the gitlab tool",
+        value: false,
+        globalValue: undefined,
+        options: null,
+        layer: "default",
+      },
+    ]);
+    await renderSettings();
+
+    const toggle = document.querySelector<HTMLElement>(
+      '[role="switch"][aria-label="gitlab.enabled"]',
+    )!;
+    await act(async () => click(toggle));
+    expect(backendMock.writeOmpSetting).toHaveBeenCalledWith("gitlab.enabled", true);
+  });
+
+  it("renders and commits the tier.devin enum select", async () => {
+    seed("omp", [
+      {
+        key: "tier.devin",
+        type: "enum",
+        description: "Processing tier for Devin requests",
+        value: "none",
+        globalValue: undefined,
+        options: ["none", "priority"],
+        layer: "default",
+      },
+    ]);
+    await renderSettings();
+
+    const select = document.querySelector<HTMLSelectElement>(
+      'select[aria-label="tier.devin"]',
+    )!;
+    expect([...select.options].map((option) => option.value)).toEqual(["none", "priority"]);
+    await act(async () => {
+      select.value = "priority";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(backendMock.writeOmpSetting).toHaveBeenCalledWith("tier.devin", "priority");
+  });
+
+  it("mounts AuthEncryptSection, ToolInterceptorSection, and speech.cloud on OmpPage", async () => {
+    seed("omp", [
+      {
+        key: "auth.encrypt",
+        type: "boolean",
+        description: "",
+        value: undefined,
+        globalValue: undefined,
+        options: null,
+        layer: "default",
+      },
+      {
+        key: "toolInterceptor.enabled",
+        type: "boolean",
+        description: "Intercept tool calls",
+        value: false,
+        globalValue: false,
+        options: null,
+        layer: "default",
+      },
+      {
+        key: "toolInterceptor.rules",
+        type: "array",
+        description: "",
+        value: [{ tools: ["eval"], message: "use read" }],
+        globalValue: [{ tools: ["eval"], message: "use read" }],
+        options: null,
+        layer: "default",
+      },
+      {
+        key: "speech.cloud",
+        type: "boolean",
+        description: "Use cloud speech models",
+        value: false,
+        globalValue: false,
+        options: null,
+        layer: "default",
+      },
+    ]);
+    await renderSettings();
+
+    expect(document.body.querySelector('select[aria-label="auth.encrypt"]')).not.toBeNull();
+    expect(
+      document.body.querySelector('[role="switch"][aria-label="toolInterceptor.enabled"]'),
+    ).not.toBeNull();
+    expect(document.body.textContent).toContain("toolInterceptor.rules");
+    expect(
+      document.body.querySelector('[role="switch"][aria-label="speech.cloud"]'),
+    ).not.toBeNull();
+  });
+});

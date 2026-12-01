@@ -48,6 +48,7 @@ const previewAudio = new Audio();
  */
 export function LiveVoiceSection({
   entry,
+  speechCloudEntry,
   speechSpeedEntry,
   localSpeedEntry,
   pendingKey,
@@ -55,6 +56,8 @@ export function LiveVoiceSection({
 }: {
   /** The live.voice snapshot entry; undefined when omp predates the key. */
   entry: OmpSettingEntry | undefined;
+  /** The speech.cloud snapshot entry; undefined when omp predates the key. */
+  speechCloudEntry?: OmpSettingEntry;
   /** The speech.speed snapshot entry; undefined when omp predates the key. */
   speechSpeedEntry?: OmpSettingEntry;
   /** The tts.localSpeed snapshot entry; undefined when omp predates the key. */
@@ -75,11 +78,21 @@ export function LiveVoiceSection({
     };
   }, []);
 
-  if (entry === undefined) return null;
+  if (
+    entry === undefined &&
+    speechCloudEntry === undefined &&
+    speechSpeedEntry === undefined &&
+    localSpeedEntry === undefined
+  ) {
+    return null;
+  }
 
-  const samples = (entry.options ?? []).filter(
-    (option) => SAMPLE_BY_VOICE[option] !== undefined,
-  );
+  const samples =
+    entry === undefined
+      ? []
+      : (entry.options ?? []).filter(
+          (option) => SAMPLE_BY_VOICE[option] !== undefined,
+        );
 
   const toggle = (voice: string): void => {
     if (playing === voice) {
@@ -98,13 +111,24 @@ export function LiveVoiceSection({
     <section className="px-4 pt-3">
       <Label>{LIVE_VOICE_SETTING_GROUP.title}</Label>
       <div className="mt-1 divide-y divide-line-soft">
-        <Row
-          title={entry.key}
-          hint={entry.description}
-          badge={layerBadge(entry.layer)}
-        >
-          <SettingControl entry={entry} pendingKey={pendingKey} commit={commit} />
-        </Row>
+        {entry !== undefined && (
+          <Row
+            title={entry.key}
+            hint={entry.description}
+            badge={layerBadge(entry.layer)}
+          >
+            <SettingControl entry={entry} pendingKey={pendingKey} commit={commit} />
+          </Row>
+        )}
+        {speechCloudEntry !== undefined && (
+          <Row
+            title={speechCloudEntry.key}
+            hint={speechCloudEntry.description}
+            badge={layerBadge(speechCloudEntry.layer)}
+          >
+            <SettingControl entry={speechCloudEntry} pendingKey={pendingKey} commit={commit} />
+          </Row>
+        )}
         {speechSpeedEntry !== undefined && (
           <SpeedRow entry={speechSpeedEntry} pendingKey={pendingKey} commit={commit} />
         )}

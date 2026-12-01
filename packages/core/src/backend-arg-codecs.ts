@@ -563,12 +563,18 @@ export const rpcFrameCodec: ArgCodec<RpcFrame> = record();
 
 const stringArrayCodec = arrayOf(str());
 const openRecordCodec = record();
+const recordArrayCodec = arrayOf(openRecordCodec);
 export const ompSettingValueCodec: ArgCodec<OmpSettingValue> = {
-  expected: "a boolean, finite number, string, string array, or plain object",
+  expected: "a boolean, finite number, string, string array, object array, or plain object",
   decode(value, path) {
     if (typeof value === "boolean" || typeof value === "string") return value;
     if (typeof value === "number") return num().decode(value, path);
-    if (Array.isArray(value)) return stringArrayCodec.decode(value, path);
+    if (Array.isArray(value)) {
+      if (value.length === 0) return value as string[];
+      return typeof value[0] === "string"
+        ? stringArrayCodec.decode(value, path)
+        : recordArrayCodec.decode(value, path);
+    }
     return openRecordCodec.decode(value, path);
   },
 };

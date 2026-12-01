@@ -254,11 +254,15 @@ describe("domain argument codecs", () => {
 
   it("accepts every OMP setting value shape and rejects invalid members", () => {
     const open = { nested: undefined };
-    for (const value of [true, 2.5, "", ["a", "b"], open]) {
+    for (const value of [true, 2.5, "", [], ["a", "b"], [{ tools: ["eval"], message: "use read" }], open]) {
       expect(decode(ompSettingValueCodec, value)).toBe(value);
     }
     expect(() => decode(ompSettingValueCodec, Number.NaN)).toThrow();
     expect(() => decode(ompSettingValueCodec, ["a", 1])).toThrow("argument 0[1]");
+    expect(() => decode(ompSettingValueCodec, ["a", {}])).toThrow("argument 0[1]");
+    expect(() => decode(ompSettingValueCodec, [{}, "bad"])).toThrow("argument 0[1]");
+    expect(() => decode(ompSettingValueCodec, [{}, null])).toThrow("argument 0[1]");
+    expect(() => decode(ompSettingValueCodec, [1])).toThrow("argument 0[0]");
     expect(() => decode(ompSettingValueCodec, null)).toThrow();
   });
 

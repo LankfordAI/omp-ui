@@ -40,6 +40,9 @@ export const MEMORY_SETTING_GROUP: OmpSettingGroup = {
     // An older binary publishes no key, so readOmpSettings emits no row — the
     // existing per-key "skip keys omp does not publish" rule covers the skew.
     "hindsight.globalScope",
+    // omp 19.4.1 (issue #1511): token budget for one hindsight mental model.
+    // Unset on a fresh config; plain number row.
+    "hindsight.mentalModelMaxTokens",
   ],
 };
 
@@ -196,11 +199,15 @@ export const SPEND_CAP_SETTING_GROUP: OmpSettingGroup = {
  * duplicate rows.
  */
 export const LIVE_VOICE_SETTING_KEY = "live.voice";
+/** omp 19.4.1 (issue #1511): vocalize through the cloud speech models in
+ *  modelRoles.speech instead of local Phonon. Boolean row in the same
+ *  dedicated section. */
+export const SPEECH_CLOUD_SETTING_KEY = "speech.cloud";
 export const SPEECH_SPEED_SETTING_KEY = "speech.speed";
 export const TTS_LOCAL_SPEED_SETTING_KEY = "tts.localSpeed";
 export const LIVE_VOICE_SETTING_GROUP: OmpSettingGroup = {
   title: "Live voice",
-  keys: [LIVE_VOICE_SETTING_KEY, SPEECH_SPEED_SETTING_KEY, TTS_LOCAL_SPEED_SETTING_KEY],
+  keys: [LIVE_VOICE_SETTING_KEY, SPEECH_CLOUD_SETTING_KEY, SPEECH_SPEED_SETTING_KEY, TTS_LOCAL_SPEED_SETTING_KEY],
 };
 
 /** The shared-work guard for the bash tool (omp 18.8.7, issue #832); scoped to
@@ -340,6 +347,30 @@ export const COMPOSER_PREDICTION_SETTING_GROUP: OmpSettingGroup = {
   keys: [COMPOSER_PREDICTIONS_KEY, COMPOSER_PREDICTION_ALTERNATIVES_KEY],
 };
 
+/**
+ * Credential-at-rest encryption (omp 19.4.1, issue #1511). Allowlisted but
+ * NOT in OMP_SETTING_GROUPS: the security surface owns the row and its
+ * rotate/reset warnings; the generic loop would show a bare boolean beside it.
+ */
+export const AUTH_ENCRYPT_KEY = "auth.encrypt";
+export const AUTH_ENCRYPT_SETTING_GROUP: OmpSettingGroup = {
+  title: "Credential encryption",
+  keys: [AUTH_ENCRYPT_KEY],
+};
+
+/**
+ * Tool-call interception (omp 19.4.1, issue #1511). Allowlisted but NOT in
+ * OMP_SETTING_GROUPS: `toolInterceptor.rules` is an object array, which the
+ * generic loop renders as a read-only JSON span (rows.tsx); a dedicated
+ * section owns the editable rows.
+ */
+export const TOOL_INTERCEPTOR_ENABLED_KEY = "toolInterceptor.enabled";
+export const TOOL_INTERCEPTOR_RULES_KEY = "toolInterceptor.rules";
+export const TOOL_INTERCEPTOR_SETTING_GROUP: OmpSettingGroup = {
+  title: "Tool interceptor",
+  keys: [TOOL_INTERCEPTOR_ENABLED_KEY, TOOL_INTERCEPTOR_RULES_KEY],
+};
+
 /** The omp settings the settings surface exposes, grouped for the omp page. */
 export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
   {
@@ -415,6 +446,11 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // OmpPage.tsx's row hint, because omp's own description cannot be
       // edited to carry them.
       "providers.openaiResponsesWebsockets",
+      // omp 19.4.1 (issue #1511): processing tier for Devin requests; enum
+      // none|priority whose options ride in from `omp config list` via
+      // parseEnumOptions. `priority` sends the model's fast lane where it
+      // has one — the same switch as /fast on a Devin model.
+      "tier.devin",
     ],
   },
   {
@@ -507,6 +543,14 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // win.act/win.expect (enum auto|on|off, default auto). Options ride in
       // via parseEnumOptions.
       "act.enabled",
+      // omp 19.4.1 (issue #1511): the gitlab tool's enable gate (boolean,
+      // default false). Plain Switch row; an older binary publishes no key,
+      // so the per-key skip rule hides it.
+      "gitlab.enabled",
+      // omp 19.4.1 (issue #1511): share one OpenSSH ControlMaster connection
+      // per host for ssh:// reads, writes and probes (boolean, default true);
+      // off passes no ControlMaster options so ssh_config applies unmodified.
+      "ssh.multiplexing",
     ],
   },
   {
@@ -626,6 +670,8 @@ export const OMP_SETTING_KEYS: readonly string[] = [
   ...COMPOSER_PREDICTION_SETTING_GROUP.keys,
   ...UNPAUSED_PROVIDERS_SETTING_GROUP.keys,
   ...AGENT_PREWALK_AUTO_SETTING_GROUP.keys,
+  ...AUTH_ENCRYPT_SETTING_GROUP.keys,
+  ...TOOL_INTERCEPTOR_SETTING_GROUP.keys,
 ];
 /** modelRoles is a record edited per-role, so it is handled apart from the scalar list. */
 export const OMP_MODEL_ROLES_KEY = "modelRoles";
