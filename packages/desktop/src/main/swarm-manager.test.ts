@@ -1406,4 +1406,69 @@ describe("SwarmManager", () => {
     expect(h2.modelSwaps).toHaveLength(0);
     expect(h2.sentRpc).toHaveLength(0);
   });
+
+  it("start() uses explicit opts.title and delivers opts.kickoffContext only in the coordinator kickoff prompt", async () => {
+    const h = createHarness();
+    const summary = await h.mgr.start(
+      "tab-coord",
+      'Execute the approved plan: "Ship auth" (plan file: local://auth-plan.md).',
+      {
+        title: "Ship auth",
+        kickoffContext: "Full approved implementation plan\n\nStep 1: Add auth.",
+      },
+    );
+    expect(summary.title).toBe("Ship auth");
+    const page = h.mgr.listPostsByTab("tab-coord", 0, 10);
+    expect(page.posts).toHaveLength(1);
+    expect(page.posts[0]!.body).toBe(
+      'Execute the approved plan: "Ship auth" (plan file: local://auth-plan.md).',
+    );
+    expect(page.posts[0]!.body).not.toContain("Step 1: Add auth.");
+
+    const kickoff = h.sentRpc.find((entry) => entry.tabId === "tab-coord" && entry.cmd.type === "prompt");
+    expect(kickoff).toBeDefined();
+    const msg = String(kickoff!.cmd.message);
+    expect(msg).toContain('[omp-ui swarm mode activated — "Ship auth"');
+    expect(msg).toContain("Approved implementation brief:\nFull approved implementation plan\n\nStep 1: Add auth.");
+  });
+
+  it("start() honors preserveSessionModel: true and keeps role-model override when omitted or false", async () => {
+    const globalModels: SwarmRoleModels = {
+      coordinator: "anthropic/claude-opus-5:high",
+      worker: null,
+      verifier: null,
+    };
+    const resolveChoice = vi.fn(async (model: string, thinkingLevel: string | null) => ({
+      ok: true as const,
+      model: model.split(":")[0]!,
+      thinkingLevel: thinkingLevel ?? "high",
+    }));
+    const hPreserved = createHarness({
+      coordModel: "openai/gpt-6",
+      coordThinkingLevel: "medium",
+      getRoleModels: () => resolveAllSwarmRoleModels(globalModels, null),
+      resolveModelChoice: resolveChoice,
+    });
+
+    await hPreserved.mgr.start("tab-coord", "Use staged model", { preserveSessionModel: true });
+    expect(resolveChoice).not.toHaveBeenCalled();
+    expect(hPreserved.modelSwaps).toEqual([]);
+    const preservedDetail = hPreserved.mgr.getDetailByTab("tab-coord");
+    expect(preservedDetail?.meta.members[0]).toMatchObject({
+      model: "openai/gpt-6",
+      thinkingLevel: "medium",
+    });
+
+    const hDefault = createHarness({
+      coordModel: "openai/gpt-6",
+      coordThinkingLevel: "medium",
+      getRoleModels: () => resolveAllSwarmRoleModels(globalModels, null),
+      resolveModelChoice: resolveChoice,
+    });
+    await hDefault.mgr.start("tab-coord", "Use role default", { preserveSessionModel: false });
+    expect(resolveChoice).toHaveBeenCalledTimes(1);
+    expect(hDefault.modelSwaps).toEqual([
+      { tabId: "tab-coord", model: "anthropic/claude-opus-5", thinkingLevel: "high" },
+    ]);
+  });
 });

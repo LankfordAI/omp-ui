@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { isCouncilPlanPath } from "@omp-ui/core/council";
 import { parseModelRole } from "@omp-ui/core/model-role";
 import { isHtmlPlanPath } from "@omp-ui/core/plan";
+import { resolveAllSwarmRoleModels } from "@omp-ui/core/swarm";
 import { branchNameFromPlanPath } from "../lib/branch-name";
 import { cn } from "../lib/cn";
 import { useAndroidBack } from "../lib/android-back";
@@ -113,20 +114,22 @@ function KeywordLabel({ keyword }: { keyword: StagedKeyword }) {
 
 function DispatchSummary({
   contextLabel,
-  model,
+  modelLabel,
   ultrathink,
   orchestrate,
   workflowz,
   goal,
+  swarm,
   branch,
   className,
 }: {
   contextLabel: string;
-  model: ModelInfo | null;
+  modelLabel: string | null;
   ultrathink: boolean;
   orchestrate: boolean;
   workflowz: boolean;
   goal: boolean;
+  swarm: boolean;
   branch: string | null;
   className?: string;
 }) {
@@ -135,11 +138,12 @@ function DispatchSummary({
       <Label>ready to dispatch</Label>
       <p className="mt-0.5 truncate text-xs text-ink-dim">
         {contextLabel}
-        {model !== null && <>{" · "}{model.name || model.id}</>}
+        {modelLabel !== null && <>{" · "}{modelLabel}</>}
         {ultrathink && " · ultrathink"}
         {orchestrate && " · orchestrate"}
         {workflowz && " · workflowz"}
         {goal && " · goal"}
+        {swarm && " · swarm"}
         {branch !== null && <>{" · "}{branch}</>}
       </p>
     </div>
@@ -150,11 +154,13 @@ function ExecutePlanButton({
   contextLabel,
   checkingOut,
   disabled,
+  swarm,
   onExecute,
 }: {
   contextLabel: string;
   checkingOut: boolean;
   disabled: boolean;
+  swarm: boolean;
   onExecute: () => void;
 }) {
   return (
@@ -164,7 +170,11 @@ function ExecutePlanButton({
       disabled={disabled}
       onClick={onExecute}
     >
-      {checkingOut ? "Switching branch…" : `Execute in ${contextLabel.toLowerCase()}`}
+      {checkingOut
+        ? "Switching branch…"
+        : swarm
+          ? `Start swarm in ${contextLabel.toLowerCase()}`
+          : `Execute in ${contextLabel.toLowerCase()}`}
     </Button>
   );
 }
@@ -347,6 +357,7 @@ export function PlanReview({
     setStagedModel,
     stagedThinking,
     setStagedThinking,
+    modelTouched,
     stagedAdvisor,
     setStagedAdvisor,
     stagedAdvisorModel,
@@ -358,6 +369,44 @@ export function PlanReview({
     pickingAdvisorModel,
     setPickingAdvisorModel,
   } = usePlanDispatchStaging(review, sessionRecord, currentModel, currentThinking);
+  const swarmEnabled = useStore((s) =>
+    instanceId === null
+      ? s.state?.swarmEnabled === true
+      : findInstance(s.state, instanceId)?.swarmEnabled === true,
+  );
+  const globalSwarmModels = useStore((s) =>
+    instanceId === null
+      ? (s.state?.swarmModels ?? null)
+      : (findInstance(s.state, instanceId)?.swarmModels ?? null),
+  );
+  const projectSwarmModels = useStore((s) => {
+    if (projectCwd === undefined) return null;
+    const projects =
+      instanceId === null
+        ? s.state?.projects
+        : findInstance(s.state, instanceId)?.projects;
+    return projects?.find((g) => g.project.path === projectCwd)?.project.swarmModels ?? null;
+  });
+  const swarmRoleModels = useMemo(
+    () => resolveAllSwarmRoleModels(globalSwarmModels, projectSwarmModels),
+    [globalSwarmModels, projectSwarmModels],
+  );
+  const swarmSupported =
+    swarmEnabled &&
+    !sessionRecord?.chat &&
+    sessionRecord?.routine == null &&
+    sessionRecord?.mode === "rpc-ui";
+  const existingSwarmId = sessionRecord?.swarm?.swarmId ?? null;
+  const existingSwarmStatus = useStore((s) => {
+    if (existingSwarmId === null) return null;
+    const cached = s.swarmsById[existingSwarmId]?.detail?.meta.status;
+    if (cached !== undefined) return cached;
+    const swarms =
+      instanceId === null
+        ? s.state?.swarms
+        : findInstance(s.state, instanceId)?.swarms;
+    return swarms?.find((sw) => sw.swarmId === existingSwarmId)?.status ?? null;
+  });
   // omp's `magicKeywords.*` settings, from the capabilities bridge: a keyword
   // omp has switched off is shown disabled and never dispatched or summarized.
   // The settings apply to the whole project (global config plus .omp/config.yml,
@@ -369,10 +418,6 @@ export function PlanReview({
   // the required version in the section's title (floor plan §6).
   const nativeLive = supportsNativeLive(capabilities?.ompVersion ?? null);
   const off = useMemo(() => keywordsOffInSettings(capabilities), [capabilities]);
-  const ultrathink = switches.ultrathink && !off.has("ultrathink");
-  const orchestrate = switches.orchestrate && !off.has("orchestrate");
-  const workflowz = switches.workflowz && !off.has("workflowz");
-  // The goal switch's honesty gates: omp's `goal.enabled` setting read as
   // config truth through the scoped catalog (issue #846), NOT the session's
   // tool roster — plan mode detaches the goal tool from the roster while the
   // setting stays on, and every review opens in plan mode. A catalog read
@@ -400,7 +445,18 @@ export function PlanReview({
   }, [instanceId, projectCwd]);
   const goalOff = useMemo(() => goalDisabledInCatalog(goalCatalog), [goalCatalog]);
   const goalBusy = coreGoalOwnsSession(useStore((s) => s.rpc[tabId]?.goal ?? null));
-  const goal = switches.goal && !goalOff && !goalBusy;
+  const sameSessionContext = context === "existing" || context === "compacted";
+  const swarmBlockedByGoal = sameSessionContext && goalBusy;
+  const swarmBlockedByMembership =
+    sameSessionContext &&
+    sessionRecord?.swarm != null &&
+    !(sessionRecord.swarm.role === "coordinator" && existingSwarmStatus === "closed");
+  const swarmDisabled = swarmBlockedByGoal || swarmBlockedByMembership;
+  const swarm = swarmSupported && switches.swarm && !swarmDisabled;
+  const goal = !swarm && switches.goal && !goalOff && !goalBusy;
+  const ultrathink = switches.ultrathink && !off.has("ultrathink");
+  const orchestrate = !swarm && switches.orchestrate && !off.has("orchestrate");
+  const workflowz = !swarm && switches.workflowz && !off.has("workflowz");
   const [levelMenu, setLevelMenu] = useState<"main" | "advisor" | null>(null);
 
   // A new proposal resets navigation and checkout staging. Dispatch parameters
@@ -543,8 +599,33 @@ export function PlanReview({
   const advisorModelInfo =
     availableModels.find((m) => `${m.provider}/${m.id}` === advisorSplit?.model) ?? null;
   const advisorEfforts = advisorModelInfo?.thinking?.efforts ?? [];
-  const mainEfforts = stagedModel?.thinking?.efforts ?? [];
-
+  const configuredCoordinator = swarmRoleModels.coordinator;
+  const useConfiguredCoordinatorModel =
+    swarm && !modelTouched && configuredCoordinator !== null;
+  const configuredCoordinatorInfo =
+    configuredCoordinator === null
+      ? null
+      : (availableModels.find((m) => `${m.provider}/${m.id}` === configuredCoordinator.model) ??
+        null);
+  const displayModel = useConfiguredCoordinatorModel ? configuredCoordinatorInfo : stagedModel;
+  const displayModelLabel = useConfiguredCoordinatorModel
+    ? configuredCoordinatorInfo?.name ||
+      configuredCoordinatorInfo?.id ||
+      shortModelLabel(configuredCoordinator.model)
+    : stagedModel === null
+      ? null
+      : stagedModel.name || stagedModel.id;
+  const displayThinking = useConfiguredCoordinatorModel
+    ? (configuredCoordinator.thinkingLevel ?? stagedThinking)
+    : stagedThinking;
+  const mainEfforts = displayModel?.thinking?.efforts ?? [];
+  const pickMainThinking = (level: string): void => {
+    setLevelMenu(null);
+    if (useConfiguredCoordinatorModel && configuredCoordinatorInfo !== null) {
+      setStagedModel(configuredCoordinatorInfo);
+    }
+    setStagedThinking(level);
+  };
   const contextLabel = CONTEXTS.find((candidate) => candidate.id === context)?.label ?? context;
   const branchApplies = sourceWorktree === null && context !== "worktree";
   const dispatchBranch =
@@ -644,6 +725,8 @@ export function PlanReview({
       orchestrate,
       workflowz,
       goal,
+      swarm,
+      swarmUseRoleModel: useConfiguredCoordinatorModel,
       model: stagedModel,
       thinkingLevel: stagedThinking,
       advisor: stagedAdvisor,
@@ -974,24 +1057,33 @@ export function PlanReview({
                 <button
                   type="button"
                   disabled
-                  title="No models available"
+                  title={useConfiguredCoordinatorModel ? configuredCoordinator.selector : "No models available"}
                   className="mt-1 flex w-full items-center justify-between gap-2 rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink hover:border-line-strong"
                 >
-                  {stagedModel === null ? "session default" : stagedModel.name || stagedModel.id}
+                  {displayModelLabel ?? "session default"}
                 </button>
               ) : (
                 <button
                   type="button"
                   title={
-                    stagedModel === null
-                      ? "The session keeps its current model"
-                      : `${stagedModel.provider}/${stagedModel.id}`
+                    useConfiguredCoordinatorModel
+                      ? configuredCoordinator.selector
+                      : stagedModel === null
+                        ? "The session keeps its current model"
+                        : `${stagedModel.provider}/${stagedModel.id}`
                   }
                   onClick={() => setPickingModel(true)}
                   className="mt-1 flex w-full items-center justify-between gap-2 rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink hover:border-line-strong"
                 >
-                  {stagedModel === null ? "session default" : stagedModel.name || stagedModel.id}
+                  {displayModelLabel ?? "session default"}
                 </button>
+              )}
+              {swarm && configuredCoordinator !== null && (
+                <p className="mt-2 text-xs leading-snug text-ink-faint">
+                  {useConfiguredCoordinatorModel
+                    ? `Using ${configuredCoordinator.source} swarm coordinator default (${configuredCoordinator.selector}) — pick to override.`
+                    : `Overriding ${configuredCoordinator.source} swarm coordinator default (${configuredCoordinator.selector}) for this run.`}
+                </p>
               )}
 
               {mainEfforts.length > 0 && (
@@ -1004,7 +1096,7 @@ export function PlanReview({
                       onClick={() => setLevelMenu((m) => (m === "main" ? null : "main"))}
                       className="mt-1 flex w-full items-center justify-between gap-2 rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink hover:border-line-strong"
                     >
-                      {stagedThinking ?? "Think —"}
+                      {displayThinking ?? "Think —"}
                     </button>
                     {levelMenu === "main" && (
                       <div className="animate-rise edge-lit absolute left-0 top-full z-20 mt-1 flex w-32 flex-col rounded-md border border-line-strong bg-overlay p-1">
@@ -1017,13 +1109,10 @@ export function PlanReview({
                             `auto` is not a suffix — it keeps omp's default. */}
                         <button
                           type="button"
-                          onClick={() => {
-                            setLevelMenu(null);
-                            setStagedThinking("auto");
-                          }}
+                          onClick={() => pickMainThinking("auto")}
                           className={cn(
                             "rounded px-1.5 py-0.5 text-left font-mono text-xs hover:bg-hover",
-                            stagedThinking === "auto" ? "text-iris" : "text-ink-mid",
+                            displayThinking === "auto" ? "text-iris" : "text-ink-mid",
                           )}
                         >
                           auto
@@ -1032,13 +1121,10 @@ export function PlanReview({
                           <button
                             key={effort}
                             type="button"
-                            onClick={() => {
-                              setLevelMenu(null);
-                              setStagedThinking(effort);
-                            }}
+                            onClick={() => pickMainThinking(effort)}
                             className={cn(
                               "rounded px-1.5 py-0.5 text-left font-mono text-xs hover:bg-hover",
-                              effort === stagedThinking ? "text-iris" : "text-ink-mid",
+                              effort === displayThinking ? "text-iris" : "text-ink-mid",
                             )}
                           >
                             {effort}
@@ -1244,23 +1330,39 @@ export function PlanReview({
               <legend className="text-xs font-medium text-ink">Magic keywords</legend>
               <p className="mt-1 text-xs leading-relaxed text-ink-faint">Armed words lead the implementation prompt, in this order — omp appends each one's hidden notice.</p>
               <div className="mt-3 space-y-3">
-                {KEYWORD_ROWS.map(({ keyword, hint }) => (
-                  <div key={keyword} className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <KeywordLabel keyword={keyword} />
-                      <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
-                        {hint(keyword)}
-                      </span>
+                {KEYWORD_ROWS.map(({ keyword, hint }) => {
+                  const blockedBySwarm = swarm && keyword !== "ultrathink";
+                  const keywordDisabled = off.has(keyword) || blockedBySwarm;
+                  const keywordOn =
+                    keyword === "ultrathink"
+                      ? ultrathink
+                      : keyword === "orchestrate"
+                        ? orchestrate
+                        : workflowz;
+                  return (
+                    <div key={keyword} className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <KeywordLabel keyword={keyword} />
+                        <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
+                          {hint(keyword)}
+                        </span>
+                      </div>
+                      <Switch
+                        on={keywordOn}
+                        disabled={keywordDisabled}
+                        title={
+                          off.has(keyword)
+                            ? "Off in omp's magicKeywords settings — omp would ignore it."
+                            : blockedBySwarm
+                              ? "Swarm coordinates named worker sessions instead of subagent magic keywords."
+                              : undefined
+                        }
+                        onChange={(armed) => setSwitch(keyword, armed)}
+                        label={`${keyword} the implementation`}
+                      />
                     </div>
-                    <Switch
-                      on={switches[keyword] && !off.has(keyword)}
-                      disabled={off.has(keyword)}
-                      title={off.has(keyword) ? "Off in omp's magicKeywords settings — omp would ignore it." : undefined}
-                      onChange={(armed) => setSwitch(keyword, armed)}
-                      label={`${keyword} the implementation`}
-                    />
-                  </div>
-                ))}
+                  );
+                })}
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <span className="block text-xs font-medium text-ink">Run as goal</span>
@@ -1276,6 +1378,43 @@ export function PlanReview({
                     label="Run the implementation as a goal"
                   />
                 </div>
+                {swarmSupported && (
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <span className="block text-xs font-medium text-ink">Run as swarm</span>
+                      <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
+                        Start this implementation as a swarm coordinator — delegates slices to named workers (in isolated worktrees) and a verifier over a shared board.
+                      </span>
+                      {swarm && (swarmRoleModels.worker !== null || swarmRoleModels.verifier !== null) && (
+                        <span className="mt-1 block truncate font-mono text-[11px] text-ink-faint">
+                          {[
+                            swarmRoleModels.worker !== null
+                              ? `Worker: ${shortModelLabel(swarmRoleModels.worker.selector)}`
+                              : null,
+                            swarmRoleModels.verifier !== null
+                              ? `Verifier: ${shortModelLabel(swarmRoleModels.verifier.selector)}`
+                              : null,
+                          ]
+                            .filter((part): part is string => part !== null)
+                            .join(" · ")}
+                        </span>
+                      )}
+                    </div>
+                    <Switch
+                      on={swarm}
+                      disabled={swarmDisabled}
+                      title={
+                        swarmBlockedByGoal
+                          ? "This session already has an active goal — switch to Fresh session or Worktree session to run as a swarm."
+                          : swarmBlockedByMembership
+                            ? "This session already belongs to a swarm — switch to Fresh session or Worktree session to start a new swarm."
+                            : undefined
+                      }
+                      onChange={(armed) => setSwitch("swarm", armed)}
+                      label="Run the implementation as a swarm"
+                    />
+                  </div>
+                )}
               </div>
             </fieldset>
 
@@ -1301,11 +1440,12 @@ export function PlanReview({
             {compactStep === "setup" && (
               <DispatchSummary
                 contextLabel={contextLabel}
-                model={stagedModel}
+                modelLabel={displayModelLabel}
                 ultrathink={ultrathink}
                 orchestrate={orchestrate}
                 workflowz={workflowz}
                 goal={goal}
+                swarm={swarm}
                 branch={dispatchBranch}
                 className="flex-1"
               />
@@ -1341,6 +1481,7 @@ export function PlanReview({
                     contextLabel={contextLabel}
                     checkingOut={branch.checkingOut}
                     disabled={executeDisabled}
+                    swarm={swarm}
                     onExecute={() => void execute()}
                   />
                 </>
@@ -1351,11 +1492,12 @@ export function PlanReview({
           <footer className="plan-review-actions flex shrink-0 items-center justify-between gap-4 border-t border-line bg-overlay px-5 py-3">
             <DispatchSummary
               contextLabel={contextLabel}
-              model={stagedModel}
+              modelLabel={displayModelLabel}
               ultrathink={ultrathink}
               orchestrate={orchestrate}
               workflowz={workflowz}
               goal={goal}
+              swarm={swarm}
               branch={dispatchBranch}
             />
 
@@ -1374,6 +1516,7 @@ export function PlanReview({
                 contextLabel={contextLabel}
                 checkingOut={branch.checkingOut}
                 disabled={executeDisabled}
+                swarm={swarm}
                 onExecute={() => void execute()}
               />
             </div>
@@ -1386,7 +1529,7 @@ export function PlanReview({
       <ModelPalette
         variant="main"
         models={availableModels}
-        current={stagedModel}
+        current={displayModel}
         instanceId={instanceId}
         onClose={() => setPickingModel(false)}
         // Composer parity: picking a model keeps the staged thinking level —

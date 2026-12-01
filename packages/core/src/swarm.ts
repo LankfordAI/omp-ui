@@ -3,6 +3,7 @@ import { isObject } from "./guards";
 import { resolveFleetModelChoice } from "./fleet";
 import { FLEET_WAKE_TEXT_MAX } from "./fleet-wake";
 import { formatModelRole, parseModelRole } from "./model-role";
+import { inertBlock, inertInline, keywordsIn } from "./magic-keywords";
 
 export const SWARM_ROLES = ["coordinator", "worker", "verifier"] as const;
 export type SwarmRole = (typeof SWARM_ROLES)[number];
@@ -179,6 +180,9 @@ export interface SwarmPostsPage {
 export interface SwarmStartOptions {
   approvalMode?: ApprovalMode | null;
   spendCapUsd?: number | null;
+  title?: string | null;
+  kickoffContext?: string | null;
+  preserveSessionModel?: boolean;
 }
 
 export interface SwarmResumeOptions {
@@ -943,6 +947,7 @@ export function formatSwarmCoordinatorKickoff(
   title: string,
   task: string,
   roleModels?: Partial<Record<SwarmRole, ResolvedSwarmRoleModel | null>>,
+  kickoffContext?: string | null,
 ): string {
   const configuredRoles = SWARM_ROLES.flatMap((role) => {
     const resolved = roleModels?.[role];
@@ -955,8 +960,13 @@ export function formatSwarmCoordinatorKickoff(
           `Configured role default models: ${configuredRoles.join(", ")}. Omit \`model\` in \`add_member\` to use the configured role default.`,
         ]
       : [];
+  const safeTitle = keywordsIn(title).size > 0 ? inertInline(title) : `"${title}"`;
+  const contextSection =
+    typeof kickoffContext === "string" && kickoffContext.trim().length > 0
+      ? ["", "Approved implementation brief:", kickoffContext]
+      : [];
   return [
-    `[omp-ui swarm mode activated — "${title}" (${swarmId})]`,
+    `[omp-ui swarm mode activated — ${safeTitle} (${swarmId})]`,
     "",
     "You are now the @coordinator of an omp-ui swarm. You have three swarm host tools:",
     "- `omp-ui_swarm`: add_member, set_model, remove_member, status, close",
@@ -973,9 +983,8 @@ export function formatSwarmCoordinatorKickoff(
     ...roleDefaultsSection,
     "",
     "User task (posted as board #1):",
-    "```text",
-    task,
-    "```",
+    inertBlock(task, "text"),
+    ...contextSection,
   ].join("\n");
 }
 

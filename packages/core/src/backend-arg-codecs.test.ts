@@ -27,6 +27,7 @@ import {
   sessionModeCodec,
   spawnRequestCodec,
   worktreeReleaseOptionsCodec,
+  swarmStartOptionsCodec,
   str,
   trailingOptional,
 } from "./backend-arg-codecs";
@@ -417,5 +418,57 @@ describe("domain argument codecs", () => {
       { ...create, imagePackage: "system-images;android-35;google_apis;x86" },
       { action: "wipe" },
     ]) expect(() => decode(devicePaneActionCodec, action)).toThrow();
+  });
+});
+
+describe("swarmStartOptionsCodec", () => {
+  it("accepts valid title, kickoffContext, preserveSessionModel, and nulls", () => {
+    expect(
+      decode(swarmStartOptionsCodec, {
+        approvalMode: "write",
+        spendCapUsd: 12.5,
+        title: "Plan title",
+        kickoffContext: "Approved plan body",
+        preserveSessionModel: true,
+      }),
+    ).toEqual({
+      approvalMode: "write",
+      spendCapUsd: 12.5,
+      title: "Plan title",
+      kickoffContext: "Approved plan body",
+      preserveSessionModel: true,
+    });
+    expect(
+      decode(swarmStartOptionsCodec, {
+        title: null,
+        kickoffContext: null,
+        preserveSessionModel: false,
+      }),
+    ).toEqual({
+      title: null,
+      kickoffContext: null,
+      preserveSessionModel: false,
+    });
+  });
+
+  it("rejects oversized title, oversized kickoffContext, non-boolean preserveSessionModel, and unknown keys", () => {
+    expect(() => decode(swarmStartOptionsCodec, { title: "a".repeat(513) })).toThrow(
+      "argument 0.title",
+    );
+    expect(() => decode(swarmStartOptionsCodec, { title: 42 })).toThrow("argument 0.title");
+    expect(() =>
+      decode(swarmStartOptionsCodec, { kickoffContext: "a".repeat(524_289) }),
+    ).toThrow("argument 0.kickoffContext");
+    // Multi-byte UTF-8 check: 131_073 * 4 bytes = 524_292 > 524_288
+    expect(() =>
+      decode(swarmStartOptionsCodec, { kickoffContext: "🚀".repeat(131_073) }),
+    ).toThrow("argument 0.kickoffContext");
+    expect(() => decode(swarmStartOptionsCodec, { kickoffContext: 123 })).toThrow(
+      "argument 0.kickoffContext",
+    );
+    expect(() => decode(swarmStartOptionsCodec, { preserveSessionModel: "true" })).toThrow(
+      "argument 0.preserveSessionModel",
+    );
+    expect(() => decode(swarmStartOptionsCodec, { extraField: true })).toThrow("unknown field");
   });
 });

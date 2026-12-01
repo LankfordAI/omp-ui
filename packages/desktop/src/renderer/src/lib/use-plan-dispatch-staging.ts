@@ -3,14 +3,15 @@ import type { OwnedSessionRecord } from "@omp-ui/core/types";
 import type { ModelInfo } from "./rpc-types";
 import type { PlanExecutionOptions, StagedKeyword } from "./plan-concerns";
 
-/** The staged Execute options the hook owns: the keyword switches plus goal. */
-export type StagedSwitches = Required<Pick<PlanExecutionOptions, StagedKeyword | "goal">>;
+/** The staged Execute options the hook owns: the keyword switches plus goal and swarm. */
+export type StagedSwitches = Required<Pick<PlanExecutionOptions, StagedKeyword | "goal" | "swarm">>;
 
 const EMPTY_SWITCHES: StagedSwitches = {
   ultrathink: false,
   orchestrate: false,
   workflowz: false,
   goal: false,
+  swarm: false,
 };
 
 export function usePlanDispatchStaging(
@@ -19,8 +20,9 @@ export function usePlanDispatchStaging(
   model: ModelInfo | null,
   thinkingLevel: string | null,
 ) {
-  const [stagedModel, setStagedModel] = useState<ModelInfo | null>(model);
-  const [stagedThinking, setStagedThinking] = useState<string | null>(thinkingLevel);
+  const [stagedModel, setStagedModelRaw] = useState<ModelInfo | null>(model);
+  const [stagedThinking, setStagedThinkingRaw] = useState<string | null>(thinkingLevel);
+  const [modelTouched, setModelTouched] = useState(false);
   const [stagedAdvisor, setStagedAdvisor] = useState(sessionRecord?.advisor ?? false);
   const [stagedAdvisorModel, setStagedAdvisorModel] = useState<string | null>(
     sessionRecord?.advisorModel ?? null,
@@ -32,8 +34,9 @@ export function usePlanDispatchStaging(
 
   if (review !== seededFor) {
     setSeededFor(review);
-    setStagedModel(model);
-    setStagedThinking(thinkingLevel);
+    setStagedModelRaw(model);
+    setStagedThinkingRaw(thinkingLevel);
+    setModelTouched(false);
     setStagedAdvisor(sessionRecord?.advisor ?? false);
     setStagedAdvisorModel(sessionRecord?.advisorModel ?? null);
     setSwitches(EMPTY_SWITCHES);
@@ -41,8 +44,26 @@ export function usePlanDispatchStaging(
     setPickingAdvisorModel(false);
   }
 
+  const setStagedModel = (next: ModelInfo | null): void => {
+    setModelTouched(true);
+    setStagedModelRaw(next);
+  };
+
+  const setStagedThinking = (next: string | null): void => {
+    setModelTouched(true);
+    setStagedThinkingRaw(next);
+  };
+
   const setSwitch = <K extends keyof StagedSwitches>(key: K, armed: boolean): void => {
-    setSwitches((current) => ({ ...current, [key]: armed }));
+    setSwitches((current) => {
+      if (key === "swarm" && armed) {
+        return { ...current, swarm: true, goal: false, orchestrate: false, workflowz: false };
+      }
+      if (key === "goal" && armed) {
+        return { ...current, goal: true, swarm: false };
+      }
+      return { ...current, [key]: armed };
+    });
   };
 
   return {
@@ -50,6 +71,7 @@ export function usePlanDispatchStaging(
     setStagedModel,
     stagedThinking,
     setStagedThinking,
+    modelTouched,
     stagedAdvisor,
     setStagedAdvisor,
     stagedAdvisorModel,

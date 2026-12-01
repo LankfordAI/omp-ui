@@ -1317,13 +1317,23 @@ export const machineKeyCodec: ArgCodec<string> = codec(
   (value) => typeof value === "string" && value.length >= 1 && value.length <= 64,
 );
 
+const SWARM_START_TITLE_MAX_CHARS = 512;
+const SWARM_START_KICKOFF_CONTEXT_MAX_BYTES = 524_288;
+const swarmStartUtf8Encoder = new TextEncoder();
+
 /** Optional start overrides for `/swarm` (ADR-0103, #1492). */
 export const swarmStartOptionsCodec: ArgCodec<SwarmStartOptions> = {
   expected: "a valid swarm start options object",
   decode(value, path) {
     if (!isObject(value)) return fail(path, this.expected);
     for (const key of Object.keys(value)) {
-      if (key !== "approvalMode" && key !== "spendCapUsd") {
+      if (
+        key !== "approvalMode" &&
+        key !== "spendCapUsd" &&
+        key !== "title" &&
+        key !== "kickoffContext" &&
+        key !== "preserveSessionModel"
+      ) {
         return fail(path, `${this.expected} (unknown field ${key})`);
       }
     }
@@ -1344,6 +1354,34 @@ export const swarmStartOptionsCodec: ArgCodec<SwarmStartOptions> = {
         out.spendCapUsd = value.spendCapUsd;
       } else {
         return fail(`${path}.spendCapUsd`, "a positive finite USD amount or null");
+      }
+    }
+    if ("title" in value && value.title !== undefined) {
+      if (value.title === null) {
+        out.title = null;
+      } else if (typeof value.title === "string" && value.title.length <= SWARM_START_TITLE_MAX_CHARS) {
+        out.title = value.title;
+      } else {
+        return fail(`${path}.title`, `a string of at most ${SWARM_START_TITLE_MAX_CHARS} characters or null`);
+      }
+    }
+    if ("kickoffContext" in value && value.kickoffContext !== undefined) {
+      if (value.kickoffContext === null) {
+        out.kickoffContext = null;
+      } else if (
+        typeof value.kickoffContext === "string" &&
+        swarmStartUtf8Encoder.encode(value.kickoffContext).byteLength <= SWARM_START_KICKOFF_CONTEXT_MAX_BYTES
+      ) {
+        out.kickoffContext = value.kickoffContext;
+      } else {
+        return fail(`${path}.kickoffContext`, `a UTF-8 string of at most ${SWARM_START_KICKOFF_CONTEXT_MAX_BYTES} bytes or null`);
+      }
+    }
+    if ("preserveSessionModel" in value && value.preserveSessionModel !== undefined) {
+      if (typeof value.preserveSessionModel === "boolean") {
+        out.preserveSessionModel = value.preserveSessionModel;
+      } else {
+        return fail(`${path}.preserveSessionModel`, "a boolean");
       }
     }
     return out;
