@@ -4,6 +4,7 @@ import { resolveOmpBinary } from "./paths";
 import { readInstalledOmpVersion } from "./omp-update";
 import { compareVersions } from "./semver";
 import {
+  AUTH_ENCRYPT_KEY,
   BASH_GIT_GUARD_KEY,
   BASH_REAP_BACKGROUND_KEY,
   execOmpConfigRunner,
@@ -13,6 +14,9 @@ import {
   readOmpSettings,
   readWebSearchProviders,
   resetOmpSetting,
+  SPEECH_CLOUD_SETTING_KEY,
+  TOOL_INTERCEPTOR_ENABLED_KEY,
+  TOOL_INTERCEPTOR_RULES_KEY,
   writeOmpSetting,
   OMP_MAX_CONCURRENCY_KEY,
   OMP_MODEL_ROLES_KEY,
@@ -1641,6 +1645,129 @@ describe("readWebSearchProviders", () => {
     expect(older.entries.find((e) => e.key === "tui.codeFrame")).toBeUndefined();
   });
 
+  it("reads and writes omp 19.4.1 keys (hindsight.mentalModelMaxTokens, ssh.multiplexing, gitlab.enabled, tier.devin, speech.cloud, auth.encrypt, toolInterceptor.*) (#1511)", async () => {
+    const rules = [{ tools: ["eval"], message: "use read" }];
+    const human = ["tier.devin = none (none|priority)"].join("\n");
+    const snapshot = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner(
+        {
+          global: {
+            "hindsight.mentalModelMaxTokens": entry(undefined, "number", ""),
+            "ssh.multiplexing": entry(true, "boolean", "SSH ControlMaster sharing"),
+            "gitlab.enabled": entry(false, "boolean", "Enable the gitlab tool"),
+            "tier.devin": entry("priority", "enum", "Devin processing tier"),
+            [SPEECH_CLOUD_SETTING_KEY]: entry(false, "boolean", "Cloud speech vocalization"),
+            [AUTH_ENCRYPT_KEY]: entry(undefined, "boolean", ""),
+            [TOOL_INTERCEPTOR_ENABLED_KEY]: entry(true, "boolean", "Block intercepted tool calls"),
+            [TOOL_INTERCEPTOR_RULES_KEY]: entry(rules, "array", ""),
+          },
+          pristine: {
+            "hindsight.mentalModelMaxTokens": entry(undefined, "number", ""),
+            "ssh.multiplexing": entry(true, "boolean", "SSH ControlMaster sharing"),
+            "gitlab.enabled": entry(false, "boolean", "Enable the gitlab tool"),
+            "tier.devin": entry("none", "enum", "Devin processing tier"),
+            [SPEECH_CLOUD_SETTING_KEY]: entry(false, "boolean", "Cloud speech vocalization"),
+            [AUTH_ENCRYPT_KEY]: entry(undefined, "boolean", ""),
+            [TOOL_INTERCEPTOR_ENABLED_KEY]: entry(false, "boolean", "Block intercepted tool calls"),
+            [TOOL_INTERCEPTOR_RULES_KEY]: entry([], "array", ""),
+          },
+          human,
+        },
+        null,
+      ),
+    );
+    expect(snapshot.error).toBeNull();
+    expect(snapshot.entries.find((e) => e.key === "hindsight.mentalModelMaxTokens")).toMatchObject({
+      type: "number",
+      value: undefined,
+      layer: "default",
+    });
+    expect(snapshot.entries.find((e) => e.key === "ssh.multiplexing")).toMatchObject({
+      type: "boolean",
+      value: true,
+    });
+    // gitlab.enabled is both a Tools-group key and a tool-gate key; the
+    // deduplicated ALLOWED_KEYS must emit it exactly once.
+    expect(
+      snapshot.entries.filter((e) => e.key === "gitlab.enabled"),
+    ).toHaveLength(1);
+    expect(snapshot.entries.find((e) => e.key === "tier.devin")).toMatchObject({
+      type: "enum",
+      value: "priority",
+      options: ["none", "priority"],
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === SPEECH_CLOUD_SETTING_KEY)).toMatchObject({
+      type: "boolean",
+      value: false,
+    });
+    expect(snapshot.entries.find((e) => e.key === AUTH_ENCRYPT_KEY)).toMatchObject({
+      type: "boolean",
+      value: undefined,
+      layer: "default",
+    });
+    expect(snapshot.entries.find((e) => e.key === TOOL_INTERCEPTOR_ENABLED_KEY)).toMatchObject({
+      type: "boolean",
+      value: true,
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === TOOL_INTERCEPTOR_RULES_KEY)).toMatchObject({
+      type: "array",
+      value: rules,
+      layer: "global",
+    });
+
+    const writes: (readonly string[])[] = [];
+    const writeRunner: OmpConfigRunner = async (args) => {
+      writes.push(args);
+      return "";
+    };
+    await writeOmpSetting({ ompPath: OMP, key: "hindsight.mentalModelMaxTokens", value: 4096 }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: "ssh.multiplexing", value: false }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: "gitlab.enabled", value: true }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: "tier.devin", value: "priority" }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: SPEECH_CLOUD_SETTING_KEY, value: true }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: AUTH_ENCRYPT_KEY, value: true }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: TOOL_INTERCEPTOR_ENABLED_KEY, value: false }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: TOOL_INTERCEPTOR_RULES_KEY, value: rules }, writeRunner);
+    expect(writes).toEqual([
+      ["config", "set", "hindsight.mentalModelMaxTokens", "4096", "--json"],
+      ["config", "set", "ssh.multiplexing", "false", "--json"],
+      ["config", "set", "gitlab.enabled", "true", "--json"],
+      ["config", "set", "tier.devin", "priority", "--json"],
+      ["config", "set", SPEECH_CLOUD_SETTING_KEY, "true", "--json"],
+      ["config", "set", AUTH_ENCRYPT_KEY, "true", "--json"],
+      ["config", "set", TOOL_INTERCEPTOR_ENABLED_KEY, "false", "--json"],
+      ["config", "set", TOOL_INTERCEPTOR_RULES_KEY, JSON.stringify(rules), "--json"],
+    ]);
+
+    await resetOmpSetting({ ompPath: OMP, key: AUTH_ENCRYPT_KEY }, writeRunner);
+    await resetOmpSetting({ ompPath: OMP, key: TOOL_INTERCEPTOR_RULES_KEY }, writeRunner);
+    expect(writes.slice(-2)).toEqual([
+      ["config", "reset", AUTH_ENCRYPT_KEY, "--json"],
+      ["config", "reset", TOOL_INTERCEPTOR_RULES_KEY, "--json"],
+    ]);
+
+    // An older binary publishing none of the eight keys emits no rows for them.
+    const older = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner({ global: {}, pristine: {} }, null),
+    );
+    for (const key of [
+      "hindsight.mentalModelMaxTokens",
+      "ssh.multiplexing",
+      "gitlab.enabled",
+      "tier.devin",
+      SPEECH_CLOUD_SETTING_KEY,
+      AUTH_ENCRYPT_KEY,
+      TOOL_INTERCEPTOR_ENABLED_KEY,
+      TOOL_INTERCEPTOR_RULES_KEY,
+    ]) {
+      expect(older.entries.find((e) => e.key === key)).toBeUndefined();
+    }
+  });
+
   it("parity with the live omp binary — skipped when there is none", async () => {
     const ompPath = resolveOmpBinary();
     if (ompPath === null) return;
@@ -1680,6 +1807,33 @@ describe("readWebSearchProviders", () => {
       });
       expect(snapshot.entries.find((e) => e.key === "tui.codeFrame")).toMatchObject({
         type: "boolean",
+      });
+    }
+    if (version !== null && compareVersions(version, "19.4.1") >= 0) {
+      expect(snapshot.entries.find((e) => e.key === "hindsight.mentalModelMaxTokens")).toMatchObject({
+        type: "number",
+      });
+      expect(snapshot.entries.find((e) => e.key === "ssh.multiplexing")).toMatchObject({
+        type: "boolean",
+      });
+      expect(snapshot.entries.find((e) => e.key === "gitlab.enabled")).toMatchObject({
+        type: "boolean",
+      });
+      expect(snapshot.entries.find((e) => e.key === "tier.devin")).toMatchObject({
+        type: "enum",
+        options: expect.arrayContaining(["none", "priority"]),
+      });
+      expect(snapshot.entries.find((e) => e.key === SPEECH_CLOUD_SETTING_KEY)).toMatchObject({
+        type: "boolean",
+      });
+      expect(snapshot.entries.find((e) => e.key === AUTH_ENCRYPT_KEY)).toMatchObject({
+        type: "boolean",
+      });
+      expect(snapshot.entries.find((e) => e.key === TOOL_INTERCEPTOR_ENABLED_KEY)).toMatchObject({
+        type: "boolean",
+      });
+      expect(snapshot.entries.find((e) => e.key === TOOL_INTERCEPTOR_RULES_KEY)).toMatchObject({
+        type: "array",
       });
     }
   }, 30_000);

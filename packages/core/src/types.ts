@@ -1279,7 +1279,13 @@ export interface AdvisorDefaults {
  * transport-agnostic.
  */
 export type OmpSettingType = "boolean" | "number" | "string" | "enum" | "array" | "record";
-export type OmpSettingValue = boolean | number | string | string[] | Record<string, unknown>;
+export type OmpSettingValue =
+  | boolean
+  | number
+  | string
+  | string[]
+  | Record<string, unknown>[]
+  | Record<string, unknown>;
 /** Which config layer supplies a value, per omp's own merge order. */
 export type OmpSettingLayer = "default" | "global" | "project";
 

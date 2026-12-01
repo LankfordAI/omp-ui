@@ -47,6 +47,7 @@ import type {
 // renderer bundles it (see that file); re-exported so main-side callers can
 // keep importing everything omp-settings from one place.
 export {
+  AUTH_ENCRYPT_KEY,
   BASH_GIT_GUARD_KEY,
   BASH_REAP_BACKGROUND_KEY,
   BINJA_INSTALL_DIR_KEY,
@@ -61,11 +62,14 @@ export {
   OMP_TELEMETRY_EXPORT_KEY,
   PRIVACY_SETTING_GROUP,
   SHARE_SETTING_GROUP,
+  SPEECH_CLOUD_SETTING_KEY,
   SUBAGENT_CONCURRENCY_SETTING_GROUP,
   SUBAGENT_MODEL_SETTING_GROUP,
   OMP_MAX_CONCURRENCY_KEY,
   PYTHON_INTERPRETER_KEY,
   OMP_SUBAGENT_MODELS_KEY,
+  TOOL_INTERCEPTOR_ENABLED_KEY,
+  TOOL_INTERCEPTOR_RULES_KEY,
   WEB_SEARCH_SETTING_GROUP,
 } from "./omp-settings-keys";
 
@@ -76,18 +80,23 @@ export {
  * one list; the settings omp page renders only OMP_SETTING_GROUPS, so widening
  * this boundary adds no rows to that page.
  */
-const ALLOWED_KEYS: readonly string[] = [
-  ...OMP_SETTING_KEYS,
-  ...SKILLS_SETTING_KEYS,
-  ...TOOL_SETTING_KEYS,
-  OMP_MODEL_ROLES_KEY,
-  // task.agentModelOverrides is REPLACE-not-merge like modelRoles (ADR-0031):
-  // the writer must send the full merged record, never just the edited agent.
-  ...SUBAGENT_MODEL_SETTING_GROUP.keys,
-  // Edited by the omp page's dedicated Subagent concurrency section at both
-  // layers; kept out of OMP_SETTING_GROUPS so no Global-only row duplicates it.
-  ...SUBAGENT_CONCURRENCY_SETTING_GROUP.keys,
-];
+const ALLOWED_KEYS: readonly string[] = Array.from(
+  new Set([
+    ...OMP_SETTING_KEYS,
+    ...SKILLS_SETTING_KEYS,
+    // gitlab.enabled is both a tool gate and a Tools-group row (omp 19.4.1,
+    // issue #1511); the Set keeps one entry so readOmpSettings emits exactly
+    // one row for it.
+    ...TOOL_SETTING_KEYS,
+    OMP_MODEL_ROLES_KEY,
+    // task.agentModelOverrides is REPLACE-not-merge like modelRoles (ADR-0031):
+    // the writer must send the full merged record, never just the edited agent.
+    ...SUBAGENT_MODEL_SETTING_GROUP.keys,
+    // Edited by the omp page's dedicated Subagent concurrency section at both
+    // layers; kept out of OMP_SETTING_GROUPS so no Global-only row duplicates it.
+    ...SUBAGENT_CONCURRENCY_SETTING_GROUP.keys,
+  ]),
+);
 
 /** One omp invocation: resolves stdout, rejects Error(trimmed stderr) on failure. */
 export type OmpConfigRunner = (
