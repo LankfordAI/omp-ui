@@ -396,6 +396,7 @@ const mockBackend = {
   readThemeBackdrop: vi.fn(async () => null),
   setFontFamilyId: vi.fn(async () => {}),
   setTranscriptWidth: vi.fn(async () => {}),
+  setTranscriptStyle: vi.fn(async () => {}),
   setGlassChrome: vi.fn(async () => {}),
   setBackdropMotion: vi.fn(async () => {}),
   setKeybindings: vi.fn(async () => {}),

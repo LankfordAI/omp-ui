@@ -104,6 +104,8 @@ export type PlanFormat = "html" | "md";
 
 /** Transcript column step (issue #391). */
 export type TranscriptWidth = "comfortable" | "wide" | "full";
+/** Native transcript presentation style (issue #1487). */
+export type TranscriptStyle = "detailed" | "clean";
 /** Chrome translucency step (issue #393). */
 export type GlassChrome = "off" | "subtle" | "frosted";
 

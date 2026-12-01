@@ -95,6 +95,7 @@ import type {
   ScopedCapabilityMutation,
   SttTranscribeRequest,
   TranscriptWidth,
+  TranscriptStyle,
   UpdateTrain,
   VaultNoteVoice,
   WorkspacePolicy,
@@ -368,6 +369,7 @@ export const approvalModeCodec: ArgCodec<ApprovalMode> = oneOf(...APPROVAL_MODES
 export const spendCapKeyCodec: ArgCodec<SpendCapKey> = oneOf("warnCost", "maxCost");
 export const serviceTierCodec: ArgCodec<ServiceTier> = oneOf("priority", "ultrafast");
 export const transcriptWidthCodec: ArgCodec<TranscriptWidth> = oneOf("comfortable", "wide", "full");
+export const transcriptStyleCodec: ArgCodec<TranscriptStyle> = oneOf("detailed", "clean");
 export const glassChromeCodec: ArgCodec<GlassChrome> = oneOf("off", "subtle", "frosted");
 /** The whole override map (issue #998): every chord valid for its action, no two actions sharing one. */
 export const keybindingOverridesCodec: ArgCodec<KeybindingOverrides> = {

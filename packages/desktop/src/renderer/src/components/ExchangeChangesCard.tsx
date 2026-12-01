@@ -33,15 +33,16 @@ export const ExchangeChangesCard = memo(function ExchangeChangesCard({
   tabId,
   projectCwd,
   isLatest = true,
+  defaultOpen,
 }: {
   changes: ExchangeChanges;
   tabId?: string;
   projectCwd?: string;
   isLatest?: boolean;
+  defaultOpen?: boolean;
 }) {
   const [manualOpen, setManualOpen] = useState<boolean | null>(null);
-  const open = manualOpen ?? isLatest;
-
+  const open = manualOpen ?? (defaultOpen ?? isLatest);
   const files = useMemo(() => groupExchangeFiles(changes), [changes]);
   const totals = useMemo(() => exchangeTotals(changes), [changes]);
 

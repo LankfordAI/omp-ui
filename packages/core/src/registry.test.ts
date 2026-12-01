@@ -1256,6 +1256,7 @@ describe("Registry persistence", () => {
       ["themeId", (registry) => registry.setSetting("themeId", "graphite")],
       ["fontFamilyId", (registry) => registry.setSetting("fontFamilyId", "default")],
       ["transcriptWidth", (registry) => registry.setSetting("transcriptWidth", "wide")],
+      ["transcriptStyle", (registry) => registry.setSetting("transcriptStyle", "detailed")],
       ["glassChrome", (registry) => registry.setSetting("glassChrome", "subtle")],
       ["appUpdateCheckOnLaunch", (registry) => registry.setSetting("appUpdateCheckOnLaunch", true)],
       ["appUpdateTrain", (registry) => registry.setSetting("appUpdateTrain", "stable")],

@@ -395,6 +395,7 @@ const VALID_ARGS = {
   setStreamStallAbortSeconds: [45],
   setThemeId: ["dark"],
   setTranscriptWidth: ["wide"],
+  setTranscriptStyle: ["clean"],
   setVoiceInputEnabled: [true],
   setWindowChrome: ["#000", "#fff"],
   shellKill: ["tab-1"],

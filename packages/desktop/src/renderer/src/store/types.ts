@@ -72,6 +72,7 @@ import type {
   SttModelSnapshot,
   StatsQuery,
   TranscriptWidth,
+  TranscriptStyle,
   UpdateTrain,
   VaultNoteVoice,
   WorktreeReleaseOptions,
@@ -918,6 +919,7 @@ export interface SettingsSlice {
   setOfficialThemes(on: boolean): Promise<void>;
   setFontFamilyId(id: string): Promise<void>;
   setTranscriptWidth(width: TranscriptWidth): Promise<void>;
+  setTranscriptStyle(style: TranscriptStyle): Promise<void>;
   setGlassChrome(level: GlassChrome): Promise<void>;
   /** Lets a theme's scene animate (issue #1168); default on. */
   setBackdropMotion(on: boolean): Promise<void>;

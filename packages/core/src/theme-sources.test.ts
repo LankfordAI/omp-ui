@@ -5,8 +5,8 @@ import { deriveTheme, themeGateFailures } from "./theme";
 import { CURATED_THEME_SOURCES } from "./theme-sources";
 
 describe("CURATED_THEME_SOURCES (issue #1175)", () => {
-  it("carries twelve curated themes with unique ids and graphite first", () => {
-    expect(CURATED_THEME_SOURCES).toHaveLength(12);
+  it("carries thirteen curated themes with unique ids and graphite first", () => {
+    expect(CURATED_THEME_SOURCES).toHaveLength(13);
     expect(CURATED_THEME_SOURCES[0]!.id).toBe("graphite");
     const ids = CURATED_THEME_SOURCES.map((theme) => theme.id);
     expect(new Set(ids).size).toBe(ids.length);

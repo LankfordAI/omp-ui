@@ -1,0 +1,192 @@
+import { memo, useEffect, useState, type ReactNode } from "react";
+import { cn } from "../lib/cn";
+import { formatCompactDuration, formatDuration } from "../lib/duration";
+import type { CleanExchangeWork, CleanWorkRow } from "../lib/clean-exchange";
+import { Chevron, Collapsible } from "./ui";
+
+function StepCircleIcon() {
+  return (
+    <svg
+      viewBox="0 0 12 12"
+      aria-hidden="true"
+      focusable="false"
+      className="size-3 shrink-0"
+    >
+      <circle
+        cx="6"
+        cy="6"
+        r="4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+      />
+    </svg>
+  );
+}
+
+/**
+ * Clean-mode intermediate work disclosure (issue #1487): folds an exchange's
+ * thinking, tool calls, tool groups, and intermediate turns behind one quiet
+ * borderless inline line (`Worked for 6m > · ○ 7 steps`, `Thought for 8s >`,
+ * or live `Working 14s · Reading file >`).
+ *
+ * Unmounts its body when collapsed (`Collapsible` default) so closed exchanges
+ * hold zero hidden card DOM, and opens synchronously during render when `Cmd+F`
+ * or an external reveal targets any contained item (including grouped members
+ * and nested tool children).
+ */
+export const ExchangeWorkDisclosure = memo(function ExchangeWorkDisclosure({
+  work,
+  isWorking,
+  findActiveId,
+  findNonce,
+  revealId,
+  revealSeq,
+  hostByChildId,
+  findClassById,
+  renderWorkRow,
+}: {
+  work: CleanExchangeWork;
+  isWorking: boolean;
+  findActiveId?: string;
+  findNonce?: number;
+  revealId?: string;
+  revealSeq?: number;
+  hostByChildId: ReadonlyMap<string, string>;
+  findClassById: ReadonlyMap<string, string> | null;
+  renderWorkRow: (entry: CleanWorkRow, index: number) => ReactNode;
+}) {
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  // Tick once per second ONLY while this trailing exchange is actively working.
+  useEffect(() => {
+    if (!isWorking || work.startedAtMs === undefined) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isWorking, work.startedAtMs]);
+
+  const containsTarget = (id: string | undefined): boolean => {
+    if (id === undefined) return false;
+    if (work.containedIds.has(id)) return true;
+    const host = hostByChildId.get(id);
+    return host !== undefined && work.containedIds.has(host);
+  };
+
+  // Synchronous auto-open during render (mirroring ToolGroupCard.tsx:82-90) so
+  // Collapsible mounts its children before TranscriptView's reveal layout effect
+  // queries `[data-item-id]` and calls `scrollIntoView`.
+  const findJumpKey =
+    containsTarget(findActiveId) ? `f:${findActiveId}#${findNonce ?? 0}` : undefined;
+  const revealJumpKey =
+    containsTarget(revealId) ? `r:${revealId}#${revealSeq ?? 0}` : undefined;
+  const jumpKey = findJumpKey ?? revealJumpKey;
+
+  const [forcedKey, setForcedKey] = useState<string | undefined>(undefined);
+  if (jumpKey !== forcedKey) {
+    setForcedKey(jumpKey);
+    if (jumpKey !== undefined) {
+      setManualOpen(true);
+    }
+  }
+
+  const open = manualOpen ?? false;
+
+  // Indicate non-active find hits on the collapsed trigger before jumping.
+  let collapsedFindClass: string | undefined;
+  if (!open && findClassById !== null && findClassById.size > 0) {
+    for (const id of work.containedIds) {
+      const cls = findClassById.get(id);
+      if (cls === undefined) continue;
+      if (cls.includes("find-hit-active")) {
+        collapsedFindClass = "find-hit find-hit-active";
+        break;
+      }
+      collapsedFindClass = "find-hit";
+    }
+  }
+
+  const liveElapsedMs =
+    isWorking && work.startedAtMs !== undefined ? Math.max(0, nowMs - work.startedAtMs) : undefined;
+  const displayElapsedMs = isWorking ? liveElapsedMs : work.elapsedMs;
+  const compactDuration =
+    displayElapsedMs !== undefined ? formatCompactDuration(displayElapsedMs) : "";
+  const exactDurationTitle =
+    displayElapsedMs !== undefined && displayElapsedMs > 0
+      ? formatDuration(displayElapsedMs)
+      : undefined;
+  const stepsLabel =
+    work.toolCount > 0
+      ? work.toolCount === 1
+        ? "1 step"
+        : `${work.toolCount} steps`
+      : null;
+
+  let primaryLabel: string;
+  if (isWorking) {
+    primaryLabel = compactDuration !== "" ? `Working ${compactDuration}` : "Working";
+  } else if (work.toolCount > 0) {
+    primaryLabel = compactDuration !== "" ? `Worked for ${compactDuration}` : "Worked";
+  } else if (work.hasThinking) {
+    primaryLabel = compactDuration !== "" ? `Thought for ${compactDuration}` : "Thought";
+  } else {
+    primaryLabel = "Details";
+  }
+
+  const hasBody = work.rows.length > 0;
+
+  return (
+    <div className="min-w-0" data-exchange-work={work.key}>
+      <button
+        type="button"
+        aria-expanded={open}
+        disabled={!hasBody}
+        onClick={() => {
+          if (!hasBody) return;
+          setManualOpen(!open);
+        }}
+        title={exactDurationTitle}
+        className={cn(
+          "inline-flex max-w-full items-center gap-1.5 rounded px-0.5 py-0.5 text-left text-sm text-ink-faint transition-colors duration-150",
+          hasBody && "hover:text-ink-mid",
+          collapsedFindClass,
+        )}
+      >
+        {isWorking && (
+          <span
+            aria-hidden="true"
+            className="size-1.5 shrink-0 animate-pulse rounded-full bg-signal"
+          />
+        )}
+        <span className="shrink-0 tabular-nums">{primaryLabel}</span>
+        {isWorking && work.liveStatus !== undefined && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="min-w-0 truncate">{work.liveStatus}</span>
+          </>
+        )}
+        {hasBody && <Chevron open={open} className="shrink-0 text-ink-faint" />}
+        {stepsLabel !== null && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="inline-flex shrink-0 items-center gap-1 tabular-nums">
+              <StepCircleIcon />
+              <span>{stepsLabel}</span>
+            </span>
+          </>
+        )}
+      </button>
+
+      {hasBody && (
+        <Collapsible open={open} unmountWhenClosed={true}>
+          <div className="mt-2 ml-1 flex flex-col gap-1.5 border-l border-line pl-3">
+            {work.rows.map((entry, index) => renderWorkRow(entry, index))}
+          </div>
+        </Collapsible>
+      )}
+    </div>
+  );
+});

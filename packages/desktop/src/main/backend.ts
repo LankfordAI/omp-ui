@@ -3834,6 +3834,7 @@ export class MainBackend {
       issueAgentAccess: this.registry.getSetting("issueAgentAccess"),
       fontFamilyId: this.registry.getSetting("fontFamilyId"),
       transcriptWidth: this.registry.getSetting("transcriptWidth"),
+      transcriptStyle: this.registry.getSetting("transcriptStyle"),
       experimentsEnabled: this.registry.getSetting("experimentsEnabled"),
       autoresearchEnabled: this.registry.getSetting("autoresearchEnabled"),
       routinesEnabled: this.registry.getSetting("routinesEnabled"),
