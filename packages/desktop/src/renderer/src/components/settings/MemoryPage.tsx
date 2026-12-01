@@ -12,6 +12,16 @@ import { Row, SettingControl, layerBadge } from "./rows";
 import { useLoad, type Load as AsyncLoad } from "../../lib/load";
 import { OMP_MISSING, type FooterContext, type Load } from "./types";
 
+/**
+ * Localized descriptions that override the omp snapshot's hint for specific
+ * rows, mirroring `OmpPage.tsx`. omp ships an empty or stale description for
+ * these keys; the wording here is ours (#1511).
+ */
+const ROW_HINTS: Partial<Record<string, string>> = {
+  "hindsight.mentalModelMaxTokens":
+    "Token budget for Hindsight mental-model refreshes (env HINDSIGHT_MENTAL_MODEL_MAX_TOKENS). Unset uses omp's built-in seed budget (4096 tokens in omp 19.4.1+). Changes apply to sessions started afterwards.",
+};
+
 
 function MemoryBankPath({
   label,
@@ -230,7 +240,7 @@ export function MemoryPage({
               <Row
                 key={entry.key}
                 title={entry.key}
-                hint={entry.description}
+                hint={ROW_HINTS[entry.key] ?? entry.description}
                 badge={layerBadge(entry.layer)}
               >
                 <SettingControl entry={entry} pendingKey={pendingKey} commit={commit} />

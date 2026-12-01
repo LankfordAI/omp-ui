@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OmpSettingEntry, OmpSettingValue } from "@omp-ui/core/types";
 import {
   LIVE_VOICE_SETTING_KEY,
+  SPEECH_CLOUD_SETTING_KEY,
   SPEECH_SPEED_SETTING_KEY,
 } from "@omp-ui/core/omp-settings-keys";
 import { backendState } from "../../test/fixtures";
@@ -98,6 +99,71 @@ afterEach(() => {
     root = null;
   }
   document.body.replaceChildren();
+});
+
+function cloudEntry(value: boolean): OmpSettingEntry {
+  return {
+    key: SPEECH_CLOUD_SETTING_KEY,
+    type: "boolean",
+    description: "",
+    value,
+    globalValue: value,
+    options: null,
+    layer: "global",
+  };
+}
+
+function mountWith(
+  props: {
+    entry?: OmpSettingEntry;
+    speechCloudEntry?: OmpSettingEntry;
+  },
+  commit = vi.fn(),
+): void {
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  act(() =>
+    root!.render(
+      <LiveVoiceSection
+        entry={props.entry}
+        speechCloudEntry={props.speechCloudEntry}
+        pendingKey={null}
+        commit={commit}
+      />,
+    ),
+  );
+}
+
+describe("LiveVoiceSection speech.cloud row (issue #1511)", () => {
+  it("renders the switch and commits boolean writes", async () => {
+    const commit = vi.fn();
+    mountWith({ entry: voiceEntry(), speechCloudEntry: cloudEntry(false) }, commit);
+    const toggle = document.body.querySelector<HTMLButtonElement>(
+      `button[aria-label="${SPEECH_CLOUD_SETTING_KEY}"]`,
+    );
+    expect(toggle).not.toBeNull();
+    await act(async () => {
+      toggle!.click();
+    });
+    expect(commit).toHaveBeenCalledWith(SPEECH_CLOUD_SETTING_KEY, true);
+  });
+
+  it("stays omitted when omp predates the key", () => {
+    mountWith({ entry: voiceEntry() });
+    expect(
+      document.body.querySelector(`[aria-label="${SPEECH_CLOUD_SETTING_KEY}"]`),
+    ).toBeNull();
+    expect(document.body.textContent).toContain(LIVE_VOICE_SETTING_KEY);
+  });
+
+  it("still renders the section when only speech.cloud is known", () => {
+    mountWith({ speechCloudEntry: cloudEntry(true) });
+    expect(document.body.querySelector(`[aria-label="${SPEECH_CLOUD_SETTING_KEY}"]`)).not.toBeNull();
+    expect(
+      document.body.querySelector(`select[aria-label="${LIVE_VOICE_SETTING_KEY}"]`),
+    ).toBeNull();
+  });
 });
 
 describe("LiveVoiceSection speed clamp (issue #1198)", () => {
