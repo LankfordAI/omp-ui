@@ -7,6 +7,7 @@ import { OMP_MISSING, type FooterContext, type Load } from "./types";
 import {
   AGENT_PREWALK_AUTO_KEY,
   APPROVAL_SETTING_KEY,
+  AUTH_ENCRYPT_KEY,
   COMPOSER_PREDICTION_ALTERNATIVES_KEY,
   COMPOSER_PREDICTIONS_KEY,
   CONTEXT_FILES_EXTRA_KEY,
@@ -16,10 +17,13 @@ import {
   SESSION_MAX_COST_KEY,
   SESSION_WARN_COST_KEY,
   SPEECH_SPEED_SETTING_KEY,
+  SPEECH_CLOUD_SETTING_KEY,
   RESTRICTED_FOLDERS_KEY,
   TTS_LOCAL_SPEED_SETTING_KEY,
   STATUS_LINE_SEGMENT_OPTIONS_KEY,
   TOOL_APPROVAL_POLICIES_KEY,
+  TOOL_INTERCEPTOR_ENABLED_KEY,
+  TOOL_INTERCEPTOR_RULES_KEY,
   UNPAUSED_PROVIDERS_KEY,
 } from "@omp-ui/core/omp-settings-keys";
 import { ModelRolesSection } from "./ModelRolesSection";
@@ -35,6 +39,8 @@ import { StatusLineSection } from "./StatusLineSection";
 import { ComposerPredictionSection } from "./ComposerPredictionSection";
 import { UnpausedProvidersSection } from "./UnpausedProvidersSection";
 import { AgentPrewalkAutoSection } from "./AgentPrewalkAutoSection";
+import { AuthEncryptSection } from "./AuthEncryptSection";
+import { ToolInterceptorSection } from "./ToolInterceptorSection";
 
 // Localized hints that replace omp's own description for rows whose copy the
 // UI must state regardless of the installed binary's wording (#1063).
@@ -211,6 +217,14 @@ export function OmpPage({
         commit={commit}
       />
 
+      <ToolInterceptorSection
+        enabledEntry={byKey.get(TOOL_INTERCEPTOR_ENABLED_KEY)}
+        rulesEntry={byKey.get(TOOL_INTERCEPTOR_RULES_KEY)}
+        pendingKey={pendingKey}
+        commit={commit}
+        retry={retry}
+      />
+
       <ContextFilesSection
         entry={byKey.get(CONTEXT_FILES_EXTRA_KEY)}
         pendingKey={pendingKey}
@@ -223,6 +237,13 @@ export function OmpPage({
         commit={commit}
       />
 
+      <AuthEncryptSection
+        entry={byKey.get(AUTH_ENCRYPT_KEY)}
+        pendingKey={pendingKey}
+        commit={commit}
+        retry={retry}
+      />
+
       <AgentPrewalkAutoSection
         entry={byKey.get(AGENT_PREWALK_AUTO_KEY)}
         pendingKey={pendingKey}
@@ -231,6 +252,7 @@ export function OmpPage({
 
       <LiveVoiceSection
         entry={byKey.get(LIVE_VOICE_SETTING_KEY)}
+        speechCloudEntry={byKey.get(SPEECH_CLOUD_SETTING_KEY)}
         speechSpeedEntry={byKey.get(SPEECH_SPEED_SETTING_KEY)}
         localSpeedEntry={byKey.get(TTS_LOCAL_SPEED_SETTING_KEY)}
         pendingKey={pendingKey}

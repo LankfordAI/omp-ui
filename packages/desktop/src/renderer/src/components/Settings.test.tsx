@@ -5245,4 +5245,55 @@ describe("Settings omp 19.4.1 rows (issue #1511)", () => {
     });
     expect(backendMock.writeOmpSetting).toHaveBeenCalledWith("tier.devin", "priority");
   });
+
+  it("mounts AuthEncryptSection, ToolInterceptorSection, and speech.cloud on OmpPage", async () => {
+    seed("omp", [
+      {
+        key: "auth.encrypt",
+        type: "boolean",
+        description: "",
+        value: undefined,
+        globalValue: undefined,
+        options: null,
+        layer: "default",
+      },
+      {
+        key: "toolInterceptor.enabled",
+        type: "boolean",
+        description: "Intercept tool calls",
+        value: false,
+        globalValue: false,
+        options: null,
+        layer: "default",
+      },
+      {
+        key: "toolInterceptor.rules",
+        type: "array",
+        description: "",
+        value: [{ tools: ["eval"], message: "use read" }],
+        globalValue: [{ tools: ["eval"], message: "use read" }],
+        options: null,
+        layer: "default",
+      },
+      {
+        key: "speech.cloud",
+        type: "boolean",
+        description: "Use cloud speech models",
+        value: false,
+        globalValue: false,
+        options: null,
+        layer: "default",
+      },
+    ]);
+    await renderSettings();
+
+    expect(document.body.querySelector('select[aria-label="auth.encrypt"]')).not.toBeNull();
+    expect(
+      document.body.querySelector('[role="switch"][aria-label="toolInterceptor.enabled"]'),
+    ).not.toBeNull();
+    expect(document.body.textContent).toContain("toolInterceptor.rules");
+    expect(
+      document.body.querySelector('[role="switch"][aria-label="speech.cloud"]'),
+    ).not.toBeNull();
+  });
 });
