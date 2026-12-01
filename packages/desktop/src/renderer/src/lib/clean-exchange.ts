@@ -3,6 +3,7 @@ import { isReplyWrite } from "@omp-ui/core/out-replies";
 import { toolIntentLabel } from "@omp-ui/core/tool-intent-label";
 import type { ExchangeChanges } from "./exchange-changes";
 import { strField } from "./fields";
+import { argSummary, formatToolGroupSummary } from "./tool-groups";
 import { buildToolNesting } from "./tool-nesting";
 import type { AssistantItem, RenderItem, ToolItem } from "./transcript";
 
@@ -60,9 +61,40 @@ export interface CleanExchangeReceipt {
   };
 }
 
-export type CleanWorkRow =
-  | { kind: "row"; row: TranscriptRowEntry }
-  | { kind: "thinking"; item: AssistantItem; text: string };
+export type CleanWorkEntry = CleanWorkTurn | CleanWorkMeta;
+
+export interface CleanWorkMeta {
+  kind: "meta";
+  key: string;
+  row: TranscriptRowEntry;
+  containedIds: ReadonlySet<string>;
+}
+
+export interface CleanWorkTurn {
+  kind: "turn";
+  /** Stable key: assistant.id, `${finalReply.id}:thinking`, or first tool row's item.id. */
+  key: string;
+  /** Single-line Level-1 headline derived from narration/prose, tool intent, or thinking heading. */
+  headline: string;
+  /** True when the headline already states the step breakdown (single ToolGroup turn). */
+  headlineCoversSteps: boolean;
+  /** Intermediate AssistantItem for this turn, if present. */
+  assistant?: AssistantItem;
+  /** Final reply's folded thinking, when this turn holds only the final reply's reasoning. */
+  foldedThinking?: { item: AssistantItem; text: string };
+  /** Tool call / tool group rows emitted in this turn, in transcript order. */
+  toolRows: readonly TranscriptRowEntry[];
+  /** Top-level tool calls in this turn (ToolGroup members counted individually). */
+  stepCount: number;
+  /** True when zero tools and zero intermediate prose exist (renders ThinkingPane directly). */
+  isThinkingOnly: boolean;
+  /** Combined turn duration: positive assistant.durationMs + max tool wallTimeMs, else whichever exists. */
+  durationMs?: number;
+  /** True when any tool in this turn is running or the turn's assistant is actively streaming. */
+  isActive: boolean;
+  /** All contained item ids (assistant, tools, group members, nested children) for Cmd+F / reveal. */
+  containedIds: ReadonlySet<string>;
+}
 
 export interface CleanToolRepliesEntry {
   itemId: string;
@@ -72,9 +104,9 @@ export interface CleanToolRepliesEntry {
 export interface CleanExchangeWork {
   /** Stable key (user item id or first work item id) for disclosure state. */
   key: string;
-  /** Rows collapsed inside the disclosure (in original transcript order). */
-  rows: readonly CleanWorkRow[];
-  /** All item ids contained in `rows` (including ToolGroupCard members and nested children), for Cmd+F and reveal auto-open. */
+  /** Turns and ambient meta rows collapsed inside the disclosure (in transcript order). */
+  entries: readonly CleanWorkEntry[];
+  /** All item ids contained in `entries` (including ToolGroupCard members and nested children), for Cmd+F and reveal auto-open. */
   containedIds: ReadonlySet<string>;
   /** Total top-level tool calls across the full (unwindowed) exchange. */
   toolCount: number;
@@ -223,6 +255,191 @@ function collectNestedIds(nodes: readonly NestedToolNode[] | undefined, out: Set
     out.add(node.item.id);
     if (node.children.length > 0) collectNestedIds(node.children, out);
   }
+}
+
+const TURN_HEADLINE_MAX = 100;
+
+function capHeadline(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= TURN_HEADLINE_MAX) return trimmed;
+  return `${trimmed.slice(0, TURN_HEADLINE_MAX).trimEnd()}…`;
+}
+
+function stripOuterBold(line: string): string {
+  if (line.startsWith("**") && line.endsWith("**") && line.length > 4) {
+    const inner = line.slice(2, -2);
+    if (!inner.includes("**")) return inner.trim();
+  }
+  return line;
+}
+
+function extractProseHeadline(text: string): string | null {
+  for (const rawLine of text.split("\n")) {
+    const trimmed = rawLine.trim();
+    if (trimmed === "") continue;
+    const withoutPrefix = trimmed.replace(/^(?:#{1,6}\s+|[-*+]\s+)/, "").trim();
+    const cleaned = stripOuterBold(withoutPrefix).replaceAll("`", "").trim();
+    if (cleaned !== "") return cleaned;
+  }
+  return null;
+}
+
+function extractThinkingHeading(thinking: string): string | null {
+  const firstLine = thinking.trimStart().split("\n", 1)[0]?.trim() ?? "";
+  if (firstLine === "") return null;
+  const headingMatch = /^#{1,6}\s+(.+)$/.exec(firstLine);
+  if (headingMatch !== null) {
+    const cleaned = stripOuterBold(headingMatch[1]!.trim()).replaceAll("`", "").trim();
+    return cleaned !== "" ? cleaned : null;
+  }
+  if (firstLine.startsWith("**") && firstLine.endsWith("**") && firstLine.length > 4) {
+    const inner = firstLine.slice(2, -2);
+    if (!inner.includes("**")) {
+      const cleaned = inner.replaceAll("`", "").trim();
+      return cleaned !== "" ? cleaned : null;
+    }
+  }
+  return null;
+}
+
+function singleToolHeadline(item: ToolItem): string {
+  if (item.toolIntentLabel !== undefined && item.toolIntentLabel !== "") {
+    return item.toolIntentLabel;
+  }
+  const rawIntent = item.intent ?? strField(item.args, "i");
+  if (rawIntent !== undefined && rawIntent !== "") {
+    const label = toolIntentLabel(rawIntent);
+    if (label !== "") return label;
+  }
+  const summary = argSummary(item.args);
+  return summary !== "" ? `${item.name} ${summary}` : item.name;
+}
+
+function finalizeTurn({
+  assistant,
+  foldedThinking,
+  toolRows,
+  nestedItems,
+  narrationEnabled,
+}: {
+  assistant?: AssistantItem;
+  foldedThinking?: { item: AssistantItem; text: string };
+  toolRows: readonly TranscriptRowEntry[];
+  nestedItems: ReadonlyMap<string, readonly NestedToolNode[]>;
+  narrationEnabled: boolean;
+}): CleanWorkTurn {
+  const containedIds = new Set<string>();
+  if (assistant !== undefined) containedIds.add(assistant.id);
+  if (foldedThinking !== undefined) containedIds.add(foldedThinking.item.id);
+
+  let stepCount = 0;
+  let maxToolMs = 0;
+  let hasRunningTool = false;
+  for (const row of toolRows) {
+    containedIds.add(row.item.id);
+    if (row.group !== undefined) {
+      stepCount += row.group.length;
+      for (const member of row.group) {
+        containedIds.add(member.id);
+        if (member.status === "running") hasRunningTool = true;
+        if (
+          member.wallTimeMs !== undefined &&
+          Number.isFinite(member.wallTimeMs) &&
+          member.wallTimeMs > maxToolMs
+        ) {
+          maxToolMs = member.wallTimeMs;
+        }
+      }
+    } else {
+      stepCount += 1;
+      collectNestedIds(nestedItems.get(row.item.id), containedIds);
+      if (row.item.kind === "tool") {
+        if (row.item.status === "running") hasRunningTool = true;
+        if (
+          row.item.wallTimeMs !== undefined &&
+          Number.isFinite(row.item.wallTimeMs) &&
+          row.item.wallTimeMs > maxToolMs
+        ) {
+          maxToolMs = row.item.wallTimeMs;
+        }
+      }
+    }
+  }
+
+  const assistMs =
+    assistant?.durationMs !== undefined &&
+    Number.isFinite(assistant.durationMs) &&
+    assistant.durationMs > 0
+      ? assistant.durationMs
+      : 0;
+  const totalDurationMs = assistMs + maxToolMs;
+  const durationMs = totalDurationMs > 0 ? totalDurationMs : undefined;
+
+  const isActive =
+    hasRunningTool ||
+    assistant?.streaming === true ||
+    (foldedThinking !== undefined &&
+      foldedThinking.item.streaming === true &&
+      foldedThinking.item.text === "");
+
+  const hasIntermediateProse =
+    assistant !== undefined && hasVisibleProse(assistant, narrationEnabled);
+  const isThinkingOnly = toolRows.length === 0 && !hasIntermediateProse;
+
+  let headline = "";
+  let headlineCoversSteps = false;
+
+  // 1. Intermediate narration / prose first.
+  if (assistant !== undefined) {
+    const proseHeadline =
+      (narrationEnabled ? extractProseHeadline(assistant.narration) : null) ??
+      extractProseHeadline(assistant.text);
+    if (proseHeadline !== null) {
+      headline = capHeadline(proseHeadline);
+    }
+  }
+
+  // 2. First tool / ToolGroup summary when tools exist.
+  if (headline === "" && toolRows.length > 0) {
+    const firstRow = toolRows[0]!;
+    if (firstRow.group !== undefined) {
+      headline = capHeadline(formatToolGroupSummary(firstRow.group));
+      headlineCoversSteps = toolRows.length === 1;
+    } else if (firstRow.item.kind === "tool") {
+      headline = capHeadline(singleToolHeadline(firstRow.item));
+    }
+  }
+
+  // 3. Thinking-only turn: explicit line-1 heading or bold title, else Thinking… / Thought.
+  if (headline === "") {
+    const thinkingText =
+      foldedThinking?.text ??
+      (assistant !== undefined ? shownThinkingFor(assistant, narrationEnabled) : "");
+    const heading = extractThinkingHeading(thinkingText);
+    headline = heading !== null ? capHeadline(heading) : isActive ? "Thinking…" : "Thought";
+  }
+
+  const key =
+    foldedThinking !== undefined
+      ? `${foldedThinking.item.id}:thinking`
+      : assistant !== undefined
+        ? assistant.id
+        : toolRows[0]!.item.id;
+
+  return {
+    kind: "turn",
+    key,
+    headline,
+    headlineCoversSteps,
+    ...(assistant !== undefined ? { assistant } : {}),
+    ...(foldedThinking !== undefined ? { foldedThinking } : {}),
+    toolRows,
+    stepCount,
+    isThinkingOnly,
+    ...(durationMs !== undefined ? { durationMs } : {}),
+    isActive,
+    containedIds,
+  };
 }
 
 interface FullExchangeMetrics {
@@ -449,12 +666,31 @@ export function buildCleanExchanges({
       }
     }
 
-    const workRows: CleanWorkRow[] = [];
+    const entries: CleanWorkEntry[] = [];
     const pinnedRows: TranscriptRowEntry[] = [];
     const postReplyPinnedRows: TranscriptRowEntry[] = [];
     const surfaceReplies: CleanToolRepliesEntry[] = [];
     const containedIds = new Set<string>();
     let hasSubstantiveWorkRow = false;
+    let currentTurn: { assistant?: AssistantItem; toolRows: TranscriptRowEntry[] } | null = null;
+
+    const pushTurn = (turn: CleanWorkTurn) => {
+      entries.push(turn);
+      for (const id of turn.containedIds) containedIds.add(id);
+    };
+
+    const flushCurrentTurn = () => {
+      if (currentTurn === null) return;
+      pushTurn(
+        finalizeTurn({
+          assistant: currentTurn.assistant,
+          toolRows: currentTurn.toolRows,
+          nestedItems,
+          narrationEnabled,
+        }),
+      );
+      currentTurn = null;
+    };
 
     let finalReply: CleanExchange["finalReply"] = null;
     if (finalReplyIndex !== -1) {
@@ -468,14 +704,22 @@ export function buildCleanExchanges({
       };
     }
 
-    // 2. Classify every non-user row in original transcript order.
+    // 2. Classify every non-user row in original transcript order and partition
+    //    collapsed work into turns + ambient meta entries.
     for (let i = 0; i < nonUserRows.length; i += 1) {
       const row = nonUserRows[i]!;
       if (i === finalReplyIndex) {
+        flushCurrentTurn();
         if (finalReply !== null && finalReply.thinkingFolded) {
           const thinking = shownThinkingFor(finalReply.item, narrationEnabled);
-          workRows.push({ kind: "thinking", item: finalReply.item, text: thinking });
-          containedIds.add(finalReply.item.id);
+          pushTurn(
+            finalizeTurn({
+              foldedThinking: { item: finalReply.item, text: thinking },
+              toolRows: [],
+              nestedItems,
+              narrationEnabled,
+            }),
+          );
           hasSubstantiveWorkRow = true;
         }
         continue;
@@ -490,6 +734,30 @@ export function buildCleanExchanges({
         continue;
       }
 
+      if (row.group === undefined && (row.item.kind === "marker" || row.item.kind === "notice")) {
+        if (currentTurn !== null && currentTurn.toolRows.length > 0) {
+          flushCurrentTurn();
+        }
+        const metaIds = new Set<string>([row.item.id]);
+        entries.push({
+          kind: "meta",
+          key: row.item.id,
+          row,
+          containedIds: metaIds,
+        });
+        containedIds.add(row.item.id);
+        if (row.item.kind === "notice") hasSubstantiveWorkRow = true;
+        continue;
+      }
+
+      if (row.group === undefined && row.item.kind === "assistant") {
+        flushCurrentTurn();
+        currentTurn = { assistant: row.item, toolRows: [] };
+        hasSubstantiveWorkRow = true;
+        continue;
+      }
+
+      // Tool or tool group row.
       // Special case: bash `> out://` replies hoist prose to the visible surface
       // while the bash tool card stays inside `work`.
       if (
@@ -501,16 +769,13 @@ export function buildCleanExchanges({
         surfaceReplies.push({ itemId: row.item.id, replies: row.item.replies });
       }
 
-      workRows.push({ kind: "row", row });
-      containedIds.add(row.item.id);
-      if (row.group !== undefined) {
-        hasSubstantiveWorkRow = true;
-        for (const member of row.group) containedIds.add(member.id);
-      } else {
-        collectNestedIds(nestedItems.get(row.item.id), containedIds);
-        if (row.item.kind !== "marker") hasSubstantiveWorkRow = true;
+      if (currentTurn === null) {
+        currentTurn = { toolRows: [] };
       }
+      currentTurn.toolRows.push(row);
+      hasSubstantiveWorkRow = true;
     }
+    flushCurrentTurn();
 
     const exchangeKey = userRun?.key ?? nonUserRows[0]?.item.id ?? `exchange-${segIndex}`;
     const shouldShowWork =
@@ -522,7 +787,7 @@ export function buildCleanExchanges({
     const work: CleanExchangeWork | null = shouldShowWork
       ? {
           key: exchangeKey,
-          rows: workRows,
+          entries,
           containedIds,
           toolCount: metrics.toolCount,
           hasThinking: metrics.hasThinking,

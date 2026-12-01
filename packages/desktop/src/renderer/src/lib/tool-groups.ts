@@ -96,3 +96,46 @@ export function toolGroupCounts(items: readonly ToolItem[]): ToolGroupCount[] {
     count: category === "read" ? files.size : calls.get(category)!,
   }));
 }
+
+const SUMMARY_FORMAT: Record<
+  ToolGroupCategory,
+  { one: string; many: (count: number) => string }
+> = {
+  read: { one: "1 file read", many: (count) => `${count} files read` },
+  search: { one: "1 search", many: (count) => `${count} searches` },
+  web: { one: "1 web search", many: (count) => `${count} web searches` },
+  vault: { one: "1 vault lookup", many: (count) => `${count} vault lookups` },
+};
+
+/** Formatted per-category breakdown for a tool group, joined with " · ". */
+export function formatToolGroupSummary(items: readonly ToolItem[]): string {
+  return toolGroupCounts(items)
+    .map(({ category, count }) =>
+      count === 1 ? SUMMARY_FORMAT[category].one : SUMMARY_FORMAT[category].many(count),
+    )
+    .join(" · ");
+}
+
+/**
+ * Best human-readable one-line summary from a tool call's arguments.
+ *
+ * Replayed history is the common case: `tool_execution_start.intent` only
+ * exists on the live stream, but omp puts the same text in the tool's own `i`
+ * argument, which survives in the session file.
+ *
+ * Returns "" rather than the tool name when nothing descriptive exists — the
+ * header already renders the name, and echoing it read as "edit edit".
+ */
+export function argSummary(args: unknown): string {
+  const first =
+    strField(args, "i") ??
+    strField(args, "command") ??
+    strField(args, "path") ??
+    strField(args, "file_path") ??
+    strField(args, "pattern") ??
+    strField(args, "query") ??
+    strField(args, "url") ??
+    strField(args, "agent");
+  if (!first) return "";
+  return first.length > 90 ? `${first.slice(0, 90)}…` : first;
+}

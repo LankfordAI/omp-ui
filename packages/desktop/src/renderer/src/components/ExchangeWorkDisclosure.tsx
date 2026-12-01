@@ -1,7 +1,7 @@
-import { memo, useEffect, useState, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useState, type ReactNode } from "react";
 import { cn } from "../lib/cn";
 import { formatCompactDuration, formatDuration } from "../lib/duration";
-import type { CleanExchangeWork, CleanWorkRow } from "../lib/clean-exchange";
+import type { CleanExchangeWork, CleanWorkMeta, CleanWorkTurn } from "../lib/clean-exchange";
 import { Chevron, Collapsible } from "./ui";
 
 function StepCircleIcon() {
@@ -25,15 +25,123 @@ function StepCircleIcon() {
 }
 
 /**
- * Clean-mode intermediate work disclosure (issue #1487): folds an exchange's
- * thinking, tool calls, tool groups, and intermediate turns behind one quiet
- * borderless inline line (`Worked for 6m > · ○ 7 steps`, `Thought for 8s >`,
- * or live `Working 14s · Reading file >`).
+ * One Level-1 turn row inside `ExchangeWorkDisclosure`: shows a compact
+ * single-line headline with optional step count and duration, expanding on
+ * click (or synchronously on Cmd+F / reveal) into its full Level-2 detail.
+ */
+const WorkTurnRow = memo(function WorkTurnRow({
+  turn,
+  findActiveId,
+  findNonce,
+  revealId,
+  revealSeq,
+  hostByChildId,
+  findClassById,
+  renderTurnBody,
+}: {
+  turn: CleanWorkTurn;
+  findActiveId?: string;
+  findNonce?: number;
+  revealId?: string;
+  revealSeq?: number;
+  hostByChildId: ReadonlyMap<string, string>;
+  findClassById: ReadonlyMap<string, string> | null;
+  renderTurnBody: (turn: CleanWorkTurn, options: { directThinking: boolean }) => ReactNode;
+}) {
+  const [manualOpen, setManualOpen] = useState(false);
+
+  const containsTarget = (id: string | undefined): boolean => {
+    if (id === undefined) return false;
+    if (turn.containedIds.has(id)) return true;
+    const host = hostByChildId.get(id);
+    return host !== undefined && turn.containedIds.has(host);
+  };
+
+  // Synchronous auto-open during render so Collapsible mounts Level-2 children
+  // before TranscriptView's reveal layout effect runs `scrollIntoView`.
+  const findJumpKey =
+    containsTarget(findActiveId) ? `f:${findActiveId}#${findNonce ?? 0}` : undefined;
+  const revealJumpKey =
+    containsTarget(revealId) ? `r:${revealId}#${revealSeq ?? 0}` : undefined;
+  const jumpKey = findJumpKey ?? revealJumpKey;
+
+  const [forcedKey, setForcedKey] = useState<string | undefined>(undefined);
+  if (jumpKey !== forcedKey) {
+    setForcedKey(jumpKey);
+    if (jumpKey !== undefined) {
+      setManualOpen(true);
+    }
+  }
+
+  const open = manualOpen;
+
+  let collapsedFindClass: string | undefined;
+  if (!open && findClassById !== null && findClassById.size > 0) {
+    for (const id of turn.containedIds) {
+      const cls = findClassById.get(id);
+      if (cls === undefined) continue;
+      if (cls.includes("find-hit-active")) {
+        collapsedFindClass = "find-hit find-hit-active";
+        break;
+      }
+      collapsedFindClass = "find-hit";
+    }
+  }
+
+  const showSteps = turn.stepCount > 1 && !turn.headlineCoversSteps;
+  const durationText = turn.durationMs !== undefined ? formatDuration(turn.durationMs) : undefined;
+
+  return (
+    <div className="min-w-0">
+      <button
+        type="button"
+        aria-expanded={open}
+        data-work-turn={turn.key}
+        onClick={() => setManualOpen((prev) => !prev)}
+        className={cn(
+          "flex w-full min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-left text-xs text-ink-dim transition-colors duration-150 hover:bg-hover/50 hover:text-ink",
+          collapsedFindClass,
+        )}
+      >
+        <Chevron open={open} className="shrink-0 text-ink-faint" />
+        {turn.isActive && (
+          <span
+            aria-hidden="true"
+            className="size-1.5 shrink-0 animate-pulse rounded-full bg-signal"
+          />
+        )}
+        <span className="min-w-0 flex-1 truncate">{turn.headline}</span>
+        {(showSteps || durationText !== undefined) && (
+          <span className="flex shrink-0 items-center gap-1 text-ink-faint tabular-nums">
+            {showSteps && <span>{`${turn.stepCount} steps`}</span>}
+            {showSteps && durationText !== undefined && <span aria-hidden="true">·</span>}
+            {durationText !== undefined && <span>{durationText}</span>}
+          </span>
+        )}
+      </button>
+      <Collapsible open={open} unmountWhenClosed={true}>
+        <div className="mt-1.5 mb-1 ml-2 flex flex-col gap-1.5 border-l border-line-soft pl-3">
+          {renderTurnBody(turn, { directThinking: false })}
+        </div>
+      </Collapsible>
+    </div>
+  );
+});
+
+/**
+ * Clean-mode intermediate work disclosure (issues #1487, #1490): folds an
+ * exchange's thinking, tool calls, tool groups, and intermediate turns behind
+ * one quiet borderless inline line (`Worked for 6m > · ○ 7 steps`, `Thought
+ * for 8s >`, or live `Working 14s · Reading file >`).
  *
- * Unmounts its body when collapsed (`Collapsible` default) so closed exchanges
- * hold zero hidden card DOM, and opens synchronously during render when `Cmd+F`
- * or an external reveal targets any contained item (including grouped members
- * and nested tool children).
+ * Expanding Level 0 reveals a compact single-line turn outline (Level 1), or
+ * opens `ThinkingPane` directly when the exchange holds only a single
+ * thinking-only turn. Expanding a turn mounts its Level-2 detail on demand.
+ *
+ * Both levels unmount when collapsed (`Collapsible unmountWhenClosed`) so
+ * closed exchanges and collapsed turns hold zero hidden card DOM, and both
+ * open synchronously during render when `Cmd+F` or an external reveal targets
+ * any contained item.
  */
 export const ExchangeWorkDisclosure = memo(function ExchangeWorkDisclosure({
   work,
@@ -44,7 +152,8 @@ export const ExchangeWorkDisclosure = memo(function ExchangeWorkDisclosure({
   revealSeq,
   hostByChildId,
   findClassById,
-  renderWorkRow,
+  renderTurnBody,
+  renderMetaRow,
 }: {
   work: CleanExchangeWork;
   isWorking: boolean;
@@ -54,7 +163,8 @@ export const ExchangeWorkDisclosure = memo(function ExchangeWorkDisclosure({
   revealSeq?: number;
   hostByChildId: ReadonlyMap<string, string>;
   findClassById: ReadonlyMap<string, string> | null;
-  renderWorkRow: (entry: CleanWorkRow, index: number) => ReactNode;
+  renderTurnBody: (turn: CleanWorkTurn, options: { directThinking: boolean }) => ReactNode;
+  renderMetaRow: (entry: CleanWorkMeta, index: number) => ReactNode;
 }) {
   const [manualOpen, setManualOpen] = useState<boolean | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -136,7 +246,13 @@ export const ExchangeWorkDisclosure = memo(function ExchangeWorkDisclosure({
     primaryLabel = "Details";
   }
 
-  const hasBody = work.rows.length > 0;
+  const hasBody = work.entries.length > 0;
+  const singleThinkingTurn =
+    work.entries.length === 1 &&
+    work.entries[0]!.kind === "turn" &&
+    work.entries[0]!.isThinkingOnly
+      ? work.entries[0]!
+      : null;
 
   return (
     <div className="min-w-0" data-exchange-work={work.key}>
@@ -182,8 +298,26 @@ export const ExchangeWorkDisclosure = memo(function ExchangeWorkDisclosure({
 
       {hasBody && (
         <Collapsible open={open} unmountWhenClosed={true}>
-          <div className="mt-2 ml-1 flex flex-col gap-1.5 border-l border-line pl-3">
-            {work.rows.map((entry, index) => renderWorkRow(entry, index))}
+          <div className="mt-2 ml-1 flex flex-col gap-1 border-l border-line pl-3">
+            {singleThinkingTurn !== null
+              ? renderTurnBody(singleThinkingTurn, { directThinking: true })
+              : work.entries.map((entry, index) =>
+                  entry.kind === "meta" ? (
+                    <Fragment key={entry.key}>{renderMetaRow(entry, index)}</Fragment>
+                  ) : (
+                    <WorkTurnRow
+                      key={entry.key}
+                      turn={entry}
+                      findActiveId={findActiveId}
+                      findNonce={findNonce}
+                      revealId={revealId}
+                      revealSeq={revealSeq}
+                      hostByChildId={hostByChildId}
+                      findClassById={findClassById}
+                      renderTurnBody={renderTurnBody}
+                    />
+                  ),
+                )}
           </div>
         </Collapsible>
       )}
