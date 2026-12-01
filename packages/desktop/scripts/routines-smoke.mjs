@@ -116,6 +116,17 @@ fs.writeFileSync(
   JSON.stringify({ mcpServers: { probe_routines: { command: process.execPath, args: [mcpScript, mcpLog] } } }),
 );
 fs.writeFileSync(path.join(project, "README.md"), "Routines smoke destination project.\n");
+// Initialize the scratch project as a local git repo so worktree routine runs
+// succeed cleanly and exercise ADR-0100 §5 (#1450) parked-card lane release.
+const gitInitEnv = { ...process.env, HOME: home, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+for (const args of [
+  ["init", "-b", "main"],
+  ["add", ".omp/mcp.json", "README.md"],
+  ["-c", "user.name=Smoke", "-c", "user.email=smoke@test", "-c", "commit.gpgsign=false", "commit", "-m", "init"],
+]) {
+  const res = spawnSync("git", args, { cwd: project, env: gitInitEnv, encoding: "utf8" });
+  if (res.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${res.stderr}`);
+}
 
 const mcpCalls = (tool) =>
   fs.readFileSync(mcpLog, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l).tool).filter((t) => t === tool).length;
@@ -299,10 +310,38 @@ const DOM = {
     return true;
   },
   pickRoutine: (name) => {
-    const btn = [...document.querySelectorAll("[data-routine-row] button")].find((b) => b.innerText.split("\n")[0].trim() === name);
-    if (btn === undefined) return false;
-    btn.click();
-    return true;
+    const cleanText = (el) => {
+      const clone = el.cloneNode(true);
+      clone.querySelectorAll("[data-routine-artifact-badge]").forEach((n) => n.remove());
+      return clone.textContent.replace(/\s+/g, " ").trim();
+    };
+    for (const row of document.querySelectorAll("[data-routine-row]")) {
+      if (row.tagName === "TR") {
+        const cell = row.querySelector("td");
+        if (cell !== null && cleanText(cell) === name) {
+          row.click();
+          return true;
+        }
+        continue;
+      }
+      if (row.tagName === "ARTICLE") {
+        const btn = [...row.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === `Open ${name}`);
+        if (btn !== undefined) {
+          btn.click();
+          return true;
+        }
+        continue;
+      }
+      const btn = [...row.querySelectorAll("button")].find((b) => {
+        const title = b.querySelector("span");
+        return title !== null && cleanText(title) === name;
+      });
+      if (btn !== undefined) {
+        btn.click();
+        return true;
+      }
+    }
+    return false;
   },
   toggleTool: (key) => {
     const box = document.querySelector(`[data-tool-row="${key}"] input[type="checkbox"]`);
@@ -326,7 +365,7 @@ const DOM = {
   },
   hud: (name) => ({
     provenance: [...document.querySelectorAll("span,div")].some((n) => n.childElementCount === 0 && n.innerText === `Started by the routine ${name}`),
-    approvalChip: document.querySelector('[title^="approval mode pinned"]') !== null,
+    approvalChip: document.querySelector('[data-tip^="Approval mode pinned"], [title^="Approval mode pinned"]') !== null,
   }),
   overflow: () => {
     const doc = document.documentElement;
@@ -458,6 +497,17 @@ async function openRoutinesView(cdp) {
   await clickLabel(cdp, "Routines");
   await waitFor(() => cdp.run(DOM.exists, "[data-routines-view]"), 15_000, "Routines view");
 }
+async function openRoutinesGallery(cdp) {
+  await openRoutinesView(cdp);
+  if (await cdp.run(DOM.exists, "[data-routine-editor]")) {
+    await click(cdp, "← All routines", "[data-routines-view]");
+    await waitFor(async () => !(await cdp.run(DOM.exists, "[data-routine-editor]")), 10_000, "editor closed");
+  }
+  if (await cdp.run(DOM.exists, "[data-routine-inspector]")) {
+    await clickLabel(cdp, "Close inspector", "[data-routines-view]");
+    await waitFor(async () => !(await cdp.run(DOM.exists, "[data-routine-inspector]")), 10_000, "inspector closed");
+  }
+}
 async function settingsRoutines() {
   // The Routines takeover unmounts the coding sidebar — and with it the
   // Settings button — while the view is open (#1278), so drop back first.
@@ -474,14 +524,16 @@ const switchOn = () => app.run(() => document.querySelector('[role="switch"][ari
 
 /** Creates a routine through the editor; `cron` drives the Cron capsule. */
 async function createRoutine(cdp, { name, instructions, cron, allow }) {
-  await openRoutinesView(cdp);
+  await openRoutinesGallery(cdp);
   await click(cdp, "New routine", "[data-routines-view]");
   await waitFor(() => cdp.run(DOM.exists, '[data-routine-editor] input[aria-label="Name"]'), 10_000, "editor");
   await cdp.run(DOM.fill, { selector: '[data-routine-editor] input[aria-label="Name"]', value: name });
   await cdp.run(DOM.fill, { selector: '[data-routine-editor] textarea[aria-label="Instructions"]', value: instructions });
   await click(cdp, "Cron", '[data-routine-editor] [role="group"][aria-label="Schedule"]');
   await waitFor(() => cdp.run(DOM.fill, { selector: '[data-routine-editor] input[aria-label="Cron expression or @macro"]', value: cron }), 5_000, "cron input");
-  await click(cdp, "Project checkout", '[data-routine-editor] [role="group"][aria-label="Workspace"]');
+  // Worktree runs hold the Project lane while actively turning (S3/S4 busy
+  // refusal) and release it while parked on an Approval card (S6, #1450).
+  await click(cdp, "New worktree", '[data-routine-editor] [role="group"][aria-label="Workspace"]');
   // Tool rows render on the Tabbed Studio's Tool policy tab (#1278); the model
   // stays "Project default" — the scripted probe model is that host default.
   await waitFor(() => cdp.run(DOM.clickTab, "policy"), 10_000, "Tool policy tab");
@@ -490,7 +542,9 @@ async function createRoutine(cdp, { name, instructions, cron, allow }) {
 }
 async function saveNew(cdp, name) {
   await click(cdp, "Create routine", "[data-routine-editor]");
-  return waitFor(async () => (await cdp.run(DOM.routines)).routines.find((r) => r.name === name), 30_000, `routine ${name} saved`);
+  const saved = await waitFor(async () => (await cdp.run(DOM.routines)).routines.find((r) => r.name === name), 30_000, `routine ${name} saved`);
+  await waitFor(async () => !(await cdp.run(DOM.exists, "[data-routine-editor]")), 10_000, `editor closed after creating ${name}`);
+  return saved;
 }
 async function dryRunText(cdp) {
   await click(cdp, "Dry run", "[data-routine-editor]");
@@ -498,6 +552,8 @@ async function dryRunText(cdp) {
 }
 async function selectRoutine(cdp, name) {
   await openRoutinesView(cdp);
+  if (await cdp.run((n) => document.querySelector('[data-routine-editor] input[aria-label="Name"]')?.value === n, name)) return;
+  await openRoutinesGallery(cdp);
   await waitFor(() => cdp.run(DOM.pickRoutine, name), 10_000, `routine row ${name}`);
   await waitFor(
     () => cdp.run((n) => document.querySelector('[data-routine-editor] input[aria-label="Name"]')?.value === n, name),
@@ -558,6 +614,7 @@ const ROWS = [
       ctx.routineA = await saveNew(app, NAME_A);
       const mode = fs.statSync(routinesFile).mode & 0o777;
       check("routines.json exists beside registry.json at mode 0600", path.dirname(routinesFile) === path.dirname(registryPath) && mode === 0o600, mode.toString(8));
+      await selectRoutine(app, NAME_A);
       const dry = await dryRunText(app);
       const r = (await routines()).routines.find((x) => x.id === ctx.routineA.id);
       check("Dry run displays resolved project", dry.includes(path.basename(project)), dry.split("\n")[1]);
@@ -697,10 +754,11 @@ const ROWS = [
         lane.refusal === "Another routine is running on this project — try again in a moment" && lane.bSpawned === 0 && lane.bRows === 0 && lane.aTurning,
         lane,
       );
-      // Stop A's clock so later rows see no further scheduled fires.
+      await shot(app, "S4-skipped-row");
+      // Stop A's clock from the gallery row switch so later rows see no further scheduled fires.
+      await openRoutinesGallery(app);
       await clickLabel(app, `Enable ${NAME_A}`, "[data-routines-view]");
       await waitFor(async () => !(await routines()).routines.find((x) => x.id === ctx.routineA.id).enabled, 10_000, "A paused");
-      await shot(app, "S4-skipped-row");
       return [cardShot, ctx.laneShot];
     },
   ],
@@ -813,7 +871,7 @@ app.whenReady().then(() => {
         const tag = `${width}x${height}`;
         const openView = async () => {
           if (await remote.run(DOM.exists, "[data-routines-view]")) return;
-          if (compact) await click(remote, "sessions");
+          if (compact) await click(remote, "Sessions");
           await clickLabel(remote, "Routines");
           await waitFor(() => remote.run(DOM.exists, "[data-routines-view]"), 15_000, "remote Routines view");
         };
@@ -827,14 +885,16 @@ app.whenReady().then(() => {
         const name = `Smoke remote ${tag}`;
         await createRoutine(remote, { name, instructions: "Remote parity check.", cron: "0 0 1 1 *", allow: [] });
         const created = await saveNew(remote, name);
+        await selectRoutine(remote, name);
         await remote.run(DOM.fill, { selector: '[data-routine-editor] input[aria-label="Name"]', value: `${name} edited` });
         await click(remote, "Save routine", "[data-routine-editor]");
         const edited = await waitFor(async () => (await remote.run(DOM.routines)).routines.find((r) => r.id === created.id && r.name === `${name} edited`), 15_000, "remote edit");
+        await waitFor(async () => !(await remote.run(DOM.exists, "[data-routine-editor]")), 10_000, "editor closed after edit");
+        await selectRoutine(remote, `${name} edited`);
         const dry = await dryRunText(remote);
         const editorOverflow = await remote.run(DOM.overflow);
         shots.push(await shot(remote, `S7-${tag}-editor`));
-        // Delete lives on the studio's Configuration card; createRoutine left the
-        // selection on Tool policy.
+        // Delete lives on the studio's Configuration card.
         await waitFor(() => remote.run(DOM.clickTab, "config"), 10_000, "Configuration tab");
         await click(remote, "Delete routine", "[data-routine-editor]");
         await click(remote, "Delete routine", '[role="alertdialog"]');
@@ -850,7 +910,7 @@ app.whenReady().then(() => {
         if (compact) {
           // Answer A's waiting card from the narrow web client.
           await clickLabel(remote, "Close Routines");
-          await click(remote, "sessions");
+          await click(remote, "Sessions");
           const title = (await session(ctx.runA2)).title;
           await waitFor(() => remote.run(DOM.clickAttention, title), 15_000, "remote Attention entry");
           const card = await waitFor(() => remote.run(DOM.approvalCard), 20_000, "remote Approval card");
@@ -901,17 +961,22 @@ app.whenReady().then(() => {
     "S9",
     "Gate disable & delete routine release",
     async () => {
-      await selectRoutine(app, NAME_A);
+      const before = new Set((await sessionsOf(ctx.routineA.id)).map((s) => s.tabId));
+      // Leave the whole minute before re-arming A's * * * * * clock so no scheduled fire races Run now.
+      await untilSecond(2, 12);
+      await openRoutinesGallery(app);
       await clickLabel(app, `Enable ${NAME_A}`, "[data-routines-view]");
       await waitFor(async () => (await routines()).routines.find((x) => x.id === ctx.routineA.id).enabled, 10_000, "A re-enabled");
-      const before = new Set((await sessionsOf(ctx.routineA.id)).map((s) => s.tabId));
+      await selectRoutine(app, NAME_A);
       // A live, parked run that gate-off must not reap.
-      await waitFor(async () => {
+      const manualRun = await waitFor(async () => {
         await app.run(DOM.clickButton, { scope: "[data-routine-editor]", text: "Run now", label: null });
-        return (await sessionsOf(ctx.routineA.id)).find((s) => !before.has(s.tabId));
+        return (await routines()).runs.find(
+          (x) => x.routineId === ctx.routineA.id && x.trigger === "manual" && x.tabId !== null && !before.has(x.tabId),
+        );
       }, 60_000, "A Run now (S9)");
-      ctx.runA3 = (await sessionsOf(ctx.routineA.id)).find((s) => !before.has(s.tabId)).tabId;
-      await waitFor(async () => (await session(ctx.runA3)).awaiting, 60_000, "A3 parked");
+      ctx.runA3 = manualRun.tabId;
+      await waitFor(async () => (await session(ctx.runA3))?.awaiting, 60_000, "A3 parked");
 
       const historyBefore = (await routines()).runs.map((x) => x.id).sort();
       const aSessions = (await sessionsOf(ctx.routineA.id)).length;
