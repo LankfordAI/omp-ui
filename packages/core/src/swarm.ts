@@ -364,18 +364,21 @@ export function checkSwarmPostCaps(
 export function checkSwarmWakeCaps(
   meta: SwarmMeta,
   member: SwarmMember,
+  limits?: { maxWakesPerSwarm?: number; maxWakesPerMember?: number },
 ): { ok: true } | { ok: false; reason: string; swarmWide?: boolean } {
-  if (meta.totalWakes >= SWARM_LIMITS.maxWakesPerSwarm) {
+  const maxSwarm = limits?.maxWakesPerSwarm ?? SWARM_LIMITS.maxWakesPerSwarm;
+  const maxMember = limits?.maxWakesPerMember ?? SWARM_LIMITS.maxWakesPerMember;
+  if (meta.totalWakes >= maxSwarm) {
     return {
       ok: false,
-      reason: `swarm wake budget exhausted (${SWARM_LIMITS.maxWakesPerSwarm} wakes)`,
+      reason: `swarm wake budget exhausted (${maxSwarm} wakes)`,
       swarmWide: true,
     };
   }
-  if (member.wakeCount >= SWARM_LIMITS.maxWakesPerMember) {
+  if (member.wakeCount >= maxMember) {
     return {
       ok: false,
-      reason: `member @${member.handle} wake limit reached (${SWARM_LIMITS.maxWakesPerMember} wakes)`,
+      reason: `member @${member.handle} wake limit reached (${maxMember} wakes)`,
       swarmWide: false,
     };
   }
@@ -706,7 +709,7 @@ export function formatSwarmWakeDigest(
   if (full.length <= FLEET_WAKE_TEXT_MAX) return full;
 
   const firstSeq = posts[0]?.seq ?? 1;
-  const truncationNote = `[Digest truncated to fit wake transport limit — call omp-ui_swarm_read(afterSeq: ${Math.max(0, firstSeq - 1)}) for full posts.]`;
+  const truncationNote = `[Digest truncated to fit wake transport limit — call omp-ui_swarm_read(sinceSeq: ${Math.max(0, firstSeq - 1)}) for full posts.]`;
   const overhead = header.length + 2 + 2 + truncationNote.length + 2 + footer.length;
   let remaining = Math.max(0, FLEET_WAKE_TEXT_MAX - overhead);
   const kept: string[] = [];

@@ -278,7 +278,7 @@ describe("formatSwarmWakeDigest", () => {
     };
     const singleDigest = formatSwarmWakeDigest(meta, worker, [hugePost]);
     expect(singleDigest.length).toBeLessThanOrEqual(FLEET_WAKE_TEXT_MAX);
-    expect(singleDigest).toContain("omp-ui_swarm_read(afterSeq: 9)");
+    expect(singleDigest).toContain("omp-ui_swarm_read(sinceSeq: 9)");
 
     const burst = Array.from({ length: 12 }, (_, idx) => ({
       ...hugePost,
@@ -288,6 +288,6 @@ describe("formatSwarmWakeDigest", () => {
     }));
     const burstDigest = formatSwarmWakeDigest(meta, worker, burst);
     expect(burstDigest.length).toBeLessThanOrEqual(FLEET_WAKE_TEXT_MAX);
-    expect(burstDigest).toContain("omp-ui_swarm_read(afterSeq: 19)");
+    expect(burstDigest).toContain("omp-ui_swarm_read(sinceSeq: 19)");
   });
 });

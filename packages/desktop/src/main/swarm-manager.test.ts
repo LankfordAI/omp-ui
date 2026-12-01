@@ -636,4 +636,66 @@ describe("SwarmManager", () => {
     expect(reloaded.getDetailByTab("tab-coord")!.meta.totalSpendUsd).toBe(2.1);
     expect(reloaded.getDetailByTab("tab-coord")!.meta.status).toBe("paused");
   });
+
+  it("resolves hostToolRoleForRecord for freshly spawning workers and pauses a worker once on per-member wake cap", async () => {
+    vi.useFakeTimers();
+    const h = createHarness({ limits: { maxWakesPerMember: 1, wakeDebounceMs: 20 } });
+    const summary = await h.mgr.start("tab-coord", "Wake cap & role test");
+
+    // Fresh worker record not yet pushed to runtime.meta.members still gets "member" host tools
+    const pendingWorkerRec = ownedSessionRecord({
+      tabId: "tab-fresh-worker",
+      swarm: {
+        swarmId: summary.swarmId,
+        role: "worker",
+        handle: "fresh",
+        group: null,
+        coordinatorTabId: "tab-coord",
+      },
+    });
+    expect(h.mgr.hostToolRoleForRecord(pendingWorkerRec)).toBe("member");
+
+    // Add a real worker and exhaust its per-member wake cap (1)
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-wc-1",
+      toolCallId: "t-wc-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker-a", role: "worker", workspace: "shared", brief: "Work" },
+    });
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-wc-2",
+      toolCallId: "t-wc-2",
+      toolName: SWARM_POST_TOOL_NAME,
+      args: { to: ["worker-a"], body: "Wake 1" },
+    });
+    await vi.advanceTimersByTimeAsync(50);
+
+    // Mention #2 trips the per-member wake cap -> pauses worker-a and posts ONE notice
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-wc-3",
+      toolCallId: "t-wc-3",
+      toolName: SWARM_POST_TOOL_NAME,
+      args: { to: ["worker-a"], body: "Wake 2 (hits cap)" },
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    const workerAfterCap = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+    expect(workerAfterCap.state).toBe("paused");
+    const capNotices1 = h.mgr
+      .listPostsByTab("tab-coord", 0, 50)
+      .posts.filter((p) => p.kind === "system" && p.body.includes("withheld"));
+    expect(capNotices1).toHaveLength(1);
+
+    // Mention #3 must NOT post a second cap notice
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-wc-4",
+      toolCallId: "t-wc-4",
+      toolName: SWARM_POST_TOOL_NAME,
+      args: { to: ["worker-a"], body: "Wake 3 (withheld)" },
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    const capNotices2 = h.mgr
+      .listPostsByTab("tab-coord", 0, 50)
+      .posts.filter((p) => p.kind === "system" && p.body.includes("withheld"));
+    expect(capNotices2).toHaveLength(1);
+  });
 });

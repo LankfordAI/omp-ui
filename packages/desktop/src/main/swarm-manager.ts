@@ -379,8 +379,12 @@ export class SwarmManager implements FrameObserver {
     const runtime = this.swarms.get(membership.swarmId);
     if (!runtime || runtime.meta.status === "closed") return "none";
     const member = runtime.meta.members.find((m) => m.tabId === record.tabId);
-    if (!member || member.state === "retired") return "none";
-    return member.role === "coordinator" ? "coordinator" : "member";
+    if (member) {
+      if (member.state === "retired") return "none";
+      return member.role === "coordinator" ? "coordinator" : "member";
+    }
+    // Freshly spawned worker reaching protocol ready before post-spawn member registration:
+    return membership.role === "coordinator" ? "coordinator" : "member";
   }
 
   // ── Admission ─────────────────────────────────────────────────────────────
@@ -1230,48 +1234,51 @@ export class SwarmManager implements FrameObserver {
     const ref = this.tabToSwarm.get(tabId);
     if (!ref) throw new Error("No swarm for this session.");
     const runtime = this.swarms.get(ref.swarmId);
-    if (!runtime || runtime.meta.status === "closed") {
-      throw new Error("Swarm is closed.");
-    }
-    const member = runtime.meta.members.find((m) => m.memberId === memberId);
-    if (!member || member.state === "retired") {
-      throw new Error("Swarm member is retired or not found.");
-    }
+    if (!runtime) throw new Error("Swarm not found.");
+    return this.serializeSwarmOp(runtime, async () => {
+      if (runtime.meta.status === "closed") {
+        throw new Error("Swarm is closed.");
+      }
+      const member = runtime.meta.members.find((m) => m.memberId === memberId);
+      if (!member || member.state === "retired") {
+        throw new Error("Swarm member is retired or not found.");
+      }
 
-    // Clear quota pause on explicit user message
-    if (member.state === "paused") {
-      member.state = "waiting";
-      member.pauseReason = null;
-      member.resetsAtMs = null;
-      this.getMemberRuntime(member.memberId).failedOnLimit = false;
-    }
+      // Clear quota/cap pause on explicit user message
+      if (member.state === "paused") {
+        member.state = "waiting";
+        member.pauseReason = null;
+        member.resetsAtMs = null;
+        this.getMemberRuntime(member.memberId).failedOnLimit = false;
+      }
 
-    // Append user-steer marker on board
-    const post = this.appendPost(runtime, {
-      postId: `steer-${runtime.meta.swarmId}-${randomUUID().slice(0, 10)}`,
-      fromMemberId: null,
-      fromHandle: "user",
-      to: [member.handle],
-      resolvedMemberIds: [member.memberId],
-      kind: "user-steer",
-      body: text,
+      // Append user-steer marker on board
+      const post = this.appendPost(runtime, {
+        postId: `steer-${runtime.meta.swarmId}-${randomUUID().slice(0, 10)}`,
+        fromMemberId: null,
+        fromHandle: "user",
+        to: [member.handle],
+        resolvedMemberIds: [member.memberId],
+        kind: "user-steer",
+        body: text,
+      });
+      member.lastReadSeq = Math.max(member.lastReadSeq, post.seq);
+      member.deliveredSeq = Math.max(member.deliveredSeq, post.seq);
+      member.lastActivityMs = this.now();
+      runtime.activityGen++;
+      this.cancelQuiescenceTimer(runtime);
+      this.persistAndEmitMeta(runtime, member.tabId);
+
+      const cmd: RpcFrame = this.deps.isLive(member.tabId) && this.deps.isTurnRunning(member.tabId)
+        ? { id: `omp-ui-swarm-steer-${post.seq}`, type: "steer", message: text }
+        : { id: `omp-ui-swarm-steer-${post.seq}`, type: "prompt", message: text };
+
+      if (this.deps.isLive(member.tabId)) {
+        this.deps.sendRpc(member.tabId, cmd);
+      } else {
+        await this.deps.resumeWorker(member.tabId, [cmd]);
+      }
     });
-    member.lastReadSeq = Math.max(member.lastReadSeq, post.seq);
-    member.deliveredSeq = Math.max(member.deliveredSeq, post.seq);
-    member.lastActivityMs = this.now();
-    runtime.activityGen++;
-    this.cancelQuiescenceTimer(runtime);
-    this.persistAndEmitMeta(runtime, member.tabId);
-
-    const cmd: RpcFrame = this.deps.isLive(member.tabId) && this.deps.isTurnRunning(member.tabId)
-      ? { id: `omp-ui-swarm-steer-${post.seq}`, type: "steer", message: text }
-      : { id: `omp-ui-swarm-steer-${post.seq}`, type: "prompt", message: text };
-
-    if (this.deps.isLive(member.tabId)) {
-      this.deps.sendRpc(member.tabId, cmd);
-    } else {
-      await this.deps.resumeWorker(member.tabId, [cmd]);
-    }
   }
 
   async stopFromUi(tabId: string): Promise<SwarmSummary> {
@@ -1384,16 +1391,19 @@ export class SwarmManager implements FrameObserver {
       this.tripSwarmPause(runtime, spendCheck.reason);
       return;
     }
-    const wakeCheck = checkSwarmWakeCaps(runtime.meta, member);
+    const wakeCheck = checkSwarmWakeCaps(runtime.meta, member, this.limits);
     if (!wakeCheck.ok) {
       rt.pendingWake = null;
       if (wakeCheck.swarmWide) {
         this.tripSwarmPause(runtime, wakeCheck.reason);
       } else if (member.role !== "coordinator") {
-        // Alert coordinator that this worker hit its per-member wake cap
+        // Pause the member so subsequent mentions are actually withheld instead of re-posting notices
+        member.state = "paused";
+        member.pauseReason = wakeCheck.reason;
+        this.persistAndEmitMeta(runtime, member.tabId);
         const coord = runtime.meta.members.find((m) => m.role === "coordinator");
         const notice = this.appendPost(runtime, {
-          postId: `wake-cap-${runtime.meta.swarmId}-${member.memberId}-${this.now()}`,
+          postId: `wake-cap-${runtime.meta.swarmId}-${member.memberId}-${member.wakeCount}`,
           fromMemberId: null,
           fromHandle: "system",
           to: ["coordinator"],
