@@ -2877,3 +2877,294 @@ describe("PlanReview live voice tray", () => {
     expect(tray()!.textContent).toContain("Earlier overview");
   });
 });
+
+describe("PlanReview Run as swarm switch", () => {
+  const swarmSwitch = () =>
+    document.body.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Run the implementation as a swarm"]',
+    );
+  const goalSwitch = () =>
+    document.body.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Run the implementation as a goal"]',
+    )!;
+  const keywordSwitch = (word: string) =>
+    document.body.querySelector<HTMLButtonElement>(
+      `button[role="switch"][aria-label="${word} the implementation"]`,
+    )!;
+
+  it("hides Run as swarm when swarmEnabled is false or on chat/routine sessions, and shows it for local and remote swarm-enabled hosts", () => {
+    // Default fixture has swarmEnabled: false
+    render();
+    expect(swarmSwitch()).toBeNull();
+
+    // Local swarmEnabled: true shows the switch on ordinary rpc-ui sessions
+    const enabledState = { ...stateWithSessions({ [TAB]: "Plan" }), swarmEnabled: true };
+    useStore.setState({ state: enabledState });
+    render();
+    expect(swarmSwitch()).not.toBeNull();
+
+    // Hidden on routine sessions
+    const routineState = {
+      ...enabledState,
+      projects: [
+        {
+          ...enabledState.projects[0]!,
+          sessions: [
+            {
+              ...enabledState.projects[0]!.sessions[0]!,
+              routine: {
+                id: "r1",
+                name: "Daily",
+                approvalEntries: {},
+                deniedBuiltins: [],
+                warnCostUsd: 0,
+                maxCostUsd: 0,
+              },
+            },
+          ],
+        },
+      ],
+    };
+    useStore.setState({ state: routineState });
+    render();
+    expect(swarmSwitch()).toBeNull();
+
+    // Hidden on chat sessions
+    const chatState = {
+      ...enabledState,
+      projects: [
+        {
+          ...enabledState.projects[0]!,
+          sessions: [{ ...enabledState.projects[0]!.sessions[0]!, chat: true }],
+        },
+      ],
+    };
+    useStore.setState({ state: chatState });
+    render();
+    expect(swarmSwitch()).toBeNull();
+
+    // Visible on a remote instance whose swarmEnabled is true even if local swarmEnabled is false
+    const remoteTab = "remote-tab";
+    const remoteState = backendState({
+      swarmEnabled: false,
+      projects: [],
+      remoteInstances: [
+        remoteInstance({
+          id: "inst-1",
+          status: "joined",
+          swarmEnabled: true,
+          projects: enabledState.projects.map((g) => ({
+            ...g,
+            sessions: [{ ...sessionRecord(remoteTab, "Remote plan"), worktree: null }],
+          })),
+        }),
+      ],
+    });
+    useStore.setState({
+      state: remoteState,
+      tabs: [tabInfo({ tabId: remoteTab, projectCwd: "/p", instanceId: "inst-1" })],
+      rpc: { [remoteTab]: tabState() },
+    });
+    act(() => root!.render(<PlanReview tabId={remoteTab} />));
+    expect(swarmSwitch()).not.toBeNull();
+  });
+
+  it("arming Run as swarm clears goal/orchestrate/workflowz, disables orchestrate/workflowz, keeps ultrathink, updates button & summary, and flows into executePlan", async () => {
+    const realExecutePlan = useStore.getState().executePlan;
+    const executePlanSpy = vi.fn();
+    useStore.setState({
+      state: { ...stateWithSessions({ [TAB]: "Plan" }), swarmEnabled: true },
+      executePlan: executePlanSpy,
+    });
+    try {
+      render();
+      // Arm ultrathink, orchestrate, workflowz, and goal first
+      await act(async () => {
+        keywordSwitch("ultrathink").click();
+        keywordSwitch("orchestrate").click();
+        keywordSwitch("workflowz").click();
+        goalSwitch().click();
+      });
+      expect(document.body.textContent).toContain("· goal");
+      expect(document.body.textContent).toContain("· orchestrate");
+
+      // Arm Run as swarm
+      await act(async () => {
+        swarmSwitch()!.click();
+      });
+      expect(swarmSwitch()!.getAttribute("aria-checked")).toBe("true");
+      expect(goalSwitch().getAttribute("aria-checked")).toBe("false");
+      expect(keywordSwitch("ultrathink").getAttribute("aria-checked")).toBe("true");
+      expect(keywordSwitch("ultrathink").disabled).toBe(false);
+      expect(keywordSwitch("orchestrate").getAttribute("aria-checked")).toBe("false");
+      expect(keywordSwitch("orchestrate").disabled).toBe(true);
+      expect(keywordSwitch("orchestrate").getAttribute("data-tip")).toBe(
+        "Swarm coordinates named worker sessions instead of subagent magic keywords.",
+      );
+      expect(keywordSwitch("workflowz").disabled).toBe(true);
+      expect(document.body.textContent).toContain("· swarm");
+      expect(document.body.textContent).not.toContain("· goal");
+      expect(document.body.textContent).not.toContain("· orchestrate");
+
+      const startBtn = buttonByText("Start swarm in this session");
+      expect(startBtn).toBeDefined();
+      await act(async () => {
+        startBtn.click();
+        await Promise.resolve();
+      });
+      expect(executePlanSpy).toHaveBeenCalledWith(
+        TAB,
+        "existing",
+        expect.objectContaining({
+          swarm: true,
+          swarmUseRoleModel: false,
+          goal: false,
+          ultrathink: true,
+          orchestrate: false,
+          workflowz: false,
+        }),
+      );
+
+      // Clicking Run as goal flips swarm off and goal on
+      await act(async () => {
+        goalSwitch().click();
+      });
+      expect(goalSwitch().getAttribute("aria-checked")).toBe("true");
+      expect(swarmSwitch()!.getAttribute("aria-checked")).toBe("false");
+      expect(keywordSwitch("orchestrate").disabled).toBe(false);
+    } finally {
+      useStore.setState({ executePlan: realExecutePlan });
+    }
+  });
+
+  it("displays configured coordinator role model when untouched and flips to override on thinking or model change", async () => {
+    const MODEL_SESSION = {
+      id: "sonnet-4",
+      name: "Sonnet 4",
+      provider: "anthropic",
+      thinking: { efforts: ["low", "medium", "high"] },
+    };
+    const MODEL_COORD = {
+      id: "opus-5",
+      name: "Opus 5",
+      provider: "anthropic",
+      thinking: { efforts: ["medium", "high", "xhigh"] },
+    };
+    const realExecutePlan = useStore.getState().executePlan;
+    const executePlanSpy = vi.fn();
+    const baseState = stateWithSessions({ [TAB]: "Plan" });
+    useStore.setState({
+      state: {
+        ...baseState,
+        swarmEnabled: true,
+        swarmModels: {
+          coordinator: "anthropic/opus-5:high",
+          worker: "openai/gpt-5:medium",
+          verifier: "anthropic/sonnet-4",
+        },
+      },
+      rpc: {
+        [TAB]: tabState({
+          model: MODEL_SESSION,
+          availableModels: [MODEL_SESSION, MODEL_COORD],
+          session: {
+            ...rpcTabState().session,
+            thinkingLevel: "low",
+            thinkingConfigured: "low",
+          },
+        }),
+      },
+      executePlan: executePlanSpy,
+    });
+    try {
+      render();
+      // Before arming swarm, planning session model shows
+      expect(document.body.textContent).toContain("Sonnet 4");
+
+      // Arm swarm -> coordinator default model & thinking display, plus worker/verifier summary
+      await act(async () => {
+        swarmSwitch()!.click();
+      });
+      expect(document.body.textContent).toContain("Opus 5");
+      expect(document.body.textContent).toContain("Worker: gpt-5 · Verifier: sonnet-4");
+      expect(document.body.textContent).toContain(
+        "Using global swarm coordinator default (anthropic/opus-5:high)",
+      );
+      await act(async () => {
+        buttonByText("Start swarm in this session").click();
+        await Promise.resolve();
+      });
+      expect(executePlanSpy).toHaveBeenLastCalledWith(
+        TAB,
+        "existing",
+        expect.objectContaining({
+          swarm: true,
+          swarmUseRoleModel: true,
+        }),
+      );
+
+      // Changing only thinking level preserves the coordinator model in stagedModel and flips swarmUseRoleModel to false
+      await act(async () => {
+        buttonByText("high").click();
+      });
+      await act(async () => {
+        buttonByText("xhigh").click();
+      });
+      expect(document.body.textContent).toContain(
+        "Overriding global swarm coordinator default (anthropic/opus-5:high) for this run.",
+      );
+      await act(async () => {
+        buttonByText("Start swarm in this session").click();
+        await Promise.resolve();
+      });
+      expect(executePlanSpy).toHaveBeenLastCalledWith(
+        TAB,
+        "existing",
+        expect.objectContaining({
+          swarm: true,
+          swarmUseRoleModel: false,
+          model: MODEL_COORD,
+          thinkingLevel: "xhigh",
+        }),
+      );
+    } finally {
+      useStore.setState({ executePlan: realExecutePlan });
+    }
+  });
+
+  it("disables Run as swarm on existing/compacted when session has an active goal and enables it on fresh/worktree", async () => {
+    useStore.setState({
+      state: { ...stateWithSessions({ [TAB]: "Plan" }), swarmEnabled: true },
+      rpc: {
+        [TAB]: tabState({
+          goal: {
+            enabled: true,
+            exiting: false,
+            goal: {
+              id: "g1",
+              objective: "Active goal",
+              status: "active",
+              tokenBudget: null,
+              tokensUsed: 0,
+              timeUsedSeconds: 0,
+              createdAt: 0,
+              updatedAt: 0,
+            },
+          },
+        }),
+      },
+    });
+    render();
+    expect(swarmSwitch()!.disabled).toBe(true);
+    expect(swarmSwitch()!.getAttribute("data-tip")).toContain("Fresh session or Worktree session");
+
+    // Switch to Fresh session -> Run as swarm unlocks
+    const freshButton = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
+      (candidate) => candidate.textContent?.startsWith("Fresh session"),
+    )!;
+    await act(async () => {
+      freshButton.click();
+    });
+    expect(swarmSwitch()!.disabled).toBe(false);
+  });
+});

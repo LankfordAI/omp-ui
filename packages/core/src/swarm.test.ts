@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import { keywordsIn } from "./magic-keywords";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -563,5 +564,43 @@ describe("Swarm role model selectors and resolution (#1495)", () => {
     });
     expect(disallowed.ok).toBe(false);
     if (!disallowed.ok) expect(disallowed.reason).toContain("thinkingLevel");
+  });
+});
+
+describe("formatSwarmCoordinatorKickoff kickoffContext and keyword safety", () => {
+  it("keeps output unchanged when kickoffContext is omitted or whitespace", () => {
+    const bare = formatSwarmCoordinatorKickoff("sw-1", "Clean title", "Do work");
+    const blank = formatSwarmCoordinatorKickoff("sw-1", "Clean title", "Do work", undefined, "   \n  ");
+    expect(blank).toBe(bare);
+    expect(bare).toContain('[omp-ui swarm mode activated — "Clean title" (sw-1)]');
+    expect(bare).toContain("```text\nDo work\n```");
+    expect(bare).not.toContain("Approved implementation brief:");
+  });
+
+  it("appends kickoffContext verbatim after the board #1 block so armed ultrathink stays active", () => {
+    const kickoff = formatSwarmCoordinatorKickoff(
+      "sw-1",
+      "Ship auth",
+      'Execute the approved plan: "Ship auth" (plan file: local://auth-plan.md).',
+      undefined,
+      "ultrathink\n\nA plan was approved for this project. Decompose and implement it using this swarm.",
+    );
+    expect(kickoff).toContain(
+      "Approved implementation brief:\nultrathink\n\nA plan was approved for this project. Decompose and implement it using this swarm.",
+    );
+    expect([...keywordsIn(kickoff)]).toEqual(["ultrathink"]);
+  });
+
+  it("fences triple backticks inside task safely via inertBlock and quotes magic keywords in title", () => {
+    const kickoff = formatSwarmCoordinatorKickoff(
+      "sw-2",
+      "Please orchestrate this carefully",
+      "Plan summary:\n```ts\nconsole.log('hi')\n```\nultrathink",
+    );
+    expect(kickoff).toContain(
+      "[omp-ui swarm mode activated — `Please orchestrate this carefully` (sw-2)]",
+    );
+    expect(kickoff).toContain("````text\nPlan summary:\n```ts\nconsole.log('hi')\n```\nultrathink\n````");
+    expect([...keywordsIn(kickoff)]).toEqual([]);
   });
 });

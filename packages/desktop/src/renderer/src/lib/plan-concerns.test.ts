@@ -9,6 +9,7 @@ import {
   PLAN_CONCERNS_LEAD,
   PLAN_CONCERNS_WAIT_MS,
   PlanConcernWatcher,
+  planSwarmBrief,
   withConcerns,
   withExecutionDestination,
   withKeywords,
@@ -296,5 +297,29 @@ describe("composeImplementationPrompt", () => {
         }
       }
     }
+  });
+});
+
+describe("planSwarmBrief", () => {
+  const source = { planTitle: "Ship auth", planFilePath: "local://auth-plan.md" };
+
+  it("emits one line without a destination or on a detached project checkout", () => {
+    expect(planSwarmBrief(source)).toBe(
+      'Execute the approved plan: "Ship auth" (plan file: local://auth-plan.md).',
+    );
+    expect(planSwarmBrief(source, { kind: "project-checkout", branch: null })).toBe(
+      'Execute the approved plan: "Ship auth" (plan file: local://auth-plan.md).',
+    );
+  });
+
+  it("includes worktree and project-checkout branch details when present", () => {
+    expect(planSwarmBrief(source, { kind: "worktree", branch: "feat/auth" })).toBe(
+      'Execute the approved plan: "Ship auth" (plan file: local://auth-plan.md).\n' +
+        "Target checkout: worktree branch `feat/auth` (worker worktrees cut from this branch; verifier reuses this checkout).",
+    );
+    expect(planSwarmBrief(source, { kind: "project-checkout", branch: "main" })).toBe(
+      'Execute the approved plan: "Ship auth" (plan file: local://auth-plan.md).\n' +
+        "Target checkout: project checkout on branch `main`.",
+    );
   });
 });

@@ -34,6 +34,7 @@ import {
   type PlanExecutionOptions,
 } from "../../lib/plan-concerns";
 import { armPlanGoal } from "./plan-goal-dispatch";
+import { startPlanSwarm } from "./plan-swarm-dispatch";
 import { gitResolutionPrompt, type GitResolutionTrigger } from "../../lib/git-resolution-prompt";
 import { worktreeMergeResolutionState } from "../../lib/worktree-merge-resolution";
 import { supportsNativeLive } from "../../lib/live-voice";
@@ -566,23 +567,41 @@ export function createLifecycleSlice(
       return;
     }
     // Staged parameters share one failure policy across every fresh launch.
-    if (!(await m.applyStagedParams(freshId, options ?? {}))) return;
-    const lead = "A plan was approved for this project. Implement it now.";
+    if (options?.swarmUseRoleModel !== true && !(await m.applyStagedParams(freshId, options ?? {}))) return;
     const body = planSeedText(planText);
-    const seed = composeImplementationPrompt({
-      lead,
-      plan: body === null ? null : { body, info: planSeedInfo(planText!) },
-      concerns,
-      options,
-    });
-    const accepted = await get().sendPrompt(freshId, seed, "prompt");
-    if (!accepted) return;
-    // "Run as goal": the create frame rides the NEW tab strictly after the
-    // accepted seed prompt. A fresh session cannot pre-carry a goal, so the
-    // only refusal cause is goal.enabled off — already hidden by the modal's
-    // disabled switch; a failure still lands as a warn notice, never a cancel.
-    if (options?.goal === true)
-      await armPlanGoal(get, m, freshId, planGoalObjective(planImplementationSource));
+    if (options?.swarm === true) {
+      const kickoffContext = composeImplementationPrompt({
+        lead: "A plan was approved for this project. Decompose and implement it using this swarm.",
+        plan: body === null ? null : { body, info: planSeedInfo(planText!) },
+        concerns,
+        options: { ...options, orchestrate: false, workflowz: false },
+      });
+      const started = await startPlanSwarm(
+        get,
+        m,
+        freshId,
+        planImplementationSource,
+        kickoffContext,
+        options,
+      );
+      if (!started) return;
+    } else {
+      const lead = "A plan was approved for this project. Implement it now.";
+      const seed = composeImplementationPrompt({
+        lead,
+        plan: body === null ? null : { body, info: planSeedInfo(planText!) },
+        concerns,
+        options,
+      });
+      const accepted = await get().sendPrompt(freshId, seed, "prompt");
+      if (!accepted) return;
+      // "Run as goal": the create frame rides the NEW tab strictly after the
+      // accepted seed prompt. A fresh session cannot pre-carry a goal, so the
+      // only refusal cause is goal.enabled off — already hidden by the modal's
+      // disabled switch; a failure still lands as a warn notice, never a cancel.
+      if (options?.goal === true)
+        await armPlanGoal(get, m, freshId, planGoalObjective(planImplementationSource));
+    }
 
     // Issue #840: the seed ACK — not the spawn or the verdict — transfers
     // ownership, so everything the carry-over needs is snapshotted here,
@@ -616,14 +635,15 @@ export function createLifecycleSlice(
     }));
     advisorReplyWatcher.cancel(srcTabId);
     stallContinueWatcher.cancel(srcTabId);
+    const dispatchKind = options?.swarm === true ? "swarm" : "implementation";
     m.appendItem(
       srcTabId,
       noticeItem(
         reuse !== null
-          ? "plan approved — implementation dispatched to a fresh session in this worktree"
+          ? `plan approved — ${dispatchKind} dispatched to a fresh session in this worktree`
           : minted !== null
-            ? "plan approved — implementation dispatched to a fresh worktree session"
-            : "plan approved — implementation dispatched to a fresh session",
+            ? `plan approved — ${dispatchKind} dispatched to a fresh worktree session`
+            : `plan approved — ${dispatchKind} dispatched to a fresh session`,
         "info",
       ),
     );

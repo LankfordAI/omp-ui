@@ -31,6 +31,7 @@ import {
   type PlanExecutionOptions,
 } from "../../lib/plan-concerns";
 import { armPlanGoal } from "./plan-goal-dispatch";
+import { startPlanSwarm } from "./plan-swarm-dispatch";
 import {
   STALL_CONTINUE_LEAD,
   STALL_CONTINUE_REPETITION_LEAD,
@@ -510,10 +511,11 @@ export function createPlanExecutionSlice(
       // Only work that cannot run under the drafting turn waits for it:
       // advisor relaunch and between-turn compaction. A plain follow-up must
       // still dispatch synchronously in the verdict frame (issue #165).
-      if (advisorChanged || context === "compacted") {
+      if (advisorChanged || context === "compacted" || options?.swarm === true) {
         await m.pollUntil(tabId, (t) => (t?.status ?? "ready") !== "running");
       }
       if (
+        options?.swarmUseRoleModel !== true &&
         (stagedModel != null || stagedThinkingLevel != null) &&
         !(await m.applyStagedParams(tabId, {
           model: stagedModel,
@@ -560,6 +562,17 @@ export function createPlanExecutionSlice(
         (rec?.bridgeAvailability?.plan !== false && rec?.agentMode === "plan");
       if (needsBuild) {
         await ensureBuildMode(tabId);
+      }
+      if (options?.swarm === true && planImplementationSource !== undefined) {
+        if (get().exited[tabId] !== undefined) return;
+        const kickoffContext = composeImplementationPrompt({
+          lead: "The plan review is complete — decompose and implement the approved plan using this swarm. It is set as this session's reference.",
+          plan: null,
+          concerns,
+          options: { ...options, orchestrate: false, workflowz: false },
+        });
+        await startPlanSwarm(get, m, tabId, planImplementationSource, kickoffContext, options);
+        return;
       }
       const sending = get().sendPrompt(tabId, message, relaunched ? "prompt" : "follow_up");
       void sending.then(async (accepted) => {

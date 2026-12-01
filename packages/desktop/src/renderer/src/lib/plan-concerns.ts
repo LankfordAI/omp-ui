@@ -67,6 +67,15 @@ export interface PlanExecutionOptions {
   workflowz?: boolean;
   /** Arm omp goal mode on the executing session after the implementation prompt. */
   goal?: boolean;
+  /** Start the implementation session as a swarm coordinator instead of sending a plain prompt. */
+  swarm?: boolean;
+  /**
+   * When true (swarm armed, user did not override model/thinking in the modal,
+   * and a coordinator role default is configured), skip applyStagedParams
+   * model/thinking writes so SwarmManager.start() applies the configured
+   * coordinator role default cleanly.
+   */
+  swarmUseRoleModel?: boolean;
   /** Staged main model; applied to the receiving session when it differs. */
   model?: ModelInfo | null;
   /** Staged main thinking level; applied when it differs. */
@@ -123,6 +132,25 @@ export function planGoalObjective(
     `Execute the approved plan: "${source.planTitle}" ` +
     `(plan file: ${source.planFilePath}). Complete every item.`
   );
+}
+
+/**
+ * Compact Markdown brief posted as board #1 when a plan is dispatched as a
+ * swarm. Full plan text rides in `kickoffContext`, never in `posts.jsonl`.
+ */
+export function planSwarmBrief(
+  source: Pick<PlanImplementationSource, "planTitle" | "planFilePath">,
+  destination?: PlanExecutionDestination,
+): string {
+  const firstLine = `Execute the approved plan: "${source.planTitle}" (plan file: ${source.planFilePath}).`;
+  if (destination === undefined) return firstLine;
+  if (destination.kind === "worktree") {
+    return `${firstLine}\nTarget checkout: worktree branch \`${destination.branch}\` (worker worktrees cut from this branch; verifier reuses this checkout).`;
+  }
+  if (destination.branch !== null) {
+    return `${firstLine}\nTarget checkout: project checkout on branch \`${destination.branch}\`.`;
+  }
+  return firstLine;
 }
 
 export interface ImplementationPromptParts {

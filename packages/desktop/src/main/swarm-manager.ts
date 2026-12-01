@@ -488,7 +488,7 @@ export class SwarmManager implements FrameObserver {
       const roleModels = this.deps.getRoleModels?.(record.projectCwd);
       let coordModel = record.model;
       let coordThinking = record.thinkingLevel;
-      if (roleModels?.coordinator) {
+      if (opts.preserveSessionModel !== true && roleModels?.coordinator) {
         const configured = roleModels.coordinator;
         const choice = await this.deps.resolveModelChoice(
           configured.selector,
@@ -515,7 +515,9 @@ export class SwarmManager implements FrameObserver {
       const now = this.now();
     const swarmId = `sw-${randomUUID().slice(0, 12)}`;
     const coordinatorMemberId = `m-${randomUUID().slice(0, 12)}`;
-    const title = deriveSwarmTitle(task);
+    const titleSource =
+      typeof opts.title === "string" && opts.title.trim().length > 0 ? opts.title : task;
+    const title = deriveSwarmTitle(titleSource);
     const coordinator: SwarmMember = {
       memberId: coordinatorMemberId,
       handle: "coordinator",
@@ -649,10 +651,14 @@ export class SwarmManager implements FrameObserver {
     this.deps.broadcast();
 
     // Deliver coordinator kickoff prompt
+    const kickoffContext =
+      typeof opts.kickoffContext === "string" && opts.kickoffContext.trim().length > 0
+        ? opts.kickoffContext
+        : null;
     this.deps.sendRpc(tabId, {
       id: `omp-ui-swarm-kickoff-${swarmId}`,
       type: "prompt",
-      message: formatSwarmCoordinatorKickoff(swarmId, title, task, roleModels),
+      message: formatSwarmCoordinatorKickoff(swarmId, title, task, roleModels, kickoffContext),
     });
 
       return detail.summary;

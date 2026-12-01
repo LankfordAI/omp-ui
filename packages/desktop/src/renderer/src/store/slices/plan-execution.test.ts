@@ -26,6 +26,14 @@ import { planReviewGateKey } from "./live-switch";
 // #312 follow-up); an HTML gate settles only through it.
 const answerPlanReview = vi.fn(async (): Promise<PlanAnswerResult> => ({ status: "accepted" }));
 Object.assign(h.mockBackend, { answerPlanReview });
+const startSwarmMock = vi.fn();
+const getSwarmMock = vi.fn(async () => null);
+const listSwarmPostsMock = vi.fn(async () => ({ posts: [], hasMore: false, headSeq: 0 }));
+Object.assign(h.mockBackend, {
+  startSwarm: startSwarmMock,
+  getSwarm: getSwarmMock,
+  listSwarmPosts: listSwarmPostsMock,
+});
 /** A gated HTML proposal carries the artifact's SHA-256 (64 lowercase hex). */
 const SOURCE_HASH = "1f3c".repeat(16);
 
@@ -1378,5 +1386,229 @@ describe("transcript HTML adoption", () => {
     expect(await load).toBeNull();
     const { resetTabRuntimesForTests: resetFreshRuntimes } = await import("./shared");
     resetFreshRuntimes();
+  });
+});
+
+describe("Run as swarm dispatches plans through SwarmManager.start", () => {
+  const summaryStub = {
+    swarmId: "sw-plan-1",
+    title: "Fix login",
+    coordinatorTabId: h.TAB,
+    status: "active" as const,
+    memberCount: 1,
+    activeCount: 1,
+    waitingCount: 0,
+    pausedCount: 0,
+    retiredCount: 0,
+    postCount: 1,
+    totalWakes: 0,
+    totalSpendUsd: 0,
+    spendCapUsd: null,
+    pendingApprovalCount: 0,
+    createdAtMs: 1,
+    closedAtMs: null,
+  };
+
+  const openGate = (id: string, planText = "# Plan\n\nStep 1"): void => {
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "extension_ui_request",
+      id,
+      method: "select",
+      title:
+        "omp-ui:plan-review:" +
+        JSON.stringify({ title: "Fix login", planFilePath: "local://fix-plan.md" }),
+    });
+    h.useStore.setState((s) => ({
+      rpc: {
+        ...s.rpc,
+        [h.TAB]: { ...s.rpc[h.TAB]!, planText },
+      },
+    }));
+  };
+
+  beforeEach(() => {
+    startSwarmMock.mockReset();
+    startSwarmMock.mockResolvedValue(summaryStub);
+    getSwarmMock.mockReset();
+    getSwarmMock.mockResolvedValue(null);
+    listSwarmPostsMock.mockReset();
+    listSwarmPostsMock.mockResolvedValue({ posts: [], hasMore: false, headSeq: 0 });
+    const state = h.stateWithRecord("s1");
+    h.backendState = state;
+    h.useStore.setState({
+      state,
+      tabs: [tabInfo({ tabId: h.TAB, mode: "rpc-ui", projectCwd: "/project" })],
+      activeTabId: h.TAB,
+      rpc: { [h.TAB]: rpcTabState({ status: "ready" }) },
+      handedOffFor: {},
+      observedPlanHandoffs: {},
+    });
+    h.sent.length = 0;
+  });
+
+  it("same-session swarm waits for turn idle, exits Plan mode, calls startSwarm, and sends no prompt or goal", async () => {
+    const base = h.stateWithRecord("s1");
+    const group = base.projects[0]!;
+    const planState: BackendState = {
+      ...base,
+      projects: [{ ...group, sessions: [{ ...group.sessions[0]!, agentMode: "plan" }] }],
+    };
+    h.backendState = planState;
+    h.useStore.setState({
+      state: planState,
+      rpc: {
+        [h.TAB]: rpcTabState({
+          status: "running",
+          plan: { enabled: true, planFilePath: "local://fix-plan.md", planAbsPath: "/p/fix.md", approved: false },
+        }),
+      },
+    });
+    openGate("sw-same");
+    h.useStore.getState().executePlan(h.TAB, "existing", {
+      swarm: true,
+      ultrathink: true,
+      orchestrate: true,
+      workflowz: true,
+      destination: { kind: "project-checkout", branch: "main" },
+    });
+    await h.flushMicrotasks();
+    // Still waiting for drafting turn to finish.
+    expect(startSwarmMock).not.toHaveBeenCalled();
+
+    // Drafting turn finishes while still in Plan mode — must still wait for Build mode.
+    h.useStore.setState((s) => ({
+      rpc: {
+        ...s.rpc,
+        [h.TAB]: {
+          ...s.rpc[h.TAB]!,
+          status: "ready",
+        },
+      },
+    }));
+    await h.flushMicrotasks();
+    expect(startSwarmMock).not.toHaveBeenCalled();
+
+    // Plan mode exits — now startSwarm fires.
+    h.useStore.setState((s) => ({
+      rpc: {
+        ...s.rpc,
+        [h.TAB]: {
+          ...s.rpc[h.TAB]!,
+          plan: { enabled: false, planFilePath: null, planAbsPath: null, approved: true },
+        },
+      },
+    }));
+    await h.flushMicrotasks();
+    await h.flushMicrotasks();
+
+    expect(startSwarmMock).toHaveBeenCalledTimes(1);
+    const [tabId, brief, opts] = startSwarmMock.mock.calls[0]!;
+    expect(tabId).toBe(h.TAB);
+    expect(brief).toBe(
+      'Execute the approved plan: "Fix login" (plan file: local://fix-plan.md).\n' +
+        "Target checkout: project checkout on branch `main`.",
+    );
+    expect(opts).toMatchObject({
+      title: "Fix login",
+      preserveSessionModel: true,
+    });
+    expect(opts.kickoffContext).toContain("ultrathink\n\nThe plan review is complete");
+    expect(opts.kickoffContext).not.toContain("orchestrate\n\n");
+    expect(opts.kickoffContext).not.toContain("workflowz\n\n");
+    expect(h.sent.some((s) => s.cmd.type === "prompt" || s.cmd.type === "follow_up")).toBe(false);
+    expect(h.sent.some((s) => s.cmd.type === "goal")).toBe(false);
+  });
+
+  it("same-session swarm skips applyStagedParams when swarmUseRoleModel is true", async () => {
+    openGate("sw-role-same");
+    h.useStore.getState().executePlan(h.TAB, "existing", {
+      swarm: true,
+      swarmUseRoleModel: true,
+      model: { id: "m1", name: "M1", provider: "p" },
+      thinkingLevel: "high",
+    });
+    await h.flushMicrotasks();
+    await h.flushMicrotasks();
+
+    expect(h.sent.some((s) => s.cmd.type === "set_model" || s.cmd.type === "set_thinking_level")).toBe(false);
+    expect(startSwarmMock).toHaveBeenCalledWith(
+      h.TAB,
+      'Execute the approved plan: "Fix login" (plan file: local://fix-plan.md).',
+      expect.objectContaining({
+        title: "Fix login",
+        preserveSessionModel: false,
+      }),
+    );
+  });
+
+  it("worktree swarm spawns session, embeds plan in kickoffContext, and completes handoff only when startSwarm succeeds", async () => {
+    h.mockBackend.spawnSession.mockResolvedValueOnce({ tabId: "swarm-wt-tab" });
+    openGate("sw-wt", "# Auth Plan\n\nImplement OAuth flow.");
+    h.useStore.getState().executePlan(h.TAB, "worktree", {
+      swarm: true,
+      swarmUseRoleModel: true,
+      ultrathink: true,
+      model: { id: "m1", name: "M1", provider: "p" },
+      destination: { kind: "worktree", branch: "feat/oauth" },
+      worktree: { branch: "feat/oauth", baseRef: "main", baseBranch: null },
+    });
+    await h.flushMicrotasks();
+    h.useStore.setState((s) => ({
+      rpc: { ...s.rpc, "swarm-wt-tab": rpcTabState({ status: "ready" }) },
+    }));
+    await h.flushMicrotasks();
+    await h.flushMicrotasks();
+
+    expect(h.mockBackend.spawnSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        worktree: { mint: { branch: "feat/oauth", baseRef: "main", baseBranch: null } },
+      }),
+    );
+    expect(
+      h.sent.some((s) => s.tabId === "swarm-wt-tab" && (s.cmd.type === "set_model" || s.cmd.type === "prompt")),
+    ).toBe(false);
+    expect(startSwarmMock).toHaveBeenCalledTimes(1);
+    const [tabId, brief, opts] = startSwarmMock.mock.calls[0]!;
+    expect(tabId).toBe("swarm-wt-tab");
+    expect(brief).toBe(
+      'Execute the approved plan: "Fix login" (plan file: local://fix-plan.md).\n' +
+        "Target checkout: worktree branch `feat/oauth` (worker worktrees cut from this branch; verifier reuses this checkout).",
+    );
+    expect(opts).toMatchObject({
+      title: "Fix login",
+      preserveSessionModel: false,
+    });
+    expect(opts.kickoffContext).toContain("ultrathink\n\nA plan was approved for this project.");
+    expect(opts.kickoffContext).toContain("Implement OAuth flow.");
+    expect(h.useStore.getState().handedOffFor[h.TAB]).toBe("swarm-wt-tab");
+    expect(h.mockBackend.hibernatePlanSource).toHaveBeenCalledWith(h.TAB, "swarm-wt-tab");
+    const srcNotices = h.useStore
+      .getState()
+      .rpc[h.TAB]!.items.filter((i) => i.kind === "notice" && i.level === "info");
+    expect(srcNotices.at(-1)).toMatchObject({
+      text: "plan approved — swarm dispatched to a fresh worktree session",
+    });
+  });
+
+  it("fresh swarm leaves planning session intact and posts warn notice when startSwarm fails", async () => {
+    h.mockBackend.spawnSession.mockResolvedValueOnce({ tabId: "swarm-fail-tab" });
+    startSwarmMock.mockRejectedValueOnce(new Error("swarm disabled on host"));
+    openGate("sw-fail", "# Plan\n\nDetails");
+    h.useStore.getState().executePlan(h.TAB, "fresh", { swarm: true });
+    await h.flushMicrotasks();
+    h.useStore.setState((s) => ({
+      rpc: { ...s.rpc, "swarm-fail-tab": rpcTabState({ status: "ready" }) },
+    }));
+    await h.flushMicrotasks();
+    await h.flushMicrotasks();
+
+    expect(h.useStore.getState().handedOffFor[h.TAB]).toBeUndefined();
+    expect(h.mockBackend.hibernatePlanSource).not.toHaveBeenCalled();
+    const warn = h.useStore
+      .getState()
+      .rpc["swarm-fail-tab"]!.items.filter((i) => i.kind === "notice" && i.level === "warn");
+    expect(warn.at(-1)).toMatchObject({
+      text: expect.stringContaining("plan approved, but swarm could not start"),
+    });
   });
 });
