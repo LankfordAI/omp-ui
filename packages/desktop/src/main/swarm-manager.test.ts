@@ -1471,4 +1471,416 @@ describe("SwarmManager", () => {
       { tabId: "tab-coord", model: "anthropic/claude-opus-5", thinkingLevel: "high" },
     ]);
   });
+
+  it("logs Thinking and Standing by on agent_start/agent_end with activity event revision matching meta revision", async () => {
+    const h = createHarness();
+    const summary = await h.mgr.start("tab-coord", "Ship stage");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "add-1",
+      toolCallId: "tc-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "parser", role: "worker", brief: "Parse AST" },
+    });
+    const parser = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "parser")!;
+
+    h.events.length = 0;
+    h.advanceNow(500);
+    h.mgr.onFrame(parser.tabId, { type: "agent_start" });
+    const revAfterStart = h.mgr.getDetailByTab("tab-coord")!.meta.revision;
+    const startAct = h.events.find(
+      (e) => e.kind === "activity" && e.activity?.memberId === parser.memberId && e.activity.label === "Thinking",
+    );
+    expect(startAct).toBeDefined();
+    expect(startAct!.revision).toBe(revAfterStart);
+
+    h.events.length = 0;
+    h.advanceNow(500);
+    h.mgr.onFrame(parser.tabId, { type: "agent_end" });
+    const revAfterEnd = h.mgr.getDetailByTab("tab-coord")!.meta.revision;
+    const endAct = h.events.find(
+      (e) => e.kind === "activity" && e.activity?.memberId === parser.memberId && e.activity.label === "Standing by",
+    );
+    expect(endAct).toBeDefined();
+    expect(endAct!.revision).toBe(revAfterEnd);
+
+    const entries = h.mgr
+      .listActivityByTab("tab-coord", summary.swarmId, 0, 500)
+      .filter((e) => e.memberId === parser.memberId);
+    expect(entries.map((e) => e.label)).toEqual(["Booting", "Thinking", "Standing by"]);
+  });
+
+  it("logs immediate tool label after agent_start, throttles bursts to trailing label, suppresses A-B-A, and re-arms after firing", async () => {
+    vi.useFakeTimers();
+    const h = createHarness();
+    const summary = await h.mgr.start("tab-coord", "Throttle test");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "add-1",
+      toolCallId: "tc-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker", role: "worker", brief: "Work" },
+    });
+    const worker = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker")!;
+    h.mgr.onFrame(worker.tabId, { type: "agent_start" });
+
+    // Immediate label A right after agent_start (not throttled by state change)
+    h.mgr.onFrame(worker.tabId, { type: "tool_execution_start", toolName: "read", intent: "Label A" });
+    const workerLabels = () =>
+      h.mgr
+        .listActivityByTab("tab-coord", summary.swarmId, 0, 500)
+        .filter((e) => e.memberId === worker.memberId)
+        .map((e) => e.label);
+    expect(workerLabels()).toEqual(["Booting", "Thinking", "Label A"]);
+
+    // Burst B then C within 2s -> logs only C when timer fires
+    h.advanceNow(500);
+    h.mgr.onFrame(worker.tabId, { type: "tool_execution_start", toolName: "read", intent: "Label B" });
+    h.advanceNow(400);
+    h.mgr.onFrame(worker.tabId, { type: "tool_execution_start", toolName: "read", intent: "Label C" });
+    expect(workerLabels()).toEqual(["Booting", "Thinking", "Label A"]);
+
+    h.advanceNow(1_200);
+    await vi.advanceTimersByTimeAsync(1_600);
+    expect(workerLabels()).toEqual(["Booting", "Thinking", "Label A", "Label C"]);
+
+    // Burst C -> D -> C within 2s (C already logged) -> cancels pending, logs nothing further
+    h.advanceNow(200);
+    h.mgr.onFrame(worker.tabId, { type: "tool_execution_start", toolName: "read", intent: "Label D" });
+    h.advanceNow(200);
+    h.mgr.onFrame(worker.tabId, { type: "tool_execution_start", toolName: "read", intent: "Label C" });
+    h.advanceNow(2_500);
+    await vi.advanceTimersByTimeAsync(2_500);
+    expect(workerLabels()).toEqual(["Booting", "Thinking", "Label A", "Label C"]);
+
+    // After throttle window, E logs immediately and a subsequent burst F arms a fresh timer
+    h.mgr.onFrame(worker.tabId, { type: "tool_execution_start", toolName: "read", intent: "Label E" });
+    expect(workerLabels()).toEqual(["Booting", "Thinking", "Label A", "Label C", "Label E"]);
+    h.advanceNow(300);
+    h.mgr.onFrame(worker.tabId, { type: "tool_execution_start", toolName: "read", intent: "Label F" });
+    expect(workerLabels()).toEqual(["Booting", "Thinking", "Label A", "Label C", "Label E"]);
+    h.advanceNow(1_800);
+    await vi.advanceTimersByTimeAsync(1_800);
+    expect(workerLabels()).toEqual(["Booting", "Thinking", "Label A", "Label C", "Label E", "Label F"]);
+  });
+
+  it("tracks awaitingHuman across pending/cleared edges, listSummaries reconciliation, and onExit", async () => {
+    const h = createHarness();
+    const summary = await h.mgr.start("tab-coord", "Approval tracking");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "add-1",
+      toolCallId: "tc-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker", role: "worker", brief: "Work" },
+    });
+    const worker = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker")!;
+    h.mgr.onFrame(worker.tabId, { type: "agent_start" });
+
+    // Pending edge
+    h.awaitingHumanTabs.add(worker.tabId);
+    h.mgr.onHumanAnswerPending(worker.tabId);
+    // Cleared edge
+    h.awaitingHumanTabs.delete(worker.tabId);
+    h.mgr.onHumanAnswerCleared(worker.tabId);
+
+    // Reconciled via listSummaries without explicit edge call
+    h.awaitingHumanTabs.add(worker.tabId);
+    h.mgr.listSummaries();
+
+    // Exited while blocked -> no longer live -> ends Waiting on you
+    h.liveTabs.delete(worker.tabId);
+    h.mgr.onExit(worker.tabId);
+
+    const entries = h.mgr
+      .listActivityByTab("tab-coord", summary.swarmId, 0, 500)
+      .filter((e) => e.memberId === worker.memberId);
+    expect(entries.map((e) => ({ label: e.label, awaitingHuman: e.awaitingHuman }))).toEqual([
+      { label: "Booting", awaitingHuman: false },
+      { label: "Thinking", awaitingHuman: false },
+      { label: "Waiting on you", awaitingHuman: true },
+      { label: "Thinking", awaitingHuman: false },
+      { label: "Waiting on you", awaitingHuman: true },
+      { label: "Thinking", awaitingHuman: false },
+      { label: "Standing by", awaitingHuman: false },
+    ]);
+  });
+
+  it("logs coordinator start entry, enforces closed fence, persists across reload, and guards mismatched swarmId", async () => {
+    const h = createHarness();
+    const summary = await h.mgr.start("tab-coord", "Persist activity");
+    const initial = h.mgr.listActivityByTab("tab-coord", summary.swarmId, 0, 500);
+    expect(initial).toHaveLength(1);
+    expect(initial[0]!.label).toBe("Thinking");
+
+    await h.mgr.stopFromUi("tab-coord");
+    const countAfterClose = h.mgr.listActivityByTab("tab-coord", summary.swarmId, 0, 500).length;
+
+    // Post-close coordinator frames must not append
+    h.mgr.onFrame("tab-coord", { type: "agent_start" });
+    h.mgr.onFrame("tab-coord", { type: "tool_execution_start", toolName: "bash", intent: "After close" });
+    expect(h.mgr.listActivityByTab("tab-coord", summary.swarmId, 0, 500)).toHaveLength(countAfterClose);
+
+    // Mismatched swarmId returns empty
+    expect(h.mgr.listActivityByTab("tab-coord", "sw-other", 0, 500)).toEqual([]);
+
+    // Second manager hydrating from disk returns persisted entries and appends nothing for closed swarm
+    const mgr2 = new SwarmManager({
+      registryFile: h.registryFile,
+      isEnabled: () => true,
+      getSessions: () => [...h.sessions.values()],
+      getSession: (id) => h.sessions.get(id),
+      updateSession: () => {},
+      isLive: (id) => h.liveTabs.has(id),
+      isTurnRunning: () => false,
+      isTurnAwaitingAsyncWork: () => false,
+      awaitingHumanAnswer: () => false,
+      isViewed: () => false,
+      activeModeConflict: () => null,
+      setCoordinatorHostTools: async () => true,
+      sendRpc: () => {},
+      spawnWorker: async () => ({ tabId: "unused" }),
+      resumeWorker: async () => {},
+      parkWorker: async () => true,
+      settleMember: async () => true,
+      abortMember: () => {},
+      setSessionModel: async () => {},
+      resolveModelChoice: async (m, l) => ({ ok: true, model: m, thinkingLevel: l }),
+      checkCheckoutDirty: async () => false,
+      getHeadRef: async () => ({ baseRef: "HEAD", baseBranch: "main" }),
+      landedFinishWorktree: async () => ({ ok: true, destination: "main" }),
+      broadcast: () => {},
+      emitEvent: () => {},
+    });
+    managers.push(mgr2);
+    mgr2.loadFromDisk();
+    const reloaded = mgr2.listActivityByTab("tab-coord", summary.swarmId, 0, 500);
+    expect(reloaded).toHaveLength(countAfterClose);
+    expect(mgr2.listActivityByTab("tab-coord", "sw-wrong", 0, 500)).toEqual([]);
+  });
+
+  it("normalizes a multi-line overlong pause reason into one bounded activity line that reloads cleanly", async () => {
+    const h = createHarness();
+    const summary = await h.mgr.start("tab-coord", "Pause label test");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "add-1",
+      toolCallId: "tc-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker", role: "worker", brief: "Work" },
+    });
+    const worker = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker")!;
+    const rawPause = `Line one\nLine two\n${"x".repeat(150)}`;
+    // Mutate member pause via internal runtime state via a usage limit, then test reload with multiline pauseReason
+    const metaPath = path.join(path.dirname(h.registryFile), "swarms", summary.swarmId, "meta.json");
+    const diskMeta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+    const diskWorker = diskMeta.members.find((m: { memberId: string }) => m.memberId === worker.memberId);
+    diskWorker.state = "paused";
+    diskWorker.pauseReason = rawPause;
+    fs.writeFileSync(metaPath, JSON.stringify(diskMeta, null, 2), "utf8");
+
+    const mgr2 = new SwarmManager({
+      registryFile: h.registryFile,
+      isEnabled: () => true,
+      getSessions: () => [...h.sessions.values()],
+      getSession: (id) => h.sessions.get(id),
+      updateSession: () => {},
+      isLive: (id) => h.liveTabs.has(id),
+      isTurnRunning: () => false,
+      isTurnAwaitingAsyncWork: () => false,
+      awaitingHumanAnswer: () => false,
+      isViewed: () => false,
+      activeModeConflict: () => null,
+      setCoordinatorHostTools: async () => true,
+      sendRpc: () => {},
+      spawnWorker: async () => ({ tabId: "unused" }),
+      resumeWorker: async () => {},
+      parkWorker: async () => true,
+      settleMember: async () => true,
+      abortMember: () => {},
+      setSessionModel: async () => {},
+      resolveModelChoice: async (m, l) => ({ ok: true, model: m, thinkingLevel: l }),
+      checkCheckoutDirty: async () => false,
+      getHeadRef: async () => ({ baseRef: "HEAD", baseBranch: "main" }),
+      landedFinishWorktree: async () => ({ ok: true, destination: "main" }),
+      broadcast: () => {},
+      emitEvent: () => {},
+    });
+    managers.push(mgr2);
+    mgr2.loadFromDisk();
+
+    const entries = mgr2
+      .listActivityByTab("tab-coord", summary.swarmId, 0, 500)
+      .filter((e) => e.memberId === worker.memberId && e.state === "paused");
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.label).not.toContain("\n");
+    expect(entries[0]!.label.length).toBeLessThanOrEqual(120);
+    expect(entries[0]!.label.endsWith("…")).toBe(true);
+  });
+
+  it("messageMemberFromUi posts user-steer, chooses steer vs prompt, resumes parked, and unpauses paused members", async () => {
+    const h = createHarness();
+    await h.mgr.start("tab-coord", "Direct message test");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "add-1",
+      toolCallId: "tc-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker", role: "worker", brief: "Work" },
+    });
+    const worker = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker")!;
+
+    // Live + running turn -> steer command
+    h.runningTabs.add(worker.tabId);
+    h.sentRpc.length = 0;
+    await h.mgr.messageMemberFromUi("tab-coord", worker.memberId, "Check nulls");
+    expect(h.sentRpc).toHaveLength(1);
+    expect(h.sentRpc[0]!.cmd.type).toBe("steer");
+    const latest1 = h.mgr.listPostsByTab("tab-coord", 0, 10).posts.at(-1)!;
+    expect(latest1).toMatchObject({ kind: "user-steer", to: ["worker"], body: "Check nulls" });
+
+    // Live + idle -> prompt command
+    h.runningTabs.delete(worker.tabId);
+    h.sentRpc.length = 0;
+    await h.mgr.messageMemberFromUi("tab-coord", worker.memberId, "Start next step");
+    expect(h.sentRpc).toHaveLength(1);
+    expect(h.sentRpc[0]!.cmd.type).toBe("prompt");
+
+    // Non-live + paused -> unpauses and resumes
+    h.mgr.onFrame(worker.tabId, {
+      type: "message_end",
+      message: { role: "assistant", stopReason: "error", errorId: OMP_ERROR_FLAG_USAGE_LIMIT },
+    });
+    h.mgr.onFrame(worker.tabId, { type: "agent_end" });
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker")!.state).toBe("paused");
+    h.liveTabs.delete(worker.tabId);
+    h.resumed.length = 0;
+    await h.mgr.messageMemberFromUi("tab-coord", worker.memberId, "Try again");
+    expect(h.resumed).toHaveLength(1);
+    expect(h.resumed[0]!.tabId).toBe(worker.tabId);
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker")!.state).toBe("waiting");
+  });
+
+  it("steerFromUi supports group, all, direct paused member unpause, empty/retired rejection, and disabled gate", async () => {
+    const h = createHarness();
+    await h.mgr.start("tab-coord", "Group steer test");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "add-1",
+      toolCallId: "tc-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "fix-a", role: "worker", group: "fix", brief: "Fix A" },
+    });
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "add-2",
+      toolCallId: "tc-2",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "fix-b", role: "worker", group: "fix", brief: "Fix B" },
+    });
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "add-3",
+      toolCallId: "tc-3",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "fix-paused", role: "worker", group: "fix", brief: "Fix P" },
+    });
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "add-4",
+      toolCallId: "tc-4",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "old-one", role: "worker", group: "retired-grp", brief: "Old" },
+    });
+
+    const members = h.mgr.getDetailByTab("tab-coord")!.meta.members;
+    const fixA = members.find((m) => m.handle === "fix-a")!;
+    const fixB = members.find((m) => m.handle === "fix-b")!;
+    const fixP = members.find((m) => m.handle === "fix-paused")!;
+    const oldOne = members.find((m) => m.handle === "old-one")!;
+
+    // Pause fix-paused, park fix-b, retire old-one
+    h.mgr.onFrame(fixP.tabId, {
+      type: "message_end",
+      message: { role: "assistant", stopReason: "error", errorId: OMP_ERROR_FLAG_USAGE_LIMIT },
+    });
+    h.mgr.onFrame(fixP.tabId, { type: "agent_end" });
+    h.liveTabs.delete(fixB.tabId);
+    await h.mgr.removeMemberFromUi("tab-coord", oldOne.memberId, true);
+
+    // Group steer reaches fix-a (live) and fix-b (parked -> resumed), skips fix-paused
+    h.sentRpc.length = 0;
+    h.resumed.length = 0;
+    await h.mgr.steerFromUi("tab-coord", "group:fix", "Keep error shape");
+    const steerPost = h.mgr.listPostsByTab("tab-coord", 0, 20).posts.at(-1)!;
+    expect(steerPost).toMatchObject({
+      kind: "user-steer",
+      to: ["group:fix"],
+      resolvedMemberIds: [fixA.memberId, fixB.memberId],
+    });
+    expect(h.sentRpc.map((s) => s.tabId)).toEqual([fixA.tabId]);
+    expect(h.resumed.map((r) => r.tabId)).toEqual([fixB.tabId]);
+
+    // Retired-only group rejects
+    await expect(
+      h.mgr.steerFromUi("tab-coord", "group:retired-grp", "Anyone home?"),
+    ).rejects.toThrow(/No eligible recipients/);
+
+    // "all" includes coordinator
+    h.sentRpc.length = 0;
+    await h.mgr.steerFromUi("tab-coord", "all", "Status check");
+    expect(h.sentRpc.some((s) => s.tabId === "tab-coord")).toBe(true);
+
+    // Directly named paused member is unpaused and receives command
+    h.sentRpc.length = 0;
+    await h.mgr.steerFromUi("tab-coord", "fix-paused", "Resume now");
+    expect(h.sentRpc.map((s) => s.tabId)).toEqual([fixP.tabId]);
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "fix-paused")!.state).toBe("waiting");
+
+    // Disabled gate rejects
+    h.setEnabled(false);
+    await expect(h.mgr.steerFromUi("tab-coord", "all", "Nope")).rejects.toThrow(/disabled/i);
+  });
+
+  it("preserves lastReadSeq for a recipient with a queued mention wake and logs a system post on partial resume failure", async () => {
+    vi.useFakeTimers();
+    const h = createHarness({ resumeFailCount: 1 });
+    await h.mgr.start("tab-coord", "Wake & partial failure test");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "add-1",
+      toolCallId: "tc-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "alpha", role: "worker", group: "fix", brief: "Alpha" },
+    });
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "add-2",
+      toolCallId: "tc-2",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "beta", role: "worker", group: "fix", brief: "Beta" },
+    });
+
+    const members = h.mgr.getDetailByTab("tab-coord")!.meta.members;
+    const alpha = members.find((m) => m.handle === "alpha")!;
+    const beta = members.find((m) => m.handle === "beta")!;
+
+    // Queue a mention wake for alpha (400ms debounce not yet flushed)
+    const alphaReadBefore = alpha.lastReadSeq;
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "post-1",
+      toolCallId: "tc-p1",
+      toolName: SWARM_POST_TOOL_NAME,
+      args: { to: ["alpha"], body: "Important unread mention" },
+    });
+
+    // Park beta so its resume will fail once (resumeFailCount: 1)
+    h.liveTabs.delete(beta.tabId);
+    h.sentRpc.length = 0;
+
+    // Group steer must resolve (not reject), deliver to alpha, preserve alpha's lastReadSeq, and append system post naming @beta
+    await h.mgr.steerFromUi("tab-coord", "group:fix", "Group guidance");
+    expect(h.sentRpc.some((s) => s.tabId === alpha.tabId && s.cmd.message === "Group guidance")).toBe(true);
+    const alphaAfterSteer = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "alpha")!;
+    expect(alphaAfterSteer.lastReadSeq).toBe(alphaReadBefore);
+
+    const postsAfter = h.mgr.listPostsByTab("tab-coord", 0, 20).posts;
+    const failNotice = postsAfter.find((p) => p.kind === "system" && p.body.includes("did not reach @beta"));
+    expect(failNotice).toBeDefined();
+
+    // Flushing the queued mention wake still delivers the unread mention to alpha
+    const sentBeforeFlush = h.sentRpc.length;
+    await vi.advanceTimersByTimeAsync(500);
+    const flushedToAlpha = h.sentRpc.slice(sentBeforeFlush).filter((s) => s.tabId === alpha.tabId);
+    expect(flushedToAlpha).toHaveLength(1);
+  });
 });

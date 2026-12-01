@@ -2213,6 +2213,23 @@ _Avoid_: subagent (omp-ui's `task` delegation is the subagent; a worker is
 spawned by the session's own model in vibe mode), background job, screen (the
 screen is the runtime surface a worker lives on)
 
+**Swarm stage**:
+The main-column surface of a swarm coordinator's tab while the swarm gate is
+on. It replaces the transcript and composer with a header, one view (Board or
+Lanes) and a steer bar. The coordinator's transcript stays one switch away.
+_Avoid_: swarm dashboard, mission control, swarm tab
+
+**Swarm activity log**:
+Main's append-only record of each swarm member's state and one-line activity
+label over time, stored as `activity.jsonl` beside `posts.jsonl`.
+_Avoid_: event log, timeline (the Lanes view is the timeline; the log is its
+data)
+
+**Steer**:
+A user message posted to the swarm board as a `user-steer` post and delivered
+to its recipients.
+_Avoid_: broadcast, DM
+
 **Background job**:
 One entry in OMP's async job manager for a *live session*: an async `bash`
 command, a background `task` subagent, an eval agent, or other work that runs

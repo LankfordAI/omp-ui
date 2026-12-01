@@ -25,6 +25,7 @@ import type { SpendTotals } from "./session-spend";
 import type {
   ResolvedSwarmRoleModel,
   SessionSwarmMembership,
+  SwarmActivityEntry,
   SwarmDetail,
   SwarmEvent,
   SwarmMember,
@@ -45,6 +46,7 @@ import type {
 export type {
   ResolvedSwarmRoleModel,
   SessionSwarmMembership,
+  SwarmActivityEntry,
   SwarmDetail,
   SwarmEvent,
   SwarmMember,

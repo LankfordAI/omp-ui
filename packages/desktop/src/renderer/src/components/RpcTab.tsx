@@ -39,6 +39,8 @@ import { DiffPaneSplit } from "./diff-pane/DiffPaneSplit";
 import { EditorPane } from "./editor-pane/EditorPane";
 import { EditorPaneSplit } from "./editor-pane/EditorPaneSplit";
 import { useDesktopPanelWidths } from "./split-slot";
+import { SwarmStage } from "./swarm/SwarmStage";
+import { SwarmStageHeader } from "./swarm/SwarmStageHeader";
 
 const NO_ITEMS: never[] = [];
 
@@ -232,7 +234,6 @@ const BOOT_STALL_MS = 60_000;
  * re-render stops here. The tab's own store selectors still drive it.
  */
 export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; active: boolean }) {
-  useLiveTalkHotkey(tabId, active);
   // Phase 1: `active` is exactly "this tab's DOM is visible" (App's `shown`
   // folds in !t.hidden, the active-tab test, and every full-pane view).
   // Report before paint so a switch-in flushes held batches in the same frame.
@@ -297,6 +298,43 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
   const editorPane = rpc?.editorPane;
   const editorColumn =
     editorPane?.open === true && (editorPane.fullscreen || !resolved.splitFits) && !compact;
+  const swarmId = useStore((s) => {
+    const owner = findOwner(s.state, tabId);
+    if (owner === undefined || owner.record.swarm?.role !== "coordinator") return null;
+    const enabled =
+      owner.instanceId === null
+        ? s.state?.swarmEnabled === true
+        : s.state?.remoteInstances.find((i) => i.id === owner.instanceId)?.swarmEnabled === true;
+    return enabled ? owner.record.swarm.swarmId : null;
+  });
+  const swarmClosed = useStore((s) => {
+    if (swarmId === null) return false;
+    const summary =
+      s.state?.swarms.find((sw) => sw.swarmId === swarmId) ??
+      s.state?.remoteInstances
+        .flatMap((i) => i.swarms ?? [])
+        .find((sw) => sw.swarmId === swarmId);
+    return summary?.status === "closed";
+  });
+  const swarmClosedRef = useRef(swarmClosed);
+  swarmClosedRef.current = swarmClosed;
+  const [swarmSurface, setSwarmSurface] = useState<"stage" | "transcript">(() =>
+    swarmClosed ? "transcript" : "stage",
+  );
+  const surfaceFor = useRef<string | null>(swarmId);
+  useEffect(() => {
+    if (swarmId === surfaceFor.current) return;
+    surfaceFor.current = swarmId;
+    setSwarmSurface(swarmClosedRef.current ? "transcript" : "stage");
+  }, [swarmId]);
+  const columnTaken = paneColumn || deviceColumn || diffColumn || editorColumn;
+  const swarmStage =
+    swarmId !== null &&
+    swarmSurface === "stage" &&
+    viewingSubagent === null &&
+    !columnTaken &&
+    !(planReviewOpen && active);
+  useLiveTalkHotkey(tabId, active && !swarmStage);
   const surface = useStore((s) => s.compactSurface);
   const closeBrowserPane = useStore((s) => s.closeBrowserPane);
   const closeDevicePane = useStore((s) => s.closeDevicePane);
@@ -332,7 +370,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
     (status === "starting" || status === "ready") &&
     preExchange(items);
   // Boot shares the hero geometry on desktop only.
-  const centered = !compact && unprompted && !paneColumn;
+  const centered = !compact && unprompted && !paneColumn && swarmId === null;
   const hero = centered && status === "ready";
   /**
    * The composer floats over the transcript instead of sitting under it
@@ -343,7 +381,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
    * plan-review takeover, whose own actions footer must never be covered.
    */
   const floating =
-    !compact && !centered && viewingSubagent === null && !(planReviewOpen && active);
+    !compact && !centered && viewingSubagent === null && !(planReviewOpen && active) && !swarmStage;
 
 
   const slotRef = useRef<HTMLDivElement | null>(null);
@@ -472,7 +510,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
           subagent view or plan-review dock owns the surface — or the tab has
           exited — it is hidden but the session (query, index, store flag) is
           preserved. */}
-      {searchOpen && viewingSubagent === null && !planReviewOpen && exitCode === undefined && (
+      {searchOpen && viewingSubagent === null && !planReviewOpen && exitCode === undefined && !swarmStage && (
         <FindBar
           query={query}
           onQueryChange={setQuery}
@@ -565,11 +603,25 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
               </>
             ) : (
               <>
+                {swarmId !== null && (
+                  <SwarmStageHeader
+                    tabId={tabId}
+                    surface={swarmSurface}
+                    stageActive={swarmStage}
+                    onSurfaceChange={setSwarmSurface}
+                  />
+                )}
                 {/* Keep a deferred gate mounted while its transcript is shown:
                     PlanReview returns null while deferred, but its staged
                     execution destination survives reopening the same gate. */}
                 {active && rpc?.planReview != null && <PlanReview tabId={tabId} fill dictationActive={dictationActive} />}
-                {(!planReviewOpen || !active) &&
+                {swarmStage ? (
+                  <SwarmStage
+                    tabId={tabId}
+                    active={active}
+                    onShowTranscript={() => setSwarmSurface("transcript")}
+                  />
+                ) : (!planReviewOpen || !active) &&
                   (paneColumn || deviceColumn || diffColumn || editorColumn ? (
                     /* The subagent view above already owns the column, so this
                        is the main transcript slot: the page sits above the
@@ -642,7 +694,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                     {active && <GrantRaiseCard tabId={tabId} />}
                     <ExtensionDialogHost
                       tabId={tabId}
-                      composerVisible={!compact && !(planReviewOpen && active)}
+                      composerVisible={!compact && !(planReviewOpen && active) && !swarmStage}
                     />
                   </div>
                   {/* While the review owns the column, its send-it-back input is
@@ -652,14 +704,18 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                       (issue #277). */}
                   <div
                     ref={slotRef}
-                    className={cn(centered && "pb-2", planReviewOpen && active && "hidden")}
+                    className={cn(
+                      centered && "pb-2",
+                      ((planReviewOpen && active) || swarmStage) && "hidden",
+                    )}
                   >
                     <Composer
                       tabId={tabId}
-                      active={active && !planReviewOpen}
+                      active={active && !planReviewOpen && !swarmStage}
                       onPrompt={() => setPrompted(true)}
                       unprompted={unprompted}
-                      liveVoiceVisible={!(planReviewOpen && active)}
+                      liveVoiceVisible={!(planReviewOpen && active) && !swarmStage}
+                      suspended={swarmStage}
                       onDictationActiveChange={setDictationActive}
                     />
                   </div>

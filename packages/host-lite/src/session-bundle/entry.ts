@@ -1102,6 +1102,10 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     [CH.messageSwarmMember]: () => {
       throw new Error("Experimental /swarm orchestration is only supported on the desktop host (ADR-0103).");
     },
+    [CH.steerSwarm]: () => {
+      throw new Error("Experimental /swarm orchestration is only supported on the desktop host (ADR-0103).");
+    },
+    [CH.listSwarmActivity]: () => [],
     [CH.stopSwarm]: () => {
       throw new Error("Experimental /swarm orchestration is only supported on the desktop host (ADR-0103).");
     },

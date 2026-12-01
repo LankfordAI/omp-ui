@@ -5520,6 +5520,8 @@ describe("Composer /swarm command and @handle steering (ADR-0103)", () => {
           posts: [],
           hasMore: false,
           headSeq: 2,
+          activity: [],
+          activityLoadedSeq: 0,
           loading: false,
           error: null,
           lastRevision: 2,

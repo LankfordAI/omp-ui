@@ -316,6 +316,8 @@ function seedSwarmStore(
         posts,
         hasMore: false,
         headSeq: posts.length,
+        activity: [],
+        activityLoadedSeq: 0,
         loading: false,
         error: null,
         lastRevision: detail.meta.revision,

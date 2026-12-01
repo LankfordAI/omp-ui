@@ -4077,6 +4077,9 @@ export class SessionManager {
     if (before && !now) {
       this.deps.swarm?.()?.onHumanAnswerCleared(tabId);
     }
+    if (!before && now) {
+      this.deps.swarm?.()?.onHumanAnswerPending(tabId);
+    }
     if (this.planGates.pending(tabId) !== gateBefore) return;
     this.watcherHub.broadcastPatch(false);
   }

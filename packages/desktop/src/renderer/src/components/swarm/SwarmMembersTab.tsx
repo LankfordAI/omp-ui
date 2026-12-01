@@ -10,10 +10,10 @@ type ChatCatalogState =
   | { status: "idle" }
   | { status: "loading" }
   | { status: "loaded"; snapshot: ModelCatalogSnapshot };
-const MEMBER_TONE: Record<SwarmMember["state"], Tone> = {
-  booting: "copper",
-  active: "copper",
-  waiting: "signal",
+export const MEMBER_TONE: Record<SwarmMember["state"], Tone> = {
+  booting: "signal",
+  active: "signal",
+  waiting: "neutral",
   paused: "rose",
   retired: "neutral",
 };
@@ -55,7 +55,7 @@ function MemberRow({
   const [busy, setBusy] = useState(false);
 
   const isBusyState = member.state === "active" || member.state === "booting";
-  const tone: Tone = isPendingApproval ? "iris" : MEMBER_TONE[member.state];
+  const tone: Tone = isPendingApproval ? "copper" : MEMBER_TONE[member.state];
   const pulse =
     isPendingApproval || member.state === "active" || member.state === "booting";
 

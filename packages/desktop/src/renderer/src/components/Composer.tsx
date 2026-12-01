@@ -114,6 +114,7 @@ export const Composer = memo(function Composer({
   onPrompt,
   unprompted = false,
   liveVoiceVisible = true,
+  suspended = false,
   onDictationActiveChange,
 }: {
   tabId: string;
@@ -129,6 +130,8 @@ export const Composer = memo(function Composer({
   unprompted?: boolean;
   /** Review owns the live controls while the composer draft stays mounted. */
   liveVoiceVisible?: boolean;
+  /** Hidden behind another column surface (e.g. Swarm stage): suppress voice hotkeys. */
+  suspended?: boolean;
   onDictationActiveChange?: (active: boolean) => void;
 }) {
   const status = useStore((s) => s.rpc[tabId]?.status);
@@ -1495,7 +1498,7 @@ export const Composer = memo(function Composer({
   const focusDraft = useCallback(() => editor.current?.focus({ preventScroll: true }), []);
 
   const voice = useDictation({ insert: insertAtCaret, focus: focusDraft });
-  useDictationHotkey(tabId, voice, liveActive);
+  useDictationHotkey(tabId, voice, liveActive || suspended);
   const dictationActive = voice.phase === "recording" || voice.phase === "requesting";
   useEffect(() => {
     onDictationActiveChange?.(dictationActive);

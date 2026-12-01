@@ -98,6 +98,7 @@ import type {
   WorktreeSyncResult,
   WorktreeSetupState,
   WorkspacePolicy,
+  SwarmActivityEntry,
   SwarmDetail,
   SwarmEvent,
   SwarmMember,
@@ -2585,6 +2586,19 @@ export const BACKEND_CHANNELS = {
   messageSwarmMember: {
     channel: "swarm:messageMember",
     ...request<[tabId: string, memberId: string, text: string], void>([str(), str(), str()]),
+  },
+  steerSwarm: {
+    channel: "swarm:steer",
+    ...request<[tabId: string, to: string, text: string], void>([str(), str(), str()]),
+  },
+  listSwarmActivity: {
+    channel: "swarm:activity",
+    ...request<[tabId: string, swarmId: string, afterSeq: number, limit: number], SwarmActivityEntry[]>([
+      str(),
+      str(),
+      num(),
+      num(),
+    ]),
   },
   stopSwarm: {
     channel: "swarm:stop",

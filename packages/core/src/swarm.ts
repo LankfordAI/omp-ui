@@ -1,4 +1,5 @@
 import type { ApprovalMode, ModelCatalogSnapshot } from "./types";
+import type { RpcFrame } from "./rpc/codec";
 import { isObject } from "./guards";
 import { resolveFleetModelChoice } from "./fleet";
 import { FLEET_WAKE_TEXT_MAX } from "./fleet-wake";
@@ -56,6 +57,9 @@ export const SWARM_LIMITS = {
   warmParkGraceMs: 180_000,  // 3 min warm idle before intent="park"
   defaultReadLimit: 30,
   maxReadLimit: 100,
+  maxActivityEntries: 4000,     // label-only entries stop past this; state changes still append
+  activityLabelMaxChars: 120,
+  activityThrottleMs: 2000,     // minimum gap between label-only entries per member
 } as const;
 
 export const SWARM_HANDLE_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
@@ -121,6 +125,15 @@ export interface SwarmPost {
   kind: SwarmPostKind;
   body: string;
   createdAtMs: number;
+}
+
+export interface SwarmActivityEntry {
+  seq: number;                // 1..N per swarm, assigned by main
+  memberId: string;
+  atMs: number;
+  state: SwarmMemberState;
+  awaitingHuman: boolean;     // member is live and blocked on the user
+  label: string;              // one line, at most activityLabelMaxChars
 }
 
 export interface SwarmMeta {
@@ -193,9 +206,10 @@ export interface SwarmEvent {
   tabId: string;
   swarmId: string;
   revision: number;
-  kind: "meta" | "post";
+  kind: "meta" | "post" | "activity";
   post?: SwarmPost;
   detail?: SwarmDetail;
+  activity?: SwarmActivityEntry;
 }
 
 export type SwarmWakeKind = "mention" | "quiescence" | "quota-pause" | "system";
@@ -765,6 +779,57 @@ export function parseSwarmPost(raw: unknown): SwarmPost | null {
     body: raw.body,
     createdAtMs: raw.createdAtMs,
   };
+}
+
+export function parseSwarmActivityEntry(raw: unknown): SwarmActivityEntry | null {
+  if (!isObject(raw)) return null;
+  if (typeof raw.seq !== "number" || !Number.isInteger(raw.seq) || raw.seq < 1) return null;
+  if (typeof raw.memberId !== "string" || raw.memberId.length === 0) return null;
+  if (typeof raw.atMs !== "number" || !Number.isFinite(raw.atMs)) return null;
+  if (typeof raw.state !== "string" || !Object.hasOwn(VALID_MEMBER_STATES, raw.state)) return null;
+  if (typeof raw.awaitingHuman !== "boolean") return null;
+  if (typeof raw.label !== "string") return null;
+  return {
+    seq: raw.seq,
+    memberId: raw.memberId,
+    atMs: raw.atMs,
+    state: raw.state as SwarmMemberState,
+    awaitingHuman: raw.awaitingHuman,
+    label: raw.label,
+  };
+}
+
+export function normalizeSwarmActivityLabel(text: string): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (clean.length <= SWARM_LIMITS.activityLabelMaxChars) return clean;
+  return `${clean.slice(0, SWARM_LIMITS.activityLabelMaxChars - 1).trimEnd()}…`;
+}
+
+export function swarmStateLabel(state: SwarmMemberState, pauseReason: string | null): string {
+  switch (state) {
+    case "booting":
+      return "Booting";
+    case "active":
+      return "Thinking";
+    case "waiting":
+      return "Standing by";
+    case "paused":
+      return pauseReason && pauseReason.trim().length > 0 ? pauseReason : "Paused";
+    case "retired":
+      return "Retired";
+  }
+}
+
+export function swarmActivityLabel(frame: RpcFrame): string | null {
+  if (frame.type !== "tool_execution_start") return null;
+  if (typeof frame.intent === "string") {
+    const intent = normalizeSwarmActivityLabel(frame.intent);
+    if (intent.length > 0) return intent;
+  }
+  if (typeof frame.toolName === "string" && frame.toolName.trim().length > 0) {
+    return normalizeSwarmActivityLabel(`Running ${frame.toolName}`);
+  }
+  return null;
 }
 
 export function parseSwarmMeta(raw: unknown): SwarmMeta | null {

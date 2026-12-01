@@ -161,6 +161,8 @@ export const TAB_ROUTED_REQUESTS: ReadonlySet<string> = new Set<string>([
   "swarm:setMemberModel",
   "swarm:removeMember",
   "swarm:messageMember",
+  "swarm:steer",
+  "swarm:activity",
   "swarm:stop",
   "swarm:resume",
 ]);

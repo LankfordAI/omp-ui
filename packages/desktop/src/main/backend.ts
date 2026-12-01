@@ -2316,6 +2316,10 @@ export class MainBackend {
           this.swarms.removeMemberFromUi(tabId, memberId, forceKeepWorktree),
         [CH.messageSwarmMember]: (tabId: string, memberId: string, text: string) =>
           this.swarms.messageMemberFromUi(tabId, memberId, text),
+        [CH.steerSwarm]: (tabId: string, to: string, text: string) =>
+          this.swarms.steerFromUi(tabId, to, text),
+        [CH.listSwarmActivity]: (tabId: string, swarmId: string, afterSeq: number, limit: number) =>
+          this.swarms.listActivityByTab(tabId, swarmId, afterSeq, limit),
         [CH.stopSwarm]: (tabId: string) => this.swarms.stopFromUi(tabId),
         [CH.resumeSwarm]: (tabId: string, opts?: SwarmResumeOptions) =>
           this.swarms.resumeFromUi(tabId, opts),
