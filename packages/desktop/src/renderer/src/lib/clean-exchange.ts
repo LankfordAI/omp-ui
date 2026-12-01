@@ -11,8 +11,8 @@ import type { AssistantItem, RenderItem, ToolItem } from "./transcript";
  * Pure exchange partitioning for Clean native transcript mode (issue #1487).
  *
  * Groups visible transcript runs into user-bounded exchanges, separates the
- * final prose reply and always-visible pinned signals (errors, asks, artifacts,
- * out:// replies, plans, commands, shells, advisories, warnings) from
+ * final prose reply and always-visible pinned signals (asks, artifacts,
+ * out:// replies, plans, commands, shells, advisories, error/warn notices) from
  * collapsible intermediate work, and computes full-history step counts,
  * wall-clock durations, and summed exchange receipts so tail-window slicing
  * (ADR-0057) never corrupts summary counts.
@@ -86,6 +86,8 @@ export interface CleanWorkTurn {
   toolRows: readonly TranscriptRowEntry[];
   /** Top-level tool calls in this turn (ToolGroup members counted individually). */
   stepCount: number;
+  /** Top-level tool calls in this turn with status === "error". */
+  errorCount: number;
   /** True when zero tools and zero intermediate prose exist (renders ThinkingPane directly). */
   isThinkingOnly: boolean;
   /** Combined turn duration: positive assistant.durationMs + max tool wallTimeMs, else whichever exists. */
@@ -110,6 +112,8 @@ export interface CleanExchangeWork {
   containedIds: ReadonlySet<string>;
   /** Total top-level tool calls across the full (unwindowed) exchange. */
   toolCount: number;
+  /** Total top-level non-pinned tool calls across the full (unwindowed) exchange with status === "error". */
+  errorCount: number;
   /** True when thinking text exists in the exchange (even if toolCount === 0). */
   hasThinking: boolean;
   /** Earliest timestamp in the exchange (prompt or first work item), for live ticking elapsed time. */
@@ -181,7 +185,6 @@ function isPinnedTool(item: ToolItem, replyWrites: boolean): boolean {
   if (item.name === HTML_ARTIFACT_TOOL_NAME) return true;
   if (item.artifactCapture !== undefined) return true;
   if (isPresentedReplyWrite(item, replyWrites)) return true;
-  if (item.status === "error") return true;
   if (item.name === "ask") return true;
   return false;
 }
@@ -334,6 +337,7 @@ function finalizeTurn({
   if (foldedThinking !== undefined) containedIds.add(foldedThinking.item.id);
 
   let stepCount = 0;
+  let errorCount = 0;
   let maxToolMs = 0;
   let hasRunningTool = false;
   for (const row of toolRows) {
@@ -343,6 +347,7 @@ function finalizeTurn({
       for (const member of row.group) {
         containedIds.add(member.id);
         if (member.status === "running") hasRunningTool = true;
+        if (member.status === "error") errorCount += 1;
         if (
           member.wallTimeMs !== undefined &&
           Number.isFinite(member.wallTimeMs) &&
@@ -356,6 +361,7 @@ function finalizeTurn({
       collectNestedIds(nestedItems.get(row.item.id), containedIds);
       if (row.item.kind === "tool") {
         if (row.item.status === "running") hasRunningTool = true;
+        if (row.item.status === "error") errorCount += 1;
         if (
           row.item.wallTimeMs !== undefined &&
           Number.isFinite(row.item.wallTimeMs) &&
@@ -436,6 +442,7 @@ function finalizeTurn({
     ...(foldedThinking !== undefined ? { foldedThinking } : {}),
     toolRows,
     stepCount,
+    errorCount,
     isThinkingOnly,
     ...(durationMs !== undefined ? { durationMs } : {}),
     isActive,
@@ -445,6 +452,7 @@ function finalizeTurn({
 
 interface FullExchangeMetrics {
   toolCount: number;
+  errorCount: number;
   hasThinking: boolean;
   startedAtMs?: number;
   elapsedMs?: number;
@@ -460,6 +468,7 @@ function computeFullExchangeMetrics(
   isWorking: boolean,
 ): FullExchangeMetrics {
   let toolCount = 0;
+  let errorCount = 0;
   let hasThinking = false;
   let firstTs: number | undefined;
   let lastNonUserTs: number | undefined;
@@ -493,6 +502,7 @@ function computeFullExchangeMetrics(
       if (item.status === "running") activeTool = item;
       if (!nestedChildIds.has(item.id) && !isPinnedTool(item, replyWrites)) {
         toolCount += 1;
+        if (item.status === "error") errorCount += 1;
       }
     } else if (item.kind === "assistant") {
       if (shownThinkingFor(item, narrationEnabled) !== "") {
@@ -557,6 +567,7 @@ function computeFullExchangeMetrics(
 
   return {
     toolCount,
+    errorCount,
     hasThinking,
     ...(firstTs !== undefined ? { startedAtMs: firstTs } : {}),
     ...(elapsedMs !== undefined ? { elapsedMs } : {}),
@@ -791,6 +802,7 @@ export function buildCleanExchanges({
           entries,
           containedIds,
           toolCount: metrics.toolCount,
+          errorCount: metrics.errorCount,
           hasThinking: metrics.hasThinking,
           ...(metrics.startedAtMs !== undefined ? { startedAtMs: metrics.startedAtMs } : {}),
           ...(metrics.elapsedMs !== undefined ? { elapsedMs: metrics.elapsedMs } : {}),
