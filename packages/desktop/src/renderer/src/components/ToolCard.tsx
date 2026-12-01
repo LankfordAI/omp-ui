@@ -11,7 +11,7 @@ import {
 import { arrField, strArrayField, strField } from "../lib/fields";
 import { editErrorKindLabel } from "../lib/edit-rejections";
 import type { ThemedToken } from "shiki/core";
-import type { AdvisorNote, AskFacts, RecordedTaskFile, ToolItem } from "../lib/transcript";
+import type { AdvisorNote, AskFacts, RecordedTaskFile, TaskModelRow, ToolItem } from "../lib/transcript";
 import { cwdText } from "../lib/transcript";
 import { argSummary, pathFromArgs } from "../lib/tool-groups";
 import { isPlanArtifactPath } from "@omp-ui/core/plan";
@@ -411,12 +411,21 @@ export function PathChip({ value }: { value: string }) {
   );
 }
 
+/** The batch label one task index answers to (spawn `name`, else `#N+1`), matching
+ *  the task-file rows' identity so a model chip says which spawn it belongs to. */
+function taskItemLabel(args: unknown, index: number): string {
+  if (index === 0 && strField(args, "taskFile") !== undefined) return "";
+  const entry = arrField(args, "tasks")[index];
+  return strField(entry, "name")?.trim() || `#${index + 1}`;
+}
+
 /**
  * Per-tool argument views. A raw JSON dump is never the primary reading —
  * it stays available behind a disclosure for the shapes we do not know.
  */
-function ToolArgs({ name, args }: { name: string; args: unknown }) {
+function ToolArgs({ name, args, taskModels }: { name: string; args: unknown; taskModels?: TaskModelRow[] }) {
   const kind = glyphFor(name);
+  const models = taskModels ?? [];
   const entries: [string, unknown][] =
     args !== null && typeof args === "object" && !Array.isArray(args) ? Object.entries(args) : [];
   const argsJson = useMemo(() => jsonText(args), [args]);
@@ -460,10 +469,30 @@ function ToolArgs({ name, args }: { name: string; args: unknown }) {
     const subagent =
       strField(args, "agent") ?? strField(args, "name") ?? strField(args, "subagent_type");
     const prompt = strField(args, "task") ?? strField(args, "prompt") ?? strField(args, "message");
-    if (subagent || prompt) {
+    if (subagent || prompt || models.length > 0) {
       return (
         <div className="space-y-1.5">
-          {subagent && <Chip tone="iris" mono>{subagent}</Chip>}
+          {(subagent || models.length > 0) && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {subagent && <Chip tone="iris" mono>{subagent}</Chip>}
+              {/* omp 19.4.1 result-side attribution (issue #1513): the model each
+                  spawn actually ran on, flagged when a retry fallback served it. */}
+              {models.map((row) => (
+                <Chip
+                  key={row.index}
+                  tone={row.fallback ? "copper" : undefined}
+                  mono
+                  title={
+                    row.fallback
+                      ? `Served by a model fallback: ${row.model}`
+                      : `Model this subagent ran on: ${row.model}`
+                  }
+                >
+                  {models.length > 1 ? `${taskItemLabel(args, row.index)} ${row.model}` : row.model}
+                </Chip>
+              ))}
+            </div>
+          )}
           {prompt && (
             <Slab className="max-h-32">
               {linkify(prompt.length > 400 ? `${prompt.slice(0, 400)}…` : prompt)}
@@ -1004,7 +1033,7 @@ export function ToolCard({
       {hasBody && (
         <Collapsible open={open}>
           <div className="space-y-2 border-t border-line-soft px-2.5 py-2">
-          <ToolArgs name={item.name} args={item.args} />
+          <ToolArgs name={item.name} args={item.args} taskModels={item.taskModels} />
 
           {/* `ask` still open: the dialog owns the interaction; say what the
               card is waiting for instead of the form source (issue #1203). */}

@@ -1247,3 +1247,42 @@ describe("toolIntentLabel precedence (issue #1274)", () => {
     act(() => empty.root.unmount());
   });
 });
+
+describe("ToolCard subagent model chips (issue #1513)", () => {
+  it("shows the settled spawn's model with a fallback title", () => {
+    const { el, root } = renderCard(
+      tool({
+        name: "task",
+        args: { agent: "scout", task: "dig" },
+        taskModels: [{ index: 0, model: "litellm/GLM-5.3-Flash", fallback: true }],
+      }),
+    );
+    const chip = el.querySelector<HTMLElement>('[data-tip="Served by a model fallback: litellm/GLM-5.3-Flash"]');
+    expect(chip?.textContent).toBe("litellm/GLM-5.3-Flash");
+    act(() => root.unmount());
+  });
+
+  it("labels each chip by spawn in a batch and stays plain for the primary model", () => {
+    const { el, root } = renderCard(
+      tool({
+        name: "task",
+        args: { tasks: [{ name: "Inline", task: "a" }, { name: "Pine", task: "b" }] },
+        taskModels: [
+          { index: 0, model: "openrouter/anthropic/claude-opus-5.5", fallback: false },
+          { index: 1, model: "litellm/Qwen3.8-Flash-Next", fallback: false },
+        ],
+      }),
+    );
+    const chip = el.querySelector<HTMLElement>('[data-tip="Model this subagent ran on: litellm/Qwen3.8-Flash-Next"]');
+    expect(chip?.textContent).toBe("Pine litellm/Qwen3.8-Flash-Next");
+    expect(el.textContent).toContain("Inline openrouter/anthropic/claude-opus-5.5");
+    act(() => root.unmount());
+  });
+
+  it("renders no chip for an older omp result with no model rows", () => {
+    const { el, root } = renderCard(tool({ name: "task", args: { agent: "scout", task: "dig" } }));
+    expect(el.textContent).not.toContain("ran on");
+    expect(el.querySelector("[data-tip^=\"Model this subagent\"]")).toBeNull();
+    act(() => root.unmount());
+  });
+});

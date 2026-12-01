@@ -262,7 +262,11 @@ export const ExchangeWorkDisclosure = memo(function ExchangeWorkDisclosure({
   } else if (work.toolCount > 0) {
     primaryLabel = compactDuration !== "" ? `Worked for ${compactDuration}` : "Worked";
   } else if (work.hasThinking) {
-    primaryLabel = compactDuration !== "" ? `Thought for ${compactDuration}` : "Thought";
+    // omp 19.4.1 measures each thinking block itself: prefer the model's own
+    // thinking time over the wall-clock span when it reported one (issue #1513).
+    const thoughtMs = work.thinkingMs ?? work.elapsedMs;
+    const thoughtDuration = thoughtMs !== undefined ? formatCompactDuration(thoughtMs) : "";
+    primaryLabel = thoughtDuration !== "" ? `Thought for ${thoughtDuration}` : "Thought";
   } else {
     primaryLabel = "Details";
   }

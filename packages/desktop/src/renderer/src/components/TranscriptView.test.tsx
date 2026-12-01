@@ -3338,6 +3338,27 @@ describe("Clean native transcript style (issue #1487)", () => {
     act(() => root.unmount());
   });
 
+  it("prefers the omp-measured thinking duration for the Thought-for label (issue #1513)", () => {
+    applyTranscriptStyle("clean");
+    const items: RenderItem[] = [
+      { kind: "user", id: "u1", text: "Explain monads", timestamp: 1_000 },
+      {
+        kind: "assistant",
+        id: "a1",
+        text: "A monad is a monoid in the category of endofunctors.",
+        thinking: "Keep the explanation concise and clear.",
+        narration: "",
+        thinkingMs: 4_200,
+        streaming: false,
+        timestamp: 9_000,
+      },
+    ];
+    const { el, root } = render(items);
+    // Wall clock spans 8s; omp measured 4.2s of thinking — the label shows the measurement.
+    expect(el.querySelector("[data-exchange-work] > button")?.textContent).toContain("Thought for 4s");
+    act(() => root.unmount());
+  });
+
   it("auto-opens Level 0, Level 1, and nested thinking disclosure synchronously when Cmd+F targets intermediate thinking", () => {
     applyTranscriptStyle("clean");
     const items: RenderItem[] = [

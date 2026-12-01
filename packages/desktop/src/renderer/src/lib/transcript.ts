@@ -74,6 +74,10 @@ export interface AssistantItem {
   thinking: string;
   /** Thinking blocks omp marked as between-tool narration, presented as reply text (issue #884). */
   narration: string;
+  /** Sum of the thinking blocks' own measured `duration` in ms (omp 19.4.1, issue #1513).
+   *  Absent on older omp and when no block reported one — the work line then keeps its
+   *  wall-clock elapsed derivation. */
+  thinkingMs?: number;
   streaming: boolean;
   /** message_end only — absent while streaming. */
   usage?: {
@@ -137,6 +141,15 @@ export interface RecordedTaskFile {
   path: string;
   sha256?: string;
 }
+/** One spawn's resolved model identity from task result/progress details (issue #1513). */
+export interface TaskModelRow {
+  /** The item's position in `tasks[]`; 0 for the flat single-spawn shape. */
+  index: number;
+  /** omp's display string `<provider>/<id>`, optionally suffixed `:<thinkingLevel>`. */
+  model: string;
+  /** True when a retry fallback served the run instead of its primary model. */
+  fallback: boolean;
+}
 export interface ToolItem {
   kind: "tool";
   id: string;
@@ -146,6 +159,11 @@ export interface ToolItem {
   status: "running" | "done" | "error" | "cancelled" | "aborted";
   /** tool_execution_start.intent — the human headline ("Reading hello.txt"). */
   intent?: string;
+  /** task result `details.results[]`/`progress[].resolvedModel` + `resolvedModelIsFallback`
+   *  (omp 19.4.1, upstream #16017): the model each settled or running spawn actually ran
+   *  on, and whether a retry fallback served it. Absent on older omp; the subagent card
+   *  shows a model chip per spawn (issue #1513). */
+  taskModels?: TaskModelRow[];
   /** omp 19.1 (`parentToolCallId` on the call's start/end events): the invocation
    *  that made this call when a JS/Python eval cell or a kernel-defined tool calls
    *  a session tool — NOT the id of the eval that defined the tool. Direct calls
@@ -780,16 +798,29 @@ export function userContentFromContent(
   };
 }
 
-/** Splits thinking blocks into pane text and omp-tagged narration (issue #884); narration joins double-newline. */
-function thinkingSplitFromContent(content: unknown): { thinking: string; narration: string } {
+/** Splits thinking blocks into pane text and omp-tagged narration (issue #884); narration joins double-newline.
+ *  `thinkingMs` sums the per-block `duration` omp records since 19.4.1 (upstream pi-ai, issue #1513):
+ *  the model's own thinking time in ms, carried only when at least one block measured it. */
+function thinkingSplitFromContent(content: unknown): { thinking: string; narration: string; thinkingMs?: number } {
   const thinking: string[] = [];
   const narration: string[] = [];
+  let thinkingMs = 0;
+  let hasThinkingMs = false;
   for (const b of contentBlocks(content)) {
     if (b.type !== "thinking" || typeof b.thinking !== "string") continue;
+    const duration = numField(b, "duration");
+    if (duration !== undefined && Number.isFinite(duration) && duration > 0) {
+      thinkingMs += duration;
+      hasThinkingMs = true;
+    }
     if (b.narration === true) narration.push(b.thinking);
     else thinking.push(b.thinking);
   }
-  return { thinking: thinking.join("\n"), narration: narration.join("\n\n") };
+  return {
+    thinking: thinking.join("\n"),
+    narration: narration.join("\n\n"),
+    ...(hasThinkingMs ? { thinkingMs } : {}),
+  };
 }
 
 /**
@@ -895,6 +926,35 @@ function recordedTaskFiles(details: unknown): RecordedTaskFile[] {
 function taskFilesField(details: unknown): Pick<ToolItem, "taskFiles"> {
   const taskFiles = recordedTaskFiles(details);
   return taskFiles.length > 0 ? { taskFiles } : {};
+}
+
+/**
+ * task `details.results[]`/`details.progress[]` rows carrying omp 19.4.1's
+ * `resolvedModel` (upstream #16017): which model each spawn actually ran on and
+ * whether a retry fallback served it. Mirrors {@link recordedTaskFiles}: progress
+ * first, results win for the same index. Rows without a model are skipped, so an
+ * older omp yields nothing rather than empty chips. Like {@link taskFilesField} the
+ * parse is un-gated by tool name: `results[]`/`progress[]` rows are the task shape,
+ * and the card only renders them on an agent-kind tool.
+ */
+function taskModelRows(details: unknown): TaskModelRow[] {
+  const byIndex = new Map<number, TaskModelRow>();
+  for (const key of ["progress", "results"] as const) {
+    const entries = field(details, key);
+    if (!Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      const model = strField(entry, "resolvedModel");
+      if (model === undefined || model.trim().length === 0) continue;
+      const index = numField(entry, "index") ?? 0;
+      byIndex.set(index, { index, model, fallback: boolField(entry, "resolvedModelIsFallback") === true });
+    }
+  }
+  return [...byIndex.values()].sort((a, b) => a.index - b.index);
+}
+
+function taskModelsField(details: unknown): Pick<ToolItem, "taskModels"> {
+  const taskModels = taskModelRows(details);
+  return taskModels.length > 0 ? { taskModels } : {};
 }
 
 /** edit details.perFileResults: one {path, op, rows} per touched file; undefined
@@ -1467,7 +1527,8 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
           const text = textFromContent(content);
           // Narration streams as plain thinking_delta, so the streamed
           // item.thinking is contaminated — authoritative narration clears it.
-          const { thinking, narration } = thinkingSplitFromContent(content);
+          const { thinking, narration, thinkingMs } = thinkingSplitFromContent(content);
+          if (thinkingMs !== undefined) settled = { ...settled, thinkingMs };
           if (text !== "" && text !== item.text) settled = { ...settled, text };
           if (narration === "") {
             if (thinking !== "" && thinking !== item.thinking) settled = { ...settled, thinking };
@@ -1504,11 +1565,14 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
       }
       // No streaming item (resumed mid-stream) — render the final message.
       if (message && str(message.role) === "assistant") {
+        const { thinking, narration, thinkingMs } = thinkingSplitFromContent(message.content);
         const final: RenderItem = {
           kind: "assistant",
           id: `assistant-${++counter}`,
           text: textFromContent(message.content),
-          ...thinkingSplitFromContent(message.content),
+          thinking,
+          narration,
+          ...(thinkingMs !== undefined ? { thinkingMs } : {}),
           streaming: false,
           ...meta,
         };
@@ -1589,6 +1653,7 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
         ...(partialText ? { partialText } : {}),
         ...(cwd !== undefined ? { cwd } : {}),
         ...taskFilesField(partial?.details),
+        ...taskModelsField(partial?.details),
         ...replies,
         ...minimizedField(partial?.details),
         ...spillField(partial?.details),
@@ -1622,6 +1687,7 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
         ...detailFacts(details),
         ...imagesField(result ? result.content : undefined, details),
         ...taskFilesField(details),
+        ...taskModelsField(details),
         ...repliesField(details),
         ...minimizedField(details),
         toolTruncation: toolTruncationField(details).toolTruncation,
@@ -1849,7 +1915,7 @@ export function historyToItems(messages: unknown[]): RenderItem[] {
       continue;
     }
     if (role === "assistant") {
-      const { thinking, narration } = thinkingSplitFromContent(raw.content);
+      const { thinking, narration, thinkingMs } = thinkingSplitFromContent(raw.content);
       const meta = assistantMeta(raw);
       items.push({
         kind: "assistant",
@@ -1857,6 +1923,7 @@ export function historyToItems(messages: unknown[]): RenderItem[] {
         text: textFromContent(raw.content),
         thinking,
         narration,
+        ...(thinkingMs !== undefined ? { thinkingMs } : {}),
         streaming: false,
         ...meta,
       });
@@ -1922,6 +1989,7 @@ export function historyToItems(messages: unknown[]): RenderItem[] {
         ...detailFacts(details),
         ...imagesField(raw.content, details),
         ...taskFilesField(details),
+        ...taskModelsField(details),
         ...repliesField(details),
         ...minimizedField(details),
         ...toolTruncationField(details),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { HTML_ARTIFACT_TOOL_NAME } from "@omp-ui/core/html-artifact";
-import { buildCleanExchanges, type NestedToolNode, type TranscriptRun } from "./clean-exchange";
+import { buildCleanExchanges, type CleanExchange, type NestedToolNode, type TranscriptRun } from "./clean-exchange";
 import { summarizeExchanges } from "./exchange-changes";
 import type { AssistantItem, RenderItem, ToolItem, UserItem } from "./transcript";
 
@@ -841,5 +841,43 @@ describe("buildCleanExchanges (issue #1487)", () => {
         stepCount: 1,
       },
     ]);
+  });
+});
+
+describe("thinking duration rollup (issue #1513)", () => {
+  const build = (items: RenderItem[]): CleanExchange =>
+    buildCleanExchanges({
+      items,
+      runs: simpleRuns(items),
+      nestedItems: new Map(),
+      exchangeChanges: summarizeExchanges(items),
+      exchangeAnchors: anchorsFor(items),
+      turnActive: false,
+      replyWrites: true,
+      narrationEnabled: false,
+      toolCardFollows: new Set<string>(),
+    })[0]!;
+
+  it("carries the summed thinkingMs on work when any assistant item measured one", () => {
+    const items: RenderItem[] = [
+      user("u1", "go", 1_000),
+      assistant("a1", "", { thinking: "hmm", timestamp: 3_000, thinkingMs: 4_200 }),
+      assistant("a2", "done", { timestamp: 9_000 }),
+    ];
+    const ex = build(items);
+    expect(ex.work).not.toBeNull();
+    expect(ex.work!.thinkingMs).toBe(4_200);
+    // Wall-clock elapsed keeps its own value; the label side chooses thinkingMs.
+    expect(ex.work!.elapsedMs).toBe(8_000);
+  });
+
+  it("leaves thinkingMs absent for pre-19.4.1 items", () => {
+    const items: RenderItem[] = [
+      user("u1", "go", 1_000),
+      assistant("a1", "", { thinking: "hmm", timestamp: 3_000 }),
+    ];
+    const ex = build(items);
+    expect(ex.work).not.toBeNull();
+    expect(ex.work!).not.toHaveProperty("thinkingMs");
   });
 });
