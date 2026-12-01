@@ -276,7 +276,7 @@ afterEach(() => {
   for (const manager of harnessManagers.splice(0)) manager.killAll();
 });
 
-function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: string; knowledgeHome?: Core.KnowledgeHome | null; appVersion?: string; mainLog?: (line: string) => void; attention?: Attention; providerEnv?: Record<string, string>; hasOAuthProvider?: () => boolean; hasConfiguredModelsFileProvider?: () => boolean; spawnGate?: SpawnGate; planVerify?: (html: string, themeId: string, signal: AbortSignal) => Promise<Core.PlanRenderResult>; hostNotify?: (tabId: string, title: string | null, message: string) => string; vaultProject?: (displayName: string, projectCwd: string) => Promise<Core.VaultProjectIdentity>; warm?: boolean; hibernateIdleMinutes?: number; resolveModelHold?: SessionManagerDependencies["resolveModelHold"]; readModelSelectorError?: SessionManagerDependencies["readModelSelectorError"]; readModelCatalog?: SessionManagerDependencies["readModelCatalog"]; fleet?: SessionManagerDependencies["fleet"]; fleetWake?: SessionManagerDependencies["fleetWake"]; themes?: SessionManagerDependencies["themes"]; artifacts?: SessionManagerDependencies["artifacts"] } = {}): {
+function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: string; knowledgeHome?: Core.KnowledgeHome | null; appVersion?: string; mainLog?: (line: string) => void; attention?: Attention; providerEnv?: Record<string, string>; hasOAuthProvider?: () => boolean; hasConfiguredModelsFileProvider?: () => boolean; spawnGate?: SpawnGate; planVerify?: (html: string, themeId: string, signal: AbortSignal) => Promise<Core.PlanRenderResult>; hostNotify?: (tabId: string, title: string | null, message: string) => string; vaultProject?: (displayName: string, projectCwd: string) => Promise<Core.VaultProjectIdentity>; warm?: boolean; hibernateIdleMinutes?: number; resolveModelHold?: SessionManagerDependencies["resolveModelHold"]; readModelSelectorError?: SessionManagerDependencies["readModelSelectorError"]; readModelCatalog?: SessionManagerDependencies["readModelCatalog"]; fleet?: SessionManagerDependencies["fleet"]; fleetWake?: SessionManagerDependencies["fleetWake"]; themes?: SessionManagerDependencies["themes"]; artifacts?: SessionManagerDependencies["artifacts"]; onTurnEnded?: SessionManagerDependencies["onTurnEnded"] } = {}): {
   manager: SessionManager;
   registry: Core.Registry;
   broadcast: Mock;
@@ -372,6 +372,7 @@ function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: 
     hostNotify: opts.hostNotify,
     themes: opts.themes,
     artifacts: opts.artifacts,
+    onTurnEnded: opts.onTurnEnded,
     appVersion: opts.appVersion,
     mainLog: opts.mainLog,
     vaultProject: opts.vaultProject,
@@ -3938,6 +3939,32 @@ describe("OS attention hooks (issue #271)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("fires onTurnEnded only on terminal agent_end, never on non-terminal pauses or process teardown", async () => {
+    const onTurnEnded = vi.fn();
+    const { manager } = setup({ mode: "rpc-ui", onTurnEnded });
+    await resumeRpc(manager);
+    const rpc = rpcInstances[0]!;
+
+    // Non-terminal loop pause must not fire onTurnEnded.
+    rpc.frame({ type: "agent_start" });
+    rpc.frame({ type: "agent_end", isTerminal: false });
+    expect(onTurnEnded).not.toHaveBeenCalled();
+
+    // Terminal end fires onTurnEnded once with the tabId.
+    rpc.frame({ type: "agent_end", isTerminal: true });
+    expect(onTurnEnded).toHaveBeenCalledTimes(1);
+    expect(onTurnEnded).toHaveBeenCalledWith(TAB);
+
+    // Duplicate end while already idle does not re-fire.
+    rpc.frame({ type: "agent_end" });
+    expect(onTurnEnded).toHaveBeenCalledTimes(1);
+
+    // Process teardown mid-turn calls turns.clear() silently and must not fire onTurnEnded.
+    rpc.frame({ type: "agent_start" });
+    rpc.exit(0);
+    expect(onTurnEnded).toHaveBeenCalledTimes(1);
   });
 
   it("planProposed on a proposal, turn end suppressed while the gate awaits, planSettled on the verdict", async () => {

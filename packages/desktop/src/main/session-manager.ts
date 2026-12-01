@@ -497,6 +497,8 @@ export interface SessionManagerDependencies {
   vaultsEnabled?: boolean;
   /** Notifies MainBackend when a watched lineage dir vanishes so it can drop its disk memo (#1286). */
   onLineageVanished?: (tabId: string) => void;
+  /** Notifies the owning host when a live session finishes a terminal run (agent_end). */
+  onTurnEnded?: (tabId: string) => void;
 }
 
 /** `tool`: a session-local tool enable/disable holding the tab while it waits. */
@@ -504,13 +506,14 @@ type OpKind = "spawn" | "delete" | "hibernate" | "relaunch" | "settle" | "tool" 
 
 export class SessionManager {
   private readonly live = new Map<string, LiveEntry>();
-  private readonly turns = new TurnTracker(() =>
+  private readonly turns = new TurnTracker((tabId, running) => {
     // A turn boundary is a real sidebar transition, not frame noise: rebuild
     // through the hub's existing throttle so a fan-out burst collapses to
     // one (issue #434). The field initializer only reads this.watcherHub at
     // call time, and the constructor builds it before any frame arrives.
-    this.watcherHub.broadcastPatch(false),
-  );
+    this.watcherHub.broadcastPatch(false);
+    if (!running) this.deps.onTurnEnded?.(tabId);
+  });
   private readonly shellHost: ShellHost;
   readonly browserPanes: BrowserPaneHost;
   readonly devicePanes: DevicePaneHost;

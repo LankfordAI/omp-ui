@@ -1023,6 +1023,142 @@ describe("session bundle", () => {
       fs.rmSync(base, { recursive: true, force: true });
     }
   });
+
+  it("refreshes linked PR state on terminal turn end without settling until refreshPullRequests runs, and reads drifted worktree HEAD branch", { skip: process.platform === "win32", timeout: 30_000 }, async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-lite-pr-turn-end-"));
+    try {
+      const { deps, registry } = fakeDeps(bundle, base);
+      const project = path.join(base, "proj");
+      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: project });
+      execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: project });
+      execFileSync("git", ["config", "user.name", "Test"], { cwd: project });
+      fs.writeFileSync(path.join(project, "README.md"), "# demo\n");
+      execFileSync("git", ["add", "."], { cwd: project });
+      execFileSync("git", ["commit", "-q", "-m", "initial"], { cwd: project });
+
+      // Create a real worktree on `feat-pr`, then drift HEAD onto `feat-drifted`
+      // so host-lite proves currentBranch reads the actual HEAD branch.
+      const wtPath = path.join(base, "worktrees", "wt-pr");
+      fs.mkdirSync(path.dirname(wtPath), { recursive: true });
+      execFileSync("git", ["worktree", "add", "-q", "-b", "feat-pr", wtPath, "main"], { cwd: project });
+      execFileSync("git", ["checkout", "-q", "-b", "feat-drifted"], { cwd: wtPath });
+
+      const fakeOmp = writeFakeOmpScript(base, { emitEndOnAnyPrompt: true });
+      deps.getOmpPath = () => fakeOmp;
+
+      const prSession = {
+        tabId: "tab-pr",
+        sessionId: null,
+        lineageDir: "omp-ui--proj--pr-turn-end",
+        projectCwd: project,
+        launchedAt: "2026-07-29T10:00:00.000Z",
+        mode: "rpc-ui",
+        compactionMethod: null,
+        approvalMode: null,
+        serviceTier: null,
+        model: null,
+        thinkingLevel: null,
+        advisor: false,
+        advisorModel: null,
+        subagentModels: null,
+        proposedPlans: [],
+        autoTitled: false,
+        cachedTitle: "PR turn-end session",
+        cachedModified: null,
+        chat: false,
+        private: false,
+        askSource: null,
+        agentMode: "build",
+        planImplementationSource: null,
+        experiment: null,
+        fleet: null,
+        routine: null,
+        capabilityOverrides: null,
+        heldPrompt: null,
+        scheduledPrompt: null,
+        pinnedAtMs: null,
+        settledAtMs: null,
+        snoozed: false,
+        snoozedUntilMs: null,
+        reminderAtMs: null,
+        worktree: {
+          path: wtPath,
+          branch: "feat-pr",
+          base: "main",
+        },
+        pullRequests: [{ number: 77, url: "https://github.com/acme/proj/pull/77", state: "open", checks: "passing" }],
+        autoSettleOnMerge: true,
+      };
+      (registry as unknown as { addSession(s: unknown): void }).addSession(prSession);
+
+      let prState: "open" | "merged" = "open";
+      const queriedBranches: string[][] = [];
+      const lite = bundle.createSessionBundle({
+        ...deps,
+        pullRequestsEnabled: true,
+        pullRequestLookup: async (_cwd: string, branches: readonly string[]) => {
+          queriedBranches.push([...branches]);
+          return {
+            ok: true as const,
+            byBranch: new Map([
+              [
+                "feat-drifted",
+                [{ number: 77, url: "https://github.com/acme/proj/pull/77", state: prState, checks: "passing" as const }],
+              ],
+            ]),
+          };
+        },
+      });
+      const call = <T = unknown>(key: string, ...args: unknown[]): Promise<T> =>
+        Promise.resolve((lite.handlers[bundle.CH[key] as string] as (...a: unknown[]) => T | Promise<T>)(...args));
+      const rpcSend = lite.notify[bundle.CH.rpcSend as string] as (tabId: string, cmd: unknown) => void;
+
+      const events: Array<{ channel: string; args: unknown[] }> = [];
+      const waiters: Array<() => void> = [];
+      lite.on((channel, args) => {
+        events.push({ channel, args });
+        for (const fn of waiters.splice(0)) fn();
+      });
+      const waitFor = (predicate: () => boolean): Promise<void> => {
+        if (predicate()) return Promise.resolve();
+        const deferred = Promise.withResolvers<void>();
+        const check = (): void => {
+          if (predicate()) deferred.resolve();
+          else waiters.push(check);
+        };
+        waiters.push(check);
+        return deferred.promise;
+      };
+
+      // Resume the worktree session live, flip the PR to merged, and run one terminal turn.
+      await call("unsettleSession", "tab-pr");
+      await call("spawnSession", { origin: "resume", resumeTabId: "tab-pr", cols: 80, rows: 24 });
+      prState = "merged";
+      rpcSend("tab-pr", { type: "prompt", id: "prompt-1", message: "merge the PR" });
+
+      // Wait for the debounced turn-end link-only refresh to persist `merged` and broadcast.
+      await waitFor(() => {
+        const rec = registry.sessions.find((s) => s.tabId === "tab-pr") as
+          | { pullRequests?: Array<{ state: string }> }
+          | undefined;
+        return rec?.pullRequests?.[0]?.state === "merged";
+      });
+      expect(queriedBranches.some((b) => b.includes("feat-drifted"))).toBe(true);
+      expect(events.some((e) => e.channel === bundle.CH.onSessionsAutoSettled)).toBe(false);
+      const afterTurnEnd = registry.sessions.find((s) => s.tabId === "tab-pr") as {
+        settledAtMs?: number | null;
+      };
+      expect(afterTurnEnd.settledAtMs).toBeNull();
+
+      // Explicit refreshPullRequests runs the full poll and settles the queued session.
+      await call("refreshPullRequests", "tab-pr");
+      expect(events.some((e) => e.channel === bundle.CH.onSessionsAutoSettled)).toBe(true);
+
+      await lite.dispose();
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
 });
 
 /** Fake deps copied from packages/desktop/src/main/session-manager.test.ts setup(): the same seams lite ships without a real omp or window. */
@@ -1130,7 +1266,7 @@ function sampleRoutineInput(projectCwd: string, overrides: Record<string, unknow
   };
 }
 
-function writeFakeOmpScript(baseDir: string, opts: { hangOnPrompt?: boolean } = {}): string {
+function writeFakeOmpScript(baseDir: string, opts: { hangOnPrompt?: boolean; emitEndOnAnyPrompt?: boolean } = {}): string {
   const scriptPath = path.join(baseDir, "fake-omp.mjs");
   const logPath = path.join(baseDir, "fake-omp-cmds.log");
   const emitEnd = opts.hangOnPrompt ? "" : `emit({ type: "agent_end", messages: [{ role: "assistant", content: "Done." }] });`;
@@ -1158,7 +1294,7 @@ rl.on("line", (line) => {
   }
   if (msg.type === "prompt") {
     emit({ type: "response", id: msg.id, command: "prompt", success: true });
-    if (typeof msg.id === "string" && msg.id.startsWith("omp-ui-fleet-prompt-")) {
+    if (${opts.emitEndOnAnyPrompt ? "true" : 'typeof msg.id === "string" && msg.id.startsWith("omp-ui-fleet-prompt-")'}) {
       emit({ type: "agent_start" });
       ${emitEnd}
     }

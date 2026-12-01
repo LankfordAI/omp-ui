@@ -23,6 +23,7 @@ import {
   TITLE_MODEL_ROLES,
   checkoutBranch,
   createBranch,
+  currentWorktreeBranch,
   detectProjectIcon,
   forkParentLineage,
   formatModelRole,
@@ -338,6 +339,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
   let managerRef: SessionManager | null = null;
   let routinesRef: RoutineService | null = null;
   let routineLifecycle: RoutineLifecycleManager | null = null;
+  let pullRequestsRef: PullRequestPoller | null = null;
 
   const snoozeClock = new SnoozeClock({
     sessions: () => input.registry.sessions,
@@ -361,6 +363,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     planFormatOverride: input.planFormatOverride ?? "md",
     vaultsEnabled: false,
     onSnoozeCleared: () => snoozeClock.sync(),
+    onTurnEnded: (tabId) => pullRequestsRef?.onTurnEnded(tabId),
     browserPane: {
       ...input.browserPane,
       clearPartition: async () => {},
@@ -412,11 +415,13 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     isTurnRunning: (tabId) => manager.isTurnRunning(tabId),
     settle: (tabId) => manager.settleSession(tabId),
     reclaimMergedWorktree: (tabId) => manager.reclaimMergedWorktree(tabId),
+    currentBranch: (worktreePath) => currentWorktreeBranch(worktreePath),
     broadcast: () => void broadcast(),
     announceSettled: (settled) => emit(CH.onSessionsAutoSettled, settled),
     isFocused: () => false,
     ...(input.pullRequestLookup === undefined ? {} : { lookup: input.pullRequestLookup }),
   });
+  pullRequestsRef = pullRequests;
   if (input.pullRequestsEnabled !== false) {
     pullRequests.start();
   }
