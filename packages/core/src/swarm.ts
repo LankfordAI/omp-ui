@@ -1,8 +1,34 @@
-import type { ApprovalMode } from "./types";
+import type { ApprovalMode, ModelCatalogSnapshot } from "./types";
 import { isObject } from "./guards";
+import { resolveFleetModelChoice } from "./fleet";
 import { FLEET_WAKE_TEXT_MAX } from "./fleet-wake";
+import { formatModelRole, parseModelRole } from "./model-role";
 
-export type SwarmRole = "coordinator" | "worker" | "verifier";
+export const SWARM_ROLES = ["coordinator", "worker", "verifier"] as const;
+export type SwarmRole = (typeof SWARM_ROLES)[number];
+
+/**
+ * Per-role default model selectors for /swarm (`provider/id` or `provider/id:level`).
+ * A null entry falls back to the next layer (project → global → default).
+ */
+export interface SwarmRoleModels {
+  coordinator: string | null;
+  worker: string | null;
+  verifier: string | null;
+}
+
+export const EMPTY_SWARM_ROLE_MODELS: Readonly<SwarmRoleModels> = {
+  coordinator: null,
+  worker: null,
+  verifier: null,
+};
+
+export interface ResolvedSwarmRoleModel {
+  selector: string;
+  model: string;
+  thinkingLevel: string | null;
+  source: "project" | "global";
+}
 export type SwarmStatus = "active" | "paused" | "closed";
 export type SwarmMemberState = "booting" | "active" | "waiting" | "paused" | "retired";
 export type SwarmPostKind = "brief" | "message" | "system" | "user-steer";
@@ -198,6 +224,155 @@ const VALID_POST_KINDS: Readonly<Record<string, true>> = {
   "user-steer": true,
 };
 const VALID_WORKSPACES: Readonly<Record<string, true>> = { shared: true, worktree: true };
+
+const MAX_SWARM_MODEL_SELECTOR_LEN = 256;
+
+/**
+ * Normalizes one swarm role model selector (`provider/id` or `provider/id:level`).
+ * Accepts multi-slash model IDs (`openrouter/google/gemini-4-neon:auto`) and
+ * colon-containing model IDs (`openrouter/model:exacto`), rejecting empty strings,
+ * missing provider/model segments, whitespace, or ASCII control characters.
+ */
+export function normalizeSwarmRoleModelSelector(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_SWARM_MODEL_SELECTOR_LEN) return null;
+  if ([...trimmed].some((ch) => /\s/.test(ch) || (ch.codePointAt(0) ?? 0) < 0x20 || ch.codePointAt(0) === 0x7f)) {
+    return null;
+  }
+  const parsed = parseModelRole(trimmed);
+  if (parsed === null) return null;
+  const slash = parsed.model.indexOf("/");
+  if (slash <= 0 || slash >= parsed.model.length - 1) return null;
+  if (parsed.model.startsWith("/") || parsed.model.endsWith("/")) return null;
+  const provider = parsed.model.slice(0, slash);
+  const modelId = parsed.model.slice(slash + 1);
+  if (provider.length === 0 || modelId.length === 0) return null;
+  return formatModelRole(parsed);
+}
+
+export function isValidSwarmRoleModelSelector(raw: string): boolean {
+  return normalizeSwarmRoleModelSelector(raw) !== null;
+}
+
+/** Parses a global swarm role model map, normalizing missing or malformed entries to null. */
+export function parseSwarmRoleModels(raw: unknown): SwarmRoleModels {
+  if (!isObject(raw)) return { ...EMPTY_SWARM_ROLE_MODELS };
+  return {
+    coordinator: normalizeSwarmRoleModelSelector(raw.coordinator),
+    worker: normalizeSwarmRoleModelSelector(raw.worker),
+    verifier: normalizeSwarmRoleModelSelector(raw.verifier),
+  };
+}
+
+/** Parses a per-project swarm role model override; returns null if absent, invalid, or all roles are null. */
+export function parseProjectSwarmRoleModels(raw: unknown): SwarmRoleModels | null {
+  if (!isObject(raw)) return null;
+  const parsed = parseSwarmRoleModels(raw);
+  if (parsed.coordinator === null && parsed.worker === null && parsed.verifier === null) {
+    return null;
+  }
+  return parsed;
+}
+
+export function isSwarmRoleModels(value: unknown): value is SwarmRoleModels {
+  if (!isObject(value)) return false;
+  for (const role of SWARM_ROLES) {
+    const entry = value[role];
+    if (entry === null) continue;
+    if (typeof entry !== "string") return false;
+    if (normalizeSwarmRoleModelSelector(entry) !== entry) return false;
+  }
+  return true;
+}
+
+/** Resolves the effective configured model for one swarm role (project overrides global per role). */
+export function resolveSwarmRoleModel(
+  role: SwarmRole,
+  globalModels: SwarmRoleModels | null | undefined,
+  projectModels?: SwarmRoleModels | null,
+): ResolvedSwarmRoleModel | null {
+  const projectSelector = normalizeSwarmRoleModelSelector(projectModels?.[role]);
+  if (projectSelector !== null) {
+    const parsed = parseModelRole(projectSelector)!;
+    return {
+      selector: projectSelector,
+      model: parsed.model,
+      thinkingLevel: parsed.level ?? null,
+      source: "project",
+    };
+  }
+  const globalSelector = normalizeSwarmRoleModelSelector(globalModels?.[role]);
+  if (globalSelector !== null) {
+    const parsed = parseModelRole(globalSelector)!;
+    return {
+      selector: globalSelector,
+      model: parsed.model,
+      thinkingLevel: parsed.level ?? null,
+      source: "global",
+    };
+  }
+  return null;
+}
+
+export function resolveAllSwarmRoleModels(
+  globalModels: SwarmRoleModels | null | undefined,
+  projectModels?: SwarmRoleModels | null,
+): Record<SwarmRole, ResolvedSwarmRoleModel | null> {
+  return {
+    coordinator: resolveSwarmRoleModel("coordinator", globalModels, projectModels),
+    worker: resolveSwarmRoleModel("worker", globalModels, projectModels),
+    verifier: resolveSwarmRoleModel("verifier", globalModels, projectModels),
+  };
+}
+
+/**
+ * Resolves a model choice for `/swarm` against the machine's model catalog.
+ * When `allowEmbeddedLevel` is true (configured role selectors like `provider/id`,
+ * `provider/id:level`, `openrouter/model:exacto`, or `openrouter/model:exacto:high`),
+ * tries the full selector as an exact catalog model first (preserving colon-tagged
+ * model IDs such as `:exacto`, `:free`, `:nitro`) and only splits off a trailing
+ * `:level` suffix via `parseModelRole` when the full string is not in the catalog.
+ */
+export async function resolveSwarmModelChoice(input: {
+  selector: string;
+  explicitThinkingLevel: string | null;
+  allowEmbeddedLevel: boolean;
+  catalog: ModelCatalogSnapshot;
+  favorites: readonly string[];
+  reachable: (selector: string) => Promise<boolean>;
+}): Promise<{ ok: true; model: string; thinkingLevel: string | null } | { ok: false; reason: string }> {
+  const { selector, explicitThinkingLevel, allowEmbeddedLevel, catalog, favorites, reachable } = input;
+  const exactInCatalog =
+    catalog.discovered && catalog.models.some((r) => `${r.provider}/${r.id}` === selector);
+
+  let requestedModel = selector;
+  let requestedLevel = explicitThinkingLevel;
+  if (allowEmbeddedLevel && !exactInCatalog) {
+    const parsed = parseModelRole(selector);
+    if (parsed?.level !== undefined) {
+      requestedModel = parsed.model;
+      requestedLevel = explicitThinkingLevel ?? parsed.level;
+    }
+  }
+
+  const res = await resolveFleetModelChoice({
+    requestedModel,
+    requestedLevel,
+    favoritesFirst: false,
+    catalog,
+    favorites,
+    projectModel: null,
+    seedLevel: null,
+    reachable,
+  });
+  if (!res.ok) return { ok: false, reason: res.reason };
+  return {
+    ok: true,
+    model: res.choice.model ?? requestedModel,
+    thinkingLevel: res.choice.thinkingLevel,
+  };
+}
 
 export function utf8ByteLength(text: string): number {
   let bytes = 0;
@@ -763,7 +938,23 @@ export function formatSwarmWakeDigest(
   return bounded.length <= FLEET_WAKE_TEXT_MAX ? bounded : bounded.slice(0, FLEET_WAKE_TEXT_MAX);
 }
 
-export function formatSwarmCoordinatorKickoff(swarmId: string, title: string, task: string): string {
+export function formatSwarmCoordinatorKickoff(
+  swarmId: string,
+  title: string,
+  task: string,
+  roleModels?: Partial<Record<SwarmRole, ResolvedSwarmRoleModel | null>>,
+): string {
+  const configuredRoles = SWARM_ROLES.flatMap((role) => {
+    const resolved = roleModels?.[role];
+    return resolved ? [`${role}=${resolved.selector} (${resolved.source})`] : [];
+  });
+  const roleDefaultsSection =
+    configuredRoles.length > 0
+      ? [
+          "",
+          `Configured role default models: ${configuredRoles.join(", ")}. Omit \`model\` in \`add_member\` to use the configured role default.`,
+        ]
+      : [];
   return [
     `[omp-ui swarm mode activated — "${title}" (${swarmId})]`,
     "",
@@ -779,6 +970,7 @@ export function formatSwarmCoordinatorKickoff(swarmId: string, title: string, ta
     '4. End your turn after spawning workers so board mentions wake you automatically; do not keep open `todo` items that block yielding and do not write `bash`/`sleep` polling loops. If you need to wait inside a turn, call `omp-ui_swarm` with `action: "status"` and `waitMs: 30000` (it returns early on any board post or member state change).',
     "5. Respect the swarm limits (max 8 members, 120 posts, 80 wakes, and any spend cap). Avoid broadcast `@all` churn; mention only the members who must act.",
     '6. Never auto-merge or discard unlanded worker worktrees blindly — inspect commits/diffs first, and when done call `omp-ui_swarm` with `action: "close"` and a concise summary for the user.',
+    ...roleDefaultsSection,
     "",
     "User task (posted as board #1):",
     "```text",

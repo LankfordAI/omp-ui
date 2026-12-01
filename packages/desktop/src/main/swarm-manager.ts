@@ -40,6 +40,7 @@ import {
   type NewRpcSpawnRequest,
   type OwnedSessionRecord,
   type RpcFrame,
+  type ResolvedSwarmRoleModel,
   type SessionWorktree,
   type SwarmDetail,
   type SwarmEvent,
@@ -48,6 +49,7 @@ import {
   type SwarmPost,
   type SwarmPostsPage,
   type SwarmResumeOptions,
+  type SwarmRole,
   type SwarmStartOptions,
   type SwarmSummary,
   type SwarmWakeCard,
@@ -75,6 +77,7 @@ export interface SwarmLimitsConfig {
 export interface SwarmManagerDeps {
   registryFile: string;
   isEnabled: () => boolean;
+  getRoleModels?: (projectCwd: string) => Record<SwarmRole, ResolvedSwarmRoleModel | null>;
   getSessions: () => readonly OwnedSessionRecord[];
   getSession: (tabId: string) => OwnedSessionRecord | undefined;
   updateSession: (
@@ -111,6 +114,7 @@ export interface SwarmManagerDeps {
     model: string,
     thinkingLevel: string | null,
     projectCwd: string,
+    opts?: { allowEmbeddedLevel?: boolean },
   ) => Promise<
     | { ok: true; model: string; thinkingLevel: string | null }
     | { ok: false; reason: string }
@@ -164,6 +168,7 @@ export class SwarmManager implements FrameObserver {
   private readonly tabToSwarm = new Map<string, { swarmId: string; memberId: string }>();
   private readonly memberRuntime = new Map<string, MemberRuntime>();
   private readonly wakeIdToMember = new Map<string, { swarmId: string; memberId: string; toSeq: number }>();
+  private readonly pendingStartTabs = new Set<string>();
   private disposed = false;
 
   constructor(private readonly deps: SwarmManagerDeps) {
@@ -424,19 +429,15 @@ export class SwarmManager implements FrameObserver {
 
   // ── Admission ─────────────────────────────────────────────────────────────
 
-  async start(
-    tabId: string,
-    rawTask: string,
-    opts: SwarmStartOptions = {},
-  ): Promise<SwarmSummary> {
+  private assertStartEligible(tabId: string): {
+    record: OwnedSessionRecord;
+    prevTabRef: { swarmId: string; memberId: string } | undefined;
+    prevSwarm: OwnedSessionRecord["swarm"];
+  } {
     if (!this.deps.isEnabled()) {
       throw new Error(
         "Experimental /swarm orchestration is disabled. Enable it in Settings → Experimental.",
       );
-    }
-    const task = rawTask.trim();
-    if (!task) {
-      throw new Error("Usage: /swarm <task>");
     }
     const record = this.deps.getSession(tabId);
     if (!record) throw new Error("Session not found.");
@@ -465,8 +466,53 @@ export class SwarmManager implements FrameObserver {
     if (modeConflict !== null) {
       throw new Error(modeConflict);
     }
+    return { record, prevTabRef, prevSwarm };
+  }
 
-    const now = this.now();
+  async start(
+    tabId: string,
+    rawTask: string,
+    opts: SwarmStartOptions = {},
+  ): Promise<SwarmSummary> {
+    const task = rawTask.trim();
+    if (!task) {
+      throw new Error("Usage: /swarm <task>");
+    }
+    if (this.pendingStartTabs.has(tabId)) {
+      throw new Error("A swarm start is already in progress for this session.");
+    }
+    this.pendingStartTabs.add(tabId);
+    try {
+      let { record, prevTabRef, prevSwarm } = this.assertStartEligible(tabId);
+
+      const roleModels = this.deps.getRoleModels?.(record.projectCwd);
+      let coordModel = record.model;
+      let coordThinking = record.thinkingLevel;
+      if (roleModels?.coordinator) {
+        const configured = roleModels.coordinator;
+        const choice = await this.deps.resolveModelChoice(
+          configured.selector,
+          null,
+          record.projectCwd,
+          { allowEmbeddedLevel: true },
+        );
+        if (!choice.ok) {
+          throw new Error(
+            `Configured ${configured.source} swarm coordinator model "${configured.selector}" failed: ${choice.reason}`,
+          );
+        }
+        // Re-verify all admission guards after the async model probe so a
+        // concurrent prompt, turn, mode change, or session exit is caught.
+        const rechecked = this.assertStartEligible(tabId);
+        record = rechecked.record;
+        prevTabRef = rechecked.prevTabRef;
+        prevSwarm = rechecked.prevSwarm;
+        coordModel = choice.model;
+        coordThinking =
+          choice.thinkingLevel ?? (choice.model === record.model ? record.thinkingLevel : null);
+      }
+
+      const now = this.now();
     const swarmId = `sw-${randomUUID().slice(0, 12)}`;
     const coordinatorMemberId = `m-${randomUUID().slice(0, 12)}`;
     const title = deriveSwarmTitle(task);
@@ -480,8 +526,8 @@ export class SwarmManager implements FrameObserver {
       workspace: "shared",
       worktreeBranch: null,
       worktreePath: null,
-      model: record.model,
-      thinkingLevel: record.thinkingLevel,
+      model: coordModel,
+      thinkingLevel: coordThinking,
       state: "active",
       pauseReason: null,
       resetsAtMs: null,
@@ -553,8 +599,7 @@ export class SwarmManager implements FrameObserver {
       },
     });
 
-    const toolsAcked = await this.deps.setCoordinatorHostTools(tabId, "coordinator");
-    if (!toolsAcked) {
+    const rollbackStart = (): void => {
       this.swarms.delete(swarmId);
       if (prevTabRef !== undefined) {
         this.tabToSwarm.set(tabId, prevTabRef);
@@ -564,7 +609,25 @@ export class SwarmManager implements FrameObserver {
       this.deps.updateSession(tabId, { swarm: prevSwarm });
       this.store.deleteSwarm(swarmId);
       this.deps.broadcast();
+    };
+
+    const toolsAcked = await this.deps.setCoordinatorHostTools(tabId, "coordinator");
+    if (!toolsAcked) {
+      rollbackStart();
       throw new Error("OMP rejected or timed out registering swarm coordinator host tools.");
+    }
+
+    if (
+      coordModel !== null &&
+      (coordModel !== record.model || coordThinking !== record.thinkingLevel)
+    ) {
+      try {
+        await this.deps.setSessionModel(tabId, coordModel, coordThinking);
+      } catch (err) {
+        await this.deps.setCoordinatorHostTools(tabId, "none").catch(() => false);
+        rollbackStart();
+        throw err;
+      }
     }
 
     const detail = this.buildDetail(meta);
@@ -589,10 +652,13 @@ export class SwarmManager implements FrameObserver {
     this.deps.sendRpc(tabId, {
       id: `omp-ui-swarm-kickoff-${swarmId}`,
       type: "prompt",
-      message: formatSwarmCoordinatorKickoff(swarmId, title, task),
+      message: formatSwarmCoordinatorKickoff(swarmId, title, task, roleModels),
     });
 
-    return detail.summary;
+      return detail.summary;
+    } finally {
+      this.pendingStartTabs.delete(tabId);
+    }
   }
 
   // ── Host Tool Dispatch ────────────────────────────────────────────────────
@@ -905,16 +971,37 @@ export class SwarmManager implements FrameObserver {
 
     let resolvedModel: string | null = null;
     let resolvedThinking: string | null = null;
+    const thinkingArg =
+      typeof args.thinkingLevel === "string" && args.thinkingLevel.trim().length > 0
+        ? args.thinkingLevel.trim()
+        : null;
     if (typeof args.model === "string" && args.model.trim().length > 0) {
-      const thinkingArg = typeof args.thinkingLevel === "string" ? args.thinkingLevel.trim() : null;
       const choice = await this.deps.resolveModelChoice(
         args.model.trim(),
-        thinkingArg || null,
+        thinkingArg,
         runtime.meta.projectCwd,
       );
       if (!choice.ok) return { ok: false, error: choice.reason };
       resolvedModel = choice.model;
       resolvedThinking = choice.thinkingLevel;
+    } else {
+      const configured = this.deps.getRoleModels?.(runtime.meta.projectCwd)?.[role] ?? null;
+      if (configured !== null) {
+        const choice = await this.deps.resolveModelChoice(
+          configured.selector,
+          thinkingArg,
+          runtime.meta.projectCwd,
+          { allowEmbeddedLevel: true },
+        );
+        if (!choice.ok) {
+          return {
+            ok: false,
+            error: `Configured ${configured.source} swarm ${role} model "${configured.selector}" failed: ${choice.reason}`,
+          };
+        }
+        resolvedModel = choice.model;
+        resolvedThinking = choice.thinkingLevel;
+      }
     }
 
     const memberId = `m-${randomUUID().slice(0, 12)}`;

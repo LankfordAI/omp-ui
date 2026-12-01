@@ -112,6 +112,7 @@ import {
   type SpawnRequest,
   type SpendTotals,
   type SubagentModelMap,
+  type SwarmRoleModels,
   type WatchdogWriteRequest,
   type WorkspacePolicy,
   type WorktreeReleaseOptions,
@@ -823,6 +824,10 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     [CH.setProjectWorktreeSetup]: async (projectPath: string, setup: ProjectWorktreeSetup | null) => {
       registeredProjectPath(projectPath);
       if (input.registry.setProjectWorktreeSetup(projectPath, setup)) await broadcast();
+    },
+    [CH.setProjectSwarmModels]: async (projectPath: string, models: SwarmRoleModels | null) => {
+      registeredProjectPath(projectPath);
+      if (input.registry.setProjectSwarmModels(projectPath, models)) await broadcast();
     },
     [CH.setProjectKnowledgeHome]: async (projectPath: string, home: KnowledgeHome | null) => {
       registeredProjectPath(projectPath);

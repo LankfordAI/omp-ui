@@ -28,6 +28,7 @@ const backendMock = {
   setProjectBrowserClock: vi.fn(async () => {}),
   setProjectWorkspacePolicy: vi.fn(async () => {}),
   setProjectWorktreeSetup: vi.fn(async () => {}),
+  setProjectSwarmModels: vi.fn(async () => {}),
   setProjectKnowledgeHome: vi.fn<(projectPath: string, home: ProjectRecord["knowledgeHome"]) => Promise<void>>(async () => {}),
   vaultNames: vi.fn(async () => [] as string[]),
   getCouncilRoster: vi.fn(async () => ({
@@ -860,6 +861,44 @@ describe("ProjectSettings", () => {
       copyPaths: [".env", ".env.local"],
       copyMode: "copy",
       postCreateCommand: "npm ci --prefer-offline",
+    });
+  });
+
+  it("hides the Swarm tab with swarmEnabled off", async () => {
+    const state = useStore.getState().state!;
+    expect(state.swarmEnabled).toBe(false);
+    await renderDialog();
+    const tabs = [...document.body.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    expect(tabs.some((tab) => tab.textContent?.includes("Swarm"))).toBe(false);
+  });
+
+  it("shows the Swarm tab when swarmEnabled is on and commits role models via setProjectSwarmModels", async () => {
+    const state = useStore.getState().state!;
+    act(() => useStore.setState({ state: { ...state, swarmEnabled: true } }));
+    await renderDialog();
+    await act(async () => tabButton("Swarm").click());
+    expect(tabButton("Swarm").getAttribute("aria-selected")).toBe("true");
+    expect(document.body.textContent).toContain("Default models by agent type");
+
+    const workerInput = document.body.querySelector<HTMLInputElement>(
+      'input[aria-label="Worker model"]',
+    )!;
+    const inSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    act(() => {
+      inSetter.call(workerInput, "openai/gpt-5:high");
+      workerInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      workerInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+    });
+    await act(async () => {});
+
+    expect(backendMock.setProjectSwarmModels).toHaveBeenCalledWith(PROJECT, {
+      coordinator: null,
+      worker: "openai/gpt-5:high",
+      verifier: null,
     });
   });
 });

@@ -23,6 +23,7 @@ import type {
   WorkspacePolicy,
   FinishOutcome,
   ProjectWorktreeSetup,
+  SwarmRoleModels,
 } from "@omp-ui/core/types";
 import { LOCAL_MACHINE_KEY } from "@omp-ui/core/fleet";
 import { GUIDED_ROUTINE_COMMAND } from "@omp-ui/core/routine";
@@ -113,6 +114,7 @@ export type LifecycleSlice = Pick<
   | "setProjectWorkspacePolicy"
   | "setProjectLastFinishOutcome"
   | "setProjectWorktreeSetup"
+  | "setProjectSwarmModels"
   | "setProjectKnowledgeHome"
   | "setProjectIcon"
   | "vaultNames"
@@ -998,6 +1000,14 @@ export function createLifecycleSlice(
     instanceId: string | null = null,
   ): Promise<void> => {
     await backendFor(instanceId).setProjectWorktreeSetup(projectPath, setup);
+  };
+
+  const setProjectSwarmModels = async (
+    projectPath: string,
+    models: SwarmRoleModels | null,
+    instanceId: string | null = null,
+  ): Promise<void> => {
+    await backendFor(instanceId).setProjectSwarmModels(projectPath, models);
   };
 
   const setProjectKnowledgeHome = async (
@@ -2428,6 +2438,7 @@ export function createLifecycleSlice(
     setProjectWorkspacePolicy,
     setProjectLastFinishOutcome,
     setProjectWorktreeSetup,
+    setProjectSwarmModels,
     setProjectKnowledgeHome,
     setProjectIcon,
     vaultNames,

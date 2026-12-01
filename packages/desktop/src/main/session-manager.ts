@@ -611,6 +611,11 @@ export class SessionManager {
   readonly #fleetSendAcks = new Map<string, (ok: boolean) => void>();
   /** Pending acks for fleet stop aborts (#1164), keyed by command id. */
   readonly #fleetStopAcks = new Map<string, (ok: boolean) => void>();
+  /** Pending RPC command acks (e.g. swarm live set_model / set_thinking_level / get_state), keyed by command id. */
+  readonly #rpcCommandAcks = new Map<
+    string,
+    { tabId: string; resolve: (res: { ok: true; frame: RpcFrame } | { ok: false; error: string }) => void }
+  >();
   /** One `omp models` read shared by concurrent fleet spawns (#956); never cached past settle, so a new sign-in counts at the next dispatch. */
   #catalogRead: Promise<ModelCatalogSnapshot> | null = null;
   /** Turn commands that arrived mid-hibernate reap and wait for the replacement spawn's ready rail (#1323). */
@@ -1149,6 +1154,12 @@ export class SessionManager {
       this.collab.noteLiveChange();
       this.deps.attention?.sessionExit(tabId);
       this.hostBridge.forget(tabId);
+      for (const [cmdId, pending] of this.#rpcCommandAcks) {
+        if (pending.tabId === tabId) {
+          this.#rpcCommandAcks.delete(cmdId);
+          pending.resolve({ ok: false, error: "Session exited before confirming the command." });
+        }
+      }
       this.releaseCheckoutClaim(tabId);
     }
     if (!entry.suppressExit) {
@@ -2382,6 +2393,23 @@ export class SessionManager {
           control.id.startsWith(FLEET_STOP_COMMAND_PREFIX)
         ) {
           this.#fleetStopAcks.get(control.id)?.(control.success === true);
+        }
+        if (control?.kind === "response" && typeof control.id === "string") {
+          const pendingAck = this.#rpcCommandAcks.get(control.id);
+          if (pendingAck && pendingAck.tabId === record.tabId && this.live.get(record.tabId) === entry) {
+            this.#rpcCommandAcks.delete(control.id);
+            pendingAck.resolve(
+              control.success === true
+                ? { ok: true, frame }
+                : {
+                    ok: false,
+                    error:
+                      typeof control.error === "string" && control.error.trim().length > 0
+                        ? control.error
+                        : "OMP rejected the command.",
+                  },
+            );
+          }
         }
         if (
           control !== null &&
@@ -4858,6 +4886,120 @@ export class SessionManager {
       if (this.awaitingHumanAnswer(tabId)) return false;
       return this.hibernate(tabId, entry, "park");
     });
+  }
+
+  private async sendRpcCommandAndWait(
+    tabId: string,
+    cmd: RpcFrame & { id: string },
+    timeoutMs = 15_000,
+  ): Promise<{ ok: true; frame: RpcFrame } | { ok: false; error: string }> {
+    const entry = this.live.get(tabId);
+    if (entry?.kind !== "rpc-ui" || entry.rpc === null) {
+      return { ok: false, error: "Session is not live." };
+    }
+    const { promise, resolve } = Promise.withResolvers<
+      { ok: true; frame: RpcFrame } | { ok: false; error: string }
+    >();
+    this.#rpcCommandAcks.set(cmd.id, { tabId, resolve });
+    const timer = setTimeout(() => {
+      if (this.#rpcCommandAcks.delete(cmd.id)) {
+        resolve({ ok: false, error: "Timed out waiting for OMP to confirm the command." });
+      }
+    }, timeoutMs);
+    try {
+      this.rpcSend(tabId, cmd);
+      return await promise;
+    } finally {
+      clearTimeout(timer);
+      this.#rpcCommandAcks.delete(cmd.id);
+    }
+  }
+
+  /**
+   * Switch a swarm session's model/thinking level, confirming live RPC responses
+   * before committing to the registry and broadcasting.
+   */
+  async setSwarmSessionModel(
+    tabId: string,
+    model: string,
+    thinkingLevel: string | null,
+  ): Promise<void> {
+    const prev = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+    if (this.isLive(tabId)) {
+      const slash = model.indexOf("/");
+      if (slash <= 0 || slash >= model.length - 1) {
+        throw new Error(`Invalid model selector: ${model}`);
+      }
+      const entry = this.live.get(tabId);
+      let prevModel: string | null =
+        (entry?.kind === "rpc-ui" ? entry.activeModel : null) ?? prev?.model ?? null;
+      let prevThinking: string | null = prev?.thinkingLevel ?? null;
+      if (thinkingLevel !== null && (prevModel === null || prevThinking === null)) {
+        const stateRes = await this.sendRpcCommandAndWait(
+          tabId,
+          { id: `omp-ui-swarm-state-${randomUUID()}`, type: "get_state" },
+          5_000,
+        );
+        if (stateRes.ok) {
+          const observed = observedFrameModel(stateRes.frame);
+          if (observed !== null) prevModel = observed;
+          const data = isObject(stateRes.frame.data) ? stateRes.frame.data : null;
+          if (typeof data?.thinkingLevel === "string" && data.thinkingLevel.length > 0) {
+            prevThinking = data.thinkingLevel;
+          }
+        }
+      }
+      const modelRes = await this.sendRpcCommandAndWait(tabId, {
+        id: `omp-ui-swarm-model-${randomUUID()}`,
+        type: "set_model",
+        provider: model.slice(0, slash),
+        modelId: model.slice(slash + 1),
+      });
+      if (!modelRes.ok) {
+        throw new Error(`Live session rejected model ${model}: ${modelRes.error}`);
+      }
+      if (thinkingLevel !== null) {
+        const thinkingRes = await this.sendRpcCommandAndWait(tabId, {
+          id: `omp-ui-swarm-thinking-${randomUUID()}`,
+          type: "set_thinking_level",
+          level: thinkingLevel,
+        });
+        if (!thinkingRes.ok) {
+          // Best-effort revert live model and thinking level so the process does not drift from registry state.
+          if (prevModel !== null && prevModel !== model) {
+            const prevSlash = prevModel.indexOf("/");
+            if (prevSlash > 0 && prevSlash < prevModel.length - 1) {
+              await this.sendRpcCommandAndWait(
+                tabId,
+                {
+                  id: `omp-ui-swarm-model-revert-${randomUUID()}`,
+                  type: "set_model",
+                  provider: prevModel.slice(0, prevSlash),
+                  modelId: prevModel.slice(prevSlash + 1),
+                },
+                5_000,
+              ).catch(() => undefined);
+            }
+          }
+          if (prevThinking !== null) {
+            await this.sendRpcCommandAndWait(
+              tabId,
+              {
+                id: `omp-ui-swarm-thinking-revert-${randomUUID()}`,
+                type: "set_thinking_level",
+                level: prevThinking,
+              },
+              5_000,
+            ).catch(() => undefined);
+          }
+          throw new Error(`Live session rejected thinking level ${thinkingLevel}: ${thinkingRes.error}`);
+        }
+      }
+    }
+    if (this.deps.registry.setSessionModel(tabId, model, thinkingLevel)) {
+      this.syncModelOverlay(tabId);
+    }
+    await this.deps.broadcast();
   }
 
   /** Returns a refusal string if the tab is in Plan, Vibe, or unfinished Goal mode. */

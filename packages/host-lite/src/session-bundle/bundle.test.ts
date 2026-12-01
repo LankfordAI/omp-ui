@@ -943,6 +943,11 @@ describe("session bundle", () => {
         copyMode: "copy",
         postCreateCommand: null,
       });
+      await call("setProjectSwarmModels", project, {
+        coordinator: "openrouter/openai/gpt-5.6-sol:high",
+        worker: "openrouter/google/gemini-4-neon",
+        verifier: null,
+      });
       await call("setProjectKnowledgeHome", project, { vault: "Docs", folder: "Proj" });
 
       const detectedIcon = await call<{ source: string; dataUrl?: string } | null>("setProjectIcon", project, {

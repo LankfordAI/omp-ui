@@ -2,9 +2,12 @@ import { randomUUID } from "node:crypto";
 import {
   assertNicknameUnique,
   defaultNickname,
+  EMPTY_SWARM_ROLE_MODELS,
   FLEET_MEMBER_TERMINAL_DATA,
   FLEET_MEMBER_TERMINAL_EXIT,
   normalizeInstanceUrl,
+  isObject,
+  parseSwarmRoleModels,
   REMOTE_PROXY_CHANNELS,
   REMOTE_TAB_EVENTS,
   validateNickname,
@@ -17,6 +20,7 @@ import {
   type RemoteInstanceStatus,
   type RemoteInstanceStore,
   type RemoteInstanceSummary,
+  type SwarmRoleModels,
 } from "@omp-ui/core";
 import {
   connectInstanceClient,
@@ -80,6 +84,8 @@ interface Entry {
   routinesEnabled: boolean;
   /** Whether experimental /swarm orchestration is enabled on the remote host (ADR-0103). */
   swarmEnabled: boolean;
+  /** Per-role default model selectors for /swarm on the remote host. */
+  swarmModels: SwarmRoleModels;
   /** Compact swarm summaries owned by the remote host (ADR-0103). */
   swarms: BackendState["swarms"];
   tabIds: Set<string>;
@@ -130,6 +136,7 @@ export class RemoteInstanceManager {
         modelFavorites: e.modelFavorites,
         routinesEnabled: e.routinesEnabled,
         swarmEnabled: e.swarmEnabled,
+        swarmModels: e.swarmModels,
         swarms: e.swarms,
       });
     }
@@ -344,6 +351,7 @@ export class RemoteInstanceManager {
       modelFavorites: [],
       routinesEnabled: false,
       swarmEnabled: false,
+      swarmModels: { ...EMPTY_SWARM_ROLE_MODELS },
       swarms: [],
       tabIds: new Set(),
       attempt: 0,
@@ -495,6 +503,7 @@ export class RemoteInstanceManager {
     entry.modelFavorites = this.#favorites(state.modelFavorites);
     entry.routinesEnabled = state.routinesEnabled === true;
     entry.swarmEnabled = state.swarmEnabled === true;
+    entry.swarmModels = parseSwarmRoleModels(state.swarmModels);
     entry.swarms = Array.isArray(state.swarms) ? state.swarms : [];
     entry.attempt = 0;
     this.#set(entry, { status: "joined", error: null, version: identity.version });
@@ -513,13 +522,15 @@ export class RemoteInstanceManager {
       const hasFavorites = Array.isArray(favorites);
       const hasRoutinesEnabled = typeof partial?.routinesEnabled === "boolean";
       const hasSwarmEnabled = typeof partial?.swarmEnabled === "boolean";
+      const hasSwarmModels = partial?.swarmModels !== undefined && isObject(partial.swarmModels);
       const hasSwarms = Array.isArray(partial?.swarms);
       if (hasProjects) this.#adopt(entry, projects as ProjectGroup[]);
       if (hasFavorites) entry.modelFavorites = this.#favorites(favorites);
       if (hasRoutinesEnabled) entry.routinesEnabled = partial.routinesEnabled === true;
       if (hasSwarmEnabled) entry.swarmEnabled = partial.swarmEnabled === true;
+      if (hasSwarmModels) entry.swarmModels = parseSwarmRoleModels(partial.swarmModels);
       if (hasSwarms) entry.swarms = partial.swarms as BackendState["swarms"];
-      if (hasProjects || hasFavorites || hasRoutinesEnabled || hasSwarmEnabled || hasSwarms) this.#set(entry, {});
+      if (hasProjects || hasFavorites || hasRoutinesEnabled || hasSwarmEnabled || hasSwarmModels || hasSwarms) this.#set(entry, {});
       return;
     }
     // #498: a host branch:changed is host-scoped (instanceId null). Re-stamp it

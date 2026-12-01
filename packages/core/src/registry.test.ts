@@ -2861,3 +2861,81 @@ describe("workspacePolicy setting and per-project override (Slice 2)", () => {
     expect(sanitized.projects[0]?.workspacePolicy).toBeNull();
   });
 });
+
+describe("swarmModels setting and per-project override (#1495)", () => {
+  it("defaults swarmModels to all-null, round-trips global and per-project overrides, and sanitizes malformed values", () => {
+    const file = tmpFile();
+    const reg = Registry.load(file);
+    expect(reg.getSetting("swarmModels")).toEqual({
+      coordinator: null,
+      worker: null,
+      verifier: null,
+    });
+
+    reg.setSetting("swarmModels", {
+      coordinator: "anthropic/claude-opus-4:high",
+      worker: "anthropic/claude-sonnet-4",
+      verifier: null,
+    });
+    reg.addProject("/abs/proj");
+    expect(reg.projects[0]?.swarmModels).toBeNull();
+
+    expect(
+      reg.setProjectSwarmModels("/abs/proj", {
+        coordinator: null,
+        worker: "openrouter/google/gemini-4-neon:auto",
+        verifier: null,
+      }),
+    ).toBe(true);
+    // Deep-equal write is a no-op.
+    expect(
+      reg.setProjectSwarmModels("/abs/proj", {
+        coordinator: null,
+        worker: "openrouter/google/gemini-4-neon:auto",
+        verifier: null,
+      }),
+    ).toBe(false);
+
+    const reloaded = Registry.load(file);
+    expect(reloaded.getSetting("swarmModels")).toEqual({
+      coordinator: "anthropic/claude-opus-4:high",
+      worker: "anthropic/claude-sonnet-4",
+      verifier: null,
+    });
+    expect(reloaded.projects[0]?.swarmModels).toEqual({
+      coordinator: null,
+      worker: "openrouter/google/gemini-4-neon:auto",
+      verifier: null,
+    });
+
+    // All-null project override collapses to null.
+    expect(
+      reloaded.setProjectSwarmModels("/abs/proj", {
+        coordinator: null,
+        worker: null,
+        verifier: null,
+      }),
+    ).toBe(true);
+    expect(reloaded.projects[0]?.swarmModels).toBeNull();
+
+    // Malformed entries on disk normalize cleanly without dropping valid sibling roles or project records.
+    const raw = JSON.parse(fs.readFileSync(file, "utf8")) as {
+      settings: Record<string, unknown>;
+      projects: Array<Record<string, unknown>>;
+    };
+    raw.settings.swarmModels = { coordinator: "bad-selector", worker: "openai/gpt-5:low" };
+    raw.projects[0]!.swarmModels = { verifier: "bad", coordinator: "anthropic/claude-opus-4" };
+    fs.writeFileSync(file, JSON.stringify(raw));
+    const sanitized = Registry.load(file);
+    expect(sanitized.getSetting("swarmModels")).toEqual({
+      coordinator: null,
+      worker: "openai/gpt-5:low",
+      verifier: null,
+    });
+    expect(sanitized.projects[0]?.swarmModels).toEqual({
+      coordinator: "anthropic/claude-opus-4",
+      worker: null,
+      verifier: null,
+    });
+  });
+});

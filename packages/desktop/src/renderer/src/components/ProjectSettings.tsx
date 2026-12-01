@@ -11,6 +11,7 @@ import { ModelPalette } from "./ModelSelector";
 import { KnowledgeHomeSection } from "./KnowledgeHomeSection";
 import { ProjectIconSection } from "./ProjectIconSection";
 import { CouncilRosterEditor } from "./CouncilRoster";
+import { SwarmModelsEditor } from "./SwarmModelsEditor";
 import { Button, ChoiceCapsule, Label, Modal, Switch } from "./ui";
 
 /**
@@ -345,6 +346,7 @@ export type ProjectSettingsSectionId =
   | "workspace"
   | "advisors"
   | "council"
+  | "swarm"
   | "browser"
   | "knowledge"
   | "icon";
@@ -357,6 +359,7 @@ const SECTIONS: { id: ProjectSettingsSectionId; label: string }[] = [
   { id: "workspace", label: "Workspace" },
   { id: "advisors", label: "Advisors" },
   { id: "council", label: "Council" },
+  { id: "swarm", label: "Swarm" },
   { id: "browser", label: "Browser" },
   { id: "knowledge", label: "Knowledge" },
   { id: "icon", label: "Icon" },
@@ -418,7 +421,14 @@ export function ProjectSettings({
   }, [project?.path, project?.worktreeSetup]);
   const globalWorkspacePolicy = useStore((s) => s.state?.workspacePolicy ?? "auto");
   const councilEnabled = useStore((s) => s.state?.councilEnabled === true);
-  const sections = councilEnabled ? SECTIONS : SECTIONS.filter((tab) => tab.id !== "council");
+  const swarmEnabled = useStore((s) =>
+    instanceId === null
+      ? s.state?.swarmEnabled === true
+      : findInstance(s.state, instanceId)?.swarmEnabled === true,
+  );
+  const sections = SECTIONS.filter(
+    (tab) => (tab.id !== "council" || councilEnabled) && (tab.id !== "swarm" || swarmEnabled),
+  );
 
   // WAI-ARIA tabs: roving tabindex, arrows/Home/End move selection AND focus.
   // Mirrors CapabilitiesViewer's onTabListKeyDown (CapabilitiesViewer.tsx).
@@ -680,6 +690,20 @@ export function ProjectSettings({
               </h3>
               <CouncilRosterEditor scopeCwd={project.path} instanceId={instanceId} />
               <p className="px-4 pt-2 text-xs text-ink-faint">Stored in omp-ui's own state, per project. /council asks these members; running sessions pick up changes on restart.</p>
+            </section>
+          )}
+
+          {active === "swarm" && swarmEnabled && (
+            <section aria-labelledby="project-settings-swarm" className="pb-3">
+              <h3 id="project-settings-swarm" className="px-4 pt-4 text-sm font-semibold text-ink">
+                Swarm
+              </h3>
+              <div className="px-4 pt-3">
+                <SwarmModelsEditor project={project} instanceId={instanceId} />
+              </div>
+              <p className="px-4 pt-2 text-xs text-ink-faint">
+                Overrides global swarm role defaults for this project. Applied to swarms started afterwards and members spawned without an explicit model.
+              </p>
             </section>
           )}
 

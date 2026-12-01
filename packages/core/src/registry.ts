@@ -16,7 +16,13 @@ import {
   ROUTINE_DEFAULT_WARN_COST_USD,
   isSessionRoutine,
 } from "./routine";
-import { isSessionSwarmMembership } from "./swarm";
+import {
+  EMPTY_SWARM_ROLE_MODELS,
+  isSessionSwarmMembership,
+  parseProjectSwarmRoleModels,
+  parseSwarmRoleModels,
+  type SwarmRoleModels,
+} from "./swarm";
 import { parseWorktreeSetup, validateWorktreeSetup } from "./worktree-setup";
 import { isProjectIcon } from "./project-icon";
 import { parsePullRequestLinks } from "./pull-requests";
@@ -125,6 +131,8 @@ export interface RegistrySettings {
   routinesEnabled: boolean;
   /** Experimental /swarm multi-agent orchestration gate (ADR-0103, #1492); default off. */
   swarmEnabled: boolean;
+  /** Global per-role default model selectors for /swarm (`coordinator`, `worker`, `verifier`). */
+  swarmModels: SwarmRoleModels;
   /** Default per-run spend warning threshold in USD (0 = uncapped); default 2. */
   routineWarnCostUsd: number;
   /** Default per-run spend stop cap in USD (0 = uncapped); default 5. */
@@ -433,6 +441,10 @@ export const SETTINGS: SettingDescriptors = {
     () => false,
     (value): value is boolean => typeof value === "boolean",
   ),
+  swarmModels: {
+    fallback: () => ({ ...EMPTY_SWARM_ROLE_MODELS }),
+    parse: parseSwarmRoleModels,
+  },
   councilEnabled: validatedSetting(
     () => true,
     (value): value is boolean => typeof value === "boolean",
@@ -1005,6 +1017,7 @@ function parseRegistryData(raw: unknown): RegistryData | null {
             ? p.lastFinishOutcome
             : null,
         worktreeSetup: parseWorktreeSetup(p.worktreeSetup),
+        swarmModels: parseProjectSwarmRoleModels(p.swarmModels),
       };
     });
   const sessions = sessionsValue
@@ -1387,6 +1400,7 @@ export class Registry {
       workspacePolicy: null,
       lastFinishOutcome: null,
       worktreeSetup: null,
+      swarmModels: null,
     };
     this.#transaction((draft) => {
       draft.projects.push(record);
@@ -1601,6 +1615,18 @@ export class Registry {
       if (!project) return false;
       if (JSON.stringify(project.worktreeSetup ?? null) === JSON.stringify(validated)) return false;
       project.worktreeSetup = validated;
+      return true;
+    });
+  }
+
+  /** Sets (or clears, with null) the project's per-role /swarm model overrides. */
+  setProjectSwarmModels(projectPath: string, models: SwarmRoleModels | null): boolean {
+    const normalized = parseProjectSwarmRoleModels(models);
+    return this.#transaction((draft) => {
+      const project = draft.projects.find((candidate) => candidate.path === projectPath);
+      if (!project) return false;
+      if (JSON.stringify(project.swarmModels ?? null) === JSON.stringify(normalized)) return false;
+      project.swarmModels = normalized;
       return true;
     });
   }

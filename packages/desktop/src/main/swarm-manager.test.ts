@@ -9,9 +9,12 @@ import {
   SWARM_POST_TOOL_NAME,
   SWARM_READ_TOOL_NAME,
   SWARM_WAKE_CUSTOM_TYPE,
+  parseModelRole,
+  resolveAllSwarmRoleModels,
   type OwnedSessionRecord,
   type RpcFrame,
   type SwarmEvent,
+  type SwarmRoleModels,
 } from "@omp-ui/core";
 import { SwarmManager, type SwarmManagerDeps } from "./swarm-manager";
 import { ownedSessionRecord } from "./test/fixtures";
@@ -35,6 +38,10 @@ function createHarness(opts: {
   resumeFailCount?: number;
   coordWorktree?: { path: string; branch: string; base: string | null } | null;
   limits?: SwarmManagerDeps["limits"];
+  coordModel?: string | null;
+  coordThinkingLevel?: string | null;
+  getRoleModels?: SwarmManagerDeps["getRoleModels"];
+  resolveModelChoice?: SwarmManagerDeps["resolveModelChoice"];
 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-swarm-mgr-"));
   tempDirs.push(dir);
@@ -57,7 +64,8 @@ function createHarness(opts: {
     projectCwd: "/repo",
     worktree: opts.coordWorktree ?? null,
     mode: "rpc-ui",
-    model: "anthropic/claude-opus-5.5",
+    model: opts.coordModel !== undefined ? opts.coordModel : "anthropic/claude-opus-5.5",
+    thinkingLevel: opts.coordThinkingLevel !== undefined ? opts.coordThinkingLevel : null,
   });
   sessions.set(coordRec.tabId, coordRec);
   liveTabs.add(coordRec.tabId);
@@ -71,6 +79,7 @@ function createHarness(opts: {
   const settled: string[] = [];
   const aborted: string[] = [];
   const modelSwaps: Array<{ tabId: string; model: string; thinkingLevel: string | null }> = [];
+  const callOrder: string[] = [];
   const events: SwarmEvent[] = [];
   const notifications: Array<{ tabId: string; title: string; message: string }> = [];
   let hostToolsAck = opts.hostToolsAck ?? true;
@@ -80,6 +89,7 @@ function createHarness(opts: {
   const mgr = new SwarmManager({
     registryFile,
     isEnabled: () => enabled,
+    getRoleModels: opts.getRoleModels,
     getSessions: () => [...sessions.values()],
     getSession: (tabId) => sessions.get(tabId),
     updateSession: (tabId, patch) => {
@@ -92,8 +102,14 @@ function createHarness(opts: {
     awaitingHumanAnswer: (tabId) => awaitingHumanTabs.has(tabId),
     isViewed: (tabId) => viewedTabs.has(tabId),
     activeModeConflict: () => modeConflict,
-    setCoordinatorHostTools: async () => hostToolsAck,
-    sendRpc: (tabId, cmd) => sentRpc.push({ tabId, cmd }),
+    setCoordinatorHostTools: async () => {
+      callOrder.push("setCoordinatorHostTools");
+      return hostToolsAck;
+    },
+    sendRpc: (tabId, cmd) => {
+      if (cmd.type === "prompt") callOrder.push(`prompt:${tabId}`);
+      sentRpc.push({ tabId, cmd });
+    },
     spawnWorker: async ({ request, initialCommands, buildInitialCommands, model, thinkingLevel, approvalMode }) => {
       if (opts.failSpawn) throw new Error("worktree mint failed");
       const tabId = `tab-w-${++workerSeq}`;
@@ -148,11 +164,22 @@ function createHarness(opts: {
     },
     abortMember: (tabId) => aborted.push(tabId),
     setSessionModel: async (tabId, model, thinkingLevel) => {
+      callOrder.push(`setSessionModel:${tabId}:${model}:${thinkingLevel ?? ""}`);
       modelSwaps.push({ tabId, model, thinkingLevel });
       const rec = sessions.get(tabId);
       if (rec) sessions.set(tabId, { ...rec, model, thinkingLevel });
     },
-    resolveModelChoice: async (model, thinkingLevel) => ({ ok: true, model, thinkingLevel }),
+    resolveModelChoice:
+      opts.resolveModelChoice ??
+      (async (model, thinkingLevel, _projectCwd, resolveOpts) => {
+        if (resolveOpts?.allowEmbeddedLevel) {
+          const parsed = parseModelRole(model);
+          if (parsed?.level !== undefined) {
+            return { ok: true, model: parsed.model, thinkingLevel: thinkingLevel ?? parsed.level };
+          }
+        }
+        return { ok: true, model, thinkingLevel };
+      }),
     checkCheckoutDirty: async (cwd) => {
       dirtyCheckPaths.push(cwd);
       return opts.checkoutDirty === undefined ? false : opts.checkoutDirty;
@@ -195,6 +222,7 @@ function createHarness(opts: {
     settled,
     aborted,
     modelSwaps,
+    callOrder,
     events,
     notifications,
     setEnabled: (v: boolean) => { enabled = v; },
@@ -1032,5 +1060,350 @@ describe("SwarmManager", () => {
     const resumedWake = await h.mgr.resumeFromUi("tab-coord");
     expect(resumedWake.status).toBe("active");
     expect(h.mgr.getDetailByTab("tab-coord")!.meta.extraWakeHeadroom).toBe(40);
+  });
+
+  it("start() applies configured global and project coordinator role models before kickoff and rejects failing coordinator models without persisting", async () => {
+    const globalModels: SwarmRoleModels = {
+      coordinator: "openai/gpt-5.6:high",
+      worker: "anthropic/claude-sonnet-5:medium",
+      verifier: "google/gemini-3-pro",
+    };
+    const hGlobal = createHarness({
+      getRoleModels: () => resolveAllSwarmRoleModels(globalModels, null),
+    });
+
+    await hGlobal.mgr.start("tab-coord", "Ship feature with global coordinator default");
+
+    expect(hGlobal.modelSwaps).toEqual([
+      { tabId: "tab-coord", model: "openai/gpt-5.6", thinkingLevel: "high" },
+    ]);
+    expect(hGlobal.callOrder).toEqual([
+      "setCoordinatorHostTools",
+      "setSessionModel:tab-coord:openai/gpt-5.6:high",
+      "prompt:tab-coord",
+    ]);
+    const coordGlobal = hGlobal.mgr.getDetailByTab("tab-coord")!.meta.members[0];
+    expect(coordGlobal.model).toBe("openai/gpt-5.6");
+    expect(coordGlobal.thinkingLevel).toBe("high");
+    const kickoffGlobal = hGlobal.sentRpc.find((r) => r.cmd.type === "prompt")!.cmd as {
+      message: string;
+    };
+    expect(kickoffGlobal.message).toContain("coordinator=openai/gpt-5.6:high (global)");
+    expect(kickoffGlobal.message).toContain("worker=anthropic/claude-sonnet-5:medium (global)");
+    expect(kickoffGlobal.message).toContain("verifier=google/gemini-3-pro (global)");
+
+    const projectModels: SwarmRoleModels = {
+      coordinator: "anthropic/claude-opus-5.5:max",
+      worker: null,
+      verifier: "openai/gpt-5.6-mini:low",
+    };
+    const hProject = createHarness({
+      getRoleModels: () => resolveAllSwarmRoleModels(globalModels, projectModels),
+    });
+
+    await hProject.mgr.start("tab-coord", "Ship feature with project coordinator override");
+
+    expect(hProject.modelSwaps).toEqual([
+      { tabId: "tab-coord", model: "anthropic/claude-opus-5.5", thinkingLevel: "max" },
+    ]);
+    const coordProject = hProject.mgr.getDetailByTab("tab-coord")!.meta.members[0];
+    expect(coordProject.model).toBe("anthropic/claude-opus-5.5");
+    expect(coordProject.thinkingLevel).toBe("max");
+    const kickoffProject = hProject.sentRpc.find((r) => r.cmd.type === "prompt")!.cmd as {
+      message: string;
+    };
+    expect(kickoffProject.message).toContain("coordinator=anthropic/claude-opus-5.5:max (project)");
+    expect(kickoffProject.message).toContain("worker=anthropic/claude-sonnet-5:medium (global)");
+    expect(kickoffProject.message).toContain("verifier=openai/gpt-5.6-mini:low (project)");
+
+    const hFail = createHarness({
+      getRoleModels: () => resolveAllSwarmRoleModels(globalModels, projectModels),
+      resolveModelChoice: async (model) => ({ ok: false, reason: `model ${model} unavailable` }),
+    });
+
+    await expect(hFail.mgr.start("tab-coord", "Fail before persist")).rejects.toThrow(
+      /project.*anthropic\/claude-opus-5\.5:max.*unavailable/i,
+    );
+    expect(hFail.mgr.getDetailByTab("tab-coord")).toBeNull();
+    expect(hFail.mgr.listSummaries()).toHaveLength(0);
+    expect(hFail.sessions.get("tab-coord")?.swarm ?? null).toBeNull();
+    expect(hFail.modelSwaps).toHaveLength(0);
+    expect(hFail.sentRpc).toHaveLength(0);
+    expect(hFail.callOrder).toEqual([]);
+  });
+
+  it("start() skips setSessionModel when coordinator tab already matches the configured model and thinking level", async () => {
+    const hExact = createHarness({
+      coordModel: "anthropic/claude-opus-5.5",
+      coordThinkingLevel: "high",
+      getRoleModels: () =>
+        resolveAllSwarmRoleModels(
+          { coordinator: "anthropic/claude-opus-5.5:high", worker: null, verifier: null },
+          null,
+        ),
+    });
+
+    await hExact.mgr.start("tab-coord", "Already on matching coordinator model and level");
+
+    expect(hExact.modelSwaps).toHaveLength(0);
+    expect(hExact.callOrder).toEqual(["setCoordinatorHostTools", "prompt:tab-coord"]);
+    expect(hExact.mgr.getDetailByTab("tab-coord")!.meta.members[0]).toMatchObject({
+      model: "anthropic/claude-opus-5.5",
+      thinkingLevel: "high",
+    });
+
+    const hNoLevel = createHarness({
+      coordModel: "anthropic/claude-opus-5.5",
+      coordThinkingLevel: "high",
+      getRoleModels: () =>
+        resolveAllSwarmRoleModels(
+          { coordinator: "anthropic/claude-opus-5.5", worker: null, verifier: null },
+          null,
+        ),
+    });
+
+    await hNoLevel.mgr.start("tab-coord", "Already on matching coordinator model without explicit level");
+
+    expect(hNoLevel.modelSwaps).toHaveLength(0);
+    expect(hNoLevel.mgr.getDetailByTab("tab-coord")!.meta.members[0]).toMatchObject({
+      model: "anthropic/claude-opus-5.5",
+      thinkingLevel: "high",
+    });
+  });
+
+  it("add_member applies distinct worker and verifier role defaults, lets explicit args.model override, and lets explicit args.thinkingLevel override only the level", async () => {
+    const globalModels: SwarmRoleModels = {
+      coordinator: null,
+      worker: "anthropic/claude-sonnet-5:medium",
+      verifier: "openai/gpt-5.6:high",
+    };
+    const h = createHarness({
+      getRoleModels: () => resolveAllSwarmRoleModels(globalModels, null),
+    });
+    await h.mgr.start("tab-coord", "Role default member spawning");
+
+    const wRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-rm-1",
+      toolCallId: "t-rm-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker-default", role: "worker", workspace: "shared", brief: "Implement slice" },
+    });
+    expect(wRes.ok).toBe(true);
+
+    const vRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-rm-2",
+      toolCallId: "t-rm-2",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "verifier-default", role: "verifier", workspace: "shared", brief: "Verify slice" },
+    });
+    expect(vRes.ok).toBe(true);
+
+    const explicitModelRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-rm-3",
+      toolCallId: "t-rm-3",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: {
+        action: "add_member",
+        handle: "worker-explicit",
+        role: "worker",
+        workspace: "shared",
+        model: "google/gemini-3-flash",
+        thinkingLevel: "low",
+        brief: "Quick task",
+      },
+    });
+    expect(explicitModelRes.ok).toBe(true);
+
+    const explicitThinkingRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-rm-4",
+      toolCallId: "t-rm-4",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: {
+        action: "add_member",
+        handle: "worker-level-override",
+        role: "worker",
+        workspace: "shared",
+        thinkingLevel: "xhigh",
+        brief: "Deep task on role default model",
+      },
+    });
+    expect(explicitThinkingRes.ok).toBe(true);
+
+    const members = h.mgr.getDetailByTab("tab-coord")!.meta.members;
+    const workerDefault = members.find((m) => m.handle === "worker-default")!;
+    const verifierDefault = members.find((m) => m.handle === "verifier-default")!;
+    const workerExplicit = members.find((m) => m.handle === "worker-explicit")!;
+    const workerLevelOverride = members.find((m) => m.handle === "worker-level-override")!;
+
+    expect(workerDefault).toMatchObject({ model: "anthropic/claude-sonnet-5", thinkingLevel: "medium" });
+    expect(h.sessions.get(workerDefault.tabId)).toMatchObject({
+      model: "anthropic/claude-sonnet-5",
+      thinkingLevel: "medium",
+    });
+
+    expect(verifierDefault).toMatchObject({ model: "openai/gpt-5.6", thinkingLevel: "high" });
+    expect(h.sessions.get(verifierDefault.tabId)).toMatchObject({
+      model: "openai/gpt-5.6",
+      thinkingLevel: "high",
+    });
+
+    expect(workerExplicit).toMatchObject({ model: "google/gemini-3-flash", thinkingLevel: "low" });
+    expect(workerLevelOverride).toMatchObject({
+      model: "anthropic/claude-sonnet-5",
+      thinkingLevel: "xhigh",
+    });
+  });
+
+  it("add_member returns a clear error naming configured worker or verifier role model and source when resolution fails", async () => {
+    const globalModels: SwarmRoleModels = {
+      coordinator: null,
+      worker: "anthropic/claude-missing:high",
+      verifier: null,
+    };
+    const projectModels: SwarmRoleModels = {
+      coordinator: null,
+      worker: null,
+      verifier: "openai/gpt-unreachable",
+    };
+    const h = createHarness({
+      getRoleModels: () => resolveAllSwarmRoleModels(globalModels, projectModels),
+      resolveModelChoice: async (model) => ({ ok: false, reason: `provider down for ${model}` }),
+    });
+    await h.mgr.start("tab-coord", "Invalid worker and verifier models");
+
+    const wRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-bad-1",
+      toolCallId: "t-bad-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker-bad", role: "worker", workspace: "shared", brief: "Work" },
+    });
+    expect(wRes.ok).toBe(false);
+    if (!wRes.ok) {
+      expect(wRes.error).toContain("global");
+      expect(wRes.error).toContain("worker");
+      expect(wRes.error).toContain("anthropic/claude-missing:high");
+      expect(wRes.error).toContain("provider down for anthropic/claude-missing");
+    }
+
+    const vRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-bad-2",
+      toolCallId: "t-bad-2",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "verifier-bad", role: "verifier", workspace: "shared", brief: "Verify" },
+    });
+    expect(vRes.ok).toBe(false);
+    if (!vRes.ok) {
+      expect(vRes.error).toContain("project");
+      expect(vRes.error).toContain("verifier");
+      expect(vRes.error).toContain("openai/gpt-unreachable");
+      expect(vRes.error).toContain("provider down for openai/gpt-unreachable");
+    }
+  });
+
+  it("start rolls back swarm state and host tools cleanly if setSessionModel rejects for the configured coordinator model", async () => {
+    const globalModels: SwarmRoleModels = {
+      coordinator: "anthropic/claude-opus-5:high",
+      worker: null,
+      verifier: null,
+    };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-swarm-rollback-"));
+    tempDirs.push(dir);
+    const registryFile = path.join(dir, "registry.json");
+    const sessions = new Map<string, OwnedSessionRecord>();
+    sessions.set(
+      "tab-coord",
+      ownedSessionRecord({
+        tabId: "tab-coord",
+        sessionId: "sess-coord",
+        projectCwd: "/proj",
+        mode: "rpc-ui",
+        model: "openai/gpt-6",
+        thinkingLevel: "medium",
+      }),
+    );
+    const hostRoles: Array<"coordinator" | "none"> = [];
+    const sentRpc: RpcFrame[] = [];
+    const mgr = new SwarmManager({
+      registryFile,
+      isEnabled: () => true,
+      getRoleModels: () => resolveAllSwarmRoleModels(globalModels, null),
+      getSessions: () => [...sessions.values()],
+      getSession: (tabId) => sessions.get(tabId),
+      updateSession: (tabId, patch) => {
+        const rec = sessions.get(tabId);
+        if (rec) sessions.set(tabId, { ...rec, ...patch });
+      },
+      isLive: () => true,
+      isTurnRunning: () => false,
+      isTurnAwaitingAsyncWork: () => false,
+      awaitingHumanAnswer: () => false,
+      isViewed: () => true,
+      activeModeConflict: () => null,
+      setCoordinatorHostTools: async (_tabId, role) => {
+        hostRoles.push(role);
+        return true;
+      },
+      sendRpc: (_tabId, cmd) => sentRpc.push(cmd),
+      spawnWorker: async () => ({ tabId: "tab-w" }),
+      resumeWorker: async () => {},
+      parkWorker: async () => true,
+      settleMember: async () => true,
+      abortMember: () => {},
+      setSessionModel: async () => {
+        throw new Error("RPC model switch timed out");
+      },
+      resolveModelChoice: async (model, thinkingLevel) => ({ ok: true, model, thinkingLevel }),
+      checkCheckoutDirty: async () => false,
+      getHeadRef: async () => ({ baseRef: "abc123", baseBranch: "main" }),
+      landedFinishWorktree: async () => ({ ok: true, destination: "main" }),
+      broadcast: () => {},
+      emitEvent: () => {},
+    });
+
+    await expect(mgr.start("tab-coord", "Should roll back cleanly")).rejects.toThrow(
+      "RPC model switch timed out",
+    );
+    expect(hostRoles).toEqual(["coordinator", "none"]);
+    expect(mgr.listSummaries()).toEqual([]);
+    expect(mgr.getDetailByTab("tab-coord")).toBeNull();
+    expect(sessions.get("tab-coord")?.swarm).toBeNull();
+    expect(sentRpc).toEqual([]);
+    mgr.dispose();
+  });
+
+  it("start() rejects concurrent starts and mid-probe turns while resolving a configured coordinator model", async () => {
+    const globalModels: SwarmRoleModels = {
+      coordinator: "anthropic/claude-opus-5:high",
+      worker: null,
+      verifier: null,
+    };
+    const gate = Promise.withResolvers<{ ok: true; model: string; thinkingLevel: string | null }>();
+    const h1 = createHarness({
+      getRoleModels: () => resolveAllSwarmRoleModels(globalModels, null),
+      resolveModelChoice: () => gate.promise,
+    });
+
+    const first = h1.mgr.start("tab-coord", "First swarm");
+    await expect(h1.mgr.start("tab-coord", "Duplicate concurrent swarm")).rejects.toThrow(
+      /already in progress/i,
+    );
+    gate.resolve({ ok: true, model: "anthropic/claude-opus-5", thinkingLevel: "high" });
+    await expect(first).resolves.toMatchObject({ status: "active" });
+    expect(h1.mgr.listSummaries()).toHaveLength(1);
+
+    // A turn starting while resolveModelChoice is pending causes start() to abort cleanly.
+    const gate2 = Promise.withResolvers<{ ok: true; model: string; thinkingLevel: string | null }>();
+    const h2 = createHarness({
+      getRoleModels: () => resolveAllSwarmRoleModels(globalModels, null),
+      resolveModelChoice: () => gate2.promise,
+    });
+    const pendingStart = h2.mgr.start("tab-coord", "Swarm raced by turn");
+    h2.runningTabs.add("tab-coord");
+    gate2.resolve({ ok: true, model: "anthropic/claude-opus-5", thinkingLevel: "high" });
+    await expect(pendingStart).rejects.toThrow(/Wait for the current turn to finish/i);
+    expect(h2.mgr.listSummaries()).toHaveLength(0);
+    expect(h2.mgr.getDetailByTab("tab-coord")).toBeNull();
+    expect(h2.modelSwaps).toHaveLength(0);
+    expect(h2.sentRpc).toHaveLength(0);
   });
 });

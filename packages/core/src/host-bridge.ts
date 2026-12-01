@@ -1085,7 +1085,7 @@ function swarmCoordinatorTool(): RpcHostToolDefinition {
         },
         model: {
           type: "string",
-          description: "Model selector provider/id for add_member or set_model.",
+          description: "Optional model selector provider/id for add_member (omitting uses the configured role default, then project default) or required for set_model.",
         },
         thinkingLevel: {
           type: "string",

@@ -12,9 +12,17 @@ import {
   formatSwarmMemberBriefPrompt,
   formatSwarmRosterSummary,
   formatSwarmWakeDigest,
+  isSwarmRoleModels,
+  isValidSwarmRoleModelSelector,
+  normalizeSwarmRoleModelSelector,
+  parseProjectSwarmRoleModels,
   parseSwarmMeta,
+  parseSwarmRoleModels,
   parseSwarmSpawnSpec,
   parseSwarmSteerInput,
+  resolveAllSwarmRoleModels,
+  resolveSwarmModelChoice,
+  resolveSwarmRoleModel,
   resolveSwarmTargets,
   validateNewMemberHandle,
   type SwarmMember,
@@ -359,5 +367,201 @@ describe("swarm hardening helpers (#1500, #1501, #1503, #1504)", () => {
     expect(kickoff).toContain("End your turn after spawning workers");
     expect(kickoff).toContain("waitMs: 30000");
     expect(kickoff).toContain("task");
+  });
+});
+
+describe("Swarm role model selectors and resolution (#1495)", () => {
+  it("normalizes valid selectors including multi-slash ids, colon ids, and :level suffixes while rejecting malformed input", () => {
+    expect(normalizeSwarmRoleModelSelector("  anthropic/claude-sonnet-4-5  ")).toBe("anthropic/claude-sonnet-4-5");
+    expect(normalizeSwarmRoleModelSelector("openrouter/google/gemini-4-neon:auto")).toBe(
+      "openrouter/google/gemini-4-neon:auto",
+    );
+    expect(normalizeSwarmRoleModelSelector("openrouter/model:exacto")).toBe("openrouter/model:exacto");
+    expect(normalizeSwarmRoleModelSelector("openai/gpt-5:high")).toBe("openai/gpt-5:high");
+    expect(isValidSwarmRoleModelSelector("anthropic/claude-opus-4:medium")).toBe(true);
+
+    expect(normalizeSwarmRoleModelSelector("")).toBeNull();
+    expect(normalizeSwarmRoleModelSelector("   ")).toBeNull();
+    expect(normalizeSwarmRoleModelSelector("no-slash")).toBeNull();
+    expect(normalizeSwarmRoleModelSelector("/leading-slash")).toBeNull();
+    expect(normalizeSwarmRoleModelSelector("trailing-slash/")).toBeNull();
+    expect(normalizeSwarmRoleModelSelector("provider/model with space")).toBeNull();
+    expect(normalizeSwarmRoleModelSelector("provider/model\nnewline")).toBeNull();
+    expect(normalizeSwarmRoleModelSelector(42)).toBeNull();
+    expect(isValidSwarmRoleModelSelector("just-a-name")).toBe(false);
+  });
+
+  it("parses global and project role maps and collapses all-null project maps to null", () => {
+    expect(parseSwarmRoleModels(null)).toEqual({ coordinator: null, worker: null, verifier: null });
+    expect(
+      parseSwarmRoleModels({
+        coordinator: " anthropic/claude-opus-4:high ",
+        worker: "invalid",
+        verifier: "openai/gpt-5",
+      }),
+    ).toEqual({
+      coordinator: "anthropic/claude-opus-4:high",
+      worker: null,
+      verifier: "openai/gpt-5",
+    });
+
+    expect(parseProjectSwarmRoleModels({ coordinator: null, worker: null, verifier: null })).toBeNull();
+    expect(parseProjectSwarmRoleModels({ worker: "invalid" })).toBeNull();
+    expect(parseProjectSwarmRoleModels({ worker: "anthropic/claude-sonnet-4" })).toEqual({
+      coordinator: null,
+      worker: "anthropic/claude-sonnet-4",
+      verifier: null,
+    });
+
+    expect(
+      isSwarmRoleModels({ coordinator: "anthropic/claude-opus-4", worker: null, verifier: "openai/gpt-5:low" }),
+    ).toBe(true);
+    expect(isSwarmRoleModels({ coordinator: "bad", worker: null, verifier: null })).toBe(false);
+    expect(isSwarmRoleModels({ coordinator: " anthropic/claude-opus-4 ", worker: null, verifier: null })).toBe(false);
+  });
+
+  it("resolves per-role precedence (project overrides global per role, inheriting unset roles)", () => {
+    const globalModels = {
+      coordinator: "anthropic/claude-opus-4:high",
+      worker: "anthropic/claude-sonnet-4:medium",
+      verifier: null,
+    };
+    const projectModels = {
+      coordinator: null,
+      worker: "openrouter/google/gemini-4-neon:auto",
+      verifier: "openai/gpt-5",
+    };
+
+    expect(resolveSwarmRoleModel("coordinator", globalModels, projectModels)).toEqual({
+      selector: "anthropic/claude-opus-4:high",
+      model: "anthropic/claude-opus-4",
+      thinkingLevel: "high",
+      source: "global",
+    });
+    expect(resolveSwarmRoleModel("worker", globalModels, projectModels)).toEqual({
+      selector: "openrouter/google/gemini-4-neon:auto",
+      model: "openrouter/google/gemini-4-neon",
+      thinkingLevel: "auto",
+      source: "project",
+    });
+    expect(resolveSwarmRoleModel("verifier", globalModels, projectModels)).toEqual({
+      selector: "openai/gpt-5",
+      model: "openai/gpt-5",
+      thinkingLevel: null,
+      source: "project",
+    });
+    expect(resolveSwarmRoleModel("verifier", globalModels, null)).toBeNull();
+
+    const all = resolveAllSwarmRoleModels(globalModels, projectModels);
+    expect(all.coordinator?.source).toBe("global");
+    expect(all.worker?.source).toBe("project");
+    expect(all.verifier?.source).toBe("project");
+  });
+
+  it("includes configured role defaults in formatSwarmCoordinatorKickoff only when present", () => {
+    const bare = formatSwarmCoordinatorKickoff("sw-1", "Test", "Do work");
+    expect(bare).not.toContain("Configured role default models:");
+
+    const withRoles = formatSwarmCoordinatorKickoff("sw-1", "Test", "Do work", {
+      coordinator: { selector: "anthropic/claude-opus-4:high", model: "anthropic/claude-opus-4", thinkingLevel: "high", source: "global" },
+      worker: { selector: "openai/gpt-5:medium", model: "openai/gpt-5", thinkingLevel: "medium", source: "project" },
+      verifier: null,
+    });
+    expect(withRoles).toContain(
+      "Configured role default models: coordinator=anthropic/claude-opus-4:high (global), worker=openai/gpt-5:medium (project).",
+    );
+  });
+
+  it("resolveSwarmModelChoice prefers exact catalog model IDs with colons (:exacto, :free) before splitting :level", async () => {
+    const catalog = {
+      discovered: true,
+      error: null,
+      models: [
+        {
+          provider: "openrouter",
+          id: "model:exacto",
+          name: "Exacto",
+          thinking: { efforts: ["low", "medium", "high"] },
+        },
+        {
+          provider: "openrouter",
+          id: "free-model:free",
+          name: "Free",
+        },
+        {
+          provider: "anthropic",
+          id: "claude-opus-4",
+          name: "Claude Opus 4",
+          thinking: { efforts: ["low", "medium", "high", "xhigh"] },
+        },
+      ],
+    };
+    const reachable = async () => true;
+
+    await expect(
+      resolveSwarmModelChoice({
+        selector: "openrouter/model:exacto",
+        explicitThinkingLevel: null,
+        allowEmbeddedLevel: true,
+        catalog,
+        favorites: [],
+        reachable,
+      }),
+    ).resolves.toEqual({ ok: true, model: "openrouter/model:exacto", thinkingLevel: null });
+
+    await expect(
+      resolveSwarmModelChoice({
+        selector: "openrouter/free-model:free",
+        explicitThinkingLevel: null,
+        allowEmbeddedLevel: true,
+        catalog,
+        favorites: [],
+        reachable,
+      }),
+    ).resolves.toEqual({ ok: true, model: "openrouter/free-model:free", thinkingLevel: null });
+
+    await expect(
+      resolveSwarmModelChoice({
+        selector: "openrouter/model:exacto:high",
+        explicitThinkingLevel: null,
+        allowEmbeddedLevel: true,
+        catalog,
+        favorites: [],
+        reachable,
+      }),
+    ).resolves.toEqual({ ok: true, model: "openrouter/model:exacto", thinkingLevel: "high" });
+
+    await expect(
+      resolveSwarmModelChoice({
+        selector: "anthropic/claude-opus-4:medium",
+        explicitThinkingLevel: "xhigh",
+        allowEmbeddedLevel: true,
+        catalog,
+        favorites: [],
+        reachable,
+      }),
+    ).resolves.toEqual({ ok: true, model: "anthropic/claude-opus-4", thinkingLevel: "xhigh" });
+
+    const bogus = await resolveSwarmModelChoice({
+      selector: "anthropic/claude-opus-4:bogus",
+      explicitThinkingLevel: null,
+      allowEmbeddedLevel: true,
+      catalog,
+      favorites: [],
+      reachable,
+    });
+    expect(bogus.ok).toBe(false);
+    if (!bogus.ok) expect(bogus.reason).toContain("bogus");
+
+    const disallowed = await resolveSwarmModelChoice({
+      selector: "anthropic/claude-opus-4:high",
+      explicitThinkingLevel: null,
+      allowEmbeddedLevel: false,
+      catalog,
+      favorites: [],
+      reachable,
+    });
+    expect(disallowed.ok).toBe(false);
+    if (!disallowed.ok) expect(disallowed.reason).toContain("thinkingLevel");
   });
 });

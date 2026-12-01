@@ -23,6 +23,7 @@ import type { ProjectRequestPrompt } from "./project-request";
 import type { FleetGrantRaisePrompt } from "./grant-raise-request";
 import type { SpendTotals } from "./session-spend";
 import type {
+  ResolvedSwarmRoleModel,
   SessionSwarmMembership,
   SwarmDetail,
   SwarmEvent,
@@ -33,6 +34,7 @@ import type {
   SwarmPostKind,
   SwarmPostsPage,
   SwarmRole,
+  SwarmRoleModels,
   SwarmSpawnSpec,
   SwarmStartOptions,
   SwarmResumeOptions,
@@ -41,6 +43,7 @@ import type {
   SwarmWorkspace,
 } from "./swarm";
 export type {
+  ResolvedSwarmRoleModel,
   SessionSwarmMembership,
   SwarmDetail,
   SwarmEvent,
@@ -51,6 +54,7 @@ export type {
   SwarmPostKind,
   SwarmPostsPage,
   SwarmRole,
+  SwarmRoleModels,
   SwarmSpawnSpec,
   SwarmStartOptions,
   SwarmResumeOptions,
@@ -309,6 +313,12 @@ export interface ProjectRecord {
    * async post-create command). Legacy or malformed values normalize to null.
    */
   worktreeSetup?: ProjectWorktreeSetup | null;
+  /**
+   * Per-project default model overrides per /swarm agent role (`coordinator`,
+   * `worker`, `verifier`). Null entries inherit `RegistrySettings.swarmModels`.
+   * Null when unset or all roles are null; malformed values normalize to null.
+   */
+  swarmModels?: SwarmRoleModels | null;
 }
 
 /**
@@ -1724,6 +1734,8 @@ export interface RemoteInstanceSummary {
   routinesEnabled?: boolean;
   /** Whether experimental /swarm orchestration is enabled on this host (omitted by older servers). */
   swarmEnabled?: boolean;
+  /** Global per-role default models for /swarm on this remote host (omitted by older servers). */
+  swarmModels?: SwarmRoleModels;
   /** Compact swarm summaries owned by this remote host (omitted by older servers). */
   swarms?: SwarmSummary[];
 }

@@ -58,7 +58,6 @@ import {
   type SpendTotals,
   readModelsFileModelProviders,
   resolveModelHold,
-  resolveFleetModelChoice,
   readWorktreeDirty,
   type SwarmResumeOptions,
   type SwarmStartOptions,
@@ -245,6 +244,9 @@ import {
   type ThemeToolArgs,
   type ThemeWriteSlot,
   type RemoteState,
+  resolveAllSwarmRoleModels,
+  resolveSwarmModelChoice,
+  type SwarmRoleModels,
 } from "@omp-ui/core";
 import type { ThemePreference } from "@omp-ui/core/theme";
 import { CURATED_THEME_SOURCES } from "@omp-ui/core/theme-sources";
@@ -1113,6 +1115,13 @@ export class MainBackend {
     this.swarms = new SwarmManager({
       registryFile: this.registryFile,
       isEnabled: () => this.registry.getSetting("swarmEnabled"),
+      getRoleModels: (projectCwd) => {
+        const project = this.registry.projects.find((p) => p.path === projectCwd);
+        return resolveAllSwarmRoleModels(
+          this.registry.getSetting("swarmModels"),
+          project?.swarmModels ?? null,
+        );
+      },
       getSessions: () => this.registry.sessions,
       getSession: (tabId) => this.registry.sessions.find((s) => s.tabId === tabId),
       updateSession: (tabId, patch) => this.registry.updateSession(tabId, patch),
@@ -1129,48 +1138,18 @@ export class MainBackend {
       parkWorker: (tabId) => this.sessions.parkForSwarm(tabId),
       settleMember: (tabId) => this.sessions.settleSession(tabId, { reclaimWorktree: false }),
       abortMember: (tabId) => this.sessions.abortTab(tabId),
-      setSessionModel: async (tabId, model, thinkingLevel) => {
-        if (this.sessions.isLive(tabId)) {
-          const slash = model.indexOf("/");
-          if (slash > 0 && slash < model.length - 1) {
-            this.sessions.rpcSend(tabId, {
-              id: `omp-ui-swarm-model-${randomUUID()}`,
-              type: "set_model",
-              provider: model.slice(0, slash),
-              modelId: model.slice(slash + 1),
-            });
-          }
-          if (thinkingLevel !== null) {
-            this.sessions.rpcSend(tabId, {
-              id: `omp-ui-swarm-thinking-${randomUUID()}`,
-              type: "set_thinking_level",
-              level: thinkingLevel,
-            });
-          }
-        }
-        if (this.registry.setSessionModel(tabId, model, thinkingLevel)) {
-          this.sessions.syncModelOverlay(tabId);
-        }
-        void this.broadcast();
-      },
-      resolveModelChoice: async (model, thinkingLevel) => {
+      setSessionModel: (tabId, model, thinkingLevel) =>
+        this.sessions.setSwarmSessionModel(tabId, model, thinkingLevel),
+      resolveModelChoice: async (model, thinkingLevel, _projectCwd, opts) => {
         const catalog = await readModelCatalog({ ompPath: this.ompPath, env: this.providerProbeEnv() });
-        const res = await resolveFleetModelChoice({
-          requestedModel: model,
-          requestedLevel: thinkingLevel,
-          favoritesFirst: false,
+        return resolveSwarmModelChoice({
+          selector: model,
+          explicitThinkingLevel: thinkingLevel,
+          allowEmbeddedLevel: opts?.allowEmbeddedLevel === true,
           catalog,
           favorites: this.registry.getFavorites(),
-          projectModel: null,
-          seedLevel: null,
           reachable: async (selector) => (await resolveModelHold(selector)) === null,
         });
-        if (!res.ok) return { ok: false, reason: res.reason };
-        return {
-          ok: true,
-          model: res.choice.model ?? model,
-          thinkingLevel: res.choice.thinkingLevel,
-        };
       },
       checkCheckoutDirty: async (projectCwd) => {
         try {
@@ -1631,6 +1610,13 @@ export class MainBackend {
         ) => {
           this.registeredProjectPath(projectPath);
           if (this.registry.setProjectWorktreeSetup(projectPath, setup)) void this.broadcast();
+        },
+        [CH.setProjectSwarmModels]: async (
+          projectPath: string,
+          models: SwarmRoleModels | null,
+        ) => {
+          this.registeredProjectPath(projectPath);
+          if (this.registry.setProjectSwarmModels(projectPath, models)) void this.broadcast();
         },
         [CH.setProjectKnowledgeHome]: async (projectPath: string, home: KnowledgeHome | null) => {
           this.registeredProjectPath(projectPath);
@@ -3960,6 +3946,7 @@ export class MainBackend {
       autoresearchEnabled: this.registry.getSetting("autoresearchEnabled"),
       routinesEnabled: this.registry.getSetting("routinesEnabled"),
       swarmEnabled: this.registry.getSetting("swarmEnabled"),
+      swarmModels: this.registry.getSetting("swarmModels"),
       routineWarnCostUsd: this.registry.getSetting("routineWarnCostUsd"),
       routineMaxCostUsd: this.registry.getSetting("routineMaxCostUsd"),
       councilEnabled: this.registry.getSetting("councilEnabled"),

@@ -13,6 +13,7 @@ import type {
   SessionMode,
   TranscriptWidth,
   TranscriptStyle,
+  SwarmRoleModels,
 } from "@omp-ui/core";
 
 interface RegistrySettings {
@@ -32,6 +33,7 @@ interface RegistrySettings {
   autoresearchEnabled: boolean;
   routinesEnabled: boolean;
   swarmEnabled: boolean;
+  swarmModels: SwarmRoleModels;
   routineWarnCostUsd: number;
   routineMaxCostUsd: number;
   councilEnabled: boolean;
@@ -173,6 +175,7 @@ export function seedRegistry(file: string, patch: RegistrySeedPatch = {}): void 
     autoresearchEnabled: false,
     routinesEnabled: false,
     swarmEnabled: false,
+    swarmModels: { coordinator: null, worker: null, verifier: null },
     routineWarnCostUsd: 2,
     routineMaxCostUsd: 5,
     councilEnabled: false,

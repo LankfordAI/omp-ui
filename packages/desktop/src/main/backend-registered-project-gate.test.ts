@@ -83,6 +83,7 @@ describe("project-scoped channels are gated on registered projects", () => {
       ["setProjectWorkspacePolicy", () => requests[CH.setProjectWorkspacePolicy](unregistered, "worktree")],
       ["setProjectLastFinishOutcome", () => requests[CH.setProjectLastFinishOutcome](unregistered, "keep")],
       ["setProjectWorktreeSetup", () => requests[CH.setProjectWorktreeSetup](unregistered, null)],
+      ["setProjectSwarmModels", () => requests[CH.setProjectSwarmModels](unregistered, null)],
       ["setProjectKnowledgeHome", () => requests[CH.setProjectKnowledgeHome](unregistered, null)],
       ["getAdvisorDefaults", () => requests[CH.getAdvisorDefaults](unregistered)],
       ["getBranchDiff", () => requests[CH.getBranchDiff](unregistered, null)],

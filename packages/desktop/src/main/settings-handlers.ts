@@ -4,6 +4,7 @@ import {
   importVsCodeThemeFiles,
   normalizeKeybindingOverrides,
   parseFleetProjectRoots,
+  parseSwarmRoleModels,
   sniffBackdropMime,
   type AgentMode,
   type GlassChrome,
@@ -27,6 +28,7 @@ import {
   type VaultNoteVoice,
   type RoutineSpendDefaultsInput,
   type WorkspacePolicy,
+  type SwarmRoleModels,
 } from "@omp-ui/core";
 import {
   commitStoredTheme,
@@ -67,6 +69,7 @@ type SettingsHandlerChannels =
   | typeof CH.setAutoresearchEnabled
   | typeof CH.setRoutinesEnabled
   | typeof CH.setSwarmEnabled
+  | typeof CH.setSwarmModels
   | typeof CH.setRoutineSpendDefaults
   | typeof CH.setCouncilEnabled
   | typeof CH.setAutoSettleMergedPullRequests
@@ -199,6 +202,7 @@ export function registerSettingsHandlers(
       try { deps.onSwarmEnabledChanged?.(value); }
       finally { await deps.broadcast(); }
     },
+    [CH.setSwarmModels]: (value: SwarmRoleModels) => commit("swarmModels", parseSwarmRoleModels(value)),
     // Edited only while the gate is on (ADR-0100 §9); the codec bounds both caps.
     [CH.setRoutineSpendDefaults]: async (value: RoutineSpendDefaultsInput) => {
       if (!deps.registry.getSetting("routinesEnabled")) throw new Error(ROUTINES_DISABLED_ERROR);

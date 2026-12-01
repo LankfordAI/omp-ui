@@ -54,7 +54,13 @@ import {
 } from "./device-pane";
 import { parseDeviceSystemImagePackage } from "./device-profiles";
 import type { HeldPromptRequest } from "./held-prompt";
-import type { SwarmResumeOptions, SwarmStartOptions } from "./swarm";
+import {
+  SWARM_ROLES,
+  normalizeSwarmRoleModelSelector,
+  type SwarmResumeOptions,
+  type SwarmRoleModels,
+  type SwarmStartOptions,
+} from "./swarm";
 import { parseScheduledPromptRequest, type ScheduledPromptRequest } from "./scheduled-prompt";
 import {
   parseRoutineDryRunRequest,
@@ -1363,6 +1369,41 @@ export const swarmResumeOptionsCodec: ArgCodec<SwarmResumeOptions> = {
       } else {
         return fail(`${path}.spendCapUsd`, "a positive finite USD amount or null");
       }
+    }
+    return out;
+  },
+};
+
+/** Per-role default model selectors for `/swarm` (`coordinator`, `worker`, `verifier`). */
+export const swarmRoleModelsCodec: ArgCodec<SwarmRoleModels> = {
+  expected: "a valid swarm role models object ({ coordinator, worker, verifier })",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, this.expected);
+    const allowed = new Set<string>(SWARM_ROLES);
+    for (const key of Object.keys(value)) {
+      if (!allowed.has(key)) {
+        return fail(path, `${this.expected} (unknown role ${key})`);
+      }
+    }
+    const out: SwarmRoleModels = {
+      coordinator: null,
+      worker: null,
+      verifier: null,
+    };
+    for (const role of SWARM_ROLES) {
+      const raw = value[role];
+      if (raw === null || raw === undefined) {
+        out[role] = null;
+        continue;
+      }
+      if (typeof raw !== "string") {
+        return fail(`${path}.${role}`, "a provider/model-id[:level] selector or null");
+      }
+      const normalized = normalizeSwarmRoleModelSelector(raw);
+      if (normalized === null) {
+        return fail(`${path}.${role}`, "a valid provider/model-id[:level] selector or null");
+      }
+      out[role] = normalized;
     }
     return out;
   },

@@ -71,6 +71,7 @@ export function backendState(patch: Partial<BackendState> = {}): BackendState {
     fleetPending: [],
     fleetTerminals: [],
     swarmEnabled: false,
+    swarmModels: { coordinator: null, worker: null, verifier: null },
     swarms: [],
     fleetPlacement: {},
     fleetAgentDispatch: false,

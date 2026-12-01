@@ -1,4 +1,5 @@
 import { useStore } from "../../store";
+import { SwarmModelsEditor } from "../SwarmModelsEditor";
 import { Switch } from "../ui";
 import { Row } from "./rows";
 
@@ -44,6 +45,11 @@ export function ExperimentalPage() {
           label="Swarm orchestration (experimental)"
         />
       </Row>
+      {state?.swarmEnabled === true && (
+        <div className="mt-2 border-t border-line-soft pt-3">
+          <SwarmModelsEditor project={null} instanceId={null} />
+        </div>
+      )}
     </div>
   );
 }

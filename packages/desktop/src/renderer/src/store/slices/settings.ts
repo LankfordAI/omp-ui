@@ -360,6 +360,9 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
         get().reportError(err);
       }
     },
+    async setSwarmModels(models) {
+      await backend.setSwarmModels(models);
+    },
     async setRoutineSpendDefaults(warnUsd, maxUsd) {
       try {
         await backend.setRoutineSpendDefaults({ warnUsd, maxUsd });

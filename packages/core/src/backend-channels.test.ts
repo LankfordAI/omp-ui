@@ -269,6 +269,10 @@ const VALID_ARGS = {
     "/project",
     { copyPaths: [".env"], copyMode: "copy", postCreateCommand: "npm ci" },
   ],
+  setProjectSwarmModels: [
+    "/project",
+    { coordinator: null, worker: "anthropic/claude-sonnet-4:medium", verifier: null },
+  ],
   setDefaultMode: ["rpc-ui"],
   setDesktopNotifications: [true],
   setDesktopNotificationSounds: [true],
@@ -585,6 +589,9 @@ const VALID_ARGS = {
   dryRunRoutine: [{ kind: "draft", input: ROUTINE_INPUT }],
   listRoutineToolCatalog: ["/project"],
   setSwarmEnabled: [true],
+  setSwarmModels: [
+    { coordinator: "anthropic/claude-opus-4:high", worker: null, verifier: "openai/gpt-5" },
+  ],
   startSwarm: ["tab-1", "Refactor auth", { approvalMode: "write", spendCapUsd: 5 }],
   getSwarm: ["tab-1"],
   listSwarmPosts: ["tab-1", 0, 30],

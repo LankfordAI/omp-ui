@@ -86,6 +86,7 @@ import type {
   FinishOutcome,
   ProjectWorktreeSetup,
   WorktreeSetupState,
+  SwarmRoleModels,
 } from "@omp-ui/core/types";
 import type { SwarmSlice } from "./slices/swarm";
 import type { Annotation } from "../lib/annotations";
@@ -883,6 +884,8 @@ export interface SettingsSlice {
   setRoutinesEnabled(on: boolean): Promise<void>;
   /** Experimental /swarm orchestration gate (ADR-0103, #1492); default off. Host-local, never proxied. */
   setSwarmEnabled(on: boolean): Promise<void>;
+  /** Default per-role model selectors for /swarm (issue #1495). Host-local, never proxied. */
+  setSwarmModels(models: SwarmRoleModels): Promise<void>;
   /** Host-wide default per-run routine spend caps in USD (0 = uncapped). */
   setRoutineSpendDefaults(warnUsd: number, maxUsd: number): Promise<void>;
   /** Council subsystem gate (issue #1052); default on; enabling seeds an
@@ -1550,6 +1553,11 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   setProjectWorktreeSetup(
     projectPath: string,
     setup: ProjectWorktreeSetup | null,
+    instanceId?: string | null,
+  ): Promise<void>;
+  setProjectSwarmModels(
+    projectPath: string,
+    models: SwarmRoleModels | null,
     instanceId?: string | null,
   ): Promise<void>;
   /** Live worktree setup progress keyed by tabId (`worktree:setupState`). */

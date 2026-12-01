@@ -102,6 +102,7 @@ import type {
   SwarmEvent,
   SwarmMember,
   SwarmPostsPage,
+  SwarmRoleModels,
   SwarmStartOptions,
   SwarmResumeOptions,
   SwarmSummary,
@@ -289,6 +290,7 @@ import {
   routineTestScriptRequestCodec,
   swarmStartOptionsCodec,
   swarmResumeOptionsCodec,
+  swarmRoleModelsCodec,
 } from "./backend-arg-codecs";
 import type { SpillReadResult } from "./spill";
 import type { HeldPromptPayload, HeldPromptRequest } from "./held-prompt";
@@ -505,6 +507,14 @@ export const BACKEND_CHANNELS = {
       nullable(projectWorktreeSetupCodec),
     ]),
   },
+  /** Sets or clears per-project default model overrides for /swarm agent roles. */
+  setProjectSwarmModels: {
+    channel: "project:setSwarmModels",
+    ...request<[projectPath: string, models: SwarmRoleModels | null], void>([
+      str(),
+      nullable(swarmRoleModelsCodec),
+    ]),
+  },
   /** Sets or clears the project's Knowledge home (CONTEXT.md "Knowledge home"); applies to the next spawn. */
   setProjectKnowledgeHome: {
     channel: "project:setKnowledgeHome",
@@ -714,6 +724,11 @@ export const BACKEND_CHANNELS = {
   setSwarmEnabled: {
     channel: "settings:setSwarmEnabled",
     ...request<[on: boolean], void>([bool()]),
+  },
+  /** Global per-role default model selectors for /swarm (`coordinator`, `worker`, `verifier`). */
+  setSwarmModels: {
+    channel: "settings:setSwarmModels",
+    ...request<[models: SwarmRoleModels], void>([swarmRoleModelsCodec]),
   },
   /** Host-wide default per-run spend caps for routines (USD; 0 = uncapped). */
   setRoutineSpendDefaults: {
