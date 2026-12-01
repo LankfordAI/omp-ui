@@ -162,6 +162,7 @@ export const TAB_ROUTED_REQUESTS: ReadonlySet<string> = new Set<string>([
   "swarm:removeMember",
   "swarm:messageMember",
   "swarm:stop",
+  "swarm:resume",
 ]);
 
 /** Notify channels whose first argument is the owning tabId. */

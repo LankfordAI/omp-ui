@@ -101,6 +101,7 @@ export interface SwarmMeta {
   swarmId: string;
   title: string;
   projectCwd: string;
+  baseCwd?: string;
   coordinatorTabId: string;
   status: SwarmStatus;
   pauseReason: string | null;
@@ -108,6 +109,8 @@ export interface SwarmMeta {
   postCount: number;
   totalWakes: number;
   totalSpendUsd: number;
+  extraPostHeadroom?: number;
+  extraWakeHeadroom?: number;
   spendCapUsd: number | null;
   approvalMode: ApprovalMode | null;
   lastQuiescencePostSeq: number;
@@ -149,6 +152,10 @@ export interface SwarmPostsPage {
 
 export interface SwarmStartOptions {
   approvalMode?: ApprovalMode | null;
+  spendCapUsd?: number | null;
+}
+
+export interface SwarmResumeOptions {
   spendCapUsd?: number | null;
 }
 
@@ -351,10 +358,11 @@ export function checkSwarmPostCaps(
 ): { ok: true } | { ok: false; reason: string; swarmWide?: boolean } {
   const valid = validateSwarmPostBody(body);
   if (!valid.ok) return valid;
-  if (meta.postCount >= SWARM_LIMITS.maxPostsPerSwarm) {
+  const maxPosts = SWARM_LIMITS.maxPostsPerSwarm + (meta.extraPostHeadroom ?? 0);
+  if (meta.postCount >= maxPosts) {
     return {
       ok: false,
-      reason: `swarm post limit reached (${SWARM_LIMITS.maxPostsPerSwarm} posts)`,
+      reason: `swarm post limit reached (${maxPosts} posts)`,
       swarmWide: true,
     };
   }
@@ -366,7 +374,8 @@ export function checkSwarmWakeCaps(
   member: SwarmMember,
   limits?: { maxWakesPerSwarm?: number; maxWakesPerMember?: number },
 ): { ok: true } | { ok: false; reason: string; swarmWide?: boolean } {
-  const maxSwarm = limits?.maxWakesPerSwarm ?? SWARM_LIMITS.maxWakesPerSwarm;
+  const maxSwarm =
+    (limits?.maxWakesPerSwarm ?? SWARM_LIMITS.maxWakesPerSwarm) + (meta.extraWakeHeadroom ?? 0);
   const maxMember = limits?.maxWakesPerMember ?? SWARM_LIMITS.maxWakesPerMember;
   if (meta.totalWakes >= maxSwarm) {
     return {
@@ -627,12 +636,27 @@ export function parseSwarmMeta(raw: unknown): SwarmMeta | null {
     raw.lastQuiescencePostSeq >= 0
       ? raw.lastQuiescencePostSeq
       : 0;
+  const baseCwd =
+    typeof raw.baseCwd === "string" && raw.baseCwd.length > 0 ? raw.baseCwd : undefined;
+  const extraPostHeadroom =
+    typeof raw.extraPostHeadroom === "number" &&
+    Number.isInteger(raw.extraPostHeadroom) &&
+    raw.extraPostHeadroom > 0
+      ? raw.extraPostHeadroom
+      : undefined;
+  const extraWakeHeadroom =
+    typeof raw.extraWakeHeadroom === "number" &&
+    Number.isInteger(raw.extraWakeHeadroom) &&
+    raw.extraWakeHeadroom > 0
+      ? raw.extraWakeHeadroom
+      : undefined;
 
   return {
     schemaVersion: 1,
     swarmId: raw.swarmId,
     title: raw.title,
     projectCwd: raw.projectCwd,
+    ...(baseCwd !== undefined ? { baseCwd } : {}),
     coordinatorTabId: raw.coordinatorTabId,
     status: raw.status as SwarmStatus,
     pauseReason: typeof raw.pauseReason === "string" ? raw.pauseReason : null,
@@ -640,6 +664,8 @@ export function parseSwarmMeta(raw: unknown): SwarmMeta | null {
     postCount: raw.postCount,
     totalWakes: raw.totalWakes,
     totalSpendUsd: raw.totalSpendUsd,
+    ...(extraPostHeadroom !== undefined ? { extraPostHeadroom } : {}),
+    ...(extraWakeHeadroom !== undefined ? { extraWakeHeadroom } : {}),
     spendCapUsd: raw.spendCapUsd,
     approvalMode,
     lastQuiescencePostSeq,
@@ -686,8 +712,10 @@ export function formatSwarmRosterSummary(meta: SwarmMeta): string {
     meta.spendCapUsd !== null
       ? `$${meta.totalSpendUsd.toFixed(2)} / $${meta.spendCapUsd.toFixed(2)}`
       : `$${meta.totalSpendUsd.toFixed(2)}`;
+  const maxPosts = SWARM_LIMITS.maxPostsPerSwarm + (meta.extraPostHeadroom ?? 0);
+  const maxWakes = SWARM_LIMITS.maxWakesPerSwarm + (meta.extraWakeHeadroom ?? 0);
   return [
-    `Swarm "${meta.title}" (${meta.swarmId}) — status: ${meta.status}, posts: ${meta.postCount}/${SWARM_LIMITS.maxPostsPerSwarm}, wakes: ${meta.totalWakes}/${SWARM_LIMITS.maxWakesPerSwarm}, spend: ${spendPart}`,
+    `Swarm "${meta.title}" (${meta.swarmId}) — status: ${meta.status}, posts: ${meta.postCount}/${maxPosts}, wakes: ${meta.totalWakes}/${maxWakes}, spend: ${spendPart}`,
     ...lines,
   ].join("\n");
 }
@@ -745,11 +773,12 @@ export function formatSwarmCoordinatorKickoff(swarmId: string, title: string, ta
     "- `omp-ui_swarm_read`: read board history and roster state",
     "",
     "Coordinator playbook:",
-    "1. Decompose the task into clear, non-overlapping ownership boundaries before adding workers.",
+    "1. Decompose the task into clear, non-overlapping ownership boundaries before adding workers. Keep implementation work in swarm workers rather than bypassing the swarm with `task` subagents.",
     '2. Add named workers (`role: "worker"`, isolated git worktree by default) for implementation slices, and add a verifier (`role: "verifier"`, shared checkout by default) to independently inspect diffs and run checks.',
     "3. Keep all cross-agent coordination on the board via `omp-ui_swarm_post`. Idle members stay parked at zero token cost and wake automatically when mentioned.",
-    "4. Respect the swarm limits (max 8 members, 120 posts, 80 wakes, and any spend cap). Avoid broadcast `@all` churn; mention only the members who must act.",
-    '5. Never auto-merge or discard unlanded worker worktrees blindly — inspect commits/diffs first, and when done call `omp-ui_swarm` with `action: "close"` and a concise summary for the user.',
+    '4. End your turn after spawning workers so board mentions wake you automatically; do not keep open `todo` items that block yielding and do not write `bash`/`sleep` polling loops. If you need to wait inside a turn, call `omp-ui_swarm` with `action: "status"` and `waitMs: 30000` (it returns early on any board post or member state change).',
+    "5. Respect the swarm limits (max 8 members, 120 posts, 80 wakes, and any spend cap). Avoid broadcast `@all` churn; mention only the members who must act.",
+    '6. Never auto-merge or discard unlanded worker worktrees blindly — inspect commits/diffs first, and when done call `omp-ui_swarm` with `action: "close"` and a concise summary for the user.',
     "",
     "User task (posted as board #1):",
     "```text",
@@ -764,9 +793,9 @@ export function formatSwarmMemberBriefPrompt(
   brief: string,
 ): string {
   const wsNote =
-    member.workspace === "worktree" && member.worktreePath
-      ? `You are working in an isolated git worktree on branch \`${member.worktreeBranch}\` at \`${member.worktreePath}\`. Commit your work cleanly on this branch when ready.`
-      : `You are running on the shared project checkout at \`${meta.projectCwd}\`.${member.role === "verifier" ? " Treat it as read-only verification unless explicitly instructed otherwise." : ""}`;
+    member.workspace === "worktree"
+      ? `You are working in an isolated git worktree on branch \`${member.worktreeBranch ?? "unknown"}\`${member.worktreePath ? ` at \`${member.worktreePath}\`` : ""}. Commit your work cleanly on this branch when ready.`
+      : `You are running on the shared project checkout at \`${meta.baseCwd ?? meta.projectCwd}\`.${member.role === "verifier" ? " Treat it as read-only verification unless explicitly instructed otherwise." : ""}`;
   return [
     `[omp-ui swarm member — @${member.handle} (${member.role}) in "${meta.title}"]`,
     "",

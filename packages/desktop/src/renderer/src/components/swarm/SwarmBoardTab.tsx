@@ -1,8 +1,25 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { SwarmMember, SwarmPost } from "@omp-ui/core/types";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import type { SwarmMember, SwarmPost, SwarmStatus } from "@omp-ui/core/types";
 import { relativeTime } from "../../lib/format";
+import { Markdown } from "../Markdown";
 import { Button, Chip, Empty, type Tone } from "../ui";
 
+const BRIEF_COLLAPSE_CHARS = 600;
+const BRIEF_COLLAPSE_LINES = 8;
+
+function isCollapsibleBrief(post: SwarmPost): boolean {
+  if (post.kind !== "brief") return false;
+  return post.body.length > BRIEF_COLLAPSE_CHARS || post.body.split(/\r?\n/).length > BRIEF_COLLAPSE_LINES;
+}
+
+function briefPreview(body: string): string {
+  const lines = body.split(/\r?\n/);
+  let clipped = lines.slice(0, BRIEF_COLLAPSE_LINES).join("\n");
+  if (clipped.length > BRIEF_COLLAPSE_CHARS) {
+    clipped = clipped.slice(0, BRIEF_COLLAPSE_CHARS).trimEnd();
+  }
+  return `${clipped}\n\n…`;
+}
 const KIND_TONE: Record<SwarmPost["kind"], Tone> = {
   brief: "iris",
   message: "neutral",
@@ -14,23 +31,71 @@ export function SwarmBoardTab({
   posts,
   members,
   viewedMember,
+  swarmStatus,
   hasMore,
   loading,
   onLoadOlder,
+  selectedTargetMemberId,
+  onSelectTargetMemberId,
+  onSendMessage,
 }: {
   posts: readonly SwarmPost[];
   members: readonly SwarmMember[];
   viewedMember: SwarmMember | null;
+  swarmStatus: SwarmStatus | null;
   hasMore: boolean;
   loading: boolean;
   onLoadOlder: () => void;
+  selectedTargetMemberId: string | null;
+  onSelectTargetMemberId: (memberId: string | null) => void;
+  onSendMessage: (memberId: string, text: string) => Promise<boolean>;
 }) {
   const [query, setQuery] = useState("");
   const [fromFilter, setFromFilter] = useState<string>("all");
   const [toFilter, setToFilter] = useState<string>("all");
   const [follow, setFollow] = useState(true);
+  const [expandedBriefs, setExpandedBriefs] = useState<Record<number, boolean>>({});
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const composerInputRef = useRef<HTMLInputElement>(null);
 
+  const targetableMembers = useMemo(
+    () => members.filter((m) => m.state !== "retired"),
+    [members],
+  );
+  const effectiveTargetId = useMemo(() => {
+    if (
+      selectedTargetMemberId !== null &&
+      targetableMembers.some((m) => m.memberId === selectedTargetMemberId)
+    ) {
+      return selectedTargetMemberId;
+    }
+    return targetableMembers[0]?.memberId ?? "";
+  }, [selectedTargetMemberId, targetableMembers]);
+  const effectiveTarget = useMemo(
+    () => targetableMembers.find((m) => m.memberId === effectiveTargetId) ?? null,
+    [targetableMembers, effectiveTargetId],
+  );
+
+  useEffect(() => {
+    if (selectedTargetMemberId !== null) {
+      composerInputRef.current?.focus();
+    }
+  }, [selectedTargetMemberId]);
+
+  const handleSend = async (e: FormEvent) => {
+    e.preventDefault();
+    const text = draft.trim();
+    if (!text || !effectiveTargetId || sending) return;
+    setSending(true);
+    try {
+      const ok = await onSendMessage(effectiveTargetId, text);
+      if (ok) setDraft("");
+    } finally {
+      setSending(false);
+    }
+  };
   const handles = useMemo(() => {
     const seen = new Set<string>();
     const list: string[] = [];
@@ -180,9 +245,34 @@ export function SwarmBoardTab({
                       </span>
                     </div>
                   </div>
-                  <p className="mt-1 whitespace-pre-wrap break-words text-xs text-ink-mid">
-                    {post.body}
-                  </p>
+                  {(() => {
+                    const collapsible = isCollapsibleBrief(post);
+                    const expanded = expandedBriefs[post.seq] === true;
+                    const displayBody = collapsible && !expanded ? briefPreview(post.body) : post.body;
+                    return (
+                      <div className="mt-1">
+                        <Markdown
+                          text={displayBody}
+                          className="space-y-1.5 text-xs text-ink-mid"
+                        />
+                        {collapsible && (
+                          <button
+                            type="button"
+                            aria-expanded={expanded}
+                            onClick={() =>
+                              setExpandedBriefs((prev) => ({
+                                ...prev,
+                                [post.seq]: !expanded,
+                              }))
+                            }
+                            className="mt-1 text-[11px] font-medium text-signal hover:underline"
+                          >
+                            {expanded ? "Collapse brief" : "Show full brief"}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </article>
               </li>
             );
@@ -190,6 +280,46 @@ export function SwarmBoardTab({
         </ol>
       )}
       <div ref={bottomRef} />
+      {swarmStatus !== "closed" && targetableMembers.length > 0 && (
+        <form
+          onSubmit={(e) => void handleSend(e)}
+          className="sticky bottom-0 flex flex-col gap-1.5 border-t border-line bg-canvas/95 pt-2"
+        >
+          <div className="flex items-center gap-1.5">
+            <select
+              aria-label="Target member"
+              value={effectiveTargetId}
+              onChange={(e) => onSelectTargetMemberId(e.target.value)}
+              className="max-w-[44%] shrink-0 rounded border border-line bg-sunken px-1.5 py-1 font-mono text-xs text-ink"
+            >
+              {targetableMembers.map((m) => (
+                <option key={m.memberId} value={m.memberId}>
+                  {`@${m.handle}`}
+                </option>
+              ))}
+            </select>
+            <input
+              ref={composerInputRef}
+              type="text"
+              aria-label="Message member"
+              placeholder={
+                effectiveTarget ? `Message @${effectiveTarget.handle}...` : "Message member..."
+              }
+              value={draft}
+              disabled={sending}
+              onChange={(e) => setDraft(e.target.value)}
+              className="min-w-0 flex-1 rounded border border-line bg-sunken px-2 py-1 text-xs text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none"
+            />
+            <Button
+              size="xs"
+              type="submit"
+              disabled={sending || !draft.trim() || !effectiveTargetId}
+            >
+              Send
+            </Button>
+          </div>
+        </form>
+      )}
     </div>
   );
 }

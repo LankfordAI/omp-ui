@@ -54,7 +54,7 @@ import {
 } from "./device-pane";
 import { parseDeviceSystemImagePackage } from "./device-profiles";
 import type { HeldPromptRequest } from "./held-prompt";
-import type { SwarmStartOptions } from "./swarm";
+import type { SwarmResumeOptions, SwarmStartOptions } from "./swarm";
 import { parseScheduledPromptRequest, type ScheduledPromptRequest } from "./scheduled-prompt";
 import {
   parseRoutineDryRunRequest,
@@ -1331,6 +1331,30 @@ export const swarmStartOptionsCodec: ArgCodec<SwarmStartOptions> = {
         return fail(`${path}.approvalMode`, "a valid approval mode or null");
       }
     }
+    if ("spendCapUsd" in value && value.spendCapUsd !== undefined) {
+      if (value.spendCapUsd === null) {
+        out.spendCapUsd = null;
+      } else if (typeof value.spendCapUsd === "number" && Number.isFinite(value.spendCapUsd) && value.spendCapUsd > 0) {
+        out.spendCapUsd = value.spendCapUsd;
+      } else {
+        return fail(`${path}.spendCapUsd`, "a positive finite USD amount or null");
+      }
+    }
+    return out;
+  },
+};
+
+/** Optional resume overrides for a paused `/swarm` (ADR-0103, #1504). */
+export const swarmResumeOptionsCodec: ArgCodec<SwarmResumeOptions> = {
+  expected: "a valid swarm resume options object",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, this.expected);
+    for (const key of Object.keys(value)) {
+      if (key !== "spendCapUsd") {
+        return fail(path, `${this.expected} (unknown field ${key})`);
+      }
+    }
+    const out: SwarmResumeOptions = {};
     if ("spendCapUsd" in value && value.spendCapUsd !== undefined) {
       if (value.spendCapUsd === null) {
         out.spendCapUsd = null;

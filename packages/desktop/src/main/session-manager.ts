@@ -86,6 +86,7 @@ import {
   plainVaultProject,
   type VaultProjectIdentity,
   normalizeControlFrame,
+  observedFrameModel,
   parseCapabilitySnapshot,
   type CapabilitySnapshot,
   planMessage,
@@ -543,7 +544,8 @@ export class SessionManager {
   readonly #pendingSwarmSpawnOpts = new Map<
     string,
     {
-      initialCommands: RpcFrame[];
+      initialCommands?: RpcFrame[];
+      buildInitialCommands?: (worktree: SessionWorktree | null) => RpcFrame[];
       model: string | null;
       thinkingLevel: string | null;
       approvalMode: ApprovalMode | null;
@@ -1637,9 +1639,12 @@ export class SessionManager {
         if (req.fleet) stageFleetPrompt(path.join(this.deps.getSessionsRoot(), record.lineageDir), req.fleet.prompt);
         if (req.swarm) {
           const staged = this.#pendingSwarmSpawnOpts.get(req.swarm.memberId);
-          if (staged && staged.initialCommands.length > 0) {
+          const cmds = staged?.buildInitialCommands
+            ? staged.buildInitialCommands(worktree)
+            : (staged?.initialCommands ?? []);
+          if (cmds.length > 0) {
             const existing = this.#pendingResumeCommands.get(record.tabId) ?? [];
-            this.#pendingResumeCommands.set(record.tabId, [...existing, ...staged.initialCommands]);
+            this.#pendingResumeCommands.set(record.tabId, [...existing, ...cmds]);
           }
         }
       }
@@ -1678,13 +1683,14 @@ export class SessionManager {
         req.origin === "resume" && mode === "rpc-ui" && record.sessionId === null
           ? req.carryoverContext?.trim() || null
           : null;
-      // A chat is Build-only on every launch, resume included.
-      const planMode = record.chat
-        ? false
-        : (req.planMode ??
-          (fresh
-            ? this.deps.registry.getSetting("defaultAgentMode") === "plan"
-            : record.agentMode === "plan"));
+      // A chat or swarm member is Build-only on every launch, resume included (#1499).
+      const planMode =
+        record.chat || record.swarm != null
+          ? false
+          : (req.planMode ??
+            (fresh
+              ? this.deps.registry.getSetting("defaultAgentMode") === "plan"
+              : record.agentMode === "plan"));
       const result =
         mode === "rpc-ui"
           ? await this.spawnRpc(record, planMode, ompPath, req.origin === "resume" ? req.model : undefined, carryoverContext, warmHandoff)
@@ -4040,6 +4046,9 @@ export class SessionManager {
   private publishAnswerEdge(tabId: string, before: boolean, gateBefore: boolean): void {
     const now = this.pendingAnswer(tabId);
     if (now === before) return;
+    if (before && !now) {
+      this.deps.swarm?.()?.onHumanAnswerCleared(tabId);
+    }
     if (this.planGates.pending(tabId) !== gateBefore) return;
     this.watcherHub.broadcastPatch(false);
   }
@@ -4356,6 +4365,9 @@ export class SessionManager {
     if (wasAwaitingHuman && !this.awaitingHumanAnswer(tabId))
       this.stallWatchdog.humanAnswered(tabId);
     this.publishAnswerEdge(tabId, before, gateBefore);
+    if (cmd.type === "set_session_name" && typeof cmd.name === "string") {
+      this.deps.swarm?.()?.onCoordinatorTitleChanged(tabId, cmd.name);
+    }
     const entry = this.live.get(tabId);
     if (!entry) return;
     switch (entry.kind) {
@@ -4802,7 +4814,8 @@ export class SessionManager {
   /** Spawn a /swarm worker or verifier with staged initial brief and overrides (ADR-0103). */
   async spawnSwarmWorker(opts: {
     request: NewRpcSpawnRequest;
-    initialCommands: RpcFrame[];
+    initialCommands?: RpcFrame[];
+    buildInitialCommands?: (worktree: SessionWorktree | null) => RpcFrame[];
     model: string | null;
     thinkingLevel: string | null;
     approvalMode: ApprovalMode | null;
@@ -4811,6 +4824,7 @@ export class SessionManager {
     if (!memberId) throw new Error("spawnSwarmWorker requires request.swarm");
     this.#pendingSwarmSpawnOpts.set(memberId, {
       initialCommands: opts.initialCommands,
+      buildInitialCommands: opts.buildInitialCommands,
       model: opts.model,
       thinkingLevel: opts.thinkingLevel,
       approvalMode: opts.approvalMode,
@@ -4829,7 +4843,7 @@ export class SessionManager {
       const existing = this.#pendingResumeCommands.get(tabId) ?? [];
       this.#pendingResumeCommands.set(tabId, [...existing, ...initialCommands]);
     }
-    await this.spawn({ origin: "resume", resumeTabId: tabId, cols: 120, rows: 36 });
+    await this.spawn({ origin: "resume", resumeTabId: tabId, cols: 120, rows: 36, planMode: false });
   }
 
   /** Warm-park an idle non-coordinator swarm member without stamping settledAtMs. */
@@ -4903,25 +4917,3 @@ export class SessionManager {
   }
 }
 
-/**
- * Extracts the active `provider/id` model from an RPC frame when present (#1329):
- * `config_update` carries `frame.model`, and successful `get_state` / `set_model`
- * responses carry `frame.data.model` or `frame.data` respectively.
- */
-function observedFrameModel(frame: RpcFrame): string | null {
-  const pick = (candidate: unknown): string | null => {
-    if (candidate === null || typeof candidate !== "object") return null;
-    const record = candidate as Record<string, unknown>;
-    const provider = typeof record.provider === "string" ? record.provider.trim() : "";
-    const id = typeof record.id === "string" ? record.id.trim() : "";
-    return provider !== "" && id !== "" ? `${provider}/${id}` : null;
-  };
-  if (frame.type === "config_update") return pick(frame.model);
-  if (frame.type === "response" && frame.success !== false) {
-    if (frame.command === "set_model") return pick(frame.data);
-    if (frame.command === "get_state" && frame.data !== null && typeof frame.data === "object") {
-      return pick((frame.data as Record<string, unknown>).model);
-    }
-  }
-  return null;
-}

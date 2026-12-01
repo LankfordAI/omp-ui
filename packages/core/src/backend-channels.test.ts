@@ -592,6 +592,7 @@ const VALID_ARGS = {
   removeSwarmMember: ["tab-1", "m-1", true],
   messageSwarmMember: ["tab-1", "m-1", "Focus on edge cases"],
   stopSwarm: ["tab-1"],
+  resumeSwarm: ["tab-1", { spendCapUsd: null }],
 } satisfies { [Method in InboundMethod]: MethodArgs<Method> };
 
 function recordingTransport() {

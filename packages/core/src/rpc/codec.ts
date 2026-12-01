@@ -20,6 +20,8 @@ import { isObject } from "../guards";
 export { isObject };
 export {
   normalizeControlFrame,
+  observedFrameModel,
+  observedFrameThinkingLevel,
   type RpcControlFrame,
   type WireRecord,
 } from "./control-frames";

@@ -33,12 +33,12 @@ function createHarness(opts: {
   landedOk?: boolean;
   failSpawn?: boolean;
   resumeFailCount?: number;
+  coordWorktree?: { path: string; branch: string; base: string | null } | null;
   limits?: SwarmManagerDeps["limits"];
 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-swarm-mgr-"));
   tempDirs.push(dir);
   const registryFile = path.join(dir, "registry.json");
-
   let enabled = opts.swarmEnabled ?? true;
   let nowMs = 10_000;
   let workerSeq = 0;
@@ -55,6 +55,7 @@ function createHarness(opts: {
     tabId: "tab-coord",
     sessionId: "sess-coord",
     projectCwd: "/repo",
+    worktree: opts.coordWorktree ?? null,
     mode: "rpc-ui",
     model: "anthropic/claude-opus-5.5",
   });
@@ -62,6 +63,9 @@ function createHarness(opts: {
   liveTabs.add(coordRec.tabId);
 
   const sentRpc: Array<{ tabId: string; cmd: RpcFrame }> = [];
+  const spawnedWorkers: Array<{ request: Parameters<SwarmManagerDeps["spawnWorker"]>[0]["request"]; commands: RpcFrame[] }> = [];
+  const dirtyCheckPaths: string[] = [];
+  const headRefPaths: string[] = [];
   const resumed: Array<{ tabId: string; initialCommands: RpcFrame[] }> = [];
   const parked: string[] = [];
   const settled: string[] = [];
@@ -90,13 +94,17 @@ function createHarness(opts: {
     activeModeConflict: () => modeConflict,
     setCoordinatorHostTools: async () => hostToolsAck,
     sendRpc: (tabId, cmd) => sentRpc.push({ tabId, cmd }),
-    spawnWorker: async ({ request, model, thinkingLevel, approvalMode }) => {
+    spawnWorker: async ({ request, initialCommands, buildInitialCommands, model, thinkingLevel, approvalMode }) => {
       if (opts.failSpawn) throw new Error("worktree mint failed");
       const tabId = `tab-w-${++workerSeq}`;
       const wt =
         request.worktree && "mint" in request.worktree
           ? { path: `/tmp/wt-${tabId}`, branch: request.worktree.mint.branch, base: request.worktree.mint.baseBranch }
-          : null;
+          : request.worktree && "reuse" in request.worktree
+            ? { ...request.worktree.reuse }
+            : null;
+      const commands = buildInitialCommands ? buildInitialCommands(wt) : (initialCommands ?? []);
+      spawnedWorkers.push({ request, commands });
       const rec = ownedSessionRecord({
         tabId,
         sessionId: `sess-${tabId}`,
@@ -145,8 +153,14 @@ function createHarness(opts: {
       if (rec) sessions.set(tabId, { ...rec, model, thinkingLevel });
     },
     resolveModelChoice: async (model, thinkingLevel) => ({ ok: true, model, thinkingLevel }),
-    checkCheckoutDirty: async () => (opts.checkoutDirty === undefined ? false : opts.checkoutDirty),
-    getHeadRef: async () => ({ baseRef: "deadbeef", baseBranch: "main" }),
+    checkCheckoutDirty: async (cwd) => {
+      dirtyCheckPaths.push(cwd);
+      return opts.checkoutDirty === undefined ? false : opts.checkoutDirty;
+    },
+    getHeadRef: async (cwd) => {
+      headRefPaths.push(cwd);
+      return { baseRef: "deadbeef", baseBranch: "main" };
+    },
     landedFinishWorktree: async (tabId) => {
       if (!landedOk) return { ok: false, reason: "branch has 2 unlanded commits" };
       settled.push(tabId);
@@ -173,6 +187,9 @@ function createHarness(opts: {
     awaitingHumanTabs,
     viewedTabs,
     sentRpc,
+    spawnedWorkers,
+    dirtyCheckPaths,
+    headRefPaths,
     resumed,
     parked,
     settled,
@@ -726,5 +743,294 @@ describe("SwarmManager", () => {
     expect(h.mgr.getDetailByTab("tab-coord")!.meta.status).toBe("paused");
     expect(h.mgr.preventsSettleHibernation(worker.tabId)).toBe(false);
     expect(h.mgr.getDetailByTab("tab-coord")!.meta.totalWakes).toBe(0);
+  });
+
+  it("forces planMode=false, builds member brief after worktree minting, and respects coordinator worktree as baseCwd", async () => {
+    const coordWt = { path: "/tmp/wt-coord", branch: "feat/coord", base: "main" };
+    const h = createHarness({ coordWorktree: coordWt });
+    await h.mgr.start("tab-coord", "Worktree base test");
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.baseCwd).toBe("/tmp/wt-coord");
+
+    const addWorker = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-wt-1",
+      toolCallId: "t-wt-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "core-worker", role: "worker", brief: "Implement slice" },
+    });
+    expect(addWorker.ok).toBe(true);
+    expect(h.dirtyCheckPaths).toEqual(["/tmp/wt-coord"]);
+    expect(h.headRefPaths).toEqual(["/tmp/wt-coord"]);
+
+    const workerSpawn = h.spawnedWorkers[0]!;
+    expect(workerSpawn.request.planMode).toBe(false);
+    const briefMsg = String(workerSpawn.commands[0]?.message ?? "");
+    expect(briefMsg).toContain("isolated git worktree");
+    expect(briefMsg).toContain("/tmp/wt-tab-w-1");
+    expect(briefMsg).not.toContain("shared project checkout");
+
+    const addVerifier = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-wt-2",
+      toolCallId: "t-wt-2",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "verifier", role: "verifier", brief: "Verify slice" },
+    });
+    expect(addVerifier.ok).toBe(true);
+    const verifierSpawn = h.spawnedWorkers[1]!;
+    expect(verifierSpawn.request.planMode).toBe(false);
+    expect(verifierSpawn.request.worktree).toEqual({ reuse: coordWt });
+    expect(String(verifierSpawn.commands[0]?.message ?? "")).toContain("shared project checkout at `/tmp/wt-coord`");
+  });
+
+  it("defers & coalesces busy/awaiting wakes, flushes on agent_end or answer-cleared, skips already-read, and cancels on close", async () => {
+    vi.useFakeTimers();
+    const h = createHarness({ limits: { wakeDebounceMs: 50 } });
+    await h.mgr.start("tab-coord", "Deferred wake test");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-dw-1",
+      toolCallId: "t-dw-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker-a", role: "worker", workspace: "shared", brief: "Work" },
+    });
+    const worker = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+
+    // 1. Worker is busy: two mentions coalesce and do NOT send while turn is running
+    h.runningTabs.add(worker.tabId);
+    const sentBefore = h.sentRpc.length;
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-dw-2",
+      toolCallId: "t-dw-2",
+      toolName: SWARM_POST_TOOL_NAME,
+      args: { to: ["worker-a"], body: "Note 1" },
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-dw-3",
+      toolCallId: "t-dw-3",
+      toolName: SWARM_POST_TOOL_NAME,
+      args: { to: ["worker-a"], body: "Note 2" },
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.sentRpc.slice(sentBefore).filter((s) => s.tabId === worker.tabId)).toHaveLength(0);
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.totalWakes).toBe(0);
+
+    // Turn ends -> exactly ONE coalesced wake fires immediately
+    h.runningTabs.delete(worker.tabId);
+    h.mgr.onFrame(worker.tabId, { type: "agent_end", isTerminal: true });
+    await Promise.resolve();
+    expect(h.sentRpc.slice(sentBefore).filter((s) => s.tabId === worker.tabId)).toHaveLength(1);
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.totalWakes).toBe(1);
+
+    // 2. Awaiting human answer defers wake and flushes on onHumanAnswerCleared
+    h.awaitingHumanTabs.add(worker.tabId);
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-dw-4",
+      toolCallId: "t-dw-4",
+      toolName: SWARM_POST_TOOL_NAME,
+      args: { to: ["worker-a"], body: "While awaiting approval" },
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.sentRpc.slice(sentBefore).filter((s) => s.tabId === worker.tabId)).toHaveLength(1);
+
+    h.awaitingHumanTabs.delete(worker.tabId);
+    h.mgr.onHumanAnswerCleared(worker.tabId);
+    await Promise.resolve();
+    expect(h.sentRpc.slice(sentBefore).filter((s) => s.tabId === worker.tabId)).toHaveLength(2);
+
+    // 3. If member reads the board while busy, deferred wake drops without burning wake budget
+    h.runningTabs.add(worker.tabId);
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-dw-5",
+      toolCallId: "t-dw-5",
+      toolName: SWARM_POST_TOOL_NAME,
+      args: { to: ["worker-a"], body: "Already read note" },
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    await h.mgr.handleHostToolCall(worker.tabId, `sess-${worker.tabId}`, {
+      id: "c-dw-read",
+      toolCallId: "t-dw-read",
+      toolName: SWARM_READ_TOOL_NAME,
+      args: { sinceSeq: 0, limit: 50 },
+    });
+    const wakesBeforeEnd = h.mgr.getDetailByTab("tab-coord")!.meta.totalWakes;
+    h.runningTabs.delete(worker.tabId);
+    h.mgr.onFrame(worker.tabId, { type: "agent_end", isTerminal: true });
+    await Promise.resolve();
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.totalWakes).toBe(wakesBeforeEnd);
+    expect(h.sentRpc.slice(sentBefore).filter((s) => s.tabId === worker.tabId)).toHaveLength(2);
+
+    // 3b. Abnormal process exit while busy flushes deferred wake via resumeWorker instead of leaking pendingWake
+    h.runningTabs.add(worker.tabId);
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-dw-crash",
+      toolCallId: "t-dw-crash",
+      toolName: SWARM_POST_TOOL_NAME,
+      args: { to: ["worker-a"], body: "Wake before crash" },
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    const resumedBeforeCrash = h.resumed.length;
+    h.runningTabs.delete(worker.tabId);
+    h.liveTabs.delete(worker.tabId);
+    h.mgr.onExit(worker.tabId);
+    await Promise.resolve();
+    expect(h.resumed.length).toBe(resumedBeforeCrash + 1);
+    expect(h.resumed.at(-1)?.tabId).toBe(worker.tabId);
+
+    // 4. Closing swarm cancels deferred wake so zero post-close ghost turns fire
+    h.runningTabs.add(worker.tabId);
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-dw-6",
+      toolCallId: "t-dw-6",
+      toolName: SWARM_POST_TOOL_NAME,
+      args: { to: ["worker-a"], body: "Before close" },
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    await h.mgr.stopFromUi("tab-coord");
+    h.runningTabs.delete(worker.tabId);
+    h.mgr.onFrame(worker.tabId, { type: "agent_end", isTerminal: true });
+    await Promise.resolve();
+    expect(h.sentRpc.slice(sentBefore).filter((s) => s.tabId === worker.tabId)).toHaveLength(2);
+  });
+
+  it("long-polls status with waitMs, returning early on board post or state change and timing out cleanly", async () => {
+    vi.useFakeTimers();
+    const h = createHarness({ limits: { wakeDebounceMs: 50 } });
+    await h.mgr.start("tab-coord", "Status waitMs test");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-st-1",
+      toolCallId: "t-st-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker-a", role: "worker", workspace: "shared", brief: "Work" },
+    });
+    const worker = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+    // Advance coordinator's lastReadSeq past brief #2 so unread === 0
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-st-read",
+      toolCallId: "t-st-read",
+      toolName: SWARM_READ_TOOL_NAME,
+      args: { sinceSeq: 0, limit: 50 },
+    });
+
+    // 1. Returns early when worker posts to board
+    let resolved1 = false;
+    const wait1 = h.mgr
+      .handleHostToolCall("tab-coord", "sess-coord", {
+        id: "c-st-2",
+        toolCallId: "t-st-2",
+        toolName: SWARM_COORDINATOR_TOOL_NAME,
+        args: { action: "status", waitMs: 30_000 },
+      })
+      .then((res) => {
+        resolved1 = true;
+        return res;
+      });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(resolved1).toBe(false);
+
+    await h.mgr.handleHostToolCall(worker.tabId, `sess-${worker.tabId}`, {
+      id: "c-st-3",
+      toolCallId: "t-st-3",
+      toolName: SWARM_POST_TOOL_NAME,
+      args: { to: ["coordinator"], body: "Done!" },
+    });
+    const res1 = await wait1;
+    expect(res1.ok).toBe(true);
+    expect(res1.ok && res1.text).toContain("Unread posts for @coordinator: 1");
+
+    // Read the new post, then verify timeout works cleanly
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-st-read2",
+      toolCallId: "t-st-read2",
+      toolName: SWARM_READ_TOOL_NAME,
+      args: { sinceSeq: 0, limit: 50 },
+    });
+    let resolved2 = false;
+    const wait2 = h.mgr
+      .handleHostToolCall("tab-coord", "sess-coord", {
+        id: "c-st-4",
+        toolCallId: "t-st-4",
+        toolName: SWARM_COORDINATOR_TOOL_NAME,
+        args: { action: "status", waitMs: 2_000 },
+      })
+      .then((res) => {
+        resolved2 = true;
+        return res;
+      });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(resolved2).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_100);
+    const res2 = await wait2;
+    expect(res2.ok).toBe(true);
+    expect(res2.ok && res2.text).toContain("Unread posts for @coordinator: 0");
+  });
+
+  it("resumes paused swarms (spend cap and wake cap headroom) and syncs live model/thinking and coordinator title", async () => {
+    vi.useFakeTimers();
+    const h = createHarness({ limits: { maxWakesPerSwarm: 1, wakeDebounceMs: 20 } });
+    await h.mgr.start("tab-coord", "Initial task title", { spendCapUsd: 1.0 });
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-res-1",
+      toolCallId: "t-res-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker-a", role: "worker", workspace: "shared", brief: "Work" },
+    });
+    const worker = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+
+    // Live model & thinking sync via config_update and set_thinking_level response
+    h.mgr.onFrame(worker.tabId, {
+      type: "config_update",
+      model: { provider: "openai", id: "gpt-6.2-sol" },
+      thinkingLevel: "high",
+    });
+    expect(
+      h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a"),
+    ).toMatchObject({ model: "openai/gpt-6.2-sol", thinkingLevel: "high" });
+
+    h.mgr.onFrame(worker.tabId, {
+      type: "response",
+      command: "set_thinking_level",
+      success: true,
+      data: { thinkingLevel: "medium" },
+    });
+    expect(
+      h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")?.thinkingLevel,
+    ).toBe("medium");
+
+    // Coordinator auto-title sync updates initial title once, then stays stable
+    h.mgr.onCoordinatorTitleChanged("tab-coord", "Auto-titled Swarm");
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.title).toBe("Auto-titled Swarm");
+    h.mgr.onCoordinatorTitleChanged("tab-coord", "Later Manual Rename");
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.title).toBe("Auto-titled Swarm");
+
+    // Spend cap pauses swarm; resume without raising/clearing cap is refused
+    h.mgr.onSpendChanged(worker.tabId, 1.5);
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.status).toBe("paused");
+    await expect(h.mgr.resumeFromUi("tab-coord")).rejects.toThrow(/spend cap/i);
+
+    // Clearing spend cap resumes swarm cleanly
+    const resumedSpend = await h.mgr.resumeFromUi("tab-coord", { spendCapUsd: null });
+    expect(resumedSpend.status).toBe("active");
+    expect(resumedSpend.spendCapUsd).toBeNull();
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.pauseReason).toBeNull();
+
+    // Wake cap pauses swarm; resume grants +40 wake headroom so next wake succeeds
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-res-2",
+      toolCallId: "t-res-2",
+      toolName: SWARM_POST_TOOL_NAME,
+      args: { to: ["worker-a"], body: "Wake 1" },
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-res-3",
+      toolCallId: "t-res-3",
+      toolName: SWARM_POST_TOOL_NAME,
+      args: { to: ["worker-a"], body: "Wake 2 trips swarm budget" },
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.status).toBe("paused");
+
+    const resumedWake = await h.mgr.resumeFromUi("tab-coord");
+    expect(resumedWake.status).toBe("active");
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.extraWakeHeadroom).toBe(40);
   });
 });

@@ -1,8 +1,15 @@
-import { useState } from "react";
-import type { SwarmMember } from "@omp-ui/core/types";
-import { useStore } from "../../store";
+import { useEffect, useMemo, useState } from "react";
+import type { ModelCatalogSnapshot, SwarmMember, SwarmStatus } from "@omp-ui/core/types";
+import type { ModelInfo } from "../../lib/rpc-types";
+import { displayMessage } from "../../backend";
+import { findOwner, useStore } from "../../store";
+import { ModelPalette } from "../ModelSelector";
 import { Button, Chip, Dot, type Tone } from "../ui";
 
+type ChatCatalogState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "loaded"; snapshot: ModelCatalogSnapshot };
 const MEMBER_TONE: Record<SwarmMember["state"], Tone> = {
   booting: "copper",
   active: "copper",
@@ -11,47 +18,80 @@ const MEMBER_TONE: Record<SwarmMember["state"], Tone> = {
   retired: "neutral",
 };
 
-const EMPTY_FAVORITES: readonly string[] = [];
 function MemberRow({
   tabId,
+  instanceId,
   member,
+  swarmStatus,
   isCurrentTab,
   isPendingApproval,
-  modelFavorites,
+  catalog,
+  availableModels,
+  onEnsureCatalog,
   onOpenMember,
+  onMessageMember,
   onSwapModel,
   onRetire,
 }: {
   tabId: string;
+  instanceId: string | null;
   member: SwarmMember;
+  swarmStatus: SwarmStatus | null;
   isCurrentTab: boolean;
   isPendingApproval: boolean;
-  modelFavorites: readonly string[];
+  catalog: ChatCatalogState;
+  availableModels: readonly ModelInfo[];
+  onEnsureCatalog: () => void;
   onOpenMember: (memberTabId: string) => void;
-  onSwapModel: (memberId: string, model: string, thinkingLevel: string | null) => Promise<void>;
+  onMessageMember: (memberId: string) => void;
+  onSwapModel: (memberId: string, model: string, thinkingLevel: string | null) => Promise<boolean>;
   onRetire: (memberId: string) => Promise<void>;
 }) {
   const [editingModel, setEditingModel] = useState(false);
-  const [modelInput, setModelInput] = useState(member.model ?? modelFavorites[0] ?? "");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [modelInput, setModelInput] = useState(member.model ?? "");
   const [thinkingInput, setThinkingInput] = useState(member.thinkingLevel ?? "");
+  const [confirmRetire, setConfirmRetire] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  const isBusyState = member.state === "active" || member.state === "booting";
   const tone: Tone = isPendingApproval ? "iris" : MEMBER_TONE[member.state];
   const pulse =
     isPendingApproval || member.state === "active" || member.state === "booting";
+
+  useEffect(() => {
+    if (!confirmRetire) return;
+    const timer = setTimeout(() => setConfirmRetire(false), 5_000);
+    return () => clearTimeout(timer);
+  }, [confirmRetire]);
+
+  const paletteModels = useMemo<readonly ModelInfo[]>(() => {
+    if (catalog.status === "loaded" && catalog.snapshot.models.length > 0) {
+      return catalog.snapshot.models;
+    }
+    return availableModels;
+  }, [catalog, availableModels]);
+
+  const currentModelInfo = useMemo<ModelInfo | null>(() => {
+    const key = modelInput.trim();
+    if (!key) return null;
+    return paletteModels.find((m) => `${m.provider}/${m.id}` === key) ?? null;
+  }, [modelInput, paletteModels]);
 
   const commitModel = async () => {
     const trimmed = modelInput.trim();
     if (!trimmed) return;
     setBusy(true);
     try {
-      await onSwapModel(member.memberId, trimmed, thinkingInput.trim() || null);
-      setEditingModel(false);
+      const ok = await onSwapModel(member.memberId, trimmed, thinkingInput.trim() || null);
+      if (ok) {
+        setEditingModel(false);
+        setPaletteOpen(false);
+      }
     } finally {
       setBusy(false);
     }
   };
-
   return (
     <li
       data-swarm-member-handle={member.handle}
@@ -106,61 +146,91 @@ function MemberRow({
             </span>
             <button
               type="button"
+              disabled={busy || isBusyState}
               onClick={() => {
-                setModelInput(member.model ?? modelFavorites[0] ?? "");
+                setModelInput(member.model ?? "");
                 setThinkingInput(member.thinkingLevel ?? "");
+                onEnsureCatalog();
                 setEditingModel((v) => !v);
               }}
-              className="shrink-0 rounded px-1 py-px text-[10px] text-signal hover:bg-hover"
+              title={isBusyState ? "Wait until idle to swap model" : "Swap model"}
+              className="shrink-0 rounded px-1 py-px text-[10px] text-signal hover:bg-hover disabled:cursor-not-allowed disabled:opacity-45"
             >
               Swap
             </button>
           </div>
-          {member.role !== "coordinator" && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                setBusy(true);
-                void onRetire(member.memberId).finally(() => setBusy(false));
-              }}
-              className="shrink-0 rounded px-1 py-px text-[10px] text-ink-faint hover:bg-hover hover:text-rose"
-              title="Retire member (preserves unlanded worktree for Finish)"
-            >
-              Retire
-            </button>
-          )}
+          <div className="flex shrink-0 items-center gap-1">
+            {swarmStatus !== "closed" && (
+              <button
+                type="button"
+                onClick={() => onMessageMember(member.memberId)}
+                className="shrink-0 rounded px-1 py-px text-[10px] text-ink-faint hover:bg-hover hover:text-ink"
+                title={`Message @${member.handle} on the board`}
+              >
+                Message
+              </button>
+            )}
+            {member.role !== "coordinator" &&
+              (confirmRetire ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy || isBusyState}
+                    onClick={() => {
+                      setBusy(true);
+                      setConfirmRetire(false);
+                      void onRetire(member.memberId).finally(() => setBusy(false));
+                    }}
+                    className="shrink-0 rounded border border-rose-dim/50 bg-rose-wash px-1 py-px text-[10px] font-medium text-rose hover:bg-hover disabled:opacity-45"
+                  >
+                    Confirm retire
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setConfirmRetire(false)}
+                    className="shrink-0 rounded px-1 py-px text-[10px] text-ink-faint hover:bg-hover hover:text-ink"
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy || isBusyState}
+                  onClick={() => setConfirmRetire(true)}
+                  className="shrink-0 rounded px-1 py-px text-[10px] text-ink-faint hover:bg-hover hover:text-rose disabled:cursor-not-allowed disabled:opacity-45"
+                  title={
+                    isBusyState
+                      ? "Wait until idle to retire member"
+                      : "Retire member (preserves unlanded worktree for Finish)"
+                  }
+                >
+                  Retire
+                </button>
+              ))}
+          </div>
         </div>
       )}
 
       {editingModel && member.state !== "retired" && (
-        <div className="mt-1.5 flex flex-col gap-1 rounded border border-line bg-sunken p-1.5">
-          {modelFavorites.length > 0 && (
-            <select
-              aria-label={`Favorite models for @${member.handle}`}
-              value={modelFavorites.includes(modelInput) ? modelInput : ""}
-              onChange={(e) => {
-                if (e.target.value) setModelInput(e.target.value);
-              }}
-              className="rounded border border-line bg-raised px-1.5 py-0.5 text-xs text-ink"
-            >
-              <option value="">Choose favorite or enter selector...</option>
-              {modelFavorites.map((fav) => (
-                <option key={fav} value={fav}>
-                  {fav}
-                </option>
-              ))}
-            </select>
-          )}
+        <div className="mt-1.5 flex flex-col gap-1.5 rounded border border-line bg-sunken p-1.5">
           <div className="flex items-center gap-1">
-            <input
-              type="text"
-              aria-label={`Model selector for @${member.handle}`}
-              placeholder="Provider/model-id"
-              value={modelInput}
-              onChange={(e) => setModelInput(e.target.value)}
-              className="min-w-0 flex-1 rounded border border-line bg-raised px-1.5 py-0.5 font-mono text-xs text-ink"
-            />
+            <button
+              type="button"
+              aria-label={`Choose model for @${member.handle}`}
+              disabled={busy || (catalog.status === "loading" && paletteModels.length === 0)}
+              onClick={() => {
+                onEnsureCatalog();
+                setPaletteOpen(true);
+              }}
+              className="min-w-0 flex-1 truncate rounded border border-line bg-raised px-1.5 py-0.5 text-left font-mono text-xs text-ink hover:border-line-strong disabled:opacity-60"
+            >
+              {modelInput.trim() ||
+                (catalog.status === "loading" && paletteModels.length === 0
+                  ? "Loading models…"
+                  : "Select model…")}
+            </button>
             <input
               type="text"
               aria-label={`Thinking level for @${member.handle}`}
@@ -170,14 +240,48 @@ function MemberRow({
               className="w-16 rounded border border-line bg-raised px-1.5 py-0.5 font-mono text-xs text-ink"
             />
           </div>
+          {catalog.status === "loaded" && !catalog.snapshot.discovered && paletteModels.length === 0 && (
+            <div className="flex flex-col gap-1">
+              <p className="text-[11px] text-ink-faint">
+                {`Model list unavailable${catalog.snapshot.error ? `: ${catalog.snapshot.error}` : ""} — enter selector directly`}
+              </p>
+              <input
+                type="text"
+                aria-label={`Model selector for @${member.handle}`}
+                placeholder="Provider/model-id"
+                value={modelInput}
+                onChange={(e) => setModelInput(e.target.value)}
+                className="rounded border border-line bg-raised px-1.5 py-0.5 font-mono text-xs text-ink"
+              />
+            </div>
+          )}
           <div className="flex justify-end gap-1">
-            <Button size="xs" onClick={() => setEditingModel(false)}>
+            <Button
+              size="xs"
+              onClick={() => {
+                setEditingModel(false);
+                setPaletteOpen(false);
+              }}
+            >
               Cancel
             </Button>
             <Button size="xs" disabled={busy || !modelInput.trim()} onClick={() => void commitModel()}>
               Apply
             </Button>
           </div>
+          {paletteOpen && paletteModels.length > 0 && (
+            <ModelPalette
+              variant="main"
+              instanceId={instanceId}
+              models={paletteModels}
+              current={currentModelInfo}
+              onClose={() => setPaletteOpen(false)}
+              onPick={(picked) => {
+                setModelInput(`${picked.provider}/${picked.id}`);
+                setPaletteOpen(false);
+              }}
+            />
+          )}
         </div>
       )}
       <span className="sr-only">{tabId}</span>
@@ -188,19 +292,39 @@ function MemberRow({
 export function SwarmMembersTab({
   tabId,
   members,
+  swarmStatus,
   pendingApprovalTabIds,
+  onMessageMember,
   onJump,
 }: {
   tabId: string;
   members: readonly SwarmMember[];
+  swarmStatus: SwarmStatus | null;
   pendingApprovalTabIds: readonly string[];
+  onMessageMember: (memberId: string) => void;
   onJump?: () => void;
 }) {
   const [showRetired, setShowRetired] = useState(false);
+  const [catalog, setCatalog] = useState<ChatCatalogState>({ status: "idle" });
   const openSession = useStore((s) => s.openSession);
   const setSwarmMemberModel = useStore((s) => s.setSwarmMemberModel);
   const removeSwarmMember = useStore((s) => s.removeSwarmMember);
-  const modelFavorites = useStore((s) => s.state?.modelFavorites ?? EMPTY_FAVORITES);
+  const readChatModels = useStore((s) => s.readChatModels);
+  const instanceId = useStore((s) => findOwner(s.state, tabId)?.instanceId ?? null);
+  const availableModels = useStore((s) => s.rpc[tabId]?.availableModels ?? EMPTY_MODELS);
+
+  const ensureCatalog = () => {
+    if (catalog.status !== "idle") return;
+    setCatalog({ status: "loading" });
+    readChatModels(instanceId).then(
+      (snapshot) => setCatalog({ status: "loaded", snapshot }),
+      (err: unknown) =>
+        setCatalog({
+          status: "loaded",
+          snapshot: { models: [], discovered: false, error: displayMessage(err) },
+        }),
+    );
+  };
 
   const approvalSet = new Set(pendingApprovalTabIds);
   const coordinator = members.filter((m) => m.role === "coordinator");
@@ -217,8 +341,13 @@ export function SwarmMembersTab({
     onJump?.();
   };
 
-  const handleSwap = async (memberId: string, model: string, thinkingLevel: string | null) => {
-    await setSwarmMemberModel(tabId, memberId, model, thinkingLevel);
+  const handleSwap = async (
+    memberId: string,
+    model: string,
+    thinkingLevel: string | null,
+  ): Promise<boolean> => {
+    const updated = await setSwarmMemberModel(tabId, memberId, model, thinkingLevel);
+    return updated !== null;
   };
 
   const handleRetire = async (memberId: string) => {
@@ -237,11 +366,16 @@ export function SwarmMembersTab({
             <MemberRow
               key={m.memberId}
               tabId={tabId}
+              instanceId={instanceId}
               member={m}
+              swarmStatus={swarmStatus}
               isCurrentTab={m.tabId === tabId}
               isPendingApproval={approvalSet.has(m.tabId)}
-              modelFavorites={modelFavorites}
+              catalog={catalog}
+              availableModels={availableModels}
+              onEnsureCatalog={ensureCatalog}
               onOpenMember={handleOpen}
+              onMessageMember={onMessageMember}
               onSwapModel={handleSwap}
               onRetire={handleRetire}
             />
@@ -273,11 +407,16 @@ export function SwarmMembersTab({
                 <MemberRow
                   key={m.memberId}
                   tabId={tabId}
+                  instanceId={instanceId}
                   member={m}
+                  swarmStatus={swarmStatus}
                   isCurrentTab={m.tabId === tabId}
                   isPendingApproval={false}
-                  modelFavorites={modelFavorites}
+                  catalog={catalog}
+                  availableModels={availableModels}
+                  onEnsureCatalog={ensureCatalog}
                   onOpenMember={handleOpen}
+                  onMessageMember={onMessageMember}
                   onSwapModel={handleSwap}
                   onRetire={handleRetire}
                 />
@@ -289,3 +428,5 @@ export function SwarmMembersTab({
     </div>
   );
 }
+
+const EMPTY_MODELS: readonly ModelInfo[] = [];

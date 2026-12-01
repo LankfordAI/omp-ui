@@ -4,6 +4,7 @@ import type {
   SwarmEvent,
   SwarmMember,
   SwarmPost,
+  SwarmResumeOptions,
   SwarmStartOptions,
   SwarmSummary,
 } from "@omp-ui/core/types";
@@ -40,6 +41,7 @@ export interface SwarmSlice {
   ): Promise<SwarmMember | null>;
   messageSwarmMember(tabId: string, memberId: string, text: string): Promise<boolean>;
   stopSwarm(tabId: string): Promise<SwarmSummary | null>;
+  resumeSwarm(tabId: string, opts?: SwarmResumeOptions): Promise<SwarmSummary | null>;
 }
 
 const EMPTY_CACHE: SwarmTabCache = {
@@ -239,6 +241,17 @@ export const createSwarmSlice = (
   async stopSwarm(tabId) {
     try {
       const summary = await backend.stopSwarm(tabId);
+      void get().loadSwarm(tabId);
+      return summary;
+    } catch (err) {
+      get().reportError(err);
+      return null;
+    }
+  },
+
+  async resumeSwarm(tabId, opts) {
+    try {
+      const summary = await backend.resumeSwarm(tabId, opts);
       void get().loadSwarm(tabId);
       return summary;
     } catch (err) {

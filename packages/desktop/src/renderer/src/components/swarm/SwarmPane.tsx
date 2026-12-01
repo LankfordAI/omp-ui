@@ -14,6 +14,8 @@ type SwarmSubTab = "board" | "members";
 export function SwarmPane({ tabId, onJump }: { tabId: string; onJump?: () => void }) {
   const [subTab, setSubTab] = useState<SwarmSubTab>("board");
   const [approvalCursor, setApprovalCursor] = useState(0);
+  const [confirmStop, setConfirmStop] = useState(false);
+  const [selectedTargetMemberId, setSelectedTargetMemberId] = useState<string | null>(null);
 
   const membership = useStore((s) => findRecord(s.state, tabId)?.swarm ?? null);
   const swarmId = membership?.swarmId ?? null;
@@ -27,13 +29,20 @@ export function SwarmPane({ tabId, onJump }: { tabId: string; onJump?: () => voi
   );
   const loadSwarm = useStore((s) => s.loadSwarm);
   const loadMoreSwarmPosts = useStore((s) => s.loadMoreSwarmPosts);
+  const messageSwarmMember = useStore((s) => s.messageSwarmMember);
   const stopSwarm = useStore((s) => s.stopSwarm);
+  const resumeSwarm = useStore((s) => s.resumeSwarm);
   const openSession = useStore((s) => s.openSession);
 
   useEffect(() => {
     if (swarmId) void loadSwarm(tabId);
   }, [tabId, swarmId, loadSwarm]);
 
+  useEffect(() => {
+    if (!confirmStop) return;
+    const timer = setTimeout(() => setConfirmStop(false), 5_000);
+    return () => clearTimeout(timer);
+  }, [confirmStop]);
   if (!membership || !swarmId) {
     return (
       <div className="p-3">
@@ -99,14 +108,55 @@ export function SwarmPane({ tabId, onJump }: { tabId: string; onJump?: () => voi
             </div>
           </div>
           {summary && summary.status !== "closed" && (
-            <Button
-              size="xs"
-              tone="rose"
-              onClick={() => void stopSwarm(tabId)}
-              title="Stop swarm, abort running turns, and preserve unlanded worktrees"
-            >
-              Stop
-            </Button>
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+              {summary.status === "paused" &&
+                ((detail?.meta.pauseReason && /spend cap/i.test(detail.meta.pauseReason)) ||
+                (summary.spendCapUsd !== null && summary.totalSpendUsd >= summary.spendCapUsd) ? (
+                  <Button
+                    size="xs"
+                    tone="signal"
+                    onClick={() => void resumeSwarm(tabId, { spendCapUsd: null })}
+                    title="Clear spend cap and resume swarm"
+                  >
+                    Clear cap &amp; resume
+                  </Button>
+                ) : (
+                  <Button
+                    size="xs"
+                    tone="signal"
+                    onClick={() => void resumeSwarm(tabId)}
+                    title="Resume paused swarm"
+                  >
+                    Resume
+                  </Button>
+                ))}
+              {confirmStop ? (
+                <>
+                  <Button
+                    size="xs"
+                    tone="rose"
+                    onClick={() => {
+                      setConfirmStop(false);
+                      void stopSwarm(tabId);
+                    }}
+                  >
+                    Confirm stop
+                  </Button>
+                  <Button size="xs" onClick={() => setConfirmStop(false)}>
+                    Cancel
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  size="xs"
+                  tone="rose"
+                  onClick={() => setConfirmStop(true)}
+                  title="Stop swarm, abort running turns, and preserve unlanded worktrees"
+                >
+                  Stop
+                </Button>
+              )}
+            </div>
           )}
         </div>
         {detail?.meta.pauseReason && (
@@ -159,15 +209,24 @@ export function SwarmPane({ tabId, onJump }: { tabId: string; onJump?: () => voi
           posts={posts}
           members={members}
           viewedMember={viewedMember}
+          swarmStatus={summary?.status ?? null}
           hasMore={cache?.hasMore === true}
           loading={cache?.loading === true}
           onLoadOlder={() => void loadMoreSwarmPosts(tabId, swarmId)}
+          selectedTargetMemberId={selectedTargetMemberId}
+          onSelectTargetMemberId={setSelectedTargetMemberId}
+          onSendMessage={(memberId, text) => messageSwarmMember(tabId, memberId, text)}
         />
       ) : (
         <SwarmMembersTab
           tabId={tabId}
           members={members}
+          swarmStatus={summary?.status ?? null}
           pendingApprovalTabIds={pendingApprovalTabIds}
+          onMessageMember={(memberId) => {
+            setSelectedTargetMemberId(memberId);
+            setSubTab("board");
+          }}
           onJump={onJump}
         />
       )}

@@ -1047,7 +1047,7 @@ function swarmCoordinatorTool(): RpcHostToolDefinition {
       "add_member (spawn a named worker or verifier; idempotent on handle; workers default to isolated git worktrees, verifiers to shared checkout; returns immediately once spawn is accepted), " +
       "set_model (swap model/thinkingLevel on an idle or dormant member; refuses busy members), " +
       "remove_member (retire a member; verifies worktree work is landed before removing its worktree and refuses if unlanded commits or dirty changes remain), " +
-      "status (compact roster, spend, wake budget, and approval/paused state), " +
+      "status (compact roster, spend, wake budget, unread count, and approval/paused state; optional waitMs long-polls up to 45000 ms and returns early on any board post or member state change), " +
       "close (post final summary, fence future wakes, settle idle workers, and report any unlanded worktrees).",
     parameters: {
       type: "object",
@@ -1098,6 +1098,13 @@ function swarmCoordinatorTool(): RpcHostToolDefinition {
         summary: {
           type: "string",
           description: "Final summary posted when closing the swarm (close).",
+        },
+        waitMs: {
+          type: "integer",
+          minimum: 0,
+          maximum: 45000,
+          description:
+            "Optional long-poll wait in milliseconds for action: status (0-45000). Returns early on any board post, member state change, pause, or close.",
         },
       },
     },

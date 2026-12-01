@@ -647,5 +647,10 @@ describe("swarm tool schemas (ADR-0103)", () => {
       type: "string",
       enum: ["add_member", "set_model", "remove_member", "status", "close"],
     });
+    expect(props.waitMs).toMatchObject({
+      type: "integer",
+      minimum: 0,
+      maximum: 45000,
+    });
   });
 });

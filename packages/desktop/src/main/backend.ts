@@ -60,6 +60,7 @@ import {
   resolveModelHold,
   resolveFleetModelChoice,
   readWorktreeDirty,
+  type SwarmResumeOptions,
   type SwarmStartOptions,
   readModelSelectorError,
   readMergeBackStatus,
@@ -2330,6 +2331,8 @@ export class MainBackend {
         [CH.messageSwarmMember]: (tabId: string, memberId: string, text: string) =>
           this.swarms.messageMemberFromUi(tabId, memberId, text),
         [CH.stopSwarm]: (tabId: string) => this.swarms.stopFromUi(tabId),
+        [CH.resumeSwarm]: (tabId: string, opts?: SwarmResumeOptions) =>
+          this.swarms.resumeFromUi(tabId, opts),
         // MCP endpoint (issue #996, ADR-0080): host-local like remote:*; the state never carries a token.
         [CH.getMcpEndpointState]: () => this.mcp.state(),
         [CH.setMcpEndpointEnabled]: (on: boolean) => {
@@ -4068,6 +4071,9 @@ export class MainBackend {
           if (modified !== record.cachedModified) patch.cachedModified = modified;
           if (Object.keys(patch).length > 0) {
             record = this.registry.updateSessionEphemeral(record.tabId, patch) ?? record;
+          }
+          if (headTitle !== null && record.swarm?.role === "coordinator") {
+            this.swarms.onCoordinatorTitleChanged(record.tabId, headTitle);
           }
         } catch {
           // Vanished mid-hydrate — render from cached fields and do not memoize failure.
