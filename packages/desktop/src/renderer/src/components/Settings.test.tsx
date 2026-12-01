@@ -365,6 +365,8 @@ const backendMock = {
   onRemoteRoutinesState: vi.fn(),
   onFocusRoutine: vi.fn(),
   onSwarmEvent: vi.fn(),
+  listSwarmActivity: vi.fn(async () => []),
+  steerSwarm: vi.fn(async () => {}),
   getMcpEndpointState: vi.fn(async () => ({ enabled: false, clients: [], calls: [] })),
   setMcpEndpointEnabled: vi.fn(async () => {}),
   createMcpClient: vi.fn(async (): Promise<McpTokenReveal> => {

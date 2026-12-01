@@ -598,6 +598,8 @@ const VALID_ARGS = {
   setSwarmMemberModel: ["tab-1", "m-1", "openai/gpt-6.2-sol", "high"],
   removeSwarmMember: ["tab-1", "m-1", true],
   messageSwarmMember: ["tab-1", "m-1", "Focus on edge cases"],
+  steerSwarm: ["tab-1", "group:fix", "Keep the error shape"],
+  listSwarmActivity: ["tab-1", "sw-1", 0, 500],
   stopSwarm: ["tab-1"],
   resumeSwarm: ["tab-1", { spendCapUsd: null }],
 } satisfies { [Method in InboundMethod]: MethodArgs<Method> };

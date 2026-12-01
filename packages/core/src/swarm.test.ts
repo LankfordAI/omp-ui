@@ -16,6 +16,8 @@ import {
   isSwarmRoleModels,
   isValidSwarmRoleModelSelector,
   normalizeSwarmRoleModelSelector,
+  normalizeSwarmActivityLabel,
+  parseSwarmActivityEntry,
   parseProjectSwarmRoleModels,
   parseSwarmMeta,
   parseSwarmRoleModels,
@@ -25,6 +27,9 @@ import {
   resolveSwarmModelChoice,
   resolveSwarmRoleModel,
   resolveSwarmTargets,
+  swarmActivityLabel,
+  swarmStateLabel,
+  type SwarmActivityEntry,
   validateNewMemberHandle,
   type SwarmMember,
   type SwarmMeta,
@@ -602,5 +607,109 @@ describe("formatSwarmCoordinatorKickoff kickoffContext and keyword safety", () =
     );
     expect(kickoff).toContain("````text\nPlan summary:\n```ts\nconsole.log('hi')\n```\nultrathink\n````");
     expect([...keywordsIn(kickoff)]).toEqual([]);
+  });
+});
+
+describe("Swarm activity log helpers and SwarmStore persistence", () => {
+  it("swarmActivityLabel prefers intent, falls back to toolName, and ignores non-tool frames", () => {
+    expect(
+      swarmActivityLabel({
+        type: "tool_execution_start",
+        toolName: "bash",
+        intent: "Running unit tests\nfor parser",
+      }),
+    ).toBe("Running unit tests for parser");
+    expect(
+      swarmActivityLabel({
+        type: "tool_execution_start",
+        toolName: "read",
+        intent: "   ",
+      }),
+    ).toBe("Running read");
+    expect(
+      swarmActivityLabel({
+        type: "tool_execution_start",
+        toolName: "edit",
+      }),
+    ).toBe("Running edit");
+    expect(swarmActivityLabel({ type: "tool_execution_start" })).toBeNull();
+    expect(swarmActivityLabel({ type: "agent_start" })).toBeNull();
+  });
+
+  it("normalizeSwarmActivityLabel collapses newlines/whitespace and truncates to activityLabelMaxChars", () => {
+    expect(normalizeSwarmActivityLabel("  line1\n\n\tline2   line3  ")).toBe("line1 line2 line3");
+    const long = "a".repeat(SWARM_LIMITS.activityLabelMaxChars + 25);
+    const norm = normalizeSwarmActivityLabel(long);
+    expect(norm.length).toBeLessThanOrEqual(SWARM_LIMITS.activityLabelMaxChars);
+    expect(norm.endsWith("…")).toBe(true);
+    expect(swarmStateLabel("booting", null)).toBe("Booting");
+    expect(swarmStateLabel("active", null)).toBe("Thinking");
+    expect(swarmStateLabel("waiting", null)).toBe("Standing by");
+    expect(swarmStateLabel("paused", null)).toBe("Paused");
+    expect(swarmStateLabel("paused", "Quota exceeded")).toBe("Quota exceeded");
+    expect(swarmStateLabel("retired", null)).toBe("Retired");
+  });
+
+  it("parseSwarmActivityEntry validates all fields and rejects malformed entries", () => {
+    const valid: SwarmActivityEntry = {
+      seq: 1,
+      memberId: "m-1",
+      atMs: 1234,
+      state: "active",
+      awaitingHuman: false,
+      label: "Thinking",
+    };
+    expect(parseSwarmActivityEntry(valid)).toEqual(valid);
+    expect(parseSwarmActivityEntry({ ...valid, seq: 0 })).toBeNull();
+    expect(parseSwarmActivityEntry({ ...valid, memberId: "" })).toBeNull();
+    expect(parseSwarmActivityEntry({ ...valid, atMs: Number.NaN })).toBeNull();
+    expect(parseSwarmActivityEntry({ ...valid, state: "bogus" })).toBeNull();
+    expect(parseSwarmActivityEntry({ ...valid, awaitingHuman: "yes" })).toBeNull();
+    expect(parseSwarmActivityEntry({ ...valid, label: 42 })).toBeNull();
+    // Does not reject on label length
+    const overlong = { ...valid, label: "x".repeat(300) };
+    expect(parseSwarmActivityEntry(overlong)).toEqual(overlong);
+  });
+
+  it("SwarmStore reads entries in order and recovers cleanly from an unterminated truncated last line", () => {
+    const dir = makeTempDir();
+    const store = new SwarmStore(swarmsRootDir(path.join(dir, "registry.json")));
+    expect(store.readActivity("sw-missing")).toEqual([]);
+
+    const e1: SwarmActivityEntry = {
+      seq: 1,
+      memberId: "m-1",
+      atMs: 1000,
+      state: "active",
+      awaitingHuman: false,
+      label: "Thinking",
+    };
+    const e2: SwarmActivityEntry = {
+      seq: 2,
+      memberId: "m-1",
+      atMs: 2000,
+      state: "waiting",
+      awaitingHuman: false,
+      label: "Standing by",
+    };
+    store.appendActivity("sw-1", e1);
+    store.appendActivity("sw-1", e2);
+    expect(store.readActivity("sw-1")).toEqual([e1, e2]);
+
+    // Simulate abrupt crash leaving a truncated unterminated line
+    fs.appendFileSync(store.activityPath("sw-1"), '{"seq":3,"memberId":"m-1"', "utf8");
+    expect(store.readActivity("sw-1")).toEqual([e1, e2]);
+
+    // Appending after truncated line inserts leading newline so new entry survives
+    const e3: SwarmActivityEntry = {
+      seq: 3,
+      memberId: "m-1",
+      atMs: 3000,
+      state: "active",
+      awaitingHuman: true,
+      label: "Waiting on you",
+    };
+    store.appendActivity("sw-1", e3);
+    expect(store.readActivity("sw-1")).toEqual([e1, e2, e3]);
   });
 });

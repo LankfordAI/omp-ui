@@ -24,6 +24,9 @@ import type {
   RunLogResult,
   SessionReference,
   SessionWorktree,
+  SwarmActivityEntry,
+  SwarmDetail,
+  SwarmPostsPage,
   WorktreeReleaseResult,
   WorktreeSyncResult,
   WebSearchProviderSnapshot,
@@ -440,6 +443,14 @@ const mockBackend = {
   onRoutinesState: vi.fn(),
   onRemoteRoutinesState: vi.fn(),
   onSwarmEvent: vi.fn(),
+  getSwarm: vi.fn<(tabId: string) => Promise<SwarmDetail | null>>(async () => null),
+  listSwarmPosts: vi.fn<
+    (tabId: string, afterSeq: number, limit: number) => Promise<SwarmPostsPage>
+  >(async () => ({ posts: [], hasMore: false, headSeq: 0 })),
+  listSwarmActivity: vi.fn<
+    (tabId: string, swarmId: string, afterSeq: number, limit: number) => Promise<SwarmActivityEntry[]>
+  >(async () => []),
+  steerSwarm: vi.fn<(tabId: string, to: string, text: string) => Promise<void>>(async () => {}),
   getRoutinesState: vi.fn(async (): Promise<RoutinesState> => {
     throw new Error("getRoutinesState not mocked");
   }),

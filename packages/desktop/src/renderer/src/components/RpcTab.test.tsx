@@ -93,6 +93,10 @@ const backendMock = {
       error: null,
     }),
   ),
+  getSwarm: vi.fn(async () => null),
+  listSwarmPosts: vi.fn(async () => ({ posts: [], hasMore: false, headSeq: 0 })),
+  listSwarmActivity: vi.fn(async () => []),
+  steerSwarm: vi.fn(async () => {}),
 };
 Object.assign(window, { ompBackend: backendMock });
 
@@ -816,5 +820,158 @@ describe("memo-isolated tab body (issue #867)", () => {
     });
     expect(transcriptRenders).toHaveLength(mounted);
     act(() => probeRoot.unmount());
+  });
+});
+
+describe("RpcTab Swarm stage mounting", () => {
+  function seedSwarmTab(role: "coordinator" | "worker", swarmEnabled: boolean) {
+    const summary = {
+      swarmId: "sw-stage",
+      title: "Stage Swarm",
+      projectCwd: "/p",
+      coordinatorTabId: role === "coordinator" ? TAB : "tab-other-coord",
+      status: "active" as const,
+      revision: 1,
+      postCount: 1,
+      activeCount: 1,
+      waitingCount: 0,
+      pausedCount: 0,
+      retiredCount: 0,
+      pendingApprovalTabIds: [],
+      totalSpendUsd: 0.1,
+      spendCapUsd: null,
+      createdAtMs: 1_000,
+      closedAtMs: null,
+    };
+    const member = {
+      memberId: "m-1",
+      handle: role === "coordinator" ? "coordinator" : "worker-1",
+      group: null,
+      role,
+      tabId: TAB,
+      sessionId: "s",
+      workspace: "shared" as const,
+      worktreeBranch: null,
+      worktreePath: null,
+      model: null,
+      thinkingLevel: null,
+      state: "active" as const,
+      pauseReason: null,
+      resetsAtMs: null,
+      briefPostSeq: 1,
+      lastReadSeq: 1,
+      deliveredSeq: 1,
+      lastPostSeq: 0,
+      wakeCount: 0,
+      lastActivityMs: 1_000,
+      retiredAtMs: null,
+    };
+    const swarmState = backendState({
+      swarmEnabled,
+      swarms: [summary],
+      projects: [
+        {
+          project: state.projects[0]!.project,
+          sessions: [
+            {
+              ...state.projects[0]!.sessions[0]!,
+              swarm: {
+                swarmId: "sw-stage",
+                role,
+                handle: member.handle,
+                group: null,
+                coordinatorTabId: summary.coordinatorTabId,
+              },
+            },
+          ],
+        },
+      ],
+    });
+    useStore.setState({
+      state: swarmState,
+      activeTabId: TAB,
+      rpc: {
+        [TAB]: rpcTabState({
+          status: "ready",
+          items: MAIN_ITEMS,
+          session: emptySessionRuntime(),
+        }),
+      },
+      swarmsById: {
+        "sw-stage": {
+          detail: {
+            meta: {
+              schemaVersion: 1,
+              swarmId: "sw-stage",
+              title: "Stage Swarm",
+              projectCwd: "/p",
+              coordinatorTabId: summary.coordinatorTabId,
+              status: "active",
+              pauseReason: null,
+              revision: 1,
+              postCount: 1,
+              totalWakes: 0,
+              totalSpendUsd: 0.1,
+              spendCapUsd: null,
+              approvalMode: null,
+              lastQuiescencePostSeq: 0,
+              members: [member],
+              deliveredWakeIds: [],
+              createdAtMs: 1_000,
+              closedAtMs: null,
+            },
+            summary,
+          },
+          posts: [],
+          hasMore: false,
+          headSeq: 1,
+          activity: [],
+          activityLoadedSeq: 0,
+          loading: false,
+          error: null,
+          lastRevision: 1,
+        },
+      },
+      loadSwarm: vi.fn(async () => {}),
+      exited: {},
+      hibernated: {},
+    });
+  }
+
+  it("shows the Swarm stage and hides the composer on a coordinator tab, and switches to Transcript with header retained", () => {
+    seedSwarmTab("coordinator", true);
+    renderTab(true);
+
+    expect(document.body.textContent).toContain("Stage Swarm");
+    expect(document.body.querySelector('select[aria-label="Recipient"]')).not.toBeNull();
+    const hiddenComposer = findComposer();
+    expect(hiddenComposer).not.toBeNull();
+    expect(hiddenComposer!.closest(".hidden")).not.toBeNull();
+
+    // Switch to Transcript surface
+    const transcriptBtn = [...document.body.querySelectorAll("header button")].find(
+      (b) => b.textContent === "Transcript",
+    ) as HTMLButtonElement;
+    expect(transcriptBtn).toBeDefined();
+    act(() => {
+      transcriptBtn.click();
+    });
+
+    // Header stays present, stage steer bar unmounts, transcript and composer show
+    expect(document.body.textContent).toContain("Stage Swarm");
+    expect(document.body.textContent).toContain("main transcript");
+    expect(document.body.querySelector('select[aria-label="Recipient"]')).toBeNull();
+    const shownComposer = findComposer();
+    expect(shownComposer).not.toBeNull();
+    expect(shownComposer!.closest(".hidden")).toBeNull();
+  });
+
+  it("shows no Swarm stage on a worker tab", () => {
+    seedSwarmTab("worker", true);
+    renderTab(true);
+
+    expect(document.body.textContent).toContain("main transcript");
+    expect(document.body.querySelector('select[aria-label="Recipient"]')).toBeNull();
+    expect(document.body.querySelector("header")).toBeNull();
   });
 });

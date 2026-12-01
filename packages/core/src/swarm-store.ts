@@ -4,8 +4,10 @@ import { writeTextAtomic } from "./atomic-write";
 import {
   SWARM_ID_PATTERN,
   SWARM_LIMITS,
+  parseSwarmActivityEntry,
   parseSwarmMeta,
   parseSwarmPost,
+  type SwarmActivityEntry,
   type SwarmMeta,
   type SwarmPost,
   type SwarmPostsPage,
@@ -60,6 +62,10 @@ export class SwarmStore {
 
   postsPath(swarmId: string): string {
     return path.join(this.swarmDir(swarmId), "posts.jsonl");
+  }
+
+  activityPath(swarmId: string): string {
+    return path.join(this.swarmDir(swarmId), "activity.jsonl");
   }
 
   listSwarmIds(): string[] {
@@ -128,6 +134,59 @@ export class SwarmStore {
       }
     }
     return posts;
+  }
+
+  appendActivity(swarmId: string, entry: SwarmActivityEntry): void {
+    assertSafeSwarmId(swarmId);
+    const dir = this.swarmDir(swarmId);
+    fs.mkdirSync(dir, { recursive: true });
+    const filePath = this.activityPath(swarmId);
+    let prefix = "";
+    try {
+      const fd = fs.openSync(filePath, "r");
+      try {
+        const stat = fs.fstatSync(fd);
+        if (stat.size > 0) {
+          const lastByte = Buffer.allocUnsafe(1);
+          fs.readSync(fd, lastByte, 0, 1, stat.size - 1);
+          if (lastByte[0] !== 0x0a) prefix = "\n";
+        }
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
+    fs.appendFileSync(filePath, `${prefix}${JSON.stringify(entry)}\n`, "utf8");
+  }
+
+  /**
+   * Read every valid activity entry from `activity.jsonl`. Tolerates a trailing
+   * truncated line left by an abrupt power loss without modifying the file.
+   */
+  readActivity(swarmId: string): SwarmActivityEntry[] {
+    let raw: string;
+    try {
+      raw = fs.readFileSync(this.activityPath(swarmId), "utf8");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw err;
+    }
+    const entries: SwarmActivityEntry[] = [];
+    const lines = raw.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (line.length === 0) continue;
+      try {
+        const parsed = parseSwarmActivityEntry(JSON.parse(line));
+        if (parsed) entries.push(parsed);
+      } catch {
+        if (i === lines.length - 1 || (i === lines.length - 2 && lines[lines.length - 1].trim() === "")) {
+          break;
+        }
+      }
+    }
+    return entries;
   }
 
   readPostsPage(swarmId: string, query: SwarmPostsQuery = {}): SwarmPostsPage {

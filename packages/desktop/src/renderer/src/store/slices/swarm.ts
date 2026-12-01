@@ -1,5 +1,6 @@
 import type { StateCreator } from "zustand";
 import type {
+  SwarmActivityEntry,
   SwarmDetail,
   SwarmEvent,
   SwarmMember,
@@ -10,23 +11,27 @@ import type {
 } from "@omp-ui/core/types";
 import { backend } from "../../backend";
 import type { UiStore } from "../types";
-
+import { findRecord } from "./view";
 export interface SwarmTabCache {
   detail: SwarmDetail | null;
   posts: SwarmPost[];
   hasMore: boolean;
   headSeq: number;
+  activity: SwarmActivityEntry[];
+  activityLoadedSeq: number;
   loading: boolean;
   error: string | null;
   lastRevision: number;
 }
 
 export interface SwarmSlice {
-  /** Cached swarm details + board posts keyed by swarmId. */
+  /** Cached swarm details + board posts + activity log keyed by swarmId. */
   swarmsById: Record<string, SwarmTabCache>;
   startSwarm(tabId: string, task: string, opts?: SwarmStartOptions): Promise<SwarmSummary | null>;
   loadSwarm(tabId: string): Promise<void>;
   loadMoreSwarmPosts(tabId: string, swarmId: string): Promise<void>;
+  loadSwarmActivity(tabId: string, swarmId: string): Promise<void>;
+  fillSwarmPosts(tabId: string, swarmId: string): Promise<void>;
   applySwarmEvent(event: SwarmEvent): void;
   setSwarmMemberModel(
     tabId: string,
@@ -40,6 +45,7 @@ export interface SwarmSlice {
     forceKeepWorktree?: boolean,
   ): Promise<SwarmMember | null>;
   messageSwarmMember(tabId: string, memberId: string, text: string): Promise<boolean>;
+  steerSwarm(tabId: string, to: string, text: string): Promise<boolean>;
   stopSwarm(tabId: string): Promise<SwarmSummary | null>;
   resumeSwarm(tabId: string, opts?: SwarmResumeOptions): Promise<SwarmSummary | null>;
 }
@@ -49,10 +55,16 @@ const EMPTY_CACHE: SwarmTabCache = {
   posts: [],
   hasMore: false,
   headSeq: 0,
+  activity: [],
+  activityLoadedSeq: 0,
   loading: false,
   error: null,
   lastRevision: 0,
 };
+
+const ACTIVITY_PAGE_LIMIT = 500;
+const activityLoadsInFlight = new Set<string>();
+const postFillsInFlight = new Set<string>();
 
 function mergePostsOrdered(existing: readonly SwarmPost[], incoming: readonly SwarmPost[]): SwarmPost[] {
   const bySeq = new Map<number, SwarmPost>();
@@ -61,6 +73,41 @@ function mergePostsOrdered(existing: readonly SwarmPost[], incoming: readonly Sw
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
 }
 
+function mergeActivityOrdered(
+  existing: readonly SwarmActivityEntry[],
+  incoming: readonly SwarmActivityEntry[],
+): SwarmActivityEntry[] {
+  const bySeq = new Map<number, SwarmActivityEntry>();
+  for (const e of existing) bySeq.set(e.seq, e);
+  for (const e of incoming) bySeq.set(e.seq, e);
+  return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+}
+
+function advanceActivityLoadedSeq(
+  entries: readonly SwarmActivityEntry[],
+  currentLoadedSeq: number,
+): number {
+  let loaded = currentLoadedSeq;
+  for (const e of entries) {
+    if (e.seq <= loaded) continue;
+    if (e.seq === loaded + 1) {
+      loaded++;
+    } else {
+      break;
+    }
+  }
+  return loaded;
+}
+
+function highestMissingPostSeq(posts: readonly SwarmPost[], headSeq: number): number | null {
+  if (headSeq <= 0) return null;
+  const present = new Set<number>();
+  for (const p of posts) present.add(p.seq);
+  for (let seq = headSeq; seq >= 1; seq--) {
+    if (!present.has(seq)) return seq;
+  }
+  return null;
+}
 export const createSwarmSlice = (
   set: Parameters<StateCreator<UiStore, [], [], SwarmSlice>>[0],
   get: Parameters<StateCreator<UiStore, [], [], SwarmSlice>>[1],
@@ -71,7 +118,6 @@ export const createSwarmSlice = (
     try {
       const summary = await backend.startSwarm(tabId, task, opts);
       void get().loadSwarm(tabId);
-      get().focusRailPane(tabId, "swarm");
       return summary;
     } catch (err) {
       get().reportError(err);
@@ -84,37 +130,49 @@ export const createSwarmSlice = (
       const detail = await backend.getSwarm(tabId);
       if (!detail) return;
       const swarmId = detail.meta.swarmId;
-      set((s) => ({
-        swarmsById: {
-          ...s.swarmsById,
-          [swarmId]: {
-            ...(s.swarmsById[swarmId] ?? EMPTY_CACHE),
-            detail,
-            loading: true,
-            error: null,
-            lastRevision: Math.max(s.swarmsById[swarmId]?.lastRevision ?? 0, detail.meta.revision),
-          },
-        },
-      }));
-      const page = await backend.listSwarmPosts(tabId, 0, 50);
       set((s) => {
         const prev = s.swarmsById[swarmId] ?? EMPTY_CACHE;
+        const nextDetail =
+          prev.detail !== null && prev.detail.meta.revision > detail.meta.revision
+            ? prev.detail
+            : detail;
         return {
           swarmsById: {
             ...s.swarmsById,
             [swarmId]: {
               ...prev,
-              detail,
-              posts: mergePostsOrdered(prev.posts, page.posts),
-              hasMore: page.hasMore,
-              headSeq: page.headSeq,
-              loading: false,
+              detail: nextDetail,
+              loading: true,
               error: null,
-              lastRevision: Math.max(prev.lastRevision, detail.meta.revision),
+              lastRevision: Math.max(prev.lastRevision, nextDetail.meta.revision),
             },
           },
         };
       });
+      const page = await backend.listSwarmPosts(tabId, 0, 50);
+      set((s) => {
+        const prev = s.swarmsById[swarmId] ?? EMPTY_CACHE;
+        const nextDetail =
+          prev.detail !== null && prev.detail.meta.revision > detail.meta.revision
+            ? prev.detail
+            : detail;
+        return {
+          swarmsById: {
+            ...s.swarmsById,
+            [swarmId]: {
+              ...prev,
+              detail: nextDetail,
+              posts: mergePostsOrdered(prev.posts, page.posts),
+              hasMore: page.hasMore,
+              headSeq: Math.max(prev.headSeq, page.headSeq),
+              loading: false,
+              error: null,
+              lastRevision: Math.max(prev.lastRevision, nextDetail.meta.revision),
+            },
+          },
+        };
+      });
+      await get().loadSwarmActivity(tabId, swarmId);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const record = get().state?.projects
@@ -180,16 +238,126 @@ export const createSwarmSlice = (
     }
   },
 
+  async loadSwarmActivity(tabId, swarmId) {
+    if (activityLoadsInFlight.has(swarmId)) return;
+    activityLoadsInFlight.add(swarmId);
+    try {
+      while (true) {
+        const beforeLoadedSeq = get().swarmsById[swarmId]?.activityLoadedSeq ?? 0;
+        const page = await backend.listSwarmActivity(
+          tabId,
+          swarmId,
+          beforeLoadedSeq,
+          ACTIVITY_PAGE_LIMIT,
+        );
+        if (page.length === 0) break;
+        let afterLoadedSeq = beforeLoadedSeq;
+        set((s) => {
+          const prev = s.swarmsById[swarmId] ?? EMPTY_CACHE;
+          const merged = mergeActivityOrdered(prev.activity, page);
+          afterLoadedSeq = advanceActivityLoadedSeq(merged, prev.activityLoadedSeq);
+          return {
+            swarmsById: {
+              ...s.swarmsById,
+              [swarmId]: {
+                ...prev,
+                activity: merged,
+                activityLoadedSeq: afterLoadedSeq,
+                error: null,
+              },
+            },
+          };
+        });
+        if (page.length < ACTIVITY_PAGE_LIMIT || afterLoadedSeq <= beforeLoadedSeq) {
+          break;
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      set((s) => ({
+        swarmsById: {
+          ...s.swarmsById,
+          [swarmId]: {
+            ...(s.swarmsById[swarmId] ?? EMPTY_CACHE),
+            error: msg,
+          },
+        },
+      }));
+    } finally {
+      activityLoadsInFlight.delete(swarmId);
+    }
+  },
+
+  async fillSwarmPosts(tabId, swarmId) {
+    if (postFillsInFlight.has(swarmId)) return;
+    postFillsInFlight.add(swarmId);
+    try {
+      while (true) {
+        if (findRecord(get().state, tabId)?.swarm?.swarmId !== swarmId) break;
+        const cur = get().swarmsById[swarmId];
+        if (!cur || cur.headSeq <= 0) break;
+        const missing = highestMissingPostSeq(cur.posts, cur.headSeq);
+        if (missing === null) break;
+        const page = await backend.listSwarmPosts(tabId, -(missing + 1), 100);
+        let addedCount = 0;
+        set((s) => {
+          const prev = s.swarmsById[swarmId] ?? EMPTY_CACHE;
+          const merged = mergePostsOrdered(prev.posts, page.posts);
+          addedCount = merged.length - prev.posts.length;
+          const nextHeadSeq = Math.max(prev.headSeq, page.headSeq);
+          const nextHasMore =
+            merged.length > 0 && merged[0]!.seq > 1 ? page.hasMore : false;
+          return {
+            swarmsById: {
+              ...s.swarmsById,
+              [swarmId]: {
+                ...prev,
+                posts: merged,
+                headSeq: nextHeadSeq,
+                hasMore: nextHasMore,
+                error: null,
+              },
+            },
+          };
+        });
+        if (addedCount === 0) break;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      set((s) => ({
+        swarmsById: {
+          ...s.swarmsById,
+          [swarmId]: {
+            ...(s.swarmsById[swarmId] ?? EMPTY_CACHE),
+            error: msg,
+          },
+        },
+      }));
+    } finally {
+      postFillsInFlight.delete(swarmId);
+    }
+  },
+
   applySwarmEvent(event) {
     const prev = get().swarmsById[event.swarmId];
     // Detect revision gap: re-fetch full detail & posts
     if (prev && prev.lastRevision > 0 && event.revision > prev.lastRevision + 1) {
       void get().loadSwarm(event.tabId);
     }
+    let needsActivityBackfill = false;
     set((s) => {
       const existing = s.swarmsById[event.swarmId] ?? EMPTY_CACHE;
       const nextPosts = event.post ? mergePostsOrdered(existing.posts, [event.post]) : existing.posts;
       const nextHeadSeq = event.post ? Math.max(existing.headSeq, event.post.seq) : existing.headSeq;
+      const nextActivity = event.activity
+        ? mergeActivityOrdered(existing.activity, [event.activity])
+        : existing.activity;
+      const nextActivityLoadedSeq = event.activity
+        ? advanceActivityLoadedSeq(nextActivity, existing.activityLoadedSeq)
+        : existing.activityLoadedSeq;
+      if (event.activity && event.activity.seq > nextActivityLoadedSeq) {
+        needsActivityBackfill = true;
+      }
       return {
         swarmsById: {
           ...s.swarmsById,
@@ -198,12 +366,17 @@ export const createSwarmSlice = (
             detail: event.detail ?? existing.detail,
             posts: nextPosts,
             headSeq: nextHeadSeq,
+            activity: nextActivity,
+            activityLoadedSeq: nextActivityLoadedSeq,
             lastRevision: Math.max(existing.lastRevision, event.revision),
             error: null,
           },
         },
       };
     });
+    if (needsActivityBackfill) {
+      void get().loadSwarmActivity(event.tabId, event.swarmId);
+    }
   },
 
   async setSwarmMemberModel(tabId, memberId, model, thinkingLevel) {
@@ -231,6 +404,16 @@ export const createSwarmSlice = (
   async messageSwarmMember(tabId, memberId, text) {
     try {
       await backend.messageSwarmMember(tabId, memberId, text);
+      return true;
+    } catch (err) {
+      get().reportError(err);
+      return false;
+    }
+  },
+
+  async steerSwarm(tabId, to, text) {
+    try {
+      await backend.steerSwarm(tabId, to, text);
       return true;
     } catch (err) {
       get().reportError(err);
