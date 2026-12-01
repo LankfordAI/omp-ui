@@ -395,7 +395,7 @@ describe("buildCleanExchanges (issue #1487)", () => {
     }
   });
 
-  it("derives turn headlines by priority (prose > tool/group > thinking heading > fallback) and combines duration", () => {
+  it("derives turn headlines by priority (prose > thinking heading > tool/group > fallback) and combines duration", () => {
     const u1 = user("u1", "Analyze");
     const aProse = assistant("a-prose", "## **Inspecting `src/app.ts`**\nMore detail", {
       narration: "",
@@ -674,5 +674,172 @@ describe("buildCleanExchanges (issue #1487)", () => {
     expect(ex!.work!.toolCount).toBe(1);
     expect(ex!.work!.errorCount).toBe(1);
     expect(ex!.work!.entries.map((e) => `${e.kind}:${e.key}`)).toEqual(["turn:t-bash-err"]);
+  });
+
+  it("preserves explicit thinking headings ahead of tool and ToolGroup summaries without leaking raw thinking", () => {
+    const u1 = user("u1", "Compare options");
+
+    const aHeadingGroup = assistant("a-h-group", "", {
+      thinking: "**Evaluating Component Options**\nChecking files.",
+      durationMs: 1_000,
+    });
+    const g1 = tool("g1", "read", { path: "a.ts" }, { wallTimeMs: 200 });
+    const g2 = tool("g2", "read", { path: "b.ts" }, { wallTimeMs: 300 });
+
+    const aHeadingIntent = assistant("a-h-intent", "", {
+      thinking: "### Checking swarm conventions\nBody.",
+    });
+    const tIntent = tool(
+      "t-intent",
+      "read",
+      { path: "swarm.ts" },
+      { toolIntentLabel: "Reading issue #1492" },
+    );
+
+    const aUnheadedGroup = assistant("a-unheaded", "", {
+      thinking: "Need to inspect two files first.",
+    });
+    const uRead1 = tool("u-r1", "read", { path: "c.ts" });
+    const uRead2 = tool("u-r2", "read", { path: "d.ts" });
+
+    const aProseWins = assistant("a-prose-wins", "Checking the build.", {
+      thinking: "**Internal Plan**\nDetails.",
+    });
+    const tBuild = tool("t-build", "bash", { command: "npm run build" });
+
+    const aFinal = assistant("a-final", "Done.");
+
+    const items: RenderItem[] = [
+      u1,
+      aHeadingGroup,
+      g1,
+      g2,
+      aHeadingIntent,
+      tIntent,
+      aUnheadedGroup,
+      uRead1,
+      uRead2,
+      aProseWins,
+      tBuild,
+      aFinal,
+    ];
+    const runs: TranscriptRun[] = [
+      { key: "u1", speaker: "user", rows: [{ item: u1, count: 1 }] },
+      { key: "a-h-group", speaker: "assistant", rows: [{ item: aHeadingGroup, count: 1 }] },
+      { key: "g1", speaker: "tool", rows: [{ item: g1, count: 1, group: [g1, g2] }] },
+      { key: "a-h-intent", speaker: "assistant", rows: [{ item: aHeadingIntent, count: 1 }] },
+      { key: "t-intent", speaker: "tool", rows: [{ item: tIntent, count: 1 }] },
+      { key: "a-unheaded", speaker: "assistant", rows: [{ item: aUnheadedGroup, count: 1 }] },
+      { key: "u-r1", speaker: "tool", rows: [{ item: uRead1, count: 1, group: [uRead1, uRead2] }] },
+      { key: "a-prose-wins", speaker: "assistant", rows: [{ item: aProseWins, count: 1 }] },
+      { key: "t-build", speaker: "tool", rows: [{ item: tBuild, count: 1 }] },
+      { key: "a-final", speaker: "assistant", rows: [{ item: aFinal, count: 1 }] },
+    ];
+
+    const [ex] = buildCleanExchanges({
+      items,
+      runs,
+      nestedItems: new Map(),
+      exchangeChanges: new Map(),
+      exchangeAnchors: anchorsFor(items),
+      turnActive: false,
+      replyWrites: true,
+      narrationEnabled: true,
+      toolCardFollows: new Set(),
+    });
+
+    const turns = ex!.work!.entries.filter((e) => e.kind === "turn");
+    expect(
+      turns.map((t) => ({
+        key: t.key,
+        headline: t.headline,
+        headlineCoversSteps: t.headlineCoversSteps,
+        stepCount: t.stepCount,
+        isThinkingOnly: t.isThinkingOnly,
+      })),
+    ).toEqual([
+      {
+        key: "a-h-group",
+        headline: "Evaluating Component Options",
+        headlineCoversSteps: false,
+        stepCount: 2,
+        isThinkingOnly: false,
+      },
+      {
+        key: "a-h-intent",
+        headline: "Checking swarm conventions",
+        headlineCoversSteps: false,
+        stepCount: 1,
+        isThinkingOnly: false,
+      },
+      {
+        key: "a-unheaded",
+        headline: "2 files read",
+        headlineCoversSteps: true,
+        stepCount: 2,
+        isThinkingOnly: false,
+      },
+      {
+        key: "a-prose-wins",
+        headline: "Checking the build.",
+        headlineCoversSteps: false,
+        stepCount: 1,
+        isThinkingOnly: false,
+      },
+    ]);
+  });
+
+  it("handles orphan tools and narrationEnabled: false when resolving thinking headings", () => {
+    const o1 = tool("o1", "read", { path: "x.ts" });
+    const o2 = tool("o2", "read", { path: "y.ts" });
+    const aNarrOff = assistant("a-narr-off", "", {
+      thinking: "",
+      narration: "**Reviewing Diffs**\nInspecting changes.",
+    });
+    const t1 = tool("t1", "read", { path: "z.ts" });
+    const aFinal = assistant("a-final", "Done.");
+
+    const items: RenderItem[] = [o1, o2, aNarrOff, t1, aFinal];
+    const runs: TranscriptRun[] = [
+      { key: "o1", speaker: "tool", rows: [{ item: o1, count: 1, group: [o1, o2] }] },
+      { key: "a-narr-off", speaker: "assistant", rows: [{ item: aNarrOff, count: 1 }] },
+      { key: "t1", speaker: "tool", rows: [{ item: t1, count: 1 }] },
+      { key: "a-final", speaker: "assistant", rows: [{ item: aFinal, count: 1 }] },
+    ];
+
+    const [ex] = buildCleanExchanges({
+      items,
+      runs,
+      nestedItems: new Map(),
+      exchangeChanges: new Map(),
+      exchangeAnchors: anchorsFor(items),
+      turnActive: false,
+      replyWrites: true,
+      narrationEnabled: false,
+      toolCardFollows: new Set(),
+    });
+
+    const turns = ex!.work!.entries.filter((e) => e.kind === "turn");
+    expect(
+      turns.map((t) => ({
+        key: t.key,
+        headline: t.headline,
+        headlineCoversSteps: t.headlineCoversSteps,
+        stepCount: t.stepCount,
+      })),
+    ).toEqual([
+      {
+        key: "o1",
+        headline: "2 files read",
+        headlineCoversSteps: true,
+        stepCount: 2,
+      },
+      {
+        key: "a-narr-off",
+        headline: "Reviewing Diffs",
+        headlineCoversSteps: false,
+        stepCount: 1,
+      },
+    ]);
   });
 });

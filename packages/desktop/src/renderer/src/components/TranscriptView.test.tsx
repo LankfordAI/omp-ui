@@ -3480,4 +3480,46 @@ describe("Clean native transcript style (issue #1487)", () => {
     expect(errRow.textContent).toContain("detailed boom");
     act(() => root.unmount());
   });
+
+  it("preserves explicit bold thinking heading with step count on a multi-tool ToolGroup turn", () => {
+    applyTranscriptStyle("clean");
+    const items: RenderItem[] = [
+      { kind: "user", id: "u1", text: "Evaluate options", timestamp: 1_000 },
+      {
+        kind: "assistant",
+        id: "a1",
+        text: "",
+        thinking: "**Evaluating Component Options**\nChecking candidate files.",
+        narration: "",
+        streaming: false,
+        durationMs: 800,
+      },
+      tool("t1", "read", { path: "src/a.ts" }, { wallTimeMs: 120 }),
+      tool("t2", "read", { path: "src/b.ts" }, { wallTimeMs: 180 }),
+      {
+        kind: "assistant",
+        id: "a2",
+        text: "",
+        thinking: "Plain unheaded reasoning that should not appear.",
+        narration: "",
+        streaming: false,
+      },
+      tool("t3", "read", { path: "src/c.ts" }),
+      tool("t4", "read", { path: "src/d.ts" }),
+      assistant("a3", "Finished evaluating."),
+    ];
+    const { el, root } = render(items);
+
+    const level0 = el.querySelector<HTMLButtonElement>("[data-exchange-work] > button")!;
+    click(level0);
+
+    const turns = [...el.querySelectorAll<HTMLButtonElement>("[data-work-turn]")];
+    expect(turns.map((b) => b.getAttribute("data-work-turn"))).toEqual(["a1", "a2"]);
+    expect(turns[0]!.textContent).toContain("Evaluating Component Options");
+    expect(turns[0]!.textContent).toContain("2 steps");
+    expect(turns[0]!.textContent).not.toContain("2 files read");
+    expect(turns[1]!.textContent).toContain("2 files read");
+    expect(turns[1]!.textContent).not.toContain("Plain unheaded reasoning");
+    act(() => root.unmount());
+  });
 });
