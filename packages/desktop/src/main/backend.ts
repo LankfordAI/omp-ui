@@ -1715,6 +1715,7 @@ export class MainBackend {
               console.warn("[artifacts] host tool reconciliation failed:", error));
           },
           onRoutinesEnabledChanged: (enabled) => this.routines.onEnabledChanged(enabled),
+          onSwarmEnabledChanged: (enabled) => this.swarms.onEnabledChanged(enabled),
           onRoutineSpendDefaultsChanged: () => this.routines.publish(),
           themes: this.storedThemeDeps,
           themeRepositories: this.themeRepositories,

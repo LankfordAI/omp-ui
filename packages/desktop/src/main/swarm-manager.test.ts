@@ -698,4 +698,33 @@ describe("SwarmManager", () => {
       .posts.filter((p) => p.kind === "system" && p.body.includes("withheld"));
     expect(capNotices2).toHaveLength(1);
   });
+
+  it("pauses active swarms, cancels pending wakes, and releases settle-hibernation when swarmEnabled is disabled", async () => {
+    vi.useFakeTimers();
+    const h = createHarness({ limits: { wakeDebounceMs: 50 } });
+    await h.mgr.start("tab-coord", "Disable gate test");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-dis-1",
+      toolCallId: "t-dis-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker-a", role: "worker", workspace: "shared", brief: "Work" },
+    });
+    const worker = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+    expect(h.mgr.preventsSettleHibernation(worker.tabId)).toBe(true);
+
+    // Queue a pending mention wake, then disable the feature flag before it fires
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-dis-2",
+      toolCallId: "t-dis-2",
+      toolName: SWARM_POST_TOOL_NAME,
+      args: { to: ["worker-a"], body: "Should not fire after disable" },
+    });
+    h.setEnabled(false);
+    h.mgr.onEnabledChanged(false);
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.status).toBe("paused");
+    expect(h.mgr.preventsSettleHibernation(worker.tabId)).toBe(false);
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.totalWakes).toBe(0);
+  });
 });

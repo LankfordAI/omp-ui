@@ -227,6 +227,22 @@ export class SwarmManager implements FrameObserver {
     this.wakeIdToMember.clear();
   }
 
+  /** Experimental /swarm gate toggled in Settings: pause active swarms and cancel timers when disabled. */
+  onEnabledChanged(enabled: boolean): void {
+    if (enabled || this.disposed) return;
+    for (const runtime of this.swarms.values()) {
+      for (const m of runtime.meta.members) {
+        const rt = this.memberRuntime.get(m.memberId);
+        if (rt) this.clearMemberTimers(rt);
+      }
+      if (runtime.meta.status === "active") {
+        this.tripSwarmPause(runtime, "Experimental /swarm orchestration was disabled in Settings.");
+      } else {
+        this.cancelQuiescenceTimer(runtime);
+      }
+    }
+  }
+
   private getMemberRuntime(memberId: string): MemberRuntime {
     let rt = this.memberRuntime.get(memberId);
     if (!rt) {
@@ -348,6 +364,7 @@ export class SwarmManager implements FrameObserver {
 
   /** True when `tabId` is a non-retired member of a non-closed swarm (blocks settle-hibernation). */
   preventsSettleHibernation(tabId: string): boolean {
+    if (!this.deps.isEnabled()) return false;
     const ref = this.tabToSwarm.get(tabId);
     if (!ref) return false;
     const runtime = this.swarms.get(ref.swarmId);
@@ -1340,7 +1357,7 @@ export class SwarmManager implements FrameObserver {
     seq: number,
     kind: SwarmWakeKind,
   ): void {
-    if (this.disposed || runtime.meta.status !== "active") return;
+    if (this.disposed || !this.deps.isEnabled() || runtime.meta.status !== "active") return;
     const member = runtime.meta.members.find((m) => m.memberId === targetMemberId);
     if (!member || member.state === "retired" || member.state === "paused") return;
 
@@ -1377,7 +1394,7 @@ export class SwarmManager implements FrameObserver {
   }
 
   private async flushWake(runtime: SwarmRuntime, member: SwarmMember): Promise<void> {
-    if (this.disposed || runtime.meta.status !== "active") return;
+    if (this.disposed || !this.deps.isEnabled() || runtime.meta.status !== "active") return;
     if (member.state === "retired" || member.state === "paused") return;
 
     const rt = this.getMemberRuntime(member.memberId);
@@ -1571,7 +1588,7 @@ export class SwarmManager implements FrameObserver {
   // ── Warm Parking & Live Worker Cap ────────────────────────────────────────
 
   private armWarmParkTimer(runtime: SwarmRuntime, member: SwarmMember): void {
-    if (this.disposed || member.role === "coordinator" || member.state !== "waiting") return;
+    if (this.disposed || !this.deps.isEnabled() || member.role === "coordinator" || member.state !== "waiting") return;
     const rt = this.getMemberRuntime(member.memberId);
     if (rt.warmParkTimer !== null) clearTimeout(rt.warmParkTimer);
     rt.warmParkTimer = setTimeout(() => {
@@ -1582,7 +1599,7 @@ export class SwarmManager implements FrameObserver {
   }
 
   private async tryParkWorker(runtime: SwarmRuntime, member: SwarmMember): Promise<boolean> {
-    if (this.disposed || member.role === "coordinator" || member.state !== "waiting") return false;
+    if (this.disposed || !this.deps.isEnabled() || member.role === "coordinator" || member.state !== "waiting") return false;
     if (!this.deps.isLive(member.tabId)) return false;
     if (this.deps.isViewed(member.tabId)) return false;
     if (this.deps.isTurnRunning(member.tabId) || this.deps.isTurnAwaitingAsyncWork(member.tabId)) return false;
@@ -1593,6 +1610,7 @@ export class SwarmManager implements FrameObserver {
   }
 
   private async enforceLiveWorkerCap(runtime: SwarmRuntime): Promise<void> {
+    if (this.disposed || !this.deps.isEnabled()) return;
     const liveWorkers = runtime.meta.members.filter(
       (m) => m.role !== "coordinator" && m.state !== "retired" && this.deps.isLive(m.tabId),
     );
@@ -1680,6 +1698,7 @@ export class SwarmManager implements FrameObserver {
   // ── Spend Tracking ────────────────────────────────────────────────────────
 
   onSpendChanged(tabId: string, totalCostUsd: number): void {
+    if (!this.deps.isEnabled()) return;
     const ref = this.tabToSwarm.get(tabId);
     if (!ref) return;
     const runtime = this.swarms.get(ref.swarmId);
