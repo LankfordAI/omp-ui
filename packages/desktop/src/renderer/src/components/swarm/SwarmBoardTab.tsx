@@ -107,8 +107,8 @@ export function SwarmBoardTab({
             className="min-w-0 flex-1 rounded border border-line bg-sunken px-1.5 py-0.5 text-xs text-ink"
           >
             <option value="all">Anyone</option>
-            <option value="user">user</option>
-            <option value="system">system</option>
+            <option value="user">User</option>
+            <option value="system">System</option>
             {handles.map((h) => (
               <option key={h} value={h}>
                 @{h}

@@ -156,7 +156,7 @@ function MemberRow({
             <input
               type="text"
               aria-label={`Model selector for @${member.handle}`}
-              placeholder="provider/model-id"
+              placeholder="Provider/model-id"
               value={modelInput}
               onChange={(e) => setModelInput(e.target.value)}
               className="min-w-0 flex-1 rounded border border-line bg-raised px-1.5 py-0.5 font-mono text-xs text-ink"
@@ -164,7 +164,7 @@ function MemberRow({
             <input
               type="text"
               aria-label={`Thinking level for @${member.handle}`}
-              placeholder="level"
+              placeholder="Level"
               value={thinkingInput}
               onChange={(e) => setThinkingInput(e.target.value)}
               className="w-16 rounded border border-line bg-raised px-1.5 py-0.5 font-mono text-xs text-ink"

@@ -146,6 +146,7 @@ interface SwarmRuntime {
   activityGen: number;
   quiescenceTimer: ReturnType<typeof setTimeout> | null;
   postIds: Set<string>;
+  opChain: Promise<unknown>;
 }
 
 export class SwarmManager implements FrameObserver {
@@ -188,6 +189,7 @@ export class SwarmManager implements FrameObserver {
         activityGen: 0,
         quiescenceTimer: null,
         postIds: new Set(posts.map((p) => p.postId)),
+        opChain: Promise.resolve(),
       };
       this.swarms.set(swarmId, runtime);
       for (const m of meta.members) {
@@ -208,6 +210,7 @@ export class SwarmManager implements FrameObserver {
       this.clearMemberTimers(rt);
     }
     this.memberRuntime.clear();
+    this.wakeIdToMember.clear();
   }
 
   private getMemberRuntime(memberId: string): MemberRuntime {
@@ -234,6 +237,34 @@ export class SwarmManager implements FrameObserver {
       if (rt.pendingWake.timer !== null) clearTimeout(rt.pendingWake.timer);
       if (rt.pendingWake.retryTimer !== null) clearTimeout(rt.pendingWake.retryTimer);
       rt.pendingWake = null;
+    }
+  }
+
+  private serializeSwarmOp<T>(runtime: SwarmRuntime, work: () => Promise<T>): Promise<T> {
+    const run = runtime.opChain.catch(() => undefined).then(work);
+    runtime.opChain = run.catch(() => undefined);
+    return run;
+  }
+
+  private trackWakeId(wakeId: string, entry: { swarmId: string; memberId: string; toSeq: number }): void {
+    if (this.wakeIdToMember.has(wakeId)) this.wakeIdToMember.delete(wakeId);
+    this.wakeIdToMember.set(wakeId, entry);
+    while (this.wakeIdToMember.size > 512) {
+      const oldest = this.wakeIdToMember.keys().next().value;
+      if (oldest === undefined) break;
+      this.wakeIdToMember.delete(oldest);
+    }
+  }
+
+  private pruneWakeIdsForMember(memberId: string): void {
+    for (const [wakeId, entry] of this.wakeIdToMember) {
+      if (entry.memberId === memberId) this.wakeIdToMember.delete(wakeId);
+    }
+  }
+
+  private pruneWakeIdsForSwarm(swarmId: string): void {
+    for (const [wakeId, entry] of this.wakeIdToMember) {
+      if (entry.swarmId === swarmId) this.wakeIdToMember.delete(wakeId);
     }
   }
 
@@ -440,6 +471,7 @@ export class SwarmManager implements FrameObserver {
       activityGen: 1,
       quiescenceTimer: null,
       postIds: new Set([initialPost.postId]),
+      opChain: Promise.resolve(),
     };
 
     // Persist and register before upgrading host tools; roll back cleanly on failure.
@@ -693,13 +725,13 @@ export class SwarmManager implements FrameObserver {
       case "status":
         return { ok: true, text: formatSwarmRosterSummary(runtime.meta) };
       case "add_member":
-        return this.coordinatorAddMember(runtime, coordinator, rawArgs);
+        return this.serializeSwarmOp(runtime, () => this.coordinatorAddMember(runtime, coordinator, rawArgs));
       case "set_model":
-        return this.coordinatorSetModel(runtime, rawArgs);
+        return this.serializeSwarmOp(runtime, () => this.coordinatorSetModel(runtime, rawArgs));
       case "remove_member":
-        return this.coordinatorRemoveMember(runtime, rawArgs);
+        return this.serializeSwarmOp(runtime, () => this.coordinatorRemoveMember(runtime, rawArgs));
       case "close":
-        return this.coordinatorClose(runtime, rawArgs);
+        return this.serializeSwarmOp(runtime, () => this.coordinatorClose(runtime, rawArgs));
       default:
         return { ok: false, error: `Unknown omp-ui_swarm action: ${String(rawArgs.action)}` };
     }
@@ -1047,6 +1079,7 @@ export class SwarmManager implements FrameObserver {
 
     const rt = this.memberRuntime.get(member.memberId);
     if (rt) this.clearMemberTimers(rt);
+    this.pruneWakeIdsForMember(member.memberId);
 
     member.state = "retired";
     member.pauseReason = null;
@@ -1084,6 +1117,7 @@ export class SwarmManager implements FrameObserver {
       const rt = this.memberRuntime.get(m.memberId);
       if (rt) this.clearMemberTimers(rt);
     }
+    this.pruneWakeIdsForSwarm(runtime.meta.swarmId);
 
     this.appendPost(runtime, {
       postId: `close-${runtime.meta.swarmId}-${this.now()}`,
@@ -1385,7 +1419,7 @@ export class SwarmManager implements FrameObserver {
     };
 
     batch.inFlightWakeId = wakeId;
-    this.wakeIdToMember.set(wakeId, {
+    this.trackWakeId(wakeId, {
       swarmId: runtime.meta.swarmId,
       memberId: member.memberId,
       toSeq,
@@ -1746,6 +1780,7 @@ export class SwarmManager implements FrameObserver {
     const runtime = this.swarms.get(ref.swarmId);
     if (!runtime) return;
     const member = runtime.meta.members.find((m) => m.memberId === ref.memberId);
+    this.pruneWakeIdsForMember(ref.memberId);
     if (!member || member.state === "retired" || member.state === "paused") return;
     if (member.state === "active" || member.state === "booting") {
       member.state = "waiting";

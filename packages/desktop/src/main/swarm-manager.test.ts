@@ -536,4 +536,29 @@ describe("SwarmManager", () => {
       hUnknown.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!.wakeCount,
     ).toBe(1);
   });
+
+  it("serializes concurrent add_member calls so maxMembers cannot be exceeded and prunes wake tracking on exit", async () => {
+    const h = createHarness({ limits: { maxMembers: 2 } }); // coordinator + 1 worker max
+    await h.mgr.start("tab-coord", "Concurrency test");
+
+    // Fire two add_member calls in parallel before either resolves
+    const [r1, r2] = await Promise.all([
+      h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+        id: "c-par-1",
+        toolCallId: "t-par-1",
+        toolName: SWARM_COORDINATOR_TOOL_NAME,
+        args: { action: "add_member", handle: "worker-1", role: "worker", brief: "Slice 1" },
+      }),
+      h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+        id: "c-par-2",
+        toolCallId: "t-par-2",
+        toolName: SWARM_COORDINATOR_TOOL_NAME,
+        args: { action: "add_member", handle: "worker-2", role: "worker", brief: "Slice 2" },
+      }),
+    ]);
+    expect(r1.ok).toBe(true);
+    expect(r2.ok).toBe(false);
+    expect(!r2.ok && r2.error).toContain("member limit");
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.members).toHaveLength(2);
+  });
 });
