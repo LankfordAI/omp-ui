@@ -520,6 +520,12 @@
     cursor: auto;
   }
 
+  /* Browsers default fieldset to min-inline-size: min-content; Tailwind preflight
+     does not reset it, so truncate/long-token descendants blow out narrow rails. */
+  fieldset {
+    min-width: 0;
+  }
+
   /* Instrument scrollbars: present when scrolling, invisible at rest. */
   ::-webkit-scrollbar {
     width: var(--scrollbar-w, 10px);
