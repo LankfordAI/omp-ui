@@ -31,11 +31,14 @@ branch in someone else's fork and is dropped.
 broadcasts. Clients — the desktop renderer, browser clients, and joined
 instances — render what the host published; none of them run gh for a
 session they do not own. It polls every 60 s while an omp-ui window has
-focus, every 5 min otherwise, and at once when focus returns after 30 s. A
-repository gh cannot answer for a lasting reason (gh missing, logged out,
-not GitHub) waits 15 min; a transient failure (a GitHub 5xx, a timeout)
-retries on the next poll. An empty answer never erases links the forge
-reported before.
+focus, every 5 min otherwise, and at once when focus returns after 30 s.
+A terminal turn end on a worktree session also triggers a debounced,
+per-repository link-only refresh (persisting links, queuing `pendingSettle`,
+and broadcasting) without running `settlePending()`, worktree reclamation,
+or resetting the poll schedule. A repository gh cannot answer for a lasting
+reason (gh missing, logged out, not GitHub) waits 15 min; a transient failure
+(a GitHub 5xx, a timeout) retries on the next poll. An empty answer never
+erases links the forge reported before.
 
 **Merge settles through the Settle path, on the observed transition only.**
 When a record's known links were not all merged and the next poll reports

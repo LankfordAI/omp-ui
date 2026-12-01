@@ -710,6 +710,7 @@ export class MainBackend {
         send: (channel, ...args) => this.send(channel, ...args),
         broadcast: () => this.broadcast(),
         onLineageVanished: (tabId) => this.invalidateDiskMemo(tabId),
+        onTurnEnded: (tabId) => this.pullRequests?.onTurnEnded(tabId),
         attention: this.notifier,
         breadcrumb: this.breadcrumbs,
         spawnGate: this.spawnGate,
