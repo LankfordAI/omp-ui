@@ -11,6 +11,7 @@ import {
   SWARM_WAKE_CUSTOM_TYPE,
   parseModelRole,
   resolveAllSwarmRoleModels,
+  type ModelCatalogSnapshot,
   type OwnedSessionRecord,
   type RpcFrame,
   type SwarmEvent,
@@ -42,6 +43,9 @@ function createHarness(opts: {
   coordModel?: string | null;
   coordThinkingLevel?: string | null;
   getRoleModels?: SwarmManagerDeps["getRoleModels"];
+  getFavorites?: SwarmManagerDeps["getFavorites"];
+  getModelCatalog?: SwarmManagerDeps["getModelCatalog"];
+  isProviderReachable?: SwarmManagerDeps["isProviderReachable"];
   resolveModelChoice?: SwarmManagerDeps["resolveModelChoice"];
   coordPlanSource?: { sourceTabId: string; planTitle: string; planFilePath: string } | null;
   renameDuringStart?: string;
@@ -96,6 +100,9 @@ function createHarness(opts: {
     registryFile,
     isEnabled: () => enabled,
     getRoleModels: opts.getRoleModels,
+    getFavorites: opts.getFavorites,
+    getModelCatalog: opts.getModelCatalog,
+    isProviderReachable: opts.isProviderReachable,
     getSessions: () => [...sessions.values()],
     getSession: (tabId) => sessions.get(tabId),
     updateSession: (tabId, patch) => {
@@ -2386,5 +2393,563 @@ describe("SwarmManager", () => {
     h.mgr.onFrame("tab-coord", { type: "agent_end", isTerminal: true });
 
     expect(h.notifications).toHaveLength(0);
+  });
+
+  it("action: models returns bounded ranked output, probes each distinct provider once, filters unreachable, handles discovered:false, and refuses workers", async () => {
+    const probe = vi.fn(async (provider: string) => {
+      if (provider === "xai") return false;
+      if (provider === "deepseek") throw new Error("probe timeout");
+      return true;
+    });
+    const catalog: ModelCatalogSnapshot = {
+      discovered: true,
+      error: null,
+      models: [
+        { provider: "openai", id: "cand-1", name: "Cand 1", thinking: { efforts: ["low", "high"] } },
+        { provider: "openai", id: "cand-2", name: "Cand 2" },
+        { provider: "openai", id: "cand-3", name: "Cand 3" },
+        { provider: "openai", id: "cand-4", name: "Cand 4" },
+        { provider: "openai", id: "cand-5", name: "Cand 5" },
+        { provider: "anthropic", id: "claude-sonnet-5", name: "Claude Sonnet 5" },
+        { provider: "anthropic", id: "claude-opus-5.5", name: "Claude Opus 5.5" },
+        { provider: "google", id: "gemini-4-neon", name: "Gemini 4 Neon" },
+        { provider: "xai", id: "grok-3", name: "Grok 3" },
+        { provider: "deepseek", id: "deepseek-r1", name: "DeepSeek R1" },
+      ],
+    };
+
+    const h = createHarness({
+      coordModel: "anthropic/claude-opus-5.5",
+      getFavorites: () => ["openai/cand-5"],
+      getRoleModels: () =>
+        resolveAllSwarmRoleModels(
+          { coordinator: null, worker: null, verifier: "google/gemini-4-neon" },
+          null,
+        ),
+      getModelCatalog: async () => catalog,
+      isProviderReachable: probe,
+    });
+    await h.mgr.start("tab-coord", "Models discovery test");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-m-add",
+      toolCallId: "t-m-add",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: {
+        action: "add_member",
+        handle: "worker-a",
+        role: "worker",
+        model: "openai/cand-1",
+        brief: "Work",
+      },
+    });
+    const worker = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+
+    // Unfiltered query probes each distinct provider ONCE across multiple models per provider
+    const allRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-m-1",
+      toolCallId: "t-m-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "models" },
+    });
+    expect(allRes.ok).toBe(true);
+    if (!allRes.ok) throw new Error("expected ok");
+    expect(probe).toHaveBeenCalledTimes(5);
+    expect(probe.mock.calls.map(([p]) => p).sort()).toEqual([
+      "anthropic",
+      "deepseek",
+      "google",
+      "openai",
+      "xai",
+    ]);
+    // Unreachable providers (false and thrown) are filtered out of candidates and surfaced
+    expect(allRes.text).toContain("openai/cand-5");
+    expect(allRes.text).not.toContain("xai/grok-3");
+    expect(allRes.text).not.toContain("deepseek/deepseek-r1");
+    expect(allRes.text).toContain("xai");
+    expect(allRes.text).toContain("deepseek");
+
+    // Bounded ranked output with provider filter + limit: probes only openai once, ranks favorite in top 2
+    probe.mockClear();
+    const limitedRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-m-2",
+      toolCallId: "t-m-2",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "models", provider: "openai", limit: 2 },
+    });
+    expect(limitedRes.ok).toBe(true);
+    if (!limitedRes.ok) throw new Error("expected ok");
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(probe).toHaveBeenCalledWith("openai");
+    const shownOpenAi = new Set(limitedRes.text.match(/openai\/cand-\d/g) ?? []);
+    expect(shownOpenAi.has("openai/cand-5")).toBe(true);
+    expect(shownOpenAi.size).toBeLessThanOrEqual(2);
+
+    // excludeProvider + query pre-filter before probing
+    probe.mockClear();
+    const filteredRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-m-3",
+      toolCallId: "t-m-3",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "models", excludeProvider: "anthropic", query: "gemini" },
+    });
+    expect(filteredRes.ok).toBe(true);
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(probe).toHaveBeenCalledWith("google");
+
+    // Non-coordinator member is refused
+    const workerRes = await h.mgr.handleHostToolCall(worker.tabId, worker.sessionId, {
+      id: "c-m-4",
+      toolCallId: "t-m-4",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "models" },
+    });
+    expect(workerRes.ok).toBe(false);
+    if (!workerRes.ok) {
+      expect(workerRes.error).toMatch(/Only @coordinator/);
+    }
+
+    // discovered: false skips reachability probes and still surfaces healthy roster/role defaults
+    const probeUnavailable = vi.fn(async () => true);
+    const hUnavail = createHarness({
+      coordModel: "anthropic/claude-opus-5.5",
+      getRoleModels: () =>
+        resolveAllSwarmRoleModels(
+          { coordinator: null, worker: null, verifier: "google/gemini-4-neon" },
+          null,
+        ),
+      getModelCatalog: async () => ({
+        models: [],
+        discovered: false,
+        error: "omp catalog probe failed",
+      }),
+      isProviderReachable: probeUnavailable,
+    });
+    await hUnavail.mgr.start("tab-coord", "Catalog unavailable test");
+    await hUnavail.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-mu-add",
+      toolCallId: "t-mu-add",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: {
+        action: "add_member",
+        handle: "worker-b",
+        role: "worker",
+        model: "openai/gpt-6.2-sol",
+        brief: "Work",
+      },
+    });
+    const unavailRes = await hUnavail.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-mu-1",
+      toolCallId: "t-mu-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "models" },
+    });
+    expect(unavailRes.ok).toBe(true);
+    expect(probeUnavailable).not.toHaveBeenCalled();
+    if (unavailRes.ok) {
+      expect(unavailRes.text).toMatch(/omp catalog probe failed|unavailable|not discovered/i);
+      expect(unavailRes.text).toContain("anthropic/claude-opus-5.5");
+      expect(unavailRes.text).toContain("openai/gpt-6.2-sol");
+      expect(unavailRes.text).toContain("google/gemini-4-neon");
+    }
+  });
+
+  it("alertCoordinatorPaused includes sync fallback hints excluding paused provider, models/set_model guidance, and coordinator UI copy", async () => {
+    const h = createHarness({
+      coordModel: "openai/gpt-6.2-sol",
+      getRoleModels: () =>
+        resolveAllSwarmRoleModels(
+          { coordinator: null, worker: null, verifier: "google/gemini-4-neon" },
+          null,
+        ),
+      getFavorites: () => ["anthropic/claude-opus-5.5", "openrouter/moonshot/kimi-k2"],
+    });
+    await h.mgr.start("tab-coord", "Pause alert guidance test");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-pa-1",
+      toolCallId: "t-pa-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: {
+        action: "add_member",
+        handle: "worker-a",
+        role: "worker",
+        model: "anthropic/claude-sonnet-5",
+        brief: "Work",
+      },
+    });
+    const worker = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+
+    h.mgr.onFrame(worker.tabId, {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        stopReason: "error",
+        errorId: OMP_ERROR_FLAG_USAGE_LIMIT,
+        errorMessage: "usage limit reached",
+      },
+    });
+    h.mgr.onFrame(worker.tabId, { type: "agent_end", isTerminal: true });
+
+    const workerNotice = h.mgr
+      .listPostsByTab("tab-coord", 0, 50)
+      .posts.find((p) => p.kind === "system" && p.body.includes("@worker-a paused"));
+    expect(workerNotice).toBeDefined();
+    expect(workerNotice!.body).toContain("Suggested alternatives (different provider; quota not verified):");
+    expect(workerNotice!.body).toContain("openai/gpt-6.2-sol");
+    expect(workerNotice!.body).toContain("google/gemini-4-neon");
+    expect(workerNotice!.body).toContain("openrouter/moonshot/kimi-k2");
+    expect(workerNotice!.body).not.toContain("anthropic/claude-opus-5.5");
+    expect(workerNotice!.body).toContain('action="models" excludeProvider="anthropic"');
+    expect(workerNotice!.body).toContain('action="set_model"');
+    expect(workerNotice!.body).toContain("post a mention to @worker-a");
+
+    // Coordinator itself pausing uses Swarm UI copy instead of coordinator tool hints
+    h.mgr.onFrame("tab-coord", {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        stopReason: "error",
+        errorId: OMP_ERROR_FLAG_USAGE_LIMIT,
+        errorMessage: "usage limit reached",
+      },
+    });
+    h.mgr.onFrame("tab-coord", { type: "agent_end", isTerminal: true });
+
+    const coordNotice = h.mgr
+      .listPostsByTab("tab-coord", 0, 50)
+      .posts.find((p) => p.kind === "system" && p.body.includes("@coordinator paused"));
+    expect(coordNotice).toBeDefined();
+    expect(coordNotice!.body).toContain("switch @coordinator's model in the Swarm UI to resume.");
+    expect(coordNotice!.body).not.toContain('action="models"');
+    expect(coordNotice!.body).not.toContain('action="set_model"');
+  });
+
+  it("set_model inherits coordinator model when omitted without copying thinkingLevel, refuses invalid inheritance, and reminds to re-mention after clearing pause", async () => {
+    const h = createHarness({
+      coordModel: "openai/gpt-6.2-sol",
+      coordThinkingLevel: "high",
+    });
+    await h.mgr.start("tab-coord", "Model inheritance test");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-sm-add",
+      toolCallId: "t-sm-add",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: {
+        action: "add_member",
+        handle: "worker-a",
+        role: "worker",
+        model: "anthropic/claude-sonnet-5",
+        thinkingLevel: "medium",
+        brief: "Work",
+      },
+    });
+    const worker = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+
+    // Omitting model for a non-paused worker copies coordinator model with thinkingLevel=null (not coordinator's "high")
+    const inheritedRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-sm-1",
+      toolCallId: "t-sm-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "set_model", handle: "worker-a" },
+    });
+    expect(inheritedRes.ok).toBe(true);
+    if (inheritedRes.ok) {
+      expect(inheritedRes.text).toContain("openai/gpt-6.2-sol");
+      expect(inheritedRes.text).not.toContain("Cleared pause");
+    }
+    expect(h.modelSwaps.at(-1)).toEqual({
+      tabId: worker.tabId,
+      model: "openai/gpt-6.2-sol",
+      thinkingLevel: null,
+    });
+
+    // Pause worker-a and switch with explicit thinkingLevel while omitting model -> clears pause with re-mention reminder
+    h.mgr.onFrame(worker.tabId, {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        stopReason: "error",
+        errorId: OMP_ERROR_FLAG_USAGE_LIMIT,
+        errorMessage: "usage limit",
+      },
+    });
+    h.mgr.onFrame(worker.tabId, { type: "agent_end", isTerminal: true });
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!.state).toBe("paused");
+
+    const unpauseRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-sm-2",
+      toolCallId: "t-sm-2",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "set_model", handle: "worker-a", thinkingLevel: "low" },
+    });
+    expect(unpauseRes.ok).toBe(true);
+    if (unpauseRes.ok) {
+      expect(unpauseRes.text).toContain(
+        "Cleared pause (state=waiting); post a mention to @worker-a on the board to resume withheld work.",
+      );
+    }
+    expect(h.modelSwaps.at(-1)).toEqual({
+      tabId: worker.tabId,
+      model: "openai/gpt-6.2-sol",
+      thinkingLevel: "low",
+    });
+
+    // Targeting @coordinator with omitted model is refused
+    const coordOmitted = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-sm-3",
+      toolCallId: "t-sm-3",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "set_model", handle: "coordinator" },
+    });
+    expect(coordOmitted.ok).toBe(false);
+    if (!coordOmitted.ok) {
+      expect(coordOmitted.error).toBe("model (provider/id) is required.");
+    }
+
+    // Omitting model when @coordinator is paused is refused
+    h.mgr.onFrame("tab-coord", {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        stopReason: "error",
+        errorId: OMP_ERROR_FLAG_USAGE_LIMIT,
+        errorMessage: "usage limit",
+      },
+    });
+    h.mgr.onFrame("tab-coord", { type: "agent_end", isTerminal: true });
+    const pausedCoordInherit = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-sm-4",
+      toolCallId: "t-sm-4",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "set_model", handle: "worker-a" },
+    });
+    expect(pausedCoordInherit.ok).toBe(false);
+    if (!pausedCoordInherit.ok) {
+      expect(pausedCoordInherit.error).toMatch(/coordinator has no active model to inherit/i);
+    }
+
+    // Omitting model when @coordinator has no model is refused
+    const hNoCoordModel = createHarness({ coordModel: null });
+    await hNoCoordModel.mgr.start("tab-coord", "No coord model test");
+    await hNoCoordModel.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-sm-5",
+      toolCallId: "t-sm-5",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker-b", role: "worker", brief: "Work" },
+    });
+    const noModelInherit = await hNoCoordModel.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-sm-6",
+      toolCallId: "t-sm-6",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "set_model", handle: "worker-b" },
+    });
+    expect(noModelInherit.ok).toBe(false);
+    if (!noModelInherit.ok) {
+      expect(noModelInherit.error).toMatch(/coordinator has no active model to inherit/i);
+    }
+  });
+
+  it("action: title updates, sanitizes, truncates, locks, no-ops idempotently, refuses invalid/closed/worker calls, and survives restart", async () => {
+    const h = createHarness();
+    await h.mgr.start("tab-coord", "Direct task");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-t-add",
+      toolCallId: "t-t-add",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker-a", role: "worker", brief: "Work" },
+    });
+    const worker = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+
+    // Initially unlocked -> setting the same title locks once and bumps revision
+    const initialMeta = h.mgr.getDetailByTab("tab-coord")!.meta;
+    expect(initialMeta.title).toBe("Direct task");
+    expect(initialMeta.titleLocked).toBeUndefined();
+    const revBeforeLock = initialMeta.revision;
+    const postsBefore = h.mgr.listPostsByTab("tab-coord", 0, 50).posts.length;
+    const activityBefore = h.events.filter((e) => e.kind === "activity").length;
+    const setNameBefore = h.sentRpc.filter((s) => s.cmd.type === "set_session_name").length;
+
+    const lockSameRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-t-1",
+      toolCallId: "t-t-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "title", title: "Direct task" },
+    });
+    expect(lockSameRes.ok).toBe(true);
+    if (lockSameRes.ok) {
+      expect(lockSameRes.text).toBe('Swarm title updated to "Direct task".');
+    }
+    const afterLock = h.mgr.getDetailByTab("tab-coord")!.meta;
+    expect(afterLock.titleLocked).toBe(true);
+    expect(afterLock.revision).toBe(revBeforeLock + 1);
+
+    // Calling again with same title when already locked is a pure no-op (no revision bump, no event)
+    const eventsBeforeNoop = h.events.length;
+    const broadcastsBeforeNoop = h.broadcastSnapshots.length;
+    const noopRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-t-2",
+      toolCallId: "t-t-2",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "title", title: "Direct task" },
+    });
+    expect(noopRes.ok).toBe(true);
+    if (noopRes.ok) {
+      expect(noopRes.text).toBe('Swarm title unchanged ("Direct task").');
+    }
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.revision).toBe(afterLock.revision);
+    expect(h.events.length).toBe(eventsBeforeNoop);
+    expect(h.broadcastSnapshots.length).toBe(broadcastsBeforeNoop);
+
+    // Sanitizes newlines/control chars and emits meta without board post, activity entry, or set_session_name
+    const sanitizeRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-t-3",
+      toolCallId: "t-t-3",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "title", title: "  Auth\n\x07\tCutover  " },
+    });
+    expect(sanitizeRes.ok).toBe(true);
+    const sanitizedTitle = h.mgr.getDetailByTab("tab-coord")!.meta.title;
+    expect(sanitizedTitle).not.toMatch(/[\r\n\x00-\x1f]/);
+    expect(sanitizedTitle).toContain("Auth");
+    expect(sanitizedTitle).toContain("Cutover");
+    expect(h.mgr.listPostsByTab("tab-coord", 0, 50).posts.length).toBe(postsBefore);
+    expect(h.events.filter((e) => e.kind === "activity").length).toBe(activityBefore);
+    expect(h.sentRpc.filter((s) => s.cmd.type === "set_session_name").length).toBe(setNameBefore);
+
+    // Truncates titles longer than 80 chars
+    const longRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-t-4",
+      toolCallId: "t-t-4",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "title", title: "A".repeat(120) },
+    });
+    expect(longRes.ok).toBe(true);
+    const longTitle = h.mgr.getDetailByTab("tab-coord")!.meta.title;
+    expect(longTitle.length).toBeLessThanOrEqual(80);
+
+    // Refuses empty, whitespace-only, control-only, non-string, and worker calls
+    for (const badTitle of ["", "   \n\t ", "\x00\x07", 42, undefined]) {
+      const badRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+        id: `c-t-bad-${String(badTitle)}`,
+        toolCallId: `t-t-bad-${String(badTitle)}`,
+        toolName: SWARM_COORDINATOR_TOOL_NAME,
+        args: { action: "title", title: badTitle },
+      });
+      expect(badRes.ok).toBe(false);
+      if (!badRes.ok) {
+        expect(badRes.error).toBe("title must be a non-empty string.");
+      }
+    }
+    const workerTitleRes = await h.mgr.handleHostToolCall(worker.tabId, worker.sessionId, {
+      id: "c-t-worker",
+      toolCallId: "t-t-worker",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "title", title: "Worker Hijack" },
+    });
+    expect(workerTitleRes.ok).toBe(false);
+    if (!workerTitleRes.ok) {
+      expect(workerTitleRes.error).toMatch(/Only @coordinator/);
+    }
+
+    // Survives restart (loadFromDisk) and blocks late onCoordinatorTitleChanged overwrites
+    const setFinal = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-t-final",
+      toolCallId: "t-t-final",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "title", title: "Locked Swarm Title" },
+    });
+    expect(setFinal.ok).toBe(true);
+
+    const reloaded = new SwarmManager({
+      registryFile: h.registryFile,
+      isEnabled: () => true,
+      getSessions: () => [...h.sessions.values()],
+      getSession: (id) => h.sessions.get(id),
+      updateSession: () => {},
+      isLive: (id) => h.liveTabs.has(id),
+      isTurnRunning: () => false,
+      isTurnAwaitingAsyncWork: () => false,
+      awaitingHumanAnswer: () => false,
+      isViewed: () => false,
+      activeModeConflict: () => null,
+      setCoordinatorHostTools: async () => true,
+      sendRpc: () => {},
+      spawnWorker: async () => ({ tabId: "unused" }),
+      resumeWorker: async () => {},
+      parkWorker: async () => true,
+      settleMember: async () => true,
+      abortMember: () => {},
+      setSessionModel: async () => {},
+      resolveModelChoice: async (model, thinkingLevel) => ({ ok: true, model, thinkingLevel }),
+      checkCheckoutDirty: async () => false,
+      getHeadRef: async () => ({ baseRef: "deadbeef", baseBranch: "main" }),
+      landedFinishWorktree: async () => ({ ok: true, destination: "main" }),
+      broadcast: () => {},
+      emitEvent: () => {},
+    });
+    managers.push(reloaded);
+    reloaded.loadFromDisk();
+
+    expect(reloaded.getDetailByTab("tab-coord")!.meta.title).toBe("Locked Swarm Title");
+    expect(reloaded.getDetailByTab("tab-coord")!.meta.titleLocked).toBe(true);
+    const revAfterReload = reloaded.getDetailByTab("tab-coord")!.meta.revision;
+    reloaded.onCoordinatorTitleChanged("tab-coord", "Late Auto Title");
+    expect(reloaded.getDetailByTab("tab-coord")!.meta.title).toBe("Locked Swarm Title");
+    expect(reloaded.getDetailByTab("tab-coord")!.meta.revision).toBe(revAfterReload);
+
+    // Refuses title change on closed swarm
+    await h.mgr.stopFromUi("tab-coord");
+    const closedRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-t-closed",
+      toolCallId: "t-t-closed",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "title", title: "Too Late" },
+    });
+    expect(closedRes.ok).toBe(false);
+    if (!closedRes.ok) {
+      expect(closedRes.error).toBe("Cannot change title of a closed swarm.");
+    }
+  });
+
+  it("start() with explicit opts.title sets titleLocked and blocks late onCoordinatorTitleChanged after loadFromDisk()", async () => {
+    const h = createHarness();
+    await h.mgr.start("tab-coord", "Long task description", { title: "Explicit\nSwarm Title" });
+    const meta = h.mgr.getDetailByTab("tab-coord")!.meta;
+    expect(meta.titleLocked).toBe(true);
+    expect(meta.title).not.toMatch(/[\r\n]/);
+
+    const reloaded = new SwarmManager({
+      registryFile: h.registryFile,
+      isEnabled: () => true,
+      getSessions: () => [...h.sessions.values()],
+      getSession: (id) => h.sessions.get(id),
+      updateSession: () => {},
+      isLive: (id) => h.liveTabs.has(id),
+      isTurnRunning: () => false,
+      isTurnAwaitingAsyncWork: () => false,
+      awaitingHumanAnswer: () => false,
+      isViewed: () => false,
+      activeModeConflict: () => null,
+      setCoordinatorHostTools: async () => true,
+      sendRpc: () => {},
+      spawnWorker: async () => ({ tabId: "unused" }),
+      resumeWorker: async () => {},
+      parkWorker: async () => true,
+      settleMember: async () => true,
+      abortMember: () => {},
+      setSessionModel: async () => {},
+      resolveModelChoice: async (model, thinkingLevel) => ({ ok: true, model, thinkingLevel }),
+      checkCheckoutDirty: async () => false,
+      getHeadRef: async () => ({ baseRef: "deadbeef", baseBranch: "main" }),
+      landedFinishWorktree: async () => ({ ok: true, destination: "main" }),
+      broadcast: () => {},
+      emitEvent: () => {},
+    });
+    managers.push(reloaded);
+    reloaded.loadFromDisk();
+
+    const lockedTitle = reloaded.getDetailByTab("tab-coord")!.meta.title;
+    expect(reloaded.getDetailByTab("tab-coord")!.meta.titleLocked).toBe(true);
+    reloaded.onCoordinatorTitleChanged("tab-coord", "Late Session Auto Title");
+    expect(reloaded.getDetailByTab("tab-coord")!.meta.title).toBe(lockedTitle);
   });
 });

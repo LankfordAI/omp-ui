@@ -1122,6 +1122,9 @@ export class MainBackend {
           project?.swarmModels ?? null,
         );
       },
+      getFavorites: () => this.registry.getFavorites(),
+      getModelCatalog: () => readModelCatalog({ ompPath: this.ompPath, env: this.providerProbeEnv() }),
+      isProviderReachable: async (provider) => (await resolveModelHold(`${provider}/_`)) === null,
       getSessions: () => this.registry.sessions,
       getSession: (tabId) => this.registry.sessions.find((s) => s.tabId === tabId),
       updateSession: (tabId, patch) => this.registry.updateSession(tabId, patch),

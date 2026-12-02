@@ -7,6 +7,8 @@ import {
   SWARM_READ_TOOL_NAME,
   SwarmStore,
   agentEndAwaitsAsyncWork,
+  buildSwarmModelsReport,
+  collectSyncPauseFallbacks,
   checkSwarmPostCaps,
   checkSwarmSpendCap,
   checkSwarmWakeCaps,
@@ -16,11 +18,13 @@ import {
   formatSwarmCoordinatorKickoff,
   formatSwarmMemberBriefPrompt,
   formatSwarmRosterSummary,
+  formatSwarmModelsReport,
   formatSwarmWakeDigest,
   isNonTerminalAgentEnd,
   isObject,
   isUsageLimitError,
   normalizeControlFrame,
+  modelSelectorProvider,
   observedFrameModel,
   observedFrameThinkingLevel,
   normalizeSwarmActivityLabel,
@@ -29,6 +33,7 @@ import {
   normalizeSwarmTarget,
   parseLimits,
   resolveSwarmTargets,
+  sanitizeSwarmTitle,
   swarmActivityLabel,
   swarmStateLabel,
   swarmWakeArmMessage,
@@ -41,6 +46,7 @@ import {
   type ApprovalMode,
   type HostToolCall,
   type LimitsView,
+  type ModelCatalogSnapshot,
   type NewRpcSpawnRequest,
   type OwnedSessionRecord,
   type RpcFrame,
@@ -102,6 +108,9 @@ export interface SwarmManagerDeps {
   registryFile: string;
   isEnabled: () => boolean;
   getRoleModels?: (projectCwd: string) => Record<SwarmRole, ResolvedSwarmRoleModel | null>;
+  getFavorites?: () => readonly string[];
+  getModelCatalog?: () => Promise<ModelCatalogSnapshot>;
+  isProviderReachable?: (provider: string) => Promise<boolean>;
   getSessions: () => readonly OwnedSessionRecord[];
   getSession: (tabId: string) => OwnedSessionRecord | undefined;
   updateSession: (
@@ -739,9 +748,9 @@ export class SwarmManager implements FrameObserver {
       const now = this.now();
     const swarmId = `sw-${randomUUID().slice(0, 12)}`;
     const coordinatorMemberId = `m-${randomUUID().slice(0, 12)}`;
-    const titleSource =
-      typeof opts.title === "string" && opts.title.trim().length > 0 ? opts.title : task;
-    const title = deriveSwarmTitle(titleSource);
+    const explicitSwarmTitle =
+      typeof opts.title === "string" ? sanitizeSwarmTitle(opts.title) : null;
+    const title = explicitSwarmTitle ?? deriveSwarmTitle(task);
     const coordinator: SwarmMember = {
       memberId: coordinatorMemberId,
       handle: "coordinator",
@@ -770,6 +779,7 @@ export class SwarmManager implements FrameObserver {
       schemaVersion: 1,
       swarmId,
       title,
+      ...(explicitSwarmTitle !== null ? { titleLocked: true } : {}),
       projectCwd: record.projectCwd,
       baseCwd: record.worktree?.path ?? record.projectCwd,
       coordinatorTabId: tabId,
@@ -1114,6 +1124,10 @@ export class SwarmManager implements FrameObserver {
     switch (rawArgs.action) {
       case "status":
         return this.coordinatorStatus(runtime, coordinator, rawArgs);
+      case "models":
+        return this.coordinatorModels(runtime, rawArgs);
+      case "title":
+        return this.serializeSwarmOp(runtime, () => this.coordinatorSetTitle(runtime, coordinator, rawArgs));
       case "add_member":
         return this.serializeSwarmOp(runtime, () => this.coordinatorAddMember(runtime, coordinator, rawArgs));
       case "set_model":
@@ -1398,26 +1412,150 @@ export class SwarmManager implements FrameObserver {
     };
   }
 
+  private async coordinatorModels(
+    runtime: SwarmRuntime,
+    args: Record<string, unknown>,
+  ): Promise<{ ok: true; text: string }> {
+    const providerFilter =
+      typeof args.provider === "string" && args.provider.trim().length > 0 ? args.provider.trim() : null;
+    const excludeProvider =
+      typeof args.excludeProvider === "string" && args.excludeProvider.trim().length > 0
+        ? args.excludeProvider.trim()
+        : null;
+    const query =
+      typeof args.query === "string" && args.query.trim().length > 0 ? args.query.trim() : null;
+    const limit =
+      typeof args.limit === "number" && Number.isFinite(args.limit) ? args.limit : undefined;
+
+    let catalog: ModelCatalogSnapshot;
+    if (this.deps.getModelCatalog) {
+      try {
+        catalog = await this.deps.getModelCatalog();
+      } catch (err) {
+        catalog = {
+          models: [],
+          discovered: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    } else {
+      catalog = { models: [], discovered: false, error: "model catalog unavailable" };
+    }
+
+    let reachableProviders: Map<string, boolean> | undefined;
+    if (catalog.discovered && this.deps.isProviderReachable) {
+      const providerFilterLower = providerFilter?.toLowerCase() ?? null;
+      const excludeProviderLower = excludeProvider?.toLowerCase() ?? null;
+      const queryLower = query?.toLowerCase() ?? null;
+      const uniqueProviders = new Map<string, string>();
+      for (const row of catalog.models) {
+        const providerLower = row.provider.toLowerCase();
+        if (excludeProviderLower !== null && providerLower === excludeProviderLower) continue;
+        if (providerFilterLower !== null && providerLower !== providerFilterLower) continue;
+        if (queryLower !== null) {
+          const selector = `${row.provider}/${row.id}`.toLowerCase();
+          const name = (row.name ?? "").toLowerCase();
+          if (!selector.includes(queryLower) && !name.includes(queryLower)) continue;
+        }
+        if (!uniqueProviders.has(providerLower)) {
+          uniqueProviders.set(providerLower, row.provider);
+        }
+      }
+      const probe = this.deps.isProviderReachable;
+      reachableProviders = new Map<string, boolean>();
+      const results = await Promise.all(
+        [...uniqueProviders.entries()].map(async ([providerLower, rawProvider]) => {
+          let reachable = false;
+          try {
+            reachable = await probe(rawProvider);
+          } catch {
+            reachable = false;
+          }
+          return [providerLower, reachable] as const;
+        }),
+      );
+      for (const [providerLower, reachable] of results) {
+        reachableProviders.set(providerLower, reachable);
+      }
+    }
+
+    const favorites = this.deps.getFavorites?.() ?? [];
+    const roleModels = this.deps.getRoleModels?.(runtime.meta.projectCwd);
+    const report = buildSwarmModelsReport({
+      catalog,
+      favorites,
+      roleModels,
+      members: runtime.meta.members,
+      providerFilter,
+      excludeProvider,
+      query,
+      limit,
+      reachableProviders,
+    });
+    return { ok: true, text: formatSwarmModelsReport(report) };
+  }
+
+  private async coordinatorSetTitle(
+    runtime: SwarmRuntime,
+    coordinator: SwarmMember,
+    args: Record<string, unknown>,
+  ): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+    if (runtime.meta.status === "closed") {
+      return { ok: false, error: "Cannot change title of a closed swarm." };
+    }
+    const clean = typeof args.title === "string" ? sanitizeSwarmTitle(args.title) : null;
+    if (clean === null) {
+      return { ok: false, error: "title must be a non-empty string." };
+    }
+    if (clean === runtime.meta.title && runtime.meta.titleLocked === true) {
+      return { ok: true, text: `Swarm title unchanged ("${clean}").` };
+    }
+    runtime.meta.title = clean;
+    runtime.meta.titleLocked = true;
+    this.persistAndEmitMeta(runtime, coordinator.tabId);
+    return { ok: true, text: `Swarm title updated to "${clean}".` };
+  }
+
   private async coordinatorSetModel(
     runtime: SwarmRuntime,
     args: Record<string, unknown>,
   ): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
     const handle = normalizeSwarmHandle(args.handle);
     if (!handle) return { ok: false, error: "handle is required." };
-    if (typeof args.model !== "string" || args.model.trim().length === 0) {
-      return { ok: false, error: "model (provider/id) is required." };
-    }
     const member = runtime.meta.members.find((m) => m.handle === handle && m.state !== "retired");
     if (!member) return { ok: false, error: `No active member @${handle}.` };
-    const thinkingLevel = typeof args.thinkingLevel === "string" && args.thinkingLevel.trim() !== ""
-      ? args.thinkingLevel.trim()
-      : null;
+
+    let targetModel: string;
+    if (typeof args.model === "string" && args.model.trim().length > 0) {
+      targetModel = args.model.trim();
+    } else if (member.role !== "coordinator") {
+      const coord = runtime.meta.members.find((m) => m.role === "coordinator");
+      if (coord?.model && coord.model.trim().length > 0 && coord.state !== "paused") {
+        targetModel = coord.model.trim();
+      } else {
+        return {
+          ok: false,
+          error: "model (provider/id) is required (coordinator has no active model to inherit).",
+        };
+      }
+    } else {
+      return { ok: false, error: "model (provider/id) is required." };
+    }
+
+    const thinkingLevel =
+      typeof args.thinkingLevel === "string" && args.thinkingLevel.trim() !== ""
+        ? args.thinkingLevel.trim()
+        : null;
+    const wasPaused = member.state === "paused";
 
     try {
-      const updated = await this.setMemberModelInternal(runtime, member, args.model.trim(), thinkingLevel);
+      const updated = await this.setMemberModelInternal(runtime, member, targetModel, thinkingLevel);
+      const resumeHint = wasPaused
+        ? ` Cleared pause (state=waiting); post a mention to @${updated.handle} on the board to resume withheld work.`
+        : "";
       return {
         ok: true,
-        text: `Updated @${updated.handle} to ${updated.model}${updated.thinkingLevel ? `:${updated.thinkingLevel}` : ""} (state=${updated.state}).`,
+        text: `Updated @${updated.handle} to ${updated.model}${updated.thinkingLevel ? `:${updated.thinkingLevel}` : ""} (state=${updated.state}).${resumeHint}`,
       };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -1945,15 +2083,16 @@ export class SwarmManager implements FrameObserver {
 
   onCoordinatorTitleChanged(tabId: string, rawTitle: string): void {
     if (this.disposed) return;
-    const clean = rawTitle.trim();
+    const clean = sanitizeSwarmTitle(rawTitle);
     if (!clean) return;
     const ref = this.tabToSwarm.get(tabId);
     if (!ref) return;
     const runtime = this.swarms.get(ref.swarmId);
     if (!runtime || runtime.meta.coordinatorTabId !== tabId) return;
-    if (runtime.meta.title !== runtime.initialTitle) return;
+    if (runtime.meta.titleLocked === true || runtime.meta.title !== runtime.initialTitle) return;
     if (clean === runtime.meta.title) return;
     runtime.meta.title = clean;
+    runtime.meta.titleLocked = true;
     this.persistAndEmitMeta(runtime, tabId);
   }
 
@@ -2247,10 +2386,30 @@ export class SwarmManager implements FrameObserver {
 
   private alertCoordinatorPaused(runtime: SwarmRuntime, member: SwarmMember): void {
     const coord = runtime.meta.members.find((m) => m.role === "coordinator");
+    const reason = member.pauseReason ?? "usage limit";
     const resetNote = member.resetsAtMs
       ? ` (resets at ${new Date(member.resetsAtMs).toISOString()})`
       : "";
-    const body = `@${member.handle} paused (${member.pauseReason ?? "usage limit"})${resetNote}. Incoming mentions to @${member.handle} are withheld. Consider calling omp-ui_swarm action="set_model" to switch @${member.handle} to another model, or reassigning its work.`;
+    let body: string;
+    if (member.role === "coordinator") {
+      body = `@coordinator paused (${reason})${resetNote}. Incoming mentions are withheld; switch @coordinator's model in the Swarm UI to resume.`;
+    } else {
+      const fallbacks = collectSyncPauseFallbacks({
+        members: runtime.meta.members,
+        roleModels: this.deps.getRoleModels?.(runtime.meta.projectCwd),
+        favorites: this.deps.getFavorites?.(),
+        pausedMember: member,
+      });
+      const pausedProvider = modelSelectorProvider(member.model);
+      const fallbackNote =
+        fallbacks.length > 0
+          ? ` Suggested alternatives (different provider; quota not verified): ${fallbacks.join(", ")}.`
+          : "";
+      const modelsHint = pausedProvider
+        ? `omp-ui_swarm action="models" excludeProvider="${pausedProvider}"`
+        : `omp-ui_swarm action="models"`;
+      body = `@${member.handle} paused (${reason})${resetNote}. Incoming mentions to @${member.handle} are withheld.${fallbackNote} Call ${modelsHint} to inspect available models and thinking levels, then call action="set_model" (or omit model to copy @coordinator's model), and post a mention to @${member.handle} afterwards because set_model clears the pause into waiting without replaying withheld work.`;
+    }
     const post = this.appendPost(runtime, {
       postId: `quota-${runtime.meta.swarmId}-${member.memberId}-${this.now()}`,
       fromMemberId: null,
