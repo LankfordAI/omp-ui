@@ -645,12 +645,21 @@ describe("swarm tool schemas (ADR-0103)", () => {
     const props = coordTool.parameters.properties as Record<string, unknown>;
     expect(props.action).toMatchObject({
       type: "string",
-      enum: ["add_member", "set_model", "remove_member", "status", "close"],
+      enum: ["add_member", "set_model", "remove_member", "status", "models", "title", "close"],
     });
     expect(props.waitMs).toMatchObject({
       type: "integer",
       minimum: 0,
       maximum: 45000,
     });
+    expect(props.provider).toMatchObject({ type: "string" });
+    expect(props.excludeProvider).toMatchObject({ type: "string" });
+    expect(props.query).toMatchObject({ type: "string" });
+    expect(props.limit).toMatchObject({
+      type: "integer",
+      minimum: 1,
+      maximum: 40,
+    });
+    expect(props.title).toMatchObject({ type: "string" });
   });
 });

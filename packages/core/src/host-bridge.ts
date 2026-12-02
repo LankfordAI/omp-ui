@@ -1045,9 +1045,11 @@ function swarmCoordinatorTool(): RpcHostToolDefinition {
     description:
       "Manage the active omp-ui swarm (coordinator only). Actions: " +
       "add_member (spawn a named worker or verifier; idempotent on handle; workers default to isolated git worktrees, verifiers to shared checkout; returns immediately once spawn is accepted), " +
-      "set_model (swap model/thinkingLevel on an idle or dormant member; refuses busy members), " +
+      "set_model (swap model/thinkingLevel on an idle, dormant, or paused member; refuses busy members; moving a paused member returns it to waiting without replaying withheld mentions — re-mention it on the board to resume), " +
       "remove_member (retire a member; verifies worktree work is landed before removing its worktree and refuses if unlanded commits or dirty changes remain), " +
       "status (compact roster, spend, wake budget, unread count, and approval/paused state; optional waitMs long-polls up to 45000 ms and returns early on any board post or member state change), " +
+      "models (list ranked catalog models with thinking efforts and roster/role-default/favorite tags; supports provider, excludeProvider, query, and limit filters), " +
+      "title (set a new single-line swarm title up to 80 characters and lock it against auto-titling), " +
       "close (post final summary, fence future wakes, settle idle workers, and report any unlanded worktrees).",
     parameters: {
       type: "object",
@@ -1056,7 +1058,7 @@ function swarmCoordinatorTool(): RpcHostToolDefinition {
       properties: {
         action: {
           type: "string",
-          enum: ["add_member", "set_model", "remove_member", "status", "close"],
+          enum: ["add_member", "set_model", "remove_member", "status", "models", "title", "close"],
           description: "Swarm lifecycle action.",
         },
         handle: {
@@ -1085,7 +1087,8 @@ function swarmCoordinatorTool(): RpcHostToolDefinition {
         },
         model: {
           type: "string",
-          description: "Optional model selector provider/id for add_member (omitting uses the configured role default, then project default) or required for set_model.",
+          description:
+            "Optional model selector provider/id for add_member (omitting uses the configured role default, then project default) or set_model (omitting for a non-coordinator copies @coordinator's active model).",
         },
         thinkingLevel: {
           type: "string",
@@ -1105,6 +1108,28 @@ function swarmCoordinatorTool(): RpcHostToolDefinition {
           maximum: 45000,
           description:
             "Optional long-poll wait in milliseconds for action: status (0-45000). Returns early on any board post, member state change, pause, or close.",
+        },
+        provider: {
+          type: "string",
+          description: "Optional exact provider filter for action: models.",
+        },
+        excludeProvider: {
+          type: "string",
+          description: "Optional provider to exclude for action: models.",
+        },
+        query: {
+          type: "string",
+          description: "Optional case-insensitive substring filter on provider/id or model name for action: models.",
+        },
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 40,
+          description: "Optional maximum number of candidate models to return for action: models (1-40).",
+        },
+        title: {
+          type: "string",
+          description: "New swarm title for action: title.",
         },
       },
     },
