@@ -64,7 +64,7 @@ function credential(label: string, provider: string): ProviderCredential {
 }
 
 type AccountsAnswer = { accounts: ProviderCredential[] } | { error: string };
-type LogoutAnswer = { ok: true; remainingSource?: string } | { error: string };
+type LogoutAnswer = { ok: true; remainingSource?: string; signOutError?: string } | { error: string };
 
 /** The curated row answered as an available roster entry: what refresh() commits by default. */
 const CODEX: LoginProvider = {
@@ -188,7 +188,12 @@ function harness(opts: {
             id: command.id, type: "response", command: "logout",
             success: "ok" in answer,
             ...("ok" in answer
-              ? { data: answer.remainingSource === undefined ? {} : { remainingSource: answer.remainingSource } }
+              ? {
+                  data: {
+                    ...(answer.remainingSource === undefined ? {} : { remainingSource: answer.remainingSource }),
+                    ...(answer.signOutError === undefined ? {} : { signOutError: answer.signOutError }),
+                  },
+                }
               : { error: answer.error }),
           })}\n`));
         } else {
@@ -717,6 +722,7 @@ describe("signOut", () => {
     expect(h.logoutCalls).toEqual([{ providerId: "openai-codex", credentialId: 11 }]);
     expect(result.rows[0].credentials).toEqual([]);
     expect(result.remainingSource).toBeNull();
+    expect(result.signOutError).toBeNull();
   });
 
   it("reports omp's remaining auth source verbatim", async () => {
@@ -724,6 +730,15 @@ describe("signOut", () => {
     h.setLogout(() => ({ ok: true, remainingSource: "environment variable OPENAI_API_KEY" }));
     const result = await h.oauth.signOut("openai-codex", 11);
     expect(result.remainingSource).toBe("environment variable OPENAI_API_KEY");
+    expect(result.signOutError).toBeNull();
+  });
+
+  it("carries the provider revocation error through (omp ≥ 19.4.1)", async () => {
+    const h = harness();
+    h.setLogout(() => ({ ok: true, signOutError: "revocation endpoint unreachable" }));
+    const result = await h.oauth.signOut("openai-codex", 11);
+    expect(result.signOutError).toBe("revocation endpoint unreachable");
+    expect(result.remainingSource).toBeNull();
   });
 
   it("rejects a failed logout with omp's message", async () => {

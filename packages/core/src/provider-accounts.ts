@@ -180,11 +180,21 @@ export function readProviderAccounts(opts: {
   });
 }
 
+/** What one successful rpc `logout` answered. */
+export interface LogoutOutcome {
+  /** omp's description of auth that still applies after the removal; null when none does. */
+  remainingSource: string | null;
+  /** Why the provider could not confirm revocation (omp ≥ 19.4.1, upstream #16686); the
+   *  credential is removed regardless. Null on older omp and on a clean provider sign-out. */
+  signOutError: string | null;
+}
+
 /**
  * Remove exactly one stored credential through omp's rpc `logout` in one bare
  * child. A login alias `providerId` resolves before removal, so signing out of
  * an alias row removes the shared canonical credential (issue #779). Resolves
- * with omp's description of auth that still applies, or null when none does.
+ * with the outcome: omp's description of auth that still applies plus any
+ * provider-side revocation error.
  */
 export function logoutCredential(opts: {
   ompPath: string;
@@ -192,7 +202,7 @@ export function logoutCredential(opts: {
   credentialId: number;
   scratchDir: string;
   spawnProcess?: RpcSpawnFn;
-}): Promise<string | null> {
+}): Promise<LogoutOutcome> {
   return new Promise((resolve, reject) => {
     let client: RpcClient | null = null;
     let settled = false;
@@ -200,7 +210,7 @@ export function logoutCredential(opts: {
       clearTimeout(timer);
       client?.kill();
     };
-    const settle = (value: string | null): void => {
+    const settle = (value: LogoutOutcome): void => {
       if (settled) return;
       settled = true;
       cleanup();
@@ -242,8 +252,9 @@ export function logoutCredential(opts: {
           }
           if (frame.success === true) {
             const data = frame.data;
-            const source = isObject(data) && typeof data.remainingSource === "string" ? data.remainingSource : null;
-            settle(source);
+            const remainingSource = isObject(data) && typeof data.remainingSource === "string" ? data.remainingSource : null;
+            const signOutError = isObject(data) && typeof data.signOutError === "string" ? data.signOutError : null;
+            settle({ remainingSource, signOutError });
             return;
           }
           const error = typeof frame.error === "string" ? frame.error : "sign-out failed";

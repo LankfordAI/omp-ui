@@ -178,7 +178,7 @@ const mockBackend = {
   startProviderOAuth: vi.fn(async () => {}),
   submitProviderOAuthInput: vi.fn(async () => {}),
   cancelProviderOAuth: vi.fn(async () => {}),
-  signOutProviderOAuth: vi.fn(async () => ({ rows: [], remainingSource: null })),
+  signOutProviderOAuth: vi.fn(async () => ({ rows: [], remainingSource: null, signOutError: null })),
 };
 Object.assign(window, { ompBackend: mockBackend });
 
