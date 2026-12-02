@@ -2538,7 +2538,7 @@ export class SwarmManager implements FrameObserver {
         this.persistAndEmitMeta(runtime, tabId);
         this.notifyStatusWaiters(runtime);
         this.alertCoordinatorPaused(runtime, member);
-        if (member.role === "coordinator") {
+        if (member.role === "coordinator" && runtime.meta.status !== "closed") {
           this.deps.notifySwarm?.({
             tabId: runtime.meta.coordinatorTabId,
             title: `Swarm paused: ${runtime.meta.title}`,

@@ -2263,4 +2263,33 @@ describe("SwarmManager", () => {
     expect(h.notifications.filter((n) => n.cue === "alert")).toHaveLength(1);
     expect(h.notifications[0]!.body).toContain(`@${coord.handle} paused`);
   });
+
+  it("does not fire a quota-pause banner on a closed swarm's coordinator follow-up turn", async () => {
+    const h = createHarness();
+    await h.mgr.start("tab-coord", "Closed quota test");
+    await h.mgr.stopFromUi("tab-coord");
+    h.notifications.length = 0;
+
+    // Post-swarm follow-up turn on the coordinator hits a usage limit: the
+    // member-level pause bookkeeping still runs, but no swarm banner may fire.
+    h.mgr.onFrame("tab-coord", {
+      type: "extension_ui_request",
+      id: "s1",
+      method: "setStatus",
+      statusKey: LIMITS_STATUS_KEY,
+      statusText: JSON.stringify({ windows: [{ label: "5h", utilization: 1, resetsAt: "2026-12-01T12:00:00Z" }] }),
+    });
+    h.mgr.onFrame("tab-coord", {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        stopReason: "error",
+        errorId: OMP_ERROR_FLAG_USAGE_LIMIT,
+        errorMessage: "usage limit",
+      },
+    });
+    h.mgr.onFrame("tab-coord", { type: "agent_end", isTerminal: true });
+
+    expect(h.notifications).toHaveLength(0);
+  });
 });
