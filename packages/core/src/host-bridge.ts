@@ -1049,7 +1049,7 @@ function swarmCoordinatorTool(): RpcHostToolDefinition {
       "remove_member (retire a member; verifies worktree work is landed before removing its worktree and refuses if unlanded commits or dirty changes remain), " +
       "status (compact roster, spend, wake budget, unread count, and approval/paused state; optional waitMs long-polls up to 45000 ms and returns early on any board post or member state change), " +
       "models (list ranked catalog models with thinking efforts and roster/role-default/favorite tags; supports provider, excludeProvider, query, and limit filters), " +
-      "title (rename the swarm title when not locked by the user), " +
+      "title (set a new single-line swarm title up to 80 characters and lock it against auto-titling), " +
       "close (post final summary, fence future wakes, settle idle workers, and report any unlanded worktrees).",
     parameters: {
       type: "object",

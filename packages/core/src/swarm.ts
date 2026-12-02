@@ -1150,7 +1150,11 @@ export function collectSyncPauseFallbacks(input: {
   pausedMember: SwarmMember;
   limit?: number;
 }): string[] {
-  const cap = Math.max(0, Math.floor(input.limit ?? SWARM_PAUSE_FALLBACK_LIMIT));
+  const rawLimit =
+    typeof input.limit === "number" && Number.isFinite(input.limit)
+      ? input.limit
+      : SWARM_PAUSE_FALLBACK_LIMIT;
+  const cap = Math.max(0, Math.floor(rawLimit));
   if (cap === 0) return [];
 
   const pausedProvider = modelSelectorProvider(input.pausedMember.model);
@@ -1365,10 +1369,11 @@ export function buildSwarmModelsReport(input: {
     return a.catalogOrder - b.catalogOrder;
   });
 
-  const limit = Math.max(
-    1,
-    Math.min(SWARM_MODELS_MAX_LIMIT, Math.floor(input.limit ?? SWARM_MODELS_DEFAULT_LIMIT)),
-  );
+  const rawLimit =
+    typeof input.limit === "number" && Number.isFinite(input.limit)
+      ? input.limit
+      : SWARM_MODELS_DEFAULT_LIMIT;
+  const limit = Math.max(1, Math.min(SWARM_MODELS_MAX_LIMIT, Math.floor(rawLimit)));
   const totalCatalogMatches = ranked.length;
   const truncated = totalCatalogMatches > limit;
   const candidates = ranked.slice(0, limit).map((r) => r.candidate);

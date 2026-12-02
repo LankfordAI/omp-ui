@@ -989,5 +989,16 @@ describe("Swarm model discovery and pause fallbacks (ADR-0103, ADR-0104)", () =>
     expect(unavailableText).toContain("Model catalog unavailable (probe timed out).");
     expect(unavailableText).toContain("roster/coord-model");
     expect(unavailableText).toContain("worker=role/worker-def:high");
+
+    // Non-finite limits fall back to defaults instead of producing NaN
+    expect(
+      collectSyncPauseFallbacks({ members, roleModels, favorites, pausedMember: members[1], limit: Number.NaN }).length,
+    ).toBeGreaterThan(0);
+    expect(
+      buildSwarmModelsReport({ catalog, favorites, roleModels, members, limit: Number.NaN }).candidates.length,
+    ).toBe(6);
+    expect(
+      buildSwarmModelsReport({ catalog, favorites, roleModels, members, limit: Number.POSITIVE_INFINITY }).candidates.length,
+    ).toBe(6);
   });
 });
