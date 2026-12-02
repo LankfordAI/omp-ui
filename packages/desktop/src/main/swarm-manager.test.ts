@@ -42,6 +42,8 @@ function createHarness(opts: {
   coordThinkingLevel?: string | null;
   getRoleModels?: SwarmManagerDeps["getRoleModels"];
   resolveModelChoice?: SwarmManagerDeps["resolveModelChoice"];
+  coordPlanSource?: { sourceTabId: string; planTitle: string; planFilePath: string } | null;
+  renameDuringStart?: string;
 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-swarm-mgr-"));
   tempDirs.push(dir);
@@ -64,6 +66,7 @@ function createHarness(opts: {
     projectCwd: "/repo",
     worktree: opts.coordWorktree ?? null,
     mode: "rpc-ui",
+    planImplementationSource: opts.coordPlanSource ?? null,
     model: opts.coordModel !== undefined ? opts.coordModel : "anthropic/claude-opus-5.5",
     thinkingLevel: opts.coordThinkingLevel !== undefined ? opts.coordThinkingLevel : null,
   });
@@ -80,6 +83,7 @@ function createHarness(opts: {
   const aborted: string[] = [];
   const modelSwaps: Array<{ tabId: string; model: string; thinkingLevel: string | null }> = [];
   const callOrder: string[] = [];
+  const broadcastSnapshots: string[][] = [];
   const events: SwarmEvent[] = [];
   const notifications: Array<{ tabId: string; title: string; message: string }> = [];
   let hostToolsAck = opts.hostToolsAck ?? true;
@@ -93,6 +97,7 @@ function createHarness(opts: {
     getSessions: () => [...sessions.values()],
     getSession: (tabId) => sessions.get(tabId),
     updateSession: (tabId, patch) => {
+      if ("cachedTitle" in patch) callOrder.push(`updateSession:cachedTitle:${patch.cachedTitle}`);
       const existing = sessions.get(tabId);
       if (existing) sessions.set(tabId, { ...existing, ...patch });
     },
@@ -104,10 +109,15 @@ function createHarness(opts: {
     activeModeConflict: () => modeConflict,
     setCoordinatorHostTools: async () => {
       callOrder.push("setCoordinatorHostTools");
+      if (opts.renameDuringStart !== undefined) {
+        const rec = sessions.get("tab-coord");
+        if (rec) sessions.set("tab-coord", { ...rec, cachedTitle: opts.renameDuringStart });
+      }
       return hostToolsAck;
     },
     sendRpc: (tabId, cmd) => {
       if (cmd.type === "prompt") callOrder.push(`prompt:${tabId}`);
+      if (cmd.type === "set_session_name") callOrder.push(`set_session_name:${cmd.name}`);
       sentRpc.push({ tabId, cmd });
     },
     spawnWorker: async ({ request, initialCommands, buildInitialCommands, model, thinkingLevel, approvalMode }) => {
@@ -196,7 +206,9 @@ function createHarness(opts: {
       if (rec) sessions.set(tabId, { ...rec, worktree: null });
       return { ok: true, destination: "main" };
     },
-    broadcast: () => {},
+    broadcast: () => {
+      broadcastSnapshots.push([...callOrder]);
+    },
     emitEvent: (ev) => events.push(ev),
     notifyUser: (tabId, title, message) => notifications.push({ tabId, title, message }),
     now: () => nowMs,
@@ -223,6 +235,7 @@ function createHarness(opts: {
     aborted,
     modelSwaps,
     callOrder,
+    broadcastSnapshots,
     events,
     notifications,
     setEnabled: (v: boolean) => { enabled = v; },
@@ -1882,5 +1895,85 @@ describe("SwarmManager", () => {
     await vi.advanceTimersByTimeAsync(500);
     const flushedToAlpha = h.sentRpc.slice(sentBeforeFlush).filter((s) => s.tabId === alpha.tabId);
     expect(flushedToAlpha).toHaveLength(1);
+  });
+
+  it("start() claims an untitled coordinator with opts.title and sends set_session_name before the kickoff prompt", async () => {
+    for (const cachedTitle of [null, "New session"]) {
+      const h = createHarness();
+      h.sessions.set("tab-coord", { ...h.sessions.get("tab-coord")!, cachedTitle });
+
+      await h.mgr.start("tab-coord", "Ship the feature", { title: "Ship It Weekly" });
+
+      expect(h.sessions.get("tab-coord")!.cachedTitle).toBe("Ship It Weekly");
+      const order = h.callOrder;
+      const titleUpdate = order.indexOf("updateSession:cachedTitle:Ship It Weekly");
+      const setName = order.indexOf("set_session_name:Ship It Weekly");
+      const prompt = order.indexOf("prompt:tab-coord");
+      expect(titleUpdate).toBeGreaterThanOrEqual(0);
+      // cachedTitle updated strictly before the first broadcast()
+      const firstBroadcast = h.broadcastSnapshots.findIndex((snap) =>
+        snap.includes("updateSession:cachedTitle:Ship It Weekly"),
+      );
+      expect(firstBroadcast).toBeGreaterThanOrEqual(0);
+      expect(setName).toBeGreaterThan(titleUpdate);
+      expect(setName).toBeLessThan(prompt);
+      const setNameCmd = h.sentRpc.find((s) => s.cmd.type === "set_session_name")!;
+      expect(setNameCmd.cmd.name).toBe("Ship It Weekly");
+      expect(String(setNameCmd.cmd.id)).toMatch(/^omp-ui-swarm-title-sw-/);
+      const kickoffCmd = h.sentRpc.find((s) => s.cmd.type === "prompt")!;
+      expect(String(kickoffCmd.cmd.id)).toMatch(/^omp-ui-swarm-kickoff-sw-/);
+    }
+  });
+
+  it("start() falls back to planImplementationSource.planTitle when opts.title is omitted", async () => {
+    const h = createHarness({
+      coordPlanSource: {
+        sourceTabId: "tab-planner",
+        planTitle: "Implement Swarm Naming",
+        planFilePath: "local://swarm-naming-plan.md",
+      },
+    });
+
+    await h.mgr.start("tab-coord", "Execute the approved plan");
+
+    expect(h.sessions.get("tab-coord")!.cachedTitle).toBe("Implement Swarm Naming");
+    const order = h.callOrder;
+    expect(order.indexOf("set_session_name:Implement Swarm Naming")).toBeLessThan(
+      order.indexOf("prompt:tab-coord"),
+    );
+    expect(order).toContain("updateSession:cachedTitle:Implement Swarm Naming");
+  });
+
+  it("start() never overwrites a titled coordinator and respects a rename landing during startup awaits", async () => {
+    const h = createHarness();
+    h.sessions.set("tab-coord", { ...h.sessions.get("tab-coord")!, cachedTitle: "My rename" });
+
+    await h.mgr.start("tab-coord", "Task", { title: "Ignored Title" });
+
+    expect(h.sessions.get("tab-coord")!.cachedTitle).toBe("My rename");
+    expect(h.sentRpc.some((s) => s.cmd.type === "set_session_name")).toBe(false);
+    expect(h.callOrder).not.toContain("updateSession:cachedTitle:Ignored Title");
+  });
+
+  it("start() with a mid-start rename leaves the renamed title untouched and sends no set_session_name", async () => {
+    const h = createHarness({ renameDuringStart: "Renamed Mid-Start" });
+
+    await h.mgr.start("tab-coord", "Task", { title: "Ignored Title" });
+
+    expect(h.sessions.get("tab-coord")!.cachedTitle).toBe("Renamed Mid-Start");
+    expect(h.sentRpc.some((s) => s.cmd.type === "set_session_name")).toBe(false);
+    expect(h.callOrder).not.toContain("updateSession:cachedTitle:Ignored Title");
+  });
+
+  it("start() with no explicit title leaves cachedTitle null and sends only the kickoff prompt", async () => {
+    const h = createHarness();
+
+    await h.mgr.start("tab-coord", "Direct swarm task");
+
+    expect(h.sessions.get("tab-coord")!.cachedTitle).toBeNull();
+    expect(h.sentRpc.filter((s) => s.tabId === "tab-coord").map((s) => s.cmd.type)).toEqual([
+      "prompt",
+    ]);
+    expect(h.callOrder).not.toContain("set_session_name:Direct swarm task");
   });
 });

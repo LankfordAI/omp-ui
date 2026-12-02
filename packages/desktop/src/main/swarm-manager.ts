@@ -65,6 +65,14 @@ import type { FrameObserver } from "./frame-observer";
 
 const RESUME_RETRY_BACKOFF_MS = [2_000, 5_000, 15_000] as const;
 
+// Mirrors the untitled check in session-manager.ts: a missing title or the
+// placeholder "New session" counts as untitled, so an explicit swarm title may
+// claim it. Any other cachedTitle (a user rename, an omp-native title) wins.
+function isUntitledSessionTitle(title: string | null | undefined): boolean {
+  const trimmed = title?.trim();
+  return !trimmed || trimmed.toLowerCase() === "new session";
+}
+
 export interface SwarmLimitsConfig {
   maxMembers: number;
   maxConcurrentLive: number;
@@ -796,6 +804,21 @@ export class SwarmManager implements FrameObserver {
       }
     }
 
+    // Claim an untitled session with the explicit swarm title (plan implementation
+    // or dispatcher-provided) after all host-tool/model awaits succeed, so no
+    // rollback path has to restore a title. Re-read the record here so a manual
+    // rename landing during those awaits wins over us.
+    const latestRecord = this.deps.getSession(tabId) ?? record;
+    const explicitTitle =
+      (typeof opts.title === "string" && opts.title.trim()) ||
+      latestRecord.planImplementationSource?.planTitle?.trim() ||
+      null;
+    const applyExplicitSessionTitle =
+      explicitTitle !== null && isUntitledSessionTitle(latestRecord.cachedTitle);
+    if (applyExplicitSessionTitle) {
+      this.deps.updateSession(tabId, { cachedTitle: explicitTitle });
+    }
+
     const detail = this.buildDetail(meta);
     this.deps.emitEvent({
       tabId,
@@ -822,6 +845,13 @@ export class SwarmManager implements FrameObserver {
       typeof opts.kickoffContext === "string" && opts.kickoffContext.trim().length > 0
         ? opts.kickoffContext
         : null;
+    if (applyExplicitSessionTitle) {
+      this.deps.sendRpc(tabId, {
+        id: `omp-ui-swarm-title-${swarmId}`,
+        type: "set_session_name",
+        name: explicitTitle,
+      });
+    }
     this.deps.sendRpc(tabId, {
       id: `omp-ui-swarm-kickoff-${swarmId}`,
       type: "prompt",
