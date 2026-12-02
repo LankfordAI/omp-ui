@@ -19,6 +19,15 @@ import { withDocumentContext } from "./document-context";
 import { withArtifactReferenceContext, withArtifactRefreshContext } from "@omp-ui/core/artifact-references";
 import type { ArtifactReference, ArtifactRefreshEntry } from "@omp-ui/core/artifacts";
 import { FLEET_WAKE_CUSTOM_TYPE } from "@omp-ui/core/fleet-wake";
+import {
+  AGENT_KILL_LABEL,
+  GENERIC_ABORT_SENTINEL,
+  OMP_ERROR_FLAG_ABORT,
+  OMP_ERROR_FLAG_SILENT_ABORT,
+  OMP_ERROR_FLAG_USER_INTERRUPT,
+  SILENT_ABORT_MARKER,
+  USER_INTERRUPT_LABEL,
+} from "@omp-ui/core/assistant-abort";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -3459,5 +3468,199 @@ describe("thinking duration (issue #1513)", () => {
       { role: "assistant", content: [{ type: "thinking", thinking: "m", duration: 900 }] },
     ]);
     expect(assistant(items)).toMatchObject({ thinkingMs: 900 });
+  });
+});
+
+describe("assistant abort & interrupted classification (omp 19.4.1, issue #1512)", () => {
+  const CLASS_BIT = 0x1000;
+
+  function liveMessageEnd(message: Record<string, unknown>, streamFirst = true): AssistantItem {
+    let items: RenderItem[] = [];
+    if (streamFirst) {
+      items = reduceEvent(items, { type: "message_start", message: { role: "assistant" } });
+    }
+    items = reduceEvent(items, { type: "message_end", message });
+    const item = assistant(items);
+    expect(item).toBeDefined();
+    return item!;
+  }
+
+  function backfilled(message: Record<string, unknown>): AssistantItem {
+    const items = historyToItems([message]);
+    const item = assistant(items);
+    expect(item).toBeDefined();
+    return item!;
+  }
+
+  it.each(["live", "standalone", "backfill"] as const)(
+    "classifies bare, Flag.Abort, and custom normal aborts identically (%s)",
+    (mode) => {
+      const run = (msg: Record<string, unknown>) =>
+        mode === "backfill" ? backfilled(msg) : liveMessageEnd(msg, mode === "live");
+
+      const bare = run({
+        role: "assistant",
+        content: [{ type: "text", text: "Partial" }],
+        stopReason: "aborted",
+      });
+      expect(bare.stopReason).toBe("aborted");
+      expect(bare.interrupted).toBe(true);
+      expect(bare.userInterrupted).toBeUndefined();
+      expect(bare.abortReason).toBe("Operation aborted");
+
+      const flaggedGeneric = run({
+        role: "assistant",
+        content: [],
+        stopReason: "aborted",
+        errorId: OMP_ERROR_FLAG_ABORT | CLASS_BIT,
+        errorMessage: GENERIC_ABORT_SENTINEL,
+      });
+      expect(flaggedGeneric.interrupted).toBe(true);
+      expect(flaggedGeneric.userInterrupted).toBeUndefined();
+      expect(flaggedGeneric.abortReason).toBe("Operation aborted");
+
+      const custom = run({
+        role: "assistant",
+        content: [],
+        stopReason: "aborted",
+        errorMessage: "Provider stream timed out",
+      });
+      expect(custom.interrupted).toBe(true);
+      expect(custom.userInterrupted).toBeUndefined();
+      expect(custom.abortReason).toBe("Provider stream timed out");
+    },
+  );
+
+  it.each(["live", "backfill"] as const)(
+    "suppresses abortReason when the aborted assistant message contains a toolCall block (%s)",
+    (mode) => {
+      const msg = {
+        role: "assistant",
+        content: [
+          { type: "text", text: "Checking" },
+          { type: "toolCall", id: "tc-1", name: "read", arguments: { path: "a.ts" } },
+        ],
+        stopReason: "aborted",
+        errorMessage: "Provider stream timed out",
+      };
+      const item = mode === "backfill" ? backfilled(msg) : liveMessageEnd(msg);
+      expect(item.interrupted).toBe(true);
+      expect(item.userInterrupted).toBeUndefined();
+      expect(item.abortReason).toBeUndefined();
+    },
+  );
+
+  it.each(["live", "backfill"] as const)(
+    "marks Esc user interrupts and parent agent kills as quiet userInterrupted without abortReason (%s)",
+    (mode) => {
+      const run = (msg: Record<string, unknown>) =>
+        mode === "backfill" ? backfilled(msg) : liveMessageEnd(msg);
+
+      const flaggedEsc = run({
+        role: "assistant",
+        content: [{ type: "text", text: "Halfway" }],
+        stopReason: "aborted",
+        errorId: OMP_ERROR_FLAG_USER_INTERRUPT | CLASS_BIT,
+        errorMessage: USER_INTERRUPT_LABEL,
+      });
+      expect(flaggedEsc.stopReason).toBe("aborted");
+      expect(flaggedEsc.interrupted).toBe(true);
+      expect(flaggedEsc.userInterrupted).toBe(true);
+      expect(flaggedEsc.abortReason).toBeUndefined();
+
+      const legacyEsc = run({
+        role: "assistant",
+        content: [{ type: "text", text: "Halfway" }],
+        stopReason: "aborted",
+        errorMessage: USER_INTERRUPT_LABEL,
+      });
+      expect(legacyEsc.interrupted).toBe(true);
+      expect(legacyEsc.userInterrupted).toBe(true);
+      expect(legacyEsc.abortReason).toBeUndefined();
+
+      const parentKill = run({
+        role: "assistant",
+        content: [{ type: "text", text: "Working" }],
+        stopReason: "aborted",
+        errorMessage: AGENT_KILL_LABEL,
+      });
+      expect(parentKill.interrupted).toBe(true);
+      expect(parentKill.userInterrupted).toBe(true);
+      expect(parentKill.abortReason).toBeUndefined();
+    },
+  );
+
+  it.each(["live", "backfill"] as const)(
+    "normalizes silent aborts (Flag.SilentAbort, legacy marker, and TTSR custom text) to stop without interrupted (%s)",
+    (mode) => {
+      const run = (msg: Record<string, unknown>) =>
+        mode === "backfill" ? backfilled(msg) : liveMessageEnd(msg);
+
+      const planTransition = run({
+        role: "assistant",
+        content: [{ type: "text", text: "Switching to plan." }],
+        stopReason: "aborted",
+        errorId: OMP_ERROR_FLAG_SILENT_ABORT | CLASS_BIT,
+        errorMessage: SILENT_ABORT_MARKER,
+      });
+      expect(planTransition.stopReason).toBe("stop");
+      expect(planTransition.interrupted).toBeUndefined();
+      expect(planTransition.userInterrupted).toBeUndefined();
+      expect(planTransition.abortReason).toBeUndefined();
+
+      const legacySilent = run({
+        role: "assistant",
+        content: [{ type: "text", text: "Done." }],
+        stopReason: "aborted",
+        errorMessage: SILENT_ABORT_MARKER,
+      });
+      expect(legacySilent.stopReason).toBe("stop");
+      expect(legacySilent.interrupted).toBeUndefined();
+      expect(legacySilent.abortReason).toBeUndefined();
+
+      const ttsrRewind = run({
+        role: "assistant",
+        content: [{ type: "text", text: "Rewinding." }],
+        stopReason: "aborted",
+        errorId: OMP_ERROR_FLAG_SILENT_ABORT | CLASS_BIT,
+        errorMessage: "TTSR rule triggered",
+      });
+      expect(ttsrRewind.stopReason).toBe("stop");
+      expect(ttsrRewind.interrupted).toBeUndefined();
+      expect(ttsrRewind.abortReason).toBeUndefined();
+    },
+  );
+
+  it("honors explicit wire interrupted overrides on live and backfilled messages", () => {
+    const forcedTrue = liveMessageEnd({
+      role: "assistant",
+      content: [{ type: "text", text: "Cut off" }],
+      stopReason: "stop",
+      interrupted: true,
+    });
+    expect(forcedTrue.stopReason).toBe("stop");
+    expect(forcedTrue.interrupted).toBe(true);
+    expect(forcedTrue.abortReason).toBe("Operation aborted");
+
+    const forcedFalse = backfilled({
+      role: "assistant",
+      content: [{ type: "text", text: "Done anyway" }],
+      stopReason: "aborted",
+      interrupted: false,
+    });
+    expect(forcedFalse.stopReason).toBe("stop");
+    expect(forcedFalse.interrupted).toBeUndefined();
+    expect(forcedFalse.userInterrupted).toBeUndefined();
+    expect(forcedFalse.abortReason).toBeUndefined();
+
+    const silentOverriddenTrue = backfilled({
+      role: "assistant",
+      content: [{ type: "text", text: "Cut" }],
+      stopReason: "aborted",
+      errorId: OMP_ERROR_FLAG_SILENT_ABORT | CLASS_BIT,
+      interrupted: true,
+    });
+    expect(silentOverriddenTrue.stopReason).toBe("aborted");
+    expect(silentOverriddenTrue.interrupted).toBe(true);
   });
 });

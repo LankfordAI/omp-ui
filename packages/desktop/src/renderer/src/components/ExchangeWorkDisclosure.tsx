@@ -48,7 +48,7 @@ const WorkTurnRow = memo(function WorkTurnRow({
   findClassById: ReadonlyMap<string, string> | null;
   renderTurnBody: (turn: CleanWorkTurn, options: { directThinking: boolean }) => ReactNode;
 }) {
-  const [manualOpen, setManualOpen] = useState(false);
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
 
   const containsTarget = (id: string | undefined): boolean => {
     if (id === undefined) return false;
@@ -73,7 +73,7 @@ const WorkTurnRow = memo(function WorkTurnRow({
     }
   }
 
-  const open = manualOpen;
+  const open = manualOpen ?? (turn.assistant?.interrupted === true);
 
   let collapsedFindClass: string | undefined;
   if (!open && findClassById !== null && findClassById.size > 0) {
@@ -99,7 +99,7 @@ const WorkTurnRow = memo(function WorkTurnRow({
         type="button"
         aria-expanded={open}
         data-work-turn={turn.key}
-        onClick={() => setManualOpen((prev) => !prev)}
+        onClick={() => setManualOpen(!open)}
         className={cn(
           "flex w-full min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-left text-xs text-ink-dim transition-colors duration-150 hover:bg-hover/50 hover:text-ink",
           collapsedFindClass,
@@ -218,7 +218,7 @@ export const ExchangeWorkDisclosure = memo(function ExchangeWorkDisclosure({
     }
   }
 
-  const open = manualOpen ?? false;
+  const open = manualOpen ?? (work.interrupted === true);
 
   // Indicate non-active find hits on the collapsed trigger before jumping.
   let collapsedFindClass: string | undefined;
@@ -280,7 +280,11 @@ export const ExchangeWorkDisclosure = memo(function ExchangeWorkDisclosure({
       : null;
 
   return (
-    <div className="min-w-0" data-exchange-work={work.key}>
+    <div
+      className="min-w-0"
+      data-exchange-work={work.key}
+      data-interrupted={work.interrupted ? "" : undefined}
+    >
       <button
         type="button"
         aria-expanded={open}

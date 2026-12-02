@@ -116,4 +116,39 @@ describe("presentArtifacts", () => {
     const result = presentArtifacts(items, false);
     expect(ids(result.items)).toEqual(["u", "t1", "a1", "art"]);
   });
+
+  it("does not treat an interrupted reply as final, holding while running and deferring to a later final reply", () => {
+    const interruptedReply: RenderItem = {
+      kind: "assistant",
+      id: "a1",
+      text: "partial",
+      thinking: "",
+      narration: "",
+      streaming: false,
+      stopReason: "aborted",
+      interrupted: true,
+    };
+    const runningItems = [user("u"), art("art"), interruptedReply];
+    const runningResult = presentArtifacts(runningItems, true);
+    expect(runningResult.items).toBe(runningItems);
+    expect([...runningResult.deferred]).toEqual(["art"]);
+
+    const multiReplyItems = [
+      user("u"),
+      art("art"),
+      interruptedReply,
+      tool("t1", "bash", "done"),
+      reply("a2", "stop"),
+    ];
+    const settledResult = presentArtifacts(multiReplyItems, false);
+    expect(ids(settledResult.items)).toEqual(["u", "a1", "t1", "a2", "art"]);
+    expect(settledResult.deferred.size).toBe(0);
+  });
+
+  it("still treats a silent abort (normalized stopReason: stop, not interrupted) as a final reply", () => {
+    const items = [user("u"), art("art"), reply("a1", "stop")];
+    const result = presentArtifacts(items, true);
+    expect(ids(result.items)).toEqual(["u", "a1", "art"]);
+    expect(result.deferred.size).toBe(0);
+  });
 });

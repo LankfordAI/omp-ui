@@ -143,10 +143,11 @@ const STOP_REASON_PARTS: Record<
     title: "The reply stopped at the output token limit",
     suppressWithCard: false,
   },
-  // The user interrupted.
+  // The reply stopped early (non-user aborts show this on the receipt;
+  // Esc/parent interrupts suppress it in UsageStrip).
   aborted: {
     label: "interrupted",
-    title: "You interrupted this reply",
+    title: "This reply stopped early",
     suppressWithCard: false,
   },
   // The model answered with an error payload instead of a reply.
@@ -240,7 +241,16 @@ function UsageStrip({
   }
   const stopPart =
     item.stopReason === undefined ? undefined : STOP_REASON_PARTS[item.stopReason];
-  if (stopPart !== undefined && !(stopPart.suppressWithCard && toolCallFollows)) {
+  if (stopPart === STOP_REASON_PARTS.aborted || (stopPart === undefined && item.interrupted === true)) {
+    // Deliberate user/parent interrupts draw no receipt label (omp 19.4.1, issue #1512).
+    if (item.userInterrupted !== true) {
+      parts.push({
+        text: STOP_REASON_PARTS.aborted.label,
+        title: item.abortReason ?? STOP_REASON_PARTS.aborted.title,
+        kind: "stop",
+      });
+    }
+  } else if (stopPart !== undefined && !(stopPart.suppressWithCard && toolCallFollows)) {
     parts.push({ text: stopPart.label, title: stopPart.title, kind: "stop" });
   }
   // Wall-clock anchor: local short time inline, full locale date+time on hover.
@@ -482,6 +492,7 @@ function AssistantBlock({
   const markdownSource = [gated ? item.narration : "", item.text].filter(Boolean).join("\n\n");
 
   const showCopy = !item.streaming && markdownSource !== "";
+  const abortReason = !item.streaming ? item.abortReason : undefined;
 
   return (
     // `data-markdown-source` carries the turn's raw markdown so the selection
@@ -495,6 +506,7 @@ function AssistantBlock({
     <div
       className="group/assistant relative animate-rise space-y-2.5"
       data-markdown-source={markdownSource !== "" ? markdownSource : undefined}
+      data-interrupted={item.interrupted ? "" : undefined}
     >
       {!suppressThinking && shownThinking !== "" && (
         <Disclosure
@@ -535,6 +547,11 @@ function AssistantBlock({
       )}
       {item.text !== "" && (
         <Markdown text={item.text} className="text-ink" streaming={item.streaming} />
+      )}
+      {abortReason !== undefined && (
+        <p data-assistant-abort-reason data-selectable className="text-xs text-rose">
+          {abortReason}
+        </p>
       )}
       {clean ? (
         !item.streaming && (
@@ -2262,7 +2279,7 @@ export function TranscriptView({
   const last = items.at(-1);
   const tailLength =
     last?.kind === "assistant"
-      ? last.text.length + last.thinking.length + last.narration.length
+      ? last.text.length + last.thinking.length + last.narration.length + (last.abortReason?.length ?? 0)
       : last?.kind === "tool"
         ? (last.partialText?.length ?? 0) +
           (last.resultText?.length ?? 0) +
@@ -2547,16 +2564,23 @@ export function TranscriptView({
         ? assistant.thinking
         : [assistant.thinking, assistant.narration].filter(Boolean).join("\n");
       const live = assistant.streaming && assistant.text === "";
+      const abortReason = !assistant.streaming ? assistant.abortReason : undefined;
       return (
         <div
           key={assistant.id}
           data-item-id={assistant.id}
+          data-interrupted={assistant.interrupted ? "" : undefined}
           className={cn("flex flex-col gap-1.5", findClassById?.get(assistant.id))}
         >
           {shownThinking !== "" && (
             <div className="rounded-md border border-line-soft bg-sunken px-2.5 py-1.5">
               <ThinkingPane text={shownThinking} live={live} />
             </div>
+          )}
+          {abortReason !== undefined && (
+            <p data-assistant-abort-reason data-selectable className="text-xs text-rose">
+              {abortReason}
+            </p>
           )}
           {assistant.usage !== undefined && (
             <UsageStrip item={assistant} toolCallFollows={false} />
@@ -2574,7 +2598,9 @@ export function TranscriptView({
         : "";
     const shownNarration = assistant !== undefined && narrationEnabled ? assistant.narration : "";
     const shownText = assistant?.text ?? "";
-    const hasAssistantContent = shownThinking !== "" || shownNarration !== "" || shownText !== "";
+    const abortReason = assistant !== undefined && !assistant.streaming ? assistant.abortReason : undefined;
+    const hasAssistantContent =
+      shownThinking !== "" || shownNarration !== "" || shownText !== "" || abortReason !== undefined;
     const live = assistant !== undefined && assistant.streaming && assistant.text === "";
 
     const targetMatches = (id: string): boolean => {
@@ -2595,6 +2621,7 @@ export function TranscriptView({
         {assistant !== undefined && hasAssistantContent && (
           <div
             data-item-id={assistant.id}
+            data-interrupted={assistant.interrupted ? "" : undefined}
             className={cn("flex flex-col gap-1.5", findClassById?.get(assistant.id))}
           >
             {shownThinking !== "" && (
@@ -2616,6 +2643,11 @@ export function TranscriptView({
             )}
             {shownText !== "" && (
               <Markdown text={shownText} className="text-ink" streaming={assistant.streaming} />
+            )}
+            {abortReason !== undefined && (
+              <p data-assistant-abort-reason data-selectable className="text-xs text-rose">
+                {abortReason}
+              </p>
             )}
           </div>
         )}

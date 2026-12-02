@@ -3,6 +3,14 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  AGENT_KILL_LABEL,
+  OMP_ERROR_FLAG_ABORT,
+  OMP_ERROR_FLAG_SILENT_ABORT,
+  OMP_ERROR_FLAG_USER_INTERRUPT,
+  SILENT_ABORT_MARKER,
+  USER_INTERRUPT_LABEL,
+} from "./assistant-abort";
+import {
   deriveStatusFromTail,
   hydrateSessionFile,
   parseSessionPrefix,
@@ -83,6 +91,115 @@ describe("deriveStatusFromTail", () => {
     expect(deriveStatusFromTail(msg({ role: "assistant", stopReason: "length" }))).toBe(
       "interrupted",
     );
+  });
+
+  it("treats silent aborts as complete (or interrupted with a trailing toolCall)", () => {
+    const flagSilent = msg({
+      role: "assistant",
+      stopReason: "aborted",
+      errorId: OMP_ERROR_FLAG_SILENT_ABORT | 0x1000,
+      errorMessage: SILENT_ABORT_MARKER,
+      content: [{ type: "text", text: "Switching to plan mode." }],
+    });
+    expect(deriveStatusFromTail(flagSilent)).toBe("complete");
+
+    const ttsrSilent = msg({
+      role: "assistant",
+      stopReason: "aborted",
+      errorId: OMP_ERROR_FLAG_SILENT_ABORT | 0x1000,
+      errorMessage: "TTSR rule triggered",
+      content: [{ type: "text", text: "Partial reply" }],
+    });
+    expect(deriveStatusFromTail(ttsrSilent)).toBe("complete");
+
+    const legacySilent = msg({
+      role: "assistant",
+      stopReason: "aborted",
+      errorMessage: SILENT_ABORT_MARKER,
+      content: [{ type: "text", text: "Done" }],
+    });
+    expect(deriveStatusFromTail(legacySilent)).toBe("complete");
+
+    const silentWithToolCall = msg({
+      role: "assistant",
+      stopReason: "aborted",
+      errorId: OMP_ERROR_FLAG_SILENT_ABORT | 0x1000,
+      content: [{ type: "toolCall", id: "t1", name: "read", arguments: {} }],
+    });
+    expect(deriveStatusFromTail(silentWithToolCall)).toBe("interrupted");
+  });
+
+  it("keeps user-interrupt, parent-kill, and normal aborts classified as aborted", () => {
+    expect(
+      deriveStatusFromTail(
+        msg({
+          role: "assistant",
+          stopReason: "aborted",
+          errorId: OMP_ERROR_FLAG_USER_INTERRUPT | 0x1000,
+          errorMessage: USER_INTERRUPT_LABEL,
+        }),
+      ),
+    ).toBe("aborted");
+    expect(
+      deriveStatusFromTail(
+        msg({
+          role: "assistant",
+          stopReason: "aborted",
+          errorMessage: AGENT_KILL_LABEL,
+        }),
+      ),
+    ).toBe("aborted");
+    expect(
+      deriveStatusFromTail(
+        msg({
+          role: "assistant",
+          stopReason: "aborted",
+          errorId: OMP_ERROR_FLAG_ABORT | 0x1000,
+        }),
+      ),
+    ).toBe("aborted");
+  });
+
+  it("respects explicit interrupted flags on assistant messages", () => {
+    expect(
+      deriveStatusFromTail(
+        msg({
+          role: "assistant",
+          stopReason: "stop",
+          interrupted: true,
+          content: [{ type: "text", text: "Cut short" }],
+        }),
+      ),
+    ).toBe("interrupted");
+    expect(
+      deriveStatusFromTail(
+        msg({
+          role: "assistant",
+          stopReason: "aborted",
+          interrupted: false,
+          content: [{ type: "text", text: "Finished cleanly" }],
+        }),
+      ),
+    ).toBe("complete");
+    expect(
+      deriveStatusFromTail(
+        msg({
+          role: "assistant",
+          stopReason: "aborted",
+          interrupted: false,
+          content: [{ type: "toolCall", id: "t1", name: "bash", arguments: {} }],
+        }),
+      ),
+    ).toBe("interrupted");
+    expect(
+      deriveStatusFromTail(
+        msg({
+          role: "assistant",
+          stopReason: "error",
+          interrupted: true,
+        }),
+      ),
+    ).toBe("error");
   });
 
   it("classifies a trailing toolCall as interrupted", () => {
