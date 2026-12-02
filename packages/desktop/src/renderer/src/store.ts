@@ -532,7 +532,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
     ...fleet,
     ...createArtifactsSlice(set, get),
     ...createRoutinesSlice(set, get),
-    ...createSwarmSlice(set, get),
+    ...createSwarmSlice(set, get, m),
     worktreeSetupState: {},
     dismissWorktreeSetupState: (tabId) =>
       set((s) => {
