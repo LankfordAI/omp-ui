@@ -78,6 +78,7 @@ import {
   listProjectFiles,
   readProjectFile,
   writeProjectFile,
+  checkProjectFiles,
   resolveFileMentions,
   resolveMcpServers,
   resolveProjectPath,
@@ -2239,6 +2240,10 @@ export class MainBackend {
         ) => {
           this.registeredSessionCwd(projectCwd);
           return writeProjectFile(projectCwd, filePath, content, expectedMtimeMs);
+        },
+        [CH.checkProjectFiles]: (projectCwd: string, filePaths: string[]) => {
+          this.registeredSessionCwd(projectCwd);
+          return checkProjectFiles(projectCwd, filePaths);
         },
         [CH.resolveFileMentions]: (projectCwd: string, message: string) => {
           this.registeredSessionCwd(projectCwd);

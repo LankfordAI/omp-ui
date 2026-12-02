@@ -102,6 +102,7 @@ describe("project-scoped channels are gated on registered projects", () => {
       ["listProjectFiles", () => requests[CH.listProjectFiles](unregistered)],
       ["readProjectFile", () => requests[CH.readProjectFile](unregistered, "a.ts")],
       ["writeProjectFile", () => requests[CH.writeProjectFile](unregistered, "a.ts", "hello", null)],
+      ["checkProjectFiles", () => requests[CH.checkProjectFiles](unregistered, ["a.ts"])],
       ["resolveFileMentions", () => requests[CH.resolveFileMentions](unregistered, "@foo")],
       ["openProject", () => requests[CH.openProject](unregistered, "files")],
       ["getMcpServers", () => requests[CH.getMcpServers](unregistered)],

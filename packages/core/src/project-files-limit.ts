@@ -7,3 +7,6 @@
  * cannot include node imports. Both sides import the constant from here.
  */
 export const MAX_PROJECT_FILES = 10_000;
+
+/** Maximum candidate paths probed per `project-files:exists` call. */
+export const MAX_CHECK_PROJECT_FILES = 256;

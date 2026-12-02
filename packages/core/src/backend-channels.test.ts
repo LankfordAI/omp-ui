@@ -198,6 +198,7 @@ const VALID_ARGS = {
   listProjectFiles: ["/project"],
   readProjectFile: ["/project", "src/app.ts"],
   writeProjectFile: ["/project", "src/app.ts", "export const x = 1;\n", 12345],
+  checkProjectFiles: ["/project", ["src/app.ts", "README.md"]],
   memoryOverview: ["/project"],
   mergeWorktreeBranch: ["/project", "feature", "main"],
   openAppUpdateReleaseNotes: [],

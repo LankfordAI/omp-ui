@@ -1095,7 +1095,10 @@ describe("Markdown routine review links (ADR-0100 amendment)", () => {
 });
 
 describe("Markdown file links (#1436)", () => {
-  function scoped(text: string) {
+  function scoped(
+    text: string,
+    opts?: { existingFiles?: ReadonlySet<string>; requestVerify?: (paths: readonly string[]) => void },
+  ) {
     const el = document.createElement("div");
     document.body.appendChild(el);
     const root = createRoot(el);
@@ -1117,7 +1120,13 @@ describe("Markdown file links (#1436)", () => {
     act(() =>
       root.render(
         <MarkdownFileLinkContext.Provider
-          value={{ projectCwd: "/repo", sessionFiles, openFile }}
+          value={{
+            projectCwd: "/repo",
+            sessionFiles,
+            existingFiles: opts?.existingFiles,
+            requestVerify: opts?.requestVerify,
+            openFile,
+          }}
         >
           <Markdown text={text} />
         </MarkdownFileLinkContext.Provider>,
@@ -1178,5 +1187,46 @@ describe("Markdown file links (#1436)", () => {
 
     act(() => root.unmount());
     el.remove();
+  });
+
+  it("keeps unverified candidate inline code as <code>, calls requestVerify, and upgrades candidates in existingFiles", () => {
+    const requestVerify = vi.fn();
+    const text =
+      "Check `src/unseen.ts:12`, `assets/icon@2x.png`, and `AWSReservedSSO_TechOPS_769b38b516a4f502/alankford@insiderealestate.com`.";
+
+    const first = scoped(text, { requestVerify });
+    expect(first.el.querySelectorAll("a[data-file-link]")).toHaveLength(0);
+    expect(Array.from(first.el.querySelectorAll("code")).map((c) => c.textContent)).toEqual([
+      "src/unseen.ts:12",
+      "assets/icon@2x.png",
+      "AWSReservedSSO_TechOPS_769b38b516a4f502/alankford@insiderealestate.com",
+    ]);
+    expect(requestVerify).toHaveBeenCalledWith([
+      "src/unseen.ts",
+      "assets/icon@2x.png",
+      "AWSReservedSSO_TechOPS_769b38b516a4f502/alankford@insiderealestate.com",
+    ]);
+    act(() => first.root.unmount());
+    first.el.remove();
+
+    const second = scoped(text, {
+      existingFiles: new Set(["src/unseen.ts", "assets/icon@2x.png"]),
+      requestVerify,
+    });
+    const links = Array.from(second.el.querySelectorAll("a[data-file-link]"));
+    expect(links).toHaveLength(2);
+    expect(links[0]!.textContent).toContain("src/unseen.ts:12");
+    expect(links[1]!.textContent).toContain("assets/icon@2x.png");
+    expect(Array.from(second.el.querySelectorAll("code")).map((c) => c.textContent)).toEqual([
+      "AWSReservedSSO_TechOPS_769b38b516a4f502/alankford@insiderealestate.com",
+    ]);
+
+    act(() => {
+      links[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(second.openFile).toHaveBeenCalledWith({ path: "src/unseen.ts", line: 12 });
+
+    act(() => second.root.unmount());
+    second.el.remove();
   });
 });
