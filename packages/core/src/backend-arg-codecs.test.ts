@@ -10,6 +10,7 @@ import {
   devicePaneInputCodec,
   checkoutOptionsCodec,
   consoleProgramCodec,
+  councilWriteCodec,
   imageAttachmentCodec,
   lit,
   mcpSetEnabledRequestCodec,
@@ -474,5 +475,58 @@ describe("swarmStartOptionsCodec", () => {
       "argument 0.preserveSessionModel",
     );
     expect(() => decode(swarmStartOptionsCodec, { extraField: true })).toThrow("unknown field");
+  });
+});
+
+describe("councilWriteCodec", () => {
+  const member = { name: "hawk", model: "anthropic/sonnet", instructions: null, enabled: true };
+  const trial = { name: "", model: "x/nova", instructions: null, enabled: true };
+
+  it("keeps trialFullMember: true when trial is present and omits it when off or trial is empty (#1536)", () => {
+    const promoted = decode(councilWriteCodec, {
+      scopeCwd: "/p",
+      scope: "project",
+      document: { instructions: null, members: [member], trial, trialFullMember: true },
+    });
+    expect(promoted.document).toEqual({
+      instructions: null,
+      members: [member],
+      trial,
+      trialFullMember: true,
+    });
+
+    const unpromoted = decode(councilWriteCodec, {
+      scopeCwd: "/p",
+      scope: "project",
+      document: { instructions: null, members: [member], trial, trialFullMember: false },
+    });
+    expect(unpromoted.document).toEqual({ instructions: null, members: [member], trial });
+    expect("trialFullMember" in unpromoted.document!).toBe(false);
+
+    for (const emptyTrialDoc of [
+      { instructions: null, members: [member], trial: null, trialFullMember: true },
+      { instructions: null, members: [member], trialFullMember: true },
+    ]) {
+      const stripped = decode(councilWriteCodec, {
+        scopeCwd: null,
+        scope: "user",
+        document: emptyTrialDoc,
+      });
+      expect(stripped.document).toEqual({ instructions: null, members: [member] });
+      expect("trial" in stripped.document!).toBe(false);
+      expect("trialFullMember" in stripped.document!).toBe(false);
+    }
+  });
+
+  it("rejects non-boolean trialFullMember values (#1536)", () => {
+    for (const bad of [null, "true", 1, {}]) {
+      expect(() =>
+        decode(councilWriteCodec, {
+          scopeCwd: "/p",
+          scope: "project",
+          document: { instructions: null, members: [member], trial, trialFullMember: bad },
+        }),
+      ).toThrow("argument 0.document.trialFullMember");
+    }
   });
 });

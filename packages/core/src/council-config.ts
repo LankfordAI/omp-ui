@@ -31,18 +31,31 @@ export interface CouncilDocument {
   readonly members: readonly CouncilMember[];
   /**
    * The trial slot: one extra model that answers beside the council for
-   * comparison and never counts toward its conclusions. Absent or null =
-   * empty. The editor omits the key for an empty slot, so a document without
-   * a trial member is byte-identical to one saved before the slot existed.
+   * comparison and never counts toward its conclusions — unless
+   * `trialFullMember` is true, which promotes it into the council launch set.
+   * Absent or null = empty. The editor omits the key for an empty slot, so a
+   * document without a trial member is byte-identical to one saved before the
+   * slot existed.
    */
   readonly trial?: CouncilMember | null;
+  /**
+   * When true and `trial` is set, promotes the trial slot into a full council
+   * member (raising the launch ceiling from 3 to 4) instead of running it as a
+   * comparison-only trial. The editor and wire codec omit the key unless
+   * `trial` is set and promoted, keeping trial-mode documents byte-identical to
+   * pre-switch saves.
+   */
+  readonly trialFullMember?: boolean;
 }
 
 export interface CouncilRosterResult {
-  /** Launch set: enabled, model non-null, first MAX_COUNCIL_MEMBERS only. */
+  /** Launch set: enabled, model non-null, first MAX_COUNCIL_MEMBERS from
+   *  `doc.members` plus a promoted trial slot when `trialFullMember` is true
+   *  (up to 4 launched). */
   readonly members: readonly CouncilMember[];
   /** The trial member launched beside `members`: enabled, with a model, and
-   *  only when `members` is non-empty. */
+   *  only when `members` is non-empty. Always null when `trialFullMember`
+   *  promotes the trial slot into `members`. */
   readonly trial: CouncilMember | null;
   readonly instructions: string | null;
   readonly configWarnings: readonly string[];
@@ -58,10 +71,11 @@ export interface CouncilRosterView extends CouncilRosterResult {
   readonly global: CouncilDocument | null;
   /** This project's document (ProjectRecord.councilRoster); null = unset or no project. */
   readonly project: CouncilDocument | null;
-  /** Every validated entry of the winning document, disabled and model-less ones too. */
+  /** Every validated entry of the winning document, disabled and model-less
+   *  ones too, including a promoted trial slot when `trialFullMember` is true. */
   readonly effective: readonly EffectiveCouncilMember[];
   /** The winning document's validated trial entry, disabled or model-less
-   *  included; null = none. */
+   *  included; null when none or promoted into `effective`. */
   readonly effectiveTrial: EffectiveCouncilMember | null;
 }
 
@@ -114,6 +128,8 @@ export function isCouncilDocument(value: unknown): value is CouncilDocument {
   if (value["instructions"] !== null && typeof value["instructions"] !== "string") return false;
   const trial = value["trial"];
   if (trial !== undefined && trial !== null && !isStoredMember(trial)) return false;
+  const trialFullMember = value["trialFullMember"];
+  if (trialFullMember !== undefined && typeof trialFullMember !== "boolean") return false;
   const members = value["members"];
   if (!Array.isArray(members) || members.length > MAX_STORED_MEMBERS) return false;
   return members.every(isStoredMember);
@@ -198,7 +214,9 @@ function validateMember(
  * blank and switching models renames the member; a derived collision suffixes
  * `-2` instead of dropping the entry. The trial slot is validated last,
  * sharing `seen` with every member so it cannot collide with one; it never
- * counts against MAX_COUNCIL_MEMBERS.
+ * counts against MAX_COUNCIL_MEMBERS. When `doc.trialFullMember === true`, a
+ * validated trial entry is promoted into `entries` and (when enabled with a
+ * model) `members` (up to 4 launched), leaving `trial` and `trialEntry` null.
  */
 function validateEntries(doc: CouncilDocument, sourceLabel: string): ValidatedCouncil {
   const warnings: string[] = [];
@@ -227,13 +245,32 @@ function validateEntries(doc: CouncilDocument, sourceLabel: string): ValidatedCo
   let trialEntry: CouncilMember | null = null;
   let trial: CouncilMember | null = null;
   const storedTrial = doc.trial ?? null;
+  const promoteTrial = doc.trialFullMember === true;
   if (storedTrial !== null) {
-    trialEntry = validateMember(storedTrial, `${sourceLabel}: trial member "${storedTrial.name}"`, seen, warnings);
-    if (trialEntry !== null && trialEntry.enabled) {
-      const label = `${sourceLabel}: trial member "${trialEntry.name}"`;
-      if (trialEntry.model === null) warnings.push(`${label}: no model — skipped`);
-      else if (members.length === 0) warnings.push(`${label}: no council member launches — skipped`);
-      else trial = trialEntry;
+    const roleLabel = promoteTrial ? "member" : "trial member";
+    const validatedTrial = validateMember(
+      storedTrial,
+      `${sourceLabel}: ${roleLabel} "${storedTrial.name}"`,
+      seen,
+      warnings,
+    );
+    if (validatedTrial !== null) {
+      if (promoteTrial) {
+        entries.push(validatedTrial);
+        if (validatedTrial.enabled) {
+          const label = `${sourceLabel}: member "${validatedTrial.name}"`;
+          if (validatedTrial.model === null) warnings.push(`${label}: no model — skipped`);
+          else members.push(validatedTrial);
+        }
+      } else {
+        trialEntry = validatedTrial;
+        if (trialEntry.enabled) {
+          const label = `${sourceLabel}: trial member "${trialEntry.name}"`;
+          if (trialEntry.model === null) warnings.push(`${label}: no model — skipped`);
+          else if (members.length === 0) warnings.push(`${label}: no council member launches — skipped`);
+          else trial = trialEntry;
+        }
+      }
     }
   }
   return {

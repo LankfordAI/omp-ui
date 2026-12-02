@@ -551,7 +551,7 @@ if (typeof pi.registerTool === "function" && typeof zod?.object === "function") 
     label: "council",
     loadMode: "essential",
     description:
-      "Ask the project's omp-ui council (Project settings > Council): 1-3 member models answer " +
+      "Ask the project's omp-ui council (Project settings > Council): 1-4 member models answer " +
       "independently and read-only as background agents. A trial member set there answers too, for comparison only: it is not a council member and has no say in the outcome. " +
       "request: the question or task (required unless review). " +
       "review: true runs a code review instead, scoring each member out of 10; target then picks what to review: " +

@@ -166,7 +166,7 @@ describe("CouncilRosterEditor", () => {
     await act(async () => btn("Add member").click());
     expect(inputs("Member").length).toBe(3);
     expect(btn("Add member").disabled).toBe(true);
-    expect(btn("Add member").dataset.tip).toBe("A council has at most three members.");
+    expect(btn("Add member").dataset.tip).toBe("Up to three members here — use the trial slot below for one more.");
   });
 
   it("reads omp's chat catalog once for a local project and picks from it", async () => {
@@ -322,5 +322,108 @@ describe("CouncilRosterEditor", () => {
     await mount(<CouncilRosterEditor scopeCwd="/p" instanceId={null} />);
     expect(document.body.textContent).toContain("hawk · on · anthropic/sonnet · Global");
     expect(document.body.textContent).toContain("nova · trial · on · x/nova · Global");
+  });
+
+  it("hides the Full member switch until a trial entry exists, then toggles and saves trialFullMember (#1536)", async () => {
+    await mount(<CouncilRosterEditor scopeCwd="/p" instanceId={null} />);
+    const trial = document.querySelector<HTMLElement>('[data-testid="council-trial"]')!;
+    expect(trial.querySelector('[role="switch"][aria-label="Full member"]')).toBeNull();
+    const addTrial = [...trial.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent?.trim() === "Add trial member",
+    )!;
+    await act(async () => addTrial.click());
+    const fullSwitch = trial.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Full member"]')!;
+    expect(fullSwitch).not.toBeNull();
+    expect(fullSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(trial.textContent).toContain("Turn on Full member to include it in the council instead.");
+
+    await typeInto(trial.querySelector<HTMLInputElement>('input[aria-label="Model"]')!, "x/nova");
+    await act(async () => fullSwitch.click());
+    expect(fullSwitch.getAttribute("aria-checked")).toBe("true");
+    expect(trial.textContent).toContain("Included as a full council member:");
+
+    await act(async () => btn("Save").click());
+    const req = lastWrite();
+    expect(req.document).toEqual({
+      instructions: null,
+      members: [hawk],
+      trial: { name: "", model: "x/nova", instructions: null, enabled: true },
+      trialFullMember: true,
+    });
+  });
+
+  it("omits trialFullMember when toggled back off and clears a project override matching global (#1536)", async () => {
+    const trialEntry = { name: "", model: "x/nova", instructions: null, enabled: true };
+    backendMock.getCouncilRoster.mockResolvedValueOnce(
+      roster({
+        global: { instructions: null, members: [hawk], trial: trialEntry },
+        project: { instructions: null, members: [hawk], trial: trialEntry, trialFullMember: true },
+      }),
+    );
+    await mount(<CouncilRosterEditor scopeCwd="/p" instanceId={null} />);
+    const trial = document.querySelector<HTMLElement>('[data-testid="council-trial"]')!;
+    const fullSwitch = trial.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Full member"]')!;
+    expect(fullSwitch.getAttribute("aria-checked")).toBe("true");
+    await act(async () => fullSwitch.click());
+    expect(fullSwitch.getAttribute("aria-checked")).toBe("false");
+    await act(async () => btn("Save").click());
+    expect(lastWrite()).toEqual({ scopeCwd: "/p", scope: "project", document: null });
+
+    // Global scope saving after turning off Full member omits trialFullMember.
+    await act(async () => root!.unmount());
+    root = null;
+    document.body.innerHTML = "";
+    vi.clearAllMocks();
+    backendMock.getCouncilRoster.mockResolvedValueOnce(
+      roster({
+        global: { instructions: null, members: [hawk], trial: trialEntry, trialFullMember: true },
+        project: null,
+      }),
+    );
+    await mount(<CouncilRosterEditor scopeCwd={null} instanceId={null} />);
+    const globalTrial = document.querySelector<HTMLElement>('[data-testid="council-trial"]')!;
+    const globalSwitch = globalTrial.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Full member"]')!;
+    await act(async () => globalSwitch.click());
+    await act(async () => btn("Save").click());
+    const globalReq = lastWrite();
+    expect(globalReq.document).toEqual({ instructions: null, members: [hawk], trial: trialEntry });
+    expect("trialFullMember" in globalReq.document!).toBe(false);
+  });
+
+  it("omits both trial and trialFullMember after removing a promoted trial entry (#1536)", async () => {
+    const trialEntry = { name: "", model: "x/nova", instructions: null, enabled: true };
+    backendMock.getCouncilRoster.mockResolvedValueOnce(
+      roster({
+        global: { instructions: null, members: [hawk], trial: trialEntry, trialFullMember: true },
+        project: null,
+      }),
+    );
+    await mount(<CouncilRosterEditor scopeCwd={null} instanceId={null} />);
+    const trial = document.querySelector<HTMLElement>('[data-testid="council-trial"]')!;
+    const removeTrial = [...trial.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent?.trim() === "Remove",
+    )!;
+    await act(async () => removeTrial.click());
+    await act(async () => btn("Save").click());
+    const req = lastWrite();
+    expect(req.document).toEqual({ instructions: null, members: [hawk] });
+    expect("trial" in req.document!).toBe(false);
+    expect("trialFullMember" in req.document!).toBe(false);
+  });
+
+  it("renders a promoted member in effective without a trial tag (#1536)", async () => {
+    backendMock.getCouncilRoster.mockResolvedValueOnce(
+      roster({
+        effective: [
+          { ...hawk, sourceScope: "user" },
+          { name: "nova", model: "x/nova", instructions: null, enabled: true, sourceScope: "user" },
+        ],
+        effectiveTrial: null,
+      }),
+    );
+    await mount(<CouncilRosterEditor scopeCwd="/p" instanceId={null} />);
+    expect(document.body.textContent).toContain("hawk · on · anthropic/sonnet · Global");
+    expect(document.body.textContent).toContain("nova · on · x/nova · Global");
+    expect(document.body.textContent).not.toContain("· trial ·");
   });
 });

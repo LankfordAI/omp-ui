@@ -66,7 +66,12 @@ function modelOk(value: string | null): boolean {
 }
 
 const canonical = (d: CouncilDocument): string =>
-  JSON.stringify({ instructions: d.instructions, members: d.members, trial: d.trial ?? null });
+  JSON.stringify({
+    instructions: d.instructions,
+    members: d.members,
+    trial: d.trial ?? null,
+    trialFullMember: (d.trial ?? null) !== null && d.trialFullMember === true,
+  });
 const documentsEqual = (a: CouncilDocument, b: CouncilDocument): boolean => canonical(a) === canonical(b);
 
 const inputClass =
@@ -217,6 +222,7 @@ export function CouncilRosterEditor({ scopeCwd, instanceId }: { scopeCwd: string
   const updateEntry = (i: number, patch: Partial<CouncilMember>): void =>
     update({ members: draft.members.map((m, j) => (j === i ? { ...m, ...patch } : m)) });
   const trial = draft.trial ?? null;
+  const trialFullMember = trial !== null && draft.trialFullMember === true;
   const updateTrial = (patch: Partial<CouncilMember>): void =>
     update({ trial: { ...(trial ?? blankEntry()), ...patch } });
   const canPick = instanceId === null || liveModels.length > 0;
@@ -269,9 +275,14 @@ export function CouncilRosterEditor({ scopeCwd, instanceId }: { scopeCwd: string
       const doc: CouncilDocument = {
         instructions: draft.instructions?.trim() ? draft.instructions : null,
         members: draft.members.map(clean),
-        // An empty slot is an absent key: the document then matches one saved
-        // before the slot existed, which an older joined instance still accepts.
-        ...(trial === null ? {} : { trial: clean(trial) }),
+        // Empty trial omits both keys; default trial mode omits trialFullMember
+        // so saves match pre-switch documents that older joined instances accept.
+        ...(trial === null
+          ? {}
+          : {
+              trial: clean(trial),
+              ...(trialFullMember ? { trialFullMember: true } : {}),
+            }),
       };
       const clear =
         scope === "project" &&
@@ -308,7 +319,7 @@ export function CouncilRosterEditor({ scopeCwd, instanceId }: { scopeCwd: string
 
   return (
     <div className="flex flex-col gap-3 px-4 py-3 text-xs" data-testid="council-roster-editor">
-      <p className="text-xs leading-relaxed text-ink-faint">/council asks each enabled member (one model each, ideally from different providers) for an independent, read-only answer; /council review adds a code-review target and a score out of 10. Up to three members run, plus the trial member when one is set.</p>
+      <p className="text-xs leading-relaxed text-ink-faint">/council asks each enabled member (one model each, ideally from different providers) for an independent, read-only answer; /council review adds a code-review target and a score out of 10. Up to three members run, plus the trial member when one is set — or up to four when the trial slot is switched to a full member.</p>
       {scopeCwd !== null && (
         <div className="flex items-center gap-2">
           <Button size="xs" selected={scope === "project"} onClick={() => setScope("project")}>
@@ -348,7 +359,7 @@ export function CouncilRosterEditor({ scopeCwd, instanceId }: { scopeCwd: string
         <Button
           size="xs"
           disabled={full}
-          title={full ? "A council has at most three members." : undefined}
+          title={full ? "Up to three members here — use the trial slot below for one more." : undefined}
           onClick={() => update({ members: [...draft.members, blankEntry()] })}
         >
           Add member
@@ -356,8 +367,25 @@ export function CouncilRosterEditor({ scopeCwd, instanceId }: { scopeCwd: string
       </div>
 
       <div className="flex flex-col gap-2" data-testid="council-trial">
-        <Label>Trial member</Label>
-        <p className="text-xs leading-relaxed text-ink-faint">One extra model to compare against the council, for example a model that just came out. It gets the same assignment, and its answer is reported in its own section. It never counts toward the council's summary, recommendations, or review decisions, and it runs only when at least one member does.</p>
+        <div className="flex items-center justify-between gap-2">
+          <Label>Trial member</Label>
+          {trial !== null && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs text-ink-mid">Full member</span>
+              <Switch
+                on={trialFullMember}
+                label="Full member"
+                title="Count this model as a full council member instead of a trial comparison."
+                onChange={(next) => update({ trialFullMember: next })}
+              />
+            </div>
+          )}
+        </div>
+        <p className="text-xs leading-relaxed text-ink-faint">
+          {trialFullMember
+            ? "Included as a full council member: it launches in the same batch as the rest of the council, counts toward the summary, recommendations, and review decisions, and can run on its own."
+            : "One extra model to compare against the council, for example a model that just came out. It gets the same assignment, and its answer is reported in its own section. It never counts toward the council's summary, recommendations, or review decisions, and it runs only when at least one member does. Turn on Full member to include it in the council instead."}
+        </p>
         {trial === null ? (
           <div>
             <Button size="xs" onClick={() => update({ trial: blankEntry() })}>
@@ -369,7 +397,7 @@ export function CouncilRosterEditor({ scopeCwd, instanceId }: { scopeCwd: string
             member={trial}
             canPick={canPick}
             onChange={updateTrial}
-            onRemove={() => update({ trial: null })}
+            onRemove={() => update({ trial: null, trialFullMember: false })}
             onPick={() => pick("trial")}
           />
         )}

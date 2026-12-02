@@ -744,4 +744,31 @@ describe("generated council extension", () => {
     expect(unavailable.tool.name).toBe(COUNCIL_TOOL);
     expect(unavailable.tool.loadMode).toBe("essential");
   });
+
+  it("launches a 4-member snapshot in one batch with no Trial model section and advertises 1-4 member models (#1536)", async () => {
+    const fourMemberCouncil: CouncilRosterResult = {
+      instructions: "check carefully",
+      members: [
+        { name: "m1", model: "p/one", instructions: null, enabled: true },
+        { name: "m2", model: "p/two", instructions: null, enabled: true },
+        { name: "m3", model: "p/three", instructions: null, enabled: true },
+        { name: "m4", model: "p/four", instructions: null, enabled: true },
+      ],
+      trial: null,
+      configWarnings: [],
+    };
+    const h = harness({}, fourMemberCouncil);
+    expect(h.tool.description).toContain("1-4 member models");
+    const result = await runTool(h, { request: "compare options" }, h.dir);
+    expect(result.isError).not.toBe(true);
+    const blocks = batchJsons(h);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]!.tasks.map((t) => [t.name, t.model])).toEqual([
+      ["council-m1", "p/one"],
+      ["council-m2", "p/two"],
+      ["council-m3", "p/three"],
+      ["council-m4", "p/four"],
+    ]);
+    expect(launchPrompt(h)).not.toContain("Trial model");
+  });
 });

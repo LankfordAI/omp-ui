@@ -1062,8 +1062,11 @@ shipped member and no session-model fallback. The launch set is the first
 three enabled members that name a model; validation warns about every other
 enabled member, and a stored member without a model (migrated legacy data) is
 listed but never launched. A document may also carry one trial member
-(`trial`). It is validated like a member, does not count against the three,
-and launches only when at least one member does.
+(`trial`). It is validated like a member and does not count against the three.
+By default it launches only when at least one member does, in a separate batch
+with no say in conclusions; when `trialFullMember` is `true`, validation
+promotes it into `members` (up to four launched in the single council batch,
+able to launch on its own) and leaves `trial` `null`.
 
 Preparation builds one coherent frozen launch snapshot, including member
 instructions, configuration warnings, and the optional trial. The overlay and
@@ -1079,9 +1082,10 @@ process's Council state.
 
 The `omp-ui-council.yml` `--config` overlay is pushed after the RPC overlays:
 `async.enabled: true`, `task.batch: true`, `task.perCallModel: "on"`, and one
-`modelRoles."omp-ui-council-N"` chat role per launched member, each the
+`modelRoles."omp-ui-council-N"` chat role per launched member (1–3, or up to 4
+when the trial slot is promoted), each the
 member's selector verbatim, plus `omp-ui-council-trial` for a launched trial
-member. An empty council writes no overlay but still gets a ready, empty
+member (omitted when promoted). An empty council writes no overlay but still gets a ready, empty
 snapshot and bridge. omp approves a per-call model only when a chat role in
 an operator layer names it, and objects deep-merge across layers, so the
 overlay grants exactly the members' models while the user's own roles survive.
