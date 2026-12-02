@@ -691,13 +691,18 @@ const councilDocumentCodec: ArgCodec<CouncilDocument> = {
   expected: "a Council document",
   decode(value, path) {
     const f = record().decode(value, path);
-    exactKeys(f, ["instructions", "members", "trial"], path);
+    exactKeys(f, ["instructions", "members", "trial", "trialFullMember"], path);
     const members = arrayOf(councilMemberCodec).decode(f["members"], `${path}.members`);
     if (members.length > 64) fail(`${path}.members`, "at most 64 entries");
     const instructions = nullable(councilText).decode(f["instructions"], `${path}.instructions`);
     const trial = optional(nullable(councilMemberCodec)).decode(f["trial"], `${path}.trial`);
-    // An empty slot stays an absent key, matching what the editor writes.
-    return trial === undefined || trial === null ? { instructions, members } : { instructions, members, trial };
+    const trialFullMember = optional(bool()).decode(f["trialFullMember"], `${path}.trialFullMember`);
+    // An empty slot stays an absent key, and trial mode omits trialFullMember
+    // so pre-switch documents stay byte-identical.
+    if (trial === undefined || trial === null) return { instructions, members };
+    return trialFullMember === true
+      ? { instructions, members, trial, trialFullMember: true }
+      : { instructions, members, trial };
   },
 };
 /** One app-state Council roster save (ADR-0088): null document clears the scope. */

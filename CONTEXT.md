@@ -576,7 +576,8 @@ every entry, and the advisor model pin is the fallback for entries with no
 _Avoid_: advisor list, watchdog, advisor team, multi-advisor mode
 
 **Council**:
-The 1–3 member models omp-ui asks for independent, read-only answers through
+The 1–3 member models — or up to 4 when the trial slot is switched to a full
+member — omp-ui asks for independent, read-only answers through
 `/council <request>`, for a scored code review through `/council review
 [target]`, or, from a plan review, for a review of the proposed plan.
 Resolved from omp-ui's own app state (a per-project document, else
@@ -594,12 +595,15 @@ _Avoid_: reviewer roster, review team, judge panel, code-review agent
 
 **Trial member**:
 The one optional extra model a council document can carry beside its members,
-for comparing a new model against the council. It gets the same assignment in
-its own `task` call and is not told it is on trial. It is not a **council
-member**: the session model builds the summary, the recommendations, and every
-review decision from the council members alone, then reports where the trial
-member stands in a separate "Trial model" section. It launches only when at
-least one council member does.
+for comparing a new model against the council. By default it gets the same
+assignment in its own `task` call and is not told it is on trial. In trial mode
+it is not a **council member**: the session model builds the summary, the
+recommendations, and every review decision from the council members alone, then
+reports where the trial member stands in a separate "Trial model" section, and
+it launches only when at least one council member does. Turning on the trial
+slot's **Full member** switch (`trialFullMember`) promotes it into a regular
+council member: it launches in the same batch, counts toward the summary,
+recommendations, and review decisions, and can run on its own.
 _Avoid_: fourth member, voting member, non-voting member, shadow member, candidate
 
 **Session parameter memory**:

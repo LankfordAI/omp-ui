@@ -306,3 +306,29 @@ registers as `essential`). Keeping `omp-ui_council` essential across ready,
 empty, and unavailable bridge states maintains parity with `omp-ui_fleet_*`
 host tools in both Build and Plan modes while adding zero schema when Council
 is disabled (the extension is omitted at spawn).
+
+## Amended 2026-12-02 (full member switch on trial slot, #1536)
+
+Amends Decision 4 and the 2026-11-10 trial-member amendment:
+
+- `CouncilDocument` gains an optional `trialFullMember?: boolean` field. When
+  `trialFullMember` is `true` and `trial` is present, `validateEntries` promotes
+  the validated trial entry into `entries` and (when enabled with a model) into
+  `members`, leaving `trial` and `effectiveTrial` `null`.
+- **Settings → Council** and **Project settings → Council** render a **Full
+  member** switch in the trial member slot header whenever a trial entry exists.
+  Users can switch the extra model between comparison-only trial mode and full
+  council membership without moving or re-entering its configuration.
+- Promotion raises the launch ceiling from 3 to 4 full members (with 0 trial
+  members) and lets a promoted trial entry launch on its own even when no
+  regular member in `doc.members` launches.
+- `MAX_COUNCIL_MEMBERS` remains `3` for `doc.members` and favorite-model
+  seeding (`suggestCouncilMembers`). Because promotion happens before snapshot
+  creation, version-2 snapshots (`omp-ui-council-roster.json`), the
+  `omp-ui-council.yml` overlay (`omp-ui-council-1`..`4`, no
+  `omp-ui-council-trial`), and the bridge's single-batch launch logic require no
+  structural changes; flipping the switch changes the snapshot bytes so
+  warm-slot hashing never reuses a stale slot.
+- Both the editor and `councilDocumentCodec` omit `trialFullMember` whenever it
+  is off or `trial` is absent/`null`, keeping trial-mode and 1–3 member saves
+  byte-identical and wire-compatible with older joined instances.

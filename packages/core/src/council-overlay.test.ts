@@ -75,4 +75,23 @@ describe("writeCouncilOverlay", () => {
     expect(text).toBe(BASE);
     expect(text).not.toContain("modelRoles");
   });
+
+  it("grants numbered roles 1..4 with no trial role when 4 members launch (#1536)", () => {
+    const dir = tempDir();
+    writeCouncilOverlay(
+      dir,
+      ["openai/gpt-6-sol", "anthropic/claude-opus-5.5:high", "google/gemini-3-pro", "azure/falcon"],
+      null,
+    );
+    const text = fs.readFileSync(councilOverlayPath(dir), "utf8");
+    expect(text).toBe(
+      BASE +
+        "modelRoles:\n" +
+        '  "omp-ui-council-1": "openai/gpt-6-sol"\n' +
+        '  "omp-ui-council-2": "anthropic/claude-opus-5.5:high"\n' +
+        '  "omp-ui-council-3": "google/gemini-3-pro"\n' +
+        '  "omp-ui-council-4": "azure/falcon"\n',
+    );
+    expect(text).not.toContain("omp-ui-council-trial");
+  });
 });

@@ -174,6 +174,106 @@ describe("validateCouncilDocument", () => {
     expect(r.trial).toEqual(entry("hawk-2", { model: "azure/hawk" }));
     expect(r.configWarnings).toEqual([]);
   });
+  it("promotes a trial entry into a 4th launched council member when trialFullMember is true (#1536)", () => {
+    const r = validateCouncilDocument(
+      doc({
+        members: [entry("a"), entry("b"), entry("c")],
+        trial: entry("t", { model: "azure/falcon" }),
+        trialFullMember: true,
+      }),
+      "g",
+    );
+    expect(r.members.map((m) => m.name)).toEqual(["a", "b", "c", "t"]);
+    expect(r.trial).toBe(null);
+    expect(r.configWarnings).toEqual([]);
+  });
+  it("launches a promoted trial entry on its own when no regular member launches (#1536)", () => {
+    const r = validateCouncilDocument(
+      doc({
+        members: [entry("off", { enabled: false })],
+        trial: entry("", { model: "azure/falcon" }),
+        trialFullMember: true,
+      }),
+      "g",
+    );
+    expect(r.members).toEqual([entry("falcon", { model: "azure/falcon" })]);
+    expect(r.trial).toBe(null);
+    expect(r.configWarnings).toEqual([]);
+  });
+  it("suffixes -2 when a blank promoted trial name derives a member's slug (#1536)", () => {
+    const r = validateCouncilDocument(
+      doc({
+        members: [entry("hawk")],
+        trial: entry("", { model: "azure/hawk" }),
+        trialFullMember: true,
+      }),
+      "g",
+    );
+    expect(r.members.map((m) => m.name)).toEqual(["hawk", "hawk-2"]);
+    expect(r.trial).toBe(null);
+    expect(r.configWarnings).toEqual([]);
+  });
+  it("drops a typed promoted trial name duplicating a member's slug with member label (#1536)", () => {
+    const r = validateCouncilDocument(
+      doc({
+        members: [entry("hawk")],
+        trial: entry("hawk", { model: "azure/falcon" }),
+        trialFullMember: true,
+      }),
+      "g",
+    );
+    expect(r.members.map((m) => m.name)).toEqual(["hawk"]);
+    expect(r.trial).toBe(null);
+    expect(r.configWarnings).toEqual(['g: member "hawk": duplicates another entry (slug "hawk") — entry dropped']);
+  });
+  it("skips a model-less promoted trial entry with member label (#1536)", () => {
+    const r = validateCouncilDocument(
+      doc({
+        members: [entry("a")],
+        trial: entry("x", { model: null }),
+        trialFullMember: true,
+      }),
+      "g",
+    );
+    expect(r.members.map((m) => m.name)).toEqual(["a"]);
+    expect(r.trial).toBe(null);
+    expect(r.configWarnings).toEqual(['g: member "x": no model — skipped']);
+  });
+  it("does not launch a disabled promoted trial entry and emits no warnings (#1536)", () => {
+    const r = validateCouncilDocument(
+      doc({
+        members: [entry("a")],
+        trial: entry("t", { enabled: false }),
+        trialFullMember: true,
+      }),
+      "g",
+    );
+    expect(r.members.map((m) => m.name)).toEqual(["a"]);
+    expect(r.trial).toBe(null);
+    expect(r.configWarnings).toEqual([]);
+  });
+  it("ignores trialFullMember when trial is null (#1536)", () => {
+    const r = validateCouncilDocument(
+      doc({ members: [entry("a")], trial: null, trialFullMember: true }),
+      "g",
+    );
+    expect(r.members.map((m) => m.name)).toEqual(["a"]);
+    expect(r.trial).toBe(null);
+    expect(r.configWarnings).toEqual([]);
+  });
+  it("still caps legacy doc.members at 3 and appends a promoted trial entry as the 4th (#1536)", () => {
+    const r = validateCouncilDocument(
+      doc({
+        members: [entry("a"), entry("b"), entry("c"), entry("d")],
+        trial: entry("t"),
+        trialFullMember: true,
+      }),
+      "g",
+    );
+    expect(r.members.map((m) => m.name)).toEqual(["a", "b", "c", "t"]);
+    expect(r.trial).toBe(null);
+    expect(r.configWarnings).toEqual(['g: member "d": more than 3 members — skipped']);
+  });
 });
 
 describe("isCouncilDocument", () => {
@@ -190,6 +290,11 @@ describe("isCouncilDocument", () => {
     expect(isCouncilDocument(doc({ trial: null }))).toBe(true);
     expect(isCouncilDocument(doc({ trial: "x" as never }))).toBe(false);
     expect(isCouncilDocument(doc({ trial: { name: "x" } as never }))).toBe(false);
+    expect(isCouncilDocument(doc({ trial: entry("t"), trialFullMember: true }))).toBe(true);
+    expect(isCouncilDocument(doc({ trialFullMember: false }))).toBe(true);
+    expect(isCouncilDocument(doc({ trialFullMember: null as never }))).toBe(false);
+    expect(isCouncilDocument(doc({ trialFullMember: "true" as never }))).toBe(false);
+    expect(isCouncilDocument(doc({ trialFullMember: 1 as never }))).toBe(false);
   });
   it("tolerates extra keys", () => {
     const stored: unknown = { instructions: null, members: [{ ...entry("a"), targets: ["pr"] }], extra: 1 };
@@ -321,6 +426,40 @@ describe("resolveCouncilRoster", () => {
     expect(v.trial).toEqual(entry("hawk", { model: "azure/hawk" }));
     expect(v.effectiveTrial).toEqual({ ...entry("hawk", { model: "azure/hawk" }), sourceScope: "user" });
     expect(v.configWarnings).toEqual([]);
+  });
+  it("places a promoted trial entry in effective (enabled or disabled) with effectiveTrial null (#1536)", () => {
+    const enabledView = resolveCouncilRoster("/p", {
+      global: null,
+      project: doc({
+        members: [entry("a")],
+        trial: entry("", { model: "azure/falcon" }),
+        trialFullMember: true,
+      }),
+    });
+    expect(enabledView.members.map((m) => m.name)).toEqual(["a", "falcon"]);
+    expect(enabledView.trial).toBe(null);
+    expect(enabledView.effectiveTrial).toBe(null);
+    expect(enabledView.effective).toEqual([
+      { ...entry("a"), sourceScope: "project" },
+      { ...entry("falcon", { model: "azure/falcon" }), sourceScope: "project" },
+    ]);
+
+    const disabledView = resolveCouncilRoster(null, {
+      global: doc({
+        members: [entry("g")],
+        trial: entry("t", { enabled: false }),
+        trialFullMember: true,
+      }),
+      project: null,
+    });
+    expect(disabledView.members.map((m) => m.name)).toEqual(["g"]);
+    expect(disabledView.trial).toBe(null);
+    expect(disabledView.effectiveTrial).toBe(null);
+    expect(disabledView.effective).toEqual([
+      { ...entry("g"), sourceScope: "user" },
+      { ...entry("t", { enabled: false }), sourceScope: "user" },
+    ]);
+    expect(disabledView.configWarnings).toEqual([]);
   });
 });
 

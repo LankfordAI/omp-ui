@@ -1991,6 +1991,48 @@ describe("council process state (ADR-0088, issue #1155)", () => {
     expect(spawnedOverlays().at(-1)).toBe(Core.councilOverlayPath(dir));
   });
 
+  it("promotes a trial member into a 4th full council member when trialFullMember is true (#1536)", async () => {
+    const { manager, registry, sessionsRoot } = setup({ mode: "rpc-ui" });
+    registry.setSetting("councilEnabled", true);
+    registry.setProjectCouncilRoster(PROJECT, {
+      ...document("a/one", "b/two", "c/three"),
+      trial: { name: "", model: "t/nova", instructions: null, enabled: true },
+      trialFullMember: true,
+    });
+    const { tabId } = await freshRpc(manager);
+    const dir = lineageOf(registry, sessionsRoot, tabId);
+    expect(snapshotAt(dir)).toMatchObject({
+      members: [
+        { name: "one", model: "a/one", instructions: null },
+        { name: "two", model: "b/two", instructions: null },
+        { name: "three", model: "c/three", instructions: null },
+        { name: "nova", model: "t/nova", instructions: null },
+      ],
+      trial: null,
+    });
+    await expect(manager.getSessionCouncilStatus(tabId)).resolves.toEqual({ status: "available", memberCount: 4 });
+    expect(spawnedOverlays().at(-1)).toBe(Core.councilOverlayPath(dir));
+  });
+
+  it("launches a promoted trial member on its own when no regular member is configured (#1536)", async () => {
+    const { manager, registry, sessionsRoot } = setup({ mode: "rpc-ui" });
+    registry.setSetting("councilEnabled", true);
+    registry.setProjectCouncilRoster(PROJECT, {
+      instructions: null,
+      members: [],
+      trial: { name: "", model: "t/nova", instructions: null, enabled: true },
+      trialFullMember: true,
+    });
+    const { tabId } = await freshRpc(manager);
+    const dir = lineageOf(registry, sessionsRoot, tabId);
+    expect(snapshotAt(dir)).toMatchObject({
+      members: [{ name: "nova", model: "t/nova", instructions: null }],
+      trial: null,
+    });
+    await expect(manager.getSessionCouncilStatus(tabId)).resolves.toEqual({ status: "available", memberCount: 1 });
+    expect(spawnedOverlays().at(-1)).toBe(Core.councilOverlayPath(dir));
+  });
+
   it("reports validation warnings for an empty launch set without marking it unavailable", async () => {
     const { manager, registry, sessionsRoot } = setup({ mode: "rpc-ui" });
     registry.setSetting("councilEnabled", true);
