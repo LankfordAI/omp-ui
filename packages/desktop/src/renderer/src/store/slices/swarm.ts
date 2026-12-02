@@ -11,6 +11,7 @@ import type {
 } from "@omp-ui/core/types";
 import { backend } from "../../backend";
 import type { UiStore } from "../types";
+import { peekTabRuntime, type StoreMachinery } from "./shared";
 import { findRecord } from "./view";
 export interface SwarmTabCache {
   detail: SwarmDetail | null;
@@ -111,15 +112,44 @@ function highestMissingPostSeq(posts: readonly SwarmPost[], headSeq: number): nu
 export const createSwarmSlice = (
   set: Parameters<StateCreator<UiStore, [], [], SwarmSlice>>[0],
   get: Parameters<StateCreator<UiStore, [], [], SwarmSlice>>[1],
+  m: StoreMachinery,
 ): SwarmSlice => ({
   swarmsById: {},
 
   async startSwarm(tabId, task, opts) {
+    // A direct `/swarm` run is the session's first turn as often as not: arm
+    // the title before dispatch so the kickoff user `message_start` fires the
+    // shot (same arm the prompt routes share via `setInitialPrompt`). The
+    // brief (`opts.title`) wins over the raw task; low-signal text defers to a
+    // later prompt exactly as in `armTitle`. A rejected dispatch rolls its own
+    // arm back so a later prompt still gets the shot.
+    const titleSeed = opts?.title?.trim() || task.trim();
+    const prevTab = get().rpc[tabId];
+    const prevHadInitialPrompt = Boolean(prevTab?.initialPrompt);
+    const prevHasRenamed = prevTab?.hasRenamed === true;
+    const prevDeferred = peekTabRuntime(tabId)?.deferredTitle;
+    if (titleSeed !== "") {
+      get().setInitialPrompt(tabId, titleSeed);
+    }
     try {
       const summary = await backend.startSwarm(tabId, task, opts);
       void get().loadSwarm(tabId);
       return summary;
     } catch (err) {
+      if (titleSeed !== "" && !prevHadInitialPrompt && !prevHasRenamed) {
+        const curTab = get().rpc[tabId];
+        if (curTab && !curTab.hasRenamed && curTab.initialPrompt === titleSeed) {
+          m.patchRpc(tabId, { initialPrompt: null });
+        }
+        const curRt = peekTabRuntime(tabId);
+        if (
+          prevDeferred === undefined &&
+          curRt?.deferredTitle !== undefined &&
+          curRt.deferredTitle.words === 0
+        ) {
+          m.patchRuntime(tabId, { deferredTitle: undefined });
+        }
+      }
       get().reportError(err);
       return null;
     }

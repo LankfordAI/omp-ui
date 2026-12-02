@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { SwarmActivityEntry, SwarmPost } from "@omp-ui/core/types";
+import type {
+  SwarmActivityEntry,
+  SwarmPost,
+  SwarmStartOptions,
+  SwarmSummary,
+} from "@omp-ui/core/types";
+import { rpcTabState } from "../../test/fixtures";
 import { h } from "../../test/store-harness";
+import { peekTabRuntime } from "./shared";
 
 function makeActivity(seq: number): SwarmActivityEntry {
   return {
@@ -187,5 +194,138 @@ describe("swarm slice activity backfill and post hole fill", () => {
     await h.useStore.getState().fillSwarmPosts("tab-coord", "sw-1");
     expect(h.mockBackend.listSwarmPosts).toHaveBeenCalledTimes(1);
     expect(h.useStore.getState().swarmsById["sw-1"]?.error).toBe("RPC offline");
+  });
+});
+
+const summaryStub: SwarmSummary = {
+  swarmId: "sw-title",
+  title: "Swarm",
+  projectCwd: "/p",
+  coordinatorTabId: h.TAB,
+  status: "active",
+  revision: 1,
+  postCount: 1,
+  activeCount: 0,
+  waitingCount: 0,
+  pausedCount: 0,
+  retiredCount: 0,
+  pendingApprovalTabIds: [],
+  totalSpendUsd: 0,
+  spendCapUsd: null,
+  createdAtMs: 1_000,
+  closedAtMs: null,
+};
+
+const startSwarmMock = vi.fn<
+  (tabId: string, task: string, opts?: SwarmStartOptions) => Promise<SwarmSummary>
+>(async () => summaryStub);
+
+describe("startSwarm auto-title arming", () => {
+  beforeEach(() => {
+    h.backendState = h.stateWithRecord("sess-1");
+    h.useStore.setState({
+      state: h.backendState,
+      rpc: { [h.TAB]: rpcTabState({ status: "running" }) },
+    });
+    startSwarmMock.mockReset();
+    startSwarmMock.mockResolvedValue(summaryStub);
+    Object.assign(h.mockBackend, { startSwarm: startSwarmMock });
+  });
+
+  const renames = (): Array<{ cmd: Record<string, unknown> }> =>
+    h.sent.filter(
+      (s) =>
+        s.cmd.type === "set_session_name" ||
+        (s.cmd.type === "prompt" && String(s.cmd.message).startsWith("/rename")),
+    );
+
+  it("arms the title before backend.startSwarm resolves and fires at the kickoff user message", async () => {
+    const gate = h.deferred<SwarmSummary>();
+    startSwarmMock.mockImplementation(() => gate.promise);
+
+    const started = h.useStore.getState().startSwarm(h.TAB, "Fix flaky swarm bootstrap tests");
+
+    // The arm lands synchronously, before the dispatch resolves: the swarm
+    // kickoff's user `message_start` must find the latch armed.
+    expect(h.useStore.getState().rpc[h.TAB]!.initialPrompt).toBe(
+      "Fix flaky swarm bootstrap tests",
+    );
+    expect(h.useStore.getState().rpc[h.TAB]!.hasRenamed).toBe(false);
+
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "message_start",
+      message: { role: "user" },
+    });
+    await h.flushMicrotasks();
+    expect(h.mockBackend.claimFirstTitle).toHaveBeenCalledWith(h.TAB);
+    expect(h.mockBackend.setSessionAutoTitled).toHaveBeenCalledWith(h.TAB, true);
+    expect(renames()).toHaveLength(1);
+
+    gate.resolve(summaryStub);
+    await expect(started).resolves.toBe(summaryStub);
+  });
+
+  it("defers a low-signal task to a later prompt instead of arming", async () => {
+    const summary = await h.useStore.getState().startSwarm(h.TAB, "test");
+    expect(summary).toBe(summaryStub);
+    expect(h.useStore.getState().rpc[h.TAB]!.initialPrompt).toBeNull();
+    expect(peekTabRuntime(h.TAB)!.deferredTitle).toEqual({ words: 0 });
+    expect(renames()).toHaveLength(0);
+  });
+
+  it("prefers opts.title over the task as the seed", async () => {
+    await h.useStore.getState().startSwarm(h.TAB, "test", { title: "Refactor billing module" });
+    expect(h.useStore.getState().rpc[h.TAB]!.initialPrompt).toBe("Refactor billing module");
+  });
+
+  it("rolls the armed title back when backend.startSwarm rejects", async () => {
+    startSwarmMock.mockRejectedValue(new Error("swarm spawn failed"));
+    const summary = await h.useStore.getState().startSwarm(h.TAB, "Fix flaky swarm bootstrap tests");
+    expect(summary).toBeNull();
+    expect(h.useStore.getState().rpc[h.TAB]!.initialPrompt).toBeNull();
+    expect(h.useStore.getState().rpc[h.TAB]!.hasRenamed).toBe(false);
+    expect(h.errorMessages().some((m) => m.includes("swarm spawn failed"))).toBe(true);
+    // A later prompt still gets the shot.
+    h.useStore.getState().setInitialPrompt(h.TAB, "Follow-up work");
+    expect(h.useStore.getState().rpc[h.TAB]!.initialPrompt).toBe("Follow-up work");
+  });
+
+  it("rolls the zero-word deferral back when backend.startSwarm rejects on a low-signal task", async () => {
+    startSwarmMock.mockRejectedValue(new Error("swarm spawn failed"));
+    const summary = await h.useStore.getState().startSwarm(h.TAB, "test");
+    expect(summary).toBeNull();
+    expect(peekTabRuntime(h.TAB)!.deferredTitle).toBeUndefined();
+  });
+
+  it("leaves an existing deferral's word count alone on rollback", async () => {
+    // A mid-context deferral belongs to a previous turn: rejecting swarm must
+    // not retire the accumulated words.
+    h.useStore.getState().setInitialPrompt(h.TAB, "hi");
+    peekTabRuntime(h.TAB)!.deferredTitle = { words: 42 };
+    startSwarmMock.mockRejectedValue(new Error("swarm spawn failed"));
+    await h.useStore.getState().startSwarm(h.TAB, "test");
+    expect(peekTabRuntime(h.TAB)!.deferredTitle).toEqual({ words: 42 });
+  });
+
+  it("does not arm when the session record is already titled", async () => {
+    const titled = structuredClone(h.backendState);
+    titled.projects[0]!.sessions[0]!.title = "Billing refactor";
+    h.useStore.setState({ state: titled });
+    const summary = await h.useStore.getState().startSwarm(
+      h.TAB,
+      "Add invoice export to the billing module",
+    );
+    expect(summary).toBe(summaryStub);
+    expect(h.useStore.getState().rpc[h.TAB]!.initialPrompt).toBeNull();
+    expect(renames()).toHaveLength(0);
+  });
+
+  it("keeps a pre-existing arm untouched when backend.startSwarm rejects", async () => {
+    h.useStore.getState().setInitialPrompt(h.TAB, "Original worktree task");
+    startSwarmMock.mockRejectedValue(new Error("swarm spawn failed"));
+    // Same seed would trip the equality guard on purpose only if the arm came
+    // from this call; a foreign seed proves the rollback never clears it.
+    await h.useStore.getState().startSwarm(h.TAB, "Different swarm task");
+    expect(h.useStore.getState().rpc[h.TAB]!.initialPrompt).toBe("Original worktree task");
   });
 });

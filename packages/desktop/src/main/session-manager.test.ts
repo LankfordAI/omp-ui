@@ -11811,4 +11811,117 @@ describe("swarm worker spawn & resume hardening (#1499, #1500)", { timeout: 30_0
     expect(resumeArms).toContainEqual(Core.planMessage(false, "html"));
     expect(resumeArms).not.toContainEqual(Core.planMessage(true, "html"));
   });
+
+  type TitleCmd = { type: string; id?: string; name?: string; message?: string };
+  const spawnTitleSetup = async (
+    manager: SessionManager,
+    project: string,
+    handle: string,
+    briefId: string,
+  ) => {
+    const { tabId } = await manager.spawnSwarmWorker({
+      request: {
+        origin: "new",
+        mode: "rpc-ui",
+        projectCwd: project,
+        advisor: false,
+        cols: 120,
+        rows: 36,
+        worktree: null,
+        swarm: {
+          swarmId: "sw-test",
+          memberId: `m-${handle}`,
+          role: "worker",
+          handle,
+          group: null,
+          coordinatorTabId: TAB,
+          initialBrief: "Do the slice",
+        },
+      },
+      initialCommands: [{ id: briefId, type: "prompt", message: "Here is your brief" }],
+      model: null,
+      thinkingLevel: null,
+      approvalMode: null,
+    });
+    return tabId;
+  };
+
+  it("arms the seeded worker title before the brief while unmaterialized", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    const project = await gitProject(base);
+    registry.addProject(project);
+
+    const tabId = await spawnTitleSetup(manager, project, "core-worker", "omp-ui-swarm-brief-m-core-worker");
+
+    const rec = registry.sessions.find((s) => s.tabId === tabId)!;
+    expect(rec.sessionId).toBeNull();
+    expect(rec.cachedTitle).toBe("@core-worker (worker)");
+
+    const commands = (RpcClientMock.mock.calls.at(-1)?.[0].initialCommands ?? []) as TitleCmd[];
+    const titleIndex = commands.findIndex(
+      (c) => c.type === "set_session_name" && c.id?.startsWith("omp-ui-initial-swarm-title-"),
+    );
+    const briefIndex = commands.findIndex((c) => c.type === "prompt" && c.id === "omp-ui-swarm-brief-m-core-worker");
+    expect(titleIndex).toBeGreaterThanOrEqual(0);
+    expect(commands[titleIndex]).toMatchObject({ type: "set_session_name", name: "@core-worker (worker)" });
+    expect(briefIndex).toBeGreaterThanOrEqual(0);
+    // The title must land before the brief's first turn starts.
+    expect(titleIndex).toBeLessThan(briefIndex);
+  });
+
+  it("re-arms while still unmaterialized on resume, then never once materialized", async () => {
+    const { manager, registry, sessionsRoot } = setup({ mode: "rpc-ui" });
+    const project = await gitProject(base);
+    registry.addProject(project);
+
+    const tabId = await spawnTitleSetup(manager, project, "core-worker", "omp-ui-swarm-brief-m-core-worker");
+
+    // A dormant park with no materialized session id keeps re-arming the title.
+    const rpc = rpcInstances.at(-1)!;
+    rpc.kill.mockImplementation(() => rpc.exit(0));
+    await manager.settleSession(tabId, { reclaimWorktree: false });
+    await manager.resumeForSwarm(tabId, [{ id: "wake-1", type: "prompt", message: "Wake up" }]);
+    let commands = (RpcClientMock.mock.calls.at(-1)?.[0].initialCommands ?? []) as TitleCmd[];
+    expect(
+      commands.some((c) => c.type === "set_session_name" && c.id?.startsWith("omp-ui-initial-swarm-title-")),
+    ).toBe(true);
+
+    // omp materialized the worker: the .jsonl header owns the title now, so a
+    // user rename must win over any stale cachedTitle.
+    const rec = registry.sessions.find((s) => s.tabId === tabId)!;
+    const lineageDir = path.join(sessionsRoot, rec.lineageDir);
+    fs.mkdirSync(lineageDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(lineageDir, "2026-08-13T00-00-00-000Z_worker-sid.jsonl"),
+      `${JSON.stringify({ type: "session", id: "worker-sid", cwd: rec.projectCwd })}\n`,
+    );
+    rpcInstances.at(-1)!.kill.mockImplementation(() => rpcInstances.at(-1)!.exit(0));
+    await manager.settleSession(tabId, { reclaimWorktree: false });
+    registry.updateSession(tabId, { sessionId: "worker-sid" });
+
+    await manager.resumeForSwarm(tabId, [{ id: "wake-2", type: "prompt", message: "Wake again" }]);
+    commands = (RpcClientMock.mock.calls.at(-1)?.[0].initialCommands ?? []) as TitleCmd[];
+    expect(commands.some((c) => c.type === "set_session_name")).toBe(false);
+  });
+
+  it("never arms a swarm title for the coordinator role", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    const project = await gitProject(base);
+    registry.addProject(project);
+
+    const tabId = await spawnTitleSetup(manager, project, "coord-worker", "omp-ui-swarm-brief-m-coord-worker");
+    // Park while still unmaterialized, then resume as a coordinator record.
+    const rpc = rpcInstances.at(-1)!;
+    rpc.kill.mockImplementation(() => rpc.exit(0));
+    await manager.settleSession(tabId, { reclaimWorktree: false });
+    const rec = registry.sessions.find((s) => s.tabId === tabId)!;
+    expect(rec.sessionId).toBeNull();
+    registry.updateSession(tabId, { swarm: { ...rec.swarm!, role: "coordinator" } });
+
+    await manager.resumeForSwarm(tabId, [{ id: "wake-1", type: "prompt", message: "Wake up" }]);
+    const commands = (RpcClientMock.mock.calls.at(-1)?.[0].initialCommands ?? []) as TitleCmd[];
+    expect(
+      commands.some((c) => c.type === "set_session_name" && c.id?.startsWith("omp-ui-initial-swarm-title-")),
+    ).toBe(false);
+  });
 });
