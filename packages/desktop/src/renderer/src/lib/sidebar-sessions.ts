@@ -1,4 +1,4 @@
-import type { BackendState, SessionSummary } from "@omp-ui/core/types";
+import type { BackendState, SessionSummary, SwarmSummary } from "@omp-ui/core/types";
 import type { UnreadMark } from "../store/slices/unread";
 import { projectFaceFor, projectIconUrl, type ProjectFace } from "./repository-members";
 import { NO_HANDOFF, resolveSessionHandoffs, type SessionHandoff } from "./session-handoffs";
@@ -93,9 +93,13 @@ export function sidebarListsSignature(
     for (const s of group.sessions) visit(s);
   }
   for (const s of state.chats) visit(s);
+  // Swarm status flips move the coordinator's attention placement without any
+  // per-session summary changing (ADR-0103), so the summaries ride the signature.
+  for (const sw of state.swarms) parts.push(`sw\u0000${sw.swarmId}\u0000${sw.status}`);
   for (const instance of state.remoteInstances) {
     parts.push(`i\u0000${instance.id}\u0000${instance.nickname ?? ""}\u0000${instance.status}`);
     if (instance.status === "self") continue;
+    for (const sw of instance.swarms ?? []) parts.push(`sw\u0000${instance.id}\u0000${sw.swarmId}\u0000${sw.status}`);
     for (const group of instance.projects) {
       const p = group.project;
       parts.push(
@@ -125,6 +129,29 @@ export function isRoutineRun(s: SessionSummary): boolean {
  */
 export function isSwarmWorker(s: SessionSummary): boolean {
   return s.swarm != null && s.swarm.role !== "coordinator";
+}
+
+/** The swarm summary for `swarmId`, local first, then joined remote hosts. */
+export function findSwarmSummary(
+  state: BackendState | null,
+  swarmId: string,
+): SwarmSummary | undefined {
+  if (state === null) return undefined;
+  const local = state.swarms.find((sw) => sw.swarmId === swarmId);
+  if (local !== undefined) return local;
+  for (const inst of state.remoteInstances) {
+    const remote = inst.swarms?.find((sw) => sw.swarmId === swarmId);
+    if (remote !== undefined) return remote;
+  }
+  return undefined;
+}
+
+/** Whether the session belongs to a swarm that has not closed (ADR-0103):
+ *  its coordinator carries unread-worthy attention while the swarm lives. */
+export function isActiveSwarmSession(state: BackendState | null, s: SessionSummary): boolean {
+  if (s.swarm == null) return false;
+  const sw = findSwarmSummary(state, s.swarm.swarmId);
+  return sw !== undefined && sw.status !== "closed";
 }
 
 /**
@@ -276,7 +303,12 @@ export function buildSidebarLists(
     // #1026): the caller passes the local tabs whose async-jobs snapshot has a
     // running job.
     const needsUser = s.pendingPlan !== null || s.awaitingHumanAnswer === true;
-    const workInFlight = s.live === "live" && (s.turnRunning === true || backgroundWorkTabIds.has(s.tabId));
+    // An active swarm works while its members run even with no turn of the
+    // coordinator itself in flight (ADR-0103): the host's ephemeral
+    // `swarmWorking` level counts exactly like a running turn here.
+    const workInFlight =
+      s.live === "live" &&
+      (s.turnRunning === true || s.swarmWorking === true || backgroundWorkTabIds.has(s.tabId));
     if (workInFlight && !needsUser) working.push(entry);
     else active.push(entry);
   }
@@ -348,11 +380,21 @@ export function buildAttentionEntries(
       });
       return;
     }
+    // An active swarm coordinator waiting on the user surfaces without an
+    // unread mark (ADR-0103): swarm work has no unseen assistant reply of the
+    // coordinator's own to stamp, but the wait still needs a person.
+    const swarmAwaiting =
+      session.live === "live" &&
+      isActiveSwarmSession(state, session) &&
+      derive(session) === "awaiting-answer";
     // A host-persisted timed-snooze reminder surfaces even while dormant (#1323).
     const reminderDue = !isSessionSettled(session) && typeof session.reminderAtMs === "number";
     const unreadMark = instanceId === null ? unread[session.tabId] : undefined;
     const mark =
       unreadMark ??
+      (swarmAwaiting
+        ? { atMs: Number.isFinite(openOrderOf(session)) ? openOrderOf(session) : 0, snippet: null }
+        : undefined) ??
       (reminderDue
         ? { atMs: session.reminderAtMs as number, snippet: null }
         : undefined);
@@ -400,7 +442,11 @@ export function buildAttentionEntries(
             !isSessionSettled(session) &&
             session.snoozed !== true &&
             typeof session.reminderAtMs === "number";
-          if (!reminderDue) continue;
+          // An active joined-remote swarm coordinator waiting on the user
+          // joins `visit` too (ADR-0103); its awaiting-answer check is inside.
+          const swarmAwaiting =
+            session.live === "live" && isActiveSwarmSession(state, session);
+          if (!reminderDue && !swarmAwaiting) continue;
         }
         visit(
           session,

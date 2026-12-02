@@ -74,7 +74,7 @@ import {
   parseSessionStats,
 } from "../../lib/rpc-types";
 import { reduceSubagentFrame, SUBAGENT_BUFFER_CAP, subagentKey } from "../../lib/subagent-events";
-import { isRoutineRun } from "../../lib/sidebar-sessions";
+import { isActiveSwarmSession, isRoutineRun, isSwarmWorker } from "../../lib/sidebar-sessions";
 import {
   markerItem,
   noticeItem,
@@ -621,7 +621,16 @@ export function createFrameReductionSlice(
         unreadRaisePredicate(tabId, get().activeTabId)
       ) {
         const record = findRecord(get().state, tabId);
-        if (record === undefined || !isRoutineRun(record)) {
+        // Routine runs and swarm sessions raise no routine-reply marks
+        // (ADR-0100, ADR-0103): a coordinator's intermediate replies land
+        // constantly while members work; only the swarm slice's transition
+        // marks (completed/paused/quota-pause) are worth the stack.
+        if (
+          record === undefined ||
+          (!isRoutineRun(record) &&
+            !isSwarmWorker(record) &&
+            !isActiveSwarmSession(get().state, record))
+        ) {
           const content = "content" in message ? message.content : undefined;
           get().markUnread(tabId, firstAssistantText(content));
         }
