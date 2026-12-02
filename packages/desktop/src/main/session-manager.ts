@@ -2156,6 +2156,21 @@ export class SessionManager {
         });
       }
     }
+    // Swarm workers seed cachedTitle at spawn, but omp writes a title to the
+    // .jsonl header only on set_session_name; without it, the first disk
+    // hydrate overwrites cachedTitle back to null. Sent only while
+    // unmaterialized so once materialized the header owns the title and any
+    // user rename wins (same rule as Ask chats and Fleet dispatches).
+    if (record.swarm != null && record.swarm.role !== "coordinator" && record.sessionId === null) {
+      const workerTitle = record.cachedTitle?.trim();
+      if (workerTitle) {
+        initialCommands.push({
+          type: "set_session_name",
+          id: `omp-ui-initial-swarm-title-${randomUUID()}`,
+          name: workerTitle,
+        });
+      }
+    }
     // The #824 restart carryover (#896, ADR-0060): one hidden message queued
     // for the first turn, after the Ask pin and before any fleet prompt that
     // starts a turn. Delivered once; never re-sent on compaction or /new.
