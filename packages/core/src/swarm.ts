@@ -141,6 +141,7 @@ export interface SwarmMeta {
   schemaVersion: 1;
   swarmId: string;
   title: string;
+  titleLocked?: boolean;
   projectCwd: string;
   baseCwd?: string;
   coordinatorTabId: string;
@@ -601,15 +602,28 @@ export function checkSwarmSpendCap(meta: SwarmMeta): { ok: true } | { ok: false;
   return { ok: true };
 }
 
+export const SWARM_TITLE_MAX_CODEPOINTS = 80;
+
+export function sanitizeSwarmTitle(raw: string): string | null {
+  const clean = raw.replace(/[\r\n\t\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
+  if (clean.length === 0) return null;
+  const chars = [...clean];
+  if (chars.length <= SWARM_TITLE_MAX_CODEPOINTS) return clean;
+  return `${chars.slice(0, SWARM_TITLE_MAX_CODEPOINTS - 1).join("").trimEnd()}…`;
+}
+
 export function deriveSwarmTitle(task: string): string {
   const firstLine =
     task
       .split(/\r?\n/)
       .map((l) => l.trim())
-      .find((l) => l.length > 0) ?? "Swarm";
-  const chars = [...firstLine];
-  if (chars.length <= 80) return firstLine;
-  return `${chars.slice(0, 79).join("").trimEnd()}…`;
+      .find((l) => l.length > 0) ?? "";
+  return sanitizeSwarmTitle(firstLine) ?? "Swarm";
+}
+
+export function formatSafeSwarmTitle(title: string): string {
+  const safe = sanitizeSwarmTitle(title) ?? "Swarm";
+  return keywordsIn(safe).size > 0 ? inertInline(safe) : `"${safe}"`;
 }
 
 export function deriveSwarmSummary(
@@ -905,11 +919,13 @@ export function parseSwarmMeta(raw: unknown): SwarmMeta | null {
       : typeof raw.closeReason === "string" && Object.hasOwn(VALID_CLOSE_REASONS, raw.closeReason)
         ? (raw.closeReason as SwarmCloseReason)
         : undefined;
+  const titleLocked = raw.titleLocked === true ? true : undefined;
 
   return {
     schemaVersion: 1,
     swarmId: raw.swarmId,
     title: raw.title,
+    ...(titleLocked !== undefined ? { titleLocked } : {}),
     projectCwd: raw.projectCwd,
     ...(baseCwd !== undefined ? { baseCwd } : {}),
     coordinatorTabId: raw.coordinatorTabId,
@@ -971,7 +987,7 @@ export function formatSwarmRosterSummary(meta: SwarmMeta): string {
   const maxPosts = SWARM_LIMITS.maxPostsPerSwarm + (meta.extraPostHeadroom ?? 0);
   const maxWakes = SWARM_LIMITS.maxWakesPerSwarm + (meta.extraWakeHeadroom ?? 0);
   return [
-    `Swarm "${meta.title}" (${meta.swarmId}) — status: ${meta.status}, posts: ${meta.postCount}/${maxPosts}, wakes: ${meta.totalWakes}/${maxWakes}, spend: ${spendPart}`,
+    `Swarm ${formatSafeSwarmTitle(meta.title)} (${meta.swarmId}) — status: ${meta.status}, posts: ${meta.postCount}/${maxPosts}, wakes: ${meta.totalWakes}/${maxWakes}, spend: ${spendPart}`,
     ...lines,
   ].join("\n");
 }
@@ -981,7 +997,7 @@ export function formatSwarmWakeDigest(
   member: SwarmMember,
   posts: readonly SwarmPost[],
 ): string {
-  const header = `[Swarm "${meta.title}" board updates for @${member.handle}]`;
+  const header = `[Swarm ${formatSafeSwarmTitle(meta.title)} board updates for @${member.handle}]`;
   const formatted = posts.map((p) => {
     const targets = p.to.length > 0 ? p.to.map((t) => (t.startsWith("@") ? t : `@${t}`)).join(", ") : "@all";
     return `#${p.seq} [${p.kind}] @${p.fromHandle} -> ${targets}:\n${p.body}`;
@@ -1037,7 +1053,7 @@ export function formatSwarmCoordinatorKickoff(
           `Configured role default models: ${configuredRoles.join(", ")}. Omit \`model\` in \`add_member\` to use the configured role default.`,
         ]
       : [];
-  const safeTitle = keywordsIn(title).size > 0 ? inertInline(title) : `"${title}"`;
+  const safeTitle = formatSafeSwarmTitle(title);
   const contextSection =
     typeof kickoffContext === "string" && kickoffContext.trim().length > 0
       ? ["", "Approved implementation brief:", kickoffContext]
@@ -1046,17 +1062,18 @@ export function formatSwarmCoordinatorKickoff(
     `[omp-ui swarm mode activated — ${safeTitle} (${swarmId})]`,
     "",
     "You are now the @coordinator of an omp-ui swarm. You have three swarm host tools:",
-    "- `omp-ui_swarm`: add_member, set_model, remove_member, status, close",
+    "- `omp-ui_swarm`: add_member, set_model, remove_member, status, models, title, close",
     "- `omp-ui_swarm_post`: post updates or requests to @handle, @group:<name>, or @all",
     "- `omp-ui_swarm_read`: read board history and roster state",
     "",
     "Coordinator playbook:",
-    "1. Decompose the task into clear, non-overlapping ownership boundaries before adding workers. Keep implementation work in swarm workers rather than bypassing the swarm with `task` subagents.",
-    '2. Add named workers (`role: "worker"`, isolated git worktree by default) for implementation slices, and add a verifier (`role: "verifier"`, shared checkout by default) to independently inspect diffs and run checks.',
-    "3. Keep all cross-agent coordination on the board via `omp-ui_swarm_post`. Idle members stay parked at zero token cost and wake automatically when mentioned.",
-    '4. End your turn after spawning workers so board mentions wake you automatically; do not keep open `todo` items that block yielding and do not write `bash`/`sleep` polling loops. If you need to wait inside a turn, call `omp-ui_swarm` with `action: "status"` and `waitMs: 30000` (it returns early on any board post or member state change).',
-    "5. Respect the swarm limits (max 8 members, 120 posts, 80 wakes, and any spend cap). Avoid broadcast `@all` churn; mention only the members who must act.",
-    '6. Never auto-merge or discard unlanded worker worktrees blindly — inspect commits/diffs first, and when done call `omp-ui_swarm` with `action: "close"` and a concise summary for the user.',
+    "1. Delegate execution; keep coordinator turns short: Decompose into clear, non-overlapping ownership boundaries. Delegate implementation edits, builds, and heavy test runs to swarm workers rather than doing them inline or bypassing the swarm with `task` subagents. Keep your own turns short (judge, route, yield); reserve coordinator local commands for read-only diff/commit inspection and worktree landing.",
+    '2. Briefs are cold starts: Fresh workers have zero pre-swarm conversation history and cannot see `kickoffContext` or your session\'s `local://` artifacts. Every `brief` must state exact file/module ownership, non-goals, "done" criteria, and active peer handles. Spawn parallel independent slices by emitting multiple `add_member` calls in one turn sharing a `group`.',
+    '3. Peer-to-peer handoffs (doorbell, not CC): Add named workers (`role: "worker"`, isolated git worktree by default) and, when verifying, spawn `@verifier` (`role: "verifier"`, shared checkout by default) before or alongside workers so peer mentions resolve. Instruct workers to hand off directly to the verifier (including worktree branch, commit, and path) and verifiers to route fix requests directly back to the worker; mention `@coordinator` only on final delivery or blockers.',
+    "4. Board hygiene: Keep cross-agent coordination on the board via `omp-ui_swarm_post`. Cite earlier posts by sequence number (e.g. `#4`) instead of copy-pasting summaries. Use a leading `[done]` prefix on final completion posts as a readability convention (not host-parsed state).",
+    '5. Yield and long-poll: End your turn after spawning workers so board mentions wake you automatically; do not keep open `todo` items that block yielding and do not write `bash`/`sleep` polling loops. If you need to wait inside a turn, call `omp-ui_swarm` with `action: "status"` and `waitMs: 30000` (it returns early on any board post or member state change).',
+    '6. Caps and quota recovery: Respect swarm limits (max 8 members, 120 posts, 80 wakes, and any spend cap) and avoid broadcast `@all` churn. If a member pauses on a usage limit, call `omp-ui_swarm` with `action: "models"` (or use the alert\'s suggested fallbacks), swap with `set_model`, and re-mention that member on the board — `set_model` returns it to `waiting` without replaying withheld work.',
+    '7. Inspect before landing: Never auto-merge or discard unlanded worker worktrees blindly — inspect commits/diffs first, and when done call `omp-ui_swarm` with `action: "close"` and a concise summary for the user.',
     ...roleDefaultsSection,
     "",
     "User task (posted as board #1):",
@@ -1074,16 +1091,355 @@ export function formatSwarmMemberBriefPrompt(
     member.workspace === "worktree"
       ? `You are working in an isolated git worktree on branch \`${member.worktreeBranch ?? "unknown"}\`${member.worktreePath ? ` at \`${member.worktreePath}\`` : ""}. Commit your work cleanly on this branch when ready.`
       : `You are running on the shared project checkout at \`${meta.baseCwd ?? meta.projectCwd}\`.${member.role === "verifier" ? " Treat it as read-only verification unless explicitly instructed otherwise." : ""}`;
+  const handoffNote =
+    member.workspace === "worktree"
+      ? "Treat `@handle` mentions as a wakeup doorbell, not a CC: mention only the peer who must act next (when handing off to a verifier, include your worktree branch, commit SHA, and worktree path). Mention `@coordinator` on final delivery or blockers."
+      : "Treat `@handle` mentions as a wakeup doorbell, not a CC: mention only the peer who must act next, and mention `@coordinator` on final delivery or blockers.";
   return [
-    `[omp-ui swarm member — @${member.handle} (${member.role}) in "${meta.title}"]`,
+    `[omp-ui swarm member — @${member.handle} (${member.role}) in ${formatSafeSwarmTitle(meta.title)}]`,
     "",
     wsNote,
-    "Coordinate with @coordinator and other members using `omp-ui_swarm_post` and `omp-ui_swarm_read`.",
-    "Only mention handles that need to wake up. Post a concise update mentioning @coordinator (or @verifier) when your slice is ready or if you hit a blocker.",
+    "Coordinate on the board using `omp-ui_swarm_post` and `omp-ui_swarm_read`. Board `#1` holds the original user task (call `omp-ui_swarm_read(sinceSeq: 0)` if you need broader context).",
+    "Cite earlier posts by `#seq` instead of repeating summaries, and prefix final completion posts with `[done]`.",
+    handoffNote,
     "",
     `Your brief (board #${member.briefPostSeq ?? 1}):`,
     "```text",
     brief,
     "```",
   ].join("\n");
+}
+
+export const SWARM_MODELS_DEFAULT_LIMIT = 25;
+export const SWARM_MODELS_MAX_LIMIT = 40;
+export const SWARM_PAUSE_FALLBACK_LIMIT = 5;
+
+export type SwarmModelCandidateSource = "roster" | "role-default" | "favorite" | "catalog";
+
+export interface SwarmModelCandidate {
+  selector: string; // exact provider/id (never :level)
+  provider: string;
+  efforts: string[];
+  sources: SwarmModelCandidateSource[];
+  healthyHandles: string[];
+}
+
+export interface SwarmModelsReport {
+  discovered: boolean;
+  error: string | null;
+  roleDefaults: Partial<Record<SwarmRole, string>>;
+  rosterModels: Array<{ selector: string; handles: string[]; paused: boolean }>;
+  candidates: SwarmModelCandidate[];
+  unreachableProviders: string[];
+  totalCatalogMatches: number;
+  truncated: boolean;
+}
+
+export function modelSelectorProvider(selector: string | null | undefined): string | null {
+  if (typeof selector !== "string") return null;
+  const trimmed = selector.trim();
+  const slash = trimmed.indexOf("/");
+  if (slash <= 0) return null;
+  return trimmed.slice(0, slash).toLowerCase();
+}
+
+export function collectSyncPauseFallbacks(input: {
+  members: readonly SwarmMember[];
+  roleModels?: Partial<Record<SwarmRole, ResolvedSwarmRoleModel | null>>;
+  favorites?: readonly string[];
+  pausedMember: SwarmMember;
+  limit?: number;
+}): string[] {
+  const cap = Math.max(0, Math.floor(input.limit ?? SWARM_PAUSE_FALLBACK_LIMIT));
+  if (cap === 0) return [];
+
+  const pausedProvider = modelSelectorProvider(input.pausedMember.model);
+  const pausedModels = new Set<string>();
+  for (const m of input.members) {
+    if (m.state === "paused" && typeof m.model === "string") {
+      const trimmed = m.model.trim();
+      if (trimmed.length > 0) pausedModels.add(trimmed);
+    }
+  }
+  if (typeof input.pausedMember.model === "string") {
+    const trimmed = input.pausedMember.model.trim();
+    if (trimmed.length > 0) pausedModels.add(trimmed);
+  }
+
+  const seen = new Set<string>();
+  const results: string[] = [];
+
+  const tryAdd = (raw: string | null | undefined): void => {
+    if (results.length >= cap || typeof raw !== "string") return;
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) return;
+    const slash = trimmed.indexOf("/");
+    if (slash <= 0 || slash >= trimmed.length - 1) return;
+    const provider = trimmed.slice(0, slash).toLowerCase();
+    if (pausedProvider !== null && provider === pausedProvider) return;
+    if (pausedModels.has(trimmed)) return;
+    if (seen.has(trimmed)) return;
+    seen.add(trimmed);
+    results.push(trimmed);
+  };
+
+  // 1. Healthy roster members
+  for (const m of input.members) {
+    if (m.state === "active" || m.state === "waiting" || m.state === "booting") {
+      tryAdd(m.model);
+    }
+  }
+
+  // 2. Role defaults (worker, verifier, coordinator)
+  for (const role of ["worker", "verifier", "coordinator"] as const) {
+    tryAdd(input.roleModels?.[role]?.model);
+  }
+
+  // 3. Favorites (strip trailing :level while preserving colon tags like :exacto / :free)
+  for (const fav of input.favorites ?? []) {
+    if (results.length >= cap) break;
+    const parsed = parseModelRole(fav);
+    if (parsed) tryAdd(parsed.model);
+  }
+
+  return results;
+}
+
+export function buildSwarmModelsReport(input: {
+  catalog: ModelCatalogSnapshot;
+  favorites: readonly string[];
+  roleModels?: Partial<Record<SwarmRole, ResolvedSwarmRoleModel | null>>;
+  members: readonly SwarmMember[];
+  providerFilter?: string | null;
+  excludeProvider?: string | null;
+  query?: string | null;
+  limit?: number;
+  reachableProviders?: ReadonlyMap<string, boolean>;
+}): SwarmModelsReport {
+  const roleDefaults: Partial<Record<SwarmRole, string>> = {};
+  const roleDefaultModelSet = new Set<string>();
+  for (const role of SWARM_ROLES) {
+    const resolved = input.roleModels?.[role];
+    if (resolved) {
+      roleDefaults[role] = resolved.selector;
+      roleDefaultModelSet.add(resolved.model);
+    }
+  }
+
+  const rosterMap = new Map<string, { selector: string; handles: string[]; paused: boolean }>();
+  const healthyHandlesByModel = new Map<string, string[]>();
+  for (const m of input.members) {
+    if (m.state === "retired") continue;
+    const model = typeof m.model === "string" ? m.model.trim() : "";
+    if (model.length === 0) continue;
+    let entry = rosterMap.get(model);
+    if (!entry) {
+      entry = { selector: model, handles: [], paused: false };
+      rosterMap.set(model, entry);
+    }
+    entry.handles.push(m.handle);
+    if (m.state === "paused") {
+      entry.paused = true;
+    } else if (m.state === "active" || m.state === "waiting" || m.state === "booting") {
+      const list = healthyHandlesByModel.get(model);
+      if (list) list.push(m.handle);
+      else healthyHandlesByModel.set(model, [m.handle]);
+    }
+  }
+  const rosterModels = [...rosterMap.values()];
+
+  const unreachableProviders: string[] = [];
+  const unreachableProviderSet = new Set<string>();
+  if (input.reachableProviders) {
+    for (const [provider, reachable] of input.reachableProviders.entries()) {
+      if (reachable === false) {
+        const lower = provider.toLowerCase();
+        if (!unreachableProviderSet.has(lower)) {
+          unreachableProviderSet.add(lower);
+          unreachableProviders.push(provider);
+        }
+      }
+    }
+  }
+
+  if (!input.catalog.discovered) {
+    return {
+      discovered: false,
+      error: input.catalog.error,
+      roleDefaults,
+      rosterModels,
+      candidates: [],
+      unreachableProviders,
+      totalCatalogMatches: 0,
+      truncated: false,
+    };
+  }
+
+  const catalogSelectorSet = new Set<string>();
+  for (const row of input.catalog.models) {
+    catalogSelectorSet.add(`${row.provider}/${row.id}`);
+  }
+
+  const favoriteRank = new Map<string, number>();
+  for (let i = 0; i < input.favorites.length; i++) {
+    const raw = input.favorites[i].trim();
+    if (raw.length === 0) continue;
+    if (catalogSelectorSet.has(raw)) {
+      if (!favoriteRank.has(raw)) favoriteRank.set(raw, i);
+    } else {
+      const parsed = parseModelRole(raw);
+      if (parsed && catalogSelectorSet.has(parsed.model) && !favoriteRank.has(parsed.model)) {
+        favoriteRank.set(parsed.model, i);
+      }
+    }
+  }
+
+  const providerFilter =
+    typeof input.providerFilter === "string" && input.providerFilter.trim().length > 0
+      ? input.providerFilter.trim().toLowerCase()
+      : null;
+  const excludeProvider =
+    typeof input.excludeProvider === "string" && input.excludeProvider.trim().length > 0
+      ? input.excludeProvider.trim().toLowerCase()
+      : null;
+  const query =
+    typeof input.query === "string" && input.query.trim().length > 0
+      ? input.query.trim().toLowerCase()
+      : null;
+
+  const seenSelectors = new Set<string>();
+  const ranked: Array<{
+    candidate: SwarmModelCandidate;
+    tier: number;
+    favOrder: number;
+    catalogOrder: number;
+  }> = [];
+
+  for (let idx = 0; idx < input.catalog.models.length; idx++) {
+    const row = input.catalog.models[idx];
+    const providerLower = row.provider.toLowerCase();
+    if (unreachableProviderSet.has(providerLower)) continue;
+    if (excludeProvider !== null && providerLower === excludeProvider) continue;
+    if (providerFilter !== null && providerLower !== providerFilter) continue;
+
+    const selector = `${row.provider}/${row.id}`;
+    if (query !== null) {
+      const matchesSelector = selector.toLowerCase().includes(query);
+      const matchesName = typeof row.name === "string" && row.name.toLowerCase().includes(query);
+      if (!matchesSelector && !matchesName) continue;
+    }
+
+    if (seenSelectors.has(selector)) continue;
+    seenSelectors.add(selector);
+
+    const healthyHandles = healthyHandlesByModel.get(selector) ?? [];
+    const isRoleDefault = roleDefaultModelSet.has(selector);
+    const favOrder = favoriteRank.get(selector);
+    const isFavorite = favOrder !== undefined;
+
+    const sources: SwarmModelCandidateSource[] = [];
+    if (healthyHandles.length > 0) sources.push("roster");
+    if (isRoleDefault) sources.push("role-default");
+    if (isFavorite) sources.push("favorite");
+    if (sources.length === 0) sources.push("catalog");
+
+    const tier = healthyHandles.length > 0 ? 0 : isRoleDefault ? 1 : isFavorite ? 2 : 3;
+
+    ranked.push({
+      candidate: {
+        selector,
+        provider: row.provider,
+        efforts: [...(row.thinking?.efforts ?? [])],
+        sources,
+        healthyHandles: [...healthyHandles],
+      },
+      tier,
+      favOrder: favOrder ?? Number.MAX_SAFE_INTEGER,
+      catalogOrder: idx,
+    });
+  }
+
+  ranked.sort((a, b) => {
+    if (a.tier !== b.tier) return a.tier - b.tier;
+    if (a.tier === 2 && a.favOrder !== b.favOrder) return a.favOrder - b.favOrder;
+    return a.catalogOrder - b.catalogOrder;
+  });
+
+  const limit = Math.max(
+    1,
+    Math.min(SWARM_MODELS_MAX_LIMIT, Math.floor(input.limit ?? SWARM_MODELS_DEFAULT_LIMIT)),
+  );
+  const totalCatalogMatches = ranked.length;
+  const truncated = totalCatalogMatches > limit;
+  const candidates = ranked.slice(0, limit).map((r) => r.candidate);
+
+  return {
+    discovered: true,
+    error: input.catalog.error,
+    roleDefaults,
+    rosterModels,
+    candidates,
+    unreachableProviders,
+    totalCatalogMatches,
+    truncated,
+  };
+}
+
+export function formatSwarmModelsReport(report: SwarmModelsReport): string {
+  const lines: string[] = [];
+  const disclaimer =
+    "Note: catalog presence and local-endpoint reachability do not verify credentials or remaining quota. After `set_model` clears a pause into `waiting`, post a mention on the board to resume withheld work.";
+
+  if (!report.discovered) {
+    lines.push(`Model catalog unavailable (${report.error ?? "unknown error"}).`);
+    const healthyRoster = report.rosterModels.filter((r) => !r.paused);
+    if (healthyRoster.length > 0) {
+      lines.push("Healthy roster models:");
+      for (const r of healthyRoster) {
+        lines.push(`- ${r.selector} (${r.handles.map((h) => `@${h}`).join(", ")})`);
+      }
+    }
+    const roleEntries = SWARM_ROLES.flatMap((role) =>
+      report.roleDefaults[role] ? [`${role}=${report.roleDefaults[role]}`] : [],
+    );
+    if (roleEntries.length > 0) {
+      lines.push(`Role defaults: ${roleEntries.join(", ")}`);
+    }
+    lines.push(disclaimer);
+    return lines.join("\n");
+  }
+
+  if (report.candidates.length === 0) {
+    lines.push("No matching models found.");
+    if (report.unreachableProviders.length > 0) {
+      lines.push(`Unreachable providers excluded: ${report.unreachableProviders.join(", ")}`);
+    }
+    lines.push(disclaimer);
+    return lines.join("\n");
+  }
+
+  for (const c of report.candidates) {
+    const effortsPart = c.efforts.length > 0 ? ` [thinking: ${c.efforts.join(", ")}]` : "";
+    const sourceTags: string[] = [];
+    for (const src of c.sources) {
+      if (src === "roster") {
+        sourceTags.push(`roster: ${c.healthyHandles.map((h) => `@${h}`).join(", ")}`);
+      } else if (src === "role-default") {
+        sourceTags.push("role-default");
+      } else if (src === "favorite") {
+        sourceTags.push("favorite");
+      }
+    }
+    const sourcesPart = sourceTags.length > 0 ? ` (${sourceTags.join("; ")})` : "";
+    lines.push(`- ${c.selector}${effortsPart}${sourcesPart}`);
+  }
+
+  if (report.unreachableProviders.length > 0) {
+    lines.push(`Unreachable providers excluded: ${report.unreachableProviders.join(", ")}`);
+  }
+  if (report.truncated) {
+    lines.push(`Showing ${report.candidates.length} of ${report.totalCatalogMatches} matching models.`);
+  }
+  lines.push(disclaimer);
+  return lines.join("\n");
 }

@@ -5,16 +5,24 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   SWARM_LIMITS,
+  SWARM_MODELS_MAX_LIMIT,
+  SWARM_TITLE_MAX_CODEPOINTS,
+  buildSwarmModelsReport,
   checkSwarmPostCaps,
   checkSwarmSpendCap,
   checkSwarmWakeCaps,
+  collectSyncPauseFallbacks,
   deriveSwarmSummary,
+  deriveSwarmTitle,
+  formatSafeSwarmTitle,
   formatSwarmCoordinatorKickoff,
   formatSwarmMemberBriefPrompt,
+  formatSwarmModelsReport,
   formatSwarmRosterSummary,
   formatSwarmWakeDigest,
   isSwarmRoleModels,
   isValidSwarmRoleModelSelector,
+  modelSelectorProvider,
   normalizeSwarmRoleModelSelector,
   normalizeSwarmActivityLabel,
   parseSwarmActivityEntry,
@@ -27,6 +35,7 @@ import {
   resolveSwarmModelChoice,
   resolveSwarmRoleModel,
   resolveSwarmTargets,
+  sanitizeSwarmTitle,
   swarmActivityLabel,
   swarmStateLabel,
   type SwarmActivityEntry,
@@ -747,5 +756,238 @@ describe("Swarm activity log helpers and SwarmStore persistence", () => {
     };
     store.appendActivity("sw-1", e3);
     expect(store.readActivity("sw-1")).toEqual([e1, e2, e3]);
+  });
+});
+
+describe("Swarm title sanitization, prompt-safety, and titleLocked (ADR-0103, ADR-0104)", () => {
+  it("sanitizes newlines, tabs, control chars, whitespace-only, and 80-codepoint truncation including emoji", () => {
+    expect(sanitizeSwarmTitle("   \r\n\t\x00\x1f\x7f  ")).toBeNull();
+    expect(sanitizeSwarmTitle("Fix\tparser\r\nbugs\x07now")).toBe("Fix parser bugs now");
+    expect(deriveSwarmTitle("\n  \t  \nFix\tbug\x00\nsecond line")).toBe("Fix bug");
+    expect(deriveSwarmTitle("   \n\t  ")).toBe("Swarm");
+
+    const exact80 = "🚀".repeat(SWARM_TITLE_MAX_CODEPOINTS);
+    expect([...sanitizeSwarmTitle(exact80)!]).toHaveLength(SWARM_TITLE_MAX_CODEPOINTS);
+    expect(sanitizeSwarmTitle(exact80)).toBe(exact80);
+
+    const over80 = "🚀".repeat(SWARM_TITLE_MAX_CODEPOINTS + 5);
+    const truncated = sanitizeSwarmTitle(over80)!;
+    expect([...truncated]).toHaveLength(SWARM_TITLE_MAX_CODEPOINTS);
+    expect(truncated.endsWith("…")).toBe(true);
+  });
+
+  it("keeps magic keywords inert in roster summary, wake digest, member brief, and coordinator kickoff", () => {
+    const magicTitle = "ultrathink\nfix\tbug";
+    expect(keywordsIn(formatSafeSwarmTitle(magicTitle)).size).toBe(0);
+
+    const meta = makeMeta({ title: magicTitle });
+    const worker = makeMember({
+      workspace: "worktree",
+      worktreeBranch: "swarm/abc-worker",
+      worktreePath: "/wt/worker",
+    });
+    const post: SwarmPost = {
+      seq: 2,
+      postId: "p-2",
+      fromMemberId: "m-coord",
+      fromHandle: "coordinator",
+      to: ["parser"],
+      resolvedMemberIds: ["m-1"],
+      kind: "message",
+      body: "Please check this.",
+      createdAtMs: 1000,
+    };
+
+    expect(keywordsIn(formatSwarmRosterSummary(meta)).size).toBe(0);
+    expect(keywordsIn(formatSwarmWakeDigest(meta, worker, [post])).size).toBe(0);
+    expect(keywordsIn(formatSwarmMemberBriefPrompt(meta, worker, "Fix parser")).size).toBe(0);
+    expect(keywordsIn(formatSwarmCoordinatorKickoff("sw-1", magicTitle, "Ship feature")).size).toBe(0);
+  });
+
+  it("preserves playbook rules and zero magic keywords on clean coordinator kickoff and member brief", () => {
+    const kickoff = formatSwarmCoordinatorKickoff("sw-1", "Clean Title", "Ship feature");
+    expect(keywordsIn(kickoff).size).toBe(0);
+    expect(kickoff).toContain("add_member, set_model, remove_member, status, models, title, close");
+    expect(kickoff).toContain("End your turn after spawning workers");
+    expect(kickoff).toContain("waitMs: 30000");
+    expect(kickoff).toContain("`task` subagents");
+    expect(kickoff).toContain("action: \"models\"");
+    expect(kickoff).toContain("[done]");
+
+    const meta = makeMeta({ title: "Clean Title" });
+    const wtWorker = makeMember({
+      workspace: "worktree",
+      worktreeBranch: "swarm/abc-worker",
+      worktreePath: "/wt/worker",
+    });
+    const brief = formatSwarmMemberBriefPrompt(meta, wtWorker, "Do work");
+    expect(brief).toContain("omp-ui_swarm_read(sinceSeq: 0)");
+    expect(brief).toContain("[done]");
+    expect(brief).toContain("wakeup doorbell");
+    expect(brief).not.toContain("shared project checkout");
+  });
+
+  it("parses titleLocked in parseSwarmMeta with backwards compatibility", () => {
+    const withoutLock = makeMeta();
+    const parsedWithout = parseSwarmMeta(withoutLock);
+    expect(parsedWithout).toEqual(withoutLock);
+    expect(parsedWithout?.titleLocked).toBeUndefined();
+
+    const withLock = makeMeta({ titleLocked: true });
+    const parsedWith = parseSwarmMeta(withLock);
+    expect(parsedWith?.titleLocked).toBe(true);
+
+    const withFalse = parseSwarmMeta({ ...withoutLock, titleLocked: false });
+    expect(withFalse?.titleLocked).toBeUndefined();
+  });
+});
+
+describe("Swarm model discovery and pause fallbacks (ADR-0103, ADR-0104)", () => {
+  it("extracts lowercase provider from model selectors", () => {
+    expect(modelSelectorProvider("OpenRouter/google/gemini-4-neon")).toBe("openrouter");
+    expect(modelSelectorProvider("  anthropic/claude-opus-4  ")).toBe("anthropic");
+    expect(modelSelectorProvider("no-slash")).toBeNull();
+    expect(modelSelectorProvider("/leading")).toBeNull();
+    expect(modelSelectorProvider(null)).toBeNull();
+  });
+
+  it("collectSyncPauseFallbacks ranks healthy roster > role defaults > favorites and excludes paused provider/models", () => {
+    const paused = makeMember({
+      memberId: "m-paused",
+      handle: "w1",
+      state: "paused",
+      model: "anthropic/claude-opus-4",
+    });
+    const members: SwarmMember[] = [
+      makeMember({ memberId: "m-coord", handle: "coordinator", role: "coordinator", state: "active", model: "openai/gpt-5" }),
+      paused,
+      makeMember({ memberId: "m-p2", handle: "w2", state: "paused", model: "google/gemini-2.5-pro" }),
+      makeMember({ memberId: "m-w3", handle: "w3", state: "waiting", model: "anthropic/claude-sonnet-4" }),
+    ];
+    const roleModels = {
+      worker: { selector: "openrouter/model:exacto:high", model: "openrouter/model:exacto", thinkingLevel: "high", source: "project" as const },
+      verifier: { selector: "google/gemini-2.5-pro", model: "google/gemini-2.5-pro", thinkingLevel: null, source: "global" as const },
+      coordinator: { selector: "openai/gpt-5", model: "openai/gpt-5", thinkingLevel: null, source: "global" as const },
+    };
+    const favorites = [
+      "anthropic/claude-haiku-4:low",
+      "openrouter/qwen/qwen3-coder:free:medium",
+      "openai/gpt-5:high",
+      "xai/grok-4:high",
+      "invalid-selector",
+    ];
+
+    const fallbacks = collectSyncPauseFallbacks({
+      members,
+      roleModels,
+      favorites,
+      pausedMember: paused,
+      limit: 5,
+    });
+    expect(fallbacks).toEqual([
+      "openai/gpt-5",
+      "openrouter/model:exacto",
+      "openrouter/qwen/qwen3-coder:free",
+      "xai/grok-4",
+    ]);
+  });
+
+  it("buildSwarmModelsReport and formatSwarmModelsReport rank tiers, apply filters, clamp limits, and handle unreachable/unavailable states", () => {
+    const catalog = {
+      discovered: true,
+      error: null,
+      models: [
+        { provider: "cat", id: "plain-1", name: "Plain One", thinking: { efforts: ["low", "high"] } },
+        { provider: "fav", id: "second", name: "Fav Second" },
+        { provider: "fav", id: "first:exacto", name: "Fav First Exacto", thinking: { efforts: ["medium"] } },
+        { provider: "role", id: "worker-def", name: "Role Worker", thinking: { efforts: ["low", "medium", "high"] } },
+        { provider: "roster", id: "coord-model", name: "Coord Model" },
+        { provider: "ollama", id: "llama3", name: "Local Llama" },
+      ],
+    };
+    const members: SwarmMember[] = [
+      makeMember({ memberId: "m-c", handle: "coordinator", role: "coordinator", state: "active", model: "roster/coord-model" }),
+      makeMember({ memberId: "m-p", handle: "w1", state: "paused", model: "cat/plain-1" }),
+    ];
+    const roleModels = {
+      worker: { selector: "role/worker-def:high", model: "role/worker-def", thinkingLevel: "high", source: "project" as const },
+    };
+    const favorites = ["fav/first:exacto:medium", "fav/second"];
+    const reachableProviders = new Map<string, boolean>([["ollama", false]]);
+
+    const report = buildSwarmModelsReport({
+      catalog,
+      favorites,
+      roleModels,
+      members,
+      reachableProviders,
+      limit: 4,
+    });
+
+    expect(report.discovered).toBe(true);
+    expect(report.unreachableProviders).toEqual(["ollama"]);
+    expect(report.totalCatalogMatches).toBe(5);
+    expect(report.truncated).toBe(true);
+    expect(report.candidates.map((c) => c.selector)).toEqual([
+      "roster/coord-model",
+      "role/worker-def",
+      "fav/first:exacto",
+      "fav/second",
+    ]);
+    expect(report.candidates[0].sources).toEqual(["roster"]);
+    expect(report.candidates[0].healthyHandles).toEqual(["coordinator"]);
+    expect(report.candidates[1].sources).toEqual(["role-default"]);
+    expect(report.candidates[2].sources).toEqual(["favorite"]);
+
+    const text = formatSwarmModelsReport(report);
+    expect(text).toContain("- roster/coord-model (roster: @coordinator)");
+    expect(text).toContain("- role/worker-def [thinking: low, medium, high] (role-default)");
+    expect(text).toContain("- fav/first:exacto [thinking: medium] (favorite)");
+    expect(text).toContain("Unreachable providers excluded: ollama");
+    expect(text).toContain("Showing 4 of 5 matching models.");
+    expect(text).toContain("set_model");
+
+    // Filters: providerFilter, excludeProvider, query, and limit clamping
+    const filtered = buildSwarmModelsReport({
+      catalog,
+      favorites,
+      roleModels,
+      members,
+      excludeProvider: "roster",
+      providerFilter: "fav",
+      query: "exacto",
+      limit: SWARM_MODELS_MAX_LIMIT + 50,
+    });
+    expect(filtered.candidates.map((c) => c.selector)).toEqual(["fav/first:exacto"]);
+    expect(filtered.truncated).toBe(false);
+
+    // Empty matches
+    const empty = buildSwarmModelsReport({
+      catalog,
+      favorites,
+      roleModels,
+      members,
+      query: "does-not-exist",
+      reachableProviders,
+    });
+    expect(empty.candidates).toEqual([]);
+    const emptyText = formatSwarmModelsReport(empty);
+    expect(emptyText).toContain("No matching models found.");
+    expect(emptyText).toContain("ollama");
+
+    // Unavailable catalog
+    const unavailable = buildSwarmModelsReport({
+      catalog: { discovered: false, error: "probe timed out", models: [] },
+      favorites,
+      roleModels,
+      members,
+    });
+    expect(unavailable.discovered).toBe(false);
+    expect(unavailable.rosterModels.length).toBe(2);
+    expect(unavailable.roleDefaults.worker).toBe("role/worker-def:high");
+    const unavailableText = formatSwarmModelsReport(unavailable);
+    expect(unavailableText).toContain("Model catalog unavailable (probe timed out).");
+    expect(unavailableText).toContain("roster/coord-model");
+    expect(unavailableText).toContain("worker=role/worker-def:high");
   });
 });
