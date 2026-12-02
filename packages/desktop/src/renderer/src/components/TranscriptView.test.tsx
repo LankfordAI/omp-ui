@@ -3127,6 +3127,7 @@ describe("Clean native transcript style (issue #1487)", () => {
     expect(el.querySelectorAll(".speaker-label").length).toBe(0);
     const userBubble = el.querySelector<HTMLElement>('[data-markdown-source="Refactor the parser"]');
     expect(userBubble?.className).toContain("rounded-full");
+    expect(userBubble?.className).toContain("user-bubble-pill");
 
     const disclosureBtn = el.querySelector<HTMLButtonElement>("[data-exchange-work] button");
     expect(disclosureBtn).not.toBeNull();
