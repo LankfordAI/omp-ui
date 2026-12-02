@@ -1175,9 +1175,8 @@ export class MainBackend {
         this.sessions.landedFinishSwarmWorktree(tabId, landedOn),
       broadcast: () => void this.broadcast(),
       emitEvent: (event) => this.send(CH.onSwarmEvent, event),
-      notifyUser: (tabId, title, message) => {
-        this.notifier.notifyNow(tabId, title, message);
-      },
+      notifySwarm: (payload) => this.notifier.notifySwarm(payload),
+      clearSwarmNotification: (tabId) => this.notifier.clearSwarm(tabId),
     });
     // The node half of the fleet ladder (issue #901): the owner answers for
     // its own machine, so it shares the registry and log dir with everything else.
@@ -4120,6 +4119,7 @@ export class MainBackend {
     const streamStalled = this.sessions.isStreamStalled(record.tabId);
     const turnRunning = this.sessions.isTurnRunning(record.tabId);
     const turnAwaitingAsyncWork = this.sessions.isTurnAwaitingAsyncWork(record.tabId);
+    const swarmWorking = isLive && this.swarms.hasInFlightWork(record.tabId);
     const awaitingHumanAnswer = this.sessions.pendingAnswer(record.tabId);
     if (hydratedTitle?.trim()) title = hydratedTitle;
     const sourceTabId = forkParentDir === null ? undefined : tabByLineage.get(forkParentDir);
@@ -4161,6 +4161,7 @@ export class MainBackend {
       streamStalled,
       turnRunning,
       turnAwaitingAsyncWork,
+      ...(swarmWorking ? { swarmWorking: true } : {}),
       awaitingHumanAnswer,
       // Ephemeral like the plan gate (#555): the live child blocks; a session
       // with no process reports none.

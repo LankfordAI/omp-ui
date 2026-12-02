@@ -25,6 +25,17 @@ export interface RoutineNotificationPayload {
   cue?: NotificationCue;
 }
 
+export interface SwarmNotificationPayload {
+  /** Tab to focus on click and key used for replacement/clearing. */
+  tabId: string;
+  /** Banner title (typically the swarm title). */
+  title: string;
+  /** Banner body copy. */
+  body: string;
+  /** Sound cue: "turn" for completion, "plan" for approval/dialog, "alert" for pause/quota. */
+  cue: NotificationCue;
+}
+
 /** The frame-derived attention transitions SessionManager reports. */
 export interface Attention {
   /** A turn started on this tab: activity answers every pending attention. */
@@ -103,6 +114,7 @@ const COPY = {
 export class DesktopNotifier implements Attention {
   private readonly tabs = new Map<string, TabAttention>();
   private readonly routineNotifications = new Map<string, Notification>();
+  private readonly swarmNotifications = new Map<string, Notification>();
   private readonly snoozeNotifications = new Map<string, Notification>();
   private warnedUnsupported = false;
   private warnedShowFailure = false;
@@ -113,6 +125,7 @@ export class DesktopNotifier implements Attention {
 
   turnStarted(tabId: string): void {
     this.drop(tabId);
+    this.clearSwarm(tabId);
   }
 
   turnEnded(tabId: string): void {
@@ -148,10 +161,12 @@ export class DesktopNotifier implements Attention {
     this.drop(tabId);
     this.clearRoutine(tabId);
     this.clearSnooze(tabId);
+    this.clearSwarm(tabId);
   }
 
   sessionExit(tabId: string): void {
     this.drop(tabId);
+    this.clearSwarm(tabId);
   }
 
   /** The tab's stall auto-continue guard paused at its cap, or re-armed. */
@@ -165,6 +180,8 @@ export class DesktopNotifier implements Attention {
     for (const tabId of [...this.tabs.keys()]) this.drop(tabId);
     for (const notification of this.routineNotifications.values()) notification.close();
     this.routineNotifications.clear();
+    for (const notification of this.swarmNotifications.values()) notification.close();
+    this.swarmNotifications.clear();
     for (const notification of this.snoozeNotifications.values()) notification.close();
     this.snoozeNotifications.clear();
   }
@@ -232,6 +249,67 @@ export class DesktopNotifier implements Attention {
     if (prev === undefined) return;
     prev.close();
     this.routineNotifications.delete(tabId);
+  }
+
+  // --- swarm lifecycle notifications ---------------------------------------
+
+  /**
+   * Posts one per-swarm OS notification immediately: completion, pause, or
+   * an approval/dialog on a member. Replaces any prior banner for the same
+   * tab (one banner per tab) and is focus-gated like the routine path —
+   * skipped while the desktop window is focused AND showing this tab.
+   */
+  notifySwarm(payload: SwarmNotificationPayload): void {
+    if (!this.enabled()) return;
+    const win = this.deps.win;
+    if (
+      !win.isDestroyed() &&
+      win.isFocused() &&
+      this.deps.isViewedByDesktop(payload.tabId)
+    ) {
+      return;
+    }
+    const prev = this.swarmNotifications.get(payload.tabId);
+    if (prev !== undefined) {
+      prev.close();
+      this.swarmNotifications.delete(payload.tabId);
+    }
+    let notification: Notification;
+    try {
+      const icon = this.deps.icon();
+      notification = new Notification({
+        title: payload.title,
+        body: payload.body,
+        ...(icon !== null ? { icon } : {}),
+        silent: this.deps.isSoundsEnabled(),
+      });
+    } catch (err) {
+      if (!this.warnedShowFailure) {
+        this.warnedShowFailure = true;
+        console.warn("[notifier] could not create notification:", err);
+      }
+      return;
+    }
+    notification.on("click", () => this.focusSession(payload.tabId));
+    try {
+      notification.show();
+    } catch (err) {
+      if (!this.warnedShowFailure) {
+        this.warnedShowFailure = true;
+        console.warn("[notifier] could not show notification:", err);
+      }
+      return;
+    }
+    this.playCue(payload.cue);
+    this.swarmNotifications.set(payload.tabId, notification);
+  }
+
+  /** Closes any active swarm banner for a tab (viewed, answered, resumed, closed). */
+  clearSwarm(tabId: string): void {
+    const prev = this.swarmNotifications.get(tabId);
+    if (prev === undefined) return;
+    prev.close();
+    this.swarmNotifications.delete(tabId);
   }
 
   // --- snooze return (#979, #1323) ---------------------------------------

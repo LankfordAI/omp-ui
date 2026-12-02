@@ -16,6 +16,7 @@ import * as WarmPool from "./warm-pool";
 import type { PaneContents, PaneEvent } from "./browser-pane-contents";
 import type { BridgeListener } from "./browser-pane-bridge";
 import type { Attention } from "./desktop-notifier";
+import type { SwarmManager } from "./swarm-manager";
 import type { BreadcrumbEntry } from "./breadcrumbs";
 import { parseSpawnGate, type SpawnGate } from "./spawn-gate";
 import { HOST_ANSWER_WATCHDOG_MS } from "./host-bridge";
@@ -276,7 +277,12 @@ afterEach(() => {
   for (const manager of harnessManagers.splice(0)) manager.killAll();
 });
 
-function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: string; knowledgeHome?: Core.KnowledgeHome | null; appVersion?: string; mainLog?: (line: string) => void; attention?: Attention; providerEnv?: Record<string, string>; hasOAuthProvider?: () => boolean; hasConfiguredModelsFileProvider?: () => boolean; spawnGate?: SpawnGate; planVerify?: (html: string, themeId: string, signal: AbortSignal) => Promise<Core.PlanRenderResult>; hostNotify?: (tabId: string, title: string | null, message: string) => string; vaultProject?: (displayName: string, projectCwd: string) => Promise<Core.VaultProjectIdentity>; warm?: boolean; hibernateIdleMinutes?: number; resolveModelHold?: SessionManagerDependencies["resolveModelHold"]; readModelSelectorError?: SessionManagerDependencies["readModelSelectorError"]; readModelCatalog?: SessionManagerDependencies["readModelCatalog"]; fleet?: SessionManagerDependencies["fleet"]; fleetWake?: SessionManagerDependencies["fleetWake"]; themes?: SessionManagerDependencies["themes"]; artifacts?: SessionManagerDependencies["artifacts"]; onTurnEnded?: SessionManagerDependencies["onTurnEnded"] } = {}): {
+type SwarmAnswerHooks = Partial<
+  Pick<SwarmManager, "onHumanAnswerPending" | "onHumanAnswerCleared">
+> &
+  Partial<Pick<SwarmManager, "onFrame" | "onExit" | "hostToolRoleForRecord">>;
+
+function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: string; knowledgeHome?: Core.KnowledgeHome | null; appVersion?: string; mainLog?: (line: string) => void; attention?: Attention; swarm?: SwarmAnswerHooks; providerEnv?: Record<string, string>; hasOAuthProvider?: () => boolean; hasConfiguredModelsFileProvider?: () => boolean; spawnGate?: SpawnGate; planVerify?: (html: string, themeId: string, signal: AbortSignal) => Promise<Core.PlanRenderResult>; hostNotify?: (tabId: string, title: string | null, message: string) => string; vaultProject?: (displayName: string, projectCwd: string) => Promise<Core.VaultProjectIdentity>; warm?: boolean; hibernateIdleMinutes?: number; resolveModelHold?: SessionManagerDependencies["resolveModelHold"]; readModelSelectorError?: SessionManagerDependencies["readModelSelectorError"]; readModelCatalog?: SessionManagerDependencies["readModelCatalog"]; fleet?: SessionManagerDependencies["fleet"]; fleetWake?: SessionManagerDependencies["fleetWake"]; themes?: SessionManagerDependencies["themes"]; artifacts?: SessionManagerDependencies["artifacts"]; onTurnEnded?: SessionManagerDependencies["onTurnEnded"] } = {}): {
   manager: SessionManager;
   registry: Core.Registry;
   broadcast: Mock;
@@ -364,6 +370,15 @@ function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: 
     send: (channel, ...args) => sent.push({ channel, args }),
     broadcast,
     attention: opts.attention,
+    ...(opts.swarm === undefined
+      ? {}
+      : {
+          swarm: () =>
+            new Proxy(opts.swarm as Record<string, unknown>, {
+              get: (target, prop) =>
+                prop in target ? target[prop as string] : () => {},
+            }) as never,
+        }),
     breadcrumb: {
       record: (kind, fields = {}) =>
         crumbs.push({ at: new Date(0).toISOString(), seq: crumbs.length + 1, kind, ...fields }),
@@ -3270,6 +3285,53 @@ describe("human-answer published state (issue #436)", () => {
     // so again the tracker's direct broadcast alone rebuilds.
     expect(manager.pendingAnswer(TAB)).toBe(false);
     expect(broadcast).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports dialog transitions to the swarm hook with hasDialog and clears on answer", async () => {
+    const onHumanAnswerPending = vi.fn();
+    const onHumanAnswerCleared = vi.fn();
+    const { manager } = setup({
+      mode: "rpc-ui",
+      swarm: { onHumanAnswerPending, onHumanAnswerCleared },
+    });
+    await resume(manager);
+    const rpc = rpcInstances.at(-1)!;
+
+    // Plan proposal raises pendingAnswer through the gate only (no dialog).
+    rpc.frame({
+      type: "extension_ui_request",
+      id: "p1",
+      method: "select",
+      title: `${Core.PLAN_REVIEW_SENTINEL}${JSON.stringify({
+        title: "add auth",
+        planFilePath: "local://auth-plan.md",
+        planAbsPath: "/l/auth-plan.md",
+      })}`,
+    });
+    expect(onHumanAnswerPending).toHaveBeenCalledTimes(1);
+    expect(onHumanAnswerPending).toHaveBeenLastCalledWith(TAB, false);
+
+    // A blocking dialog on the already-awaiting tab re-edges with hasDialog true.
+    rpc.frame(dialogFrame("c1"));
+    expect(onHumanAnswerPending).toHaveBeenCalledTimes(2);
+    expect(onHumanAnswerPending).toHaveBeenLastCalledWith(TAB, true);
+
+    // Second dialog while one is open: dialog state unchanged, no re-edge.
+    rpc.frame(dialogFrame("c2"));
+    expect(onHumanAnswerPending).toHaveBeenCalledTimes(2);
+
+    manager.rpcSend(TAB, answer("c1"));
+    manager.rpcSend(TAB, answer("c2"));
+    manager.rpcSend(TAB, { type: "extension_ui_response", id: "p1", value: Core.PLAN_EXECUTE });
+    expect(manager.pendingAnswer(TAB)).toBe(false);
+    expect(onHumanAnswerCleared).toHaveBeenCalledTimes(1);
+    expect(onHumanAnswerCleared).toHaveBeenCalledWith(TAB);
+
+    // A fresh dialog after the answer re-edges pending.
+    rpc.frame(dialogFrame("c3"));
+    expect(onHumanAnswerPending).toHaveBeenLastCalledWith(TAB, true);
+    manager.rpcSend(TAB, answer("c3"));
+    expect(onHumanAnswerCleared).toHaveBeenCalledTimes(2);
   });
 
   it("keeps the preflight hold unpublished and the gate published", async () => {
