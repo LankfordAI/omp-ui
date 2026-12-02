@@ -518,7 +518,7 @@ describe("logoutCredential", () => {
       { type: "logout", id: "provider-accounts-logout", providerId: "openai-codex-device", credentialId: 11 },
     ]);
     h.respond();
-    expect(await h.result).toBeNull();
+    expect(await h.result).toEqual({ remainingSource: null, signOutError: null });
     expect(h.kill).toHaveBeenCalledOnce();
   });
 
@@ -526,7 +526,27 @@ describe("logoutCredential", () => {
     const h = logoutHarness();
     h.frame(READY);
     h.respond({ data: { remainingSource: "environment variable OPENAI_API_KEY" } });
-    expect(await h.result).toBe("environment variable OPENAI_API_KEY");
+    expect(await h.result).toEqual({
+      remainingSource: "environment variable OPENAI_API_KEY",
+      signOutError: null,
+    });
+  });
+
+  it("resolves the provider revocation error omp ≥ 19.4.1 reports", async () => {
+    const h = logoutHarness();
+    h.frame(READY);
+    h.respond({ data: { remainingSource: null, signOutError: "revocation endpoint unreachable" } });
+    expect(await h.result).toEqual({
+      remainingSource: null,
+      signOutError: "revocation endpoint unreachable",
+    });
+  });
+
+  it("treats a non-string signOutError as absent", async () => {
+    const h = logoutHarness();
+    h.frame(READY);
+    h.respond({ data: { signOutError: 42 } });
+    expect(await h.result).toEqual({ remainingSource: null, signOutError: null });
   });
 
   it("an old binary gets a version message instead of omp's private error", async () => {

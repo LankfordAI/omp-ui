@@ -1969,6 +1969,9 @@ export interface ProviderSignOutResult {
   rows: ProviderOAuthStatus[];
   /** omp's description of auth that still applies after the removal; null when nothing remains. */
   remainingSource: string | null;
+  /** Why the provider could not confirm revocation (omp ≥ 19.4.1, upstream #16686); the
+   *  credential is removed regardless. Null on older omp and on a clean provider sign-out. */
+  signOutError: string | null;
 }
 
 export type ProviderOAuthPhase = "idle" | "starting" | "browser" | "input" | "done" | "error";

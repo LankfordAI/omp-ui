@@ -787,6 +787,8 @@ export function ProvidersPage({
   const [pendingSignOut, setPendingSignOut] = useState<{ rowId: string; credentialId: number } | null>(null);
   /** omp's note that other auth still applies after a removal; null when nothing remains. */
   const [stillAuthenticated, setStillAuthenticated] = useState<string | null>(null);
+  /** Why the provider could not confirm revocation (omp ≥ 19.4.1, issue #1515); non-fatal — the credential is gone either way. */
+  const [revocationError, setRevocationError] = useState<string | null>(null);
   /**
    * The risk-warning provider whose terminal sign-in dialog is open (issue
    * #1197). One at a time — the same single-sign-in rule ProviderOAuth enforces
@@ -819,6 +821,7 @@ export function ProvidersPage({
     const g = ++oauthGen.current;
     setOauth({ status: "loading" });
     setStillAuthenticated(null);
+    setRevocationError(null);
     readProviderOAuth().then(
       (rows) => {
         if (g === oauthGen.current) setOauth({ status: "loaded", rows });
@@ -886,6 +889,7 @@ export function ProvidersPage({
 
   const signIn = (id: string): void => {
     setStillAuthenticated(null);
+    setRevocationError(null);
     void startProviderOAuth(id).catch((err: unknown) =>
       setWriteError(displayMessage(err)),
     );
@@ -908,12 +912,14 @@ export function ProvidersPage({
   const signOut = (id: string, credentialId: number): void => {
     setPendingSignOut({ rowId: id, credentialId });
     setStillAuthenticated(null);
+    setRevocationError(null);
     signOutProviderOAuth(id, credentialId).then(
       (result) => {
         setWriteError(null);
         // The response carries the refreshed rows — no re-read.
         setOauth({ status: "loaded", rows: result.rows });
         setStillAuthenticated(result.remainingSource);
+        setRevocationError(result.signOutError);
       },
       (err: unknown) => {
         setWriteError(displayMessage(err));
@@ -1091,6 +1097,12 @@ export function ProvidersPage({
           <p className="break-words py-2.5 text-sm leading-relaxed text-ink-dim">
             omp reports you are still authenticated through:{" "}
             <span className="font-mono">{stillAuthenticated}</span>
+          </p>
+        )}
+        {revocationError !== null && (
+          <p className="break-words py-2.5 text-sm leading-relaxed text-ink-dim">
+            Sign-out completed locally, but the provider could not confirm the credential was revoked:{" "}
+            <span className="font-mono">{revocationError}</span>
           </p>
         )}
       </div>

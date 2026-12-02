@@ -623,6 +623,7 @@ export {
   LOGOUT_ACCOUNTS_MIN_OMP,
   logoutCredential,
   readProviderAccounts,
+  type LogoutOutcome,
   type ProviderAccountsRead,
 } from "./provider-accounts";
 export {

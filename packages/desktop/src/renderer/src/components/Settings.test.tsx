@@ -385,7 +385,7 @@ const backendMock = {
   startProviderOAuth: vi.fn(async () => {}),
   submitProviderOAuthInput: vi.fn(async () => {}),
   cancelProviderOAuth: vi.fn(async () => {}),
-  signOutProviderOAuth: vi.fn(async (): Promise<ProviderSignOutResult> => ({ rows: [], remainingSource: null })),
+  signOutProviderOAuth: vi.fn(async (): Promise<ProviderSignOutResult> => ({ rows: [], remainingSource: null, signOutError: null })),
   // Console-drawer channels the terminal sign-in dialog rides (#1197).
   shellSpawn: vi.fn(async () => {}),
   shellWrite: vi.fn(),
@@ -2566,12 +2566,29 @@ describe("Settings Providers page subscriptions (issue #368)", () => {
     backendMock.signOutProviderOAuth.mockResolvedValueOnce({
       rows: [oauthRow()],
       remainingSource: "environment variable OPENAI_API_KEY",
+      signOutError: null,
     });
     await renderSettings();
     click(buttonWithText("Sign out")!);
     await act(async () => {});
     expect(document.body.textContent).toContain("still authenticated");
     expect(document.body.textContent).toContain("environment variable OPENAI_API_KEY");
+    expect(document.body.textContent).not.toContain("could not confirm the credential was revoked");
+  });
+
+  it("warns when the provider could not confirm revocation (#1515)", async () => {
+    seedProviders([oauthRow({ credentials: [credential] })]);
+    backendMock.signOutProviderOAuth.mockResolvedValueOnce({
+      rows: [oauthRow()],
+      remainingSource: null,
+      signOutError: "provider endpoint unreachable",
+    });
+    await renderSettings();
+    click(buttonWithText("Sign out")!);
+    await act(async () => {});
+    expect(document.body.textContent).toContain("could not confirm the credential was revoked");
+    expect(document.body.textContent).toContain("provider endpoint unreachable");
+    expect(document.body.textContent).not.toContain("still authenticated");
   });
 
   it("shows an unsigned-in row with a Sign in action and no sign out", async () => {

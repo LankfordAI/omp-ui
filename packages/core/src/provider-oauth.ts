@@ -279,7 +279,7 @@ export class ProviderOAuth {
     if (this.#flow !== null) throw new Error("finish or cancel the sign-in first");
     const ompPath = this.deps.getOmpPath();
     if (ompPath === null) throw new Error("omp binary not found");
-    const remainingSource = await logoutCredential({
+    const { remainingSource, signOutError } = await logoutCredential({
       ompPath, providerId: spec.providerId, credentialId,
       scratchDir: this.deps.scratchDir, spawnProcess: this.deps.spawnProcess,
     });
@@ -288,7 +288,7 @@ export class ProviderOAuth {
     const rows: ProviderOAuthStatus[] = await this.#refreshAfterMutation().catch(
       () => this.statuses(),
     );
-    return { rows, remainingSource };
+    return { rows, remainingSource, signOutError };
   }
 
   /** App teardown owns discovery as well as the human sign-in flow. */
