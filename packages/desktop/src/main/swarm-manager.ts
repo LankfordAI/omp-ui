@@ -1465,7 +1465,7 @@ export class SwarmManager implements FrameObserver {
       reachableProviders = new Map<string, boolean>();
       const results = await Promise.all(
         [...uniqueProviders.entries()].map(async ([providerLower, rawProvider]) => {
-          let reachable = false;
+          let reachable: boolean;
           try {
             reachable = await probe(rawProvider);
           } catch {

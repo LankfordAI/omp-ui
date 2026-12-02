@@ -605,7 +605,14 @@ export function checkSwarmSpendCap(meta: SwarmMeta): { ok: true } | { ok: false;
 export const SWARM_TITLE_MAX_CODEPOINTS = 80;
 
 export function sanitizeSwarmTitle(raw: string): string | null {
-  const clean = raw.replace(/[\r\n\t\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
+  const clean = [...raw]
+    .map((ch) => {
+      const cp = ch.codePointAt(0) ?? 0;
+      return cp <= 0x1f || cp === 0x7f ? " " : ch;
+    })
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim();
   if (clean.length === 0) return null;
   const chars = [...clean];
   if (chars.length <= SWARM_TITLE_MAX_CODEPOINTS) return clean;

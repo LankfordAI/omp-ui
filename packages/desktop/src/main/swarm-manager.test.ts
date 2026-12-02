@@ -2808,9 +2808,7 @@ describe("SwarmManager", () => {
     });
     expect(sanitizeRes.ok).toBe(true);
     const sanitizedTitle = h.mgr.getDetailByTab("tab-coord")!.meta.title;
-    expect(sanitizedTitle).not.toMatch(/[\r\n\x00-\x1f]/);
-    expect(sanitizedTitle).toContain("Auth");
-    expect(sanitizedTitle).toContain("Cutover");
+    expect(sanitizedTitle).toBe("Auth Cutover");
     expect(h.mgr.listPostsByTab("tab-coord", 0, 50).posts.length).toBe(postsBefore);
     expect(h.events.filter((e) => e.kind === "activity").length).toBe(activityBefore);
     expect(h.sentRpc.filter((s) => s.cmd.type === "set_session_name").length).toBe(setNameBefore);
