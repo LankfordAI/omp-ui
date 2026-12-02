@@ -9,9 +9,10 @@ export { MAX_CHECK_PROJECT_FILES } from "./project-files-limit";
 export const MAX_EDITOR_FILE_BYTES = 2 * 1024 * 1024;
 
 function isConfinedWithin(rootReal: string, targetReal: string): boolean {
-  if (targetReal === rootReal) return true;
-  const prefix = rootReal.endsWith(path.sep) ? rootReal : `${rootReal}${path.sep}`;
-  return targetReal.startsWith(prefix);
+  const rel = path.relative(rootReal, targetReal);
+  return (
+    rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
+  );
 }
 
 function toPosix(p: string): string {
@@ -31,7 +32,9 @@ interface ResolvedRoots {
 async function resolveAllowedRoots(projectCwd: string): Promise<ResolvedRoots | null> {
   let projectReal: string;
   try {
-    projectReal = fs.realpathSync(projectCwd);
+    // Native realpath expands Windows 8.3 short names (e.g. RUNNER~1) so it
+    // agrees with `git rev-parse --show-toplevel` (#773).
+    projectReal = fs.realpathSync.native(projectCwd);
   } catch {
     return null;
   }
@@ -40,7 +43,7 @@ async function resolveAllowedRoots(projectCwd: string): Promise<ResolvedRoots | 
   try {
     const gitRoot = (await git(projectReal, ["rev-parse", "--show-toplevel"])).trim();
     if (gitRoot) {
-      const gitReal = fs.realpathSync(gitRoot);
+      const gitReal = fs.realpathSync.native(gitRoot);
       if (isConfinedWithin(gitReal, projectReal)) allowedRoot = gitReal;
     }
   } catch {
@@ -69,7 +72,7 @@ function resolveConfinedTargetWithRoots(
   let sawExistingOutside = false;
   for (const candidate of candidates) {
     try {
-      const resolved = fs.realpathSync(candidate);
+      const resolved = fs.realpathSync.native(candidate);
       if (isConfinedWithin(allowedRoot, resolved)) {
         const displayPath = isConfinedWithin(projectReal, resolved)
           ? toPosix(path.relative(projectReal, resolved))

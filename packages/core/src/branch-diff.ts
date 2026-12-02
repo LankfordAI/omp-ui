@@ -174,9 +174,10 @@ export async function readBranchDiff(
 }
 
 function isConfinedWithin(rootReal: string, targetReal: string): boolean {
-  if (targetReal === rootReal) return true;
-  const prefix = rootReal.endsWith(path.sep) ? rootReal : `${rootReal}${path.sep}`;
-  return targetReal.startsWith(prefix);
+  const rel = path.relative(rootReal, targetReal);
+  return (
+    rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
+  );
 }
 
 /**
@@ -196,7 +197,9 @@ export async function readBranchFileLines(
 
   let projectReal: string;
   try {
-    projectReal = fs.realpathSync(projectCwd);
+    // Native realpath expands Windows 8.3 short names (e.g. RUNNER~1) so it
+    // agrees with `git rev-parse --show-toplevel` (#773).
+    projectReal = fs.realpathSync.native(projectCwd);
   } catch {
     return null;
   }
@@ -205,7 +208,7 @@ export async function readBranchFileLines(
   try {
     const gitRoot = (await git(projectReal, ["rev-parse", "--show-toplevel"])).trim();
     if (gitRoot) {
-      const gitReal = fs.realpathSync(gitRoot);
+      const gitReal = fs.realpathSync.native(gitRoot);
       if (isConfinedWithin(gitReal, projectReal)) allowedRoot = gitReal;
     }
   } catch {
@@ -221,7 +224,7 @@ export async function readBranchFileLines(
   let targetReal: string | null = null;
   for (const candidate of candidates) {
     try {
-      const resolved = fs.realpathSync(candidate);
+      const resolved = fs.realpathSync.native(candidate);
       if (isConfinedWithin(allowedRoot, resolved)) {
         targetReal = resolved;
         break;

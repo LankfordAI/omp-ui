@@ -308,6 +308,20 @@ describe("readBranchFileLines", () => {
     });
   });
 
+  it("resolves files relative to an enclosing git repository root from a subdirectory", async () => {
+    const dir = await tmpRepo();
+    const sub = path.join(dir, "packages", "desktop");
+    fs.mkdirSync(sub, { recursive: true });
+    fs.writeFileSync(path.join(dir, "README.md"), "line 1\nline 2\nline 3\n");
+
+    const slice = await readBranchFileLines(sub, "README.md", 2, 3);
+    expect(slice).toEqual({
+      startLine: 2,
+      lines: ["line 2", "line 3"],
+      totalLines: 3,
+    });
+  });
+
   it("refuses path traversal and symlink escapes outside the project root", async () => {
     const dir = await tmpRepo();
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "omp-outside-"));
