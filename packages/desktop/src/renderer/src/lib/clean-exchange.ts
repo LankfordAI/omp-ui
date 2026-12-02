@@ -120,6 +120,9 @@ export interface CleanExchangeWork {
   startedAtMs?: number;
   /** Wall-clock ms (lastTimestamp - firstTimestamp) when settled, falling back to summed assistant durationMs. */
   elapsedMs?: number;
+  /** Sum of the thinking blocks' own measured durations (omp 19.4.1, issue #1513); the
+   *  `Thought for` label prefers this over `elapsedMs` when present. */
+  thinkingMs?: number;
   /** Active tool headline or "Thinking…" while this trailing exchange is working. */
   liveStatus?: string;
 }
@@ -463,6 +466,7 @@ interface FullExchangeMetrics {
   hasThinking: boolean;
   startedAtMs?: number;
   elapsedMs?: number;
+  thinkingMs?: number;
   liveStatus?: string;
   receipt: CleanExchangeReceipt;
 }
@@ -481,6 +485,8 @@ function computeFullExchangeMetrics(
   let lastNonUserTs: number | undefined;
   let sumDurationMs = 0;
   let hasDurationMs = false;
+  let thinkingMs = 0;
+  let hasThinkingMs = false;
   let activeTool: ToolItem | undefined;
 
   let model: string | undefined;
@@ -523,6 +529,10 @@ function computeFullExchangeMetrics(
       if (item.durationMs !== undefined && Number.isFinite(item.durationMs) && item.durationMs > 0) {
         sumDurationMs += item.durationMs;
         hasDurationMs = true;
+      }
+      if (item.thinkingMs !== undefined && Number.isFinite(item.thinkingMs) && item.thinkingMs > 0) {
+        thinkingMs += item.thinkingMs;
+        hasThinkingMs = true;
       }
       if (item.usage !== undefined) {
         hasUsage = true;
@@ -578,6 +588,7 @@ function computeFullExchangeMetrics(
     hasThinking,
     ...(firstTs !== undefined ? { startedAtMs: firstTs } : {}),
     ...(elapsedMs !== undefined ? { elapsedMs } : {}),
+    ...(hasThinkingMs ? { thinkingMs } : {}),
     ...(liveStatus !== undefined ? { liveStatus } : {}),
     receipt,
   };
@@ -813,6 +824,7 @@ export function buildCleanExchanges({
           hasThinking: metrics.hasThinking,
           ...(metrics.startedAtMs !== undefined ? { startedAtMs: metrics.startedAtMs } : {}),
           ...(metrics.elapsedMs !== undefined ? { elapsedMs: metrics.elapsedMs } : {}),
+          ...(metrics.thinkingMs !== undefined ? { thinkingMs: metrics.thinkingMs } : {}),
           ...(metrics.liveStatus !== undefined ? { liveStatus: metrics.liveStatus } : {}),
         }
       : null;

@@ -3358,3 +3358,106 @@ describe("nested tool calls and brief intent labels (issue #1274)", () => {
     expect(tool(items, "c9")?.toolIntentLabel).toBe("Reading a.ts");
   });
 });
+
+describe("subagent model attribution (issue #1513)", () => {
+  const results = [
+    { index: 0, id: "Alpha", agent: "scout", resolvedModel: "openrouter/anthropic/claude-opus-5.5:low", resolvedModelIsFallback: false },
+    { index: 1, id: "Pine", agent: "task", resolvedModel: "litellm/GLM-5.3-Flash", resolvedModelIsFallback: true },
+  ];
+  const details = { projectAgentsDir: null, totalDurationMs: 2000, results };
+
+  it("settles the call with one row per spawn, fallback flag carried", () => {
+    const items = reduceEvent([], {
+      type: "tool_execution_end",
+      toolCallId: "t1",
+      toolName: "task",
+      result: { content: [{ type: "text", text: "done" }], details },
+      isError: false,
+    });
+    expect(tool(items, "t1")?.taskModels).toEqual([
+      { index: 0, model: "openrouter/anthropic/claude-opus-5.5:low", fallback: false },
+      { index: 1, model: "litellm/GLM-5.3-Flash", fallback: true },
+    ]);
+  });
+
+  it("records progress models while the call runs and results win per index", () => {
+    const start = reduceEvent([], {
+      type: "tool_execution_start",
+      toolCallId: "t2",
+      toolName: "task",
+      args: { agent: "task", task: "x" },
+    });
+    const updated = reduceEvent(start, {
+      type: "tool_execution_update",
+      toolCallId: "t2",
+      partialResult: {
+        content: [{ type: "text", text: "Running..." }],
+        details: { results: [], progress: [{ index: 0, resolvedModel: "litellm/Qwen3.8-Flash-Next" }] },
+      },
+    });
+    expect(tool(updated, "t2")?.taskModels).toEqual([
+      { index: 0, model: "litellm/Qwen3.8-Flash-Next", fallback: false },
+    ]);
+    const settled = reduceEvent(updated, {
+      type: "tool_execution_end",
+      toolCallId: "t2",
+      toolName: "task",
+      result: { content: [{ type: "text", text: "done" }], details },
+      isError: false,
+    });
+    expect(tool(settled, "t2")?.taskModels?.find((r) => r.index === 0)?.model).toBe(
+      "openrouter/anthropic/claude-opus-5.5:low",
+    );
+  });
+
+  it("carries nothing for older omp results with no model rows", () => {
+    const items = reduceEvent([], {
+      type: "tool_execution_end",
+      toolCallId: "t3",
+      toolName: "task",
+      result: { content: [{ type: "text", text: "done" }], details: { results: [{ index: 0, agent: "task" }] } },
+      isError: false,
+    });
+    expect(tool(items, "t3")).not.toHaveProperty("taskModels");
+  });
+
+  it("replays model rows through historyToItems", () => {
+    const items = historyToItems([
+      { role: "assistant", content: [{ type: "toolCall", id: "h1", name: "task", arguments: { tasks: [] } }] },
+      { role: "toolResult", toolCallId: "h1", toolName: "task", content: [{ type: "text", text: "ok" }], details },
+    ]);
+    expect(tool(items, "h1")?.taskModels?.map((r) => r.fallback)).toEqual([false, true]);
+  });
+});
+
+describe("thinking duration (issue #1513)", () => {
+  it("sums the thinking blocks' measured durations on message_end", () => {
+    let items = reduceEvent([], { type: "message_start", message: { role: "assistant", content: [] } });
+    items = reduceEvent(items, {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "a", duration: 4200 },
+          { type: "thinking", thinking: "b", duration: 1300 },
+          { type: "text", text: "hi" },
+        ],
+      },
+    });
+    expect(assistant(items)).toMatchObject({ thinkingMs: 5500 });
+  });
+
+  it("leaves the field absent when no block reports a duration", () => {
+    const items = historyToItems([
+      { role: "assistant", content: [{ type: "thinking", thinking: "old" }, { type: "text", text: "hi" }] },
+    ]);
+    expect(assistant(items)).not.toHaveProperty("thinkingMs");
+  });
+
+  it("replays a persisted duration from the session file", () => {
+    const items = historyToItems([
+      { role: "assistant", content: [{ type: "thinking", thinking: "m", duration: 900 }] },
+    ]);
+    expect(assistant(items)).toMatchObject({ thinkingMs: 900 });
+  });
+});
