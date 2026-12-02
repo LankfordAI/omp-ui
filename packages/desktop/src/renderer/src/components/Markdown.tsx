@@ -3,6 +3,7 @@ import {
   Fragment,
   memo,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -21,6 +22,7 @@ import { useMarkdownFileLink } from "./MarkdownFileLinkContext";
 import { useTabPainting } from "./TabPaintingContext";
 import { cn } from "../lib/cn";
 import {
+  collectCandidateFilePaths,
   formatLineRangeSuffix,
   parseFileLinkHref,
   resolveInlineFileRef,
@@ -384,6 +386,7 @@ function Spans({
                 span.text,
                 fileLinkCtx.sessionFiles,
                 fileLinkCtx.projectCwd,
+                fileLinkCtx.existingFiles,
               );
               if (resolved !== null) {
                 return (
@@ -1046,6 +1049,8 @@ const Block = memo(function Block({
   }
 });
 
+const EMPTY_CANDIDATE_PATHS: readonly string[] = [];
+
 export const Markdown = memo(function Markdown({
   text,
   className,
@@ -1073,6 +1078,22 @@ export const Markdown = memo(function Markdown({
   // words in via the same left-to-right wave; switching back to an already-long
   // mid-stream reply keeps pre-existing paragraphs settled (#1426).
   const [initialBlockCount] = useState(() => (isStreaming && text.length <= 240 ? 0 : blocks.length));
+  const fileLinkCtx = useMarkdownFileLink();
+  const requestVerify = fileLinkCtx?.requestVerify;
+  const sessionFiles = fileLinkCtx?.sessionFiles;
+  const projectCwd = fileLinkCtx?.projectCwd;
+  const candidatePaths = useMemo(
+    () =>
+      requestVerify && sessionFiles
+        ? collectCandidateFilePaths(blocks, sessionFiles, projectCwd)
+        : EMPTY_CANDIDATE_PATHS,
+    [requestVerify, blocks, sessionFiles, projectCwd],
+  );
+  useEffect(() => {
+    if (requestVerify && candidatePaths.length > 0) {
+      requestVerify(candidatePaths);
+    }
+  }, [requestVerify, candidatePaths]);
   if (planDocument) {
     return (
       <div className={cn("space-y-3 text-base", className)} data-selectable>

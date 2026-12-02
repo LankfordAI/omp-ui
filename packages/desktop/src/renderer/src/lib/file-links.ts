@@ -1,3 +1,4 @@
+import type { MdBlock, MdList, MdSpan, MdTableTail } from "./markdown";
 import { pathFromArgs } from "./tool-groups";
 import type { RenderItem, ToolItem } from "./transcript";
 
@@ -121,7 +122,7 @@ export function collectSessionFiles(
   let seq = 0;
 
   for (const item of items) {
-    if (item.kind !== "tool") continue;
+    if (item.kind !== "tool" || item.status === "error") continue;
     const toolKind = classifyFileTool(item.name);
     if (toolKind === null) continue;
     for (const raw of extractToolPaths(item)) {
@@ -326,26 +327,34 @@ function matchInSessionIndex(normalized: string, index: SessionFileIndex): strin
 
 const DISALLOWED_INLINE_CHARS = /[\s"'`()[\]{}<>|;&=*?,$]/;
 
+export interface InlineFileResolution {
+  target: FileLinkTarget;
+  /** `"session"` = matched a non-error session tool call; `"candidate"` = syntax-only, needs disk check. */
+  source: "session" | "candidate";
+}
+
 /**
- * Resolves an inline code span (e.g. `` `DiffViewer.tsx` ``,
- * `` `src/foo.ts:42` ``, `` `packages/core/src/types.ts#L10-L20` ``) into a
- * clickable `FileLinkTarget` when it matches a session-touched file or is an
- * unmistakable relative file path (#1436). Returns `null` for identifiers,
- * CSS tokens, shell commands, URLs, or ambiguous bare basenames.
+ * Classifies an inline code span (e.g. `` `DiffViewer.tsx` ``,
+ * `` `src/foo.ts:42` ``, `` `packages/core/src/types.ts#L10-L20` ``) as either
+ * a session-indexed file (`"session"`), an unindexed relative/file:// path
+ * candidate (`"candidate"`) that must be verified on disk before linking, or
+ * `null` for non-file code tokens (#1436, #1538).
  */
-export function resolveInlineFileRef(
+export function classifyInlineFileRef(
   codeText: string,
   index: SessionFileIndex,
   projectCwd?: string,
-): FileLinkTarget | null {
+): InlineFileResolution | null {
   const trimmed = codeText.trim();
   if (!trimmed || trimmed.length > 260) return null;
   if (DISALLOWED_INLINE_CHARS.test(trimmed)) return null;
-  if (trimmed.startsWith("-") || trimmed.startsWith("#")) return null;
+  if (trimmed.startsWith("-") || trimmed.startsWith("#") || trimmed.startsWith("//")) return null;
   if (VIRTUAL_URI_RE.test(trimmed)) {
-    return trimmed.toLowerCase().startsWith("file://")
-      ? parseFileLinkHref(trimmed, projectCwd, index)
-      : null;
+    if (!trimmed.toLowerCase().startsWith("file://")) return null;
+    const target = parseFileLinkHref(trimmed, projectCwd, index);
+    if (target === null) return null;
+    const source = index.byPath.has(target.path.toLowerCase()) ? "session" : "candidate";
+    return { target, source };
   }
 
   const { pathPart, line, endLine } = splitPathAndLines(trimmed);
@@ -359,15 +368,18 @@ export function resolveInlineFileRef(
   const indexed = matchInSessionIndex(normalized, index);
   if (indexed !== null) {
     return {
-      path: indexed,
-      ...(line !== undefined ? { line } : {}),
-      ...(endLine !== undefined ? { endLine } : {}),
+      target: {
+        path: indexed,
+        ...(line !== undefined ? { line } : {}),
+        ...(endLine !== undefined ? { endLine } : {}),
+      },
+      source: "session",
     };
   }
 
-  // Outside the session-touched index, only auto-link paths that have a
-  // directory segment AND a file extension (e.g. `src/components/Foo.tsx`) so
-  // plain words, Tailwind classes, MIME types, or bare tokens never false-match.
+  // Outside the session-touched index, only treat paths that have a directory
+  // segment AND a non-numeric file extension as disk-verifiable candidates so
+  // plain words, Tailwind classes, MIME types, or bare tokens never probe disk.
   if (
     normalized.includes("/") &&
     !normalized.startsWith("..") &&
@@ -378,14 +390,112 @@ export function resolveInlineFileRef(
     const ext = base.slice(base.lastIndexOf(".") + 1);
     if (!/^\d+$/.test(ext)) {
       return {
-        path: normalized,
-        ...(line !== undefined ? { line } : {}),
-        ...(endLine !== undefined ? { endLine } : {}),
+        target: {
+          path: normalized,
+          ...(line !== undefined ? { line } : {}),
+          ...(endLine !== undefined ? { endLine } : {}),
+        },
+        source: "candidate",
       };
     }
   }
 
   return null;
+}
+
+/**
+ * Resolves an inline code span into a clickable `FileLinkTarget` when it
+ * matches a session-touched file, or is a syntax candidate confirmed present
+ * in `existingFiles` (#1436, #1538). Unverified candidates fail closed.
+ */
+export function resolveInlineFileRef(
+  codeText: string,
+  index: SessionFileIndex,
+  projectCwd?: string,
+  existingFiles?: ReadonlySet<string>,
+): FileLinkTarget | null {
+  const res = classifyInlineFileRef(codeText, index, projectCwd);
+  if (res === null) return null;
+  if (res.source === "session") return res.target;
+  return existingFiles?.has(res.target.path) ? res.target : null;
+}
+
+/**
+ * Walks parsed Markdown blocks and returns the deduplicated list of unindexed
+ * inline-code candidate paths that need disk verification on the owning host.
+ * Fenced code blocks, link interiors, and already session-indexed files are skipped.
+ */
+export function collectCandidateFilePaths(
+  blocks: readonly MdBlock[],
+  index: SessionFileIndex,
+  projectCwd?: string,
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+
+  const visitSpans = (spans: readonly MdSpan[]) => {
+    for (const span of spans) {
+      switch (span.kind) {
+        case "code": {
+          const res = classifyInlineFileRef(span.text, index, projectCwd);
+          if (res?.source === "candidate" && !seen.has(res.target.path)) {
+            seen.add(res.target.path);
+            out.push(res.target.path);
+          }
+          break;
+        }
+        case "strong":
+        case "em":
+          visitSpans(span.spans);
+          break;
+        case "link":
+          // Inline code inside links never auto-links.
+          break;
+        default:
+          break;
+      }
+    }
+  };
+
+  const visitTable = (table: Pick<MdTableTail, "headers" | "rows">) => {
+    for (const cell of table.headers) visitSpans(cell);
+    for (const row of table.rows) {
+      for (const cell of row) visitSpans(cell);
+    }
+  };
+
+  const visitList = (list: MdList) => {
+    for (const item of list.items) {
+      visitBlocks(item.blocks);
+      for (const child of item.children) visitList(child);
+    }
+  };
+
+  const visitBlocks = (bs: readonly MdBlock[]) => {
+    for (const block of bs) {
+      switch (block.kind) {
+        case "p":
+        case "heading":
+          visitSpans(block.spans);
+          break;
+        case "quote":
+          visitSpans(block.spans);
+          if (block.table) visitTable(block.table);
+          break;
+        case "table":
+          visitTable(block);
+          break;
+        case "list":
+          visitList(block);
+          break;
+        default:
+          break;
+      }
+    }
+  };
+
+  visitBlocks(blocks);
+  return out;
 }
 
 /** Formats an optional line or range suffix for display (e.g. `:42` or `:10–20`). */

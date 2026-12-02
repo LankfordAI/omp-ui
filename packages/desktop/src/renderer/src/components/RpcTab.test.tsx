@@ -58,6 +58,7 @@ vi.mock("../lib/live-peer", async (importOriginal) => ({
 const backendMock = {
   rpcSend: vi.fn(),
   listProjectFiles: vi.fn(async () => ({ files: [], truncated: false })),
+  checkProjectFiles: vi.fn(async () => []),
   resolveFileMentions: vi.fn(async () => ({ contextText: "", images: [] })),
   listBranches: vi.fn(async () => ({
     repoRoot: null, current: null, branches: [], defaultBranch: null,

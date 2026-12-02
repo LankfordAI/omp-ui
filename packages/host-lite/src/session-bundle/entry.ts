@@ -55,6 +55,7 @@ import {
   readProjectConfigMap,
   readProjectFile,
   writeProjectFile,
+  checkProjectFiles,
   reclaimCheckouts,
   renderSessionSummary,
   resolveCouncilRoster,
@@ -1070,6 +1071,10 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     ) => {
       registeredSessionCwd(projectCwd);
       return writeProjectFile(projectCwd, filePath, content, expectedMtimeMs);
+    },
+    [CH.checkProjectFiles]: (projectCwd: string, filePaths: string[]) => {
+      registeredSessionCwd(projectCwd);
+      return checkProjectFiles(projectCwd, filePaths);
     },
     [CH.resolveFileMentions]: (projectCwd: string, message: string) => {
       registeredSessionCwd(projectCwd);

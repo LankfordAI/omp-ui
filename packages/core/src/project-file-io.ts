@@ -2,6 +2,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { git } from "./git";
 import type { ProjectFileReadResult, ProjectFileWriteResult } from "./types";
+import { MAX_CHECK_PROJECT_FILES } from "./project-files-limit";
+export { MAX_CHECK_PROJECT_FILES } from "./project-files-limit";
 
 /** Maximum file size the built-in Editor pane reads or writes (2 MiB). */
 export const MAX_EDITOR_FILE_BYTES = 2 * 1024 * 1024;
@@ -52,14 +54,11 @@ type ConfinedTarget =
   | { ok: true; absPath: string; displayPath: string; relToAllowed: string }
   | { ok: false; reason: "outside" | "not-found" };
 
-async function resolveConfinedTarget(
-  projectCwd: string,
+function resolveConfinedTargetWithRoots(
+  roots: ResolvedRoots,
   filePath: string,
-): Promise<ConfinedTarget> {
+): ConfinedTarget {
   if (!filePath || filePath.includes("\0")) return { ok: false, reason: "outside" };
-  const roots = await resolveAllowedRoots(projectCwd);
-  if (roots === null) return { ok: false, reason: "not-found" };
-
   const { projectReal, allowedRoot } = roots;
   const candidates = path.isAbsolute(filePath)
     ? [filePath]
@@ -89,6 +88,48 @@ async function resolveConfinedTarget(
   }
 
   return { ok: false, reason: sawExistingOutside ? "outside" : "not-found" };
+}
+
+async function resolveConfinedTarget(
+  projectCwd: string,
+  filePath: string,
+): Promise<ConfinedTarget> {
+  if (!filePath || filePath.includes("\0")) return { ok: false, reason: "outside" };
+  const roots = await resolveAllowedRoots(projectCwd);
+  if (roots === null) return { ok: false, reason: "not-found" };
+  return resolveConfinedTargetWithRoots(roots, filePath);
+}
+
+/**
+ * Returns the deduplicated subset of `filePaths` (preserving input strings)
+ * that resolve to existing regular files confined to `projectCwd` (or its
+ * enclosing git repo root). Caps inspection at `MAX_CHECK_PROJECT_FILES`
+ * unique entries per call.
+ */
+export async function checkProjectFiles(
+  projectCwd: string,
+  filePaths: readonly string[],
+): Promise<string[]> {
+  if (filePaths.length === 0) return [];
+  const roots = await resolveAllowedRoots(projectCwd);
+  if (roots === null) return [];
+
+  const seen = new Set<string>();
+  const existing: string[] = [];
+  for (const raw of filePaths) {
+    if (!raw || raw.length > 512 || seen.has(raw)) continue;
+    seen.add(raw);
+    if (seen.size > MAX_CHECK_PROJECT_FILES) break;
+
+    const target = resolveConfinedTargetWithRoots(roots, raw);
+    if (!target.ok) continue;
+    try {
+      if (fs.statSync(target.absPath).isFile()) existing.push(raw);
+    } catch {
+      // ENOENT / EACCES: treat as non-existing.
+    }
+  }
+  return existing;
 }
 
 /**

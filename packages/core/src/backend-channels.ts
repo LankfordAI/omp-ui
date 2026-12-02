@@ -2111,6 +2111,16 @@ export const BACKEND_CHANNELS = {
     >([str(), str(), str(), trailingOptional(nullable(num()))]),
   },
   /**
+   * Batched confined existence check for unindexed inline file link candidates
+   * in native transcripts (#1538). Returns the subset of input paths that
+   * resolve to existing regular files confined to `projectCwd` (or its
+   * enclosing git repo root).
+   */
+  checkProjectFiles: {
+    channel: "project-files:exists",
+    ...request<[projectCwd: string, filePaths: string[]], string[]>([str(), arrayOf(str())]),
+  },
+  /**
    * Busy-route mention resolution: omp skips @-extraction on steer/follow_up,
    * so omp-ui inlines mention contents itself on those routes.
    */

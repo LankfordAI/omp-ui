@@ -66,6 +66,7 @@ Range.prototype.getBoundingClientRect = () => new DOMRect();
 
 const backendMock = {
   listProjectFiles: vi.fn(async (): Promise<{ files: string[]; truncated: boolean }> => ({ files: [], truncated: false })),
+  checkProjectFiles: vi.fn(async () => []),
   resolveFileMentions: vi.fn(async () => ({ contextText: "", images: [] })),
   listBranches: vi.fn(async (): Promise<BranchList> => ({
     repoRoot: null,

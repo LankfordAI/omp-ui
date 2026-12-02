@@ -127,7 +127,13 @@ export { previewProjectCopy, readProjectCopyFiles } from "./project-copy";
 export { fleetWakeExtensionPath, fleetWakeExtensionSource, writeFleetWakeExtension } from "./fleet-wake-extension";
 export * from "./sessions-resource";
 export { listProjectFiles, MAX_PROJECT_FILES } from "./project-files";
-export { MAX_EDITOR_FILE_BYTES, readProjectFile, writeProjectFile } from "./project-file-io";
+export {
+  checkProjectFiles,
+  MAX_CHECK_PROJECT_FILES,
+  MAX_EDITOR_FILE_BYTES,
+  readProjectFile,
+  writeProjectFile,
+} from "./project-file-io";
 export { resolveFileMentions } from "./mention-resolve";
 export * from "./fetch";
 export * from "./download";

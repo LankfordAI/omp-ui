@@ -233,6 +233,7 @@ const PROJECT_PROXY_CHANNELS: readonly string[] = [
   "project-files:list",
   "project-files:read",
   "project-files:write",
+  "project-files:exists",
   "file-mentions:resolve",
   // The Lab reads a joined instance's experiments from that instance's own
   // autoresearch DBs (issue #559); the DB and run logs live on the owning host.

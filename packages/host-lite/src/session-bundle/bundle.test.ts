@@ -786,6 +786,7 @@ describe("session bundle", () => {
         ["listProjectFiles", [rogueDir]],
         ["readProjectFile", [rogueDir, "a.ts"]],
         ["writeProjectFile", [rogueDir, "a.ts", "x", null]],
+        ["checkProjectFiles", [rogueDir, ["a.ts"]]],
         ["resolveFileMentions", [rogueDir, "@README.md"]],
         ["getAdvisorDefaults", [rogueDir]],
         ["getMcpServers", [rogueDir]],
