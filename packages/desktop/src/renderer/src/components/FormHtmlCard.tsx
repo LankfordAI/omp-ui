@@ -93,6 +93,13 @@ function renderSpans(spans: readonly FormSpan[]): React.ReactNode {
     if (span.style === "em") {
       return <em key={idx}>{content}</em>;
     }
+    if (span.style === "mark") {
+      return (
+        <mark key={idx} className="rounded-sm bg-copper-wash px-0.5 text-ink">
+          {content}
+        </mark>
+      );
+    }
     return <Fragment key={idx}>{content}</Fragment>;
   });
 }

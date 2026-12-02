@@ -182,6 +182,44 @@ describe("parseFormHtml (issue #1271)", () => {
     expect(parsed.fields.map(f => f.field.name)).toEqual(["ok"]);
   });
 
+  it("keeps <mark> emphasis as its own style, nested inside other emphasis (omp 19.4.1)", () => {
+    const parsed = parseFormHtml(
+      `<form>
+        <p>Review <mark>stale</mark> token</p>
+        <p>a <strong>b <mark>c</mark></strong> d</p>
+        <table><tr><th>Finding</th></tr><tr><td>Keep the <mark>lease</mark></td></tr></table>
+        <fieldset>
+          <legend>Rate the <mark>lease</mark></legend>
+          <label><input type="radio" name="d" value="a"> A</label>
+        </fieldset>
+      </form>`,
+    );
+    const blocks = parsed.sections[0]!.blocks;
+    expect(blocks[0]).toEqual({
+      kind: "text",
+      heading: false,
+      spans: [
+        { text: "Review " },
+        { text: "stale", style: "mark" },
+        { text: " token" },
+      ],
+    });
+    expect(blocks[1]).toEqual({
+      kind: "text",
+      heading: false,
+      spans: [
+        { text: "a " },
+        { text: "b ", style: "strong" },
+        { text: "c", style: "mark" },
+        { text: " d" },
+      ],
+    });
+    const table = blocks[2]!;
+    expect(table.kind === "table" && spansPlainText(table.rows[1]![0]!)).toBe("Keep the lease");
+    const fieldset = parsed.sections[1]!;
+    expect(fieldset.title).toEqual([{ text: "Rate the " }, { text: "lease", style: "mark" }]);
+  });
+
   it("never executes form scripts and survives junk", () => {
     const parsed = parseFormHtml("<script>alert(1)</script><p>hi");
     expect(parsed.fields).toEqual([]);

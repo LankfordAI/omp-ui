@@ -1270,4 +1270,13 @@ describe("booldeck swipe deck, keyboard, conflicts, and mermaid (issue #1480)", 
     expect(document.body.textContent).toContain("Diagram failed to render: Parse error on line 1");
     expect(document.body.querySelector("pre")?.textContent).toContain("FAIL_DIAGRAM");
   });
+
+  it("renders <mark> emphasis as a highlighted mark element (omp 19.4.1, issue #1514)", () => {
+    renderDesktopHost([
+      { id: "mark1", method: "form", html: "<form><p>Review <mark>stale</mark> token</p></form>" },
+    ]);
+    const mark = document.body.querySelector("mark");
+    expect(mark?.textContent).toBe("stale");
+    expect(mark?.className).toContain("bg-copper-wash");
+  });
 });
