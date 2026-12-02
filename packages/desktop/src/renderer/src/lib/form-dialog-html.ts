@@ -33,8 +33,11 @@ import type {
  *   `pattern`) are extracted so the card validates before submitting.
  */
 
-/** Inline emphasis kept from `<code>`, `<strong>`/`<b>`, and `<em>`/`<i>`. */
-export type FormSpanStyle = "code" | "strong" | "em";
+/**
+ * Inline emphasis kept from `<code>`, `<strong>`/`<b>`, `<em>`/`<i>`, and
+ * `<mark>` (omp 19.4.1, issue #1514).
+ */
+export type FormSpanStyle = "code" | "strong" | "em" | "mark";
 
 /** A run of plain inline text; `"\n"` inside `text` is a `<br>` break. */
 export interface FormSpan {
@@ -165,6 +168,7 @@ const STYLE_OF: Record<string, FormSpanStyle> = {
   em: "em",
   i: "em",
   kbd: "code",
+  mark: "mark",
   samp: "code",
   strong: "strong",
   tt: "code",
