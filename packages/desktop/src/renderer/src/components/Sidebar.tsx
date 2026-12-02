@@ -14,7 +14,7 @@ import {
   resolveDesktopPanelWidths,
   resolveDockedSidebarWidth,
 } from "../lib/panel-layout";
-import { buildAttentionEntries, buildSidebarLists, isRoutineRun, isSessionSettled, isSwarmWorker, sidebarListsSignature, type AttentionEntry, type SidebarEntry, type SidebarLists } from "../lib/sidebar-sessions";
+import { buildAttentionEntries, buildSidebarLists, isActiveSwarmSession, isRoutineRun, isSessionSettled, isSwarmWorker, sidebarListsSignature, type AttentionEntry, type SidebarEntry, type SidebarLists } from "../lib/sidebar-sessions";
 import { useSidebarRowFlip } from "../lib/sidebar-flip";
 import type { UnreadMark } from "../store/slices/unread";
 import { setSettledOpen, useSettledOpen } from "../lib/sidebar-settled";
@@ -728,7 +728,13 @@ export function Sidebar() {
         return;
       }
       const reminderDue = !isSessionSettled(s) && typeof s.reminderAtMs === "number";
-      if ((instanceId !== null || st.unread[s.tabId] === undefined) && !reminderDue) return;
+      // An active swarm coordinator entering/leaving awaiting-answer changes
+      // the stack with no unread mark (ADR-0103), so it keys invalidation too.
+      const swarmAwaiting =
+        s.live === "live" &&
+        isActiveSwarmSession(st.state, s) &&
+        deriveSidebarSessionState(s, st.rpc[s.tabId]) === "awaiting-answer";
+      if ((instanceId !== null || st.unread[s.tabId] === undefined) && !reminderDue && !swarmAwaiting) return;
       parts.push(
         `${instanceId ?? "local"}:${s.tabId}|${deriveSidebarSessionState(s, st.rpc[s.tabId])}|${reminderDue ? s.reminderAtMs : ""}`,
       );
@@ -743,7 +749,12 @@ export function Sidebar() {
             if (s.live === "live") visit(s, instance.id);
             continue;
           }
-          if (!isSessionSettled(s) && s.snoozed !== true && typeof s.reminderAtMs === "number") {
+          const swarmAwaiting =
+            s.live === "live" && isActiveSwarmSession(st.state, s);
+          if (
+            (!isSessionSettled(s) && s.snoozed !== true && typeof s.reminderAtMs === "number") ||
+            swarmAwaiting
+          ) {
             visit(s, instance.id);
           }
         }

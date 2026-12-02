@@ -636,4 +636,73 @@ describe("DesktopNotifier", () => {
       expect(state.instances[1]!.closed).toBe(1);
     });
   });
+
+  describe("swarm notifications", () => {
+    it("notifySwarm posts immediately, plays the payload cue, replaces per tabId, and click focuses the tab", () => {
+      const { notifier, win, sent, cues } = setup();
+      notifier.notifySwarm({ tabId: TAB, title: "My swarm", body: "All work landed", cue: "turn" });
+      expect(state.instances).toHaveLength(1);
+      expect(state.instances[0]!.options).toEqual({ title: "My swarm", body: "All work landed", icon: "/icons/app.png", silent: true });
+      expect(cues).toHaveLength(1);
+
+      state.instances[0]!.clickHandlers[0]!();
+      expect(win.focuses).toBe(1);
+      expect(sent).toEqual([{ channel: CH.onFocusSession, args: [TAB] }]);
+
+      // A second banner for the same tab replaces (closes) the first.
+      notifier.notifySwarm({ tabId: TAB, title: "My swarm", body: "@worker needs your input", cue: "plan" });
+      expect(state.instances).toHaveLength(2);
+      expect(state.instances[0]!.closed).toBe(1);
+      expect(state.instances[1]!.shown).toBe(1);
+
+      // A banner for a different tab stacks independently.
+      notifier.notifySwarm({ tabId: "tab-other", title: "My swarm", body: "paused", cue: "alert" });
+      expect(state.instances).toHaveLength(3);
+      expect(state.instances[1]!.closed).toBe(0);
+
+      // Cues ride the payload.
+      expect(cues.map((c) => c.split(":").at(-1))).toEqual(["turn", "plan", "alert"]);
+    });
+
+    it("notifySwarm honors the Settings switch and skips focused+viewed tabs", () => {
+      const { notifier, win, flags } = setup();
+      flags.enabled = false;
+      notifier.notifySwarm({ tabId: TAB, title: "My swarm", body: "done", cue: "turn" });
+      expect(state.instances).toHaveLength(0);
+
+      flags.enabled = true;
+      win.focused = true;
+      flags.viewedTab = TAB;
+      notifier.notifySwarm({ tabId: TAB, title: "My swarm", body: "done", cue: "turn" });
+      expect(state.instances).toHaveLength(0);
+
+      // Same tab but the user is viewing a different tab: posts.
+      flags.viewedTab = "tab-other";
+      notifier.notifySwarm({ tabId: TAB, title: "My swarm", body: "done", cue: "turn" });
+      expect(state.instances).toHaveLength(1);
+    });
+
+    it("swarm banners clear on clearSwarm, viewedChanged, turnStarted, sessionExit, and dispose", () => {
+      const { notifier } = setup();
+      notifier.notifySwarm({ tabId: TAB, title: "S", body: "b1", cue: "plan" });
+      notifier.clearSwarm(TAB);
+      expect(state.instances[0]!.closed).toBe(1);
+
+      notifier.notifySwarm({ tabId: TAB, title: "S", body: "b2", cue: "plan" });
+      notifier.viewedChanged(TAB);
+      expect(state.instances[1]!.closed).toBe(1);
+
+      notifier.notifySwarm({ tabId: TAB, title: "S", body: "b3", cue: "turn" });
+      notifier.turnStarted(TAB);
+      expect(state.instances[2]!.closed).toBe(1);
+
+      notifier.notifySwarm({ tabId: TAB, title: "S", body: "b4", cue: "alert" });
+      notifier.sessionExit(TAB);
+      expect(state.instances[3]!.closed).toBe(1);
+
+      notifier.notifySwarm({ tabId: "tab-x", title: "S", body: "b5", cue: "alert" });
+      notifier.dispose();
+      expect(state.instances[4]!.closed).toBe(1);
+    });
+  });
 });

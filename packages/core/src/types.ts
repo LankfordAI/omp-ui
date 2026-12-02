@@ -26,6 +26,7 @@ import type {
   ResolvedSwarmRoleModel,
   SessionSwarmMembership,
   SwarmActivityEntry,
+  SwarmCloseReason,
   SwarmDetail,
   SwarmEvent,
   SwarmMember,
@@ -47,6 +48,7 @@ export type {
   ResolvedSwarmRoleModel,
   SessionSwarmMembership,
   SwarmActivityEntry,
+  SwarmCloseReason,
   SwarmDetail,
   SwarmEvent,
   SwarmMember,
@@ -866,6 +868,15 @@ export interface SessionSummary extends OwnedSessionRecord {
    * so an older remote instance still decodes: absent reads as "not waiting".
    */
   turnAwaitingAsyncWork?: boolean;
+  /**
+   * True on a live swarm coordinator while its swarm is active and at least
+   * one non-retired, non-paused member is in flight (booting, active turn,
+   * awaiting async work, or holding a queued/dispatched wake) and not blocked
+   * on human input. Ephemeral runtime state like `turnRunning`, never
+   * persisted; absent on non-coordinators, paused/closed swarms, or older
+   * remote hosts.
+   */
+  swarmWorking?: boolean;
   /**
    * True while the owning instance is blocked on a human answer this client
    * could give now — a pending plan gate or an unanswered blocking dialog

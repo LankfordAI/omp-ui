@@ -47,6 +47,7 @@ import {
   type ResolvedSwarmRoleModel,
   type SessionWorktree,
   type SwarmActivityEntry,
+  type SwarmCloseReason,
   type SwarmDetail,
   type SwarmEvent,
   type SwarmMember,
@@ -61,6 +62,7 @@ import {
   type SwarmWakeKind,
   type SwarmWorkspace,
 } from "@omp-ui/core";
+import type { SwarmNotificationPayload } from "./desktop-notifier";
 import type { FrameObserver } from "./frame-observer";
 
 const RESUME_RETRY_BACKOFF_MS = [2_000, 5_000, 15_000] as const;
@@ -71,6 +73,12 @@ const RESUME_RETRY_BACKOFF_MS = [2_000, 5_000, 15_000] as const;
 function isUntitledSessionTitle(title: string | null | undefined): boolean {
   const trimmed = title?.trim();
   return !trimmed || trimmed.toLowerCase() === "new session";
+}
+
+/** Collapse whitespace and cap an OS-notification body at 160 chars. */
+function truncateSwarmNotifyBody(text: string): string {
+  const collapsed = text.replace(/\s+/g, " ").trim();
+  return collapsed.length > 160 ? `${collapsed.slice(0, 159)}…` : collapsed;
 }
 
 export interface SwarmLimitsConfig {
@@ -143,7 +151,8 @@ export interface SwarmManagerDeps {
   ) => Promise<{ ok: true; destination: string } | { ok: false; reason: string }>;
   broadcast: () => void;
   emitEvent: (event: SwarmEvent) => void;
-  notifyUser?: (tabId: string, title: string, message: string) => void;
+  notifySwarm?: (payload: SwarmNotificationPayload) => void;
+  clearSwarmNotification?: (tabId: string) => void;
   now?: () => number;
   limits?: Partial<SwarmLimitsConfig>;
 }
@@ -164,6 +173,8 @@ interface MemberRuntime {
   spendUsd: number;
   warmParkTimer: ReturnType<typeof setTimeout> | null;
   pendingWake: PendingWakeBatch | null;
+  /** True from the moment a wake/steer prompt is dispatched until the member's turn starts or the dispatch fails. */
+  wakingPromptSent: boolean;
   lastActivity: SwarmActivityEntry | null;
   lastLabelAtMs: number;
   pendingLabel: string | null;
@@ -190,6 +201,7 @@ export class SwarmManager implements FrameObserver {
   private readonly memberRuntime = new Map<string, MemberRuntime>();
   private readonly wakeIdToMember = new Map<string, { swarmId: string; memberId: string; toSeq: number }>();
   private readonly pendingStartTabs = new Set<string>();
+  private readonly suppressNextTurnEndTabs = new Set<string>();
   private disposed = false;
 
   constructor(private readonly deps: SwarmManagerDeps) {
@@ -275,6 +287,7 @@ export class SwarmManager implements FrameObserver {
     }
     this.memberRuntime.clear();
     this.wakeIdToMember.clear();
+    this.suppressNextTurnEndTabs.clear();
   }
 
   /** Experimental /swarm gate toggled in Settings: pause active swarms and cancel timers when disabled. */
@@ -302,6 +315,7 @@ export class SwarmManager implements FrameObserver {
         spendUsd: 0,
         warmParkTimer: null,
         pendingWake: null,
+        wakingPromptSent: false,
         lastActivity: null,
         lastLabelAtMs: 0,
         pendingLabel: null,
@@ -327,6 +341,7 @@ export class SwarmManager implements FrameObserver {
       rt.activityTimer = null;
     }
     rt.pendingLabel = null;
+    rt.wakingPromptSent = false;
   }
 
   private notifyStatusWaiters(runtime: SwarmRuntime): void {
@@ -572,14 +587,52 @@ export class SwarmManager implements FrameObserver {
     return this.preventsSettleHibernation(tabId);
   }
 
-  /** Suppress per-worker desktop turnEnded notifications while the swarm is active/paused. */
+  /**
+   * Suppress per-member desktop turnEnded notifications (and intermediate
+   * unread marks) while the swarm is active/paused — for workers AND the
+   * coordinator. `suppressNextTurnEndTabs` keeps suppression alive for the
+   * closing/aborted turn after a close, until its terminal agent_end lands
+   * (HibernationTracker runs before SwarmManager in observer order).
+   */
   suppressesTurnEnded(tabId: string): boolean {
+    if (this.suppressNextTurnEndTabs.has(tabId)) return true;
     const ref = this.tabToSwarm.get(tabId);
     if (!ref) return false;
     const runtime = this.swarms.get(ref.swarmId);
     if (!runtime || runtime.meta.status === "closed") return false;
     const member = runtime.meta.members.find((m) => m.memberId === ref.memberId);
-    return member !== undefined && member.role !== "coordinator" && member.state !== "retired";
+    return member !== undefined && member.state !== "retired";
+  }
+
+  /**
+   * True while `tabId` is the coordinator of an active swarm and at least one
+   * non-retired, non-paused member is in flight (booting, active turn,
+   * awaiting async work, or holding a queued/dispatched wake) and not blocked
+   * on human input. Drives the ephemeral `SessionSummary.swarmWorking` badge.
+   */
+  hasInFlightWork(tabId: string): boolean {
+    const ref = this.tabToSwarm.get(tabId);
+    if (!ref) return false;
+    const runtime = this.swarms.get(ref.swarmId);
+    if (!runtime || runtime.meta.status !== "active") return false;
+    if (runtime.meta.coordinatorTabId !== tabId) return false;
+    for (const m of runtime.meta.members) {
+      if (m.state === "retired" || m.state === "paused") continue;
+      const live = this.deps.isLive(m.tabId);
+      const blocked = live && this.deps.awaitingHumanAnswer(m.tabId);
+      if (blocked) continue;
+      const rt = this.memberRuntime.get(m.memberId);
+      if (
+        m.state === "booting" ||
+        m.state === "active" ||
+        (live && (this.deps.isTurnRunning(m.tabId) || this.deps.isTurnAwaitingAsyncWork(m.tabId))) ||
+        rt?.pendingWake != null ||
+        rt?.wakingPromptSent === true
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Host tool role a fresh/resumed rpc-ui process should receive on spawn. */
@@ -1408,11 +1461,20 @@ export class SwarmManager implements FrameObserver {
       typeof args.summary === "string" && args.summary.trim().length > 0
         ? args.summary.trim()
         : "Swarm completed.";
-    const unlanded = await this.closeSwarmInternal(runtime, summary, false);
+    const wasClosed = runtime.meta.status === "closed";
+    const unlanded = await this.closeSwarmInternal(runtime, summary, false, "completed");
     const worktreeNote =
       unlanded.length > 0
         ? ` Unlanded worker worktrees preserved for user review/Finish: ${unlanded.join(", ")}.`
         : "";
+    if (!wasClosed) {
+      this.deps.notifySwarm?.({
+        tabId: runtime.meta.coordinatorTabId,
+        title: runtime.meta.title,
+        body: truncateSwarmNotifyBody(summary),
+        cue: "turn",
+      });
+    }
     return {
       ok: true,
       text: `Closed swarm "${runtime.meta.title}".${worktreeNote}`,
@@ -1452,6 +1514,7 @@ export class SwarmManager implements FrameObserver {
       member.resetsAtMs = null;
       const rt = this.getMemberRuntime(member.memberId);
       rt.failedOnLimit = false;
+      this.deps.clearSwarmNotification?.(member.tabId);
     }
     member.lastActivityMs = this.now();
     this.persistAndEmitMeta(runtime, member.tabId);
@@ -1516,6 +1579,7 @@ export class SwarmManager implements FrameObserver {
     runtime: SwarmRuntime,
     summary: string,
     abortRunning: boolean,
+    closeReason: SwarmCloseReason,
   ): Promise<string[]> {
     if (runtime.meta.status === "closed") return [];
 
@@ -1523,11 +1587,19 @@ export class SwarmManager implements FrameObserver {
     runtime.meta.status = "closed";
     runtime.meta.closedAtMs = this.now();
     runtime.meta.pauseReason = null;
+    runtime.meta.closeReason = closeReason;
 
     // Fence all pending wakes and timers
     for (const m of runtime.meta.members) {
       const rt = this.memberRuntime.get(m.memberId);
       if (rt) this.clearMemberTimers(rt);
+      // The status flips to closed before the closing/aborted turn's terminal
+      // agent_end arrives; latch those tabs so suppressesTurnEnded keeps
+      // silencing the swarm turn through its end.
+      if (this.deps.isLive(m.tabId) && this.deps.isTurnRunning(m.tabId)) {
+        this.suppressNextTurnEndTabs.add(m.tabId);
+      }
+      this.deps.clearSwarmNotification?.(m.tabId);
     }
     this.pruneWakeIdsForSwarm(runtime.meta.swarmId);
 
@@ -1633,6 +1705,7 @@ export class SwarmManager implements FrameObserver {
         member.pauseReason = null;
         member.resetsAtMs = null;
         this.getMemberRuntime(member.memberId).failedOnLimit = false;
+        this.deps.clearSwarmNotification?.(member.tabId);
       }
 
       await this.steerInternal(runtime, [member], [member.handle], text);
@@ -1669,6 +1742,7 @@ export class SwarmManager implements FrameObserver {
           direct.pauseReason = null;
           direct.resetsAtMs = null;
           this.getMemberRuntime(direct.memberId).failedOnLimit = false;
+          this.deps.clearSwarmNotification?.(direct.tabId);
         }
       }
       const resolution = resolveSwarmTargets([rawTo], runtime.meta.members, null);
@@ -1706,6 +1780,8 @@ export class SwarmManager implements FrameObserver {
         target.lastReadSeq = Math.max(target.lastReadSeq, post.seq);
         target.deliveredSeq = Math.max(target.deliveredSeq, post.seq);
       }
+      const rt = this.getMemberRuntime(target.memberId);
+      rt.wakingPromptSent = true;
     }
     runtime.activityGen++;
     this.cancelQuiescenceTimer(runtime);
@@ -1736,12 +1812,15 @@ export class SwarmManager implements FrameObserver {
         const res = settled[i];
         if (res.status === "rejected") {
           failedHandles.push(`@${resumeTargets[i].handle}`);
+          const rt = this.getMemberRuntime(resumeTargets[i].memberId);
+          rt.wakingPromptSent = false;
           if (!firstReason) {
             firstReason = res.reason instanceof Error ? res.reason.message : String(res.reason);
           }
         }
       }
       if (failedHandles.length > 0) {
+        this.deps.broadcast();
         this.appendPost(runtime, {
           postId: `steer-fail-${runtime.meta.swarmId}-${post.seq}-${randomUUID().slice(0, 6)}`,
           fromMemberId: null,
@@ -1761,7 +1840,7 @@ export class SwarmManager implements FrameObserver {
     const runtime = this.swarms.get(ref.swarmId);
     if (!runtime) throw new Error("Swarm not found.");
     return this.serializeSwarmOp(runtime, async () => {
-      await this.closeSwarmInternal(runtime, "Swarm stopped by user.", true);
+      await this.closeSwarmInternal(runtime, "Swarm stopped by user.", true, "stopped");
       return this.buildSummary(runtime.meta);
     });
   }
@@ -1810,12 +1889,13 @@ export class SwarmManager implements FrameObserver {
         body: "Swarm resumed by user.",
       });
       this.notifyStatusWaiters(runtime);
+      this.deps.clearSwarmNotification?.(runtime.meta.coordinatorTabId);
       this.maybeArmQuiescence(runtime);
       return this.buildSummary(runtime.meta);
     });
   }
 
-  onHumanAnswerPending(tabId: string): void {
+  onHumanAnswerPending(tabId: string, hasDialog = false): void {
     if (this.disposed) return;
     const ref = this.tabToSwarm.get(tabId);
     if (!ref) return;
@@ -1825,6 +1905,14 @@ export class SwarmManager implements FrameObserver {
     if (!member) return;
     this.syncMemberActivity(runtime, member);
     this.deps.broadcast();
+    if (hasDialog && runtime.meta.status !== "closed" && member.state !== "retired") {
+      this.deps.notifySwarm?.({
+        tabId: member.tabId,
+        title: runtime.meta.title,
+        body: `@${member.handle} needs your input`,
+        cue: "plan",
+      });
+    }
   }
 
   onHumanAnswerCleared(tabId: string): void {
@@ -1838,6 +1926,7 @@ export class SwarmManager implements FrameObserver {
       this.syncMemberActivity(runtime, member);
       this.deps.broadcast();
     }
+    this.deps.clearSwarmNotification?.(tabId);
     if (!this.deps.isEnabled()) return;
     if (runtime.meta.status !== "active") return;
     if (!member || member.state === "retired" || member.state === "paused") return;
@@ -1876,7 +1965,7 @@ export class SwarmManager implements FrameObserver {
     if (runtime.meta.coordinatorTabId !== tabId) return;
     // Close swarm, fence wakes, settle live workers, preserve any unlanded worktrees.
     await this.serializeSwarmOp(runtime, () =>
-      this.closeSwarmInternal(runtime, "Coordinator session deleted or archived.", true),
+      this.closeSwarmInternal(runtime, "Coordinator session deleted or archived.", true, "deleted"),
     );
   }
 
@@ -1937,6 +2026,7 @@ export class SwarmManager implements FrameObserver {
         retryAttempt: 0,
         retryTimer: null,
       };
+      this.deps.broadcast();
     } else {
       rt.pendingWake.fromSeq = Math.min(rt.pendingWake.fromSeq, seq);
       rt.pendingWake.toSeq = Math.max(rt.pendingWake.toSeq, seq);
@@ -1977,6 +2067,7 @@ export class SwarmManager implements FrameObserver {
 
     if (postsToSend.length === 0) {
       rt.pendingWake = null;
+      this.deps.broadcast();
       return;
     }
 
@@ -1986,6 +2077,7 @@ export class SwarmManager implements FrameObserver {
     // Drop if the member already read through toSeq (e.g. via omp-ui_swarm_read).
     if (member.lastReadSeq >= toSeq) {
       rt.pendingWake = null;
+      this.deps.broadcast();
       return;
     }
 
@@ -2005,6 +2097,7 @@ export class SwarmManager implements FrameObserver {
 
     if (runtime.meta.deliveredWakeIds.includes(wakeId)) {
       rt.pendingWake = null;
+      this.deps.broadcast();
       return;
     }
 
@@ -2037,6 +2130,9 @@ export class SwarmManager implements FrameObserver {
           body: `${wakeCheck.reason}. Future automatic mentions to @${member.handle} are withheld.`,
         });
         if (coord) this.queueMentionWake(runtime, coord.memberId, notice.seq, "system");
+      } else {
+        // Coordinator per-member cap: pendingWake dropped without a meta emit below — refresh swarmWorking.
+        this.deps.broadcast();
       }
       return;
     }
@@ -2073,6 +2169,7 @@ export class SwarmManager implements FrameObserver {
       runtime.activityGen++;
       this.cancelQuiescenceTimer(runtime);
       rt.pendingWake = null;
+      rt.wakingPromptSent = true;
       this.persistAndEmitMeta(runtime, member.tabId);
       this.deps.sendRpc(member.tabId, cmd);
       return;
@@ -2140,11 +2237,12 @@ export class SwarmManager implements FrameObserver {
       body: `Swarm paused automatically: ${reason}. All automatic wakes are fenced.`,
     });
     this.notifyStatusWaiters(runtime);
-    this.deps.notifyUser?.(
-      runtime.meta.coordinatorTabId,
-      `Swarm paused: ${runtime.meta.title}`,
-      reason,
-    );
+    this.deps.notifySwarm?.({
+      tabId: runtime.meta.coordinatorTabId,
+      title: `Swarm paused: ${runtime.meta.title}`,
+      body: reason,
+      cue: "alert",
+    });
   }
 
   private alertCoordinatorPaused(runtime: SwarmRuntime, member: SwarmMember): void {
@@ -2188,6 +2286,7 @@ export class SwarmManager implements FrameObserver {
     if (this.deps.awaitingHumanAnswer(member.tabId)) return false;
     const rt = this.memberRuntime.get(member.memberId);
     if (rt?.pendingWake !== null && rt?.pendingWake !== undefined) return false;
+    if (rt?.wakingPromptSent === true) return false;
     return this.deps.parkWorker(member.tabId);
   }
 
@@ -2230,6 +2329,7 @@ export class SwarmManager implements FrameObserver {
       }
       const rt = this.memberRuntime.get(m.memberId);
       if (rt?.pendingWake !== null && rt?.pendingWake !== undefined) return false;
+      if (rt?.wakingPromptSent === true) return false;
     }
     return true;
   }
@@ -2387,6 +2487,12 @@ export class SwarmManager implements FrameObserver {
 
     // 4. Turn lifecycle edges
     if (frame.type === "agent_start") {
+      // Observer order: HibernationTracker (observer 0) consults
+      // suppressesTurnEnded before SwarmManager (observer 16) runs, so the
+      // suppress-set cleanup must happen here — even for retired/closed
+      // members — so post-swarm turns resume normal notifications.
+      this.suppressNextTurnEndTabs.delete(tabId);
+      rt.wakingPromptSent = false;
       rt.failedOnLimit = false;
       if (rt.warmParkTimer !== null) {
         clearTimeout(rt.warmParkTimer);
@@ -2412,6 +2518,11 @@ export class SwarmManager implements FrameObserver {
         this.cancelQuiescenceTimer(runtime);
         return;
       }
+      // Terminal agent_end: clear the close-time suppress latch and the wake
+      // handoff flag before any retired/closed early return (observer order,
+      // see agent_start above).
+      this.suppressNextTurnEndTabs.delete(tabId);
+      rt.wakingPromptSent = false;
       if (member.state === "retired") return;
 
       // Bind materialized sessionId if available
@@ -2436,6 +2547,14 @@ export class SwarmManager implements FrameObserver {
         this.persistAndEmitMeta(runtime, tabId);
         this.notifyStatusWaiters(runtime);
         this.alertCoordinatorPaused(runtime, member);
+        if (member.role === "coordinator" && runtime.meta.status !== "closed") {
+          this.deps.notifySwarm?.({
+            tabId: runtime.meta.coordinatorTabId,
+            title: `Swarm paused: ${runtime.meta.title}`,
+            body: `@${member.handle} paused (${member.pauseReason ?? "usage limit"})`,
+            cue: "alert",
+          });
+        }
         this.maybeArmQuiescence(runtime);
         return;
       }
@@ -2465,6 +2584,7 @@ export class SwarmManager implements FrameObserver {
   onExit(tabId: string): void {
     const ref = this.tabToSwarm.get(tabId);
     if (!ref) return;
+    this.suppressNextTurnEndTabs.delete(tabId);
     const runtime = this.swarms.get(ref.swarmId);
     if (!runtime) return;
     const member = runtime.meta.members.find((m) => m.memberId === ref.memberId);
@@ -2480,6 +2600,11 @@ export class SwarmManager implements FrameObserver {
       this.notifyStatusWaiters(runtime);
     }
     const rt = this.memberRuntime.get(member.memberId);
+    if (rt) {
+      const wasWaking = rt.wakingPromptSent;
+      rt.wakingPromptSent = false;
+      if (wasWaking && !wasActive) this.deps.broadcast();
+    }
     if (
       runtime.meta.status === "active" &&
       rt?.pendingWake !== null &&

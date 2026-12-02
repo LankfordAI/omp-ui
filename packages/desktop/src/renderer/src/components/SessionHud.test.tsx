@@ -2531,3 +2531,48 @@ describe("SessionHud Active chip", () => {
     layer.remove();
   });
 });
+
+// ADR-0103 swarm-working: an active swarm reads working on an idle coordinator
+// turn, and outranks a stale background-work wait.
+describe("SessionHud swarm-working badge (ADR-0103)", () => {
+  const renderHud = (): HTMLElement => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    act(() => root!.render(<SessionHud tabId={TAB} />));
+    return host;
+  };
+
+  const seedSwarmWorking = (rpcPatch: Record<string, unknown> = {}): HTMLElement => {
+    // Wide HUD: the status label lives on the wide face's chips.
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    });
+    const base = state.projects[0]!.sessions[0]!;
+    useStore.setState({
+      state: backendState({
+        projects: [{ ...state.projects[0]!, sessions: [{ ...base, swarmWorking: true }] }],
+      }),
+      rpc: {
+        [TAB]: {
+          ...useStore.getState().rpc[TAB]!,
+          status: "ready",
+          ...rpcPatch,
+        },
+      },
+    });
+    return renderHud();
+  };
+
+  it("reads Working while swarmWorking: true on a ready tab", () => {
+    const host = seedSwarmWorking();
+    expect(host.textContent).toContain("Working");
+  });
+
+  it("outranks the waiting-on-background-work readout while swarmWorking: true", () => {
+    const host = seedSwarmWorking({ awaitingAsyncWork: true });
+    expect(host.textContent).toContain("Working");
+    expect(host.textContent).not.toContain("Waiting on background work");
+  });
+});

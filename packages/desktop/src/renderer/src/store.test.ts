@@ -283,6 +283,52 @@ describe("deriveSidebarSessionState", () => {
     ).toBe("ready");
   });
 
+  // ADR-0103 swarm-working: the host's ephemeral swarm level counts as work in
+  // flight on an idle coordinator tab, outranks a stale background-work wait,
+  // and keeps its place under error/stalled/human-answer precedence.
+  it("derives working for a coordinator with swarmWorking: true (ADR-0103)", () => {
+    expect(
+      h.deriveSidebarSessionState(
+        { ...summary(), swarmWorking: true },
+        rpcTabState({ status: "ready" }),
+        undefined,
+      ),
+    ).toBe("working");
+    expect(h.deriveSidebarSessionState({ ...summary(), swarmWorking: true }, undefined, undefined)).toBe(
+      "working",
+    );
+    // swarmWorking outranks the background-work wait: swarm work IS the run.
+    expect(
+      h.deriveSidebarSessionState(
+        { ...summary(), swarmWorking: true, turnAwaitingAsyncWork: true },
+        rpcTabState({ status: "ready", awaitingAsyncWork: true }),
+        undefined,
+      ),
+    ).toBe("working");
+    // Existing precedence intact: awaiting-answer, stalled and error still win.
+    expect(
+      h.deriveSidebarSessionState(
+        { ...summary(), swarmWorking: true, awaitingHumanAnswer: true },
+        rpcTabState({ status: "ready" }),
+        undefined,
+      ),
+    ).toBe("awaiting-answer");
+    expect(
+      h.deriveSidebarSessionState(
+        { ...summary(), swarmWorking: true, streamStalled: true },
+        rpcTabState({ status: "ready" }),
+        undefined,
+      ),
+    ).toBe("stalled");
+    expect(
+      h.deriveSidebarSessionState(
+        { ...summary(), swarmWorking: true },
+        rpcTabState({ status: "error" }),
+        undefined,
+      ),
+    ).toBe("error");
+  });
+
   // Issue #851: background jobs outlive the dispatching turn — the bridge
   // snapshot's running rows keep the row working, and settled/absent
   // snapshots never re-arm it.

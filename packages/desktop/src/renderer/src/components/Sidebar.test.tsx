@@ -2392,3 +2392,80 @@ describe("SessionRow live PlanStatus preference (issue #1457)", () => {
     expect(findRow().querySelector(planChipSelector)).toBeNull();
   });
 });
+
+// ADR-0103 swarm-working: the host's ephemeral `swarmWorking` level files the
+// coordinator row in Working on an idle turn, and an active swarm coordinator
+// waiting on the user joins the attention stack with no unread mark.
+describe("Sidebar swarm working and attention (ADR-0103)", () => {
+  const swarm = {
+    swarmId: "sw-1",
+    role: "coordinator" as const,
+    handle: "coordinator",
+    group: null,
+    coordinatorTabId: "tab-1",
+  };
+  const swarmSummary = (status: "active" | "paused" | "closed") => ({
+    swarmId: "sw-1",
+    title: "Working swarm",
+    projectCwd: projectPath,
+    coordinatorTabId: "tab-1",
+    status,
+    revision: 1,
+    postCount: 0,
+    activeCount: 1,
+    waitingCount: 0,
+    pausedCount: 0,
+    retiredCount: 0,
+    pendingApprovalTabIds: [],
+    totalSpendUsd: 0,
+    spendCapUsd: null,
+    createdAtMs: 0,
+    closedAtMs: null,
+  });
+  const rowButton = (title: string): HTMLButtonElement | undefined =>
+    [...document.body.querySelectorAll<HTMLButtonElement>("button[title]")].find((b) => b.title === title);
+  const heading = (): HTMLElement | null =>
+    document.body.querySelector<HTMLElement>('[role="group"][aria-label^="Needs attention"]');
+
+  it("keeps a coordinator row in Working while swarmWorking: true", () => {
+    act(() => setSidebarSectionOpen("omp-ui.sidebarWorkingOpen", true));
+    const coord = { ...state.projects[0]!.sessions[0]!, swarm, swarmWorking: true };
+    useStore.setState({
+      state: backendState({
+        projects: [{ ...state.projects[0]!, sessions: [coord] }],
+        swarms: [swarmSummary("active")],
+      }),
+    });
+    renderSidebar();
+    const row = rowButton("Owned session");
+    expect(row).toBeDefined();
+    expect(row!.textContent).toContain("Working");
+    expect(row!.closest(".group\\/row")!.querySelector('[title="Agent is working"]')).not.toBeNull();
+  });
+
+  it("surfaces an active swarm coordinator in awaiting-answer without an unread mark", () => {
+    useStore.setState({ unread: {} });
+    const coord = { ...state.projects[0]!.sessions[0]!, swarm, awaitingHumanAnswer: true };
+    useStore.setState({
+      state: backendState({
+        projects: [{ ...state.projects[0]!, sessions: [coord] }],
+        swarms: [swarmSummary("active")],
+      }),
+    });
+    renderSidebar();
+    expect(heading()?.getAttribute("aria-label")).toBe("Needs attention (1)");
+    expect(heading()?.textContent).toContain("Owned session");
+
+    // Once the swarm closes the coordinator's wait is an ordinary awaiting row:
+    // no card without a mark.
+    useStore.setState({
+      state: backendState({
+        projects: [{ ...state.projects[0]!, sessions: [coord] }],
+        swarms: [swarmSummary("closed")],
+      }),
+    });
+    renderSidebar();
+    expect(heading()).toBeNull();
+    expect(rowButton("Owned session")).toBeDefined();
+  });
+});

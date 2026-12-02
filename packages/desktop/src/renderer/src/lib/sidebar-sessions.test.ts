@@ -3,11 +3,14 @@ import type {
   ProjectGroup,
   ProjectIcon,
   SessionSummary,
+  SwarmSummary,
 } from "@omp-ui/core/types";
 import { describe, expect, it } from "vitest";
 import { backendState, remoteInstance } from "../test/fixtures";
 import { projectIdentitySeed } from "./repository-members";
-import { buildAttentionEntries, buildSidebarLists, type SidebarEntry } from "./sidebar-sessions";
+import { buildAttentionEntries, buildSidebarLists, sidebarListsSignature, type SidebarEntry } from "./sidebar-sessions";
+
+const EMPTY_SET: ReadonlySet<string> = new Set();
 
 function session(tabId: string, patch: Partial<SessionSummary> = {}): SessionSummary {
   return {
@@ -834,5 +837,135 @@ describe("Swarm workers (ADR-0103, issue #1492)", () => {
     expect(entries.map((a) => [a.entry.session.tabId, a.state])).toEqual([
       ["tab-worker-ask", "awaiting-answer"],
     ]);
+  });
+});
+
+describe("Swarm attention and working placement (ADR-0103, swarm-working slice)", () => {
+  const coordSwarm = {
+    swarmId: "sw-att",
+    role: "coordinator" as const,
+    handle: "coordinator",
+    group: null,
+    coordinatorTabId: "coord-tab",
+  };
+  function swarmSummary(patch: Partial<SwarmSummary> = {}): SwarmSummary {
+    return {
+      swarmId: "sw-att",
+      title: "Working swarm",
+      projectCwd: "/repo",
+      coordinatorTabId: "coord-tab",
+      status: "active",
+      revision: 1,
+      postCount: 0,
+      activeCount: 1,
+      waitingCount: 0,
+      pausedCount: 0,
+      retiredCount: 0,
+      pendingApprovalTabIds: [],
+      totalSpendUsd: 0,
+      spendCapUsd: null,
+      createdAtMs: 0,
+      closedAtMs: null,
+      ...patch,
+    };
+  }
+
+  it("files an unpinned coordinator with swarmWorking: true in working", () => {
+    const state = backendState({
+      swarmEnabled: true,
+      swarms: [swarmSummary()],
+      projects: [
+        group("/repo", "omp-ui", [
+          session("coord-tab", { swarm: coordSwarm, swarmWorking: true }),
+        ]),
+      ],
+    });
+    const lists = buildSidebarLists(state, "");
+    expect(ids(lists.working)).toEqual(["coord-tab"]);
+    expect(ids(lists.active)).toEqual([]);
+  });
+
+  it("surfaces an active local swarm coordinator in awaiting-answer without an unread mark", () => {
+    const state = backendState({
+      swarmEnabled: true,
+      swarms: [swarmSummary()],
+      projects: [
+        group("/repo", "omp-ui", [
+          session("coord-tab", {
+            swarm: coordSwarm,
+            awaitingHumanAnswer: true,
+            launchedAt: "2026-12-01T10:00:00.000Z",
+          }),
+        ]),
+      ],
+    });
+    const entries = buildAttentionEntries(state, {}, (s) =>
+      s.awaitingHumanAnswer === true ? "awaiting-answer" : "ready",
+    );
+    expect(entries.map((a) => [a.entry.session.tabId, a.state, a.mark.snippet])).toEqual([
+      ["coord-tab", "awaiting-answer", null],
+    ]);
+  });
+
+  it("surfaces an active joined-remote swarm coordinator in awaiting-answer without a mark, and omits closed-swarm or non-awaiting ones", () => {
+    const state = backendState({
+      swarmEnabled: true,
+      remoteInstances: [
+        remoteInstance({
+          id: "inst-sw",
+          nickname: "Swarm-Box",
+          status: "joined",
+          swarms: [swarmSummary(), swarmSummary({ swarmId: "sw-done", status: "closed", closeReason: "completed" })],
+          projects: [
+            group("/r", "beta", [
+              session("remote-coord", {
+                swarm: coordSwarm,
+                awaitingHumanAnswer: true,
+                launchedAt: "2026-12-01T10:00:00.000Z",
+              }),
+              session("remote-coord-ready", {
+                swarm: coordSwarm,
+                awaitingHumanAnswer: false,
+                launchedAt: "2026-12-01T10:01:00.000Z",
+              }),
+              session("remote-coord-closed", {
+                swarm: { ...coordSwarm, swarmId: "sw-done" },
+                awaitingHumanAnswer: true,
+                launchedAt: "2026-12-01T10:02:00.000Z",
+              }),
+            ]),
+          ],
+        }),
+      ],
+    });
+    const entries = buildAttentionEntries(state, {}, (s) =>
+      s.awaitingHumanAnswer === true ? "awaiting-answer" : "ready",
+    );
+    expect(entries.map((a) => [a.entry.session.tabId, a.state, a.entry.instanceId])).toEqual([
+      ["remote-coord", "awaiting-answer", "inst-sw"],
+    ]);
+  });
+
+  it("changes sidebarListsSignature when a swarm flips status", () => {
+    const state = backendState({
+      swarmEnabled: true,
+      swarms: [swarmSummary({ status: "active" })],
+      projects: [group("/repo", "omp-ui", [session("coord-tab", { swarm: coordSwarm })])],
+    });
+    const flipped = backendState({
+      swarmEnabled: true,
+      swarms: [swarmSummary({ status: "closed", closeReason: "completed" })],
+      projects: [group("/repo", "omp-ui", [session("coord-tab", { swarm: coordSwarm })])],
+    });
+    const sig = (s: typeof state) => sidebarListsSignature(s, "", EMPTY_SET, EMPTY_SET);
+    expect(sig(state)).not.toEqual(sig(flipped));
+
+    const remoteA = backendState({
+      remoteInstances: [remoteInstance({ id: "inst-sw", swarms: [swarmSummary({ status: "active" })] })],
+    });
+    const remoteB = backendState({
+      remoteInstances: [remoteInstance({ id: "inst-sw", swarms: [swarmSummary({ status: "paused" })] })],
+    });
+    expect(sig(remoteA)).not.toEqual(sig(remoteB));
   });
 });

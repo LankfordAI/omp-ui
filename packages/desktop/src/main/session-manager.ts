@@ -3149,8 +3149,9 @@ export class SessionManager {
     }
     const before = this.pendingAnswer(tabId);
     const gateBefore = this.planGates.pending(tabId);
+    const dialogBefore = this.dialogGates.hasOpen(tabId);
     for (const obs of this.frameObservers) obs.onFrame(tabId, frame, entry);
-    this.publishAnswerEdge(tabId, before, gateBefore);
+    this.publishAnswerEdge(tabId, before, gateBefore, dialogBefore);
     this.deps.send(CH.onRpcFrame, tabId, frame);
   }
 
@@ -4086,17 +4087,19 @@ export class SessionManager {
    * PlanGateTracker's own direct broadcast already rebuilds the full summary,
    * which carries this field too — one transition, one rebuild.
    */
-  private publishAnswerEdge(tabId: string, before: boolean, gateBefore: boolean): void {
+  private publishAnswerEdge(tabId: string, before: boolean, gateBefore: boolean, dialogBefore: boolean): void {
     const now = this.pendingAnswer(tabId);
-    if (now === before) return;
+    const dialogNow = this.dialogGates.hasOpen(tabId);
+    if (now === before && dialogNow === dialogBefore) return;
     if (before && !now) {
       this.deps.swarm?.()?.onHumanAnswerCleared(tabId);
     }
-    if (!before && now) {
-      this.deps.swarm?.()?.onHumanAnswerPending(tabId);
+    if ((!before && now) || (now && !dialogBefore && dialogNow)) {
+      this.deps.swarm?.()?.onHumanAnswerPending(tabId, dialogNow);
     }
-    if (this.planGates.pending(tabId) !== gateBefore) return;
-    this.watcherHub.broadcastPatch(false);
+    if (now !== before && this.planGates.pending(tabId) === gateBefore) {
+      this.watcherHub.broadcastPatch(false);
+    }
   }
 
   /**
@@ -4407,10 +4410,11 @@ export class SessionManager {
     const wasAwaitingHuman = this.awaitingHumanAnswer(tabId);
     const before = this.pendingAnswer(tabId);
     const gateBefore = this.planGates.pending(tabId);
+    const dialogBefore = this.dialogGates.hasOpen(tabId);
     for (const obs of this.frameObservers) obs.onSend?.(tabId, cmd);
     if (wasAwaitingHuman && !this.awaitingHumanAnswer(tabId))
       this.stallWatchdog.humanAnswered(tabId);
-    this.publishAnswerEdge(tabId, before, gateBefore);
+    this.publishAnswerEdge(tabId, before, gateBefore, dialogBefore);
     if (cmd.type === "set_session_name" && typeof cmd.name === "string") {
       this.deps.swarm?.()?.onCoordinatorTitleChanged(tabId, cmd.name);
     }
@@ -4574,11 +4578,12 @@ export class SessionManager {
     const wasAwaitingHuman = this.awaitingHumanAnswer(tabId);
     const before = this.pendingAnswer(tabId);
     const gateBefore = this.planGates.pending(tabId);
+    const dialogBefore = this.dialogGates.hasOpen(tabId);
     for (const obs of this.frameObservers) obs.onSend?.(tabId, cmd);
     if (wasAwaitingHuman && !this.awaitingHumanAnswer(tabId)) {
       this.stallWatchdog.humanAnswered(tabId);
     }
-    this.publishAnswerEdge(tabId, before, gateBefore);
+    this.publishAnswerEdge(tabId, before, gateBefore, dialogBefore);
     this.planPreflight.clearSnapshot(tabId);
     if (entry.kind === "rpc-ui") entry.rpc?.send(cmd);
   }

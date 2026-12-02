@@ -415,7 +415,9 @@ export function deriveSidebarSessionState(
   // bridge snapshot's running rows are this client's view of the same level
   // the hibernation guard reads as hasPendingAsyncWork.
   const running =
-    summary.turnRunning === true || backgroundWorkInFlight(rpc?.asyncJobs ?? null);
+    summary.turnRunning === true ||
+    summary.swarmWorking === true ||
+    backgroundWorkInFlight(rpc?.asyncJobs ?? null);
   // The run is open but paused with only background work able to wake it
   // (issue #1204): like `turnRunning`, the host's published level carries the
   // truth so rows that never saw the frame agree; this renderer's own tab
@@ -423,6 +425,7 @@ export function deriveSidebarSessionState(
   // run — the host latch or this stream's own "running" edge — so a stale tab
   // flag on an idle session never fakes the state.
   const awaitingWork =
+    summary.swarmWorking !== true &&
     (running || rpc?.status === "running") &&
     (summary.turnAwaitingAsyncWork === true || rpc?.awaitingAsyncWork === true);
   // The host's human-answer level is a published level, not a stream edge

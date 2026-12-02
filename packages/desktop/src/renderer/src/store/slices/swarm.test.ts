@@ -329,3 +329,256 @@ describe("startSwarm auto-title arming", () => {
     expect(h.useStore.getState().rpc[h.TAB]!.initialPrompt).toBe("Original worktree task");
   });
 });
+
+// ADR-0103 swarm attention: frame-reduction suppresses routine reply marks for
+// swarm sessions; the swarm slice's transition edges (completed close, swarm
+// pause, coordinator quota-pause) carry the coordinator's only marks, and a
+// stopped/deleted close clears instead. Node env: no DOM ⇒ every tab reads
+// out-of-view in unreadRaisePredicate.
+describe("swarm attention marks (ADR-0103)", () => {
+  const makeSummary = (status: "active" | "paused" | "closed"): SwarmSummary => ({
+    swarmId: "sw-1",
+    title: "Attention swarm",
+    projectCwd: "/repo",
+    coordinatorTabId: "tab-coord",
+    status,
+    revision: 1,
+    postCount: 0,
+    activeCount: 1,
+    waitingCount: 0,
+    pausedCount: 0,
+    retiredCount: 0,
+    pendingApprovalTabIds: [],
+    totalSpendUsd: 0,
+    spendCapUsd: null,
+    createdAtMs: 0,
+    closedAtMs: status === "closed" ? 5_000 : null,
+  });
+
+  const metaMember = (patch: Partial<{
+    handle: string;
+    role: "coordinator" | "worker";
+    tabId: string;
+    state: "booting" | "active" | "waiting" | "paused" | "retired";
+    pauseReason: string | null;
+  }> = {}) => ({
+    memberId: patch.role === "coordinator" ? "m-coord" : "m-1",
+    handle: patch.handle ?? "coordinator",
+    group: null,
+    role: patch.role ?? "coordinator",
+    tabId: patch.tabId ?? "tab-coord",
+    sessionId: null,
+    workspace: "shared" as const,
+    worktreeBranch: null,
+    worktreePath: null,
+    model: null,
+    thinkingLevel: null,
+    state: patch.state ?? "active",
+    pauseReason: patch.pauseReason ?? null,
+    resetsAtMs: null,
+    briefPostSeq: null,
+    lastReadSeq: 0,
+    deliveredSeq: 0,
+    lastPostSeq: 0,
+    wakeCount: 0,
+    lastActivityMs: 0,
+    retiredAtMs: null,
+  });
+
+  const makeMeta = (
+    patch: Partial<{
+      status: "active" | "paused" | "closed";
+      closeReason: "completed" | "stopped" | "deleted";
+      pauseReason: string | null;
+      coordState: "booting" | "active" | "waiting" | "paused" | "retired";
+      coordPauseReason: string | null;
+    }> = {},
+  ) => ({
+    schemaVersion: 1 as const,
+    swarmId: "sw-1",
+    title: "Attention swarm",
+    projectCwd: "/repo",
+    coordinatorTabId: "tab-coord",
+    status: patch.status ?? "active",
+    pauseReason: patch.pauseReason ?? null,
+    revision: 1,
+    postCount: 0,
+    totalWakes: 0,
+    totalSpendUsd: 0,
+    spendCapUsd: null,
+    approvalMode: null,
+    lastQuiescencePostSeq: 0,
+    members: [
+      metaMember({ state: patch.coordState ?? "active", pauseReason: patch.coordPauseReason ?? null }),
+      metaMember({ handle: "parser", role: "worker", tabId: "tab-worker" }),
+    ],
+    deliveredWakeIds: [],
+    createdAtMs: 0,
+    closedAtMs: patch.status === "closed" ? 5_000 : null,
+    ...(patch.closeReason !== undefined ? { closeReason: patch.closeReason } : {}),
+  });
+
+  const seedDetail = (detailPatch: Parameters<typeof makeMeta>[0] = {}) => {
+    h.useStore.setState({
+      swarmsById: {
+        "sw-1": {
+          detail: { meta: makeMeta(detailPatch), summary: makeSummary((detailPatch.status ?? "active")) },
+          posts: [],
+          hasMore: false,
+          headSeq: 0,
+          activity: [],
+          activityLoadedSeq: 0,
+          loading: false,
+          error: null,
+          lastRevision: 5,
+        },
+      },
+    });
+  };
+
+  beforeEach(() => {
+    h.useStore.setState({ unread: {}, activeTabId: "tab-other", rpc: { "tab-coord": rpcTabState() } });
+  });
+
+  it("marks the coordinator on a completed close, snippet from the post body", () => {
+    seedDetail();
+    h.useStore.getState().applySwarmEvent({
+      tabId: "tab-coord",
+      swarmId: "sw-1",
+      revision: 6,
+      kind: "post",
+      post: {
+        seq: 1,
+        postId: "p-close",
+        fromMemberId: "m-coord",
+        fromHandle: "coordinator",
+        to: ["all"],
+        resolvedMemberIds: ["m-coord", "m-1"],
+        kind: "message",
+        body: "All work landed.\nDetails elided.",
+        createdAtMs: 5_000,
+      },
+      detail: { meta: makeMeta({ status: "closed", closeReason: "completed" }), summary: makeSummary("closed") },
+    });
+    expect(h.useStore.getState().unread["tab-coord"]).toEqual({
+      atMs: expect.any(Number),
+      snippet: "All work landed.",
+    });
+
+    // Fallback when the closing event carries no post body.
+    h.useStore.setState({ unread: {} });
+    seedDetail();
+    h.useStore.getState().applySwarmEvent({
+      tabId: "tab-coord",
+      swarmId: "sw-1",
+      revision: 7,
+      kind: "meta",
+      detail: { meta: makeMeta({ status: "closed", closeReason: "completed" }), summary: makeSummary("closed") },
+    });
+    expect(h.useStore.getState().unread["tab-coord"]?.snippet).toBe("Swarm completed.");
+  });
+
+  it("clears the coordinator mark when a paused swarm resumes to active", () => {
+    h.useStore.getState().markUnread("tab-coord", "Swarm paused");
+    seedDetail({ status: "paused", pauseReason: "Spend cap reached" });
+    h.useStore.getState().applySwarmEvent({
+      tabId: "tab-coord",
+      swarmId: "sw-1",
+      revision: 6,
+      kind: "meta",
+      detail: { meta: makeMeta({ status: "active" }), summary: makeSummary("active") },
+    });
+    expect(h.useStore.getState().unread["tab-coord"]).toBeUndefined();
+  });
+
+  it("marks the coordinator on a swarm pause edge and a coordinator quota-pause", () => {
+    seedDetail();
+    h.useStore.getState().applySwarmEvent({
+      tabId: "tab-coord",
+      swarmId: "sw-1",
+      revision: 6,
+      kind: "meta",
+      detail: { meta: makeMeta({ status: "paused", pauseReason: "Spend cap reached" }), summary: makeSummary("paused") },
+    });
+    expect(h.useStore.getState().unread["tab-coord"]?.snippet).toBe("Spend cap reached");
+
+    h.useStore.setState({ unread: {} });
+    seedDetail();
+    h.useStore.getState().applySwarmEvent({
+      tabId: "tab-coord",
+      swarmId: "sw-1",
+      revision: 6,
+      kind: "meta",
+      detail: {
+        meta: makeMeta({ status: "active", coordState: "paused", coordPauseReason: "Daily limit" }),
+        summary: makeSummary("active"),
+      },
+    });
+    expect(h.useStore.getState().unread["tab-coord"]?.snippet).toBe("Daily limit");
+  });
+
+  it("clears the coordinator mark on a stopped close and raises nothing after the swarm was already closed", () => {
+    h.useStore.getState().markUnread("tab-coord", "unseen reply");
+    seedDetail();
+    h.useStore.getState().applySwarmEvent({
+      tabId: "tab-coord",
+      swarmId: "sw-1",
+      revision: 6,
+      kind: "meta",
+      detail: { meta: makeMeta({ status: "closed", closeReason: "stopped" }), summary: makeSummary("closed") },
+    });
+    expect(h.useStore.getState().unread["tab-coord"]).toBeUndefined();
+
+    // Already-closed swarm: a re-delivered event raises no mark.
+    seedDetail({ status: "closed", closeReason: "completed" });
+    h.useStore.getState().applySwarmEvent({
+      tabId: "tab-coord",
+      swarmId: "sw-1",
+      revision: 7,
+      kind: "meta",
+      detail: { meta: makeMeta({ status: "closed", closeReason: "completed" }), summary: makeSummary("closed") },
+    });
+    expect(h.useStore.getState().unread["tab-coord"]).toBeUndefined();
+  });
+
+  it("frame-reduction skips routine message_end marks during an active or paused swarm and resumes once closed", () => {
+    const base = h.stateWithRecord(null);
+    const coord = {
+      ...base.projects[0]!.sessions[0]!,
+      tabId: "tab-coord",
+      swarm: {
+        swarmId: "sw-1",
+        role: "coordinator" as const,
+        handle: "coordinator",
+        group: null,
+        coordinatorTabId: "tab-coord",
+      },
+    };
+    const withSwarmStatus = (status: "active" | "paused" | "closed"): void => {
+      h.useStore.setState({
+        state: {
+          ...base,
+          projects: [{ ...base.projects[0]!, sessions: [coord] }],
+          swarms: [makeSummary(status)],
+        },
+      });
+    };
+    const endMessage = (): void =>
+      h.useStore.getState().handleRpcFrame("tab-coord", {
+        type: "message_end",
+        message: { role: "assistant", content: "intermediate reply" },
+      });
+
+    for (const status of ["active", "paused"] as const) {
+      h.useStore.setState({ unread: {} });
+      withSwarmStatus(status);
+      endMessage();
+      expect(h.useStore.getState().unread["tab-coord"]).toBeUndefined();
+    }
+
+    h.useStore.setState({ unread: {} });
+    withSwarmStatus("closed");
+    endMessage();
+    expect(h.useStore.getState().unread["tab-coord"]?.snippet).toBe("intermediate reply");
+  });
+});

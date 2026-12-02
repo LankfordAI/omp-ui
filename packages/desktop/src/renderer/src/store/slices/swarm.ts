@@ -10,8 +10,10 @@ import type {
   SwarmSummary,
 } from "@omp-ui/core/types";
 import { backend } from "../../backend";
+import { findSwarmSummary } from "../../lib/sidebar-sessions";
 import type { UiStore } from "../types";
 import { peekTabRuntime, type StoreMachinery } from "./shared";
+import { unreadRaisePredicate } from "./unread";
 import { findRecord } from "./view";
 export interface SwarmTabCache {
   detail: SwarmDetail | null;
@@ -108,6 +110,17 @@ function highestMissingPostSeq(posts: readonly SwarmPost[], headSeq: number): nu
     if (!present.has(seq)) return seq;
   }
   return null;
+}
+
+/** Attention-stack preview from a swarm event: trim to the first non-empty
+ *  line, capped at unread.ts's SNIPPET_MAX_CHARS (140); null when empty. */
+function truncateSnippet(text: string): string | null {
+  const line = text
+    .split("\n")
+    .map((l) => l.trim())
+    .find((l) => l !== "");
+  if (line === undefined) return null;
+  return line.length > 140 ? line.slice(0, 140) : line;
 }
 export const createSwarmSlice = (
   set: Parameters<StateCreator<UiStore, [], [], SwarmSlice>>[0],
@@ -370,6 +383,12 @@ export const createSwarmSlice = (
 
   applySwarmEvent(event) {
     const prev = get().swarmsById[event.swarmId];
+    // Attention-stack transitions (ADR-0103): capture the pre-event status so
+    // a completed/paused edge is detectable against exactly one event.
+    const prevStatus =
+      prev?.detail?.meta.status ?? findSwarmSummary(get().state, event.swarmId)?.status ?? null;
+    const prevCoordPaused =
+      prev?.detail?.meta.members.find((m) => m.role === "coordinator")?.state === "paused";
     // Detect revision gap: re-fetch full detail & posts
     if (prev && prev.lastRevision > 0 && event.revision > prev.lastRevision + 1) {
       void get().loadSwarm(event.tabId);
@@ -404,6 +423,45 @@ export const createSwarmSlice = (
         },
       };
     });
+    // Attention-stack transitions (ADR-0103): frame-reduction suppresses a
+    // swarm session's routine reply marks, so these edges carry its only
+    // marks — completed and paused raise one (out of view), stopped/deleted
+    // clear the coordinator's mark instead.
+    const nextMeta = event.detail?.meta;
+    if (nextMeta !== undefined && prevStatus !== "closed") {
+      const outOfView = unreadRaisePredicate(nextMeta.coordinatorTabId, get().activeTabId);
+      if (nextMeta.status === "closed") {
+        if (nextMeta.closeReason === "completed") {
+          if (outOfView) {
+            get().markUnread(
+              nextMeta.coordinatorTabId,
+              truncateSnippet(event.post?.body ?? "Swarm completed."),
+            );
+          }
+        } else {
+          get().clearUnread(nextMeta.coordinatorTabId);
+        }
+      } else if (nextMeta.status === "paused") {
+        if (prevStatus !== "paused" && outOfView) {
+          get().markUnread(
+            nextMeta.coordinatorTabId,
+            truncateSnippet(nextMeta.pauseReason ?? "Swarm paused"),
+          );
+        }
+      } else if (nextMeta.status === "active") {
+        // Paused -> active (resume from a worker tab or remote client): drop the stale "Swarm paused" mark.
+        if (prevStatus === "paused") get().clearUnread(nextMeta.coordinatorTabId);
+        if (!prevCoordPaused) {
+          const coord = nextMeta.members.find((m) => m.role === "coordinator");
+          if (coord?.state === "paused" && outOfView) {
+            get().markUnread(
+              nextMeta.coordinatorTabId,
+              truncateSnippet(coord.pauseReason ?? "Coordinator paused"),
+            );
+          }
+        }
+      }
+    }
     if (needsActivityBackfill) {
       void get().loadSwarmActivity(event.tabId, event.swarmId);
     }
