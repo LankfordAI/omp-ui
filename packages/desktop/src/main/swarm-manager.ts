@@ -1461,17 +1461,20 @@ export class SwarmManager implements FrameObserver {
       typeof args.summary === "string" && args.summary.trim().length > 0
         ? args.summary.trim()
         : "Swarm completed.";
+    const wasClosed = runtime.meta.status === "closed";
     const unlanded = await this.closeSwarmInternal(runtime, summary, false, "completed");
     const worktreeNote =
       unlanded.length > 0
         ? ` Unlanded worker worktrees preserved for user review/Finish: ${unlanded.join(", ")}.`
         : "";
-    this.deps.notifySwarm?.({
-      tabId: runtime.meta.coordinatorTabId,
-      title: runtime.meta.title,
-      body: truncateSwarmNotifyBody(summary),
-      cue: "turn",
-    });
+    if (!wasClosed) {
+      this.deps.notifySwarm?.({
+        tabId: runtime.meta.coordinatorTabId,
+        title: runtime.meta.title,
+        body: truncateSwarmNotifyBody(summary),
+        cue: "turn",
+      });
+    }
     return {
       ok: true,
       text: `Closed swarm "${runtime.meta.title}".${worktreeNote}`,
@@ -1739,6 +1742,7 @@ export class SwarmManager implements FrameObserver {
           direct.pauseReason = null;
           direct.resetsAtMs = null;
           this.getMemberRuntime(direct.memberId).failedOnLimit = false;
+          this.deps.clearSwarmNotification?.(direct.tabId);
         }
       }
       const resolution = resolveSwarmTargets([rawTo], runtime.meta.members, null);
@@ -2126,6 +2130,9 @@ export class SwarmManager implements FrameObserver {
           body: `${wakeCheck.reason}. Future automatic mentions to @${member.handle} are withheld.`,
         });
         if (coord) this.queueMentionWake(runtime, coord.memberId, notice.seq, "system");
+      } else {
+        // Coordinator per-member cap: pendingWake dropped without a meta emit below — refresh swarmWorking.
+        this.deps.broadcast();
       }
       return;
     }
@@ -2279,6 +2286,7 @@ export class SwarmManager implements FrameObserver {
     if (this.deps.awaitingHumanAnswer(member.tabId)) return false;
     const rt = this.memberRuntime.get(member.memberId);
     if (rt?.pendingWake !== null && rt?.pendingWake !== undefined) return false;
+    if (rt?.wakingPromptSent === true) return false;
     return this.deps.parkWorker(member.tabId);
   }
 
@@ -2321,6 +2329,7 @@ export class SwarmManager implements FrameObserver {
       }
       const rt = this.memberRuntime.get(m.memberId);
       if (rt?.pendingWake !== null && rt?.pendingWake !== undefined) return false;
+      if (rt?.wakingPromptSent === true) return false;
     }
     return true;
   }

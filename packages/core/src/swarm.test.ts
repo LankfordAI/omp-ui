@@ -235,6 +235,28 @@ describe("swarm pure helpers", () => {
     const summary = deriveSwarmSummary(makeMeta());
     expect(Object.hasOwn(summary, "closeReason")).toBe(false);
   });
+
+  it("round-trips closeReason through parseSwarmMeta and drops invalid values", () => {
+    for (const reason of ["completed", "stopped", "deleted", null] as const) {
+      const meta = makeMeta({ status: "closed", closedAtMs: 2_000, closeReason: reason });
+      const parsed = parseSwarmMeta(JSON.parse(JSON.stringify(meta)));
+      expect(parsed).not.toBeNull();
+      expect(parsed!.closeReason).toBe(reason);
+    }
+
+    // Invalid values drop the property; valid round-trip still parses the meta.
+    for (const bogus of ["bogus", 123]) {
+      const raw = { ...makeMeta({ status: "closed", closedAtMs: 2_000, closeReason: "completed" }), closeReason: bogus };
+      const parsed = parseSwarmMeta(raw);
+      expect(parsed).not.toBeNull();
+      expect(Object.hasOwn(parsed!, "closeReason")).toBe(false);
+    }
+
+    // Absent stays absent.
+    const plain = parseSwarmMeta(JSON.parse(JSON.stringify(makeMeta())));
+    expect(plain).not.toBeNull();
+    expect(Object.hasOwn(plain!, "closeReason")).toBe(false);
+  });
 });
 
 describe("SwarmStore persistence", () => {

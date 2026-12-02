@@ -448,13 +448,17 @@ export const createSwarmSlice = (
             truncateSnippet(nextMeta.pauseReason ?? "Swarm paused"),
           );
         }
-      } else if (nextMeta.status === "active" && !prevCoordPaused) {
-        const coord = nextMeta.members.find((m) => m.role === "coordinator");
-        if (coord?.state === "paused" && outOfView) {
-          get().markUnread(
-            nextMeta.coordinatorTabId,
-            truncateSnippet(coord.pauseReason ?? "Coordinator paused"),
-          );
+      } else if (nextMeta.status === "active") {
+        // Paused -> active (resume from a worker tab or remote client): drop the stale "Swarm paused" mark.
+        if (prevStatus === "paused") get().clearUnread(nextMeta.coordinatorTabId);
+        if (!prevCoordPaused) {
+          const coord = nextMeta.members.find((m) => m.role === "coordinator");
+          if (coord?.state === "paused" && outOfView) {
+            get().markUnread(
+              nextMeta.coordinatorTabId,
+              truncateSnippet(coord.pauseReason ?? "Coordinator paused"),
+            );
+          }
         }
       }
     }

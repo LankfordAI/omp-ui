@@ -446,13 +446,49 @@ describe("swarm attention marks (ADR-0103)", () => {
       tabId: "tab-coord",
       swarmId: "sw-1",
       revision: 6,
-      kind: "meta",
+      kind: "post",
+      post: {
+        seq: 1,
+        postId: "p-close",
+        fromMemberId: "m-coord",
+        fromHandle: "coordinator",
+        to: ["all"],
+        resolvedMemberIds: ["m-coord", "m-1"],
+        kind: "message",
+        body: "All work landed.\nDetails elided.",
+        createdAtMs: 5_000,
+      },
       detail: { meta: makeMeta({ status: "closed", closeReason: "completed" }), summary: makeSummary("closed") },
     });
     expect(h.useStore.getState().unread["tab-coord"]).toEqual({
       atMs: expect.any(Number),
-      snippet: "Swarm completed.",
+      snippet: "All work landed.",
     });
+
+    // Fallback when the closing event carries no post body.
+    h.useStore.setState({ unread: {} });
+    seedDetail();
+    h.useStore.getState().applySwarmEvent({
+      tabId: "tab-coord",
+      swarmId: "sw-1",
+      revision: 7,
+      kind: "meta",
+      detail: { meta: makeMeta({ status: "closed", closeReason: "completed" }), summary: makeSummary("closed") },
+    });
+    expect(h.useStore.getState().unread["tab-coord"]?.snippet).toBe("Swarm completed.");
+  });
+
+  it("clears the coordinator mark when a paused swarm resumes to active", () => {
+    h.useStore.getState().markUnread("tab-coord", "Swarm paused");
+    seedDetail({ status: "paused", pauseReason: "Spend cap reached" });
+    h.useStore.getState().applySwarmEvent({
+      tabId: "tab-coord",
+      swarmId: "sw-1",
+      revision: 6,
+      kind: "meta",
+      detail: { meta: makeMeta({ status: "active" }), summary: makeSummary("active") },
+    });
+    expect(h.useStore.getState().unread["tab-coord"]).toBeUndefined();
   });
 
   it("marks the coordinator on a swarm pause edge and a coordinator quota-pause", () => {
