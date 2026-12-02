@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
+import { formDialogResponse, validateFormDialog } from "@omp-ui/core/form-dialog";
 import { cardQuestionText, parseFormHtml, spansPlainText } from "./form-dialog-html";
 import { svgImageSrc } from "./svg-block";
 
@@ -317,5 +318,100 @@ describe("booldeck, mermaid, and inline svg (issue #1480)", () => {
     expect(svgBlock.markup.match(/xmlns=/g)?.length ?? 0).toBe(1);
     const dataUri = svgImageSrc(svgBlock.markup, "#112233");
     expect(dataUri).toMatch(/^data:image\/svg\+xml;charset=utf-8,/);
+  });
+});
+
+/**
+ * MCP elicitation shapes (issue #1516): omp 19.4.1's `mcp/elicitation.ts` builds
+ * the form for an MCP `elicitation/create` from the server's requestedSchema and
+ * rides `ui.formDialog` — one whole-HTML `form` frame. The generator (verified
+ * against the 19.4.1 binary) wraps every control in a `<label>`, emits single
+ * selects with a leading empty em-dash option, integers as
+ * `type="number" min= max=` (plain `min`/`max`, not `minlength`), and booleans
+ * as a Yes/No `<select>` whose wire values are the strings "true"/"false".
+ */
+describe("MCP elicitation form shapes (issue #1516)", () => {
+  /** Verbatim shape of omp's generator output for
+   *  `{ db: string oneOf postgres|sqlite (required), seats: integer 1..10 }`. */
+  const ELICITATION_HTML = `<form>
+<p><strong>probe_elicit</strong> asks:</p>
+<p>Pick the restore target.</p>
+<label>Which database? <select name="db" required><option value="" selected>—</option><option value="postgres">Postgres</option><option value="sqlite">SQLite</option></select></label>
+<label>Seats <input name="seats" type="number" min="1" max="10"></label>
+</form>`;
+
+  it("parses an elicitation form: label-wrapped controls, em-dash option, min/max", () => {
+    const parsed = parseFormHtml(ELICITATION_HTML);
+    expect(parsed.intro).toBe("probe_elicit asks: Pick the restore target.");
+    expect(parsed.fields.map((f) => f.field.name)).toEqual(["db", "seats"]);
+    const [db, seats] = parsed.fields;
+    if (db?.kind !== "choice" || seats?.kind !== "text") throw new Error("expected a select + a text field");
+    expect(db.label).toBe("Which database?");
+    expect(db.field.select).toBe(true);
+    expect(db.field.multi).toBe(false);
+    expect(db.field.required).toBe(true);
+    expect(db.field.other).toBe(false);
+    expect(db.field.optionValues).toEqual(["", "postgres", "sqlite"]);
+    // The generator pre-selects the empty em-dash placeholder; that is what
+    // FormHtmlCard's initialSelections seeds, so an untouched Submit ships it.
+    expect(db.options.map((o) => [o.value, o.checked])).toEqual([
+      ["", true],
+      ["postgres", false],
+      ["sqlite", false],
+    ]);
+    expect(seats.label).toBe("Seats");
+    expect(seats.field.type).toBe("number");
+    expect(seats.field.min).toBe(1);
+    expect(seats.field.max).toBe(10);
+    expect(seats.field.required).toBe(false);
+  });
+
+  it("builds the elicitation answer through formDialogResponse", () => {
+    const parsed = parseFormHtml(ELICITATION_HTML);
+    const fields = parsed.fields.map((f) => f.field);
+    expect(formDialogResponse(fields, { db: { values: ["sqlite"] }, seats: { text: "3" } })).toEqual({
+      data: { db: "sqlite", seats: 3 },
+    });
+  });
+
+  it("ships the untouched seeded defaults — placeholder past validate, omp's fix-loop backstops", () => {
+    const parsed = parseFormHtml(ELICITATION_HTML);
+    const fields = parsed.fields.map((f) => f.field);
+    // Exactly what FormHtmlCard seeds on open (selected "" + empty text), so an
+    // immediate Submit sends this. formFieldError does not treat a selected ""
+    // as missing and `seats` is optional, so validateFormDialog passes the
+    // placeholder through — deliberate: omp's server-side Ajv pass rejects it
+    // and re-renders with "Please fix:" (pinned live in mcp-elicitation-live).
+    const seeded = { db: { values: [""] }, seats: { text: "" } };
+    expect(validateFormDialog(fields, seeded)).toEqual({});
+    expect(formDialogResponse(fields, seeded)).toEqual({ data: { db: "", seats: "" } });
+  });
+
+  it("carries a boolean elicitation as the string Yes/No select values", () => {
+    // omp's generator maps boolean → <select> with "true"/"false" options (plus
+    // the em-dash placeholder when not required); the wire data is the string,
+    // and omp's answer mapper coerces "true"/"false" back to booleans.
+    const parsed = parseFormHtml(
+      '<form><label>Wipe first? <select name="wipe"><option value="" selected>—</option>' +
+        '<option value="true">Yes</option><option value="false">No</option></select></label></form>',
+    );
+    const [wipe] = parsed.fields;
+    if (wipe?.kind !== "choice") throw new Error("expected a select");
+    expect(wipe.field.optionValues).toEqual(["", "true", "false"]);
+    expect(formDialogResponse([wipe.field], { wipe: { values: ["true"] } })).toEqual({ data: { wipe: "true" } });
+  });
+
+  it("ships a bare string for a single-option multi-select (omp wraps it server-side)", () => {
+    // isArrayChoice requires >1 option, so one-option arrays answer as a scalar;
+    // omp's elicitation answer mapper (verified in the 19.4.1 binary) wraps
+    // non-array answers as [String(s)] for array-typed fields, so accept still
+    // holds — the live round-trip is pinned by mcp-elicitation-live.
+    const parsed = parseFormHtml(
+      '<form><label>Tags <select name="tags" multiple><option value="a">A</option></select></label></form>',
+    );
+    const [tags] = parsed.fields;
+    if (tags?.kind !== "choice") throw new Error("expected a select");
+    expect(tags.field.multi).toBe(true);
+    expect(formDialogResponse([tags.field], { tags: { values: ["a"] } })).toEqual({ data: { tags: "a" } });
   });
 });
