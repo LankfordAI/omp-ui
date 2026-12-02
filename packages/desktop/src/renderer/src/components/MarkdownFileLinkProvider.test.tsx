@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, memo } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { projectKey } from "../lib/project-key";
@@ -16,6 +16,7 @@ const backendForMock = vi.fn<(instanceId: string | null) => { checkProjectFiles:
 vi.mock("../backend", () => ({
   backendFor: (instanceId: string | null) => backendForMock(instanceId),
 }));
+import { useMarkdownFileLink } from "./MarkdownFileLinkContext";
 
 import { useStore } from "../store";
 import { Markdown } from "./Markdown";
@@ -301,5 +302,97 @@ describe("MarkdownFileLinkProvider (#1538)", () => {
     });
     await flushMicrotasks();
     expect(checkProjectFilesMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("removes stale verified links when a revision re-probe rejects", async () => {
+    checkProjectFilesMock.mockResolvedValueOnce(["src/a.ts"]);
+
+    const el = renderTree(
+      <MarkdownFileLinkProvider tabId={TAB}>
+        <Markdown text="Check `src/a.ts`." />
+      </MarkdownFileLinkProvider>,
+    );
+
+    await act(async () => {
+      vi.advanceTimersByTime(32);
+    });
+    await flushMicrotasks();
+    expect(Array.from(el.querySelectorAll("a[data-file-link]")).map((a) => a.textContent)).toEqual([
+      "src/a.ts",
+    ]);
+
+    checkProjectFilesMock.mockRejectedValueOnce(new Error("host disconnected"));
+    const key = projectKey(null, CWD);
+    act(() => {
+      useStore.setState({ branchDiffRevision: { [key]: 1 } });
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(32);
+    });
+    await flushMicrotasks();
+
+    expect(el.querySelectorAll("a[data-file-link]")).toHaveLength(0);
+    expect(Array.from(el.querySelectorAll("code")).map((c) => c.textContent)).toEqual(["src/a.ts"]);
+  });
+
+  it("keeps context and sessionFiles referentially stable across non-tool streaming deltas", async () => {
+    seedStore({
+      items: [
+        {
+          kind: "tool",
+          id: "t1",
+          toolCallId: "t1",
+          name: "read",
+          args: { path: "src/session.ts" },
+          path: "src/session.ts",
+          status: "done",
+        },
+      ],
+    });
+
+    let contextRenders = 0;
+    const seenSessionFiles: unknown[] = [];
+    const MemoConsumer = memo(function MemoConsumer() {
+      const ctx = useMarkdownFileLink();
+      contextRenders += 1;
+      seenSessionFiles.push(ctx?.sessionFiles);
+      return <Markdown text="Static `src/session.ts`" />;
+    });
+
+    renderTree(
+      <MarkdownFileLinkProvider tabId={TAB}>
+        <MemoConsumer />
+      </MarkdownFileLinkProvider>,
+    );
+    expect(contextRenders).toBe(1);
+
+    // Streaming text update creates a new items array without changing tool files.
+    act(() => {
+      useStore.setState({
+        rpc: {
+          [TAB]: rpcTabState({
+            items: [
+              {
+                kind: "tool",
+                id: "t1",
+                toolCallId: "t1",
+                name: "read",
+                args: { path: "src/session.ts" },
+                path: "src/session.ts",
+                status: "done",
+              },
+              {
+                kind: "assistant",
+                id: "a1",
+                text: "streaming delta...",
+              } as RenderItem,
+            ],
+          }),
+        },
+      });
+    });
+
+    expect(contextRenders).toBe(1);
+    expect(seenSessionFiles).toHaveLength(1);
   });
 });

@@ -353,7 +353,7 @@ export function classifyInlineFileRef(
     if (!trimmed.toLowerCase().startsWith("file://")) return null;
     const target = parseFileLinkHref(trimmed, projectCwd, index);
     if (target === null) return null;
-    const source = matchInSessionIndex(target.path, index) !== null ? "session" : "candidate";
+    const source = index.byPath.has(target.path.toLowerCase()) ? "session" : "candidate";
     return { target, source };
   }
 

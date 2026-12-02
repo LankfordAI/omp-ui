@@ -10,7 +10,12 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { MAX_CHECK_PROJECT_FILES } from "@omp-ui/core/project-files-limit";
 import { backendFor } from "../backend";
-import { collectSessionFiles, type FileLinkTarget } from "../lib/file-links";
+import {
+  collectSessionFiles,
+  EMPTY_SESSION_FILE_INDEX,
+  type FileLinkTarget,
+  type SessionFileIndex,
+} from "../lib/file-links";
 import { projectKey } from "../lib/project-key";
 import { findOwner, sessionCwd, useStore } from "../store";
 import {
@@ -22,6 +27,16 @@ const NO_ITEMS: never[] = [];
 const EMPTY_EXISTING_FILES: ReadonlySet<string> = new Set<string>();
 const VERIFY_COALESCE_MS = 32;
 const MAX_KNOWN_CANDIDATES = 1024;
+
+function sameSessionFileIndex(a: SessionFileIndex, b: SessionFileIndex): boolean {
+  if (a.files.length !== b.files.length) return false;
+  for (let i = 0; i < a.files.length; i++) {
+    if (a.files[i]!.path !== b.files[i]!.path || a.files[i]!.kind !== b.files[i]!.kind) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /**
  * Provides session-scoped file link resolution, coalesced host disk
@@ -49,12 +64,18 @@ export function MarkdownFileLinkProvider({
   const projKey = projectCwd === undefined ? undefined : projectKey(instanceId, projectCwd);
   const branchDiffRevision = useStore((s) => (projKey ? (s.branchDiffRevision[projKey] ?? 0) : 0));
 
-  const sessionFiles = useMemo(
-    () => collectSessionFiles(items, projectCwd),
-    [items, projectCwd],
-  );
+  const sessionFilesRef = useRef<SessionFileIndex>(EMPTY_SESSION_FILE_INDEX);
+  const sessionFiles = useMemo(() => {
+    const next = collectSessionFiles(items, projectCwd);
+    if (sameSessionFileIndex(sessionFilesRef.current, next)) {
+      return sessionFilesRef.current;
+    }
+    sessionFilesRef.current = next;
+    return next;
+  }, [items, projectCwd]);
 
   const [existingFiles, setExistingFiles] = useState<ReadonlySet<string>>(EMPTY_EXISTING_FILES);
+  const existingFilesRef = useRef<ReadonlySet<string>>(EMPTY_EXISTING_FILES);
   const cacheRef = useRef<Map<string, boolean>>(new Map());
   const inFlightRef = useRef<Set<string>>(new Set());
   const pendingRef = useRef<Set<string>>(new Set());
@@ -88,6 +109,26 @@ export function MarkdownFileLinkProvider({
     pendingRef.current.clear();
     const epoch = epochRef.current;
 
+    const failChunk = (chunk: readonly string[]) => {
+      for (const p of chunk) {
+        inFlightRef.current.delete(p);
+        cacheRef.current.set(p, false);
+      }
+      setExistingFiles((prev) => {
+        let changed = false;
+        for (const p of chunk) {
+          if (prev.has(p)) {
+            changed = true;
+            break;
+          }
+        }
+        if (!changed) return prev;
+        const next = new Set(prev);
+        for (const p of chunk) next.delete(p);
+        return next;
+      });
+    };
+
     for (let i = 0; i < allPending.length; i += MAX_CHECK_PROJECT_FILES) {
       const chunk = allPending.slice(i, i + MAX_CHECK_PROJECT_FILES);
       for (const p of chunk) inFlightRef.current.add(p);
@@ -96,10 +137,7 @@ export function MarkdownFileLinkProvider({
       try {
         promise = host.checkProjectFiles(projectCwd, chunk);
       } catch {
-        for (const p of chunk) {
-          inFlightRef.current.delete(p);
-          cacheRef.current.set(p, false);
-        }
+        failChunk(chunk);
         continue;
       }
 
@@ -131,10 +169,7 @@ export function MarkdownFileLinkProvider({
         },
         () => {
           if (epochRef.current !== epoch) return;
-          for (const p of chunk) {
-            inFlightRef.current.delete(p);
-            cacheRef.current.set(p, false);
-          }
+          failChunk(chunk);
         },
       );
     }
@@ -193,6 +228,10 @@ export function MarkdownFileLinkProvider({
     setExistingFiles(EMPTY_EXISTING_FILES);
   }, [branchDiffRevision, clearTimer, instanceId, projectCwd]);
 
+  useLayoutEffect(() => {
+    existingFilesRef.current = existingFiles;
+  }, [existingFiles]);
+
   // Re-probe known candidates on branchDiffRevision bumps without clearing
   // existingFiles synchronously so still-existing links never flicker.
   useLayoutEffect(() => {
@@ -202,11 +241,14 @@ export function MarkdownFileLinkProvider({
     clearTimer();
     cacheRef.current.clear();
     inFlightRef.current.clear();
-    if (!projectCwd || knownCandidatesRef.current.size === 0) return;
+    if (!projectCwd) return;
     for (const p of knownCandidatesRef.current) {
       pendingRef.current.add(p);
     }
-    scheduleFlush();
+    for (const p of existingFilesRef.current) {
+      pendingRef.current.add(p);
+    }
+    if (pendingRef.current.size > 0) scheduleFlush();
   }, [branchDiffRevision, clearTimer, projectCwd, scheduleFlush]);
 
   useEffect(() => {

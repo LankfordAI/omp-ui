@@ -173,6 +173,13 @@ describe("file-links", () => {
       target: { path: "src/unseen.ts", line: 5 },
       source: "candidate",
     });
+    // Explicit file:// URI must require exact path match, not unique basename match.
+    expect(
+      classifyInlineFileRef("file:///repo/DiffViewer.tsx", index, "/repo"),
+    ).toEqual({
+      target: { path: "DiffViewer.tsx" },
+      source: "candidate",
+    });
 
     // Non-file code tokens stay plain code chips.
     for (const nonFile of [
