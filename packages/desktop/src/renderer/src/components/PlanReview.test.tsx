@@ -3090,6 +3090,22 @@ describe("PlanReview Run as swarm switch", () => {
       expect(document.body.textContent).toContain(
         "Using global swarm coordinator default (anthropic/opus-5:high)",
       );
+      const setupAside = document.querySelector('aside[aria-label="Implementation setup"]');
+      expect(setupAside).not.toBeNull();
+      expect(setupAside!.classList.contains("min-w-0")).toBe(true);
+      expect(setupAside!.classList.contains("overflow-x-hidden")).toBe(true);
+      const roleSummary = [...document.querySelectorAll("span")].find(
+        (el) => el.textContent === "Worker: gpt-5 · Verifier: sonnet-4",
+      );
+      expect(roleSummary).not.toBeUndefined();
+      expect(roleSummary!.classList.contains("truncate")).toBe(false);
+      expect(roleSummary!.classList.contains("[overflow-wrap:anywhere]")).toBe(true);
+      expect(roleSummary!.classList.contains("leading-snug")).toBe(true);
+      const coordinatorHint = [...document.querySelectorAll("p")].find((el) =>
+        (el.textContent ?? "").startsWith("Using global swarm coordinator default"),
+      );
+      expect(coordinatorHint).not.toBeUndefined();
+      expect(coordinatorHint!.classList.contains("[overflow-wrap:anywhere]")).toBe(true);
       await act(async () => {
         buttonByText("Start swarm in this session").click();
         await Promise.resolve();

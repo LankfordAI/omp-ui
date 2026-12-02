@@ -984,7 +984,7 @@ export function PlanReview({
           )}
 
           {(!compact || compactStep === "setup") && (
-          <aside className="plan-review-setup min-h-0 overflow-y-auto border-l border-line bg-sunken/70 px-4 py-4" aria-label="Implementation setup">
+          <aside className="plan-review-setup min-h-0 min-w-0 overflow-x-hidden overflow-y-auto border-l border-line bg-sunken/70 px-4 py-4" aria-label="Implementation setup">
             <div className="mb-4">
               <Label>implementation setup</Label>
               <p className="mt-1 text-xs leading-relaxed text-ink-dim">Choose the context and working tree the implementer receives.</p>
@@ -1079,7 +1079,7 @@ export function PlanReview({
                 </button>
               )}
               {swarm && configuredCoordinator !== null && (
-                <p className="mt-2 text-xs leading-snug text-ink-faint">
+                <p className="mt-2 text-xs leading-snug text-ink-faint [overflow-wrap:anywhere]">
                   {useConfiguredCoordinatorModel
                     ? `Using ${configuredCoordinator.source} swarm coordinator default (${configuredCoordinator.selector}) — pick to override.`
                     : `Overriding ${configuredCoordinator.source} swarm coordinator default (${configuredCoordinator.selector}) for this run.`}
@@ -1386,7 +1386,7 @@ export function PlanReview({
                         Start this implementation as a swarm coordinator — delegates slices to named workers (in isolated worktrees) and a verifier over a shared board.
                       </span>
                       {swarm && (swarmRoleModels.worker !== null || swarmRoleModels.verifier !== null) && (
-                        <span className="mt-1 block truncate font-mono text-[11px] text-ink-faint">
+                        <span className="mt-1 block font-mono text-[11px] leading-snug text-ink-faint [overflow-wrap:anywhere]">
                           {[
                             swarmRoleModels.worker !== null
                               ? `Worker: ${shortModelLabel(swarmRoleModels.worker.selector)}`
