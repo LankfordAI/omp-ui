@@ -221,6 +221,20 @@ describe("swarm pure helpers", () => {
     };
     expect(swarmWakeDeliveredCard(frame)).toEqual(card);
   });
+
+  it("forwards closeReason through deriveSwarmSummary", () => {
+    for (const reason of ["completed", "stopped", "deleted"] as const) {
+      const summary = deriveSwarmSummary(makeMeta({ status: "closed", closedAtMs: 2_000, closeReason: reason }));
+      expect(summary.closeReason).toBe(reason);
+    }
+    const nullReason = deriveSwarmSummary(makeMeta({ status: "closed", closedAtMs: 2_000, closeReason: null }));
+    expect(nullReason.closeReason).toBeNull();
+  });
+
+  it("omits closeReason from the summary when undefined on meta", () => {
+    const summary = deriveSwarmSummary(makeMeta());
+    expect(Object.hasOwn(summary, "closeReason")).toBe(false);
+  });
 });
 
 describe("SwarmStore persistence", () => {

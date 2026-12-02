@@ -32,6 +32,7 @@ export interface ResolvedSwarmRoleModel {
   source: "project" | "global";
 }
 export type SwarmStatus = "active" | "paused" | "closed";
+export type SwarmCloseReason = "completed" | "stopped" | "deleted";
 export type SwarmMemberState = "booting" | "active" | "waiting" | "paused" | "retired";
 export type SwarmPostKind = "brief" | "message" | "system" | "user-steer";
 export type SwarmWorkspace = "shared" | "worktree";
@@ -158,6 +159,7 @@ export interface SwarmMeta {
   deliveredWakeIds: string[];
   createdAtMs: number;
   closedAtMs: number | null;
+  closeReason?: SwarmCloseReason | null;
 }
 
 export interface SwarmSummary {
@@ -177,6 +179,7 @@ export interface SwarmSummary {
   spendCapUsd: number | null;
   createdAtMs: number;
   closedAtMs: number | null;
+  closeReason?: SwarmCloseReason | null;
 }
 
 export interface SwarmDetail {
@@ -228,6 +231,7 @@ export interface SwarmWakeCard {
 
 const VALID_ROLES: Readonly<Record<string, true>> = { coordinator: true, worker: true, verifier: true };
 const VALID_STATUSES: Readonly<Record<string, true>> = { active: true, paused: true, closed: true };
+const VALID_CLOSE_REASONS: Readonly<Record<string, true>> = { completed: true, stopped: true, deleted: true };
 const VALID_MEMBER_STATES: Readonly<Record<string, true>> = {
   booting: true,
   active: true,
@@ -639,6 +643,7 @@ export function deriveSwarmSummary(
     spendCapUsd: meta.spendCapUsd,
     createdAtMs: meta.createdAtMs,
     closedAtMs: meta.closedAtMs,
+    ...(meta.closeReason !== undefined ? { closeReason: meta.closeReason } : {}),
   };
 }
 
@@ -894,6 +899,12 @@ export function parseSwarmMeta(raw: unknown): SwarmMeta | null {
     raw.extraWakeHeadroom > 0
       ? raw.extraWakeHeadroom
       : undefined;
+  const closeReason: SwarmCloseReason | null | undefined =
+    raw.closeReason === null
+      ? null
+      : typeof raw.closeReason === "string" && Object.hasOwn(VALID_CLOSE_REASONS, raw.closeReason)
+        ? (raw.closeReason as SwarmCloseReason)
+        : undefined;
 
   return {
     schemaVersion: 1,
@@ -917,6 +928,7 @@ export function parseSwarmMeta(raw: unknown): SwarmMeta | null {
     deliveredWakeIds,
     createdAtMs: raw.createdAtMs,
     closedAtMs: raw.closedAtMs,
+    ...(closeReason !== undefined ? { closeReason } : {}),
   };
 }
 
