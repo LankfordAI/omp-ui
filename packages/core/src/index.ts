@@ -344,6 +344,22 @@ export {
   type LimitsWindow,
 } from "./limits";
 export {
+  AGENT_KILL_LABEL,
+  GENERIC_ABORT_SENTINEL,
+  OMP_ERROR_FLAG_ABORT,
+  OMP_ERROR_FLAG_SILENT_ABORT,
+  OMP_ERROR_FLAG_USER_INTERRUPT,
+  SILENT_ABORT_MARKER,
+  USER_INTERRUPT_LABEL,
+  isInterruptReason,
+  isInterruptedAssistant,
+  isSilentAbort,
+  isUserInterruptAbort,
+  resolveAbortLabel,
+  shouldRenderAbortReason,
+  type AssistantAbortLike,
+} from "./assistant-abort";
+export {
   HELD_PROMPT_COMMAND_PREFIX,
   HELD_PROMPT_MARGIN_MS,
   HELD_PROMPT_PREVIEW_MAX,

@@ -842,6 +842,150 @@ describe("buildCleanExchanges (issue #1487)", () => {
       },
     ]);
   });
+
+  it("treats an interrupted reply as non-answering, avoids promoting earlier prose, and marks work interrupted (issue #1512)", () => {
+    const u1 = user("u1", "Refactor module", 1_000);
+    const a1 = assistant("a1", "Let me inspect the files first.", { timestamp: 1_500 });
+    const t1 = tool("t1", "read", { path: "src/mod.ts" }, { timestamp: 2_000 });
+    const a2 = assistant("a2", "Here is what I started writing...", {
+      timestamp: 3_000,
+      stopReason: "aborted",
+      interrupted: true,
+      userInterrupted: true,
+    });
+
+    const items: RenderItem[] = [u1, a1, t1, a2];
+    const [ex] = buildCleanExchanges({
+      items,
+      runs: simpleRuns(items),
+      nestedItems: new Map(),
+      exchangeChanges: new Map(),
+      exchangeAnchors: anchorsFor(items),
+      turnActive: false,
+      replyWrites: true,
+      narrationEnabled: false,
+      toolCardFollows: new Set(["a1"]),
+    });
+
+    expect(ex!.finalReply).toBeNull();
+    expect(ex!.work).not.toBeNull();
+    expect(ex!.work!.interrupted).toBe(true);
+    expect(ex!.work!.entries.map((e) => e.key)).toEqual(["a1", "a2"]);
+  });
+
+  it("does not promote earlier prose when the trailing interrupted reply has no prose", () => {
+    const u1 = user("u1", "Check tests", 1_000);
+    const a1 = assistant("a1", "Running tests now.", { timestamp: 1_500 });
+    const t1 = tool("t1", "bash", { command: "npm test" }, { timestamp: 2_000 });
+    const a2 = assistant("a2", "", {
+      thinking: "Analyzing test failure...",
+      timestamp: 3_000,
+      stopReason: "aborted",
+      interrupted: true,
+      abortReason: "Provider stream timed out",
+    });
+
+    const items: RenderItem[] = [u1, a1, t1, a2];
+    const [ex] = buildCleanExchanges({
+      items,
+      runs: simpleRuns(items),
+      nestedItems: new Map(),
+      exchangeChanges: new Map(),
+      exchangeAnchors: anchorsFor(items),
+      turnActive: false,
+      replyWrites: true,
+      narrationEnabled: false,
+      toolCardFollows: new Set(["a1"]),
+    });
+
+    expect(ex!.finalReply).toBeNull();
+    expect(ex!.work!.interrupted).toBe(true);
+    expect(ex!.work!.entries.map((e) => e.key)).toEqual(["a1", "a2"]);
+  });
+
+  it("creates interrupted work for a standalone partial or bare aborted reply and keeps work interrupted across trailing cancelled tools/markers", () => {
+    const u1 = user("u1", "Explain", 1_000);
+    const aPartial = assistant("a-partial", "Starting explanation...", {
+      stopReason: "aborted",
+      interrupted: true,
+      userInterrupted: true,
+    });
+    const [exPartial] = buildCleanExchanges({
+      items: [u1, aPartial],
+      runs: simpleRuns([u1, aPartial]),
+      nestedItems: new Map(),
+      exchangeChanges: new Map(),
+      exchangeAnchors: anchorsFor([u1, aPartial]),
+      turnActive: false,
+      replyWrites: true,
+      narrationEnabled: false,
+      toolCardFollows: new Set(),
+    });
+    expect(exPartial!.finalReply).toBeNull();
+    expect(exPartial!.work!.interrupted).toBe(true);
+
+    const aBare = assistant("a-bare", "", {
+      stopReason: "aborted",
+      interrupted: true,
+      abortReason: "Provider timeout",
+    });
+    const [exBare] = buildCleanExchanges({
+      items: [u1, aBare],
+      runs: simpleRuns([u1, aBare]),
+      nestedItems: new Map(),
+      exchangeChanges: new Map(),
+      exchangeAnchors: anchorsFor([u1, aBare]),
+      turnActive: false,
+      replyWrites: true,
+      narrationEnabled: false,
+      toolCardFollows: new Set(),
+    });
+    expect(exBare!.finalReply).toBeNull();
+    expect(exBare!.work!.interrupted).toBe(true);
+    expect(exBare!.work!.entries[0]).toMatchObject({ kind: "turn", headline: "Provider timeout" });
+
+    const tCancelled = tool("t-cancel", "bash", { command: "sleep 10" }, { status: "cancelled" });
+    const mEnd: RenderItem = { kind: "marker", id: "m-end", label: "agent finished" };
+    const toolItems: RenderItem[] = [u1, aPartial, tCancelled, mEnd];
+    const [exWithTool] = buildCleanExchanges({
+      items: toolItems,
+      runs: simpleRuns(toolItems),
+      nestedItems: new Map(),
+      exchangeChanges: new Map(),
+      exchangeAnchors: anchorsFor(toolItems),
+      turnActive: false,
+      replyWrites: true,
+      narrationEnabled: false,
+      toolCardFollows: new Set(["a-partial"]),
+    });
+    expect(exWithTool!.finalReply).toBeNull();
+    expect(exWithTool!.work!.interrupted).toBe(true);
+  });
+
+  it("promotes a silent abort (normalized stop, not interrupted) to finalReply and closes work normally", () => {
+    const u1 = user("u1", "Draft plan", 1_000);
+    const t1 = tool("t1", "read", { path: "README.md" }, { timestamp: 2_000 });
+    const aSilent = assistant("a-silent", "Ready to enter plan mode.", {
+      timestamp: 3_000,
+      stopReason: "stop",
+    });
+
+    const items: RenderItem[] = [u1, t1, aSilent];
+    const [ex] = buildCleanExchanges({
+      items,
+      runs: simpleRuns(items),
+      nestedItems: new Map(),
+      exchangeChanges: new Map(),
+      exchangeAnchors: anchorsFor(items),
+      turnActive: false,
+      replyWrites: true,
+      narrationEnabled: false,
+      toolCardFollows: new Set(),
+    });
+
+    expect(ex!.finalReply?.item.id).toBe("a-silent");
+    expect(ex!.work!.interrupted).toBeUndefined();
+  });
 });
 
 describe("thinking duration rollup (issue #1513)", () => {

@@ -35,6 +35,12 @@ import {
 } from "@omp-ui/core/tool-command-dispatch";
 import { parseSpillReference, type SpillReference } from "@omp-ui/core/spill";
 import { parseWebSearchFailures, type WebSearchProviderFailure } from "@omp-ui/core/web-search-failures";
+import {
+  isInterruptedAssistant,
+  isUserInterruptAbort,
+  resolveAbortLabel,
+  shouldRenderAbortReason,
+} from "@omp-ui/core/assistant-abort";
 
 export interface AdvisorNote {
   note: string;
@@ -103,6 +109,23 @@ export interface AssistantItem {
    * distinct notice instead of bare error styling when set.
    */
   errorFromAgentLoop?: boolean;
+  /**
+   * True when the reply stopped short due to a non-silent abort or an explicit
+   * wire `interrupted: true` flag (omp 19.4.1+, issue #1512). Silent aborts
+   * leave this unset so the reply closes as done.
+   */
+  interrupted?: boolean;
+  /**
+   * True when aborted via a deliberate user or parent-agent interrupt
+   * (`Flag.UserInterrupt`, `"Interrupted by user"`, `"Stopped by parent agent"`).
+   * Suppresses abort labels while still marking the reply `interrupted`.
+   */
+  userInterrupted?: boolean;
+  /**
+   * Operator-facing abort label for non-silent, non-user aborts when the
+   * assistant message has no `toolCall` content blocks (omp 19.4.1+, issue #1512).
+   */
+  abortReason?: string;
   durationMs?: number;
   ttftMs?: number;
   /** When the turn completed — epoch ms off the assistant message. */
@@ -841,16 +864,42 @@ function assistantMeta(message: Record<string, unknown>): Partial<AssistantItem>
           cost: numField(field(usageRaw, "cost"), "total") ?? 0,
         }
       : undefined;
+  const rawStopReason = strField(message, "stopReason");
+  const errorId = numField(message, "errorId");
+  const errorMessage = strField(message, "errorMessage");
+  const explicitInterrupted = boolField(message, "interrupted");
+  const interrupted = isInterruptedAssistant({
+    stopReason: rawStopReason,
+    errorId,
+    errorMessage,
+    interrupted: explicitInterrupted,
+  });
+  const stopReason = rawStopReason === "aborted" && !interrupted ? "stop" : rawStopReason;
+  const userInterrupted = interrupted && isUserInterruptAbort({ errorId, errorMessage });
+  const hasToolCall = contentBlocks(message.content).some((b) => b.type === "toolCall");
+  const abortReason =
+    !hasToolCall &&
+    shouldRenderAbortReason({
+      stopReason: rawStopReason,
+      errorId,
+      errorMessage,
+      interrupted: explicitInterrupted,
+    })
+      ? resolveAbortLabel({ errorId, errorMessage })
+      : undefined;
   return {
     usage,
     model: strField(message, "model"),
     provider: strField(message, "provider"),
     responseId: strField(message, "responseId"),
     upstreamProvider: strField(message, "upstreamProvider"),
-    stopReason: strField(message, "stopReason"),
+    stopReason,
     // Only a true flag is carried: absent covers older binaries and every
     // ordinary turn, so no consumer distinguishes false from missing.
     ...(boolField(message, "errorFromAgentLoop") === true ? { errorFromAgentLoop: true } : {}),
+    ...(interrupted ? { interrupted: true } : {}),
+    ...(userInterrupted ? { userInterrupted: true } : {}),
+    ...(abortReason !== undefined ? { abortReason } : {}),
     durationMs: numField(message, "duration"),
     ttftMs: numField(message, "ttft"),
     timestamp: numField(message, "timestamp"),

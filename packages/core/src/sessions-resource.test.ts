@@ -5,6 +5,14 @@ import * as zlib from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SessionLocation } from "./archive";
 import {
+  AGENT_KILL_LABEL,
+  OMP_ERROR_FLAG_ABORT,
+  OMP_ERROR_FLAG_SILENT_ABORT,
+  OMP_ERROR_FLAG_USER_INTERRUPT,
+  SILENT_ABORT_MARKER,
+  USER_INTERRUPT_LABEL,
+} from "./assistant-abort";
+import {
   lastAssistantText,
   parseDayParam,
   renderDayIndex,
@@ -278,6 +286,89 @@ describe("lastAssistantText", () => {
       msg({ role: "user", content: [{ type: "text", text: "dear assistant" }] }),
     ].join("\n");
     expect(lastAssistantText(jsonl)).toBe("good");
+  });
+
+  it("keeps silent-aborted assistant messages while skipping normal and user-interrupted aborts", () => {
+    const skippedAborts = [
+      HEADER,
+      assistant("baseline"),
+      msg({
+        role: "assistant",
+        content: [{ type: "text", text: "normal abort" }],
+        stopReason: "aborted",
+        errorId: OMP_ERROR_FLAG_ABORT | 0x1000,
+      }),
+      msg({
+        role: "assistant",
+        content: [{ type: "text", text: "user interrupt" }],
+        stopReason: "aborted",
+        errorId: OMP_ERROR_FLAG_USER_INTERRUPT | 0x1000,
+        errorMessage: USER_INTERRUPT_LABEL,
+      }),
+      msg({
+        role: "assistant",
+        content: [{ type: "text", text: "killed by parent" }],
+        stopReason: "aborted",
+        errorMessage: AGENT_KILL_LABEL,
+      }),
+      msg({
+        role: "assistant",
+        content: [{ type: "text", text: "explicitly interrupted" }],
+        stopReason: "stop",
+        interrupted: true,
+      }),
+    ].join("\n");
+    expect(lastAssistantText(skippedAborts)).toBe("baseline");
+
+    const silentFlagged = [
+      HEADER,
+      assistant("older"),
+      msg({
+        role: "assistant",
+        content: [{ type: "text", text: "plan transition text" }],
+        stopReason: "aborted",
+        errorId: OMP_ERROR_FLAG_SILENT_ABORT | 0x1000,
+        errorMessage: SILENT_ABORT_MARKER,
+      }),
+    ].join("\n");
+    expect(lastAssistantText(silentFlagged)).toBe("plan transition text");
+
+    const silentTtsr = [
+      HEADER,
+      assistant("older"),
+      msg({
+        role: "assistant",
+        content: [{ type: "text", text: "ttsr text" }],
+        stopReason: "aborted",
+        errorId: OMP_ERROR_FLAG_SILENT_ABORT | 0x1000,
+        errorMessage: "TTSR rule triggered",
+      }),
+    ].join("\n");
+    expect(lastAssistantText(silentTtsr)).toBe("ttsr text");
+
+    const silentLegacy = [
+      HEADER,
+      assistant("older"),
+      msg({
+        role: "assistant",
+        content: [{ type: "text", text: "legacy silent" }],
+        stopReason: "aborted",
+        errorMessage: SILENT_ABORT_MARKER,
+      }),
+    ].join("\n");
+    expect(lastAssistantText(silentLegacy)).toBe("legacy silent");
+
+    const explicitNotInterrupted = [
+      HEADER,
+      assistant("older"),
+      msg({
+        role: "assistant",
+        content: [{ type: "text", text: "explicit done" }],
+        stopReason: "aborted",
+        interrupted: false,
+      }),
+    ].join("\n");
+    expect(lastAssistantText(explicitNotInterrupted)).toBe("explicit done");
   });
 
   it("joins multiple text blocks with a blank line", () => {

@@ -3545,4 +3545,276 @@ describe("Clean native transcript style (issue #1487)", () => {
     expect(turns[1]!.textContent).not.toContain("Plain unheaded reasoning");
     act(() => root.unmount());
   });
+
+  it("handles Esc user interrupts, non-user aborts, and silent aborts in Detailed mode (issue #1512)", () => {
+    applyTranscriptStyle("detailed");
+    const usage = { input: 100, output: 12, cacheRead: 0, cacheWrite: 0, total: 112, cost: 0.001 };
+
+    // 1. Esc user interrupt: marks data-interrupted, draws NO "interrupted" label in receipt and NO abort reason.
+    const escItem: RenderItem = {
+      kind: "assistant",
+      id: "a-esc",
+      text: "Partial response before Esc",
+      thinking: "",
+      narration: "",
+      streaming: false,
+      model: "claude-sonnet-4.5",
+      usage,
+      durationMs: 1_200,
+      stopReason: "aborted",
+      interrupted: true,
+      userInterrupted: true,
+    };
+    const { el: escEl, root: escRoot } = render([escItem]);
+    expect(escEl.querySelector("[data-interrupted]")).not.toBeNull();
+    expect(escEl.querySelector("[data-assistant-abort-reason]")).toBeNull();
+    const escBtn = escEl.querySelector<HTMLButtonElement>("button[data-usage-receipt]")!;
+    expect(escBtn.textContent).not.toContain("interrupted");
+    click(escBtn);
+    expect(escEl.querySelector("[data-usage-receipt]")!.textContent).not.toContain("interrupted");
+    act(() => escRoot.unmount());
+
+    // 2. Non-user abort with custom reason (even without usage): renders inline abort reason and data-interrupted.
+    const customNoUsage: RenderItem = {
+      kind: "assistant",
+      id: "a-custom-no-usage",
+      text: "",
+      thinking: "",
+      narration: "",
+      streaming: false,
+      stopReason: "aborted",
+      interrupted: true,
+      abortReason: "Provider stream timed out",
+    };
+    const { el: noUsageEl, root: noUsageRoot } = render([customNoUsage]);
+    expect(noUsageEl.querySelector("[data-interrupted]")).not.toBeNull();
+    expect(noUsageEl.querySelector("[data-assistant-abort-reason]")?.textContent).toBe("Provider stream timed out");
+    act(() => noUsageRoot.unmount());
+
+    // 3. Non-user abort with usage and default "Operation aborted": renders inline reason + "interrupted" in receipt with title.
+    const defaultAbort: RenderItem = {
+      kind: "assistant",
+      id: "a-default",
+      text: "Partial",
+      thinking: "",
+      narration: "",
+      streaming: false,
+      model: "claude-sonnet-4.5",
+      usage,
+      durationMs: 900,
+      stopReason: "aborted",
+      interrupted: true,
+      abortReason: "Operation aborted",
+    };
+    const { el: defEl, root: defRoot } = render([defaultAbort]);
+    expect(defEl.querySelector("[data-assistant-abort-reason]")?.textContent).toBe("Operation aborted");
+    const defBtn = defEl.querySelector<HTMLButtonElement>("button[data-usage-receipt]")!;
+    expect(defBtn.textContent).toContain("interrupted");
+    click(defBtn);
+    const expanded = defEl.querySelector("[data-usage-receipt]")!;
+    const interruptedSpan = [...expanded.querySelectorAll("span")].find((s) => s.textContent === "interrupted");
+    expect(interruptedSpan?.getAttribute("title")).toBe("Operation aborted");
+    act(() => defRoot.unmount());
+
+    // 4. Silent abort (normalized stopReason: "stop"): no data-interrupted, no abort reason, no "interrupted" in receipt.
+    const silentItem: RenderItem = {
+      kind: "assistant",
+      id: "a-silent",
+      text: "Entering plan mode.",
+      thinking: "",
+      narration: "",
+      streaming: false,
+      model: "claude-sonnet-4.5",
+      usage,
+      durationMs: 500,
+      stopReason: "stop",
+    };
+    const { el: silentEl, root: silentRoot } = render([silentItem]);
+    expect(silentEl.querySelector("[data-interrupted]")).toBeNull();
+    expect(silentEl.querySelector("[data-assistant-abort-reason]")).toBeNull();
+    expect(silentEl.querySelector("button[data-usage-receipt]")!.textContent).not.toContain("interrupted");
+    act(() => silentRoot.unmount());
+  });
+
+  it("leaves ExchangeWorkDisclosure open on Esc interrupt without labels, supports manual collapse, and keeps subsequent exchanges collapsed", () => {
+    applyTranscriptStyle("clean");
+    const items: RenderItem[] = [
+      { kind: "user", id: "u1", text: "Inspect repo", timestamp: 1_000 },
+      tool("t1", "read", { path: "src/app.ts" }, { timestamp: 2_000 }),
+      {
+        kind: "assistant",
+        id: "a1",
+        text: "Partial answer stopped by Esc.",
+        thinking: "Checking imports first.",
+        narration: "",
+        streaming: false,
+        timestamp: 3_000,
+        stopReason: "aborted",
+        interrupted: true,
+        userInterrupted: true,
+        usage: { input: 50, output: 10, cacheRead: 0, cacheWrite: 0, total: 60, cost: 0.001 },
+      },
+      { kind: "user", id: "u2", text: "Try again", timestamp: 4_000 },
+      tool("t2", "read", { path: "src/app.ts" }, { timestamp: 5_000 }),
+      {
+        kind: "assistant",
+        id: "a2",
+        text: "All fixed.",
+        thinking: "",
+        narration: "",
+        streaming: false,
+        timestamp: 6_000,
+        stopReason: "stop",
+      },
+    ];
+    const { el, root } = render(items);
+
+    const workContainers = [...el.querySelectorAll<HTMLElement>("[data-exchange-work]")];
+    expect(workContainers).toHaveLength(2);
+
+    // Exchange 1 (interrupted): defaults open with data-interrupted, shows partial prose, no "interrupted" or abort label.
+    const ex1Work = workContainers[0]!;
+    expect(ex1Work.hasAttribute("data-interrupted")).toBe(true);
+    const ex1Toggle = ex1Work.querySelector<HTMLButtonElement>(":scope > button")!;
+    expect(ex1Toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(ex1Toggle.textContent).not.toContain("Interrupted");
+    expect(ex1Work.textContent).toContain("Partial answer stopped by Esc.");
+    expect(ex1Work.querySelector("[data-assistant-abort-reason]")).toBeNull();
+    expect(ex1Work.querySelector("[data-usage-receipt]")?.textContent).not.toContain("interrupted");
+
+    // Manual collapse still works.
+    click(ex1Toggle);
+    expect(ex1Toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(ex1Work.textContent).not.toContain("Partial answer stopped by Esc.");
+
+    // Exchange 2 (completed): defaults collapsed with no data-interrupted.
+    const ex2Work = workContainers[1]!;
+    expect(ex2Work.hasAttribute("data-interrupted")).toBe(false);
+    expect(ex2Work.querySelector<HTMLButtonElement>(":scope > button")!.getAttribute("aria-expanded")).toBe("false");
+    act(() => root.unmount());
+  });
+
+  it("renders inline abortReason inside open ExchangeWorkDisclosure for non-user aborts and closes work for silent aborts in Clean mode", () => {
+    applyTranscriptStyle("clean");
+    const nonUserItems: RenderItem[] = [
+      { kind: "user", id: "u1", text: "Run analysis", timestamp: 1_000 },
+      {
+        kind: "assistant",
+        id: "a1",
+        text: "Started analyzing...",
+        thinking: "",
+        narration: "",
+        streaming: false,
+        timestamp: 2_000,
+        stopReason: "aborted",
+        interrupted: true,
+        abortReason: "Upstream stream closed",
+      },
+    ];
+    const { el, root } = render(nonUserItems);
+    const work = el.querySelector<HTMLElement>("[data-exchange-work]")!;
+    expect(work.hasAttribute("data-interrupted")).toBe(true);
+    expect(work.querySelector<HTMLButtonElement>(":scope > button")!.getAttribute("aria-expanded")).toBe("true");
+    expect(work.textContent).toContain("Started analyzing...");
+    expect(work.querySelector("[data-assistant-abort-reason]")?.textContent).toBe("Upstream stream closed");
+    act(() => root.unmount());
+
+    // Bare non-user abort (no prose, no thinking): still renders inline abortReason inside open disclosure.
+    const bareAbortItems: RenderItem[] = [
+      { kind: "user", id: "u1", text: "Run analysis", timestamp: 1_000 },
+      {
+        kind: "assistant",
+        id: "a-bare",
+        text: "",
+        thinking: "",
+        narration: "",
+        streaming: false,
+        timestamp: 2_000,
+        stopReason: "aborted",
+        interrupted: true,
+        abortReason: "Operation aborted",
+      },
+    ];
+    const { el: bareEl, root: bareRoot } = render(bareAbortItems);
+    const bareWork = bareEl.querySelector<HTMLElement>("[data-exchange-work]")!;
+    expect(bareWork.querySelector<HTMLButtonElement>(":scope > button")!.getAttribute("aria-expanded")).toBe("true");
+    expect(bareWork.querySelector("[data-assistant-abort-reason]")?.textContent).toBe("Operation aborted");
+    act(() => bareRoot.unmount());
+
+    // Silent abort (normalized stopReason: "stop"): promotes to finalReply and folds work closed.
+    const silentItems: RenderItem[] = [
+      { kind: "user", id: "u1", text: "Plan work", timestamp: 1_000 },
+      tool("t1", "read", { path: "src/index.ts" }, { timestamp: 2_000 }),
+      {
+        kind: "assistant",
+        id: "a-silent",
+        text: "Plan prepared.",
+        thinking: "",
+        narration: "",
+        streaming: false,
+        timestamp: 3_000,
+        stopReason: "stop",
+      },
+    ];
+    const { el: silentEl, root: silentRoot } = render(silentItems);
+    const silentWork = silentEl.querySelector<HTMLElement>("[data-exchange-work]")!;
+    expect(silentWork.hasAttribute("data-interrupted")).toBe(false);
+    expect(silentWork.querySelector<HTMLButtonElement>(":scope > button")!.getAttribute("aria-expanded")).toBe("false");
+    expect(silentEl.textContent).toContain("Plan prepared.");
+    expect(silentEl.querySelector("[data-assistant-abort-reason]")).toBeNull();
+    act(() => silentRoot.unmount());
+
+    // Thinking + partial prose (no tools) on Esc interrupt: opens work with "Thought" label, partial prose visible, and no abort label.
+    const thinkingPartialItems: RenderItem[] = [
+      { kind: "user", id: "u1", text: "Reason about it", timestamp: 1_000 },
+      {
+        kind: "assistant",
+        id: "a-think-partial",
+        text: "Partial reasoned answer...",
+        thinking: "Weighing tradeoffs before answering.",
+        narration: "",
+        streaming: false,
+        timestamp: 3_000,
+        stopReason: "aborted",
+        interrupted: true,
+        userInterrupted: true,
+        usage: { input: 40, output: 15, cacheRead: 0, cacheWrite: 0, total: 55, cost: 0.001 },
+      },
+    ];
+    const { el: thinkEl, root: thinkRoot } = render(thinkingPartialItems);
+    const thinkWork = thinkEl.querySelector<HTMLElement>("[data-exchange-work]")!;
+    expect(thinkWork.hasAttribute("data-interrupted")).toBe(true);
+    const thinkToggle = thinkWork.querySelector<HTMLButtonElement>(":scope > button")!;
+    expect(thinkToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(thinkToggle.textContent).toContain("Thought for 2s");
+    expect(thinkToggle.textContent).not.toContain("Interrupted");
+    expect(thinkWork.textContent).toContain("Partial reasoned answer...");
+    expect(thinkWork.querySelector("[data-assistant-abort-reason]")).toBeNull();
+    expect(thinkWork.querySelector("[data-usage-receipt]")?.textContent).not.toContain("interrupted");
+    act(() => thinkRoot.unmount());
+
+    // Partial prose only (no tools/thinking) on Esc interrupt: opens work with partial prose visible and no abort label.
+    const partialOnlyItems: RenderItem[] = [
+      { kind: "user", id: "u1", text: "Summarize", timestamp: 1_000 },
+      {
+        kind: "assistant",
+        id: "a-partial",
+        text: "Halfway through summarizing...",
+        thinking: "",
+        narration: "",
+        streaming: false,
+        timestamp: 2_000,
+        stopReason: "aborted",
+        interrupted: true,
+        userInterrupted: true,
+      },
+    ];
+    const { el: partialEl, root: partialRoot } = render(partialOnlyItems);
+    const partialWork = partialEl.querySelector<HTMLElement>("[data-exchange-work]")!;
+    expect(partialWork.hasAttribute("data-interrupted")).toBe(true);
+    expect(partialWork.querySelector<HTMLButtonElement>(":scope > button")!.getAttribute("aria-expanded")).toBe("true");
+    expect(partialWork.textContent).toContain("Halfway through summarizing...");
+    expect(partialWork.querySelector("[data-assistant-abort-reason]")).toBeNull();
+    act(() => partialRoot.unmount());
+  });
 });

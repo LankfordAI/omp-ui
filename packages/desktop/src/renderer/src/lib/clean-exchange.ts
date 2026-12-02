@@ -125,6 +125,8 @@ export interface CleanExchangeWork {
   thinkingMs?: number;
   /** Active tool headline or "Thinking…" while this trailing exchange is working. */
   liveStatus?: string;
+  /** True when the exchange ended interrupted without a final answer (issue #1512). */
+  interrupted?: boolean;
 }
 
 export interface CleanExchange {
@@ -431,7 +433,12 @@ function finalizeTurn({
     }
   }
 
-  // 4. Fallback for unheaded thinking-only or empty turns.
+  // 4. Operator-facing abort reason when no prose, thinking heading, or tools exist.
+  if (headline === "" && assistant?.abortReason !== undefined) {
+    headline = capHeadline(assistant.abortReason);
+  }
+
+  // 5. Fallback for unheaded thinking-only or empty turns.
   if (headline === "") {
     headline = isActive ? "Thinking…" : "Thought";
   }
@@ -688,11 +695,30 @@ export function buildCleanExchanges({
         }
         continue;
       }
-      if (item.kind === "assistant" && hasVisibleProse(item, narrationEnabled)) {
-        if (!isWorking || !sawPostReplyWorkTool) {
-          finalReplyIndex = i;
+      if (item.kind === "assistant") {
+        // An interrupted assistant reply did not answer (issue #1512): never
+        // select it as `finalReply`, and stop scanning so an earlier pre-tool
+        // assistant message is not falsely promoted either.
+        if (item.interrupted === true) {
+          break;
         }
-        break;
+        if (hasVisibleProse(item, narrationEnabled)) {
+          if (!isWorking || !sawPostReplyWorkTool) {
+            finalReplyIndex = i;
+          }
+          break;
+        }
+      }
+    }
+
+    let exchangeInterrupted = false;
+    if (!isWorking && finalReplyIndex === -1) {
+      for (let i = nonUserRows.length - 1; i >= 0; i -= 1) {
+        const row = nonUserRows[i]!;
+        if (row.group === undefined && row.item.kind === "assistant") {
+          exchangeInterrupted = row.item.interrupted === true;
+          break;
+        }
       }
     }
 
@@ -810,6 +836,7 @@ export function buildCleanExchanges({
     const exchangeKey = userRun?.key ?? nonUserRows[0]?.item.id ?? `exchange-${segIndex}`;
     const shouldShowWork =
       isWorking ||
+      exchangeInterrupted ||
       metrics.toolCount > 0 ||
       metrics.hasThinking ||
       hasSubstantiveWorkRow;
@@ -826,6 +853,7 @@ export function buildCleanExchanges({
           ...(metrics.elapsedMs !== undefined ? { elapsedMs: metrics.elapsedMs } : {}),
           ...(metrics.thinkingMs !== undefined ? { thinkingMs: metrics.thinkingMs } : {}),
           ...(metrics.liveStatus !== undefined ? { liveStatus: metrics.liveStatus } : {}),
+          ...(exchangeInterrupted ? { interrupted: true } : {}),
         }
       : null;
 

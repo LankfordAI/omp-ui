@@ -25,6 +25,7 @@
     "./composer-predictions": "./src/composer-predictions.ts",
     "./limits": "./src/limits.ts",
     "./held-prompt": "./src/held-prompt.ts",
+    "./assistant-abort": "./src/assistant-abort.ts",
     "./scheduled-prompt": "./src/scheduled-prompt.ts",
     "./routine": "./src/routine.ts",
     "./mcp-status": "./src/mcp-status.ts",

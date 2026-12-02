@@ -20,6 +20,7 @@ function isMovableArtifact(item: RenderItem): item is ToolItem {
 
 function isFinalReply(item: RenderItem): boolean {
   return item.kind === "assistant" && !item.streaming &&
+    item.interrupted !== true &&
     item.stopReason !== undefined && !TOOL_HOP_STOP_REASONS.has(item.stopReason);
 }
 

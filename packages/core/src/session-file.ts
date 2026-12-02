@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import { isSilentAbort } from "./assistant-abort";
 import type { SessionStatus } from "./types";
 
 export type { SessionStatus };
@@ -65,6 +66,9 @@ export function parseSessionPrefix(prefix: string): SessionHead {
 interface TailMessage {
   role?: string;
   stopReason?: string;
+  errorId?: unknown;
+  errorMessage?: unknown;
+  interrupted?: unknown;
   content?: unknown;
 }
 
@@ -72,18 +76,21 @@ function isToolCallBlock(block: unknown): boolean {
   return typeof block === "object" && block !== null && "type" in block && block.type === "toolCall";
 }
 
-// Literal port of statusFromTailMessage (session-listing.ts:197-226).
+// Literal port of statusFromTailMessage (session-listing.ts:197-226), extended
+// for omp 19.4.1 silent aborts and explicit `interrupted` flags.
 function statusFromTailMessage(message: TailMessage): SessionStatus {
   switch (message.role) {
     case "assistant": {
-      switch (message.stopReason) {
-        case "error":
-          return "error";
-        case "aborted":
+      if (message.stopReason === "error") return "error";
+      if (message.stopReason === "aborted") {
+        // Silent aborts and explicit interrupted:false close as done; fall
+        // through to the trailing toolCall / complete check.
+        if (message.interrupted !== false && !isSilentAbort(message)) {
           return "aborted";
-        case "length":
-          return "interrupted";
+        }
       }
+      if (message.stopReason === "length") return "interrupted";
+      if (message.interrupted === true) return "interrupted";
       // A turn that ends without unanswered tool calls means the agent yielded
       // control back to the user — complete. Trailing tool calls (no tool
       // results after) mean the loop was cut off before running them.

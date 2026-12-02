@@ -9,6 +9,7 @@ import * as path from "node:path";
 import { promisify } from "node:util";
 import * as zlib from "node:zlib";
 import type { SessionLocation } from "./archive";
+import { isInterruptedAssistant } from "./assistant-abort";
 import { readSessionTail } from "./session-file";
 import type { OwnedSessionRecord, ProjectRecord } from "./types";
 
@@ -166,8 +167,9 @@ export function renderDayIndex(
 }
 
 /**
- * Last assistant message whose text blocks are non-empty and whose stopReason
- * is not error/aborted; text blocks joined by a blank line. Never reads role "user".
+ * Last assistant message whose text blocks are non-empty and that did not end
+ * in error or interruption (silent aborts close as done and qualify); text
+ * blocks joined by a blank line. Never reads role "user".
  */
 export function lastAssistantText(jsonl: string): string | null {
   const lines = jsonl.split("\n");
@@ -182,9 +184,16 @@ export function lastAssistantText(jsonl: string): string | null {
       continue; // includes the partial first line of a tail window
     }
     if (entry.type !== "message" || typeof entry.message !== "object" || entry.message === null) continue;
-    const message = entry.message as { role?: unknown; stopReason?: unknown; content?: unknown };
+    const message = entry.message as {
+      role?: unknown;
+      stopReason?: unknown;
+      errorId?: unknown;
+      errorMessage?: unknown;
+      interrupted?: unknown;
+      content?: unknown;
+    };
     if (message.role !== "assistant") continue;
-    if (message.stopReason === "error" || message.stopReason === "aborted") continue;
+    if (message.stopReason === "error" || isInterruptedAssistant(message)) continue;
     if (!Array.isArray(message.content)) continue;
     const texts: string[] = [];
     for (const block of message.content as unknown[]) {
