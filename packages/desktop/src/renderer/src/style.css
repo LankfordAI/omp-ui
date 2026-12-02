@@ -96,6 +96,31 @@
 .transcript-column[data-hanging="true"] .speaker-label-left { right: 100%; margin-right: 1rem; }
 .transcript-column[data-hanging="true"] .speaker-label-right { left: 100%; margin-left: 1rem; top: 0.625rem; }
 
+/* Clean single-line prompt pill: a line box centers the em box, not the ink, and
+   Instrument Sans leaves far more room below the baseline than above the cap —
+   with symmetric py-2 the text rides high (measured live on the shipped pill:
+   17px above the cap vs 22px under the descender). Trim the paragraph's line box
+   to cap-to-baseline (Blink 133+/Gecko 136+) and split the padding around the ink
+   band; zero the Markdown wrapper's space-y-2 bottom margin too — the hover-chip
+   div makes it a non-last child even with a single text block, and that stray 8px
+   inflates the pill under the text. Measured live after: 19.95/19.95 above-cap /
+   below-descender at pill height 53.2 → 53.5 (unchanged to the eye). These
+   unlayered declarations beat the layered py-2 utility, and @supports gates them
+   so a browser without text-box keeps today's exact layout instead of an
+   over-tall pill; UserBubble only adds the user-bubble-pill class. */
+@supports (text-box: trim-both cap alphabetic) {
+  .user-bubble-pill > [data-selectable] {
+    margin-bottom: 0;
+  }
+  .user-bubble-pill > [data-selectable] > p {
+    text-box: trim-both cap alphabetic;
+  }
+  .user-bubble-pill {
+    padding-bottom: 22px;
+    padding-top: 18px;
+  }
+}
+
 /*
  * omp-ui design system — "precision instrument".
  *

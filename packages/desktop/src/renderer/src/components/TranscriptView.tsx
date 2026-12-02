@@ -715,7 +715,7 @@ function UserBubble({
           clean
             ? cn(
                 "group relative min-w-0 space-y-2 border border-line-soft/70 bg-raised/90 px-4 py-2 text-ink",
-                isSingleLinePill ? "rounded-full" : "rounded-2xl",
+                isSingleLinePill ? "user-bubble-pill rounded-full" : "rounded-2xl",
               )
             : // Round-5 judge, Hierarchy 1: the bubble is a neutral raised card
               // with an iris left rule, not a saturated lavender plane — in Light
