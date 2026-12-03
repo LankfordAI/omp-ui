@@ -2237,9 +2237,10 @@ describe("SessionHud provider quota readout (issue #673)", () => {
     root = createRoot(host);
     act(() => root!.render(<SessionHud tabId={TAB} />));
     act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Session actions"]')!.click());
-    const sheetText = document.body.textContent ?? "";
-    expect(sheetText).toContain("1 account limited");
-    expect(document.body.querySelector<HTMLElement>('[data-tip*="solo@example.com"]')).not.toBeNull();
+    const chips = document.body.querySelectorAll<HTMLElement>('[data-tip*="solo@example.com"]');
+    expect(chips).toHaveLength(1);
+    expect(chips[0]!.textContent).toContain("1 account limited");
+    expect(document.body.querySelectorAll(".titlebar-limits")).toHaveLength(1);
   });
 
   it("renders no quota-limited chip when quotaLimited is absent", () => {
