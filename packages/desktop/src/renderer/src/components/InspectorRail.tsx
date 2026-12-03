@@ -22,7 +22,12 @@ import { runningJobCount } from "../lib/async-jobs";
 import type { ProposedPlan, SessionSummary } from "@omp-ui/core/types";
 import type { VibeWorker, VibeWorkerState } from "@omp-ui/core/vibe";
 import { pendingPlanCount, proposedPlansFor } from "../lib/proposed-plans";
-import { dispatchedSpendFingerprint, dispatchedSpendForTab, type DispatchedSpendSummary } from "../lib/dispatched-spend";
+import {
+  spawnedSpendFingerprint,
+  spawnedSpendForTab,
+  type SpawnedSpendSummary,
+  type SpendBucket,
+} from "../lib/spawned-spend";
 import { findOwner, findRecord, sessionCwd, useStore, type RpcTabState } from "../store";
 import { DiffViewer } from "./DiffViewer";
 import { TranscriptPlanPicker } from "./TranscriptPlanPicker";
@@ -537,11 +542,16 @@ function CacheWarmingRows({
  * the rail for. Zero rows fold away instead of sitting at full weight next to
  * real data; a whole table of zeros hides entirely.
  */
+function formatBucketCost(bucket: SpendBucket): string {
+  if (bucket.reported === 0) return "unknown";
+  return bucket.missing > 0 ? `${formatCost(bucket.totals.cost)}+` : formatCost(bucket.totals.cost);
+}
+
 function StatsTable({
   stats,
   spend,
   subagentCost,
-  dispatchedSpend,
+  spawnedSpend,
   cacheWarm,
   warmingMethod,
   fileMessages,
@@ -550,7 +560,7 @@ function StatsTable({
   stats: SessionStats | null;
   spend: SpendTotals | null;
   subagentCost: number | null;
-  dispatchedSpend: DispatchedSpendSummary | null;
+  spawnedSpend: SpawnedSpendSummary | null;
   /** Cache-warm attribution inside `spend`; null while no session is read. */
   cacheWarm: SpendTotals | null;
   /** The warming method the newest frame reported; null on older harnesses. */
@@ -563,17 +573,17 @@ function StatsTable({
   // The session figure may headline only when the parent's own spend covers this run's receipts.
   const sessionHeadline =
     spend !== null && (stats === null || sessionSpendTrustworthy(spend.cost, stats.cost));
-  const dispatched = dispatchedSpend?.totals ?? null;
-  const dispatchedPartial = dispatchedSpend !== null && dispatchedSpend.missing > 0;
+  const spawned = spawnedSpend?.totals ?? null;
+  const spawnedPartial = spawnedSpend !== null && spawnedSpend.missing > 0;
   const tokens: TokenTotals | null =
     spend && sessionHeadline
       ? {
-          input: spend.input + (dispatched?.input ?? 0),
-          output: spend.output + (dispatched?.output ?? 0),
-          reasoning: spend.reasoning + (dispatched?.reasoning ?? 0),
-          cacheRead: spend.cacheRead + (dispatched?.cacheRead ?? 0),
-          cacheWrite: spend.cacheWrite + (dispatched?.cacheWrite ?? 0),
-          total: spend.totalTokens + (dispatched?.totalTokens ?? 0),
+          input: spend.input + (spawned?.input ?? 0),
+          output: spend.output + (spawned?.output ?? 0),
+          reasoning: spend.reasoning + (spawned?.reasoning ?? 0),
+          cacheRead: spend.cacheRead + (spawned?.cacheRead ?? 0),
+          cacheWrite: spend.cacheWrite + (spawned?.cacheWrite ?? 0),
+          total: spend.totalTokens + (spawned?.totalTokens ?? 0),
         }
       : spend
         ? {
@@ -586,39 +596,39 @@ function StatsTable({
           }
         : stats
           ? stats.tokens
-          : dispatchedSpend !== null && dispatchedSpend.reported > 0
+          : spawnedSpend !== null && spawnedSpend.reported > 0
             ? {
-                input: dispatchedSpend.totals.input,
-                output: dispatchedSpend.totals.output,
-                reasoning: dispatchedSpend.totals.reasoning,
-                cacheRead: dispatchedSpend.totals.cacheRead,
-                cacheWrite: dispatchedSpend.totals.cacheWrite,
-                total: dispatchedSpend.totals.totalTokens,
+                input: spawnedSpend.totals.input,
+                output: spawnedSpend.totals.output,
+                reasoning: spawnedSpend.totals.reasoning,
+                cacheRead: spawnedSpend.totals.cacheRead,
+                cacheWrite: spawnedSpend.totals.cacheWrite,
+                total: spawnedSpend.totals.totalTokens,
               }
             : null;
-  const dispatchedOnlyHeadline = spend === null && stats === null && dispatchedSpend !== null && dispatchedSpend.reported > 0;
+  const spawnedOnlyHeadline = spend === null && stats === null && spawnedSpend !== null && spawnedSpend.reported > 0;
   const headlineSessionCost =
     spend && sessionHeadline
-      ? spend.cost + (dispatched?.cost ?? 0)
-      : dispatchedOnlyHeadline
-        ? dispatchedSpend.totals.cost
+      ? spend.cost + (spawned?.cost ?? 0)
+      : spawnedOnlyHeadline
+        ? spawnedSpend.totals.cost
         : null;
-  const headlineRunCost = (stats?.cost ?? 0) + (dispatched?.cost ?? 0);
+  const headlineRunCost = (stats?.cost ?? 0) + (spawned?.cost ?? 0);
   const premiumRequests =
     (spend && sessionHeadline
       ? spend.premiumRequests
-      : (stats?.premiumRequests ?? spend?.premiumRequests ?? 0)) + (dispatched?.premiumRequests ?? 0);
+      : (stats?.premiumRequests ?? spend?.premiumRequests ?? 0)) + (spawned?.premiumRequests ?? 0);
   // omp 19.3: server-reported Copilot AI credits; unknown-frame calls make the
   // figure a lower bound (upstream appends "+").
   const aiuNano =
-    (spend && sessionHeadline ? spend.aiuNano : (stats?.aiu?.nano ?? spend?.aiuNano ?? 0)) + (dispatched?.aiuNano ?? 0);
-  const aiuUnknown = (spend && sessionHeadline ? spend.aiuUnknownCalls : (stats?.aiu?.unknownCalls ?? spend?.aiuUnknownCalls ?? 0)) + (dispatched?.aiuUnknownCalls ?? 0);
+    (spend && sessionHeadline ? spend.aiuNano : (stats?.aiu?.nano ?? spend?.aiuNano ?? 0)) + (spawned?.aiuNano ?? 0);
+  const aiuUnknown = (spend && sessionHeadline ? spend.aiuUnknownCalls : (stats?.aiu?.unknownCalls ?? spend?.aiuUnknownCalls ?? 0)) + (spawned?.aiuUnknownCalls ?? 0);
   const aiuCredits = aiuNano > 0 || aiuUnknown > 0 ? aiuNano / 1e9 : null;
-  const formatHeadline = (value: number) => (dispatchedPartial ? `${formatCost(value)}+` : formatCost(value));
+  const formatHeadline = (value: number) => (spawnedPartial ? `${formatCost(value)}+` : formatCost(value));
   return (
     <>
       {/* Round-5 judge, Clarity 1: the headline spend is the whole session —
-          every turn, main, subagents, and dispatched children — so it answers
+          every turn, main, subagents, and spawned children — so it answers
           "what has this session cost?" and agrees with the transcript's receipts.
           The process-only figure sits under it as "this run" when both are known.
           Round-7 judge, Clarity 1: a session total below this run's receipts
@@ -630,7 +640,7 @@ function StatsTable({
         title={
           <span
             title={
-              sessionHeadline || dispatchedOnlyHeadline
+              sessionHeadline || spawnedOnlyHeadline
                 ? "Whole session — every turn, main and subagents, counted from the session's journal."
                 : "Counts only the current process; the receipts in the transcript cover every turn."
             }
@@ -648,7 +658,7 @@ function StatsTable({
             </Row>
           ) : (
             // The headline is the largest figure we can vouch for: the run's
-            // own receipts (plus dispatched children) whenever the session read lags them.
+            // own receipts (plus spawned children) whenever the session read lags them.
             <Row label="This run" title="Counts only the current process; the receipts in the transcript cover every turn.">
               <Num tone="ink" title={`${headlineRunCost}`}>
                 {formatHeadline(headlineRunCost)}
@@ -672,21 +682,31 @@ function StatsTable({
               <Num title={`${subagentCost}`}>{formatCost(subagentCost)}</Num>
             </Row>
           )}
-          {dispatchedSpend !== null && (
+          {spawnedSpend?.dispatched != null && (
             <Row
-              label={`Dispatched (${dispatchedSpend.count})`}
+              label={`Dispatched (${spawnedSpend.dispatched.count})`}
               title={
-                dispatchedPartial
-                  ? `Spend reported by ${dispatchedSpend.reported} of ${dispatchedSpend.count} dispatched sessions; remaining sessions are unreachable or on an older host.`
+                spawnedSpend.dispatched.missing > 0
+                  ? `Spend reported by ${spawnedSpend.dispatched.reported} of ${spawnedSpend.dispatched.count} dispatched sessions; remaining sessions are unreachable or on an older host.`
                   : undefined
               }
             >
-              <Num title={dispatchedSpend.reported > 0 ? `${dispatchedSpend.totals.cost}` : undefined}>
-                {dispatchedSpend.reported === 0
-                  ? "unknown"
-                  : dispatchedPartial
-                    ? `${formatCost(dispatchedSpend.totals.cost)}+`
-                    : formatCost(dispatchedSpend.totals.cost)}
+              <Num title={spawnedSpend.dispatched.reported > 0 ? `${spawnedSpend.dispatched.totals.cost}` : undefined}>
+                {formatBucketCost(spawnedSpend.dispatched)}
+              </Num>
+            </Row>
+          )}
+          {spawnedSpend?.swarm != null && (
+            <Row
+              label={`Swarm members (${spawnedSpend.swarm.count})`}
+              title={
+                spawnedSpend.swarm.missing > 0
+                  ? `Spend reported by ${spawnedSpend.swarm.reported} of ${spawnedSpend.swarm.count} swarm members; remaining sessions are unreachable or on an older host.`
+                  : undefined
+              }
+            >
+              <Num title={spawnedSpend.swarm.reported > 0 ? `${spawnedSpend.swarm.totals.cost}` : undefined}>
+                {formatBucketCost(spawnedSpend.swarm)}
               </Num>
             </Row>
           )}
@@ -940,9 +960,9 @@ function SessionPane({ tabId, onJump }: { tabId: string; onJump?: () => void }) 
   const stats = useStore((s) => s.rpc[tabId]?.stats ?? null);
   const sessionSpend = useStore((s) => s.rpc[tabId]?.sessionSpend ?? null);
   const spendAvailable = sessionSpend?.available === true;
-  const dispatchedSpendKey = useStore((s) => dispatchedSpendFingerprint(dispatchedSpendForTab(s.state, s.rpc, tabId)));
-  const dispatchedSpend =
-    dispatchedSpendKey === "" ? null : dispatchedSpendForTab(useStore.getState().state, useStore.getState().rpc, tabId);
+  const spawnedSpendKey = useStore((s) => spawnedSpendFingerprint(spawnedSpendForTab(s.state, s.rpc, tabId)));
+  const spawnedSpend =
+    spawnedSpendKey === "" ? null : spawnedSpendForTab(useStore.getState().state, useStore.getState().rpc, tabId);
   // The warming method the newest cache_warming_* frame reported (issue #1238);
   // null on harnesses that send those frames without one.
   const warmingMethod = useStore((s) => s.rpc[tabId]?.cacheWarming ?? null);
@@ -1110,13 +1130,13 @@ function SessionPane({ tabId, onJump }: { tabId: string; onJump?: () => void }) 
           </Section>
         );
       case "stats":
-        return stats || spendAvailable || (dispatchedSpend !== null && dispatchedSpend.reported > 0) ? (
+        return stats || spendAvailable || (spawnedSpend !== null && spawnedSpend.reported > 0) ? (
           <StatsTable
             grip={grip}
             stats={stats}
             spend={spendAvailable ? sessionSpend.total : null}
             subagentCost={spendAvailable ? sessionSpend.subagents.cost : null}
-            dispatchedSpend={dispatchedSpend}
+            spawnedSpend={spawnedSpend}
             cacheWarm={spendAvailable ? sessionSpend.cacheWarm : null}
             warmingMethod={warmingMethod}
             fileMessages={session?.messageCount ?? null}

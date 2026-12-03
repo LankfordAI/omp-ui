@@ -87,7 +87,16 @@ export function SwarmPane({ tabId, onJump }: { tabId: string; onJump?: () => voi
               <Chip tone={statusTone} className="text-[10px]">
                 {summary?.status ?? "loading"}
               </Chip>
-              <span className="font-mono">{spendLabel}</span>
+              <span
+                className="font-mono"
+                title={
+                  summary !== null && summary.spendCapUsd !== null
+                    ? `Swarm total spend across all members (cap $${summary.spendCapUsd.toFixed(2)})`
+                    : "Swarm total spend across all members"
+                }
+              >
+                {spendLabel}
+              </span>
               {pendingApprovalTabIds.length > 0 && (
                 <button
                   type="button"

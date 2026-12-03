@@ -96,7 +96,16 @@ export function SwarmStageHeader({
             </button>
           )}
 
-          <span className="font-mono text-xs tabular-nums text-ink-faint">{spendLabel}</span>
+          <span
+            className="font-mono text-xs tabular-nums text-ink-faint"
+            title={
+              summary !== null && summary.spendCapUsd !== null
+                ? `Swarm total spend across all members (cap $${summary.spendCapUsd.toFixed(2)})`
+                : "Swarm total spend across all members"
+            }
+          >
+            {spendLabel}
+          </span>
 
           {stageActive && (
             <div
