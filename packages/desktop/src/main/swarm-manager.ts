@@ -122,6 +122,7 @@ export interface SwarmManagerDeps {
   isTurnAwaitingAsyncWork: (tabId: string) => boolean;
   awaitingHumanAnswer: (tabId: string) => boolean;
   isViewed: (tabId: string) => boolean;
+  getSessionSpendCost?: (tabId: string) => number | null;
   /** Returns a user-facing refusal reason if the tab is in Plan, Vibe, or unfinished Goal mode. */
   activeModeConflict: (tabId: string) => string | null;
   setCoordinatorHostTools: (tabId: string, role: "coordinator" | "none") => Promise<boolean>;
@@ -751,6 +752,11 @@ export class SwarmManager implements FrameObserver {
     const explicitSwarmTitle =
       typeof opts.title === "string" ? sanitizeSwarmTitle(opts.title) : null;
     const title = explicitSwarmTitle ?? deriveSwarmTitle(task);
+    const rawCoordSpend = this.deps.getSessionSpendCost?.(tabId) ?? null;
+    const initialCoordSpend =
+      typeof rawCoordSpend === "number" && Number.isFinite(rawCoordSpend) && rawCoordSpend > 0
+        ? Math.round(rawCoordSpend * 10_000) / 10_000
+        : 0;
     const coordinator: SwarmMember = {
       memberId: coordinatorMemberId,
       handle: "coordinator",
@@ -773,6 +779,7 @@ export class SwarmManager implements FrameObserver {
       wakeCount: 0,
       lastActivityMs: now,
       retiredAtMs: null,
+      ...(initialCoordSpend > 0 ? { spendUsd: initialCoordSpend } : {}),
     };
 
     const meta: SwarmMeta = {
@@ -788,7 +795,7 @@ export class SwarmManager implements FrameObserver {
       revision: 1,
       postCount: 1,
       totalWakes: 0,
-      totalSpendUsd: 0,
+      totalSpendUsd: initialCoordSpend,
       spendCapUsd: opts.spendCapUsd ?? null,
       approvalMode: opts.approvalMode !== undefined ? opts.approvalMode : record.approvalMode,
       lastQuiescencePostSeq: 0,
@@ -826,6 +833,9 @@ export class SwarmManager implements FrameObserver {
     this.store.appendPost(swarmId, initialPost);
     this.swarms.set(swarmId, runtime);
     this.tabToSwarm.set(tabId, { swarmId, memberId: coordinatorMemberId });
+    if (initialCoordSpend > 0) {
+      this.getMemberRuntime(coordinatorMemberId).spendUsd = initialCoordSpend;
+    }
     this.deps.updateSession(tabId, {
       swarm: {
         swarmId,
@@ -838,6 +848,7 @@ export class SwarmManager implements FrameObserver {
 
     const rollbackStart = (): void => {
       this.swarms.delete(swarmId);
+      this.memberRuntime.delete(coordinatorMemberId);
       if (prevTabRef !== undefined) {
         this.tabToSwarm.set(tabId, prevTabRef);
       } else {

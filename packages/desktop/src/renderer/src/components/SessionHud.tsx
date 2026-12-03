@@ -45,7 +45,12 @@ import { SecretsChip } from "./SecretsChip";
 import { Button, Chevron, Chip, ConfirmDialog, CopyButton, Dot, ICON_STROKE, IconButton, IconLock, IconRefresh, IconSessionTree, Label, Menu, MenuGroup, MenuItem, MenuSeparator, Meter, Panel, ProgressRing, Sheet, Switch, tipProps, type Tone } from "./ui";
 import { TONE_BORDER_OUTLINE_HOVER, TONE_CHIP, TONE_TEXT } from "./ui/tone";
 import { resolveDispatchLinks } from "../lib/dispatched-sessions";
-import { dispatchedSpendFingerprint, dispatchedSpendForTab, type DispatchedSpendSummary } from "../lib/dispatched-spend";
+import {
+  spawnedSpendFingerprint,
+  spawnedSpendForTab,
+  type SpawnedSpendSummary,
+  type SpendBucket,
+} from "../lib/spawned-spend";
 
 /**
  * The instrument's status bar: one line that answers "is it alive, what is it
@@ -1379,13 +1384,29 @@ function ActiveChip({ items }: { items: readonly SteadyChip[] }) {
  * windows, the advisor readout and roster, and extension notices. Always
  * rendered, so auto-compact stays reachable before the first usage report.
  */
+function formatBucketCost(bucket: SpendBucket): string {
+  if (bucket.reported === 0) return "unknown";
+  return bucket.missing > 0 ? `${formatCost(bucket.totals.cost)}+` : formatCost(bucket.totals.cost);
+}
+
+function spawnedTitleParts(summary: SpawnedSpendSummary): string[] {
+  const parts: string[] = [];
+  if (summary.dispatched !== null) {
+    parts.push(`dispatched ${formatBucketCost(summary.dispatched)} (${summary.dispatched.count})`);
+  }
+  if (summary.swarm !== null) {
+    parts.push(`swarm members ${formatBucketCost(summary.swarm)} (${summary.swarm.count})`);
+  }
+  return parts;
+}
+
 function GaugeChip({
   tabId,
   usage,
   markerTokens,
   mainSpend,
   sessionSpend,
-  dispatchedSpend,
+  spawnedSpend,
   warmingMethod,
   limits,
   advisor,
@@ -1402,7 +1423,7 @@ function GaugeChip({
   markerTokens: number | null;
   mainSpend: MainSpend | null;
   sessionSpend: SessionSpendSnapshot | null;
-  dispatchedSpend: DispatchedSpendSummary | null;
+  spawnedSpend: SpawnedSpendSummary | null;
   /** The warming method the newest cache_warming_* frame reported (issue #1238);
    *  null on harnesses whose frames carry none — the popover then reads as today. */
   warmingMethod: CacheWarmingMethod | null;
@@ -1514,7 +1535,7 @@ function GaugeChip({
             title={mainSpend.sessionTotal ? "Whole session — every turn, main and subagents, counted from the session's journal." : "Counts only the current process; the receipts in the transcript cover every turn."}
           >
             {formatCost(mainSpend.cost)}
-            {dispatchedSpend !== null && dispatchedSpend.missing > 0 ? "+" : ""}
+            {spawnedSpend !== null && spawnedSpend.missing > 0 ? "+" : ""}
             <span className="ml-1 font-sans">
               {mainSpend.sessionTotal ? "session" : "this run"}
             </span>
@@ -1562,7 +1583,7 @@ function GaugeChip({
                   <div className={GAUGE_HEADER}>
                     <Label>spend</Label>
                     <span className="font-mono tabular-nums text-ink-mid" title={mainSpend.title}>
-                      {`${dispatchedSpend !== null && dispatchedSpend.missing > 0
+                      {`${spawnedSpend !== null && spawnedSpend.missing > 0
                             ? `${formatCost(mainSpend.cost)}+`
                             : formatCost(mainSpend.cost)} · ${compactNum(mainSpend.tokens)} tok · ${mainSpend.premium} premium${mainSpend.aiuCredits !== null
                             ? ` · ${mainSpend.aiuCredits.credits.toFixed(2)}${mainSpend.aiuCredits.unknown > 0 ? "+" : ""} AI Credits`
@@ -1604,22 +1625,33 @@ function GaugeChip({
                       </div>
                     </>
                   )}
-                  {dispatchedSpend !== null && (
+                  {spawnedSpend?.dispatched != null && (
                     <div
                       className={cn(GAUGE_HEADER, "pl-2 text-ink-dim")}
                       title={
-                        dispatchedSpend.missing > 0
-                          ? `Spend reported by ${dispatchedSpend.reported} of ${dispatchedSpend.count} dispatched sessions; remaining sessions are unreachable or on an older host.`
+                        spawnedSpend.dispatched.missing > 0
+                          ? `Spend reported by ${spawnedSpend.dispatched.reported} of ${spawnedSpend.dispatched.count} dispatched sessions; remaining sessions are unreachable or on an older host.`
                           : undefined
                       }
                     >
-                      <span>{`Dispatched (${dispatchedSpend.count})`}</span>
+                      <span>{`Dispatched (${spawnedSpend.dispatched.count})`}</span>
                       <span className="font-mono tabular-nums">
-                        {dispatchedSpend.reported === 0
-                          ? "unknown"
-                          : dispatchedSpend.missing > 0
-                            ? `${formatCost(dispatchedSpend.totals.cost)}+`
-                            : formatCost(dispatchedSpend.totals.cost)}
+                        {formatBucketCost(spawnedSpend.dispatched)}
+                      </span>
+                    </div>
+                  )}
+                  {spawnedSpend?.swarm != null && (
+                    <div
+                      className={cn(GAUGE_HEADER, "pl-2 text-ink-dim")}
+                      title={
+                        spawnedSpend.swarm.missing > 0
+                          ? `Spend reported by ${spawnedSpend.swarm.reported} of ${spawnedSpend.swarm.count} swarm members; remaining sessions are unreachable or on an older host.`
+                          : undefined
+                      }
+                    >
+                      <span>{`Swarm members (${spawnedSpend.swarm.count})`}</span>
+                      <span className="font-mono tabular-nums">
+                        {formatBucketCost(spawnedSpend.swarm)}
                       </span>
                     </div>
                   )}
@@ -1744,51 +1776,46 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   // How warming refreshed the provider, as the newest frame with a reported
   // method saw it (issue #1238); null keeps the popover reading as today.
   const warmingMethod = useStore((s) => s.rpc[tabId]?.cacheWarming ?? null);
-  const dispatchedSpendKey = useStore((s) => dispatchedSpendFingerprint(dispatchedSpendForTab(s.state, s.rpc, tabId)));
-  const dispatchedSpend =
-    dispatchedSpendKey === "" ? null : dispatchedSpendForTab(useStore.getState().state, useStore.getState().rpc, tabId);
-  const dispatchedCostLabel =
-    dispatchedSpend === null
-      ? ""
-      : dispatchedSpend.reported === 0
-        ? "unknown"
-        : dispatchedSpend.missing > 0
-          ? `${formatCost(dispatchedSpend.totals.cost)}+`
-          : formatCost(dispatchedSpend.totals.cost);
+  const spawnedSpendKey = useStore((s) => spawnedSpendFingerprint(spawnedSpendForTab(s.state, s.rpc, tabId)));
+  const spawnedSpend =
+    spawnedSpendKey === "" ? null : spawnedSpendForTab(useStore.getState().state, useStore.getState().rpc, tabId);
   const sessionTotalReady =
     sessionSpend?.available === true &&
     (!stats || sessionSpendTrustworthy(sessionSpend.total.cost, stats.cost));
   const mainSpend: MainSpend | null =
     sessionTotalReady && sessionSpend !== null
       ? (() => {
-          const cost = sessionSpend.total.cost + (dispatchedSpend?.totals.cost ?? 0);
-          const tokens = sessionSpend.total.totalTokens + (dispatchedSpend?.totals.totalTokens ?? 0);
-          const premium = sessionSpend.total.premiumRequests + (dispatchedSpend?.totals.premiumRequests ?? 0);
-          const aiuCredits = sessionSpend.total.aiuNano / 1e9 + (dispatchedSpend?.totals.aiuNano ?? 0) / 1e9;
-          const aiuUnknown = sessionSpend.total.aiuUnknownCalls + (dispatchedSpend?.totals.aiuUnknownCalls ?? 0);
+          const cost = sessionSpend.total.cost + (spawnedSpend?.totals.cost ?? 0);
+          const tokens = sessionSpend.total.totalTokens + (spawnedSpend?.totals.totalTokens ?? 0);
+          const premium = sessionSpend.total.premiumRequests + (spawnedSpend?.totals.premiumRequests ?? 0);
+          const aiuCredits = sessionSpend.total.aiuNano / 1e9 + (spawnedSpend?.totals.aiuNano ?? 0) / 1e9;
+          const aiuUnknown = sessionSpend.total.aiuUnknownCalls + (spawnedSpend?.totals.aiuUnknownCalls ?? 0);
           const costDisplay =
-            dispatchedSpend !== null && dispatchedSpend.missing > 0 ? `${formatCost(cost)}+` : formatCost(cost);
+            spawnedSpend !== null && spawnedSpend.missing > 0 ? `${formatCost(cost)}+` : formatCost(cost);
+          const breakdownParts = [
+            `main ${formatCost(sessionSpend.main.cost)}`,
+            `subagents ${formatCost(sessionSpend.subagents.cost)} (${sessionSpend.transcripts})`,
+            ...(spawnedSpend !== null ? spawnedTitleParts(spawnedSpend) : []),
+          ];
           return {
             cost,
             tokens,
             premium,
             aiuCredits: aiuCredits > 0 || aiuUnknown > 0 ? { credits: aiuCredits, unknown: aiuUnknown } : null,
             sessionTotal: true,
-            title:
-              dispatchedSpend !== null
-                ? `${costDisplay} · ${exactNum(tokens)} tokens · ${premium} premium requests — main ${formatCost(sessionSpend.main.cost)} · subagents ${formatCost(sessionSpend.subagents.cost)} (${sessionSpend.transcripts}) · dispatched ${dispatchedCostLabel} (${dispatchedSpend.count})`
-                : `${formatCost(cost)} · ${exactNum(tokens)} tokens · ${premium} premium requests — main ${formatCost(sessionSpend.main.cost)} · subagents ${formatCost(sessionSpend.subagents.cost)} (${sessionSpend.transcripts})`,
+            title: `${costDisplay} · ${exactNum(tokens)} tokens · ${premium} premium requests — ${breakdownParts.join(" · ")}`,
           };
         })()
       : stats
         ? (() => {
-            const cost = stats.cost + (dispatchedSpend?.totals.cost ?? 0);
-            const tokens = stats.tokens.total + (dispatchedSpend?.totals.totalTokens ?? 0);
-            const premium = stats.premiumRequests + (dispatchedSpend?.totals.premiumRequests ?? 0);
-            const aiuCredits = (stats.aiu?.nano ?? 0) / 1e9 + (dispatchedSpend?.totals.aiuNano ?? 0) / 1e9;
-            const aiuUnknown = (stats.aiu?.unknownCalls ?? 0) + (dispatchedSpend?.totals.aiuUnknownCalls ?? 0);
+            const cost = stats.cost + (spawnedSpend?.totals.cost ?? 0);
+            const tokens = stats.tokens.total + (spawnedSpend?.totals.totalTokens ?? 0);
+            const premium = stats.premiumRequests + (spawnedSpend?.totals.premiumRequests ?? 0);
+            const aiuCredits = (stats.aiu?.nano ?? 0) / 1e9 + (spawnedSpend?.totals.aiuNano ?? 0) / 1e9;
+            const aiuUnknown = (stats.aiu?.unknownCalls ?? 0) + (spawnedSpend?.totals.aiuUnknownCalls ?? 0);
             const costDisplay =
-              dispatchedSpend !== null && dispatchedSpend.missing > 0 ? `${formatCost(cost)}+` : formatCost(cost);
+              spawnedSpend !== null && spawnedSpend.missing > 0 ? `${formatCost(cost)}+` : formatCost(cost);
+            const childParts = spawnedSpend !== null ? spawnedTitleParts(spawnedSpend) : [];
             return {
               cost,
               tokens,
@@ -1796,24 +1823,26 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
               aiuCredits: aiuCredits > 0 || aiuUnknown > 0 ? { credits: aiuCredits, unknown: aiuUnknown } : null,
               sessionTotal: false,
               title:
-                dispatchedSpend !== null
-                  ? `${costDisplay} · ${exactNum(tokens)} tokens · ${premium} premium requests — dispatched ${dispatchedCostLabel} (${dispatchedSpend.count})`
+                childParts.length > 0
+                  ? `${costDisplay} · ${exactNum(tokens)} tokens · ${premium} premium requests — ${childParts.join(" · ")}`
                   : `${formatCost(cost)} · ${exactNum(tokens)} tokens · ${premium} premium requests`,
             };
           })()
-        : dispatchedSpend !== null && dispatchedSpend.reported > 0
+        : spawnedSpend !== null && spawnedSpend.reported > 0
           ? (() => {
-              const cost = dispatchedSpend.totals.cost;
-              const tokens = dispatchedSpend.totals.totalTokens;
-              const premium = dispatchedSpend.totals.premiumRequests;
-              const costDisplay = dispatchedSpend.missing > 0 ? `${formatCost(cost)}+` : formatCost(cost);
+              const cost = spawnedSpend.totals.cost;
+              const tokens = spawnedSpend.totals.totalTokens;
+              const premium = spawnedSpend.totals.premiumRequests;
+              const aiuCredits = spawnedSpend.totals.aiuNano / 1e9;
+              const aiuUnknown = spawnedSpend.totals.aiuUnknownCalls;
+              const costDisplay = spawnedSpend.missing > 0 ? `${formatCost(cost)}+` : formatCost(cost);
               return {
                 cost,
                 tokens,
                 premium,
-                aiuCredits: null,
+                aiuCredits: aiuCredits > 0 || aiuUnknown > 0 ? { credits: aiuCredits, unknown: aiuUnknown } : null,
                 sessionTotal: true,
-                title: `${costDisplay} · ${exactNum(tokens)} tokens · ${premium} premium requests — dispatched ${dispatchedCostLabel} (${dispatchedSpend.count})`,
+                title: `${costDisplay} · ${exactNum(tokens)} tokens · ${premium} premium requests — ${spawnedTitleParts(spawnedSpend).join(" · ")}`,
               };
             })()
           : null;
@@ -2197,7 +2226,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
                   <div className="flex items-center justify-between gap-3">
                     <Label>spend</Label>
                     <span className="font-mono text-xs tabular-nums text-ink-mid" title={mainSpend.title}>
-                      {`${dispatchedSpend !== null && dispatchedSpend.missing > 0
+                      {`${spawnedSpend !== null && spawnedSpend.missing > 0
                             ? `${formatCost(mainSpend.cost)}+`
                             : formatCost(mainSpend.cost)} · ${compactNum(mainSpend.tokens)} tok · ${mainSpend.premium} premium${mainSpend.aiuCredits !== null
                             ? ` · ${mainSpend.aiuCredits.credits.toFixed(2)}${mainSpend.aiuCredits.unknown > 0 ? "+" : ""} AI Credits`
@@ -2343,7 +2372,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         markerTokens={markerTokens}
         mainSpend={mainSpend}
         sessionSpend={sessionSpend}
-        dispatchedSpend={dispatchedSpend}
+        spawnedSpend={spawnedSpend}
         warmingMethod={warmingMethod}
         limits={limitsReady}
         advisor={showAdvisor ? advisorStats : null}

@@ -1146,6 +1146,10 @@ export class MainBackend {
       isTurnAwaitingAsyncWork: (tabId) => this.sessions.isTurnAwaitingAsyncWork(tabId),
       awaitingHumanAnswer: (tabId) => this.sessions.pendingAnswer(tabId),
       isViewed: (tabId) => this.sessions.isViewedInDesktop(tabId),
+      getSessionSpendCost: (tabId) => {
+        const snap = this.sessions.sessionSpendSnapshot(tabId);
+        return snap?.available === true ? snap.total.cost : null;
+      },
       activeModeConflict: (tabId) => this.sessions.activeModeConflictForSwarm(tabId),
       setCoordinatorHostTools: (tabId, role) => this.sessions.setSwarmHostRole(tabId, role),
       sendRpc: (tabId, cmd) => this.sessions.rpcSend(tabId, cmd),

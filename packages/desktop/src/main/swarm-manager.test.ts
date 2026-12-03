@@ -49,6 +49,7 @@ function createHarness(opts: {
   resolveModelChoice?: SwarmManagerDeps["resolveModelChoice"];
   coordPlanSource?: { sourceTabId: string; planTitle: string; planFilePath: string } | null;
   renameDuringStart?: string;
+  getSessionSpendCost?: SwarmManagerDeps["getSessionSpendCost"];
 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-swarm-mgr-"));
   tempDirs.push(dir);
@@ -115,6 +116,7 @@ function createHarness(opts: {
     isTurnAwaitingAsyncWork: (tabId) => awaitingAsyncTabs.has(tabId),
     awaitingHumanAnswer: (tabId) => awaitingHumanTabs.has(tabId),
     isViewed: (tabId) => viewedTabs.has(tabId),
+    getSessionSpendCost: opts.getSessionSpendCost,
     activeModeConflict: () => modeConflict,
     setCoordinatorHostTools: async () => {
       callOrder.push("setCoordinatorHostTools");
@@ -2949,5 +2951,41 @@ describe("SwarmManager", () => {
     expect(reloaded.getDetailByTab("tab-coord")!.meta.titleLocked).toBe(true);
     reloaded.onCoordinatorTitleChanged("tab-coord", "Late Session Auto Title");
     expect(reloaded.getDetailByTab("tab-coord")!.meta.title).toBe(lockedTitle);
+  });
+
+  it("start() seeds coordinator spendUsd and meta.totalSpendUsd from getSessionSpendCost and rolls back cleanly on failure", async () => {
+    const h = createHarness({
+      getSessionSpendCost: (id) => (id === "tab-coord" ? 1.23456 : null),
+    });
+    await h.mgr.start("tab-coord", "Ship seeded spend");
+    const detail = h.mgr.getDetailByTab("tab-coord")!;
+    const coord = detail.meta.members.find((m) => m.role === "coordinator")!;
+    expect(coord.spendUsd).toBe(1.2346);
+    expect(detail.meta.totalSpendUsd).toBe(1.2346);
+    expect(detail.summary.totalSpendUsd).toBe(1.2346);
+
+    // Subsequent lower or equal onSpendChanged never regresses seeded spend; higher updates it.
+    h.mgr.onSpendChanged("tab-coord", 1.1);
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.totalSpendUsd).toBe(1.2346);
+    h.mgr.onSpendChanged("tab-coord", 1.75);
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.totalSpendUsd).toBe(1.75);
+
+    // Non-positive or non-finite values seed 0 and omit coordinator.spendUsd.
+    const hZero = createHarness({ getSessionSpendCost: () => Number.NaN });
+    await hZero.mgr.start("tab-coord", "NaN spend");
+    const zeroDetail = hZero.mgr.getDetailByTab("tab-coord")!;
+    expect(zeroDetail.meta.totalSpendUsd).toBe(0);
+    expect(zeroDetail.meta.members[0]!.spendUsd).toBeUndefined();
+
+    // Rollback on host-tool failure clears swarm state and memberRuntime cleanly.
+    const hFail = createHarness({
+      hostToolsAck: false,
+      getSessionSpendCost: () => 2.5,
+    });
+    await expect(hFail.mgr.start("tab-coord", "Fail host tools")).rejects.toThrow(
+      /registering swarm coordinator host tools/i,
+    );
+    expect(hFail.mgr.getDetailByTab("tab-coord")).toBeNull();
+    expect(hFail.sessions.get("tab-coord")?.swarm ?? null).toBeNull();
   });
 });

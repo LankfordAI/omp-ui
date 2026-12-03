@@ -529,6 +529,139 @@ describe("desktop InspectorRail", () => {
     expect(lagging.textContent).toMatch(/Dispatched \(1\)\s*\$0\.4000/);
   });
 
+  it("rolls swarm member spend alongside fleet-dispatched spend into rail headline, rows, tokens, premium, and AI Credits", () => {
+    const totals = (cost: number, input: number, output: number, premiumRequests = 0, aiuNano = 0, aiuUnknownCalls = 0) => ({
+      cost,
+      input,
+      output,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: input + output,
+      premiumRequests,
+      aiuNano,
+      aiuUnknownCalls,
+      requests: 1,
+    });
+    const parentSession = {
+      ...state.projects[0]!.sessions[0]!,
+      swarm: { swarmId: "sw-rail", role: "coordinator" as const, handle: "coordinator", group: null, coordinatorTabId: TAB },
+    };
+    const swarmWorkerLive = {
+      ...state.projects[0]!.sessions[0]!,
+      tabId: "swarm-w-1",
+      sessionId: "sess-swarm-w-1",
+      lineageDir: "lin-swarm-w-1",
+      live: "live" as const,
+      spend: totals(0.5, 400, 100, 2, 1.5e9, 0),
+      swarm: { swarmId: "sw-rail", role: "worker" as const, handle: "worker-1", group: null, coordinatorTabId: TAB },
+    };
+    const swarmWorkerRetired = {
+      ...state.projects[0]!.sessions[0]!,
+      tabId: "swarm-w-2",
+      sessionId: "sess-swarm-w-2",
+      lineageDir: "lin-swarm-w-2",
+      live: "dormant" as const,
+      settledAtMs: 5000,
+      spend: totals(0.3, 200, 100, 1, 0.5e9, 1),
+      swarm: { swarmId: "sw-rail", role: "verifier" as const, handle: "verifier-1", group: null, coordinatorTabId: TAB },
+    };
+    const dispatchedChild = {
+      ...state.projects[0]!.sessions[0]!,
+      tabId: "disp-rail-1",
+      sessionId: "sess-disp-rail-1",
+      lineageDir: "lin-disp-rail-1",
+      live: "dormant" as const,
+      spend: totals(0.2, 100, 100, 1, 0.5e9, 0),
+      fleet: {
+        dispatchId: "disp-1",
+        batchId: "batch-1",
+        dispatchedAt: "2026-11-22T10:00:00.000Z",
+        requestedBy: { kind: "agent" as const, instanceId: "inst-1", label: "host", sourceTabId: TAB },
+      },
+    };
+    const withMixed = backendState({
+      projects: [{ ...state.projects[0]!, sessions: [parentSession, swarmWorkerLive, swarmWorkerRetired, dispatchedChild] }],
+    });
+    const sessionSpend = {
+      version: 1 as const,
+      processKey: "p",
+      revision: 1,
+      available: true,
+      unavailable: null,
+      sessionFile: "/s.jsonl",
+      main: totals(0.4, 300, 100, 1, 0.5e9, 0),
+      subagents: totals(0.1, 50, 50, 0),
+      total: totals(0.5, 350, 150, 1, 0.5e9, 0),
+      transcripts: 1,
+      cacheWarm: { ...totals(0, 0, 0), requests: 0 },
+    };
+    useStore.setState({
+      state: withMixed,
+      rpc: { [TAB]: runtime({ sessionSpend }) },
+    });
+    renderRail();
+    openPane("session");
+    const spend = railSection("spend")!;
+    expect(spend.textContent).toMatch(/Session\s*\$1\.5000/);
+    expect(spend.textContent).toMatch(/Dispatched \(1\)\s*\$0\.2000/);
+    expect(spend.textContent).toMatch(/Swarm members \(2\)\s*\$0\.8000/);
+    expect(spend.textContent).toMatch(/Premium reqs\s*5/);
+    expect(spend.textContent).toMatch(/AI Credits\s*3\.00\+/);
+    const tokens = railSection("tokens")!;
+    // total tokens = 500 (coord) + 500 (w1) + 300 (w2) + 200 (disp) = 1500
+    expect(tokens.textContent).toContain("1.5K");
+
+    // Partial coverage when one swarm member has unknown spend (older remote): + suffix & tooltip.
+    const withPartialSwarm = backendState({
+      projects: [
+        {
+          ...state.projects[0]!,
+          sessions: [
+            parentSession,
+            swarmWorkerLive,
+            { ...swarmWorkerRetired, spend: undefined },
+          ],
+        },
+      ],
+    });
+    act(() => useStore.setState({ state: withPartialSwarm }));
+    const partial = railSection("spend")!;
+    expect(partial.textContent).toMatch(/Session\s*\$1\.0000\+/);
+    expect(partial.textContent).toMatch(/Swarm members \(2\)\s*\$0\.5000\+/);
+    expect(partial.textContent).not.toContain("Dispatched (");
+
+    // Lagging parent guard with swarm members: run headline = $0.30 + $0.80 = $1.1000.
+    act(() =>
+      useStore.setState({
+        state: backendState({
+          projects: [{ ...state.projects[0]!, sessions: [parentSession, swarmWorkerLive, swarmWorkerRetired] }],
+        }),
+        rpc: {
+          [TAB]: runtime({
+            stats: {
+              userMessages: 1,
+              assistantMessages: 1,
+              toolCalls: 0,
+              toolResults: 0,
+              totalMessages: 2,
+              tokens: { input: 200, output: 100, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 300 },
+              cost: 0.3,
+              premiumRequests: 1,
+              aiu: null,
+              editRejections: [],
+              contextUsage: null,
+            },
+            sessionSpend: { ...sessionSpend, total: totals(0.1, 100, 0, 0) },
+          }),
+        },
+      }),
+    );
+    const lagging = railSection("spend")!;
+    expect(lagging.textContent).toMatch(/This run\s*\$1\.1000/);
+    expect(lagging.textContent).toMatch(/Swarm members \(2\)\s*\$0\.8000/);
+  });
+
   it("leads with the run figure when the session read sits below it (round-7 judge)", () => {
     const totals = (cost: number) => ({
       cost, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 10, premiumRequests: 1, aiuNano: 0, aiuUnknownCalls: 0, requests: 1,

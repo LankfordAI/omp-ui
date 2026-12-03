@@ -6,6 +6,7 @@ import type { GoalState, NativeGoal } from "@omp-ui/core/goal";
 import type { AutoresearchSnapshot } from "@omp-ui/core/autoresearch";
 import { ASYNC_JOBS_SNAPSHOT_VERSION, type AsyncJob, type AsyncJobsSnapshot } from "@omp-ui/core/async-jobs";
 import type { LimitsView } from "@omp-ui/core/limits";
+import type { SpendTotals } from "@omp-ui/core/session-spend";
 import type { ApprovalMode, BackendState, ExperimentRecord, OmpSettingsSnapshot, ProjectExperiments, ServiceTier } from "@omp-ui/core/types";
 import { emptySessionRuntime, type SessionRuntime } from "../lib/rpc-types";
 import { backendState, remoteInstance, rpcTabState, tabInfo } from "../test/fixtures";
@@ -599,6 +600,176 @@ describe("wide Session HUD", () => {
     expect(row("Dispatched (2)")?.textContent).toContain("$0.9000");
   });
 
+  it("rolls swarm member spend alongside fleet-dispatched spend into HUD pill, popover rows, tooltip, and lagging-parent fallback", () => {
+    const totals = (cost: number, totalTokens: number, premiumRequests = 0, aiuNano = 0, aiuUnknownCalls = 0) => ({
+      cost,
+      input: totalTokens,
+      output: 0,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens,
+      premiumRequests,
+      aiuNano,
+      aiuUnknownCalls,
+      requests: 1,
+    });
+    const parentSession = {
+      ...state.projects[0]!.sessions[0]!,
+      swarm: { swarmId: "sw-hud", role: "coordinator" as const, handle: "coordinator", group: null, coordinatorTabId: TAB },
+    };
+    const makeSwarmWorker = (
+      tabId: string,
+      spend: SpendTotals | null | undefined,
+      live: "live" | "dormant" = "live",
+    ) => ({
+      ...state.projects[0]!.sessions[0]!,
+      tabId,
+      sessionId: `sess-${tabId}`,
+      lineageDir: `lin-${tabId}`,
+      live,
+      spend,
+      swarm: { swarmId: "sw-hud", role: "worker" as const, handle: tabId, group: null, coordinatorTabId: TAB },
+    });
+    const dispatchedChild = {
+      ...state.projects[0]!.sessions[0]!,
+      tabId: "disp-hud-1",
+      sessionId: "sess-disp-hud-1",
+      lineageDir: "lin-disp-hud-1",
+      live: "dormant" as const,
+      spend: totals(0.3, 300, 1, 1e9, 0),
+      fleet: {
+        dispatchId: "disp-hud-1",
+        batchId: "batch-hud",
+        dispatchedAt: "2026-11-22T10:00:00.000Z",
+        requestedBy: { kind: "agent" as const, instanceId: "inst-1", label: "host", sourceTabId: TAB },
+      },
+    };
+    const sessionSpend = {
+      version: 1 as const,
+      processKey: "omp-ui-p",
+      revision: 1,
+      available: true,
+      unavailable: null,
+      sessionFile: "/s/root.jsonl",
+      main: totals(0.4, 400, 1),
+      subagents: totals(0.1, 100, 0),
+      total: totals(0.5, 500, 1),
+      transcripts: 1,
+      cacheWarm: { ...totals(0, 0), requests: 0 },
+    };
+    const withMixed = backendState({
+      projects: [
+        {
+          ...state.projects[0]!,
+          sessions: [
+            parentSession,
+            makeSwarmWorker("sw-1", totals(0.6, 600, 2, 1.5e9, 0), "live"),
+            makeSwarmWorker("sw-2", totals(0.4, 400, 1, 0, 1), "dormant"),
+            dispatchedChild,
+          ],
+        },
+      ],
+    });
+    useStore.setState({
+      state: withMixed,
+      rpc: { [TAB]: { ...useStore.getState().rpc[TAB]!, sessionSpend } },
+    });
+    const host = renderWide();
+    const chip = host.querySelector<HTMLButtonElement>('button[aria-label="Context and spend"]')!;
+    // 0.5 (coord) + 1.0 (swarm) + 0.3 (dispatched) = 1.8000
+    expect(chip.textContent).toContain("$1.8000");
+    expect(chip.title).toContain("dispatched $0.3000 (1)");
+    expect(chip.title).toContain("swarm members $1.0000 (2)");
+    openGauge(host);
+    const spend = (): HTMLElement => document.body.querySelector<HTMLElement>(".gauge-spend")!;
+    const row = (label: string): HTMLElement | null | undefined =>
+      [...spend().querySelectorAll<HTMLElement>("*")].find((el) => el.textContent?.trim() === label)?.parentElement;
+    expect(spend().textContent).toContain("$1.8000");
+    expect(spend().textContent).toContain("1.8K tok");
+    expect(spend().textContent).toContain("5 premium");
+    expect(spend().textContent).toContain("2.50+ AI Credits");
+    expect(row("Dispatched (1)")?.textContent).toContain("$0.3000");
+    expect(row("Swarm members (2)")?.textContent).toContain("$1.0000");
+
+    // Partial coverage when one swarm member is from an older remote (spend: undefined): + suffix & tooltip.
+    const withPartialSwarm = backendState({
+      projects: [
+        {
+          ...state.projects[0]!,
+          sessions: [
+            parentSession,
+            makeSwarmWorker("sw-1", totals(0.6, 600, 2), "live"),
+            makeSwarmWorker("sw-older", undefined, "live"),
+          ],
+        },
+      ],
+    });
+    act(() => useStore.setState({ state: withPartialSwarm }));
+    expect(chip.textContent).toContain("$1.1000+");
+    const swarmRow = row("Swarm members (2)");
+    expect(swarmRow?.textContent).toContain("$0.6000+");
+    expect(swarmRow?.getAttribute("title")).toContain("1 of 2 swarm members");
+    expect(row("Dispatched (1)")).toBeUndefined();
+
+    // Lagging parent bridge with swarm members: falls back to stats ($0.25) + swarm ($1.00) = $1.2500 this run.
+    act(() =>
+      useStore.setState({
+        state: backendState({
+          projects: [
+            {
+              ...state.projects[0]!,
+              sessions: [
+                parentSession,
+                makeSwarmWorker("sw-1", totals(0.6, 600, 2), "live"),
+                makeSwarmWorker("sw-2", totals(0.4, 400, 1), "dormant"),
+              ],
+            },
+          ],
+        }),
+        rpc: {
+          [TAB]: {
+            ...useStore.getState().rpc[TAB]!,
+            stats: {
+              userMessages: 1,
+              assistantMessages: 1,
+              toolCalls: 0,
+              toolResults: 0,
+              totalMessages: 2,
+              tokens: { input: 200, output: 50, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 250 },
+              cost: 0.25,
+              premiumRequests: 1,
+              aiu: null,
+              editRejections: [],
+              contextUsage: null,
+            },
+            sessionSpend: { ...sessionSpend, total: totals(0.05, 50, 0) },
+          },
+        },
+      }),
+    );
+    expect(chip.textContent).toContain("$1.2500");
+    expect(chip.textContent).toContain("this run");
+    expect(spend().textContent).not.toContain("Subagents");
+    expect(row("Swarm members (2)")?.textContent).toContain("$1.0000");
+
+    // Child-only fallback (no parent sessionSpend or stats) propagates child AI Credits too.
+    act(() =>
+      useStore.setState({
+        state: withMixed,
+        rpc: {
+          [TAB]: {
+            ...useStore.getState().rpc[TAB]!,
+            stats: null,
+            sessionSpend: null,
+          },
+        },
+      }),
+    );
+    expect(chip.textContent).toContain("$1.3000");
+    expect(spend().textContent).toContain("2.50+ AI Credits");
+  });
+
   it("labels the chip's spend as this-run-only and spells out the context word", () => {
     useStore.setState({
       rpc: {
@@ -1070,6 +1241,76 @@ describe("compact Session HUD", () => {
     const mcp = [...document.body.querySelectorAll<HTMLButtonElement>("button")]
       .find((button) => button.textContent?.includes("Capabilities"));
     expect(mcp?.textContent).toContain("2 failed");
+  });
+
+  it("shows rolled-up swarm member spend and partial + indicator in the compact session-actions sheet", () => {
+    const totals = (cost: number, totalTokens: number, premiumRequests = 0) => ({
+      cost,
+      input: totalTokens,
+      output: 0,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens,
+      premiumRequests,
+      aiuNano: 0,
+      aiuUnknownCalls: 0,
+      requests: 1,
+    });
+    const parentSession = {
+      ...state.projects[0]!.sessions[0]!,
+      swarm: { swarmId: "sw-compact", role: "coordinator" as const, handle: "coordinator", group: null, coordinatorTabId: TAB },
+    };
+    const worker1 = {
+      ...state.projects[0]!.sessions[0]!,
+      tabId: "sw-c1",
+      sessionId: "sess-sw-c1",
+      lineageDir: "lin-sw-c1",
+      live: "live" as const,
+      spend: totals(0.7, 700, 1),
+      swarm: { swarmId: "sw-compact", role: "worker" as const, handle: "w-1", group: null, coordinatorTabId: TAB },
+    };
+    const workerUnknown = {
+      ...state.projects[0]!.sessions[0]!,
+      tabId: "sw-c2",
+      sessionId: "sess-sw-c2",
+      lineageDir: "lin-sw-c2",
+      live: "live" as const,
+      spend: undefined,
+      swarm: { swarmId: "sw-compact", role: "worker" as const, handle: "w-2", group: null, coordinatorTabId: TAB },
+    };
+    useStore.setState({
+      state: backendState({
+        projects: [{ ...state.projects[0]!, sessions: [parentSession, worker1, workerUnknown] }],
+      }),
+      rpc: {
+        [TAB]: rpcTabState({
+          ...useStore.getState().rpc[TAB],
+          sessionSpend: {
+            version: 1,
+            processKey: "p",
+            revision: 1,
+            available: true,
+            unavailable: null,
+            sessionFile: "/s/c.jsonl",
+            main: totals(0.3, 300, 1),
+            subagents: { ...totals(0, 0, 0), requests: 0 },
+            total: totals(0.3, 300, 1),
+            transcripts: 0,
+            cacheWarm: { ...totals(0, 0, 0), requests: 0 },
+          },
+        }),
+      },
+    });
+    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+    act(() => root!.render(<SessionHud tabId={TAB} />));
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Session actions"]')!.click());
+
+    const spendEl = [...document.body.querySelectorAll<HTMLElement>("span")]
+      .find((el) => el.getAttribute("title")?.includes("swarm members $0.7000+ (2)"));
+    expect(spendEl).toBeDefined();
+    expect(spendEl!.textContent).toContain("$1.0000+");
+    expect(spendEl!.textContent).toContain("1K tok");
   });
 
   it("keeps the console control directly in the HUD and toggles this tab", () => {
