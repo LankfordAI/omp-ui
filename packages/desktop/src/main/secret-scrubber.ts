@@ -16,7 +16,7 @@ export function scrubSecretOutput(text: string, secretBuf: Buffer): string {
   const raw = secretBuf.toString("utf8");
   const candidates = new Set<string>();
   const add = (needle: string): void => {
-    if (needle.length >= SECRET_MIN_SCRUB_BYTES) candidates.add(needle);
+    if (Buffer.byteLength(needle, "utf8") >= SECRET_MIN_SCRUB_BYTES) candidates.add(needle);
   };
   add(raw);
   add(secretBuf.toString("base64"));

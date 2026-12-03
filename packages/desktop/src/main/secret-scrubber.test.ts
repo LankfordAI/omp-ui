@@ -46,4 +46,18 @@ describe("scrubSecretOutput (ADR-0105)", () => {
     const shortBuf = Buffer.from("12345", "utf8");
     expect(scrubSecretOutput("count=12345 ok", shortBuf)).toBe("count=12345 ok");
   });
+
+  it("scrubs multibyte secrets whose UTF-8 byte length is >= 6 even when UTF-16 length is < 6", () => {
+    const raw = "ééé"; // 3 UTF-16 code units, 6 UTF-8 bytes
+    const buf = Buffer.from(raw, "utf8");
+    expect(buf.length).toBe(6);
+    expect(raw.length).toBe(3);
+    expect(scrubSecretOutput(`token=${raw} b64=${buf.toString("base64")}`, buf)).toBe(
+      "token=[REDACTED] b64=[REDACTED]",
+    );
+
+    const emoji = "🔑🔑"; // 4 UTF-16 code units, 8 UTF-8 bytes
+    const emojiBuf = Buffer.from(emoji, "utf8");
+    expect(scrubSecretOutput(`key=${emoji}`, emojiBuf)).toBe("key=[REDACTED]");
+  });
 });
