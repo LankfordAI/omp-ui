@@ -18,6 +18,7 @@ import type { SessionDispatch } from "../lib/dispatched-sessions";
 import { releaseDispatchHover, setDispatchHover, useDispatchHover } from "../lib/dispatch-hover";
 import { DispatchTether } from "./DispatchTether";
 import { SwarmTether } from "./swarm/SwarmTether";
+import { countSwarmWorkers, SwarmBeeTrail, SwarmHexCluster, SwarmPill } from "./swarm/SwarmCardAdornments";
 import type { ProjectFace } from "../lib/repository-members";
 import { SessionProjectLine } from "./SessionProjectLine";
 import { openPullRequest, pullRequestFace, PullRequestChip } from "./PullRequestChip";
@@ -296,6 +297,12 @@ export const SessionRow = memo(function SessionRow({
   const tabMounted = useStore((st) => st.tabs.some((t) => t.tabId === s.tabId));
   const sidebarState = useStore((st) => deriveSidebarSessionState(s, st.rpc[s.tabId]));
   const activeTabId = useStore((st) => st.activeTabId);
+  const swarm = s.swarm ?? null;
+  const swarmMemberCount = useStore((st): number | null => {
+    if (s.swarm?.role !== "coordinator" || density === "slim") return null;
+    const count = countSwarmWorkers(st.state, s.swarm.swarmId);
+    return count > 0 ? count : null;
+  });
   // CONTEXT.md **Fork**: the original this row was forked from, on the same host.
   const forkSource = useStore(
     useShallow((st) => {
@@ -682,6 +689,7 @@ export const SessionRow = memo(function SessionRow({
             : "hover:bg-raised/60",
       )}
     >
+      {swarm !== null && <SwarmHexCluster slim={slim} />}
       {/* The status band (#1037): toned by state, and the state colour holds
           through selection (round-8 judge, Consistency 2): a selected Working
           row keeps its copper bar, because the green-selection override made
@@ -697,7 +705,7 @@ export const SessionRow = memo(function SessionRow({
           aria-hidden
           title={face.title}
           className={cn(
-            "absolute inset-y-1.5 left-0 w-0.5 rounded-full transition-colors",
+            "absolute inset-y-1.5 left-0 z-[1] w-0.5 rounded-full transition-colors",
             TONE_DOT[face.tone],
           )}
         />
@@ -754,7 +762,7 @@ export const SessionRow = memo(function SessionRow({
           onActivate?.();
         }}
         className={cn(
-          "block w-full min-w-0 px-3 text-left",
+          "relative z-[1] block w-full min-w-0 px-3 text-left",
           // Row height preset (#1424): compact tightens both densities' padding.
           layout.height === "compact" ? "py-1" : slim ? "py-1.5" : "py-2",
           missing && !strandedSettle && "cursor-default",
@@ -763,6 +771,7 @@ export const SessionRow = memo(function SessionRow({
         {!slim && (
           <SessionProjectLine
             project={project}
+            badge={swarm !== null ? <SwarmPill membership={swarm} memberCount={swarmMemberCount} /> : undefined}
             // Each top-lane chip renders in its project-line slot; a chip
             // moved to bottom/hidden leaves its slot and the line keeps the
             // rest (the slot itself is fixed, its occupants are the lanes').
@@ -801,6 +810,7 @@ export const SessionRow = memo(function SessionRow({
           >
             {withTitleCard(s.title)}
           </span>
+          {swarm !== null && <SwarmBeeTrail compact={slim || layout.height === "compact"} muted={slim} />}
           {/* The PR chip's home lane is the title line (middle); moved to
               bottom it renders on the meta line instead (bucket above). */}
           {laneOf("pr") === "middle" ? prChip : null}
@@ -888,7 +898,7 @@ export const SessionRow = memo(function SessionRow({
       {/* Hover actions (issue #938): at rest the cluster is invisible AND
           pointer-events-none, so an unseen trash button never catches a click
           aimed at the title or age. Keyboard focus still reaches it. */}
-      <div className="pointer-events-none absolute top-1 right-1 flex translate-x-1 items-center gap-0.5 rounded-md border border-line bg-raised p-0.5 opacity-0 transition-[opacity,transform] duration-150 ease-out-quint group-hover/row:pointer-events-auto group-hover/row:translate-x-0 group-hover/row:opacity-100 focus-within:pointer-events-auto focus-within:translate-x-0 focus-within:opacity-100 motion-reduce:translate-x-0">
+      <div className="pointer-events-none absolute top-1 right-1 z-10 flex translate-x-1 items-center gap-0.5 rounded-md border border-line bg-raised p-0.5 opacity-0 transition-[opacity,transform] duration-150 ease-out-quint group-hover/row:pointer-events-auto group-hover/row:translate-x-0 group-hover/row:opacity-100 focus-within:pointer-events-auto focus-within:translate-x-0 focus-within:opacity-100 motion-reduce:translate-x-0">
         {source !== null && (
           <IconButton
             label="Open planning session"

@@ -2469,3 +2469,190 @@ describe("Sidebar swarm working and attention (ADR-0103)", () => {
     expect(rowButton("Owned session")).toBeDefined();
   });
 });
+
+describe("Sidebar swarm card visual cues (issue #1543)", () => {
+  const coordinatorSwarm = {
+    swarmId: "sw-visual",
+    role: "coordinator" as const,
+    handle: "coordinator",
+    group: null,
+    coordinatorTabId: "tab-1",
+  };
+  const workerSwarm = (handle: string) => ({
+    swarmId: "sw-visual",
+    role: "worker" as const,
+    handle,
+    group: null,
+    coordinatorTabId: "tab-1",
+  });
+  const swarmSummary = (status: "active" | "paused" | "closed", activeCount = 3) => ({
+    swarmId: "sw-visual",
+    title: "Visual cues swarm",
+    projectCwd: projectPath,
+    coordinatorTabId: "tab-1",
+    status,
+    revision: 1,
+    postCount: 0,
+    activeCount,
+    waitingCount: 0,
+    pausedCount: 0,
+    retiredCount: 0,
+    pendingApprovalTabIds: [],
+    totalSpendUsd: 0,
+    spendCapUsd: null,
+    createdAtMs: 0,
+    closedAtMs: status === "closed" ? 1 : null,
+  });
+  const rowContainer = (title: string): HTMLElement | null => {
+    const btn = [...document.body.querySelectorAll<HTMLButtonElement>("button[title]")].find((b) => b.title === title);
+    return btn?.closest<HTMLElement>(".group\\/row") ?? null;
+  };
+
+  it("renders 7-hex cluster, bee trail, and live worker count pill on active coordinator tiles, and plain 'swarm' when zero workers or closed", () => {
+    act(() => setSidebarSectionOpen("omp-ui.sidebarWorkingOpen", true));
+    const base = state.projects[0]!.sessions[0]!;
+    const coord = { ...base, tabId: "tab-1", title: "Coord session", swarm: coordinatorSwarm, swarmWorking: true };
+    const w1 = { ...base, tabId: "tab-w1", title: "Worker one", swarm: workerSwarm("alpha") };
+    const w2 = { ...base, tabId: "tab-w2", title: "Worker two", swarm: workerSwarm("beta") };
+    useStore.setState({
+      state: backendState({
+        projects: [{ ...state.projects[0]!, sessions: [coord, w1, w2] }],
+        swarms: [swarmSummary("active", 3)],
+      }),
+    });
+    renderSidebar();
+    const row = rowContainer("Coord session");
+    expect(row).not.toBeNull();
+    const cluster = row!.querySelector("[data-swarm-hex-cluster]");
+    expect(cluster).not.toBeNull();
+    expect(cluster!.querySelectorAll("polygon")).toHaveLength(7);
+    const bee = row!.querySelector("[data-swarm-bee]");
+    expect(bee).not.toBeNull();
+    expect(bee!.querySelectorAll("svg")).toHaveLength(2);
+    const pill = row!.querySelector("[data-swarm-pill]");
+    expect(pill?.textContent).toBe("swarm · 2");
+
+    // Zero workers (activeCount: 1 = coordinator only) -> plain "swarm"
+    useStore.setState({
+      state: backendState({
+        projects: [{ ...state.projects[0]!, sessions: [coord] }],
+        swarms: [swarmSummary("active", 1)],
+      }),
+    });
+    renderSidebar();
+    expect(rowContainer("Coord session")?.querySelector("[data-swarm-pill]")?.textContent).toBe("swarm");
+
+    // Closed swarm -> plain "swarm" even if worker sessions are still present
+    useStore.setState({
+      state: backendState({
+        projects: [{ ...state.projects[0]!, sessions: [coord, w1] }],
+        swarms: [swarmSummary("closed", 2)],
+      }),
+    });
+    renderSidebar();
+    expect(rowContainer("Coord session")?.querySelector("[data-swarm-pill]")?.textContent).toBe("swarm");
+  });
+
+  it("renders no swarm adornments on ordinary non-swarm sessions", () => {
+    const ordinary = { ...state.projects[0]!.sessions[0]!, title: "Ordinary session" };
+    useStore.setState({
+      state: backendState({
+        projects: [{ ...state.projects[0]!, sessions: [ordinary] }],
+      }),
+    });
+    renderSidebar();
+    const row = rowContainer("Ordinary session");
+    expect(row).not.toBeNull();
+    expect(row!.querySelector("[data-swarm-hex-cluster]")).toBeNull();
+    expect(row!.querySelector("[data-swarm-pill]")).toBeNull();
+    expect(row!.querySelector("[data-swarm-bee]")).toBeNull();
+  });
+
+  it("renders a 5-hex muted cluster and compact bee without pill on settled (slim) swarm coordinators", () => {
+    act(() => setSidebarSectionOpen("omp-ui.sidebarSettledOpen", true));
+    const base = state.projects[0]!.sessions[0]!;
+    const settledCoord = {
+      ...base,
+      tabId: "tab-1",
+      title: "Settled coord",
+      live: "dormant" as const,
+      settledAtMs: 1,
+      swarm: coordinatorSwarm,
+    };
+    useStore.setState({
+      state: backendState({
+        projects: [{ ...state.projects[0]!, sessions: [settledCoord] }],
+        swarms: [swarmSummary("closed", 1)],
+      }),
+    });
+    renderSidebar();
+    const row = rowContainer("Settled coord");
+    expect(row).not.toBeNull();
+    const cluster = row!.querySelector("[data-swarm-hex-cluster]");
+    expect(cluster).not.toBeNull();
+    expect(cluster!.className).toContain("opacity-65");
+    expect(cluster!.querySelectorAll("polygon")).toHaveLength(5);
+    const bee = row!.querySelector("[data-swarm-bee]");
+    expect(bee).not.toBeNull();
+    expect(bee!.querySelectorAll("svg")).toHaveLength(1);
+    expect(row!.querySelector("[data-swarm-pill]")).toBeNull();
+  });
+
+  it("renders hex cluster, bee, and @handle pill on a worker surfacing in Needs attention", () => {
+    const base = state.projects[0]!.sessions[0]!;
+    const coord = { ...base, tabId: "tab-1", title: "Coord session", swarm: coordinatorSwarm, swarmWorking: true };
+    const worker = {
+      ...base,
+      tabId: "tab-w1",
+      title: "Worker needing input",
+      swarm: workerSwarm("honeycomb"),
+      awaitingHumanAnswer: true,
+    };
+    useStore.setState({
+      unread: { "tab-w1": { atMs: Date.now(), snippet: "Need confirmation" } },
+      state: backendState({
+        projects: [{ ...state.projects[0]!, sessions: [coord, worker] }],
+        swarms: [swarmSummary("active", 2)],
+      }),
+    });
+    renderSidebar();
+    const attention = document.body.querySelector<HTMLElement>('[role="group"][aria-label^="Needs attention"]');
+    expect(attention).not.toBeNull();
+    expect(attention!.querySelector("[data-swarm-hex-cluster]")).not.toBeNull();
+    expect(attention!.querySelector("[data-swarm-bee]")).not.toBeNull();
+    expect(attention!.querySelector("[data-swarm-pill]")?.textContent).toBe("swarm · @honeycomb");
+  });
+
+  it("keeps SwarmPill visible when project chip is hidden and counts remote-instance swarm workers", () => {
+    act(() => {
+      setSidebarSectionOpen("omp-ui.sidebarWorkingOpen", true);
+      setSidebarRowLayout({ ...DEFAULT_ROW_LAYOUT, lanes: { ...DEFAULT_ROW_LAYOUT.lanes, project: "hidden" } });
+    });
+    try {
+      const base = state.projects[0]!.sessions[0]!;
+      const coord = { ...base, tabId: "tab-1", title: "Remote swarm coord", swarm: coordinatorSwarm, swarmWorking: true };
+      const localWorker = { ...base, tabId: "tab-w1", title: "Local worker", swarm: workerSwarm("local-w") };
+      const remoteWorker = { ...base, tabId: "tab-w2", title: "Remote worker", swarm: workerSwarm("remote-w") };
+      useStore.setState({
+        state: backendState({
+          projects: [{ ...state.projects[0]!, sessions: [coord, localWorker] }],
+          remoteInstances: [
+            remoteInstance({
+              id: "rem-1",
+              nickname: "gpu-box",
+              projects: [{ ...state.projects[0]!, sessions: [remoteWorker] }],
+              swarms: [],
+            }),
+          ],
+          swarms: [swarmSummary("active", 3)],
+        }),
+      });
+      renderSidebar();
+      const row = rowContainer("Remote swarm coord");
+      expect(row).not.toBeNull();
+      expect(row!.querySelector("[data-swarm-pill]")?.textContent).toBe("swarm · 2");
+    } finally {
+      act(() => resetSidebarRowLayout());
+    }
+  });
+});

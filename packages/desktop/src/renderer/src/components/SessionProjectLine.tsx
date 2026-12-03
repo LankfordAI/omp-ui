@@ -14,6 +14,7 @@ import { ProjectMonogram } from "./ProjectMonogram";
 export function SessionProjectLine({
   project,
   nickname,
+  badge,
   trailing,
   state,
   dispatchedBy = null,
@@ -23,6 +24,7 @@ export function SessionProjectLine({
 }: {
   project: ProjectFace | null;
   nickname: string | null;
+  badge?: ReactNode;
   trailing?: ReactNode;
   /** The row's state word when its lane is top: after the machine, before the age. */
   state?: ReactNode;
@@ -48,6 +50,7 @@ export function SessionProjectLine({
           <ChatMark />
         ))}
       {showProject && <span className="min-w-0 truncate font-semibold text-ink-mid">{project?.name ?? "Chat"}</span>}
+      {badge}
       {machine !== null && (
         machineIconOnly ? (
           <span title={machine} className="flex shrink-0 items-center text-ink-faint">
