@@ -129,7 +129,7 @@ export function SecretsChip({
                           </span>
                           {item.autoApproveOrigin && (
                             <span className="rounded bg-copper/15 px-1 py-0.25 text-[10px] text-copper">
-                              auto-approve
+                              Auto-approve
                             </span>
                           )}
                         </div>

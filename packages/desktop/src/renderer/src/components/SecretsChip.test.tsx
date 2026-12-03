@@ -66,7 +66,7 @@ describe("SecretsChip (ADR-0105)", () => {
     expect(popover!.textContent).toContain("1 use");
     expect(popover!.textContent).toContain("stripe-api");
     expect(popover!.textContent).toContain("https://api.stripe.com");
-    expect(popover!.textContent).toContain("auto-approve");
+    expect(popover!.textContent).toContain("Auto-approve");
     expect(popover!.textContent).toContain("3 uses");
 
     const deployRow = popover!.querySelector('[data-secret-row="deploy-token"]')!;
