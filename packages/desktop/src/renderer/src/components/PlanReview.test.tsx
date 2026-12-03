@@ -2453,9 +2453,11 @@ describe("PlanReview dev/test advisor override (issue #372)", () => {
     expect(text).toContain(GATE);
     expect(text).toContain("dev/test");
     // Staging stays the record's choice — the display row carries the gate.
-    const advisorRow = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (candidate) => candidate.title?.startsWith("Dev/test advisor override") === true,
+    const advisorRow = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="Advisor model"]',
     )!;
+    expect(advisorRow).not.toBeNull();
+    expect(advisorRow.getAttribute("data-tip")?.startsWith("Dev/test advisor override")).toBe(true);
     expect(advisorRow.disabled).toBe(true);
     await act(async () => {
       advisorRow.click();
@@ -2573,10 +2575,11 @@ describe("PlanReview dev/test advisor override (issue #372)", () => {
     expect(text).not.toContain("This app instance overrides");
     // The saved pin is what the row shows, and it opens the picker.
     expect(text).toContain("Advisor A");
-    const advisorRow = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (candidate) => candidate.title === PIN,
+    const advisorRow = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="Advisor model"]',
     );
-    expect(advisorRow).toBeDefined();
+    expect(advisorRow).not.toBeNull();
+    expect(advisorRow!.getAttribute("data-tip")).toBe(PIN);
     expect(advisorRow!.disabled).toBe(false);
     await act(async () => {
       advisorRow!.click();
@@ -2594,12 +2597,14 @@ describe("PlanReview dev/test advisor override (issue #372)", () => {
 describe("PlanReview auto thinking staging", () => {
   const levelButton = (): HTMLButtonElement =>
     document.body.querySelector<HTMLButtonElement>(
-      "button[title=\"The session's thinking level for the implementation\"]",
+      'button[aria-label="Implementation thinking level"]',
     )!;
-  // The open popup lives beside its trigger inside the relative anchor; the
-  // panel root itself carries `animate-rise`, so scope by the trigger.
-  const ladderRows = (trigger: HTMLButtonElement): HTMLButtonElement[] =>
-    [...trigger.closest("span.relative")!.querySelectorAll<HTMLButtonElement>("button")].slice(1);
+  const ladderRows = (trigger: HTMLButtonElement): HTMLButtonElement[] => {
+    const menu = trigger.closest("span.relative")!.querySelector<HTMLElement>('[role="menu"]');
+    return menu ? [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')] : [];
+  };
+  const rowLabel = (row: HTMLButtonElement): string =>
+    (row.lastElementChild?.textContent ?? row.textContent ?? "").trim();
   const seedModel = (sessionPatch: Record<string, unknown> = {}): void => {
     seed();
     useStore.setState((s) => ({
@@ -2627,8 +2632,11 @@ describe("PlanReview auto thinking staging", () => {
   it("offers auto above the ladder and stages it on click", () => {
     seedModel();
     render();
+    expect(levelButton().getAttribute("data-tip")).toBe(
+      "The session's thinking level for the implementation",
+    );
     act(() => levelButton().click());
-    expect(ladderRows(levelButton()).map((row) => row.textContent?.trim())).toEqual([
+    expect(ladderRows(levelButton()).map(rowLabel)).toEqual([
       "auto",
       "low",
       "medium",
@@ -2665,11 +2673,16 @@ describe("PlanReview auto thinking staging", () => {
     );
     render();
     const advisorLevel = document.body.querySelector<HTMLButtonElement>(
-      'button[title="The advisor\'s thinking level for the implementation"]',
+      'button[aria-label="Advisor thinking level"]',
     );
     expect(advisorLevel).not.toBeNull();
+    expect(advisorLevel!.getAttribute("data-tip")).toBe(
+      "The advisor's thinking level for the implementation",
+    );
     act(() => advisorLevel!.click());
-    expect(ladderRows(advisorLevel!).map((row) => row.textContent?.trim())).toEqual(["low", "high"]);
+    const labels = ladderRows(advisorLevel!).map(rowLabel);
+    expect(labels).toEqual(["Default", "low", "high"]);
+    expect(labels).not.toContain("auto");
   });
 });
 
@@ -3555,5 +3568,195 @@ describe("PlanReview Run as swarm switch", () => {
       expect.any(String),
       expect.objectContaining({ swarm: true, swarmSpendCapUsd: 18.5 }),
     );
+  });
+});
+
+describe("PlanReview single-line model and advisor capsules", () => {
+  const menuRadios = (trigger: HTMLButtonElement): HTMLButtonElement[] => {
+    const menu = trigger.closest("span.relative")?.querySelector<HTMLElement>('[role="menu"]');
+    return menu ? [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')] : [];
+  };
+  const radioLabel = (row: HTMLButtonElement): string =>
+    (row.lastElementChild?.textContent ?? row.textContent ?? "").trim();
+
+  it("combines main model and thinking in one capsule, hides thinking when efforts are empty, and reflects overrides in capsule tone", async () => {
+    const MODEL_WITH_EFFORTS = {
+      id: "m1",
+      name: "Model One",
+      provider: "p",
+      thinking: { efforts: ["low", "high"] },
+    };
+    const MODEL_NO_EFFORTS = {
+      id: "m2",
+      name: "Model Plain",
+      provider: "p",
+    };
+    useStore.setState((s) => ({
+      rpc: {
+        [TAB]: tabState({
+          model: MODEL_WITH_EFFORTS,
+          availableModels: [MODEL_WITH_EFFORTS, MODEL_NO_EFFORTS],
+          session: {
+            ...s.rpc[TAB]!.session,
+            thinkingLevel: "low",
+            thinkingConfigured: "low",
+          },
+        }),
+      },
+    }));
+    render();
+
+    const mainModelBtn = () =>
+      document.body.querySelector<HTMLButtonElement>('button[aria-label="Implementation model"]')!;
+    const mainThinkBtn = () =>
+      document.body.querySelector<HTMLButtonElement>(
+        'button[aria-label="Implementation thinking level"]',
+      );
+
+    expect(mainModelBtn()).not.toBeNull();
+    expect(mainThinkBtn()).not.toBeNull();
+    const capsule = mainModelBtn().parentElement!;
+    expect(capsule.contains(mainThinkBtn()!)).toBe(true);
+    expect(capsule.className).toContain("border-line-strong");
+    expect(capsule.className).not.toContain("border-copper-dim/50");
+
+    // Changing thinking flips the capsule tone to copper; reverting returns to neutral.
+    await act(async () => mainThinkBtn()!.click());
+    const highRow = menuRadios(mainThinkBtn()!).find((r) => radioLabel(r) === "high")!;
+    await act(async () => highRow.click());
+    expect(mainModelBtn().parentElement!.className).toContain("border-copper-dim/50");
+
+    await act(async () => mainThinkBtn()!.click());
+    const lowRow = menuRadios(mainThinkBtn()!).find((r) => radioLabel(r) === "low")!;
+    await act(async () => lowRow.click());
+    expect(mainModelBtn().parentElement!.className).toContain("border-line-strong");
+    expect(mainModelBtn().parentElement!.className).not.toContain("border-copper-dim/50");
+
+    // Switching to a model with no thinking efforts hides the right segment and turns the capsule copper.
+    await act(async () => mainModelBtn().click());
+    const overlays = document.body.querySelectorAll<HTMLElement>("[data-overlay-root]");
+    const palette = overlays[overlays.length - 1]!;
+    await act(async () => palette.querySelector<HTMLButtonElement>('button[title="p"]')!.click());
+    await act(async () => buttonContainingText("Model Plain", palette).click());
+    expect(mainThinkBtn()).toBeNull();
+    expect(mainModelBtn().parentElement!.className).toContain("border-copper-dim/50");
+  });
+
+  it("pins and clears advisor thinking level via Default and mirrors gated advisor level rules in the capsule", async () => {
+    const executePlan = vi.fn();
+    const persisted = stateWithSessions({ [TAB]: "Planning session" });
+    const seedAdvisor = (advisorModel: string | null, gate: string | null = null) => {
+      useStore.setState({
+        state: {
+          ...persisted,
+          spawnGate: { model: null, advisorModel: gate },
+          projects: persisted.projects.map((group) => ({
+            ...group,
+            sessions: group.sessions.map((session) =>
+              session.tabId === TAB ? { ...session, advisor: true, advisorModel } : session,
+            ),
+          })),
+        },
+        advisorDefaults: { "/p": { enabled: true, model: "p/adv" } },
+        rpc: {
+          [TAB]: tabState({
+            availableModels: [
+              { id: "adv", name: "Adv Model", provider: "p", thinking: { efforts: ["low", "high"] } },
+            ],
+          }),
+        },
+        executePlan,
+      });
+    };
+
+    seedAdvisor("p/adv");
+    render();
+
+    const advModelBtn = () =>
+      document.body.querySelector<HTMLButtonElement>('button[aria-label="Advisor model"]')!;
+    const advThinkBtn = () =>
+      document.body.querySelector<HTMLButtonElement>('button[aria-label="Advisor thinking level"]');
+
+    expect(advModelBtn().parentElement!.contains(advThinkBtn()!)).toBe(true);
+    expect(advThinkBtn()!.textContent).toBe("Default");
+
+    // Pinning high sends provider/model:high to executePlan and tones the capsule copper.
+    await act(async () => advThinkBtn()!.click());
+    const highRow = menuRadios(advThinkBtn()!).find((r) => radioLabel(r) === "high")!;
+    await act(async () => highRow.click());
+    expect(advThinkBtn()!.textContent).toBe("high");
+    expect(advModelBtn().parentElement!.className).toContain("border-copper-dim/50");
+
+    await act(async () => executeButton().click());
+    expect(executePlan).toHaveBeenLastCalledWith(
+      TAB,
+      "existing",
+      expect.objectContaining({ advisor: true, advisorModel: "p/adv:high" }),
+    );
+
+    // Selecting Default clears the :level suffix back to bare provider/model and returns to neutral.
+    await act(async () => advThinkBtn()!.click());
+    const defaultRow = menuRadios(advThinkBtn()!).find((r) => radioLabel(r) === "Default")!;
+    await act(async () => defaultRow.click());
+    expect(advThinkBtn()!.textContent).toBe("Default");
+    expect(advModelBtn().parentElement!.className).not.toContain("border-copper-dim/50");
+
+    await act(async () => executeButton().click());
+    expect(executePlan).toHaveBeenLastCalledWith(
+      TAB,
+      "existing",
+      expect.objectContaining({ advisor: true, advisorModel: "p/adv" }),
+    );
+
+    // Gated advisor WITH a level shows the disabled thinking segment in the same capsule.
+    await act(async () => seedAdvisor("p/adv", "p/adv:high"));
+    expect(advModelBtn().disabled).toBe(true);
+    expect(advThinkBtn()).not.toBeNull();
+    expect(advThinkBtn()!.disabled).toBe(true);
+    expect(advThinkBtn()!.textContent).toBe("high");
+    expect(advModelBtn().parentElement!.contains(advThinkBtn()!)).toBe(true);
+    expect(advModelBtn().parentElement!.className).not.toContain("border-copper-dim/50");
+
+    // Gated advisor WITHOUT a level hides the thinking segment.
+    await act(async () => seedAdvisor("p/adv", "p/adv"));
+    expect(advModelBtn().disabled).toBe(true);
+    expect(advThinkBtn()).toBeNull();
+  });
+
+  it("closes an open main or advisor thinking menu on Escape and restores focus to its trigger", async () => {
+    const persisted = stateWithSessions({ [TAB]: "Planning session" });
+    useStore.setState({
+      state: {
+        ...persisted,
+        projects: persisted.projects.map((group) => ({
+          ...group,
+          sessions: group.sessions.map((session) =>
+            session.tabId === TAB ? { ...session, advisor: true, advisorModel: "p/adv" } : session,
+          ),
+        })),
+      },
+      advisorDefaults: { "/p": { enabled: true, model: "p/adv" } },
+      rpc: {
+        [TAB]: tabState({
+          model: { id: "m1", name: "M1", provider: "p", thinking: { efforts: ["low", "high"] } },
+          availableModels: [
+            { id: "m1", name: "M1", provider: "p", thinking: { efforts: ["low", "high"] } },
+            { id: "adv", name: "Adv", provider: "p", thinking: { efforts: ["low", "high"] } },
+          ],
+        }),
+      },
+    });
+    render();
+
+    for (const label of ["Implementation thinking level", "Advisor thinking level"]) {
+      const trigger = document.body.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+      await act(async () => trigger.click());
+      expect(trigger.closest("span.relative")!.querySelector('[role="menu"]')).not.toBeNull();
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(trigger.closest("span.relative")!.querySelector('[role="menu"]')).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+    }
   });
 });

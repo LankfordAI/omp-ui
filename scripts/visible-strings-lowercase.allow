@@ -81,12 +81,10 @@ components/JobsPane.tsx: pids
 components/ModelSelector.tsx: advisor model
 components/PlanCard.tsx: plan proposed
 components/PlanCard.tsx: show plan
-components/PlanReview.tsx: advisor thinking
 components/PlanReview.tsx: dev/test
 components/PlanReview.tsx: implementation setup
 components/PlanReview.tsx: ready to dispatch
 components/PlanReview.tsx: send it back
-components/PlanReview.tsx: thinking
 components/QueuedMessageList.tsx: follow-up
 components/QueuedMessageList.tsx: steering
 components/SessionHud.tsx: actions
@@ -171,5 +169,4 @@ components/TranscriptView.tsx: assistant
 components/TranscriptView.tsx: you
 
 # keys and compared values
-components/PlanReview.tsx: auto
 components/settings/AgentPrewalkAutoSection.tsx: on

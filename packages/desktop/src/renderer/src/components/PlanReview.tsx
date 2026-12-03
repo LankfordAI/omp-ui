@@ -29,7 +29,6 @@ import { useCompactShell } from "../lib/responsive";
 import type { ModelInfo } from "../lib/rpc-types";
 import { checkoutOccupant, effectiveWorkspacePolicy, findInstance, findOwner, findRecord, useStore } from "../store";
 import type { PlanRevisionNotes } from "../store/types";
-import { useDismissal } from "../lib/use-dismissal";
 import { useImageDraft } from "../lib/use-image-draft";
 import { usePlanDispatchStaging } from "../lib/use-plan-dispatch-staging";
 import { useSessionCouncilMembers } from "../lib/use-session-council";
@@ -37,6 +36,7 @@ import { ExecutionBranchSetup, useExecutionBranch } from "./ExecutionBranchSetup
 import { LiveVoiceControl } from "./LiveVoiceControl";
 import { LiveVoiceStrip } from "./LiveVoiceStrip";
 import { Markdown } from "./Markdown";
+import { ModelThinkingCapsule, type ThinkingMenuOption } from "./ModelThinkingCapsule";
 import { ModelPalette } from "./ModelSelector";
 import { PreparedPlanView } from "./PlanDocumentView";
 import { PlanSwarmModels, resolveSwarmRoleDisplay, SWARM_ROLE_LABELS } from "./PlanSwarmModels";
@@ -497,23 +497,13 @@ export function PlanReview({
     setContextTouched(false);
     setCompactStep("review");
     setWorktreeSel(null);
+    setLevelMenu(null);
   }
   // omp's config supplies the inherited advisor default, read on the owning
   // instance's host.
   useEffect(() => {
     if (projectCwd !== undefined) void loadAdvisorDefaults(projectCwd, instanceId);
   }, [projectCwd, instanceId, loadAdvisorDefaults]);
-
-  /** Anchors for the two thinking-level popovers. */
-  const mainLevelAnchor = useRef<HTMLSpanElement | null>(null);
-  const advisorLevelAnchor = useRef<HTMLSpanElement | null>(null);
-
-  // Outside pointerdown closes an open level menu (AdvisorControl's pattern).
-  useDismissal({
-    open: levelMenu !== null,
-    refs: [mainLevelAnchor, advisorLevelAnchor],
-    onClose: () => setLevelMenu(null),
-  });
 
   // The plan names the new base once per selection (issue #422), never the
   // session's own branch (issue #428): in create-base mode the suggestion
@@ -624,10 +614,22 @@ export function PlanReview({
   const gatedAdvisor = gateAdvisor !== null;
   const effectiveAdvisor = gateAdvisor ?? stagedAdvisorModel ?? advisorDefaults?.model ?? null;
   const advisorInherited = !gatedAdvisor && stagedAdvisorModel === null;
-  const advisorSplit = effectiveAdvisor === null ? null : parseModelRole(effectiveAdvisor);
+  const exactAdvisorModel =
+    effectiveAdvisor === null
+      ? null
+      : (availableModels.find((m) => `${m.provider}/${m.id}` === effectiveAdvisor) ?? null);
+  const advisorSplit =
+    effectiveAdvisor === null
+      ? null
+      : exactAdvisorModel !== null
+        ? { model: effectiveAdvisor }
+        : parseModelRole(effectiveAdvisor);
   const advisorModelInfo =
-    availableModels.find((m) => `${m.provider}/${m.id}` === advisorSplit?.model) ?? null;
+    exactAdvisorModel ??
+    (availableModels.find((m) => `${m.provider}/${m.id}` === advisorSplit?.model) ?? null);
   const advisorEfforts = advisorModelInfo?.thinking?.efforts ?? [];
+  const advisorOverridden =
+    !gatedAdvisor && stagedAdvisorModel !== (sessionRecord?.advisorModel ?? null);
   const sessionModelForSwarm = stagedModel ?? currentModel;
   const effectiveCoordinatorDisplay = resolveSwarmRoleDisplay(
     effectiveSwarmRoles.coordinator,
@@ -660,10 +662,25 @@ export function PlanReview({
       ? null
       : stagedModel.name || stagedModel.id;
   const mainEfforts = stagedModel?.thinking?.efforts ?? [];
-  const pickMainThinking = (level: string): void => {
-    setLevelMenu(null);
-    setStagedThinking(level);
-  };
+  const mainModelChanged =
+    (stagedModel ? `${stagedModel.provider}/${stagedModel.id}` : null) !==
+    (currentModel ? `${currentModel.provider}/${currentModel.id}` : null);
+  const mainOverridden = mainModelChanged || stagedThinking !== currentThinking;
+  // omp's automatic selector, above the ladder. The advisor menu gets no such
+  // row: the advisor binds one model[:level] selector at process start and
+  // `auto` is not a suffix — it keeps omp's default.
+  const mainThinkingOptions: ThinkingMenuOption[] = [
+    { value: "auto", label: "auto" },
+    ...mainEfforts.map((effort) => ({ value: effort, label: effort })),
+  ];
+  const advisorThinkingOptions: ThinkingMenuOption[] = [
+    {
+      value: null,
+      label: "Default",
+      title: "Return to omp's default thinking level for this model",
+    },
+    ...advisorEfforts.map((effort) => ({ value: effort, label: effort })),
+  ];
   const pickSwarmRoleModel = (role: SwarmRole, selector: string | null): void => {
     if (selector === null) {
       setSwarmRoleOverride(role, null);
@@ -1172,82 +1189,37 @@ export function PlanReview({
                   Swarm role models (coordinator, worker, verifier) are configured under Run as swarm below.
                 </p>
               ) : (
-                <>
-                  <span className="mt-3 block text-xs text-ink-faint">Model</span>
-                  {availableModels.length === 0 ? (
-                    <button
-                      type="button"
-                      disabled
-                      title="No models available"
-                      className="mt-1 flex w-full items-center justify-between gap-2 rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink hover:border-line-strong"
-                    >
-                      {displayModelLabel ?? "session default"}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      title={
-                        stagedModel === null
-                          ? "The session keeps its current model"
-                          : `${stagedModel.provider}/${stagedModel.id}`
-                      }
-                      onClick={() => setPickingModel(true)}
-                      className="mt-1 flex w-full items-center justify-between gap-2 rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink hover:border-line-strong"
-                    >
-                      {displayModelLabel ?? "session default"}
-                    </button>
-                  )}
-
-                  {mainEfforts.length > 0 && (
-                    <>
-                      <span className="mt-3 block text-xs text-ink-faint">Thinking</span>
-                      <span ref={mainLevelAnchor} className="relative flex">
-                        <button
-                          type="button"
-                          title="The session's thinking level for the implementation"
-                          onClick={() => setLevelMenu((m) => (m === "main" ? null : "main"))}
-                          className="mt-1 flex w-full items-center justify-between gap-2 rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink hover:border-line-strong"
-                        >
-                          {stagedThinking ?? "Think —"}
-                        </button>
-                        {levelMenu === "main" && (
-                          <div className="animate-rise edge-lit absolute left-0 top-full z-20 mt-1 flex w-32 flex-col rounded-md border border-line-strong bg-overlay p-1">
-                            <span className="px-1.5 pb-1 pt-0.5">
-                              <Label>thinking</Label>
-                            </span>
-                            {/* omp's automatic selector, above the ladder. The
-                               advisor menu gets no such row: the advisor binds
-                               one model[:level] selector at process start and
-                               `auto` is not a suffix — it keeps omp's default. */}
-                            <button
-                              type="button"
-                              onClick={() => pickMainThinking("auto")}
-                              className={cn(
-                                "rounded px-1.5 py-0.5 text-left font-mono text-xs hover:bg-hover",
-                                stagedThinking === "auto" ? "text-iris" : "text-ink-mid",
-                              )}
-                            >
-                              auto
-                            </button>
-                            {mainEfforts.map((effort) => (
-                              <button
-                                key={effort}
-                                type="button"
-                                onClick={() => pickMainThinking(effort)}
-                                className={cn(
-                                  "rounded px-1.5 py-0.5 text-left font-mono text-xs hover:bg-hover",
-                                  effort === stagedThinking ? "text-iris" : "text-ink-mid",
-                                )}
-                              >
-                                {effort}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </span>
-                    </>
-                  )}
-                </>
+                <ModelThinkingCapsule
+                  tone={mainOverridden ? "copper" : "neutral"}
+                  className="mt-3"
+                  modelLabel={displayModelLabel ?? "Session default"}
+                  modelAriaLabel="Implementation model"
+                  modelTitle={
+                    availableModels.length === 0
+                      ? "No models available"
+                      : stagedModel === null
+                        ? "The session keeps its current model"
+                        : `${stagedModel.provider}/${stagedModel.id}`
+                  }
+                  modelDisabled={availableModels.length === 0}
+                  onOpenModelPicker={() => {
+                    setLevelMenu(null);
+                    setPickingModel(true);
+                  }}
+                  showThinking={mainEfforts.length > 0}
+                  thinkingLabel={stagedThinking ?? "Default"}
+                  thinkingDim={stagedThinking === null}
+                  thinkingAriaLabel="Implementation thinking level"
+                  thinkingTitle="The session's thinking level for the implementation"
+                  thinkingMenuOpen={levelMenu === "main"}
+                  onToggleThinkingMenu={() => setLevelMenu((m) => (m === "main" ? null : "main"))}
+                  onCloseThinkingMenu={() => setLevelMenu((m) => (m === "main" ? null : m))}
+                  thinkingValue={stagedThinking}
+                  thinkingOptions={mainThinkingOptions}
+                  onSelectThinking={(level) => {
+                    if (level !== null) setStagedThinking(level);
+                  }}
+                />
               )}
 
               <div className="mt-3 flex items-start justify-between gap-3">
@@ -1255,7 +1227,14 @@ export function PlanReview({
                   <span className="block text-xs font-medium text-ink">Advisor</span>
                   <span className="mt-0.5 block text-xs leading-snug text-ink-faint">A change restarts a same-session implementation at execute time.</span>
                 </div>
-                <Switch on={stagedAdvisor} onChange={setStagedAdvisor} label="Advisor for the implementation" />
+                <Switch
+                  on={stagedAdvisor}
+                  onChange={(on) => {
+                    if (!on) setLevelMenu((m) => (m === "advisor" ? null : m));
+                    setStagedAdvisor(on);
+                  }}
+                  label="Advisor for the implementation"
+                />
               </div>
 
               {/* Gated provenance stays visible with the advisor off — worded
@@ -1277,96 +1256,58 @@ export function PlanReview({
               {stagedAdvisor && (
                 <>
                   <span className="mt-3 block text-xs text-ink-faint">Advisor model</span>
-                  <button
-                    type="button"
-                    disabled={gatedAdvisor || availableModels.length === 0}
-                    title={
+                  <ModelThinkingCapsule
+                    tone={advisorOverridden ? "copper" : "neutral"}
+                    className="mt-1"
+                    modelLabel={
+                      effectiveAdvisor === null
+                        ? "omp default"
+                        : advisorModelInfo?.name || shortModelLabel(effectiveAdvisor)
+                    }
+                    modelAriaLabel="Advisor model"
+                    modelTitle={
                       gatedAdvisor
-                        ? `${"Dev/test advisor override"}: ${effectiveAdvisor}`
+                        ? `Dev/test advisor override: ${effectiveAdvisor}`
                         : availableModels.length === 0
                           ? "No models available"
                           : (effectiveAdvisor ?? "omp's modelRoles.advisor")
                     }
-                    onClick={() => {
+                    modelDisabled={gatedAdvisor || availableModels.length === 0}
+                    onOpenModelPicker={() => {
                       if (gatedAdvisor) return;
+                      setLevelMenu(null);
                       setPickingAdvisorModel(true);
                     }}
-                    className="mt-1 flex w-full items-center justify-between gap-2 rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink hover:border-line-strong"
-                  >
-                    {effectiveAdvisor === null
-                      ? "omp default"
-                      : advisorModelInfo?.name || shortModelLabel(effectiveAdvisor)}
-                  </button>
-                </>
-              )}
-
-              {stagedAdvisor && gatedAdvisor && advisorSplit !== null && advisorSplit.level !== undefined && (
-                <>
-                  <span className="mt-3 block text-xs text-ink-faint">Advisor thinking</span>
-                  <span ref={advisorLevelAnchor} className="relative flex">
-                    <button
-                      type="button"
-                      disabled
-                      title={`${"Dev/test advisor override"}: ${effectiveAdvisor}`}
-                      className="mt-1 flex w-full items-center justify-between gap-2 rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink"
-                    >
-                      {advisorSplit.level}
-                    </button>
-                  </span>
-                </>
-              )}
-
-              {stagedAdvisor && !gatedAdvisor && advisorSplit !== null && advisorEfforts.length > 0 && (
-                <>
-                  <span className="mt-3 block text-xs text-ink-faint">Advisor thinking</span>
-                  <span ref={advisorLevelAnchor} className="relative flex">
-                    <button
-                      type="button"
-                      title="The advisor's thinking level for the implementation"
-                      onClick={() => setLevelMenu((m) => (m === "advisor" ? null : "advisor"))}
-                      className="mt-1 flex w-full items-center justify-between gap-2 rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink hover:border-line-strong"
-                    >
-                      {advisorSplit?.level ?? "Think —"}
-                    </button>
-                    {levelMenu === "advisor" && (
-                      <div className="animate-rise edge-lit absolute left-0 top-full z-20 mt-1 flex w-32 flex-col rounded-md border border-line-strong bg-overlay p-1">
-                        <span className="px-1.5 pb-1 pt-0.5">
-                          <Label>advisor thinking</Label>
-                        </span>
-                        {advisorSplit?.level !== undefined && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setLevelMenu(null);
-                              setStagedAdvisorModel(advisorSplit!.model);
-                            }}
-                            className="rounded px-1.5 py-0.5 text-left text-xs text-ink-faint hover:bg-hover"
-                            title="Return to omp's default thinking level for this model"
-                          >
-                            Default —
-                          </button>
-                        )}
-                        {advisorEfforts.map((effort) => (
-                          <button
-                            key={effort}
-                            type="button"
-                            onClick={() => {
-                              setLevelMenu(null);
-                              // Pinning the level pins the whole selector
-                              // (AdvisorControl's setLevel contract).
-                              setStagedAdvisorModel(`${advisorSplit!.model}:${effort}`);
-                            }}
-                            className={cn(
-                              "rounded px-1.5 py-0.5 text-left font-mono text-xs hover:bg-hover",
-                              effort === advisorSplit?.level ? "text-iris" : "text-ink-mid",
-                            )}
-                          >
-                            {effort}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </span>
+                    showThinking={
+                      gatedAdvisor
+                        ? advisorSplit?.level !== undefined
+                        : advisorSplit !== null && advisorEfforts.length > 0
+                    }
+                    thinkingLabel={advisorSplit?.level ?? "Default"}
+                    thinkingDim={!gatedAdvisor && advisorSplit?.level === undefined}
+                    thinkingAriaLabel="Advisor thinking level"
+                    thinkingTitle={
+                      gatedAdvisor
+                        ? `Dev/test advisor override: ${effectiveAdvisor}`
+                        : "The advisor's thinking level for the implementation"
+                    }
+                    thinkingDisabled={gatedAdvisor}
+                    thinkingMenuOpen={!gatedAdvisor && levelMenu === "advisor"}
+                    onToggleThinkingMenu={() =>
+                      setLevelMenu((m) => (m === "advisor" ? null : "advisor"))
+                    }
+                    onCloseThinkingMenu={() => setLevelMenu((m) => (m === "advisor" ? null : m))}
+                    thinkingValue={advisorSplit?.level ?? null}
+                    thinkingOptions={advisorThinkingOptions}
+                    onSelectThinking={(level) => {
+                      if (advisorSplit === null) return;
+                      // Pinning the level pins the whole selector
+                      // (AdvisorControl's setLevel contract).
+                      setStagedAdvisorModel(
+                        level === null ? advisorSplit.model : `${advisorSplit.model}:${level}`,
+                      );
+                    }}
+                  />
                 </>
               )}
             </fieldset>
@@ -1511,7 +1452,10 @@ export function PlanReview({
                               ? "This session already belongs to a swarm — switch to Fresh session or Worktree session to start a new swarm."
                               : undefined
                         }
-                        onChange={(armed) => setSwitch("swarm", armed)}
+                        onChange={(armed) => {
+                          if (armed) setLevelMenu((m) => (m === "main" ? null : m));
+                          setSwitch("swarm", armed);
+                        }}
                         label="Run the implementation as a swarm"
                       />
                     </div>
