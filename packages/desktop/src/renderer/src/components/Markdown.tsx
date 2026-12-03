@@ -19,6 +19,7 @@ import { parseRoutineFocusUri } from "@omp-ui/core/routine";
 import { useRoutineFocus } from "./MarkdownRoutineContext";
 import { useTabMachine } from "./MarkdownMachineContext";
 import { useMarkdownFileLink } from "./MarkdownFileLinkContext";
+import { CitationChip } from "./CitationChip";
 import { useTabPainting } from "./TabPaintingContext";
 import { cn } from "../lib/cn";
 import {
@@ -371,6 +372,8 @@ function Spans({
                 INF
               </span>
             );
+          case "citation":
+            return <CitationChip key={i} span={span} inLink={inLink} fresh={freshSpan} />;
           case "code": {
             const codeContent = keepStream ? (
               <StreamText

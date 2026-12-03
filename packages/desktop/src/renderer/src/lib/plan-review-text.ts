@@ -241,6 +241,8 @@ function markdownSpans(spans: readonly MdSpan[]): string {
         return `\`${span.text}\``;
       case "math":
         return `$${span.text}$`;
+      case "citation":
+        return span.raw;
       default:
         return span.text;
     }

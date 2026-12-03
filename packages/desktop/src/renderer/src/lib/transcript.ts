@@ -48,6 +48,18 @@ export interface AdvisorNote {
   advisor?: string;
 }
 
+export interface UserCitationEntry {
+  kind: "IMG" | "VID" | "ATT" | "MDL";
+  ref?: number;
+  imageIndex?: number;
+  path?: string;
+  dims?: { w: number; h: number };
+  label?: string;
+  content?: string;
+  agent?: string;
+  selector?: string;
+}
+
 export interface UserItem {
   kind: "user";
   id: string;
@@ -70,6 +82,8 @@ export interface UserItem {
   artifactRefreshes?: ArtifactRefreshEntry[];
   /** A pre-ADR-0092 refresh request with no single paired artifact grant — display-only, no library link. */
   legacyArtifactRefresh?: { refreshRequestId: string; title?: string };
+  /** Preserved attachment/model citation metadata from richText, XML tags, scratch paths, or hidden custom attachment messages (issue #1554). */
+  citations?: UserCitationEntry[];
   /** Epoch ms the prompt was sent (live) or written (backfill); the catch-up digest windows off it (issue #273). */
   timestamp?: number;
 }
@@ -770,9 +784,246 @@ function imagesField(content: unknown, details: unknown): Pick<ToolItem, "images
   };
 }
 
+const ATT_CONTENT_CAP = 16 * 1024;
+const MODEL_AGENT_RE = /^m([1-9][0-9]*)$/;
+const ROUTING_FILES_HEAD_RE =
+  /\[omp-ui attachment routing: For tool calls, this prompt's attached images? (?:is|are) available as attachment:\/\/1[^\n]*? The same images? (?:is|are) saved as (?:a file|files, in the same order):\n([\s\S]*?)\n\]$/;
+const INLINE_CITATION_TAG_RE =
+  /<(IMG|VID|MDL)\b([^>]*?)\/>|<ATT\b([^>]*?)>([\s\S]*?)<\/ATT>/g;
+const XML_ATTR_RE = /\b([a-zA-Z_][\w-]*)="([^"]*)"/g;
+
+function positiveSafeInt(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 1) return value;
+  if (typeof value === "string" && /^[1-9][0-9]*$/.test(value)) {
+    const n = Number(value);
+    return Number.isSafeInteger(n) ? n : undefined;
+  }
+  return undefined;
+}
+
+function parseDims(value: unknown): { w: number; h: number } | undefined {
+  if (!isObj(value)) return undefined;
+  const w = positiveSafeInt(value.w ?? value.width);
+  const h = positiveSafeInt(value.h ?? value.height);
+  return w !== undefined && h !== undefined ? { w, h } : undefined;
+}
+
+function flattenRichTextContent(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const node of content) {
+    if (typeof node === "string") {
+      parts.push(node);
+    } else if (isObj(node)) {
+      if (typeof node.text === "string") parts.push(node.text);
+      else if (node.content !== undefined) parts.push(flattenRichTextContent(node.content));
+    }
+  }
+  return parts.join("");
+}
+
+function capAttContent(text: string): string {
+  return text.length > ATT_CONTENT_CAP ? text.slice(0, ATT_CONTENT_CAP) : text;
+}
+
+function citationsFromRichText(richText: unknown): UserCitationEntry[] {
+  if (!Array.isArray(richText)) return [];
+  const out: UserCitationEntry[] = [];
+  const walk = (nodes: unknown[]): void => {
+    for (const node of nodes) {
+      if (!isObj(node)) continue;
+      const type = str(node.type);
+      if (type === "image" || type === "video") {
+        const n = positiveSafeInt(node.n);
+        const ref = positiveSafeInt(node.ref) ?? n;
+        const dims = parseDims(node.dims);
+        const path = str(node.link) ?? str(node.path);
+        out.push({
+          kind: type === "image" ? "IMG" : "VID",
+          ...(ref !== undefined ? { ref } : {}),
+          ...(n !== undefined ? { imageIndex: n } : {}),
+          ...(dims !== undefined ? { dims } : {}),
+          ...(path !== undefined ? { path } : {}),
+        });
+      } else if (type === "paste") {
+        if (node.wrapped === true) {
+          const n = positiveSafeInt(node.n);
+          const ref = positiveSafeInt(node.ref) ?? n;
+          const content = capAttContent(flattenRichTextContent(node.content));
+          out.push({
+            kind: "ATT",
+            ...(ref !== undefined ? { ref } : {}),
+            content,
+          });
+        }
+        if (Array.isArray(node.content)) walk(node.content);
+      } else if (type === "model") {
+        const agent = str(node.agent);
+        const match = agent ? MODEL_AGENT_RE.exec(agent) : null;
+        const ref = match ? positiveSafeInt(match[1]) : positiveSafeInt(node.ref);
+        const label = str(node.name);
+        const selector = str(node.selector);
+        out.push({
+          kind: "MDL",
+          ...(ref !== undefined ? { ref } : {}),
+          ...(label !== undefined ? { label } : {}),
+          ...(agent !== undefined ? { agent } : {}),
+          ...(selector !== undefined ? { selector } : {}),
+        });
+      }
+    }
+  };
+  walk(richText);
+  return out;
+}
+
+function parseXmlAttrs(raw: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  XML_ATTR_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = XML_ATTR_RE.exec(raw)) !== null) {
+    attrs[m[1]!] = m[2]!;
+  }
+  return attrs;
+}
+
+function extractRoutingScratchPaths(rawText: string, imageCount: number): string[] {
+  if (imageCount <= 0) return [];
+  const m = ROUTING_FILES_HEAD_RE.exec(rawText);
+  if (!m) return [];
+  const lines = m[1]!.split("\n").map((s) => s.trim()).filter((s) => s !== "");
+  return lines.length === imageCount ? lines : [];
+}
+
+function citationsFromRawText(rawText: string, imageCount: number): UserCitationEntry[] {
+  const out: UserCitationEntry[] = [];
+  const scratchPaths = extractRoutingScratchPaths(rawText, imageCount);
+  const claimedImgIndices = new Set<number>();
+
+  if (rawText.includes("<IMG") || rawText.includes("<VID") || rawText.includes("<ATT") || rawText.includes("<MDL")) {
+    INLINE_CITATION_TAG_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = INLINE_CITATION_TAG_RE.exec(rawText)) !== null) {
+      if (m[1] !== undefined) {
+        const tag = m[1] as "IMG" | "VID" | "MDL";
+        const attrs = parseXmlAttrs(m[2] ?? "");
+        const ref = positiveSafeInt(attrs.id);
+        if (tag === "IMG" || tag === "VID") {
+          const w = positiveSafeInt(attrs.w ?? attrs.width);
+          const h = positiveSafeInt(attrs.h ?? attrs.height);
+          const dims = w !== undefined && h !== undefined ? { w, h } : undefined;
+          const idx = positiveSafeInt(attrs.index) ?? ref;
+          const path = attrs.path ?? attrs.link ?? (tag === "IMG" && idx !== undefined ? scratchPaths[idx - 1] : undefined);
+          if (tag === "IMG" && idx !== undefined) claimedImgIndices.add(idx);
+          out.push({
+            kind: tag,
+            ...(ref !== undefined ? { ref } : {}),
+            ...(idx !== undefined ? { imageIndex: idx } : {}),
+            ...(dims !== undefined ? { dims } : {}),
+            ...(path !== undefined ? { path } : {}),
+          });
+        } else {
+          const agent = attrs.agent;
+          const agentMatch = agent ? MODEL_AGENT_RE.exec(agent) : null;
+          const resolvedRef = ref ?? (agentMatch ? positiveSafeInt(agentMatch[1]) : undefined);
+          out.push({
+            kind: "MDL",
+            ...(resolvedRef !== undefined ? { ref: resolvedRef } : {}),
+            ...(attrs.name ? { label: attrs.name } : {}),
+            ...(agent ? { agent } : {}),
+            ...(attrs.selector ? { selector: attrs.selector } : {}),
+          });
+        }
+      } else {
+        const attrs = parseXmlAttrs(m[3] ?? "");
+        const ref = positiveSafeInt(attrs.id);
+        const content = capAttContent(m[4] ?? "");
+        out.push({
+          kind: "ATT",
+          ...(ref !== undefined ? { ref } : {}),
+          ...(attrs.name ? { label: attrs.name } : {}),
+          content,
+        });
+      }
+    }
+  }
+
+  if (scratchPaths.length > 0) {
+    for (let i = 0; i < scratchPaths.length; i++) {
+      const idx = i + 1;
+      if (claimedImgIndices.has(idx)) continue;
+      out.push({
+        kind: "IMG",
+        imageIndex: idx,
+        path: scratchPaths[i]!,
+      });
+    }
+  }
+
+  return out;
+}
+
+function isHiddenAttachmentCustomMessage(message: Record<string, unknown>): boolean {
+  return (
+    message.role === "custom" &&
+    (message.customType === "image-attachment" || message.customType === "video-attachment")
+  );
+}
+
+function citationFromAttachmentCustomMessage(message: Record<string, unknown>): UserCitationEntry | null {
+  if (!isHiddenAttachmentCustomMessage(message)) return null;
+  const kind = message.customType === "video-attachment" ? "VID" : "IMG";
+  const details = isObj(message.details) ? message.details : null;
+  if (!details) return null;
+  const imageIndex = positiveSafeInt(details.index);
+  const ref = positiveSafeInt(details.ref) ?? imageIndex;
+  const path = str(details.path);
+  const dims = parseDims(details.dims);
+  return {
+    kind,
+    ...(ref !== undefined ? { ref } : {}),
+    ...(imageIndex !== undefined ? { imageIndex } : {}),
+    ...(path !== undefined ? { path } : {}),
+    ...(dims !== undefined ? { dims } : {}),
+  };
+}
+
+function mergeUserCitations(
+  primary: readonly UserCitationEntry[],
+  extra: readonly UserCitationEntry[],
+): UserCitationEntry[] {
+  if (extra.length === 0) return [...primary];
+  if (primary.length === 0) return [...extra];
+  const merged = [...primary];
+  for (const entry of extra) {
+    const existingIdx = merged.findIndex(
+      (c) =>
+        c.kind === entry.kind &&
+        ((entry.ref !== undefined && c.ref === entry.ref) ||
+          (entry.imageIndex !== undefined && c.imageIndex === entry.imageIndex)),
+    );
+    if (existingIdx !== -1) {
+      const existing = merged[existingIdx]!;
+      merged[existingIdx] = {
+        ...entry,
+        ...existing,
+        path: existing.path ?? entry.path,
+        dims: existing.dims ?? entry.dims,
+        label: existing.label ?? entry.label,
+        content: existing.content ?? entry.content,
+      };
+    } else {
+      merged.push(entry);
+    }
+  }
+  return merged;
+}
+
 export function userContentFromContent(
   content: unknown,
-): Pick<UserItem, "text" | "fileMentions" | "images" | "documents" | "annotations" | "references" | "artifactReferences" | "artifactRefreshes" | "legacyArtifactRefresh"> {
+  richText?: unknown,
+): Pick<UserItem, "text" | "fileMentions" | "images" | "documents" | "annotations" | "references" | "artifactReferences" | "artifactRefreshes" | "legacyArtifactRefresh" | "citations"> {
   const blocks = typeof content === "string" ? [] : contentBlocks(content);
   const rawText =
     typeof content === "string"
@@ -782,6 +1033,9 @@ export function userContentFromContent(
           .map((block) => block.text as string)
           .join("\n");
   const images = imagesFromContent(content);
+  const richCitations = citationsFromRichText(richText);
+  const citations =
+    richCitations.length > 0 ? richCitations : citationsFromRawText(rawText, images.length);
   const visibleText = stripAttachmentRoutingContext(rawText, images.length);
   // File blocks precede the document block on the wire, and the mention
   // splitter anchors its close at end-of-text — the document block must go
@@ -818,6 +1072,7 @@ export function userContentFromContent(
     ...(stack.artifactReferences.length > 0 ? { artifactReferences: stack.artifactReferences } : {}),
     ...(refreshes.length > 0 ? { artifactRefreshes: refreshes } : {}),
     ...(legacyArtifactRefresh !== undefined ? { legacyArtifactRefresh } : {}),
+    ...(citations.length > 0 ? { citations } : {}),
   };
 }
 
@@ -1453,6 +1708,7 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
       if (isFleetWakeMessage(message)) return appendLiveFleetWake(items, message);
       if (isSwarmWakeMessage(message)) return appendLiveSwarmWake(items, message);
       if (isAsyncNotifyMessage(message)) return appendAsyncNotify(items, message);
+      if (isHiddenAttachmentCustomMessage(message)) return items;
       const role = str(message.role);
       if (role === "user") {
         // A parent steer (omp 18.18.2+): render the IRC row, never the
@@ -1466,7 +1722,7 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
           {
             kind: "user",
             id: `user-${++counter}`,
-            ...userContentFromContent(message.content),
+            ...userContentFromContent(message.content, message.richText),
             timestamp: numField(message, "timestamp") ?? Date.now(),
           },
         ];
@@ -1923,8 +2179,14 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
 export function historyToItems(messages: unknown[]): RenderItem[] {
   const items: RenderItem[] = [];
   const toolIndex = new Map<string, number>();
+  let pendingAttachmentCitations: UserCitationEntry[] = [];
   for (const raw of messages) {
     if (!isObj(raw)) continue;
+    if (isHiddenAttachmentCustomMessage(raw)) {
+      const entry = citationFromAttachmentCustomMessage(raw);
+      if (entry !== null) pendingAttachmentCitations.push(entry);
+      continue;
+    }
     if (isAdvisorMessage(raw)) {
       const notes = notesFromDetails(raw.details);
       if (notes.length > 0) items.push({ kind: "advisory", id: `advisory-${++counter}`, notes });
@@ -1955,15 +2217,23 @@ export function historyToItems(messages: unknown[]): RenderItem[] {
         items.push({ kind: "irc", id: `irc-${++counter}`, from: irc.from, text: irc.body });
         continue;
       }
+      const userContent = userContentFromContent(raw.content, raw.richText);
+      const citations =
+        pendingAttachmentCitations.length > 0
+          ? mergeUserCitations(userContent.citations ?? [], pendingAttachmentCitations)
+          : userContent.citations;
+      pendingAttachmentCitations = [];
       items.push({
         kind: "user",
         id: `user-${++counter}`,
-        ...userContentFromContent(raw.content),
+        ...userContent,
+        ...(citations !== undefined && citations.length > 0 ? { citations } : {}),
         timestamp: numField(raw, "timestamp"),
       });
       continue;
     }
     if (role === "assistant") {
+      pendingAttachmentCitations = [];
       const { thinking, narration, thinkingMs } = thinkingSplitFromContent(raw.content);
       const meta = assistantMeta(raw);
       items.push({

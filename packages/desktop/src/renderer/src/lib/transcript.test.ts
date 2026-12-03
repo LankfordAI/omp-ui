@@ -3664,3 +3664,92 @@ describe("assistant abort & interrupted classification (omp 19.4.1, issue #1512)
     expect(silentOverriddenTrue.interrupted).toBe(true);
   });
 });
+
+describe("attachment citation metadata preservation (issue #1554)", () => {
+  it("extracts image, video, paste, and model citations from user message richText", () => {
+    const items = historyToItems([
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "Compare these" },
+          { type: "image", data: "abc", mimeType: "image/png" },
+        ],
+        richText: [
+          { type: "image", n: 1, ref: 2, dims: { w: 640, h: 480 }, link: "/tmp/a.png" },
+          { type: "video", n: 1, ref: 3, dims: { w: 1280, h: 720 }, link: "/tmp/b.mp4" },
+          { type: "paste", n: 1, ref: 4, wrapped: true, content: "pasted body" },
+          { type: "model", agent: "m1", name: "Claude Opus", selector: "anthropic/claude-opus" },
+        ],
+      },
+    ]);
+    expect(items).toHaveLength(1);
+    const user = items[0]!;
+    expect(user.kind).toBe("user");
+    if (user.kind !== "user") return;
+    expect(user.citations).toEqual([
+      { kind: "IMG", ref: 2, imageIndex: 1, dims: { w: 640, h: 480 }, path: "/tmp/a.png" },
+      { kind: "VID", ref: 3, imageIndex: 1, dims: { w: 1280, h: 720 }, path: "/tmp/b.mp4" },
+      { kind: "ATT", ref: 4, content: "pasted body" },
+      { kind: "MDL", ref: 1, label: "Claude Opus", agent: "m1", selector: "anthropic/claude-opus" },
+    ]);
+  });
+
+  it("captures scratch paths and inline XML citation tags when richText is absent", () => {
+    const rawText = [
+      'Check <IMG id="1" width="320" height="240"/> and <ATT id="2">hello\nworld</ATT> and <MDL id="1" agent="m1" name="Sonnet"/>',
+      "",
+      "[omp-ui attachment routing: For tool calls, this prompt's attached image is available as attachment://1. Attachment handles restart at 1 for each prompt. The same image is saved as a file:",
+      "/tmp/scratch-1.png",
+      "]",
+    ].join("\n");
+    const items = historyToItems([
+      {
+        role: "user",
+        content: [
+          { type: "text", text: rawText },
+          { type: "image", data: "imgbytes", mimeType: "image/png" },
+        ],
+      },
+    ]);
+    const user = items[0]!;
+    expect(user.kind).toBe("user");
+    if (user.kind !== "user") return;
+    expect(user.citations).toEqual([
+      { kind: "IMG", ref: 1, imageIndex: 1, dims: { w: 320, h: 240 }, path: "/tmp/scratch-1.png" },
+      { kind: "ATT", ref: 2, content: "hello\nworld" },
+      { kind: "MDL", ref: 1, label: "Sonnet", agent: "m1" },
+    ]);
+  });
+
+  it("attaches hidden image-attachment and video-attachment custom messages to the next user item without rendering rows", () => {
+    const items = historyToItems([
+      {
+        role: "custom",
+        customType: "image-attachment",
+        display: false,
+        details: { index: 1, ref: 7, path: "/tmp/hidden.png" },
+      },
+      {
+        role: "custom",
+        customType: "video-attachment",
+        display: false,
+        details: { index: 1, ref: 2, path: "/tmp/hidden.mp4" },
+      },
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "Analyze" },
+          { type: "image", data: "xyz", mimeType: "image/png" },
+        ],
+      },
+    ]);
+    expect(items).toHaveLength(1);
+    const user = items[0]!;
+    expect(user.kind).toBe("user");
+    if (user.kind !== "user") return;
+    expect(user.citations).toEqual([
+      { kind: "IMG", ref: 7, imageIndex: 1, path: "/tmp/hidden.png" },
+      { kind: "VID", ref: 2, imageIndex: 1, path: "/tmp/hidden.mp4" },
+    ]);
+  });
+});

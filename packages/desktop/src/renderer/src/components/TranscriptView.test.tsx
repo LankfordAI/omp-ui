@@ -4013,3 +4013,38 @@ describe("Clean native transcript style (issue #1487)", () => {
     act(() => partialRoot.unmount());
   });
 });
+
+describe("TranscriptView citation chips (issue #1554)", () => {
+  it("resolves IMG citations from prior user turns and keeps citation index stable across streaming assistant deltas", () => {
+    const user: RenderItem = {
+      kind: "user",
+      id: "u-cite-1",
+      text: "Inspect this",
+      images: [{ data: "c2hvdA==", mimeType: "image/png" }],
+    };
+    const assistant1: RenderItem = {
+      kind: "assistant",
+      id: "a-cite-1",
+      text: "Looking at $$IMG1$$",
+      thinking: "",
+      narration: "",
+      streaming: true,
+    };
+    const { el, root } = render([user, assistant1]);
+    const chip1 = el.querySelector<HTMLButtonElement>('button[data-citation-chip="IMG"][data-citation-ref="1"]');
+    expect(chip1).not.toBeNull();
+    expect(chip1!.textContent).toContain("Image #1");
+
+    const assistant2: RenderItem = {
+      ...assistant1,
+      text: "Looking at $$IMG1$$ — confirmed.",
+    };
+    act(() => {
+      root.render(<TranscriptView items={[user, assistant2]} />);
+    });
+    const chip2 = el.querySelector<HTMLButtonElement>('button[data-citation-chip="IMG"][data-citation-ref="1"]');
+    expect(chip2).not.toBeNull();
+    expect(el.textContent).toContain("confirmed.");
+    act(() => root.unmount());
+  });
+});
