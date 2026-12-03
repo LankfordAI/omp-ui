@@ -2657,4 +2657,48 @@ describe("Sidebar swarm card visual cues (issue #1543)", () => {
       act(() => resetSidebarRowLayout());
     }
   });
+
+  it("keeps SwarmTether visible on a closed swarm with unlanded worktrees and hides it when all are landed", () => {
+    const base = state.projects[0]!.sessions[0]!;
+    const coord = { ...base, tabId: "tab-1", title: "Closed swarm coord", swarm: coordinatorSwarm };
+    const unlandedWorker = {
+      ...base,
+      tabId: "tab-w1",
+      title: "Unlanded worker",
+      swarm: workerSwarm("unlanded-w"),
+      worktree: { path: "/tmp/wt-w1", branch: "swarm/unlanded-w", base: "main" },
+    };
+    const closedSummary = {
+      ...swarmSummary("closed", 2),
+      activeCount: 0,
+      waitingCount: 1,
+      retiredCount: 1,
+    };
+    useStore.setState({
+      state: backendState({
+        projects: [{ ...state.projects[0]!, sessions: [coord, unlandedWorker] }],
+        swarms: [closedSummary],
+      }),
+    });
+    renderSidebar();
+    const tether = document.body.querySelector<HTMLElement>('[role="group"][aria-label^="Swarm members for"]');
+    expect(tether).not.toBeNull();
+    expect(tether!.textContent).toContain("1 unlanded");
+
+    // Landing the worktree hides the closed tether
+    act(() => {
+      useStore.setState({
+        state: backendState({
+          projects: [
+            {
+              ...state.projects[0]!,
+              sessions: [coord, { ...unlandedWorker, worktree: null }],
+            },
+          ],
+          swarms: [closedSummary],
+        }),
+      });
+    });
+    expect(document.body.querySelector('[role="group"][aria-label^="Swarm members for"]')).toBeNull();
+  });
 });

@@ -321,6 +321,7 @@ function seedStage(opts: {
     focusRailPane,
   });
 
+  const onSurfaceChange = vi.fn();
   const container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -331,7 +332,7 @@ function seedStage(opts: {
           tabId="tab-coord"
           surface="stage"
           stageActive
-          onSurfaceChange={vi.fn()}
+          onSurfaceChange={onSurfaceChange}
         />
         <SwarmStage tabId="tab-coord" active onShowTranscript={onShowTranscript} />
       </div>,
@@ -346,6 +347,7 @@ function seedStage(opts: {
     fillSwarmPosts,
     focusRailPane,
     onShowTranscript,
+    onSurfaceChange,
   };
 }
 
@@ -469,13 +471,16 @@ describe("SwarmStage", () => {
     });
     expect(container.querySelector('aside[aria-label="Member details for @parser"]')).not.toBeNull();
 
-    // Pressing Escape does not close the drawer
+    // Pressing Escape closes the drawer
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
-    expect(container.querySelector('aside[aria-label="Member details for @parser"]')).not.toBeNull();
+    expect(container.querySelector('aside[aria-label="Member details for @parser"]')).toBeNull();
 
-    // Click Message -> sets recipient to parser and closes drawer
+    // Re-open drawer, click Message -> sets recipient to parser and closes drawer
+    act(() => {
+      parserCard.click();
+    });
     const messageBtn = [...container.querySelectorAll("aside button")].find(
       (b) => b.textContent === "Message",
     ) as HTMLButtonElement;
@@ -620,13 +625,19 @@ describe("SwarmStage", () => {
     expect(container.querySelectorAll("[data-constellation-ticker-post]")).toHaveLength(1);
     expect(container.querySelector('[data-constellation-ticker-post="3"]')).not.toBeNull();
 
-    // Pressing Escape clears channel lock WITHOUT closing SwarmMemberDrawer
+    // First Escape closes SwarmMemberDrawer before clearing channel lock
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(container.querySelector('aside[aria-label="Member details for @parser"]')).toBeNull();
+    expect(container.querySelector("[data-constellation-channel-pill]")).not.toBeNull();
+
+    // Second Escape clears channel lock
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     expect(container.querySelector("[data-constellation-channel-pill]")).toBeNull();
     expect(container.querySelectorAll("[data-constellation-ticker-post]")).toHaveLength(3);
-    expect(container.querySelector('aside[aria-label="Member details for @parser"]')).not.toBeNull();
   });
 
   it("renders zero-post Constellation cleanly with no You node and empty ticker state", () => {
@@ -695,5 +706,140 @@ describe("SwarmStage", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("renders error state with Retry button when swarm detail fails to load", async () => {
+    const { container } = seedStage();
+    const loadSwarm = vi.fn().mockResolvedValue(undefined);
+    act(() => {
+      const cur = useStore.getState();
+      const entry = cur.swarmsById["sw-1"]!;
+      useStore.setState({
+        loadSwarm,
+        swarmsById: {
+          "sw-1": {
+            ...entry,
+            detail: null,
+            posts: [],
+            activity: [],
+            hasMore: false,
+            loading: false,
+            error: "RPC timeout",
+          },
+        },
+      });
+    });
+    expect(container.textContent).toContain("Could not load swarm");
+    expect(container.textContent).toContain("RPC timeout");
+    const retryBtn = [...container.querySelectorAll("button")].find((b) => b.textContent === "Retry")!;
+    await act(async () => retryBtn.click());
+    expect(loadSwarm).toHaveBeenCalledWith("tab-coord");
+  });
+
+  it("opens full-post inspector in Constellation on ticker click and closes on Escape", () => {
+    const { container } = seedStage();
+    act(() => setSwarmStageView("constellation"));
+
+    const tickerItem = container.querySelector<HTMLButtonElement>("[data-constellation-ticker-post]")!;
+    act(() => tickerItem.click());
+    const inspector = container.querySelector("[data-constellation-post-inspector]");
+    expect(inspector).not.toBeNull();
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(container.querySelector("[data-constellation-post-inspector]")).toBeNull();
+  });
+
+  it("offsets coincident same-lane post diamonds and omits Collapse button in Lanes detail pane", () => {
+    const { container } = seedStage();
+    act(() => setSwarmStageView("lanes"));
+    // Add a second post by @parser at the exact same timestamp as post #3
+    act(() => {
+      const cur = useStore.getState();
+      const entry = cur.swarmsById["sw-1"]!;
+      const p3 = entry.posts[entry.posts.length - 1]!;
+      const p4 = {
+        ...p3,
+        seq: p3.seq + 1,
+        kind: "brief" as const,
+        body: "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10",
+      };
+      useStore.setState({
+        swarmsById: {
+          ...cur.swarmsById,
+          "sw-1": { ...entry, posts: [...entry.posts, p4] },
+        },
+      });
+    });
+
+    const diamonds = [...container.querySelectorAll<HTMLButtonElement>('button[aria-label^="Post "]')];
+    expect(diamonds.length).toBeGreaterThanOrEqual(2);
+    const lastTwo = diamonds.slice(-2);
+    expect(lastTwo[0]!.style.top).not.toBe(lastTwo[1]!.style.top);
+    // Selected brief in Lanes detail pane has no dead Collapse brief button
+    expect(container.textContent).not.toContain("Collapse brief");
+  });
+
+  it("renders SwarmStageHeader pause banner and closed New swarm button", () => {
+    const { container, onSurfaceChange } = seedStage();
+    const queueComposerText = vi.fn();
+    act(() => {
+      const cur = useStore.getState();
+      const entry = cur.swarmsById["sw-1"]!;
+      useStore.setState({
+        queueComposerText: queueComposerText as any,
+        swarmsById: {
+          ...cur.swarmsById,
+          "sw-1": {
+            ...entry,
+            detail: {
+              ...entry.detail!,
+              meta: { ...entry.detail!.meta, status: "paused", pauseReason: "Manual pause" },
+              summary: { ...entry.detail!.summary, status: "paused" },
+            },
+          },
+        },
+        state: {
+          ...cur.state!,
+          swarms: cur.state!.swarms.map((sw) =>
+            sw.swarmId === "sw-1" ? { ...sw, status: "paused" } : sw,
+          ),
+        },
+      });
+    });
+    expect(container.textContent).toContain("Manual pause");
+
+    // Closed swarm shows New swarm button -> switches to transcript and seeds /swarm 
+    act(() => {
+      const cur = useStore.getState();
+      const entry = cur.swarmsById["sw-1"]!;
+      useStore.setState({
+        swarmsById: {
+          ...cur.swarmsById,
+          "sw-1": {
+            ...entry,
+            detail: {
+              ...entry.detail!,
+              meta: { ...entry.detail!.meta, status: "closed", pauseReason: null },
+              summary: { ...entry.detail!.summary, status: "closed" },
+            },
+          },
+        },
+        state: {
+          ...cur.state!,
+          swarms: cur.state!.swarms.map((sw) =>
+            sw.swarmId === "sw-1" ? { ...sw, status: "closed" } : sw,
+          ),
+        },
+      });
+    });
+    const newSwarmBtn = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "New swarm",
+    )!;
+    expect(newSwarmBtn).toBeDefined();
+    act(() => newSwarmBtn.click());
+    expect(onSurfaceChange).toHaveBeenCalledWith("transcript");
+    expect(queueComposerText).toHaveBeenCalledWith("tab-coord", "/swarm ");
   });
 });

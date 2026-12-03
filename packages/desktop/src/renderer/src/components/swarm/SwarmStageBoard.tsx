@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SwarmActivityEntry, SwarmMember, SwarmPost } from "@omp-ui/core/types";
 import { swarmStateLabel } from "@omp-ui/core/swarm";
 import {
@@ -8,7 +8,7 @@ import {
 } from "../../lib/swarm-stage";
 import { Button, Chip, Dot, Empty, type Tone } from "../ui";
 import { MEMBER_TONE } from "./SwarmMembersTab";
-import { SwarmPostCard } from "./SwarmPostCard";
+import { formatSwarmBoardForCopy, SwarmPostCard } from "./SwarmPostCard";
 
 interface RosterSection {
   key: string;
@@ -41,11 +41,12 @@ export function SwarmStageBoard({
 }) {
   const [filter, setFilter] = useState<"everything" | "milestones">("everything");
   const [expandedBriefs, setExpandedBriefs] = useState<Record<number, boolean>>({});
+  const [copiedBoard, setCopiedBoard] = useState(false);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const nearBottomRef = useRef(true);
   const prevCountRef = useRef(0);
   const didMountRef = useRef(false);
-
+  const prependScrollHeightRef = useRef<number | null>(null);
   const latestActivity = useMemo(() => latestActivityByMember(activity), [activity]);
 
   const sections = useMemo<RosterSection[]>(() => {
@@ -98,6 +99,28 @@ export function SwarmStageBoard({
       el.scrollTop = el.scrollHeight;
     }
   }, [filteredPosts.length]);
+  useLayoutEffect(() => {
+    const prevHeight = prependScrollHeightRef.current;
+    const el = scrollerRef.current;
+    if (prevHeight !== null && el) {
+      el.scrollTop += el.scrollHeight - prevHeight;
+      prependScrollHeightRef.current = null;
+    }
+  }, [filteredPosts.length]);
+
+  const handleLoadOlder = () => {
+    if (scrollerRef.current) {
+      prependScrollHeightRef.current = scrollerRef.current.scrollHeight;
+    }
+    nearBottomRef.current = false;
+    onLoadOlder();
+  };
+
+  const handleCopyBoard = () => {
+    void navigator.clipboard?.writeText(formatSwarmBoardForCopy(posts));
+    setCopiedBoard(true);
+    setTimeout(() => setCopiedBoard(false), 1500);
+  };
 
   const handleScroll = () => {
     const el = scrollerRef.current;
@@ -179,11 +202,20 @@ export function SwarmStageBoard({
           <span className="font-mono text-ink-faint tabular-nums">
             {`${filteredPosts.length} of ${postCount} posts`}
           </span>
-          <div
-            role="group"
-            aria-label="Board post filter"
-            className="inline-flex items-center gap-0.5 rounded border border-line bg-sunken p-0.5"
-          >
+          <div className="flex items-center gap-1.5">
+            <Button
+              size="xs"
+              disabled={posts.length === 0}
+              onClick={handleCopyBoard}
+              title="Copy all loaded board posts"
+            >
+              {copiedBoard ? "Copied" : "Copy board"}
+            </Button>
+            <div
+              role="group"
+              aria-label="Board post filter"
+              className="inline-flex items-center gap-0.5 rounded border border-line bg-sunken p-0.5"
+            >
             <button
               type="button"
               aria-pressed={filter === "everything"}
@@ -205,6 +237,7 @@ export function SwarmStageBoard({
               Milestones
             </button>
           </div>
+          </div>
         </div>
 
         <div
@@ -214,7 +247,7 @@ export function SwarmStageBoard({
         >
           <div className="mx-auto flex w-full max-w-[780px] flex-col gap-2">
             {hasMore && (
-              <Button size="xs" disabled={loading} onClick={onLoadOlder} className="self-center">
+              <Button size="xs" disabled={loading} onClick={handleLoadOlder} className="self-center">
                 {loading ? "Loading..." : "Load older"}
               </Button>
             )}

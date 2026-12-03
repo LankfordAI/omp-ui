@@ -396,8 +396,8 @@ describe("SwarmPane", () => {
     ) as HTMLButtonElement;
     act(() => membersTab.click());
 
+    expect(container.textContent).toContain("Needs you (1)");
     expect(container.textContent).toContain("Coordinator");
-    expect(container.textContent).toContain("Active (1)");
     expect(container.textContent).toContain("Standing by (1)");
     expect(container.textContent).toContain("Retired (1)");
 
@@ -522,13 +522,17 @@ describe("SwarmPane", () => {
     );
     expect(confirmRetireBtn).toBeDefined();
 
-    // Click Message on @verifier -> switches to Board with @verifier selected in composer
+    // Click Message on @verifier -> switches to Board with @verifier selected in SwarmSteerBar
+    const steerSwarm = vi.fn().mockResolvedValue(true);
+    act(() => {
+      useStore.setState({ steerSwarm });
+    });
     const msgBtn = [...verifierRow.querySelectorAll("button")].find((b) => b.textContent === "Message")!;
     act(() => msgBtn.click());
 
-    const targetSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Target member"]')!;
-    expect(targetSelect.value).toBe("m-verifier");
-    const msgInput = container.querySelector<HTMLInputElement>('input[aria-label="Message member"]')!;
+    const targetSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Recipient"]')!;
+    expect(targetSelect.value).toBe("verifier");
+    const msgInput = container.querySelector<HTMLInputElement>('input[aria-label="Steer message"]')!;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
     act(() => {
       setter.call(msgInput, "Please run vitest");
@@ -538,7 +542,7 @@ describe("SwarmPane", () => {
     await act(async () => {
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
-    expect(messageSwarmMember).toHaveBeenCalledWith("tab-coord", "m-verifier", "Please run vitest");
+    expect(steerSwarm).toHaveBeenCalledWith("tab-coord", "verifier", "Please run vitest");
     expect(msgInput.value).toBe("");
   });
 
@@ -600,6 +604,19 @@ describe("SwarmPane", () => {
     closedDetail.summary.waitingCount = 1;
     closedDetail.summary.retiredCount = 3;
     seedSwarmStore("tab-coord", { detail: closedDetail });
+    // Clear worktrees on all workers so closed SwarmTether hides
+    act(() => {
+      const cur = useStore.getState().state!;
+      useStore.setState({
+        state: {
+          ...cur,
+          projects: cur.projects.map((p) => ({
+            ...p,
+            sessions: p.sessions.map((s) => ({ ...s, worktree: null })),
+          })),
+        },
+      });
+    });
     act(() => root!.unmount());
     const tetherHost = document.createElement("div");
     document.body.appendChild(tetherHost);
@@ -610,5 +627,141 @@ describe("SwarmPane", () => {
       );
     });
     expect(tetherHost.innerHTML).toBe("");
+  });
+
+  it("prefers live summaryFromState for approvals, skips current tab on jump, and renders unlanded worktree banner", async () => {
+    const detail = makeDetail();
+    detail.summary.pendingApprovalTabIds = [];
+    const { container, openSession } = seedSwarmStore("tab-coord", { detail });
+    const openFinishWorktree = vi.fn();
+    act(() => {
+      useStore.setState({ openFinishWorktree });
+    });
+    // Live summaryFromState adds current tab + worker tab approvals
+    act(() => {
+      const cur = useStore.getState().state!;
+      useStore.setState({
+        state: {
+          ...cur,
+          swarms: cur.swarms.map((sw) =>
+            sw.swarmId === "sw-1"
+              ? { ...sw, pendingApprovalTabIds: ["tab-coord", "tab-parser"] }
+              : sw,
+          ),
+        },
+      });
+    });
+
+    // Approval badge excludes current tab ("tab-coord") -> 1 approval, jumps to "tab-parser"
+    const approvalBtn = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("1 approval"),
+    )!;
+    expect(approvalBtn).toBeDefined();
+    act(() => approvalBtn.click());
+    expect(openSession).toHaveBeenCalledWith("tab-parser");
+
+    // Unlanded worktree banner shows retired @docs with Open & Finish worktree…
+    expect(container.textContent).toContain("1 unlanded worktree");
+    const finishBtn = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "Finish worktree…",
+    )!;
+    expect(finishBtn).toBeDefined();
+    act(() => finishBtn.click());
+    expect(openFinishWorktree).toHaveBeenCalledWith("tab-docs");
+  });
+
+  it("supports Pause, Raise & resume spend cap, Copy post/board, unfollow & scroll preservation on Load older, and unified member actions", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const detail = makeDetail();
+    detail.meta.members[2]!.state = "paused";
+    detail.meta.members[2]!.pauseReason = "usage limit";
+    detail.meta.members[2]!.resetsAtMs = Date.now() + 90_000;
+    const { container } = seedSwarmStore("tab-coord", { detail });
+    const pauseSwarm = vi.fn().mockResolvedValue(undefined);
+    const abortSwarmMember = vi.fn().mockResolvedValue(undefined);
+    const unpauseSwarmMember = vi.fn().mockResolvedValue(undefined);
+    const removeSwarmMember = vi.fn().mockResolvedValue(null);
+    const loadMoreSwarmPosts = vi.fn().mockResolvedValue(undefined);
+    act(() => {
+      useStore.setState({
+        pauseSwarm,
+        abortSwarmMember,
+        unpauseSwarmMember,
+        removeSwarmMember,
+        loadMoreSwarmPosts,
+      });
+    });
+
+    // Active swarm shows Pause
+    const pauseBtn = [...container.querySelectorAll("button")].find((b) => b.textContent === "Pause")!;
+    await act(async () => pauseBtn.click());
+    expect(pauseSwarm).toHaveBeenCalledWith("tab-coord");
+
+    // Copy post & Copy board
+    const copyPostBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Copy post #1"]')!;
+    act(() => copyPostBtn.click());
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("#1 @user -> @coordinator"));
+    const copyBoardBtn = [...container.querySelectorAll("button")].find((b) => b.textContent === "Copy board")!;
+    act(() => copyBoardBtn.click());
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("#3 @parser"));
+
+    // Follow turns off when scrolling > 48px from bottom
+    const scroller = container.querySelector<HTMLDivElement>("[data-swarm-board-scroller]")!;
+    Object.defineProperty(scroller, "scrollHeight", { value: 600, configurable: true });
+    Object.defineProperty(scroller, "clientHeight", { value: 200, configurable: true });
+    scroller.scrollTop = 100;
+    act(() => {
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    const followBtn = [...container.querySelectorAll("button")].find((b) => b.textContent === "Follow")!;
+    expect(followBtn.getAttribute("aria-pressed")).toBe("false");
+
+    // Switch to Members tab: Abort active @parser, Unpause paused @verifier, Retire worktree @parser
+    const membersTab = [...container.querySelectorAll('[role="tab"]')].find((b) =>
+      b.textContent?.startsWith("Members"),
+    ) as HTMLButtonElement;
+    act(() => membersTab.click());
+
+    const parserRow = container.querySelector('[data-swarm-member-handle="parser"]')!;
+    const abortBtn = [...parserRow.querySelectorAll("button")].find((b) => b.textContent === "Abort")!;
+    await act(async () => abortBtn.click());
+    expect(abortSwarmMember).toHaveBeenCalledWith("tab-coord", "m-parser");
+
+    const verifierRow = container.querySelector('[data-swarm-member-handle="verifier"]')!;
+    expect(verifierRow.textContent).toContain("resets in");
+    const unpauseBtn = [...verifierRow.querySelectorAll("button")].find((b) => b.textContent === "Unpause")!;
+    await act(async () => unpauseBtn.click());
+    expect(unpauseSwarmMember).toHaveBeenCalledWith("tab-coord", "m-verifier");
+
+    // Paused on spend cap -> Raise & resume
+    const pausedSpend = makeDetail();
+    pausedSpend.meta.status = "paused";
+    pausedSpend.meta.pauseReason = "swarm spend cap reached ($5.10 / $5.00)";
+    pausedSpend.meta.totalSpendUsd = 5.1;
+    pausedSpend.summary.status = "paused";
+    pausedSpend.summary.totalSpendUsd = 5.1;
+    const spendRun = seedSwarmStore("tab-coord", { detail: pausedSpend });
+    const capInput = spendRun.container.querySelector<HTMLInputElement>('input[aria-label="New spend cap (USD)"]')!;
+    const raiseBtn = [...spendRun.container.querySelectorAll("button")].find(
+      (b) => b.textContent === "Raise & resume",
+    ) as HTMLButtonElement;
+    expect(raiseBtn.disabled).toBe(false);
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    act(() => {
+      setter.call(capInput, "4.0");
+      capInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(raiseBtn.disabled).toBe(true);
+    act(() => {
+      setter.call(capInput, "12.5");
+      capInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => raiseBtn.click());
+    expect(spendRun.resumeSwarm).toHaveBeenCalledWith("tab-coord", { spendCapUsd: 12.5 });
   });
 });
