@@ -1092,7 +1092,7 @@ describe("remote swarm projection and event relay", () => {
     host.swarms = [sampleSwarm];
 
     await h.manager.refresh(instance.id);
-    const [updated] = await h.until((s) => s[0]!.swarmEnabled === true && s[0]!.swarms.length === 1);
+    const [updated] = await h.until((s) => s[0]!.swarmEnabled === true && (s[0]!.swarms?.length ?? 0) === 1);
     expect(updated!.swarmEnabled).toBe(true);
     expect(updated!.swarmModels).toMatchObject({
       coordinator: "openai/gpt-5",
