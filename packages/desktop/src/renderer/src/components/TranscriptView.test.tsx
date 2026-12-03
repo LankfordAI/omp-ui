@@ -2200,6 +2200,8 @@ describe("bounded tail window (issue #867)", () => {
   });
   afterEach(() => {
     HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    applyTranscriptStyle("detailed");
+    useStore.setState({ state: backendState(), rpc: {} });
   });
 
   function rows(n: number): RenderItem[] {
@@ -2228,12 +2230,10 @@ describe("bounded tail window (issue #867)", () => {
     return [...el.querySelectorAll("[data-item-id]")].map((n) => n.getAttribute("data-item-id")!);
   }
 
-  function earlierButton(el: HTMLDivElement): HTMLButtonElement {
-    const button = [...el.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("earlier"),
+  function hasEarlierButton(el: HTMLDivElement): boolean {
+    return [...el.querySelectorAll("button")].some((b) =>
+      b.textContent?.toLowerCase().includes("earlier"),
     );
-    if (!button) throw new Error("show-earlier button not found");
-    return button;
   }
 
   function jumpButton(el: HTMLDivElement): HTMLButtonElement {
@@ -2259,26 +2259,26 @@ describe("bounded tail window (issue #867)", () => {
     expect(ids).toHaveLength(150);
     expect(ids[0]).toBe("a260");
     expect(ids[149]).toBe("a409");
-    // Following never left, so no "jump to latest".
+    // Following never left, so no "jump to latest" and never a show-earlier pill.
     expect(el.textContent).not.toContain("Jump to latest");
+    expect(hasEarlierButton(el)).toBe(false);
     act(() => root.unmount());
   });
 
-  it("the show-earlier button pages 150 rows in and holds the viewport", () => {
+  it("never renders a show-earlier pill and holds the viewport when paging older rows", () => {
     const { el, root, scroller } = renderWindow(rows(400));
     // Mid-scroll up: reading mode, window frozen at a250.
     scrollTo(scroller, 7000);
     expect(wrapperIds(el)).toHaveLength(150);
-    expect(earlierButton(el).textContent).toContain("Show 250 earlier");
-    // Distance from the bottom before the click: 15000 - 7000.
-    act(() => {
-      earlierButton(el).dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
+    expect(hasEarlierButton(el)).toBe(false);
+    // Scroll within the top trigger: distance from bottom is 15000 - 100 = 14900.
+    scrollTo(scroller, 100);
     const ids = wrapperIds(el);
     expect(ids).toHaveLength(300);
     expect(ids[0]).toBe("a100");
+    expect(hasEarlierButton(el)).toBe(false);
     // The rows added above pushed content down; the captured distance holds.
-    expect(scroller.scrollTop).toBe(30000 - 8000);
+    expect(scroller.scrollTop).toBe(30000 - 14900);
     expect(el.textContent).toContain("Jump to latest");
     act(() => root.unmount());
   });
@@ -2349,9 +2349,7 @@ describe("bounded tail window (issue #867)", () => {
   it("a wholesale shorter list while reading clamps the frozen start to the new tail", () => {
     const { el, root, scroller } = renderWindow(rows(400));
     scrollTo(scroller, 7000);
-    act(() => {
-      earlierButton(el).dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
+    scrollTo(scroller, 100);
     expect(wrapperIds(el)[0]).toBe("a100");
 
     // Reload after a rewind: 200 items, frozen at 100 → clamps to 50.
@@ -2362,6 +2360,179 @@ describe("bounded tail window (issue #867)", () => {
     expect(ids).toHaveLength(150);
     expect(ids[0]).toBe("a50");
     expect(ids[149]).toBe("a199");
+    act(() => root.unmount());
+  });
+
+  function cleanCollapsedItems(): RenderItem[] {
+    const list: RenderItem[] = [];
+    for (let i = 0; i < 12; i += 1) {
+      list.push({ kind: "user", id: `u${i}`, text: `Prompt ${i}`, timestamp: 1_000 + i * 100 });
+      list.push(assistant(`ans${i}`, `Reply ${i}`));
+    }
+    list.push({ kind: "user", id: "u-active", text: "Current active prompt", timestamp: 5_000 });
+    for (let i = 0; i < 160; i += 1) {
+      list.push(tool(`t${i}`, "read", { path: `src/f${i}.ts` }, { timestamp: 5_100 + i }));
+    }
+    return list;
+  }
+
+  it("auto-fills headroom in Clean mode when a collapsed turn starves the viewport, staying in follow mode", () => {
+    applyTranscriptStyle("clean");
+    useStore.setState({
+      state: backendState({ transcriptStyle: "clean" }),
+      rpc: { "tab-clean-fill": rpcTabState({ status: "running", busy: true }) },
+    });
+    const items = cleanCollapsedItems();
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    act(() => {
+      root.render(<TranscriptView items={items} tabId="tab-clean-fill" />);
+    });
+    const scroller = scrollEl(el);
+    // Each clean exchange renders ~100px; the collapsed 160-step active turn alone is 100px.
+    Object.defineProperty(scroller, "scrollHeight", {
+      configurable: true,
+      get: () => scroller.querySelectorAll("[data-clean-exchange]").length * 100,
+    });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 500 });
+
+    // Tab becomes visible: ResizeObserver triggers headroom backfill.
+    act(() => {
+      resizeCallback?.(
+        [{ target: scroller, contentRect: { width: 800, height: 500 } } as unknown as ResizeObserverEntry],
+        {} as ResizeObserver,
+      );
+    });
+
+    expect(hasEarlierButton(el)).toBe(false);
+    expect(el.textContent).toContain("Current active prompt");
+    expect(el.textContent).toContain("Prompt 0");
+    expect(el.textContent).not.toContain("Jump to latest");
+    expect(scroller.scrollTop).toBe(scroller.scrollHeight);
+    act(() => root.unmount());
+  });
+
+  it("does not auto-fill hidden tabs with clientHeight 0", () => {
+    applyTranscriptStyle("clean");
+    useStore.setState({
+      state: backendState({ transcriptStyle: "clean" }),
+      rpc: { "tab-hidden": rpcTabState({ status: "running", busy: true }) },
+    });
+    const items = cleanCollapsedItems();
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    act(() => {
+      root.render(<TranscriptView items={items} tabId="tab-hidden" />);
+    });
+    const scroller = scrollEl(el);
+    Object.defineProperty(scroller, "scrollHeight", {
+      configurable: true,
+      get: () => scroller.querySelectorAll("[data-clean-exchange]").length * 100,
+    });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 0 });
+
+    act(() => {
+      resizeCallback?.(
+        [{ target: scroller, contentRect: { width: 0, height: 0 } } as unknown as ResizeObserverEntry],
+        {} as ResizeObserver,
+      );
+    });
+
+    // Only the collapsed tail exchange is mounted (150 raw tool rows -> no earlier prompts).
+    expect(el.textContent).not.toContain("Current active prompt");
+    expect(el.textContent).not.toContain("Prompt 0");
+    expect(hasEarlierButton(el)).toBe(false);
+    act(() => root.unmount());
+  });
+
+  it("continues multi-step reading backfill across collapsed regions while holding anchor distance", () => {
+    const items = rows(600);
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    act(() => {
+      root.render(<TranscriptView items={items} />);
+    });
+    const scroller = scrollEl(el);
+    // Rows a300..a449 are "collapsed" (1px each); rows below a300 and above a450 are 100px each.
+    Object.defineProperty(scroller, "scrollHeight", {
+      configurable: true,
+      get: () => {
+        let total = 0;
+        for (const node of scroller.querySelectorAll("[data-item-id]")) {
+          const idx = Number(node.getAttribute("data-item-id")!.slice(1));
+          total += idx >= 300 && idx < 450 ? 1 : 100;
+        }
+        return total;
+      },
+    });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 500 });
+
+    // Start reading near bottom, then scroll near top (distance from bottom = 15000 - 100 = 14900).
+    scrollTo(scroller, 7000);
+    scrollTo(scroller, 100);
+
+    // First step adds a300..a449 (+150px, scrollTop=250 <= 600), so continuation loads another step (a150..a299, +15000px).
+    const ids = wrapperIds(el);
+    expect(ids[0]).toBe("a150");
+    expect(ids).toHaveLength(450);
+    expect(scroller.scrollHeight - scroller.scrollTop).toBe(14900);
+    act(() => root.unmount());
+  });
+
+  it("rescues top-edge upward wheel and PageUp input when start > 0", () => {
+    const { el, root, scroller } = renderWindow(rows(400));
+    // Force reading at scrollTop === 0 without having triggered scroll paging yet.
+    scroller.scrollTop = 0;
+    act(() => {
+      scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }));
+    });
+    expect(wrapperIds(el)[0]).toBe("a100");
+
+    // Move to top again and trigger PageUp rescue for the remaining 100 items.
+    scroller.scrollTop = 0;
+    act(() => {
+      scroller.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", bubbles: true }));
+    });
+    expect(wrapperIds(el)[0]).toBe("a0");
+    act(() => root.unmount());
+  });
+
+  it("keeps an auto-filled Clean follow window intact on subsequent bottom scroll events", () => {
+    applyTranscriptStyle("clean");
+    useStore.setState({
+      state: backendState({ transcriptStyle: "clean" }),
+      rpc: { "tab-clean-stable": rpcTabState({ status: "running", busy: true }) },
+    });
+    const items = cleanCollapsedItems();
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    act(() => {
+      root.render(<TranscriptView items={items} tabId="tab-clean-stable" />);
+    });
+    const scroller = scrollEl(el);
+    Object.defineProperty(scroller, "scrollHeight", {
+      configurable: true,
+      get: () => scroller.querySelectorAll("[data-clean-exchange]").length * 100,
+    });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 500 });
+
+    act(() => {
+      resizeCallback?.(
+        [{ target: scroller, contentRect: { width: 800, height: 500 } } as unknown as ResizeObserverEntry],
+        {} as ResizeObserver,
+      );
+    });
+    expect(el.textContent).toContain("Prompt 0");
+
+    // A scroll event at the exact bottom while already following must not collapse the widened window.
+    scrollTo(scroller, scroller.scrollHeight - scroller.clientHeight);
+    expect(el.textContent).toContain("Prompt 0");
+    expect(el.textContent).toContain("Current active prompt");
+    expect(el.textContent).not.toContain("Jump to latest");
     act(() => root.unmount());
   });
 });

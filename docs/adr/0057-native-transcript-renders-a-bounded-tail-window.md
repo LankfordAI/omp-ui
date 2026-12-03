@@ -38,11 +38,16 @@ piece of state, `frozenStart: number | null`, through the pure module
   wholesale shorter list (reload after rewind, reboot) clamps to the new tail.
 - Leaving follow freezes the current start; returning to follow (bottom
   reached, or "jump to latest") clears it and trims back to 150.
-- "Load older" (`TRANSCRIPT_WINDOW_STEP = 150`) moves the frozen start back
-  one step — triggered by scrolling within `LOAD_OLDER_TRIGGER_PX = 600` of
-  the top while reading, or by a "show N earlier" button at the head of the
-  column. A layout effect restores the captured distance from the bottom, so
-  the viewport does not jump.
+- "Load older" (`TRANSCRIPT_WINDOW_STEP = 150`, escalating up to `2400` during
+  multi-step collapsed backfills) moves the window back seamlessly — triggered
+  by scrolling within `max(LOAD_OLDER_TRIGGER_PX, clientHeight)` of the top
+  while reading, by automatic headroom backfill after commit or resize whenever
+  collapsed content leaves `scrollHeight < clientHeight + buffer` (in follow or
+  reading mode, skipped while hidden with `clientHeight <= 0`), or by upward
+  `wheel` and keyboard (`PageUp`, `Home`, `ArrowUp`) input near the top edge. A
+  layout effect restores the captured distance from the bottom while reading,
+  or clamps synchronously to the bottom during follow-mode backfill, so the
+  viewport never jumps.
 - Reveal (find jump, Vault notes jump) widens the window to
   `max(0, index − TRANSCRIPT_REVEAL_CONTEXT)` when the target sits above it,
   then centres the row.
