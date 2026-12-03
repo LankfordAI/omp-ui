@@ -12138,6 +12138,7 @@ describe("swarm graduation session-manager hardening (M6.1)", { timeout: 30_000 
       mode: "rpc-ui",
       projectCwd: project,
       worktree: null,
+      advisor: false,
       cols: 120,
       rows: 36,
     });
@@ -12197,6 +12198,7 @@ describe("swarm graduation session-manager hardening (M6.1)", { timeout: 30_000 
       mode: "rpc-ui",
       projectCwd: project,
       worktree: null,
+      advisor: false,
       cols: 120,
       rows: 36,
     });
@@ -12240,13 +12242,15 @@ describe("swarm graduation session-manager hardening (M6.1)", { timeout: 30_000 
     });
     const project = await gitProject(base);
     registry.addProject(project);
-    registry.addSession({
-      tabId: "tab-worker-fence",
-      projectCwd: project,
-      lineageDir: "lin-fence",
-      mode: "rpc-ui",
-      worktree: null,
-    });
+    registry.addSession(
+      ownedSessionRecord({
+        tabId: "tab-worker-fence",
+        projectCwd: project,
+        lineageDir: "lin-fence",
+        mode: "rpc-ui",
+        worktree: null,
+      }),
+    );
 
     await expect(manager.settleSession("tab-worker-fence")).rejects.toThrow(
       /Retire @worker-a or stop the swarm/i,
@@ -12270,6 +12274,7 @@ describe("swarm graduation session-manager hardening (M6.1)", { timeout: 30_000 
       mode: "rpc-ui",
       projectCwd: project,
       worktree: null,
+      advisor: false,
       cols: 120,
       rows: 36,
     });

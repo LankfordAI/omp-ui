@@ -191,6 +191,7 @@ async function createLiveHarness(opts?: {
     getSessionsRoot: () => sessionsRoot,
     getArchiveRoot: () => archiveRoot,
     getChatsRoot: () => chatsRoot,
+    devicePane: { encodeJpeg: () => Buffer.alloc(0), agentDeviceBin: () => "", stateDir: () => path.join(base, "device") },
     getWorktreesRoot: () => path.join(base, "worktrees"),
     send: (channel, ...args) => {
       if (channel === CH.onRpcFrame) {
@@ -274,7 +275,6 @@ async function spawnCoordinator(h: LiveHarness): Promise<string> {
     mode: "rpc-ui",
     worktree: null,
     projectCwd: h.project,
-    model: "swarmprobe/inert",
     planMode: false,
     advisor: false,
     cols: 120,
