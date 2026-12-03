@@ -256,6 +256,7 @@ export interface HostBridgeDeps {
     tabId: string,
     sessionId: string | null,
     call: HostToolCall,
+    control: HostCallControl,
   ) => Promise<{ ok: true; text: string } | { ok: false; error: string }>;
   /** Card-gated ephemeral session secrets (ADR-0105); absent means secret tools answer as unavailable. */
   secrets?: SecretBridgeDeps;
@@ -998,7 +999,7 @@ export class HostBridge {
       }
       let frame: RpcFrame;
       try {
-        const outcome = await swarm(tabId, this.deps.capabilitySessionId(tabId), call);
+        const outcome = await swarm(tabId, this.deps.capabilitySessionId(tabId), call, this.callControl(call.id, send));
         frame = outcome.ok
           ? hostToolTextResult(call.id, outcome.text)
           : hostToolErrorResult(call.id, outcome.error);

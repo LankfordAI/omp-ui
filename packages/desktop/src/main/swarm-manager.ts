@@ -70,6 +70,7 @@ import {
 } from "@omp-ui/core";
 import type { SwarmNotificationPayload } from "./desktop-notifier";
 import type { FrameObserver } from "./frame-observer";
+import type { HostCallControl } from "./host-bridge";
 
 const RESUME_RETRY_BACKOFF_MS = [2_000, 5_000, 15_000] as const;
 
@@ -108,6 +109,7 @@ export interface SwarmManagerDeps {
   registryFile: string;
   isEnabled: () => boolean;
   getRoleModels?: (projectCwd: string) => Record<SwarmRole, ResolvedSwarmRoleModel | null>;
+  getDefaultSpendCapUsd?: () => number | null;
   getFavorites?: () => readonly string[];
   getModelCatalog?: () => Promise<ModelCatalogSnapshot>;
   isProviderReachable?: (provider: string) => Promise<boolean>;
@@ -131,6 +133,7 @@ export interface SwarmManagerDeps {
     request: NewRpcSpawnRequest;
     initialCommands?: RpcFrame[];
     buildInitialCommands?: (worktree: SessionWorktree | null) => RpcFrame[];
+    onSpawnRegistered?: (tabId: string, record: OwnedSessionRecord) => void;
     model: string | null;
     thinkingLevel: string | null;
     approvalMode: ApprovalMode | null;
@@ -139,6 +142,7 @@ export interface SwarmManagerDeps {
   parkWorker: (tabId: string) => Promise<boolean>;
   settleMember: (tabId: string) => Promise<boolean>;
   abortMember: (tabId: string) => void;
+  cancelPendingHumanGates?: (tabId: string) => void;
   setSessionModel: (
     tabId: string,
     model: string,
@@ -180,6 +184,8 @@ interface PendingWakeBatch {
 interface MemberRuntime {
   limits: LimitsView | null;
   failedOnLimit: boolean;
+  lastErrorMessage: string | null;
+  stallAborted: boolean;
   spendUsd: number;
   warmParkTimer: ReturnType<typeof setTimeout> | null;
   pendingWake: PendingWakeBatch | null;
@@ -196,10 +202,12 @@ interface SwarmRuntime {
   initialTitle: string;
   activityGen: number;
   quiescenceTimer: ReturnType<typeof setTimeout> | null;
+  spendFlushTimer: ReturnType<typeof setTimeout> | null;
   postIds: Set<string>;
   opChain: Promise<unknown>;
   statusWaiters: Set<() => void>;
-  activity: SwarmActivityEntry[];
+  posts: SwarmPost[] | null;
+  activity: SwarmActivityEntry[] | null;
 }
 
 export class SwarmManager implements FrameObserver {
@@ -240,26 +248,45 @@ export class SwarmManager implements FrameObserver {
     });
     for (const meta of loaded) {
       const swarmId = meta.swarmId;
-      // On fresh boot, any previously "booting" or "active" members start as "waiting" until live frames arrive.
+      const isClosed = meta.status === "closed";
+      let hadInFlight = false;
       let changed = false;
       for (const m of meta.members) {
         if ((m.state === "booting" || m.state === "active") && !this.deps.isLive(m.tabId)) {
           m.state = "waiting";
+          hadInFlight = true;
+          changed = true;
+        }
+      }
+      const posts = isClosed ? null : this.store.readPosts(swarmId);
+      const activity = isClosed ? null : this.store.readActivity(swarmId);
+      let hasUndeliveredMentions = false;
+      if (meta.status === "active" && posts !== null) {
+        for (const m of meta.members) {
+          if (m.state === "retired" || m.state === "paused") continue;
+          if (posts.some((p) => p.seq > m.deliveredSeq && p.resolvedMemberIds.includes(m.memberId))) {
+            hasUndeliveredMentions = true;
+            break;
+          }
+        }
+        if (hadInFlight || hasUndeliveredMentions) {
+          meta.status = "paused";
+          meta.pauseReason = "App restarted while swarm was active — click Resume to continue.";
           changed = true;
         }
       }
       if (changed) this.store.writeMeta(meta);
-      const posts = this.store.readPosts(swarmId);
-      const activity = this.store.readActivity(swarmId);
-      const firstPost = posts.find((p) => p.seq === 1);
+      const firstPost = posts?.find((p) => p.seq === 1);
       const runtime: SwarmRuntime = {
         meta,
         initialTitle: firstPost ? deriveSwarmTitle(firstPost.body) : meta.title,
         activityGen: 0,
         quiescenceTimer: null,
-        postIds: new Set(posts.map((p) => p.postId)),
+        spendFlushTimer: null,
+        postIds: new Set(posts ? posts.map((p) => p.postId) : []),
         opChain: Promise.resolve(),
         statusWaiters: new Set(),
+        posts,
         activity,
       };
       this.swarms.set(swarmId, runtime);
@@ -270,14 +297,19 @@ export class SwarmManager implements FrameObserver {
           this.getMemberRuntime(m.memberId).spendUsd = m.spendUsd;
         }
       }
-      for (const entry of activity) {
-        if (memberIds.has(entry.memberId)) {
-          this.getMemberRuntime(entry.memberId).lastActivity = entry;
+      if (activity !== null) {
+        for (const entry of activity) {
+          if (memberIds.has(entry.memberId)) {
+            this.getMemberRuntime(entry.memberId).lastActivity = entry;
+          }
         }
       }
-      if (meta.status !== "closed") {
+      if (!isClosed) {
         for (const m of meta.members) {
           this.syncMemberActivity(runtime, m, false);
+        }
+        if (meta.status === "active") {
+          this.maybeArmQuiescence(runtime);
         }
       }
     }
@@ -286,6 +318,7 @@ export class SwarmManager implements FrameObserver {
   dispose(): void {
     this.disposed = true;
     for (const runtime of this.swarms.values()) {
+      this.flushPendingSpend(runtime);
       if (runtime.quiescenceTimer !== null) {
         clearTimeout(runtime.quiescenceTimer);
         runtime.quiescenceTimer = null;
@@ -309,7 +342,7 @@ export class SwarmManager implements FrameObserver {
         if (rt) this.clearMemberTimers(rt);
       }
       if (runtime.meta.status === "active") {
-        this.tripSwarmPause(runtime, "Experimental /swarm orchestration was disabled in Settings.");
+        this.tripSwarmPause(runtime, "/swarm orchestration was disabled in Settings.");
       } else {
         this.cancelQuiescenceTimer(runtime);
       }
@@ -322,6 +355,8 @@ export class SwarmManager implements FrameObserver {
       rt = {
         limits: null,
         failedOnLimit: false,
+        lastErrorMessage: null,
+        stallAborted: false,
         spendUsd: 0,
         warmParkTimer: null,
         pendingWake: null,
@@ -334,6 +369,30 @@ export class SwarmManager implements FrameObserver {
       this.memberRuntime.set(memberId, rt);
     }
     return rt;
+  }
+
+  private ensurePostsLoaded(runtime: SwarmRuntime): SwarmPost[] {
+    if (runtime.posts === null) {
+      const posts = this.store.readPosts(runtime.meta.swarmId);
+      runtime.posts = posts;
+      for (const p of posts) runtime.postIds.add(p.postId);
+    }
+    return runtime.posts;
+  }
+
+  private ensureActivityLoaded(runtime: SwarmRuntime): SwarmActivityEntry[] {
+    if (runtime.activity === null) {
+      runtime.activity = this.store.readActivity(runtime.meta.swarmId);
+    }
+    return runtime.activity;
+  }
+
+  private flushPendingSpend(runtime: SwarmRuntime): void {
+    if (runtime.spendFlushTimer !== null) {
+      clearTimeout(runtime.spendFlushTimer);
+      runtime.spendFlushTimer = null;
+      this.store.writeMeta(runtime.meta);
+    }
   }
 
   private clearMemberTimers(rt: MemberRuntime): void {
@@ -401,7 +460,13 @@ export class SwarmManager implements FrameObserver {
   }
 
   private buildSummary(meta: SwarmMeta): SwarmSummary {
-    return deriveSwarmSummary(meta, this.pendingApprovalsFor(meta));
+    let unlandedWorktreeCount = 0;
+    for (const m of meta.members) {
+      if (m.role !== "coordinator" && m.workspace === "worktree" && this.deps.getSession(m.tabId)?.worktree != null) {
+        unlandedWorktreeCount++;
+      }
+    }
+    return deriveSwarmSummary(meta, this.pendingApprovalsFor(meta), unlandedWorktreeCount);
   }
 
   private buildDetail(meta: SwarmMeta): SwarmDetail {
@@ -433,8 +498,10 @@ export class SwarmManager implements FrameObserver {
     rawLabel: string,
     emit = true,
   ): void {
+    const activity = this.ensureActivityLoaded(runtime);
+    if (activity.length >= this.limits.maxActivityEntries + 500) return;
     const label = normalizeSwarmActivityLabel(rawLabel);
-    const seq = (runtime.activity.at(-1)?.seq ?? 0) + 1;
+    const seq = (activity.at(-1)?.seq ?? 0) + 1;
     const entry: SwarmActivityEntry = {
       seq,
       memberId: member.memberId,
@@ -444,7 +511,7 @@ export class SwarmManager implements FrameObserver {
       label,
     };
     this.store.appendActivity(runtime.meta.swarmId, entry);
-    runtime.activity.push(entry);
+    activity.push(entry);
     this.getMemberRuntime(member.memberId).lastActivity = entry;
     if (emit) {
       this.deps.emitEvent({
@@ -483,7 +550,7 @@ export class SwarmManager implements FrameObserver {
       this.cancelPendingActivityLabel(rt);
       return;
     }
-    if (runtime.activity.length >= this.limits.maxActivityEntries) return;
+    if (this.ensureActivityLoaded(runtime).length >= this.limits.maxActivityEntries) return;
     const gap = this.now() - rt.lastLabelAtMs;
     if (rt.lastLabelAtMs === 0 || gap >= this.limits.activityThrottleMs) {
       this.cancelPendingActivityLabel(rt);
@@ -508,7 +575,7 @@ export class SwarmManager implements FrameObserver {
         }
         this.syncMemberActivity(runtime, member);
         if (rt.lastActivity?.awaitingHuman || rt.lastActivity?.label === pending) return;
-        if (runtime.activity.length >= this.limits.maxActivityEntries) return;
+        if (this.ensureActivityLoaded(runtime).length >= this.limits.maxActivityEntries) return;
         this.appendActivity(runtime, member, pending);
         rt.lastLabelAtMs = this.now();
       }, delay);
@@ -517,6 +584,10 @@ export class SwarmManager implements FrameObserver {
   }
 
   private persistAndEmitMeta(runtime: SwarmRuntime, tabId?: string): void {
+    if (runtime.spendFlushTimer !== null) {
+      clearTimeout(runtime.spendFlushTimer);
+      runtime.spendFlushTimer = null;
+    }
     runtime.meta.revision++;
     this.store.writeMeta(runtime.meta);
     const detail = this.buildDetail(runtime.meta);
@@ -558,13 +629,24 @@ export class SwarmManager implements FrameObserver {
   listPostsByTab(tabId: string, afterSeq: number, limit: number): SwarmPostsPage {
     const ref = this.tabToSwarm.get(tabId);
     if (!ref) return { posts: [], hasMore: false, headSeq: 0 };
+    const runtime = this.swarms.get(ref.swarmId);
+    if (!runtime) return { posts: [], hasMore: false, headSeq: 0 };
+    const all = this.ensurePostsLoaded(runtime);
+    const headSeq = all.length > 0 ? all[all.length - 1]!.seq : 0;
+    const capped = Math.max(1, Math.min(200, Math.floor(Number.isFinite(limit) ? limit : 50)));
     if (afterSeq < 0) {
-      return this.store.readPostsPage(ref.swarmId, { beforeSeq: -afterSeq, limit });
+      const beforeSeq = -afterSeq;
+      const older = all.filter((p) => p.seq < beforeSeq);
+      const hasMore = older.length > capped;
+      return { posts: hasMore ? older.slice(older.length - capped) : older, hasMore, headSeq };
     }
     if (afterSeq > 0) {
-      return this.store.readPostsPage(ref.swarmId, { afterSeq, limit });
+      const newer = all.filter((p) => p.seq > afterSeq);
+      const hasMore = newer.length > capped;
+      return { posts: hasMore ? newer.slice(0, capped) : newer, hasMore, headSeq };
     }
-    return this.store.readPostsPage(ref.swarmId, { limit });
+    const hasMore = all.length > capped;
+    return { posts: hasMore ? all.slice(all.length - capped) : all, hasMore, headSeq };
   }
 
   listActivityByTab(
@@ -578,7 +660,18 @@ export class SwarmManager implements FrameObserver {
     const runtime = this.swarms.get(ref.swarmId);
     if (!runtime) return [];
     const capped = Math.max(1, Math.min(500, Math.floor(Number.isFinite(limit) ? limit : 500)));
-    return runtime.activity.filter((e) => e.seq > afterSeq).slice(0, capped);
+    return this.ensureActivityLoaded(runtime).filter((e) => e.seq > afterSeq).slice(0, capped);
+  }
+
+  /** Returns active member identity when `tabId` is a non-retired member of a non-closed swarm. */
+  isActiveMember(tabId: string): { role: SwarmRole; handle: string } | null {
+    const ref = this.tabToSwarm.get(tabId);
+    if (!ref) return null;
+    const runtime = this.swarms.get(ref.swarmId);
+    if (!runtime || runtime.meta.status === "closed") return null;
+    const member = runtime.meta.members.find((m) => m.memberId === ref.memberId);
+    if (!member || member.state === "retired") return null;
+    return { role: member.role, handle: member.handle };
   }
 
   /** True when `tabId` is a non-retired member of a non-closed swarm (blocks settle-hibernation). */
@@ -670,7 +763,7 @@ export class SwarmManager implements FrameObserver {
   } {
     if (!this.deps.isEnabled()) {
       throw new Error(
-        "Experimental /swarm orchestration is disabled. Enable it in Settings → Experimental.",
+        "/swarm orchestration is disabled. Enable it in Settings → Swarm.",
       );
     }
     const record = this.deps.getSession(tabId);
@@ -779,7 +872,8 @@ export class SwarmManager implements FrameObserver {
       wakeCount: 0,
       lastActivityMs: now,
       retiredAtMs: null,
-      ...(initialCoordSpend > 0 ? { spendUsd: initialCoordSpend } : {}),
+      ...(initialCoordSpend > 0 ? { baselineSpendUsd: initialCoordSpend } : {}),
+      spendUsd: 0,
     };
 
     const meta: SwarmMeta = {
@@ -795,8 +889,8 @@ export class SwarmManager implements FrameObserver {
       revision: 1,
       postCount: 1,
       totalWakes: 0,
-      totalSpendUsd: initialCoordSpend,
-      spendCapUsd: opts.spendCapUsd ?? null,
+      totalSpendUsd: 0,
+      spendCapUsd: opts.spendCapUsd !== undefined ? opts.spendCapUsd : (this.deps.getDefaultSpendCapUsd?.() ?? null),
       approvalMode: opts.approvalMode !== undefined ? opts.approvalMode : record.approvalMode,
       lastQuiescencePostSeq: 0,
       members: [coordinator],
@@ -822,9 +916,11 @@ export class SwarmManager implements FrameObserver {
       initialTitle: title,
       activityGen: 1,
       quiescenceTimer: null,
+      spendFlushTimer: null,
       postIds: new Set([initialPost.postId]),
       opChain: Promise.resolve(),
       statusWaiters: new Set(),
+      posts: [initialPost],
       activity: [],
     };
 
@@ -833,9 +929,6 @@ export class SwarmManager implements FrameObserver {
     this.store.appendPost(swarmId, initialPost);
     this.swarms.set(swarmId, runtime);
     this.tabToSwarm.set(tabId, { swarmId, memberId: coordinatorMemberId });
-    if (initialCoordSpend > 0) {
-      this.getMemberRuntime(coordinatorMemberId).spendUsd = initialCoordSpend;
-    }
     this.deps.updateSession(tabId, {
       swarm: {
         swarmId,
@@ -944,9 +1037,10 @@ export class SwarmManager implements FrameObserver {
     tabId: string,
     sessionId: string | null,
     call: HostToolCall,
+    control?: HostCallControl,
   ): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
     if (!this.deps.isEnabled()) {
-      return { ok: false, error: "Experimental /swarm orchestration is currently disabled." };
+      return { ok: false, error: "/swarm orchestration is currently disabled." };
     }
     const ref = this.tabToSwarm.get(tabId);
     if (!ref) {
@@ -987,7 +1081,7 @@ export class SwarmManager implements FrameObserver {
       if (member.role !== "coordinator") {
         return { ok: false, error: "Only @coordinator may invoke omp-ui_swarm." };
       }
-      return this.handleCoordinatorTool(runtime, member, call.args);
+      return this.handleCoordinatorTool(runtime, member, call.args, control);
     }
     return { ok: false, error: `Unknown swarm tool: ${call.toolName}` };
   }
@@ -1009,7 +1103,22 @@ export class SwarmManager implements FrameObserver {
         ? Math.max(1, Math.min(this.limits.maxReadLimit, args.limit))
         : this.limits.defaultReadLimit;
 
-    const page = this.store.readPostsPage(runtime.meta.swarmId, { sinceSeq, from, to, limit });
+    const allPosts = this.ensurePostsLoaded(runtime);
+    const headSeq = allPosts.length > 0 ? allPosts[allPosts.length - 1]!.seq : 0;
+    const fromNorm = from ? normalizeSwarmHandle(from) : null;
+    const toNorm = to ? normalizeSwarmTarget(to) : null;
+    const filtered = allPosts.filter((p) => {
+      if (sinceSeq !== undefined && p.seq <= sinceSeq) return false;
+      if (fromNorm && p.fromHandle !== fromNorm) return false;
+      if (toNorm && !p.to.includes(toNorm)) return false;
+      return true;
+    });
+    const hasMore = filtered.length > limit;
+    const page = {
+      posts: hasMore ? filtered.slice(0, limit) : filtered,
+      hasMore,
+      headSeq,
+    };
     const highest = page.posts.length > 0 ? page.posts[page.posts.length - 1].seq : member.lastReadSeq;
     if (highest > member.lastReadSeq) {
       member.lastReadSeq = highest;
@@ -1066,7 +1175,7 @@ export class SwarmManager implements FrameObserver {
 
     // Idempotency check
     if (runtime.postIds.has(postId)) {
-      const existing = this.store.readPosts(runtime.meta.swarmId).find((p) => p.postId === postId);
+      const existing = this.ensurePostsLoaded(runtime).find((p) => p.postId === postId);
       if (existing) {
         return {
           ok: true,
@@ -1105,6 +1214,7 @@ export class SwarmManager implements FrameObserver {
       body: validBody.body,
     });
     member.lastPostSeq = post.seq;
+    if (member.lastReadSeq === post.seq - 1) member.lastReadSeq = post.seq;
     member.lastActivityMs = this.now();
     runtime.activityGen++;
     this.cancelQuiescenceTimer(runtime);
@@ -1124,29 +1234,68 @@ export class SwarmManager implements FrameObserver {
     };
   }
 
+  private hasUnreadExternalPosts(runtime: SwarmRuntime, member: SwarmMember): boolean {
+    return this.ensurePostsLoaded(runtime).some(
+      (p) => p.seq > member.lastReadSeq && p.fromMemberId !== member.memberId,
+    );
+  }
+
+  private countUnreadExternalPosts(runtime: SwarmRuntime, member: SwarmMember): number {
+    let count = 0;
+    for (const p of this.ensurePostsLoaded(runtime)) {
+      if (p.seq > member.lastReadSeq && p.fromMemberId !== member.memberId) count++;
+    }
+    return count;
+  }
+
+  private hasWorkingMember(runtime: SwarmRuntime): boolean {
+    return runtime.meta.members.some((m) => {
+      if (m.role === "coordinator" || m.state === "retired" || m.state === "paused") return false;
+      if (m.state === "active" || m.state === "booting") return true;
+      const rt = this.memberRuntime.get(m.memberId);
+      if (rt?.pendingWake != null || rt?.wakingPromptSent === true) return true;
+      return (
+        this.deps.isLive(m.tabId) &&
+        (this.deps.isTurnRunning(m.tabId) || this.deps.isTurnAwaitingAsyncWork(m.tabId))
+      );
+    });
+  }
+
   private async handleCoordinatorTool(
     runtime: SwarmRuntime,
     coordinator: SwarmMember,
     rawArgs: unknown,
+    control?: HostCallControl,
   ): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
     if (!isObject(rawArgs) || typeof rawArgs.action !== "string") {
       return { ok: false, error: "omp-ui_swarm requires an action." };
     }
+    const runMutating = (
+      fn: () => Promise<{ ok: true; text: string } | { ok: false; error: string }>,
+    ): Promise<{ ok: true; text: string } | { ok: false; error: string }> => {
+      control?.rearmWatchdog(180_000);
+      return this.serializeSwarmOp(runtime, async () => {
+        if (control?.signal.aborted) {
+          return { ok: false, error: "Swarm tool call was cancelled before execution." };
+        }
+        return fn();
+      });
+    };
     switch (rawArgs.action) {
       case "status":
-        return this.coordinatorStatus(runtime, coordinator, rawArgs);
+        return this.coordinatorStatus(runtime, coordinator, rawArgs, control?.signal);
       case "models":
         return this.coordinatorModels(runtime, rawArgs);
       case "title":
-        return this.serializeSwarmOp(runtime, () => this.coordinatorSetTitle(runtime, coordinator, rawArgs));
+        return runMutating(() => this.coordinatorSetTitle(runtime, coordinator, rawArgs));
       case "add_member":
-        return this.serializeSwarmOp(runtime, () => this.coordinatorAddMember(runtime, coordinator, rawArgs));
+        return runMutating(() => this.coordinatorAddMember(runtime, coordinator, rawArgs));
       case "set_model":
-        return this.serializeSwarmOp(runtime, () => this.coordinatorSetModel(runtime, rawArgs));
+        return runMutating(() => this.coordinatorSetModel(runtime, rawArgs));
       case "remove_member":
-        return this.serializeSwarmOp(runtime, () => this.coordinatorRemoveMember(runtime, rawArgs));
+        return runMutating(() => this.coordinatorRemoveMember(runtime, rawArgs));
       case "close":
-        return this.serializeSwarmOp(runtime, () => this.coordinatorClose(runtime, rawArgs));
+        return runMutating(() => this.coordinatorClose(runtime, rawArgs));
       default:
         return { ok: false, error: `Unknown omp-ui_swarm action: ${String(rawArgs.action)}` };
     }
@@ -1156,18 +1305,17 @@ export class SwarmManager implements FrameObserver {
     runtime: SwarmRuntime,
     coordinator: SwarmMember,
     args: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<{ ok: true; text: string }> {
     const rawWait =
       typeof args.waitMs === "number" && Number.isFinite(args.waitMs)
         ? Math.max(0, Math.min(45_000, Math.floor(args.waitMs)))
         : 0;
 
-    if (rawWait > 0 && !this.disposed) {
-      const hasUnread = runtime.meta.postCount > coordinator.lastReadSeq;
+    if (rawWait > 0 && !this.disposed && !signal?.aborted) {
+      const hasUnread = this.hasUnreadExternalPosts(runtime, coordinator);
       const isActive = runtime.meta.status === "active";
-      const hasWorkingMember = runtime.meta.members.some(
-        (m) => m.role !== "coordinator" && (m.state === "active" || m.state === "booting"),
-      );
+      const hasWorkingMember = this.hasWorkingMember(runtime);
       if (!hasUnread && isActive && hasWorkingMember) {
         const { promise, resolve } = Promise.withResolvers<void>();
         let settled = false;
@@ -1176,20 +1324,33 @@ export class SwarmManager implements FrameObserver {
           settled = true;
           clearTimeout(timer);
           runtime.statusWaiters.delete(done);
+          signal?.removeEventListener("abort", done);
           resolve();
         };
         const timer = setTimeout(done, rawWait);
         timer.unref?.();
         runtime.statusWaiters.add(done);
+        signal?.addEventListener("abort", done, { once: true });
         await promise;
       }
     }
 
-    const unread = Math.max(0, runtime.meta.postCount - coordinator.lastReadSeq);
+    const unread = this.countUnreadExternalPosts(runtime, coordinator);
     return {
       ok: true,
       text: `${formatSwarmRosterSummary(runtime.meta)}\nUnread posts for @coordinator: ${unread}`,
     };
+  }
+
+  private nextWorkerBranchName(meta: SwarmMeta, handle: string): string {
+    const base = `swarm/${meta.swarmId.slice(-6)}-${handle}`;
+    const used = new Set(
+      meta.members.map((m) => m.worktreeBranch).filter((b): b is string => b !== null),
+    );
+    if (!used.has(base)) return base;
+    let suffix = 2;
+    while (used.has(`${base}-${suffix}`)) suffix++;
+    return `${base}-${suffix}`;
   }
 
   private async coordinatorAddMember(
@@ -1235,8 +1396,11 @@ export class SwarmManager implements FrameObserver {
     const validBrief = validateSwarmPostBody(args.brief);
     if (!validBrief.ok) return { ok: false, error: `brief: ${validBrief.reason}` };
 
-    const postCap = checkSwarmPostCaps(runtime.meta, validBrief.body);
-    if (!postCap.ok) return { ok: false, error: postCap.reason };
+    const postCap = checkSwarmPostCaps(runtime.meta, validBrief.body, this.limits);
+    if (!postCap.ok) {
+      if (postCap.swarmWide) this.tripSwarmPause(runtime, postCap.reason);
+      return { ok: false, error: postCap.reason };
+    }
 
     const workspace: SwarmWorkspace =
       args.workspace === "worktree" || args.workspace === "shared"
@@ -1304,7 +1468,7 @@ export class SwarmManager implements FrameObserver {
     let branchName: string | null = null;
     if (workspace === "worktree") {
       const head = await this.deps.getHeadRef(baseCwd);
-      branchName = `swarm/${runtime.meta.swarmId.slice(-6)}-${handle}`;
+      branchName = this.nextWorkerBranchName(runtime.meta, handle);
       spawnWorktree = {
         mint: {
           branch: branchName,
@@ -1314,6 +1478,30 @@ export class SwarmManager implements FrameObserver {
       };
     } else if (coordRecord?.worktree != null) {
       spawnWorktree = { reuse: { ...coordRecord.worktree } };
+    }
+
+    // Re-verify state and caps after async model resolution / git checks.
+    if (this.disposed || !this.deps.isEnabled()) {
+      return { ok: false, error: "/swarm orchestration is currently disabled." };
+    }
+    if (runtime.meta.status !== "active") {
+      return { ok: false, error: `Cannot add members while swarm is ${runtime.meta.status}.` };
+    }
+    if (runtime.meta.members.filter((m) => m.state !== "retired").length >= this.limits.maxMembers) {
+      return {
+        ok: false,
+        error: `Swarm member limit reached (${this.limits.maxMembers} active members including coordinator).`,
+      };
+    }
+    const recheckSpend = checkSwarmSpendCap(runtime.meta);
+    if (!recheckSpend.ok) {
+      this.tripSwarmPause(runtime, recheckSpend.reason);
+      return { ok: false, error: recheckSpend.reason };
+    }
+    const recheckPost = checkSwarmPostCaps(runtime.meta, validBrief.body, this.limits);
+    if (!recheckPost.ok) {
+      if (recheckPost.swarmWide) this.tripSwarmPause(runtime, recheckPost.reason);
+      return { ok: false, error: recheckPost.reason };
     }
 
     const now = this.now();
@@ -1363,13 +1551,52 @@ export class SwarmManager implements FrameObserver {
       },
     };
 
+    let registered = false;
+    let briefPost: SwarmPost | null = null;
+    const registerSpawnedMember = (spawnedTabId: string, spawnedRecord: OwnedSessionRecord | undefined): void => {
+      if (registered) return;
+      registered = true;
+      const post = this.appendPost(runtime, {
+        postId: `brief-${runtime.meta.swarmId}-${memberId}`,
+        fromMemberId: coordinator.memberId,
+        fromHandle: coordinator.handle,
+        to: [handle],
+        resolvedMemberIds: [memberId],
+        kind: "brief",
+        body: validBrief.body,
+      });
+      briefPost = post;
+      if (coordinator.lastReadSeq === post.seq - 1) coordinator.lastReadSeq = post.seq;
+
+      newMember.tabId = spawnedTabId;
+      newMember.sessionId = spawnedRecord?.sessionId ?? null;
+      newMember.worktreeBranch =
+        workspace === "worktree" ? (spawnedRecord?.worktree?.branch ?? newMember.worktreeBranch ?? branchName) : null;
+      newMember.worktreePath =
+        workspace === "worktree" ? (spawnedRecord?.worktree?.path ?? newMember.worktreePath ?? null) : null;
+      newMember.model = spawnedRecord?.model ?? resolvedModel;
+      newMember.thinkingLevel = spawnedRecord?.thinkingLevel ?? resolvedThinking;
+      newMember.briefPostSeq = post.seq;
+      newMember.lastReadSeq = post.seq;
+      newMember.deliveredSeq = post.seq;
+
+      runtime.meta.members.push(newMember);
+      this.tabToSwarm.set(spawnedTabId, { swarmId: runtime.meta.swarmId, memberId });
+      runtime.activityGen++;
+      this.cancelQuiescenceTimer(runtime);
+      this.persistAndEmitMeta(runtime, spawnedTabId);
+    };
+
     // Spawn before appending to the board so a failed spawn never leaves an orphan brief post.
     const spawned = await this.deps.spawnWorker({
       request: spawnRequest,
+      onSpawnRegistered: (spawnedTabId, spawnedRecord) => {
+        registerSpawnedMember(spawnedTabId, spawnedRecord);
+      },
       buildInitialCommands: (wt) => {
         if (workspace === "worktree") {
-          newMember.worktreeBranch = wt?.branch ?? branchName;
-          newMember.worktreePath = wt?.path ?? null;
+          newMember.worktreeBranch = wt?.branch ?? newMember.worktreeBranch ?? branchName;
+          newMember.worktreePath = wt?.path ?? newMember.worktreePath ?? null;
         }
         const briefPrompt = formatSwarmMemberBriefPrompt(runtime.meta, newMember, validBrief.body);
         return [
@@ -1385,41 +1612,16 @@ export class SwarmManager implements FrameObserver {
       approvalMode: runtime.meta.approvalMode,
     });
 
-    const briefPost = this.appendPost(runtime, {
-      postId: `brief-${runtime.meta.swarmId}-${memberId}`,
-      fromMemberId: coordinator.memberId,
-      fromHandle: coordinator.handle,
-      to: [handle],
-      resolvedMemberIds: [memberId],
-      kind: "brief",
-      body: validBrief.body,
-    });
-
-    const spawnedRecord = this.deps.getSession(spawned.tabId);
-    newMember.tabId = spawned.tabId;
-    newMember.sessionId = spawnedRecord?.sessionId ?? null;
-    newMember.worktreeBranch =
-      workspace === "worktree" ? (spawnedRecord?.worktree?.branch ?? newMember.worktreeBranch ?? branchName) : null;
-    newMember.worktreePath =
-      workspace === "worktree" ? (spawnedRecord?.worktree?.path ?? newMember.worktreePath ?? null) : null;
-    newMember.model = spawnedRecord?.model ?? resolvedModel;
-    newMember.thinkingLevel = spawnedRecord?.thinkingLevel ?? resolvedThinking;
-    newMember.briefPostSeq = briefPost.seq;
-    newMember.lastReadSeq = briefPost.seq;
-    newMember.deliveredSeq = briefPost.seq;
-
-    runtime.meta.members.push(newMember);
-    this.tabToSwarm.set(spawned.tabId, { swarmId: runtime.meta.swarmId, memberId });
-    runtime.activityGen++;
-    this.cancelQuiescenceTimer(runtime);
-    this.persistAndEmitMeta(runtime, spawned.tabId);
+    if (!registered) {
+      registerSpawnedMember(spawned.tabId, this.deps.getSession(spawned.tabId));
+    }
 
     // Enforce live worker concurrency ceiling by parking oldest idle waiting worker
     void this.enforceLiveWorkerCap(runtime);
 
     return {
       ok: true,
-      text: `Added @${handle} (${role}, ${workspace}${newMember.worktreeBranch ? ` branch ${newMember.worktreeBranch}` : ""}) with brief #${briefPost.seq}.${dirtyWarning}`,
+      text: `Added @${handle} (${role}, ${workspace}${newMember.worktreeBranch ? ` branch ${newMember.worktreeBranch}` : ""}) with brief #${briefPost!.seq}.${dirtyWarning}`,
     };
   }
 
@@ -1587,15 +1789,18 @@ export class SwarmManager implements FrameObserver {
     const landedOn = typeof args.landedOn === "string" && args.landedOn.trim() !== ""
       ? args.landedOn.trim()
       : undefined;
+    const forceKeepWorktree = args.preserveWorktree === true;
 
     try {
       const retired = await this.removeMemberInternal(runtime, member, {
         landedOn,
-        forceKeepWorktree: false,
+        forceKeepWorktree,
       });
       return {
         ok: true,
-        text: `Retired @${retired.handle}${retired.workspace === "worktree" ? " and cleaned up its landed worktree" : ""}.`,
+        text: forceKeepWorktree
+          ? `Retired @${retired.handle} and preserved its worktree for manual finish.`
+          : `Retired @${retired.handle}${retired.workspace === "worktree" ? " and cleaned up its landed worktree" : ""}.`,
       };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -1651,23 +1856,32 @@ export class SwarmManager implements FrameObserver {
     }
     const choice = await this.deps.resolveModelChoice(model, thinkingLevel, runtime.meta.projectCwd);
     if (!choice.ok) throw new Error(choice.reason);
+    if ((member.state as SwarmMember["state"]) === "retired") {
+      throw new Error(`Member @${member.handle} is retired.`);
+    }
+    if (
+      this.deps.isLive(member.tabId) &&
+      (this.deps.isTurnRunning(member.tabId) || this.deps.awaitingHumanAnswer(member.tabId))
+    ) {
+      throw new Error(
+        `Member @${member.handle} is busy or awaiting human input; retry set_model once it is idle.`,
+      );
+    }
 
     await this.deps.setSessionModel(member.tabId, choice.model, choice.thinkingLevel);
     member.model = choice.model;
     member.thinkingLevel = choice.thinkingLevel;
 
-    // Clear quota pause if the member was paused on usage limit
-    if (member.state === "paused") {
-      member.state = "waiting";
-      member.pauseReason = null;
-      member.resetsAtMs = null;
-      const rt = this.getMemberRuntime(member.memberId);
-      rt.failedOnLimit = false;
-      this.deps.clearSwarmNotification?.(member.tabId);
+    const wasPaused = member.state === "paused";
+    if (wasPaused) {
+      this.clearMemberPause(member);
     }
     member.lastActivityMs = this.now();
     this.persistAndEmitMeta(runtime, member.tabId);
     this.notifyStatusWaiters(runtime);
+    if (wasPaused) {
+      this.maybeArmQuiescence(runtime);
+    }
     return structuredClone(member);
   }
 
@@ -1731,7 +1945,7 @@ export class SwarmManager implements FrameObserver {
     closeReason: SwarmCloseReason,
   ): Promise<string[]> {
     if (runtime.meta.status === "closed") return [];
-
+    this.flushPendingSpend(runtime);
     this.cancelQuiescenceTimer(runtime);
     runtime.meta.status = "closed";
     runtime.meta.closedAtMs = this.now();
@@ -1766,10 +1980,11 @@ export class SwarmManager implements FrameObserver {
     for (const m of runtime.meta.members) {
       if (m.role === "coordinator") continue;
       if (m.state !== "retired") {
-        if (abortRunning && this.deps.isLive(m.tabId) && this.deps.isTurnRunning(m.tabId)) {
+        if (this.deps.isLive(m.tabId) && this.deps.isTurnRunning(m.tabId)) {
           this.deps.abortMember(m.tabId);
         }
-        if (this.deps.isLive(m.tabId) && !this.deps.awaitingHumanAnswer(m.tabId)) {
+        this.deps.cancelPendingHumanGates?.(m.tabId);
+        if (this.deps.isLive(m.tabId)) {
           await this.deps.settleMember(m.tabId);
         }
         m.state = "retired";
@@ -1783,8 +1998,11 @@ export class SwarmManager implements FrameObserver {
       }
     }
 
-    if (abortRunning && this.deps.isLive(runtime.meta.coordinatorTabId) && this.deps.isTurnRunning(runtime.meta.coordinatorTabId)) {
-      this.deps.abortMember(runtime.meta.coordinatorTabId);
+    if (abortRunning) {
+      if (this.deps.isLive(runtime.meta.coordinatorTabId) && this.deps.isTurnRunning(runtime.meta.coordinatorTabId)) {
+        this.deps.abortMember(runtime.meta.coordinatorTabId);
+      }
+      this.deps.cancelPendingHumanGates?.(runtime.meta.coordinatorTabId);
     }
 
     // Best-effort remove coordinator swarm tools when closed
@@ -1848,13 +2066,9 @@ export class SwarmManager implements FrameObserver {
         throw new Error("Swarm member is retired or not found.");
       }
 
-      // Clear quota/cap pause on explicit user message
+      // Clear quota/cap/error pause on explicit user message
       if (member.state === "paused") {
-        member.state = "waiting";
-        member.pauseReason = null;
-        member.resetsAtMs = null;
-        this.getMemberRuntime(member.memberId).failedOnLimit = false;
-        this.deps.clearSwarmNotification?.(member.tabId);
+        this.clearMemberPause(member);
       }
 
       await this.steerInternal(runtime, [member], [member.handle], text);
@@ -1887,11 +2101,7 @@ export class SwarmManager implements FrameObserver {
           (m) => m.handle === target && m.state !== "retired",
         );
         if (direct && direct.state === "paused") {
-          direct.state = "waiting";
-          direct.pauseReason = null;
-          direct.resetsAtMs = null;
-          this.getMemberRuntime(direct.memberId).failedOnLimit = false;
-          this.deps.clearSwarmNotification?.(direct.tabId);
+          this.clearMemberPause(direct);
         }
       }
       const resolution = resolveSwarmTargets([rawTo], runtime.meta.members, null);
@@ -1993,11 +2203,82 @@ export class SwarmManager implements FrameObserver {
       return this.buildSummary(runtime.meta);
     });
   }
+  async pauseFromUi(tabId: string): Promise<SwarmSummary> {
+    const ref = this.tabToSwarm.get(tabId);
+    if (!ref) throw new Error("No swarm for this session.");
+    const runtime = this.swarms.get(ref.swarmId);
+    if (!runtime) throw new Error("Swarm not found.");
+    return this.serializeSwarmOp(runtime, async () => {
+      if (runtime.meta.status !== "active") {
+        throw new Error(`Swarm is ${runtime.meta.status}, not active.`);
+      }
+      this.tripSwarmPause(runtime, "Swarm paused by user.");
+      return this.buildSummary(runtime.meta);
+    });
+  }
+
+  async abortMemberFromUi(tabId: string, memberId: string): Promise<void> {
+    const ref = this.tabToSwarm.get(tabId);
+    if (!ref) throw new Error("No swarm for this session.");
+    const runtime = this.swarms.get(ref.swarmId);
+    if (!runtime) throw new Error("Swarm not found.");
+    if (runtime.meta.status === "closed") {
+      throw new Error("Swarm is closed.");
+    }
+    const member = runtime.meta.members.find((m) => m.memberId === memberId);
+    if (!member || member.state === "retired") {
+      throw new Error("Swarm member is retired or not found.");
+    }
+    const rt = this.getMemberRuntime(member.memberId);
+    this.clearMemberTimers(rt);
+    rt.wakingPromptSent = false;
+    if (this.deps.isLive(member.tabId)) {
+      this.deps.abortMember(member.tabId);
+    }
+    this.deps.cancelPendingHumanGates?.(member.tabId);
+    this.deps.broadcast();
+  }
+
+  async unpauseMemberFromUi(tabId: string, memberId: string): Promise<SwarmMember> {
+    const ref = this.tabToSwarm.get(tabId);
+    if (!ref) throw new Error("No swarm for this session.");
+    const runtime = this.swarms.get(ref.swarmId);
+    if (!runtime) throw new Error("Swarm not found.");
+    return this.serializeSwarmOp(runtime, async () => {
+      if (runtime.meta.status === "closed") {
+        throw new Error("Swarm is closed.");
+      }
+      const member = runtime.meta.members.find((m) => m.memberId === memberId);
+      if (!member || member.state !== "paused") {
+        throw new Error("Swarm member is not paused.");
+      }
+      this.clearMemberPause(member);
+      member.lastActivityMs = this.now();
+      this.persistAndEmitMeta(runtime, member.tabId);
+      this.notifyStatusWaiters(runtime);
+      this.maybeArmQuiescence(runtime);
+      return structuredClone(member);
+    });
+  }
+
+  private clearMemberPause(member: SwarmMember): void {
+    if (/wake limit/i.test(member.pauseReason ?? "")) {
+      member.extraWakes = (member.extraWakes ?? 0) + 20;
+    }
+    member.state = "waiting";
+    member.pauseReason = null;
+    member.resetsAtMs = null;
+    const rt = this.getMemberRuntime(member.memberId);
+    rt.failedOnLimit = false;
+    rt.lastErrorMessage = null;
+    rt.stallAborted = false;
+    this.deps.clearSwarmNotification?.(member.tabId);
+  }
 
   async resumeFromUi(tabId: string, opts?: SwarmResumeOptions): Promise<SwarmSummary> {
     if (!this.deps.isEnabled()) {
       throw new Error(
-        "Experimental /swarm orchestration is disabled. Enable it in Settings → Experimental.",
+        "/swarm orchestration is disabled. Enable it in Settings → Swarm.",
       );
     }
     const ref = this.tabToSwarm.get(tabId);
@@ -2023,6 +2304,14 @@ export class SwarmManager implements FrameObserver {
         runtime.meta.extraPostHeadroom = (runtime.meta.extraPostHeadroom ?? 0) + 60;
       } else if (/wake budget/i.test(reason)) {
         runtime.meta.extraWakeHeadroom = (runtime.meta.extraWakeHeadroom ?? 0) + 40;
+      } else if (/wake limit/i.test(reason)) {
+        const coord = runtime.meta.members.find((m) => m.role === "coordinator");
+        if (coord) {
+          coord.extraWakes = (coord.extraWakes ?? 0) + 20;
+        }
+        if (runtime.meta.totalWakes >= this.limits.maxWakesPerSwarm) {
+          runtime.meta.extraWakeHeadroom = (runtime.meta.extraWakeHeadroom ?? 0) + 20;
+        }
       }
 
       runtime.meta.status = "active";
@@ -2037,6 +2326,20 @@ export class SwarmManager implements FrameObserver {
         kind: "system",
         body: "Swarm resumed by user.",
       });
+      // Replay any undelivered mentions for non-retired, non-paused members.
+      const posts = this.ensurePostsLoaded(runtime);
+      for (const m of runtime.meta.members) {
+        if (m.state === "retired" || m.state === "paused") continue;
+        let maxSeq = 0;
+        for (const p of posts) {
+          if (p.seq > m.deliveredSeq && p.resolvedMemberIds.includes(m.memberId)) {
+            if (p.seq > maxSeq) maxSeq = p.seq;
+          }
+        }
+        if (maxSeq > 0) {
+          this.queueMentionWake(runtime, m.memberId, maxSeq, "mention");
+        }
+      }
       this.notifyStatusWaiters(runtime);
       this.deps.clearSwarmNotification?.(runtime.meta.coordinatorTabId);
       this.maybeArmQuiescence(runtime);
@@ -2089,7 +2392,9 @@ export class SwarmManager implements FrameObserver {
       !this.deps.awaitingHumanAnswer(tabId)
     ) {
       void this.flushWake(runtime, member);
+      return;
     }
+    this.maybeArmQuiescence(runtime);
   }
 
   onCoordinatorTitleChanged(tabId: string, rawTitle: string): void {
@@ -2132,6 +2437,7 @@ export class SwarmManager implements FrameObserver {
       createdAtMs: this.now(),
     };
     this.store.appendPost(runtime.meta.swarmId, post);
+    if (runtime.posts !== null) runtime.posts.push(post);
     runtime.postIds.add(post.postId);
     runtime.meta.postCount = seq;
     runtime.meta.revision++;
@@ -2202,7 +2508,7 @@ export class SwarmManager implements FrameObserver {
     if (!batch) return;
 
     // Collect unread posts up to batch.toSeq
-    const allPosts = this.store.readPosts(runtime.meta.swarmId);
+    const allPosts = this.ensurePostsLoaded(runtime);
     const floorSeq = Math.max(member.deliveredSeq, batch.fromSeq - 1);
     const relevantPosts = allPosts.filter(
       (p) =>
@@ -2261,9 +2567,9 @@ export class SwarmManager implements FrameObserver {
     const wakeCheck = checkSwarmWakeCaps(runtime.meta, member, this.limits);
     if (!wakeCheck.ok) {
       rt.pendingWake = null;
-      if (wakeCheck.swarmWide) {
+      if (wakeCheck.swarmWide || member.role === "coordinator") {
         this.tripSwarmPause(runtime, wakeCheck.reason);
-      } else if (member.role !== "coordinator") {
+      } else {
         // Pause the member so subsequent mentions are actually withheld instead of re-posting notices
         member.state = "paused";
         member.pauseReason = wakeCheck.reason;
@@ -2280,9 +2586,6 @@ export class SwarmManager implements FrameObserver {
           body: `${wakeCheck.reason}. Future automatic mentions to @${member.handle} are withheld.`,
         });
         if (coord) this.queueMentionWake(runtime, coord.memberId, notice.seq, "system");
-      } else {
-        // Coordinator per-member cap: pendingWake dropped without a meta emit below — refresh swarmWorking.
-        this.deps.broadcast();
       }
       return;
     }
@@ -2337,9 +2640,11 @@ export class SwarmManager implements FrameObserver {
       runtime.activityGen++;
       this.cancelQuiescenceTimer(runtime);
       rt.pendingWake = null;
+      rt.wakingPromptSent = true;
       this.persistAndEmitMeta(runtime, member.tabId);
       void this.enforceLiveWorkerCap(runtime);
     } catch (err) {
+      rt.wakingPromptSent = false;
       this.wakeIdToMember.delete(wakeId);
       const attempt = batch.retryAttempt;
       if (attempt < RESUME_RETRY_BACKOFF_MS.length) {
@@ -2365,6 +2670,7 @@ export class SwarmManager implements FrameObserver {
   }
 
   private tripSwarmPause(runtime: SwarmRuntime, reason: string): void {
+    this.flushPendingSpend(runtime);
     if (runtime.meta.status !== "active") return;
     runtime.meta.status = "paused";
     runtime.meta.pauseReason = reason;
@@ -2523,9 +2829,9 @@ export class SwarmManager implements FrameObserver {
       if (!this.isSwarmQuiet(runtime)) return;
       if (runtime.meta.postCount <= runtime.meta.lastQuiescencePostSeq) return;
 
-      runtime.meta.lastQuiescencePostSeq = runtime.meta.postCount;
       const coord = runtime.meta.members.find((m) => m.role === "coordinator");
       if (!coord || coord.state === "retired" || coord.state === "paused") return;
+      runtime.meta.lastQuiescencePostSeq = runtime.meta.postCount;
 
       const digestLines = runtime.meta.members
         .filter((m) => m.state !== "retired")
@@ -2558,7 +2864,8 @@ export class SwarmManager implements FrameObserver {
     const member = runtime.meta.members.find((m) => m.memberId === ref.memberId);
     if (!member) return;
     const rt = this.getMemberRuntime(ref.memberId);
-    const nextMemberSpend = Math.max(member.spendUsd ?? 0, rt.spendUsd, Math.max(0, totalCostUsd));
+    const delta = Math.max(0, totalCostUsd - (member.baselineSpendUsd ?? 0));
+    const nextMemberSpend = Math.max(member.spendUsd ?? 0, rt.spendUsd, delta);
     if (rt.spendUsd === nextMemberSpend && member.spendUsd === nextMemberSpend) return;
     rt.spendUsd = nextMemberSpend;
     member.spendUsd = nextMemberSpend;
@@ -2569,13 +2876,52 @@ export class SwarmManager implements FrameObserver {
     }
     const rounded = Math.round(sum * 10_000) / 10_000;
     runtime.meta.totalSpendUsd = Math.max(runtime.meta.totalSpendUsd, rounded);
-    this.store.writeMeta(runtime.meta);
 
     const spendCheck = checkSwarmSpendCap(runtime.meta);
     if (!spendCheck.ok && runtime.meta.status === "active") {
+      this.flushPendingSpend(runtime);
       this.tripSwarmPause(runtime, spendCheck.reason);
     } else {
+      if (runtime.spendFlushTimer === null) {
+        runtime.spendFlushTimer = setTimeout(() => {
+          runtime.spendFlushTimer = null;
+          if (!this.disposed) this.store.writeMeta(runtime.meta);
+        }, 2_000);
+        runtime.spendFlushTimer.unref?.();
+      }
       this.deps.broadcast();
+    }
+  }
+
+  onStallAbort(tabId: string): void {
+    const ref = this.tabToSwarm.get(tabId);
+    if (!ref) return;
+    this.getMemberRuntime(ref.memberId).stallAborted = true;
+  }
+
+  private alertCoordinatorMemberError(runtime: SwarmRuntime, member: SwarmMember): void {
+    const reason = member.pauseReason ?? "unexpected error";
+    const coord = runtime.meta.members.find((m) => m.role === "coordinator");
+    const isCoord = member.role === "coordinator";
+    const post = this.appendPost(runtime, {
+      postId: `member-error-${runtime.meta.swarmId}-${member.memberId}-${this.now()}`,
+      fromMemberId: null,
+      fromHandle: "system",
+      to: ["coordinator"],
+      resolvedMemberIds: !isCoord && coord ? [coord.memberId] : [],
+      kind: "system",
+      body: `@${member.handle} paused: ${reason}.`,
+    });
+    if (!isCoord && coord) {
+      this.queueMentionWake(runtime, coord.memberId, post.seq, "system");
+    }
+    if (isCoord && runtime.meta.status !== "closed") {
+      this.deps.notifySwarm?.({
+        tabId: runtime.meta.coordinatorTabId,
+        title: `Swarm paused: ${runtime.meta.title}`,
+        body: `@${member.handle} paused (${reason})`,
+        cue: "alert",
+      });
     }
   }
 
@@ -2637,13 +2983,26 @@ export class SwarmManager implements FrameObserver {
     }
 
     // 3. Assistant message_end usage-limit error detection (ADR-0074)
+    if (frame.type === "omp_ui_notice" && frame.reason === "stall-abort") {
+      rt.stallAborted = true;
+      return;
+    }
+
+    // 3. Assistant message_end usage-limit and error detection (ADR-0074)
     if (frame.type === "message_end" && isObject(frame.message)) {
       const msg = frame.message;
       if (msg.role === "assistant") {
         if (isUsageLimitError(msg.stopReason, msg.errorId)) {
           rt.failedOnLimit = true;
-        } else if (msg.stopReason !== "error") {
+        } else if (msg.stopReason === "error") {
+          const rawMsg =
+            (typeof msg.errorMessage === "string" && msg.errorMessage.trim()) ||
+            (typeof msg.errorId === "string" && msg.errorId.trim()) ||
+            "Assistant turn ended with an error";
+          rt.lastErrorMessage = rawMsg;
+        } else {
           rt.failedOnLimit = false;
+          rt.lastErrorMessage = null;
         }
       }
       return;
@@ -2664,6 +3023,8 @@ export class SwarmManager implements FrameObserver {
       this.suppressNextTurnEndTabs.delete(tabId);
       rt.wakingPromptSent = false;
       rt.failedOnLimit = false;
+      rt.lastErrorMessage = null;
+      rt.stallAborted = false;
       if (rt.warmParkTimer !== null) {
         clearTimeout(rt.warmParkTimer);
         rt.warmParkTimer = null;
@@ -2729,6 +3090,44 @@ export class SwarmManager implements FrameObserver {
         return;
       }
 
+      if (rt.stallAborted) {
+        rt.stallAborted = false;
+        rt.lastErrorMessage = null;
+        member.state = "paused";
+        member.pauseReason = "Stream stalled and aborted by watchdog";
+        member.lastActivityMs = this.now();
+        if (rt.pendingWake) {
+          clearTimeout(rt.pendingWake.timer ?? undefined);
+          clearTimeout(rt.pendingWake.retryTimer ?? undefined);
+          rt.pendingWake = null;
+        }
+        runtime.activityGen++;
+        this.persistAndEmitMeta(runtime, tabId);
+        this.notifyStatusWaiters(runtime);
+        this.alertCoordinatorMemberError(runtime, member);
+        this.maybeArmQuiescence(runtime);
+        return;
+      }
+
+      if (rt.lastErrorMessage !== null) {
+        const errText = rt.lastErrorMessage;
+        rt.lastErrorMessage = null;
+        member.state = "paused";
+        member.pauseReason = truncateSwarmNotifyBody(errText);
+        member.lastActivityMs = this.now();
+        if (rt.pendingWake) {
+          clearTimeout(rt.pendingWake.timer ?? undefined);
+          clearTimeout(rt.pendingWake.retryTimer ?? undefined);
+          rt.pendingWake = null;
+        }
+        runtime.activityGen++;
+        this.persistAndEmitMeta(runtime, tabId);
+        this.notifyStatusWaiters(runtime);
+        this.alertCoordinatorMemberError(runtime, member);
+        this.maybeArmQuiescence(runtime);
+        return;
+      }
+
       member.state = "waiting";
       member.lastActivityMs = this.now();
       runtime.activityGen++;
@@ -2751,7 +3150,7 @@ export class SwarmManager implements FrameObserver {
     }
   }
 
-  onExit(tabId: string): void {
+  onExit(tabId: string, info?: { exitCode: number; intentional: boolean }): void {
     const ref = this.tabToSwarm.get(tabId);
     if (!ref) return;
     this.suppressNextTurnEndTabs.delete(tabId);
@@ -2762,18 +3161,39 @@ export class SwarmManager implements FrameObserver {
     this.pruneWakeIdsForMember(ref.memberId);
     if (!member || member.state === "retired" || member.state === "paused") return;
     const wasActive = member.state === "active" || member.state === "booting";
+    const rt = this.memberRuntime.get(member.memberId);
+    const wasWaking = rt?.wakingPromptSent === true;
+    if (rt) {
+      rt.wakingPromptSent = false;
+    }
+    if (
+      info?.intentional !== true &&
+      runtime.meta.status === "active" &&
+      (wasActive || wasWaking)
+    ) {
+      member.state = "paused";
+      member.pauseReason = `Process exited unexpectedly (code ${info?.exitCode ?? "unknown"})`;
+      member.lastActivityMs = this.now();
+      if (rt?.pendingWake) {
+        clearTimeout(rt.pendingWake.timer ?? undefined);
+        clearTimeout(rt.pendingWake.retryTimer ?? undefined);
+        rt.pendingWake = null;
+      }
+      runtime.activityGen++;
+      this.persistAndEmitMeta(runtime, tabId);
+      this.notifyStatusWaiters(runtime);
+      this.alertCoordinatorMemberError(runtime, member);
+      this.maybeArmQuiescence(runtime);
+      return;
+    }
     if (wasActive) {
       member.state = "waiting";
       member.lastActivityMs = this.now();
       runtime.activityGen++;
       this.persistAndEmitMeta(runtime, tabId);
       this.notifyStatusWaiters(runtime);
-    }
-    const rt = this.memberRuntime.get(member.memberId);
-    if (rt) {
-      const wasWaking = rt.wakingPromptSent;
-      rt.wakingPromptSent = false;
-      if (wasWaking && !wasActive) this.deps.broadcast();
+    } else if (wasWaking) {
+      this.deps.broadcast();
     }
     if (
       runtime.meta.status === "active" &&

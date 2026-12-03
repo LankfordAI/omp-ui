@@ -70,6 +70,7 @@ type SettingsHandlerChannels =
   | typeof CH.setRoutinesEnabled
   | typeof CH.setSwarmEnabled
   | typeof CH.setSwarmModels
+  | typeof CH.setSwarmDefaultSpendCapUsd
   | typeof CH.setRoutineSpendDefaults
   | typeof CH.setCouncilEnabled
   | typeof CH.setAutoSettleMergedPullRequests
@@ -204,6 +205,7 @@ export function registerSettingsHandlers(
       finally { await deps.broadcast(); }
     },
     [CH.setSwarmModels]: (value: SwarmRoleModels) => commit("swarmModels", parseSwarmRoleModels(value)),
+    [CH.setSwarmDefaultSpendCapUsd]: (value: number | null) => commit("swarmDefaultSpendCapUsd", value),
     // Edited only while the gate is on (ADR-0100 §9); the codec bounds both caps.
     [CH.setRoutineSpendDefaults]: async (value: RoutineSpendDefaultsInput) => {
       if (!deps.registry.getSetting("routinesEnabled")) throw new Error(ROUTINES_DISABLED_ERROR);

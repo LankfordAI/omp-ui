@@ -13,7 +13,7 @@ export interface FrameObserver {
   /** A renderer command is about to be forwarded to the child. */
   onSend?(tabId: string, cmd: RpcFrame): void;
   /** The tab's live process exited; a successor may follow under the same tab. */
-  onExit(tabId: string): void;
+  onExit(tabId: string, info?: { exitCode: number; intentional: boolean }): void;
   /** The tab left the manager entirely (delete, quit). */
   dispose(tabId: string): void;
 }

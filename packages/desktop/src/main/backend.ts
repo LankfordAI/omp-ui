@@ -1135,6 +1135,7 @@ export class MainBackend {
           project?.swarmModels ?? null,
         );
       },
+      getDefaultSpendCapUsd: () => this.registry.getSetting("swarmDefaultSpendCapUsd"),
       getFavorites: () => this.registry.getFavorites(),
       getModelCatalog: () => readModelCatalog({ ompPath: this.ompPath, env: this.providerProbeEnv() }),
       isProviderReachable: async (provider) => (await resolveModelHold(`${provider}/_`)) === null,
@@ -1156,8 +1157,9 @@ export class MainBackend {
       spawnWorker: (opts) => this.sessions.spawnSwarmWorker(opts),
       resumeWorker: (tabId, initialCommands) => this.sessions.resumeForSwarm(tabId, initialCommands),
       parkWorker: (tabId) => this.sessions.parkForSwarm(tabId),
-      settleMember: (tabId) => this.sessions.settleSession(tabId, { reclaimWorktree: false }),
+      settleMember: (tabId) => this.sessions.settleSession(tabId, { reclaimWorktree: false, allowActiveSwarm: true }),
       abortMember: (tabId) => this.sessions.abortTab(tabId),
+      cancelPendingHumanGates: (tabId) => this.sessions.cancelPendingHumanGates(tabId),
       setSessionModel: (tabId, model, thinkingLevel) =>
         this.sessions.setSwarmSessionModel(tabId, model, thinkingLevel),
       resolveModelChoice: async (model, thinkingLevel, _projectCwd, opts) => {
@@ -2366,6 +2368,14 @@ export class MainBackend {
         [CH.stopSwarm]: (tabId: string) => this.swarms.stopFromUi(tabId),
         [CH.resumeSwarm]: (tabId: string, opts?: SwarmResumeOptions) =>
           this.swarms.resumeFromUi(tabId, opts),
+        [CH.pauseSwarm]: async (tabId: string) => {
+          await this.swarms.pauseFromUi(tabId);
+        },
+        [CH.abortSwarmMember]: (tabId: string, memberId: string) =>
+          this.swarms.abortMemberFromUi(tabId, memberId),
+        [CH.unpauseSwarmMember]: async (tabId: string, memberId: string) => {
+          await this.swarms.unpauseMemberFromUi(tabId, memberId);
+        },
         // MCP endpoint (issue #996, ADR-0080): host-local like remote:*; the state never carries a token.
         [CH.getMcpEndpointState]: () => this.mcp.state(),
         [CH.setMcpEndpointEnabled]: (on: boolean) => {
@@ -3998,6 +4008,7 @@ export class MainBackend {
       routinesEnabled: this.registry.getSetting("routinesEnabled"),
       swarmEnabled: this.registry.getSetting("swarmEnabled"),
       swarmModels: this.registry.getSetting("swarmModels"),
+      swarmDefaultSpendCapUsd: this.registry.getSetting("swarmDefaultSpendCapUsd"),
       routineWarnCostUsd: this.registry.getSetting("routineWarnCostUsd"),
       routineMaxCostUsd: this.registry.getSetting("routineMaxCostUsd"),
       councilEnabled: this.registry.getSetting("councilEnabled"),

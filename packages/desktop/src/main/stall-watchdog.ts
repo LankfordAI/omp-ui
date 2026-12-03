@@ -44,6 +44,7 @@ export interface StallWatchdogDeps {
   getLive: (tabId: string) => LiveEntry | undefined;
   liveEntries: () => Iterable<[string, LiveEntry]>;
   awaitingHumanAnswer: (tabId: string) => boolean;
+  onStallAbort?: (tabId: string) => void;
 }
 
 /**
@@ -150,6 +151,7 @@ export class StallWatchdog implements FrameObserver {
     rec.abortCount += 1;
     this.stalledTabs.add(tabId);
     rpc.send({ type: "abort" });
+    this.deps.onStallAbort?.(tabId);
     const minutes = Math.floor(thresholdSeconds / 60);
     const since = rec.checkpointLabel ?? "unknown";
     this.deps.send(CH.onRpcFrame, tabId, {
