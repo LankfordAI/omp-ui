@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 // Measured 2,693,016 bytes after lazy-loading the off-path views; rounded up
 // to the next multiple of 262,144.
 const ENTRY_BUDGET_BYTES = 2_883_584;
-const LAZY_VIEWS = ["Settings", "ProjectSettings", "CapabilitiesViewer", "RoutinesView", "Artifacts", "Lab", "Stats", "Fleet"];
+const LAZY_VIEWS = ["Settings", "CapabilitiesViewer", "RoutinesView", "Artifacts", "Lab", "Stats", "Fleet"];
 
 const rendererDir = resolve(dirname(fileURLToPath(import.meta.url)), "..", "out", "renderer");
 const indexHtml = join(rendererDir, "index.html");

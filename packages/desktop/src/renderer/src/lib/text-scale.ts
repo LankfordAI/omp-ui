@@ -45,11 +45,6 @@ function subscribe(cb: () => void): () => void {
   return () => listeners.delete(cb);
 }
 
-/** Current scale snapshot for non-hook callers (e.g., Settings search modified check). */
-export function getTranscriptScale(): number {
-  return scale;
-}
-
 /** Current scale, live across every transcript view. */
 export function useTranscriptScale(): number {
   return useSyncExternalStore(subscribe, () => scale);

@@ -9,6 +9,7 @@ import {
 import type { OmpSettingValue, ProjectRecord } from "@omp-ui/core/types";
 import { displayMessage } from "../backend";
 import { cn } from "../lib/cn";
+import { useTranscriptScale } from "../lib/text-scale";
 import { findInstance, useStore } from "../store";
 import { Button, Chip, ChoiceCapsule, Empty, IconButton, IconClose, IconSearch, Modal } from "./ui";
 import { AppearanceDomain } from "./settings/AppearanceDomain";
@@ -370,7 +371,7 @@ export function Settings() {
 
   // Search index & live filtering.
   const filtering = query.trim() !== "" || onlyModified || onlyOmp;
-
+  const transcriptScale = useTranscriptScale();
   const allSearchItems = useMemo(
     () =>
       buildSearchIndex(target.scope, {
@@ -380,10 +381,19 @@ export function Settings() {
         isRemote: isRemoteProject,
         councilEnabled,
         swarmEnabled,
+        transcriptScale,
       }),
-    [target.scope, state, snapshot, resolvedProject, isRemoteProject, councilEnabled, swarmEnabled],
+    [
+      target.scope,
+      state,
+      snapshot,
+      resolvedProject,
+      isRemoteProject,
+      councilEnabled,
+      swarmEnabled,
+      transcriptScale,
+    ],
   );
-
   const matchedUnscoped = useMemo(
     () =>
       filtering

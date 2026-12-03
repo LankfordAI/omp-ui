@@ -34,7 +34,6 @@ import { DEFAULT_FONT_FAMILY_ID } from "../../lib/font-families";
 import { DEFAULT_GLASS_CHROME_ID } from "../../lib/glass-chrome";
 import { DEFAULT_TRANSCRIPT_WIDTH_ID } from "../../lib/transcript-width";
 import { DEFAULT_TRANSCRIPT_STYLE_ID } from "../../lib/transcript-style";
-import { getTranscriptScale } from "../../lib/text-scale";
 import type { SettingsDomainId, SettingsScope } from "./catalog";
 
 export interface SearchableSettingItem {
@@ -80,6 +79,7 @@ export interface SearchBuildContext {
   isRemote: boolean;
   councilEnabled: boolean;
   swarmEnabled: boolean;
+  transcriptScale: number;
 }
 
 /** Maps each OMP_SETTING_GROUPS title to its new Global domain + sub-tab. */
@@ -503,8 +503,8 @@ const STATIC_SETTINGS: readonly StaticSettingDef[] = [
     title: "Transcript text size",
     hint: "Zoom scale for native transcripts.",
     keywords: ["text", "size", "zoom", "font", "scale", "transcript"],
-    isModified: () => getTranscriptScale() !== 1,
-    currentValue: () => `${Math.round(getTranscriptScale() * 100)}%`,
+    isModified: ({ transcriptScale }) => transcriptScale !== 1,
+    currentValue: ({ transcriptScale }) => `${Math.round(transcriptScale * 100)}%`,
   },
   {
     id: "glass-chrome",
