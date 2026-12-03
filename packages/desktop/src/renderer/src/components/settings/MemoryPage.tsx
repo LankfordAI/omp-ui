@@ -195,8 +195,8 @@ export function MemoryPage({
             <div className="flex items-center gap-2">
               <Button size="xs" onClick={retry}>Retry</Button>
               {missing && (
-                <Button size="xs" variant="ghost" onClick={() => openSettings("updates")}>
-                  Install omp from the Updates page
+                <Button size="xs" variant="ghost" onClick={() => openSettings("system", "updates")}>
+                  Install omp from System &amp; Privacy
                 </Button>
               )}
             </div>

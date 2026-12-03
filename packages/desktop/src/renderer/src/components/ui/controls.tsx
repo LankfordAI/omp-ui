@@ -4,7 +4,7 @@ import { cn } from "../../lib/cn";
 import { copyFallback } from "../../lib/clipboard";
 import { PANEL_KEYBOARD_STEP } from "../../lib/panel-layout";
 import { CheckIcon, Chevron, IconClose } from "./icons";
-import { TONE_BORDER_FULL, TONE_BORDER_FULL_HOVER, TONE_BORDER_OUTLINE_HOVER, TONE_BORDER_RAISED, TONE_CAPSULE, TONE_CHIP, TONE_TEXT, type Tone } from "./tone";
+import { TONE_BORDER_FULL, TONE_BORDER_FULL_HOVER, TONE_BORDER_OUTLINE_HOVER, TONE_BORDER_RAISED, TONE_CAPSULE, TONE_CHIP, TONE_CHOICE_ACTIVE, TONE_CHOICE_TRAY, TONE_TEXT, type Tone } from "./tone";
 import { tipProps } from "./tooltip";
 
 /* ------------------------------------------------------------------ Button */
@@ -486,7 +486,11 @@ export function ChoiceCapsule<T extends string | number>({
     <span
       role="group"
       aria-label={label}
-      className={cn(CAPSULE_FRAME, TONE_CAPSULE[tone], className)}
+      className={cn(
+        "inline-flex min-h-7 min-w-0 shrink-0 items-center gap-0.5 rounded-[7px] border p-0.5",
+        TONE_CHOICE_TRAY[tone],
+        className,
+      )}
     >
       {options.map((option, index) => {
         const selected = index === selectedIndex;
@@ -524,23 +528,12 @@ export function ChoiceCapsule<T extends string | number>({
               onChange(targetOption.value);
             }}
             className={cn(
-              CAPSULE_SEGMENT,
+              "tap-target flex min-w-0 items-center justify-center gap-1 rounded-[5px] px-2 py-0.5 text-xs font-medium transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.98] motion-reduce:active:scale-100 disabled:pointer-events-none disabled:text-ink-faint",
               optionClassName,
               option.className,
-              // Round-7 judge, Color 1: the selected label splits hard from
-              // the unselected one — ink/600 over ink-dim/500.
-              // Round-9 judge, Consistency 3 (optional #6): the fill alone is
-              // ~1.16 against the group frame, so state also carries a 2px ink
-              // under-bar — ink on raised/hover is >9:1 in both themes, past
-              // WCAG 1.4.11's 3:1 for a non-text indicator. After the option
-              // overrides so custom fills keep it; shadow classes never
-              // conflict with them in twMerge.
               selected
-                ? cn(
-                    option.selectedClassName ?? "bg-hover text-ink font-semibold",
-                    "shadow-[inset_0_-2px_0_var(--color-ink)]",
-                  )
-                : (option.unselectedClassName ?? "text-ink-dim"),
+                ? (option.selectedClassName ?? TONE_CHOICE_ACTIVE[tone])
+                : (option.unselectedClassName ?? "text-ink-dim hover:text-ink"),
             )}
           >
             {option.label}

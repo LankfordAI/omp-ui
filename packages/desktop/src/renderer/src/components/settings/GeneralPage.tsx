@@ -14,45 +14,44 @@ import { desktopPaneMedia, displayMessage } from "../../backend";
 import { ChoiceCapsule, Switch } from "../ui";
 import { FIELD, Row } from "./rows";
 
-const NOTIFICATION_CUE_PREVIEWS: ReadonlyArray<{ cue: NotificationCue; label: string }> = [
+export const NOTIFICATION_CUE_PREVIEWS: ReadonlyArray<{ cue: NotificationCue; label: string }> = [
   { cue: "turn", label: "Turn done" },
   { cue: "plan", label: "Plan / Approval" },
   { cue: "alert", label: "Attention" },
   { cue: "snooze", label: "Snooze return" },
 ];
 
-const SESSION_MODE_OPTIONS = [
+export const SESSION_MODE_OPTIONS = [
   { value: "rpc-ui", label: "Native" },
   { value: "pty", label: "Terminal" },
 ] as const;
-const AGENT_MODE_OPTIONS = [
+export const AGENT_MODE_OPTIONS = [
   { value: "plan", label: "Plan" },
   { value: "build", label: "Build" },
 ] as const;
-const WORKSPACE_POLICY_OPTIONS = [
+export const WORKSPACE_POLICY_OPTIONS = [
   { value: "auto", label: "Auto" },
   { value: "worktree", label: "Worktree" },
   { value: "checkout", label: "Checkout" },
 ] as const;
-const PLAN_FORMAT_OPTIONS = [
+export const PLAN_FORMAT_OPTIONS = [
   { value: "html", label: "HTML" },
   { value: "md", label: "Markdown" },
 ] as const;
-const STALL_ABORT_OPTIONS = [
+export const STALL_ABORT_OPTIONS = [
   { value: 0, label: "Off" },
   { value: 180, label: "3 min" },
   { value: 300, label: "5 min" },
   { value: 600, label: "10 min" },
   { value: 900, label: "15 min" },
 ] as const;
-const HIBERNATE_IDLE_OPTIONS = [
+export const HIBERNATE_IDLE_OPTIONS = [
   { value: 0, label: "Off" },
   { value: 15, label: "15 min" },
   { value: 30, label: "30 min" },
   { value: 60, label: "1 hour" },
   { value: 240, label: "4 hours" },
 ] as const;
-
 /**
  * Display metadata for compaction methods, keyed by the method id omp
  * publishes in `compaction.methodOrder`. Labels keep omp's method name in
@@ -96,7 +95,7 @@ const COMPACTION_DEFAULT_DESCRIPTION = "Uses omp's own order, falling back when 
  * readable without opening a dropdown. Follows the ChoiceCapsule a11y
  * pattern: a labelled group of aria-pressed buttons.
  */
-function CompactionMethodPicker({
+export function CompactionMethodPicker({
   value,
   load,
   onSelect,
@@ -198,7 +197,7 @@ function CompactionMethodPicker({
   );
 }
 
-type SttModelsLoad =
+export type SttModelsLoad =
   | { status: "loading" }
   | { status: "loaded"; snapshot: SttModelSnapshot };
 
@@ -210,7 +209,7 @@ type SttModelsLoad =
  * compaction picker's unavailable row (ADR-0027 precedent); call-time
  * resolution keeps working since routes derive from the selector.
  */
-function DictationModelPicker({
+export function DictationModelPicker({
   value,
   load,
   onSelect,

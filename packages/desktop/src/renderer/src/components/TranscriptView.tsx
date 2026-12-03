@@ -985,7 +985,7 @@ function NoticeLine({
               <button
                 type="button"
                 className="shrink-0 cursor-pointer underline decoration-dotted underline-offset-2 hover:text-ink"
-                onClick={() => openSettings("omp")}
+                onClick={() => openSettings("models", "spend")}
               >
                 Raise the cap in Settings
               </button>

@@ -1210,7 +1210,7 @@ describe("SessionHud gauge chip (issue #941)", () => {
         .find((b) => b.textContent?.trim() === "Raise cap…");
       expect(raise).toBeDefined();
       act(() => raise!.click());
-      expect(useStore.getState().settingsPage).toBe("omp");
+      expect(useStore.getState().settingsTarget).toMatchObject({ scope: "global", domain: "models", subTab: "spend" });
       expect(popover()).toBeNull();
     });
   });

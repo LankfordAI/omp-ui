@@ -1517,8 +1517,8 @@ export function RoutineEditor({
                     data-routine-notifications-disabled-note
                     className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-copper-dim bg-copper-wash/40 px-2.5 py-2 text-xs text-copper"
                   >
-                    <span>Desktop notifications are off in Settings → General.</span>
-                    <Button size="xs" variant="ghost" onClick={() => openSettings("general")}>
+                    <span>Desktop notifications are off in Settings → Appearance &amp; Input.</span>
+                    <Button size="xs" variant="ghost" onClick={() => openSettings("appearance", "notifications")}>
                       Open Settings
                     </Button>
                   </div>

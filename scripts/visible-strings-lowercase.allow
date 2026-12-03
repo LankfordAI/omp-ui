@@ -21,9 +21,10 @@ components/Markdown.tsx: html
 components/MigrateSessionDialog.tsx: omp packs the transcript (with its images and artifacts) and unpacks it on the target at that directory. The session must be stopped. To another machine the source copy stays put and is marked as moved; on this machine omp consolidates the duplicate copies into the new location.
 components/OmpUpdateCard.tsx: omp is not installed
 components/ProjectSettings.tsx: modelRoles.advisor
-components/ProjectSettings.tsx: npm ci --prefer-offline
 components/ProjectSettings.tsx: provider/model-id
 components/ProjectSettings.tsx: provider/model-id[:level]
+components/Settings.tsx: omp
+components/settings/ProjectWorkspaceSection.tsx: npm ci --prefer-offline
 components/ShareLiveConfirmDialog.tsx: omp opens a live Collab room. Before the first share:
 components/ShareSessionDialog.tsx: omp publishes an end-to-end-encrypted snapshot. Before the first share:
 components/browser-pane/BrowserPane.tsx: https://localhost:5173

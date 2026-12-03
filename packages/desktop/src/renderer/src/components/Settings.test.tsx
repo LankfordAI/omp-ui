@@ -462,6 +462,7 @@ function click(el: HTMLElement): void {
 afterEach(() => {
   vi.clearAllMocks();
   platform.electron = false;
+  useStore.setState({ settingsTarget: null });
   if (root !== null) {
     act(() => root!.unmount());
     root = null;
@@ -956,7 +957,14 @@ describe("Settings General page stall auto-continue (issue #251)", () => {
 describe("Settings General page desktop notifications (issue #271)", () => {
   const seedNotifications = (desktopNotifications: boolean): void => {
     useStore.setState({
-      settingsPage: "general",
+      settingsPage: "appearance",
+      settingsTarget: {
+        scope: "global",
+        domain: "appearance",
+        subTab: "notifications",
+        projectCwd: null,
+        instanceId: null,
+      },
       state: backendState({ desktopNotifications }),
       tabs: [],
       activeTabId: null,
@@ -988,7 +996,14 @@ describe("Settings General page desktop notifications (issue #271)", () => {
 describe("Settings General page desktop notification sounds", () => {
   const seedSounds = (desktopNotificationSounds: boolean): void => {
     useStore.setState({
-      settingsPage: "general",
+      settingsPage: "appearance",
+      settingsTarget: {
+        scope: "global",
+        domain: "appearance",
+        subTab: "notifications",
+        projectCwd: null,
+        instanceId: null,
+      },
       state: backendState({ desktopNotificationSounds }),
       tabs: [],
       activeTabId: null,
@@ -1139,11 +1154,12 @@ describe("Settings Experimental page (issues #571 and #739)", () => {
     seedExperimental();
     await renderSettings();
     expect(document.querySelector('[role="switch"][aria-label="Swarm orchestration (experimental)"]')).toBeNull();
-    expect(buttonWithText("Swarm")).not.toBeNull();
+    expect(buttonWithText("Council & Swarm")).not.toBeNull();
 
     act(() => {
       useStore.setState({
         settingsPage: "swarm",
+        settingsTarget: null,
         state: backendState({ swarmEnabled: true, swarmDefaultSpendCapUsd: 15 }),
       });
     });
@@ -1235,10 +1251,10 @@ describe("Settings Routines page (#1244)", () => {
     });
   };
 
-  it("lists Routines in the nav", async () => {
+  it("lists Routines & Artifacts under Capabilities", async () => {
     seedRoutines();
     await renderSettings();
-    expect(buttonWithText("Routines")).not.toBeNull();
+    expect(buttonWithText("Routines & Artifacts")).not.toBeNull();
   });
 
   it("adds the Routines switch with no spend inputs while it is off", async () => {
@@ -1283,10 +1299,10 @@ describe("Settings Council page (issue #1049)", () => {
   const councilSwitch = (): HTMLElement =>
     document.querySelector('[role="switch"][aria-label="Council"]') as HTMLElement;
 
-  it("lists Council in the nav", async () => {
+  it("lists Council & Swarm under Capabilities", async () => {
     seedCouncil();
     await renderSettings();
-    expect(buttonWithText("Council")).not.toBeNull();
+    expect(buttonWithText("Council & Swarm")).not.toBeNull();
   });
 
   it("persists switching the council on", async () => {
@@ -1315,9 +1331,9 @@ describe("Settings Council page (issue #1049)", () => {
     expect(
       document.querySelector('[data-testid="council-roster-editor"]'),
     ).not.toBeNull();
-    // The empty roster renders no member rows, so the editor adds no
-    // switches: the page's one remains the only role="switch" node.
-    expect(document.body.querySelectorAll('[role="switch"]')).toHaveLength(1);
+    // Council & Swarm share the sub-tab, so the empty roster editor adds no
+    // extra switches beyond the Council and Swarm top-level switches.
+    expect(document.body.querySelectorAll('[role="switch"]')).toHaveLength(2);
   });
 });
 
@@ -1347,6 +1363,13 @@ describe("Settings omp Providers group (issues #178 and #179)", () => {
     backendMock.readOmpSettings.mockResolvedValue(snapshot);
     useStore.setState({
       settingsPage: "omp",
+      settingsTarget: {
+        scope: "global",
+        domain: "models",
+        subTab: "transport",
+        projectCwd: null,
+        instanceId: null,
+      },
       state: backendState(),
       tabs: [],
       activeTabId: null,
@@ -1496,6 +1519,7 @@ describe("Settings omp Providers group (issues #178 and #179)", () => {
 
   it("opens the global capabilities viewer without a focused session", async () => {
     seedOmp(emptyOmpSettings);
+    useStore.getState().openSettings("safety", "runtime");
     await renderSettings();
     const globalBtn = buttonWithText("Global MCP servers…");
     const projectBtn = buttonWithText("Session capabilities");
@@ -1716,6 +1740,13 @@ describe("Settings omp Subagents group (issue #1067)", () => {
     });
     useStore.setState({
       settingsPage: "omp",
+      settingsTarget: {
+        scope: "global",
+        domain: "models",
+        subTab: "roles",
+        projectCwd: null,
+        instanceId: null,
+      },
       state: backendState(),
       tabs: [],
       activeTabId: null,
@@ -1789,7 +1820,14 @@ describe("Settings omp Live voice group (issue #802)", () => {
   function seedOmp(snapshot: OmpSettingsSnapshot): void {
     backendMock.readOmpSettings.mockResolvedValue(snapshot);
     useStore.setState({
-      settingsPage: "omp",
+      settingsPage: "appearance",
+      settingsTarget: {
+        scope: "global",
+        domain: "appearance",
+        subTab: "notifications",
+        projectCwd: null,
+        instanceId: null,
+      },
       state: backendState(),
       tabs: [],
       activeTabId: null,
@@ -2226,14 +2264,14 @@ describe("Settings Memory page (issue #213)", () => {
     seedMemory();
     await renderSettings();
 
-    expect(buttonWithText("Memory")?.getAttribute("aria-current")).toBe("page");
+    expect(buttonWithText("Memory & Vault")?.getAttribute("aria-current")).toBe("page");
     for (const entry of memoryEntries) {
       expect(document.querySelector(`[aria-label="${entry.key}"]`)).not.toBeNull();
     }
     expect(document.body.textContent).toContain("global");
     expect(document.body.textContent).toContain("project");
 
-    click(buttonWithText("omp")!);
+    click(buttonWithText("Tools & Safety")!);
     for (const entry of memoryEntries) {
       expect(document.querySelector(`[aria-label="${entry.key}"]`)).toBeNull();
     }
@@ -2392,12 +2430,13 @@ describe("Settings page footer dispatch (issue #300)", () => {
     { page: "omp", marker: "omp binds model roles and the advisor at process start" },
     { page: "council", marker: "a running session keeps the council it launched with" },
     { page: "experimental", marker: "Applies to sessions started afterwards" },
-    { page: "about", marker: null },
+    { page: "about", marker: "Downloads always need a click." },
   ];
   for (const { page, marker } of cases) {
     it(`${page} renders its own footer`, async () => {
       useStore.setState({
         settingsPage: page,
+        settingsTarget: null,
         state: backendState(),
         tabs: [],
         activeTabId: null,
@@ -2421,6 +2460,7 @@ describe("Settings page footer dispatch (issue #300)", () => {
   it("advanced lists in the nav and offers the bundle export (issue #413)", async () => {
     useStore.setState({
       settingsPage: "advanced",
+      settingsTarget: null,
       state: backendState(),
       tabs: [],
       activeTabId: null,
@@ -2428,7 +2468,8 @@ describe("Settings page footer dispatch (issue #300)", () => {
     });
     await renderSettings();
     const navText = document.querySelector("nav")?.textContent ?? "";
-    expect(navText).toContain("Advanced");
+    expect(navText).toContain("System & Privacy");
+    expect(buttonWithText("Advanced")?.getAttribute("aria-selected")).toBe("true");
     expect(document.body.textContent).toContain("Diagnostic bundle");
     const action = [...document.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("Export diagnostic bundle"),
@@ -2445,7 +2486,7 @@ const previewButton = (name: string): HTMLButtonElement =>
   document.querySelector<HTMLButtonElement>(`button[aria-label="Preview theme ${name}"]`)!;
 const previewDialog = (name: string): HTMLElement | null =>
   document.querySelector<HTMLElement>(`[role="dialog"][aria-label="Preview: ${name}"]`);
-const openDisplayTab = (): void => click(document.getElementById("appearance-tab-display")!);
+const openDisplayTab = (): void => click(document.getElementById("settings-subtab-appearance-display")!);
 const chooseShow = async (value: string): Promise<void> => {
   const select = document.querySelector<HTMLSelectElement>('select[aria-label="Show"]')!;
   await act(async () => {
@@ -3164,7 +3205,7 @@ describe("Settings Providers page web-search order (issue #394)", () => {
       ]);
       await renderSettings();
       expect(
-        [...document.body.querySelectorAll("span")].some(
+        [...document.body.querySelectorAll(".settings-body span")].some(
           (el) => el.textContent === "Project",
         ),
       ).toBe(false);
@@ -3261,7 +3302,14 @@ describe("Settings Providers page privacy toggle (issue #670)", () => {
     backendMock.readProviderOAuth.mockResolvedValueOnce([]);
     backendMock.readWebSearchProviders.mockResolvedValueOnce(emptyWebSearchProviders);
     useStore.setState({
-      settingsPage: "providers",
+      settingsPage: "updates",
+      settingsTarget: {
+        scope: "global",
+        domain: "system",
+        subTab: "privacy",
+        projectCwd: null,
+        instanceId: null,
+      },
       state: null,
       tabs: [],
       activeTabId: null,
@@ -3293,11 +3341,11 @@ describe("Settings Providers page privacy toggle (issue #670)", () => {
     expect(backendMock.writeOmpSetting).toHaveBeenCalledWith(TELEMETRY_KEY, false);
   });
 
-  it("hides the Privacy section when the binary does not publish the key", async () => {
+  it("hides the OMP telemetry export row when the binary does not publish the key", async () => {
     seedPrivacy([]);
     await renderSettings();
     expect(telemetrySwitch()).toBeNull();
-    expect(document.body.textContent).not.toContain("Privacy");
+    expect(document.body.textContent).not.toContain("OMP telemetry export");
   });
 
   it("shows a non-boolean shape read-only, with no switch", async () => {
@@ -3314,7 +3362,7 @@ describe("Settings Providers page privacy toggle (issue #670)", () => {
     seedPrivacy([entryFor(false, "project")]);
     await renderSettings();
     expect(telemetrySwitch()?.getAttribute("aria-checked")).toBe("false");
-    expect(document.body.textContent).toContain("project");
+    expect(document.body.querySelector(".settings-body")?.textContent).toContain("Project");
   });
 });
 
@@ -4174,8 +4222,8 @@ describe("Settings omp Subagent concurrency section (issue #569)", () => {
     layer: "default",
   });
 
-  /** Seeds the omp page with the concurrency entry alone; `focused` drives projectCwd. */
-  function seedConcurrency(focused = true): void {
+  /** Seeds Models & Providers -> Roles & Subagents (Global) or Subagents & Spend (Project). */
+  function seedConcurrency(scope: "global" | "project" = "global", focused = true): void {
     backendMock.readOmpSettings.mockResolvedValue({
       ...emptyOmpSettings,
       entries: [concurrencyEntry()],
@@ -4185,9 +4233,36 @@ describe("Settings omp Subagent concurrency section (issue #569)", () => {
       layer: { shape: "absent" as const },
     });
     const tab = tabInfo();
+    const project = {
+      id: "p1",
+      path: "/project",
+      name: "project",
+      addedAt: "2026-01-01T00:00:00Z",
+      lastModel: null,
+      lastThinkingLevel: null,
+      lastAdvisor: null,
+      lastAdvisorModel: null,
+      defaultModel: null,
+      defaultAdvisorModel: null,
+      browserClock: false,
+      councilRoster: null,
+      knowledgeHome: null,
+      icon: null,
+      workspacePolicy: null,
+      worktreeSetup: null,
+      swarmModels: null,
+      repositoryKey: null,
+    };
     useStore.setState({
       settingsPage: "omp",
-      state: backendState(),
+      settingsTarget: {
+        scope,
+        domain: "models",
+        subTab: scope === "project" ? "subagents" : "roles",
+        projectCwd: focused ? "/project" : null,
+        instanceId: null,
+      },
+      state: backendState({ projects: focused ? [{ project, sessions: [] }] : [] }),
       tabs: focused ? [tab] : [],
       activeTabId: focused ? tab.tabId : null,
       appUpdate: appUpdateState({}),
@@ -4197,12 +4272,6 @@ describe("Settings omp Subagent concurrency section (issue #569)", () => {
 
   const field = (): HTMLInputElement =>
     document.querySelector<HTMLInputElement>('input[aria-label="task.maxConcurrency"]')!;
-
-  const scopeButtons = (): HTMLButtonElement[] => [
-    ...document.body.querySelectorAll<HTMLButtonElement>(
-      '[role="group"][aria-label="Edit scope"] button',
-    ),
-  ];
 
   async function commitNumber(value: string): Promise<void> {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -4217,31 +4286,29 @@ describe("Settings omp Subagent concurrency section (issue #569)", () => {
     });
   }
 
-  it("renders the section and commits the global layer through omp config set", async () => {
-    seedConcurrency();
+  it("renders the section in Global scope and commits the global layer through omp config set", async () => {
+    seedConcurrency("global");
     await renderSettings();
     expect(document.body.textContent).toContain("Subagent concurrency");
 
-    click(scopeButtons()[0]!); // Global
     expect(field().value).toBe("32");
     await commitNumber("8");
     expect(backendMock.writeOmpSetting).toHaveBeenCalledWith("task.maxConcurrency", 8);
     expect(backendMock.setProjectMaxConcurrency).not.toHaveBeenCalled();
   });
 
-  it("defaults to the project layer with a focused session and writes the project channel", async () => {
-    seedConcurrency();
+  it("writes the project channel in Project scope", async () => {
+    seedConcurrency("project");
     await renderSettings();
     expect(backendMock.getProjectMaxConcurrency).toHaveBeenCalledWith("/project");
-    expect(scopeButtons()[1]!.disabled).toBe(false);
 
     await commitNumber("8");
     expect(backendMock.setProjectMaxConcurrency).toHaveBeenCalledWith("/project", 8);
     expect(backendMock.writeOmpSetting).not.toHaveBeenCalled();
   });
 
-  it("clear deletes the project override", async () => {
-    seedConcurrency();
+  it("clear deletes the project override in Project scope", async () => {
+    seedConcurrency("project");
     backendMock.getProjectMaxConcurrency.mockResolvedValueOnce({
       value: "8",
       layer: { shape: "value" as const, value: "8" },
@@ -4253,8 +4320,8 @@ describe("Settings omp Subagent concurrency section (issue #569)", () => {
     expect(backendMock.setProjectMaxConcurrency).toHaveBeenCalledWith("/project", null);
   });
 
-  it("explains an unsupported project shape and disables the Project chip", async () => {
-    seedConcurrency();
+  it("explains an unsupported project shape and disables the input in Project scope", async () => {
+    seedConcurrency("project");
     backendMock.getProjectMaxConcurrency.mockResolvedValueOnce({
       value: undefined,
       layer: {
@@ -4267,16 +4334,17 @@ describe("Settings omp Subagent concurrency section (issue #569)", () => {
     expect(document.body.textContent).toContain(
       "This project's task.maxConcurrency can't be edited here",
     );
-    expect(scopeButtons()[1]!.disabled).toBe(true);
     expect(field().disabled).toBe(true);
   });
 
-  it("forces the global scope with no session focused", async () => {
-    seedConcurrency(false);
+  it("uses global scope with no session focused and disables Project header pill with no projects", async () => {
+    seedConcurrency("global", false);
     await renderSettings();
-    expect(scopeButtons()[0]!.disabled).toBe(false);
-    expect(scopeButtons()[1]!.disabled).toBe(true);
-    expect(scopeButtons()[1]!.title).toContain("No session focused");
+    const scopeButtons = [
+      ...document.body.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Settings scope"] button'),
+    ];
+    expect(scopeButtons[0]!.disabled).toBe(false);
+    expect(scopeButtons[1]!.disabled).toBe(true);
     await commitNumber("12");
     expect(backendMock.writeOmpSetting).toHaveBeenCalledWith("task.maxConcurrency", 12);
     expect(backendMock.getProjectMaxConcurrency).not.toHaveBeenCalled();
@@ -4286,6 +4354,13 @@ describe("Settings omp Subagent concurrency section (issue #569)", () => {
     backendMock.readOmpSettings.mockResolvedValue(emptyOmpSettings);
     useStore.setState({
       settingsPage: "omp",
+      settingsTarget: {
+        scope: "global",
+        domain: "models",
+        subTab: "roles",
+        projectCwd: null,
+        instanceId: null,
+      },
       state: backendState(),
       tabs: [],
       activeTabId: null,
@@ -4315,17 +4390,45 @@ describe("Settings omp Spend caps section (issue #952)", () => {
 
   const absent = { value: undefined, layer: { shape: "absent" as const } };
 
-  /** Seeds the omp page with the two cap entries alone and a focused session at /project. */
+  /** Seeds Models & Providers -> Spend caps (Global) or Subagents & Spend (Project). */
   function seedCaps(
     entries: OmpSettingsSnapshot["entries"],
     project: ProjectSpendCapsResult = { warnCost: absent, maxCost: absent },
+    scope: "global" | "project" = "global",
   ): void {
     backendMock.readOmpSettings.mockResolvedValue({ ...emptyOmpSettings, entries });
     backendMock.getProjectSpendCaps.mockResolvedValue(project);
     const tab = tabInfo();
+    const projectRec = {
+      id: "p1",
+      path: "/project",
+      name: "project",
+      addedAt: "2026-01-01T00:00:00Z",
+      lastModel: null,
+      lastThinkingLevel: null,
+      lastAdvisor: null,
+      lastAdvisorModel: null,
+      defaultModel: null,
+      defaultAdvisorModel: null,
+      browserClock: false,
+      councilRoster: null,
+      knowledgeHome: null,
+      icon: null,
+      workspacePolicy: null,
+      worktreeSetup: null,
+      swarmModels: null,
+      repositoryKey: null,
+    };
     useStore.setState({
       settingsPage: "omp",
-      state: backendState(),
+      settingsTarget: {
+        scope,
+        domain: "models",
+        subTab: scope === "project" ? "subagents" : "spend",
+        projectCwd: "/project",
+        instanceId: null,
+      },
+      state: backendState({ projects: [{ project: projectRec, sessions: [] }] }),
       tabs: [tab],
       activeTabId: tab.tabId,
       appUpdate: appUpdateState({}),
@@ -4339,12 +4442,6 @@ describe("Settings omp Spend caps section (issue #952)", () => {
   /** The clear button sharing the field's row. */
   const clearFor = (key: string): HTMLButtonElement =>
     field(key).parentElement!.querySelector<HTMLButtonElement>("button")!;
-
-  const scopeButtons = (): HTMLButtonElement[] => [
-    ...document.body.querySelectorAll<HTMLButtonElement>(
-      '[role="group"][aria-label="Edit scope"] button',
-    ),
-  ];
 
   async function commitNumber(key: string, value: string): Promise<void> {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -4362,24 +4459,23 @@ describe("Settings omp Spend caps section (issue #952)", () => {
   it("renders nothing when omp publishes neither key", async () => {
     seedCaps([]);
     await renderSettings();
-    expect(document.body.textContent).not.toContain("Spend caps");
+    expect(document.body.querySelector(".settings-body")?.textContent).not.toContain("Spend caps");
     expect(field("session.maxCost")).toBeNull();
     expect(backendMock.getProjectSpendCaps).not.toHaveBeenCalled();
   });
 
-  it("opens on Global without a project stop amount and commits through omp config set", async () => {
-    // The project layer supplies only the warning amount: the section still opens on Global.
+  it("commits Global spend caps through omp config set", async () => {
     seedCaps(
       [
         capEntry("session.warnCost", { value: 1, layer: "project" }),
         capEntry("session.maxCost", { value: 3, globalValue: 3, layer: "global" }),
       ],
       { warnCost: { value: "1", layer: { shape: "value" as const, value: "1" } }, maxCost: absent },
+      "global",
     );
     await renderSettings();
     expect(document.body.textContent).toContain("Spend caps");
     expect(backendMock.getProjectSpendCaps).toHaveBeenCalledWith("/project");
-    // Global's own values: the global stop amount, no global warning amount.
     expect(field("session.maxCost").value).toBe("3");
     expect(field("session.warnCost").value).toBe("");
     expect(field("session.maxCost").step).toBe("0.01");
@@ -4389,16 +4485,16 @@ describe("Settings omp Spend caps section (issue #952)", () => {
     expect(backendMock.setProjectSpendCap).not.toHaveBeenCalled();
   });
 
-  it("opens on Project when the project layer supplies the stop amount and writes the project file", async () => {
+  it("writes the project file in Project scope", async () => {
     seedCaps(
       [
         capEntry("session.warnCost"),
         capEntry("session.maxCost", { value: 1, layer: "project" }),
       ],
       { warnCost: absent, maxCost: { value: "1", layer: { shape: "value" as const, value: "1" } } },
+      "project",
     );
     await renderSettings();
-    // The project's own stop amount; Global has none.
     expect(field("session.maxCost").value).toBe("1");
 
     await commitNumber("session.maxCost", "2.5");
@@ -4407,14 +4503,13 @@ describe("Settings omp Spend caps section (issue #952)", () => {
   });
 
   it.each([
-    { scope: "Global", chip: 0, raw: "0" },
-    { scope: "Global", chip: 0, raw: "-1" },
-    { scope: "Project", chip: 1, raw: "0" },
-    { scope: "Project", chip: 1, raw: "-1" },
-  ])("refuses $raw at $scope without writing", async ({ chip, raw }) => {
-    seedCaps([capEntry("session.warnCost"), capEntry("session.maxCost")]);
+    { scope: "global" as const, raw: "0" },
+    { scope: "global" as const, raw: "-1" },
+    { scope: "project" as const, raw: "0" },
+    { scope: "project" as const, raw: "-1" },
+  ])("refuses $raw at $scope without writing", async ({ scope, raw }) => {
+    seedCaps([capEntry("session.warnCost"), capEntry("session.maxCost")], undefined, scope);
     await renderSettings();
-    click(scopeButtons()[chip]!);
     expect(document.body.textContent).not.toContain("Enter an amount above $0.");
 
     await commitNumber("session.maxCost", raw);
@@ -4429,7 +4524,6 @@ describe("Settings omp Spend caps section (issue #952)", () => {
       capEntry("session.maxCost", { value: 3, globalValue: 3, layer: "global" }),
     ]);
     await renderSettings();
-    // Nothing to clear at the global layer for the warning amount.
     expect(clearFor("session.warnCost").disabled).toBe(true);
 
     const clear = clearFor("session.maxCost");
@@ -4491,6 +4585,13 @@ describe("Settings omp page judge role row (issue #669)", () => {
     backendMock.readJudgeModels.mockResolvedValue(catalog);
     useStore.setState({
       settingsPage: "omp",
+      settingsTarget: {
+        scope: "global",
+        domain: "models",
+        subTab: "roles",
+        projectCwd: null,
+        instanceId: null,
+      },
       state: backendState(),
       tabs: [],
       activeTabId: null,
@@ -4620,9 +4721,10 @@ describe("Settings omp Tool approval section (issue #681)", () => {
     layer: "default",
   });
 
-  /** Seeds the omp page with the approval entry alone; `focused` drives projectCwd. */
+  /** Seeds Tools & Safety -> Approvals & Guards (Global) or Tool approval (Project). */
   function seedApproval(
     entry: OmpSettingsSnapshot["entries"][number],
+    scope: "global" | "project" = "global",
     focused = true,
     ompUpdate: OmpUpdateState = idleOmpUpdate,
   ): void {
@@ -4632,9 +4734,36 @@ describe("Settings omp Tool approval section (issue #681)", () => {
       layer: { shape: "absent" as const },
     });
     const tab = tabInfo();
+    const projectRec = {
+      id: "p1",
+      path: "/project",
+      name: "project",
+      addedAt: "2026-01-01T00:00:00Z",
+      lastModel: null,
+      lastThinkingLevel: null,
+      lastAdvisor: null,
+      lastAdvisorModel: null,
+      defaultModel: null,
+      defaultAdvisorModel: null,
+      browserClock: false,
+      councilRoster: null,
+      knowledgeHome: null,
+      icon: null,
+      workspacePolicy: null,
+      worktreeSetup: null,
+      swarmModels: null,
+      repositoryKey: null,
+    };
     useStore.setState({
       settingsPage: "omp",
-      state: backendState(),
+      settingsTarget: {
+        scope,
+        domain: "safety",
+        subTab: scope === "project" ? "approval" : "approvals",
+        projectCwd: focused ? "/project" : null,
+        instanceId: null,
+      },
+      state: backendState({ projects: focused ? [{ project: projectRec, sessions: [] }] : [] }),
       tabs: focused ? [tab] : [],
       activeTabId: focused ? tab.tabId : null,
       appUpdate: appUpdateState({}),
@@ -4655,12 +4784,6 @@ describe("Settings omp Tool approval section (issue #681)", () => {
   const select = (): HTMLSelectElement =>
     document.querySelector<HTMLSelectElement>('select[aria-label="tools.approvalMode"]')!;
 
-  const scopeButtons = (): HTMLButtonElement[] => [
-    ...document.body.querySelectorAll<HTMLButtonElement>(
-      '[role="group"][aria-label="Edit scope"] button',
-    ),
-  ];
-
   async function pick(value: string): Promise<void> {
     await act(async () => {
       select().value = value;
@@ -4668,12 +4791,11 @@ describe("Settings omp Tool approval section (issue #681)", () => {
     });
   }
 
-  it("renders the section and commits the global tier through omp config set", async () => {
-    seedApproval(approvalEntry("yolo"));
+  it("renders the section in Global scope and commits the global tier through omp config set", async () => {
+    seedApproval(approvalEntry("yolo"), "global");
     await renderSettings();
     expect(document.body.textContent).toContain("Tool approval");
 
-    click(scopeButtons()[0]!); // Global
     expect([...select().options].map((o) => o.value)).toEqual([
       "always-ask",
       "always-ask-cached",
@@ -4685,11 +4807,10 @@ describe("Settings omp Tool approval section (issue #681)", () => {
     expect(backendMock.setProjectApprovalMode).not.toHaveBeenCalled();
   });
 
-  it("defaults to the project layer with a focused session and writes the project channel", async () => {
-    seedApproval(approvalEntry("yolo"));
+  it("writes the project channel in Project scope", async () => {
+    seedApproval(approvalEntry("yolo"), "project");
     await renderSettings();
     expect(backendMock.getProjectApprovalMode).toHaveBeenCalledWith("/project");
-    // An absent project layer IS the inherit state, selectable first.
     expect(select().value).toBe("inherit");
     expect([...select().options].map((o) => o.value)).toEqual([
       "inherit",
@@ -4704,7 +4825,7 @@ describe("Settings omp Tool approval section (issue #681)", () => {
   });
 
   it("inherit on the project layer deletes the override", async () => {
-    seedApproval(approvalEntry("yolo"));
+    seedApproval(approvalEntry("yolo"), "project");
     backendMock.getProjectApprovalMode.mockResolvedValueOnce({
       value: "write",
       layer: { shape: "value" as const, value: "write" },
@@ -4716,13 +4837,10 @@ describe("Settings omp Tool approval section (issue #681)", () => {
   });
 
   it("shows the unset placeholder at the global layer with no delete write", async () => {
-    seedApproval(approvalEntry(undefined));
+    seedApproval(approvalEntry(undefined), "global");
     await renderSettings();
-    click(scopeButtons()[0]!); // Global
     expect(select().value).toBe("");
     await pick("inherit");
-    // The global layer has no delete rail: inherit there means "no key", and
-    // the placeholder already shows that — a same-value write would lie.
     expect(backendMock.writeOmpSetting).not.toHaveBeenCalled();
   });
 
@@ -4730,6 +4848,13 @@ describe("Settings omp Tool approval section (issue #681)", () => {
     backendMock.readOmpSettings.mockResolvedValue(emptyOmpSettings);
     useStore.setState({
       settingsPage: "omp",
+      settingsTarget: {
+        scope: "global",
+        domain: "safety",
+        subTab: "approvals",
+        projectCwd: null,
+        instanceId: null,
+      },
       state: backendState(),
       tabs: [],
       activeTabId: null,
@@ -4742,7 +4867,7 @@ describe("Settings omp Tool approval section (issue #681)", () => {
   });
 
   it("gates always-ask-cached on the installed omp version (issue #950)", async () => {
-    seedApproval(approvalEntry("yolo"));
+    seedApproval(approvalEntry("yolo"), "project");
     await renderSettings();
     expect(cachedOption().disabled).toBe(true);
     expect(document.body.textContent).toContain(
@@ -4751,7 +4876,7 @@ describe("Settings omp Tool approval section (issue #681)", () => {
   });
 
   it("enables always-ask-cached at omp 18.12.3 and writes it to the project layer", async () => {
-    seedApproval(approvalEntry("yolo"), true, { ...idleOmpUpdate, installedVersion: "18.12.3" });
+    seedApproval(approvalEntry("yolo"), "project", true, { ...idleOmpUpdate, installedVersion: "18.12.3" });
     await renderSettings();
     expect(cachedOption().disabled).toBe(false);
     expect(document.body.textContent).not.toContain(
@@ -4762,7 +4887,7 @@ describe("Settings omp Tool approval section (issue #681)", () => {
   });
 
   it("disables forget when the focused session does not advertise /forget-approvals", async () => {
-    seedApproval(approvalEntry("yolo"));
+    seedApproval(approvalEntry("yolo"), "global");
     useStore.setState({ rpc: { "tab-test": rpcTabState({ commands: [] }) } });
     await renderSettings();
     expect(forgetButton().disabled).toBe(true);
@@ -4772,7 +4897,7 @@ describe("Settings omp Tool approval section (issue #681)", () => {
   it("runs /forget-approvals in the focused session", async () => {
     const realRun = useStore.getState().runSlashCommand;
     const runSlashCommand = vi.fn(async () => {});
-    seedApproval(approvalEntry("yolo"));
+    seedApproval(approvalEntry("yolo"), "global");
     useStore.setState({
       runSlashCommand,
       rpc: {
@@ -4798,7 +4923,14 @@ describe("Settings omp Tool approval section (issue #681)", () => {
 describe("Settings General audio device row (issue #857)", () => {
   const seedGeneral = (audioInputDevice: string | null, audioOutputDevice: string | null): void => {
     useStore.setState({
-      settingsPage: "general",
+      settingsPage: "appearance",
+      settingsTarget: {
+        scope: "global",
+        domain: "appearance",
+        subTab: "notifications",
+        projectCwd: null,
+        instanceId: null,
+      },
       state: backendState({ audioInputDevice, audioOutputDevice }),
       tabs: [],
       activeTabId: null,
@@ -4950,10 +5082,21 @@ describe("Settings General audio device row (issue #857)", () => {
 });
 
 describe("Settings omp Sharpshooter and status line rows (issue #887)", () => {
-  function seedOmp(entries: OmpSettingsSnapshot["entries"]): void {
+  function seedOmp(
+    entries: OmpSettingsSnapshot["entries"],
+    domain: "sessions" | "appearance" = "sessions",
+    subTab = "context",
+  ): void {
     backendMock.readOmpSettings.mockResolvedValue({ ...emptyOmpSettings, entries });
     useStore.setState({
       settingsPage: "omp",
+      settingsTarget: {
+        scope: "global",
+        domain,
+        subTab,
+        projectCwd: null,
+        instanceId: null,
+      },
       state: backendState(),
       tabs: [],
       activeTabId: null,
@@ -4963,13 +5106,17 @@ describe("Settings omp Sharpshooter and status line rows (issue #887)", () => {
   }
 
   /** Unmounts the previous render so one test can observe two snapshots. */
-  async function remount(entries: OmpSettingsSnapshot["entries"]): Promise<void> {
+  async function remount(
+    entries: OmpSettingsSnapshot["entries"],
+    domain: "sessions" | "appearance" = "appearance",
+    subTab = "display",
+  ): Promise<void> {
     if (root !== null) {
       act(() => root!.unmount());
       root = null;
       document.body.replaceChildren();
     }
-    seedOmp(entries);
+    seedOmp(entries, domain, subTab);
     await renderSettings();
   }
 
@@ -5054,7 +5201,7 @@ describe("Settings omp Sharpshooter and status line rows (issue #887)", () => {
   });
 
   it("merges the flag write so sibling segments survive (issue #887)", async () => {
-    seedOmp([statusLineEntry({ pi: { showProfile: false }, git: { dirty: true } })]);
+    seedOmp([statusLineEntry({ pi: { showProfile: false }, git: { dirty: true } })], "appearance", "display");
     await renderSettings();
     expect(showProfileSwitch().getAttribute("aria-checked")).toBe("false");
 
@@ -5091,6 +5238,13 @@ describe("Settings omp Computer control section (issue #976)", () => {
     backendMock.readOmpSettings.mockResolvedValue({ ...emptyOmpSettings, entries: [entry] });
     useStore.setState({
       settingsPage: "omp",
+      settingsTarget: {
+        scope: "global",
+        domain: "safety",
+        subTab: "approvals",
+        projectCwd: null,
+        instanceId: null,
+      },
       state: backendState(),
       tabs: [],
       activeTabId: null,
@@ -5151,7 +5305,11 @@ describe("Settings omp Computer control section (issue #976)", () => {
 });
 
 describe("Settings omp 19.4.1 rows (issue #1511)", () => {
-  function seed(page: "memory" | "omp", entries: OmpSettingsSnapshot["entries"]): void {
+  function seed(
+    page: "memory" | "omp",
+    entries: OmpSettingsSnapshot["entries"],
+    target?: { domain: "models" | "safety" | "appearance" | "memory"; subTab: string },
+  ): void {
     backendMock.readOmpSettings.mockResolvedValue({
       ...emptyOmpSettings,
       agentDir: "/home/a/.omp",
@@ -5160,6 +5318,15 @@ describe("Settings omp 19.4.1 rows (issue #1511)", () => {
     const tab = tabInfo();
     useStore.setState({
       settingsPage: page,
+      settingsTarget: target
+        ? {
+            scope: "global",
+            domain: target.domain,
+            subTab: target.subTab,
+            projectCwd: "/project",
+            instanceId: null,
+          }
+        : null,
       state: backendState(),
       tabs: [tab],
       activeTabId: tab.tabId,
@@ -5279,17 +5446,21 @@ describe("Settings omp 19.4.1 rows (issue #1511)", () => {
   });
 
   it("renders and commits the tier.devin enum select", async () => {
-    seed("omp", [
-      {
-        key: "tier.devin",
-        type: "enum",
-        description: "Processing tier for Devin requests",
-        value: "none",
-        globalValue: undefined,
-        options: ["none", "priority"],
-        layer: "default",
-      },
-    ]);
+    seed(
+      "omp",
+      [
+        {
+          key: "tier.devin",
+          type: "enum",
+          description: "Processing tier for Devin requests",
+          value: "none",
+          globalValue: undefined,
+          options: ["none", "priority"],
+          layer: "default",
+        },
+      ],
+      { domain: "models", subTab: "transport" },
+    );
     await renderSettings();
 
     const select = document.querySelector<HTMLSelectElement>(
@@ -5303,8 +5474,8 @@ describe("Settings omp 19.4.1 rows (issue #1511)", () => {
     expect(backendMock.writeOmpSetting).toHaveBeenCalledWith("tier.devin", "priority");
   });
 
-  it("mounts AuthEncryptSection, ToolInterceptorSection, and speech.cloud on OmpPage", async () => {
-    seed("omp", [
+  it("mounts AuthEncryptSection, ToolInterceptorSection, and speech.cloud in their topic domains", async () => {
+    const entries: OmpSettingsSnapshot["entries"] = [
       {
         key: "auth.encrypt",
         type: "boolean",
@@ -5341,7 +5512,8 @@ describe("Settings omp 19.4.1 rows (issue #1511)", () => {
         options: null,
         layer: "default",
       },
-    ]);
+    ];
+    seed("omp", entries, { domain: "safety", subTab: "approvals" });
     await renderSettings();
 
     expect(document.body.querySelector('select[aria-label="auth.encrypt"]')).not.toBeNull();
@@ -5349,8 +5521,156 @@ describe("Settings omp 19.4.1 rows (issue #1511)", () => {
       document.body.querySelector('[role="switch"][aria-label="toolInterceptor.enabled"]'),
     ).not.toBeNull();
     expect(document.body.textContent).toContain("toolInterceptor.rules");
+
+    act(() => {
+      useStore.getState().openSettings("appearance", "notifications");
+    });
     expect(
       document.body.querySelector('[role="switch"][aria-label="speech.cloud"]'),
     ).not.toBeNull();
+  });
+});
+
+describe("Settings AB-3 unified search, filters, and scope switcher", () => {
+  const projectA = {
+    id: "p-a",
+    path: "/repo-a",
+    name: "repo-a",
+    addedAt: "2026-01-01T00:00:00Z",
+    lastModel: null,
+    lastThinkingLevel: null,
+    lastAdvisor: null,
+    lastAdvisorModel: null,
+    defaultModel: "anthropic/claude-opus",
+    defaultAdvisorModel: null,
+    browserClock: false,
+    councilRoster: null,
+    knowledgeHome: null,
+    icon: null,
+    workspacePolicy: "worktree" as const,
+    worktreeSetup: null,
+    swarmModels: null,
+    repositoryKey: null,
+  };
+
+  function seedUnified(entries: OmpSettingsSnapshot["entries"] = []): void {
+    backendMock.readOmpSettings.mockResolvedValue({ ...emptyOmpSettings, entries });
+    useStore.setState({
+      state: backendState({
+        hibernateIdleMinutes: 30,
+        projects: [{ project: projectA, sessions: [] }],
+      }),
+      tabs: [],
+      activeTabId: null,
+      appUpdate: appUpdateState({}),
+      ompUpdate: idleOmpUpdate,
+    });
+    useStore.getState().openSettings("sessions");
+  }
+
+  async function typeSearch(value: string): Promise<void> {
+    const input = document.body.querySelector<HTMLInputElement>(
+      'input[aria-label="Search settings"]',
+    )!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it("searches both app settings and omp keys, and jumps straight to the target section", async () => {
+    seedUnified([
+      {
+        key: "prewalk.auto",
+        type: "enum",
+        description: "Automatic prewalk policy",
+        value: "on",
+        globalValue: "on",
+        options: ["off", "suggest", "on"],
+        layer: "global",
+      },
+    ]);
+    await renderSettings();
+
+    await typeSearch("hibernate");
+    expect(document.body.textContent).toContain("Hibernate idle sessions");
+    expect(document.body.textContent).toContain("1 result");
+
+    await typeSearch("prewalk.auto");
+    expect(document.body.textContent).toContain("prewalk.auto");
+    const select = document.body.querySelector<HTMLSelectElement>('select[aria-label="prewalk.auto"]');
+    expect(select).not.toBeNull();
+    expect(select!.value).toBe("on");
+
+    // Clicking Jump to section clears search and lands on Sessions -> Context & Advisor.
+    click(buttonWithText("Jump to section →")!);
+    expect(
+      document.body.querySelector<HTMLInputElement>('input[aria-label="Search settings"]')!.value,
+    ).toBe("");
+    expect(useStore.getState().settingsTarget).toMatchObject({
+      scope: "global",
+      domain: "sessions",
+      subTab: "context",
+    });
+  });
+
+  it("filters to Modified settings and omp-backed settings via header pills", async () => {
+    seedUnified([
+      {
+        key: "prewalk.auto",
+        type: "enum",
+        description: "Automatic prewalk policy",
+        value: "on",
+        globalValue: "on",
+        options: ["off", "suggest", "on"],
+        layer: "global",
+      },
+      {
+        key: "bash.gitGuard",
+        type: "boolean",
+        description: "Git safety guard",
+        value: true,
+        globalValue: undefined,
+        options: null,
+        layer: "default",
+      },
+    ]);
+    await renderSettings();
+
+    click(buttonWithText("Modified")!);
+    expect(document.body.textContent).toContain("Hibernate idle sessions");
+    expect(document.body.textContent).toContain("prewalk.auto");
+    expect(document.body.textContent).not.toContain("bash.gitGuard");
+
+    // Combine with omp pill: only modified omp keys remain.
+    click(buttonWithText("omp")!);
+    expect(document.body.textContent).toContain("prewalk.auto");
+    expect(document.body.textContent).not.toContain("Hibernate idle sessions");
+  });
+
+  it("switches Global <-> Project scope from the header ChoiceCapsule without stacked modals", async () => {
+    seedUnified();
+    await renderSettings();
+    const scopeButtons = [
+      ...document.body.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Settings scope"] button'),
+    ];
+    expect(scopeButtons[0]!.getAttribute("aria-pressed")).toBe("true");
+    // Override count badge shows 2 (defaultModel + workspacePolicy).
+    expect(scopeButtons[1]!.textContent).toContain("Project");
+    expect(scopeButtons[1]!.textContent).toContain("2");
+
+    await act(async () => scopeButtons[1]!.click());
+    expect(useStore.getState().settingsTarget).toMatchObject({
+      scope: "project",
+      projectCwd: "/repo-a",
+      instanceId: null,
+    });
+    expect(document.body.querySelector('select[aria-label="Project"]')).not.toBeNull();
+    // Host-global-only domains hide in Project scope.
+    const navText = document.querySelector("nav")?.textContent ?? "";
+    expect(navText).not.toContain("Appearance & Input");
+    expect(navText).not.toContain("Fleet & Network");
+    expect(navText).not.toContain("System & Privacy");
   });
 });

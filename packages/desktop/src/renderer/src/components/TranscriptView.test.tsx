@@ -1513,7 +1513,7 @@ describe("NoticeLine spend-cap stop (issue #952)", () => {
     act(() => {
       button!.click();
     });
-    expect(useStore.getState().settingsPage).toBe("omp");
+    expect(useStore.getState().settingsTarget).toMatchObject({ scope: "global", domain: "models", subTab: "spend" });
     act(() => root.unmount());
   });
 

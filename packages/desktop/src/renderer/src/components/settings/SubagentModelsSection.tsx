@@ -38,6 +38,7 @@ export function SubagentModelsSection({
   pendingKey,
   commit,
   retry,
+  forcedScope,
 }: {
   /** The task.agentModelOverrides snapshot entry; undefined when omp predates the key. */
   entry: OmpSettingEntry | undefined;
@@ -45,6 +46,7 @@ export function SubagentModelsSection({
   pendingKey: string | null;
   commit: (key: string, value: OmpSettingValue) => void;
   retry: () => void;
+  forcedScope?: "global" | "project";
 }) {
   const roster = useStore((s) => s.state?.agentRoster ?? EMPTY_ROSTER);
   const activeTabId = useStore((s) => s.activeTabId);
@@ -57,9 +59,10 @@ export function SubagentModelsSection({
 
   // A focused session defaults to its project layer: the narrower, safer
   // edit target. With no session focused, only Global is available.
-  const [scope, setScope] = useState<"global" | "project">(
+  const [localScope, setLocalScope] = useState<"global" | "project">(
     projectCwd === null ? "global" : "project",
   );
+  const scope = forcedScope ?? localScope;
   const [projectRead, setProjectRead] = useState<ProjectSubagentModelsResult | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -144,31 +147,33 @@ export function SubagentModelsSection({
       <div className="flex items-center gap-2">
         <Label>Subagent models</Label>
         {layerBadge(entry.layer)}
-        <span className="ml-auto flex items-center gap-1" role="group" aria-label="Edit scope">
-          {(["global", "project"] as const).map((choice) => (
-            <button
-              key={choice}
-              type="button"
-              disabled={choice === "project" && !projectEditable}
-              title={
-                choice === "project" && !projectEditable
-                  ? projectCwd === null
-                    ? "No session focused — showing omp's global configuration."
-                    : (unsupported?.reason ?? "")
-                  : undefined
-              }
-              onClick={() => setScope(choice)}
-              className={cn(
-                "chrome-label rounded-md px-2 py-0.5 transition-colors",
-                scope === choice
-                  ? "bg-raised text-ink"
-                  : "text-ink-faint hover:text-ink-mid disabled:pointer-events-none disabled:opacity-35",
-              )}
-            >
-              {choice === "global" ? "Global" : "Project"}
-            </button>
-          ))}
-        </span>
+        {forcedScope === undefined && (
+          <span className="ml-auto flex items-center gap-1" role="group" aria-label="Edit scope">
+            {(["global", "project"] as const).map((choice) => (
+              <button
+                key={choice}
+                type="button"
+                disabled={choice === "project" && !projectEditable}
+                title={
+                  choice === "project" && !projectEditable
+                    ? projectCwd === null
+                      ? "No session focused — showing omp's global configuration."
+                      : (unsupported?.reason ?? "")
+                    : undefined
+                }
+                onClick={() => setLocalScope(choice)}
+                className={cn(
+                  "chrome-label rounded-md px-2 py-0.5 transition-colors",
+                  scope === choice
+                    ? "bg-raised text-ink"
+                    : "text-ink-faint hover:text-ink-mid disabled:pointer-events-none disabled:opacity-35",
+                )}
+              >
+                {choice === "global" ? "Global" : "Project"}
+              </button>
+            ))}
+          </span>
+        )}
       </div>
       <p className="mt-0.5 text-sm leading-relaxed text-ink-faint">
         The model each agent spawns with. Global edits rewrite the whole record; project edits write one entry into the project's .omp/config.yml. Session-scoped choices live in the Agents pane and win over both. Changes apply to sessions started afterwards.

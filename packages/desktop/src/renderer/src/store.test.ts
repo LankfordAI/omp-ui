@@ -677,17 +677,36 @@ describe("plan review relaunch lifetime", () => {
 });
 
 describe("settings", () => {
-  it("opens on general by default, honours an explicit page, and closes back to null", () => {
+  it("opens on general by default, honours an explicit page, maps legacy and project routes, and closes back to null", () => {
     h.useStore.getState().openSettings();
     expect(h.useStore.getState().settingsPage).toBe("general");
+    expect(h.useStore.getState().settingsTarget).toMatchObject({
+      scope: "global",
+      domain: "sessions",
+      subTab: "all",
+    });
 
     h.useStore.getState().openSettings("memory");
     expect(h.useStore.getState().settingsPage).toBe("memory");
+    expect(h.useStore.getState().settingsTarget).toMatchObject({
+      scope: "global",
+      domain: "memory",
+      subTab: "memory",
+    });
+
+    h.useStore.getState().openProjectSettings("/repo", null, "council");
+    expect(h.useStore.getState().settingsTarget).toMatchObject({
+      scope: "project",
+      domain: "features",
+      subTab: "council",
+      projectCwd: "/repo",
+      instanceId: null,
+    });
 
     h.useStore.getState().closeSettings();
     expect(h.useStore.getState().settingsPage).toBeNull();
+    expect(h.useStore.getState().settingsTarget).toBeNull();
   });
-
   it("caches the effective compaction threshold per project (issue #249)", async () => {
     h.mockBackend.readOmpSettings.mockResolvedValueOnce({
       ...h.emptyOmpSettings,

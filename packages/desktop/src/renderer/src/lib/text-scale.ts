@@ -49,7 +49,6 @@ function subscribe(cb: () => void): () => void {
 export function useTranscriptScale(): number {
   return useSyncExternalStore(subscribe, () => scale);
 }
-
 /** One step larger (+1) or smaller (-1); clamps at the ends. */
 export function stepTranscriptScale(direction: 1 | -1): void {
   const i = SCALE_STEPS.indexOf(scale as (typeof SCALE_STEPS)[number]);

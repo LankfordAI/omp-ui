@@ -20,6 +20,14 @@ import {
   resolveGlassChrome,
 } from "../../lib/glass-chrome";
 import { applyBackdropMotion, currentBackdropMotion } from "../../lib/backdrop-motion";
+import {
+  SETTINGS_DOMAIN_BY_ID,
+  legacyPageForTarget,
+  projectSubTabsForDomain,
+  projectVisibleDomains,
+  resolveGlobalSettingsRoute,
+  type SettingsTarget,
+} from "../../components/settings/catalog";
 import type { SettingsSlice, UiStore } from "../types";
 
 /**
@@ -96,8 +104,35 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
     get().reportError(message);
   };
 
+  /** Pick a default project for pre-seeding Project scope when opening Global settings. */
+  const defaultProject = (): { projectCwd: string | null; instanceId: string | null } => {
+    const s = get();
+    const tab = s.activeTabId === null ? undefined : s.tabs.find((t) => t.tabId === s.activeTabId);
+    if (tab !== undefined && tab.projectCwd !== "") {
+      const isRegistered =
+        tab.instanceId === null
+          ? s.state?.projects.some((g) => g.project.path === tab.projectCwd)
+          : s.state?.remoteInstances.some(
+              (r) =>
+                r.id === tab.instanceId &&
+                r.projects.some((g) => g.project.path === tab.projectCwd),
+            );
+      if (isRegistered) {
+        return { projectCwd: tab.projectCwd, instanceId: tab.instanceId };
+      }
+    }
+    const firstLocal = s.state?.projects[0]?.project.path;
+    if (firstLocal !== undefined) return { projectCwd: firstLocal, instanceId: null };
+    for (const remote of s.state?.remoteInstances ?? []) {
+      const firstRemote = remote.projects[0]?.project.path;
+      if (firstRemote !== undefined) return { projectCwd: firstRemote, instanceId: remote.id };
+    }
+    return { projectCwd: null, instanceId: null };
+  };
+
   return {
     settingsPage: null,
+    settingsTarget: null,
     remote: DEFAULT_REMOTE,
     webhooks: DEFAULT_WEBHOOKS,
     mcpEndpoint: DEFAULT_MCP_ENDPOINT,
@@ -105,14 +140,131 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
     compactionSettings: {},
     compactionMethods: { status: "unloaded" },
 
-    openSettings(page) {
-      set({ settingsPage: page ?? "general" });
+    openSettings(page, subTab) {
+      const resolved = resolveGlobalSettingsRoute(page);
+      const prev = get().settingsTarget;
+      const seed =
+        prev?.projectCwd != null
+          ? { projectCwd: prev.projectCwd, instanceId: prev.instanceId }
+          : defaultProject();
+      const target: SettingsTarget = {
+        scope: "global",
+        domain: resolved.domain,
+        subTab: subTab ?? resolved.subTab,
+        projectCwd: seed.projectCwd,
+        instanceId: seed.instanceId,
+        focusKey: resolved.focusKey,
+        openedForProject: false,
+      };
+      set({
+        settingsPage: subTab !== undefined ? legacyPageForTarget(target) : resolved.legacyPage,
+        settingsTarget: target,
+        projectSettings: null,
+      });
+    },
+
+    setSettingsTarget(target) {
+      set({
+        settingsTarget: target,
+        settingsPage: legacyPageForTarget(target),
+        projectSettings:
+          target.scope === "project" && target.projectCwd !== null
+            ? { projectCwd: target.projectCwd, instanceId: target.instanceId }
+            : null,
+      });
+    },
+
+    setSettingsScope(scope) {
+      const s = get();
+      const cur = s.settingsTarget;
+      if (cur === null) return;
+      if (cur.scope === scope) return;
+      if (scope === "global") {
+        const spec = SETTINGS_DOMAIN_BY_ID[cur.domain];
+        const next: SettingsTarget = {
+          ...cur,
+          scope: "global",
+          subTab: spec.defaultGlobalSubTab,
+          focusKey: undefined,
+          openedForProject: false,
+        };
+        set({
+          settingsTarget: next,
+          settingsPage: legacyPageForTarget(next),
+          projectSettings: null,
+        });
+        return;
+      }
+      const seed =
+        cur.projectCwd !== null
+          ? { projectCwd: cur.projectCwd, instanceId: cur.instanceId }
+          : defaultProject();
+      if (seed.projectCwd === null) return;
+      const isRemote = seed.instanceId !== null;
+      const councilEnabled = s.state?.councilEnabled === true;
+      const swarmEnabled = isRemote
+        ? s.state?.remoteInstances.find((r) => r.id === seed.instanceId)?.swarmEnabled === true
+        : s.state?.swarmEnabled === true;
+      const opts = { isRemote, councilEnabled, swarmEnabled };
+      const subTabs = projectSubTabsForDomain(cur.domain, opts);
+      const targetDomain =
+        subTabs.length > 0 ? cur.domain : (projectVisibleDomains(opts)[0]?.id ?? "safety");
+      const targetSubTabs = projectSubTabsForDomain(targetDomain, opts);
+      const next: SettingsTarget = {
+        scope: "project",
+        domain: targetDomain,
+        subTab: targetSubTabs[0]?.id ?? "mcp",
+        projectCwd: seed.projectCwd,
+        instanceId: seed.instanceId,
+        openedForProject: cur.openedForProject,
+      };
+      set({
+        settingsTarget: next,
+        settingsPage: legacyPageForTarget(next),
+        projectSettings: { projectCwd: seed.projectCwd, instanceId: seed.instanceId },
+      });
+    },
+
+    setSettingsProject(projectCwd, instanceId) {
+      const s = get();
+      const cur = s.settingsTarget;
+      if (cur === null) return;
+      const isRemote = instanceId !== null;
+      const councilEnabled = s.state?.councilEnabled === true;
+      const swarmEnabled = isRemote
+        ? s.state?.remoteInstances.find((r) => r.id === instanceId)?.swarmEnabled === true
+        : s.state?.swarmEnabled === true;
+      const opts = { isRemote, councilEnabled, swarmEnabled };
+      let domain = cur.domain;
+      let subTab = cur.subTab;
+      if (cur.scope === "project") {
+        let tabs = projectSubTabsForDomain(domain, opts);
+        if (tabs.length === 0) {
+          domain = projectVisibleDomains(opts)[0]?.id ?? "safety";
+          tabs = projectSubTabsForDomain(domain, opts);
+        }
+        if (!tabs.some((t) => t.id === subTab)) {
+          subTab = tabs[0]?.id ?? "mcp";
+        }
+      }
+      const next: SettingsTarget = {
+        ...cur,
+        domain,
+        subTab,
+        projectCwd,
+        instanceId,
+      };
+      set({
+        settingsTarget: next,
+        settingsPage: legacyPageForTarget(next),
+        projectSettings:
+          next.scope === "project" ? { projectCwd, instanceId } : null,
+      });
     },
 
     closeSettings() {
-      set({ settingsPage: null });
+      set({ settingsPage: null, settingsTarget: null, projectSettings: null });
     },
-
     replaceRemote(remote) {
       set({ remote });
     },

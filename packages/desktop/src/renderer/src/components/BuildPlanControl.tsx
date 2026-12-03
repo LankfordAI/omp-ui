@@ -78,13 +78,15 @@ export function BuildPlanControl({
                   ? "Exit vibe mode before entering plan mode"
                   : "Plan mode: read-only exploration — a plan is drafted and reviewed only when you ask"
             : "Build mode — working-tree writes and state-changing commands are allowed.",
-          className: sheet ? "flex-1 justify-center" : "text-xs",
-          selectedClassName: alternate ? "bg-iris-wash text-iris font-semibold" : "bg-hover text-ink font-semibold",
-          unselectedClassName: "text-ink-faint",
+          className: sheet ? "flex-1 self-stretch justify-center" : "text-xs",
+          selectedClassName: alternate
+            ? "bg-iris-wash text-iris ring-1 ring-inset ring-iris-dim font-medium"
+            : "bg-overlay text-ink ring-1 ring-inset ring-line-strong/80 font-medium shadow-xs",
+          unselectedClassName: "text-ink-faint hover:text-ink",
         };
       })}
       onChange={(mode) => select(mode === "plan")}
-      className={cn(sheet ? "h-11 w-full" : undefined, className)}
+      className={cn(sheet ? "h-11 w-full items-stretch" : undefined, className)}
     />
   );
 }

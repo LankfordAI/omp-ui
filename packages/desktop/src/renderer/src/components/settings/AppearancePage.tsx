@@ -213,7 +213,7 @@ function SaveVerdict({ result }: { result: SaveStoredThemeResult }) {
  * while open; the wall stays mounted, hidden, so Show, filters and an open
  * listing survive the edit.
  */
-function ThemesTab() {
+export function ThemesTab() {
   const state = useStore((s) => s.state);
   const importVsCodeTheme = useStore((s) => s.importVsCodeTheme);
   const saveStoredTheme = useStore((s) => s.saveStoredTheme);
@@ -386,7 +386,7 @@ function ThemesTab() {
 }
 
 /** The Display tab: font family, transcript width, glass chrome and backdrop motion. */
-function DisplaySection() {
+export function DisplaySection() {
   const fontFamilyId = useStore((s) => s.state?.fontFamilyId);
   const setFontFamilyId = useStore((s) => s.setFontFamilyId);
   const transcriptWidth = useStore((s) => s.state?.transcriptWidth);

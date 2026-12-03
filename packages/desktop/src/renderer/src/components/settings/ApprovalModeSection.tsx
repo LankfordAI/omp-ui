@@ -37,6 +37,7 @@ export function ApprovalModeSection({
   pendingKey,
   commit,
   retry,
+  forcedScope,
 }: {
   /** The tools.approvalMode snapshot entry; undefined when omp predates the key. */
   entry: OmpSettingEntry | undefined;
@@ -46,12 +47,14 @@ export function ApprovalModeSection({
   pendingKey: string | null;
   commit: (key: string, value: OmpSettingValue) => void;
   retry: () => void;
+  forcedScope?: "global" | "project";
 }) {
   // A focused session defaults to its project layer: the narrower, safer
   // edit target. With no session focused, only Global is available.
-  const [scope, setScope] = useState<"global" | "project">(
+  const [localScope, setLocalScope] = useState<"global" | "project">(
     projectCwd === null ? "global" : "project",
   );
+  const scope = forcedScope ?? localScope;
   const [projectRead, setProjectRead] = useState<ProjectScalarResult | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -152,37 +155,39 @@ export function ApprovalModeSection({
       <div className="flex items-center gap-2">
         <Label>Tool approval</Label>
         {layerBadge(entry.layer)}
-        <span
-          className="ml-auto flex items-center gap-1"
-          role="group"
-          aria-label="Edit scope"
-        >
-          {(["global", "project"] as const).map((choice) => (
-            <button
-              key={choice}
-              type="button"
-              disabled={choice === "project" && !projectEditable}
-              title={
-                choice === "project" && !projectEditable
-                  ? projectCwd === null
-                    ? "No session focused — showing omp's global configuration."
-                    : (unsupported?.reason ?? "")
-                  : undefined
-              }
-              onClick={() => setScope(choice)}
-              className={cn(
-                "chrome-label rounded-md px-2 py-0.5 transition-colors",
-                scope === choice
-                  ? "bg-raised text-ink"
-                  : "text-ink-faint hover:text-ink-mid disabled:pointer-events-none disabled:opacity-35",
-              )}
-            >
-              {choice === "global"
-                ? "Global"
-                : "Project"}
-            </button>
-          ))}
-        </span>
+        {forcedScope === undefined && (
+          <span
+            className="ml-auto flex items-center gap-1"
+            role="group"
+            aria-label="Edit scope"
+          >
+            {(["global", "project"] as const).map((choice) => (
+              <button
+                key={choice}
+                type="button"
+                disabled={choice === "project" && !projectEditable}
+                title={
+                  choice === "project" && !projectEditable
+                    ? projectCwd === null
+                      ? "No session focused — showing omp's global configuration."
+                      : (unsupported?.reason ?? "")
+                    : undefined
+                }
+                onClick={() => setLocalScope(choice)}
+                className={cn(
+                  "chrome-label rounded-md px-2 py-0.5 transition-colors",
+                  scope === choice
+                    ? "bg-raised text-ink"
+                    : "text-ink-faint hover:text-ink-mid disabled:pointer-events-none disabled:opacity-35",
+                )}
+              >
+                {choice === "global"
+                  ? "Global"
+                  : "Project"}
+              </button>
+            ))}
+          </span>
+        )}
       </div>
       <p className="mt-0.5 text-sm leading-relaxed text-ink-faint">
         Which omp tools ask for approval. always-ask gates every tool that writes or runs commands, always-ask-cached (Ask and remember) also asks before file reads and can remember a file or folder for this session or every session, write gates the ones that run commands, yolo gates none — except restricted folders, which ask in every tier. Global edits go through omp config set; Project edits write this one key into the project's .omp/config.yml, and clearing the Project value falls back to Global. An unset key means yolo — omp's own default. Changes apply to sessions started afterwards.

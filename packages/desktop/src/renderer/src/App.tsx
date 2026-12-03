@@ -86,15 +86,13 @@ function lazyView<P extends object>(load: () => Promise<ComponentType<P>>): [Vie
 // Views off the launch path load as their own chunks, warmed once the window
 // is idle (App's effect below) so the first open rarely waits.
 const [Settings, loadSettings] = lazyView(() => import("./components/Settings").then((m) => m.Settings));
-const [ProjectSettings, loadProjectSettings] = lazyView(() => import("./components/ProjectSettings").then((m) => m.ProjectSettings));
 const [CapabilitiesViewer, loadCapabilitiesViewer] = lazyView(() => import("./components/CapabilitiesViewer").then((m) => m.CapabilitiesViewer));
 const [RoutinesView, loadRoutinesView] = lazyView(() => import("./components/routines/RoutinesView").then((m) => m.RoutinesView));
 const [Artifacts, loadArtifacts] = lazyView(() => import("./components/artifacts/Artifacts").then((m) => m.Artifacts));
 const [Lab, loadLab] = lazyView(() => import("./components/lab/Lab").then((m) => m.Lab));
 const [Stats, loadStats] = lazyView(() => import("./components/stats/Stats").then((m) => m.Stats));
 const [Fleet, loadFleet] = lazyView(() => import("./components/fleet/Fleet").then((m) => m.Fleet));
-const LAZY_VIEW_LOADERS = [loadSettings, loadProjectSettings, loadCapabilitiesViewer, loadRoutinesView, loadArtifacts, loadLab, loadStats, loadFleet];
-
+const LAZY_VIEW_LOADERS = [loadSettings, loadCapabilitiesViewer, loadRoutinesView, loadArtifacts, loadLab, loadStats, loadFleet];
 /** Shown in place of a lazily loaded view whose chunk or render failed. */
 function ViewFailed({ error }: { error: Error }) {
   return (
@@ -339,8 +337,6 @@ export default function App() {
   const scheduleDialogTab = useStore((s) => s.scheduleDialogTab);
   const shareLiveTab = useStore((s) => s.shareLiveTab);
   const shareLiveConfirm = useStore((s) => s.shareLiveConfirmTab);
-  const projectSettings = useStore((s) => s.projectSettings);
-  const closeProjectSettings = useStore((s) => s.closeProjectSettings);
   const newSessionDialog = useStore((s) => s.newSessionDialog);
   const projectQuickOpen = useStore((s) => s.projectQuickOpen);
   const migrateDialog = useStore((s) => s.migrateDialog);
@@ -376,7 +372,7 @@ export default function App() {
   const shownFleetTerminal = fleetTerminals.some((ft) => ft.terminalId === fleetTerminal) ? fleetTerminal : null;
   const experimentDialog = useStore((s) => s.experimentDialog);
   const experimentsEnabled = useStore((s) => s.state?.experimentsEnabled === true);
-  const settingsPage = useStore((s) => s.settingsPage);
+  const settingsOpen = useStore((s) => s.settingsPage !== null || s.settingsTarget !== null);
   const openSettings = useStore((s) => s.openSettings);
   const toggleConsole = useStore((s) => s.toggleConsole);
   const setPlanMode = useStore((s) => s.setPlanMode);
@@ -397,17 +393,6 @@ export default function App() {
   const sidebarCollapsed = useStore((s) => s.sidebarCollapsed);
   const toggleSidebarCollapsed = useStore((s) => s.toggleSidebarCollapsed);
   useAppViewport();
-  // The dialog reads its project from the owning registry — this app's own,
-  // or a joined remote instance's (issue #416) — so a removed project (or a
-  // vanished instance) auto-closes it.
-  const projectSettingsProject = useStore((s) => {
-    const ps = s.projectSettings;
-    if (ps === null) return null;
-    const groups = ps.instanceId === null
-      ? s.state?.projects
-      : findInstance(s.state, ps.instanceId)?.projects;
-    return groups?.find((g) => g.project.path === ps.projectCwd)?.project ?? null;
-  });
 
   // The viewer is pinned to the record it captured: a focus change never
   // retargets it, but deleting the pinned session closes it (the same
@@ -767,16 +752,6 @@ export default function App() {
         )}
       </Deferred>
       {treeModal !== null && <SessionTreeViewer />}
-      <Deferred>
-        {projectSettingsProject !== null && projectSettings !== null && (
-          <ProjectSettings
-            project={projectSettingsProject}
-            instanceId={projectSettings.instanceId}
-            initialSection={projectSettings.section}
-            onClose={closeProjectSettings}
-          />
-        )}
-      </Deferred>
       {newSessionDialog !== null && <NewSessionDialog />}
       {projectQuickOpen !== null && <ProjectQuickOpen />}
       {migrateDialog !== null && (
@@ -804,7 +779,7 @@ export default function App() {
       {/* Below the Settings/ProjectPicker portals so their overlays outrank it
           in useOverlay's stack (issue #623). */}
       {gettingStartedOpen && <GettingStarted />}
-      <Deferred>{settingsPage && <Settings />}</Deferred>
+      <Deferred>{settingsOpen && <Settings />}</Deferred>
       {/* Feedback last of the root surfaces: its dialogs must outrank every
           other overlay in the stack (issue #373). */}
       <AppFeedback />
