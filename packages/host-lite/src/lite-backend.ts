@@ -80,6 +80,7 @@ type BroadcastSettings = Omit<
   | "swarmDefaultOnSeeded"
   | "themeAgentAccessDefaultOnSeeded"
   | "streamStallTenMinDefaultSeeded"
+  | "transcriptStyleCleanDefaultSeeded"
   | "remoteEnabled"
   | "remoteBind"
   | "remotePort"
@@ -108,6 +109,7 @@ export function broadcastSettings(registry: Registry): BroadcastSettings {
     themeAgentAccessDefaultOnSeeded: _m5,
     streamStallTenMinDefaultSeeded: _m6,
     swarmDefaultOnSeeded: _m7,
+    transcriptStyleCleanDefaultSeeded: _m8,
     remoteEnabled: _e,
     remoteBind: _b,
     remotePort: _p,

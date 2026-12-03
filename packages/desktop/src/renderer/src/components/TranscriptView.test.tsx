@@ -17,7 +17,7 @@ import { backend } from "../backend";
 import { backendState, remoteOwnedState, rpcTabState, tabInfo } from "../test/fixtures";
 import { useStore } from "../store";
 import { TranscriptView, type FindState } from "./TranscriptView";
-import { applyTranscriptStyle } from "../lib/transcript-style";
+import { DEFAULT_TRANSCRIPT_STYLE_ID, applyTranscriptStyle } from "../lib/transcript-style";
 import { guidedGoalPrompt } from "@omp-ui/core/goal";
 import type { CapabilitySnapshot } from "@omp-ui/core/capabilities";
 import { HTML_ARTIFACT_TOOL_NAME } from "@omp-ui/core/html-artifact";
@@ -139,6 +139,13 @@ function scrollTo(scroller: HTMLDivElement, top: number) {
     scroller.dispatchEvent(new Event("scroll"));
   });
 }
+
+// Pre-#1487 suites assert Detailed-mode layout directly (speaker labels,
+// expanded tool cards, inline receipts). Pin Detailed as the file baseline;
+// Clean suites explicitly reset to DEFAULT_TRANSCRIPT_STYLE_ID / "clean".
+beforeEach(() => {
+  applyTranscriptStyle("detailed");
+});
 
 describe("TranscriptView error containment", () => {
   it("renders healthy rows normally", () => {
@@ -3252,8 +3259,12 @@ describe("assistant copy button and thinking sheen (#1423)", () => {
 });
 
 describe("Clean native transcript style (issue #1487)", () => {
+  beforeEach(() => {
+    applyTranscriptStyle(DEFAULT_TRANSCRIPT_STYLE_ID);
+  });
+
   afterEach(() => {
-    applyTranscriptStyle("detailed");
+    applyTranscriptStyle(DEFAULT_TRANSCRIPT_STYLE_ID);
   });
 
   const multiStepItems = (): RenderItem[] => [
@@ -3286,6 +3297,19 @@ describe("Clean native transcript style (issue #1487)", () => {
       usage: { input: 500, output: 120, cacheRead: 50, cacheWrite: 0, total: 670, cost: 0.02 },
     },
   ];
+
+  it("defaults to Clean layout under DEFAULT_TRANSCRIPT_STYLE_ID (#1564)", () => {
+    useStore.setState({
+      state: backendState(),
+      rpc: { "tab-default-clean": rpcTabState({ status: "ready", busy: false }) },
+    });
+    const { el, root } = render(multiStepItems(), "tab-default-clean");
+
+    expect(el.querySelector('[data-transcript-style="clean"]')).not.toBeNull();
+    expect(el.querySelector("[data-exchange-work]")).not.toBeNull();
+    expect(el.querySelectorAll(".speaker-label").length).toBe(0);
+    act(() => root.unmount());
+  });
 
   it("hides speaker labels, uses pill prompts, folds tools/thinking, defaults changes closed, and renders quiet receipt footer", () => {
     applyTranscriptStyle("clean");

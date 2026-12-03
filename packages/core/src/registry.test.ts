@@ -200,6 +200,8 @@ describe("registry file mode", () => {
           themeAgentAccessDefaultOnSeeded: true,
           artifactLibraryDefaultOnSeeded: true,
           streamStallTenMinDefaultSeeded: true,
+          swarmDefaultOnSeeded: true,
+          transcriptStyleCleanDefaultSeeded: true,
         },
       }),
       { mode: 0o644 },
@@ -235,6 +237,8 @@ describe("Registry.load", () => {
     expect(reg.getSetting("themeAgentAccessDefaultOnSeeded")).toBe(true);
     expect(reg.getSetting("streamStallTenMinDefaultSeeded")).toBe(true);
     expect(reg.getSetting("streamStallAbortSeconds")).toBe(600);
+    expect(reg.getSetting("transcriptStyle")).toBe("clean");
+    expect(reg.getSetting("transcriptStyleCleanDefaultSeeded")).toBe(true);
     // Issue #647: the mic button is off, and the dictation model auto-resolves.
     expect(reg.getSetting("voiceInputEnabled")).toBe(false);
     expect(reg.getSetting("sttModel")).toBeNull();
@@ -956,6 +960,7 @@ describe("Registry persistence", () => {
           artifactLibraryDefaultOnSeeded: true,
           streamStallTenMinDefaultSeeded: true,
           swarmDefaultOnSeeded: true,
+          transcriptStyleCleanDefaultSeeded: true,
         },
       }),
     );
@@ -1316,7 +1321,7 @@ describe("Registry persistence", () => {
       ["themeId", (registry) => registry.setSetting("themeId", "graphite")],
       ["fontFamilyId", (registry) => registry.setSetting("fontFamilyId", "default")],
       ["transcriptWidth", (registry) => registry.setSetting("transcriptWidth", "wide")],
-      ["transcriptStyle", (registry) => registry.setSetting("transcriptStyle", "detailed")],
+      ["transcriptStyle", (registry) => registry.setSetting("transcriptStyle", "clean")],
       ["glassChrome", (registry) => registry.setSetting("glassChrome", "subtle")],
       ["appUpdateCheckOnLaunch", (registry) => registry.setSetting("appUpdateCheckOnLaunch", true)],
       ["appUpdateTrain", (registry) => registry.setSetting("appUpdateTrain", "stable")],
@@ -3062,5 +3067,70 @@ describe("swarm graduation settings and swarmWorkerTabIds", () => {
     ];
     expect(swarmWorkerTabIds(sessions, "coord-1")).toEqual(["worker-1", "verifier-1"]);
     expect(swarmWorkerTabIds(sessions, "missing")).toEqual([]);
+  });
+});
+
+describe("transcriptStyle clean default and one-time seed (#1564)", () => {
+  it("defaults fresh, missing, and malformed values to clean", () => {
+    const fresh = Registry.load(tmpFile());
+    expect(fresh.getSetting("transcriptStyle")).toBe("clean");
+    expect(fresh.getSetting("transcriptStyleCleanDefaultSeeded")).toBe(true);
+    expect(SETTINGS.transcriptStyle.parse(undefined)).toBe("clean");
+    expect(SETTINGS.transcriptStyle.parse("compact")).toBe("clean");
+    expect(SETTINGS.transcriptStyle.parse("")).toBe("clean");
+    expect(SETTINGS.transcriptStyle.parse(42)).toBe("clean");
+    expect(SETTINGS.transcriptStyle.parse(null)).toBe("clean");
+    expect(SETTINGS.transcriptStyle.parse("detailed")).toBe("detailed");
+  });
+
+  it("migrates legacy detailed registries once to clean and keeps second load byte-identical", () => {
+    const legacyFile = tmpFile();
+    fs.writeFileSync(
+      legacyFile,
+      JSON.stringify({
+        schemaVersion: 1,
+        settings: {
+          autoThinkingDefaultSeeded: true,
+          hibernateManualDefaultSeeded: true,
+          experimentsFlagSplitSeeded: true,
+          councilDefaultOnSeeded: true,
+          themeAgentAccessDefaultOnSeeded: true,
+          artifactLibraryDefaultOnSeeded: true,
+          streamStallTenMinDefaultSeeded: true,
+          swarmDefaultOnSeeded: true,
+          transcriptStyle: "detailed",
+        },
+        projects: [],
+        sessions: [],
+      }),
+    );
+    const migrated = Registry.load(legacyFile);
+    expect(migrated.getSetting("transcriptStyle")).toBe("clean");
+    expect(migrated.getSetting("transcriptStyleCleanDefaultSeeded")).toBe(true);
+
+    const afterFirstLoad = fs.readFileSync(legacyFile, "utf8");
+    const reloaded = Registry.load(legacyFile);
+    expect(reloaded.getSetting("transcriptStyle")).toBe("clean");
+    expect(fs.readFileSync(legacyFile, "utf8")).toBe(afterFirstLoad);
+  });
+
+  it("preserves an explicit detailed choice after seeding across reloads", () => {
+    const file = tmpFile();
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        schemaVersion: 1,
+        settings: { transcriptStyle: "detailed" },
+        projects: [],
+        sessions: [],
+      }),
+    );
+    const migrated = Registry.load(file);
+    expect(migrated.getSetting("transcriptStyle")).toBe("clean");
+
+    migrated.setSetting("transcriptStyle", "detailed");
+    const reloaded = Registry.load(file);
+    expect(reloaded.getSetting("transcriptStyle")).toBe("detailed");
+    expect(reloaded.getSetting("transcriptStyleCleanDefaultSeeded")).toBe(true);
   });
 });

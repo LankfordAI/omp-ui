@@ -52,7 +52,7 @@ export function backendState(patch: Partial<BackendState> = {}): BackendState {
     officialThemes: true,
     fontFamilyId: "default",
     transcriptWidth: "wide",
-    transcriptStyle: "detailed",
+    transcriptStyle: "clean",
     glassChrome: "subtle",
     backdropMotion: true,
     themeAgentAccess: false,

@@ -10,9 +10,9 @@ import type { TranscriptStyle } from "@omp-ui/core/types";
  * backend snapshot resolves.
  */
 
-export const TRANSCRIPT_STYLES: readonly TranscriptStyle[] = ["detailed", "clean"];
+export const TRANSCRIPT_STYLES: readonly TranscriptStyle[] = ["clean", "detailed"];
 
-export const DEFAULT_TRANSCRIPT_STYLE_ID: TranscriptStyle = "detailed";
+export const DEFAULT_TRANSCRIPT_STYLE_ID: TranscriptStyle = "clean";
 
 /**
  * Mirror of the store's `transcriptStyle`. The renderer needs the presentation
@@ -23,7 +23,7 @@ const KEY = "omp-ui.transcriptStyle";
 
 /** Unknown id (older/newer host, hand-edited storage) degrades, never throws. */
 export function resolveTranscriptStyle(id: string | undefined): TranscriptStyle {
-  return id === "clean" ? "clean" : DEFAULT_TRANSCRIPT_STYLE_ID;
+  return id === "detailed" ? "detailed" : DEFAULT_TRANSCRIPT_STYLE_ID;
 }
 
 let current: TranscriptStyle = DEFAULT_TRANSCRIPT_STYLE_ID;

@@ -486,7 +486,7 @@ export function DisplaySection() {
       <div className="mt-4 border-t border-line-soft pt-3">
         <h3 className="text-base font-semibold text-ink">Transcript style</h3>
         <p className="mt-0.5 text-sm leading-relaxed text-ink-faint">
-          How native transcripts present each exchange. Detailed keeps every step expanded in flow; Clean folds intermediate work behind a single summary line.
+          How native transcripts present each exchange. Clean folds intermediate work behind a single summary line; Detailed keeps every step expanded in flow.
         </p>
         <div className="mt-2 grid grid-cols-2 gap-2">
           {TRANSCRIPT_STYLES.map((styleId) => {
