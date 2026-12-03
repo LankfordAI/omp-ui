@@ -1762,10 +1762,13 @@ export class SwarmManager implements FrameObserver {
     const wasPaused = member.state === "paused";
 
     try {
-      const updated = await this.setMemberModelInternal(runtime, member, targetModel, thinkingLevel);
-      const resumeHint = wasPaused
-        ? ` Cleared pause (state=waiting); post a mention to @${updated.handle} on the board to resume withheld work.`
-        : "";
+      const updated = await this.setMemberModelInternal(runtime, member, targetModel, thinkingLevel, {
+        grantWakeHeadroom: false,
+      });
+      const resumeHint =
+        wasPaused && updated.state === "waiting"
+          ? ` Cleared pause (state=waiting); post a mention to @${updated.handle} on the board to resume withheld work.`
+          : "";
       return {
         ok: true,
         text: `Updated @${updated.handle} to ${updated.model}${updated.thinkingLevel ? `:${updated.thinkingLevel}` : ""} (state=${updated.state}).${resumeHint}`,
@@ -1842,6 +1845,7 @@ export class SwarmManager implements FrameObserver {
     member: SwarmMember,
     model: string,
     thinkingLevel: string | null,
+    opts?: { grantWakeHeadroom?: boolean },
   ): Promise<SwarmMember> {
     if (member.state === "retired") {
       throw new Error(`Member @${member.handle} is retired.`);
@@ -1873,13 +1877,16 @@ export class SwarmManager implements FrameObserver {
     member.thinkingLevel = choice.thinkingLevel;
 
     const wasPaused = member.state === "paused";
-    if (wasPaused) {
-      this.clearMemberPause(member);
+    const allowClear =
+      wasPaused &&
+      (opts?.grantWakeHeadroom === true || !/wake limit/i.test(member.pauseReason ?? ""));
+    if (allowClear) {
+      this.clearMemberPause(member, opts);
     }
     member.lastActivityMs = this.now();
     this.persistAndEmitMeta(runtime, member.tabId);
     this.notifyStatusWaiters(runtime);
-    if (wasPaused) {
+    if (allowClear) {
       this.maybeArmQuiescence(runtime);
     }
     return structuredClone(member);
@@ -2030,7 +2037,9 @@ export class SwarmManager implements FrameObserver {
     return this.serializeSwarmOp(runtime, () => {
       const member = runtime.meta.members.find((m) => m.memberId === memberId);
       if (!member) throw new Error("Swarm member not found.");
-      return this.setMemberModelInternal(runtime, member, model, thinkingLevel);
+      return this.setMemberModelInternal(runtime, member, model, thinkingLevel, {
+        grantWakeHeadroom: true,
+      });
     });
   }
 
@@ -2068,7 +2077,7 @@ export class SwarmManager implements FrameObserver {
 
       // Clear quota/cap/error pause on explicit user message
       if (member.state === "paused") {
-        this.clearMemberPause(member);
+        this.clearMemberPause(member, { grantWakeHeadroom: true });
       }
 
       await this.steerInternal(runtime, [member], [member.handle], text);
@@ -2101,7 +2110,7 @@ export class SwarmManager implements FrameObserver {
           (m) => m.handle === target && m.state !== "retired",
         );
         if (direct && direct.state === "paused") {
-          this.clearMemberPause(direct);
+          this.clearMemberPause(direct, { grantWakeHeadroom: true });
         }
       }
       const resolution = resolveSwarmTargets([rawTo], runtime.meta.members, null);
@@ -2252,7 +2261,7 @@ export class SwarmManager implements FrameObserver {
       if (!member || member.state !== "paused") {
         throw new Error("Swarm member is not paused.");
       }
-      this.clearMemberPause(member);
+      this.clearMemberPause(member, { grantWakeHeadroom: true });
       member.lastActivityMs = this.now();
       this.persistAndEmitMeta(runtime, member.tabId);
       this.notifyStatusWaiters(runtime);
@@ -2261,8 +2270,8 @@ export class SwarmManager implements FrameObserver {
     });
   }
 
-  private clearMemberPause(member: SwarmMember): void {
-    if (/wake limit/i.test(member.pauseReason ?? "")) {
+  private clearMemberPause(member: SwarmMember, opts?: { grantWakeHeadroom?: boolean }): void {
+    if (opts?.grantWakeHeadroom === true && /wake limit/i.test(member.pauseReason ?? "")) {
       member.extraWakes = (member.extraWakes ?? 0) + 20;
     }
     member.state = "waiting";

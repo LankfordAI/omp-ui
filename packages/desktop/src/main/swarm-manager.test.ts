@@ -3121,4 +3121,57 @@ describe("SwarmManager", () => {
     expect(detail.meta.status).toBe("paused");
     expect(detail.meta.pauseReason).toContain("App restarted while swarm was active");
   });
+
+  it("prevents agent set_model from bypassing a worker wake-limit pause while UI unpause grants extraWakes", async () => {
+    vi.useFakeTimers();
+    const h = createHarness({ limits: { maxWakesPerMember: 1, wakeDebounceMs: 20 } });
+    await h.mgr.start("tab-coord", "Wake cap fence test");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-wf-add",
+      toolCallId: "t-wf-add",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker-a", role: "worker", workspace: "shared", brief: "Work" },
+    });
+    const worker = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+    h.mgr.onFrame(worker.tabId, { type: "agent_end", isTerminal: true });
+
+    // Trigger 2 mentions so worker hits the 1-wake limit and pauses
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-wf-p1",
+      toolCallId: "t-wf-p1",
+      toolName: SWARM_POST_TOOL_NAME,
+      args: { to: ["worker-a"], body: "Wake 1" },
+    });
+    await vi.advanceTimersByTimeAsync(25);
+    h.mgr.onFrame(worker.tabId, { type: "agent_end", isTerminal: true });
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-wf-p2",
+      toolCallId: "t-wf-p2",
+      toolName: SWARM_POST_TOOL_NAME,
+      args: { to: ["worker-a"], body: "Wake 2" },
+    });
+    await vi.advanceTimersByTimeAsync(25);
+
+    let m = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((x) => x.memberId === worker.memberId)!;
+    expect(m.state).toBe("paused");
+    expect(m.pauseReason).toMatch(/wake limit/i);
+
+    // Coordinator agent set_model must NOT clear the wake-limit pause or grant extraWakes
+    const swapRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-wf-swap",
+      toolCallId: "t-wf-swap",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "set_model", handle: "worker-a", model: "anthropic/claude-sonnet-4" },
+    });
+    expect(swapRes.ok).toBe(true);
+    m = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((x) => x.memberId === worker.memberId)!;
+    expect(m.model).toBe("anthropic/claude-sonnet-4");
+    expect(m.state).toBe("paused");
+    expect(m.extraWakes).toBeUndefined();
+
+    // Explicit UI unpause clears the pause and grants +20 extraWakes headroom
+    const unpaused = await h.mgr.unpauseMemberFromUi("tab-coord", worker.memberId);
+    expect(unpaused.state).toBe("waiting");
+    expect(unpaused.extraWakes).toBe(20);
+  });
 });
