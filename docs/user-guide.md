@@ -16,6 +16,8 @@ Kept artifacts in the experimental [Artifacts library](#artifacts-experimental)
 are not lineage files: deleting a source session or unregistering its project
 does not delete their accepted code, saved inputs or dataset history.
 
+A **swarm** coordinates named worker and verifier sessions from one native Build-mode coordinator over a shared durable board, with isolated worktrees and human approval cards (see [Swarm](#swarm)).
+
 omp-ui offers two ways to use an owned session:
 
 - **Native mode** uses the rpc-ui protocol. It has a native transcript, composer, Session HUD, inspector rail, Plan mode, attachments, and a session console.
@@ -554,7 +556,7 @@ After a **Fresh session** or **Worktree session** accepts the approved-plan seed
 
 Executing in the fresh or worktree context while eligible live voice is on carries its intent to the viewed new session only after the planning process has actually exited and released its call. Shutdown does not wait for a graceful source recap or voice-stop acknowledgement. The new session starts its own call if it still supports native live voice and you have not stopped it, navigated away, replaced its runtime, or already opened a destination call. No realtime conversation or recap transfers — the seeded plan is the context bridge ([#808](https://github.com/LankfordAI/omp-ui/issues/808), [#811](https://github.com/LankfordAI/omp-ui/issues/811), [#840](https://github.com/LankfordAI/omp-ui/issues/840)).
 
-Before execution you can stage the model, thinking level, advisor, advisor model, git branch, and OMP's `ultrathink`, `orchestrate`, and `workflowz` magic keywords. A keyword switched off in OMP's `magicKeywords.*` settings shows as a disabled switch — OMP would ignore it anyway — and is never written into the implementation prompt. A fourth staged switch, **Run as goal**, additionally sets the plan as the implementing session's goal (see Goal mode) once its implementation prompt has been accepted, so OMP keeps working until the plan is complete; the goal rides a native `goal` command, never the prompt text. The switch is disabled while `goal.enabled` is off in OMP's settings or the executing session already carries a goal, and a goal the runtime refuses lands as a warning notice — never a cancelled run. On a git project, keep the current branch, create and switch to a new one, or switch to an existing one; in the worktree session context, cut a new worktree branch instead, choosing the branch name and base. If another session in that project is mid-turn, omp-ui asks before switching to an existing branch. If Git rejects the checkout, the review stays pending and shows the error. Selected project branches are prepared before dispatch and passed to the implementer as fixed targets: implementation and commits stay on the branch shown in review. A plan authored in a worktree keeps that worktree for execution, preserving issue #316's checkout reuse; the review shows its branch as a locked target instead of offering an unrelated project-checkout switch. When an advisor reviewed the plan turn, **Address advisor concerns** folds those findings into the implementation prompt; this option starts on.
+Before execution you can stage the model, thinking level, advisor, advisor model, git branch, and OMP's `ultrathink`, `orchestrate`, and `workflowz` magic keywords. A keyword switched off in OMP's `magicKeywords.*` settings shows as a disabled switch — OMP would ignore it anyway — and is never written into the implementation prompt. A fourth staged switch, **Run as goal**, additionally sets the plan as the implementing session's goal (see Goal mode) once its implementation prompt has been accepted, so OMP keeps working until the plan is complete; the goal rides a native `goal` command, never the prompt text. The switch is disabled while `goal.enabled` is off in OMP's settings or the executing session already carries a goal, and a goal the runtime refuses lands as a warning notice — never a cancelled run. On a git project, keep the current branch, create and switch to a new one, or switch to an existing one; in the worktree session context, cut a new worktree branch instead, choosing the branch name and base. If another session in that project is mid-turn, omp-ui asks before switching to an existing branch. If Git rejects the checkout, the review stays pending and shows the error. Selected project branches are prepared before dispatch and passed to the implementer as fixed targets: implementation and commits stay on the branch shown in review. A plan authored in a worktree keeps that worktree for execution, preserving issue #316's checkout reuse; the review shows its branch as a locked target instead of offering an unrelated project-checkout switch. When an advisor reviewed the plan turn, **Address advisor concerns** folds those findings into the implementation prompt; this option starts on. You can also choose **Run as swarm** (with an optional spend cap) to execute the approved plan as a multi-agent [Swarm](#swarm).
 
 The Plans pane keeps the pending plan first and settled plans dimmed below it. **Review** restores the same gate, **Request changes** refines without notes, and **Not now** leaves the gate unanswered.
 
@@ -601,6 +603,52 @@ OMP pauses a goal on its own when you abort a turn while the goal is working;
 `/goal resume` or the chip's **Resume** continues it. A resumed session restores
 an active goal as paused.
 
+
+## Swarm
+
+A **swarm** lets a native Build-mode project session act as a coordinator that spawns named **swarm workers** (isolated git worktrees by default) and verifiers (shared checkout by default) over a shared durable board. Swarm orchestration is enabled by default under **Settings → Swarm** (see [Settings](settings.md#swarm)).
+
+### Launch paths
+
+- **`/swarm`** in a native Build-mode project session's composer.
+- **Plan review**: choose **Run as swarm** (with an optional spend cap) when executing an approved plan.
+- **New session dialog**: choose **Run as swarm** to start a coordinator directly.
+- **Command palette**: run **New swarm…**.
+- **Closed swarm header**: click **New swarm** to launch a fresh swarm from a closed coordinator tab.
+
+### Swarm stage
+
+A coordinator tab opens on the **Swarm stage**, replacing the raw transcript with a header, a steer bar, and three views:
+
+- **Board**: chronological posts, mentions, and status updates. Clicking a post bubble or ticker opens the full-post reader, and posts or the full board can be copied directly.
+- **Lanes**: per-member timeline built from the append-only swarm activity log.
+- **Constellation**: live topology view of the coordinator, workers, verifiers, and recent mention edges.
+
+Use the **Swarm | Transcript** switch in the header at any time to inspect the coordinator's underlying transcript.
+
+### Member controls and Inspector rail
+
+Open the **Members** tab in the Inspector rail (or the stage's member drawer) to inspect spend readouts, a **Needs you** section for members awaiting human input, and per-member controls:
+
+- **Swap model**: change a live member's model without restarting the swarm.
+- **Abort**: stop a member's current turn.
+- **Unpause**: resume a paused member.
+- **Retire**: remove a member from the active roster, choosing between verifying its worktree is landed or keeping the worktree for later review.
+- **Finish worktree**: land or clean up a worker's isolated worktree.
+
+### Approvals and steering
+
+Workers keep full human approval cards and surface in the Attention stack when they need input; use **Jump to next approval** from the stage header to step through pending approvals. Send a **steer** from the stage's steer bar to `@handle`, `@group:<name>`, or `@all` — each steer posts to the board and delivers to the targeted members without skipping undelivered board posts.
+
+### Pause, resume, and spend caps
+
+- **Manual pause**: pause an active swarm at any time to halt wakes and member turns; resume replays pending mentions.
+- **Spend caps**: swarms started on an existing tab use delta spend accounting (measuring only spend added after the swarm started) against the launch cap or `swarmDefaultSpendCapUsd`. When a cap is hit, the swarm pauses and can be resumed by raising or clearing the cap.
+- **Wake-cap headroom**: if a swarm hits its wake limit, it pauses cleanly and can be resumed with additional wake headroom.
+
+### Post-swarm worktree finishing
+
+After a swarm closes, its **swarm tether** and unlanded-worktree banners stay visible in the sidebar so you can finish or inspect worker branches at your own pace. Deleting a coordinator cleans up empty worker worktrees automatically and promotes any unlanded or dirty worker worktrees into top-level **Settled** sessions so no work is lost.
 ## Inspector rail
 
 The **inspector rail** is the right-hand strip in a native tab. It shows four labelled groups (Work: Todos, Agents, Jobs; Review: Plans, Diffs; Ask: Side questions; Info: Session). Selecting a group opens its pane, with a tab for each member if there is more than one; selecting the active group again closes it. The selected group and each pane's tab are remembered per tab. A group's badge adds up its members' counts (open todos, subagents, running background jobs, pending plans, answered side questions), and each member tab shows its own. Chats have no Review group.

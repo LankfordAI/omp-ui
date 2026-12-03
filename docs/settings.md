@@ -367,6 +367,18 @@ Graduated from Experimental ([#1307](https://github.com/LankfordAI/omp-ui/issues
 | Run scripts in HTML artifacts | On by default. Interactive documents rendered via `omp-ui_render_html` run scripts inside a `<webview>` guest on a locked, in-memory partition: no network, storage, permissions, popups, forms, or navigation ([ADR-0082](adr/0082-interactive-html-artifacts-run-in-a-locked-webview-guest.md)). Off renders every artifact statically. Remote browser clients always show artifacts static. | Immediately, including cards already in the transcript. |
 
 While the library is on, a **Local library** row reports kept count and logical footprint alongside an **Open Artifacts** button. See [Artifacts](user-guide.md#artifacts).
+
+## Swarm
+
+Graduated from Experimental to default-on ([ADR-0103](adr/0103-swarm-orchestration-over-owned-rpc-sessions.md), [ADR-0104](adr/0104-swarm-stage-replaces-the-coordinator-transcript-column.md)):
+
+| Setting | What it changes | When it takes effect |
+| --- | --- | --- |
+| Swarm orchestration (`swarmEnabled`) | On by default for new registries; a one-time upgrade seed (`swarmDefaultOnSeeded`) enables it for pre-graduation registries while preserving any later user opt-out. Disabling pauses active swarms and cancels wake timers without deleting transcripts, boards, or worktrees. Pinned `false` on `host-lite` (single desktop host owner per [ADR-0103](adr/0103-swarm-orchestration-over-owned-rpc-sessions.md)). | Immediately. |
+| Default swarm spend cap (`swarmDefaultSpendCapUsd`) | Optional global default spend cap in USD applied to new swarms unless overridden at launch. Blank/`null` means uncapped; maximum is `1000`. | New swarms launched afterwards. |
+| Default swarm models (`swarmModels`) | Global per-role (`coordinator`, `worker`, `verifier`) default model selectors. Individual projects can override these in Project settings. | New swarms and spawned members afterwards. |
+
+See [Swarm](user-guide.md#swarm).
 ## Experimental
 
 Two independent beta switches live here. **Experiments lab (beta)** (`experimentsEnabled`) adds the Lab, New experiment dialog, and `/autoresearch` start/lab verbs. **Autoresearch bridge (beta)** (`autoresearchEnabled`) arms new sessions with the autoresearch chip for OMP's loop ([ADR-0030](adr/0030-experiments-read-autoresearch-from-two-sources.md), [#1052](https://github.com/LankfordAI/omp-ui/issues/1052)). Both bridge settings apply at spawn.

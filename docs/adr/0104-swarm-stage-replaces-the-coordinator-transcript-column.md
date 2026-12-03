@@ -20,3 +20,10 @@ When a coordinator runs a `/swarm`, the coordinator's raw transcript is noisy co
 - Already-closed swarms opened on restart or tab re-entry default to the coordinator's transcript while keeping the stage header and `Swarm` switch reachable.
 - Existing swarms created before this change have no `activity.jsonl`; reads return `[]`, roster lines fall back to state labels, and closed swarms never gain retroactive entries.
 - Graph visualization, digest/work-item stages, and cross-host fleet workers remain out of scope.
+
+## Graduation addendum
+
+- **Default-on graduation:** Swarm graduated from Settings → Experimental to Settings → Swarm (`swarmEnabled` default on for new registries, with one-time `swarmDefaultOnSeeded` migration preserving later user opt-outs).
+- **Constellation view shipped:** The Swarm stage now includes the **Constellation** topology view alongside **Board** and **Lanes**, plus a full-post reader and board/post copy actions.
+- **Loop-safe remote relay:** Remote swarm updates moved from `swarm:event` in `REMOTE_TAB_EVENTS` to `remote-swarm:event` with reconnect resync.
+- **Delta spend accounting & manual controls:** Added `baselineSpendUsd` delta spend-cap accounting (`swarmDefaultSpendCapUsd`), manual Pause/Abort/Unpause controls, and raise-cap/clear-cap resume.
