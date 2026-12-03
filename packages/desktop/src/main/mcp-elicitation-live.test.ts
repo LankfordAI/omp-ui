@@ -12,49 +12,29 @@ import { compareVersions, readInstalledOmpVersion, resolveOmpBinary, RpcClient }
  * binary, driven by a scripted loopback provider and a throwaway stdio MCP
  * server (`probe_elicit`). Zero external API keys.
  *
- * CONTRACT (what omp is expected to do once its rpc-ui session registers the
- * MCP elicitation handler): an MCP `elicitation/create` routes through
- * `ui.declinableFormDialog ?? ui.formDialog`; the rpc-ui surface has no
- * declinable variant, so it emits exactly one `extension_ui_request {
- * method: "form", html }` frame — the frame omp-ui has answered since #1271.
- * Answers map inside omp: a `{ data }` that validates against requestedSchema
- * resumes the MCP call with `action:"accept"`; an invalid answer re-renders
- * the form with a "Please fix:" line; a cancelled answer resumes with
- * `action:"cancel"` (the literal `"decline"` verdict is TUI-only).
+ * CONTRACT (MCP `2026-07-28` / `ModernPeer`): `server/discover` advertises
+ * `supportedVersions: ["2026-07-28"]` (refusing legacy `initialize` with
+ * -32601 so `probeStdio` switches straight to `server/discover`). On
+ * `tools/call`, the server returns `resultType: "input_required"` with
+ * `inputRequests.ask1` carrying `elicitation/create`. `omp --mode=rpc-ui`
+ * routes the elicitation through `ui.declinableFormDialog ?? ui.formDialog`
+ * (rpc-ui has no declinable variant) and emits exactly one
+ * `extension_ui_request { method: "form", html }` frame — the frame omp-ui
+ * has answered since #1271. Answers map inside omp: a `{ data }` that
+ * validates against `requestedSchema` resumes the MCP call with
+ * `action:"accept"`; an invalid answer re-renders the form with a
+ * "Please fix:" line; a cancelled answer resumes with `action:"cancel"`
+ * (the literal `"decline"` verdict is TUI-only).
  *
- * EMPIRICAL STATE ON omp 19.4.1 (verified 2026-12-02, do not mistake skip for
- * pass): the frame NEVER arrives. omp's own MCP client answers
- * `elicitation/create` with JSON-RPC -32601 "Unsupported server request" —
- * the rpc-ui session registers no elicitation handler: the binary registers
- * one only when the MCP tool bridge's ctx supplies the elicit callback
- * (`V6()` gates on `a?.elicit`; the tool bridge builds it as `lq(ctx)`, which
- * needs `ctx.hasUI` + `ui.formDialog`/`declinableFormDialog`, and rpc-ui's
- * MCP-tool ctx provides neither). The 2026-07-28 input-rounds route
- * (`resultType:"input_required"` + `inputRequests`) is silent too. Controls on
- * the same binary prove the host path itself is healthy: the native `ask`
- * tool and an extension's `ctx.ui.formDialog` both emit the `form` frame and
- * round-trip `{data}` answers. The gap is upstream in omp, not in omp-ui;
- * TUI and ACP elicitation paths are unaffected. This is NOT filed upstream
- * (per AGENTS.md) — #1516 stays open on the omp-side registration.
- *
- * PROBE GATE: every case starts one real turn and branches on the frame
- * stream — a `form` frame means the contract holds and the full answer flow
- * runs (this activates automatically the moment upstream ships the bridge);
- * the probe's tool text carrying the -32601 rejection means today's blocked
- * state and the case skips with that evidence. Anything else (tool never ran,
- * unexpected silence) times out and FAILS — no false green and no false skip.
- *
- * Elicitations raised during `mcp://` reads / prompt commands ride the same
- * plumbing and frame; the tool-call case proves the shared path. Elicitations
- * do not exist before omp 19.4.1 — older binaries and missing binaries skip,
- * like every other `-live` file.
+ * All three cases execute unconditionally on `omp >= 19.4.1`, skipping only
+ * when `ompPath === null` or `version < 19.4.1` (matching CI's
+ * `MIN_SUPPORTED_OMP` floor). Elicitations raised during `mcp://` reads /
+ * prompt commands ride the same plumbing and frame; the tool-call cases
+ * prove the shared path.
  */
 
 const ompPath = resolveOmpBinary();
 const ELICITATION_FLOOR = "19.4.1";
-/** omp's MCP transport reply when the session registered no elicitation
- *  handler — the blocked-state marker the probe gate skips on. */
-const REJECTION_TEXT = "Unsupported server request: elicitation/create";
 
 const CONFIG_YML = `startup:
   checkUpdate: false
@@ -64,12 +44,12 @@ tools:
   approvalMode: yolo
 `;
 
-/** The probe MCP server's protocol per #1516: initialize echoes the client's
- *  requested protocolVersion (elicitation requires a negotiated version that
- *  carries it, so a hardcoded older one would blindside the capability),
- *  lists one tool `probe_ask`, and on its `tools/call` sends a server→client
- *  `elicitation/create` (id 9001) whose answer comes from whoever drives the
- *  test. The result is appended to elicitations.jsonl and echoed in the tool
+/** The probe MCP server speaks MCP `2026-07-28` (`ModernPeer`): refuses
+ *  legacy `initialize` with -32601, advertises `["2026-07-28"]` from
+ *  `server/discover`, lists one tool `probe_ask`, and on its `tools/call`
+ *  returns `resultType: "input_required"` with `inputRequests.ask1`. When
+ *  `omp` resumes with `params.inputResponses.ask1`, the server appends the
+ *  result to elicitations.jsonl and echoes `elicited <json>` in the tool
  *  text so the model turn carries it back to this file. */
 const MCP_SERVER_SOURCE = `
 import * as fs from "node:fs";
@@ -102,48 +82,32 @@ function send(msg) {
   process.stdout.write(JSON.stringify(msg) + "\\n");
 }
 
-// The tools/call id waiting on the elicitation answer.
-let pendingCallId = null;
-
-function finishElicitation(response) {
-  const callId = pendingCallId;
-  pendingCallId = null;
-  const result = response.error ? { protocolError: response.error } : response.result ?? {};
-  fs.appendFileSync(logFile, JSON.stringify(result) + "\\n");
-  send({
-    jsonrpc: "2.0",
-    id: callId,
-    result: { content: [{ type: "text", text: "elicited " + JSON.stringify(result) }] },
-  });
-}
-
 rl.on("line", (line) => {
   if (!line.trim()) return;
   let req;
   try { req = JSON.parse(line); } catch { return; }
-  // The elicitation answer returns as a response (no method) with id 9001.
-  if (pendingCallId !== null && req.method === undefined && req.id === 9001) {
-    finishElicitation(req);
-    return;
-  }
-  const { id, method } = req;
+  const { id, method, params } = req;
   if (method === "initialize") {
+    // Refuse the legacy handshake so probeStdio switches straight to server/discover
+    // without waiting for PROBE_DISCOVER_GRACE_MS.
+    send({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } });
+  } else if (method === "server/discover") {
     send({
       jsonrpc: "2.0",
       id,
       result: {
-        protocolVersion: req.params?.protocolVersion ?? "2025-06-18",
+        resultType: "complete",
+        supportedVersions: ["2026-07-28"],
         capabilities: { tools: {} },
-        serverInfo: { name: "probe_elicit", version: "1.0.0" },
+        _meta: { "io.modelcontextprotocol/serverInfo": { name: "probe_elicit", version: "1.0.0" } },
       },
     });
-  } else if (method === "notifications/initialized") {
-    // no-op notification
   } else if (method === "tools/list") {
     send({
       jsonrpc: "2.0",
       id,
       result: {
+        resultType: "complete",
         tools: [
           {
             name: "probe_ask",
@@ -154,16 +118,58 @@ rl.on("line", (line) => {
       },
     });
   } else if (method === "tools/call") {
-    pendingCallId = id;
-    send({ jsonrpc: "2.0", id: 9001, method: "elicitation/create", params: ELICIT_PARAMS });
-    // Never leave a test hanging on a missing answer; the wait above still
-    // fails the assertion, this only frees the child process.
-    setTimeout(() => {
-      if (pendingCallId === null) return;
-      finishElicitation({ result: { action: "probe_timeout" } });
-    }, 30_000);
+    const responses = params?.inputResponses;
+    if (responses && Object.hasOwn(responses, "ask1")) {
+      if (params.requestState !== "round-1") {
+        send({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            resultType: "complete",
+            isError: true,
+            content: [{ type: "text", text: "unexpected requestState: " + String(params.requestState) }],
+          },
+        });
+        return;
+      }
+      const result = responses.ask1;
+      fs.appendFileSync(logFile, JSON.stringify(result) + "\\n");
+      send({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          resultType: "complete",
+          content: [{ type: "text", text: "elicited " + JSON.stringify(result) }],
+        },
+      });
+    } else {
+      const caps = params?._meta?.["io.modelcontextprotocol/clientCapabilities"];
+      if (!caps?.elicitation?.form) {
+        send({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            resultType: "complete",
+            isError: true,
+            content: [{ type: "text", text: "missing elicitation.form client capability" }],
+          },
+        });
+        return;
+      }
+      send({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          resultType: "input_required",
+          requestState: "round-1",
+          inputRequests: {
+            ask1: { method: "elicitation/create", params: ELICIT_PARAMS },
+          },
+        },
+      });
+    }
   } else if (id !== undefined) {
-    send({ jsonrpc: "2.0", id, result: {} });
+    send({ jsonrpc: "2.0", id, result: { resultType: "complete" } });
   }
 });
 `;
@@ -189,7 +195,6 @@ interface Frame {
   success?: boolean;
   isTerminal?: boolean;
   html?: string;
-  result?: { content?: unknown };
 }
 
 interface ProviderToolCall {
@@ -454,18 +459,10 @@ function elicitedResult(toolMessages: string[]): Record<string, unknown> {
   return JSON.parse(joined.slice(at + "elicited ".length).trim()) as Record<string, unknown>;
 }
 
-/** One elicitation turn up to the gate: boot, prompt, then branch on the
- *  first decisive frame — the `form` frame (contract honored → the case's
- *  answer flow runs) or the probe tool executing and coming back with the
- *  transport's -32601 rejection (omp registered no elicitation handler → the
- *  case skips with that evidence). Tool never ran / silence → timeout fails;
- *  neither a false green nor a false skip is possible. */
-type ElicitationBranch = { form: Frame } | { rejected: true };
-
 async function startProbeTurn(): Promise<{
   scope: LiveScope;
   toolOutputs: string[];
-  branch: ElicitationBranch;
+  form: Frame;
 }> {
   const toolOutputs: string[] = [];
   const provider = await startScriptedProvider(({ assistantTurns, toolMessages }) => {
@@ -481,30 +478,8 @@ async function startProbeTurn(): Promise<{
   await waitForReady(scope);
   scope.client.send({ type: "prompt", message: "run the probe ask tool" } as never);
 
-  const branch = await waitFor(
-    () => {
-      const form = scope.frames.find((f) => f.type === "extension_ui_request" && f.method === "form");
-      if (form !== undefined) return { form };
-      const rejected = scope.frames.some(
-        (f) => f.type === "tool_execution_end" && messageText(f.result?.content).includes(REJECTION_TEXT),
-      );
-      return rejected ? ({ rejected: true } as const) : undefined;
-    },
-    60_000,
-    `the elicitation form frame or the probe's -32601 rejection (${scope.diagnostics()})`,
-  );
-  return { scope, toolOutputs, branch };
-}
-
-/** Skips the case on today's blocked state; the note is the evidence. */
-function skipOnBlockedOmp(ctx: { skip: (note?: string) => void }, version: string | null): void {
-  ctx.skip(
-    `omp ${version ?? "unknown"} answers MCP elicitation/create with -32601 on rpc-ui — no form frame ` +
-      `is ever emitted (binary: V6() registers the handler only when the MCP tool-bridge ctx supplies ` +
-      `the elicit callback, which rpc-ui lacks; the 2026-07-28 input-rounds route is silent too). ` +
-      `Contract pinned per #1516; these proofs activate automatically once omp ships the bridge. ` +
-      `Host path itself verified healthy on this binary (native ask + extension formDialog).`,
-  );
+  const form = await waitForForm(scope, 0);
+  return { scope, toolOutputs, form };
 }
 
 describe.skipIf(ompPath === null)("MCP elicitation forms over rpc-ui on the real binary (issue #1516)", () => {
@@ -522,12 +497,8 @@ describe.skipIf(ompPath === null)("MCP elicitation forms over rpc-ui on the real
     "carries an elicitation as one form frame and resumes the tool with accept",
     async (ctx) => {
       needsElicitation(ctx);
-      const { scope, toolOutputs, branch } = await startProbeTurn();
-      if ("rejected" in branch) {
-        skipOnBlockedOmp(ctx, version);
-        return;
-      }
-      const formHtml = String(branch.form.html ?? "");
+      const { scope, toolOutputs, form } = await startProbeTurn();
+      const formHtml = String(form.html ?? "");
       // The contract's wire shape: server-authored prose + schema-derived
       // controls, exactly the whole-HTML #1271 frame omp-ui answers.
       expect(formHtml).toContain("<form>");
@@ -539,7 +510,7 @@ describe.skipIf(ompPath === null)("MCP elicitation forms over rpc-ui on the real
       expect(formHtml).toContain('name="db"');
       expect(formHtml).toContain('name="seats" type="number"');
       expect(formHtml).not.toContain("Please fix");
-      answer(scope, branch.form, { data: { db: "sqlite", seats: 3 } });
+      answer(scope, form, { data: { db: "sqlite", seats: 3 } });
       await waitForTurnEnd(scope);
       expect(elicitedResult(toolOutputs)).toEqual({ action: "accept", content: { db: "sqlite", seats: 3 } });
     },
@@ -550,16 +521,12 @@ describe.skipIf(ompPath === null)("MCP elicitation forms over rpc-ui on the real
     "resumes the tool with cancel on the card's Cancel payload — no hang",
     async (ctx) => {
       needsElicitation(ctx);
-      const { scope, toolOutputs, branch } = await startProbeTurn();
-      if ("rejected" in branch) {
-        skipOnBlockedOmp(ctx, version);
-        return;
-      }
+      const { scope, toolOutputs, form } = await startProbeTurn();
       // { cancelled: true } is exactly what FormHtmlCard's Esc/Cancel sends.
       // Over rpc-ui this is the dismissal omp maps to action:"cancel"; the
       // explicit "decline" verdict is TUI-only and not expressible here —
       // servers distinguish the two.
-      answer(scope, branch.form, { cancelled: true });
+      answer(scope, form, { cancelled: true });
       await waitForTurnEnd(scope);
       expect(elicitedResult(toolOutputs)).toEqual({ action: "cancel" });
     },
@@ -570,18 +537,14 @@ describe.skipIf(ompPath === null)("MCP elicitation forms over rpc-ui on the real
     "re-renders with Please fix when the untouched card's seeded defaults ship, then accepts after one fix",
     async (ctx) => {
       needsElicitation(ctx);
-      const { scope, toolOutputs, branch } = await startProbeTurn();
-      if ("rejected" in branch) {
-        skipOnBlockedOmp(ctx, version);
-        return;
-      }
+      const { scope, toolOutputs, form } = await startProbeTurn();
       // The exact payload FormHtmlCard submits untouched: omp's generator
       // pre-selects the empty em-dash option and initialSelections seeds it;
       // formFieldError does not treat a selected "" as missing, so this ships
       // whenever the user hits Submit without choosing. omp's server-side
       // Ajv pass must catch it, not the host.
-      answer(scope, branch.form, { data: { db: "", seats: "" } });
-      const secondForm = await waitForForm(scope, scope.frames.indexOf(branch.form) + 1);
+      answer(scope, form, { data: { db: "", seats: "" } });
+      const secondForm = await waitForForm(scope, scope.frames.indexOf(form) + 1);
       const secondHtml = String(secondForm.html ?? "");
       expect(secondHtml).toContain("Please fix");
       expect(secondHtml).toContain("Which database?");
