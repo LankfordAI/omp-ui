@@ -1,10 +1,9 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { SWARM_ROLES, type ResolvedSwarmRoleModel, type SwarmRole } from "@omp-ui/core/swarm";
-import { cn } from "../lib/cn";
 import { shortModelLabel } from "../lib/format";
 import type { ModelInfo } from "../lib/rpc-types";
-import { useDismissal } from "../lib/use-dismissal";
-import { Capsule, CAPSULE_SEGMENT, Chevron, Chip, Menu, MenuItem, tipProps, type Tone } from "./ui";
+import { ModelThinkingCapsule, type ThinkingMenuOption } from "./ModelThinkingCapsule";
+import { Chip, type Tone } from "./ui";
 
 export const SWARM_ROLE_LABELS: Record<SwarmRole, string> = {
   coordinator: "Coordinator",
@@ -86,17 +85,6 @@ function SwarmRoleRow({
   onSelectThinking: (role: SwarmRole, level: string | null) => void;
   onResetRole: (role: SwarmRole) => void;
 }) {
-  const anchorRef = useRef<HTMLSpanElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-
-  useDismissal({
-    open: menuOpen,
-    refs: anchorRef,
-    onClose: onCloseMenu,
-    onEscape: onCloseMenu,
-    restoreFocus: () => triggerRef.current?.focus(),
-  });
-
   const roleLabel = SWARM_ROLE_LABELS[role];
   const isOverridden = display.source === "run";
   const sourceMeta = SOURCE_META[display.source];
@@ -105,7 +93,11 @@ function SwarmRoleRow({
   const modelDisplayName =
     display.modelInfo?.name ||
     (display.bareModel !== null ? shortModelLabel(display.bareModel) : "Session default");
-
+  const thinkingOptions: ThinkingMenuOption[] = [
+    { value: null, label: "Default" },
+    { value: "auto", label: "auto" },
+    ...efforts.map((effort) => ({ value: effort, label: effort })),
+  ];
   return (
     <div className="min-w-0 space-y-1">
       <div className="flex min-w-0 items-center justify-between gap-2">
@@ -125,82 +117,26 @@ function SwarmRoleRow({
         </div>
       </div>
 
-      <Capsule tone={isOverridden ? "copper" : "neutral"} className="w-full">
-        <button
-          type="button"
-          aria-label={`${roleLabel} model`}
-          disabled={availableModels.length === 0}
-          onClick={() => onOpenPicker(role)}
-          {...tipProps(`${display.bareModel ?? "Session default"} · ${sourceMeta.label}`)}
-          className={cn(CAPSULE_SEGMENT, "min-w-0 flex-1 justify-between font-mono text-xs text-ink")}
-        >
-          <span className="min-w-0 flex-1 truncate text-left">{modelDisplayName}</span>
-          <Chevron open={false} className="shrink-0 text-ink-faint" />
-        </button>
-
-        {showThinking && (
-          <span ref={anchorRef} className="relative flex shrink-0">
-            <button
-              ref={triggerRef}
-              type="button"
-              aria-label={`${roleLabel} thinking level`}
-              aria-haspopup="menu"
-              aria-expanded={menuOpen}
-              disabled={display.bareModel === null}
-              onClick={onToggleMenu}
-              {...tipProps(`${roleLabel} thinking level`)}
-              className={cn(
-                CAPSULE_SEGMENT,
-                "shrink-0 font-mono text-xs",
-                display.thinkingLevel !== null ? "text-ink" : "text-ink-faint",
-              )}
-            >
-              <span>{display.thinkingLevel ?? "Default"}</span>
-            </button>
-
-            {menuOpen && (
-              <Menu
-                label={`${roleLabel} thinking level`}
-                className="animate-rise edge-lit absolute right-0 top-full z-20 mt-1 min-w-28 rounded-md border border-line-strong bg-overlay p-1 shadow-float"
-              >
-                <MenuItem
-                  role="menuitemradio"
-                  checked={display.thinkingLevel === null}
-                  onSelect={() => {
-                    onCloseMenu();
-                    onSelectThinking(role, null);
-                  }}
-                >
-                  Default
-                </MenuItem>
-                <MenuItem
-                  role="menuitemradio"
-                  checked={display.thinkingLevel === "auto"}
-                  onSelect={() => {
-                    onCloseMenu();
-                    onSelectThinking(role, "auto");
-                  }}
-                >
-                  {"auto"}
-                </MenuItem>
-                {efforts.map((effort) => (
-                  <MenuItem
-                    key={effort}
-                    role="menuitemradio"
-                    checked={display.thinkingLevel === effort}
-                    onSelect={() => {
-                      onCloseMenu();
-                      onSelectThinking(role, effort);
-                    }}
-                  >
-                    {effort}
-                  </MenuItem>
-                ))}
-              </Menu>
-            )}
-          </span>
-        )}
-      </Capsule>
+      <ModelThinkingCapsule
+        tone={isOverridden ? "copper" : "neutral"}
+        modelLabel={modelDisplayName}
+        modelAriaLabel={`${roleLabel} model`}
+        modelTitle={`${display.bareModel ?? "Session default"} · ${sourceMeta.label}`}
+        modelDisabled={availableModels.length === 0}
+        onOpenModelPicker={() => onOpenPicker(role)}
+        showThinking={showThinking}
+        thinkingLabel={display.thinkingLevel ?? "Default"}
+        thinkingDim={display.thinkingLevel === null}
+        thinkingAriaLabel={`${roleLabel} thinking level`}
+        thinkingTitle={`${roleLabel} thinking level`}
+        thinkingDisabled={display.bareModel === null}
+        thinkingMenuOpen={menuOpen}
+        onToggleThinkingMenu={onToggleMenu}
+        onCloseThinkingMenu={onCloseMenu}
+        thinkingValue={display.thinkingLevel}
+        thinkingOptions={thinkingOptions}
+        onSelectThinking={(level) => onSelectThinking(role, level)}
+      />
     </div>
   );
 }
