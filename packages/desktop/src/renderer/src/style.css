@@ -1159,3 +1159,14 @@
 [data-focus-ring="none"]:focus-visible {
   outline: none;
 }
+
+/* Swarm card honeycomb & hive accents (Option 5C): follows root color-scheme. */
+:root {
+  --swarm-honey-text: light-dark(#8c5206, #f3c155);
+  --swarm-honey-stroke: light-dark(#bf7d14, #f3bd4f);
+  --swarm-honey-wash: light-dark(rgb(234 176 38 / 0.16), rgb(243 189 79 / 0.12));
+  --swarm-honey-border: light-dark(rgb(191 125 20 / 0.34), rgb(243 189 79 / 0.32));
+  --swarm-honey-tether: light-dark(rgb(191 125 20 / 0.45), rgb(243 189 79 / 0.42));
+  --swarm-hex-fill: light-dark(rgb(234 176 38 / 0.34), rgb(243 189 79 / 0.22));
+  --swarm-hex-stroke: light-dark(rgb(191 125 20 / 0.36), rgb(243 189 79 / 0.36));
+}

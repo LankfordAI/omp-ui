@@ -10,6 +10,7 @@ import { SessionProjectLine } from "./SessionProjectLine";
 import { withTitleCard } from "./TitleCardChip";
 import { DispatchTether } from "./DispatchTether";
 import { SwarmTether } from "./swarm/SwarmTether";
+import { countSwarmWorkers, SwarmBeeTrail, SwarmHexCluster, SwarmPill } from "./swarm/SwarmCardAdornments";
 
 const REMINDER_FACE: { tone: Tone; label: string; textClass: string } = {
   tone: "iris",
@@ -34,6 +35,7 @@ export function AttentionStack({
 }) {
   const openSession = useStore((st) => st.openSession);
   const setSessionSnoozed = useStore((st) => st.setSessionSnoozed);
+  const state = useStore((st) => st.state);
   if (entries.length === 0) return null;
   return (
     // Fenced as its own surface (#1039): the hairline rule alone still read
@@ -52,6 +54,9 @@ export function AttentionStack({
         const face = a.state === "reminder" ? REMINDER_FACE : SESSION_FACE[a.state];
         const { session, dispatch } = a.entry;
         const isReminder = a.state === "reminder";
+        const swarm = session.swarm ?? null;
+        const rawCount = swarm?.role === "coordinator" ? countSwarmWorkers(state, swarm.swarmId) : 0;
+        const memberCount = rawCount > 0 ? rawCount : null;
         return (
           // The dispatch tether (#1226) is the card's sibling, never nested in its button.
           <div
@@ -75,9 +80,10 @@ export function AttentionStack({
                 isReminder && "pr-8",
               )}
             >
+              {swarm !== null && <SwarmHexCluster />}
               <span
                 aria-hidden
-                className={cn("absolute inset-y-1.5 left-0 w-0.5 rounded-full", TONE_DOT[face.tone])}
+                className={cn("absolute inset-y-1.5 left-0 z-[1] w-0.5 rounded-full", TONE_DOT[face.tone])}
               />
               {/* Round-8 judge, Consistency 1, revised for #1159: the card
                   follows the tile idiom — the project line first (monogram,
@@ -86,9 +92,10 @@ export function AttentionStack({
                   unseen reply. The title rides `withTitleCard` so an omp card
                   title shows its mono chip here exactly as it does in the row,
                   the header, and the palette (issue #838), not raw emoji. */}
-              <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="relative z-[1] flex min-w-0 flex-col gap-0.5">
                 <SessionProjectLine
                   project={a.entry.project}
+                  badge={swarm !== null ? <SwarmPill membership={swarm} memberCount={memberCount} /> : undefined}
                   nickname={a.entry.nickname}
                   dispatchedBy={
                     dispatch.parent === null
@@ -103,8 +110,11 @@ export function AttentionStack({
                     <span className="tabular-nums text-ink-faint">{relativeTime(new Date(a.mark.atMs).toISOString())}</span>
                   }
                 />
-                <span className="line-clamp-1 break-words text-sm leading-snug text-ink">
-                  {withTitleCard(a.entry.session.title)}
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="min-w-0 flex-1 line-clamp-1 break-words text-sm leading-snug text-ink">
+                    {withTitleCard(a.entry.session.title)}
+                  </span>
+                  {swarm !== null && <SwarmBeeTrail hideOnHover={false} />}
                 </span>
                 <span className="line-clamp-1 break-words text-xs text-ink-dim">
                   <span className={face.textClass}>{face.label}</span>
@@ -136,7 +146,7 @@ export function AttentionStack({
                   event.stopPropagation();
                   void setSessionSnoozed(session.tabId, false);
                 }}
-                className="absolute top-1.5 right-1.5 size-6 opacity-0 transition-opacity group-hover/card:opacity-100 focus-visible:opacity-100"
+                className="absolute top-1.5 right-1.5 z-10 size-6 opacity-0 transition-opacity group-hover/card:opacity-100 focus-visible:opacity-100"
               >
                 <IconClose className="size-3" />
               </IconButton>

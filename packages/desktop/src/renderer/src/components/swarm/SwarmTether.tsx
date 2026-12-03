@@ -1,29 +1,8 @@
 import { useMemo, useState } from "react";
-import type { SessionSummary } from "@omp-ui/core/types";
+import { countSwarmWorkers, swarmMembersFor } from "./SwarmCardAdornments";
 import { deriveSidebarSessionState, useStore } from "../../store";
 import { Chevron, Chip, Dot, type Tone } from "../ui";
 
-function swarmMembersFor(
-  state: ReturnType<typeof useStore.getState>["state"],
-  swarmId: string,
-): SessionSummary[] {
-  if (state === null) return [];
-  const out: SessionSummary[] = [];
-  for (const group of state.projects) {
-    for (const s of group.sessions) {
-      if (s.swarm?.swarmId === swarmId && s.swarm.role !== "coordinator") out.push(s);
-    }
-  }
-  for (const instance of state.remoteInstances) {
-    if (instance.status === "self") continue;
-    for (const group of instance.projects) {
-      for (const s of group.sessions) {
-        if (s.swarm?.swarmId === swarmId && s.swarm.role !== "coordinator") out.push(s);
-      }
-    }
-  }
-  return out.sort((a, b) => (a.swarm?.handle ?? "").localeCompare(b.swarm?.handle ?? ""));
-}
 
 /**
  * Collapsible sidebar tether rendered directly beneath a swarm coordinator's
@@ -79,13 +58,13 @@ export function SwarmTether({
         : swarmSummary.retiredCount >= workers.length;
     if (allWorkersRetired) return null;
   }
-  const totalMembers = Math.max(workers.length, (swarmSummary?.activeCount ?? 0) + (swarmSummary?.waitingCount ?? 0) + pausedCount);
+  const totalMembers = Math.max(workers.length, countSwarmWorkers(state, swarmId));
 
   return (
     <div
       role="group"
       aria-label={`Swarm members for “${parentTitle}”`}
-      className="mx-3 mb-2 border-l border-line-strong pl-2"
+      className="relative z-[1] mx-3 mb-2 border-l border-[var(--swarm-honey-tether)] pl-2"
     >
       <button
         type="button"
