@@ -5,6 +5,8 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { linkify, Markdown, ObsidianNoteLinkContext } from "./Markdown";
 import { MarkdownFileLinkContext } from "./MarkdownFileLinkContext";
+import { MarkdownCitationContext } from "./MarkdownCitationContext";
+import { buildSessionCitationIndex } from "../lib/citations";
 import { collectSessionFiles } from "../lib/file-links";
 import { TabMachineContext } from "./MarkdownMachineContext";
 import { RoutineFocusContext } from "./MarkdownRoutineContext";
@@ -1228,5 +1230,132 @@ describe("Markdown file links (#1436)", () => {
 
     act(() => second.root.unmount());
     second.el.remove();
+  });
+});
+
+describe("Markdown citation chips (#1554)", () => {
+  const citationIndex = buildSessionCitationIndex([
+    {
+      kind: "user",
+      id: "u1",
+      text: "check",
+      images: [
+        { data: "aW1nMQ==", mimeType: "image/png" },
+        { data: "aW1nMg==", mimeType: "image/webp" },
+      ],
+      citations: [
+        { kind: "IMG", ref: 1, imageIndex: 1, path: "/tmp/one.png", dims: { w: 400, h: 300 } },
+        { kind: "IMG", ref: 2, imageIndex: 2, path: "/tmp/two.webp" },
+        { kind: "VID", ref: 1, path: "/tmp/clip.mp4", dims: { w: 1280, h: 720 } },
+        { kind: "ATT", ref: 1, content: "first line\nsecond line" },
+        { kind: "MDL", ref: 1, label: "Claude Opus", agent: "m1", selector: "anthropic/claude-opus" },
+      ],
+    },
+  ]);
+
+  function renderWithCitations(text: string, index = citationIndex) {
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    act(() => {
+      root.render(
+        <MarkdownCitationContext.Provider value={index}>
+          <Markdown text={text} />
+        </MarkdownCitationContext.Provider>,
+      );
+    });
+    return { el, root };
+  }
+
+  it("renders clickable IMG chip, shows hover preview card, and dispatches omp-ui:image-viewer on click", () => {
+    vi.useFakeTimers();
+    try {
+      const { el, root } = renderWithCitations("Look at $$IMG2$$ right here.");
+      const chip = el.querySelector<HTMLButtonElement>('button[data-citation-chip="IMG"][data-citation-ref="2"]');
+      expect(chip).not.toBeNull();
+      expect(chip!.textContent).toContain("Image #2");
+
+      act(() => {
+        chip!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        vi.advanceTimersByTime(160);
+      });
+      const card = document.body.querySelector('[data-citation-preview="IMG"]');
+      expect(card).not.toBeNull();
+      expect(card!.textContent).toContain("Click to enlarge");
+
+      const viewerSpy = vi.fn();
+      window.addEventListener("omp-ui:image-viewer", viewerSpy as EventListener);
+      act(() => {
+        chip!.click();
+      });
+      window.removeEventListener("omp-ui:image-viewer", viewerSpy as EventListener);
+
+      expect(viewerSpy).toHaveBeenCalledTimes(1);
+      const detail = (viewerSpy.mock.calls[0]![0] as CustomEvent).detail;
+      expect(detail.index).toBe(1);
+      expect(detail.images).toHaveLength(2);
+      expect(detail.images[1].label).toBe("Image #2");
+      expect(document.body.querySelector('[data-citation-preview="IMG"]')).toBeNull();
+
+      act(() => root.unmount());
+      el.remove();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("renders VID, ATT, and MDL chips with focusable preview cards", () => {
+    vi.useFakeTimers();
+    try {
+      const { el, root } = renderWithCitations("Compare $$VID1$$, $$ATT1$$, and $$MDL1$$.");
+      const vid = el.querySelector<HTMLElement>('span[data-citation-chip="VID"]');
+      const att = el.querySelector<HTMLElement>('span[data-citation-chip="ATT"]');
+      const mdl = el.querySelector<HTMLElement>('span[data-citation-chip="MDL"]');
+      expect(vid?.textContent).toContain("Video #1");
+      expect(att?.textContent).toContain("Attachment #1");
+      expect(mdl?.textContent).toContain("Claude Opus");
+
+      act(() => {
+        att!.focus();
+        vi.advanceTimersByTime(160);
+      });
+      const attCard = document.body.querySelector('[data-citation-preview="ATT"]');
+      expect(attCard?.textContent).toContain("2 lines");
+      expect(attCard?.textContent).toContain("first line");
+
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      });
+      expect(document.body.querySelector('[data-citation-preview="ATT"]')).toBeNull();
+
+      act(() => root.unmount());
+      el.remove();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps unresolved citations and citations without a provider verbatim", () => {
+    const { el: withCtx, root: r1 } = renderWithCitations("Missing $$IMG99$$ here.");
+    expect(withCtx.querySelector("[data-citation-chip]")).toBeNull();
+    expect(withCtx.textContent).toContain("$$IMG99$$");
+    act(() => r1.unmount());
+    withCtx.remove();
+
+    const { el: noCtx, root: r2 } = render("No provider $$IMG1$$ here.");
+    expect(noCtx.querySelector("[data-citation-chip]")).toBeNull();
+    expect(noCtx.textContent).toContain("$$IMG1$$");
+    act(() => r2.unmount());
+    noCtx.remove();
+  });
+
+  it("renders a non-button span when an IMG citation appears inside a link", () => {
+    const { el, root } = renderWithCitations("[see $$IMG1$$](https://example.com)");
+    const link = el.querySelector("a");
+    expect(link).not.toBeNull();
+    expect(link!.querySelector("button")).toBeNull();
+    expect(link!.querySelector('span[data-citation-chip="IMG"]')).not.toBeNull();
+    act(() => root.unmount());
+    el.remove();
   });
 });

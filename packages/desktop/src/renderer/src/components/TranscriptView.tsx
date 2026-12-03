@@ -44,6 +44,12 @@ import type {
   ToolItem,
   UserItem,
 } from "../lib/transcript";
+import {
+  buildSessionCitationIndex,
+  EMPTY_SESSION_CITATION_INDEX,
+  type SessionCitationIndex,
+} from "../lib/citations";
+import { MarkdownCitationContext } from "./MarkdownCitationContext";
 import { onTranscriptReveal } from "../lib/transcript-reveal";
 import { toolGroupCategory } from "../lib/tool-groups";
 import { buildToolNesting, EMPTY_TOOL_NESTING } from "../lib/tool-nesting";
@@ -1937,6 +1943,28 @@ export function TranscriptView({
   const itemsLengthRef = useRef(items.length);
   itemsLengthRef.current = items.length;
   const visible = useMemo(() => (start === 0 ? items : items.slice(start)), [items, start]);
+  const citationStateRef = useRef<{
+    users: readonly UserItem[];
+    index: SessionCitationIndex;
+  }>({ users: [], index: EMPTY_SESSION_CITATION_INDEX });
+  const citationIndex = useMemo(() => {
+    const prev = citationStateRef.current;
+    let count = 0;
+    let same = true;
+    for (const item of items) {
+      if (item.kind !== "user") continue;
+      if (same && prev.users[count] !== item) same = false;
+      count += 1;
+    }
+    if (same && count === prev.users.length) return prev.index;
+    const users: UserItem[] = [];
+    for (const item of items) {
+      if (item.kind === "user") users.push(item);
+    }
+    const index = buildSessionCitationIndex(users);
+    citationStateRef.current = { users, index };
+    return index;
+  }, [items]);
   /** Distance from the bottom captured by loadOlder, restored after its commit. */
   const olderAnchorRef = useRef<number | null>(null);
   const fillChainRef = useRef(0);
@@ -2778,7 +2806,8 @@ export function TranscriptView({
   };
 
   return (
-    <div ref={viewRef} className="ambient relative min-h-0 flex-1 stage-surface">
+    <MarkdownCitationContext.Provider value={citationIndex}>
+      <div ref={viewRef} className="ambient relative min-h-0 flex-1 stage-surface">
       <div
         ref={scrollRef}
         onContextMenu={(event) => {
@@ -3134,6 +3163,7 @@ export function TranscriptView({
           onClose={() => setComment(null)}
         />
       )}
-    </div>
+      </div>
+    </MarkdownCitationContext.Provider>
   );
 }

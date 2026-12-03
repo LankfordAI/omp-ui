@@ -11,7 +11,8 @@ import {
 
 /** Text of one span, recursing into nested spans (issue #40 nests emphasis;
     math spans carry their TeX payload as `text`, issue #191). */
-const spanText = (s: MdSpan): string => ("spans" in s ? s.spans.map(spanText).join("") : s.text);
+const spanText = (s: MdSpan): string =>
+  "spans" in s ? s.spans.map(spanText).join("") : s.kind === "citation" ? s.raw : s.text;
 
 /** Text of a single non-list, non-table block. */
 const blockText = (block: MdBlock): string =>
@@ -1494,5 +1495,61 @@ describe("raw pre.mermaid blocks (issue #878)", () => {
       expect(parseMarkdownCached(chunk)).toEqual(parseMarkdown(chunk));
     }
     expect(parseMarkdownCached(doc)).toEqual(parseMarkdown(doc));
+  });
+});
+
+describe("inline attachment citation tokens (issue #1554)", () => {
+  it("parses inline IMG, VID, ATT, and MDL citation tokens", () => {
+    const blocks = parseMarkdown("See $$IMG1$$, $$VID2$$, $$ATT3$$, and $$MDL1$$.");
+    expect(blocks).toEqual([
+      {
+        kind: "p",
+        spans: [
+          { kind: "text", text: "See " },
+          { kind: "citation", tag: "IMG", n: 1, raw: "$$IMG1$$" },
+          { kind: "text", text: ", " },
+          { kind: "citation", tag: "VID", n: 2, raw: "$$VID2$$" },
+          { kind: "text", text: ", " },
+          { kind: "citation", tag: "ATT", n: 3, raw: "$$ATT3$$" },
+          { kind: "text", text: ", and " },
+          { kind: "citation", tag: "MDL", n: 1, raw: "$$MDL1$$" },
+          { kind: "text", text: "." },
+        ],
+      },
+    ]);
+  });
+
+  it("does not misparse lone or multi-token citation lines as display math", () => {
+    expect(parseMarkdown("$$IMG1$$")).toEqual([
+      { kind: "p", spans: [{ kind: "citation", tag: "IMG", n: 1, raw: "$$IMG1$$" }] },
+    ]);
+    expect(parseMarkdown("$$IMG1$$ vs $$IMG2$$")).toEqual([
+      {
+        kind: "p",
+        spans: [
+          { kind: "citation", tag: "IMG", n: 1, raw: "$$IMG1$$" },
+          { kind: "text", text: " vs " },
+          { kind: "citation", tag: "IMG", n: 2, raw: "$$IMG2$$" },
+        ],
+      },
+    ]);
+  });
+
+  it("preserves real one-line and multi-line display math", () => {
+    expect(parseMarkdown("$$x + y$$")).toEqual([{ kind: "math", text: "x + y" }]);
+    expect(parseMarkdown("$$\nE = mc^2\n$$")).toEqual([{ kind: "math", text: "E = mc^2" }]);
+  });
+
+  it("keeps code spans, fences, invalid refs, SEC tokens, and partial tokens literal", () => {
+    const codeSpan = parseMarkdown("`$$IMG1$$`");
+    expect(codeSpan).toEqual([{ kind: "p", spans: [{ kind: "code", text: "$$IMG1$$" }] }]);
+
+    const fence = parseMarkdown("```\n$$IMG1$$\n```");
+    expect(fence).toEqual([{ kind: "code", lang: null, text: "$$IMG1$$" }]);
+
+    for (const invalid of ["$$IMG0$$", "$$IMG01$$", "$$SEC1$$", "$$FOO1$$", "$$IMG1$"]) {
+      const blocks = parseMarkdown(`prefix ${invalid} suffix`);
+      expect(blocks).toEqual([{ kind: "p", spans: [{ kind: "text", text: `prefix ${invalid} suffix` }] }]);
+    }
   });
 });

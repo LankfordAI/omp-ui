@@ -45,6 +45,8 @@ export type MdBlock =
   | { kind: "table"; headers: MdSpan[][]; rows: MdSpan[][][]; alignments: MdAlign[] }
   | { kind: "rule" };
 
+export type CitationKind = "IMG" | "VID" | "ATT" | "MDL";
+
 export type MdSpan =
   | { kind: "text"; text: string }
   | { kind: "code"; text: string }
@@ -54,7 +56,9 @@ export type MdSpan =
   | { kind: "em"; spans: MdSpan[] }
   | { kind: "link"; spans: MdSpan[]; href: string }
   /** Harness claim marker: the literal `[INFERENCE]` token (issue #558). */
-  | { kind: "inf"; text: string };
+  | { kind: "inf"; text: string }
+  /** Inline attachment citation token: `$$IMG1$$`, `$$VID1$$`, `$$ATT1$$`, `$$MDL1$$` (issue #1554). */
+  | { kind: "citation"; tag: CitationKind; n: number; raw: string };
 
 /* --------------------------------------------------------------- inline */
 
@@ -143,6 +147,24 @@ function readMathInline(src: string, i: number): { span: MdSpan; next: number } 
     return { span: { kind: "math", text: body }, next: j + 1 };
   }
   return null;
+}
+
+const CITATION_TOKEN_RE = /^\$\$(IMG|VID|ATT|MDL)([1-9][0-9]*)\$\$/;
+
+/**
+ * Inline attachment citation token (`$$IMG1$$`, `$$VID1$$`, `$$ATT1$$`, `$$MDL1$$`),
+ * bounded to 32 chars so long `$` runs stay linear (issue #1554).
+ */
+function readCitationToken(src: string, i: number): { span: MdSpan; next: number } | null {
+  if (src[i] !== "$" || src[i + 1] !== "$") return null;
+  const m = CITATION_TOKEN_RE.exec(src.slice(i, i + 32));
+  if (!m) return null;
+  const n = Number(m[2]);
+  if (!Number.isSafeInteger(n)) return null;
+  return {
+    span: { kind: "citation", tag: m[1] as CitationKind, n, raw: m[0] },
+    next: i + m[0].length,
+  };
 }
 
 function readLink(src: string, i: number): { span: MdSpan; next: number } | null {
@@ -247,6 +269,13 @@ function parseInline(src: string, links = true): MdSpan[] {
     // Inline math (issue #191): code spans and punctuation escapes were
     // consumed above, so neither code nor escaped dollars reach this branch.
     if (c === "$") {
+      const citation = readCitationToken(src, i);
+      if (citation) {
+        flush();
+        out.push(citation.span);
+        i = citation.next;
+        continue;
+      }
       const math = readMathInline(src, i);
       if (math) {
         flush();
@@ -383,11 +412,14 @@ function readFence(lines: string[], i: number): { lang: string | null; text: str
  * closes a paired block. Both need a non-empty body; a bare `$$$$` is noise,
  * not math, and stays literal.
  */
+const CITATION_LINE_PREFIX_RE = /^\$\$(?:IMG|VID|ATT|MDL)[1-9][0-9]*\$\$/;
+
 function isDisplayMathLine(line: string): boolean {
   const m = /^ {0,3}\$\$/.exec(line);
   if (!m) return false;
   const rest = line.slice(m[0].length);
   if (rest === "" || /^\s+$/.test(rest)) return true; // paired opener/closer
+  if (CITATION_LINE_PREFIX_RE.test(line.trimStart())) return false;
   const trimmed = rest.replace(/\s+$/, "");
   return trimmed.length >= 3 && trimmed.endsWith("$$"); // one-line form
 }
@@ -417,6 +449,7 @@ function readDisplayMath(
     }
     return null;
   }
+  if (CITATION_LINE_PREFIX_RE.test(line.trimStart())) return null;
   const trimmed = rest.replace(/\s+$/, "");
   if (!trimmed.endsWith("$$")) return null;
   const body = trimmed.slice(0, -2);

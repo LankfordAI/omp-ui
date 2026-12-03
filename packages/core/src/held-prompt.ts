@@ -121,5 +121,14 @@ export function usageResetMs(
     if (fullest === null || percent > fullest.percent) fullest = { percent, at };
   }
   if (exhausted !== null) return exhausted;
+  const ql = limits.quotaLimited;
+  if (
+    ql !== undefined &&
+    ql.resetsAtMs !== null &&
+    ql.resetsAtMs > now &&
+    (ql.limited >= ql.total || failedOnLimit)
+  ) {
+    return ql.resetsAtMs;
+  }
   return failedOnLimit && fullest !== null ? fullest.at : null;
 }

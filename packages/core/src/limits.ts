@@ -30,6 +30,26 @@ export interface LimitsWindow {
   resetsAtMs: number | null;
 }
 
+/** One quota-limited credential in a provider's retry-after pool (omp >= 19.4.2). */
+export interface QuotaLimitedAccount {
+  /** Human-readable account label (email, accountId, or fallback credential index). */
+  label: string;
+  /** Absolute wall-clock reset, ms epoch; null when unknown. */
+  resetsAtMs: number | null;
+}
+
+/** Aggregated retry-after exhaustion across a provider's stored credentials. */
+export interface QuotaLimitedSummary {
+  /** Count of stored accounts currently exhausted for the active model/provider. */
+  limited: number;
+  /** Total stored accounts carrying retry-after entries for this provider. */
+  total: number;
+  /** Soonest future reset time across limited accounts, ms epoch; null when none is in the future. */
+  resetsAtMs: number | null;
+  /** Limited accounts sorted by soonest reset time then label. */
+  accounts: QuotaLimitedAccount[];
+}
+
 /**
  * The stable limits wire view. The windows describe the provider the
  * session's model resolves to; per-account matrices stay in omp's `/usage`.
@@ -50,6 +70,11 @@ export interface LimitsView {
    * carries no plan — never inferred, never borrowed from another account.
    */
   subscriptionPlan?: string;
+  /**
+   * Quota-limited account summary across stored credentials when omp's
+   * synthetic retry-after reports mark one or more accounts exhausted.
+   */
+  quotaLimited?: QuotaLimitedSummary;
   /** Wall-clock ms of the snapshot; the HUD renders staleness from this. */
   fetchedAtMs: number;
 }
@@ -72,6 +97,7 @@ export function parseLimits(text: string | undefined): LimitsView | null {
     }
     return null;
   }
+  const quotaLimited = parseQuotaLimited(record.quotaLimited);
   return {
     available: true,
     provider: typeof record.provider === "string" ? record.provider : null,
@@ -83,6 +109,7 @@ export function parseLimits(text: string | undefined): LimitsView | null {
     ...(typeof record.subscriptionPlan === "string" && record.subscriptionPlan.trim() !== ""
       ? { subscriptionPlan: record.subscriptionPlan.trim() }
       : {}),
+    ...(quotaLimited !== undefined ? { quotaLimited } : {}),
     fetchedAtMs:
       typeof record.fetchedAtMs === "number" && Number.isFinite(record.fetchedAtMs)
         ? record.fetchedAtMs
@@ -112,4 +139,41 @@ function parseWindow(value: unknown): LimitsWindow[] {
       resetsAtMs,
     },
   ];
+}
+
+/**
+ * Parses the optional quota-limited pool summary. Requires a finite integer
+ * `limited >= 1`; absent, malformed, or zero-limited payloads omit the field.
+ */
+function parseQuotaLimited(value: unknown): QuotaLimitedSummary | undefined {
+  if (value === null || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  if (
+    typeof record.limited !== "number" ||
+    !Number.isFinite(record.limited) ||
+    !Number.isInteger(record.limited) ||
+    record.limited < 1
+  ) {
+    return undefined;
+  }
+  const limited = record.limited;
+  const rawTotal =
+    typeof record.total === "number" && Number.isFinite(record.total) && Number.isInteger(record.total)
+      ? record.total
+      : limited;
+  const total = Math.max(limited, rawTotal);
+  const resetsAtMs =
+    typeof record.resetsAtMs === "number" && Number.isFinite(record.resetsAtMs) ? record.resetsAtMs : null;
+  const accounts: QuotaLimitedAccount[] = [];
+  if (Array.isArray(record.accounts)) {
+    for (const entry of record.accounts) {
+      if (entry === null || typeof entry !== "object") continue;
+      const acct = entry as Record<string, unknown>;
+      if (typeof acct.label !== "string" || acct.label.trim() === "") continue;
+      const acctReset =
+        typeof acct.resetsAtMs === "number" && Number.isFinite(acct.resetsAtMs) ? acct.resetsAtMs : null;
+      accounts.push({ label: acct.label, resetsAtMs: acctReset });
+    }
+  }
+  return { limited, total, resetsAtMs, accounts };
 }
