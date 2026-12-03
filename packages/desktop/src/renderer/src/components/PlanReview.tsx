@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { isCouncilPlanPath } from "@omp-ui/core/council";
-import { parseModelRole } from "@omp-ui/core/model-role";
+import { formatModelRole, parseModelRole } from "@omp-ui/core/model-role";
 import { isHtmlPlanPath } from "@omp-ui/core/plan";
-import { resolveAllSwarmRoleModels } from "@omp-ui/core/swarm";
+import {
+  EMPTY_SWARM_ROLE_MODELS,
+  resolveAllSwarmRoleModels,
+  SWARM_ROLES,
+  type SwarmRole,
+  type SwarmRoleModels,
+} from "@omp-ui/core/swarm";
 import { branchNameFromPlanPath } from "../lib/branch-name";
 import { cn } from "../lib/cn";
 import { useAndroidBack } from "../lib/android-back";
@@ -33,6 +39,7 @@ import { LiveVoiceStrip } from "./LiveVoiceStrip";
 import { Markdown } from "./Markdown";
 import { ModelPalette } from "./ModelSelector";
 import { PreparedPlanView } from "./PlanDocumentView";
+import { PlanSwarmModels, resolveSwarmRoleDisplay, SWARM_ROLE_LABELS } from "./PlanSwarmModels";
 import { AnnotationChips } from "./AnnotationChips";
 import { SelectionContextMenu } from "./SelectionContextMenu";
 import {
@@ -120,6 +127,7 @@ function DispatchSummary({
   workflowz,
   goal,
   swarm,
+  swarmExtraRoles,
   branch,
   className,
 }: {
@@ -130,6 +138,7 @@ function DispatchSummary({
   workflowz: boolean;
   goal: boolean;
   swarm: boolean;
+  swarmExtraRoles?: number;
   branch: string | null;
   className?: string;
 }) {
@@ -139,6 +148,9 @@ function DispatchSummary({
       <p className="mt-0.5 truncate text-xs text-ink-dim">
         {contextLabel}
         {modelLabel !== null && <>{" · "}{modelLabel}</>}
+        {swarm && swarmExtraRoles !== undefined && swarmExtraRoles > 0 && (
+          <>{" · "}+{swarmExtraRoles} {swarmExtraRoles === 1 ? "role" : "roles"}</>
+        )}
         {ultrathink && " · ultrathink"}
         {orchestrate && " · orchestrate"}
         {workflowz && " · workflowz"}
@@ -232,6 +244,8 @@ export function PlanReview({
   const deferPlanReview = useStore((s) => s.deferPlanReview);
   const dismissPlanReview = useStore((s) => s.dismissPlanReview);
   const sendPlanToCouncil = useStore((s) => s.sendPlanToCouncil);
+  const setProjectSwarmModels = useStore((s) => s.setProjectSwarmModels);
+  const reportError = useStore((s) => s.reportError);
   /** True after "not now": the pane is dismissed but the gate is unanswered. */
   const deferred = useStore((s) => s.rpc[tabId]?.planDeferred === true);
   const compact = useCompactShell();
@@ -368,6 +382,11 @@ export function PlanReview({
     setPickingModel,
     pickingAdvisorModel,
     setPickingAdvisorModel,
+    swarmRoleOverrides,
+    setSwarmRoleOverride,
+    resetSwarmRoleOverrides,
+    pickingSwarmRole,
+    setPickingSwarmRole,
   } = usePlanDispatchStaging(review, sessionRecord, currentModel, currentThinking);
   const swarmEnabled = useStore((s) =>
     instanceId === null
@@ -393,9 +412,13 @@ export function PlanReview({
         : findInstance(s.state, instanceId)?.projects;
     return projects?.find((g) => g.project.path === projectCwd)?.project.swarmModels ?? null;
   });
-  const swarmRoleModels = useMemo(
+  const inheritedSwarmRoles = useMemo(
     () => resolveAllSwarmRoleModels(globalSwarmModels, projectSwarmModels),
     [globalSwarmModels, projectSwarmModels],
+  );
+  const effectiveSwarmRoles = useMemo(
+    () => resolveAllSwarmRoleModels(globalSwarmModels, projectSwarmModels, swarmRoleOverrides),
+    [globalSwarmModels, projectSwarmModels, swarmRoleOverrides],
   );
   const swarmSupported =
     swarmEnabled &&
@@ -605,32 +628,104 @@ export function PlanReview({
   const advisorModelInfo =
     availableModels.find((m) => `${m.provider}/${m.id}` === advisorSplit?.model) ?? null;
   const advisorEfforts = advisorModelInfo?.thinking?.efforts ?? [];
-  const configuredCoordinator = swarmRoleModels.coordinator;
-  const useConfiguredCoordinatorModel =
-    swarm && !modelTouched && configuredCoordinator !== null;
-  const configuredCoordinatorInfo =
-    configuredCoordinator === null
-      ? null
-      : (availableModels.find((m) => `${m.provider}/${m.id}` === configuredCoordinator.model) ??
-        null);
-  const displayModel = useConfiguredCoordinatorModel ? configuredCoordinatorInfo : stagedModel;
-  const displayModelLabel = useConfiguredCoordinatorModel
-    ? configuredCoordinatorInfo?.name ||
-      configuredCoordinatorInfo?.id ||
-      shortModelLabel(configuredCoordinator.model)
+  const sessionModelForSwarm = stagedModel ?? currentModel;
+  const effectiveCoordinatorDisplay = resolveSwarmRoleDisplay(
+    effectiveSwarmRoles.coordinator,
+    availableModels,
+    sessionModelForSwarm,
+    stagedThinking,
+  );
+  const stagedSwarmRoleModels: Partial<SwarmRoleModels> | undefined = (() => {
+    const entries: Partial<SwarmRoleModels> = {};
+    let count = 0;
+    for (const role of SWARM_ROLES) {
+      const selector = swarmRoleOverrides[role];
+      if (selector !== null) {
+        entries[role] = selector;
+        count += 1;
+      }
+    }
+    return count > 0 ? entries : undefined;
+  })();
+  const swarmExtraRoles = swarm
+    ? (swarmRoleOverrides.worker !== null ? 1 : 0) + (swarmRoleOverrides.verifier !== null ? 1 : 0)
+    : 0;
+  const displayModelLabel = swarm
+    ? effectiveCoordinatorDisplay.modelInfo?.name ||
+      effectiveCoordinatorDisplay.modelInfo?.id ||
+      (effectiveCoordinatorDisplay.bareModel !== null
+        ? shortModelLabel(effectiveCoordinatorDisplay.bareModel)
+        : null)
     : stagedModel === null
       ? null
       : stagedModel.name || stagedModel.id;
-  const displayThinking = useConfiguredCoordinatorModel
-    ? (configuredCoordinator.thinkingLevel ?? stagedThinking)
-    : stagedThinking;
-  const mainEfforts = displayModel?.thinking?.efforts ?? [];
+  const mainEfforts = stagedModel?.thinking?.efforts ?? [];
   const pickMainThinking = (level: string): void => {
     setLevelMenu(null);
-    if (useConfiguredCoordinatorModel && configuredCoordinatorInfo !== null) {
-      setStagedModel(configuredCoordinatorInfo);
-    }
     setStagedThinking(level);
+  };
+  const pickSwarmRoleModel = (role: SwarmRole, selector: string | null): void => {
+    if (selector === null) {
+      setSwarmRoleOverride(role, null);
+      return;
+    }
+    const currentDisplay = resolveSwarmRoleDisplay(
+      effectiveSwarmRoles[role],
+      availableModels,
+      sessionModelForSwarm,
+      stagedThinking,
+    );
+    const pickedModel = availableModels.find((m) => `${m.provider}/${m.id}` === selector) ?? null;
+    const currentLevel = currentDisplay.thinkingLevel;
+    const keepLevel =
+      currentLevel !== null &&
+      (currentLevel === "auto" || (pickedModel?.thinking?.efforts ?? []).includes(currentLevel));
+    const nextSelector = formatModelRole({
+      model: selector,
+      level: keepLevel ? currentLevel : undefined,
+    });
+    const inheritedSelector = inheritedSwarmRoles[role]?.selector ?? null;
+    setSwarmRoleOverride(role, nextSelector === inheritedSelector ? null : nextSelector);
+  };
+  const pickSwarmRoleThinking = (role: SwarmRole, level: string | null): void => {
+    const currentDisplay = resolveSwarmRoleDisplay(
+      effectiveSwarmRoles[role],
+      availableModels,
+      sessionModelForSwarm,
+      stagedThinking,
+    );
+    if (currentDisplay.bareModel === null) return;
+    const candidate =
+      level !== null ? `${currentDisplay.bareModel}:${level}` : currentDisplay.bareModel;
+    const inheritedSelector = inheritedSwarmRoles[role]?.selector ?? null;
+    const matchesSessionDefault =
+      inheritedSelector === null &&
+      sessionModelForSwarm !== null &&
+      currentDisplay.bareModel === `${sessionModelForSwarm.provider}/${sessionModelForSwarm.id}` &&
+      level === stagedThinking;
+    setSwarmRoleOverride(
+      role,
+      candidate === inheritedSelector || matchesSessionDefault ? null : candidate,
+    );
+  };
+  const handlePinProjectSwarmRole = async (
+    role: SwarmRole,
+    selector: string | null,
+  ): Promise<void> => {
+    if (projectCwd === undefined) return;
+    const next: SwarmRoleModels = {
+      ...(projectSwarmModels ?? EMPTY_SWARM_ROLE_MODELS),
+      [role]: selector,
+    };
+    const payload = SWARM_ROLES.every((r) => next[r] === null) ? null : next;
+    try {
+      await setProjectSwarmModels(projectCwd, payload, instanceId);
+      if (selector !== null && swarmRoleOverrides[role] === selector) {
+        setSwarmRoleOverride(role, null);
+      }
+    } catch (err) {
+      reportError(displayMessage(err));
+    }
   };
   const contextLabel = CONTEXTS.find((candidate) => candidate.id === context)?.label ?? context;
   const branchApplies = sourceWorktree === null && context !== "worktree";
@@ -732,7 +827,11 @@ export function PlanReview({
       workflowz,
       goal,
       swarm,
-      swarmUseRoleModel: useConfiguredCoordinatorModel,
+      swarmUseRoleModel:
+        swarm &&
+        (stagedSwarmRoleModels?.coordinator != null ||
+          (!modelTouched && inheritedSwarmRoles.coordinator !== null)),
+      swarmRoleModels: swarm ? stagedSwarmRoleModels : undefined,
       ...(swarm
         ? (() => {
             const trimmed = swarmSpendCapDraft.trim();
@@ -1068,87 +1167,86 @@ export function PlanReview({
               <legend className="text-xs font-medium text-ink">Model</legend>
               <p className="mt-1 text-xs leading-relaxed text-ink-faint">Staged for the session that receives the implementation — nothing changes until execute.</p>
 
-              <span className="mt-3 block text-xs text-ink-faint">Model</span>
-              {availableModels.length === 0 ? (
-                <button
-                  type="button"
-                  disabled
-                  title={useConfiguredCoordinatorModel ? configuredCoordinator.selector : "No models available"}
-                  className="mt-1 flex w-full items-center justify-between gap-2 rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink hover:border-line-strong"
-                >
-                  {displayModelLabel ?? "session default"}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  title={
-                    useConfiguredCoordinatorModel
-                      ? configuredCoordinator.selector
-                      : stagedModel === null
-                        ? "The session keeps its current model"
-                        : `${stagedModel.provider}/${stagedModel.id}`
-                  }
-                  onClick={() => setPickingModel(true)}
-                  className="mt-1 flex w-full items-center justify-between gap-2 rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink hover:border-line-strong"
-                >
-                  {displayModelLabel ?? "session default"}
-                </button>
-              )}
-              {swarm && configuredCoordinator !== null && (
-                <p className="mt-2 text-xs leading-snug text-ink-faint [overflow-wrap:anywhere]">
-                  {useConfiguredCoordinatorModel
-                    ? `Using ${configuredCoordinator.source} swarm coordinator default (${configuredCoordinator.selector}) — pick to override.`
-                    : `Overriding ${configuredCoordinator.source} swarm coordinator default (${configuredCoordinator.selector}) for this run.`}
+              {swarm ? (
+                <p className="mt-3 text-xs leading-relaxed text-ink-faint">
+                  Swarm role models (coordinator, worker, verifier) are configured under Run as swarm below.
                 </p>
-              )}
-
-              {mainEfforts.length > 0 && (
+              ) : (
                 <>
-                  <span className="mt-3 block text-xs text-ink-faint">Thinking</span>
-                  <span ref={mainLevelAnchor} className="relative flex">
+                  <span className="mt-3 block text-xs text-ink-faint">Model</span>
+                  {availableModels.length === 0 ? (
                     <button
                       type="button"
-                      title="The session's thinking level for the implementation"
-                      onClick={() => setLevelMenu((m) => (m === "main" ? null : "main"))}
+                      disabled
+                      title="No models available"
                       className="mt-1 flex w-full items-center justify-between gap-2 rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink hover:border-line-strong"
                     >
-                      {displayThinking ?? "Think —"}
+                      {displayModelLabel ?? "session default"}
                     </button>
-                    {levelMenu === "main" && (
-                      <div className="animate-rise edge-lit absolute left-0 top-full z-20 mt-1 flex w-32 flex-col rounded-md border border-line-strong bg-overlay p-1">
-                        <span className="px-1.5 pb-1 pt-0.5">
-                          <Label>thinking</Label>
-                        </span>
-                        {/* omp's automatic selector, above the ladder. The
-                            advisor menu gets no such row: the advisor binds
-                            one model[:level] selector at process start and
-                            `auto` is not a suffix — it keeps omp's default. */}
+                  ) : (
+                    <button
+                      type="button"
+                      title={
+                        stagedModel === null
+                          ? "The session keeps its current model"
+                          : `${stagedModel.provider}/${stagedModel.id}`
+                      }
+                      onClick={() => setPickingModel(true)}
+                      className="mt-1 flex w-full items-center justify-between gap-2 rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink hover:border-line-strong"
+                    >
+                      {displayModelLabel ?? "session default"}
+                    </button>
+                  )}
+
+                  {mainEfforts.length > 0 && (
+                    <>
+                      <span className="mt-3 block text-xs text-ink-faint">Thinking</span>
+                      <span ref={mainLevelAnchor} className="relative flex">
                         <button
                           type="button"
-                          onClick={() => pickMainThinking("auto")}
-                          className={cn(
-                            "rounded px-1.5 py-0.5 text-left font-mono text-xs hover:bg-hover",
-                            displayThinking === "auto" ? "text-iris" : "text-ink-mid",
-                          )}
+                          title="The session's thinking level for the implementation"
+                          onClick={() => setLevelMenu((m) => (m === "main" ? null : "main"))}
+                          className="mt-1 flex w-full items-center justify-between gap-2 rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink hover:border-line-strong"
                         >
-                          auto
+                          {stagedThinking ?? "Think —"}
                         </button>
-                        {mainEfforts.map((effort) => (
-                          <button
-                            key={effort}
-                            type="button"
-                            onClick={() => pickMainThinking(effort)}
-                            className={cn(
-                              "rounded px-1.5 py-0.5 text-left font-mono text-xs hover:bg-hover",
-                              effort === displayThinking ? "text-iris" : "text-ink-mid",
-                            )}
-                          >
-                            {effort}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </span>
+                        {levelMenu === "main" && (
+                          <div className="animate-rise edge-lit absolute left-0 top-full z-20 mt-1 flex w-32 flex-col rounded-md border border-line-strong bg-overlay p-1">
+                            <span className="px-1.5 pb-1 pt-0.5">
+                              <Label>thinking</Label>
+                            </span>
+                            {/* omp's automatic selector, above the ladder. The
+                               advisor menu gets no such row: the advisor binds
+                               one model[:level] selector at process start and
+                               `auto` is not a suffix — it keeps omp's default. */}
+                            <button
+                              type="button"
+                              onClick={() => pickMainThinking("auto")}
+                              className={cn(
+                                "rounded px-1.5 py-0.5 text-left font-mono text-xs hover:bg-hover",
+                                stagedThinking === "auto" ? "text-iris" : "text-ink-mid",
+                              )}
+                            >
+                              auto
+                            </button>
+                            {mainEfforts.map((effort) => (
+                              <button
+                                key={effort}
+                                type="button"
+                                onClick={() => pickMainThinking(effort)}
+                                className={cn(
+                                  "rounded px-1.5 py-0.5 text-left font-mono text-xs hover:bg-hover",
+                                  effort === stagedThinking ? "text-iris" : "text-ink-mid",
+                                )}
+                              >
+                                {effort}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </span>
+                    </>
+                  )}
                 </>
               )}
 
@@ -1402,20 +1500,6 @@ export function PlanReview({
                         <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
                           Start this implementation as a swarm coordinator — delegates slices to named workers (in isolated worktrees) and a verifier over a shared board.
                         </span>
-                        {swarm && (swarmRoleModels.worker !== null || swarmRoleModels.verifier !== null) && (
-                          <span className="mt-1 block font-mono text-[11px] leading-snug text-ink-faint [overflow-wrap:anywhere]">
-                            {[
-                              swarmRoleModels.worker !== null
-                                ? `Worker: ${shortModelLabel(swarmRoleModels.worker.selector)}`
-                                : null,
-                              swarmRoleModels.verifier !== null
-                                ? `Verifier: ${shortModelLabel(swarmRoleModels.verifier.selector)}`
-                                : null,
-                            ]
-                              .filter((part): part is string => part !== null)
-                              .join(" · ")}
-                          </span>
-                        )}
                       </div>
                       <Switch
                         on={swarm}
@@ -1432,21 +1516,33 @@ export function PlanReview({
                       />
                     </div>
                     {swarm && (
-                      <div className="ml-3 flex items-center justify-between gap-3 border-l border-line-soft pl-3">
-                        <label htmlFor="plan-swarm-spend-cap" className="text-xs text-ink-faint">
-                          Spend cap (USD)
-                        </label>
-                        <input
-                          id="plan-swarm-spend-cap"
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          max="1000"
-                          value={swarmSpendCapDraft}
-                          placeholder="Uncapped"
-                          onChange={(e) => setSwarmSpendCapDraft(e.target.value)}
-                          className="w-24 rounded-md border border-line bg-void px-2 py-1 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
+                      <div className="ml-3 space-y-2.5 border-l border-line-soft pl-3">
+                        <PlanSwarmModels
+                          effectiveRoles={effectiveSwarmRoles}
+                          availableModels={availableModels}
+                          sessionModel={sessionModelForSwarm}
+                          sessionThinking={stagedThinking}
+                          onOpenPicker={(role) => setPickingSwarmRole(role)}
+                          onSelectThinking={pickSwarmRoleThinking}
+                          onResetRole={(role) => setSwarmRoleOverride(role, null)}
+                          onResetAll={resetSwarmRoleOverrides}
                         />
+                        <div className="flex items-center justify-between gap-3 border-t border-line-soft pt-2.5">
+                          <label htmlFor="plan-swarm-spend-cap" className="text-xs text-ink-faint">
+                            Spend cap (USD)
+                          </label>
+                          <input
+                            id="plan-swarm-spend-cap"
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            max="1000"
+                            value={swarmSpendCapDraft}
+                            placeholder="Uncapped"
+                            onChange={(e) => setSwarmSpendCapDraft(e.target.value)}
+                            className="w-24 rounded-md border border-line bg-void px-2 py-1 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
+                          />
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1482,6 +1578,7 @@ export function PlanReview({
                 workflowz={workflowz}
                 goal={goal}
                 swarm={swarm}
+                swarmExtraRoles={swarmExtraRoles}
                 branch={dispatchBranch}
                 className="flex-1"
               />
@@ -1534,6 +1631,7 @@ export function PlanReview({
               workflowz={workflowz}
               goal={goal}
               swarm={swarm}
+              swarmExtraRoles={swarmExtraRoles}
               branch={dispatchBranch}
             />
 
@@ -1565,7 +1663,7 @@ export function PlanReview({
       <ModelPalette
         variant="main"
         models={availableModels}
-        current={displayModel}
+        current={stagedModel}
         instanceId={instanceId}
         onClose={() => setPickingModel(false)}
         // Composer parity: picking a model keeps the staged thinking level —
@@ -1591,6 +1689,48 @@ export function PlanReview({
         }}
       />
     )}
+    {pickingSwarmRole !== null && (() => {
+      const role = pickingSwarmRole;
+      const override = swarmRoleOverrides[role];
+      const currentOverrideBare =
+        override === null
+          ? null
+          : availableModels.some((m) => `${m.provider}/${m.id}` === override)
+            ? override
+            : (parseModelRole(override)?.model ?? override);
+      const inherited = inheritedSwarmRoles[role];
+      const defaultHint =
+        inherited !== null
+          ? `${inherited.source === "project" ? "Project" : "Global"} default · ${inherited.selector}`
+          : sessionModelForSwarm !== null
+            ? `Session model · ${sessionModelForSwarm.provider}/${sessionModelForSwarm.id}${stagedThinking ? `:${stagedThinking}` : ""}`
+            : "Session model";
+      return (
+        <ModelPalette
+          variant="swarm-role"
+          roleLabel={SWARM_ROLE_LABELS[role]}
+          models={availableModels}
+          current={currentOverrideBare}
+          defaultHint={defaultHint}
+          instanceId={instanceId}
+          projectPin={projectCwd !== undefined ? (projectSwarmModels?.[role] ?? null) : undefined}
+          projectPinLabel={`Project ${role} default:`}
+          projectPinHint=" · future swarms"
+          onPinChange={
+            projectCwd !== undefined
+              ? (selector) => {
+                  void handlePinProjectSwarmRole(role, selector);
+                }
+              : undefined
+          }
+          onClose={() => setPickingSwarmRole(null)}
+          onPick={(selector) => {
+            setPickingSwarmRole(null);
+            pickSwarmRoleModel(role, selector);
+          }}
+        />
+      );
+    })()}
     {activeMenu !== null && (
       <SelectionContextMenu
         x={activeMenu.x}

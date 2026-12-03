@@ -1343,7 +1343,8 @@ export const swarmStartOptionsCodec: ArgCodec<SwarmStartOptions> = {
         key !== "spendCapUsd" &&
         key !== "title" &&
         key !== "kickoffContext" &&
-        key !== "preserveSessionModel"
+        key !== "preserveSessionModel" &&
+        key !== "roleModels"
       ) {
         return fail(path, `${this.expected} (unknown field ${key})`);
       }
@@ -1393,6 +1394,13 @@ export const swarmStartOptionsCodec: ArgCodec<SwarmStartOptions> = {
         out.preserveSessionModel = value.preserveSessionModel;
       } else {
         return fail(`${path}.preserveSessionModel`, "a boolean");
+      }
+    }
+    if ("roleModels" in value && value.roleModels !== undefined) {
+      if (value.roleModels === null) {
+        out.roleModels = null;
+      } else {
+        out.roleModels = swarmRoleModelsCodec.decode(value.roleModels, `${path}.roleModels`);
       }
     }
     return out;

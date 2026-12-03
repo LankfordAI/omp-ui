@@ -867,3 +867,85 @@ describe("ModelPalette routine variant", () => {
     expect(onPick).toHaveBeenCalledWith("anthropic/claude-sonnet");
   });
 });
+
+describe("ModelPalette swarm-role variant", () => {
+  const richModels: ModelInfo[] = [
+    {
+      id: "claude-sonnet",
+      name: "Claude Sonnet",
+      provider: "anthropic",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 200_000,
+      cost: { input: 3, output: 15 },
+    },
+    { id: "gpt-5", name: "GPT-5", provider: "openai", contextWindow: 128_000 },
+  ];
+
+  it("renders role header, default row, rich chips/footer, pin footer customization, and filters/picks", () => {
+    const onPick = vi.fn();
+    const onPinChange = vi.fn();
+    const onClose = vi.fn();
+    mount(
+      <ModelPalette
+        variant="swarm-role"
+        roleLabel="Worker"
+        instanceId={null}
+        models={richModels}
+        current={null}
+        defaultHint="Global default · anthropic/claude-opus-4-6:high"
+        projectPin="anthropic/claude-sonnet"
+        projectPinLabel="Project worker default:"
+        projectPinHint=" · future swarms"
+        onPinChange={onPinChange}
+        onPick={onPick}
+        onClose={onClose}
+      />,
+    );
+
+    // Header label and custom pin footer copy render.
+    expect(document.body.textContent).toContain("Worker model");
+    expect(document.body.textContent).toContain("Project worker default:");
+    expect(document.body.textContent).toContain(" · future swarms");
+    expect(document.body.textContent).toContain("Provider keys");
+    expect(document.body.textContent).toContain("Prices are USD per Mtok");
+
+    // Top default row renders with hint; Set as default is disabled while default row is active.
+    const defaultRow = buttonByText("Use worker default");
+    expect(defaultRow.textContent).toContain("Global default · anthropic/claude-opus-4-6:high");
+    const pinBtn = buttonByText("Set as default") as HTMLButtonElement;
+    expect(pinBtn.disabled).toBe(true);
+
+    act(() => defaultRow.click());
+    expect(onPick).toHaveBeenCalledWith(null);
+
+    // Switch to anthropic tab: default row remains, model row has Vision/context/price chips.
+    act(() => buttonByTitle("anthropic").click());
+    expect(buttonByText("Use worker default")).toBeDefined();
+    const sonnetRow = buttonByText("Claude Sonnet");
+    expect(sonnetRow.textContent).toContain("Vision");
+    expect(sonnetRow.textContent).toContain("200K");
+    expect(sonnetRow.textContent).toContain("$3/$15");
+
+    // Moving active cursor onto the model row enables Set as default.
+    pressOn(paletteInput(), "ArrowDown");
+    expect((buttonByText("Set as default") as HTMLButtonElement).disabled).toBe(false);
+    act(() => buttonByText("Set as default").click());
+    expect(onPinChange).toHaveBeenCalledWith("anthropic/claude-sonnet");
+
+    // Fuzzy search matches defaultHint, hides default row on non-match.
+    setQuery("opus", 4);
+    expect(
+      [...document.body.querySelectorAll("button")].some((b) => b.textContent?.includes("Use worker default")),
+    ).toBe(true);
+    setQuery("zzz-no-match", 12);
+    expect(
+      [...document.body.querySelectorAll("button")].some((b) => b.textContent?.includes("Use worker default")),
+    ).toBe(false);
+
+    // Picking a model calls onPick with "provider/id".
+    setQuery("", 0);
+    act(() => buttonByText("Claude Sonnet").click());
+    expect(onPick).toHaveBeenCalledWith("anthropic/claude-sonnet");
+  });
+});

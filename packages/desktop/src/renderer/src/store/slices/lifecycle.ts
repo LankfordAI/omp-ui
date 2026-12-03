@@ -567,7 +567,10 @@ export function createLifecycleSlice(
       return;
     }
     // Staged parameters share one failure policy across every fresh launch.
-    if (options?.swarmUseRoleModel !== true && !(await m.applyStagedParams(freshId, options ?? {}))) return;
+    const skipStagedModel =
+      options?.swarmUseRoleModel === true ||
+      (options?.swarm === true && options?.swarmRoleModels?.coordinator != null);
+    if (!skipStagedModel && !(await m.applyStagedParams(freshId, options ?? {}))) return;
     const body = planSeedText(planText);
     if (options?.swarm === true) {
       const kickoffContext = composeImplementationPrompt({

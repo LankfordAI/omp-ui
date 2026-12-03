@@ -1611,4 +1611,90 @@ describe("Run as swarm dispatches plans through SwarmManager.start", () => {
       text: expect.stringContaining("plan approved, but swarm could not start"),
     });
   });
+
+  it("same-session swarm forwards swarmRoleModels as roleModels and skips applyStagedParams when coordinator override is set", async () => {
+    openGate("sw-role-overrides-same");
+    h.useStore.getState().executePlan(h.TAB, "existing", {
+      swarm: true,
+      swarmUseRoleModel: false,
+      swarmRoleModels: {
+        coordinator: "anthropic/claude-opus-4-6:high",
+        worker: "openai/gpt-5",
+        verifier: null,
+      },
+      model: { id: "m1", name: "M1", provider: "p" },
+      thinkingLevel: "high",
+    });
+    await h.flushMicrotasks();
+    await h.flushMicrotasks();
+
+    expect(h.sent.some((s) => s.cmd.type === "set_model" || s.cmd.type === "set_thinking_level")).toBe(false);
+    expect(startSwarmMock).toHaveBeenCalledWith(
+      h.TAB,
+      'Execute the approved plan: "Fix login" (plan file: local://fix-plan.md).',
+      expect.objectContaining({
+        title: "Fix login",
+        preserveSessionModel: true,
+        roleModels: {
+          coordinator: "anthropic/claude-opus-4-6:high",
+          worker: "openai/gpt-5",
+          verifier: null,
+        },
+      }),
+    );
+  });
+
+  it("worktree swarm forwards swarmRoleModels as roleModels and skips applyStagedParams when coordinator override is set", async () => {
+    h.mockBackend.spawnSession.mockResolvedValueOnce({ tabId: "swarm-wt-roles-tab" });
+    openGate("sw-wt-roles", "# Plan\n\nDetails");
+    h.useStore.getState().executePlan(h.TAB, "worktree", {
+      swarm: true,
+      swarmRoleModels: {
+        coordinator: "anthropic/claude-opus-4-6",
+        verifier: "openai/gpt-5",
+      },
+      model: { id: "m1", name: "M1", provider: "p" },
+      thinkingLevel: "medium",
+      destination: { kind: "worktree", branch: "feat/roles" },
+      worktree: { branch: "feat/roles", baseRef: "main", baseBranch: null },
+    });
+    await h.flushMicrotasks();
+    h.useStore.setState((s) => ({
+      rpc: { ...s.rpc, "swarm-wt-roles-tab": rpcTabState({ status: "ready" }) },
+    }));
+    await h.flushMicrotasks();
+    await h.flushMicrotasks();
+
+    expect(
+      h.sent.some(
+        (s) =>
+          s.tabId === "swarm-wt-roles-tab" &&
+          (s.cmd.type === "set_model" || s.cmd.type === "set_thinking_level"),
+      ),
+    ).toBe(false);
+    expect(startSwarmMock).toHaveBeenCalledWith(
+      "swarm-wt-roles-tab",
+      expect.stringContaining('Execute the approved plan: "Fix login"'),
+      expect.objectContaining({
+        roleModels: {
+          coordinator: "anthropic/claude-opus-4-6",
+          verifier: "openai/gpt-5",
+        },
+      }),
+    );
+  });
+
+  it("omits roleModels from startSwarm options when swarmRoleModels is empty or all-null", async () => {
+    openGate("sw-role-empty");
+    h.useStore.getState().executePlan(h.TAB, "existing", {
+      swarm: true,
+      swarmRoleModels: { coordinator: null, worker: null, verifier: null },
+    });
+    await h.flushMicrotasks();
+    await h.flushMicrotasks();
+
+    expect(startSwarmMock).toHaveBeenCalledTimes(1);
+    const [, , opts] = startSwarmMock.mock.calls[0]!;
+    expect("roleModels" in opts).toBe(false);
+  });
 });

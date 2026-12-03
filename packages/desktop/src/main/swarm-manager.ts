@@ -23,6 +23,7 @@ import {
   isNonTerminalAgentEnd,
   isObject,
   isUsageLimitError,
+  mergeSwarmRoleModelOverrides,
   normalizeControlFrame,
   modelSelectorProvider,
   observedFrameModel,
@@ -32,6 +33,7 @@ import {
   normalizeSwarmHandle,
   normalizeSwarmTarget,
   parseLimits,
+  parseProjectSwarmRoleModels,
   resolveSwarmTargets,
   sanitizeSwarmTitle,
   swarmActivityLabel,
@@ -62,6 +64,7 @@ import {
   type SwarmPostsPage,
   type SwarmResumeOptions,
   type SwarmRole,
+  type SwarmRoleModels,
   type SwarmStartOptions,
   type SwarmSummary,
   type SwarmWakeCard,
@@ -796,6 +799,13 @@ export class SwarmManager implements FrameObserver {
     return { record, prevTabRef, prevSwarm };
   }
 
+  private effectiveRoleModels(
+    projectCwd: string,
+    runModels?: SwarmRoleModels | null,
+  ): Record<SwarmRole, ResolvedSwarmRoleModel | null> {
+    return mergeSwarmRoleModelOverrides(this.deps.getRoleModels?.(projectCwd), runModels);
+  }
+
   async start(
     tabId: string,
     rawTask: string,
@@ -812,10 +822,14 @@ export class SwarmManager implements FrameObserver {
     try {
       let { record, prevTabRef, prevSwarm } = this.assertStartEligible(tabId);
 
-      const roleModels = this.deps.getRoleModels?.(record.projectCwd);
+      const runRoleModels = parseProjectSwarmRoleModels(opts.roleModels);
+      const roleModels = this.effectiveRoleModels(record.projectCwd, runRoleModels);
       let coordModel = record.model;
       let coordThinking = record.thinkingLevel;
-      if (opts.preserveSessionModel !== true && roleModels?.coordinator) {
+      if (
+        roleModels.coordinator !== null &&
+        (roleModels.coordinator.source === "run" || opts.preserveSessionModel !== true)
+      ) {
         const configured = roleModels.coordinator;
         const choice = await this.deps.resolveModelChoice(
           configured.selector,
@@ -825,7 +839,9 @@ export class SwarmManager implements FrameObserver {
         );
         if (!choice.ok) {
           throw new Error(
-            `Configured ${configured.source} swarm coordinator model "${configured.selector}" failed: ${choice.reason}`,
+            configured.source === "run"
+              ? `Selected swarm coordinator model "${configured.selector}" failed: ${choice.reason}`
+              : `Configured ${configured.source} swarm coordinator model "${configured.selector}" failed: ${choice.reason}`,
           );
         }
         // Re-verify all admission guards after the async model probe so a
@@ -892,6 +908,7 @@ export class SwarmManager implements FrameObserver {
       totalSpendUsd: 0,
       spendCapUsd: opts.spendCapUsd !== undefined ? opts.spendCapUsd : (this.deps.getDefaultSpendCapUsd?.() ?? null),
       approvalMode: opts.approvalMode !== undefined ? opts.approvalMode : record.approvalMode,
+      ...(runRoleModels !== null ? { roleModels: runRoleModels } : {}),
       lastQuiescencePostSeq: 0,
       members: [coordinator],
       deliveredWakeIds: [],
@@ -1430,7 +1447,7 @@ export class SwarmManager implements FrameObserver {
       resolvedModel = choice.model;
       resolvedThinking = choice.thinkingLevel;
     } else {
-      const configured = this.deps.getRoleModels?.(runtime.meta.projectCwd)?.[role] ?? null;
+      const configured = this.effectiveRoleModels(runtime.meta.projectCwd, runtime.meta.roleModels)[role];
       if (configured !== null) {
         const choice = await this.deps.resolveModelChoice(
           configured.selector,
@@ -1441,7 +1458,10 @@ export class SwarmManager implements FrameObserver {
         if (!choice.ok) {
           return {
             ok: false,
-            error: `Configured ${configured.source} swarm ${role} model "${configured.selector}" failed: ${choice.reason}`,
+            error:
+              configured.source === "run"
+                ? `Selected swarm ${role} model "${configured.selector}" failed: ${choice.reason}`
+                : `Configured ${configured.source} swarm ${role} model "${configured.selector}" failed: ${choice.reason}`,
           };
         }
         resolvedModel = choice.model;
@@ -1693,7 +1713,7 @@ export class SwarmManager implements FrameObserver {
     }
 
     const favorites = this.deps.getFavorites?.() ?? [];
-    const roleModels = this.deps.getRoleModels?.(runtime.meta.projectCwd);
+    const roleModels = this.effectiveRoleModels(runtime.meta.projectCwd, runtime.meta.roleModels);
     const report = buildSwarmModelsReport({
       catalog,
       favorites,
@@ -2722,7 +2742,7 @@ export class SwarmManager implements FrameObserver {
     } else {
       const fallbacks = collectSyncPauseFallbacks({
         members: runtime.meta.members,
-        roleModels: this.deps.getRoleModels?.(runtime.meta.projectCwd),
+        roleModels: this.effectiveRoleModels(runtime.meta.projectCwd, runtime.meta.roleModels),
         favorites: this.deps.getFavorites?.(),
         pausedMember: member,
       });

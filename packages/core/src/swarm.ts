@@ -29,7 +29,7 @@ export interface ResolvedSwarmRoleModel {
   selector: string;
   model: string;
   thinkingLevel: string | null;
-  source: "project" | "global";
+  source: "run" | "project" | "global";
 }
 export type SwarmStatus = "active" | "paused" | "closed";
 export type SwarmCloseReason = "completed" | "stopped" | "deleted";
@@ -157,6 +157,7 @@ export interface SwarmMeta {
   extraWakeHeadroom?: number;
   spendCapUsd: number | null;
   approvalMode: ApprovalMode | null;
+  roleModels?: SwarmRoleModels;
   lastQuiescencePostSeq: number;
   members: SwarmMember[];
   deliveredWakeIds: string[];
@@ -203,6 +204,7 @@ export interface SwarmStartOptions {
   title?: string | null;
   kickoffContext?: string | null;
   preserveSessionModel?: boolean;
+  roleModels?: Partial<SwarmRoleModels> | null;
 }
 
 export interface SwarmResumeOptions {
@@ -312,12 +314,23 @@ export function isSwarmRoleModels(value: unknown): value is SwarmRoleModels {
   return true;
 }
 
-/** Resolves the effective configured model for one swarm role (project overrides global per role). */
+/** Resolves the effective configured model for one swarm role (run overrides project overrides global per role). */
 export function resolveSwarmRoleModel(
   role: SwarmRole,
   globalModels: SwarmRoleModels | null | undefined,
   projectModels?: SwarmRoleModels | null,
+  runModels?: Partial<SwarmRoleModels> | null,
 ): ResolvedSwarmRoleModel | null {
+  const runSelector = normalizeSwarmRoleModelSelector(runModels?.[role]);
+  if (runSelector !== null) {
+    const parsed = parseModelRole(runSelector)!;
+    return {
+      selector: runSelector,
+      model: parsed.model,
+      thinkingLevel: parsed.level ?? null,
+      source: "run",
+    };
+  }
   const projectSelector = normalizeSwarmRoleModelSelector(projectModels?.[role]);
   if (projectSelector !== null) {
     const parsed = parseModelRole(projectSelector)!;
@@ -344,12 +357,37 @@ export function resolveSwarmRoleModel(
 export function resolveAllSwarmRoleModels(
   globalModels: SwarmRoleModels | null | undefined,
   projectModels?: SwarmRoleModels | null,
+  runModels?: Partial<SwarmRoleModels> | null,
 ): Record<SwarmRole, ResolvedSwarmRoleModel | null> {
   return {
-    coordinator: resolveSwarmRoleModel("coordinator", globalModels, projectModels),
-    worker: resolveSwarmRoleModel("worker", globalModels, projectModels),
-    verifier: resolveSwarmRoleModel("verifier", globalModels, projectModels),
+    coordinator: resolveSwarmRoleModel("coordinator", globalModels, projectModels, runModels),
+    worker: resolveSwarmRoleModel("worker", globalModels, projectModels, runModels),
+    verifier: resolveSwarmRoleModel("verifier", globalModels, projectModels, runModels),
   };
+}
+
+export function mergeSwarmRoleModelOverrides(
+  base: Partial<Record<SwarmRole, ResolvedSwarmRoleModel | null>> | undefined,
+  runModels: Partial<SwarmRoleModels> | null | undefined,
+): Record<SwarmRole, ResolvedSwarmRoleModel | null> {
+  const result: Record<SwarmRole, ResolvedSwarmRoleModel | null> = {
+    coordinator: base?.coordinator ?? null,
+    worker: base?.worker ?? null,
+    verifier: base?.verifier ?? null,
+  };
+  for (const role of SWARM_ROLES) {
+    const runSelector = normalizeSwarmRoleModelSelector(runModels?.[role]);
+    if (runSelector !== null) {
+      const parsed = parseModelRole(runSelector)!;
+      result[role] = {
+        selector: runSelector,
+        model: parsed.model,
+        thinkingLevel: parsed.level ?? null,
+        source: "run",
+      };
+    }
+  }
+  return result;
 }
 
 /**
@@ -948,6 +986,7 @@ export function parseSwarmMeta(raw: unknown): SwarmMeta | null {
         ? (raw.closeReason as SwarmCloseReason)
         : undefined;
   const titleLocked = raw.titleLocked === true ? true : undefined;
+  const roleModels = parseProjectSwarmRoleModels(raw.roleModels) ?? undefined;
 
   return {
     schemaVersion: 1,
@@ -967,6 +1006,7 @@ export function parseSwarmMeta(raw: unknown): SwarmMeta | null {
     ...(extraWakeHeadroom !== undefined ? { extraWakeHeadroom } : {}),
     spendCapUsd: raw.spendCapUsd,
     approvalMode,
+    ...(roleModels !== undefined ? { roleModels } : {}),
     lastQuiescencePostSeq,
     members,
     deliveredWakeIds,
