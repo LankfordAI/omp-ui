@@ -456,6 +456,56 @@ describe("swarmStartOptionsCodec", () => {
     });
   });
 
+  it("accepts valid roleModels, partial roleModels, and roleModels: null", () => {
+    expect(
+      decode(swarmStartOptionsCodec, {
+        roleModels: {
+          coordinator: "openai/gpt-6:high",
+          worker: "anthropic/claude-sonnet-4",
+          verifier: null,
+        },
+      }),
+    ).toEqual({
+      roleModels: {
+        coordinator: "openai/gpt-6:high",
+        worker: "anthropic/claude-sonnet-4",
+        verifier: null,
+      },
+    });
+    expect(
+      decode(swarmStartOptionsCodec, {
+        roleModels: { worker: "openrouter/google/gemini-4-neon:auto" },
+      }),
+    ).toEqual({
+      roleModels: {
+        coordinator: null,
+        worker: "openrouter/google/gemini-4-neon:auto",
+        verifier: null,
+      },
+    });
+    expect(decode(swarmStartOptionsCodec, { roleModels: null })).toEqual({
+      roleModels: null,
+    });
+  });
+
+  it("rejects unknown role keys and invalid selectors in roleModels", () => {
+    expect(() =>
+      decode(swarmStartOptionsCodec, {
+        roleModels: { leader: "openai/gpt-6" },
+      }),
+    ).toThrow("unknown role leader");
+    expect(() =>
+      decode(swarmStartOptionsCodec, {
+        roleModels: { worker: "not-a-selector" },
+      }),
+    ).toThrow("argument 0.roleModels.worker");
+    expect(() =>
+      decode(swarmStartOptionsCodec, {
+        roleModels: "openai/gpt-6",
+      }),
+    ).toThrow("argument 0.roleModels");
+  });
+
   it("rejects oversized title, oversized kickoffContext, non-boolean preserveSessionModel, and unknown keys", () => {
     expect(() => decode(swarmStartOptionsCodec, { title: "a".repeat(513) })).toThrow(
       "argument 0.title",

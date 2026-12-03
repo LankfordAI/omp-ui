@@ -1,4 +1,4 @@
-import type { PlanImplementationSource } from "@omp-ui/core/types";
+import type { PlanImplementationSource, SwarmRoleModels } from "@omp-ui/core/types";
 import {
   inertBlock,
   type KeywordQuoting,
@@ -76,6 +76,8 @@ export interface PlanExecutionOptions {
    * coordinator role default cleanly.
    */
   swarmUseRoleModel?: boolean;
+  /** Per-role model overrides for this swarm run; omitted or all-null inherits defaults. */
+  swarmRoleModels?: Partial<SwarmRoleModels>;
   /** Optional spend cap in USD for the started swarm; null = uncapped. */
   swarmSpendCapUsd?: number | null;
   /** Staged main model; applied to the receiving session when it differs. */

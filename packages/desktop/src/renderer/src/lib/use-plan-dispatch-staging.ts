@@ -1,5 +1,11 @@
 import { useState } from "react";
 import type { OwnedSessionRecord } from "@omp-ui/core/types";
+import {
+  EMPTY_SWARM_ROLE_MODELS,
+  normalizeSwarmRoleModelSelector,
+  type SwarmRole,
+  type SwarmRoleModels,
+} from "@omp-ui/core/swarm";
 import type { ModelInfo } from "./rpc-types";
 import type { PlanExecutionOptions, StagedKeyword } from "./plan-concerns";
 
@@ -30,6 +36,10 @@ export function usePlanDispatchStaging(
   const [switches, setSwitches] = useState<StagedSwitches>(EMPTY_SWITCHES);
   const [pickingModel, setPickingModel] = useState(false);
   const [pickingAdvisorModel, setPickingAdvisorModel] = useState(false);
+  const [swarmRoleOverrides, setSwarmRoleOverrides] = useState<SwarmRoleModels>({
+    ...EMPTY_SWARM_ROLE_MODELS,
+  });
+  const [pickingSwarmRole, setPickingSwarmRole] = useState<SwarmRole | null>(null);
   const [seededFor, setSeededFor] = useState<unknown>(null);
 
   if (review !== seededFor) {
@@ -42,6 +52,8 @@ export function usePlanDispatchStaging(
     setSwitches(EMPTY_SWITCHES);
     setPickingModel(false);
     setPickingAdvisorModel(false);
+    setSwarmRoleOverrides({ ...EMPTY_SWARM_ROLE_MODELS });
+    setPickingSwarmRole(null);
   }
 
   const setStagedModel = (next: ModelInfo | null): void => {
@@ -66,6 +78,15 @@ export function usePlanDispatchStaging(
     });
   };
 
+  const setSwarmRoleOverride = (role: SwarmRole, selector: string | null): void => {
+    const normalized = selector === null ? null : normalizeSwarmRoleModelSelector(selector);
+    setSwarmRoleOverrides((current) => ({ ...current, [role]: normalized }));
+  };
+
+  const resetSwarmRoleOverrides = (): void => {
+    setSwarmRoleOverrides({ ...EMPTY_SWARM_ROLE_MODELS });
+  };
+
   return {
     stagedModel,
     setStagedModel,
@@ -82,5 +103,10 @@ export function usePlanDispatchStaging(
     setPickingModel,
     pickingAdvisorModel,
     setPickingAdvisorModel,
+    swarmRoleOverrides,
+    setSwarmRoleOverride,
+    resetSwarmRoleOverrides,
+    pickingSwarmRole,
+    setPickingSwarmRole,
   };
 }

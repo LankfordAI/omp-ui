@@ -193,6 +193,10 @@ type ModelPaletteProps = {
   projectPin?: string | null;
   /** Apply (selector) or clear (null) the project pin. */
   onPinChange?: (selector: string | null) => void;
+  /** Custom label for the project-pin footer (default `"Project default:"`). */
+  projectPinLabel?: string;
+  /** Custom hint after the pin value (default `" · new sessions only"`). */
+  projectPinHint?: string;
 } & (
   | {
       variant: "main";
@@ -228,6 +232,14 @@ type ModelPaletteProps = {
       defaultHint: string;
       onPick(selector: string | null): void;
     }
+  | {
+      /** Swarm role model picker (PlanReview): null clears the per-run override back to the inherited default. */
+      variant: "swarm-role";
+      roleLabel: string;
+      current: string | null;
+      defaultHint: string;
+      onPick(selector: string | null): void;
+    }
 );
 
 type ModelPaletteRow =
@@ -235,6 +247,7 @@ type ModelPaletteRow =
   | { kind: "session-model" }
   | { kind: "omp-default" }
   | { kind: "project-default" }
+  | { kind: "swarm-role-default" }
   | { kind: "model"; model: ModelInfo };
 
 function selectorFor(model: ModelInfo): string {
@@ -347,6 +360,19 @@ export function ModelPalette(props: ModelPaletteProps) {
       ]) !== null
     );
   }, [props.variant, query, routineDefaultHint]);
+  const swarmRoleDefaultLabel =
+    props.variant === "swarm-role" ? `Use ${props.roleLabel.toLowerCase()} default` : "";
+  const swarmRoleDefaultHint = props.variant === "swarm-role" ? props.defaultHint : "";
+  const showSwarmRoleDefault = useMemo(() => {
+    if (props.variant !== "swarm-role") return false;
+    if (query.trim() === "") return true;
+    return (
+      fuzzyBest(query, [
+        { text: swarmRoleDefaultLabel, weight: 1 },
+        { text: swarmRoleDefaultHint, weight: 0.7 },
+      ]) !== null
+    );
+  }, [props.variant, query, swarmRoleDefaultLabel, swarmRoleDefaultHint]);
   const rows = useMemo<ModelPaletteRow[]>(() => {
     const modelRows: ModelPaletteRow[] = shown.map((model) => ({ kind: "model", model }));
     if (props.variant === "subagent") {
@@ -359,10 +385,13 @@ export function ModelPalette(props: ModelPaletteProps) {
     if (props.variant === "routine") {
       return showRoutineDefault ? [{ kind: "project-default" }, ...modelRows] : modelRows;
     }
+    if (props.variant === "swarm-role") {
+      return showSwarmRoleDefault ? [{ kind: "swarm-role-default" }, ...modelRows] : modelRows;
+    }
     return props.variant === "advisor" && !isFavoritesTab
       ? [{ kind: "configured-advisor" }, ...modelRows]
       : modelRows;
-  }, [shown, props.variant, allowInherit, isFavoritesTab, showRoutineDefault]);
+  }, [shown, props.variant, allowInherit, isFavoritesTab, showRoutineDefault, showSwarmRoleDefault]);
 
   const pickRow = (row: ModelPaletteRow) => {
     if (row.kind === "configured-advisor") {
@@ -379,6 +408,10 @@ export function ModelPalette(props: ModelPaletteProps) {
     }
     if (row.kind === "project-default") {
       if (props.variant === "routine") props.onPick(null);
+      return;
+    }
+    if (row.kind === "swarm-role-default") {
+      if (props.variant === "swarm-role") props.onPick(null);
       return;
     }
     if (props.variant === "main") props.onPick(row.model);
@@ -425,6 +458,8 @@ export function ModelPalette(props: ModelPaletteProps) {
           <div className="flex items-center gap-2 border-b border-line px-3 py-2">
             {props.variant === "advisor" ? (
               <Label>advisor model</Label>
+            ) : props.variant === "swarm-role" ? (
+              <Label>{`${props.roleLabel} model`}</Label>
             ) : (
               <IconSearch className="size-4 text-ink-faint" />
             )}
@@ -481,7 +516,7 @@ export function ModelPalette(props: ModelPaletteProps) {
             {shown.length === 0 && tabTotal === 0 && !isFavoritesTab && (
               <p className="px-3 py-3 text-xs text-ink-dim">No models for this provider</p>
             )}
-            {shown.length === 0 && tabTotal > 0 && !showRoutineDefault && (
+            {shown.length === 0 && tabTotal > 0 && !showRoutineDefault && !showSwarmRoleDefault && (
               <p className="px-3 py-3 text-xs text-ink-dim">Nothing matches that search</p>
             )}
 
@@ -582,6 +617,33 @@ export function ModelPalette(props: ModelPaletteProps) {
                 );
               }
 
+              if (row.kind === "swarm-role-default") {
+                const isCurrent = props.variant === "swarm-role" && props.current === null;
+                return (
+                  <button
+                    key="swarm-role-default"
+                    type="button"
+                    ref={index === active ? activeRef : null}
+                    onMouseEnter={() => setActive(index)}
+                    onClick={() => pickRow(row)}
+                    className={cn(
+                      "flex w-full items-center gap-2 px-3 py-1.5 text-left",
+                      index === active ? "bg-hover" : isCurrent ? "bg-raised" : "hover:bg-raised",
+                    )}
+                  >
+                    <span className="grid w-2 shrink-0 place-items-center">
+                      {isCurrent && <Dot tone="signal" title="In use" />}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm text-ink">{swarmRoleDefaultLabel}</span>
+                      <span className="block truncate font-mono text-xs text-ink-faint">
+                        {swarmRoleDefaultHint}
+                      </span>
+                    </span>
+                  </button>
+                );
+              }
+
 
               const { model } = row;
               const modelKey = selectorFor(model);
@@ -608,7 +670,13 @@ export function ModelPalette(props: ModelPaletteProps) {
                       {isCurrent && (props.variant !== "advisor" || !props.inherited) && (
                         <Dot
                           tone="signal"
-                          title={props.variant === "main" ? "Current model" : "Pinned to this session"}
+                          title={
+                            props.variant === "main"
+                              ? "Current model"
+                              : props.variant === "swarm-role"
+                                ? "Selected for this run"
+                                : "Pinned to this session"
+                          }
                         />
                       )}
                     </span>
@@ -618,15 +686,16 @@ export function ModelPalette(props: ModelPaletteProps) {
                     </span>
                     <span className="model-palette-chips flex shrink-0 items-center gap-1">
                       {model.reasoning === true && <Chip tone="iris">Reasoning</Chip>}
-                      {(props.variant === "main" || props.variant === "routine") && model.input?.includes("image") === true && (
-                        <Chip tone="signal">Vision</Chip>
-                      )}
-                      {(props.variant === "main" || props.variant === "routine") && window !== null && (
-                        <Chip mono title={`${model.contextWindow ?? ""} token context window`}>{window}</Chip>
-                      )}
-                      {(props.variant === "main" || props.variant === "routine") && price !== null && (
-                        <Chip mono title="USD per million tokens (input/output)">{price}</Chip>
-                      )}
+                      {(props.variant === "main" || props.variant === "routine" || props.variant === "swarm-role") &&
+                        model.input?.includes("image") === true && <Chip tone="signal">Vision</Chip>}
+                      {(props.variant === "main" || props.variant === "routine" || props.variant === "swarm-role") &&
+                        window !== null && (
+                          <Chip mono title={`${model.contextWindow ?? ""} token context window`}>{window}</Chip>
+                        )}
+                      {(props.variant === "main" || props.variant === "routine" || props.variant === "swarm-role") &&
+                        price !== null && (
+                          <Chip mono title="USD per million tokens (input/output)">{price}</Chip>
+                        )}
                     </span>
                   </button>
                   <IconButton
@@ -645,7 +714,10 @@ export function ModelPalette(props: ModelPaletteProps) {
           <div
             className={cn(
               "flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-line px-3 py-1.5 text-xs text-ink-faint",
-              props.variant !== "main" && props.variant !== "routine" && "model-palette-kbd",
+              props.variant !== "main" &&
+                props.variant !== "routine" &&
+                props.variant !== "swarm-role" &&
+                "model-palette-kbd",
             )}
           >
             {/* Round-7 judge, Consistency 3: same bordered-chip key idiom as
@@ -675,7 +747,7 @@ export function ModelPalette(props: ModelPaletteProps) {
               <Kbd>{formatHotkey("arrowright")}</Kbd>
               Panes
             </span>
-            {(props.variant === "main" || props.variant === "routine") && (
+            {(props.variant === "main" || props.variant === "routine" || props.variant === "swarm-role") && (
               <>
                 <span className="flex-1" />
                 {props.instanceId === null ? (
@@ -705,11 +777,11 @@ export function ModelPalette(props: ModelPaletteProps) {
           {props.projectPin !== undefined && (
             <div className="flex items-center gap-2 border-t border-line px-3 py-1.5">
               <span className="min-w-0 flex-1 truncate text-xs">
-                <span className="text-ink-faint">Project default:</span>{" "}
+                <span className="text-ink-faint">{props.projectPinLabel ?? "Project default:"}</span>{" "}
                 <span className={cn("font-mono", props.projectPin === null ? "text-ink-faint" : "text-ink")}>
                   {props.projectPin ?? "not set"}
                 </span>
-                <span className="text-ink-faint">{" · new sessions only"}</span>
+                <span className="text-ink-faint">{props.projectPinHint ?? " · new sessions only"}</span>
               </span>
               <button
                 type="button"

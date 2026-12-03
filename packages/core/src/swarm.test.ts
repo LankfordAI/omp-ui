@@ -22,6 +22,7 @@ import {
   formatSwarmWakeDigest,
   isSwarmRoleModels,
   isValidSwarmRoleModelSelector,
+  mergeSwarmRoleModelOverrides,
   modelSelectorProvider,
   normalizeSwarmRoleModelSelector,
   normalizeSwarmActivityLabel,
@@ -512,6 +513,68 @@ describe("Swarm role model selectors and resolution (#1495)", () => {
     expect(all.verifier?.source).toBe("project");
   });
 
+  it("resolves per-role precedence with run > project > global and supports mergeSwarmRoleModelOverrides", () => {
+    const globalModels = {
+      coordinator: "anthropic/claude-opus-4:high",
+      worker: "anthropic/claude-sonnet-4:medium",
+      verifier: "openai/gpt-5:low",
+    };
+    const projectModels = {
+      coordinator: null,
+      worker: "openrouter/google/gemini-4-neon:auto",
+      verifier: null,
+    };
+    const runModels = {
+      coordinator: "openai/gpt-6:high",
+      worker: null,
+    };
+
+    expect(resolveSwarmRoleModel("coordinator", globalModels, projectModels, runModels)).toEqual({
+      selector: "openai/gpt-6:high",
+      model: "openai/gpt-6",
+      thinkingLevel: "high",
+      source: "run",
+    });
+    expect(resolveSwarmRoleModel("worker", globalModels, projectModels, runModels)).toEqual({
+      selector: "openrouter/google/gemini-4-neon:auto",
+      model: "openrouter/google/gemini-4-neon",
+      thinkingLevel: "auto",
+      source: "project",
+    });
+    expect(resolveSwarmRoleModel("verifier", globalModels, projectModels, runModels)).toEqual({
+      selector: "openai/gpt-5:low",
+      model: "openai/gpt-5",
+      thinkingLevel: "low",
+      source: "global",
+    });
+
+    const all = resolveAllSwarmRoleModels(globalModels, projectModels, runModels);
+    expect(all.coordinator?.source).toBe("run");
+    expect(all.worker?.source).toBe("project");
+    expect(all.verifier?.source).toBe("global");
+
+    const base = resolveAllSwarmRoleModels(globalModels, projectModels);
+    const merged = mergeSwarmRoleModelOverrides(base, {
+      worker: "anthropic/claude-opus-5",
+      verifier: null,
+    });
+    expect(merged).toEqual({
+      coordinator: base.coordinator,
+      worker: {
+        selector: "anthropic/claude-opus-5",
+        model: "anthropic/claude-opus-5",
+        thinkingLevel: null,
+        source: "run",
+      },
+      verifier: base.verifier,
+    });
+    expect(mergeSwarmRoleModelOverrides(undefined, null)).toEqual({
+      coordinator: null,
+      worker: null,
+      verifier: null,
+    });
+  });
+
   it("includes configured role defaults in formatSwarmCoordinatorKickoff only when present", () => {
     const bare = formatSwarmCoordinatorKickoff("sw-1", "Test", "Do work");
     expect(bare).not.toContain("Configured role default models:");
@@ -523,6 +586,17 @@ describe("Swarm role model selectors and resolution (#1495)", () => {
     });
     expect(withRoles).toContain(
       "Configured role default models: coordinator=anthropic/claude-opus-4:high (global), worker=openai/gpt-5:medium (project).",
+    );
+  });
+
+  it("formats (run) source in formatSwarmCoordinatorKickoff", () => {
+    const withRun = formatSwarmCoordinatorKickoff("sw-1", "Test", "Do work", {
+      coordinator: { selector: "openai/gpt-6:high", model: "openai/gpt-6", thinkingLevel: "high", source: "run" },
+      worker: { selector: "anthropic/claude-sonnet-4", model: "anthropic/claude-sonnet-4", thinkingLevel: null, source: "run" },
+      verifier: null,
+    });
+    expect(withRun).toContain(
+      "Configured role default models: coordinator=openai/gpt-6:high (run), worker=anthropic/claude-sonnet-4 (run).",
     );
   });
 
@@ -842,6 +916,36 @@ describe("Swarm title sanitization, prompt-safety, and titleLocked (ADR-0103, AD
 
     const withFalse = parseSwarmMeta({ ...withoutLock, titleLocked: false });
     expect(withFalse?.titleLocked).toBeUndefined();
+  });
+
+  it("persists and hydrates roleModels in parseSwarmMeta (omitting all-null and malformed values)", () => {
+    const base = makeMeta();
+    const withRoles = makeMeta({
+      roleModels: {
+        coordinator: "openai/gpt-6:high",
+        worker: "anthropic/claude-sonnet-4",
+        verifier: null,
+      },
+    });
+    const parsed = parseSwarmMeta(JSON.parse(JSON.stringify(withRoles)));
+    expect(parsed?.roleModels).toEqual({
+      coordinator: "openai/gpt-6:high",
+      worker: "anthropic/claude-sonnet-4",
+      verifier: null,
+    });
+
+    const allNull = parseSwarmMeta({
+      ...base,
+      roleModels: { coordinator: null, worker: null, verifier: null },
+    });
+    expect(allNull?.roleModels).toBeUndefined();
+    expect("roleModels" in (allNull ?? {})).toBe(false);
+
+    const malformed = parseSwarmMeta({
+      ...base,
+      roleModels: { coordinator: "not-a-valid-selector", worker: 42 },
+    });
+    expect(malformed?.roleModels).toBeUndefined();
   });
 });
 

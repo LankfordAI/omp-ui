@@ -1500,6 +1500,196 @@ describe("SwarmManager", () => {
     ]);
   });
 
+  it("start() applies per-run roleModels overrides over preserveSessionModel and project/global defaults, persists on meta, and uses them at runtime and after rehydration", async () => {
+    const globalModels: SwarmRoleModels = {
+      coordinator: "anthropic/claude-opus-4:high",
+      worker: "anthropic/claude-sonnet-4:medium",
+      verifier: "anthropic/claude-haiku-4",
+    };
+    const projectModels: SwarmRoleModels = {
+      coordinator: null,
+      worker: "openrouter/google/gemini-4-neon:auto",
+      verifier: null,
+    };
+    const resolveChoice = vi.fn(async (model: string, thinkingLevel: string | null) => {
+      const [m, embedded] = model.includes(":") ? model.split(":") : [model, null];
+      return {
+        ok: true as const,
+        model: m!,
+        thinkingLevel: thinkingLevel ?? embedded ?? null,
+      };
+    });
+    const h = createHarness({
+      coordModel: "openai/gpt-5",
+      coordThinkingLevel: "low",
+      getRoleModels: () => resolveAllSwarmRoleModels(globalModels, projectModels),
+      resolveModelChoice: resolveChoice,
+    });
+
+    await h.mgr.start("tab-coord", "Ship per-run models", {
+      preserveSessionModel: true,
+      roleModels: {
+        coordinator: "openai/gpt-6:high",
+        worker: "xai/grok-4:medium",
+      },
+    });
+
+    // Explicit per-run coordinator model beats preserveSessionModel: true
+    expect(h.modelSwaps).toEqual([
+      { tabId: "tab-coord", model: "openai/gpt-6", thinkingLevel: "high" },
+    ]);
+
+    // Persisted on meta.roleModels
+    const detail = h.mgr.getDetailByTab("tab-coord")!;
+    expect(detail.meta.roleModels).toEqual({
+      coordinator: "openai/gpt-6:high",
+      worker: "xai/grok-4:medium",
+      verifier: null,
+    });
+
+    // Kickoff prompt shows (run) for overridden roles and (global) for inherited verifier
+    const kickoff = h.sentRpc.find(
+      (r) => r.tabId === "tab-coord" && r.cmd.type === "prompt",
+    );
+    const msg = String(kickoff?.cmd.message ?? "");
+    expect(msg).toContain("coordinator=openai/gpt-6:high (run)");
+    expect(msg).toContain("worker=xai/grok-4:medium (run)");
+    expect(msg).toContain("verifier=anthropic/claude-haiku-4 (global)");
+
+    // coordinatorAddMember uses per-run worker override over project/global
+    const addWorker = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "add-w",
+      toolCallId: "tc-w",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "builder", role: "worker", brief: "Build it" },
+    });
+    expect(addWorker.ok).toBe(true);
+    const builder = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "builder")!;
+    expect(builder.model).toBe("xai/grok-4");
+    expect(builder.thinkingLevel).toBe("medium");
+
+    // coordinatorModels reports per-run overrides
+    const modelsRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "models-1",
+      toolCallId: "tc-m",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "models" },
+    });
+    expect(modelsRes.ok).toBe(true);
+    if (modelsRes.ok) {
+      expect(modelsRes.text).toContain("xai/grok-4");
+      expect(modelsRes.text).toContain("openai/gpt-6");
+    }
+
+    // alertCoordinatorPaused uses per-run overrides in fallbacks when builder pauses on quota
+    h.mgr.onFrame(builder.tabId, {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        stopReason: "error",
+        errorId: OMP_ERROR_FLAG_USAGE_LIMIT,
+        errorMessage: "usage limit reached",
+      },
+    });
+    h.mgr.onFrame(builder.tabId, { type: "agent_end", isTerminal: true });
+    const pausePost = h.mgr
+      .listPostsByTab("tab-coord", 0, 50)
+      .posts.find((p) => p.kind === "system" && p.body.includes("@builder paused"));
+    expect(pausePost?.body).toContain("openai/gpt-6");
+
+    // Rehydration preserves meta.roleModels for subsequent add_member
+    h.mgr.dispose();
+    const reloaded = new SwarmManager({
+      registryFile: h.registryFile,
+      isEnabled: () => true,
+      getRoleModels: () => resolveAllSwarmRoleModels(globalModels, projectModels),
+      getSessions: () => Array.from(h.sessions.values()),
+      getSession: (id) => h.sessions.get(id),
+      updateSession: () => {},
+      isLive: (id) => h.liveTabs.has(id),
+      isTurnRunning: () => false,
+      isTurnAwaitingAsyncWork: () => false,
+      awaitingHumanAnswer: () => false,
+      isViewed: () => false,
+      activeModeConflict: () => null,
+      setCoordinatorHostTools: async () => true,
+      sendRpc: () => {},
+      spawnWorker: async ({ request, model, thinkingLevel }) => {
+        const handle = request.swarm?.handle ?? "worker";
+        const tabId = `tab-reloaded-${handle}`;
+        h.sessions.set(
+          tabId,
+          ownedSessionRecord({
+            tabId,
+            sessionId: `sess-${handle}`,
+            model: model ?? null,
+            thinkingLevel: thinkingLevel ?? null,
+            swarm: request.swarm
+              ? {
+                  swarmId: request.swarm.swarmId,
+                  role: request.swarm.role,
+                  handle: request.swarm.handle,
+                  group: request.swarm.group,
+                  coordinatorTabId: request.swarm.coordinatorTabId,
+                }
+              : null,
+          }),
+        );
+        h.liveTabs.add(tabId);
+        return { tabId };
+      },
+      resumeWorker: async () => {},
+      parkWorker: async () => true,
+      settleMember: async () => true,
+      abortMember: () => {},
+      setSessionModel: async () => {},
+      resolveModelChoice: resolveChoice,
+      checkCheckoutDirty: async () => false,
+      getHeadRef: async () => ({ baseRef: "deadbeef", baseBranch: "main" }),
+      landedFinishWorktree: async () => ({ ok: true, destination: "main" }),
+      broadcast: () => {},
+      emitEvent: () => {},
+    });
+    managers.push(reloaded);
+    reloaded.loadFromDisk();
+    const rehydrated = reloaded.getDetailByTab("tab-coord");
+    expect(rehydrated?.meta.roleModels).toEqual({
+      coordinator: "openai/gpt-6:high",
+      worker: "xai/grok-4:medium",
+      verifier: null,
+    });
+    await reloaded.resumeFromUi("tab-coord");
+    const addWorker2 = await reloaded.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "add-w2",
+      toolCallId: "tc-w2",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "builder-2", role: "worker", brief: "Build more" },
+    });
+    expect(addWorker2.ok).toBe(true);
+    const builder2 = reloaded.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "builder-2")!;
+    expect(builder2.model).toBe("xai/grok-4");
+    expect(builder2.thinkingLevel).toBe("medium");
+  });
+
+  it("start() rejects invalid per-run coordinator model before persisting meta or switching host tools", async () => {
+    const h = createHarness({
+      resolveModelChoice: async (model) => ({
+        ok: false,
+        reason: `model ${model} not found`,
+      }),
+    });
+
+    await expect(
+      h.mgr.start("tab-coord", "Fail fast", {
+        roleModels: { coordinator: "openai/missing-model" },
+      }),
+    ).rejects.toThrow('Selected swarm coordinator model "openai/missing-model" failed: model openai/missing-model not found');
+
+    expect(h.mgr.getDetailByTab("tab-coord")).toBeNull();
+    expect(h.mgr.listSummaries()).toEqual([]);
+    expect(h.callOrder).toEqual([]);
+  });
+
   it("logs Thinking and Standing by on agent_start/agent_end with activity event revision matching meta revision", async () => {
     const h = createHarness();
     const summary = await h.mgr.start("tab-coord", "Ship stage");

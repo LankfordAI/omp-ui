@@ -3037,7 +3037,7 @@ describe("PlanReview Run as swarm switch", () => {
     }
   });
 
-  it("displays configured coordinator role model when untouched and flips to override on thinking or model change", async () => {
+  it("hides top single-session Model/Thinking when Run as swarm is on, expands inline role capsules, keeps Advisor visible, and threads swarmRoleModels + swarmUseRoleModel", async () => {
     const MODEL_SESSION = {
       id: "sonnet-4",
       name: "Sonnet 4",
@@ -3049,6 +3049,12 @@ describe("PlanReview Run as swarm switch", () => {
       name: "Opus 5",
       provider: "anthropic",
       thinking: { efforts: ["medium", "high", "xhigh"] },
+    };
+    const MODEL_WORKER = {
+      id: "gpt-5",
+      name: "GPT 5",
+      provider: "openai",
+      thinking: { efforts: ["low", "medium"] },
     };
     const realExecutePlan = useStore.getState().executePlan;
     const executePlanSpy = vi.fn();
@@ -3066,7 +3072,7 @@ describe("PlanReview Run as swarm switch", () => {
       rpc: {
         [TAB]: tabState({
           model: MODEL_SESSION,
-          availableModels: [MODEL_SESSION, MODEL_COORD],
+          availableModels: [MODEL_SESSION, MODEL_COORD, MODEL_WORKER],
           session: {
             ...rpcTabState().session,
             thinkingLevel: "low",
@@ -3078,34 +3084,26 @@ describe("PlanReview Run as swarm switch", () => {
     });
     try {
       render();
-      // Before arming swarm, planning session model shows
+      // Before arming swarm, planning session model shows and role capsules are hidden
       expect(document.body.textContent).toContain("Sonnet 4");
+      expect(document.querySelector('button[aria-label="Coordinator model"]')).toBeNull();
+      expect(document.querySelector('button[aria-label="Advisor for the implementation"]')).not.toBeNull();
 
-      // Arm swarm -> coordinator default model & thinking display, plus worker/verifier summary
+      // Arm swarm -> top Model/Thinking hide, note appears, Advisor stays, role capsules expand inline
       await act(async () => {
         swarmSwitch()!.click();
       });
-      expect(document.body.textContent).toContain("Opus 5");
-      expect(document.body.textContent).toContain("Worker: gpt-5 · Verifier: sonnet-4");
       expect(document.body.textContent).toContain(
-        "Using global swarm coordinator default (anthropic/opus-5:high)",
+        "Swarm role models (coordinator, worker, verifier) are configured under Run as swarm below.",
       );
-      const setupAside = document.querySelector('aside[aria-label="Implementation setup"]');
-      expect(setupAside).not.toBeNull();
-      expect(setupAside!.classList.contains("min-w-0")).toBe(true);
-      expect(setupAside!.classList.contains("overflow-x-hidden")).toBe(true);
-      const roleSummary = [...document.querySelectorAll("span")].find(
-        (el) => el.textContent === "Worker: gpt-5 · Verifier: sonnet-4",
-      );
-      expect(roleSummary).not.toBeUndefined();
-      expect(roleSummary!.classList.contains("truncate")).toBe(false);
-      expect(roleSummary!.classList.contains("[overflow-wrap:anywhere]")).toBe(true);
-      expect(roleSummary!.classList.contains("leading-snug")).toBe(true);
-      const coordinatorHint = [...document.querySelectorAll("p")].find((el) =>
-        (el.textContent ?? "").startsWith("Using global swarm coordinator default"),
-      );
-      expect(coordinatorHint).not.toBeUndefined();
-      expect(coordinatorHint!.classList.contains("[overflow-wrap:anywhere]")).toBe(true);
+      expect(document.querySelector('button[aria-label="Advisor for the implementation"]')).not.toBeNull();
+      const coordBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Coordinator model"]')!;
+      const workerBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Worker model"]')!;
+      const verifierBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Verifier model"]')!;
+      expect(coordBtn.textContent).toContain("Opus 5");
+      expect(workerBtn.textContent).toContain("GPT 5");
+      expect(verifierBtn.textContent).toContain("Sonnet 4");
+
       await act(async () => {
         buttonByText("Start swarm in this session").click();
         await Promise.resolve();
@@ -3116,19 +3114,25 @@ describe("PlanReview Run as swarm switch", () => {
         expect.objectContaining({
           swarm: true,
           swarmUseRoleModel: true,
+          swarmRoleModels: undefined,
         }),
       );
 
-      // Changing only thinking level preserves the coordinator model in stagedModel and flips swarmUseRoleModel to false
+      // Changing coordinator thinking level via capsule menu sets a per-run override and keeps swarmUseRoleModel true
+      const coordThinkBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Coordinator thinking level"]')!;
+      expect(coordThinkBtn.textContent).toBe("high");
       await act(async () => {
-        buttonByText("high").click();
+        coordThinkBtn.click();
       });
+      const xhighItem = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(
+        (el) => el.textContent?.includes("xhigh"),
+      )!;
       await act(async () => {
-        buttonByText("xhigh").click();
+        xhighItem.click();
       });
-      expect(document.body.textContent).toContain(
-        "Overriding global swarm coordinator default (anthropic/opus-5:high) for this run.",
-      );
+      expect(coordThinkBtn.textContent).toBe("xhigh");
+      expect(document.body.textContent).toContain("This run");
+
       await act(async () => {
         buttonByText("Start swarm in this session").click();
         await Promise.resolve();
@@ -3138,14 +3142,348 @@ describe("PlanReview Run as swarm switch", () => {
         "existing",
         expect.objectContaining({
           swarm: true,
-          swarmUseRoleModel: false,
-          model: MODEL_COORD,
-          thinkingLevel: "xhigh",
+          swarmUseRoleModel: true,
+          swarmRoleModels: { coordinator: "anthropic/opus-5:xhigh" },
+        }),
+      );
+
+      // Selecting back the inherited thinking level ("high") normalizes override back to null
+      await act(async () => {
+        coordThinkBtn.click();
+      });
+      const highItem = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(
+        (el) => el.textContent?.includes("high") && !el.textContent?.includes("xhigh"),
+      )!;
+      await act(async () => {
+        highItem.click();
+      });
+      expect(document.querySelector('button[aria-label="Reset coordinator model"]')).toBeNull();
+    } finally {
+      useStore.setState({ executePlan: realExecutePlan });
+    }
+  });
+
+  it("picks role models via ModelPalette, preserves compatible thinking, drops incompatible thinking, and supports Reset / Reset all", async () => {
+    const MODEL_OPUS = {
+      id: "opus-5",
+      name: "Opus 5",
+      provider: "anthropic",
+      thinking: { efforts: ["medium", "high", "xhigh"] },
+    };
+    const MODEL_SONNET = {
+      id: "sonnet-4",
+      name: "Sonnet 4",
+      provider: "anthropic",
+      thinking: { efforts: ["low", "medium", "high"] },
+    };
+    const MODEL_MINI = {
+      id: "gpt-mini",
+      name: "GPT Mini",
+      provider: "openai",
+      thinking: { efforts: ["low"] },
+    };
+    const realExecutePlan = useStore.getState().executePlan;
+    const executePlanSpy = vi.fn();
+    const baseState = stateWithSessions({ [TAB]: "Plan" });
+    useStore.setState({
+      state: {
+        ...baseState,
+        swarmEnabled: true,
+        swarmModels: {
+          coordinator: "anthropic/opus-5:high",
+          worker: "anthropic/opus-5:xhigh",
+          verifier: null,
+        },
+      },
+      rpc: {
+        [TAB]: tabState({
+          model: MODEL_SONNET,
+          availableModels: [MODEL_OPUS, MODEL_SONNET, MODEL_MINI],
+          session: {
+            ...rpcTabState().session,
+            thinkingLevel: "low",
+            thinkingConfigured: "low",
+          },
+        }),
+      },
+      executePlan: executePlanSpy,
+    });
+    try {
+      render();
+      await act(async () => {
+        swarmSwitch()!.click();
+      });
+
+      // Pick Sonnet 4 for Coordinator: "high" is supported by Sonnet 4 -> preserved
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('button[aria-label="Coordinator model"]')!.click();
+      });
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('[role="dialog"] button[data-rail-tab="anthropic"]')!.click();
+      });
+      const sonnetRow = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) =>
+        b.textContent?.includes("Sonnet 4"),
+      )!;
+      await act(async () => {
+        sonnetRow.click();
+      });
+      expect(document.querySelector('button[aria-label="Coordinator model"]')!.textContent).toContain("Sonnet 4");
+      expect(document.querySelector('button[aria-label="Coordinator thinking level"]')!.textContent).toBe("high");
+      // Only 1 override -> no Reset all yet
+      expect([...document.querySelectorAll("button")].find((b) => b.textContent === "Reset all")).toBeUndefined();
+
+      // Pick GPT Mini for Worker: "xhigh" is NOT supported by GPT Mini -> dropped to Default
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('button[aria-label="Worker model"]')!.click();
+      });
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('[role="dialog"] button[data-rail-tab="openai"]')!.click();
+      });
+      const miniRow = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) =>
+        b.textContent?.includes("GPT Mini"),
+      )!;
+      await act(async () => {
+        miniRow.click();
+      });
+      expect(document.querySelector('button[aria-label="Worker model"]')!.textContent).toContain("GPT Mini");
+      expect(document.querySelector('button[aria-label="Worker thinking level"]')!.textContent).toBe("Default");
+      // 2+ overrides -> Reset all appears
+      const resetAllBtn = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+        (b) => b.textContent === "Reset all",
+      );
+      expect(resetAllBtn).toBeDefined();
+
+      await act(async () => {
+        buttonByText("Start swarm in this session").click();
+        await Promise.resolve();
+      });
+      expect(executePlanSpy).toHaveBeenLastCalledWith(
+        TAB,
+        "existing",
+        expect.objectContaining({
+          swarm: true,
+          swarmUseRoleModel: true,
+          swarmRoleModels: {
+            coordinator: "anthropic/sonnet-4:high",
+            worker: "openai/gpt-mini",
+          },
+        }),
+      );
+
+      // Reset single role (Worker)
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('button[aria-label="Reset worker model"]')!.click();
+      });
+      expect(document.querySelector('button[aria-label="Worker model"]')!.textContent).toContain("Opus 5");
+      expect([...document.querySelectorAll("button")].find((b) => b.textContent === "Reset all")).toBeUndefined();
+
+      // Override Verifier too, then Reset all clears both
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('button[aria-label="Verifier model"]')!.click();
+      });
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('[role="dialog"] button[data-rail-tab="openai"]')!.click();
+      });
+      const miniRow2 = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) =>
+        b.textContent?.includes("GPT Mini"),
+      )!;
+      await act(async () => {
+        miniRow2.click();
+      });
+      await act(async () => {
+        [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Reset all")!.click();
+      });
+      expect(document.querySelector('button[aria-label="Reset coordinator model"]')).toBeNull();
+      expect(document.querySelector('button[aria-label="Reset verifier model"]')).toBeNull();
+    } finally {
+      useStore.setState({ executePlan: realExecutePlan });
+    }
+  });
+
+  it("pins and clears a project role default from ModelPalette footer via setProjectSwarmModels", async () => {
+    const MODEL_OPUS = {
+      id: "opus-5",
+      name: "Opus 5",
+      provider: "anthropic",
+      thinking: { efforts: ["medium", "high"] },
+    };
+    const realSetProjectSwarmModels = useStore.getState().setProjectSwarmModels;
+    const setProjectSwarmModelsSpy = vi.fn(async () => {});
+    const baseState = stateWithSessions({ [TAB]: "Plan" });
+    useStore.setState({
+      state: {
+        ...baseState,
+        swarmEnabled: true,
+      },
+      rpc: {
+        [TAB]: tabState({
+          model: MODEL_OPUS,
+          availableModels: [MODEL_OPUS],
+        }),
+      },
+      setProjectSwarmModels: setProjectSwarmModelsSpy,
+    });
+    try {
+      render();
+      await act(async () => {
+        swarmSwitch()!.click();
+      });
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('button[aria-label="Worker model"]')!.click();
+      });
+      const dialog = document.querySelector('[role="dialog"]')!;
+      expect(dialog.textContent).toContain("Project worker default:");
+      await act(async () => {
+        dialog.querySelector<HTMLButtonElement>('button[data-rail-tab="anthropic"]')!.click();
+      });
+      const searchInput = dialog.querySelector<HTMLInputElement>("input")!;
+      await act(async () => {
+        searchInput.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      });
+      const pinBtn = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(
+        (b) => b.textContent?.trim() === "Set as default",
+      )!;
+      await act(async () => {
+        pinBtn.click();
+        await Promise.resolve();
+      });
+      expect(setProjectSwarmModelsSpy).toHaveBeenCalledWith(
+        "/p",
+        { coordinator: null, worker: "anthropic/opus-5", verifier: null },
+        null,
+      );
+    } finally {
+      useStore.setState({ setProjectSwarmModels: realSetProjectSwarmModels });
+    }
+  });
+
+  it("preserves colon-tagged model IDs (e.g. openrouter/model:exacto) when displaying and editing thinking level", async () => {
+    const MODEL_EXACTO = {
+      id: "model:exacto",
+      name: "Model Exacto",
+      provider: "openrouter",
+      thinking: { efforts: ["low", "high"] },
+    };
+    const realExecutePlan = useStore.getState().executePlan;
+    const executePlanSpy = vi.fn();
+    const baseState = stateWithSessions({ [TAB]: "Plan" });
+    useStore.setState({
+      state: {
+        ...baseState,
+        swarmEnabled: true,
+        swarmModels: {
+          coordinator: "openrouter/model:exacto",
+          worker: null,
+          verifier: null,
+        },
+      },
+      rpc: {
+        [TAB]: tabState({
+          model: MODEL_EXACTO,
+          availableModels: [MODEL_EXACTO],
+        }),
+      },
+      executePlan: executePlanSpy,
+    });
+    try {
+      render();
+      await act(async () => {
+        swarmSwitch()!.click();
+      });
+      const coordBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Coordinator model"]')!;
+      expect(coordBtn.textContent).toContain("Model Exacto");
+      const coordThinkBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Coordinator thinking level"]')!;
+      expect(coordThinkBtn.textContent).toBe("Default");
+
+      await act(async () => {
+        coordThinkBtn.click();
+      });
+      const highItem = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(
+        (el) => el.textContent?.includes("high"),
+      )!;
+      await act(async () => {
+        highItem.click();
+      });
+      await act(async () => {
+        buttonByText("Start swarm in this session").click();
+        await Promise.resolve();
+      });
+      expect(executePlanSpy).toHaveBeenLastCalledWith(
+        TAB,
+        "existing",
+        expect.objectContaining({
+          swarm: true,
+          swarmRoleModels: { coordinator: "openrouter/model:exacto:high" },
         }),
       );
     } finally {
       useStore.setState({ executePlan: realExecutePlan });
     }
+  });
+
+  it("toggling Run as swarm off restores single-session stagedModel/stagedThinking untouched and toggling back on retains role overrides", async () => {
+    const MODEL_SESSION = {
+      id: "sonnet-4",
+      name: "Sonnet 4",
+      provider: "anthropic",
+      thinking: { efforts: ["low", "medium", "high"] },
+    };
+    const MODEL_OPUS = {
+      id: "opus-5",
+      name: "Opus 5",
+      provider: "anthropic",
+      thinking: { efforts: ["medium", "high"] },
+    };
+    const baseState = stateWithSessions({ [TAB]: "Plan" });
+    useStore.setState({
+      state: {
+        ...baseState,
+        swarmEnabled: true,
+      },
+      rpc: {
+        [TAB]: tabState({
+          model: MODEL_SESSION,
+          availableModels: [MODEL_SESSION, MODEL_OPUS],
+          session: {
+            ...rpcTabState().session,
+            thinkingLevel: "low",
+            thinkingConfigured: "low",
+          },
+        }),
+      },
+    });
+    render();
+    await act(async () => {
+      swarmSwitch()!.click();
+    });
+    // Override Worker to Opus 5
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('button[aria-label="Worker model"]')!.click();
+    });
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[role="dialog"] button[data-rail-tab="anthropic"]')!.click();
+    });
+    const opusRow = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) =>
+      b.textContent?.includes("Opus 5"),
+    )!;
+    await act(async () => {
+      opusRow.click();
+    });
+    expect(document.querySelector('button[aria-label="Worker model"]')!.textContent).toContain("Opus 5");
+
+    // Toggle swarm off -> single-session Sonnet 4 / low is untouched
+    await act(async () => {
+      swarmSwitch()!.click();
+    });
+    expect(document.body.textContent).toContain("Sonnet 4");
+    expect(document.body.textContent).toContain("low");
+    expect(document.querySelector('button[aria-label="Worker model"]')).toBeNull();
+
+    // Toggle swarm back on -> Worker override is retained
+    await act(async () => {
+      swarmSwitch()!.click();
+    });
+    expect(document.querySelector('button[aria-label="Worker model"]')!.textContent).toContain("Opus 5");
   });
 
   it("disables Run as swarm on existing/compacted when session has an active goal and enables it on fresh/worktree", async () => {

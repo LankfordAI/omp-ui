@@ -514,8 +514,11 @@ export function createPlanExecutionSlice(
       if (advisorChanged || context === "compacted" || options?.swarm === true) {
         await m.pollUntil(tabId, (t) => (t?.status ?? "ready") !== "running");
       }
+      const skipStagedModel =
+        options?.swarmUseRoleModel === true ||
+        (options?.swarm === true && options?.swarmRoleModels?.coordinator != null);
       if (
-        options?.swarmUseRoleModel !== true &&
+        !skipStagedModel &&
         (stagedModel != null || stagedThinkingLevel != null) &&
         !(await m.applyStagedParams(tabId, {
           model: stagedModel,
