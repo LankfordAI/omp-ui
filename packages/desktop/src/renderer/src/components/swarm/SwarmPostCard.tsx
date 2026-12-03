@@ -1,8 +1,25 @@
+import { useState } from "react";
 import type { SwarmPost } from "@omp-ui/core/types";
 import { relativeTime } from "../../lib/format";
 import { Markdown } from "../Markdown";
 import { Chip, type Tone } from "../ui";
 
+export function formatSwarmPostTargets(post: SwarmPost): string {
+  return post.to.length > 0
+    ? post.to.map((t) => (t.startsWith("@") ? t : `@${t}`)).join(", ")
+    : "@all";
+}
+
+export function formatSwarmPostForCopy(post: SwarmPost): string {
+  return `#${post.seq} @${post.fromHandle} -> ${formatSwarmPostTargets(post)}\n\n${post.body}`;
+}
+
+export function formatSwarmBoardForCopy(posts: readonly SwarmPost[]): string {
+  return [...posts]
+    .sort((a, b) => a.seq - b.seq)
+    .map(formatSwarmPostForCopy)
+    .join("\n\n---\n\n");
+}
 const BRIEF_COLLAPSE_CHARS = 600;
 const BRIEF_COLLAPSE_LINES = 8;
 
@@ -34,18 +51,23 @@ export function SwarmPostCard({
   post,
   expanded,
   onToggleExpanded,
+  collapsible = true,
 }: {
   post: SwarmPost;
   expanded: boolean;
-  onToggleExpanded: () => void;
+  onToggleExpanded?: () => void;
+  collapsible?: boolean;
 }) {
-  const targets =
-    post.to.length > 0
-      ? post.to.map((t) => (t.startsWith("@") ? t : `@${t}`)).join(", ")
-      : "@all";
-  const collapsible = isCollapsibleBrief(post);
-  const displayBody = collapsible && !expanded ? briefPreview(post.body) : post.body;
+  const [copied, setCopied] = useState(false);
+  const targets = formatSwarmPostTargets(post);
+  const canCollapse = collapsible && isCollapsibleBrief(post);
+  const displayBody = canCollapse && !expanded ? briefPreview(post.body) : post.body;
 
+  const handleCopy = () => {
+    void navigator.clipboard?.writeText(formatSwarmPostForCopy(post));
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
   return (
     <article className="rounded-md border border-line bg-raised px-2 py-1.5">
       <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
@@ -62,11 +84,20 @@ export function SwarmPostCard({
           <span className="text-[10px] text-ink-faint">
             {relativeTime(new Date(post.createdAtMs).toISOString())}
           </span>
+          <button
+            type="button"
+            aria-label={`Copy post #${post.seq}`}
+            title={copied ? "Copied" : "Copy post"}
+            onClick={handleCopy}
+            className="rounded px-1 py-0.5 text-[10px] text-ink-faint hover:bg-hover hover:text-ink"
+          >
+            {copied ? "Copied" : "Copy"}
+          </button>
         </div>
       </div>
       <div className="mt-1">
         <Markdown text={displayBody} className="space-y-1.5 text-xs text-ink-mid" />
-        {collapsible && (
+        {canCollapse && (
           <button
             type="button"
             aria-expanded={expanded}

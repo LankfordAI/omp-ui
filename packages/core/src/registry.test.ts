@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as atomicWrite from "./atomic-write";
-import { Registry, SETTINGS, planHandoffDescendants, type EphemeralSessionPatch } from "./registry";
+import { Registry, SETTINGS, planHandoffDescendants, swarmWorkerTabIds, type EphemeralSessionPatch } from "./registry";
 import { importVsCodeThemeFiles } from "./vscode-theme";
 import type { OwnedSessionRecord } from "./types";
 
@@ -955,6 +955,7 @@ describe("Registry persistence", () => {
           themeAgentAccessDefaultOnSeeded: true,
           artifactLibraryDefaultOnSeeded: true,
           streamStallTenMinDefaultSeeded: true,
+          swarmDefaultOnSeeded: true,
         },
       }),
     );
@@ -2995,5 +2996,71 @@ describe("swarmModels setting and per-project override (#1495)", () => {
       worker: null,
       verifier: null,
     });
+  });
+});
+
+describe("swarm graduation settings and swarmWorkerTabIds", () => {
+  it("seeds swarmEnabled to true once on legacy registries and preserves later opt-out", () => {
+    const file = tmpFile();
+    // Fresh registry starts with swarmEnabled: true and swarmDefaultOnSeeded: true
+    const fresh = Registry.load(file);
+    expect(fresh.getSetting("swarmEnabled")).toBe(true);
+    expect(fresh.getSetting("swarmDefaultOnSeeded")).toBe(true);
+
+    // Legacy registry on disk with swarmEnabled: false and no swarmDefaultOnSeeded marker
+    const legacyFile = tmpFile();
+    fs.writeFileSync(
+      legacyFile,
+      JSON.stringify({
+        schemaVersion: 1,
+        settings: { swarmEnabled: false },
+        projects: [],
+        sessions: [],
+      }),
+    );
+    const migrated = Registry.load(legacyFile);
+    expect(migrated.getSetting("swarmEnabled")).toBe(true);
+    expect(migrated.getSetting("swarmDefaultOnSeeded")).toBe(true);
+
+    // Subsequent explicit opt-out is preserved across reloads
+    migrated.setSetting("swarmEnabled", false);
+    const reloaded = Registry.load(legacyFile);
+    expect(reloaded.getSetting("swarmEnabled")).toBe(false);
+    expect(reloaded.getSetting("swarmDefaultOnSeeded")).toBe(true);
+  });
+
+  it("validates swarmDefaultSpendCapUsd bounds and falls back to null on invalid persisted values", () => {
+    expect(SETTINGS.swarmDefaultSpendCapUsd.parse(null)).toBeNull();
+    expect(SETTINGS.swarmDefaultSpendCapUsd.parse(0.5)).toBe(0.5);
+    expect(SETTINGS.swarmDefaultSpendCapUsd.parse(1000)).toBe(1000);
+    expect(SETTINGS.swarmDefaultSpendCapUsd.parse(0)).toBeNull();
+    expect(SETTINGS.swarmDefaultSpendCapUsd.parse(-1)).toBeNull();
+    expect(SETTINGS.swarmDefaultSpendCapUsd.parse(1001)).toBeNull();
+    expect(SETTINGS.swarmDefaultSpendCapUsd.parse(Number.NaN)).toBeNull();
+    expect(SETTINGS.swarmDefaultSpendCapUsd.parse(Number.POSITIVE_INFINITY)).toBeNull();
+  });
+
+  it("swarmWorkerTabIds returns only non-coordinator tabs belonging to the given coordinatorTabId", () => {
+    const sessions = [
+      sessionRecord({
+        tabId: "coord-1",
+        swarm: { swarmId: "sw-1", coordinatorTabId: "coord-1", handle: "coordinator", group: null, role: "coordinator" },
+      }),
+      sessionRecord({
+        tabId: "worker-1",
+        swarm: { swarmId: "sw-1", coordinatorTabId: "coord-1", handle: "w1", group: null, role: "worker" },
+      }),
+      sessionRecord({
+        tabId: "verifier-1",
+        swarm: { swarmId: "sw-1", coordinatorTabId: "coord-1", handle: "v1", group: null, role: "verifier" },
+      }),
+      sessionRecord({
+        tabId: "other-worker",
+        swarm: { swarmId: "sw-2", coordinatorTabId: "coord-2", handle: "w2", group: null, role: "worker" },
+      }),
+      sessionRecord({ tabId: "plain-tab" }),
+    ];
+    expect(swarmWorkerTabIds(sessions, "coord-1")).toEqual(["worker-1", "verifier-1"]);
+    expect(swarmWorkerTabIds(sessions, "missing")).toEqual([]);
   });
 });

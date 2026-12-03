@@ -292,6 +292,7 @@ import {
   swarmStartOptionsCodec,
   swarmResumeOptionsCodec,
   swarmRoleModelsCodec,
+  swarmDefaultSpendCapUsdCodec,
 } from "./backend-arg-codecs";
 import type { SpillReadResult } from "./spill";
 import type { HeldPromptPayload, HeldPromptRequest } from "./held-prompt";
@@ -730,6 +731,11 @@ export const BACKEND_CHANNELS = {
   setSwarmModels: {
     channel: "settings:setSwarmModels",
     ...request<[models: SwarmRoleModels], void>([swarmRoleModelsCodec]),
+  },
+  /** Global default spend cap for new `/swarm` runs (USD; null = uncapped). Host-local: never proxied. */
+  setSwarmDefaultSpendCapUsd: {
+    channel: "settings:setSwarmDefaultSpendCapUsd",
+    ...request<[capUsd: number | null], void>([nullable(swarmDefaultSpendCapUsdCodec)]),
   },
   /** Host-wide default per-run spend caps for routines (USD; 0 = uncapped). */
   setRoutineSpendDefaults: {
@@ -2656,9 +2662,25 @@ export const BACKEND_CHANNELS = {
       trailingOptional(swarmResumeOptionsCodec),
     ]),
   },
+  pauseSwarm: {
+    channel: "swarm:pause",
+    ...request<[tabId: string], void>([str()]),
+  },
+  abortSwarmMember: {
+    channel: "swarm:abortMember",
+    ...request<[tabId: string, memberId: string], void>([str(), str()]),
+  },
+  unpauseSwarmMember: {
+    channel: "swarm:unpauseMember",
+    ...request<[tabId: string, memberId: string], void>([str(), str()]),
+  },
   onSwarmEvent: {
     channel: "swarm:event",
     ...event<[payload: SwarmEvent]>(),
+  },
+  onRemoteSwarmEvent: {
+    channel: "remote-swarm:event",
+    ...event<[instanceId: string, payload: SwarmEvent]>(),
   },
   /**
    * MCP endpoint (issue #996, ADR-0080). Host-local like the remote:* channels:

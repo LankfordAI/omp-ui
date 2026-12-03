@@ -174,4 +174,48 @@ describe("HostToolController", () => {
     await nextArtifact;
     expect(f.entry.artifactAuthoringError).not.toBeNull();
   });
+
+  it("queues setSwarmRole called before initial() and resolves once OMP acks the initial roster", async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const entry = {
+      kind: "rpc-ui",
+      record: { tabId: "tab-boot" },
+      rpc: { send: (cmd: object) => sent.push(cmd as Record<string, unknown>) },
+      hostToolsReady: false,
+      hostToolOptions: null,
+      artifactHostToolsEpoch: -1,
+      artifactAuthoringError: null,
+    } as unknown as RpcLiveEntry;
+    const controller = new HostToolController({
+      enabled: () => false,
+      current: (id) => (id === "tab-boot" ? entry : null),
+      error: () => {},
+    });
+
+    const swarmDone = controller.setSwarmRole(entry, "coordinator");
+    const initialCmd = controller.initial(entry, {
+      vault: false,
+      fleet: false,
+      device: false,
+      theme: false,
+      issues: false,
+      artifacts: false,
+      routines: false,
+      swarmRole: "none",
+    }) as Record<string, unknown>;
+
+    const tools = (initialCmd.tools as Array<{ name: string }>).map((t) => t.name);
+    expect(tools).toContain("omp-ui_swarm");
+    expect(tools).toContain("omp-ui_swarm_post");
+    expect(tools).toContain("omp-ui_swarm_read");
+
+    controller.ready(entry);
+    controller.observe(entry, {
+      type: "response",
+      id: initialCmd.id,
+      command: "set_host_tools",
+      success: true,
+    });
+    expect(await swarmDone).toBe(true);
+  });
 });

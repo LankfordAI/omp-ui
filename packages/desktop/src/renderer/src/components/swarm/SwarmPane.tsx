@@ -4,6 +4,7 @@ import { Chip, Empty } from "../ui";
 import { SwarmBoardTab } from "./SwarmBoardTab";
 import { SwarmControls } from "./SwarmControls";
 import { SwarmMembersTab } from "./SwarmMembersTab";
+import { SwarmUnlandedWorktreesBanner } from "./SwarmUnlandedWorktreesBanner";
 type SwarmSubTab = "board" | "members";
 
 /**
@@ -47,12 +48,12 @@ export function SwarmPane({ tabId, onJump }: { tabId: string; onJump?: () => voi
   }
 
   const detail = cache?.detail ?? null;
-  const summary = detail?.summary ?? summaryFromState;
+  const summary = summaryFromState ?? detail?.summary ?? null;
   const members = detail?.meta.members ?? [];
   const posts = cache?.posts ?? [];
   const viewedMember = members.find((m) => m.tabId === tabId) ?? null;
   const pendingApprovalTabIds = summary?.pendingApprovalTabIds ?? [];
-
+  const needsYouTabIds = pendingApprovalTabIds.filter((id) => id !== tabId);
   const statusTone =
     summary?.status === "active"
       ? "signal"
@@ -68,8 +69,8 @@ export function SwarmPane({ tabId, onJump }: { tabId: string; onJump?: () => voi
       : "$0.00";
 
   const jumpToNextApproval = () => {
-    if (pendingApprovalTabIds.length === 0) return;
-    const nextTab = pendingApprovalTabIds[approvalCursor % pendingApprovalTabIds.length]!;
+    if (needsYouTabIds.length === 0) return;
+    const nextTab = needsYouTabIds[approvalCursor % needsYouTabIds.length]!;
     setApprovalCursor((c) => c + 1);
     void openSession(nextTab);
     onJump?.();
@@ -97,13 +98,13 @@ export function SwarmPane({ tabId, onJump }: { tabId: string; onJump?: () => voi
               >
                 {spendLabel}
               </span>
-              {pendingApprovalTabIds.length > 0 && (
+              {needsYouTabIds.length > 0 && (
                 <button
                   type="button"
                   onClick={jumpToNextApproval}
                   className="rounded border border-copper/40 bg-copper-wash px-1.5 py-px text-[10px] font-medium text-copper hover:bg-hover"
                 >
-                  {`${pendingApprovalTabIds.length} approval${pendingApprovalTabIds.length === 1 ? "" : "s"}`}
+                  {`${needsYouTabIds.length} approval${needsYouTabIds.length === 1 ? "" : "s"}`}
                 </button>
               )}
             </div>
@@ -127,6 +128,12 @@ export function SwarmPane({ tabId, onJump }: { tabId: string; onJump?: () => voi
           </p>
         )}
       </div>
+      <SwarmUnlandedWorktreesBanner
+        members={members}
+        swarmStatus={summary?.status ?? null}
+        className="border-b border-line px-2.5 py-2"
+        onJump={onJump}
+      />
 
       <div
         role="tablist"
@@ -163,6 +170,7 @@ export function SwarmPane({ tabId, onJump }: { tabId: string; onJump?: () => voi
 
       {subTab === "board" ? (
         <SwarmBoardTab
+          tabId={tabId}
           posts={posts}
           members={members}
           viewedMember={viewedMember}

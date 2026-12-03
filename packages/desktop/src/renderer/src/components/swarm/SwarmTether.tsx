@@ -49,6 +49,8 @@ export function SwarmTether({
   }
 
   if (workers.length === 0 && !swarmSummary) return null;
+  const unlandedWorkers = workers.filter((w) => w.worktree !== null);
+  let closedUnlandedOnly = false;
   if (swarmSummary?.status === "closed") {
     const allWorkersRetired =
       cachedDetail !== null
@@ -56,9 +58,13 @@ export function SwarmTether({
             .filter((m) => m.role !== "coordinator")
             .every((m) => m.state === "retired")
         : swarmSummary.retiredCount >= workers.length;
-    if (allWorkersRetired) return null;
+    if (allWorkersRetired) {
+      if (unlandedWorkers.length === 0) return null;
+      closedUnlandedOnly = true;
+    }
   }
-  const totalMembers = Math.max(workers.length, countSwarmWorkers(state, swarmId));
+  const displayedWorkers = closedUnlandedOnly ? unlandedWorkers : workers;
+  const totalMembers = Math.max(displayedWorkers.length, countSwarmWorkers(state, swarmId));
 
   return (
     <div
@@ -75,7 +81,7 @@ export function SwarmTether({
       >
         <Chevron open={!collapsed} />
         <span className="min-w-0 truncate text-xs text-ink-faint">
-          {`Swarm · ${workers.length > 0 ? workers.length : totalMembers} member${(workers.length > 0 ? workers.length : totalMembers) === 1 ? "" : "s"}`}
+          {`Swarm · ${displayedWorkers.length > 0 ? displayedWorkers.length : totalMembers} member${(displayedWorkers.length > 0 ? displayedWorkers.length : totalMembers) === 1 ? "" : "s"}`}
           {workingCount > 0 && (
             <>
               {" · "}
@@ -94,11 +100,17 @@ export function SwarmTether({
               <span className="text-rose">{`${pausedCount} paused`}</span>
             </>
           )}
+          {closedUnlandedOnly && (
+            <>
+              {" · "}
+              <span className="text-copper">{`${unlandedWorkers.length} unlanded`}</span>
+            </>
+          )}
         </span>
       </button>
-      {!collapsed && workers.length > 0 && (
+      {!collapsed && displayedWorkers.length > 0 && (
         <div className="flex min-w-0 flex-col">
-          {workers.map((w) => {
+          {displayedWorkers.map((w) => {
             const derived = deriveSidebarSessionState(w, rpcMap[w.tabId]);
             const cachedMember = cachedDetail?.meta.members.find((m) => m.tabId === w.tabId);
             const isPaused = cachedMember?.state === "paused";

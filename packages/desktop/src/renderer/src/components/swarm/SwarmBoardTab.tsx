@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SwarmMember, SwarmPost, SwarmStatus } from "@omp-ui/core/types";
 import { Button, Empty } from "../ui";
-import { SwarmPostCard } from "./SwarmPostCard";
+import { formatSwarmBoardForCopy, SwarmPostCard } from "./SwarmPostCard";
+import { SwarmSteerBar } from "./SwarmSteerBar";
 
 export function SwarmBoardTab({
+  tabId,
   posts,
   members,
   viewedMember,
@@ -13,8 +15,8 @@ export function SwarmBoardTab({
   onLoadOlder,
   selectedTargetMemberId,
   onSelectTargetMemberId,
-  onSendMessage,
 }: {
+  tabId: string;
   posts: readonly SwarmPost[];
   members: readonly SwarmMember[];
   viewedMember: SwarmMember | null;
@@ -24,54 +26,39 @@ export function SwarmBoardTab({
   onLoadOlder: () => void;
   selectedTargetMemberId: string | null;
   onSelectTargetMemberId: (memberId: string | null) => void;
-  onSendMessage: (memberId: string, text: string) => Promise<boolean>;
+  onSendMessage?: (memberId: string, text: string) => Promise<boolean>;
 }) {
   const [query, setQuery] = useState("");
   const [fromFilter, setFromFilter] = useState<string>("all");
   const [toFilter, setToFilter] = useState<string>("all");
   const [follow, setFollow] = useState(true);
+  const [copiedBoard, setCopiedBoard] = useState(false);
   const [expandedBriefs, setExpandedBriefs] = useState<Record<number, boolean>>({});
-  const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
+  const [steerTarget, setSteerTarget] = useState("coordinator");
+  const scrollerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const composerInputRef = useRef<HTMLInputElement>(null);
-
-  const targetableMembers = useMemo(
-    () => members.filter((m) => m.state !== "retired"),
-    [members],
-  );
-  const effectiveTargetId = useMemo(() => {
-    if (
-      selectedTargetMemberId !== null &&
-      targetableMembers.some((m) => m.memberId === selectedTargetMemberId)
-    ) {
-      return selectedTargetMemberId;
-    }
-    return targetableMembers[0]?.memberId ?? "";
-  }, [selectedTargetMemberId, targetableMembers]);
-  const effectiveTarget = useMemo(
-    () => targetableMembers.find((m) => m.memberId === effectiveTargetId) ?? null,
-    [targetableMembers, effectiveTargetId],
-  );
-
+  const steerInputRef = useRef<HTMLInputElement>(null);
+  const prependScrollHeightRef = useRef<number | null>(null);
   useEffect(() => {
-    if (selectedTargetMemberId !== null) {
-      composerInputRef.current?.focus();
+    if (!selectedTargetMemberId) return;
+    const found = members.find((m) => m.memberId === selectedTargetMemberId);
+    if (found) {
+      setSteerTarget(found.handle);
+      steerInputRef.current?.focus();
     }
-  }, [selectedTargetMemberId]);
+  }, [selectedTargetMemberId, members]);
 
-  const handleSend = async (e: FormEvent) => {
-    e.preventDefault();
-    const text = draft.trim();
-    if (!text || !effectiveTargetId || sending) return;
-    setSending(true);
-    try {
-      const ok = await onSendMessage(effectiveTargetId, text);
-      if (ok) setDraft("");
-    } finally {
-      setSending(false);
+  const groups = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const m of members) {
+      if (m.group && !seen.has(m.group)) {
+        seen.add(m.group);
+        list.push(m.group);
+      }
     }
-  };
+    return list;
+  }, [members]);
   const handles = useMemo(() => {
     const seen = new Set<string>();
     const list: string[] = [];
@@ -88,8 +75,17 @@ export function SwarmBoardTab({
     const q = query.trim().toLowerCase();
     return posts.filter((p) => {
       if (fromFilter !== "all" && p.fromHandle.toLowerCase() !== fromFilter) return false;
-      if (toFilter !== "all") {
-        const hit = p.to.some((t) => t.toLowerCase() === toFilter || t.toLowerCase() === `group:${toFilter}`);
+      if (toFilter === "@all") {
+        const isAll =
+          p.to.length === 0 ||
+          p.to.some((t) => t.toLowerCase() === "all" || t.toLowerCase() === "@all");
+        if (!isAll) return false;
+      } else if (toFilter !== "all") {
+        const hit = p.to.some(
+          (t) =>
+            t.toLowerCase() === toFilter ||
+            t.toLowerCase() === `group:${toFilter}`,
+        );
         if (!hit) return false;
       }
       if (q.length > 0) {
@@ -112,6 +108,36 @@ export function SwarmBoardTab({
       bottomRef.current.scrollIntoView({ block: "end" });
     }
   }, [follow, filtered.length]);
+  useLayoutEffect(() => {
+    const prevHeight = prependScrollHeightRef.current;
+    const el = scrollerRef.current;
+    if (prevHeight !== null && el) {
+      el.scrollTop += el.scrollHeight - prevHeight;
+      prependScrollHeightRef.current = null;
+    }
+  }, [filtered.length]);
+
+  const handleScroll = () => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight > 48) {
+      setFollow(false);
+    }
+  };
+
+  const handleLoadOlder = () => {
+    if (scrollerRef.current) {
+      prependScrollHeightRef.current = scrollerRef.current.scrollHeight;
+    }
+    setFollow(false);
+    onLoadOlder();
+  };
+
+  const handleCopyBoard = () => {
+    void navigator.clipboard?.writeText(formatSwarmBoardForCopy(posts));
+    setCopiedBoard(true);
+    setTimeout(() => setCopiedBoard(false), 1500);
+  };
 
   return (
     <div className="flex flex-col gap-2 px-2.5 py-2">
@@ -136,6 +162,14 @@ export function SwarmBoardTab({
         >
           Follow
         </button>
+        <Button
+          size="xs"
+          disabled={posts.length === 0}
+          onClick={handleCopyBoard}
+          title="Copy all loaded board posts"
+        >
+          {copiedBoard ? "Copied" : "Copy board"}
+        </Button>
       </div>
 
       <div className="flex items-center gap-1.5 text-xs">
@@ -166,6 +200,12 @@ export function SwarmBoardTab({
             className="min-w-0 flex-1 rounded border border-line bg-sunken px-1.5 py-0.5 text-xs text-ink"
           >
             <option value="all">Any target</option>
+            <option value="@all">@all</option>
+            {groups.map((g) => (
+              <option key={`group:${g}`} value={`group:${g}`}>
+                {`group:${g}`}
+              </option>
+            ))}
             {handles.map((h) => (
               <option key={h} value={h}>
                 @{h}
@@ -175,87 +215,67 @@ export function SwarmBoardTab({
         </label>
       </div>
 
-      {hasMore && (
-        <Button size="xs" disabled={loading} onClick={onLoadOlder} className="self-center">
-          {loading ? "Loading..." : "Load older"}
-        </Button>
-      )}
+      <div
+        ref={scrollerRef}
+        onScroll={handleScroll}
+        data-swarm-board-scroller
+        className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto"
+      >
+        {hasMore && (
+          <Button size="xs" disabled={loading} onClick={handleLoadOlder} className="self-center">
+            {loading ? "Loading..." : "Load older"}
+          </Button>
+        )}
 
-      {filtered.length === 0 ? (
-        <Empty title="No board posts" hint="Board updates from the coordinator and workers appear here." />
-      ) : (
-        <ol className="flex flex-col gap-1.5">
-          {filtered.map((post) => {
-            const showUnreadDivider = firstUnreadSeq !== null && post.seq === firstUnreadSeq;
-            const expanded = expandedBriefs[post.seq] === true;
-            return (
-              <li key={post.seq} className="flex flex-col gap-1.5">
-                {showUnreadDivider && viewedMember && (
-                  <div
-                    role="separator"
-                    aria-label={`New for @${viewedMember.handle}`}
-                    className="flex items-center gap-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-copper"
-                  >
-                    <span className="h-px flex-1 border-t border-dashed border-copper/50" />
-                    <span>{`New for @${viewedMember.handle}`}</span>
-                    <span className="h-px flex-1 border-t border-dashed border-copper/50" />
-                  </div>
-                )}
-                <SwarmPostCard
-                  post={post}
-                  expanded={expanded}
-                  onToggleExpanded={() =>
-                    setExpandedBriefs((prev) => ({
-                      ...prev,
-                      [post.seq]: !expanded,
-                    }))
-                  }
-                />
-              </li>
-            );
-          })}
-        </ol>
-      )}
-      <div ref={bottomRef} />
-      {swarmStatus !== "closed" && targetableMembers.length > 0 && (
-        <form
-          onSubmit={(e) => void handleSend(e)}
-          className="sticky bottom-0 flex flex-col gap-1.5 border-t border-line bg-canvas/95 pt-2"
-        >
-          <div className="flex items-center gap-1.5">
-            <select
-              aria-label="Target member"
-              value={effectiveTargetId}
-              onChange={(e) => onSelectTargetMemberId(e.target.value)}
-              className="max-w-[44%] shrink-0 rounded border border-line bg-sunken px-1.5 py-1 font-mono text-xs text-ink"
-            >
-              {targetableMembers.map((m) => (
-                <option key={m.memberId} value={m.memberId}>
-                  {`@${m.handle}`}
-                </option>
-              ))}
-            </select>
-            <input
-              ref={composerInputRef}
-              type="text"
-              aria-label="Message member"
-              placeholder={
-                effectiveTarget ? `Message @${effectiveTarget.handle}...` : "Message member..."
-              }
-              value={draft}
-              disabled={sending}
-              onChange={(e) => setDraft(e.target.value)}
-              className="min-w-0 flex-1 rounded border border-line bg-sunken px-2 py-1 text-xs text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none"
-            />
-            <Button
-              size="xs"
-              type="submit"
-              disabled={sending || !draft.trim() || !effectiveTargetId}
-            >
-              Send
-            </Button>
-          </div>
-        </form>
+        {filtered.length === 0 ? (
+          <Empty title="No board posts" hint="Board updates from the coordinator and workers appear here." />
+        ) : (
+          <ol className="flex flex-col gap-1.5">
+            {filtered.map((post) => {
+              const showUnreadDivider = firstUnreadSeq !== null && post.seq === firstUnreadSeq;
+              const expanded = expandedBriefs[post.seq] === true;
+              return (
+                <li key={post.seq} className="flex flex-col gap-1.5">
+                  {showUnreadDivider && viewedMember && (
+                    <div
+                      role="separator"
+                      aria-label={`New for @${viewedMember.handle}`}
+                      className="flex items-center gap-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-copper"
+                    >
+                      <span className="h-px flex-1 border-t border-dashed border-copper/50" />
+                      <span>{`New for @${viewedMember.handle}`}</span>
+                      <span className="h-px flex-1 border-t border-dashed border-copper/50" />
+                    </div>
+                  )}
+                  <SwarmPostCard
+                    post={post}
+                    expanded={expanded}
+                    onToggleExpanded={() =>
+                      setExpandedBriefs((prev) => ({
+                        ...prev,
+                        [post.seq]: !expanded,
+                      }))
+                    }
+                  />
+                </li>
+              );
+            })}
+          </ol>
+        )}
+        <div ref={bottomRef} />
+      </div>
+      {swarmStatus !== "closed" && (
+        <SwarmSteerBar
+          tabId={tabId}
+          members={members}
+          target={steerTarget}
+          onTargetChange={(next) => {
+            setSteerTarget(next);
+            const match = members.find((m) => m.handle === next);
+            onSelectTargetMemberId(match ? match.memberId : null);
+          }}
+          inputRef={steerInputRef}
+        />
       )}
     </div>
   );

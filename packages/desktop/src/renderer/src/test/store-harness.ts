@@ -444,6 +444,11 @@ const mockBackend = {
   onRoutinesState: vi.fn(),
   onRemoteRoutinesState: vi.fn(),
   onSwarmEvent: vi.fn(),
+  onRemoteSwarmEvent: vi.fn(),
+  setSwarmDefaultSpendCapUsd: vi.fn(async () => {}),
+  pauseSwarm: vi.fn(async () => {}),
+  abortSwarmMember: vi.fn(async () => {}),
+  unpauseSwarmMember: vi.fn(async () => {}),
   getSwarm: vi.fn<(tabId: string) => Promise<SwarmDetail | null>>(async () => null),
   listSwarmPosts: vi.fn<
     (tabId: string, afterSeq: number, limit: number) => Promise<SwarmPostsPage>

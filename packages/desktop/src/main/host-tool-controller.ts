@@ -43,6 +43,10 @@ interface Registration {
 export class HostToolController {
   private epoch = 0;
   private readonly entries = new Map<RpcLiveEntry, Registration>();
+  private readonly preInitialSwarm = new Map<
+    RpcLiveEntry,
+    { role: SwarmHostToolRole; waiters: Array<(ok: boolean) => void> }
+  >();
 
   constructor(
     private readonly deps: {
@@ -57,8 +61,10 @@ export class HostToolController {
   }
 
   initial(entry: RpcLiveEntry, options: HostToolOptions): object {
+    const pre = this.preInitialSwarm.get(entry);
+    this.preInitialSwarm.delete(entry);
     this.forget(entry);
-    const swarmRole: SwarmHostToolRole = options.swarmRole ?? "none";
+    const swarmRole: SwarmHostToolRole = pre?.role ?? options.swarmRole ?? "none";
     entry.hostToolOptions = { ...options, swarmRole };
     const registration: Registration = {
       entry,
@@ -69,7 +75,7 @@ export class HostToolController {
       ackedRev: 0,
       pending: null,
       waiters: [],
-      swarmWaiters: [],
+      swarmWaiters: (pre?.waiters ?? []).map((resolve) => ({ targetRev: 1, resolve })),
       queued: false,
     };
     this.entries.set(entry, registration);
@@ -108,9 +114,22 @@ export class HostToolController {
    * or if the entry is no longer registered.
    */
   setSwarmRole(entry: RpcLiveEntry, role: SwarmHostToolRole): Promise<boolean> {
-    const registration = this.entries.get(entry);
-    if (registration === undefined || this.deps.current(entry.record.tabId) !== entry) {
+    if (this.deps.current(entry.record.tabId) !== entry) {
       return Promise.resolve(false);
+    }
+    const registration = this.entries.get(entry);
+    if (registration === undefined) {
+      // Session is live and still booting toward protocol ready -> initial().
+      // Queue the desired role so initial() sends it and resolves once OMP acks.
+      const { promise, resolve } = Promise.withResolvers<boolean>();
+      const pre = this.preInitialSwarm.get(entry);
+      if (pre !== undefined) {
+        pre.role = role;
+        pre.waiters.push(resolve);
+      } else {
+        this.preInitialSwarm.set(entry, { role, waiters: [resolve] });
+      }
+      return promise;
     }
     if (
       registration.desiredSwarmRole === role &&
@@ -278,6 +297,11 @@ export class HostToolController {
   }
 
   forget(entry: RpcLiveEntry): void {
+    const pre = this.preInitialSwarm.get(entry);
+    if (pre !== undefined) {
+      this.preInitialSwarm.delete(entry);
+      for (const resolve of pre.waiters) resolve(false);
+    }
     const registration = this.entries.get(entry);
     if (registration === undefined) return;
     if (registration.pending !== null) clearTimeout(registration.pending.timer);
@@ -287,6 +311,7 @@ export class HostToolController {
   }
 
   close(): void {
-    for (const entry of this.entries.keys()) this.forget(entry);
+    for (const entry of [...this.preInitialSwarm.keys()]) this.forget(entry);
+    for (const entry of [...this.entries.keys()]) this.forget(entry);
   }
 }

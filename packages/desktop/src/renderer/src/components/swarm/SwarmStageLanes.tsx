@@ -247,12 +247,19 @@ export function SwarmStageLanes({
             )}
 
             {/* Posts overlay: connectors, recipient dots, sender diamonds */}
-            {posts.map((post) => {
-              const xPct = toLeftPct(post.createdAtMs);
-              const senderRow =
-                post.fromMemberId === null
-                  ? 0
-                  : (rowByMemberId.get(post.fromMemberId) ?? 0);
+            {(() => {
+              const placedByRow = new Map<number, number[]>();
+              return posts.map((post) => {
+                const xPct = toLeftPct(post.createdAtMs);
+                const senderRow =
+                  post.fromMemberId === null
+                    ? 0
+                    : (rowByMemberId.get(post.fromMemberId) ?? 0);
+                const rowXs = placedByRow.get(senderRow) ?? [];
+                const nearbyCount = rowXs.filter((px) => Math.abs(px - xPct) <= 1.5).length;
+                const yOffset = nearbyCount === 0 ? 0 : nearbyCount % 2 === 1 ? -5 : 5;
+                rowXs.push(xPct);
+                placedByRow.set(senderRow, rowXs);
               const recipientRowSet = new Set<number>();
               for (const id of post.resolvedMemberIds) {
                 const row = rowByMemberId.get(id);
@@ -303,12 +310,13 @@ export function SwarmStageLanes({
                     )}`}
                     style={{
                       left: `${xPct}%`,
-                      top: `${senderRow * ROW_HEIGHT + ROW_HEIGHT / 2}px`,
+                      top: `${senderRow * ROW_HEIGHT + ROW_HEIGHT / 2 + yOffset}px`,
                     }}
                   />
                 </div>
               );
-            })}
+              });
+            })()}
             </div>
           </div>
         </div>
@@ -393,7 +401,7 @@ export function SwarmStageLanes({
         </div>
 
         {selectedPost !== null ? (
-          <SwarmPostCard post={selectedPost} expanded onToggleExpanded={() => {}} />
+          <SwarmPostCard post={selectedPost} expanded collapsible={false} />
         ) : (
           <Empty title="No board posts" />
         )}

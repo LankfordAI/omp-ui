@@ -77,6 +77,7 @@ type BroadcastSettings = Omit<
   | "telemetryThemesConsentId"
   | "hibernateManualDefaultSeeded"
   | "councilDefaultOnSeeded"
+  | "swarmDefaultOnSeeded"
   | "themeAgentAccessDefaultOnSeeded"
   | "streamStallTenMinDefaultSeeded"
   | "remoteEnabled"
@@ -106,6 +107,7 @@ export function broadcastSettings(registry: Registry): BroadcastSettings {
     councilDefaultOnSeeded: _m4,
     themeAgentAccessDefaultOnSeeded: _m5,
     streamStallTenMinDefaultSeeded: _m6,
+    swarmDefaultOnSeeded: _m7,
     remoteEnabled: _e,
     remoteBind: _b,
     remotePort: _p,
@@ -124,6 +126,7 @@ export function broadcastSettings(registry: Registry): BroadcastSettings {
     ...broadcast,
     fleetGrants: redactFleetGrants(broadcast.fleetGrants),
     artifactLibraryEnabled: false,
+    swarmEnabled: false,
   };
 }
 

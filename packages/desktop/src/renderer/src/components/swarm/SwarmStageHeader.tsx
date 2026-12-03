@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { swarmHeadline } from "../../lib/swarm-stage";
 import { setSwarmStageView, useSwarmStageView } from "../../lib/swarm-stage-view";
 import { useStore } from "../../store";
-import { Dot } from "../ui";
+import { Button, Dot } from "../ui";
 import { SwarmControls } from "./SwarmControls";
 import { useSwarmStage } from "./useSwarmStage";
 
@@ -22,6 +22,7 @@ export function SwarmStageHeader({
   const [approvalCursor, setApprovalCursor] = useState(0);
   const loadSwarm = useStore((s) => s.loadSwarm);
   const openSession = useStore((s) => s.openSession);
+  const queueComposerText = useStore((s) => s.queueComposerText);
 
   useEffect(() => {
     if (swarmId) void loadSwarm(tabId);
@@ -82,7 +83,9 @@ export function SwarmStageHeader({
         </h2>
 
         {headline !== null && (
-          <p className="min-w-0 truncate text-xs text-ink-dim">{headline}</p>
+          <p title={headline} className="min-w-0 truncate text-xs text-ink-dim">
+            {headline}
+          </p>
         )}
 
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -183,8 +186,25 @@ export function SwarmStageHeader({
               pauseReason={detail?.meta.pauseReason ?? null}
             />
           )}
+          {status === "closed" && (
+            <Button
+              size="xs"
+              tone="signal"
+              onClick={() => {
+                onSurfaceChange("transcript");
+                queueComposerText(tabId, "/swarm ");
+              }}
+            >
+              New swarm
+            </Button>
+          )}
         </div>
       </div>
+      {summary?.status === "paused" && detail?.meta.pauseReason && (
+        <p className="mt-1.5 rounded border border-rose-dim/50 bg-rose-wash px-2 py-1 text-xs text-rose">
+          {detail.meta.pauseReason}
+        </p>
+      )}
 
       {cache?.error && (
         <p className="mt-1.5 rounded border border-rose-dim/50 bg-rose-wash px-2 py-1 text-xs text-rose">

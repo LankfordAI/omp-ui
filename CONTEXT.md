@@ -2204,7 +2204,7 @@ and their screens are OMP's; omp-ui invokes those tools' implementations through
 a per-lineage generated extension and never keeps a parallel roster of its own
 or asks a model to role-play a director. Offered in native sessions only — a
 terminal tab leaves `/vibe` to OMP's own TUI.
-_Avoid_: agent mode, swarm, multi-agent mode (for the feature; the workers are
+_Avoid_: agent mode, swarm (refers to `/swarm` orchestration, not Vibe mode), multi-agent mode (for the feature; the workers are
 the agents), director (for the mode; the director is the root session inside it)
 
 **Worker**:
@@ -2217,10 +2217,36 @@ _Avoid_: subagent (omp-ui's `task` delegation is the subagent; a worker is
 spawned by the session's own model in vibe mode), background job, screen (the
 screen is the runtime surface a worker lives on)
 
+**Swarm**:
+A main-process-orchestrated multi-agent run (`SwarmManager`) started from a native
+Build-mode project session (the coordinator) that spawns named *swarm workers* and
+verifiers over a shared durable board (`meta.json`, `posts.jsonl`, `activity.jsonl`),
+with per-member approval cards, live model swapping, spend caps, and restart
+durability. Default-on under Settings → Swarm (opt-out available; `host-lite`
+excluded).
+_Avoid_: vibe mode, subagent batch, fleet dispatch (each is a separate mechanism)
+
+**Swarm worker**:
+An owned native `rpc-ui` session spawned as a non-coordinator member (`role: "worker"`
+or `"verifier"`) of a *swarm*. Mutating workers default to isolated git worktrees;
+verifiers default to the shared checkout. Omitted from top-level sidebar sections
+while attached to a swarm and surfaced through the *swarm tether*, the Attention
+stack while awaiting human input, and the Swarm stage / Inspector rail.
+_Avoid_: subagent, vibe worker, background job
+
+**Swarm tether**:
+The sidebar subtree anchored under a swarm coordinator's row listing its *swarm
+workers*, their live state, and unlanded-worktree badges. Remains visible after the
+swarm closes so unlanded worker worktrees stay reachable; deleting the coordinator
+cleans up empty worktrees and promotes unlanded or dirty worker worktrees into
+top-level Settled sessions.
+_Avoid_: dispatch tether (for fleet dispatches), worker list
+
 **Swarm stage**:
-The main-column surface of a swarm coordinator's tab while the swarm gate is
-on. It replaces the transcript and composer with a header, one view (Board,
-Lanes, or Constellation) and a steer bar. The coordinator's transcript stays one switch away.
+The main-column surface of a swarm coordinator's tab (enabled by default under
+Settings → Swarm; opt-out available). It replaces the transcript and composer with a
+header, one view (Board, Lanes, or Constellation), and a steer bar. The coordinator's
+transcript stays one switch away.
 _Avoid_: swarm dashboard, mission control, swarm tab
 
 **Swarm activity log**:

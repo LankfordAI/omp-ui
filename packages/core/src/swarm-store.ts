@@ -24,6 +24,26 @@ function assertSafeSwarmId(swarmId: string): void {
   }
 }
 
+function appendJsonlLine(filePath: string, payload: unknown): void {
+  let prefix = "";
+  try {
+    const fd = fs.openSync(filePath, "r");
+    try {
+      const stat = fs.fstatSync(fd);
+      if (stat.size > 0) {
+        const lastByte = Buffer.allocUnsafe(1);
+        fs.readSync(fd, lastByte, 0, 1, stat.size - 1);
+        if (lastByte[0] !== 0x0a) prefix = "\n";
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+  fs.appendFileSync(filePath, `${prefix}${JSON.stringify(payload)}\n`, "utf8");
+}
+
 export interface SwarmPostsQuery {
   /** Return posts with seq > afterSeq (chronological forward pagination). */
   afterSeq?: number;
@@ -102,8 +122,7 @@ export class SwarmStore {
     assertSafeSwarmId(swarmId);
     const dir = this.swarmDir(swarmId);
     fs.mkdirSync(dir, { recursive: true });
-    const line = `${JSON.stringify(post)}\n`;
-    fs.appendFileSync(this.postsPath(swarmId), line, "utf8");
+    appendJsonlLine(this.postsPath(swarmId), post);
   }
 
   /**
@@ -140,24 +159,7 @@ export class SwarmStore {
     assertSafeSwarmId(swarmId);
     const dir = this.swarmDir(swarmId);
     fs.mkdirSync(dir, { recursive: true });
-    const filePath = this.activityPath(swarmId);
-    let prefix = "";
-    try {
-      const fd = fs.openSync(filePath, "r");
-      try {
-        const stat = fs.fstatSync(fd);
-        if (stat.size > 0) {
-          const lastByte = Buffer.allocUnsafe(1);
-          fs.readSync(fd, lastByte, 0, 1, stat.size - 1);
-          if (lastByte[0] !== 0x0a) prefix = "\n";
-        }
-      } finally {
-        fs.closeSync(fd);
-      }
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-    }
-    fs.appendFileSync(filePath, `${prefix}${JSON.stringify(entry)}\n`, "utf8");
+    appendJsonlLine(this.activityPath(swarmId), entry);
   }
 
   /**

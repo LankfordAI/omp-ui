@@ -374,6 +374,12 @@ export function PlanReview({
       ? s.state?.swarmEnabled === true
       : findInstance(s.state, instanceId)?.swarmEnabled === true,
   );
+  const hostDefaultSwarmSpendCapUsd = useStore((s) =>
+    instanceId === null ? (s.state?.swarmDefaultSpendCapUsd ?? null) : null,
+  );
+  const [swarmSpendCapDraft, setSwarmSpendCapDraft] = useState<string>(() =>
+    hostDefaultSwarmSpendCapUsd !== null ? String(hostDefaultSwarmSpendCapUsd) : "",
+  );
   const globalSwarmModels = useStore((s) =>
     instanceId === null
       ? (s.state?.swarmModels ?? null)
@@ -727,6 +733,16 @@ export function PlanReview({
       goal,
       swarm,
       swarmUseRoleModel: useConfiguredCoordinatorModel,
+      ...(swarm
+        ? (() => {
+            const trimmed = swarmSpendCapDraft.trim();
+            if (trimmed === "") return { swarmSpendCapUsd: null };
+            const parsed = Number(trimmed);
+            if (Number.isFinite(parsed) && parsed === 0) return { swarmSpendCapUsd: null };
+            if (Number.isFinite(parsed) && parsed > 0 && parsed <= 1000) return { swarmSpendCapUsd: parsed };
+            return {};
+          })()
+        : {}),
       model: stagedModel,
       thinkingLevel: stagedThinking,
       advisor: stagedAdvisor,
@@ -1379,40 +1395,60 @@ export function PlanReview({
                   />
                 </div>
                 {swarmSupported && (
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <span className="block text-xs font-medium text-ink">Run as swarm</span>
-                      <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
-                        Start this implementation as a swarm coordinator — delegates slices to named workers (in isolated worktrees) and a verifier over a shared board.
-                      </span>
-                      {swarm && (swarmRoleModels.worker !== null || swarmRoleModels.verifier !== null) && (
-                        <span className="mt-1 block font-mono text-[11px] leading-snug text-ink-faint [overflow-wrap:anywhere]">
-                          {[
-                            swarmRoleModels.worker !== null
-                              ? `Worker: ${shortModelLabel(swarmRoleModels.worker.selector)}`
-                              : null,
-                            swarmRoleModels.verifier !== null
-                              ? `Verifier: ${shortModelLabel(swarmRoleModels.verifier.selector)}`
-                              : null,
-                          ]
-                            .filter((part): part is string => part !== null)
-                            .join(" · ")}
+                  <div className="space-y-2.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <span className="block text-xs font-medium text-ink">Run as swarm</span>
+                        <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
+                          Start this implementation as a swarm coordinator — delegates slices to named workers (in isolated worktrees) and a verifier over a shared board.
                         </span>
-                      )}
+                        {swarm && (swarmRoleModels.worker !== null || swarmRoleModels.verifier !== null) && (
+                          <span className="mt-1 block font-mono text-[11px] leading-snug text-ink-faint [overflow-wrap:anywhere]">
+                            {[
+                              swarmRoleModels.worker !== null
+                                ? `Worker: ${shortModelLabel(swarmRoleModels.worker.selector)}`
+                                : null,
+                              swarmRoleModels.verifier !== null
+                                ? `Verifier: ${shortModelLabel(swarmRoleModels.verifier.selector)}`
+                                : null,
+                            ]
+                              .filter((part): part is string => part !== null)
+                              .join(" · ")}
+                          </span>
+                        )}
+                      </div>
+                      <Switch
+                        on={swarm}
+                        disabled={swarmDisabled}
+                        title={
+                          swarmBlockedByGoal
+                            ? "This session already has an active goal — switch to Fresh session or Worktree session to run as a swarm."
+                            : swarmBlockedByMembership
+                              ? "This session already belongs to a swarm — switch to Fresh session or Worktree session to start a new swarm."
+                              : undefined
+                        }
+                        onChange={(armed) => setSwitch("swarm", armed)}
+                        label="Run the implementation as a swarm"
+                      />
                     </div>
-                    <Switch
-                      on={swarm}
-                      disabled={swarmDisabled}
-                      title={
-                        swarmBlockedByGoal
-                          ? "This session already has an active goal — switch to Fresh session or Worktree session to run as a swarm."
-                          : swarmBlockedByMembership
-                            ? "This session already belongs to a swarm — switch to Fresh session or Worktree session to start a new swarm."
-                            : undefined
-                      }
-                      onChange={(armed) => setSwitch("swarm", armed)}
-                      label="Run the implementation as a swarm"
-                    />
+                    {swarm && (
+                      <div className="ml-3 flex items-center justify-between gap-3 border-l border-line-soft pl-3">
+                        <label htmlFor="plan-swarm-spend-cap" className="text-xs text-ink-faint">
+                          Spend cap (USD)
+                        </label>
+                        <input
+                          id="plan-swarm-spend-cap"
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          max="1000"
+                          value={swarmSpendCapDraft}
+                          placeholder="Uncapped"
+                          onChange={(e) => setSwarmSpendCapDraft(e.target.value)}
+                          className="w-24 rounded-md border border-line bg-void px-2 py-1 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
+                        />
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

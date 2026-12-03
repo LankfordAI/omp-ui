@@ -839,6 +839,7 @@ describe("RpcTab Swarm stage mounting", () => {
       pausedCount: 0,
       retiredCount: 0,
       pendingApprovalTabIds: [],
+      unlandedWorktreeCount: 0,
       totalSpendUsd: 0.1,
       spendCapUsd: null,
       createdAtMs: 1_000,
@@ -939,12 +940,14 @@ describe("RpcTab Swarm stage mounting", () => {
     });
   }
 
-  it("shows the Swarm stage and hides the composer on a coordinator tab, and switches to Transcript with header retained", () => {
+  it("shows the Swarm stage and hides the composer on a coordinator tab, and switches to Transcript with header retained", async () => {
     seedSwarmTab("coordinator", true);
     renderTab(true);
 
     expect(document.body.textContent).toContain("Stage Swarm");
-    expect(document.body.querySelector('select[aria-label="Recipient"]')).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('select[aria-label="Recipient"]')).not.toBeNull();
+    });
     const hiddenComposer = findComposer();
     expect(hiddenComposer).not.toBeNull();
     expect(hiddenComposer!.closest(".hidden")).not.toBeNull();

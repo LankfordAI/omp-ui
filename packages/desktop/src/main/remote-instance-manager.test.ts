@@ -79,12 +79,23 @@ interface FakeHost extends RemoteHost {
   /** What `state:get` answers as `modelFavorites`; raw values exercise malformed input (#440). */
   favorites: unknown;
   routinesEnabled: boolean;
+  swarmEnabled: boolean;
+  swarmModels: Record<string, string | null>;
+  swarms: unknown[];
   /** Makes the next `state:get` hang unanswered (refresh watchdog test, #658). */
   holdNextStateGet(): void;
 }
 
 function fakeHost(
-  opts: { identity?: boolean; instanceId?: string; favorites?: unknown; routinesEnabled?: boolean } = {},
+  opts: {
+    identity?: boolean;
+    instanceId?: string;
+    favorites?: unknown;
+    routinesEnabled?: boolean;
+    swarmEnabled?: boolean;
+    swarmModels?: Record<string, string | null>;
+    swarms?: unknown[];
+  } = {},
 ): FakeHost {
   const requests: FakeHost["requests"] = [];
   const notified: FakeHost["notified"] = [];
@@ -97,6 +108,9 @@ function fakeHost(
     projects: projectGroups(["/remote/a"]),
     favorites: opts.favorites ?? [],
     routinesEnabled: opts.routinesEnabled ?? false,
+    swarmEnabled: opts.swarmEnabled ?? false,
+    swarmModels: opts.swarmModels ?? {},
+    swarms: opts.swarms ?? [],
     handlers: () => table,
     addSink(sink) {
       sinks.add(sink);
@@ -133,6 +147,9 @@ function fakeHost(
             projects: host.projects,
             modelFavorites: host.favorites,
             routinesEnabled: host.routinesEnabled,
+            swarmEnabled: host.swarmEnabled,
+            swarmModels: host.swarmModels,
+            swarms: host.swarms,
           };
         }
         holdStateGet = false;
@@ -1047,6 +1064,63 @@ describe("remote routines projection and event relay (issue #1306)", () => {
     host.emit(CH.onRemoteRoutinesState, ["some-other-id", sampleState]);
     host.emit(CH.onStateChanged, [{ routinesEnabled: false }]);
     await h.until((s) => s[0]!.routinesEnabled === false);
+    expect(h.sent).toHaveLength(beforeCount);
+  });
+});
+
+describe("remote swarm projection and event relay", () => {
+  it("syncs swarmEnabled, swarmModels, and swarms on refresh()", async () => {
+    const host = fakeHost({ swarmEnabled: false, swarmModels: {}, swarms: [] });
+    const server = await serve(host);
+    const h = harness();
+    const instance = await join(h, server.port);
+    expect(instance.swarmEnabled).toBe(false);
+    expect(instance.swarms).toEqual([]);
+
+    const sampleSwarm = {
+      id: "swarm-1",
+      title: "Test Swarm",
+      status: "running",
+      projectCwd: "/remote/a",
+      createdAt: "2026-12-03T00:00:00.000Z",
+      updatedAt: "2026-12-03T00:00:00.000Z",
+      memberCount: 2,
+      postCount: 1,
+    };
+    host.swarmEnabled = true;
+    host.swarmModels = { coordinator: "openai/gpt-5", worker: "anthropic/claude-sonnet-4" };
+    host.swarms = [sampleSwarm];
+
+    await h.manager.refresh(instance.id);
+    const [updated] = await h.until((s) => s[0]!.swarmEnabled === true && (s[0]!.swarms?.length ?? 0) === 1);
+    expect(updated!.swarmEnabled).toBe(true);
+    expect(updated!.swarmModels).toMatchObject({
+      coordinator: "openai/gpt-5",
+      worker: "anthropic/claude-sonnet-4",
+    });
+    expect(updated!.swarms).toEqual([sampleSwarm]);
+  });
+
+  it("relays remote swarm:event as remote-swarm:event and drops incoming remote-swarm:event (mutual-join loop guard)", async () => {
+    const host = fakeHost({ swarmEnabled: true });
+    const server = await serve(host);
+    const h = harness();
+    const instance = await join(h, server.port);
+
+    const sampleEvent = { type: "swarm:updated", swarmId: "swarm-42" };
+    host.emit(CH.onSwarmEvent, [sampleEvent]);
+    await vi.waitFor(() => {
+      expect(h.sent).toContainEqual({
+        channel: CH.onRemoteSwarmEvent,
+        args: [instance.id, sampleEvent],
+      });
+    });
+
+    // Mutual join guard: an incoming remote-swarm:event from B must never be re-relayed.
+    const beforeCount = h.sent.length;
+    host.emit(CH.onRemoteSwarmEvent, ["some-other-id", sampleEvent]);
+    host.emit(CH.onStateChanged, [{ swarmEnabled: false }]);
+    await h.until((s) => s[0]!.swarmEnabled === false);
     expect(h.sent).toHaveLength(beforeCount);
   });
 });

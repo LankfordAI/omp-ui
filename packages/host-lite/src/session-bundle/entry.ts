@@ -181,6 +181,7 @@ const NON_BROADCAST_SETTINGS: readonly string[] = [
   "hibernateManualDefaultSeeded",
   "themeAgentAccessDefaultOnSeeded",
   "streamStallTenMinDefaultSeeded",
+  "swarmDefaultOnSeeded",
   "remoteEnabled",
   "remoteBind",
   "remotePort",
@@ -1095,28 +1096,37 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       );
     },
     [CH.startSwarm]: () => {
-      throw new Error("Experimental /swarm orchestration is only supported on the desktop host (ADR-0103).");
+      throw new Error("/swarm orchestration is only supported on the desktop host (ADR-0103).");
     },
     [CH.getSwarm]: () => null,
     [CH.listSwarmPosts]: () => ({ posts: [], hasMore: false, headSeq: 0 }),
     [CH.setSwarmMemberModel]: () => {
-      throw new Error("Experimental /swarm orchestration is only supported on the desktop host (ADR-0103).");
+      throw new Error("/swarm orchestration is only supported on the desktop host (ADR-0103).");
     },
     [CH.removeSwarmMember]: () => {
-      throw new Error("Experimental /swarm orchestration is only supported on the desktop host (ADR-0103).");
+      throw new Error("/swarm orchestration is only supported on the desktop host (ADR-0103).");
     },
     [CH.messageSwarmMember]: () => {
-      throw new Error("Experimental /swarm orchestration is only supported on the desktop host (ADR-0103).");
+      throw new Error("/swarm orchestration is only supported on the desktop host (ADR-0103).");
     },
     [CH.steerSwarm]: () => {
-      throw new Error("Experimental /swarm orchestration is only supported on the desktop host (ADR-0103).");
+      throw new Error("/swarm orchestration is only supported on the desktop host (ADR-0103).");
     },
     [CH.listSwarmActivity]: () => [],
     [CH.stopSwarm]: () => {
-      throw new Error("Experimental /swarm orchestration is only supported on the desktop host (ADR-0103).");
+      throw new Error("/swarm orchestration is only supported on the desktop host (ADR-0103).");
+    },
+    [CH.pauseSwarm]: () => {
+      throw new Error("/swarm orchestration is only supported on the desktop host (ADR-0103).");
+    },
+    [CH.abortSwarmMember]: () => {
+      throw new Error("/swarm orchestration is only supported on the desktop host (ADR-0103).");
+    },
+    [CH.unpauseSwarmMember]: () => {
+      throw new Error("/swarm orchestration is only supported on the desktop host (ADR-0103).");
     },
     [CH.resumeSwarm]: () => {
-      throw new Error("Experimental /swarm orchestration is only supported on the desktop host (ADR-0103).");
+      throw new Error("/swarm orchestration is only supported on the desktop host (ADR-0103).");
     },
     [CH.getBranchDiff]: (projectCwd: string, base?: string | null) => {
       registeredProjectOrWorktreePath(projectCwd);

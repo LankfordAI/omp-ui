@@ -5512,6 +5512,7 @@ describe("Composer /swarm command and @handle steering (ADR-0103)", () => {
               pausedCount: 0,
               retiredCount: 0,
               pendingApprovalTabIds: [],
+              unlandedWorktreeCount: 0,
               totalSpendUsd: 0,
               spendCapUsd: null,
               createdAtMs: 1_000,
@@ -5537,5 +5538,131 @@ describe("Composer /swarm command and @handle steering (ADR-0103)", () => {
     press(box, "Enter");
     expect(messageSwarmMember).toHaveBeenCalledWith(TAB, "m-parser", "handle edge case");
     expect(sendPrompt).not.toHaveBeenCalled();
+  });
+
+  it("does not intercept @handle steering when the swarm is closed and references Settings -> Swarm when disabled", async () => {
+    const messageSwarmMember = vi.fn(async () => true);
+    const sendPrompt = vi.fn(async () => true);
+    const appendNotice = vi.fn();
+    const base = { ...useStore.getState().state!, swarmEnabled: false };
+    const baseSession = base.projects[0]!.sessions[0]!;
+    useStore.setState({
+      state: {
+        ...base,
+        projects: [
+          {
+            ...base.projects[0]!,
+            sessions: [
+              {
+                ...baseSession,
+                tabId: TAB,
+                swarm: {
+                  swarmId: "sw-closed",
+                  role: "coordinator",
+                  handle: "coordinator",
+                  group: null,
+                  coordinatorTabId: TAB,
+                },
+              },
+            ],
+          },
+        ],
+      },
+      swarmsById: {
+        "sw-closed": {
+          detail: {
+            meta: {
+              schemaVersion: 1,
+              swarmId: "sw-closed",
+              title: "Done",
+              projectCwd: "/repo",
+              coordinatorTabId: TAB,
+              status: "closed",
+              revision: 3,
+              members: [
+                {
+                  memberId: "m-parser",
+                  handle: "parser",
+                  role: "worker",
+                  group: null,
+                  tabId: "tab-parser",
+                  sessionId: "s-2",
+                  workspace: "worktree",
+                  worktreeBranch: null,
+                  worktreePath: null,
+                  model: null,
+                  thinkingLevel: null,
+                  state: "retired",
+                  pauseReason: null,
+                  resetsAtMs: null,
+                  briefPostSeq: 2,
+                  lastReadSeq: 0,
+                  deliveredSeq: 0,
+                  lastPostSeq: 0,
+                  wakeCount: 0,
+                  lastActivityMs: 2_000,
+                  retiredAtMs: 2_000,
+                },
+              ],
+              deliveredWakeIds: [],
+              pauseReason: null,
+              postCount: 0,
+              totalWakes: 0,
+              lastQuiescencePostSeq: 0,
+              totalSpendUsd: 0,
+              spendCapUsd: null,
+              approvalMode: null,
+              createdAtMs: 1_000,
+              closedAtMs: 2_000,
+              closeReason: "completed",
+            },
+            summary: {
+              swarmId: "sw-closed",
+              title: "Done",
+              projectCwd: "/repo",
+              coordinatorTabId: TAB,
+              status: "closed",
+              revision: 3,
+              postCount: 0,
+              activeCount: 0,
+              waitingCount: 0,
+              pausedCount: 0,
+              retiredCount: 1,
+              pendingApprovalTabIds: [],
+              unlandedWorktreeCount: 0,
+              totalSpendUsd: 0,
+              spendCapUsd: null,
+              createdAtMs: 1_000,
+              closedAtMs: 2_000,
+            },
+          },
+          posts: [],
+          hasMore: false,
+          headSeq: 0,
+          activity: [],
+          activityLoadedSeq: 0,
+          loading: false,
+          error: null,
+          lastRevision: 3,
+        },
+      },
+      messageSwarmMember,
+      sendPrompt,
+      appendNotice,
+    });
+
+    renderComposer();
+    const box = typeDraft("@parser follow up note");
+    press(box, "Enter");
+    expect(messageSwarmMember).not.toHaveBeenCalled();
+    expect(sendPrompt).toHaveBeenCalled();
+
+    const box2 = typeDraft("/swarm restart");
+    press(box2, "Enter");
+    expect(appendNotice).toHaveBeenCalledWith(
+      TAB,
+      "/swarm orchestration is disabled. Enable it in Settings → Swarm.",
+      "error",
+    );
   });
 });

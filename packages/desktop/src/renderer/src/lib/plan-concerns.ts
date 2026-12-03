@@ -76,6 +76,8 @@ export interface PlanExecutionOptions {
    * coordinator role default cleanly.
    */
   swarmUseRoleModel?: boolean;
+  /** Optional spend cap in USD for the started swarm; null = uncapped. */
+  swarmSpendCapUsd?: number | null;
   /** Staged main model; applied to the receiving session when it differs. */
   model?: ModelInfo | null;
   /** Staged main thinking level; applied when it differs. */

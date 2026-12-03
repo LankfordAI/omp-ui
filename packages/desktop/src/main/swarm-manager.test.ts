@@ -670,6 +670,8 @@ describe("SwarmManager", () => {
     const workerA = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
     h.mgr.onSpendChanged(workerA.tabId, 1.4);
     expect(h.mgr.getDetailByTab("tab-coord")!.meta.totalSpendUsd).toBe(1.4);
+    // Flush debounced spend write on shutdown before hydrating reloaded manager
+    h.mgr.dispose();
 
     // Simulate restart: new SwarmManager hydrating from the same registryFile
     const reloaded = new SwarmManager({
@@ -1613,7 +1615,7 @@ describe("SwarmManager", () => {
 
     // Exited while blocked -> no longer live -> ends Waiting on you
     h.liveTabs.delete(worker.tabId);
-    h.mgr.onExit(worker.tabId);
+    h.mgr.onExit(worker.tabId, { exitCode: 0, intentional: true });
 
     const entries = h.mgr
       .listActivityByTab("tab-coord", summary.swarmId, 0, 500)
@@ -2322,8 +2324,8 @@ describe("SwarmManager", () => {
     expect(h.mgr.hasInFlightWork("tab-coord")).toBe(false);
     expect(h.broadcastSnapshots.length).toBeGreaterThan(broadcastsBefore);
 
-    // No swarm-wide pause fired for a member-level coordinator cap.
-    expect(h.mgr.getDetailByTab("tab-coord")!.meta.status).toBe("active");
+    // Coordinator per-member wake cap trips a swarm-wide pause so the user can Resume with extraWakes.
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.status).toBe("paused");
   });
 
   it("emits zero completion notifications when coordinatorClose races a closed swarm", async () => {
@@ -2953,29 +2955,30 @@ describe("SwarmManager", () => {
     expect(reloaded.getDetailByTab("tab-coord")!.meta.title).toBe(lockedTitle);
   });
 
-  it("start() seeds coordinator spendUsd and meta.totalSpendUsd from getSessionSpendCost and rolls back cleanly on failure", async () => {
+  it("start() records baselineSpendUsd for delta spend tracking and rolls back cleanly on failure", async () => {
     const h = createHarness({
       getSessionSpendCost: (id) => (id === "tab-coord" ? 1.23456 : null),
     });
-    await h.mgr.start("tab-coord", "Ship seeded spend");
+    await h.mgr.start("tab-coord", "Ship delta spend");
     const detail = h.mgr.getDetailByTab("tab-coord")!;
     const coord = detail.meta.members.find((m) => m.role === "coordinator")!;
-    expect(coord.spendUsd).toBe(1.2346);
-    expect(detail.meta.totalSpendUsd).toBe(1.2346);
-    expect(detail.summary.totalSpendUsd).toBe(1.2346);
+    expect(coord.baselineSpendUsd).toBe(1.2346);
+    expect(coord.spendUsd).toBe(0);
+    expect(detail.meta.totalSpendUsd).toBe(0);
+    expect(detail.summary.totalSpendUsd).toBe(0);
 
-    // Subsequent lower or equal onSpendChanged never regresses seeded spend; higher updates it.
+    // Spend below baseline stays 0; spend above baseline counts only the delta.
     h.mgr.onSpendChanged("tab-coord", 1.1);
-    expect(h.mgr.getDetailByTab("tab-coord")!.meta.totalSpendUsd).toBe(1.2346);
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.totalSpendUsd).toBe(0);
     h.mgr.onSpendChanged("tab-coord", 1.75);
-    expect(h.mgr.getDetailByTab("tab-coord")!.meta.totalSpendUsd).toBe(1.75);
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.totalSpendUsd).toBeCloseTo(0.5154, 4);
 
-    // Non-positive or non-finite values seed 0 and omit coordinator.spendUsd.
+    // Non-positive or non-finite values omit baselineSpendUsd and start at 0.
     const hZero = createHarness({ getSessionSpendCost: () => Number.NaN });
     await hZero.mgr.start("tab-coord", "NaN spend");
     const zeroDetail = hZero.mgr.getDetailByTab("tab-coord")!;
     expect(zeroDetail.meta.totalSpendUsd).toBe(0);
-    expect(zeroDetail.meta.members[0]!.spendUsd).toBeUndefined();
+    expect(zeroDetail.meta.members[0]!.baselineSpendUsd).toBeUndefined();
 
     // Rollback on host-tool failure clears swarm state and memberRuntime cleanly.
     const hFail = createHarness({
@@ -2987,5 +2990,188 @@ describe("SwarmManager", () => {
     );
     expect(hFail.mgr.getDetailByTab("tab-coord")).toBeNull();
     expect(hFail.sessions.get("tab-coord")?.swarm ?? null).toBeNull();
+  });
+
+  it("handles unexpected onExit, non-quota assistant error, and stall-abort by pausing and alerting coordinator", async () => {
+    const h = createHarness();
+    await h.mgr.start("tab-coord", "Error visibility test");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-err-1",
+      toolCallId: "t-err-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker-a", role: "worker", workspace: "shared", brief: "Work" },
+    });
+    const worker = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+    h.mgr.onFrame(worker.tabId, { type: "agent_start" });
+    h.mgr.onExit(worker.tabId, { exitCode: 137, intentional: false });
+    let updated = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+    expect(updated.state).toBe("paused");
+    expect(updated.pauseReason).toContain("code 137");
+
+    // Unpause via UI, then hit non-quota assistant error
+    await h.mgr.unpauseMemberFromUi("tab-coord", worker.memberId);
+    h.mgr.onFrame(worker.tabId, { type: "agent_start" });
+    h.mgr.onFrame(worker.tabId, {
+      type: "message_end",
+      message: { role: "assistant", stopReason: "error", errorMessage: "upstream 502 bad gateway" },
+    });
+    h.mgr.onFrame(worker.tabId, { type: "agent_end", isTerminal: true });
+    updated = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+    expect(updated.state).toBe("paused");
+    expect(updated.pauseReason).toContain("upstream 502 bad gateway");
+
+    // Unpause via UI, then hit stall-abort
+    await h.mgr.unpauseMemberFromUi("tab-coord", worker.memberId);
+    h.mgr.onFrame(worker.tabId, { type: "agent_start" });
+    h.mgr.onStallAbort(worker.tabId);
+    h.mgr.onFrame(worker.tabId, { type: "agent_end", isTerminal: true });
+    updated = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+    expect(updated.state).toBe("paused");
+    expect(updated.pauseReason).toBe("Stream stalled and aborted by watchdog");
+  });
+
+  it("supports pauseFromUi, abortMemberFromUi, unpauseMemberFromUi, preserveWorktree, and branch suffixing", async () => {
+    const h = createHarness();
+    await h.mgr.start("tab-coord", "Controls & branch suffix test");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-ctl-1",
+      toolCallId: "t-ctl-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker-a", role: "worker", workspace: "worktree", brief: "First" },
+    });
+    const w1 = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+    const firstBranch = w1.worktreeBranch!;
+    expect(firstBranch).toMatch(/^swarm\/.+-worker-a$/);
+
+    // pauseFromUi + resumeFromUi
+    const paused = await h.mgr.pauseFromUi("tab-coord");
+    expect(paused.status).toBe("paused");
+    const resumed = await h.mgr.resumeFromUi("tab-coord");
+    expect(resumed.status).toBe("active");
+
+    // abortMemberFromUi
+    await h.mgr.abortMemberFromUi("tab-coord", w1.memberId);
+    expect(h.aborted).toContain(w1.tabId);
+
+    // remove_member with preserveWorktree: true
+    const remRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-ctl-2",
+      toolCallId: "t-ctl-2",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "remove_member", handle: "worker-a", preserveWorktree: true },
+    });
+    expect(remRes.ok).toBe(true);
+    expect(remRes.ok && remRes.text).toContain("preserved its worktree");
+
+    // Re-adding same handle gets -2 branch suffix
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-ctl-3",
+      toolCallId: "t-ctl-3",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker-a", role: "worker", workspace: "worktree", brief: "Second" },
+    });
+    const w2 = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a" && m.state !== "retired")!;
+    expect(w2.worktreeBranch).toBe(`${firstBranch}-2`);
+  });
+
+  it("cold-restart pauses active swarm with in-flight members and resumeFromUi replays undelivered mentions", async () => {
+    vi.useFakeTimers();
+    const h = createHarness({ limits: { wakeDebounceMs: 20 } });
+    await h.mgr.start("tab-coord", "Cold restart test");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-cr-1",
+      toolCallId: "t-cr-1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker-a", role: "worker", workspace: "shared", brief: "Work" },
+    });
+    h.mgr.dispose();
+
+    // Simulate fresh boot with no live tabs
+    h.liveTabs.clear();
+    const reloaded = new SwarmManager({
+      registryFile: h.registryFile,
+      isEnabled: () => true,
+      getSessions: () => Array.from(h.sessions.values()),
+      getSession: (id) => h.sessions.get(id),
+      updateSession: () => {},
+      isLive: (id) => h.liveTabs.has(id),
+      isTurnRunning: () => false,
+      isTurnAwaitingAsyncWork: () => false,
+      awaitingHumanAnswer: () => false,
+      isViewed: () => false,
+      activeModeConflict: () => null,
+      setCoordinatorHostTools: async () => true,
+      sendRpc: () => {},
+      spawnWorker: async () => ({ tabId: "tab-unused" }),
+      resumeWorker: async () => {},
+      parkWorker: async () => true,
+      settleMember: async () => true,
+      abortMember: () => {},
+      setSessionModel: async () => {},
+      resolveModelChoice: async (model, thinkingLevel) => ({ ok: true, model, thinkingLevel }),
+      checkCheckoutDirty: async () => false,
+      getHeadRef: async () => ({ baseRef: "deadbeef", baseBranch: "main" }),
+      landedFinishWorktree: async () => ({ ok: true, destination: "main" }),
+      broadcast: () => {},
+      emitEvent: () => {},
+    });
+    managers.push(reloaded);
+    reloaded.loadFromDisk();
+    const detail = reloaded.getDetailByTab("tab-coord")!;
+    expect(detail.meta.status).toBe("paused");
+    expect(detail.meta.pauseReason).toContain("App restarted while swarm was active");
+  });
+
+  it("prevents agent set_model from bypassing a worker wake-limit pause while UI unpause grants extraWakes", async () => {
+    vi.useFakeTimers();
+    const h = createHarness({ limits: { maxWakesPerMember: 1, wakeDebounceMs: 20 } });
+    await h.mgr.start("tab-coord", "Wake cap fence test");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-wf-add",
+      toolCallId: "t-wf-add",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker-a", role: "worker", workspace: "shared", brief: "Work" },
+    });
+    const worker = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+    h.mgr.onFrame(worker.tabId, { type: "agent_end", isTerminal: true });
+
+    // Trigger 2 mentions so worker hits the 1-wake limit and pauses
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-wf-p1",
+      toolCallId: "t-wf-p1",
+      toolName: SWARM_POST_TOOL_NAME,
+      args: { to: ["worker-a"], body: "Wake 1" },
+    });
+    await vi.advanceTimersByTimeAsync(25);
+    h.mgr.onFrame(worker.tabId, { type: "agent_end", isTerminal: true });
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-wf-p2",
+      toolCallId: "t-wf-p2",
+      toolName: SWARM_POST_TOOL_NAME,
+      args: { to: ["worker-a"], body: "Wake 2" },
+    });
+    await vi.advanceTimersByTimeAsync(25);
+
+    let m = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((x) => x.memberId === worker.memberId)!;
+    expect(m.state).toBe("paused");
+    expect(m.pauseReason).toMatch(/wake limit/i);
+
+    // Coordinator agent set_model must NOT clear the wake-limit pause or grant extraWakes
+    const swapRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c-wf-swap",
+      toolCallId: "t-wf-swap",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "set_model", handle: "worker-a", model: "anthropic/claude-sonnet-4" },
+    });
+    expect(swapRes.ok).toBe(true);
+    m = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((x) => x.memberId === worker.memberId)!;
+    expect(m.model).toBe("anthropic/claude-sonnet-4");
+    expect(m.state).toBe("paused");
+    expect(m.extraWakes).toBeUndefined();
+
+    // Explicit UI unpause clears the pause and grants +20 extraWakes headroom
+    const unpaused = await h.mgr.unpauseMemberFromUi("tab-coord", worker.memberId);
+    expect(unpaused.state).toBe("waiting");
+    expect(unpaused.extraWakes).toBe(20);
   });
 });

@@ -26,3 +26,10 @@ Multi-part engineering tasks benefit from a coordinator session delegating non-o
 - Forking a coordinator or worker always produces `swarm: null`, preventing forked sessions from posting to or controlling an active swarm.
 - Deleting or archiving a coordinator closes the swarm, fences wakes, settles live worker processes, and preserves any unlanded worker worktrees for explicit user finish.
 - Generalizing `ArtifactHostTools` into `HostToolController` eliminates mid-session `set_host_tools` clobber races for both artifacts and swarm upgrades.
+
+## Graduation addendum
+
+- **Default-on graduation:** Swarm graduated from Settings → Experimental to Settings → Swarm (`swarmEnabled` default on for new registries, with one-time `swarmDefaultOnSeeded` migration for pre-graduation registries that preserves later user opt-outs). `host-lite` remains pinned `swarmEnabled = false`.
+- **Loop-safe remote relay:** Remote swarm updates moved from `swarm:event` in `REMOTE_TAB_EVENTS` to the dedicated loop-safe `remote-swarm:event` channel with reconnect resync.
+- **Coordinator-delete worktree promotion:** Deleting a coordinator now reclaims clean/empty worker worktrees and promotes any unlanded or dirty worker worktrees (`swarmWorkerTabIds`) into top-level Settled sessions.
+- **Delta spend accounting & manual controls:** Added `baselineSpendUsd` delta spend-cap accounting on existing tabs, optional global `swarmDefaultSpendCapUsd`, and manual Pause, Abort, and Unpause controls.

@@ -14,6 +14,7 @@ import type { SwarmWakeCard, SwarmWakeKind } from "./swarm";
 export const FLEET_WAKE_CUSTOM_TYPE = "omp-ui:fleet-wake";
 export const SWARM_WAKE_CUSTOM_TYPE = "omp-ui:swarm-wake";
 export const FLEET_WAKE_COMMAND = "omp-ui-fleet-wake";
+export const FLEET_WAKE_COMMAND_PREFIX = `/${FLEET_WAKE_COMMAND}`;
 /** Inclusive UTF-16 ceiling on one wake message's text (bridge and main agree). */
 export const FLEET_WAKE_TEXT_MAX = 16_000;
 /** Question notices per dispatch; the result is never capped. */

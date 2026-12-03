@@ -73,6 +73,8 @@ export interface ViewSlice {
     where: "here" | "fleet";
     /** Workspace capsule value at open. */
     workspace: "checkout" | "worktree";
+    /** Pre-enable "Run as swarm" when eligible. */
+    swarm?: boolean;
   } | null;
   /** The project quick-open overlay (T3-style new-thread picker); null = closed. */
   projectQuickOpen: {
@@ -149,6 +151,7 @@ export interface ViewSlice {
     instanceId?: string | null;
     where?: "here" | "fleet";
     workspace?: "checkout" | "worktree";
+    swarm?: boolean;
   }): void;
   closeNewSessionDialog(): void;
   openProjectQuickOpen(seed?: { query?: string }): void;
@@ -611,6 +614,7 @@ export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, g
         instanceId: seed?.instanceId ?? null,
         where: seed?.where ?? "here",
         workspace: seed?.workspace ?? "worktree",
+        swarm: seed?.swarm === true,
       },
     });
   },

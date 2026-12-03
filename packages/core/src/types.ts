@@ -1003,6 +1003,7 @@ type BackendBroadcastSettings = Omit<
   | "themeAgentAccessDefaultOnSeeded"
   | "artifactLibraryDefaultOnSeeded"
   | "streamStallTenMinDefaultSeeded"
+  | "swarmDefaultOnSeeded"
   | "remoteEnabled"
   | "remoteBind"
   | "remotePort"

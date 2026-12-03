@@ -17,6 +17,7 @@ import { CouncilFooter, CouncilPage } from "./settings/CouncilPage";
 import { ExperimentalFooter, ExperimentalPage } from "./settings/ExperimentalPage";
 import { RoutinesFooter, RoutinesPage } from "./settings/RoutinesPage";
 import { ArtifactsFooter, ArtifactsPage } from "./settings/ArtifactsPage";
+import { SwarmFooter, SwarmPage } from "./settings/SwarmPage";
 import { GeneralFooter, GeneralPage } from "./settings/GeneralPage";
 import { KeyboardPage } from "./settings/KeyboardPage";
 import { MemoryFooter, MemoryPage } from "./settings/MemoryPage";
@@ -137,6 +138,12 @@ const PAGES: ReadonlyArray<{
     label: "Artifacts",
     render: () => <ArtifactsPage />,
     footer: ArtifactsFooter,
+  },
+  {
+    id: "swarm",
+    label: "Swarm",
+    render: () => <SwarmPage />,
+    footer: SwarmFooter,
   },
   {
     id: "experimental",

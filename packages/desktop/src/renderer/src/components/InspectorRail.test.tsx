@@ -2357,3 +2357,41 @@ describe("Session pane block reorder (#1424)", () => {
     expect(blockIds()).toEqual(["stats", "model", "session", "queue", "notes", "voice"]);
   });
 });
+
+describe("inspectorBadges swarm actionable count", () => {
+  it("counts only pending approvals and paused status and includes badges.swarm in inspectorBadgeTotal", async () => {
+    const { inspectorBadges, inspectorBadgeTotal } = await import("./InspectorRail");
+    const baseSummary = {
+      swarmId: "sw-1",
+      title: "T",
+      projectCwd: "/repo",
+      coordinatorTabId: TAB,
+      status: "active" as const,
+      revision: 1,
+      postCount: 0,
+      activeCount: 2,
+      waitingCount: 0,
+      pausedCount: 0,
+      retiredCount: 0,
+      pendingApprovalTabIds: [] as string[],
+      unlandedWorktreeCount: 0,
+      totalSpendUsd: 0,
+      spendCapUsd: null,
+      createdAtMs: 1_000,
+      closedAtMs: null,
+    };
+    // Healthy active swarm -> 0
+    expect(inspectorBadges(undefined, undefined, baseSummary).swarm).toBe(0);
+    expect(inspectorBadgeTotal(undefined, undefined, baseSummary)).toBe(0);
+
+    // Paused swarm with 2 pending approvals -> 3
+    const pausedSummary = { ...baseSummary, status: "paused" as const, pendingApprovalTabIds: ["t1", "t2"] };
+    expect(inspectorBadges(undefined, undefined, pausedSummary).swarm).toBe(3);
+    expect(inspectorBadgeTotal(undefined, undefined, pausedSummary)).toBe(3);
+
+    // Closed swarm -> 0 even if stale pendingApprovalTabIds existed
+    const closedSummary = { ...baseSummary, status: "closed" as const, pendingApprovalTabIds: ["t1"] };
+    expect(inspectorBadges(undefined, undefined, closedSummary).swarm).toBe(0);
+    expect(inspectorBadgeTotal(undefined, undefined, closedSummary)).toBe(0);
+  });
+});

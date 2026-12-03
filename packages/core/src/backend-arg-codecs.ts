@@ -1457,3 +1457,9 @@ export const swarmRoleModelsCodec: ArgCodec<SwarmRoleModels> = {
     return out;
   },
 };
+
+/** Positive finite USD spend cap for `/swarm` defaults (> 0 and <= 1000). */
+export const swarmDefaultSpendCapUsdCodec: ArgCodec<number> = codec(
+  "a finite USD amount > 0 and <= 1000",
+  (value): value is number => typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 1000,
+);

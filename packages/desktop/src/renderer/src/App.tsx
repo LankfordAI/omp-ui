@@ -17,6 +17,7 @@ import { BulkDeleteSessionsDialog, DeleteSessionDialog } from "./components/Dele
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { GettingStarted } from "./components/GettingStarted";
 import { inspectorBadgeTotal } from "./components/InspectorRail";
+import { findSwarmSummary } from "./lib/sidebar-sessions";
 import { SessionTreeViewer } from "./components/SessionTreeViewer";
 import { NewExperimentDialog } from "./components/NewExperimentDialog";
 import { NewSessionDialog } from "./components/NewSessionDialog";
@@ -385,7 +386,9 @@ export default function App() {
   const inspectorCount = useStore((s) => {
     const id = s.activeTabId;
     if (id === null || s.tabs.find((tab) => tab.tabId === id)?.mode !== "rpc-ui") return 0;
-    return inspectorBadgeTotal(s.rpc[id], findRecord(s.state, id));
+    const rec = findRecord(s.state, id);
+    const summary = rec?.swarm ? findSwarmSummary(s.state, rec.swarm.swarmId) : null;
+    return inspectorBadgeTotal(s.rpc[id], rec, summary);
   });
   const showCompactSurface = useStore((s) => s.showCompactSurface);
   const closeCompactSurface = useStore((s) => s.closeCompactSurface);

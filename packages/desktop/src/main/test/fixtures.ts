@@ -34,11 +34,13 @@ interface RegistrySettings {
   routinesEnabled: boolean;
   swarmEnabled: boolean;
   swarmModels: SwarmRoleModels;
+  swarmDefaultSpendCapUsd: number | null;
   routineWarnCostUsd: number;
   routineMaxCostUsd: number;
   councilEnabled: boolean;
   experimentsFlagSplitSeeded: boolean;
   councilDefaultOnSeeded: boolean;
+  swarmDefaultOnSeeded: boolean;
   themeAgentAccessDefaultOnSeeded: boolean;
   streamStallTenMinDefaultSeeded: boolean;
   autoSettleMergedPullRequests: boolean;
@@ -176,8 +178,9 @@ export function seedRegistry(file: string, patch: RegistrySeedPatch = {}): void 
     experimentsEnabled: false,
     autoresearchEnabled: false,
     routinesEnabled: false,
-    swarmEnabled: false,
+    swarmEnabled: true,
     swarmModels: { coordinator: null, worker: null, verifier: null },
+    swarmDefaultSpendCapUsd: null,
     routineWarnCostUsd: 2,
     routineMaxCostUsd: 5,
     councilEnabled: false,
@@ -187,6 +190,7 @@ export function seedRegistry(file: string, patch: RegistrySeedPatch = {}): void 
     // Default true so seeds exercise post-graduation registries; councilEnabled
     // above now models an explicit opt-out rather than the legacy off default.
     councilDefaultOnSeeded: true,
+    swarmDefaultOnSeeded: true,
     // Default true so seeds exercise post-flip registries (#1177); themeAgentAccess
     // below models an explicit opt-out rather than the legacy off default.
     themeAgentAccessDefaultOnSeeded: true,

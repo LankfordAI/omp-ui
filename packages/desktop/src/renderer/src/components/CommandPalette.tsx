@@ -301,6 +301,23 @@ export function CommandPalette() {
       desc: "Start a session here or on the fleet, with an optional first prompt",
       run: () => openNewSessionDialog({ projectCwd: tab?.projectCwd ?? null, instanceId: tab?.instanceId ?? null }),
     });
+    const anySwarmEnabled =
+      state?.swarmEnabled === true ||
+      (state?.remoteInstances ?? []).some((i) => i.status === "joined" && i.swarmEnabled === true);
+    if (anySwarmEnabled) {
+      out.push({
+        id: "app:newSwarm",
+        group: "App",
+        name: "New swarm…",
+        desc: "Start a new session as a swarm coordinator",
+        run: () =>
+          openNewSessionDialog({
+            projectCwd: tab?.projectCwd ?? null,
+            instanceId: tab?.instanceId ?? null,
+            swarm: true,
+          }),
+      });
+    }
     // Undo settle (issue #980): the palette twin of the toast's Undo button.
     if (settleUndoCount > 0) {
       out.push({

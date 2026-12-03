@@ -1112,6 +1112,11 @@ function swarmCoordinatorTool(): RpcHostToolDefinition {
           type: "string",
           description: "Optional local branch the member's worktree commits already landed on (remove_member).",
         },
+        preserveWorktree: {
+          type: "boolean",
+          description:
+            "For remove_member: when true, retire the member while preserving its worktree on disk for manual finish.",
+        },
         summary: {
           type: "string",
           description: "Final summary posted when closing the swarm (close).",

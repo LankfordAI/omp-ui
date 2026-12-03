@@ -331,6 +331,10 @@ const VALID_ARGS = {
   setRemoteEnabled: [true],
   setRemotePassword: ["password"],
   setRemotePort: [8080],
+  setSwarmDefaultSpendCapUsd: [12.5],
+  pauseSwarm: ["tab-1"],
+  abortSwarmMember: ["tab-1", "member-1"],
+  unpauseSwarmMember: ["tab-1", "member-1"],
   getWebhooksState: [],
   setWebhooksEnabled: [true],
   createWebhook: [

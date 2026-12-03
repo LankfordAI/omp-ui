@@ -34,7 +34,8 @@ import {
   latestActivityByMember,
 } from "../../lib/swarm-stage";
 import { useStore } from "../../store";
-import { Button, Empty } from "../ui";
+import { Button, Empty, IconButton, IconClose } from "../ui";
+import { SwarmPostCard } from "./SwarmPostCard";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const DEFAULT_CANVAS_SIZE = { width: 640, height: 440 };
@@ -225,17 +226,26 @@ export function SwarmStageConstellation({
     return () => ro.disconnect();
   }, []);
 
-  // Escape clears locked channel only (never closes SwarmMemberDrawer).
+  const selectedPost = useMemo(
+    () => (selectedPostSeq !== null ? (posts.find((p) => p.seq === selectedPostSeq) ?? null) : null),
+    [posts, selectedPostSeq],
+  );
+
+  // Escape clears selected post or locked channel (never closes SwarmMemberDrawer, which handles Escape first).
   useEffect(() => {
-    if (lockedEdgeKey === null) return;
+    if (lockedEdgeKey === null && selectedPostSeq === null) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setLockedEdgeKey(null);
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        if (selectedPostSeq !== null) {
+          setSelectedPostSeq(null);
+        } else if (lockedEdgeKey !== null) {
+          setLockedEdgeKey(null);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [lockedEdgeKey, setLockedEdgeKey]);
+  }, [lockedEdgeKey, setLockedEdgeKey, selectedPostSeq]);
 
   const nodes = useMemo(
     () => constellationNodes(meta.members, posts, pendingApprovalTabIds),
@@ -1573,6 +1583,25 @@ export function SwarmStageConstellation({
               )}
             </div>
           </div>
+          {selectedPost !== null && (
+            <div
+              data-constellation-post-inspector
+              className="flex max-h-[52%] shrink-0 flex-col gap-1.5 overflow-y-auto border-t border-line bg-surface p-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-faint">
+                  {`Post #${selectedPost.seq}`}
+                </span>
+                <IconButton
+                  label="Close post inspector"
+                  onClick={() => setSelectedPostSeq(null)}
+                >
+                  <IconClose className="size-3.5" />
+                </IconButton>
+              </div>
+              <SwarmPostCard post={selectedPost} expanded collapsible={false} />
+            </div>
+          )}
         </aside>
       </div>
     </div>

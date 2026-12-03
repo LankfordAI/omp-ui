@@ -793,3 +793,48 @@ describe("NewSessionDialog start in background (issue #982)", () => {
     expect(useStore.getState().newSessionDialog).not.toBeNull();
   });
 });
+
+describe("NewSessionDialog Run as swarm launch", () => {
+  it("launches session with prompt: undefined and immediately calls startSwarm with spendCapUsd and approvalMode", async () => {
+    const startSwarm = vi.fn(async () => null);
+    useStore.setState({
+      state: backendState({
+        ...useStore.getState().state!,
+        swarmEnabled: true,
+        swarmDefaultSpendCapUsd: 12,
+      }),
+      newSessionDialog: {
+        projectCwd: null,
+        instanceId: null,
+        where: "here",
+        workspace: "checkout",
+        swarm: true,
+      },
+      startSwarm,
+    });
+    await render();
+    const capInput = document.body.querySelector<HTMLInputElement>("#newsession-swarm-spend-cap")!;
+    expect(capInput).not.toBeNull();
+    expect(capInput.value).toBe("12");
+
+    const approvalSelect = document.body.querySelector<HTMLSelectElement>("#newsession-swarm-approval")!;
+    await act(async () => {
+      approvalSelect.value = "write";
+      approvalSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    const promptEl = document.body.querySelector<HTMLTextAreaElement>("#newsession-prompt")!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      setter.call(promptEl, "Refactor the auth layer");
+      promptEl.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await click(button("Start session"));
+    expect(backendMock.spawnSession).toHaveBeenCalledTimes(1);
+    expect(startSwarm).toHaveBeenCalledWith("launch-1", "Refactor the auth layer", {
+      spendCapUsd: 12,
+      approvalMode: "write",
+    });
+  });
+});

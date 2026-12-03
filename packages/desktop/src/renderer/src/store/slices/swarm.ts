@@ -49,6 +49,9 @@ export interface SwarmSlice {
   ): Promise<SwarmMember | null>;
   messageSwarmMember(tabId: string, memberId: string, text: string): Promise<boolean>;
   steerSwarm(tabId: string, to: string, text: string): Promise<boolean>;
+  pauseSwarm(tabId: string): Promise<void>;
+  abortSwarmMember(tabId: string, memberId: string): Promise<void>;
+  unpauseSwarmMember(tabId: string, memberId: string): Promise<void>;
   stopSwarm(tabId: string): Promise<SwarmSummary | null>;
   resumeSwarm(tabId: string, opts?: SwarmResumeOptions): Promise<SwarmSummary | null>;
 }
@@ -171,7 +174,23 @@ export const createSwarmSlice = (
   async loadSwarm(tabId) {
     try {
       const detail = await backend.getSwarm(tabId);
-      if (!detail) return;
+      if (!detail) {
+        const record = findRecord(get().state, tabId);
+        const swarmId = record?.swarm?.swarmId;
+        if (swarmId) {
+          set((s) => ({
+            swarmsById: {
+              ...s.swarmsById,
+              [swarmId]: {
+                ...(s.swarmsById[swarmId] ?? EMPTY_CACHE),
+                loading: false,
+                error: "Swarm details are unavailable.",
+              },
+            },
+          }));
+        }
+        return;
+      }
       const swarmId = detail.meta.swarmId;
       set((s) => {
         const prev = s.swarmsById[swarmId] ?? EMPTY_CACHE;
@@ -218,9 +237,7 @@ export const createSwarmSlice = (
       await get().loadSwarmActivity(tabId, swarmId);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const record = get().state?.projects
-        .flatMap((g) => g.sessions)
-        .find((s) => s.tabId === tabId);
+      const record = findRecord(get().state, tabId);
       const swarmId = record?.swarm?.swarmId;
       if (swarmId) {
         set((s) => ({
@@ -506,6 +523,33 @@ export const createSwarmSlice = (
     } catch (err) {
       get().reportError(err);
       return false;
+    }
+  },
+
+  async pauseSwarm(tabId) {
+    try {
+      await backend.pauseSwarm(tabId);
+      void get().loadSwarm(tabId);
+    } catch (err) {
+      get().reportError(err);
+    }
+  },
+
+  async abortSwarmMember(tabId, memberId) {
+    try {
+      await backend.abortSwarmMember(tabId, memberId);
+      void get().loadSwarm(tabId);
+    } catch (err) {
+      get().reportError(err);
+    }
+  },
+
+  async unpauseSwarmMember(tabId, memberId) {
+    try {
+      await backend.unpauseSwarmMember(tabId, memberId);
+      void get().loadSwarm(tabId);
+    } catch (err) {
+      get().reportError(err);
     }
   },
 

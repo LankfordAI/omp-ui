@@ -114,6 +114,8 @@ export interface SwarmMember {
   lastActivityMs: number;
   retiredAtMs: number | null;
   spendUsd?: number;
+  extraWakes?: number;
+  baselineSpendUsd?: number;
 }
 
 export interface SwarmPost {
@@ -175,6 +177,7 @@ export interface SwarmSummary {
   waitingCount: number;
   pausedCount: number;
   retiredCount: number;
+  unlandedWorktreeCount: number;
   pendingApprovalTabIds: string[];
   totalSpendUsd: number;
   spendCapUsd: number | null;
@@ -553,10 +556,12 @@ export function validateSwarmPostBody(raw: unknown): { ok: true; body: string } 
 export function checkSwarmPostCaps(
   meta: SwarmMeta,
   body: string,
+  limits?: { maxPostsPerSwarm?: number },
 ): { ok: true } | { ok: false; reason: string; swarmWide?: boolean } {
   const valid = validateSwarmPostBody(body);
   if (!valid.ok) return valid;
-  const maxPosts = SWARM_LIMITS.maxPostsPerSwarm + (meta.extraPostHeadroom ?? 0);
+  const maxPosts =
+    (limits?.maxPostsPerSwarm ?? SWARM_LIMITS.maxPostsPerSwarm) + (meta.extraPostHeadroom ?? 0);
   if (meta.postCount >= maxPosts) {
     return {
       ok: false,
@@ -574,7 +579,7 @@ export function checkSwarmWakeCaps(
 ): { ok: true } | { ok: false; reason: string; swarmWide?: boolean } {
   const maxSwarm =
     (limits?.maxWakesPerSwarm ?? SWARM_LIMITS.maxWakesPerSwarm) + (meta.extraWakeHeadroom ?? 0);
-  const maxMember = limits?.maxWakesPerMember ?? SWARM_LIMITS.maxWakesPerMember;
+  const maxMember = (limits?.maxWakesPerMember ?? SWARM_LIMITS.maxWakesPerMember) + (member.extraWakes ?? 0);
   if (meta.totalWakes >= maxSwarm) {
     return {
       ok: false,
@@ -636,6 +641,7 @@ export function formatSafeSwarmTitle(title: string): string {
 export function deriveSwarmSummary(
   meta: SwarmMeta,
   pendingApprovalTabIds: readonly string[] = [],
+  unlandedWorktreeCount = 0,
 ): SwarmSummary {
   let activeCount = 0;
   let waitingCount = 0;
@@ -659,6 +665,7 @@ export function deriveSwarmSummary(
     waitingCount,
     pausedCount,
     retiredCount,
+    unlandedWorktreeCount,
     pendingApprovalTabIds: [...pendingApprovalTabIds],
     totalSpendUsd: meta.totalSpendUsd,
     spendCapUsd: meta.spendCapUsd,
@@ -755,6 +762,18 @@ export function parseSwarmMember(raw: unknown): SwarmMember | null {
   if (raw.spendUsd !== undefined && (typeof raw.spendUsd !== "number" || !Number.isFinite(raw.spendUsd) || raw.spendUsd < 0)) {
     return null;
   }
+  if (
+    raw.extraWakes !== undefined &&
+    (typeof raw.extraWakes !== "number" || !Number.isInteger(raw.extraWakes) || raw.extraWakes <= 0)
+  ) {
+    return null;
+  }
+  if (
+    raw.baselineSpendUsd !== undefined &&
+    (typeof raw.baselineSpendUsd !== "number" || !Number.isFinite(raw.baselineSpendUsd) || raw.baselineSpendUsd < 0)
+  ) {
+    return null;
+  }
 
   return {
     memberId: raw.memberId,
@@ -779,6 +798,8 @@ export function parseSwarmMember(raw: unknown): SwarmMember | null {
     lastActivityMs: raw.lastActivityMs,
     retiredAtMs: raw.retiredAtMs,
     ...(raw.spendUsd !== undefined ? { spendUsd: raw.spendUsd } : {}),
+    ...(raw.extraWakes !== undefined ? { extraWakes: raw.extraWakes } : {}),
+    ...(raw.baselineSpendUsd !== undefined ? { baselineSpendUsd: raw.baselineSpendUsd } : {}),
   };
 }
 
@@ -985,7 +1006,7 @@ export function formatSwarmRosterSummary(meta: SwarmMeta): string {
         : ` ${m.workspace}`;
     const modelPart = m.model ? ` model:${m.model}${m.thinkingLevel ? `:${m.thinkingLevel}` : ""}` : "";
     const pausePart = m.pauseReason ? ` pause:${m.pauseReason}` : "";
-    return `- @${m.handle} [${m.role}${groupPart}] state=${m.state}${wsPart}${modelPart} lastRead=#${m.lastReadSeq} wakes=${m.wakeCount}/${SWARM_LIMITS.maxWakesPerMember}${pausePart}`;
+    return `- @${m.handle} [${m.role}${groupPart}] state=${m.state}${wsPart}${modelPart} lastRead=#${m.lastReadSeq} wakes=${m.wakeCount}/${SWARM_LIMITS.maxWakesPerMember + (m.extraWakes ?? 0)}${pausePart}`;
   });
   const spendPart =
     meta.spendCapUsd !== null

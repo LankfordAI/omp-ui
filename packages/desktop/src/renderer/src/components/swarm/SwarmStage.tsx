@@ -7,6 +7,7 @@ import { SwarmStageBoard } from "./SwarmStageBoard";
 import { SwarmStageConstellation } from "./SwarmStageConstellation";
 import { SwarmStageLanes } from "./SwarmStageLanes";
 import { SwarmSteerBar } from "./SwarmSteerBar";
+import { SwarmUnlandedWorktreesBanner } from "./SwarmUnlandedWorktreesBanner";
 import { useSwarmStage } from "./useSwarmStage";
 
 export function SwarmStage({
@@ -25,6 +26,7 @@ export function SwarmStage({
   const steerInputRef = useRef<HTMLInputElement | null>(null);
 
   const openSession = useStore((s) => s.openSession);
+  const loadSwarm = useStore((s) => s.loadSwarm);
   const loadMoreSwarmPosts = useStore((s) => s.loadMoreSwarmPosts);
   const fillSwarmPosts = useStore((s) => s.fillSwarmPosts);
 
@@ -33,6 +35,16 @@ export function SwarmStage({
   }, [tabId, swarmId, fillSwarmPosts]);
 
   if (!cache?.detail || !detail || !summary || !swarmId) {
+    if (!detail && cache?.error) {
+      return (
+        <div className="@container relative flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-4">
+          <Empty title="Could not load swarm" hint={cache.error} />
+          <Button size="xs" onClick={() => void loadSwarm(tabId)}>
+            Retry
+          </Button>
+        </div>
+      );
+    }
     return (
       <div className="@container relative flex min-h-0 flex-1 flex-col items-center justify-center p-4">
         <Empty title="Loading swarm" />
@@ -79,6 +91,11 @@ export function SwarmStage({
           </Panel>
         </div>
       )}
+      <SwarmUnlandedWorktreesBanner
+        members={members}
+        swarmStatus={summary.status}
+        className="shrink-0 px-3 pt-2"
+      />
 
       <div className="flex min-h-0 flex-1 flex-col">
         {view === "board" ? (

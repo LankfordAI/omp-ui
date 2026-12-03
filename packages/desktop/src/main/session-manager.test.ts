@@ -12127,3 +12127,239 @@ describe("swarm worker spawn & resume hardening (#1499, #1500)", { timeout: 30_0
     ).toBe(false);
   });
 });
+
+describe("swarm graduation session-manager hardening (M6.1)", { timeout: 30_000 }, () => {
+  it("rpcSend requeues /omp-ui-fleet-wake during hibernate park without clearing manual snooze", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    const project = await gitProject(base);
+    registry.addProject(project);
+    const { tabId } = await manager.spawn({
+      origin: "new",
+      mode: "rpc-ui",
+      projectCwd: project,
+      worktree: null,
+      advisor: false,
+      cols: 120,
+      rows: 36,
+    });
+    const firstRpc = rpcInstances.at(-1)!;
+    registry.updateSession(tabId, {
+      snoozed: true,
+      swarm: {
+        swarmId: "sw-wake",
+        role: "worker",
+        handle: "worker-a",
+        group: null,
+        coordinatorTabId: TAB,
+      },
+    });
+    // 1. Live swarm wake must NOT clear manual snooze (unlike a user turn command)
+    const liveWakeCmd: Core.RpcFrame = {
+      id: "omp-ui-swarm-wake-live",
+      type: "prompt",
+      message: `${Core.FLEET_WAKE_COMMAND_PREFIX} live wake`,
+    };
+    manager.rpcSend(tabId, liveWakeCmd);
+    expect(registry.sessions.find((s) => s.tabId === tabId)?.snoozed).toBe(true);
+
+    // 2. Hold park in-flight with rpc.dead = true until we release kill
+    let isDead = false;
+    Object.defineProperty(firstRpc, "dead", { get: () => isDead, configurable: true });
+    const { promise: killGate, resolve: releaseKill } = Promise.withResolvers<void>();
+    firstRpc.kill.mockImplementation(() => {
+      isDead = true;
+      void killGate.then(() => firstRpc.exit(0));
+    });
+
+    const parkPromise = manager.parkForSwarm(tabId);
+    await vi.waitFor(() => expect(firstRpc.dead).toBe(true));
+
+    const wakeCmd: Core.RpcFrame = {
+      id: "omp-ui-swarm-wake-test",
+      type: "prompt",
+      message: `${Core.FLEET_WAKE_COMMAND_PREFIX} wake payload`,
+    };
+    manager.rpcSend(tabId, wakeCmd);
+    releaseKill();
+    await parkPromise;
+
+    // Replacement process must have been spawned with the requeued wake command
+    await vi.waitFor(() => expect(rpcInstances.length).toBeGreaterThanOrEqual(2));
+    const resumedInitial = RpcClientMock.mock.calls.at(-1)?.[0].initialCommands as Core.RpcFrame[];
+    expect(resumedInitial.some((c) => c.id === "omp-ui-swarm-wake-test")).toBe(true);
+  });
+
+  it("resumeForSwarm splices only added commands on spawn failure and drains remaining commands when already live", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    const project = await gitProject(base);
+    registry.addProject(project);
+    const { tabId } = await manager.spawn({
+      origin: "new",
+      mode: "rpc-ui",
+      projectCwd: project,
+      worktree: null,
+      advisor: false,
+      cols: 120,
+      rows: 36,
+    });
+    const liveRpc = rpcInstances.at(-1)!;
+    liveRpc.send.mockClear();
+
+    // Already live: resumeForSwarm early-returns from spawnInner and drains commands via rpcSend
+    const liveCmd: Core.RpcFrame = { id: "wake-live-1", type: "prompt", message: "hello live" };
+    await manager.resumeForSwarm(tabId, [liveCmd]);
+    expect(liveRpc.send).toHaveBeenCalledWith(liveCmd);
+
+    // Park so next resume actually spawns, then force spawn failure
+    liveRpc.kill.mockImplementation(() => liveRpc.exit(0));
+    await manager.settleSession(tabId, { reclaimWorktree: false });
+
+    const failCmd: Core.RpcFrame = { id: "wake-fail-1", type: "prompt", message: "fail wake" };
+    const spawnSpy = vi.spyOn(manager, "spawn").mockRejectedValueOnce(new Error("spawn boom"));
+    await expect(manager.resumeForSwarm(tabId, [failCmd])).rejects.toThrow("spawn boom");
+    spawnSpy.mockRestore();
+
+    // Subsequent successful resume must NOT contain the spliced-out failCmd
+    const okCmd: Core.RpcFrame = { id: "wake-ok-1", type: "prompt", message: "ok wake" };
+    await manager.resumeForSwarm(tabId, [okCmd]);
+    const initial = RpcClientMock.mock.calls.at(-1)?.[0].initialCommands as Core.RpcFrame[];
+    expect(initial.some((c) => c.id === "wake-fail-1")).toBe(false);
+    expect(initial.some((c) => c.id === "wake-ok-1")).toBe(true);
+  });
+
+  it("settleSession and switchMode('pty') refuse active swarm members unless allowActiveSwarm is true", async () => {
+    const swarmStub = {
+      isActiveMember: (id: string) =>
+        id === "tab-worker-fence" ? { role: "worker" as const, handle: "worker-a" } : null,
+      preventsModeTransition: (id: string) => id === "tab-worker-fence",
+      onFrame: () => {},
+      onExit: () => {},
+      dispose: () => {},
+    };
+    const { manager, registry } = setup({
+      mode: "rpc-ui",
+      swarm: swarmStub as never,
+    });
+    const project = await gitProject(base);
+    registry.addProject(project);
+    registry.addSession(
+      ownedSessionRecord({
+        tabId: "tab-worker-fence",
+        projectCwd: project,
+        lineageDir: "lin-fence",
+        mode: "rpc-ui",
+        worktree: null,
+      }),
+    );
+
+    await expect(manager.settleSession("tab-worker-fence")).rejects.toThrow(
+      /Retire @worker-a or stop the swarm/i,
+    );
+    await expect(manager.switchMode("tab-worker-fence", "pty")).rejects.toThrow(
+      /Swarm members run in native mode only/i,
+    );
+    // allowActiveSwarm: true bypasses the fence
+    await expect(
+      manager.settleSession("tab-worker-fence", { reclaimWorktree: false, allowActiveSwarm: true }),
+    ).resolves.toBe(true);
+  });
+
+  it("deleteSessionPreview includes swarmWorkerTabIds and deleteSession reclaims empty workers while promoting dirty ones", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    const project = await gitProject(base);
+    registry.addProject(project);
+
+    const { tabId: coordTabId } = await manager.spawn({
+      origin: "new",
+      mode: "rpc-ui",
+      projectCwd: project,
+      worktree: null,
+      advisor: false,
+      cols: 120,
+      rows: 36,
+    });
+    registry.updateSession(coordTabId, {
+      cachedTitle: "My Swarm",
+      swarm: {
+        swarmId: "sw-del",
+        role: "coordinator",
+        handle: "coordinator",
+        group: null,
+        coordinatorTabId: coordTabId,
+      },
+    });
+
+    // Spawn two workers in worktrees: one stays empty/clean, one gets a dirty file
+    const { tabId: cleanWorkerId } = await manager.spawnSwarmWorker({
+      request: {
+        origin: "new",
+        mode: "rpc-ui",
+        projectCwd: project,
+        advisor: false,
+        cols: 120,
+        rows: 36,
+        worktree: { mint: { branch: "swarm/del-clean", baseRef: "main", baseBranch: null } },
+        swarm: {
+          swarmId: "sw-del",
+          memberId: "m-clean",
+          role: "worker",
+          handle: "clean-w",
+          group: null,
+          coordinatorTabId: coordTabId,
+          initialBrief: "Clean work",
+        },
+      },
+      model: null,
+      thinkingLevel: null,
+      approvalMode: null,
+    });
+    const { tabId: dirtyWorkerId } = await manager.spawnSwarmWorker({
+      request: {
+        origin: "new",
+        mode: "rpc-ui",
+        projectCwd: project,
+        advisor: false,
+        cols: 120,
+        rows: 36,
+        worktree: { mint: { branch: "swarm/del-dirty", baseRef: "main", baseBranch: null } },
+        swarm: {
+          swarmId: "sw-del",
+          memberId: "m-dirty",
+          role: "worker",
+          handle: "dirty-w",
+          group: null,
+          coordinatorTabId: coordTabId,
+          initialBrief: "Dirty work",
+        },
+      },
+      model: null,
+      thinkingLevel: null,
+      approvalMode: null,
+    });
+
+    const dirtyRec = registry.sessions.find((s) => s.tabId === dirtyWorkerId)!;
+    fs.writeFileSync(path.join(dirtyRec.worktree!.path, "uncommitted.txt"), "keep me\n");
+
+    // Preview must include both swarm workers in descendants
+    const preview = await manager.deleteSessionPreview(coordTabId);
+    expect(preview.descendants.map((d) => d.tabId)).toEqual(
+      expect.arrayContaining([cleanWorkerId, dirtyWorkerId]),
+    );
+
+    // Allow killAndReap to finish cleanly
+    for (const inst of rpcInstances) {
+      inst.kill.mockImplementation(() => inst.exit(0));
+    }
+
+    await manager.deleteSession(coordTabId, false);
+
+    // Clean worker deleted; dirty worker preserved with swarm: null and fallback title
+    expect(registry.sessions.find((s) => s.tabId === coordTabId)).toBeUndefined();
+    expect(registry.sessions.find((s) => s.tabId === cleanWorkerId)).toBeUndefined();
+    const promoted = registry.sessions.find((s) => s.tabId === dirtyWorkerId);
+    expect(promoted).toBeDefined();
+    expect(promoted?.swarm).toBeNull();
+    expect(promoted?.worktree).not.toBeNull();
+    expect(fs.existsSync(path.join(dirtyRec.worktree!.path, "uncommitted.txt"))).toBe(true);
+  });
+});
