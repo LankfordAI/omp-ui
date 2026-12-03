@@ -516,6 +516,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
     });
     for (const tabId of reboot) void get().bootRpcTab(tabId);
     for (const tabId of reloadSwarm) void get().loadSwarm(tabId);
+    syncTheme(state);
     syncFontFamily(state);
     syncTranscriptWidth(state);
     syncTranscriptStyle(state);

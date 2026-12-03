@@ -2835,6 +2835,7 @@ describe("SessionHud swarm-working badge (ADR-0103)", () => {
                 worktree: {
                   branch: "feat/demo",
                   path: "/tmp/wt-demo",
+                  base: "main",
                 },
               },
             ],
