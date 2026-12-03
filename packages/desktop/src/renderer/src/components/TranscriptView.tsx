@@ -48,9 +48,13 @@ import { onTranscriptReveal } from "../lib/transcript-reveal";
 import { toolGroupCategory } from "../lib/tool-groups";
 import { buildToolNesting, EMPTY_TOOL_NESTING } from "../lib/tool-nesting";
 import {
-  LOAD_OLDER_TRIGGER_PX,
+  MAX_SYNC_AUTOFILL_STEPS,
   TRANSCRIPT_REVEAL_CONTEXT,
+  TRANSCRIPT_WINDOW_ROWS,
   TRANSCRIPT_WINDOW_STEP,
+  needsHeadroomFill,
+  nextFillStep,
+  scrollTriggerPx,
   windowStart,
 } from "../lib/transcript-window";
 import { findOwner, findRecord, sessionCwd, useStore } from "../store";
@@ -1920,17 +1924,25 @@ export function TranscriptView({
   const axisRef = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
   const followingRef = useRef(true);
-  // Bounded tail window (issue #867, ADR-0057): `frozenStart` null means
-  // follow mode — the window is the newest TRANSCRIPT_WINDOW_ROWS items and
-  // appends drop the oldest rendered rows. Reading freezes the start so
-  // content never shifts under the reader; "load older" moves it back only.
+  // Bounded tail window (issue #867, ADR-0057, issue #1548): `frozenStart` null
+  // means follow mode — the window renders at least TRANSCRIPT_WINDOW_ROWS
+  // items (widened via `followWindowRows` when collapsed turns starve the
+  // viewport). Reading freezes the start so content never shifts under the
+  // reader; "load older" moves it back seamlessly.
   const [frozenStart, setFrozenStart] = useState<number | null>(null);
-  const start = windowStart(items.length, frozenStart);
+  const [followWindowRows, setFollowWindowRows] = useState(TRANSCRIPT_WINDOW_ROWS);
+  const start = windowStart(items.length, frozenStart, followWindowRows);
   const startRef = useRef(start);
   startRef.current = start;
+  const itemsLengthRef = useRef(items.length);
+  itemsLengthRef.current = items.length;
   const visible = useMemo(() => (start === 0 ? items : items.slice(start)), [items, start]);
   /** Distance from the bottom captured by loadOlder, restored after its commit. */
   const olderAnchorRef = useRef<number | null>(null);
+  const fillChainRef = useRef(0);
+  const fillRafRef = useRef<number | null>(null);
+  const fillPinnedRef = useRef(false);
+  const postLoadOlderCheckRef = useRef(false);
   const readingAnchorRef = useRef<{ element: Element; offset: number; width: number } | null>(null);
   const [reveal, setReveal] = useState<{ id: string; seq: number } | null>(null);
   const revealSeqRef = useRef(0);
@@ -2001,28 +2013,39 @@ export function TranscriptView({
   }
 
   function updateFollowing(value: boolean) {
+    const wasFollowing = followingRef.current;
     followingRef.current = value;
     setFollowing(value);
     if (value) {
       readingAnchorRef.current = null;
       setFrozenStart(null);
+      postLoadOlderCheckRef.current = false;
+      // Only reset an auto-filled follow window on a false -> true transition,
+      // never on scroll events that fire while already following at the bottom.
+      if (!wasFollowing) {
+        setFollowWindowRows(TRANSCRIPT_WINDOW_ROWS);
+        fillChainRef.current = 0;
+      }
     } else {
       cancelFollowChase();
       setFrozenStart((current) => current ?? startRef.current);
     }
   }
 
-  /** Widens the window by one step above the oldest rendered row, holding the
-   *  viewport still through `olderAnchorRef` (issue #867). */
-  function loadOlder() {
+  /** Widens the window by `step` items above the oldest rendered row, holding
+   *  the viewport still through `olderAnchorRef` (issue #867, #1548). */
+  function loadOlder(step: number = TRANSCRIPT_WINDOW_STEP) {
     const el = scrollRef.current;
     if (!el || startRef.current === 0 || olderAnchorRef.current !== null) return;
     olderAnchorRef.current = el.scrollHeight - el.scrollTop;
+    postLoadOlderCheckRef.current = true;
     updateFollowing(false);
     // React applies the queued updaters in order, so this plain value wins
     // over the freeze updater just queued by updateFollowing(false).
-    setFrozenStart(Math.max(0, startRef.current - TRANSCRIPT_WINDOW_STEP));
+    setFrozenStart(Math.max(0, startRef.current - step));
   }
+  const loadOlderRef = useRef(loadOlder);
+  loadOlderRef.current = loadOlder;
 
   function pinToBottom(immediate = false) {
     const el = scrollRef.current;
@@ -2107,10 +2130,25 @@ export function TranscriptView({
   useEffect(() => () => {
     smoothJumpCancelRef.current?.();
     cancelFollowChase();
+    if (fillRafRef.current !== null) {
+      cancelAnimationFrame(fillRafRef.current);
+      fillRafRef.current = null;
+    }
+    fillChainRef.current = 0;
+    postLoadOlderCheckRef.current = false;
+    fillPinnedRef.current = false;
   }, []);
   useEffect(() => {
     hasPinnedRef.current = false;
     cancelFollowChase();
+    if (fillRafRef.current !== null) {
+      cancelAnimationFrame(fillRafRef.current);
+      fillRafRef.current = null;
+    }
+    fillChainRef.current = 0;
+    postLoadOlderCheckRef.current = false;
+    fillPinnedRef.current = false;
+    setFollowWindowRows(TRANSCRIPT_WINDOW_ROWS);
   }, [tabId]);
 
   function jumpToLatest() {
@@ -2296,6 +2334,9 @@ export function TranscriptView({
   useLayoutEffect(() => {
     const prevLen = prevItemsLengthRef.current;
     prevItemsLengthRef.current = items.length;
+    if (items.length < prevLen) {
+      setFollowWindowRows(TRANSCRIPT_WINDOW_ROWS);
+    }
     if (!following) return;
     // Bulk hydration from an empty list lands immediately at the tail; single
     // messages and streaming line wraps ease smoothly (#1428).
@@ -2303,18 +2344,77 @@ export function TranscriptView({
     pinToBottom(bulkHydrate);
   }, [items.length, tailLength, following]);
 
+  // Headroom backfill (issue #1548): when collapsed turns leave the rendered
+  // column shorter than viewport + scroll trigger (or post-loadOlder still sits
+  // near the top), widen seamlessly so upward scrollback never deadlocks.
+  const checkHeadroomRef = useRef<() => void>(() => {});
+  checkHeadroomRef.current = () => {
+    const el = scrollRef.current;
+    if (!el || olderAnchorRef.current !== null) return;
+    const needed = needsHeadroomFill({
+      start: startRef.current,
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      checkTopEdge: !followingRef.current && postLoadOlderCheckRef.current,
+    });
+    if (!needed) {
+      fillChainRef.current = 0;
+      postLoadOlderCheckRef.current = false;
+      if (fillRafRef.current !== null) {
+        cancelAnimationFrame(fillRafRef.current);
+        fillRafRef.current = null;
+      }
+      return;
+    }
+    const step = nextFillStep(fillChainRef.current);
+    if (fillChainRef.current < MAX_SYNC_AUTOFILL_STEPS) {
+      fillChainRef.current += 1;
+      if (followingRef.current) {
+        fillPinnedRef.current = true;
+        setFollowWindowRows((cur) =>
+          Math.min(
+            itemsLengthRef.current,
+            Math.max(cur, itemsLengthRef.current - startRef.current) + step,
+          ),
+        );
+      } else {
+        loadOlder(step);
+      }
+      return;
+    }
+    if (fillRafRef.current === null && typeof requestAnimationFrame === "function") {
+      fillRafRef.current = requestAnimationFrame(() => {
+        fillRafRef.current = null;
+        fillChainRef.current = 0;
+        checkHeadroomRef.current();
+      });
+    }
+  };
+
   // Load older keeps the viewport still: the rows added above push content
   // down by exactly the growth, so restore the captured distance from the
   // bottom. Writing `lastScrollTopRef` makes the scroll echo read as “not
   // upward”, so the restore never triggers another load or a follow change.
+  // Follow-mode backfill clamps synchronously so prepended rows above the
+  // viewport never trigger smooth-chase bounce.
   useLayoutEffect(() => {
-    const saved = olderAnchorRef.current;
     const el = scrollRef.current;
-    if (saved === null || !el) return;
-    olderAnchorRef.current = null;
-    el.scrollTop = el.scrollHeight - saved;
-    lastScrollTopRef.current = el.scrollTop;
+    const saved = olderAnchorRef.current;
+    if (saved !== null) {
+      if (!el) return;
+      olderAnchorRef.current = null;
+      el.scrollTop = el.scrollHeight - saved;
+      lastScrollTopRef.current = el.scrollTop;
+    } else if (fillPinnedRef.current) {
+      fillPinnedRef.current = false;
+      if (followingRef.current) pinToBottom(true);
+    }
   }, [start]);
+
+  useLayoutEffect(() => {
+    checkHeadroomRef.current();
+  }, [start, items.length, following, clean]);
 
   // Re-pin on layout changes that bypass `items`: tool-card expansion,
   // markdown/image re-layout, window resize. Android reading preserves its
@@ -2395,6 +2495,7 @@ export function TranscriptView({
         }
       }
       if (widthChanged) measureHanging();
+      checkHeadroomRef.current();
     });
     measureHanging();
     observer.observe(el); // clientHeight and width changes: window resize, zoom
@@ -2405,7 +2506,12 @@ export function TranscriptView({
     // spacer does, so the spacer is observed in its own right.
     if (insetRef.current !== null) observer.observe(insetRef.current);
     const onWheel = (e: WheelEvent) => {
-      if (e.deltaY < 0) cancelFollowChase();
+      if (e.deltaY < 0) {
+        cancelFollowChase();
+        if (startRef.current > 0 && el.scrollTop <= scrollTriggerPx(el.clientHeight)) {
+          loadOlderRef.current();
+        }
+      }
     };
     const onTouchStart = () => cancelFollowChase();
     el.addEventListener("wheel", onWheel, { passive: true });
@@ -2712,9 +2818,31 @@ export function TranscriptView({
             updateFollowing(false); // deliberate scroll away from the tail
           }
           // Downward scroll not yet at the bottom: leave the mode unchanged.
-          // Reading near the top pages older items in (issue #867).
-          if (!followingRef.current && el.scrollTop <= LOAD_OLDER_TRIGGER_PX) loadOlder();
+          // Reading near the top pages older items in (issue #867, #1548).
+          if (!followingRef.current && el.scrollTop <= scrollTriggerPx(el.clientHeight)) {
+            loadOlder();
+          }
           captureReadingAnchor();
+        }}
+        onKeyDown={(event) => {
+          if (event.defaultPrevented) return;
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          if (event.key !== "PageUp" && event.key !== "Home" && event.key !== "ArrowUp") return;
+          const target = event.target;
+          if (
+            target instanceof HTMLElement &&
+            (target.isContentEditable ||
+              target.tagName === "INPUT" ||
+              target.tagName === "TEXTAREA" ||
+              target.tagName === "SELECT")
+          ) {
+            return;
+          }
+          const el = scrollRef.current;
+          if (!el || startRef.current === 0) return;
+          if (el.scrollTop <= scrollTriggerPx(el.clientHeight)) {
+            loadOlder();
+          }
         }}
         className="transcript-scroll h-full overflow-y-auto px-4 py-4 [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
       >
@@ -2739,18 +2867,6 @@ export function TranscriptView({
             { zoom: scale, "--transcript-max": columnCapFor(widthStep, scale) } as CSSProperties
           }
         >
-          {/* Head pager for the tail window (issue #867): the keyboard and
-              short-content path when the scroll trigger cannot fire. */}
-          {start > 0 && (
-            <button
-              type="button"
-              onClick={loadOlder}
-              className="self-center rounded-full border border-line px-3 py-1 text-xs text-ink-mid transition-colors hover:text-ink"
-            >
-              {`Show ${start} earlier`}
-            </button>
-          )}
-
           {clean && cleanExchanges !== null ? (
             cleanExchanges.map((exchange) => (
               <div
