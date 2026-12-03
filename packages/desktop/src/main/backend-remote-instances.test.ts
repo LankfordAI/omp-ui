@@ -287,3 +287,14 @@ describe("routines across hosts (ADR-0100 §8 amendment, #1306)", () => {
     });
   });
 });
+
+describe("ephemeral session secrets remote boundary (ADR-0105)", () => {
+  it("refuses secret-request:answer-new and settings:setSecretAgentAccess on remote handlers", () => {
+    const backend = boot();
+    const remote = backend.handlers("remote").request;
+    expect(() => remote[CH.answerSecretRequestNew]("tab-1", "p1", "s3cret", false, false)).toThrow(
+      /desktop app/i,
+    );
+    expect(() => remote[CH.setSecretAgentAccess](true)).toThrow(/desktop app/i);
+  });
+});

@@ -3533,6 +3533,102 @@ describe("human-answer published state (issue #436)", () => {
       "Plan mode: a grant raise is a state change; propose it in your plan instead",
     );
   });
+
+  it("enforces secret request eligibility, exact secret preservation, and settle/delete/revoke/killAll lifecycle wipes (ADR-0105)", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    await manager.spawn({ origin: "new", chat: true, mode: "rpc-ui", advisor: false, cols: 80, rows: 24 });
+    const tabId = registry.sessions.at(-1)!.tabId;
+
+    // Setting off by default => ineligible.
+    expect(manager.secretRequestEligibility(tabId)).toContain("disabled");
+    registry.setSetting("secretAgentAccess", true);
+    expect(manager.secretRequestEligibility(tabId)).toBeNull();
+
+    // Private interactive session is allowed.
+    registry.updateSession(tabId, { private: true });
+    expect(manager.secretRequestEligibility(tabId)).toBeNull();
+    registry.updateSession(tabId, { private: false });
+
+    // Plan mode is refused.
+    registry.updateSession(tabId, { agentMode: "plan" });
+    expect(manager.secretRequestEligibility(tabId)).toContain("Plan mode");
+    registry.updateSession(tabId, { agentMode: "build" });
+
+    // Outside senders (webhook/mcp/routine), agent-dispatched fleet children, and swarm workers are refused.
+    for (const kind of ["webhook", "mcp", "routine", "agent"] as const) {
+      registry.updateSession(tabId, {
+        fleet: {
+          dispatchId: "d1",
+          batchId: "b1",
+          requestedBy: { instanceId: "i1", label: "x", kind, sourceTabId: null },
+          dispatchedAt: "2026-12-02T00:00:00.000Z",
+        },
+      });
+      expect(manager.secretRequestEligibility(tabId), kind).not.toBeNull();
+    }
+    for (const role of ["worker", "verifier"] as const) {
+      registry.updateSession(tabId, { fleet: null, swarm: { swarmId: "sw1", handle: `${role}-1`, role, group: null, coordinatorTabId: "coord-1" } });
+      expect(manager.secretRequestEligibility(tabId), role).toContain("swarm worker");
+    }
+    registry.updateSession(tabId, { swarm: null });
+    expect(manager.secretRequestEligibility(tabId)).toBeNull();
+
+    // Exact secret bytes (including surrounding spaces) ride through answerSecretRequestNew.
+    const prompt: Core.SecretRequestPrompt = {
+      promptId: "sr-1",
+      kind: "exec",
+      name: "deploy-key",
+      reason: "deploy",
+      held: false,
+      argv: ["my-cli", "push"],
+      cwd: "/proj",
+      deliver: { kind: "stdin", appendNewline: true },
+      persistsWarning: null,
+      requestedAt: "2026-12-02T00:00:00.000Z",
+    };
+    const open = manager.secretRequests.request(tabId, prompt, new AbortController().signal);
+    expect(manager.pendingAnswer(tabId)).toBe(true);
+    expect(manager.answerSecretRequestNew(tabId, "sr-1", "", false, false)).toEqual({
+      ok: false,
+      reason: "enter a secret value to allow",
+    });
+    // Held-only allow is refused when held === false.
+    expect(manager.answerSecretRequestHeld(tabId, "sr-1", "allow", false).ok).toBe(false);
+    expect(manager.answerSecretRequestNew(tabId, "sr-1", "  exact-pass  ", true, false)).toEqual({ ok: true });
+    expect(await open).toEqual({ kind: "allow-new", secret: "  exact-pass  ", keep: true, autoApproveOrigin: false });
+    expect(manager.pendingAnswer(tabId)).toBe(false);
+    // Duplicate/stale answer fails safely.
+    expect(manager.answerSecretRequestNew(tabId, "sr-1", "x", false, false)).toEqual({
+      ok: false,
+      reason: "this request is no longer pending",
+    });
+
+    // Held secret survives idle hibernation + resume, and revoking cancels open held-reuse cards.
+    const buf = Buffer.from("held-value-xyz");
+    manager.secretStore.set(tabId, "deploy-key", buf);
+    const heldPrompt: Core.SecretRequestPrompt = { ...prompt, promptId: "sr-2", held: true };
+    const openHeld = manager.secretRequests.request(tabId, heldPrompt, new AbortController().signal);
+    expect(manager.revokeSessionSecret(tabId, "deploy-key")).toEqual({ ok: true });
+    expect(await openHeld).toBe("cancelled");
+    expect(buf.every((b) => b === 0)).toBe(true);
+
+    // Settle wipes held secrets and clearing settledAtMs (unsettle) never restores them.
+    const settleBuf = Buffer.from("settle-wipe-secret");
+    manager.secretStore.set(tabId, "settle-key", settleBuf);
+    const rpc = rpcInstances.at(-1)!;
+    rpc.kill.mockImplementation(() => rpc.exit(0));
+    expect(await manager.settleSession(tabId)).toBe(true);
+    expect(settleBuf.every((b) => b === 0)).toBe(true);
+    expect(manager.secretStore.summaries(tabId)).toEqual([]);
+    registry.updateSession(tabId, { settledAtMs: null });
+    expect(manager.secretStore.summaries(tabId)).toEqual([]);
+
+    // killAll wipes every remaining buffer across tabs.
+    const quitBuf = Buffer.from("quit-wipe-secret");
+    manager.secretStore.set(tabId, "quit-key", quitBuf);
+    manager.killAll();
+    expect(quitBuf.every((b) => b === 0)).toBe(true);
+  });
 });
 
 describe("plan-review gate (issue #215)", () => {
@@ -3988,6 +4084,8 @@ describe("OS attention hooks (issue #271)", () => {
       projectRequestSettled: vi.fn(),
       grantRaiseRequested: vi.fn(),
       grantRaiseSettled: vi.fn(),
+      secretRequested: vi.fn(),
+      secretRequestSettled: vi.fn(),
       viewedChanged: vi.fn(),
       sessionExit: vi.fn(),
     }) as Attention;

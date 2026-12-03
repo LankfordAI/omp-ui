@@ -132,6 +132,10 @@ export type SessionParamsSlice = Pick<
   | "answerApprovalPrompt"
   | "answerProjectRequest"
   | "answerGrantRaise"
+  | "answerSecretRequestNew"
+  | "answerSecretRequestHeld"
+  | "revokeSessionSecret"
+  | "revokeAllSessionSecrets"
   | "answerExtension"
   | "reconcilePendingDialogs"
   | "sendPrompt"
@@ -3215,6 +3219,20 @@ export function createSessionParamsSlice(
         ok: false as const,
         reason: displayMessage(err),
       })),
+    answerSecretRequestNew: (tabId, promptId, secret, keep, autoApproveOrigin) =>
+      backend.answerSecretRequestNew(tabId, promptId, secret, keep, autoApproveOrigin).catch((err: unknown) => ({
+        ok: false as const,
+        reason: displayMessage(err),
+      })),
+    answerSecretRequestHeld: (tabId, promptId, decision, autoApproveOrigin) =>
+      backend.answerSecretRequestHeld(tabId, promptId, decision, autoApproveOrigin).catch((err: unknown) => ({
+        ok: false as const,
+        reason: displayMessage(err),
+      })),
+    revokeSessionSecret: (tabId, name) =>
+      backend.revokeSessionSecret(tabId, name).catch(() => ({ ok: false })),
+    revokeAllSessionSecrets: (tabId) =>
+      backend.revokeAllSessionSecrets(tabId).catch(() => ({ revoked: 0 })),
     reconcilePendingDialogs,
     sendPrompt,
     referenceSession,

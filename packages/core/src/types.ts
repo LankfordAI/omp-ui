@@ -21,6 +21,7 @@ import type { ScheduledPrompt } from "./scheduled-prompt";
 import type { SessionRoutine } from "./routine";
 import type { ProjectRequestPrompt } from "./project-request";
 import type { FleetGrantRaisePrompt } from "./grant-raise-request";
+import type { HeldSecretSummary, SecretRequestPrompt } from "./secret-request";
 import type { SpendTotals } from "./session-spend";
 import type {
   ResolvedSwarmRoleModel,
@@ -91,6 +92,7 @@ export type {
 export type { SkillOrigin } from "./omp-capability-keys";
 export type { ProjectRequestPrompt } from "./project-request";
 export type { FleetGrantRaisePrompt, FleetGrantRaiseDecision } from "./grant-raise-request";
+export type { HeldSecretSummary, SecretRequestPrompt, SecretRequestDecision } from "./secret-request";
 export type SessionStatus =
   | "complete"
   | "interrupted"
@@ -917,6 +919,17 @@ export interface SessionSummary extends OwnedSessionRecord {
    * Absent from an older host's summary, which a client reads as none.
    */
   grantRaiseRequest?: FleetGrantRaisePrompt | null;
+  /**
+   * The agent's session-secret request this session is held on (ADR-0105):
+   * either a first-time secret entry card or a 1-click held-secret reuse card.
+   * Ephemeral, never persisted, and carries zero secret bytes.
+   */
+  secretRequest?: SecretRequestPrompt | null;
+  /**
+   * Non-sensitive metadata for secrets currently held in RAM for this tab
+   * (ADR-0105). Ephemeral, never persisted, never includes secret values.
+   */
+  heldSecrets?: HeldSecretSummary[];
   /**
    * The live session's goal state as omp last reported it (ADR-0046). omp's
    * runtime inside the child owns it; main mirrors the last value omp reported

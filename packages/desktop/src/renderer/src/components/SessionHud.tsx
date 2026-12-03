@@ -41,6 +41,7 @@ import { ApprovalModeControl } from "./ApprovalModeControl";
 import { GoalChip } from "./GoalChip";
 import { WorktreeChip } from "./WorktreeChip";
 import { PullRequestChip } from "./PullRequestChip";
+import { SecretsChip } from "./SecretsChip";
 import { Button, Chevron, Chip, ConfirmDialog, CopyButton, Dot, ICON_STROKE, IconButton, IconLock, IconRefresh, IconSessionTree, Label, Menu, MenuGroup, MenuItem, MenuSeparator, Meter, Panel, ProgressRing, Sheet, Switch, tipProps, type Tone } from "./ui";
 import { TONE_BORDER_OUTLINE_HOVER, TONE_CHIP, TONE_TEXT } from "./ui/tone";
 import { resolveDispatchLinks } from "../lib/dispatched-sessions";
@@ -1916,6 +1917,15 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
     () => (pullRequestsKey === "" ? undefined : findRecord(useStore.getState().state, tabId)?.pullRequests),
     [pullRequestsKey, tabId],
   );
+  // Held ephemeral session secrets (ADR-0105); metadata only, never values.
+  const heldSecretsKey = useStore((s) => {
+    const list = findRecord(s.state, tabId)?.heldSecrets;
+    return list && list.length > 0 ? JSON.stringify(list) : "";
+  });
+  const heldSecrets = useMemo(
+    () => (heldSecretsKey === "" ? undefined : findRecord(useStore.getState().state, tabId)?.heldSecrets),
+    [heldSecretsKey, tabId],
+  );
   const openCapabilitiesViewer = useStore((s) => s.openCapabilitiesViewer);
   const openSessionTreeView = useStore((s) => s.openSessionTreeView);
   // The tree navigator needs a live process (its bridge publishes over
@@ -2131,6 +2141,9 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   const pullRequestChip = pullRequests !== undefined && pullRequests.length > 0 && (
     <PullRequestChip links={pullRequests} interactive className={compact ? undefined : "[app-region:no-drag]"} />
   );
+  const secretsChip = heldSecrets !== undefined && heldSecrets.length > 0 && (
+    <SecretsChip secrets={heldSecrets} tabId={tabId} className={compact ? undefined : "shrink-0 [app-region:no-drag]"} />
+  );
 
   const refresh = () => {
     void refreshState(tabId);
@@ -2151,6 +2164,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
           {instanceChip}
           {fleetChip}
           {pullRequestChip}
+          {secretsChip}
           {goalChip}
           {vibeChip}
           {jobsChip}
@@ -2314,6 +2328,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         {quotaChip}
         {costCapChip}
         {pullRequestChip}
+        {secretsChip}
         {!goalSteady && goalChip}
         {/* Remote sessions retain the informational and finish-capable
             worktree chip; only host-local open rows are suppressed (issue #435). */}

@@ -263,6 +263,7 @@ const backendMock = {
   setBackdropMotion: vi.fn(async () => {}),
   setThemeAgentAccess: vi.fn(async () => {}),
   setIssueAgentAccess: vi.fn(async () => {}),
+  setSecretAgentAccess: vi.fn(async () => {}),
   setKeybindings: vi.fn(async () => {}),
   setAppUpdateCheckOnLaunch: vi.fn(async () => {}),
   setAppUpdateTrain: vi.fn(async () => {}),

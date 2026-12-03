@@ -269,6 +269,14 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
       }
     },
 
+    async setSecretAgentAccess(on) {
+      try {
+        await backend.setSecretAgentAccess(on);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
     async setTelemetryModelsEnabled(on) {
       try {
         await backend.setTelemetryModelsEnabled(on);

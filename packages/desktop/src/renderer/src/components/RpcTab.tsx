@@ -14,6 +14,7 @@ import { ApprovalCard } from "./ApprovalCard";
 import { CloneProgressBanner } from "./CloneProgressBanner";
 import { ProjectRequestCard } from "./ProjectRequestCard";
 import { GrantRaiseCard } from "./GrantRaiseCard";
+import { SecretRequestCard } from "./SecretRequestCard";
 import { FindBar } from "./FindBar";
 import { InspectorRail } from "./InspectorRail";
 import { PlanReview } from "./PlanReview";
@@ -596,6 +597,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                   {active && <CloneProgressBanner tabId={tabId} />}
                   {active && <ProjectRequestCard tabId={tabId} />}
                   {active && <GrantRaiseCard tabId={tabId} />}
+                  {active && <SecretRequestCard tabId={tabId} />}
                   {/* No composer here (issue #421): the card keeps its own
                       free-text field for editor/input frames. */}
                   <ExtensionDialogHost tabId={tabId} composerVisible={false} />
@@ -692,6 +694,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                     {active && <CloneProgressBanner tabId={tabId} />}
                     {active && <ProjectRequestCard tabId={tabId} />}
                     {active && <GrantRaiseCard tabId={tabId} />}
+                    {active && <SecretRequestCard tabId={tabId} />}
                     <ExtensionDialogHost
                       tabId={tabId}
                       composerVisible={!compact && !(planReviewOpen && active) && !swarmStage}

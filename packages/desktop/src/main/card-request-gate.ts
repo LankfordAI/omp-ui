@@ -70,6 +70,15 @@ export class CardRequestGate<P extends { promptId: string }, A> implements Frame
     return { ok: true };
   }
 
+  /** Cancels an open card without touching per-run counts (e.g. secret revoked while card open). */
+  cancel(tabId: string, promptId?: string): boolean {
+    const entry = this.open.get(tabId);
+    if (entry === undefined) return false;
+    if (promptId !== undefined && entry.prompt.promptId !== promptId) return false;
+    this.settle(tabId, entry.prompt.promptId, "cancelled");
+    return true;
+  }
+
   pending(tabId: string): boolean {
     return this.open.has(tabId);
   }

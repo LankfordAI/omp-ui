@@ -105,6 +105,8 @@ export interface RegistrySettings {
   themeAgentAccess: boolean;
   /** Registers omp-ui_issue_draft / omp-ui_issue_file on new and resumed sessions (ADR-0095); default off. */
   issueAgentAccess: boolean;
+  /** Registers omp-ui_secret_exec / omp-ui_secret_http on interactive native sessions started or resumed afterwards (ADR-0105); default off. */
+  secretAgentAccess: boolean;
   /** Host-local public model/provider aggregates; default on, with opt-out. */
   telemetryModelsEnabled: boolean;
   /** Internal generation for theme sharing; null means off. Never broadcast. */
@@ -373,6 +375,10 @@ export const SETTINGS: SettingDescriptors = {
     (value): value is boolean => typeof value === "boolean",
   ),
   issueAgentAccess: validatedSetting(
+    () => false,
+    (value): value is boolean => typeof value === "boolean",
+  ),
+  secretAgentAccess: validatedSetting(
     () => false,
     (value): value is boolean => typeof value === "boolean",
   ),
