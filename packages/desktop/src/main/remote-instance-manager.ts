@@ -269,6 +269,9 @@ export class RemoteInstanceManager {
       this.#adopt(entry, raced.state.projects);
       entry.modelFavorites = this.#favorites(raced.state.modelFavorites);
       entry.routinesEnabled = raced.state.routinesEnabled === true;
+      entry.swarmEnabled = raced.state.swarmEnabled === true;
+      entry.swarmModels = parseSwarmRoleModels(raced.state.swarmModels);
+      entry.swarms = Array.isArray(raced.state.swarms) ? raced.state.swarms : [];
       entry.attempt = 0;
       this.#set(entry, {});
       return;
@@ -557,6 +560,13 @@ export class RemoteInstanceManager {
     // ids it opened; relaying them would loop on a mutual join.
     if (channel === FLEET_MEMBER_TERMINAL_DATA || channel === FLEET_MEMBER_TERMINAL_EXIT) {
       this.deps.onMemberTerminalEvent?.(entry.record.id, channel, args);
+      return;
+    }
+    if (channel === "swarm:event") {
+      const event = args[0];
+      if (isObject(event) && typeof event.swarmId === "string") {
+        this.deps.send("remote-swarm:event", [entry.record.id, event]);
+      }
       return;
     }
     if (REMOTE_TAB_EVENTS.has(channel)) this.deps.send(channel, args);

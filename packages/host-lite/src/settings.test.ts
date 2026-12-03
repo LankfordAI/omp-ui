@@ -285,6 +285,14 @@ describe("lite member remote settings channels (issue #1010)", () => {
     const enabledState = await client.request<BackendState>(CH.getState, []);
     expect(enabledState.routinesEnabled).toBe(true);
     expect(enabledState.artifactLibraryEnabled).toBe(false);
+    expect(enabledState.swarmEnabled).toBe(false);
+    expect("swarmDefaultOnSeeded" in enabledState).toBe(false);
+
+    // swarmEnabled stays pinned false even if persisted true on disk.
+    instance.registry.setSetting("swarmEnabled", true);
+    const swarmPersistedState = await client.request<BackendState>(CH.getState, []);
+    expect(swarmPersistedState.swarmEnabled).toBe(false);
+    expect("swarmDefaultOnSeeded" in swarmPersistedState).toBe(false);
   });
 });
 

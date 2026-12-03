@@ -363,6 +363,23 @@ describe("session bundle", () => {
       registry.setSetting("artifactLibraryEnabled", true);
       const st = await lite.state();
       expect(st.artifactLibraryEnabled).toBe(false);
+      // swarmEnabled stays pinned false even if persisted true in registry, and swarmDefaultOnSeeded is omitted.
+      registry.setSetting("swarmEnabled", true);
+      const st2 = await lite.state();
+      expect(st2.swarmEnabled).toBe(false);
+      expect("swarmDefaultOnSeeded" in st2).toBe(false);
+
+      // Swarm mutators refuse cleanly with the desktop-only message.
+      for (const ch of [
+        CH.startSwarm,
+        CH.pauseSwarm,
+        CH.abortSwarmMember,
+        CH.unpauseSwarmMember,
+      ]) {
+        const fn = lite.handlers[ch as string] as () => unknown;
+        expect(fn, ch).toBeTypeOf("function");
+        expect(() => fn()).toThrow("/swarm orchestration is only supported on the desktop host (ADR-0103).");
+      }
 
       // Gate-off refuses routines:create with ROUTINES_DISABLED_ERROR.
       const createRoutine = lite.handlers[CH.createRoutine as string] as (input: unknown) => Promise<unknown>;
