@@ -783,12 +783,12 @@ describe("SwarmStage", () => {
 
   it("renders SwarmStageHeader pause banner and closed New swarm button", () => {
     const { container, onSurfaceChange } = seedStage();
-    const queueComposerText = vi.fn();
+    const queueComposerText = vi.fn<(tabId: string, text: string) => void>();
     act(() => {
       const cur = useStore.getState();
       const entry = cur.swarmsById["sw-1"]!;
       useStore.setState({
-        queueComposerText: queueComposerText as any,
+        queueComposerText,
         swarmsById: {
           ...cur.swarmsById,
           "sw-1": {

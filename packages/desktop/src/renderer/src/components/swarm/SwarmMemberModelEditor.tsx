@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ModelCatalogSnapshot, SwarmMember, SwarmStatus } from "@omp-ui/core/types";
 import type { ModelInfo } from "../../lib/rpc-types";
 import { displayMessage } from "../../backend";
@@ -34,20 +34,35 @@ export function useSwarmModelCatalog(tabId: string) {
   const instanceId = useStore((s) => findOwner(s.state, tabId)?.instanceId ?? null);
   const availableModels = useStore((s) => s.rpc[tabId]?.availableModels ?? EMPTY_MODELS);
   const [catalog, setCatalog] = useState<ChatCatalogState>({ status: "idle" });
+  const statusRef = useRef<ChatCatalogState["status"]>("idle");
+  const genRef = useRef(0);
 
   useEffect(() => {
+    genRef.current += 1;
+    statusRef.current = "idle";
     setCatalog({ status: "idle" });
+    return () => {
+      genRef.current += 1;
+    };
   }, [instanceId]);
 
   const ensureCatalog = useCallback(() => {
-    setCatalog((prev) => {
-      if (prev.status !== "idle" && prev.status !== "error") return prev;
-      readChatModels(instanceId).then(
-        (snapshot) => setCatalog({ status: "loaded", snapshot }),
-        (err: unknown) => setCatalog({ status: "error", error: displayMessage(err) }),
-      );
-      return { status: "loading" };
-    });
+    if (statusRef.current !== "idle" && statusRef.current !== "error") return;
+    const gen = ++genRef.current;
+    statusRef.current = "loading";
+    setCatalog({ status: "loading" });
+    void readChatModels(instanceId).then(
+      (snapshot) => {
+        if (genRef.current !== gen) return;
+        statusRef.current = "loaded";
+        setCatalog({ status: "loaded", snapshot });
+      },
+      (err: unknown) => {
+        if (genRef.current !== gen) return;
+        statusRef.current = "error";
+        setCatalog({ status: "error", error: displayMessage(err) });
+      },
+    );
   }, [instanceId, readChatModels]);
 
   return { instanceId, catalog, availableModels, ensureCatalog };

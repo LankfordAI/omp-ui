@@ -504,7 +504,6 @@ describe.runIf(ompPath !== null)("swarm lifecycle live integration (M6.2)", { ti
         brief: "Wait for wake",
       },
     });
-    const worker = h.swarms.getDetailByTab(coordTabId)!.meta.members.find((m) => m.handle === "worker")!;
     await waitFor(
       () => (h.swarms.getDetailByTab(coordTabId)!.meta.members.find((m) => m.handle === "worker")!.state === "waiting" ? true : undefined),
       20_000,

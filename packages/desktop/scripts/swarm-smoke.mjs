@@ -10,7 +10,7 @@
 // plus PNG screenshots; exits 0 only when all 5 rows pass.
 //
 // Every function passed to `cdp.run` is serialized and evaluated in the page.
-/* global window, document, HTMLElement, HTMLInputElement, HTMLSelectElement, HTMLTextAreaElement, Event, KeyboardEvent */
+/* global window, document, HTMLInputElement, HTMLSelectElement, HTMLTextAreaElement, KeyboardEvent, MouseEvent */
 import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { createServer } from "node:http";

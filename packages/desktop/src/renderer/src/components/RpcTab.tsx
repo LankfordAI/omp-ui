@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../lib/cn";
 import { useCompactShell } from "../lib/responsive";
 import { findMatches, preExchange, type RenderItem } from "../lib/transcript";
@@ -40,8 +40,11 @@ import { DiffPaneSplit } from "./diff-pane/DiffPaneSplit";
 import { EditorPane } from "./editor-pane/EditorPane";
 import { EditorPaneSplit } from "./editor-pane/EditorPaneSplit";
 import { useDesktopPanelWidths } from "./split-slot";
-import { SwarmStage } from "./swarm/SwarmStage";
 import { SwarmStageHeader } from "./swarm/SwarmStageHeader";
+
+const SwarmStage = lazy(() =>
+  import("./swarm/SwarmStage").then((m) => ({ default: m.SwarmStage })),
+);
 
 const NO_ITEMS: never[] = [];
 
@@ -618,11 +621,13 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                     execution destination survives reopening the same gate. */}
                 {active && rpc?.planReview != null && <PlanReview tabId={tabId} fill dictationActive={dictationActive} />}
                 {swarmStage ? (
-                  <SwarmStage
-                    tabId={tabId}
-                    active={active}
-                    onShowTranscript={() => setSwarmSurface("transcript")}
-                  />
+                  <Suspense fallback={null}>
+                    <SwarmStage
+                      tabId={tabId}
+                      active={active}
+                      onShowTranscript={() => setSwarmSurface("transcript")}
+                    />
+                  </Suspense>
                 ) : (!planReviewOpen || !active) &&
                   (paneColumn || deviceColumn || diffColumn || editorColumn ? (
                     /* The subagent view above already owns the column, so this

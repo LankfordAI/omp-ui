@@ -478,7 +478,7 @@ describe("SwarmPane", () => {
         createdAtMs: 2_000,
       },
     ];
-    const { container, messageSwarmMember } = seedSwarmStore("tab-coord", {
+    const { container } = seedSwarmStore("tab-coord", {
       posts: customPosts,
       swapResult: null,
     });
