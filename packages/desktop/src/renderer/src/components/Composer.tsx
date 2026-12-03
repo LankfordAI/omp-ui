@@ -26,6 +26,7 @@ import { strField } from "../lib/fields";
 import { useCompactShell } from "../lib/responsive";
 import { useComposerText } from "../lib/android-shell";
 import { keywordPalette } from "../lib/keyword-colors";
+import { findSwarmSummary } from "../lib/sidebar-sessions";
 import { MAGIC_KEYWORDS, magicKeywordSegments, type MagicKeyword } from "@omp-ui/core/magic-keywords";
 import { firingKeywords } from "../lib/magic-keyword-gate";
 import { deriveDirs, detectAtQuery, insertMention } from "../lib/mentions";
@@ -173,7 +174,7 @@ export const Composer = memo(function Composer({
     if (!swarmMembership) return null;
     return (
       s.swarmsById[swarmMembership.swarmId]?.detail?.meta.status ??
-      s.state?.swarms?.find((sw) => sw.swarmId === swarmMembership.swarmId)?.status ??
+      findSwarmSummary(s.state, swarmMembership.swarmId)?.status ??
       null
     );
   });
@@ -1068,7 +1069,7 @@ export const Composer = memo(function Composer({
         if (swarmMatch) {
           const task = (swarmMatch[1] ?? "").trim();
           if (!swarmEnabled) {
-            appendNotice(tabId, "Experimental /swarm orchestration is disabled. Enable it in Settings → Experimental.", "error");
+            appendNotice(tabId, "/swarm orchestration is disabled. Enable it in Settings → Swarm.", "error");
           } else if (chat) {
             appendNotice(tabId, "/swarm is not supported in Chat sessions; open a project session.", "error");
           } else if (isRoutine) {
@@ -1094,7 +1095,7 @@ export const Composer = memo(function Composer({
         return;
       }
 
-      if (swarmMembership?.role === "coordinator" && swarmMembers && message.startsWith("@")) {
+      if (swarmMembership?.role === "coordinator" && swarmStatus !== "closed" && swarmMembers && message.startsWith("@")) {
         const steer = parseSwarmSteerInput(message, swarmMembers);
         if (steer) {
           editor.current?.focus({ preventScroll: true });

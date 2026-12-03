@@ -3183,4 +3183,39 @@ describe("PlanReview Run as swarm switch", () => {
     });
     expect(swarmSwitch()!.disabled).toBe(false);
   });
+
+  it("threads swarmSpendCapUsd into executePlan when Run as swarm is armed", async () => {
+    const executePlan = vi.fn();
+    useStore.setState({
+      state: backendState({
+        ...useStore.getState().state!,
+        swarmEnabled: true,
+        swarmDefaultSpendCapUsd: 10,
+      }),
+      executePlan,
+    });
+    render();
+    await act(async () => {
+      swarmSwitch()!.click();
+    });
+    const capInput = document.body.querySelector<HTMLInputElement>("#plan-swarm-spend-cap")!;
+    expect(capInput).not.toBeNull();
+    expect(capInput.value).toBe("10");
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(capInput, "18.5");
+      capInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const execBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Start swarm"),
+    )!;
+    await act(async () => {
+      execBtn.click();
+    });
+    expect(executePlan).toHaveBeenCalledWith(
+      TAB,
+      expect.any(String),
+      expect.objectContaining({ swarm: true, swarmSpendCapUsd: 18.5 }),
+    );
+  });
 });

@@ -2816,4 +2816,40 @@ describe("SessionHud swarm-working badge (ADR-0103)", () => {
     expect(host.textContent).toContain("Working");
     expect(host.textContent).not.toContain("Waiting on background work");
   });
+
+  it("renders Finish worktree button in the compact sheet and opens finish worktree", () => {
+    const openFinishWorktree = vi.fn();
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    });
+    const base = state.projects[0]!.sessions[0]!;
+    useStore.setState({
+      state: backendState({
+        projects: [
+          {
+            ...state.projects[0]!,
+            sessions: [
+              {
+                ...base,
+                worktree: {
+                  branch: "feat/demo",
+                  path: "/tmp/wt-demo",
+                },
+              },
+            ],
+          },
+        ],
+      }),
+      compactSurface: "session-actions",
+      openFinishWorktree,
+    });
+    renderHud();
+    const finishBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "Finish worktree…",
+    );
+    expect(finishBtn).toBeDefined();
+    act(() => finishBtn!.click());
+    expect(openFinishWorktree).toHaveBeenCalledWith(TAB);
+  });
 });

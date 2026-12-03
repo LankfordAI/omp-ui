@@ -124,6 +124,7 @@ function makeDetail(pendingApprovalTabIds: string[] = []): SwarmDetail {
     pausedCount: 0,
     retiredCount: 0,
     pendingApprovalTabIds,
+    unlandedWorktreeCount: 0,
     totalSpendUsd: 0.42,
     spendCapUsd: 5.0,
     createdAtMs: 1_000,
@@ -210,6 +211,7 @@ function seedStage(opts: {
   const summary: SwarmSummary = {
     ...detail.summary,
     pendingApprovalTabIds: opts.summaryPending ?? opts.detailPending ?? [],
+    unlandedWorktreeCount: 0,
   };
   const posts = makePosts();
   const activity = makeActivity();

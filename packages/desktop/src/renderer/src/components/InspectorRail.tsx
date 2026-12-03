@@ -19,9 +19,10 @@ import { projectKey } from "../lib/project-key";
 import { queueChipView } from "../lib/queue-chip";
 import type { SessionStats, SubagentInfo, TokenTotals } from "../lib/rpc-types";
 import { runningJobCount } from "../lib/async-jobs";
-import type { ProposedPlan, SessionSummary } from "@omp-ui/core/types";
+import type { ProposedPlan, SessionSummary, SwarmSummary } from "@omp-ui/core/types";
 import type { VibeWorker, VibeWorkerState } from "@omp-ui/core/vibe";
 import { pendingPlanCount, proposedPlansFor } from "../lib/proposed-plans";
+import { findSwarmSummary } from "../lib/sidebar-sessions";
 import {
   spawnedSpendFingerprint,
   spawnedSpendForTab,
@@ -1771,18 +1772,23 @@ const TABS: { id: RailTab; label: string }[] = [
 export function inspectorBadges(
   runtime: RpcTabState | undefined,
   record: SessionSummary | undefined,
+  swarmSummary?: SwarmSummary | null,
 ): Record<RailTab, number> {
   let openTodos = 0;
   for (const phase of runtime?.todos ?? []) {
     for (const task of phase.tasks ?? []) if (task.status !== "completed") openTodos += 1;
   }
+  const swarmBadge =
+    swarmSummary != null && swarmSummary.status !== "closed"
+      ? swarmSummary.pendingApprovalTabIds.length + (swarmSummary.status === "paused" ? 1 : 0)
+      : 0;
   return {
     todos: openTodos,
     agents: runtime?.subagents.length ?? 0,
     session: 0,
     plans: pendingPlanCount(record, runtime?.planReview?.request.planFilePath),
     jobs: runningJobCount(runtime?.asyncJobs ?? null, runtime?.subagents ?? []),
-    swarm: record?.swarm != null ? 1 : 0,
+    swarm: swarmBadge,
     diffs: 0,
     // Answered topics: what the user can read back.
     btw: (runtime?.sideQuestions?.topics ?? []).filter((topic) => topic.status === "complete").length,
@@ -1790,9 +1796,13 @@ export function inspectorBadges(
 }
 
 /** The aggregate the compact nav's inspector button shows while the sheet is closed. */
-export function inspectorBadgeTotal(runtime: RpcTabState | undefined, record: SessionSummary | undefined): number {
-  const badges = inspectorBadges(runtime, record);
-  return badges.todos + badges.agents + badges.jobs + badges.plans;
+export function inspectorBadgeTotal(
+  runtime: RpcTabState | undefined,
+  record: SessionSummary | undefined,
+  swarmSummary?: SwarmSummary | null,
+): number {
+  const badges = inspectorBadges(runtime, record, swarmSummary);
+  return badges.todos + badges.agents + badges.jobs + badges.plans + badges.swarm;
 }
 
 /** A group's badge: the sum of its visible members' counts (strip and compact sheet). */
@@ -1933,7 +1943,13 @@ export const InspectorRail = memo(function InspectorRail({ tabId, active = true 
   const panePresence = useAnimatedPresence(!compact && open, 200);
   const paneVisible = panePresence.visible;
   const displayedInspectorWidth = previewWidth ?? resolvedWidths.inspectorWidth;
-  const badges = useStore(useShallow((s) => inspectorBadges(s.rpc[tabId], findRecord(s.state, tabId))));
+  const badges = useStore(
+    useShallow((s) => {
+      const rec = findRecord(s.state, tabId);
+      const summary = rec?.swarm ? findSwarmSummary(s.state, rec.swarm.swarmId) : null;
+      return inspectorBadges(s.rpc[tabId], rec, summary);
+    }),
+  );
   const chat = useStore((s) => findRecord(s.state, tabId)?.chat === true);
   const hasSwarmPane = useStore((s) => {
     const owner = findOwner(s.state, tabId);

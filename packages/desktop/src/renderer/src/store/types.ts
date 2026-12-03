@@ -763,6 +763,7 @@ export type SettingsPage =
   | "council"
   | "routines"
   | "artifacts"
+  | "swarm"
   | "experimental"
   | "advanced"
   | "about";
@@ -886,6 +887,8 @@ export interface SettingsSlice {
   setRoutinesEnabled(on: boolean): Promise<void>;
   /** Experimental /swarm orchestration gate (ADR-0103, #1492); default off. Host-local, never proxied. */
   setSwarmEnabled(on: boolean): Promise<void>;
+  /** Default spend cap in USD for new swarms; null = uncapped. Host-local, never proxied. */
+  setSwarmDefaultSpendCapUsd(capUsd: number | null): Promise<void>;
   /** Default per-role model selectors for /swarm (issue #1495). Host-local, never proxied. */
   setSwarmModels(models: SwarmRoleModels): Promise<void>;
   /** Host-wide default per-run routine spend caps in USD (0 = uncapped). */
@@ -1367,6 +1370,8 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
     where: "here" | "fleet";
     /** Workspace capsule value at open. */
     workspace: "checkout" | "worktree";
+    /** Pre-enable "Run as swarm" when eligible. */
+    swarm?: boolean;
   } | null;
   /** The project quick-open overlay (T3-style new-thread picker); in-memory, not persisted. */
   projectQuickOpen: {
@@ -1709,6 +1714,7 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
     instanceId?: string | null;
     where?: "here" | "fleet";
     workspace?: "checkout" | "worktree";
+    swarm?: boolean;
   }): void;
   closeNewSessionDialog(): void;
   openProjectQuickOpen(seed?: { query?: string }): void;

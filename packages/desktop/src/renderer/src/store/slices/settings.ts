@@ -368,6 +368,13 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
         get().reportError(err);
       }
     },
+    async setSwarmDefaultSpendCapUsd(capUsd) {
+      try {
+        await backend.setSwarmDefaultSpendCapUsd(capUsd);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
     async setSwarmModels(models) {
       await backend.setSwarmModels(models);
     },

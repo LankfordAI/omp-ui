@@ -319,9 +319,9 @@ export const useStore = create<UiStore>()((set, get, api) => {
    * tabs. Runs before `state` is replaced so a remote rejoin can re-boot native
    * tabs and redraw terminal tabs from the previous instance status.
    */
-  const reconcileTabs = (next: BackendState): string[] => {
+  const reconcileTabs = (next: BackendState): { reboot: string[]; reloadSwarm: string[] } => {
     const s = get();
-    if (s.tabs.length === 0) return [];
+    if (s.tabs.length === 0) return { reboot: [], reloadSwarm: [] };
     const localTabIds = new Set<string>();
     for (const group of next.projects) {
       for (const session of group.sessions) localTabIds.add(session.tabId);
@@ -335,6 +335,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
     const dropped: string[] = [];
     const redraw: string[] = [];
     const reboot: string[] = [];
+    const reloadSwarm: string[] = [];
     const dormant: string[] = [];
     for (const tab of s.tabs) {
       if (tab.instanceId === null) {
@@ -363,6 +364,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
         continue;
       }
       if (!rejoined.has(inst.id)) continue;
+      if (!tab.hidden && record.swarm != null) reloadSwarm.push(tab.tabId);
       // The remote may have hibernated the session while we were away: there
       // is no process to re-boot into, so the tab takes the hibernated face.
       if (record.live !== "live") dormant.push(tab.tabId);
@@ -378,7 +380,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
         return { ptyRedrawRevision };
       });
     }
-    return reboot;
+    return { reboot, reloadSwarm };
   };
   const reconcileBridgeAvailability = (next: BackendState): void => {
     const summaries = [
@@ -441,7 +443,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
   };
   const applyAuthoritativeState = (state: BackendState): void => {
     const wasArtifactEnabled = get().state?.artifactLibraryEnabled === true;
-    const reboot = reconcileTabs(state);
+    const { reboot, reloadSwarm } = reconcileTabs(state);
     const observedPlanHandoffs = persistedPlanHandoffs(state);
     set((current) => {
       const handedOffFor: Record<string, string> = {};
@@ -467,15 +469,53 @@ export const useStore = create<UiStore>()((set, get, api) => {
         }
         return tab;
       });
+      let nextSwarmsById: typeof current.swarmsById | undefined;
+      const cachedSwarmIds = Object.keys(current.swarmsById);
+      if (cachedSwarmIds.length > 0) {
+        const liveSwarmIds = new Set<string>();
+        for (const summary of state.swarms ?? []) liveSwarmIds.add(summary.swarmId);
+        for (const group of state.projects) {
+          for (const session of group.sessions) {
+            if (session.swarm?.swarmId) liveSwarmIds.add(session.swarm.swarmId);
+          }
+        }
+        for (const chat of state.chats) {
+          if (chat.swarm?.swarmId) liveSwarmIds.add(chat.swarm.swarmId);
+        }
+        for (const inst of state.remoteInstances) {
+          if (inst.status === "joined") {
+            for (const summary of inst.swarms ?? []) liveSwarmIds.add(summary.swarmId);
+          }
+          for (const group of inst.projects) {
+            for (const session of group.sessions) {
+              if (session.swarm?.swarmId) liveSwarmIds.add(session.swarm.swarmId);
+            }
+          }
+        }
+        let pruned = false;
+        for (const id of cachedSwarmIds) {
+          if (!liveSwarmIds.has(id)) {
+            pruned = true;
+            break;
+          }
+        }
+        if (pruned) {
+          nextSwarmsById = {};
+          for (const id of cachedSwarmIds) {
+            if (liveSwarmIds.has(id)) nextSwarmsById[id] = current.swarmsById[id];
+          }
+        }
+      }
       return {
         state,
         handedOffFor,
         observedPlanHandoffs,
         tabs: tabsChanged ? nextTabs : current.tabs,
+        ...(nextSwarmsById !== undefined ? { swarmsById: nextSwarmsById } : {}),
       };
     });
     for (const tabId of reboot) void get().bootRpcTab(tabId);
-    syncTheme(state);
+    for (const tabId of reloadSwarm) void get().loadSwarm(tabId);
     syncFontFamily(state);
     syncTranscriptWidth(state);
     syncTranscriptStyle(state);
@@ -704,6 +744,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
       );
       // Experimental /swarm orchestration (ADR-0103, #1492)
       backend.onSwarmEvent((event) => get().applySwarmEvent(event));
+      backend.onRemoteSwarmEvent((_instanceId, event) => get().applySwarmEvent(event));
       backend.onMcpEndpointState((mcpEndpoint) => {
         if (hydrating) {
           pushedMcpEndpoint = mcpEndpoint;

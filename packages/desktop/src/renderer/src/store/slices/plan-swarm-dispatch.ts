@@ -13,13 +13,14 @@ export async function startPlanSwarm(
   tabId: string,
   source: Pick<PlanImplementationSource, "planTitle" | "planFilePath">,
   kickoffContext: string,
-  options?: Pick<PlanExecutionOptions, "destination" | "swarmUseRoleModel">,
+  options?: Pick<PlanExecutionOptions, "destination" | "swarmUseRoleModel" | "swarmSpendCapUsd">,
 ): Promise<boolean> {
   const brief = planSwarmBrief(source, options?.destination);
   const startOpts: SwarmStartOptions = {
     title: source.planTitle,
     kickoffContext,
     preserveSessionModel: options?.swarmUseRoleModel !== true,
+    ...(options?.swarmSpendCapUsd !== undefined ? { spendCapUsd: options.swarmSpendCapUsd } : {}),
   };
   const summary = await get().startSwarm(tabId, brief, startOpts);
   if (summary === null) {

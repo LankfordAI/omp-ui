@@ -839,6 +839,7 @@ describe("RpcTab Swarm stage mounting", () => {
       pausedCount: 0,
       retiredCount: 0,
       pendingApprovalTabIds: [],
+      unlandedWorktreeCount: 0,
       totalSpendUsd: 0.1,
       spendCapUsd: null,
       createdAtMs: 1_000,

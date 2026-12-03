@@ -154,6 +154,7 @@ function makeDetail(): SwarmDetail {
       pausedCount: 0,
       retiredCount: 1,
       pendingApprovalTabIds: ["tab-parser"],
+      unlandedWorktreeCount: 0,
       totalSpendUsd: 0.42,
       spendCapUsd: 5.0,
       createdAtMs: 1_000,

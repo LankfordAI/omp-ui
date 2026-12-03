@@ -5,7 +5,7 @@ import type {
   SwarmStartOptions,
   SwarmSummary,
 } from "@omp-ui/core/types";
-import { rpcTabState } from "../../test/fixtures";
+import { remoteInstance, rpcTabState } from "../../test/fixtures";
 import { h } from "../../test/store-harness";
 import { peekTabRuntime } from "./shared";
 
@@ -210,6 +210,7 @@ const summaryStub: SwarmSummary = {
   pausedCount: 0,
   retiredCount: 0,
   pendingApprovalTabIds: [],
+  unlandedWorktreeCount: 0,
   totalSpendUsd: 0,
   spendCapUsd: null,
   createdAtMs: 1_000,
@@ -349,6 +350,7 @@ describe("swarm attention marks (ADR-0103)", () => {
     pausedCount: 0,
     retiredCount: 0,
     pendingApprovalTabIds: [],
+    unlandedWorktreeCount: 0,
     totalSpendUsd: 0,
     spendCapUsd: null,
     createdAtMs: 0,
@@ -580,5 +582,127 @@ describe("swarm attention marks (ADR-0103)", () => {
     withSwarmStatus("closed");
     endMessage();
     expect(h.useStore.getState().unread["tab-coord"]?.snippet).toBe("intermediate reply");
+  });
+});
+
+describe("swarm graduation store & remote sync", () => {
+
+  it("records loadSwarm errors for remote tabs via findRecord and handles null getSwarm", async () => {
+    const base = h.stateWithRecord(null);
+    const remoteSession = {
+      ...base.projects[0]!.sessions[0]!,
+      tabId: "remote-tab-1",
+      swarm: {
+        swarmId: "sw-remote",
+        role: "coordinator" as const,
+        handle: "coordinator",
+        group: null,
+        coordinatorTabId: "remote-tab-1",
+      },
+    };
+    h.useStore.setState({
+      state: {
+        ...base,
+        remoteInstances: [
+          remoteInstance({
+            id: "inst-1",
+            status: "joined",
+            projects: [{ ...base.projects[0]!, sessions: [remoteSession] }],
+            swarmEnabled: true,
+            swarms: [],
+          }),
+        ],
+      },
+    });
+
+    h.mockBackend.getSwarm.mockRejectedValueOnce(new Error("remote offline"));
+    await h.useStore.getState().loadSwarm("remote-tab-1");
+    expect(h.useStore.getState().swarmsById["sw-remote"]?.loading).toBe(false);
+    expect(h.useStore.getState().swarmsById["sw-remote"]?.error).toBe("remote offline");
+
+    h.mockBackend.getSwarm.mockResolvedValueOnce(null);
+    await h.useStore.getState().loadSwarm("remote-tab-1");
+    expect(h.useStore.getState().swarmsById["sw-remote"]?.loading).toBe(false);
+    expect(h.useStore.getState().swarmsById["sw-remote"]?.error).toBe("Swarm details are unavailable.");
+  });
+
+  it("delegates pauseSwarm, abortSwarmMember, and unpauseSwarmMember to backend", async () => {
+    await h.useStore.getState().pauseSwarm("tab-coord");
+    expect(h.mockBackend.pauseSwarm).toHaveBeenCalledWith("tab-coord");
+    await h.useStore.getState().abortSwarmMember("tab-coord", "m-1");
+    expect(h.mockBackend.abortSwarmMember).toHaveBeenCalledWith("tab-coord", "m-1");
+    await h.useStore.getState().unpauseSwarmMember("tab-coord", "m-1");
+    expect(h.mockBackend.unpauseSwarmMember).toHaveBeenCalledWith("tab-coord", "m-1");
+  });
+
+  it("subscribes to onRemoteSwarmEvent, reloads on remote rejoin, and prunes stale swarmsById", async () => {
+    await h.useStore.getState().init();
+    expect(h.mockBackend.onRemoteSwarmEvent).toHaveBeenCalledTimes(1);
+
+    const onStateChanged = h.mockBackend.onStateChanged.mock.calls[0]![0];
+    const base = h.stateWithRecord(null);
+    const remoteSession = {
+      ...base.projects[0]!.sessions[0]!,
+      tabId: "remote-tab-2",
+      swarm: {
+        swarmId: "sw-rejoin",
+        role: "coordinator" as const,
+        handle: "coordinator",
+        group: null,
+        coordinatorTabId: "remote-tab-2",
+      },
+    };
+    h.useStore.setState({
+      tabs: [
+        {
+          tabId: "remote-tab-2",
+          projectCwd: base.projects[0]!.project.path,
+          instanceId: "inst-2",
+          mode: "rpc-ui",
+          hidden: false,
+        },
+      ],
+      swarmsById: {
+        "sw-stale": {
+          detail: null,
+          posts: [],
+          hasMore: false,
+          headSeq: 0,
+          activity: [],
+          activityLoadedSeq: 0,
+          loading: false,
+          error: null,
+          lastRevision: 0,
+        },
+      },
+      state: {
+        ...base,
+        remoteInstances: [
+          remoteInstance({
+            id: "inst-2",
+            status: "connecting",
+            projects: [{ ...base.projects[0]!, sessions: [remoteSession] }],
+            swarmEnabled: true,
+            swarms: [],
+          }),
+        ],
+      },
+    });
+
+    h.mockBackend.getSwarm.mockClear();
+    onStateChanged({
+      ...base,
+      remoteInstances: [
+        remoteInstance({
+          id: "inst-2",
+          status: "joined",
+          projects: [{ ...base.projects[0]!, sessions: [remoteSession] }],
+          swarmEnabled: true,
+          swarms: [],
+        }),
+      ],
+    });
+    expect(h.mockBackend.getSwarm).toHaveBeenCalledWith("remote-tab-2");
+    expect(h.useStore.getState().swarmsById["sw-stale"]).toBeUndefined();
   });
 });

@@ -862,6 +862,7 @@ describe("Swarm attention and working placement (ADR-0103, swarm-working slice)"
       pausedCount: 0,
       retiredCount: 0,
       pendingApprovalTabIds: [],
+      unlandedWorktreeCount: 0,
       totalSpendUsd: 0,
       spendCapUsd: null,
       createdAtMs: 0,

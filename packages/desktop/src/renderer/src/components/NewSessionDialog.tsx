@@ -10,6 +10,7 @@ import {
   type FleetMachine,
   type FleetTargetPick,
 } from "@omp-ui/core/fleet";
+import type { ApprovalMode } from "@omp-ui/core/types";
 import { mintBranchName, nextMintedWorktreeBranch, worktreeBranchPrefix } from "@omp-ui/core/worktree-branch";
 import { backend } from "../backend";
 import { formatHotkey, matchesHotkey } from "../lib/hotkeys";
@@ -17,7 +18,7 @@ import { useKeybinding } from "../lib/keybindings";
 import { useLoad } from "../lib/load";
 import { projectKey } from "../lib/project-key";
 import { checkoutOccupant, effectiveWorkspacePolicy, useStore } from "../store";
-import { Button, ChoiceCapsule, ConfirmDialog, IconButton, IconPlus } from "./ui";
+import { Button, ChoiceCapsule, ConfirmDialog, IconButton, IconPlus, Switch } from "./ui";
 import { WorktreeBranchFields } from "./WorktreeBranchFields";
 
 /**
@@ -74,6 +75,7 @@ export function NewSessionDialog() {
   const seed = useStore((s) => s.newSessionDialog);
   const closeNewSessionDialog = useStore((s) => s.closeNewSessionDialog);
   const launchSession = useStore((s) => s.launchSession);
+  const startSwarm = useStore((s) => s.startSwarm);
   const dispatchFleet = useStore((s) => s.dispatchFleet);
   const openFleet = useStore((s) => s.openFleet);
   const focused = useStore((s) => s.tabs.find((tab) => tab.tabId === s.activeTabId) ?? null);
@@ -240,6 +242,13 @@ export function NewSessionDialog() {
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [unsettled, setUnsettled] = useState<FleetDispatchOutcome[]>([]);
+  const [runAsSwarm, setRunAsSwarm] = useState(() => seed?.swarm === true);
+  const [swarmSpendCapDraft, setSwarmSpendCapDraft] = useState<string>(() => {
+    const cap = seed?.instanceId == null ? (state?.swarmDefaultSpendCapUsd ?? null) : null;
+    return cap !== null ? String(cap) : "";
+  });
+  const [swarmSpendCapTouched, setSwarmSpendCapTouched] = useState(false);
+  const [swarmApprovalMode, setSwarmApprovalMode] = useState<ApprovalMode | "">("");
 
   // The fleet checkout rule: several copies on one machine share one checkout,
   // so each needs its own worktree.
@@ -358,12 +367,34 @@ export function NewSessionDialog() {
   // names the local machine "This computer" in copy steppers and outcomes.
   const nameOf = (machine: Pick<FleetMachine, "nickname">): string =>
     machine.nickname ?? "This computer";
+  const hostInstance =
+    instanceId === null
+      ? null
+      : (state?.remoteInstances.find((i) => i.id === instanceId) ?? null);
+  const hostSwarmEnabled =
+    instanceId === null
+      ? state?.swarmEnabled === true
+      : hostInstance?.swarmEnabled === true;
+  const hostDefaultSwarmSpendCapUsd =
+    instanceId === null ? (state?.swarmDefaultSpendCapUsd ?? null) : null;
+  const swarmEligible = face === "here" && hostSwarmEnabled && !planMode;
+  const effectiveSwarm = swarmEligible && runAsSwarm;
+  useEffect(() => {
+    if (!hostSwarmEnabled || planMode) setRunAsSwarm(false);
+  }, [hostSwarmEnabled, planMode]);
+  useEffect(() => {
+    if (swarmSpendCapTouched) return;
+    setSwarmSpendCapDraft(
+      hostDefaultSwarmSpendCapUsd !== null ? String(hostDefaultSwarmSpendCapUsd) : "",
+    );
+  }, [hostDefaultSwarmSpendCapUsd, swarmSpendCapTouched]);
 
   const canSubmit =
     face === "fleet"
       ? !busy && reference !== null && prompt.trim() !== "" && (runOn === "auto" || chosenTotal > 0)
       : !busy &&
         selection !== null &&
+        (!effectiveSwarm || prompt.trim() !== "") &&
         (effectiveWorkspace === "checkout" ||
           (info !== undefined &&
             info.repoRoot !== null &&
@@ -436,7 +467,30 @@ export function NewSessionDialog() {
     try {
       // A null return means the spawn already reported its failure — close
       // anyway; a thrown worktree spawn (git's stderr) stays inline here.
-      const landed = await launchSession(projectCwd, { instanceId, prompt, title, planMode, worktree, background });
+      const landed = await launchSession(projectCwd, {
+        instanceId,
+        prompt: effectiveSwarm ? undefined : prompt,
+        title,
+        planMode: effectiveSwarm ? false : planMode,
+        worktree,
+        background,
+      });
+      if (effectiveSwarm && landed !== null) {
+        const trimmedCap = swarmSpendCapDraft.trim();
+        let spendCapUsd: number | null | undefined;
+        if (trimmedCap === "") {
+          spendCapUsd = null;
+        } else {
+          const parsed = Number(trimmedCap);
+          if (Number.isFinite(parsed) && parsed === 0) spendCapUsd = null;
+          else if (Number.isFinite(parsed) && parsed > 0 && parsed <= 1000) spendCapUsd = parsed;
+        }
+        await startSwarm(landed, prompt.trim(), {
+          ...(title.trim() !== "" ? { title: title.trim() } : {}),
+          ...(spendCapUsd !== undefined ? { spendCapUsd } : {}),
+          ...(swarmApprovalMode !== "" ? { approvalMode: swarmApprovalMode } : {}),
+        });
+      }
       if (!background) {
         closeNewSessionDialog();
         return;
@@ -660,6 +714,68 @@ export function NewSessionDialog() {
                   )}
                 </>
               )}
+              {swarmEligible && (
+                <div className="space-y-2.5 rounded-md border border-line-soft bg-void/40 px-3 py-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <span className="block text-xs font-medium text-ink">Run as swarm</span>
+                      <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
+                        Start as a swarm coordinator with named workers and a shared board.
+                      </span>
+                    </div>
+                    <Switch
+                      on={effectiveSwarm}
+                      disabled={busy}
+                      onChange={(next) => setRunAsSwarm(next)}
+                      label="Run as swarm"
+                    />
+                  </div>
+                  {effectiveSwarm && (
+                    <div className="grid grid-cols-2 gap-3 border-t border-line-soft pt-2.5">
+                      <div>
+                        <label htmlFor="newsession-swarm-spend-cap" className={LABEL}>
+                          Spend cap (USD)
+                        </label>
+                        <input
+                          id="newsession-swarm-spend-cap"
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          max="1000"
+                          disabled={busy}
+                          value={swarmSpendCapDraft}
+                          placeholder="Uncapped"
+                          onChange={(event) => {
+                            setSwarmSpendCapTouched(true);
+                            setSwarmSpendCapDraft(event.target.value);
+                          }}
+                          className={FIELD}
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="newsession-swarm-approval" className={LABEL}>
+                          Approval mode
+                        </label>
+                        <select
+                          id="newsession-swarm-approval"
+                          disabled={busy}
+                          value={swarmApprovalMode}
+                          onChange={(event) =>
+                            setSwarmApprovalMode(event.target.value as ApprovalMode | "")
+                          }
+                          className={FIELD}
+                        >
+                          <option value="">Default</option>
+                          <option value="always-ask">Always ask</option>
+                          <option value="always-ask-cached">Always ask (cached)</option>
+                          <option value="write">Auto-approve writes</option>
+                          <option value="yolo">Yolo</option>
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div>
                 <label htmlFor="newsession-title" className={LABEL}>
@@ -693,7 +809,11 @@ export function NewSessionDialog() {
                   className={`${FIELD} resize-none`}
                   data-modal-initial-focus
                 />
-                <p className={HINT}>Optional. An empty prompt starts an idle session.</p>
+                <p className={HINT}>
+                  {effectiveSwarm
+                    ? "Required. Describes the task for the swarm coordinator."
+                    : "Optional. An empty prompt starts an idle session."}
+                </p>
               </div>
 
               {error !== null && <p className="text-xs leading-relaxed text-rose">{error}</p>}

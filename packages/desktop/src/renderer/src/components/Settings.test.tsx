@@ -366,6 +366,8 @@ const backendMock = {
   onRemoteRoutinesState: vi.fn(),
   onFocusRoutine: vi.fn(),
   onSwarmEvent: vi.fn(),
+  onRemoteSwarmEvent: vi.fn(),
+  setSwarmDefaultSpendCapUsd: vi.fn(async () => {}),
   listSwarmActivity: vi.fn(async () => []),
   steerSwarm: vi.fn(async () => {}),
   getMcpEndpointState: vi.fn(async () => ({ enabled: false, clients: [], calls: [] })),
@@ -1131,6 +1133,43 @@ describe("Settings Experimental page (issues #571 and #739)", () => {
     seedExperimental();
     await renderSettings();
     expect(document.querySelector('[role="switch"][aria-label="Artifact library"]')).toBeNull();
+  });
+
+  it("no longer renders Swarm on the Experimental page and hosts it on Settings -> Swarm", async () => {
+    seedExperimental();
+    await renderSettings();
+    expect(document.querySelector('[role="switch"][aria-label="Swarm orchestration (experimental)"]')).toBeNull();
+    expect(buttonWithText("Swarm")).not.toBeNull();
+
+    act(() => {
+      useStore.setState({
+        settingsPage: "swarm",
+        state: backendState({ swarmEnabled: true, swarmDefaultSpendCapUsd: 15 }),
+      });
+    });
+    const capInput = document.querySelector<HTMLInputElement>('input[aria-label="Default swarm spend cap (USD)"]');
+    expect(capInput).not.toBeNull();
+    expect(capInput!.value).toBe("15");
+
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(capInput!, "25.5");
+      capInput!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      capInput!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(backendMock.setSwarmDefaultSpendCapUsd).toHaveBeenCalledWith(25.5);
+
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(capInput!, "0");
+      capInput!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      capInput!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(backendMock.setSwarmDefaultSpendCapUsd).toHaveBeenCalledWith(null);
   });
 
   it("no longer renders Run scripts in HTML artifacts on the General page", async () => {
