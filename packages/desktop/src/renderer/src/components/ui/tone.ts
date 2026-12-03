@@ -72,3 +72,19 @@ export const TONE_CAPSULE: Record<Tone, string> = {
   rose: "border-rose-dim/50 bg-rose-wash divide-rose-dim/40",
   iris: "border-iris-dim/50 bg-iris-wash divide-iris-dim/40",
 };
+
+export const TONE_CHOICE_TRAY: Record<Tone, string> = {
+  neutral: "border-line bg-sunken",
+  signal: "border-signal-dim/50 bg-signal-wash",
+  copper: "border-copper-dim/50 bg-copper-wash",
+  rose: "border-rose-dim/50 bg-rose-wash",
+  iris: "border-iris-dim/50 bg-iris-wash",
+};
+
+export const TONE_CHOICE_ACTIVE: Record<Tone, string> = {
+  neutral: "bg-overlay text-ink ring-1 ring-inset ring-line-strong/80 shadow-xs",
+  signal: "bg-signal-dim/25 text-signal ring-1 ring-inset ring-signal-dim",
+  copper: "bg-copper-dim/25 text-copper ring-1 ring-inset ring-copper-dim",
+  rose: "bg-rose-dim/25 text-rose ring-1 ring-inset ring-rose-dim",
+  iris: "bg-iris-dim/25 text-iris ring-1 ring-inset ring-iris-dim",
+};

@@ -18,6 +18,12 @@ HTMLElement.prototype.scrollIntoView = vi.fn();
 // store.ts and backend.ts capture the preload bridge at module load, so
 // install the mock before dynamically importing either.
 const backendMock = {
+  readOmpSettings: vi.fn(async () => ({
+    agentDir: "/home/u/.omp/agent",
+    entries: [],
+    error: null,
+  })),
+  writeOmpSetting: vi.fn(async () => {}),
   getMcpServers: vi.fn(),
   setMcpServerEnabled: vi.fn(),
   getScopedCapabilities: vi.fn(),
@@ -31,6 +37,7 @@ const backendMock = {
   setProjectSwarmModels: vi.fn(async () => {}),
   setProjectKnowledgeHome: vi.fn<(projectPath: string, home: ProjectRecord["knowledgeHome"]) => Promise<void>>(async () => {}),
   vaultNames: vi.fn(async () => [] as string[]),
+  detectVaults: vi.fn(async () => ({ obsidianList: [], status: {} })),
   getCouncilRoster: vi.fn(async () => ({
     members: [],
     instructions: null,
@@ -46,8 +53,8 @@ const backendMock = {
 };
 Object.assign(window, { ompBackend: backendMock });
 
-const { useStore, findInstance } = await import("../store");
-const { ProjectSettings } = await import("./ProjectSettings");
+const { useStore } = await import("../store");
+const { Settings } = await import("./Settings");
 
 const PROJECT = "/p";
 
@@ -182,23 +189,8 @@ const emptyCatalog = () => ({
  * registry — this host's, or a joined instance's (issue #416) — and passes the
  * instance id down; the dialog exists only while the store says so. */
 function Gate() {
-  const projectSettings = useStore((s) => s.projectSettings);
-  const closeProjectSettings = useStore((s) => s.closeProjectSettings);
-  const state = useStore((s) => s.state);
-  const instanceId = projectSettings?.instanceId ?? null;
-  const groups =
-    instanceId === null ? state?.projects : findInstance(state, instanceId)?.projects;
-  const resolved =
-    projectSettings === null
-      ? null
-      : groups?.find((g) => g.project.path === projectSettings.projectCwd)?.project ?? null;
-  return resolved !== null && projectSettings !== null ? (
-    <ProjectSettings
-      project={resolved}
-      instanceId={projectSettings.instanceId}
-      onClose={closeProjectSettings}
-    />
-  ) : null;
+  const open = useStore((s) => s.settingsPage !== null || s.settingsTarget !== null);
+  return open ? <Settings /> : null;
 }
 
 let root: Root | null = null;
@@ -322,7 +314,6 @@ beforeEach(() => {
   );
   useStore.setState({
     capabilitiesViewer: null,
-    projectSettings: { projectCwd: PROJECT, instanceId: null },
     state: backendState({
       defaultAdvisor: false,
       projects: [{ project, sessions: [] }],
@@ -330,6 +321,7 @@ beforeEach(() => {
     rpc: {},
     advisorDefaults: { [PROJECT]: { enabled: false, model: "omp/advisor" } },
   });
+  useStore.getState().openProjectSettings(PROJECT, null);
 });
 
 afterEach(() => {
@@ -339,26 +331,40 @@ afterEach(() => {
 });
 
 describe("ProjectSettings", () => {
-  it("renders the header and opens on the MCP servers tab", async () => {
+  const navDomain = (label: string): HTMLButtonElement => {
+    const found = [...document.body.querySelectorAll<HTMLButtonElement>("nav button")].find(
+      (b) => b.textContent?.trim() === label,
+    );
+    if (!found) throw new Error(`nav domain not found: ${label}`);
+    return found;
+  };
+
+  const openSection = async (domainLabel: string, subTabLabel?: string): Promise<void> => {
+    await act(async () => navDomain(domainLabel).click());
+    if (subTabLabel !== undefined) {
+      await act(async () => tabButton(subTabLabel).click());
+    }
+  };
+
+  it("renders the project scope header and opens on the MCP servers sub-tab", async () => {
     await renderDialog();
 
-    // Header carries the project identity.
-    expect(document.body.textContent).toContain("Project settings");
+    // Header carries the project identity and scope.
+    expect(document.body.textContent).toContain("Settings");
     expect(document.body.textContent).toContain("Project");
     expect(document.body.textContent).toContain(PROJECT);
 
-    // MCP servers is the active tab; its empty state resolves for this project.
+    // MCP servers is the active sub-tab under Tools & Safety.
     expect(tabButton("MCP servers").getAttribute("aria-selected")).toBe("true");
     expect(backendMock.getMcpServers).toHaveBeenCalledWith(PROJECT);
     expect(document.body.textContent).toContain("No MCP servers configured for this project.");
 
-    // The other sections are unmounted until their tab is visited (the strip's
-    // "Default models" label contains "Default model", so assert on pins).
+    // Other sections are unmounted until visited.
     expect(document.body.textContent).not.toContain("pin/main");
     expect(document.body.textContent).not.toContain("what omp can load");
   });
 
-  it("switches sections with the tab strip, one at a time", async () => {
+  it("switches sections across domains and sub-tabs, one at a time", async () => {
     await renderDialog();
 
     // Skills: the catalog resolves at THIS project's scope on first visit.
@@ -373,29 +379,29 @@ describe("ProjectSettings", () => {
     expect(tabButton("Tools").getAttribute("aria-selected")).toBe("true");
     expect(document.body.textContent).toContain("Tool enable settings for this project's scope");
 
-    // Default models: both pins are visible.
-    await act(async () => tabButton("Default models").click());
+    // Default models: under Models & Providers domain.
+    await openSection("Models & Providers", "Default models");
     expect(tabButton("Default models").getAttribute("aria-selected")).toBe("true");
     expect(document.body.textContent).toContain("pin/main");
     expect(document.body.textContent).toContain("pin/advisor:high");
 
-    // Back to MCP servers.
-    await act(async () => tabButton("MCP servers").click());
+    // Back to MCP servers under Tools & Safety.
+    await openSection("Tools & Safety", "MCP servers");
     expect(tabButton("MCP servers").getAttribute("aria-selected")).toBe("true");
     expect(document.body.textContent).toContain("No MCP servers configured for this project.");
     expect(document.body.textContent).not.toContain("pin/main");
   });
 
-  it("turns the project's browser clock on from the Browser tab", async () => {
+  it("turns the project's browser clock on from the Browser & Icon sub-tab", async () => {
     await renderDialog();
-    await act(async () => tabButton("Browser").click());
+    await openSection("Sessions", "Browser & Icon");
     const clock = switchFor("Clock");
     expect(clock.getAttribute("aria-checked")).toBe("false");
     await act(async () => clock.click());
     expect(backendMock.setProjectBrowserClock).toHaveBeenCalledWith(PROJECT, true);
   });
 
-  it("moves selection and focus with arrow keys, Home, and End", async () => {
+  it("moves sub-tab selection and focus with arrow keys, Home, and End", async () => {
     await renderDialog();
 
     const keydown = async (tab: HTMLButtonElement, key: string): Promise<void> => {
@@ -411,18 +417,17 @@ describe("ProjectSettings", () => {
     expect(document.activeElement).toBe(tabButton("Skills"));
 
     await keydown(tabButton("Skills"), "End");
-    expect(tabButton("Icon").getAttribute("aria-selected")).toBe("true");
-    expect(document.activeElement).toBe(tabButton("Icon"));
+    expect(tabButton("Tool approval").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabButton("Tool approval"));
 
-    await keydown(tabButton("Icon"), "Home");
+    await keydown(tabButton("Tool approval"), "Home");
     expect(tabButton("MCP servers").getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(tabButton("MCP servers"));
   });
-
   it("shows an unset Knowledge home with no chip checked and no Clear", async () => {
     withKnowledge(["Notes"], null);
     await renderDialog();
-    await act(async () => tabButton("Knowledge").click());
+    await openSection("Memory & Vault");
     expect(document.body.querySelector('[role="radio"][aria-checked="true"]')).toBeNull();
     expect(document.body.textContent).toContain("Not set. The routing default applies.");
     expect(buttons("Clear")).toHaveLength(0);
@@ -431,7 +436,7 @@ describe("ProjectSettings", () => {
   it("names the sole vault on its chip and stores the kind without a vault key", async () => {
     withKnowledge(["Notes"], null);
     await renderDialog();
-    await act(async () => tabButton("Knowledge").click());
+    await openSection("Memory & Vault");
     await act(async () => radio("Vault: Notes").click());
     expect(backendMock.setProjectKnowledgeHome).toHaveBeenCalledWith(PROJECT, { home: "vault" });
     expect(Object.keys(backendMock.setProjectKnowledgeHome.mock.calls[0]![1]!)).toEqual(["home"]);
@@ -442,7 +447,7 @@ describe("ProjectSettings", () => {
   it("keeps the vault pin when switching kind", async () => {
     withKnowledge(["A", "B"], { home: "both", vault: "B" });
     await renderDialog();
-    await act(async () => tabButton("Knowledge").click());
+    await openSection("Memory & Vault");
     expect(radio("Both").getAttribute("aria-checked")).toBe("true");
     await act(async () => radio("Repo docs").click());
     expect(backendMock.setProjectKnowledgeHome).toHaveBeenCalledWith(PROJECT, { home: "docs", vault: "B" });
@@ -451,7 +456,7 @@ describe("ProjectSettings", () => {
   it("pins a vault from the select and follows the default with no vault key", async () => {
     withKnowledge(["A", "B"], { home: "vault" });
     await renderDialog();
-    await act(async () => tabButton("Knowledge").click());
+    await openSection("Memory & Vault");
     const select = knowledgeSelect()!;
     expect(select.disabled).toBe(false);
     expect(select.value).toBe("");
@@ -468,14 +473,14 @@ describe("ProjectSettings", () => {
   it("disables the vault select while the Knowledge home is unset", async () => {
     withKnowledge(["A", "B"], null);
     await renderDialog();
-    await act(async () => tabButton("Knowledge").click());
+    await openSection("Memory & Vault");
     expect(knowledgeSelect()!.disabled).toBe(true);
   });
 
   it("clears the Knowledge home", async () => {
     withKnowledge(["Notes"], { home: "vault" });
     await renderDialog();
-    await act(async () => tabButton("Knowledge").click());
+    await openSection("Memory & Vault");
     await act(async () => button("Clear").click());
     expect(backendMock.setProjectKnowledgeHome).toHaveBeenCalledWith(PROJECT, null);
   });
@@ -483,7 +488,7 @@ describe("ProjectSettings", () => {
   it("flags a pin naming an unregistered vault and offers the select", async () => {
     withKnowledge(["Notes"], { home: "vault", vault: "Gone" });
     await renderDialog();
-    await act(async () => tabButton("Knowledge").click());
+    await openSection("Memory & Vault");
     expect(document.body.textContent).toContain(
       "Vault Gone is no longer registered. Pick another vault; until then the agent writes nothing to a vault.",
     );
@@ -495,25 +500,30 @@ describe("ProjectSettings", () => {
   it("disables Vault and Both without a registered vault and links to Settings", async () => {
     withKnowledge([], null);
     await renderDialog();
-    await act(async () => tabButton("Knowledge").click());
+    await openSection("Memory & Vault");
     for (const label of ["Vault", "Both"]) {
       expect(radio(label).disabled).toBe(true);
       expect(radio(label).title).toBe("Add a vault in Settings first");
     }
     expect(radio("Repo docs").disabled).toBe(false);
     await act(async () => button("Open Settings").click());
+    expect(useStore.getState().settingsTarget).toMatchObject({
+      scope: "global",
+      domain: "memory",
+      subTab: "vault",
+    });
     expect(useStore.getState().settingsPage).toBe("knowledge-vault");
   });
 
   it("routes a joined project's Knowledge home through its instance", async () => {
     useStore.setState({
-      projectSettings: { projectCwd: PROJECT, instanceId: INSTANCE },
       state: backendState({
         remoteInstances: [remoteInstance({ projects: [{ project, sessions: [] }] })],
       }),
     });
+    useStore.getState().openProjectSettings(PROJECT, INSTANCE);
     await renderDialog();
-    await act(async () => tabButton("Knowledge").click());
+    await openSection("Memory & Vault");
     expect(backendMock.remoteInstanceRequest).toHaveBeenCalledWith(INSTANCE, "vault:names", []);
     await act(async () => radio("Vault: Remote").click());
     expect(backendMock.remoteInstanceRequest).toHaveBeenCalledWith(
@@ -528,11 +538,11 @@ describe("ProjectSettings", () => {
 
   it("sends a joined project's picked icon to its instance and shows a refusal (#1000)", async () => {
     useStore.setState({
-      projectSettings: { projectCwd: PROJECT, instanceId: INSTANCE },
       state: backendState({
         remoteInstances: [remoteInstance({ projects: [{ project, sessions: [] }] })],
       }),
     });
+    useStore.getState().openProjectSettings(PROJECT, INSTANCE);
     const answer = backendMock.remoteInstanceRequest.getMockImplementation()!;
     backendMock.remoteInstanceRequest.mockImplementation(async (id: string, channel: string, args: unknown[]) => {
       const req = args[1];
@@ -542,7 +552,7 @@ describe("ProjectSettings", () => {
       return answer(id, channel, args);
     });
     await renderDialog();
-    await act(async () => tabButton("Icon").click());
+    await openSection("Sessions", "Browser & Icon");
     const input = document.body.querySelector<HTMLInputElement>('input[type="file"]')!;
     const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "logo.png", { type: "image/png" });
     Object.defineProperty(input, "files", { configurable: true, value: [file] });
@@ -642,7 +652,7 @@ describe("ProjectSettings", () => {
 
   it("renders both pins and explains a dormant advisor pin", async () => {
     await renderDialog();
-    await act(async () => tabButton("Default models").click());
+    await openSection("Models & Providers", "Default models");
 
     expect(document.body.textContent).toContain("Default model");
     expect(document.body.textContent).toContain("pin/main");
@@ -654,7 +664,7 @@ describe("ProjectSettings", () => {
 
   it("clears each pin through its project action", async () => {
     await renderDialog();
-    await act(async () => tabButton("Default models").click());
+    await openSection("Models & Providers", "Default models");
 
     await act(async () => buttons("Clear")[0]!.click());
     expect(backendMock.setProjectDefaultModel).toHaveBeenCalledWith(PROJECT, null);
@@ -671,7 +681,7 @@ describe("ProjectSettings", () => {
       }),
     });
     await renderDialog();
-    await act(async () => tabButton("Default models").click());
+    await openSection("Models & Providers", "Default models");
 
     await act(async () => buttons("Change")[0]!.click());
     const input = document.body.querySelector<HTMLInputElement>('input[aria-label="Default model"]')!;
@@ -698,7 +708,7 @@ describe("ProjectSettings", () => {
       }),
     });
     await renderDialog();
-    await act(async () => tabButton("Default models").click());
+    await openSection("Models & Providers", "Default models");
 
     await act(async () => buttons("Change")[1]!.click());
     const input = document.body.querySelector<HTMLInputElement>(
@@ -714,10 +724,10 @@ describe("ProjectSettings", () => {
     await renderDialog();
     const dialogs = document.body.querySelectorAll<HTMLElement>('[role="dialog"]');
     expect(dialogs).toHaveLength(1);
-    expect(dialogs[0]?.getAttribute("aria-labelledby")).toBe("project-settings-title");
+    expect(dialogs[0]?.getAttribute("aria-labelledby")).toBe("settings-title");
 
     const state = useStore.getState().state!;
-    act(() => useStore.setState({ state: { ...state, projects: [] } }));
+    await act(async () => useStore.setState({ state: { ...state, projects: [] } }));
     expect(document.body.querySelector('[role="dialog"]')).toBeNull();
   });
 
@@ -725,7 +735,6 @@ describe("ProjectSettings", () => {
     // The project is registered on a joined instance, not this host; its live
     // session carries the catalog, and the advisor cache keys on instance+cwd.
     useStore.setState({
-      projectSettings: { projectCwd: PROJECT, instanceId: INSTANCE },
       state: backendState({
         remoteInstances: [
           remoteInstance({ projects: [{ project, sessions: [liveSession("remote-tab")] }] }),
@@ -736,8 +745,9 @@ describe("ProjectSettings", () => {
         [projectKey(INSTANCE, PROJECT)]: { enabled: false, model: "omp/advisor" },
       },
     });
+    useStore.getState().openProjectSettings(PROJECT, INSTANCE);
     await renderDialog();
-    await act(async () => tabButton("Default models").click());
+    await openSection("Models & Providers");
 
     // No catalog yet: Change opens the typed editor, and a typed set rides
     // the instance's project channels with the exact pin args.
@@ -814,17 +824,16 @@ describe("ProjectSettings", () => {
     const state = useStore.getState().state!;
     expect(state.councilEnabled).toBe(false);
     await renderDialog();
-    const tabs = [...document.body.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    expect(tabs.some((tab) => tab.textContent?.includes("Council"))).toBe(false);
+    const navButtons = [...document.body.querySelectorAll<HTMLButtonElement>("nav button")];
+    expect(navButtons.some((b) => b.textContent?.includes("Capabilities"))).toBe(false);
     expect(backendMock.getCouncilRoster).not.toHaveBeenCalled();
   });
 
-  it("shows the Council tab and mounts the roster editor with the flag on", async () => {
+  it("shows the Council section and mounts the roster editor with the flag on", async () => {
     const state = useStore.getState().state!;
     act(() => useStore.setState({ state: { ...state, councilEnabled: true } }));
     await renderDialog();
-    await act(async () => tabButton("Council").click());
-    expect(tabButton("Council").getAttribute("aria-selected")).toBe("true");
+    await openSection("Capabilities");
     expect(backendMock.getCouncilRoster).toHaveBeenCalledWith(PROJECT);
     expect(document.body.textContent).toContain("Add member");
     expect(document.body.textContent).toContain("No members — /council asks you to add some first.");
@@ -832,7 +841,7 @@ describe("ProjectSettings", () => {
 
   it("renders the Workspace tab with policy override and worktree setup editor, routing mutations for local and remote projects", async () => {
     await renderDialog();
-    await act(async () => tabButton("Workspace").click());
+    await openSection("Sessions", "Workspace");
     expect(tabButton("Workspace").getAttribute("aria-selected")).toBe("true");
     expect(document.body.textContent).toContain("Default workspace");
     expect(document.body.textContent).toContain("Worktree setup");
@@ -868,16 +877,15 @@ describe("ProjectSettings", () => {
     const state = useStore.getState().state!;
     expect(state.swarmEnabled).toBe(false);
     await renderDialog();
-    const tabs = [...document.body.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    expect(tabs.some((tab) => tab.textContent?.includes("Swarm"))).toBe(false);
+    const navButtons = [...document.body.querySelectorAll<HTMLButtonElement>("nav button")];
+    expect(navButtons.some((b) => b.textContent?.includes("Capabilities"))).toBe(false);
   });
 
-  it("shows the Swarm tab when swarmEnabled is on and commits role models via setProjectSwarmModels", async () => {
+  it("shows the Swarm section when swarmEnabled is on and commits role models via setProjectSwarmModels", async () => {
     const state = useStore.getState().state!;
     act(() => useStore.setState({ state: { ...state, swarmEnabled: true } }));
     await renderDialog();
-    await act(async () => tabButton("Swarm").click());
-    expect(tabButton("Swarm").getAttribute("aria-selected")).toBe("true");
+    await openSection("Capabilities");
     expect(document.body.textContent).toContain("Default models by agent type");
 
     const workerInput = document.body.querySelector<HTMLInputElement>(

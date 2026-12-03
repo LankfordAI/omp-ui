@@ -23,6 +23,7 @@ export function Row({
   badge,
   children,
   stacked,
+  settingId,
 }: {
   title: string;
   hint?: string;
@@ -30,10 +31,12 @@ export function Row({
   children: ReactNode;
   /** Full-width children below the title block, for controls too wide for the right column. */
   stacked?: boolean;
+  /** Optional jump-to-section anchor used by Settings search results. */
+  settingId?: string;
 }) {
   if (stacked) {
     return (
-      <div className="py-2.5">
+      <div data-setting-id={settingId} className="py-2.5">
         <div className="flex items-center gap-2">
           {/* Round-7 judge, Hierarchy 2: 600 so a section label outranks the
               selected list row beneath it; 500 was one step above the row. */}
@@ -48,7 +51,7 @@ export function Row({
     );
   }
   return (
-    <div className="flex items-center gap-3 py-2.5">
+    <div data-setting-id={settingId} className="flex items-center gap-3 py-2.5">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="text-sm font-semibold text-ink">{title}</span>

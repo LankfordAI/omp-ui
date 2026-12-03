@@ -28,6 +28,11 @@ import type { ModelPickerRow } from "@omp-ui/core/host-controls";
 import type { ModelPickerView } from "../lib/host-controls";
 import type { ProjectSettingsSectionId } from "../components/ProjectSettings";
 import type {
+  SettingsOpenInput,
+  SettingsScope,
+  SettingsTarget,
+} from "../components/settings/catalog";
+import type {
   AgentMode,
   AutoSettledSession,
   ApprovalMode,
@@ -832,8 +837,10 @@ export type CompactionMethodsLoad =
 
 export interface SettingsSlice {
   setArtifactLibraryEnabled(on: boolean): Promise<void>;
-  /** The settings modal's open page, or null while closed. */
+  /** The settings modal's legacy/compat open page, or null while closed. */
   settingsPage: SettingsPage | null;
+  /** Authoritative view state of the unified Settings modal (Global + Project). */
+  settingsTarget: SettingsTarget | null;
   remote: RemoteState;
   /** Webhooks settings and audit list (issue #997); host-local, never proxied. */
   webhooks: WebhooksState;
@@ -845,7 +852,10 @@ export interface SettingsSlice {
    * `null` = the read failed (no notch); absent key = not read yet (no notch).
    */
   compactionSettings: Record<string, CompactionThresholdSettings | null>;
-  openSettings(page?: SettingsPage): void;
+  openSettings(page?: SettingsOpenInput, subTab?: string): void;
+  setSettingsTarget(target: SettingsTarget): void;
+  setSettingsScope(scope: SettingsScope): void;
+  setSettingsProject(projectCwd: string, instanceId: string | null): void;
   closeSettings(): void;
   replaceRemote(remote: RemoteState): void;
   replaceWebhooks(webhooks: WebhooksState): void;

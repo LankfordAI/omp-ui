@@ -711,7 +711,7 @@ function WebSearchProviderRow({
  * the same two rules WebSearchProviderRow applies. The hint is omp's own
  * description, which carries the next-launch timing.
  */
-function PrivacyRow({
+export function PrivacyRow({
   entry,
   pendingKey,
   commit,
@@ -757,6 +757,7 @@ export function ProvidersPage({
   ompError,
   commit,
   retry,
+  hidePrivacy = false,
 }: {
   projectCwd: string | null;
   /** The shell's omp-settings snapshot: where webSearchOrder's value and layer live. */
@@ -766,6 +767,8 @@ export function ProvidersPage({
   ompError: string | null;
   commit: (key: string, value: OmpSettingValue) => void;
   retry: () => void;
+  /** True in the unified Models & Providers domain (Privacy moved to System & Privacy). */
+  hidePrivacy?: boolean;
 }) {
   const readProviderKeys = useStore((s) => s.readProviderKeys);
   const setProviderKey = useStore((s) => s.setProviderKey);
@@ -1107,7 +1110,7 @@ export function ProvidersPage({
         )}
       </div>
 
-      {ompEntries.has(OMP_TELEMETRY_EXPORT_KEY) && (
+      {!hidePrivacy && ompEntries.has(OMP_TELEMETRY_EXPORT_KEY) && (
         <div className="space-y-0.5">
           <Label>Privacy</Label>
           <div className="divide-y divide-line-soft">

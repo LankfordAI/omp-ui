@@ -45,11 +45,15 @@ function subscribe(cb: () => void): () => void {
   return () => listeners.delete(cb);
 }
 
+/** Current scale snapshot for non-hook callers (e.g., Settings search modified check). */
+export function getTranscriptScale(): number {
+  return scale;
+}
+
 /** Current scale, live across every transcript view. */
 export function useTranscriptScale(): number {
   return useSyncExternalStore(subscribe, () => scale);
 }
-
 /** One step larger (+1) or smaller (-1); clamps at the ends. */
 export function stepTranscriptScale(direction: 1 | -1): void {
   const i = SCALE_STEPS.indexOf(scale as (typeof SCALE_STEPS)[number]);

@@ -7,6 +7,7 @@ import type {
 } from "@omp-ui/core/types";
 import type { FleetRung } from "@omp-ui/core/fleet";
 import type { ProjectSettingsSectionId } from "../../components/ProjectSettings";
+import { resolveProjectSettingsRoute } from "../../components/settings/catalog";
 import type { CapabilitySectionId } from "@omp-ui/core/capabilities";
 import type { StateCreator, StoreApi } from "zustand";
 import { backend, displayMessage } from "../../backend";
@@ -671,12 +672,25 @@ export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, g
   closeCapabilitiesViewer() {
     set({ capabilitiesViewer: null });
   },
-	openProjectSettings(projectCwd, instanceId = null, section) {
-		set({ projectSettings: { projectCwd, instanceId, section } });
-	},
-	closeProjectSettings() {
-		set({ projectSettings: null });
-	},
+  openProjectSettings(projectCwd, instanceId = null, section) {
+    const mapped = resolveProjectSettingsRoute(section);
+    set({
+      projectSettings: { projectCwd, instanceId, section },
+      settingsPage: "general",
+      settingsTarget: {
+        scope: "project",
+        domain: mapped.domain,
+        subTab: mapped.subTab,
+        projectCwd,
+        instanceId,
+        focusKey: mapped.focusKey,
+        openedForProject: true,
+      },
+    });
+  },
+  closeProjectSettings() {
+    set({ projectSettings: null, settingsPage: null, settingsTarget: null });
+  },
   showCompactSurface(surface) {
     set({ compactSurface: surface });
   },

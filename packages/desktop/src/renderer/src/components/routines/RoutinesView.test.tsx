@@ -994,9 +994,9 @@ describe("RoutinesView notifications (#1294)", () => {
     await settle();
     await openEditor();
     const note = document.querySelector("[data-routine-notifications-disabled-note]");
-    expect(note?.textContent).toContain("Desktop notifications are off in Settings → General.");
+    expect(note?.textContent).toContain("Desktop notifications are off in Settings → Appearance & Input.");
     act(() => buttonNamed("Open Settings").click());
-    expect(openSettings).toHaveBeenCalledWith("general");
+    expect(openSettings).toHaveBeenCalledWith("appearance", "notifications");
   });
 
   it("summarizes active notification events in the Dry run panel", async () => {

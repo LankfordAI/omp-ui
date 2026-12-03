@@ -86,7 +86,7 @@ function Segmented({
     <div
       role="group"
       className={cn(
-        "flex items-center gap-0.5 rounded-md border border-line bg-void p-0.5",
+        "flex items-center gap-0.5 rounded-[7px] border border-line bg-sunken p-0.5",
         className,
       )}
     >
@@ -100,14 +100,11 @@ function Segmented({
             aria-pressed={on}
             onClick={() => onChange(option.value)}
             className={cn(
-              "min-w-0 flex-1 truncate rounded px-1.5 py-0.5 text-xs leading-4",
-              "transition-colors duration-150",
-              // Round-9 judge, Consistency 3: the fill alone is faint against
-              // the group, so the selected segment carries the same 2px ink
-              // under-bar as ChoiceCapsule (WCAG 1.4.11 non-text indicator).
+              "min-w-0 flex-1 truncate rounded-[5px] px-1.5 py-0.5 text-xs leading-4",
+              "transition-[background-color,color,box-shadow] duration-150",
               on
-                ? "bg-raised text-ink shadow-[inset_0_-2px_0_var(--color-ink)]"
-                : "text-ink-dim hover:bg-hover hover:text-ink-mid",
+                ? "bg-overlay font-medium text-ink ring-1 ring-inset ring-line-strong/80 shadow-xs"
+                : "text-ink-dim hover:text-ink",
             )}
           >
             {option.label}
@@ -1602,7 +1599,7 @@ function GaugeChip({
                           tone="rose"
                           onClick={() => {
                             setOpen(false);
-                            openSettings("omp");
+                            openSettings("models", "spend");
                           }}
                         >
                           Raise cap…
@@ -2243,7 +2240,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
                     <span className="flex items-center gap-1.5">
                       {costCapChip}
                       {instanceId === null && (
-                        <Button size="xs" variant="ghost" tone="rose" onClick={() => openSettings("omp")}>
+                        <Button size="xs" variant="ghost" tone="rose" onClick={() => openSettings("models", "spend")}>
                           Raise cap…
                         </Button>
                       )}

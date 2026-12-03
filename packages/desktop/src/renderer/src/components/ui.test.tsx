@@ -354,8 +354,18 @@ describe("ChoiceCapsule", () => {
     expect(document.activeElement).toBe(buttons[0]);
     expect(buttons[0]!.getAttribute("aria-pressed")).toBe("true");
   });
-});
 
+  it("renders a recessed inset tray and active pill without a bottom under-bar shadow", async () => {
+    await render(<ChoiceHarness />);
+    const group = document.body.querySelector<HTMLElement>('[role="group"][aria-label="Greek choice"]')!;
+    const buttons = [...group.querySelectorAll<HTMLButtonElement>("button")];
+    expect(group.className).toContain("bg-sunken");
+    expect(group.className).not.toContain("divide-x");
+    expect(buttons[0]!.className).toContain("ring-inset");
+    expect(buttons[0]!.className).not.toContain("shadow-[inset_0_-2px_0");
+    expect(buttons[2]!.className).not.toContain("ring-inset");
+  });
+});
 describe("ModelPalette favorite", () => {
   it("exposes a sibling native button that accepts keyboard-generated activation", async () => {
     const model: ModelInfo = { id: "sonnet", name: "Sonnet", provider: "anthropic" };

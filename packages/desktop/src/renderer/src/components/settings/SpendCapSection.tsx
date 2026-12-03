@@ -29,6 +29,7 @@ export function SpendCapSection({
   pendingKey,
   commit,
   retry,
+  forcedScope,
 }: {
   /** The session.warnCost snapshot entry; undefined when omp predates the key. */
   warnEntry: OmpSettingEntry | undefined;
@@ -38,13 +39,16 @@ export function SpendCapSection({
   pendingKey: string | null;
   commit: (key: string, value: OmpSettingValue) => void;
   retry: () => void;
+  /** When set by the unified Settings modal, locks the section to that scope and hides the inline toggle. */
+  forcedScope?: "global" | "project";
 }) {
   const published = warnEntry !== undefined || maxEntry !== undefined;
   // Project opens only when the project layer already supplies the stop
   // amount: a cap is a machine-wide habit more often than a per-repo one.
-  const [scope, setScope] = useState<"global" | "project">(
+  const [localScope, setLocalScope] = useState<"global" | "project">(
     projectCwd !== null && maxEntry?.layer === "project" ? "project" : "global",
   );
+  const scope = forcedScope ?? localScope;
   const [projectRead, setProjectRead] = useState<ProjectSpendCapsResult | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -193,37 +197,39 @@ export function SpendCapSection({
     <section className="px-4 pt-3">
       <div className="flex items-center gap-2">
         <Label>Spend caps</Label>
-        <span
-          className="ml-auto flex items-center gap-1"
-          role="group"
-          aria-label="Edit scope"
-        >
-          {(["global", "project"] as const).map((choice) => (
-            <button
-              key={choice}
-              type="button"
-              disabled={choice === "project" && !projectEditable}
-              title={
-                choice === "project" && !projectEditable
-                  ? projectCwd === null
-                    ? "No session focused — showing omp's global configuration."
-                    : (unsupported?.reason ?? "")
-                  : undefined
-              }
-              onClick={() => setScope(choice)}
-              className={cn(
-                "chrome-label rounded-md px-2 py-0.5 transition-colors",
-                scope === choice
-                  ? "bg-raised text-ink"
-                  : "text-ink-faint hover:text-ink-mid disabled:pointer-events-none disabled:opacity-35",
-              )}
-            >
-              {choice === "global"
-                ? "Global"
-                : "Project"}
-            </button>
-          ))}
-        </span>
+        {forcedScope === undefined && (
+          <span
+            className="ml-auto flex items-center gap-1"
+            role="group"
+            aria-label="Edit scope"
+          >
+            {(["global", "project"] as const).map((choice) => (
+              <button
+                key={choice}
+                type="button"
+                disabled={choice === "project" && !projectEditable}
+                title={
+                  choice === "project" && !projectEditable
+                    ? projectCwd === null
+                      ? "No session focused — showing omp's global configuration."
+                      : (unsupported?.reason ?? "")
+                    : undefined
+                }
+                onClick={() => setLocalScope(choice)}
+                className={cn(
+                  "chrome-label rounded-md px-2 py-0.5 transition-colors",
+                  scope === choice
+                    ? "bg-raised text-ink"
+                    : "text-ink-faint hover:text-ink-mid disabled:pointer-events-none disabled:opacity-35",
+                )}
+              >
+                {choice === "global"
+                  ? "Global"
+                  : "Project"}
+              </button>
+            ))}
+          </span>
+        )}
       </div>
       <p className="mt-0.5 text-sm leading-relaxed text-ink-faint">
         USD per session, subagents included. omp warns once at the warning amount and stops sending model requests at the stop amount. Global edits go through omp config set; Project edits write the key into the project's .omp/config.yml, which wins over Global. Running sessions pick up a change at their next model request.
