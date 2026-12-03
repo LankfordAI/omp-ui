@@ -331,6 +331,7 @@ export function GeneralPage() {
   const setDeviceAgentAccess = useStore((s) => s.setDeviceAgentAccess);
   const setThemeAgentAccess = useStore((s) => s.setThemeAgentAccess);
   const setIssueAgentAccess = useStore((s) => s.setIssueAgentAccess);
+  const setSecretAgentAccess = useStore((s) => s.setSecretAgentAccess);
   const setTelemetryModelsEnabled = useStore((s) => s.setTelemetryModelsEnabled);
   const setTelemetryThemesEnabled = useStore((s) => s.setTelemetryThemesEnabled);
   const setDefaultAdvisor = useStore((s) => s.setDefaultAdvisor);
@@ -551,6 +552,16 @@ export function GeneralPage() {
           on={state?.issueAgentAccess === true}
           onChange={(next) => void setIssueAgentAccess(next)}
           label="Agents can draft issues"
+        />
+      </Row>
+      <Row
+        title="Agents can request session secrets"
+        hint="Gives interactive native sessions started or resumed after this change omp-ui_secret_exec and omp-ui_secret_http. Secrets are entered on an omp-ui card, stay out of the model and transcript, live in memory only for that session until settled or revoked, and are never persisted or shared across sessions."
+      >
+        <Switch
+          on={state?.secretAgentAccess === true}
+          onChange={(next) => void setSecretAgentAccess(next)}
+          label="Agents can request session secrets"
         />
       </Row>
       <Row

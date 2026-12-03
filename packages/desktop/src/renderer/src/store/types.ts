@@ -869,6 +869,8 @@ export interface SettingsSlice {
   setThemeAgentAccess(on: boolean): Promise<void>;
   /** Gives new and resumed sessions the omp-ui_issue_draft / omp-ui_issue_file tools (ADR-0095); default off. */
   setIssueAgentAccess(on: boolean): Promise<void>;
+  /** Gives interactive native sessions started or resumed afterwards omp-ui_secret_exec / omp-ui_secret_http (ADR-0105); default off. */
+  setSecretAgentAccess(on: boolean): Promise<void>;
   setTelemetryModelsEnabled(on: boolean): Promise<void>;
   setTelemetryThemesEnabled(on: boolean): Promise<void>;
   setDefaultAdvisor(on: boolean): Promise<void>;
@@ -2040,6 +2042,25 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
     decision: "allow" | "deny",
     secret: string | null,
   ): Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** Answers a first-entry session secret card on the owning desktop app (ADR-0105). */
+  answerSecretRequestNew(
+    tabId: string,
+    promptId: string,
+    secret: string,
+    keep: boolean,
+    autoApproveOrigin: boolean,
+  ): Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** Answers an open session-secret card without sending secret bytes (deny or 1-click held allow). */
+  answerSecretRequestHeld(
+    tabId: string,
+    promptId: string,
+    decision: "allow" | "deny",
+    autoApproveOrigin: boolean,
+  ): Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** Revokes and zeroes one held session secret for `tabId` (ADR-0105). */
+  revokeSessionSecret(tabId: string, name: string): Promise<{ ok: boolean }>;
+  /** Revokes and zeroes every held session secret for `tabId` (ADR-0105). */
+  revokeAllSessionSecrets(tabId: string): Promise<{ revoked: number }>;
   /**
    * Compacts the context. Resolves `acked` only when omp acknowledged the
    * compaction (#336), `pending` when it is still running past the response

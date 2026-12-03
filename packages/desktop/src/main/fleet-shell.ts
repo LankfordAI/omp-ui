@@ -48,7 +48,7 @@ function shellPlan(platform: NodeJS.Platform, command: string): ShellChoice[] {
 }
 
 /** Group kill on POSIX (the child leads its own group), taskkill tree on win32. */
-function killTree(child: ChildProcess, platform: NodeJS.Platform): void {
+export function killProcessTree(child: ChildProcess, platform: NodeJS.Platform = process.platform): void {
   if (child.pid === undefined) return;
   if (platform === "win32") {
     try {
@@ -150,7 +150,7 @@ export function launchFleetShell(
     kill(): void {
       if (closed || current === null) return;
       killRequested = true;
-      killTree(current, platform);
+      killProcessTree(current, platform);
     },
     done: promise,
   };

@@ -122,6 +122,12 @@ import {
   SWARM_COORDINATOR_TOOL_NAME,
   SWARM_POST_TOOL_NAME,
   SWARM_READ_TOOL_NAME,
+  SECRET_EXEC_TOOL_NAME,
+  SECRET_HTTP_TOOL_NAME,
+  parseSecretExecArgs,
+  parseSecretHttpArgs,
+  type SecretExecToolArgs,
+  type SecretHttpToolArgs,
 } from "@omp-ui/core";
 import type { ConfinedPlanRead } from "./plan-file";
 import type { ArtifactService } from "./artifact-service";
@@ -184,6 +190,20 @@ export interface FleetBridgeDeps {
   grantRaise(tabId: string, args: FleetToolGrantRaiseArgs, control: HostCallControl): Promise<FleetGrantRaiseOutcome>;
 }
 
+/** Card-gated ephemeral session secret answerers (ADR-0105). */
+export interface SecretBridgeDeps {
+  exec(
+    tabId: string,
+    args: SecretExecToolArgs,
+    control: HostCallControl,
+  ): Promise<{ ok: true; text: string } | { ok: false; error: string }>;
+  http(
+    tabId: string,
+    args: SecretHttpToolArgs,
+    control: HostCallControl,
+  ): Promise<{ ok: true; text: string } | { ok: false; error: string }>;
+}
+
 export interface HostBridgeDeps {
   /** Confined read of one plan artifact under the tab's lineage root. */
   readPlanFile: (root: string, absPath: string) => Promise<ConfinedPlanRead>;
@@ -237,6 +257,8 @@ export interface HostBridgeDeps {
     sessionId: string | null,
     call: HostToolCall,
   ) => Promise<{ ok: true; text: string } | { ok: false; error: string }>;
+  /** Card-gated ephemeral session secrets (ADR-0105); absent means secret tools answer as unavailable. */
+  secrets?: SecretBridgeDeps;
 }
 
 /** One line per gate failure, in English: the agent reads it to adjust and call again (#1168). */
@@ -367,8 +389,8 @@ export class HostBridge {
   private readonly vaultTokens = new Map<string, Map<string, string>>();
   private readonly vaultWrites = new Map<string, number>();
   private readonly vaultCalls = new Map<string, Partial<Record<VaultAction, number>>>();
-  private readonly artifactCalls = new Map<string, Map<string, string>>();
-  private readonly consumedArtifactCalls = new Map<string, Set<string>>();
+  private readonly directCalls = new Map<string, Map<string, string>>();
+  private readonly consumedDirectCalls = new Map<string, Set<string>>();
 
   constructor(private readonly deps: HostBridgeDeps) {}
 
@@ -376,7 +398,7 @@ export class HostBridge {
   noteFrame(tabId: string, frame: RpcFrame): void {
     if (frame.type === "turn_start") {
       this.vaultWrites.delete(tabId);
-      this.resetArtifactCalls(tabId);
+      this.resetDirectCalls(tabId);
     }
     if (frame.type === "response" && typeof frame.id === "string") {
       // A rejected registration means the model never sees the tool/scheme —
@@ -403,7 +425,7 @@ export class HostBridge {
       const retained = this.deps.capabilitySessionId(tabId);
       if (observed !== null && retained !== null && retained !== observed) {
         this.planPaths.delete(tabId);
-        this.resetArtifactCalls(tabId);
+        this.resetDirectCalls(tabId);
       }
       return;
     }
@@ -441,7 +463,7 @@ export class HostBridge {
     this.vaultWrites.delete(tabId);
     this.vaultCalls.delete(tabId);
     this.deps.issues?.forget?.(tabId);
-    this.resetArtifactCalls(tabId);
+    this.resetDirectCalls(tabId);
   }
 
   /** The ids already answered on this tab — the renderer fence's source. */
@@ -466,7 +488,7 @@ export class HostBridge {
    * carries the renderer fence this bridge feeds.
    */
   route(tabId: string, frame: RpcFrame, send: (frame: RpcFrame) => void): boolean {
-    this.observeArtifactCalls(tabId, frame);
+    this.observeDirectCalls(tabId, frame);
     const toolCall = parseHostToolCall(frame);
     if (toolCall !== null) {
       this.track(tabId, toolCall.id, send, (message) => hostToolErrorResult(toolCall.id, message));
@@ -487,29 +509,39 @@ export class HostBridge {
     return false;
   }
 
-  private resetArtifactCalls(tabId: string): void {
-    this.artifactCalls.delete(tabId);
-    this.consumedArtifactCalls.delete(tabId);
+  private resetDirectCalls(tabId: string): void {
+    this.directCalls.delete(tabId);
+    this.consumedDirectCalls.delete(tabId);
   }
 
-  /** Only model-visible assistant blocks establish a transcript card identity. */
-  private observeArtifactCalls(tabId: string, frame: RpcFrame): void {
-    if (frame.type === "turn_start") this.resetArtifactCalls(tabId);
+  /** Only model-visible root assistant toolCall blocks establish direct-call admission (#1127, ADR-0105). */
+  private observeDirectCalls(tabId: string, frame: RpcFrame): void {
+    if (frame.type === "turn_start") this.resetDirectCalls(tabId);
     if (frame.type === "session_info_update" || frame.type === "config_update") {
       const retained = this.deps.capabilitySessionId(tabId);
       if (typeof frame.sessionId === "string" && retained !== null && retained !== frame.sessionId) {
-        this.resetArtifactCalls(tabId);
+        this.resetDirectCalls(tabId);
       }
     }
     const remember = (raw: unknown): void => {
-      if (!isArgumentRecord(raw) || raw.type !== "toolCall" || typeof raw.id !== "string" || raw.id === "" ||
-          (raw.name !== HTML_ARTIFACT_TOOL_NAME && raw.name !== ARTIFACT_CAPTURE_TOOL_NAME)) return;
+      if (
+        !isArgumentRecord(raw) ||
+        raw.type !== "toolCall" ||
+        typeof raw.id !== "string" ||
+        raw.id === "" ||
+        (raw.name !== HTML_ARTIFACT_TOOL_NAME &&
+          raw.name !== ARTIFACT_CAPTURE_TOOL_NAME &&
+          raw.name !== SECRET_EXEC_TOOL_NAME &&
+          raw.name !== SECRET_HTTP_TOOL_NAME)
+      ) {
+        return;
+      }
       const identity = JSON.stringify([raw.id, raw.name]);
-      if (this.consumedArtifactCalls.get(tabId)?.has(identity)) return;
-      let calls = this.artifactCalls.get(tabId);
+      if (this.consumedDirectCalls.get(tabId)?.has(identity)) return;
+      let calls = this.directCalls.get(tabId);
       if (calls === undefined) {
         calls = new Map();
-        this.artifactCalls.set(tabId, calls);
+        this.directCalls.set(tabId, calls);
       }
       calls.set(raw.id, raw.name);
     };
@@ -529,13 +561,13 @@ export class HostBridge {
     }
   }
 
-  private consumeArtifactCall(tabId: string, call: HostToolCall): boolean {
-    if (call.toolCallId === null || this.artifactCalls.get(tabId)?.get(call.toolCallId) !== call.toolName) return false;
-    this.artifactCalls.get(tabId)!.delete(call.toolCallId);
-    let consumed = this.consumedArtifactCalls.get(tabId);
+  private consumeDirectCall(tabId: string, call: HostToolCall): boolean {
+    if (call.toolCallId === null || this.directCalls.get(tabId)?.get(call.toolCallId) !== call.toolName) return false;
+    this.directCalls.get(tabId)!.delete(call.toolCallId);
+    let consumed = this.consumedDirectCalls.get(tabId);
     if (consumed === undefined) {
       consumed = new Set();
-      this.consumedArtifactCalls.set(tabId, consumed);
+      this.consumedDirectCalls.set(tabId, consumed);
     }
     consumed.add(JSON.stringify([call.toolCallId, call.toolName]));
     return true;
@@ -643,10 +675,78 @@ export class HostBridge {
     send: (frame: RpcFrame) => void,
   ): Promise<void> {
     if ((call.toolName === HTML_ARTIFACT_TOOL_NAME || call.toolName === ARTIFACT_CAPTURE_TOOL_NAME) &&
-        !this.consumeArtifactCall(tabId, call)) {
+        !this.consumeDirectCall(tabId, call)) {
       const label = call.toolName === HTML_ARTIFACT_TOOL_NAME ? "render_html" : "artifact_capture";
       this.answer(call.id, hostToolErrorResult(call.id,
         `${label} refused: call ${call.toolName} directly as its own tool call; calls from eval or subagents get no transcript card and cannot be kept.`), send);
+      return;
+    }
+    if (call.toolName === SECRET_EXEC_TOOL_NAME || call.toolName === SECRET_HTTP_TOOL_NAME) {
+      if (!this.consumeDirectCall(tabId, call)) {
+        this.answer(
+          call.id,
+          hostToolErrorResult(
+            call.id,
+            `${call.toolName} refused: call ${call.toolName} directly as its own tool call; calls from eval, subagents, or wrappers are not permitted.`,
+          ),
+          send,
+        );
+        return;
+      }
+      const secrets = this.deps.secrets;
+      if (secrets === undefined) {
+        this.answer(call.id, hostToolErrorResult(call.id, "session secret tools are unavailable"), send);
+        return;
+      }
+      if (call.toolName === SECRET_EXEC_TOOL_NAME) {
+        const parsed = parseSecretExecArgs(call.args);
+        if (!parsed.ok) {
+          this.answer(call.id, hostToolErrorResult(call.id, parsed.error), send);
+          return;
+        }
+        try {
+          const outcome = await secrets.exec(tabId, parsed.value, this.callControl(call.id, send));
+          this.deps.log(
+            `${SECRET_EXEC_TOOL_NAME} from ${tabId}: label=${parsed.value.name} cmd=${parsed.value.argv[0]} ${outcome.ok ? "ok" : "refused"}`,
+          );
+          this.answer(
+            call.id,
+            outcome.ok ? hostToolTextResult(call.id, outcome.text) : hostToolErrorResult(call.id, outcome.error),
+            send,
+          );
+        } catch (error) {
+          this.deps.log(`${SECRET_EXEC_TOOL_NAME} from ${tabId}: label=${parsed.value.name} error`);
+          this.answer(
+            call.id,
+            hostToolErrorResult(call.id, error instanceof Error ? error.message : "secret exec failed"),
+            send,
+          );
+        }
+        return;
+      }
+      const parsed = parseSecretHttpArgs(call.args);
+      if (!parsed.ok) {
+        this.answer(call.id, hostToolErrorResult(call.id, parsed.error), send);
+        return;
+      }
+      try {
+        const outcome = await secrets.http(tabId, parsed.value, this.callControl(call.id, send));
+        this.deps.log(
+          `${SECRET_HTTP_TOOL_NAME} from ${tabId}: label=${parsed.value.name} target=${parsed.value.method} ${parsed.value.origin} ${outcome.ok ? "ok" : "refused"}`,
+        );
+        this.answer(
+          call.id,
+          outcome.ok ? hostToolTextResult(call.id, outcome.text) : hostToolErrorResult(call.id, outcome.error),
+          send,
+        );
+      } catch (error) {
+        this.deps.log(`${SECRET_HTTP_TOOL_NAME} from ${tabId}: label=${parsed.value.name} error`);
+        this.answer(
+          call.id,
+          hostToolErrorResult(call.id, error instanceof Error ? error.message : "secret http failed"),
+          send,
+        );
+      }
       return;
     }
     if (call.toolName.startsWith("omp-ui_vault_")) {

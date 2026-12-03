@@ -231,6 +231,7 @@ const mockBackend = {
   setDeviceAgentAccess: vi.fn(async () => {}),
   setThemeAgentAccess: vi.fn(async () => {}),
   setIssueAgentAccess: vi.fn(async () => {}),
+  setSecretAgentAccess: vi.fn(async () => {}),
   setTelemetryModelsEnabled: vi.fn(async () => {}),
   setTelemetryThemesEnabled: vi.fn(async () => {}),
   setSessionSubagentModels: vi.fn(async () => {}),

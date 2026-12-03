@@ -435,6 +435,47 @@ describe("host registration definitions", () => {
       },
     ]);
   });
+
+  it("conditionally registers session secret tools behind opts.secrets without secret arguments", () => {
+    const off = hostToolsDefinition({
+      vault: false,
+      fleet: false,
+      device: false,
+      theme: false,
+      issues: false,
+      artifacts: false,
+      routines: false,
+      secrets: false,
+    });
+    expect(off.some((t) => t.name === "omp-ui_secret_exec" || t.name === "omp-ui_secret_http")).toBe(false);
+
+    const on = hostToolsDefinition({
+      vault: false,
+      fleet: false,
+      device: false,
+      theme: false,
+      issues: false,
+      artifacts: false,
+      routines: false,
+      secrets: true,
+    });
+    const execTool = on.find((t) => t.name === "omp-ui_secret_exec");
+    const httpTool = on.find((t) => t.name === "omp-ui_secret_http");
+    expect(execTool).toBeDefined();
+    expect(httpTool).toBeDefined();
+    for (const tool of [execTool!, httpTool!]) {
+      expect(tool.loadMode).toBe("essential");
+      expect(tool.parameters.type).toBe("object");
+      expect(tool.parameters.additionalProperties).toBe(false);
+      const props = tool.parameters.properties as Record<string, unknown>;
+      expect(props.secret).toBeUndefined();
+      expect(props.value).toBeUndefined();
+      expect(props.password).toBeUndefined();
+      for (const keyword of ["oneOf", "anyOf", "allOf"]) {
+        expect(Object.hasOwn(tool.parameters, keyword), `${tool.name}.${keyword}`).toBe(false);
+      }
+    }
+  });
 });
 
 describe("parseHostUrl", () => {

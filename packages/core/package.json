@@ -96,7 +96,8 @@
     "./theme-repository-format": "./src/theme-repository-format.ts",
     "./mcp-endpoint": "./src/mcp-endpoint.ts",
     "./swarm": "./src/swarm.ts",
-    "./swarm-store": "./src/swarm-store.ts"
+    "./swarm-store": "./src/swarm-store.ts",
+    "./secret-request": "./src/secret-request.ts"
   },
   "scripts": {
     "test": "vitest run --passWithNoTests",

@@ -14,7 +14,7 @@ import type { GnomeSoundGate } from "./gnome-sound-gate";
  * reads live state at the moment the user would see the banner.
  */
 
-export type AttentionKind = "turn-complete" | "plan-pending" | "stall-paused" | "project-request" | "grant-raise";
+export type AttentionKind = "turn-complete" | "plan-pending" | "stall-paused" | "project-request" | "grant-raise" | "secret-request";
 
 export interface RoutineNotificationPayload {
   routineId: string;
@@ -54,6 +54,10 @@ export interface Attention {
   grantRaiseRequested(tabId: string): void;
   /** The tab's grant raise settled (answer, cancel, exit). */
   grantRaiseSettled(tabId: string): void;
+  /** An agent's session-secret request card opened on this tab (ADR-0105). */
+  secretRequested(tabId: string): void;
+  /** The tab's session-secret request settled (answer, cancel, exit). */
+  secretRequestSettled(tabId: string): void;
   /**
    * The desktop renderer's viewed-tab report named this tab: the user is
    * looking at it, so its attention is acknowledged.
@@ -108,6 +112,7 @@ const COPY = {
   stallPaused: "Stall auto-continue paused — send a prompt to re-arm",
   projectRequest: "Project request — answer needed",
   grantRaiseRequest: "Fleet access raise — answer needed",
+  secretRequest: "Secret request — answer needed",
   snoozeReturned: "Snooze ended — click to resume",
 } as const;
 
@@ -155,6 +160,14 @@ export class DesktopNotifier implements Attention {
 
   grantRaiseSettled(tabId: string): void {
     this.drop(tabId, "grant-raise");
+  }
+
+  secretRequested(tabId: string): void {
+    this.schedule(tabId, "secret-request", null);
+  }
+
+  secretRequestSettled(tabId: string): void {
+    this.drop(tabId, "secret-request");
   }
 
   viewedChanged(tabId: string): void {
@@ -439,6 +452,7 @@ export class DesktopNotifier implements Attention {
       case "plan-pending":
       case "project-request":
       case "grant-raise":
+      case "secret-request":
         return "plan";
       case "stall-paused":
         return "alert";
@@ -593,6 +607,8 @@ export class DesktopNotifier implements Attention {
         return { title, body: COPY.projectRequest };
       case "grant-raise":
         return { title, body: COPY.grantRaiseRequest };
+      case "secret-request":
+        return { title, body: COPY.secretRequest };
     }
   }
 

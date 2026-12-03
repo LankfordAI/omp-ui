@@ -208,6 +208,9 @@ import {
   GRANT_RAISES_PER_RUN,
   type FleetGrantRaisePrompt,
   type FleetGrantRaiseDecision,
+  SECRET_REQUESTS_PER_RUN,
+  type SecretRequestPrompt,
+  type SecretRequestDecision,
   type NewRpcSpawnRequest,
 } from "@omp-ui/core";
 import { CollabTracker } from "./collab-tracker";
@@ -239,6 +242,8 @@ import { isPlanStatusFrame, PlanGateTracker, type PlanGate } from "./plan-gate-t
 import { ProjectRequestGate } from "./project-request-gate";
 import { CardRequestGate } from "./card-request-gate";
 import type { FleetGrantRaiseRequests } from "./fleet-grant-raise";
+import type { SecretRequestService } from "./secret-requests";
+import { SessionSecretStore } from "./session-secret-store";
 import { PlanPreflightController } from "./plan-preflight";
 import { readConfinedPlanFile } from "./plan-file";
 import { ForeignOmpTracker } from "./foreign-omp-tracker";
@@ -484,6 +489,8 @@ export interface SessionManagerDependencies {
   fleet?: () => FleetDispatcherLike;
   /** Card-gated grant raise answerer (#1393); lazy like `fleet` — the backend constructs it after this manager. */
   grantRaiseRequests?: () => FleetGrantRaiseRequests | undefined;
+  /** Card-gated ephemeral session secrets (ADR-0105); lazy like `grantRaiseRequests`. */
+  secretRequests?: () => SecretRequestService | undefined;
   /** The fleet-wake ledger (ADR-0069); lazy like `fleet`. */
   fleetWake?: () => FleetWakeLedgerAccess;
   /**
@@ -598,6 +605,10 @@ export class SessionManager {
   readonly projectRequests: ProjectRequestGate;
   /** Agent grant raises waiting on the user's card (#1393); in memory only. */
   readonly grantRaises: CardRequestGate<FleetGrantRaisePrompt, FleetGrantRaiseDecision>;
+  /** Agent session-secret requests waiting on the user's card (ADR-0105); in memory only. */
+  readonly secretRequests: CardRequestGate<SecretRequestPrompt, SecretRequestDecision>;
+  /** RAM-only per-tab held session secrets (ADR-0105); wiped on settle, delete, revoke, and exit. */
+  readonly secretStore = new SessionSecretStore();
   /** The omp collab local-registry watcher for terminal tabs (issue #686). */
   private readonly collab: CollabTracker;
   private readonly gate: SpawnGate;
@@ -728,6 +739,18 @@ export class SessionManager {
         perRun: GRANT_RAISES_PER_RUN,
       },
       "grant raise",
+    );
+    this.secretRequests = new CardRequestGate<SecretRequestPrompt, SecretRequestDecision>(
+      {
+        broadcast: () => this.deps.broadcast(),
+        onSettled: (tabId) => {
+          if (!this.awaitingHumanAnswer(tabId)) this.stallWatchdog.humanAnswered(tabId);
+        },
+        onRaised: (tabId) => deps.attention?.secretRequested(tabId),
+        onSettleAttention: (tabId) => deps.attention?.secretRequestSettled(tabId),
+        perRun: SECRET_REQUESTS_PER_RUN,
+      },
+      "secret request",
     );
     this.planPreflight = new PlanPreflightController({
       registry: deps.registry,
@@ -881,6 +904,24 @@ export class SessionManager {
               settle: (tabId, dispatchId) => fleet().settle(tabId, dispatchId),
             },
           }),
+      ...(deps.secretRequests === undefined
+        ? {}
+        : {
+            secrets: {
+              exec: (tabId, args, control) => {
+                const svc = deps.secretRequests?.();
+                return svc === undefined
+                  ? Promise.resolve({ ok: false as const, error: "session secret tools are unavailable" })
+                  : svc.exec(tabId, args, control);
+              },
+              http: (tabId, args, control) => {
+                const svc = deps.secretRequests?.();
+                return svc === undefined
+                  ? Promise.resolve({ ok: false as const, error: "session secret tools are unavailable" })
+                  : svc.http(tabId, args, control);
+              },
+            },
+          }),
     });
     this.stallWatchdog = new StallWatchdog({
       registry: deps.registry,
@@ -977,6 +1018,7 @@ export class SessionManager {
       this.sessionSpends,
       this.projectRequests,
       this.grantRaises,
+      this.secretRequests,
       this.dialogGates,
       ...(this.routineLifecycle === null ? [] : [this.routineLifecycle]),
       this.heldPrompts,
@@ -1118,6 +1160,7 @@ export class SessionManager {
     this.scheduledPrompts.disposeAll();
     this.sessionSpends.disposeAll();
     this.planPreflight.clearAll();
+    this.secretStore.disposeAll();
     this.#pendingResumeCommands.clear();
   }
 
@@ -2562,6 +2605,11 @@ export class SessionManager {
         routines: this.deps.registry.getSetting("routinesEnabled") &&
           !isOutsideSenderKind(current.fleet?.requestedBy.kind),
         swarmRole: this.deps.swarm?.()?.hostToolRoleForRecord(current) ?? "none",
+        // Ephemeral session secrets (ADR-0105): interactive native sessions only.
+        secrets: this.deps.registry.getSetting("secretAgentAccess") &&
+          !isOutsideSenderKind(current.fleet?.requestedBy.kind) &&
+          current.fleet?.requestedBy.kind !== "agent" &&
+          !(current.swarm != null && current.swarm.role !== "coordinator"),
       });
       commands.splice(registrationIndex + 2, 0, tools);
       // Ahead of set_event_filter, the tool registration, and the fleet prompt.
@@ -3995,7 +4043,8 @@ export class SessionManager {
       this.planGates.pending(tabId) ||
       this.dialogGates.hasOpen(tabId) ||
       this.projectRequests.pending(tabId) ||
-      this.grantRaises.pending(tabId)
+      this.grantRaises.pending(tabId) ||
+      this.secretRequests.pending(tabId)
     );
   }
 
@@ -4042,6 +4091,114 @@ export class SessionManager {
   }
 
   /**
+   * Answers a first-entry session secret card on the owning desktop app (ADR-0105).
+   * Preserves exact secret bytes (never trimmed).
+   */
+  answerSecretRequestNew(
+    tabId: string,
+    promptId: string,
+    secret: string,
+    keep: boolean,
+    autoApproveOrigin: boolean,
+  ): { ok: true } | { ok: false; reason: string } {
+    const pending = this.secretRequests.prompt(tabId);
+    if (pending === null || pending.promptId !== promptId) {
+      return { ok: false, reason: "this request is no longer pending" };
+    }
+    if (pending.held) {
+      return { ok: false, reason: "this request uses an already-held secret" };
+    }
+    if (secret.length === 0) {
+      return { ok: false, reason: "enter a secret value to allow" };
+    }
+    return this.secretRequests.answer(tabId, promptId, {
+      kind: "allow-new",
+      secret,
+      keep,
+      autoApproveOrigin,
+    });
+  }
+
+  /**
+   * Answers an open session-secret card without carrying secret bytes (ADR-0105):
+   * denies any open card, or 1-click allows an already-held secret.
+   */
+  answerSecretRequestHeld(
+    tabId: string,
+    promptId: string,
+    decision: "allow" | "deny",
+    autoApproveOrigin: boolean,
+  ): { ok: true } | { ok: false; reason: string } {
+    const pending = this.secretRequests.prompt(tabId);
+    if (pending === null || pending.promptId !== promptId) {
+      return { ok: false, reason: "this request is no longer pending" };
+    }
+    if (decision === "deny") {
+      return this.secretRequests.answer(tabId, promptId, { kind: "deny" });
+    }
+    if (!pending.held) {
+      return { ok: false, reason: "this request requires entering a new secret on the desktop app" };
+    }
+    return this.secretRequests.answer(tabId, promptId, {
+      kind: "allow-held",
+      autoApproveOrigin,
+    });
+  }
+
+  /** Revokes and zeroes one held secret for `tabId`, cancelling any open held-reuse card for it. */
+  revokeSessionSecret(tabId: string, name: string): { ok: boolean } {
+    const revoked = this.secretStore.revoke(tabId, name);
+    const pending = this.secretRequests.prompt(tabId);
+    if (pending !== null && pending.held && pending.name === name) {
+      this.secretRequests.cancel(tabId, pending.promptId);
+    }
+    if (revoked) void this.deps.broadcast();
+    return { ok: revoked };
+  }
+
+  /** Revokes and zeroes every held secret for `tabId`, cancelling any open held-reuse card. */
+  revokeAllSessionSecrets(tabId: string): { revoked: number } {
+    const revoked = this.secretStore.clearTab(tabId);
+    const pending = this.secretRequests.prompt(tabId);
+    if (pending !== null && pending.held) {
+      this.secretRequests.cancel(tabId, pending.promptId);
+    }
+    if (revoked > 0) void this.deps.broadcast();
+    return { revoked };
+  }
+
+  /** Active working directory for `tabId`, or null when the record is absent. */
+  sessionCwdForTab(tabId: string): string | null {
+    const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+    if (record === undefined) return null;
+    return record.worktree?.path ?? record.projectCwd;
+  }
+
+  /**
+   * Why this tab may not request session secrets, or null when it may (ADR-0105):
+   * interactive live native sessions (including private sessions) with the
+   * `secretAgentAccess` setting enabled, not in Plan mode, and not unattended
+   * (webhook/MCP/routine), agent-dispatched fleet children, or swarm workers.
+   */
+  secretRequestEligibility(tabId: string): string | null {
+    const entry = this.live.get(tabId);
+    const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+    if (entry?.kind !== "rpc-ui" || record === undefined) return "this session is not a live native session";
+    if (!this.deps.registry.getSetting("secretAgentAccess")) return "session secrets are disabled in Settings → General";
+    if (record.agentMode === "plan") return "Plan mode: session secrets are not available in read-only Plan mode";
+    if (isOutsideSenderKind(record.fleet?.requestedBy.kind)) {
+      return "unattended webhook, MCP, and routine sessions cannot request secrets";
+    }
+    if (record.fleet?.requestedBy.kind === "agent") {
+      return "agent-dispatched fleet sessions cannot request secrets";
+    }
+    if (record.swarm != null && record.swarm.role !== "coordinator") {
+      return "swarm worker sessions cannot request secrets";
+    }
+    return null;
+  }
+
+  /**
    * Why this tab may not raise a project request, or null when it may
    * (#1228): a live native session with the fleet tools granted, not
    * private, not in Plan mode. Granted already excludes agent-dispatched
@@ -4078,6 +4235,7 @@ export class SessionManager {
     if (this.planPreflight.isHeld(tabId)) return true;
     if (this.projectRequests.pending(tabId)) return true;
     if (this.grantRaises.pending(tabId)) return true;
+    if (this.secretRequests.pending(tabId)) return true;
     return this.dialogGates.hasOpen(tabId);
   }
 
@@ -4211,6 +4369,7 @@ export class SessionManager {
         }
       }
       if (!settled) return false;
+      const clearedSecrets = this.secretStore.clearTab(tabId);
       this.releaseCheckoutClaim(tabId);
       this.cancelWorktreeSetup(tabId);
       const rec = this.deps.registry.sessions.find((s) => s.tabId === tabId);
@@ -4236,7 +4395,9 @@ export class SessionManager {
             changed = true;
           }
         }
-        if (changed) void this.deps.broadcast();
+        if (changed || clearedSecrets > 0) void this.deps.broadcast();
+      } else if (clearedSecrets > 0) {
+        void this.deps.broadcast();
       }
       return true;
     });
@@ -4678,6 +4839,8 @@ export class SessionManager {
     this.hibernation.dispose(tabId);
     this.toolControl.dispose(tabId);
     this.planPreflight.dispose(tabId);
+    this.secretStore.clearTab(tabId);
+    this.secretRequests.dispose(tabId);
     this.heldPrompts.dispose(tabId);
     this.scheduledPrompts.dispose(tabId);
     this.watcherHub.stop(tabId);

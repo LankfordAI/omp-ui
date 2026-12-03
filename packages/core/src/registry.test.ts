@@ -771,6 +771,11 @@ describe("Registry persistence", () => {
     expect(reg.getSetting("issueAgentAccess")).toBe(false);
   });
 
+  it("defaults secretAgentAccess off (ADR-0105)", () => {
+    const reg = Registry.load(tmpFile());
+    expect(reg.getSetting("secretAgentAccess")).toBe(false);
+  });
+
   it("migrates a legacy reviewRoster into councilRoster once, dropping targets (ADR-0088)", () => {
     const legacy = {
       instructions: "Be terse.",

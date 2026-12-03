@@ -43,6 +43,16 @@ import {
   SWARM_POST_TOOL_NAME,
   SWARM_READ_TOOL_NAME,
 } from "./swarm";
+import {
+  SECRET_EXEC_MAX_ARGV,
+  SECRET_EXEC_MAX_TIMEOUT_MS,
+  SECRET_EXEC_TOOL_NAME,
+  SECRET_HTTP_MAX_TIMEOUT_MS,
+  SECRET_HTTP_METHODS,
+  SECRET_HTTP_TOOL_NAME,
+  SECRET_INJECT_PREFIX_MAX_CHARS,
+  SECRET_REASON_MAX_CHARS,
+} from "./secret-request";
 
 /** The one scheme omp-ui registers. Not in omp's reserved built-in set. */
 export const HOST_URI_SCHEME = "omp-ui";
@@ -109,6 +119,7 @@ export interface HostToolOptions {
   artifacts: boolean;
   routines: boolean;
   swarmRole?: SwarmHostToolRole;
+  secrets?: boolean;
 }
 /** The routine host tools (ADR-0100 amendments, extended by #1311): the full Routines surface; only create and an explicit update arm decision stay constrained. */
 export const ROUTINE_CREATE_TOOL_NAME = "omp-ui_routines_create";
@@ -126,9 +137,9 @@ export const ROUTINE_TOOL_CATALOG_TOOL_NAME = "omp-ui_routines_tool_catalog";
 /** Run one hook command on demand behind `routines:testScript`; nothing persisted. (#1311) */
 export const ROUTINE_TEST_SCRIPT_TOOL_NAME = "omp-ui_routines_test_script";
 
-/** Notify and render_html are always present; registered vaults enable the ten vault tools; the caller's fleet gate (every chat, or the fleet setting) enables the nine fleet tools; a session-bound device pane enables omp-ui_device; the theme agent-access setting enables omp-ui_theme_save, omp-ui_theme_set and omp-ui_theme_list after it; the issue agent-access setting enables omp-ui_issue_draft and omp-ui_issue_file after that; managed artifacts enable omp-ui_artifact_capture; the Routines gate enables omp-ui_routines_create and omp-ui_routines_update last. */
+/** Notify and render_html are always present; registered vaults enable the ten vault tools; the caller's fleet gate (every chat, or the fleet setting) enables the fleet tools; a session-bound device pane enables omp-ui_device; the theme agent-access setting enables omp-ui_theme_save, omp-ui_theme_set and omp-ui_theme_list after it; the issue agent-access setting enables omp-ui_issue_draft and omp-ui_issue_file after that; managed artifacts enable omp-ui_artifact_capture; the Routines gate enables the routines tools; the session-secrets gate enables omp-ui_secret_exec and omp-ui_secret_http. */
 export function hostToolsDefinition(
-  opts: HostToolOptions = { vault: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false },
+  opts: HostToolOptions = { vault: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false, secrets: false },
 ): RpcHostToolDefinition[] {
   const tools: RpcHostToolDefinition[] = [
     {
@@ -171,6 +182,9 @@ export function hostToolsDefinition(
     tools.push(swarmCoordinatorTool(), swarmPostTool(), swarmReadTool());
   } else if (swarmRole === "member") {
     tools.push(swarmPostTool(), swarmReadTool());
+  }
+  if (opts.secrets === true) {
+    tools.push(secretExecTool(), secretHttpTool());
   }
   return tools;
 }
@@ -866,7 +880,7 @@ function fleetTools(): RpcHostToolDefinition[] {
       name: exec,
       loadMode: "essential",
       description:
-        "Run one command on a fleet member's shell (issues #901, #905). The owning machine decides: each member grants you an access rung, and anything above it comes back refused with the reason; omp-ui_fleet_machines shows your rung, OS, and package managers per member. By default the call waits up to 30 s and answers with the exit code and output. Set detach true for anything longer (package installs, toolchain or virtualenv setup): the member starts it detached under a 30 min cap and answers with an execId to poll with omp-ui_fleet_exec_poll. There is no stdin, so nothing may prompt. Use non-interactive flags (dnf -y, apt-get -y, zypper -n, pacman --noconfirm, brew with NONINTERACTIVE=1, winget --accept-source-agreements --accept-package-agreements --disable-interactivity, choco -y) and sudo -n where root is needed. sudo -n fails at once unless the member allows passwordless sudo; omp-ui never handles passwords. Linux and macOS members run /bin/sh -c; Windows members run PowerShell. Output is byte-capped per stream; this computer is refused (use your own tools there). Raise access through the member's Settings → Remote instances → Fleet access, never here.",
+        "Run one command on a fleet member's shell (issues #901, #905). The owning machine decides: each member grants you an access rung, and anything above it comes back refused with the reason; omp-ui_fleet_machines shows your rung, OS, and package managers per member. By default the call waits up to 30 s and answers with the exit code and output. Set detach true for anything longer (package installs, toolchain or virtualenv setup): the member starts it detached under a 30 min cap and answers with an execId to poll with omp-ui_fleet_exec_poll. There is no stdin, so nothing may prompt. Use non-interactive flags (dnf -y, apt-get -y, zypper -n, pacman --noconfirm, brew with NONINTERACTIVE=1, winget --accept-source-agreements --accept-package-agreements --disable-interactivity, choco -y) and sudo -n where root is needed. sudo -n fails at once unless the member allows passwordless sudo; remote fleet exec never handles passwords. Linux and macOS members run /bin/sh -c; Windows members run PowerShell. Output is byte-capped per stream; this computer is refused (use your own tools there). Raise access through the member's Settings → Remote instances → Fleet access, never here.",
       parameters: {
         type: "object",
         properties: {
@@ -1216,6 +1230,143 @@ export function parseHostUrl(url: string): { scheme: string; resource: string } 
   return { scheme: match[1] as string, resource: match[2] as string };
 }
 
+function secretExecTool(): RpcHostToolDefinition {
+  return {
+    name: SECRET_EXEC_TOOL_NAME,
+    loadMode: "essential",
+    description:
+      "Run one local command (argv array, shell: false — no shell interpretation) with a secret injected by omp-ui via child stdin or a single validated environment variable. " +
+      "The user enters the secret on an omp-ui confirmation card; never pass secrets in arguments. " +
+      "Secrets never enter the model context or transcript, are never returned in tool output, cannot be read from bash/eval, and live only in memory for this session until settled or revoked.",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["name", "argv", "deliver"],
+      properties: {
+        name: {
+          type: "string",
+          pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
+          description: "Short non-sensitive label for this secret within the current session (e.g. prod-deploy-token, sudo-password).",
+        },
+        reason: {
+          type: "string",
+          maxLength: SECRET_REASON_MAX_CHARS,
+          description: "Brief explanation shown to the user on the confirmation card.",
+        },
+        argv: {
+          type: "array",
+          minItems: 1,
+          maxItems: SECRET_EXEC_MAX_ARGV,
+          items: { type: "string" },
+          description: "Exact executable and argument vector executed directly with shell: false (never a shell string).",
+        },
+        cwd: {
+          type: "string",
+          description: "Optional working directory (absolute or relative to the session cwd).",
+        },
+        deliver: {
+          description:
+            'Where to inject the secret: "stdin" (default newline appended), { stdin: true, appendNewline?: boolean }, or { env: "ENV_VAR_NAME" }.',
+          oneOf: [
+            { type: "string", enum: ["stdin"] },
+            {
+              type: "object",
+              additionalProperties: false,
+              required: ["stdin"],
+              properties: {
+                stdin: { type: "boolean" },
+                appendNewline: { type: "boolean" },
+              },
+            },
+            {
+              type: "object",
+              additionalProperties: false,
+              required: ["env"],
+              properties: {
+                env: { type: "string", pattern: "^[A-Z_][A-Z0-9_]{0,127}$" },
+              },
+            },
+          ],
+        },
+        timeoutMs: {
+          type: "integer",
+          minimum: 100,
+          maximum: SECRET_EXEC_MAX_TIMEOUT_MS,
+          description: `Execution timeout in milliseconds (default 30000, max ${SECRET_EXEC_MAX_TIMEOUT_MS}).`,
+        },
+      },
+    },
+  };
+}
+
+function secretHttpTool(): RpcHostToolDefinition {
+  return {
+    name: SECRET_HTTP_TOOL_NAME,
+    loadMode: "essential",
+    description:
+      "Perform one HTTPS request from omp-ui with a secret injected into a single HTTP request header (redirects are never followed). " +
+      "The user enters the secret on an omp-ui confirmation card; never pass secrets in arguments, URLs, or headers. " +
+      "Secrets never enter the model context or transcript, are never returned in tool output, cannot be read from bash/eval, and live only in memory for this session until settled or revoked.",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["name", "method", "url", "inject"],
+      properties: {
+        name: {
+          type: "string",
+          pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
+          description: "Short non-sensitive label for this secret within the current session; pinned to the target origin once held.",
+        },
+        reason: {
+          type: "string",
+          maxLength: SECRET_REASON_MAX_CHARS,
+          description: "Brief explanation shown to the user on the confirmation card.",
+        },
+        method: {
+          type: "string",
+          enum: [...SECRET_HTTP_METHODS],
+          description: "HTTP method.",
+        },
+        url: {
+          type: "string",
+          description: "Target https:// URL with no embedded userinfo.",
+        },
+        headers: {
+          type: "object",
+          additionalProperties: { type: "string" },
+          description: "Optional non-secret request headers; must not collide with inject.header.",
+        },
+        inject: {
+          type: "object",
+          additionalProperties: false,
+          required: ["header"],
+          properties: {
+            header: {
+              type: "string",
+              description: 'HTTP header name to inject the secret into (e.g. "Authorization", "X-API-Key").',
+            },
+            prefix: {
+              type: "string",
+              maxLength: SECRET_INJECT_PREFIX_MAX_CHARS,
+              description: 'Optional prefix prepended before the secret value (e.g. "Bearer ").',
+            },
+          },
+        },
+        body: {
+          type: "string",
+          description: "Optional UTF-8 request body (not allowed on GET/HEAD).",
+        },
+        timeoutMs: {
+          type: "integer",
+          minimum: 100,
+          maximum: SECRET_HTTP_MAX_TIMEOUT_MS,
+          description: `Request timeout in milliseconds (default 30000, max ${SECRET_HTTP_MAX_TIMEOUT_MS}).`,
+        },
+      },
+    },
+  };
+}
+
 // Registration commands — the capabilitiesMessage() idiom: they ride
 // `initialCommands` exactly once per process, on fresh spawn and resume
 // alike, and both registrations persist across session switches. Fixed ids
@@ -1226,7 +1377,7 @@ export function setHostUriSchemesCommand(id = "omp-ui-host-uri-1"): object {
 }
 
 export function setHostToolsCommand(
-  opts: HostToolOptions = { vault: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false },
+  opts: HostToolOptions = { vault: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false, secrets: false },
   id = "omp-ui-host-tools-1",
 ): object {
   return { id, type: "set_host_tools", tools: hostToolsDefinition(opts) };

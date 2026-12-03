@@ -94,6 +94,7 @@ type SettingsHandlerChannels =
   | typeof CH.setBackdropMotion
   | typeof CH.setThemeAgentAccess
   | typeof CH.setIssueAgentAccess
+  | typeof CH.setSecretAgentAccess
   | typeof CH.setFontFamilyId
   | typeof CH.setTranscriptWidth
   | typeof CH.setTranscriptStyle
@@ -257,6 +258,7 @@ export function registerSettingsHandlers(
     [CH.setBackdropMotion]: (value: boolean) => commit("backdropMotion", value),
     [CH.setThemeAgentAccess]: (value: boolean) => commit("themeAgentAccess", value),
     [CH.setIssueAgentAccess]: (value: boolean) => commit("issueAgentAccess", value),
+    [CH.setSecretAgentAccess]: (value: boolean) => commit("secretAgentAccess", value),
     [CH.setFontFamilyId]: (value: string) => commit("fontFamilyId", value),
     [CH.setTranscriptWidth]: (value: TranscriptWidth) => commit("transcriptWidth", value),
     [CH.setTranscriptStyle]: (value: TranscriptStyle) => commit("transcriptStyle", value),

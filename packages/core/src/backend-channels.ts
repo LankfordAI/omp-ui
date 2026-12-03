@@ -845,6 +845,8 @@ export const BACKEND_CHANNELS = {
   setThemeAgentAccess: { channel: "settings:setThemeAgentAccess", ...request<[on: boolean], void>([bool()]) },
   /** Registers omp-ui_issue_draft / omp-ui_issue_file on sessions started or resumed afterwards (ADR-0095). */
   setIssueAgentAccess: { channel: "settings:setIssueAgentAccess", ...request<[on: boolean], void>([bool()]) },
+  /** Registers omp-ui_secret_exec / omp-ui_secret_http on interactive native sessions started or resumed afterwards (ADR-0105). */
+  setSecretAgentAccess: { channel: "settings:setSecretAgentAccess", ...request<[on: boolean], void>([bool()]) },
   setFontFamilyId: { channel: "settings:setFontFamilyId", ...request<[id: string], void>([str()]) },
   setTranscriptWidth: {
     channel: "settings:setTranscriptWidth",
@@ -1496,6 +1498,39 @@ export const BACKEND_CHANNELS = {
       [tabId: string, promptId: string, decision: "allow" | "deny", secret: string | null],
       { ok: true } | { ok: false; reason: string }
     >([str(), str(), oneOf("allow", "deny"), nullable(str())]),
+  },
+  /**
+   * Answers a first-entry session secret card on the owning desktop app (ADR-0105).
+   * Desktop-owner-local ONLY: excluded from TAB_ROUTED_REQUESTS and refused by
+   * remote-access handlers so plaintext secrets never cross a remote transport.
+   */
+  answerSecretRequestNew: {
+    channel: "secret-request:answer-new",
+    ...request<
+      [tabId: string, promptId: string, secret: string, keep: boolean, autoApproveOrigin: boolean],
+      { ok: true } | { ok: false; reason: string }
+    >([str(), str(), str(), bool(), bool()]),
+  },
+  /**
+   * Answers an open session-secret card without sending secret bytes (ADR-0105):
+   * denies any open card, or 1-click allows an already-held secret.
+   */
+  answerSecretRequestHeld: {
+    channel: "secret-request:answer-held",
+    ...request<
+      [tabId: string, promptId: string, decision: "allow" | "deny", autoApproveOrigin: boolean],
+      { ok: true } | { ok: false; reason: string }
+    >([str(), str(), oneOf("allow", "deny"), bool()]),
+  },
+  /** Revokes and zeroes one held session secret by name for `tabId` (ADR-0105). */
+  revokeSessionSecret: {
+    channel: "secret:revoke",
+    ...request<[tabId: string, name: string], { ok: boolean }>([str(), str()]),
+  },
+  /** Revokes and zeroes every held session secret for `tabId` (ADR-0105). */
+  revokeAllSessionSecrets: {
+    channel: "secret:revoke-all",
+    ...request<[tabId: string], { revoked: number }>([str()]),
   },
   /**
    * Stops tracking an interrupted plan (ADR-0033). A no-op for a plan whose

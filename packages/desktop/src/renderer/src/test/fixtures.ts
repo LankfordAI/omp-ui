@@ -57,6 +57,7 @@ export function backendState(patch: Partial<BackendState> = {}): BackendState {
     backdropMotion: true,
     themeAgentAccess: false,
     issueAgentAccess: false,
+    secretAgentAccess: false,
     keybindings: {},
     appUpdateCheckOnLaunch: true,
     appUpdateTrain: "stable",

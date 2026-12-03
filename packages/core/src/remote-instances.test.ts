@@ -165,6 +165,20 @@ describe("fleet channels (issue #899)", () => {
   });
 });
 
+describe("ephemeral session secret channels (ADR-0105)", () => {
+  it("never puts plaintext secret entry in TAB_ROUTED_REQUESTS or REMOTE_PROXY_CHANNELS", () => {
+    expect(TAB_ROUTED_REQUESTS.has("secret-request:answer-new")).toBe(false);
+    expect(REMOTE_PROXY_CHANNELS.has("secret-request:answer-new")).toBe(false);
+  });
+
+  it("tab-routes held-secret answers, denials, and revocations (zero secret bytes)", () => {
+    for (const channel of ["secret-request:answer-held", "secret:revoke", "secret:revoke-all"]) {
+      expect(TAB_ROUTED_REQUESTS.has(channel), channel).toBe(true);
+      expect(REMOTE_PROXY_CHANNELS.has(channel), channel).toBe(true);
+    }
+  });
+});
+
 describe("council roster channels (issue #1049)", () => {
   it("proxies the roster read and write to the instance that owns the registry", () => {
     for (const channel of ["council:roster", "council:roster:set"]) {

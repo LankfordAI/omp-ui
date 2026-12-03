@@ -2849,3 +2849,49 @@ describe("HostBridge routine authority (ADR-0100, U13, amended)", () => {
     expect(JSON.stringify(f.sent[1])).toContain("clickable chat links for the user");
   });
 });
+
+describe("HostBridge session secrets direct-call admission (ADR-0105)", () => {
+  it("refuses indirect, nested, and replayed secret tool calls before reaching deps.secrets", async () => {
+    const execSpy = vi.fn(async () => ({ ok: true as const, text: "exit code: 0" }));
+    const httpSpy = vi.fn(async () => ({ ok: true as const, text: "status: 200" }));
+    const sent: RpcFrame[] = [];
+    const send = (frame: RpcFrame) => { sent.push(frame); };
+    const bridge = new HostBridge({
+      readPlanFile: async () => ({ ok: true, text: "# plan", sourceHash: "f".repeat(64), bytes: 6 }),
+      planSnapshot: () => null,
+      planRoot: () => "/sessions/lineage",
+      notify: () => "posted",
+      capabilitySessionId: () => null,
+      log: () => {},
+      secrets: { exec: execSpy, http: httpSpy },
+    });
+    const execArgs = { name: "tok", argv: ["echo", "ok"], deliver: "stdin" };
+    const httpArgs = { name: "api", method: "GET", url: "https://api.example.com/v1", inject: { header: "Authorization", prefix: "Bearer " } };
+
+    // Indirect (no root assistant toolCall frame observed).
+    bridge.route("t1", toolCallFrame("s1", "omp-ui_secret_exec", execArgs), send);
+    bridge.route("t1", toolCallFrame("s2", "omp-ui_secret_http", httpArgs), send);
+    await settled();
+    expect(execSpy).not.toHaveBeenCalled();
+    expect(httpSpy).not.toHaveBeenCalled();
+    expect(sent[0]).toMatchObject({ id: "s1", isError: true });
+    expect(sent[1]).toMatchObject({ id: "s2", isError: true });
+
+    // Direct root assistant toolCall is admitted once, then replay with same toolCallId is refused.
+    bridge.route(
+      "t1",
+      { type: "message_start", message: { role: "assistant", content: [{ type: "toolCall", id: "tc-s3", name: "omp-ui_secret_exec", arguments: {} }] } },
+      send,
+    );
+    bridge.route("t1", toolCallFrame("s3", "omp-ui_secret_exec", execArgs), send);
+    await settled();
+    expect(execSpy).toHaveBeenCalledTimes(1);
+    expect(sent[2]).not.toHaveProperty("isError");
+
+    // Replay of consumed toolCallId is refused.
+    bridge.route("t1", { ...toolCallFrame("s4", "omp-ui_secret_exec", execArgs), toolCallId: "tc-s3" }, send);
+    await settled();
+    expect(execSpy).toHaveBeenCalledTimes(1);
+    expect(sent[3]).toMatchObject({ id: "s4", isError: true });
+  });
+});

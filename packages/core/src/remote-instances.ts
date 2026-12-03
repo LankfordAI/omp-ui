@@ -111,6 +111,11 @@ export const TAB_ROUTED_REQUESTS: ReadonlySet<string> = new Set<string>([
   "plan:answer",
   // A project request's card is answered at the session's host (#1228).
   "project-request:answer",
+  // Held-secret 1-click answers, denials, and revocations carry zero secret bytes (ADR-0105).
+  // `secret-request:answer-new` is intentionally excluded: plaintext entry is desktop-owner-local only.
+  "secret-request:answer-held",
+  "secret:revoke",
+  "secret:revoke-all",
   "plan:dismiss",
   "session:restart",
   "session:convert-to-worktree",

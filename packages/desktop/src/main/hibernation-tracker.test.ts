@@ -62,6 +62,8 @@ function harness(opts: {
     projectRequestSettled: vi.fn<(tabId: string) => void>(),
     grantRaiseRequested: vi.fn<(tabId: string) => void>(),
     grantRaiseSettled: vi.fn<(tabId: string) => void>(),
+    secretRequested: vi.fn<(tabId: string) => void>(),
+    secretRequestSettled: vi.fn<(tabId: string) => void>(),
     viewedChanged: vi.fn<(tabId: string) => void>(),
     sessionExit: vi.fn<(tabId: string) => void>(),
   };

@@ -264,6 +264,7 @@ import { FleetDispatcher } from "./fleet-dispatcher";
 import { FleetServer } from "./fleet-server";
 import { LocalProjectRequests } from "./local-project-request";
 import { FleetGrantRaiseRequests } from "./fleet-grant-raise";
+import { SecretRequestService } from "./secret-requests";
 import { FleetTerminalClient } from "./fleet-terminal-client";
 import { FleetWakeCoordinator } from "./fleet-wake";
 import { probeSshPort } from "./ssh-probe";
@@ -412,6 +413,8 @@ export class MainBackend {
   readonly #cloneProgressSentAt = new Map<string, number>();
   /** Card-gated grant raises against joined members (#1393). */
   private readonly grantRaiseRequests: FleetGrantRaiseRequests;
+  /** Card-gated ephemeral session secrets (ADR-0105). */
+  private readonly secretRequests: SecretRequestService;
   /** Fleet terminals this app opened on members (issue #991, ADR-0084). */
   private readonly fleetTerminals: FleetTerminalClient;
   /** Fleet result wake-up (issue #957, ADR-0069): the dispatching session's watch → stage → deliver ledger. */
@@ -761,6 +764,8 @@ export class MainBackend {
         fleet: () => this.fleet,
         // Lazy like `fleet`: constructed just before the dispatcher, above.
         grantRaiseRequests: () => this.grantRaiseRequests,
+        // Lazy like `grantRaiseRequests`: constructed right after sessions.
+        secretRequests: () => this.secretRequests,
         // Lazy for the same reason: the wake coordinator follows the fleet server.
         fleetWake: () => this.fleetWake,
         // Lazy like `fleet`: constructed right after sessions so it can drive spawn/resume/park/settle.
@@ -1032,6 +1037,13 @@ export class MainBackend {
       machines: () => this.fleet.machines(),
       requestGrant: (machineKey, rung, secret) => this.fleet.requestGrant(machineKey, rung, secret),
       ask: (tabId, prompt, signal) => this.sessions.grantRaises.request(tabId, prompt, signal),
+    });
+    this.secretRequests = new SecretRequestService({
+      eligibility: (tabId) => this.sessions.secretRequestEligibility(tabId),
+      sessionCwd: (tabId) => this.sessions.sessionCwdForTab(tabId),
+      store: this.sessions.secretStore,
+      ask: (tabId, prompt, signal) => this.sessions.secretRequests.request(tabId, prompt, signal),
+      broadcast: () => this.broadcast(),
     });
     this.fleet = new FleetDispatcher({
       localReport: () => this.fleetHostReport(),
@@ -1714,6 +1726,9 @@ export class MainBackend {
           [CH.setTelemetryThemesEnabled]: () => {
             throw new Error("Theme usage sharing can only be changed in the desktop app.");
           },
+          [CH.setSecretAgentAccess]: () => {
+            throw new Error("Session secret access can only be changed in the desktop app.");
+          },
           // Directory browsing lists any absolute path on this host; only the
           // desktop app's own root frame may call it (finding 3). A remote
           // web client never needs it: its project picker runs on the owner.
@@ -1925,6 +1940,23 @@ export class MainBackend {
           this.sessions.answerProjectRequest(tabId, promptId, decision, parent),
         [CH.answerGrantRaise]: (tabId: string, promptId: string, decision: "allow" | "deny", secret: string | null) =>
           this.sessions.answerGrantRaise(tabId, promptId, decision, secret),
+        [CH.answerSecretRequestNew]: (
+          tabId: string,
+          promptId: string,
+          secret: string,
+          keep: boolean,
+          autoApproveOrigin: boolean,
+        ) => this.sessions.answerSecretRequestNew(tabId, promptId, secret, keep, autoApproveOrigin),
+        [CH.answerSecretRequestHeld]: (
+          tabId: string,
+          promptId: string,
+          decision: "allow" | "deny",
+          autoApproveOrigin: boolean,
+        ) => this.sessions.answerSecretRequestHeld(tabId, promptId, decision, autoApproveOrigin),
+        [CH.revokeSessionSecret]: (tabId: string, name: string) =>
+          this.sessions.revokeSessionSecret(tabId, name),
+        [CH.revokeAllSessionSecrets]: (tabId: string) =>
+          this.sessions.revokeAllSessionSecrets(tabId),
         [CH.dismissProposedPlan]: (tabId: string, planFilePath: string) =>
           this.sessions.dismissProposedPlan(tabId, planFilePath),
         [CH.getProjectOpenAvailability]: () => this.projectOpener.availability(),
@@ -2515,6 +2547,9 @@ export class MainBackend {
           },
           [CH.openProject]: () => {
             throw new Error("Opening local projects is only available in the desktop app.");
+          },
+          [CH.answerSecretRequestNew]: () => {
+            throw new Error("Entering a new session secret is only available in the desktop app hosting this session.");
           },
         } : {}),
       },
@@ -3950,6 +3985,7 @@ export class MainBackend {
       backdropMotion: this.registry.getSetting("backdropMotion"),
       themeAgentAccess: this.registry.getSetting("themeAgentAccess"),
       issueAgentAccess: this.registry.getSetting("issueAgentAccess"),
+      secretAgentAccess: this.registry.getSetting("secretAgentAccess"),
       fontFamilyId: this.registry.getSetting("fontFamilyId"),
       transcriptWidth: this.registry.getSetting("transcriptWidth"),
       transcriptStyle: this.registry.getSetting("transcriptStyle"),
@@ -4177,6 +4213,10 @@ export class MainBackend {
       projectRequest: this.sessions.projectRequests.prompt(record.tabId),
       cloneProgress: this.#cloneProgress.get(record.tabId) ?? null,
       grantRaiseRequest: this.sessions.grantRaises.prompt(record.tabId),
+      secretRequest: this.sessions.secretRequests.prompt(record.tabId),
+      ...(this.sessions.secretStore.summaries(record.tabId).length > 0
+        ? { heldSecrets: this.sessions.secretStore.summaries(record.tabId) }
+        : {}),
       ...(goal === undefined ? {} : { goal }),
       ...(autoresearch === undefined ? {} : { autoresearch }),
       ...(vibe === undefined ? {} : { vibe }),

@@ -65,6 +65,7 @@ interface RegistrySettings {
   backdropMotion: boolean;
   themeAgentAccess: boolean;
   issueAgentAccess: boolean;
+  secretAgentAccess: boolean;
   fontFamilyId: string;
   transcriptWidth: TranscriptWidth;
   transcriptStyle: TranscriptStyle;
@@ -215,6 +216,7 @@ export function seedRegistry(file: string, patch: RegistrySeedPatch = {}): void 
     backdropMotion: true,
     themeAgentAccess: false,
     issueAgentAccess: false,
+    secretAgentAccess: false,
     fontFamilyId: "default",
     transcriptWidth: "wide",
     transcriptStyle: "detailed",
