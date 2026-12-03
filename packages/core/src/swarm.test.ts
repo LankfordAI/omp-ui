@@ -28,6 +28,7 @@ import {
   parseSwarmActivityEntry,
   parseProjectSwarmRoleModels,
   parseSwarmMeta,
+  parseSwarmMember,
   parseSwarmRoleModels,
   parseSwarmSpawnSpec,
   parseSwarmSteerInput,
@@ -45,6 +46,8 @@ import {
   type SwarmPost,
 } from "./swarm";
 import { SwarmStore, swarmsRootDir } from "./swarm-store";
+import { hostToolsDefinition } from "./host-bridge";
+import { BACKEND_CHANNELS } from "./backend-channels";
 import {
   FLEET_WAKE_TEXT_MAX,
   SWARM_WAKE_CUSTOM_TYPE,
@@ -1000,5 +1003,186 @@ describe("Swarm model discovery and pause fallbacks (ADR-0103, ADR-0104)", () =>
     expect(
       buildSwarmModelsReport({ catalog, favorites, roleModels, members, limit: Number.POSITIVE_INFINITY }).candidates.length,
     ).toBe(6);
+  });
+});
+
+describe("Swarm graduation contracts", () => {
+  it("parses extraWakes and baselineSpendUsd in parseSwarmMember and rejects invalid values", () => {
+    const base = {
+      memberId: "m-1",
+      handle: "worker-1",
+      group: null,
+      role: "worker",
+      tabId: "tab-1",
+      sessionId: null,
+      workspace: "worktree",
+      worktreeBranch: "swarm/w1",
+      worktreePath: "/tmp/w1",
+      model: null,
+      thinkingLevel: null,
+      state: "waiting",
+      pauseReason: null,
+      resetsAtMs: null,
+      briefPostSeq: 1,
+      lastReadSeq: 0,
+      deliveredSeq: 0,
+      lastPostSeq: 0,
+      wakeCount: 0,
+      lastActivityMs: 1000,
+      retiredAtMs: null,
+    };
+    const valid = parseSwarmMember({ ...base, extraWakes: 5, baselineSpendUsd: 0.42 });
+    expect(valid?.extraWakes).toBe(5);
+    expect(valid?.baselineSpendUsd).toBe(0.42);
+    expect(parseSwarmMember({ ...base, baselineSpendUsd: 0 })?.baselineSpendUsd).toBe(0);
+
+    expect(parseSwarmMember({ ...base, extraWakes: 0 })).toBeNull();
+    expect(parseSwarmMember({ ...base, extraWakes: -2 })).toBeNull();
+    expect(parseSwarmMember({ ...base, extraWakes: 1.5 })).toBeNull();
+    expect(parseSwarmMember({ ...base, baselineSpendUsd: -0.01 })).toBeNull();
+    expect(parseSwarmMember({ ...base, baselineSpendUsd: Number.NaN })).toBeNull();
+    expect(parseSwarmMember({ ...base, baselineSpendUsd: Number.POSITIVE_INFINITY })).toBeNull();
+  });
+
+  it("honors extraWakes in checkSwarmWakeCaps and formatSwarmRosterSummary, custom maxPostsPerSwarm in checkSwarmPostCaps, and unlandedWorktreeCount in deriveSwarmSummary", () => {
+    const worker: SwarmMember = {
+      memberId: "m-w1",
+      handle: "worker-1",
+      group: null,
+      role: "worker",
+      tabId: "tab-w1",
+      sessionId: null,
+      workspace: "worktree",
+      worktreeBranch: "swarm/w1",
+      worktreePath: "/tmp/w1",
+      model: null,
+      thinkingLevel: null,
+      state: "waiting",
+      pauseReason: null,
+      resetsAtMs: null,
+      briefPostSeq: 1,
+      lastReadSeq: 0,
+      deliveredSeq: 0,
+      lastPostSeq: 0,
+      wakeCount: SWARM_LIMITS.maxWakesPerMember,
+      extraWakes: 3,
+      lastActivityMs: 1000,
+      retiredAtMs: null,
+    };
+    const meta: SwarmMeta = {
+      schemaVersion: 1,
+      swarmId: "sw-grad-1",
+      title: "Graduation",
+      projectCwd: "/abs/proj",
+      coordinatorTabId: "tab-coord",
+      status: "active",
+      pauseReason: null,
+      revision: 1,
+      postCount: 5,
+      totalWakes: 10,
+      totalSpendUsd: 0,
+      spendCapUsd: null,
+      approvalMode: null,
+      lastQuiescencePostSeq: 0,
+      members: [worker],
+      deliveredWakeIds: [],
+      createdAtMs: 1000,
+      closedAtMs: null,
+    };
+
+    // extraWakes grants headroom above maxWakesPerMember
+    expect(checkSwarmWakeCaps(meta, worker)).toEqual({ ok: true });
+    expect(
+      checkSwarmWakeCaps(meta, { ...worker, wakeCount: SWARM_LIMITS.maxWakesPerMember + 3 }),
+    ).toMatchObject({ ok: false, swarmWide: false });
+
+    // formatSwarmRosterSummary reflects effective per-member wake cap
+    const roster = formatSwarmRosterSummary(meta);
+    expect(roster).toContain(
+      `wakes=${worker.wakeCount}/${SWARM_LIMITS.maxWakesPerMember + 3}`,
+    );
+
+    // checkSwarmPostCaps honors custom limits.maxPostsPerSwarm
+    expect(checkSwarmPostCaps(meta, "hello", { maxPostsPerSwarm: 5 })).toMatchObject({
+      ok: false,
+      swarmWide: true,
+    });
+    expect(checkSwarmPostCaps(meta, "hello", { maxPostsPerSwarm: 6 })).toEqual({ ok: true });
+
+    // deriveSwarmSummary defaults unlandedWorktreeCount to 0 and forwards explicit values
+    expect(deriveSwarmSummary(meta).unlandedWorktreeCount).toBe(0);
+    expect(deriveSwarmSummary(meta, [], 2).unlandedWorktreeCount).toBe(2);
+  });
+
+  it("recovers with a leading newline in SwarmStore.appendPost after a truncated trailing line", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-swarm-post-trunc-"));
+    try {
+      const store = new SwarmStore(dir);
+      const swarmId = "sw-trunc";
+      fs.mkdirSync(store.swarmDir(swarmId), { recursive: true });
+      const p1: SwarmPost = {
+        seq: 1,
+        postId: "p1",
+        fromMemberId: null,
+        fromHandle: "system",
+        to: ["all"],
+        resolvedMemberIds: [],
+        kind: "system",
+        body: "first",
+        createdAtMs: 1000,
+      };
+      // Simulate a valid line followed by a crash-truncated partial JSON line with no trailing '\n'
+      fs.writeFileSync(store.postsPath(swarmId), `${JSON.stringify(p1)}\n{"seq":2,"trun`, "utf8");
+
+      const p2: SwarmPost = {
+        seq: 2,
+        postId: "p2",
+        fromMemberId: null,
+        fromHandle: "system",
+        to: ["all"],
+        resolvedMemberIds: [],
+        kind: "message",
+        body: "recovered",
+        createdAtMs: 2000,
+      };
+      store.appendPost(swarmId, p2);
+      const posts = store.readPosts(swarmId);
+      expect(posts.map((p) => p.body)).toEqual(["first", "recovered"]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("exposes preserveWorktree on swarmCoordinatorTool schema with additionalProperties: false", () => {
+    const tools = hostToolsDefinition({
+      vault: false,
+      fleet: false,
+      device: false,
+      theme: false,
+      issues: false,
+      artifacts: false,
+      routines: false,
+      swarmRole: "coordinator",
+    });
+    const coord = tools.find((t) => t.name === "omp-ui_swarm");
+    expect(coord).toBeDefined();
+    const params = coord!.parameters as {
+      additionalProperties?: boolean;
+      properties?: Record<string, { type?: string }>;
+    };
+    expect(params.additionalProperties).toBe(false);
+    expect(params.properties?.preserveWorktree?.type).toBe("boolean");
+  });
+
+  it("validates setSwarmDefaultSpendCapUsd channel arg codec", () => {
+    const [codec] = BACKEND_CHANNELS.setSwarmDefaultSpendCapUsd.args;
+    expect(codec.decode(null, "cap")).toBeNull();
+    expect(codec.decode(0.5, "cap")).toBe(0.5);
+    expect(codec.decode(1000, "cap")).toBe(1000);
+    expect(() => codec.decode(0, "cap")).toThrow();
+    expect(() => codec.decode(-1, "cap")).toThrow();
+    expect(() => codec.decode(1001, "cap")).toThrow();
+    expect(() => codec.decode(Number.NaN, "cap")).toThrow();
+    expect(() => codec.decode(Number.POSITIVE_INFINITY, "cap")).toThrow();
   });
 });

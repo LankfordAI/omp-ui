@@ -170,6 +170,9 @@ export const TAB_ROUTED_REQUESTS: ReadonlySet<string> = new Set<string>([
   "swarm:activity",
   "swarm:stop",
   "swarm:resume",
+  "swarm:pause",
+  "swarm:abortMember",
+  "swarm:unpauseMember",
 ]);
 
 /** Notify channels whose first argument is the owning tabId. */
@@ -358,5 +361,4 @@ export const REMOTE_TAB_EVENTS: ReadonlySet<string> = new Set<string>([
   "device-pane:state",
   "collab:changed",
   "worktree:setupState",
-  "swarm:event",
 ]);

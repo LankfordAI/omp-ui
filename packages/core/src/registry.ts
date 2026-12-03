@@ -135,6 +135,8 @@ export interface RegistrySettings {
   swarmEnabled: boolean;
   /** Global per-role default model selectors for /swarm (`coordinator`, `worker`, `verifier`). */
   swarmModels: SwarmRoleModels;
+  /** Global default spend cap for new `/swarm` runs in USD (null = uncapped; > 0 and <= 1000). */
+  swarmDefaultSpendCapUsd: number | null;
   /** Default per-run spend warning threshold in USD (0 = uncapped); default 2. */
   routineWarnCostUsd: number;
   /** Default per-run spend stop cap in USD (0 = uncapped); default 5. */
@@ -172,6 +174,9 @@ export interface RegistrySettings {
   /** One-time seed marker (#1307): legacy registries persisted the old off
    *  default; the first load on a new build flips the artifact library on once. */
   artifactLibraryDefaultOnSeeded: boolean;
+  /** One-time seed marker (swarm graduation): legacy registries persisted the old off
+   *  default; the first load on a new build flips swarm on once. */
+  swarmDefaultOnSeeded: boolean;
   /** One-time migration marker: legacy registries persisted the old 180s
    *  stream-stall watchdog default; the first load on a new build raises
    *  persisted 180s to 600s once while preserving every other explicit value. */
@@ -448,13 +453,18 @@ export const SETTINGS: SettingDescriptors = {
     (value): value is boolean => typeof value === "boolean",
   ),
   swarmEnabled: validatedSetting(
-    () => false,
+    () => true,
     (value): value is boolean => typeof value === "boolean",
   ),
   swarmModels: {
     fallback: () => ({ ...EMPTY_SWARM_ROLE_MODELS }),
     parse: parseSwarmRoleModels,
   },
+  swarmDefaultSpendCapUsd: validatedSetting<number | null>(
+    () => null,
+    (value): value is number | null =>
+      value === null || (typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 1000),
+  ),
   councilEnabled: validatedSetting(
     () => true,
     (value): value is boolean => typeof value === "boolean",
@@ -507,6 +517,10 @@ export const SETTINGS: SettingDescriptors = {
     (value): value is boolean => typeof value === "boolean",
   ),
   artifactLibraryDefaultOnSeeded: validatedSetting(
+    () => false,
+    (value): value is boolean => typeof value === "boolean",
+  ),
+  swarmDefaultOnSeeded: validatedSetting(
     () => false,
     (value): value is boolean => typeof value === "boolean",
   ),
@@ -725,6 +739,7 @@ function emptyRegistry(): RegistryData {
       themeAgentAccessDefaultOnSeeded: true,
       artifactLibraryDefaultOnSeeded: true,
       streamStallTenMinDefaultSeeded: true,
+      swarmDefaultOnSeeded: true,
     },
     projects: [],
     sessions: [],
@@ -1235,6 +1250,20 @@ function seedStreamStallTenMinDefault(file: string, data: RegistryData): void {
 }
 
 /**
+ * One-time default flip (swarm graduation): legacy registries persisted the
+ * old off default for `swarmEnabled` (the settings object is always written
+ * in full), so a bare `false` cannot be told apart from an explicit one. Flip
+ * it to on once and mark the registry seeded; a later explicit off persists
+ * the marker and is never revisited.
+ */
+function seedSwarmDefaultOn(file: string, data: RegistryData): void {
+  if (data.settings.swarmDefaultOnSeeded) return;
+  data.settings.swarmDefaultOnSeeded = true;
+  data.settings.swarmEnabled = true;
+  writeRegistry(file, data);
+}
+
+/**
  * omp-ui's own state (projects + owned sessions), persisted as JSON.
  * Records are per lineage (one per spawned process); `sessionId: null` is
  * valid at every layer — a session can live minutes or forever without a file.
@@ -1289,6 +1318,7 @@ export class Registry {
       seedThemeAgentAccessDefaultOn(file, data);
       seedArtifactLibraryDefaultOn(file, data);
       seedStreamStallTenMinDefault(file, data);
+      seedSwarmDefaultOn(file, data);
       return registry;
     }
     // Corrupt (or unknown schemaVersion): quarantine and start empty.
@@ -1845,4 +1875,14 @@ export function planHandoffDescendants(
   };
   visit(rootTabId);
   return out;
+}
+
+/** Returns all non-coordinator worker/verifier tabIds belonging to a swarm coordinator. */
+export function swarmWorkerTabIds(
+  sessions: readonly Pick<OwnedSessionRecord, "tabId" | "swarm">[],
+  coordinatorTabId: string,
+): string[] {
+  return sessions
+    .filter((s) => s.swarm?.coordinatorTabId === coordinatorTabId && s.swarm.role !== "coordinator")
+    .map((s) => s.tabId);
 }
