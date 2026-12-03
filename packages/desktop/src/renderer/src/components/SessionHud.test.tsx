@@ -2134,6 +2134,126 @@ describe("SessionHud provider quota readout (issue #673)", () => {
     expect(chip).toBeDefined();
     expect(carvedOut(chip)).toBe(true);
   });
+
+  it("renders copper partial and rose full quota-limited chips inside no-drag with data-tip", () => {
+    const resetsAtMs = Date.now() + 30 * 60_000;
+    const clock = new Date(resetsAtMs).toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" });
+    seedLimits({
+      available: true,
+      provider: "openai-codex",
+      windows: [],
+      bankedResets: 0,
+      quotaLimited: {
+        limited: 1,
+        total: 3,
+        resetsAtMs,
+        accounts: [{ label: "a@example.com", resetsAtMs }],
+      },
+      fetchedAtMs: Date.now() - 10_000,
+    });
+    const host = renderWide();
+    const hud = host.firstElementChild as HTMLElement;
+    const chip = hud.querySelector<HTMLElement>('[data-tip*="1/3 accounts limited"]')!;
+    expect(chip).not.toBeNull();
+    expect(chip.textContent).toContain(`1/3 accounts limited · resets ${clock}`);
+    expect(chip.className).toContain("text-copper");
+    expect(chip.classList.contains("[app-region:no-drag]")).toBe(true);
+    expect(chip.getAttribute("data-tip")).toContain("a@example.com");
+    act(() => root!.unmount());
+    root = null;
+    host.remove();
+
+    seedLimits({
+      available: true,
+      provider: "openai-codex",
+      windows: [],
+      bankedResets: 0,
+      quotaLimited: {
+        limited: 2,
+        total: 2,
+        resetsAtMs,
+        accounts: [
+          { label: "a@example.com", resetsAtMs },
+          { label: "b@example.com", resetsAtMs: null },
+        ],
+      },
+      fetchedAtMs: Date.now() - 10_000,
+    });
+    const host2 = renderWide();
+    const chip2 = host2.querySelector<HTMLElement>('[data-tip*="2/2 accounts limited"]')!;
+    expect(chip2).not.toBeNull();
+    expect(chip2.textContent).toContain(`2/2 accounts limited · resets ${clock}`);
+    expect(chip2.className).toContain("text-rose");
+    expect(chip2.classList.contains("[app-region:no-drag]")).toBe(true);
+    expect(chip2.getAttribute("data-tip")).toContain("b@example.com · reset time unknown");
+  });
+
+  it("renders quota-limited accounts in the gauge popover even when windows is empty", () => {
+    const resetsAtMs = Date.now() + 25 * 60_000;
+    seedLimits({
+      available: true,
+      provider: "openai-codex",
+      windows: [],
+      bankedResets: 0,
+      quotaLimited: {
+        limited: 1,
+        total: 2,
+        resetsAtMs,
+        accounts: [
+          { label: "a@example.com", resetsAtMs },
+          { label: "b@example.com", resetsAtMs: null },
+        ],
+      },
+      fetchedAtMs: Date.now() - 5_000,
+    });
+    const host = renderWide();
+    openGauge(host);
+    const cluster = document.body.querySelector<HTMLElement>(".titlebar-limits")!;
+    expect(cluster).not.toBeNull();
+    expect(cluster.textContent).toContain("1/2 accounts limited");
+    expect(cluster.textContent).toContain("a@example.com");
+    expect(cluster.textContent).toContain("b@example.com");
+    expect(cluster.textContent).toContain("Reset time unknown");
+    expect(cluster.getAttribute("title")).toContain("a@example.com");
+  });
+
+  it("renders quota-limited summary in the compact session-actions sheet", () => {
+    const resetsAtMs = Date.now() + 20 * 60_000;
+    seedLimits({
+      available: true,
+      provider: "openai-codex",
+      windows: [],
+      bankedResets: 0,
+      quotaLimited: {
+        limited: 1,
+        total: 1,
+        resetsAtMs,
+        accounts: [{ label: "solo@example.com", resetsAtMs }],
+      },
+      fetchedAtMs: Date.now() - 5_000,
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    act(() => root!.render(<SessionHud tabId={TAB} />));
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Session actions"]')!.click());
+    const sheetText = document.body.textContent ?? "";
+    expect(sheetText).toContain("1 account limited");
+    expect(document.body.querySelector<HTMLElement>('[data-tip*="solo@example.com"]')).not.toBeNull();
+  });
+
+  it("renders no quota-limited chip when quotaLimited is absent", () => {
+    seedLimits({
+      available: true,
+      provider: "anthropic",
+      windows: [{ id: "anthropic:5h", label: "5 hour", percent: 20, resetsAtMs: null }],
+      bankedResets: 0,
+      fetchedAtMs: Date.now() - 5_000,
+    });
+    const host = renderWide();
+    expect(host.textContent).not.toContain("account limited");
+    expect(host.textContent).not.toContain("accounts limited");
+  });
 });
 
 describe("SessionHud fast mode chip (issue #677)", () => {

@@ -127,4 +127,81 @@ describe("parseLimits", () => {
     expect(parseLimits(JSON.stringify({}))).toBeNull();
     expect(parseLimits(JSON.stringify({ available: false }))).toBeNull();
   });
+
+  it("parses valid partial and full quotaLimited summaries with and without resetsAtMs and accounts", () => {
+    const partial = parseLimits(
+      JSON.stringify({
+        available: true,
+        provider: "openai-codex",
+        windows: [],
+        bankedResets: 0,
+        quotaLimited: {
+          limited: 1,
+          total: 3,
+          resetsAtMs: 1_761_800_000_000,
+          accounts: [
+            { label: "a@example.com", resetsAtMs: 1_761_800_000_000 },
+            { label: "", resetsAtMs: 1_761_900_000_000 },
+            { label: "b@example.com", resetsAtMs: Number.NaN },
+            "not-an-account",
+          ],
+        },
+        fetchedAtMs: 1_761_600_000_000,
+      }),
+    );
+    expect(partial?.quotaLimited).toEqual({
+      limited: 1,
+      total: 3,
+      resetsAtMs: 1_761_800_000_000,
+      accounts: [
+        { label: "a@example.com", resetsAtMs: 1_761_800_000_000 },
+        { label: "b@example.com", resetsAtMs: null },
+      ],
+    });
+
+    const fullClamped = parseLimits(
+      JSON.stringify({
+        available: true,
+        provider: "openai-codex",
+        windows: [],
+        bankedResets: 0,
+        quotaLimited: {
+          limited: 2,
+          total: 1,
+          resetsAtMs: null,
+        },
+        fetchedAtMs: 1_761_600_000_000,
+      }),
+    );
+    expect(fullClamped?.quotaLimited).toEqual({
+      limited: 2,
+      total: 2,
+      resetsAtMs: null,
+      accounts: [],
+    });
+  });
+
+  it("omits quotaLimited when absent, malformed, or limited < 1", () => {
+    const base = {
+      available: true,
+      provider: "openai-codex",
+      windows: [],
+      bankedResets: 0,
+      fetchedAtMs: 100,
+    };
+    for (const quotaLimited of [
+      undefined,
+      null,
+      "bad",
+      {},
+      { limited: 0, total: 2, resetsAtMs: null, accounts: [] },
+      { limited: -1, total: 2, resetsAtMs: null, accounts: [] },
+      { limited: 1.5, total: 2, resetsAtMs: null, accounts: [] },
+      { limited: "1", total: 2, resetsAtMs: null, accounts: [] },
+    ]) {
+      const view = parseLimits(JSON.stringify({ ...base, quotaLimited }));
+      expect(view).not.toBeNull();
+      expect("quotaLimited" in view!).toBe(false);
+    }
+  });
 });

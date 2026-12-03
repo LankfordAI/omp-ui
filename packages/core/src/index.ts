@@ -349,6 +349,8 @@ export {
   parseLimits,
   type LimitsView,
   type LimitsWindow,
+  type QuotaLimitedAccount,
+  type QuotaLimitedSummary,
 } from "./limits";
 export {
   AGENT_KILL_LABEL,

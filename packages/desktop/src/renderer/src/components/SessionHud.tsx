@@ -5,7 +5,7 @@ import type { AdvisorStatsView } from "@omp-ui/core/advisor-stats";
 import { compactionThresholdTokens } from "@omp-ui/core/compaction-threshold";
 import type { VibeSnapshot } from "@omp-ui/core/vibe";
 import { vibeWorkLive } from "@omp-ui/core/vibe";
-import type { LimitsView } from "@omp-ui/core/limits";
+import type { LimitsView, QuotaLimitedSummary } from "@omp-ui/core/limits";
 import type { AutoresearchSnapshot } from "@omp-ui/core/autoresearch";
 import { ANONYMIZE_MIN_OMP, supportsAnonymize } from "../lib/anonymize";
 import { supportsClearContext } from "@omp-ui/core/clear-context";
@@ -539,6 +539,67 @@ const LIMITS_STALE_MS = 10 * 60 * 1000;
 /** Countdown redraw cadence while a future window reset is visible. */
 const LIMITS_TICK_MS = 30_000;
 
+/** Local wall-clock HH:MM readout for quota-limited reset times. */
+function formatLocalClock(ms: number): string {
+  return new Date(ms).toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" });
+}
+
+function quotaLimitedLabel(summary: QuotaLimitedSummary): string {
+  return summary.total > 1
+    ? `${summary.limited}/${summary.total} accounts limited`
+    : "1 account limited";
+}
+
+function quotaLimitedTooltip(summary: QuotaLimitedSummary, now: number): string {
+  const header =
+    summary.resetsAtMs !== null && summary.resetsAtMs > now
+      ? `${quotaLimitedLabel(summary)} · resets ${new Date(summary.resetsAtMs).toLocaleString("en")}`
+      : quotaLimitedLabel(summary);
+  if (summary.accounts.length === 0) return header;
+  const lines = summary.accounts.map((acct) => {
+    const reset =
+      acct.resetsAtMs === null
+        ? "reset time unknown"
+        : acct.resetsAtMs <= now
+          ? "resets now"
+          : `resets ${new Date(acct.resetsAtMs).toLocaleString("en")}`;
+    return `  ${acct.label} · ${reset}`;
+  });
+  return `${header}\n${lines.join("\n")}`;
+}
+
+/**
+ * Quota-limited credential pool chip (issue #1553, omp ≥ 19.4.2): shows how
+ * many stored accounts are currently blocked on retry-after limits and the
+ * soonest future reset time. Rose when every account in the pool is limited,
+ * copper when other accounts remain available.
+ */
+function QuotaLimitedChip({
+  summary,
+  className,
+}: {
+  summary: QuotaLimitedSummary;
+  className?: string;
+}) {
+  const [, setTick] = useState(0);
+  const now = Date.now();
+  const hasFutureReset = summary.resetsAtMs !== null && summary.resetsAtMs > now;
+  useEffect(() => {
+    if (!hasFutureReset) return;
+    const stop = startVisibleInterval(() => setTick((n) => n + 1), LIMITS_TICK_MS);
+    return stop;
+  }, [hasFutureReset]);
+  const tone: Tone = summary.limited >= summary.total ? "rose" : "copper";
+  const label = quotaLimitedLabel(summary);
+  const hoverSummary = quotaLimitedTooltip(summary, now);
+  return (
+    <Chip tone={tone} className={className} title={hoverSummary}>
+      {label}
+      {hasFutureReset ? ` · resets ${formatLocalClock(summary.resetsAtMs!)}` : ""}
+    </Chip>
+  );
+}
+
 /**
  * The provider rate-window readout, as the limits bridge published it
  * (issue #673). Quiet mono chrome: `label percent` pairs colored like the
@@ -551,9 +612,12 @@ const LIMITS_TICK_MS = 30_000;
 function LimitsCluster({ limits, layout = "inline" }: { limits: LimitsView; layout?: "inline" | "list" }) {
   const [, setTick] = useState(0);
   const now = Date.now();
-  const hasFutureReset = limits.windows.some(
-    (window) => window.resetsAtMs !== null && window.resetsAtMs > now,
-  );
+  const quotaLimited = limits.quotaLimited;
+  const hasFutureReset =
+    limits.windows.some((window) => window.resetsAtMs !== null && window.resetsAtMs > now) ||
+    (quotaLimited !== undefined &&
+      ((quotaLimited.resetsAtMs !== null && quotaLimited.resetsAtMs > now) ||
+        quotaLimited.accounts.some((acct) => acct.resetsAtMs !== null && acct.resetsAtMs > now)));
   useEffect(() => {
     if (!hasFutureReset) return;
     const stop = startVisibleInterval(() => setTick((n) => n + 1), LIMITS_TICK_MS);
@@ -572,13 +636,20 @@ function LimitsCluster({ limits, layout = "inline" }: { limits: LimitsView; layo
               : new Date(window.resetsAtMs).toLocaleString("en")}`,
     )
     .join("\n");
+  const quotaLimitedDetails =
+    quotaLimited === undefined ? "" : quotaLimitedTooltip(quotaLimited, now);
   // The selected account's paid plan (omp ≥ 19); quiet label beside the
   // windows, absent when the report names none — never inferred (#1237).
   const plan = limits.subscriptionPlan;
-  const details =
+  const detailLines = [
     `${limits.provider ?? "?"} rate limits, fetched ${limits.fetchedAtMs > 0
-          ? formatDuration(Math.max(0, now - limits.fetchedAtMs))
-          : "?"} ago\n${windows}` + (plan === undefined ? "" : "\n" + `plan: ${plan}`);
+      ? formatDuration(Math.max(0, now - limits.fetchedAtMs))
+      : "?"} ago`,
+    ...(windows !== "" ? [windows] : []),
+    ...(quotaLimitedDetails !== "" ? [quotaLimitedDetails] : []),
+    ...(plan !== undefined ? [`plan: ${plan}`] : []),
+  ];
+  const details = detailLines.join("\n");
   const nextReset = limits.windows
     .map((window) => window.resetsAtMs)
     .filter((at): at is number => at !== null && at > now)
@@ -604,6 +675,8 @@ function LimitsCluster({ limits, layout = "inline" }: { limits: LimitsView; layo
         {plan}
       </span>
     );
+  const quotaLimitedTone: Tone =
+    quotaLimited !== undefined && quotaLimited.limited >= quotaLimited.total ? "rose" : "copper";
   if (layout === "list") {
     const resetText = (at: number | null): string =>
       at === null
@@ -623,6 +696,24 @@ function LimitsCluster({ limits, layout = "inline" }: { limits: LimitsView; layo
             <span className="shrink-0 text-ink-dim">{resetText(window.resetsAtMs)}</span>
           </div>
         ))}
+        {quotaLimited !== undefined && (
+          <div className={cn("flex flex-col gap-1", limits.windows.length > 0 && "pt-1")}>
+            <div className="flex items-center justify-between gap-2">
+              <Chip tone={quotaLimitedTone} title={quotaLimitedDetails}>
+                {quotaLimitedLabel(quotaLimited)}
+                {quotaLimited.resetsAtMs !== null && quotaLimited.resetsAtMs > now
+                  ? ` · resets ${formatLocalClock(quotaLimited.resetsAtMs)}`
+                  : ""}
+              </Chip>
+            </div>
+            {quotaLimited.accounts.map((account, idx) => (
+              <div key={`${account.label}-${idx}`} className="flex items-baseline justify-between gap-3 pl-2">
+                <span className="min-w-0 truncate text-ink">{account.label}</span>
+                <span className="shrink-0 text-ink-dim">{resetText(account.resetsAtMs)}</span>
+              </div>
+            ))}
+          </div>
+        )}
         {planChip !== null && <div className="flex justify-end">{planChip}</div>}
         {banked && <div>{banked}</div>}
       </div>
@@ -632,7 +723,7 @@ function LimitsCluster({ limits, layout = "inline" }: { limits: LimitsView; layo
     <div
       // Chrome numbers, not code: proportional tabular with a sentence value
       // label (round-3 judge, Typography 2 / Consistency 3).
-      className="titlebar-limits flex shrink-0 items-center gap-1.5 text-xs tabular-nums"
+      className="titlebar-limits flex shrink-0 flex-wrap items-center gap-1.5 text-xs tabular-nums"
       title={details}
     >
       <span className="tab-label text-ink-faint">
@@ -648,6 +739,14 @@ function LimitsCluster({ limits, layout = "inline" }: { limits: LimitsView; layo
         <span className="text-ink-dim">
           {` · resets in ${formatDuration(nextReset - now)}`}
         </span>
+      )}
+      {quotaLimited !== undefined && (
+        <Chip tone={quotaLimitedTone} title={quotaLimitedDetails}>
+          {quotaLimitedLabel(quotaLimited)}
+          {quotaLimited.resetsAtMs !== null && quotaLimited.resetsAtMs > now
+            ? ` · resets ${formatLocalClock(quotaLimited.resetsAtMs)}`
+            : ""}
+        </Chip>
       )}
       {planChip}
       {banked}
@@ -1424,7 +1523,7 @@ function GaugeChip({
   /** The warming method the newest cache_warming_* frame reported (issue #1238);
    *  null on harnesses whose frames carry none — the popover then reads as today. */
   warmingMethod: CacheWarmingMethod | null;
-  /** Only when available with at least one window. */
+  /** Only when available with at least one window or a quota-limited summary. */
   limits: LimitsView | null;
   /** Only when the advisor readout should show. */
   advisor: AdvisorStatsView | null;
@@ -1970,13 +2069,23 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
     projectCwd !== undefined ? s.compactionSettings[projectCwd] : undefined,
   );
 
-  // The quota windows render only when the bridge reached a provider that
-  // reports windows; an unavailable or empty snapshot renders nothing (#673).
-  const limitsReady = limits?.available === true && limits.windows.length > 0 ? limits : null;
+  // The quota readout renders when the bridge reached a provider that reports
+  // rate windows or quota-limited accounts; an unavailable or empty snapshot
+  // renders nothing (#673, #1553).
+  const limitsReady =
+    limits?.available === true && (limits.windows.length > 0 || limits.quotaLimited !== undefined)
+      ? limits
+      : null;
   const limitsCluster = limitsReady !== null && (
     <span className="shrink-0">
       <LimitsCluster limits={limitsReady} />
     </span>
+  );
+  const quotaLimitedChip = limitsReady?.quotaLimited !== undefined && (
+    <QuotaLimitedChip
+      summary={limitsReady.quotaLimited}
+      className={compact ? undefined : "shrink-0 [app-region:no-drag]"}
+    />
   );
   const quotaChip = quotaEvent != null && (
     <QuotaChip
@@ -2214,7 +2323,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         <Sheet open={active && surface === "session-actions"} placement="bottom" label="Session actions" onClose={closeCompactSurface}>
           <div className="space-y-4 p-4">
             <TitleField tabId={tabId} title={title ?? "Untitled"} />
-            {(usage || mainSpend || advisorStats?.available === true || notices.length > 0 || worktree || quotaEvent != null || costCap != null || usageLimitChip || limitsCluster || isPrivate) && (
+            {(usage || mainSpend || advisorStats?.available === true || notices.length > 0 || worktree || quotaEvent != null || costCap != null || usageLimitChip || quotaLimitedChip || limitsCluster || isPrivate) && (
               <div className="space-y-2 rounded-lg border border-line bg-raised/60 p-3">
                 {worktree && <div className="space-y-1"><div className="flex items-center justify-between gap-3"><Label>worktree</Label><span className="flex items-center gap-1"><Chip mono title={worktree.path}>⎇ {worktree.branch}</Chip><CopyButton text={worktree.branch} label="Copy" doneLabel="copied" /></span></div><div className="flex items-center justify-between gap-2"><span className="min-w-0 truncate font-mono text-xs text-ink-faint" title={worktree.path}>{worktree.path}</span><span className="flex shrink-0 items-center gap-1"><CopyButton text={worktree.path} label="Copy" doneLabel="copied" /><Button variant="ghost" size="xs" onClick={() => { closeCompactSurface(); useStore.getState().openFinishWorktree(tabId); }}>Finish worktree…</Button></span></div></div>}
                 {isPrivate && <div className="flex items-center justify-between gap-3"><Label>memory</Label><span className="flex items-center gap-1 text-ink-mid"><IconLock /><span title="Private — this session writes no memories or lessons">write-quiet — this session stores no memories or lessons</span></span></div>}
@@ -2249,6 +2358,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
                 )}
                 {quotaEvent != null && <div className="flex items-center justify-between gap-3"><Label>quota</Label>{quotaChip}</div>}
                 {usageLimitChip && <div className="flex items-center justify-between gap-3"><Label>quota</Label>{usageLimitChip}</div>}
+                {quotaLimitedChip && <div className="flex items-center justify-between gap-3"><Label>quota</Label>{quotaLimitedChip}</div>}
                 {limitsCluster && <div className="flex items-center justify-between gap-3"><Label>quota</Label>{limitsCluster}</div>}
                 {showAdvisor && (advisorStats.advisors.length > 0 || advisorStats.configWarnings.length > 0) && <AdvisorRosterView tabId={tabId} instanceId={instanceId} cwd={cwd} onEdit={projectCwd && !chat ? () => openProjectSettingsForRoster(projectCwd, instanceId, "advisors") : undefined} />}
                 {showAdvisor && <div className="flex items-center justify-between gap-3"><Label>advisor total</Label><span className="font-mono text-xs tabular-nums text-ink-mid" title={`Session-tree advisor usage: ${exactNum(advisorStats.totalTokens)} tokens · ${formatCost(advisorStats.cost)}`}>{`${compactNum(advisorStats.totalTokens)} tok · ${advisorStats.subscription && advisorStats.cost === 0 ? "sub" : formatCost(advisorStats.cost)}`}</span></div>}
@@ -2351,6 +2461,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
             transient rotation/wait chip (issue #673), and omp's spend-cap stop
             (issue #952). */}
         {usageLimitChip}
+        {quotaLimitedChip}
         {quotaChip}
         {costCapChip}
         {pullRequestChip}

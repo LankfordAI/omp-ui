@@ -144,16 +144,85 @@ export default function (pi: ExtensionApi) {
     return best;
   }
 
-  function windowsOf(report: Record<string, unknown> | null): unknown[] {
+  function accountLabelOf(report: Record<string, unknown>, index: number): string {
+    const metadata = asRecord(report.metadata);
+    for (const candidate of [metadata?.email, metadata?.accountId, report.email, report.account]) {
+      if (typeof candidate === "string" && candidate.trim() !== "") return candidate.trim();
+    }
+    if (typeof metadata?.credentialId === "number" && Number.isFinite(metadata.credentialId)) {
+      return "Account #" + metadata.credentialId;
+    }
+    return "Account #" + (index + 1);
+  }
+
+  function quotaLimitedOf(
+    reports: unknown[],
+    provider: string,
+    modelId: string | null,
+    now: number,
+  ):
+    | {
+        limited: number;
+        total: number;
+        resetsAtMs: number | null;
+        accounts: Array<{ label: string; resetsAtMs: number | null }>;
+      }
+    | undefined {
+    let total = 0;
+    let limited = 0;
+    let soonest: number | null = null;
+    const accounts: Array<{ label: string; resetsAtMs: number | null }> = [];
+    for (const value of reports) {
+      const report = asRecord(value);
+      if (report === null || report.provider !== provider || !Array.isArray(report.limits)) continue;
+      const retryLimits: Record<string, unknown>[] = [];
+      for (const entry of report.limits) {
+        const limit = asRecord(entry);
+        if (limit !== null && asRecord(limit.window)?.id === "retry-after") retryLimits.push(limit);
+      }
+      if (retryLimits.length === 0) continue;
+      total += 1;
+      let accountReset: number | undefined;
+      for (const limit of retryLimits) {
+        if (limit.status !== "exhausted") continue;
+        const rawScopeModel = asRecord(limit.scope)?.modelId;
+        const scopeModel =
+          typeof rawScopeModel === "string" && rawScopeModel.trim() !== ""
+            ? rawScopeModel.trim().toLowerCase()
+            : null;
+        if (scopeModel !== null && (modelId === null || scopeModel !== modelId)) continue;
+        const resetsAt = finiteOrNull(asRecord(limit.window)?.resetsAt) ?? 0;
+        accountReset = Math.max(accountReset ?? 0, resetsAt);
+      }
+      if (accountReset !== undefined) {
+        limited += 1;
+        accounts.push({
+          label: accountLabelOf(report, total - 1),
+          resetsAtMs: accountReset > 0 ? accountReset : null,
+        });
+        if (accountReset > now && (soonest === null || accountReset < soonest)) {
+          soonest = accountReset;
+        }
+      }
+    }
+    if (limited === 0) return undefined;
+    accounts.sort(
+      (a, b) => (a.resetsAtMs ?? Infinity) - (b.resetsAtMs ?? Infinity) || a.label.localeCompare(b.label),
+    );
+    return { limited, total, resetsAtMs: soonest, accounts };
+  }
+
+  function windowsOf(report: Record<string, unknown> | null, excludeRetryAfter: boolean): unknown[] {
     if (report === null) return [];
     const limits = Array.isArray(report.limits) ? report.limits : [];
     const windows: unknown[] = [];
     for (const value of limits) {
       const limit = asRecord(value);
       if (limit === null || typeof limit.label !== "string" || limit.label === "") continue;
+      const window = asRecord(limit.window);
+      if (excludeRetryAfter && window?.id === "retry-after") continue;
       const amount = asRecord(limit.amount);
       const bucket = asRecord(limit.bucket);
-      const window = asRecord(limit.window);
       const usedFraction = finiteOrNull(amount?.usedFraction);
       const utilization = finiteOrNull(bucket?.utilization);
       const percent = usedFraction !== null ? usedFraction * 100 : utilization;
@@ -189,7 +258,11 @@ export default function (pi: ExtensionApi) {
       }
       const model = asRecord(root.model);
       const provider = typeof model?.provider === "string" ? model.provider : null;
+      const modelId =
+        typeof model?.id === "string" && model.id.trim() !== "" ? model.id.trim().toLowerCase() : null;
       const report = provider === null ? null : selectReport(reports, provider);
+      const quotaLimited =
+        provider === null ? undefined : quotaLimitedOf(reports, provider, modelId, lastFetchAtMs);
       const resetCredits = asRecord(report?.resetCredits);
       const banked = finiteOrNull(resetCredits?.bankedCount);
       // omp ≥ 19 names the paid plan in metadata.subscriptionPlan
@@ -201,9 +274,10 @@ export default function (pi: ExtensionApi) {
         JSON.stringify({
           available: true,
           provider,
-          windows: windowsOf(report),
+          windows: windowsOf(report, quotaLimited !== undefined),
           bankedResets: banked !== null && banked > 0 ? Math.floor(banked) : 0,
           ...(typeof plan === "string" && plan.trim() !== "" ? { subscriptionPlan: plan.trim() } : {}),
+          ...(quotaLimited !== undefined ? { quotaLimited } : {}),
           fetchedAtMs: lastFetchAtMs,
         }),
       );

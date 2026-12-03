@@ -21,6 +21,12 @@ interface PublishedLimits {
   windows?: unknown[];
   bankedResets?: number;
   subscriptionPlan?: string;
+  quotaLimited?: {
+    limited: number;
+    total: number;
+    resetsAtMs: number | null;
+    accounts: Array<{ label: string; resetsAtMs: number | null }>;
+  };
   fetchedAtMs?: number;
 }
 
@@ -368,5 +374,262 @@ describe("generated limits extension", () => {
     expect(harness.latest().windows).toEqual([
       { id: "5 hour", label: "5 hour", percent: 90, resetsAtMs: null },
     ]);
+  });
+
+  it("aggregates partial 1/3 retry-after exhaustion with soonest future reset and excludes synthetic retry-after windows", async () => {
+    vi.useFakeTimers();
+    const now = new Date("2026-10-01T12:00:00Z").getTime();
+    vi.setSystemTime(now);
+    const harness = executableExtension({
+      model: { provider: "openai-codex", id: "gpt-5.3-codex" },
+      fetchUsageReports: async () => [
+        {
+          provider: "openai-codex",
+          fetchedAt: now,
+          notes: [],
+          metadata: { credentialId: 1, email: "a@example.com" },
+          limits: [
+            {
+              id: "retry-after",
+              label: "Retry-after",
+              scope: { provider: "openai-codex" },
+              window: { id: "retry-after", label: "Retry-after", resetsAt: now + 30 * 60_000 },
+              amount: { usedFraction: 1, unit: "unknown" },
+              status: "exhausted",
+            },
+          ],
+        },
+        {
+          provider: "openai-codex",
+          fetchedAt: now,
+          notes: [],
+          metadata: { credentialId: 2, email: "b@example.com" },
+          limits: [
+            {
+              id: "retry-after",
+              label: "Retry-after",
+              scope: { provider: "openai-codex" },
+              window: { id: "retry-after", label: "Retry-after" },
+              amount: { usedFraction: 0, unit: "unknown" },
+              status: "ok",
+            },
+          ],
+        },
+        {
+          provider: "openai-codex",
+          fetchedAt: now,
+          notes: [],
+          metadata: { credentialId: 3, email: "c@example.com" },
+          limits: [
+            {
+              id: "retry-after",
+              label: "Retry-after",
+              scope: { provider: "openai-codex" },
+              window: { id: "retry-after", label: "Retry-after" },
+              amount: { usedFraction: 0, unit: "unknown" },
+              status: "ok",
+            },
+          ],
+        },
+        // Non-retry-after report for same provider must NOT inflate total.
+        {
+          provider: "openai-codex",
+          fetchedAt: now,
+          limits: [{ label: "5 hour", amount: { usedFraction: 0.4 }, scope: { windowId: "5h" } }],
+        },
+      ],
+    });
+    const session = new harness.FakeAgentSession();
+    await harness.arm();
+    await session.prompt();
+    await harness.flush();
+    expect(harness.latest().quotaLimited).toEqual({
+      limited: 1,
+      total: 3,
+      resetsAtMs: now + 30 * 60_000,
+      accounts: [{ label: "a@example.com", resetsAtMs: now + 30 * 60_000 }],
+    });
+    expect(harness.latest().windows).toEqual([]);
+  });
+
+  it("aggregates 2/2 all blocked sorted by soonest reset and preserves non-retry-after real windows", async () => {
+    vi.useFakeTimers();
+    const now = new Date("2026-10-01T12:00:00Z").getTime();
+    vi.setSystemTime(now);
+    const harness = executableExtension({
+      model: { provider: "anthropic", id: "claude-sonnet-4" },
+      fetchUsageReports: async () => [
+        {
+          provider: "anthropic",
+          fetchedAt: now,
+          metadata: { credentialId: 7 },
+          limits: [
+            {
+              label: "5 hour",
+              amount: { usedFraction: 0.8 },
+              window: { id: "5h", resetsAt: now + 120 * 60_000 },
+              scope: { windowId: "anthropic:5h" },
+            },
+            {
+              id: "retry-after",
+              label: "Retry-after",
+              scope: { provider: "anthropic" },
+              window: { id: "retry-after", label: "Retry-after", resetsAt: now + 45 * 60_000 },
+              amount: { usedFraction: 1, unit: "unknown" },
+              status: "exhausted",
+            },
+          ],
+        },
+        {
+          provider: "anthropic",
+          fetchedAt: now,
+          metadata: { accountId: "acct-early" },
+          limits: [
+            {
+              id: "retry-after",
+              label: "Retry-after",
+              scope: { provider: "anthropic" },
+              window: { id: "retry-after", label: "Retry-after", resetsAt: now + 10 * 60_000 },
+              amount: { usedFraction: 1, unit: "unknown" },
+              status: "exhausted",
+            },
+          ],
+        },
+      ],
+    });
+    const session = new harness.FakeAgentSession();
+    await harness.arm();
+    await session.prompt();
+    await harness.flush();
+    expect(harness.latest().quotaLimited).toEqual({
+      limited: 2,
+      total: 2,
+      resetsAtMs: now + 10 * 60_000,
+      accounts: [
+        { label: "acct-early", resetsAtMs: now + 10 * 60_000 },
+        { label: "Account #7", resetsAtMs: now + 45 * 60_000 },
+      ],
+    });
+    expect(harness.latest().windows).toEqual([
+      { id: "anthropic:5h", label: "5 hour", percent: 80, resetsAtMs: now + 120 * 60_000 },
+    ]);
+  });
+
+  it("matches model-scoped retry-after limits case-insensitively and ignores non-matching models", async () => {
+    vi.useFakeTimers();
+    const now = new Date("2026-10-01T12:00:00Z").getTime();
+    vi.setSystemTime(now);
+    const reports = [
+      {
+        provider: "google-gemini-cli",
+        fetchedAt: now,
+        metadata: { email: "user@example.com" },
+        limits: [
+          {
+            id: "retry-after:gemini-2.5-pro",
+            label: "Retry-after (gemini-2.5-pro)",
+            scope: { provider: "google-gemini-cli", modelId: "Gemini-2.5-Pro" },
+            window: { id: "retry-after", label: "Retry-after", resetsAt: now + 20 * 60_000 },
+            amount: { usedFraction: 1, unit: "unknown" },
+            status: "exhausted",
+          },
+        ],
+      },
+    ];
+
+    const matching = executableExtension({
+      model: { provider: "google-gemini-cli", id: "gemini-2.5-pro" },
+      fetchUsageReports: async () => reports,
+    });
+    const s1 = new matching.FakeAgentSession();
+    await matching.arm();
+    await s1.prompt();
+    await matching.flush();
+    expect(matching.latest().quotaLimited).toEqual({
+      limited: 1,
+      total: 1,
+      resetsAtMs: now + 20 * 60_000,
+      accounts: [{ label: "user@example.com", resetsAtMs: now + 20 * 60_000 }],
+    });
+
+    const otherModel = executableExtension({
+      model: { provider: "google-gemini-cli", id: "gemini-2.5-flash" },
+      fetchUsageReports: async () => reports,
+    });
+    const s2 = new otherModel.FakeAgentSession();
+    await otherModel.arm();
+    await s2.prompt();
+    await otherModel.flush();
+    expect("quotaLimited" in otherModel.latest()).toBe(false);
+
+    const noModel = executableExtension({
+      model: { provider: "google-gemini-cli" },
+      fetchUsageReports: async () => reports,
+    });
+    const s3 = new noModel.FakeAgentSession();
+    await noModel.arm();
+    await s3.prompt();
+    await noModel.flush();
+    expect("quotaLimited" in noModel.latest()).toBe(false);
+  });
+
+  it("matches unscoped global retry-after limits even when model id is absent, and omits zero-limited pools", async () => {
+    vi.useFakeTimers();
+    const now = new Date("2026-10-01T12:00:00Z").getTime();
+    vi.setSystemTime(now);
+    const unscoped = executableExtension({
+      model: { provider: "openai-codex" },
+      fetchUsageReports: async () => [
+        {
+          provider: "openai-codex",
+          fetchedAt: now,
+          limits: [
+            {
+              id: "retry-after",
+              label: "Retry-after",
+              scope: { provider: "openai-codex" },
+              window: { id: "retry-after", label: "Retry-after", resetsAt: now + 15 * 60_000 },
+              amount: { usedFraction: 1, unit: "unknown" },
+              status: "exhausted",
+            },
+          ],
+        },
+      ],
+    });
+    const s1 = new unscoped.FakeAgentSession();
+    await unscoped.arm();
+    await s1.prompt();
+    await unscoped.flush();
+    expect(unscoped.latest().quotaLimited).toEqual({
+      limited: 1,
+      total: 1,
+      resetsAtMs: now + 15 * 60_000,
+      accounts: [{ label: "Account #1", resetsAtMs: now + 15 * 60_000 }],
+    });
+
+    const zeroLimited = executableExtension({
+      model: { provider: "openai-codex", id: "gpt-5.3-codex" },
+      fetchUsageReports: async () => [
+        {
+          provider: "openai-codex",
+          fetchedAt: now,
+          limits: [
+            {
+              id: "retry-after",
+              label: "Retry-after",
+              scope: { provider: "openai-codex" },
+              window: { id: "retry-after", label: "Retry-after" },
+              amount: { usedFraction: 0, unit: "unknown" },
+              status: "ok",
+            },
+          ],
+        },
+      ],
+    });
+    const s2 = new zeroLimited.FakeAgentSession();
+    await zeroLimited.arm();
+    await s2.prompt();
+    await zeroLimited.flush();
+    expect("quotaLimited" in zeroLimited.latest()).toBe(false);
   });
 });
