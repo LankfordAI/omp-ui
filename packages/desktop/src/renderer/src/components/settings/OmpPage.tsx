@@ -67,6 +67,10 @@ const ROW_HINTS: Partial<Record<string, string>> = {
     "Subagent generations allowed, counting from this session: 0 disables subagents, 1 (the omp 19.4 default, down from 2) lets this session spawn subagents without nesting, 2+ allows nested subagents, and -1 removes the limit. Changes apply to sessions started afterwards.",
   "tui.codeFrame":
     "Draws code blocks between dashed hairlines labeled with the language instead of literal fence rows. Affects PTY/terminal tabs and standalone CLI runs; native transcript tabs use their own code-block styling.",
+  // omp 19.4.2 (issue #1552): the gate lives in omp's interactive TUI editor;
+  // omp's own copy cannot say which surfaces this row actually affects.
+  "input.confirmExit":
+    "Gates the exit chord on an empty editor: double requires a second Ctrl+D within a short window, confirm shows a yes/no dialog whose default keeps the session, off quits at once (the default). Affects PTY/terminal tabs and standalone CLI runs — native transcript tabs run omp in RPC mode, which has no exit chord. Changes apply to sessions started afterwards.",
 };
 
 export function OmpPage({
@@ -322,6 +326,19 @@ export function OmpPage({
         cancels them, and the status line counts down to the next one. Native
         transcript tabs run omp in RPC mode, which exposes neither{" "}
         <span className="font-mono">/schedule</span> nor its scheduler.
+      </p>
+
+      {/* omp 19.4.2's redo chord (issue #1552): a keybinding, not a config
+          setting — it lives in keybindings.yml, so `omp config` neither reads
+          nor writes it and the page carries no row for it. */}
+      <p className="px-4 pt-3 text-xs text-ink-faint">
+        omp 19.4.2 adds prompt-editor redo (Vim mode off), bound to{" "}
+        <span className="font-mono">Ctrl+^</span> by default. It is a keybinding,
+        not a setting: remap it as{" "}
+        <span className="font-mono">tui.editor.redo: ctrl+shift+z</span> in{" "}
+        <span className="font-mono">keybindings.yml</span> next to the config
+        file above — there is no{" "}
+        <span className="font-mono">omp config</span> key for it.
       </p>
 
       <div className="mt-1 flex flex-wrap items-center justify-between gap-3 px-4 py-3">

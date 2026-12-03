@@ -413,6 +413,10 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // copy cannot. Both absent on older binaries — the per-key skip rule.
       "prewalk.auto",
       "prewalk.autoTarget",
+      // omp 19.4.2 (issue #1552, upstream #21432): how long `escalate` waits
+      // for the judge before moving the task to the planning model (ms,
+      // default 1000; positive safe integer). Plain number row.
+      "prewalk.escalateTimeoutMs",
       // omp 18.14 (issue #972): the planning model /prewalk restart returns to
       // (default @default) and the model or role prewalk hands off to at the
       // first edit (default @smol). Plain strings: model selector or @role.
@@ -451,6 +455,19 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // parseEnumOptions. `priority` sends the model's fast lane where it
       // has one — the same switch as /fast on a Devin model.
       "tier.devin",
+      // omp 19.4.2 (issue #1552): whether OpenAI API web search may fetch
+      // live pages. Off sends `external_web_access: false`, so search reads
+      // only OpenAI's cached index; healthcare models then search only their
+      // clinical index. Plain boolean row.
+      "providers.openaiExternalWebAccess",
+      // omp 19.4.2 (issue #1552): secret chips for pasted credentials. Enum
+      // auto|on|off (default auto) whose options ride in from `omp config
+      // list` via parseEnumOptions: auto obfuscates pasted and @s: secrets,
+      // on also scans configured and credential-shaped values, off disables
+      // protection. Upstream files this under its Providers tab's Privacy
+      // group; the generic row is enough here — PRIVACY_SETTING_GROUP's
+      // dedicated Providers-page switch covers telemetry only.
+      "secrets.enabled",
     ],
   },
   {
@@ -473,6 +490,18 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // terminal TUI instead of triple-backtick fence rows. Plain boolean row.
       "tui.codeFrame",
     ],
+  },
+  {
+    // omp 19.4.2 (issue #1552, upstream #21378 / #21465): the opt-in gate on
+    // the exit chord for an empty editor. Enum off|double|confirm (default
+    // off) whose options ride in from `omp config list` via
+    // parseEnumOptions: off quits at once, double asks for a second Ctrl+D
+    // within a short window, confirm shows a yes/no dialog whose default
+    // keeps the session. A boolean-ish safety preference users should find
+    // without hand-editing layers; an older binary publishes no key, so the
+    // per-key skip rule hides the row.
+    title: "Input",
+    keys: ["input.confirmExit"],
   },
   {
     // omp 19.2 (issue #1335): the Vim rework (upstream PR #20037) adds three

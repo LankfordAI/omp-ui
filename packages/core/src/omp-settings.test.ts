@@ -1768,6 +1768,92 @@ describe("readWebSearchProviders", () => {
     }
   });
 
+  it("reads and writes omp 19.4.2 keys (input.confirmExit, secrets.enabled, providers.openaiExternalWebAccess, prewalk.escalateTimeoutMs) and skips absent ones on older binaries (#1552)", async () => {
+    const human = [
+      "input.confirmExit = off (off|double|confirm)",
+      "secrets.enabled = auto (auto|on|off)",
+    ].join("\n");
+    const snapshot = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner(
+        {
+          global: {
+            "input.confirmExit": entry("double", "enum", "Exit Confirmation"),
+            "secrets.enabled": entry("on", "enum", "Hide Secrets"),
+            "providers.openaiExternalWebAccess": entry(false, "boolean", "OpenAI Live Web Search"),
+            "prewalk.escalateTimeoutMs": entry(2000, "number", "Escalate judge timeout"),
+          },
+          pristine: {
+            "input.confirmExit": entry("off", "enum", "Exit Confirmation"),
+            "secrets.enabled": entry("auto", "enum", "Hide Secrets"),
+            "providers.openaiExternalWebAccess": entry(true, "boolean", "OpenAI Live Web Search"),
+            "prewalk.escalateTimeoutMs": entry(1000, "number", "Escalate judge timeout"),
+          },
+          human,
+        },
+        null,
+      ),
+    );
+    expect(snapshot.error).toBeNull();
+    expect(snapshot.entries.find((e) => e.key === "input.confirmExit")).toMatchObject({
+      type: "enum",
+      value: "double",
+      options: ["off", "double", "confirm"],
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "secrets.enabled")).toMatchObject({
+      type: "enum",
+      value: "on",
+      options: ["auto", "on", "off"],
+      layer: "global",
+    });
+    expect(
+      snapshot.entries.find((e) => e.key === "providers.openaiExternalWebAccess"),
+    ).toMatchObject({
+      type: "boolean",
+      value: false,
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "prewalk.escalateTimeoutMs")).toMatchObject({
+      type: "number",
+      value: 2000,
+      layer: "global",
+    });
+
+    const writes: (readonly string[])[] = [];
+    const writeRunner: OmpConfigRunner = async (args) => {
+      writes.push(args);
+      return "";
+    };
+    await writeOmpSetting({ ompPath: OMP, key: "input.confirmExit", value: "confirm" }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: "secrets.enabled", value: "off" }, writeRunner);
+    await writeOmpSetting(
+      { ompPath: OMP, key: "providers.openaiExternalWebAccess", value: false },
+      writeRunner,
+    );
+    await writeOmpSetting({ ompPath: OMP, key: "prewalk.escalateTimeoutMs", value: 2000 }, writeRunner);
+    expect(writes).toEqual([
+      ["config", "set", "input.confirmExit", "confirm", "--json"],
+      ["config", "set", "secrets.enabled", "off", "--json"],
+      ["config", "set", "providers.openaiExternalWebAccess", "false", "--json"],
+      ["config", "set", "prewalk.escalateTimeoutMs", "2000", "--json"],
+    ]);
+
+    // An older binary publishing none of the four keys emits no rows for them.
+    const older = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner({ global: {}, pristine: {} }, null),
+    );
+    for (const key of [
+      "input.confirmExit",
+      "secrets.enabled",
+      "providers.openaiExternalWebAccess",
+      "prewalk.escalateTimeoutMs",
+    ]) {
+      expect(older.entries.find((e) => e.key === key)).toBeUndefined();
+    }
+  });
+
   it("parity with the live omp binary — skipped when there is none", async () => {
     const ompPath = resolveOmpBinary();
     if (ompPath === null) return;
