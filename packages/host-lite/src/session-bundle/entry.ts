@@ -182,6 +182,7 @@ const NON_BROADCAST_SETTINGS: readonly string[] = [
   "themeAgentAccessDefaultOnSeeded",
   "streamStallTenMinDefaultSeeded",
   "swarmDefaultOnSeeded",
+  "transcriptStyleCleanDefaultSeeded",
   "remoteEnabled",
   "remoteBind",
   "remotePort",

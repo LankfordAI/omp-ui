@@ -3390,8 +3390,8 @@ describe("Settings Appearance page transcript width and glass chrome (issues #39
     expect(document.body.textContent).toContain("Glass chrome");
     expect(card("Wide transcript width").getAttribute("aria-pressed")).toBe("true");
     expect(card("Comfortable transcript width").getAttribute("aria-pressed")).toBe("false");
-    expect(card("Detailed transcript style").getAttribute("aria-pressed")).toBe("true");
-    expect(card("Clean transcript style").getAttribute("aria-pressed")).toBe("false");
+    expect(card("Clean transcript style").getAttribute("aria-pressed")).toBe("true");
+    expect(card("Detailed transcript style").getAttribute("aria-pressed")).toBe("false");
     expect(card("Subtle glass chrome").getAttribute("aria-pressed")).toBe("true");
     expect(card("Off glass chrome").getAttribute("aria-pressed")).toBe("false");
 
@@ -3405,28 +3405,28 @@ describe("Settings Appearance page transcript width and glass chrome (issues #39
     expect(document.documentElement.style.getPropertyValue("--prose-max")).toBe("88ch");
     expect(document.documentElement.style.getPropertyValue("--transcript-max")).toBe("100%");
 
-    click(card("Clean transcript style"));
-    expect(backendMock.setTranscriptStyle).toHaveBeenCalledWith("clean");
-    expect(document.documentElement.dataset.transcriptStyle).toBe("clean");
-
     click(card("Detailed transcript style"));
     expect(backendMock.setTranscriptStyle).toHaveBeenCalledWith("detailed");
     expect(document.documentElement.dataset.transcriptStyle).toBe("detailed");
+
+    click(card("Clean transcript style"));
+    expect(backendMock.setTranscriptStyle).toHaveBeenCalledWith("clean");
+    expect(document.documentElement.dataset.transcriptStyle).toBe("clean");
 
     click(card("Frosted glass chrome"));
     expect(backendMock.setGlassChrome).toHaveBeenCalledWith("frosted");
     expect(document.documentElement.dataset.glass).toBe("frosted");
   });
 
-  it("reflects a persisted comfortable/clean/off trio", async () => {
+  it("reflects a persisted comfortable/detailed/off trio", async () => {
     useStore.setState({
       settingsPage: "appearance",
-      state: backendState({ transcriptWidth: "comfortable", transcriptStyle: "clean", glassChrome: "off" }),
+      state: backendState({ transcriptWidth: "comfortable", transcriptStyle: "detailed", glassChrome: "off" }),
     });
     await renderSettings();
     openDisplayTab();
     expect(card("Comfortable transcript width").getAttribute("aria-pressed")).toBe("true");
-    expect(card("Clean transcript style").getAttribute("aria-pressed")).toBe("true");
+    expect(card("Detailed transcript style").getAttribute("aria-pressed")).toBe("true");
     expect(card("Off glass chrome").getAttribute("aria-pressed")).toBe("true");
   });
 });

@@ -43,6 +43,7 @@ interface RegistrySettings {
   swarmDefaultOnSeeded: boolean;
   themeAgentAccessDefaultOnSeeded: boolean;
   streamStallTenMinDefaultSeeded: boolean;
+  transcriptStyleCleanDefaultSeeded: boolean;
   autoSettleMergedPullRequests: boolean;
   remoteVsCodeEnabled: boolean;
   deviceAgentAccess: boolean;
@@ -196,6 +197,7 @@ export function seedRegistry(file: string, patch: RegistrySeedPatch = {}): void 
     themeAgentAccessDefaultOnSeeded: true,
     // Default true so seeds exercise post-migration registries.
     streamStallTenMinDefaultSeeded: true,
+    transcriptStyleCleanDefaultSeeded: true,
     autoSettleMergedPullRequests: true,
     remoteVsCodeEnabled: false,
     deviceAgentAccess: false,
@@ -223,7 +225,7 @@ export function seedRegistry(file: string, patch: RegistrySeedPatch = {}): void 
     secretAgentAccess: false,
     fontFamilyId: "default",
     transcriptWidth: "wide",
-    transcriptStyle: "detailed",
+    transcriptStyle: "clean",
     glassChrome: "subtle",
     keybindings: {},
     appUpdateCheckOnLaunch: true,

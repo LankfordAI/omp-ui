@@ -117,12 +117,18 @@ describe("SubagentView", () => {
     expect(document.body.querySelector('button[aria-label="Steer"]')).not.toBeNull();
     expect(document.body.querySelector('button[aria-label="Kill"]')).not.toBeNull();
     expect(text).not.toContain("read-only subagent view");
-    // Full transcript surface: user prompt, assistant text, tool card with intent.
+    // Full transcript surface under the default Clean style: user prompt,
+    // assistant text, folded work disclosure with tool intent, and quiet
+    // receipt toggle revealing the model id (proof this is TranscriptView).
     expect(text).toContain("hello from worker");
-    expect(text).toContain("Listing src");
-    // The usage receipt (model id) renders — the proof this is TranscriptView,
-    // not the old SubagentRow, which never surfaced model/usage.
-    expect(text).toContain("m1");
+    const workToggle = document.body.querySelector<HTMLButtonElement>("[data-exchange-work] button");
+    expect(workToggle).not.toBeNull();
+    act(() => workToggle!.click());
+    expect(document.body.textContent).toContain("Listing src");
+    const receiptToggle = document.body.querySelector<HTMLButtonElement>("[data-clean-receipt-toggle]");
+    expect(receiptToggle).not.toBeNull();
+    act(() => receiptToggle!.click());
+    expect(document.body.textContent).toContain("m1");
   });
 
   it("a running agent's kill dispatches cancel_subagent (issue #713)", async () => {
@@ -186,7 +192,18 @@ describe("SubagentView", () => {
     seed({
       subagents: [],
       selectedSubagent: "agent-2",
-      subagentItems: { "agent-2": [{ kind: "marker", id: "i2", label: "mapping done" }] },
+      subagentItems: {
+        "agent-2": [
+          {
+            kind: "assistant",
+            id: "a2",
+            text: "mapping done",
+            thinking: "",
+            narration: "",
+            streaming: false,
+          },
+        ],
+      },
     });
     renderView("agent-2");
     const text = document.body.textContent ?? "";

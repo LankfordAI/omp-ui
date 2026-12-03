@@ -1004,6 +1004,7 @@ type BackendBroadcastSettings = Omit<
   | "artifactLibraryDefaultOnSeeded"
   | "streamStallTenMinDefaultSeeded"
   | "swarmDefaultOnSeeded"
+  | "transcriptStyleCleanDefaultSeeded"
   | "remoteEnabled"
   | "remoteBind"
   | "remotePort"

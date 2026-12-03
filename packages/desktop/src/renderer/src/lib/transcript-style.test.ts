@@ -10,32 +10,32 @@ import {
 
 describe("transcript-style (issue #1487)", () => {
   afterEach(() => {
-    applyTranscriptStyle("detailed");
+    applyTranscriptStyle("clean");
     window.localStorage.removeItem("omp-ui.transcriptStyle");
   });
 
-  it("exposes detailed and clean with detailed as default", () => {
-    expect(TRANSCRIPT_STYLES).toEqual(["detailed", "clean"]);
-    expect(DEFAULT_TRANSCRIPT_STYLE_ID).toBe("detailed");
-    expect(resolveTranscriptStyle(undefined)).toBe("detailed");
-    expect(resolveTranscriptStyle("detailed")).toBe("detailed");
+  it("exposes clean and detailed with clean as default", () => {
+    expect(TRANSCRIPT_STYLES).toEqual(["clean", "detailed"]);
+    expect(DEFAULT_TRANSCRIPT_STYLE_ID).toBe("clean");
+    expect(resolveTranscriptStyle(undefined)).toBe("clean");
     expect(resolveTranscriptStyle("clean")).toBe("clean");
+    expect(resolveTranscriptStyle("detailed")).toBe("detailed");
   });
 
-  it("degrades unknown values to detailed without throwing", () => {
-    expect(resolveTranscriptStyle("compact")).toBe("detailed");
-    expect(resolveTranscriptStyle("")).toBe("detailed");
+  it("degrades unknown values to clean without throwing", () => {
+    expect(resolveTranscriptStyle("compact")).toBe("clean");
+    expect(resolveTranscriptStyle("")).toBe("clean");
   });
 
   it("writes dataset.transcriptStyle and localStorage mirror on apply", () => {
-    applyTranscriptStyle("clean");
-    expect(currentTranscriptStyleId()).toBe("clean");
-    expect(document.documentElement.dataset.transcriptStyle).toBe("clean");
-    expect(window.localStorage.getItem("omp-ui.transcriptStyle")).toBe("clean");
-
     applyTranscriptStyle("detailed");
     expect(currentTranscriptStyleId()).toBe("detailed");
     expect(document.documentElement.dataset.transcriptStyle).toBe("detailed");
     expect(window.localStorage.getItem("omp-ui.transcriptStyle")).toBe("detailed");
+
+    applyTranscriptStyle("clean");
+    expect(currentTranscriptStyleId()).toBe("clean");
+    expect(document.documentElement.dataset.transcriptStyle).toBe("clean");
+    expect(window.localStorage.getItem("omp-ui.transcriptStyle")).toBe("clean");
   });
 });

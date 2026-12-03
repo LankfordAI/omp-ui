@@ -272,6 +272,8 @@ describe("lite member remote settings channels (issue #1010)", () => {
     const initial = await client.request<BackendState>(CH.getState, []);
     expect(initial.routinesEnabled).toBe(false);
     expect(initial.artifactLibraryEnabled).toBe(false);
+    expect(initial.transcriptStyle).toBe("clean");
+    expect("transcriptStyleCleanDefaultSeeded" in initial).toBe(false);
 
     // Direct authenticated WS client must get `unknown channel` for host-local routine settings setters.
     await expect(client.request(CH.setRoutinesEnabled, [true])).rejects.toThrow(/unknown channel/);
@@ -287,12 +289,14 @@ describe("lite member remote settings channels (issue #1010)", () => {
     expect(enabledState.artifactLibraryEnabled).toBe(false);
     expect(enabledState.swarmEnabled).toBe(false);
     expect("swarmDefaultOnSeeded" in enabledState).toBe(false);
+    expect("transcriptStyleCleanDefaultSeeded" in enabledState).toBe(false);
 
     // swarmEnabled stays pinned false even if persisted true on disk.
     instance.registry.setSetting("swarmEnabled", true);
     const swarmPersistedState = await client.request<BackendState>(CH.getState, []);
     expect(swarmPersistedState.swarmEnabled).toBe(false);
     expect("swarmDefaultOnSeeded" in swarmPersistedState).toBe(false);
+    expect("transcriptStyleCleanDefaultSeeded" in swarmPersistedState).toBe(false);
   });
 });
 

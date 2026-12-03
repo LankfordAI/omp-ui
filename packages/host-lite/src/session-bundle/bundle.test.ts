@@ -368,6 +368,8 @@ describe("session bundle", () => {
       const st2 = await lite.state();
       expect(st2.swarmEnabled).toBe(false);
       expect("swarmDefaultOnSeeded" in st2).toBe(false);
+      expect(st2.transcriptStyle).toBe("clean");
+      expect("transcriptStyleCleanDefaultSeeded" in st2).toBe(false);
 
       // Swarm mutators refuse cleanly with the desktop-only message.
       for (const ch of [

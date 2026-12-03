@@ -181,6 +181,9 @@ export interface RegistrySettings {
    *  stream-stall watchdog default; the first load on a new build raises
    *  persisted 180s to 600s once while preserving every other explicit value. */
   streamStallTenMinDefaultSeeded: boolean;
+  /** One-time seed marker (#1564): legacy registries persisted the old detailed
+   *  default; the first load on a new build flips transcriptStyle to clean once. */
+  transcriptStyleCleanDefaultSeeded: boolean;
   /**
    * App-wide Council roster for /council (ADR-0088): null = unset. Members
    * resolve project → global → empty, so with neither document set no
@@ -211,7 +214,7 @@ export interface RegistrySettings {
   fontFamilyId: string;
   /** Transcript column width step (see renderer lib/transcript-width.ts); default wide (issue #391). */
   transcriptWidth: TranscriptWidth;
-  /** Native transcript presentation style (see renderer lib/transcript-style.ts); default detailed (issue #1487). */
+  /** Native transcript presentation style (see renderer lib/transcript-style.ts); default clean (issues #1487, #1564). */
   transcriptStyle: TranscriptStyle;
   /** Chrome translucency step (see renderer lib/glass-chrome.ts); default subtle (issue #393). */
   glassChrome: GlassChrome;
@@ -528,6 +531,10 @@ export const SETTINGS: SettingDescriptors = {
     () => false,
     (value): value is boolean => typeof value === "boolean",
   ),
+  transcriptStyleCleanDefaultSeeded: validatedSetting(
+    () => false,
+    (value): value is boolean => typeof value === "boolean",
+  ),
   councilRoster: validatedSetting<CouncilDocument | null>(
     () => null,
     (value): value is CouncilDocument | null => value === null || isCouncilDocument(value),
@@ -579,8 +586,8 @@ export const SETTINGS: SettingDescriptors = {
     (value): value is TranscriptWidth => value === "comfortable" || value === "full",
   ),
   transcriptStyle: validatedSetting<TranscriptStyle>(
-    () => "detailed",
-    (value): value is TranscriptStyle => value === "clean",
+    () => "clean",
+    (value): value is TranscriptStyle => value === "detailed",
   ),
   glassChrome: validatedSetting<GlassChrome>(
     () => "subtle",
@@ -740,6 +747,7 @@ function emptyRegistry(): RegistryData {
       artifactLibraryDefaultOnSeeded: true,
       streamStallTenMinDefaultSeeded: true,
       swarmDefaultOnSeeded: true,
+      transcriptStyleCleanDefaultSeeded: true,
     },
     projects: [],
     sessions: [],
@@ -1264,6 +1272,20 @@ function seedSwarmDefaultOn(file: string, data: RegistryData): void {
 }
 
 /**
+ * One-time default flip (#1564): legacy registries persisted the old `detailed`
+ * default for `transcriptStyle` (the settings object is always written in
+ * full), so a bare `"detailed"` cannot be told apart from an explicit one. Flip
+ * it to `"clean"` once and mark the registry seeded; a later explicit
+ * `"detailed"` persists the marker and is never revisited.
+ */
+function seedTranscriptStyleCleanDefault(file: string, data: RegistryData): void {
+  if (data.settings.transcriptStyleCleanDefaultSeeded) return;
+  data.settings.transcriptStyleCleanDefaultSeeded = true;
+  data.settings.transcriptStyle = "clean";
+  writeRegistry(file, data);
+}
+
+/**
  * omp-ui's own state (projects + owned sessions), persisted as JSON.
  * Records are per lineage (one per spawned process); `sessionId: null` is
  * valid at every layer — a session can live minutes or forever without a file.
@@ -1319,6 +1341,7 @@ export class Registry {
       seedArtifactLibraryDefaultOn(file, data);
       seedStreamStallTenMinDefault(file, data);
       seedSwarmDefaultOn(file, data);
+      seedTranscriptStyleCleanDefault(file, data);
       return registry;
     }
     // Corrupt (or unknown schemaVersion): quarantine and start empty.
