@@ -38,6 +38,9 @@ components/settings/JudgeRoleRow.tsx: provider/model — blank = unset
 components/settings/KnowledgeVaultPage.tsx: omp's own vault:// protocol stays off in omp-ui sessions, so every vault write goes through the home folder boundary.
 components/settings/KnowledgeVaultPage.tsx: omp-ui never uses your home folder, the filesystem root, or an omp or omp-ui data folder as a vault.
 components/settings/ModelRolesSection.tsx: model[:level] — blank = unset
+components/settings/OmpPage.tsx: omp config
+components/settings/OmpPage.tsx: tui.editor.redo: ctrl+shift+z
+components/settings/OmpPage.tsx: keybindings.yml
 components/settings/RemoteInstancesPage.tsx: http://host:4677 or a pasted token link
 components/settings/RemotePage.tsx: http://&lt;lan-ip&gt;
 components/settings/RemotePage.tsx: npm run build:web
