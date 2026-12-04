@@ -160,7 +160,9 @@ async function main() {
   const rendered = `${JSON.stringify(canonicalize(spec), null, 2)}\n`;
 
   if (checkOnly) {
-    const existing = existsSync(outputPath) ? readFileSync(outputPath, "utf8") : "";
+    const existing = existsSync(outputPath)
+      ? readFileSync(outputPath, "utf8").replaceAll("\r\n", "\n")
+      : "";
     if (existing !== rendered) {
       process.stderr.write(
         `${outputPath} is out of date. Run: npm run openui:generate --workspace @omp-ui/desktop\n`,
