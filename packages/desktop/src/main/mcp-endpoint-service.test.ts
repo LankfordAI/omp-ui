@@ -263,6 +263,45 @@ describe("McpEndpointService", () => {
     expect(dispatched).toHaveLength(1);
   });
 
+  it("start_session auto-falls back omitted workspace to checkout for a non-git project and notes it in the reply (#1581)", async () => {
+    const PLAIN = "/work/plain";
+    const localWithPlain: FleetMachine = {
+      ...LOCAL,
+      report: {
+        ...LOCAL.report!,
+        projects: [
+          ...LOCAL.report!.projects,
+          {
+            path: PLAIN,
+            name: "plain",
+            repositoryKey: null,
+            headCommit: null,
+            isGitRepo: false,
+            providerReady: true,
+            advisor: false,
+            advisorModel: null,
+          },
+        ],
+      },
+    };
+    const { service, dispatched } = make([], {
+      machines: async () => [localWithPlain],
+      dispatch: async (clientId, req) => {
+        dispatched.push({ clientId, req });
+        return {
+          batchId: null,
+          outcomes: [{ dispatchId: "d-plain", machineKey: LOCAL_MACHINE_KEY, projectCwd: PLAIN, status: "started", tabId: "tab-plain", choice: null }],
+        };
+      },
+    });
+    const { token } = service.create({ name: "Claude", scope: "send", enabled: true, ratePerHour: 6 });
+    const caller = service.authenticate(token)!;
+    const res = await service.callTool(caller, "start_session", { prompt: "summarize", project: PLAIN }, META);
+    expect(res.isError).toBe(false);
+    expect(dispatched[0]!.req.workspace).toBe("checkout");
+    expect(res.text).toContain("(project directory, not a git repo)");
+  });
+
   it("stop, settle, and finish reach only this client's sessions and never spend the hourly limit", async () => {
     const sessions: FleetSessionRow[] = [];
     const calls: string[] = [];

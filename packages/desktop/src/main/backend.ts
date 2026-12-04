@@ -140,6 +140,7 @@ import {
   FLEET_MEMBER_TERMINAL_EXIT,
   LOCAL_MACHINE_KEY,
   git,
+  probeGitWorkTree,
   renderSessionSummary,
   resolveRepositoryKey,
   previewProjectCopy,
@@ -438,7 +439,7 @@ export class MainBackend {
    *  child spawn per 60 s, not one per report. */
   private fleetOmpVersion: { at: number; value: Promise<string | null> } | null = null;
   private readonly fleetRepositoryKeys = new Map<string, { at: number; value: Promise<string | null> }>();
-  private readonly fleetHeadCommits = new Map<string, { at: number; value: Promise<string | null> }>();
+  private readonly fleetHeadCommits = new Map<string, { at: number; value: Promise<{ isGitRepo?: boolean; headCommit: string | null }> }>();
   /**
    * Project git probes still in flight (repository key, HEAD commit) and the
    * fire-and-forget tails that write their result to the registry. Each `git`
@@ -3732,15 +3733,12 @@ export class MainBackend {
       this.fleetOmpVersion.value.catch(() => null),
       Promise.all(
         this.registry.projects.map(async (project) => {
-          const [repositoryKey, headCommit] = await Promise.all([
+          const [repositoryKey, gitState] = await Promise.all([
             this.fleetCached(this.fleetRepositoryKeys, project.path, 60_000, () =>
               resolveRepositoryKey(project.path),
             ),
             this.fleetCached(this.fleetHeadCommits, project.path, 15_000, () =>
-              git(project.path, ["rev-parse", "HEAD"], { timeoutMs: 5_000 }).then(
-                (out) => out.trim() || null,
-                () => null,
-              ),
+              probeGitWorkTree(project.path, 5_000).catch(() => ({ headCommit: null })),
             ),
           ]);
           // The renderer's spawn chain (lifecycle.ts resolveSpawnParams):
@@ -3751,7 +3749,8 @@ export class MainBackend {
             path: project.path,
             name: project.name,
             repositoryKey,
-            headCommit,
+            headCommit: gitState.headCommit,
+            ...(gitState.isGitRepo === undefined ? {} : { isGitRepo: gitState.isGitRepo }),
             providerReady: this.sessions.modelProviderReady(project.path),
             advisor: project.lastAdvisor ?? this.registry.getSetting("defaultAdvisor"),
             advisorModel: pinnedModel ?? this.advisorDefaults(project.path).model,

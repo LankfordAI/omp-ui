@@ -811,7 +811,7 @@ function fleetTools(): RpcHostToolDefinition[] {
       name: dispatch,
       loadMode: "essential",
       description:
-        "Start new omp sessions on fleet machines, this computer included, each running the given prompt unattended on the named machine, in a fresh worktree by default. Sessions start in Build mode; set planMode true to start them in read-only Plan mode, where a prompt that asks for a plan ends at a plan review the user answers (omp-ui_fleet_status then reports awaiting answer). A read-only planning session does not need its own worktree: workspace checkout is enough. Without machines, one session starts on this computer when this computer has the project with a ready model provider; leave machines out unless the user names a machine. Otherwise, and whenever count asks for more than one copy, omp-ui places the work automatically on the least-loaded machines with the same repository. Each session starts on model and thinkingLevel when given; without model it defaults to this session's active model when the target machine can run it, otherwise that machine's first runnable favorite (omp-ui_fleet_machines lists each machine's favorites), else its project default. The owning machine refuses an explicit model or level it cannot run. Returns a batch id and one line per session, naming the model and thinking level it started on. Dispatching is not idempotent: poll progress with omp-ui_fleet_status instead of dispatching again. When a session you dispatched finishes its first run, omp-ui posts a Fleet result into this session and starts a turn, so you can end your turn instead of polling; a session that needs the user's answer posts a Fleet notice.",
+        "Start new omp sessions on fleet machines, this computer included, each running the given prompt unattended on the named machine, in a fresh worktree by default for git projects (or directly in the project directory for a single-copy non-git project when workspace is omitted). Sessions start in Build mode; set planMode true to start them in read-only Plan mode, where a prompt that asks for a plan ends at a plan review the user answers (omp-ui_fleet_status then reports awaiting answer). A read-only planning session does not need its own worktree: workspace checkout is enough. Without machines, one session starts on this computer when this computer has the project with a ready model provider; leave machines out unless the user names a machine. Otherwise, and whenever count asks for more than one copy, omp-ui places the work automatically on the least-loaded machines with the same repository. Each session starts on model and thinkingLevel when given; without model it defaults to this session's active model when the target machine can run it, otherwise that machine's first runnable favorite (omp-ui_fleet_machines lists each machine's favorites), else its project default. The owning machine refuses an explicit model or level it cannot run. Returns a batch id and one line per session, naming the model and thinking level it started on. Dispatching is not idempotent: poll progress with omp-ui_fleet_status instead of dispatching again. When a session you dispatched finishes its first run, omp-ui posts a Fleet result into this session and starts a turn, so you can end your turn instead of polling; a session that needs the user's answer posts a Fleet notice.",
       parameters: {
         type: "object",
         properties: {
@@ -835,7 +835,7 @@ function fleetTools(): RpcHostToolDefinition[] {
           workspace: {
             type: "string",
             enum: ["worktree", "checkout"],
-            description: "worktree (default) starts each session in a new git worktree; checkout uses the project checkout itself.",
+            description: "worktree (default for git projects) starts each session in a new git worktree; checkout uses the project directory itself. Omitting workspace on a single-copy non-git project automatically runs directly in the project directory.",
           },
           planMode: {
             type: "boolean",
@@ -909,14 +909,14 @@ function fleetTools(): RpcHostToolDefinition[] {
       name: project,
       loadMode: "essential",
       description:
-        'On this computer (machine "this computer"), register adds an existing git checkout by absolute path and clone fetches an https or SSH URL; omp-ui asks the user to approve each request, and for a clone where to save it, so the call waits for that answer. A refusal means do not add the project another way. On a fleet member: Manage projects on a fleet member within its declared roots (issue #901): verb clone clones an https repository URL into a root, verb register adds an existing checkout under one. Needs the manage rung on that member; refusals come back as text with the reason. To provision a member with a repository https clone cannot reach (private, SSH-only remote) or that needs setup: ssh -o BatchMode=yes to the user@address omp-ui_fleet_machines lists, git clone into one of its project roots, run the repository\'s own setup inside the clone (npm install, python -m venv, ...; a Windows member\'s ssh shell is cmd or PowerShell), then call register with that checkout\'s absolute path exactly as the root is listed.',
+        'On this computer (machine "this computer"), register adds an existing folder (git repo or plain directory) by absolute path and clone fetches an https or SSH URL; omp-ui asks the user to approve each request, and for a clone where to save it, so the call waits for that answer. A refusal means do not add the project another way. On a fleet member: Manage projects on a fleet member within its declared roots (issue #901): verb clone clones an https repository URL into a root, verb register adds an existing folder (git repo or plain directory) under one. Needs the manage rung on that member; refusals come back as text with the reason. To provision a member with a repository https clone cannot reach (private, SSH-only remote) or that needs setup: ssh -o BatchMode=yes to the user@address omp-ui_fleet_machines lists, git clone into one of its project roots, run the repository\'s own setup inside the clone (npm install, python -m venv, ...; a Windows member\'s ssh shell is cmd or PowerShell), then call register with that folder\'s absolute path exactly as the root is listed.',
       parameters: {
         type: "object",
         properties: {
           machine: { type: "string" },
           verb: { type: "string", enum: ["clone", "register"] },
           repositoryUrl: { type: "string", description: "clone only: https URL, no credentials." },
-          path: { type: "string", description: "register only: absolute checkout path under a declared root." },
+          path: { type: "string", description: "register only: absolute folder path (under a declared root on a fleet member)." },
         },
         required: ["machine", "verb"],
         additionalProperties: false,

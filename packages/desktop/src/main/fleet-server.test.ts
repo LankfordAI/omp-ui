@@ -639,19 +639,22 @@ describe("FleetServer.projectManage", () => {
     expect(outcome).toEqual({ status: "refused", reason: "clone timed out — use fleet.exec for long-running setup" });
   });
 
-  it("registers only an existing checkout under a declared root", async () => {
+  it("registers existing directories (git or plain) under a declared root and refuses files or escapes", async () => {
     const root = path.join(base, "root");
     const checkout = path.join(root, "app");
+    const plain = path.join(root, "plain");
+    const file = path.join(root, "readme.txt");
     fs.mkdirSync(path.join(checkout, ".git"), { recursive: true });
-    fs.mkdirSync(path.join(root, "plain"));
+    fs.mkdirSync(plain);
+    fs.writeFileSync(file, "not a directory\n");
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-outside-"));
     fs.mkdirSync(path.join(outside, ".git"));
     registry.setSetting("fleetProjectRoots", [root]);
     try {
       const s = server(execGit);
-      expect(await s.projectManage({ requester: A, verb: "register", path: path.join(root, "plain") })).toEqual({
+      expect(await s.projectManage({ requester: A, verb: "register", path: file })).toEqual({
         status: "refused",
-        reason: expect.stringContaining("no .git"),
+        reason: expect.stringContaining("is not a directory"),
       });
       expect(await s.projectManage({ requester: A, verb: "register", path: outside })).toEqual({
         status: "refused",
@@ -660,7 +663,15 @@ describe("FleetServer.projectManage", () => {
       // A symlink inside the root pointing outside it resolves out of bounds.
       fs.symlinkSync(outside, path.join(root, "escape"));
       expect((await s.projectManage({ requester: A, verb: "register", path: path.join(root, "escape") })).status).toBe("refused");
+      // A plain directory under the root registers without invoking git.
+      expect(await s.projectManage({ requester: A, verb: "register", path: plain })).toEqual({
+        status: "accepted",
+        path: fs.realpathSync(plain),
+        headCommit: null,
+      });
+      expect(execGit).not.toHaveBeenCalled();
       expect(await s.projectManage({ requester: A, verb: "register", path: checkout })).toMatchObject({ status: "accepted", path: fs.realpathSync(checkout) });
+      expect(execGit).toHaveBeenCalledTimes(1);
     } finally {
       fs.rmSync(outside, { recursive: true, force: true });
     }

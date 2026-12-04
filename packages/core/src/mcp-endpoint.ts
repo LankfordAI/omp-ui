@@ -280,7 +280,7 @@ export const MCP_TOOLS: readonly McpToolDescriptor[] = [
         machine: { type: "string", description: `${MACHINE_DESC} Without it, this computer takes the session when it has the project, otherwise omp-ui places it.` },
         title: { type: "string", description: "Session title; derived from the prompt when absent." },
         planMode: { type: "boolean", description: "False starts the session in Build mode, able to edit files. Default true." },
-        workspace: { type: "string", enum: ["worktree", "checkout"], description: "worktree (default) or the project checkout." },
+        workspace: { type: "string", enum: ["worktree", "checkout"], description: "worktree (default for git projects) or checkout (the project directory itself; automatic when omitted on a non-git project)." },
         model: {
           type: "string",
           description: "Main model as a provider/id selector from the target machine's catalog. Omit for the project's default model.",
@@ -376,7 +376,7 @@ export type McpToolArguments =
       machine: string | null;
       title: string | null;
       planMode: boolean;
-      workspace: "worktree" | "checkout";
+      workspace: "worktree" | "checkout" | null;
       model: string | null;
       thinkingLevel: string | null;
     }
@@ -461,7 +461,7 @@ export function parseMcpToolArguments(name: McpToolName, raw: unknown): McpToolA
         machine,
         title: typeof a.title === "string" && a.title.trim() !== "" ? a.title : null,
         planMode: a.planMode !== false,
-        workspace: a.workspace === "checkout" ? "checkout" : "worktree",
+        workspace: a.workspace === undefined ? null : (a.workspace as "worktree" | "checkout"),
         model,
         thinkingLevel,
       };

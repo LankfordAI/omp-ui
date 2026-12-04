@@ -690,6 +690,13 @@ export class FleetServer {
     } catch {
       return { status: "refused", reason: `${rawPath} does not exist on this machine` };
     }
+    let isDir: boolean;
+    try {
+      isDir = fs.statSync(real).isDirectory();
+    } catch {
+      isDir = false;
+    }
+    if (!isDir) return { status: "refused", reason: `${real} is not a directory on this machine` };
     const underRoot = roots.some((root) => {
       let realRoot: string;
       try {
@@ -700,13 +707,13 @@ export class FleetServer {
       return real === realRoot || real.startsWith(realRoot + path.sep);
     });
     if (!underRoot) return { status: "refused", reason: `${real} is not under a declared project root` };
-    if (!fs.existsSync(path.join(real, ".git"))) return { status: "refused", reason: `${real} is not a git checkout (no .git)` };
     try {
       await this.#deps.addProject(real);
     } catch (err) {
       return { status: "refused", reason: `registration failed: ${messageOf(err)}` };
     }
-    return { status: "accepted", path: real, headCommit: await this.#headCommit(real) };
+    const headCommit = fs.existsSync(path.join(real, ".git")) ? await this.#headCommit(real) : null;
+    return { status: "accepted", path: real, headCommit };
   }
 
   /**

@@ -1236,10 +1236,14 @@ export class HostBridge {
       this.deps.log(
         `omp-ui_fleet_dispatch from ${tabId}: ${result.outcomes.map((o) => `${o.machineKey}=${o.status}`).join(", ") || "no targets"}`,
       );
+      const autoCheckout = parsed.args.workspace === null && translated.request.workspace === "checkout";
       const lines = result.outcomes.map((o) => {
         const machine = machines.find((m) => m.key === o.machineKey);
         const name = machine === undefined ? o.machineKey : fleetMachineName(machine);
-        const detail = o.status === "started" ? `tab ${o.tabId}${fleetChoiceText(o.choice)}` : o.message;
+        const detail =
+          o.status === "started"
+            ? `tab ${o.tabId}${fleetChoiceText(o.choice)}${autoCheckout ? "; project directory (not a git repo)" : ""}`
+            : o.message;
         return `- ${name}: ${o.status} (${detail}); dispatchId ${o.dispatchId}`;
       });
       const poll = `omp-ui wakes this session with a Fleet result when each dispatched session finishes; you may end your turn. To check sooner, call omp-ui_fleet_status with ${result.batchId !== null ? `batchId ${result.batchId}` : "the dispatchId"} and waitMs. Do not dispatch again.`;

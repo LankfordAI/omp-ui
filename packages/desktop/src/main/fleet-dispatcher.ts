@@ -392,6 +392,10 @@ export class FleetDispatcher {
       // one that predates #956 sends no modelFavorites.
       const normalized: FleetHostReport = {
         ...report,
+        projects: report.projects.map((p) => {
+          const { isGitRepo, ...rest } = p;
+          return typeof isGitRepo === "boolean" ? { ...rest, isGitRepo } : rest;
+        }),
         user: typeof report.user === "string" && report.user !== "" ? report.user : null,
         projectRoots: Array.isArray(report.projectRoots) ? report.projectRoots : null,
         os: parseFleetHostOs(report.os),

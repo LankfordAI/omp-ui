@@ -97,18 +97,60 @@ describe("LocalProjectRequests (#1228)", () => {
     ["the home folder", () => home],
     ["omp-ui's data folder", () => userData],
     ["a folder inside a registered project", () => checkout(path.join(repos, "mono", "pkg"))],
-    ["a folder without .git", () => {
-      const dir = path.join(repos, "plain");
-      fs.mkdirSync(dir);
-      return dir;
-    }],
+    [
+      "a regular file",
+      () => {
+        const file = path.join(repos, "notes.txt");
+        fs.writeFileSync(file, "not a directory\n");
+        return file;
+      },
+    ],
   ])("refuses %s without a card", async (_label, target) => {
     const dir = target();
     if (dir === home || dir === userData) fs.mkdirSync(path.join(dir, ".git"), { recursive: true });
     const h = harness({ projects: [{ path: path.join(repos, "mono") } as ProjectRecord] });
-    expect(await h.requests.request(TAB, register(dir), control())).toMatchObject({ status: "refused" });
+    const outcome = await h.requests.request(TAB, register(dir), control());
+    expect(outcome).toMatchObject({ status: "refused" });
+    if (dir.endsWith("notes.txt")) {
+      expect(outcome).toEqual({ status: "refused", reason: `${dir} is not a directory on this computer` });
+    }
     expect(h.asked).toEqual([]);
     expect(h.added).toEqual([]);
+  });
+
+  it("registers a plain non-git folder after Allow with origin: null, headCommit: null, and zero git calls (#1581)", async () => {
+    const dir = path.join(repos, "plain");
+    fs.mkdirSync(dir);
+    const h = harness();
+    expect(await h.requests.request(TAB, register(dir), control())).toEqual({
+      status: "accepted",
+      path: dir,
+      headCommit: null,
+    });
+    expect(h.asked[0]).toMatchObject({ verb: "register", source: dir, origin: null });
+    expect(h.added).toEqual([dir]);
+    expect(h.git).not.toHaveBeenCalled();
+  });
+
+  it("does not inherit a parent repo's origin or HEAD when registering a non-git subfolder (#1581)", async () => {
+    const parent = checkout(path.join(repos, "enclosing"));
+    const child = path.join(parent, "plain-sub");
+    fs.mkdirSync(child);
+    const h = harness({
+      git: async (args) => {
+        if (args[0] === "remote") return "https://github.com/acme/enclosing.git\n";
+        if (args[0] === "rev-parse") return "0123456789abcdef0123456789abcdef01234567\n";
+        return "";
+      },
+    });
+    expect(await h.requests.request(TAB, register(child), control())).toEqual({
+      status: "accepted",
+      path: child,
+      headCommit: null,
+    });
+    expect(h.asked[0]).toMatchObject({ verb: "register", source: child, origin: null });
+    expect(h.added).toEqual([child]);
+    expect(h.git).not.toHaveBeenCalled();
   });
 
   it.each([
