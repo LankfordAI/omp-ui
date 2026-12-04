@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { SwarmMember, SwarmPost, SwarmStatus } from "@omp-ui/core/types";
+import { isSwarmReopenable } from "@omp-ui/core/swarm";
+import type { SwarmCloseReason, SwarmMember, SwarmPost, SwarmStatus } from "@omp-ui/core/types";
 import { Button, Empty } from "../ui";
 import { formatSwarmBoardForCopy, SwarmPostCard } from "./SwarmPostCard";
 import { SwarmSteerBar } from "./SwarmSteerBar";
@@ -10,6 +11,7 @@ export function SwarmBoardTab({
   members,
   viewedMember,
   swarmStatus,
+  closeReason,
   hasMore,
   loading,
   onLoadOlder,
@@ -21,6 +23,7 @@ export function SwarmBoardTab({
   members: readonly SwarmMember[];
   viewedMember: SwarmMember | null;
   swarmStatus: SwarmStatus | null;
+  closeReason?: SwarmCloseReason | null;
   hasMore: boolean;
   loading: boolean;
   onLoadOlder: () => void;
@@ -139,6 +142,7 @@ export function SwarmBoardTab({
     setTimeout(() => setCopiedBoard(false), 1500);
   };
 
+  const reopenable = isSwarmReopenable(swarmStatus, closeReason);
   return (
     <div className="flex flex-col gap-2 px-2.5 py-2">
       <div className="flex flex-wrap items-center gap-1.5">
@@ -264,7 +268,7 @@ export function SwarmBoardTab({
         )}
         <div ref={bottomRef} />
       </div>
-      {swarmStatus !== "closed" && (
+      {(swarmStatus !== "closed" || reopenable) && (
         <SwarmSteerBar
           tabId={tabId}
           members={members}
@@ -275,6 +279,7 @@ export function SwarmBoardTab({
             onSelectTargetMemberId(match ? match.memberId : null);
           }}
           inputRef={steerInputRef}
+          mode={reopenable ? "reopen" : "steer"}
         />
       )}
     </div>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { isSwarmReopenable } from "@omp-ui/core/swarm";
 import { swarmHeadline } from "../../lib/swarm-stage";
 import { setSwarmStageView, useSwarmStageView } from "../../lib/swarm-stage-view";
 import { useStore } from "../../store";
@@ -11,11 +12,13 @@ export function SwarmStageHeader({
   surface,
   stageActive,
   onSurfaceChange,
+  onContinueSwarm,
 }: {
   tabId: string;
   surface: "stage" | "transcript";
   stageActive: boolean;
   onSurfaceChange: (next: "stage" | "transcript") => void;
+  onContinueSwarm?: () => void;
 }) {
   const { swarmId, summary, detail, cache } = useSwarmStage(tabId);
   const view = useSwarmStageView();
@@ -29,6 +32,7 @@ export function SwarmStageHeader({
   }, [tabId, swarmId, loadSwarm]);
 
   const status = summary?.status ?? null;
+  const reopenable = isSwarmReopenable(status, detail?.meta.closeReason ?? summary?.closeReason);
   const pendingApprovalTabIds = summary?.pendingApprovalTabIds ?? [];
   const needsYouTabIds = pendingApprovalTabIds.filter((id) => id !== tabId);
 
@@ -186,10 +190,15 @@ export function SwarmStageHeader({
               pauseReason={detail?.meta.pauseReason ?? null}
             />
           )}
+          {status === "closed" && reopenable && !stageActive && onContinueSwarm !== undefined && (
+            <Button size="xs" tone="signal" onClick={onContinueSwarm}>
+              Continue swarm
+            </Button>
+          )}
           {status === "closed" && (
             <Button
               size="xs"
-              tone="signal"
+              tone={reopenable && !stageActive && onContinueSwarm !== undefined ? undefined : "signal"}
               onClick={() => {
                 onSurfaceChange("transcript");
                 queueComposerText(tabId, "/swarm ");

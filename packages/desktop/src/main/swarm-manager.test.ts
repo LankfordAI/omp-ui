@@ -10,6 +10,7 @@ import {
   SWARM_READ_TOOL_NAME,
   SWARM_WAKE_CUSTOM_TYPE,
   parseModelRole,
+  swarmsRootDir,
   resolveAllSwarmRoleModels,
   type ModelCatalogSnapshot,
   type OwnedSessionRecord,
@@ -50,6 +51,8 @@ function createHarness(opts: {
   coordPlanSource?: { sourceTabId: string; planTitle: string; planFilePath: string } | null;
   renameDuringStart?: string;
   getSessionSpendCost?: SwarmManagerDeps["getSessionSpendCost"];
+  hostToolsImpl?: (tabId: string, role: "coordinator" | "none") => Promise<boolean>;
+  onResume?: (tabId: string, initialCommands: RpcFrame[]) => void | Promise<void>;
 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-swarm-mgr-"));
   tempDirs.push(dir);
@@ -118,8 +121,9 @@ function createHarness(opts: {
     isViewed: (tabId) => viewedTabs.has(tabId),
     getSessionSpendCost: opts.getSessionSpendCost,
     activeModeConflict: () => modeConflict,
-    setCoordinatorHostTools: async () => {
+    setCoordinatorHostTools: async (tabId, role) => {
       callOrder.push("setCoordinatorHostTools");
+      if (opts.hostToolsImpl) return opts.hostToolsImpl(tabId, role);
       if (opts.renameDuringStart !== undefined) {
         const rec = sessions.get("tab-coord");
         if (rec) sessions.set("tab-coord", { ...rec, cachedTitle: opts.renameDuringStart });
@@ -166,6 +170,7 @@ function createHarness(opts: {
       return { tabId };
     },
     resumeWorker: async (tabId, initialCommands) => {
+      await opts.onResume?.(tabId, initialCommands);
       if (resumeFailuresRemaining > 0) {
         resumeFailuresRemaining--;
         throw new Error("transient spawn failure");
@@ -3363,5 +3368,448 @@ describe("SwarmManager", () => {
     const unpaused = await h.mgr.unpauseMemberFromUi("tab-coord", worker.memberId);
     expect(unpaused.state).toBe("waiting");
     expect(unpaused.extraWakes).toBe(20);
+  });
+});
+
+describe("SwarmManager reopen on user follow-up", () => {
+  type Harness = ReturnType<typeof createHarness>;
+
+  function restartManager(h: Harness): SwarmManager {
+    h.mgr.dispose();
+    const mgr = new SwarmManager({
+      registryFile: h.registryFile,
+      isEnabled: () => true,
+      getSessions: () => [...h.sessions.values()],
+      getSession: (id) => h.sessions.get(id),
+      updateSession: () => {},
+      isLive: (id) => h.liveTabs.has(id),
+      isTurnRunning: (id) => h.runningTabs.has(id),
+      isTurnAwaitingAsyncWork: () => false,
+      awaitingHumanAnswer: () => false,
+      isViewed: () => false,
+      activeModeConflict: () => null,
+      setCoordinatorHostTools: async (_tabId, role) => {
+        h.callOrder.push(`restarted:setCoordinatorHostTools:${role}`);
+        return true;
+      },
+      sendRpc: (tabId, cmd) => {
+        if (cmd.type === "prompt") h.callOrder.push(`restarted:prompt:${tabId}`);
+        h.sentRpc.push({ tabId, cmd });
+      },
+      spawnWorker: async () => ({ tabId: "unused" }),
+      resumeWorker: async (tabId, initialCommands) => {
+        h.callOrder.push(`restarted:resume:${mgr.getDetailByTab(tabId)?.meta.status}`);
+        h.resumed.push({ tabId, initialCommands });
+        h.liveTabs.add(tabId);
+      },
+      parkWorker: async () => true,
+      settleMember: async () => true,
+      abortMember: () => {},
+      setSessionModel: async () => {},
+      resolveModelChoice: async (m, l) => ({ ok: true, model: m, thinkingLevel: l }),
+      checkCheckoutDirty: async () => false,
+      getHeadRef: async () => ({ baseRef: "HEAD", baseBranch: "main" }),
+      landedFinishWorktree: async () => ({ ok: true, destination: "main" }),
+      broadcast: () => {},
+      emitEvent: () => {},
+    });
+    managers.push(mgr);
+    mgr.loadFromDisk();
+    return mgr;
+  }
+
+  async function addWorker(h: Harness, handle: string): Promise<void> {
+    const res = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: `add-${handle}`,
+      toolCallId: `t-add-${handle}`,
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle, role: "worker", workspace: "shared", brief: "Work" },
+    });
+    expect(res.ok).toBe(true);
+  }
+
+  async function closeViaTool(h: Harness): Promise<void> {
+    const res = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: `close-${h.sentRpc.length}`,
+      toolCallId: `t-close-${h.sentRpc.length}`,
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "close", summary: "All done." },
+    });
+    expect(res.ok).toBe(true);
+  }
+
+  async function startAndClose(
+    opts: Parameters<typeof createHarness>[0],
+    how: "completed" | "stopped",
+    startOpts?: Parameters<SwarmManager["start"]>[2],
+  ): Promise<Harness> {
+    const h = createHarness(opts);
+    await h.mgr.start("tab-coord", "Ship it", startOpts);
+    await addWorker(h, "worker-a");
+    if (how === "completed") await closeViaTool(h);
+    else await h.mgr.stopFromUi("tab-coord");
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.status).toBe("closed");
+    h.sentRpc.length = 0;
+    h.callOrder.length = 0;
+    return h;
+  }
+
+  function lastPrompt(h: Harness): string {
+    const prompts = h.sentRpc.filter((r) => r.tabId === "tab-coord" && r.cmd.type === "prompt");
+    return String((prompts.at(-1)!.cmd as { message: string }).message);
+  }
+
+  function postsOf(h: Harness, mgr: SwarmManager = h.mgr) {
+    return mgr.listPostsByTab("tab-coord", 0, 200).posts;
+  }
+
+  it.each(["completed", "stopped"] as const)(
+    "reopens a live coordinator after %s: host tools precede the framed prompt, board keeps clean text, and a second close never collides",
+    async (how) => {
+      const h = await startAndClose({}, how);
+      const before = h.mgr.getDetailByTab("tab-coord")!.meta;
+      expect(before.closeReason).toBe(how);
+      const postsBefore = before.postCount;
+
+      await h.mgr.steerFromUi("tab-coord", "@coordinator", "Also handle the edge case");
+
+      expect(h.callOrder).toEqual(["setCoordinatorHostTools", "prompt:tab-coord"]);
+      const meta = h.mgr.getDetailByTab("tab-coord")!.meta;
+      expect(meta.status).toBe("active");
+      expect(meta.closedAtMs).toBeNull();
+      expect(meta.closeReason).toBeNull();
+      expect(meta.postCount).toBe(postsBefore + 1);
+      const steer = postsOf(h).at(-1)!;
+      expect(steer.kind).toBe("user-steer");
+      expect(steer.body).toBe("Also handle the edge case");
+      const prompt = lastPrompt(h);
+      expect(prompt).toContain("[omp-ui swarm reopened");
+      expect(prompt).toContain("Also handle the edge case");
+      expect(h.clearedSwarmNotifications).toContain("tab-coord");
+
+      // Fresh workers can be added again and the swarm can close a second time at the same now().
+      await addWorker(h, "worker-b");
+      await closeViaTool(h);
+      expect(h.mgr.getDetailByTab("tab-coord")!.meta.status).toBe("closed");
+      const closePosts = postsOf(h).filter((p) => p.postId.startsWith("close-"));
+      expect(closePosts).toHaveLength(2);
+      expect(new Set(closePosts.map((p) => p.postId)).size).toBe(2);
+    },
+  );
+
+  it("reopens a dormant coordinator by booting it with no initial commands, acknowledging host tools while still closed, then delivering through sendRpc", async () => {
+    const statusAtResume: string[] = [];
+    let mgrRef: SwarmManager | null = null;
+    const h = await startAndClose(
+      {
+        onResume: (tabId, cmds) => {
+          statusAtResume.push(`${mgrRef!.getDetailByTab(tabId)!.meta.status}:${cmds.length}`);
+        },
+      },
+      "completed",
+    );
+    mgrRef = h.mgr;
+    h.liveTabs.delete("tab-coord");
+
+    await h.mgr.steerFromUi("tab-coord", "coordinator", "Continue please");
+
+    // The swarm stays closed through boot and host-tool acknowledgment; it only flips active at delivery.
+    expect(statusAtResume).toEqual(["closed:0"]);
+    expect(h.resumed).toEqual([{ tabId: "tab-coord", initialCommands: [] }]);
+    expect(h.callOrder).toEqual(["setCoordinatorHostTools", "prompt:tab-coord"]);
+    expect(lastPrompt(h)).toContain("Continue please");
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.status).toBe("active");
+  });
+
+  it("reopens a post-restart closed swarm after lazily hydrating posts and activity", async () => {
+    const h = await startAndClose({}, "stopped");
+    const retiredBefore = h.mgr
+      .listActivityByTab("tab-coord", h.mgr.getDetailByTab("tab-coord")!.meta.swarmId, 0, 500)
+      .filter((e) => e.state === "retired").length;
+    expect(retiredBefore).toBe(1);
+    const postsBefore = postsOf(h).length;
+    h.liveTabs.delete("tab-coord");
+    const reloaded = restartManager(h);
+    expect(reloaded.getDetailByTab("tab-coord")!.meta.status).toBe("closed");
+
+    await reloaded.steerFromUi("tab-coord", "coordinator", "Post-restart follow-up");
+
+    expect(h.callOrder).toEqual([
+      "restarted:resume:closed",
+      "restarted:setCoordinatorHostTools:coordinator",
+      "restarted:prompt:tab-coord",
+    ]);
+    const posts = postsOf(h, reloaded);
+    expect(posts).toHaveLength(postsBefore + 1);
+    expect(posts.at(-1)!.body).toBe("Post-restart follow-up");
+    expect(posts.at(-1)!.seq).toBe(postsBefore + 1);
+    // lastActivity was re-seeded, so reopening does not duplicate the retired worker's activity entry.
+    const swarmId = reloaded.getDetailByTab("tab-coord")!.meta.swarmId;
+    const activity = reloaded.listActivityByTab("tab-coord", swarmId, 0, 500);
+    expect(activity.filter((e) => e.state === "retired")).toHaveLength(retiredBefore);
+  });
+
+  it.each([
+    ["host tools rejected", { hostToolsImpl: async (): Promise<boolean> => false }, /re-registering/],
+    [
+      "host tools throw",
+      {
+        hostToolsImpl: async (): Promise<boolean> => {
+          throw new Error("rpc broke");
+        },
+      },
+      /rpc broke/,
+    ],
+  ] as const)("rolls back fully when live reopen fails: %s", async (_label, extra, pattern) => {
+    let failing = false;
+    const h = await startAndClose(
+      {
+        hostToolsImpl: (tabId, role) =>
+          failing ? extra.hostToolsImpl() : Promise.resolve(role === "none" || tabId === "tab-coord"),
+      },
+      "completed",
+      { spendCapUsd: 5 },
+    );
+    const snapshot = structuredClone(h.mgr.getDetailByTab("tab-coord")!.meta);
+    failing = true;
+    await expect(h.mgr.steerFromUi("tab-coord", "coordinator", "Nope")).rejects.toThrow(pattern);
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta).toEqual(snapshot);
+    expect(postsOf(h).some((p) => p.body === "Nope")).toBe(false);
+    expect(h.sentRpc.filter((r) => r.cmd.type === "prompt")).toHaveLength(0);
+    expect(h.mgr.hostToolRoleForRecord(h.sessions.get("tab-coord")!)).toBe("none");
+
+    // The swarm is still reopenable once the coordinator can accept host tools.
+    failing = false;
+    await h.mgr.steerFromUi("tab-coord", "coordinator", "Retry");
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.status).toBe("active");
+  });
+
+  it("rolls back fully when the dormant coordinator fails to boot", async () => {
+    let failResume = false;
+    const h = await startAndClose(
+      {
+        onResume: () => {
+          if (failResume) throw new Error("spawn failed");
+        },
+      },
+      "stopped",
+    );
+    h.liveTabs.delete("tab-coord");
+    const snapshot = structuredClone(h.mgr.getDetailByTab("tab-coord")!.meta);
+    failResume = true;
+    await expect(h.mgr.steerFromUi("tab-coord", "coordinator", "Wake up")).rejects.toThrow(/spawn failed/);
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta).toEqual(snapshot);
+    expect(postsOf(h).some((p) => p.body === "Wake up")).toBe(false);
+    expect(h.mgr.hostToolRoleForRecord(h.sessions.get("tab-coord")!)).toBe("none");
+  });
+
+  it("keeps a dormant swarm closed and unpublished when the booted coordinator refuses or loses its host tools", async () => {
+    let tools: "ok" | "refuse" | "throw" = "ok";
+    const h = await startAndClose(
+      {
+        hostToolsImpl: async () => {
+          if (tools === "throw") throw new Error("child exited during negotiation");
+          return tools === "ok";
+        },
+      },
+      "completed",
+    );
+    h.liveTabs.delete("tab-coord");
+    const snapshot = structuredClone(h.mgr.getDetailByTab("tab-coord")!.meta);
+    const eventsBefore = h.events.length;
+    for (const mode of ["refuse", "throw"] as const) {
+      tools = mode;
+      h.liveTabs.delete("tab-coord");
+      await expect(h.mgr.steerFromUi("tab-coord", "coordinator", "Wake up")).rejects.toThrow(
+        mode === "refuse" ? /re-registering/ : /exited during negotiation/,
+      );
+      expect(h.mgr.getDetailByTab("tab-coord")!.meta).toEqual(snapshot);
+      expect(postsOf(h).some((p) => p.body === "Wake up")).toBe(false);
+      expect(h.sentRpc.filter((r) => r.cmd.type === "prompt")).toHaveLength(0);
+    }
+    // Nothing was published or persisted while the swarm stayed closed.
+    expect(h.events).toHaveLength(eventsBefore);
+    expect(h.mgr.hostToolRoleForRecord(h.sessions.get("tab-coord")!)).toBe("none");
+  });
+
+  it("reserves the coordinator tab for the whole reopen: a concurrent New swarm is refused while host-tool registration is pending", async () => {
+    const gate = Promise.withResolvers<boolean>();
+    let hold = false;
+    const h = await startAndClose(
+      { hostToolsImpl: (_tab, role) => (hold && role === "coordinator" ? gate.promise : Promise.resolve(true)) },
+      "completed",
+    );
+    const closedMeta = structuredClone(h.mgr.getDetailByTab("tab-coord")!.meta);
+    hold = true;
+    const reopen = h.mgr.steerFromUi("tab-coord", "coordinator", "Continue");
+    await Promise.resolve();
+    await Promise.resolve();
+
+    await expect(h.mgr.start("tab-coord", "Replacement swarm")).rejects.toThrow(/already in progress/);
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.swarmId).toBe(closedMeta.swarmId);
+
+    gate.resolve(true);
+    await reopen;
+    const meta = h.mgr.getDetailByTab("tab-coord")!.meta;
+    expect(meta.swarmId).toBe(closedMeta.swarmId);
+    expect(meta.status).toBe("active");
+    expect(h.sentRpc.filter((r) => r.cmd.type === "prompt")).toHaveLength(1);
+
+    // The fence is released afterwards: once the reopened swarm closes again, a fresh start is allowed.
+    hold = false;
+    await closeViaTool(h);
+    const next = await h.mgr.start("tab-coord", "Replacement swarm");
+    expect(next.swarmId).not.toBe(closedMeta.swarmId);
+  });
+
+  it("rechecks admission after the host-tool wait: a turn, mode, identity, dialog, or Swarm-disabled change during registration keeps the swarm closed", async () => {
+    for (const change of ["turn", "mode", "identity", "dialog", "disabled"] as const) {
+      const gate = Promise.withResolvers<boolean>();
+      let hold = false;
+      const h = await startAndClose(
+        { hostToolsImpl: (_tab, role) => (hold && role === "coordinator" ? gate.promise : Promise.resolve(true)) },
+        "stopped",
+      );
+      const snapshot = structuredClone(h.mgr.getDetailByTab("tab-coord")!.meta);
+      hold = true;
+      const reopen = h.mgr.steerFromUi("tab-coord", "coordinator", "Continue");
+      const settled = reopen.then(
+        () => null,
+        (err: Error) => err,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      if (change === "turn") h.runningTabs.add("tab-coord");
+      if (change === "mode") h.setModeConflict("Exit Plan mode first.");
+      if (change === "dialog") h.awaitingHumanTabs.add("tab-coord");
+      if (change === "disabled") h.setEnabled(false);
+      if (change === "identity") {
+        const rec = h.sessions.get("tab-coord")!;
+        h.sessions.set("tab-coord", { ...rec, sessionId: "sess-after-new" });
+      }
+      gate.resolve(true);
+      const err = await settled;
+      expect(err, change).toBeInstanceOf(Error);
+      expect(h.mgr.getDetailByTab("tab-coord")!.meta, change).toEqual(snapshot);
+      expect(postsOf(h).some((p) => p.body === "Continue"), change).toBe(false);
+      expect(h.sentRpc.filter((r) => r.cmd.type === "prompt"), change).toHaveLength(0);
+    }
+  });
+
+  it("rebases coordinator spend over the closed interval so reopen never trips the cap, live and dormant", async () => {
+    let cost = 1.0;
+    const live = await startAndClose({ getSessionSpendCost: () => cost }, "completed", { spendCapUsd: 2 });
+    live.mgr.onSpendChanged("tab-coord", 1.0);
+    expect(live.mgr.getDetailByTab("tab-coord")!.meta.totalSpendUsd).toBe(0);
+    cost = 9.0; // spend accrued in the session while the swarm was closed
+    await live.mgr.steerFromUi("tab-coord", "coordinator", "More");
+    live.mgr.onSpendChanged("tab-coord", 9.5);
+    const liveMeta = live.mgr.getDetailByTab("tab-coord")!.meta;
+    expect(liveMeta.status).toBe("active");
+    expect(liveMeta.totalSpendUsd).toBeCloseTo(0.5, 4);
+
+    const dormant = await startAndClose({ getSessionSpendCost: () => 1.0 }, "stopped", { spendCapUsd: 2 });
+    dormant.liveTabs.delete("tab-coord");
+    await dormant.mgr.steerFromUi("tab-coord", "coordinator", "More");
+    // Spend snapshots are ignored while closed; the first post-reopen snapshot absorbs the gap.
+    dormant.mgr.onSpendChanged("tab-coord", 9.0);
+    expect(dormant.mgr.getDetailByTab("tab-coord")!.meta.totalSpendUsd).toBe(0);
+    expect(dormant.mgr.getDetailByTab("tab-coord")!.meta.status).toBe("active");
+    dormant.mgr.onSpendChanged("tab-coord", 9.2);
+    const dormantMeta = dormant.mgr.getDetailByTab("tab-coord")!.meta;
+    expect(dormantMeta.status).toBe("active");
+    expect(dormantMeta.totalSpendUsd).toBeCloseTo(0.2, 4);
+  });
+
+  it("refuses to reopen a swarm that is genuinely over its spend cap", async () => {
+    const h = createHarness();
+    await h.mgr.start("tab-coord", "Costly", { spendCapUsd: 1 });
+    await addWorker(h, "worker-a");
+    const worker = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+    h.mgr.onSpendChanged(worker.tabId, 1.2);
+    await h.mgr.stopFromUi("tab-coord");
+    const snapshot = structuredClone(h.mgr.getDetailByTab("tab-coord")!.meta);
+    await expect(h.mgr.steerFromUi("tab-coord", "coordinator", "Again")).rejects.toThrow(/spend cap/i);
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta).toEqual(snapshot);
+  });
+
+  it("enforces reopen admission guards without mutating the closed swarm", async () => {
+    const h = await startAndClose({}, "completed");
+    const snapshot = structuredClone(h.mgr.getDetailByTab("tab-coord")!.meta);
+    const closedStill = () => {
+      expect(h.mgr.getDetailByTab("tab-coord")!.meta).toEqual(snapshot);
+      expect(h.sentRpc).toHaveLength(0);
+    };
+
+    await expect(h.mgr.steerFromUi("tab-coord", "worker-a", "hi")).rejects.toThrow(/only be reopened by messaging @coordinator/);
+    await expect(h.mgr.steerFromUi("tab-coord", "all", "hi")).rejects.toThrow(/only be reopened by messaging @coordinator/);
+    closedStill();
+
+    h.runningTabs.add("tab-coord");
+    await expect(h.mgr.steerFromUi("tab-coord", "coordinator", "hi")).rejects.toThrow(/current turn/);
+    h.runningTabs.delete("tab-coord");
+    h.awaitingAsyncTabs.add("tab-coord");
+    await expect(h.mgr.steerFromUi("tab-coord", "coordinator", "hi")).rejects.toThrow(/current turn/);
+    h.awaitingAsyncTabs.delete("tab-coord");
+    h.awaitingHumanTabs.add("tab-coord");
+    await expect(h.mgr.steerFromUi("tab-coord", "coordinator", "hi")).rejects.toThrow(/pending dialog/);
+    h.awaitingHumanTabs.delete("tab-coord");
+    h.setModeConflict("Exit Plan mode first.");
+    await expect(h.mgr.steerFromUi("tab-coord", "coordinator", "hi")).rejects.toThrow(/Plan mode/);
+    h.setModeConflict(null);
+    closedStill();
+
+    const rec = h.sessions.get("tab-coord")!;
+    h.sessions.set("tab-coord", { ...rec, mode: "pty" });
+    await expect(h.mgr.steerFromUi("tab-coord", "coordinator", "hi")).rejects.toThrow(/native \(rpc-ui\)/);
+    h.sessions.set("tab-coord", { ...rec, sessionId: "sess-after-new" });
+    await expect(h.mgr.steerFromUi("tab-coord", "coordinator", "hi")).rejects.toThrow(/Session identity changed/);
+    h.sessions.set("tab-coord", { ...rec, swarm: { ...rec.swarm!, swarmId: "sw-newer" } });
+    await expect(h.mgr.steerFromUi("tab-coord", "coordinator", "hi")).rejects.toThrow(/no longer belongs/);
+    h.sessions.set("tab-coord", rec);
+    closedStill();
+
+    await h.mgr.steerFromUi("tab-coord", "coordinator", "hi");
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.status).toBe("active");
+  });
+
+  it("refuses to reopen swarms closed by coordinator deletion or with a legacy missing closeReason, and keeps messageMemberFromUi strict", async () => {
+    const deleted = createHarness();
+    await deleted.mgr.start("tab-coord", "Doomed");
+    await deleted.mgr.onCoordinatorDeletedOrArchived("tab-coord");
+    expect(deleted.mgr.getDetailByTab("tab-coord")!.meta.closeReason).toBe("deleted");
+    await expect(deleted.mgr.steerFromUi("tab-coord", "coordinator", "hi")).rejects.toThrow(/cannot be reopened/);
+    expect(deleted.mgr.getDetailByTab("tab-coord")!.meta.status).toBe("closed");
+
+    const legacy = await startAndClose({}, "completed");
+    const swarmId = legacy.mgr.getDetailByTab("tab-coord")!.meta.swarmId;
+    const metaFile = path.join(swarmsRootDir(legacy.registryFile), swarmId, "meta.json");
+    const raw = JSON.parse(fs.readFileSync(metaFile, "utf8"));
+    delete raw.closeReason;
+    fs.writeFileSync(metaFile, JSON.stringify(raw));
+    const reloaded = restartManager(legacy);
+    await expect(reloaded.steerFromUi("tab-coord", "coordinator", "hi")).rejects.toThrow(/cannot be reopened/);
+
+    const worker = reloaded.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+    await expect(reloaded.messageMemberFromUi("tab-coord", worker.memberId, "hi")).rejects.toThrow(/closed/i);
+  });
+
+  it("tops up post, swarm-wake, and coordinator-wake headroom only when reopening near the limits", async () => {
+    const near = await startAndClose(
+      { limits: { maxPostsPerSwarm: 21, maxWakesPerSwarm: 9, maxWakesPerMember: 4 } },
+      "completed",
+    );
+    await near.mgr.steerFromUi("tab-coord", "coordinator", "Near limits");
+    const nearMeta = near.mgr.getDetailByTab("tab-coord")!.meta;
+    expect(nearMeta.extraPostHeadroom).toBe(60);
+    expect(nearMeta.extraWakeHeadroom).toBe(40);
+    expect(nearMeta.members.find((m) => m.role === "coordinator")!.extraWakes).toBe(20);
+
+    const far = await startAndClose({}, "completed");
+    await far.mgr.steerFromUi("tab-coord", "coordinator", "Far from limits");
+    const farMeta = far.mgr.getDetailByTab("tab-coord")!.meta;
+    expect(farMeta.extraPostHeadroom).toBeUndefined();
+    expect(farMeta.extraWakeHeadroom).toBeUndefined();
+    expect(farMeta.members.find((m) => m.role === "coordinator")!.extraWakes).toBeUndefined();
   });
 });

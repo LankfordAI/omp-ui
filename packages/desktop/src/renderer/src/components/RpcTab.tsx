@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../lib/cn";
 import { useCompactShell } from "../lib/responsive";
 import { findMatches, preExchange, type RenderItem } from "../lib/transcript";
@@ -344,6 +344,18 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
   const closeDevicePane = useStore((s) => s.closeDevicePane);
   const closeDiffPane = useStore((s) => s.closeDiffPane);
   const closeEditorPane = useStore((s) => s.closeEditorPane);
+  // "Continue swarm" (closed, reopenable): bring the Stage back — a column-taking pane would
+  // otherwise keep it hidden — and ask it to focus the steer bar.
+  const [focusSteerSignal, setFocusSteerSignal] = useState(0);
+  const continueSwarm = () => {
+    if (paneColumn) closeBrowserPane(tabId);
+    if (deviceColumn) closeDevicePane(tabId);
+    if (diffColumn) closeDiffPane(tabId);
+    if (editorColumn) closeEditorPane(tabId);
+    setSwarmSurface("stage");
+    setFocusSteerSignal((n) => n + 1);
+  };
+  const clearFocusSteerSignal = useCallback(() => setFocusSteerSignal(0), []);
   const projectCwd = useStore((s) => findRecord(s.state, tabId)?.projectCwd);
   const chat = useStore((s) => findRecord(s.state, tabId)?.chat === true);
   // A held prompt (issue #986) is a prompt: the transcript shows its card.
@@ -614,6 +626,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                     surface={swarmSurface}
                     stageActive={swarmStage}
                     onSurfaceChange={setSwarmSurface}
+                    onContinueSwarm={continueSwarm}
                   />
                 )}
                 {/* Keep a deferred gate mounted while its transcript is shown:
@@ -626,6 +639,8 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                       tabId={tabId}
                       active={active}
                       onShowTranscript={() => setSwarmSurface("transcript")}
+                      focusSteerSignal={focusSteerSignal}
+                      onFocusSteerHandled={clearFocusSteerSignal}
                     />
                   </Suspense>
                 ) : (!planReviewOpen || !active) &&

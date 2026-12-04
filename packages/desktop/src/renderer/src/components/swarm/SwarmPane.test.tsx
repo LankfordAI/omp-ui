@@ -629,6 +629,34 @@ describe("SwarmPane", () => {
     expect(tetherHost.innerHTML).toBe("");
   });
 
+  it.each(["completed", "stopped"] as const)(
+    "renders the reopen steer bar on the Board of a closed %s swarm",
+    (closeReason) => {
+      const detail = makeDetail();
+      detail.meta.status = "closed";
+      detail.meta.closeReason = closeReason;
+      detail.summary.status = "closed";
+      detail.summary.closeReason = closeReason;
+      const { container } = seedSwarmStore("tab-coord", { detail });
+
+      const select = container.querySelector('select[aria-label="Recipient"]') as HTMLSelectElement;
+      expect(select.disabled).toBe(true);
+      expect([...select.options].map((o) => o.value)).toEqual(["coordinator"]);
+      const submit = container.querySelector('button[type="submit"]')!;
+      expect(submit.textContent).toBe("Continue");
+    },
+  );
+
+  it("hides the steer bar on the Board of a deleted swarm", () => {
+    const detail = makeDetail();
+    detail.meta.status = "closed";
+    detail.meta.closeReason = "deleted";
+    detail.summary.status = "closed";
+    detail.summary.closeReason = "deleted";
+    const { container } = seedSwarmStore("tab-coord", { detail });
+    expect(container.querySelector('input[aria-label="Steer message"]')).toBeNull();
+  });
+
   it("prefers live summaryFromState for approvals, skips current tab on jump, and renders unlanded worktree banner", async () => {
     const detail = makeDetail();
     detail.summary.pendingApprovalTabIds = [];

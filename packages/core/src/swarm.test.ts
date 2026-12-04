@@ -20,6 +20,8 @@ import {
   formatSwarmModelsReport,
   formatSwarmRosterSummary,
   formatSwarmWakeDigest,
+  formatSwarmReopenPrompt,
+  isSwarmReopenable,
   isSwarmRoleModels,
   isValidSwarmRoleModelSelector,
   mergeSwarmRoleModelOverrides,
@@ -41,6 +43,8 @@ import {
   swarmActivityLabel,
   swarmStateLabel,
   type SwarmActivityEntry,
+  type SwarmCloseReason,
+  type SwarmStatus,
   validateNewMemberHandle,
   type SwarmMember,
   type SwarmMeta,
@@ -1288,5 +1292,35 @@ describe("Swarm graduation contracts", () => {
     expect(() => codec.decode(1001, "cap")).toThrow();
     expect(() => codec.decode(Number.NaN, "cap")).toThrow();
     expect(() => codec.decode(Number.POSITIVE_INFINITY, "cap")).toThrow();
+  });
+});
+
+describe("swarm reopen helpers", () => {
+  it("isSwarmReopenable accepts only closed swarms closed as completed or stopped", () => {
+    const statuses: SwarmStatus[] = ["active", "paused", "closed"];
+    const reasons: Array<SwarmCloseReason | null | undefined> = [
+      "completed",
+      "stopped",
+      "deleted",
+      null,
+      undefined,
+    ];
+    for (const status of statuses) {
+      for (const reason of reasons) {
+        const expected = status === "closed" && (reason === "completed" || reason === "stopped");
+        expect(isSwarmReopenable(status, reason), `${status}/${String(reason)}`).toBe(expected);
+      }
+    }
+    expect(isSwarmReopenable(null, "completed")).toBe(false);
+    expect(isSwarmReopenable(undefined, "stopped")).toBe(false);
+  });
+
+  it("formatSwarmReopenPrompt frames the follow-up and neutralizes magic keywords and fences", () => {
+    const meta = makeMeta({ swarmId: "sw-9", title: "ultrathink the parser" });
+    const prompt = formatSwarmReopenPrompt(meta, "Fix the edge case\n```ts\nx()\n```\nultrathink");
+    expect(prompt).toContain("[omp-ui swarm reopened — `ultrathink the parser` (sw-9)]");
+    expect(prompt).toContain("`add_member`");
+    expect(prompt).toContain("User follow-up:\n````text\nFix the edge case\n```ts\nx()\n```\nultrathink\n````");
+    expect([...keywordsIn(prompt)]).toEqual([]);
   });
 });

@@ -445,7 +445,11 @@ export const createSwarmSlice = (
     // marks — completed and paused raise one (out of view), stopped/deleted
     // clear the coordinator's mark instead.
     const nextMeta = event.detail?.meta;
-    if (nextMeta !== undefined && prevStatus !== "closed") {
+    if (nextMeta !== undefined && prevStatus === "closed") {
+      // Closed -> active (reopen on user follow-up from any client): drop the stale completion mark.
+      // Closed -> closed stays a no-op.
+      if (nextMeta.status === "active") get().clearUnread(nextMeta.coordinatorTabId);
+    } else if (nextMeta !== undefined) {
       const outOfView = unreadRaisePredicate(nextMeta.coordinatorTabId, get().activeTabId);
       if (nextMeta.status === "closed") {
         if (nextMeta.closeReason === "completed") {

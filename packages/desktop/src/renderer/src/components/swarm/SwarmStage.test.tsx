@@ -843,3 +843,177 @@ describe("SwarmStage", () => {
     expect(queueComposerText).toHaveBeenCalledWith("tab-coord", "/swarm ");
   });
 });
+
+describe("SwarmStage reopen on follow-up", () => {
+  function closeSwarm(closeReason: "completed" | "stopped" | "deleted") {
+    act(() => {
+      const cur = useStore.getState();
+      const entry = cur.swarmsById["sw-1"]!;
+      useStore.setState({
+        swarmsById: {
+          ...cur.swarmsById,
+          "sw-1": {
+            ...entry,
+            detail: {
+              ...entry.detail!,
+              meta: { ...entry.detail!.meta, status: "closed", closedAtMs: 9_000, closeReason },
+              summary: { ...entry.detail!.summary, status: "closed", closeReason },
+            },
+          },
+        },
+        state: {
+          ...cur.state!,
+          swarms: cur.state!.swarms.map((sw) =>
+            sw.swarmId === "sw-1" ? { ...sw, status: "closed", closeReason } : sw,
+          ),
+        },
+      });
+    });
+  }
+
+  function renderClosed(opts: {
+    stageActive: boolean;
+    onContinueSwarm?: () => void;
+    focusSteerSignal?: number;
+  }) {
+    act(() => {
+      root!.render(
+        <div className="flex h-[600px] flex-col">
+          <SwarmStageHeader
+            tabId="tab-coord"
+            surface="stage"
+            stageActive={opts.stageActive}
+            onSurfaceChange={vi.fn()}
+            onContinueSwarm={opts.onContinueSwarm}
+          />
+          <SwarmStage
+            tabId="tab-coord"
+            active
+            onShowTranscript={vi.fn()}
+            focusSteerSignal={opts.focusSteerSignal}
+          />
+        </div>,
+      );
+    });
+  }
+
+  it.each(["completed", "stopped"] as const)(
+    "renders the reopen steer bar on a closed %s swarm and posts to @coordinator",
+    async (closeReason) => {
+      const { container, steerSwarm } = seedStage();
+      closeSwarm(closeReason);
+
+      const select = container.querySelector('select[aria-label="Recipient"]') as HTMLSelectElement;
+      const input = container.querySelector('input[aria-label="Steer message"]') as HTMLInputElement;
+      expect(select.disabled).toBe(true);
+      expect([...select.options].map((o) => o.value)).toEqual(["coordinator"]);
+      expect(select.options[0]!.textContent).toBe("@coordinator");
+      expect(input.placeholder).toBe("Send follow-up to @coordinator to continue this swarm.");
+      const submit = input.closest("form")!.querySelector('button[type="submit"]')!;
+      expect(submit.textContent).toBe("Continue");
+
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+          input,
+          "Also add tests",
+        );
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => {
+        input.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+      expect(steerSwarm).toHaveBeenCalledWith("tab-coord", "coordinator", "Also add tests");
+      expect(input.value).toBe("");
+    },
+  );
+
+  it("keeps the draft when the reopen post is refused", async () => {
+    const { container, steerSwarm } = seedStage();
+    closeSwarm("completed");
+    steerSwarm.mockResolvedValueOnce(false);
+
+    const input = container.querySelector('input[aria-label="Steer message"]') as HTMLInputElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Retry me");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      input.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(input.value).toBe("Retry me");
+  });
+
+  it("hides the steer bar and Continue swarm on a deleted swarm", () => {
+    const { container } = seedStage();
+    closeSwarm("deleted");
+    renderClosed({ stageActive: false, onContinueSwarm: vi.fn() });
+
+    expect(container.querySelector('input[aria-label="Steer message"]')).toBeNull();
+    const labels = [...container.querySelectorAll("button")].map((b) => b.textContent);
+    expect(labels).not.toContain("Continue swarm");
+    expect(labels).toContain("New swarm");
+  });
+
+  it("shows Continue swarm only when closed, reopenable and the Stage is not active", () => {
+    const { container } = seedStage();
+    closeSwarm("completed");
+    const onContinueSwarm = vi.fn();
+    const labels = () => [...container.querySelectorAll("button")].map((b) => b.textContent);
+
+    renderClosed({ stageActive: true, onContinueSwarm });
+    expect(labels()).not.toContain("Continue swarm");
+
+    renderClosed({ stageActive: false, onContinueSwarm });
+    const btn = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "Continue swarm",
+    )!;
+    expect(btn).toBeDefined();
+    expect(labels()).toContain("New swarm");
+    act(() => btn.click());
+    expect(onContinueSwarm).toHaveBeenCalledTimes(1);
+  });
+
+  it("focuses the steer input and selects coordinator when focusSteerSignal bumps", () => {
+    const { container } = seedStage();
+    closeSwarm("stopped");
+    renderClosed({ stageActive: true, focusSteerSignal: 0 });
+    const input = container.querySelector('input[aria-label="Steer message"]') as HTMLInputElement;
+    expect(document.activeElement).not.toBe(input);
+
+    renderClosed({ stageActive: true, focusSteerSignal: 1 });
+    expect(document.activeElement).toBe(input);
+    const select = container.querySelector('select[aria-label="Recipient"]') as HTMLSelectElement;
+    expect(select.value).toBe("coordinator");
+
+    // Unrelated re-render with the same signal does not steal focus back.
+    input.blur();
+    renderClosed({ stageActive: true, focusSteerSignal: 1 });
+    expect(document.activeElement).not.toBe(input);
+  });
+
+  it("defers focus until the swarm detail hydrates, then reports the signal handled once", () => {
+    const { container } = seedStage();
+    closeSwarm("completed");
+    const hydrated = useStore.getState().swarmsById["sw-1"]!;
+    act(() => useStore.setState({ swarmsById: { "sw-1": { ...hydrated, detail: null } } }));
+    const onFocusSteerHandled = vi.fn();
+    act(() => {
+      root!.render(
+        <SwarmStage
+          tabId="tab-coord"
+          active
+          onShowTranscript={vi.fn()}
+          focusSteerSignal={1}
+          onFocusSteerHandled={onFocusSteerHandled}
+        />,
+      );
+    });
+    expect(container.querySelector('input[aria-label="Steer message"]')).toBeNull();
+    expect(onFocusSteerHandled).not.toHaveBeenCalled();
+
+    act(() => useStore.setState({ swarmsById: { "sw-1": hydrated } }));
+    const input = container.querySelector('input[aria-label="Steer message"]') as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
+    expect(onFocusSteerHandled).toHaveBeenCalledTimes(1);
+  });
+});
