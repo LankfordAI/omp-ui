@@ -23,6 +23,8 @@ import type { ProjectRequestPrompt } from "./project-request";
 import type { FleetGrantRaisePrompt } from "./grant-raise-request";
 import type { HeldSecretSummary, SecretRequestPrompt } from "./secret-request";
 import type { SpendTotals } from "./session-spend";
+import type { ProjectMcpOverrides } from "./mcp-preferences";
+export type { ProjectMcpOverrides, ProjectMcpPreference } from "./mcp-preferences";
 import type {
   ResolvedSwarmRoleModel,
   SessionSwarmMembership,
@@ -325,6 +327,8 @@ export interface ProjectRecord {
    * Null when unset or all roles are null; malformed values normalize to null.
    */
   swarmModels?: SwarmRoleModels | null;
+  /** Per-project MCP server preference overrides (true = enabled, false = disabled; null when empty/unset). */
+  mcpOverrides?: ProjectMcpOverrides | null;
 }
 
 /**
@@ -1581,7 +1585,7 @@ export interface McpServerEntry {
   /** `"<source>:<sourcePath>"` of the winning entry, on shadowed rows only. */
   shadowedBy?: string;
   state: "enabled" | "disabled";
-  disabledBy?: "config" | "denylist";
+  disabledBy?: "config" | "denylist" | "disabledExtensions";
   /**
    * Set when the user-level allowlist (`enabledServers`) is the only reason
    * this row is ON — its own source says `enabled: false`. omp's suppression
@@ -1773,6 +1777,8 @@ export interface RemoteInstanceSummary {
   swarmModels?: SwarmRoleModels;
   /** Compact swarm summaries owned by this remote host (omitted by older servers). */
   swarms?: SwarmSummary[];
+  /** Globally disabled MCP server names on this remote host (omitted by older servers). */
+  mcpDisabled?: string[];
 }
 
 /** Answer to `instance:identity`; lets a joiner detect itself and version skew. */

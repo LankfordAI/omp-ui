@@ -958,6 +958,23 @@ describe("session bundle", () => {
       await call("setProjectBrowserClock", project, true);
       await call("setProjectWorkspacePolicy", project, "worktree");
       await call("setProjectLastFinishOutcome", project, "merge");
+      await call("setGlobalMcpServerEnabled", "github", false);
+      await call("setProjectMcpServerOverride", project, "github", "enabled");
+      await expect(call("setGlobalMcpServerEnabled", "", false)).rejects.toThrow(/Invalid MCP server name/);
+      await expect(call("setProjectMcpServerOverride", project, "bad\nname", "disabled")).rejects.toThrow(
+        /Invalid MCP server name/,
+      );
+      await expect(
+        call("setProjectMcpServerOverride", path.join(path.dirname(project), "unregistered"), "github", "disabled"),
+      ).rejects.toThrow(/not registered/i);
+      const mcpState = await call<{
+        mcpDisabled: string[];
+        projects: Array<{ project: { path: string; mcpOverrides?: Record<string, boolean> | null } }>;
+      }>("getState");
+      expect(mcpState.mcpDisabled).toEqual(["github"]);
+      expect(mcpState.projects.find((p) => p.project.path === project)?.project.mcpOverrides).toEqual({
+        github: true,
+      });
       await call("setProjectWorktreeSetup", project, {
         copyPaths: [".env"],
         copyMode: "copy",

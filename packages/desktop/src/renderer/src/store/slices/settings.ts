@@ -429,6 +429,10 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
       }
     },
 
+    async setGlobalMcpServerEnabled(name, enabled) {
+      await backend.setGlobalMcpServerEnabled(name, enabled);
+    },
+
     async setTelemetryModelsEnabled(on) {
       try {
         await backend.setTelemetryModelsEnabled(on);

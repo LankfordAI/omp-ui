@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import * as yaml from "js-yaml";
 import { resolveProfile } from "./paths";
 
 import {
@@ -162,6 +163,95 @@ export function readLayeredConfigScalar(
     if (value !== undefined) resolved = value;
   }
   return resolved;
+}
+
+export type TopLevelListReadResult =
+  | { ok: true; value: string[] | undefined }
+  | { ok: false; path: string; reason: string };
+
+/**
+ * Reads the first existing config file (`config.yml` else `config.yaml`) in `dir`.
+ * ENOENT skips cleanly; any other I/O error returns `{ ok: false, path, reason }`.
+ */
+function readLayerFile(
+  dir: string,
+): { ok: true; path: string; text: string } | { ok: true; path: null } | { ok: false; path: string; reason: string } {
+  for (const name of CONFIG_FILENAMES) {
+    const filePath = path.join(dir, name);
+    try {
+      const text = fs.readFileSync(filePath, "utf8");
+      return { ok: true, path: filePath, text };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === "ENOENT") continue;
+      return {
+        ok: false,
+        path: filePath,
+        reason: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+  return { ok: true, path: null };
+}
+
+/**
+ * Faithfully reads a top-level YAML string-array setting across omp's config
+ * layers (global `config.yml`/`config.yaml`, then project `.omp/config.yml`/`.omp/config.yaml`).
+ * Because omp array settings replace across layers, the last layer that defines
+ * `key` wins; returns `{ ok: true, value: undefined }` when no layer sets it.
+ */
+export function readEffectiveTopLevelConfigList(
+  projectCwd: string | null,
+  key: string,
+  env: NodeJS.ProcessEnv = process.env,
+): TopLevelListReadResult {
+  const dirs: string[] = [getOmpAgentDir(env)];
+  if (projectCwd !== null) {
+    dirs.push(path.join(projectCwd, ".omp"));
+  }
+
+  let resolved: string[] | undefined;
+  for (const dir of dirs) {
+    const layer = readLayerFile(dir);
+    if (!layer.ok) return layer;
+    if (layer.path === null) continue;
+
+    let parsed: unknown;
+    try {
+      parsed = yaml.load(layer.text);
+    } catch (err) {
+      return {
+        ok: false,
+        path: layer.path,
+        reason: err instanceof Error ? err.message : String(err),
+      };
+    }
+
+    // Empty or comment-only YAML file parses to undefined or null → empty mapping.
+    if (parsed === undefined || parsed === null) continue;
+
+    if (typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {
+        ok: false,
+        path: layer.path,
+        reason: "expected a YAML mapping at document root",
+      };
+    }
+
+    const record = parsed as Record<string, unknown>;
+    if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+
+    const rawValue = record[key];
+    if (!Array.isArray(rawValue) || !rawValue.every((item): item is string => typeof item === "string")) {
+      return {
+        ok: false,
+        path: layer.path,
+        reason: `expected "${key}" to be an array of strings`,
+      };
+    }
+    resolved = [...rawValue];
+  }
+
+  return { ok: true, value: resolved };
 }
 
 export interface LayeredList {

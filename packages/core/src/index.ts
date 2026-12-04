@@ -175,6 +175,14 @@ export {
   writeCapabilityOverridesOverlay,
   type ResolvedSkillOverrides,
 } from "./capability-overrides-overlay";
+export {
+  mcpPreferencesOverlayPath,
+  resolveMcpDisabledExtensions,
+  writeMcpPreferencesOverlay,
+  type ResolveMcpDisabledExtensionsResult,
+  type WriteMcpPreferencesOverlayOptions,
+  type WriteMcpPreferencesOverlayResult,
+} from "./mcp-preferences-overlay";
 export { spendOverlayPath, writeSpendOverlay } from "./spend-overlay";
 export { worktreeOverlayPath, writeWorktreeOverlay } from "./worktree-overlay";
 export { writeTitleOverlay } from "./title-overlay";
@@ -309,6 +317,7 @@ export {
   type McpRuntimeFailureKind,
   type McpRuntimeStatus,
 } from "./mcp-status";
+export * from "./mcp-preferences";
 export * from "./capabilities";
 export * from "./event-filter";
 export * from "./host-bridge";
@@ -485,6 +494,8 @@ export {
   readLayeredConfigScalar,
   readLayeredConfigLists,
   type LayeredList,
+  readEffectiveTopLevelConfigList,
+  type TopLevelListReadResult,
   readOmpAdvisorDefaults,
   readOmpModelRole,
   type ModelRole,

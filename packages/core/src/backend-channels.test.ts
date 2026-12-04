@@ -314,6 +314,8 @@ const VALID_ARGS = {
   setSecretAgentAccess: [true],
   setHibernateIdleMinutes: [30],
   setMcpServerEnabled: [{ projectCwd: null, name: "github", enabled: true }],
+  setGlobalMcpServerEnabled: ["github", false],
+  setProjectMcpServerOverride: ["/project", "github", "disabled"],
   setOmpAutoUpgrade: [true],
   setOmpUpdateCheckOnLaunch: [true],
   setPlanFormat: ["html"],
@@ -976,5 +978,24 @@ describe("transport dispatch", () => {
     } as unknown as ChannelTable;
     await expect(dispatchRequest(table, CH.getState, [])).rejects.toThrow("request-handler-failure");
     expect(() => dispatchNotify(table, CH.shellKill, ["tab-1"])).not.toThrow();
+  });
+});
+
+describe("MCP preference channels (#1567)", () => {
+  it("validates settings:setGlobalMcpServerEnabled and project:setMcpServerOverride", async () => {
+    const { table, calls } = recordingTable();
+    await dispatchRequest(table, CH.setGlobalMcpServerEnabled, ["github", false]);
+    await dispatchRequest(table, CH.setProjectMcpServerOverride, ["/repo", "github", "enabled"]);
+    await dispatchRequest(table, CH.setProjectMcpServerOverride, ["/repo", "github", "disabled"]);
+    await dispatchRequest(table, CH.setProjectMcpServerOverride, ["/repo", "github", "default"]);
+    expect(calls).toEqual([
+      { channel: "settings:setGlobalMcpServerEnabled", args: ["github", false] },
+      { channel: "project:setMcpServerOverride", args: ["/repo", "github", "enabled"] },
+      { channel: "project:setMcpServerOverride", args: ["/repo", "github", "disabled"] },
+      { channel: "project:setMcpServerOverride", args: ["/repo", "github", "default"] },
+    ]);
+    await expect(
+      dispatchRequest(table, CH.setProjectMcpServerOverride, ["/repo", "github", "invalid"]),
+    ).rejects.toThrow("argument 2");
   });
 });

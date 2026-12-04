@@ -206,6 +206,7 @@ const PROJECT_PROXY_CHANNELS: readonly string[] = [
   "project:setLastFinishOutcome",
   "project:setWorktreeSetup",
   "project:setSwarmModels",
+  "project:setMcpServerOverride",
   "project:setKnowledgeHome",
   "project:setIcon",
   "project:getSubagentModels",

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { resolveMcpPreferenceState } from "@omp-ui/core/mcp-preferences";
 import type {
   McpServerEntry,
   McpServersResult,
@@ -17,7 +18,13 @@ import { supportsToolCommands } from "@omp-ui/core/tool-commands";
 import { cn } from "../lib/cn";
 import { fuzzyBest } from "../lib/fuzzy";
 import { useCapabilityRosterSource } from "../lib/use-capability-roster-source";
-import { findRecord, sessionCwd, useStore, type CapabilitiesToolFeedbackStatus } from "../store";
+import {
+  findInstance,
+  findRecord,
+  sessionCwd,
+  useStore,
+  type CapabilitiesToolFeedbackStatus,
+} from "../store";
 import { Button, Chip, ChoiceCapsule, Empty, IconButton, Modal, Panel, Switch } from "./ui";
 import { layerBadge } from "./settings/rows";
 
@@ -116,6 +123,7 @@ function Row({
   onAuthenticate,
   sessionOverride,
   onSessionOverride,
+  disabledInSettings,
 }: {
   entry: McpServerEntry;
   failure?: McpRuntimeFailure;
@@ -135,8 +143,12 @@ function Row({
   sessionOverride?: boolean;
   /** Writes the FULL effective mcpServers map (issue #1431); undefined unpinned. */
   onSessionOverride?: (serverName: string, present: boolean) => void;
+  /** True when a source-enabled server is locally disabled by omp-ui Global/Project preferences (issue #1567). */
+  disabledInSettings?: boolean;
 }) {
   const shadowedSource = entry.shadowedBy?.split(":", 1)[0];
+  const disabledByExtensions = entry.state === "disabled" && entry.disabledBy === "disabledExtensions";
+  const disabledExtensionsTitle = "Disabled in config.yml (disabledExtensions).";
   // A config-disabled server cannot be session-enabled (issue #1431): omp has
   // no runtime connect API, so the switch is pinned and the row says why.
   const sessionSwitchDisabled =
@@ -145,7 +157,9 @@ function Row({
   const sessionSwitchTitle = onSessionOverride === undefined
     ? undefined
     : entry.state === "disabled" && sessionOverride !== true
-      ? "Session-enable is not expressible — this server is off in mcp.json; enable it there first"
+      ? disabledByExtensions
+        ? disabledExtensionsTitle
+        : "Session-enable is not expressible — this server is off in mcp.json; enable it there first"
       : sessionOverride === true
         ? `Presents its tools in this session — click to mask them (config unchanged)`
         : sessionOverride === false
@@ -171,6 +185,9 @@ function Row({
           <Chip mono>{entry.transport}</Chip>
           {entry.effective && entry.state === "disabled" && (
             <Chip tone="rose">{`Disabled · ${entry.disabledBy ?? ""}`}</Chip>
+          )}
+          {entry.effective && entry.state === "enabled" && disabledInSettings === true && (
+            <Chip tone="copper">Disabled in Settings</Chip>
           )}
           {!entry.effective && shadowedSource !== undefined && (
             <Chip tone="copper" title={entry.shadowedBy}>
@@ -233,7 +250,7 @@ function Row({
               ? `Disable ${entry.name}`
               : `Enable ${entry.name}`
           }
-          title={
+          title={disabledByExtensions ? disabledExtensionsTitle : (
             projectScoped
               ? pinnedGlobally
                 ? "Disabled at the user level — enable it globally from Settings → MCP servers"
@@ -247,8 +264,8 @@ function Row({
               : entry.writable
                 ? inPlaceTitle
                 : "Tool-owned file — toggled via omp's user-level override lists"
-          }
-          disabled={pending || pinnedGlobally}
+          )}
+          disabled={pending || disabledByExtensions || pinnedGlobally}
           onChange={(next) => onToggle(entry, next)}
         />
       )}
@@ -371,6 +388,7 @@ export function McpServersPanel({
   onSessionOverride?: (serverName: string, present: boolean) => void;
 }) {
   const startTuiHandoff = useStore((s) => s.startTuiHandoff);
+  const state = useStore((s) => s.state);
   const live = useStore((s) =>
     tabId === undefined ? false : findRecord(s.state, tabId)?.live === "live",
   );
@@ -436,6 +454,17 @@ export function McpServersPanel({
         }
       : undefined;
 
+  const globalDisabled: readonly string[] =
+    instanceId === null
+      ? (state?.mcpDisabled ?? [])
+      : (findInstance(state, instanceId)?.mcpDisabled ?? []);
+  const projectOverrides =
+    scopeCwd === null
+      ? null
+      : (instanceId === null
+          ? state?.projects.find((g) => g.project.path === scopeCwd)?.project.mcpOverrides
+          : findInstance(state, instanceId)?.projects.find((g) => g.project.path === scopeCwd)
+              ?.project.mcpOverrides) ?? null;
   const result = load.status === "loaded" ? load.result : null;
   const failures = new Map(
     (mcpStatus?.failedServers ?? []).map((failure) => [failure.serverName, failure]),
@@ -590,6 +619,14 @@ export function McpServersPanel({
                     onAuthenticate={authenticate}
                     sessionOverride={sessionOverrides?.mcpServers[entry.name]}
                     onSessionOverride={onSessionOverride}
+                    disabledInSettings={
+                      resolveMcpPreferenceState(
+                        entry.name,
+                        entry.state,
+                        globalDisabled,
+                        projectOverrides,
+                      ).disabledByPreference !== null
+                    }
                   />
                 ))}
               </ul>

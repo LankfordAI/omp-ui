@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getOmpAgentDir } from "./omp-config";
+import { getOmpAgentDir, readEffectiveTopLevelConfigList } from "./omp-config";
 import * as atomicWrite from "./atomic-write";
 import type {
   McpServerEntry,
@@ -395,6 +395,15 @@ export async function resolveMcpServers(
 
   const agentDir = getOmpAgentDir(env);
   const { denylist, allowlist } = await readServerLists(path.join(agentDir, "mcp.json"), errors);
+  const disabledExtRes = readEffectiveTopLevelConfigList(projectCwd, "disabledExtensions", env);
+  const disabledExtensions = new Set<string>();
+  if (disabledExtRes.ok) {
+    for (const item of disabledExtRes.value ?? []) {
+      disabledExtensions.add(item);
+    }
+  } else {
+    errors.push({ path: disabledExtRes.path, message: disabledExtRes.reason });
+  }
 
   for (const file of getProviderFiles(projectCwd, env)) {
     let snapshot: ProviderSnapshot | undefined;
@@ -451,6 +460,10 @@ export async function resolveMcpServers(
           // ON. omp honours that list at the user level only, so disabling
           // this server for one project has to clear the global pin (#324).
           entry.enabledBy = "allowlist";
+        }
+        if (entry.state !== "disabled" && disabledExtensions.has(`mcp:${entry.name}`)) {
+          entry.state = "disabled";
+          entry.disabledBy = "disabledExtensions";
         }
         claimed.set(name, entry);
         servers.push(entry);

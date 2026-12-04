@@ -69,6 +69,11 @@ import {
   writeWorktreeOverlay,
   writeTitleOverlay,
   writeOutRepliesOverlay,
+  writeMcpPreferencesOverlay,
+  resolveMcpDisabledExtensions,
+  mcpDisabledSetKey,
+  type ProjectMcpOverrides,
+  type Registry,
 } from "@omp-ui/core";
 import { NO_GATE, type SpawnGate } from "./spawn-gate";
 
@@ -76,6 +81,39 @@ import { NO_GATE, type SpawnGate } from "./spawn-gate";
 export interface SubagentSpawnConfig {
   inheritByDefault: boolean;
   roster: readonly string[];
+}
+
+/** Registry inputs the MCP preferences overlay needs (issue #1567), read synchronously off the registry. */
+export interface McpSpawnPreferences {
+  globalDisabled: readonly string[];
+  projectOverrides: ProjectMcpOverrides | null;
+}
+
+/** Reads the effective global + project MCP preferences for one spawn or probe. */
+export function mcpSpawnPreferencesFor(
+  registry: Pick<Registry, "getSetting" | "projects">,
+  projectCwd: string,
+  isChat: boolean,
+): McpSpawnPreferences {
+  return {
+    globalDisabled: registry.getSetting("mcpDisabled"),
+    projectOverrides: isChat
+      ? null
+      : (registry.projects.find((p) => p.path === projectCwd)?.mcpOverrides ?? null),
+  };
+}
+
+/** Computes the canonical disabled-MCP key for a spawn's launch cwd and preferences. */
+export function computeMcpDisabledKeyForSpawn(
+  launchCwd: string | null,
+  mcpPrefs?: McpSpawnPreferences,
+): string {
+  const res = resolveMcpDisabledExtensions(
+    launchCwd,
+    mcpPrefs?.globalDisabled ?? [],
+    mcpPrefs?.projectOverrides ?? null,
+  );
+  return res.ok ? mcpDisabledSetKey(res.effectiveDisabledMcp) : "";
 }
 
 /** Glob metacharacters a skill name must not contain to be exceptionable. */
@@ -221,6 +259,7 @@ export function writeSessionOverlays(
   absLineageDir: string,
   gate: SpawnGate = NO_GATE,
   subagents: SubagentSpawnConfig = { inheritByDefault: false, roster: [] },
+  mcpPrefs?: McpSpawnPreferences,
 ): string[] {
   const overlays: string[] = [];
   // The launch cwd omp actually resolves project-scope config in — a
@@ -233,6 +272,21 @@ export function writeSessionOverlays(
     if (overlay !== null) overlays.push(overlay);
   } catch (err) {
     console.warn("[capability-overrides] could not write the overlay:", err);
+  }
+  // Global/project MCP server preferences (issue #1567): merged `disabledExtensions`
+  // overlay. Fails closed when base config is unreadable.
+  if (mcpPrefs !== undefined) {
+    try {
+      const res = writeMcpPreferencesOverlay(
+        absLineageDir,
+        record.chat ? null : launchCwd,
+        mcpPrefs.globalDisabled,
+        mcpPrefs.projectOverrides,
+      );
+      if (res.path !== null) overlays.push(res.path);
+    } catch (err) {
+      console.warn("[mcp-preferences] could not write the overlay:", err);
+    }
   }
   // The gate's advisor model wins over the record's; the enabled flag stays the
   // record's, so an advisor test under the gate still tests the advisor.
@@ -434,8 +488,9 @@ export async function writeRpcOverlays(
   ompPath: string,
   gate: SpawnGate = NO_GATE,
   subagents: SubagentSpawnConfig = { inheritByDefault: false, roster: [] },
+  mcpPrefs?: McpSpawnPreferences,
 ): Promise<string[]> {
-  const overlays = writeSessionOverlays(record, absLineageDir, gate, subagents);
+  const overlays = writeSessionOverlays(record, absLineageDir, gate, subagents, mcpPrefs);
   const projectCwd = record.worktree?.path ?? record.projectCwd;
   // Read concurrently with the compaction probe: omp continues goals only in the
   // modes `goal.continuationModes` lists, and rpc-ui is mode "rpc" (ADR-0046).

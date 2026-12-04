@@ -7,11 +7,12 @@ import {
   TOOL_INTERCEPTOR_RULES_KEY,
 } from "@omp-ui/core/omp-settings-keys";
 import { findRecord, sessionCwd, useStore } from "../../store";
-import { McpServersPanel, SkillsScopePanel, ToolsScopePanel } from "../CapabilitiesViewer";
+import { SkillsScopePanel, ToolsScopePanel } from "../CapabilitiesViewer";
 import { Button, Label, Switch } from "../ui";
 import { ApprovalModeSection } from "./ApprovalModeSection";
 import { AuthEncryptSection } from "./AuthEncryptSection";
 import { ComputerControlSection } from "./ComputerControlSection";
+import { McpPreferencesSection } from "./McpPreferencesSection";
 import {
   OmpSettingGroupBlocks,
   OmpStatusBanner,
@@ -107,10 +108,7 @@ export function SafetyDomain({ ctx }: { ctx: DomainViewContext }) {
         <h3 id="project-settings-mcp" className="px-4 pt-4 text-sm font-semibold text-ink">
           MCP servers
         </h3>
-        <McpServersPanel scopeCwd={ctx.project.path} instanceId={ctx.instanceId} />
-        <p className="px-4 pt-2 text-xs text-ink-faint">
-          Changes apply to new sessions in this project.
-        </p>
+        <McpPreferencesSection scope="project" project={ctx.project} instanceId={ctx.instanceId} />
       </section>
     );
   }
@@ -121,6 +119,7 @@ export function SafetyDomain({ ctx }: { ctx: DomainViewContext }) {
   const mcpReady = scopeCwd !== undefined && scopeCwd !== "";
 
   const showApprovals = ctx.subTab === "all" || ctx.subTab === "approvals";
+  const showMcp = ctx.subTab === "all" || ctx.subTab === "mcp";
   const showRuntime = ctx.subTab === "all" || ctx.subTab === "runtime";
   const showHostAccess = ctx.subTab === "all" || ctx.subTab === "host-access";
 
@@ -180,6 +179,15 @@ export function SafetyDomain({ ctx }: { ctx: DomainViewContext }) {
               retry={ctx.retry}
             />
           </div>
+        </div>
+      )}
+
+      {showMcp && (
+        <div
+          data-setting-id="global-mcp"
+          className={ctx.subTab === "all" ? "mt-2 border-t border-line-soft" : undefined}
+        >
+          <McpPreferencesSection scope="global" project={null} instanceId={null} />
         </div>
       )}
 

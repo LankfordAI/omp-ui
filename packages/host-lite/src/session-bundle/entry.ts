@@ -34,6 +34,7 @@ import {
   isInChatsRoot,
   isSafeAgentName,
   isSafeSelector,
+  isValidMcpServerName,
   isWithin,
   listBranches,
   listProjectFiles,
@@ -113,6 +114,7 @@ import {
   type SpawnRequest,
   type SpendTotals,
   type SubagentModelMap,
+  type ProjectMcpPreference,
   type SwarmRoleModels,
   type WatchdogWriteRequest,
   type WorkspacePolicy,
@@ -122,6 +124,7 @@ import { HeadWatcherHub } from "../../../desktop/src/main/git-head-watchers";
 import { readConfinedPlanFile } from "../../../desktop/src/main/plan-file";
 import { PullRequestPoller } from "../../../desktop/src/main/pull-request-poller";
 import { RoutineCatalogService } from "../../../desktop/src/main/routine-catalog";
+import { mcpSpawnPreferencesFor } from "../../../desktop/src/main/spawn-config";
 import { RoutineLifecycleManager } from "../../../desktop/src/main/routine-lifecycle";
 import { ROUTINES_DISABLED_ERROR } from "../../../desktop/src/main/routine-scheduler";
 import { runRoutineScript } from "../../../desktop/src/main/routine-scripts";
@@ -166,7 +169,7 @@ export type LiteSessionBundleDependencies = Omit<
   /** Host label shown in Routines header ("Routines on <machine>"); defaults to os.hostname(). */
   machineLabel?: () => string;
   /** Optional catalog/model-probe overrides for deterministic unit tests. */
-  routineCatalog?: Pick<RoutineCatalogService, "list">;
+  routineCatalog?: Pick<RoutineCatalogService, "list" | "clearCache">;
   readChatModels?: () => Promise<ModelCatalogSnapshot>;
   /** Optional pull-request lookup override for deterministic unit tests. */
   pullRequestLookup?: (cwd: string, branches: readonly string[]) => Promise<PullRequestLookup>;
@@ -431,10 +434,19 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     pullRequests.start();
   }
 
-  const liveRoutineCapabilities = (projectCwd: string): CapabilitySnapshot | null => {
+  const liveRoutineCapabilities = (
+    projectCwd: string,
+    expectedMcpDisabledKey?: string,
+  ): CapabilitySnapshot | null => {
     let best: CapabilitySnapshot | null = null;
     for (const s of input.registry.sessions) {
       if (s.projectCwd !== projectCwd || s.chat) continue;
+      if (
+        expectedMcpDisabledKey !== undefined &&
+        manager.sessionMcpDisabledKey(s.tabId) !== expectedMcpDisabledKey
+      ) {
+        continue;
+      }
       const snap = manager.capabilitySnapshot(s.tabId);
       if (snap !== null && snap.tools.status === "available" && (best === null || snap.updatedAt > best.updatedAt)) {
         best = snap;
@@ -451,6 +463,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       new RoutineCatalogService({
         hasVaults: () => false,
         liveCapabilities: liveRoutineCapabilities,
+        mcpPreferences: (projectCwd) => mcpSpawnPreferencesFor(input.registry, projectCwd, false),
         getOmpPath: input.getOmpPath,
         probeEnv: providerKeyOverlay,
       }),
@@ -818,6 +831,27 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     [CH.setProjectWorkspacePolicy]: async (projectPath: string, policy: WorkspacePolicy | null) => {
       registeredProjectPath(projectPath);
       input.registry.setProjectWorkspacePolicy(projectPath, policy);
+      await broadcast();
+    },
+    [CH.setProjectMcpServerOverride]: async (
+      projectPath: string,
+      name: string,
+      pref: ProjectMcpPreference,
+    ) => {
+      registeredProjectPath(projectPath);
+      if (!isValidMcpServerName(name)) {
+        throw new Error(`Invalid MCP server name: ${JSON.stringify(name)}`);
+      }
+      input.registry.setProjectMcpServerOverride(projectPath, name, pref);
+      routines.clearCatalogCache();
+      await broadcast();
+    },
+    [CH.setGlobalMcpServerEnabled]: async (name: string, enabled: boolean) => {
+      if (!isValidMcpServerName(name)) {
+        throw new Error(`Invalid MCP server name: ${JSON.stringify(name)}`);
+      }
+      input.registry.setGlobalMcpServerEnabled(name, enabled);
+      routines.clearCatalogCache();
       await broadcast();
     },
     [CH.setProjectLastFinishOutcome]: async (projectPath: string, outcome: FinishOutcome | null) => {

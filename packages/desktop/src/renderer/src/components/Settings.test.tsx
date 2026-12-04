@@ -13,7 +13,9 @@ import {
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildSearchIndex, countProjectOverrides } from "./settings/search-index";
 import type {
+  McpServerEntry,
   AppUpdateState,
   AudioDeviceRole,
   AudioDevicesSnapshot,
@@ -264,6 +266,9 @@ const backendMock = {
   setThemeAgentAccess: vi.fn(async () => {}),
   setIssueAgentAccess: vi.fn(async () => {}),
   setSecretAgentAccess: vi.fn(async () => {}),
+  setGlobalMcpServerEnabled: vi.fn(async () => {}),
+  setProjectMcpServerOverride: vi.fn(async () => {}),
+  getMcpServers: vi.fn(async () => ({ servers: [] as McpServerEntry[], errors: [] })),
   setKeybindings: vi.fn(async () => {}),
   setAppUpdateCheckOnLaunch: vi.fn(async () => {}),
   setAppUpdateTrain: vi.fn(async () => {}),
@@ -5672,5 +5677,98 @@ describe("Settings AB-3 unified search, filters, and scope switcher", () => {
     expect(navText).not.toContain("Appearance & Input");
     expect(navText).not.toContain("Fleet & Network");
     expect(navText).not.toContain("System & Privacy");
+  });
+
+  it("navigates to Global Tools & Safety -> MCP servers sub-tab and renders McpPreferencesSection", async () => {
+    seedUnified();
+    backendMock.getMcpServers.mockResolvedValue({
+      servers: [
+        {
+          name: "github",
+          transport: "stdio",
+          endpoint: "npx -y @example/github",
+          source: "native",
+          scope: "user",
+          sourcePath: "/home/user/.omp/mcp.json",
+          state: "enabled",
+          effective: true,
+          writable: true,
+        },
+      ],
+      errors: [],
+    });
+    await renderSettings();
+
+    await act(async () => buttonWithText("Tools & Safety")!.click());
+    await act(async () => buttonWithText("MCP servers")!.click());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(useStore.getState().settingsTarget).toMatchObject({
+      scope: "global",
+      domain: "safety",
+      subTab: "mcp",
+    });
+    expect(document.body.textContent).toContain("github");
+    expect(document.body.textContent).toContain("Edit mcp.json configs…");
+    expect(document.body.textContent).toContain(
+      "Global MCP preferences are saved locally in omp-ui and apply to new sessions.",
+    );
+  });
+
+  it("exposes global-mcp and project-mcp search index entries and counts project.mcpOverrides", () => {
+    const stateDisabled = backendState({ mcpDisabled: ["alpha", "beta"] });
+    const globalItems = buildSearchIndex("global", {
+      state: stateDisabled,
+      project: null,
+      snapshot: null,
+      isRemote: false,
+      councilEnabled: false,
+      swarmEnabled: false,
+      transcriptScale: 100,
+    });
+    const globalMcp = globalItems.find((i) => i.id === "global-mcp");
+    expect(globalMcp).toBeDefined();
+    expect(globalMcp?.domain).toBe("safety");
+    expect(globalMcp?.subTab).toBe("mcp");
+    expect(globalMcp?.modified).toBe(true);
+    expect(globalMcp?.currentValue).toBe("2 disabled");
+
+    const baseProject = {
+      path: "/repo-mcp",
+      name: "repo-mcp",
+      addedAt: "2026-01-01T00:00:00.000Z",
+      lastModel: null,
+      lastThinkingLevel: null,
+      lastAdvisor: null,
+      lastAdvisorModel: null,
+      defaultModel: null,
+      defaultAdvisorModel: null,
+      browserClock: false,
+      councilRoster: null,
+      knowledgeHome: null,
+      repositoryKey: null,
+      icon: null,
+    };
+    const projectWithOverrides = { ...baseProject, mcpOverrides: { alpha: true } };
+
+    const projectItems = buildSearchIndex("project", {
+      state: stateDisabled,
+      project: projectWithOverrides,
+      snapshot: null,
+      isRemote: false,
+      councilEnabled: false,
+      swarmEnabled: false,
+      transcriptScale: 100,
+    });
+    const projectMcp = projectItems.find((i) => i.id === "project-mcp");
+    expect(projectMcp).toBeDefined();
+    expect(projectMcp?.source).toBe("omp-ui");
+    expect(projectMcp?.modified).toBe(true);
+    expect(projectMcp?.currentValue).toBe("1 override");
+
+    expect(countProjectOverrides(baseProject, null, false)).toBe(0);
+    expect(countProjectOverrides(projectWithOverrides, null, false)).toBe(1);
   });
 });

@@ -9,9 +9,12 @@ import {
   RpcClient,
   capabilitiesMessage,
   normalizeControlFrame,
+  mcpDisabledSetKey,
   parseCapabilitySnapshot,
   resolveMcpServers,
+  resolveMcpDisabledExtensions,
   writeCapabilitiesExtension,
+  writeMcpPreferencesOverlay,
   type CapabilitySnapshot,
   type CapabilityTool,
   type McpServersResult,
@@ -19,6 +22,7 @@ import {
   type RoutineCatalogTool,
   type RpcFrame,
 } from "@omp-ui/core";
+import type { McpSpawnPreferences } from "./spawn-config";
 
 /** Cached probe lifetime per (projectCwd, mcpConfigFingerprint) (§3). */
 export const ROUTINE_CATALOG_CACHE_TTL_MS = 60_000;
@@ -88,14 +92,16 @@ export type RoutineCatalogProbeRunner = (
   projectCwd: string,
   timeoutMs: number,
   expectedMcpServers: readonly string[],
+  mcpPrefs?: McpSpawnPreferences,
 ) => Promise<CapabilitySnapshot>;
 
 export interface RoutineCatalogServiceDeps {
   /** Whether at least one Obsidian vault is registered on this host. */
   hasVaults: () => boolean;
   /** Live `CapabilitySnapshot` from any running native session in `projectCwd`, if available. */
-  liveCapabilities: (projectCwd: string) => CapabilitySnapshot | null;
-  /** Resolves configured MCP servers for `projectCwd` (defaults to `resolveMcpServers`). */
+  liveCapabilities: (projectCwd: string, expectedMcpDisabledKey?: string) => CapabilitySnapshot | null;
+  /** Current global/project MCP preferences for `projectCwd` (issue #1567). */
+  mcpPreferences?: (projectCwd: string) => McpSpawnPreferences;
   resolveMcp?: (projectCwd: string) => Promise<McpServersResult>;
   /** Resolves the omp binary path for the default one-shot probe. */
   getOmpPath?: () => string | null;
@@ -131,20 +137,35 @@ export function inferMcpServerFromKey(key: string): string {
   return sep > 0 ? rest.slice(0, sep) : rest || "mcp";
 }
 
-function mcpConfigFingerprint(mcp: McpServersResult | null): string {
-  if (mcp === null) return "none";
-  const stable = mcp.servers
-    .map((s) => `${s.name}|${s.state}|${s.effective ? 1 : 0}|${s.transport}|${s.endpoint}`)
-    .sort()
-    .join("\n");
-  return createHash("sha256").update(stable).digest("hex").slice(0, 16);
+function mcpConfigFingerprint(
+  mcp: McpServersResult | null,
+  expectedMcpDisabledKey = "",
+  overlayError = "",
+): string {
+  const stable =
+    mcp === null
+      ? "none"
+      : mcp.servers
+          .map((s) => `${s.name}|${s.state}|${s.effective ? 1 : 0}|${s.transport}|${s.endpoint}`)
+          .sort()
+          .join("\n");
+  if (mcp === null && expectedMcpDisabledKey === "" && overlayError === "") return "none";
+  return createHash("sha256")
+    .update(`${stable}\0${expectedMcpDisabledKey}\0${overlayError}`)
+    .digest("hex")
+    .slice(0, 16);
 }
 
-function enabledConfiguredServerNames(mcp: McpServersResult | null): string[] {
+function enabledConfiguredServerNames(
+  mcp: McpServersResult | null,
+  effectiveDisabledMcp?: ReadonlySet<string>,
+): string[] {
   if (mcp === null) return [];
   const names = new Set<string>();
   for (const server of mcp.servers) {
-    if (server.state === "enabled" && server.effective) names.add(server.name);
+    if (server.state === "enabled" && server.effective && !effectiveDisabledMcp?.has(server.name)) {
+      names.add(server.name);
+    }
   }
   return Array.from(names).sort();
 }
@@ -211,7 +232,12 @@ export function createDefaultCatalogProbeRunner(
   getOmpPath: () => string | null,
   providerEnv?: () => NodeJS.ProcessEnv,
 ): RoutineCatalogProbeRunner {
-  return async (projectCwd: string, timeoutMs: number, expectedMcpServers: readonly string[]): Promise<CapabilitySnapshot> => {
+  return async (
+    projectCwd: string,
+    timeoutMs: number,
+    expectedMcpServers: readonly string[],
+    mcpPrefs?: McpSpawnPreferences,
+  ): Promise<CapabilitySnapshot> => {
     const ompPath = getOmpPath();
     if (!ompPath) throw new Error("omp binary is not available for tool catalog discovery");
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-routine-cat-"));
@@ -232,11 +258,16 @@ export function createDefaultCatalogProbeRunner(
       else finish(new Error(`tool catalog probe timed out after ${Math.round(timeoutMs / 1000)}s`));
     }, timeoutMs);
     try {
+      const overlayPath =
+        mcpPrefs !== undefined
+          ? writeMcpPreferencesOverlay(tmpDir, projectCwd, mcpPrefs.globalDisabled, mcpPrefs.projectOverrides).path
+          : null;
       client = new RpcClient({
         cwd: projectCwd,
         lineageDir: tmpDir,
         ompPath,
         extensions: [writeCapabilitiesExtension(tmpDir)],
+        ...(overlayPath !== null ? { configOverlays: [overlayPath] } : {}),
         ...(providerEnv === undefined ? {} : { providerEnv: providerEnv() }),
         // RpcClient always names a session dir; the probe must not persist a transcript.
         spawnProcess: (bin, args, env) => {
@@ -316,11 +347,24 @@ export class RoutineCatalogService {
 
     // An unreadable MCP config fingerprints as "none" and contributes no stale servers.
     const mcpResult = await this.resolveMcp(projectCwd).catch(() => null);
-    const fingerprint = mcpConfigFingerprint(mcpResult);
-    const configuredServers = enabledConfiguredServerNames(mcpResult);
+    const mcpPrefs = this.deps.mcpPreferences?.(projectCwd);
+    const resolvedMcpDisabled = resolveMcpDisabledExtensions(
+      projectCwd,
+      mcpPrefs?.globalDisabled ?? [],
+      mcpPrefs?.projectOverrides ?? null,
+    );
+    const effectiveDisabledMcp = resolvedMcpDisabled.ok
+      ? resolvedMcpDisabled.effectiveDisabledMcp
+      : new Set<string>();
+    const expectedMcpDisabledKey = mcpDisabledSetKey(effectiveDisabledMcp);
+    const overlayError = resolvedMcpDisabled.ok
+      ? ""
+      : `${resolvedMcpDisabled.path}:${resolvedMcpDisabled.reason}`;
+    const fingerprint = mcpConfigFingerprint(mcpResult, expectedMcpDisabledKey, overlayError);
+    const configuredServers = enabledConfiguredServerNames(mcpResult, effectiveDisabledMcp);
 
     // Source 1: live session snapshot in this project
-    const liveSnap = this.deps.liveCapabilities(projectCwd);
+    const liveSnap = this.deps.liveCapabilities(projectCwd, expectedMcpDisabledKey);
     if (liveSnap !== null && liveSnap.tools.status === "available") {
       return this.assembleFromSnapshot(projectCwd, fingerprint, configuredServers, liveSnap, opts.fallbackReviewedKeys, nowMs, capturedAt);
     }
@@ -347,7 +391,7 @@ export class RoutineCatalogService {
     const flightKey = `${projectCwd}\0${fingerprint}`;
     let probePromise = this.inFlight.get(flightKey);
     if (probePromise === undefined) {
-      probePromise = this.runProbe(projectCwd, ROUTINE_CATALOG_PROBE_TIMEOUT_MS, configuredServers);
+      probePromise = this.runProbe(projectCwd, ROUTINE_CATALOG_PROBE_TIMEOUT_MS, configuredServers, mcpPrefs);
       this.inFlight.set(flightKey, probePromise);
       const cleanup = (): void => {
         if (this.inFlight.get(flightKey) === probePromise) {

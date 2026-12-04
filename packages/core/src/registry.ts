@@ -45,6 +45,12 @@ import {
   type ThemeSource,
 } from "./theme";
 import { parseThemeRepositories } from "./theme-repository-format";
+import {
+  isValidMcpServerName,
+  parseGlobalMcpDisabled,
+  parseProjectMcpOverrides,
+  type ProjectMcpPreference,
+} from "./mcp-preferences";
 import type {
   AgentMode,
   ApprovalMode,
@@ -117,6 +123,8 @@ export interface RegistrySettings {
    *  per-project thinking memory; default on. */
   defaultAutoThinking: boolean;
   modelFavorites: string[];
+  /** Globally disabled MCP server names (issue #1567); sorted & deduplicated. */
+  mcpDisabled: string[];
   /** Session-scope umbrella: subagents with no explicit choice run on the
    *  session's own model (ADR-0031); default on. */
   subagentModelInheritByDefault: boolean;
@@ -423,6 +431,13 @@ export const SETTINGS: SettingDescriptors = {
         Array.isArray(value)
           ? value.filter((item): item is string => typeof item === "string")
           : fallback(),
+    };
+  })(),
+  mcpDisabled: (() => {
+    const fallback = (): string[] => [];
+    return {
+      fallback,
+      parse: (value: unknown) => parseGlobalMcpDisabled(value),
     };
   })(),
   subagentModelInheritByDefault: validatedSetting(
@@ -1056,6 +1071,7 @@ function parseRegistryData(raw: unknown): RegistryData | null {
             : null,
         worktreeSetup: parseWorktreeSetup(p.worktreeSetup),
         swarmModels: parseProjectSwarmRoleModels(p.swarmModels),
+        mcpOverrides: parseProjectMcpOverrides(p.mcpOverrides),
       };
     });
   const sessions = sessionsValue
@@ -1486,6 +1502,7 @@ export class Registry {
       lastFinishOutcome: null,
       worktreeSetup: null,
       swarmModels: null,
+      mcpOverrides: null,
     };
     this.#transaction((draft) => {
       draft.projects.push(record);
@@ -1712,6 +1729,46 @@ export class Registry {
       if (!project) return false;
       if (JSON.stringify(project.swarmModels ?? null) === JSON.stringify(normalized)) return false;
       project.swarmModels = normalized;
+      return true;
+    });
+  }
+
+  /** Sets whether an MCP server is globally enabled (absent from `mcpDisabled`) or disabled (present). */
+  setGlobalMcpServerEnabled(name: string, enabled: boolean): boolean {
+    if (!isValidMcpServerName(name)) return false;
+    return this.#transaction((draft) => {
+      const current = new Set(parseGlobalMcpDisabled(draft.settings.mcpDisabled));
+      const has = current.has(name);
+      if (enabled) {
+        if (!has) return false;
+        current.delete(name);
+      } else {
+        if (has) return false;
+        current.add(name);
+      }
+      draft.settings.mcpDisabled = [...current].sort();
+      return true;
+    });
+  }
+
+  /** Sets a per-project MCP server preference override (`default` clears, `enabled` = true, `disabled` = false). */
+  setProjectMcpServerOverride(projectPath: string, name: string, pref: ProjectMcpPreference): boolean {
+    if (!isValidMcpServerName(name)) return false;
+    if (pref !== "default" && pref !== "enabled" && pref !== "disabled") return false;
+    return this.#transaction((draft) => {
+      const project = draft.projects.find((candidate) => candidate.path === projectPath);
+      if (!project) return false;
+      const current = parseProjectMcpOverrides(project.mcpOverrides) ?? {};
+      const hadKey = Object.prototype.hasOwnProperty.call(current, name);
+      if (pref === "default") {
+        if (!hadKey) return false;
+        delete current[name];
+      } else {
+        const nextVal = pref === "enabled";
+        if (hadKey && current[name] === nextVal) return false;
+        current[name] = nextVal;
+      }
+      project.mcpOverrides = parseProjectMcpOverrides(current);
       return true;
     });
   }

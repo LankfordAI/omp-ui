@@ -66,6 +66,8 @@ export interface RpcLiveEntry extends LiveEntryBase {
   readonly fleetWakeSent: Set<string>;
   /** Latest active `provider/id` model observed on this process's RPC stream (#1329); null until observed. */
   activeModel: string | null;
+  /** Canonical key of disabled MCP servers captured at spawn time (issue #1567). */
+  launchedMcpDisabledKey: string;
 }
 
 export type LiveEntry = PtyLiveEntry | RpcLiveEntry;
@@ -122,6 +124,7 @@ export function createRpcLiveEntry(record: OwnedSessionRecord, fleetToolAccess: 
     fleetWakeBridgeLoaded: false,
     fleetWakeSent: new Set(),
     activeModel: null,
+    launchedMcpDisabledKey: "",
   };
 }
 

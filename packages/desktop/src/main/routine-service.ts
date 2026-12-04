@@ -48,7 +48,7 @@ function schedulesEqual(a: PromptSchedule, b: PromptSchedule): boolean {
 export interface RoutineServiceDeps {
   store: RoutineStore;
   history: RoutineRunHistory;
-  catalog: Pick<RoutineCatalogService, "list">;
+  catalog: Pick<RoutineCatalogService, "list" | "clearCache">;
   /** The per-run timer owner registered in SessionManager's frame observers. */
   lifecycle: Pick<
     RoutineLifecycleManager,
@@ -165,6 +165,11 @@ export class RoutineService {
       publish,
       now: this.now,
     });
+  }
+
+  /** Clears the cached routine tool catalog (e.g. after MCP preferences change). */
+  clearCatalogCache(): void {
+    this.deps.catalog.clearCache();
   }
 
   state(): RoutinesState {

@@ -33,6 +33,7 @@ const backendMock = {
   setProjectDefaultAdvisorModel: vi.fn(async () => {}),
   setProjectBrowserClock: vi.fn(async () => {}),
   setProjectWorkspacePolicy: vi.fn(async () => {}),
+  setProjectMcpServerOverride: vi.fn(async () => {}),
   setProjectWorktreeSetup: vi.fn(async () => {}),
   setProjectSwarmModels: vi.fn(async () => {}),
   setProjectKnowledgeHome: vi.fn<(projectPath: string, home: ProjectRecord["knowledgeHome"]) => Promise<void>>(async () => {}),
@@ -605,30 +606,41 @@ describe("ProjectSettings", () => {
     expect(document.body.textContent).toContain("bash.enabled");
   });
 
-  it("writes project-scoped toggles with no sourcePath", async () => {
+  it("updates project MCP overrides via 3-way control and opens project-scoped Capabilities viewer", async () => {
     backendMock.getMcpServers.mockResolvedValue({
       servers: [writableRow],
       errors: [],
     } satisfies McpServersResult);
-    backendMock.setMcpServerEnabled.mockImplementation(async (req: { name: string }) => ({
-      servers: [writableRow].map((s) =>
-        s.name === req.name ? { ...s, state: "disabled" as const, disabledBy: "config" as const } : s,
-      ),
-      errors: [],
-    }));
+    const openCapabilitiesViewer = vi.fn();
+    const closeSettings = vi.fn();
+    useStore.setState({ openCapabilitiesViewer, closeSettings });
     await renderDialog();
 
+    const group = document.body.querySelector<HTMLElement>(
+      '[role="group"][aria-label="Project override for native-one"]',
+    );
+    expect(group).not.toBeNull();
+    const disabledBtn = [...group!.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent?.trim() === "Disabled",
+    );
     await act(async () => {
-      switchFor("Disable native-one").click();
+      disabledBtn!.click();
     });
-    expect(backendMock.setMcpServerEnabled).toHaveBeenCalledWith({
-      projectCwd: PROJECT,
-      name: "native-one",
-      sourcePath: undefined,
-      enabled: false,
+    expect(backendMock.setProjectMcpServerOverride).toHaveBeenCalledWith(
+      PROJECT,
+      "native-one",
+      "disabled",
+    );
+
+    const editBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent?.trim() === "Edit project mcp.json…",
+    );
+    expect(editBtn).not.toBeUndefined();
+    await act(async () => {
+      editBtn!.click();
     });
-    // The list refreshes from the toggle's returned result.
-    expect(document.body.textContent).toContain("Disabled · config");
+    expect(closeSettings).toHaveBeenCalledTimes(1);
+    expect(openCapabilitiesViewer).toHaveBeenCalledWith(PROJECT, undefined, "mcp", null);
   });
 
   it("offers no session-scoped affordances even with a live session", async () => {

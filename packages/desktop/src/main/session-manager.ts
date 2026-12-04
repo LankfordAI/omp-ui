@@ -256,6 +256,8 @@ import { SessionSpendTracker } from "./session-spend-tracker";
 import { HeldPromptScheduler } from "./held-prompt-scheduler";
 import { ScheduledPromptRunner } from "./scheduled-prompt-runner";
 import {
+  computeMcpDisabledKeyForSpawn,
+  mcpSpawnPreferencesFor,
   prepareResumeRecord,
   writeCouncilForSpawn,
   writeRpcExtensions,
@@ -2004,7 +2006,13 @@ export class SessionManager {
       cols: req.cols,
       rows: req.rows,
       advisor: record.advisor,
-      configOverlays: writeSessionOverlays(record, absLineageDir, this.gate, this.subagentSpawnConfig()),
+      configOverlays: writeSessionOverlays(
+        record,
+        absLineageDir,
+        this.gate,
+        this.subagentSpawnConfig(),
+        mcpSpawnPreferencesFor(this.deps.registry, record.projectCwd, record.chat),
+      ),
       // #1094: the overlay's hindsight.autoRetain pin loses to an exported
       // HINDSIGHT_AUTO_RETAIN=true (upstream's env handle outranks config
       // layers), so the private spawn pins it off in its own environment.
@@ -2357,17 +2365,23 @@ export class SessionManager {
     entry.modelHold = modelHold;
     // Stateful admission and tool membership resolve at the actual ready/arm
     // rail, after asynchronous overlay/model and warm adoption work.
+    if (record.worktree !== null) {
+      await linkProjectOmpDir(record.projectCwd, record.worktree.path);
+    }
+    const mcpPrefs = mcpSpawnPreferencesFor(this.deps.registry, record.projectCwd, record.chat);
     const configOverlays = await writeRpcOverlays(
       modelHold === null ? record : { ...record, model: null },
       absLineageDir,
       ompPath,
       this.gate,
       this.subagentSpawnConfig(),
+      mcpPrefs,
+    );
+    entry.launchedMcpDisabledKey = computeMcpDisabledKeyForSpawn(
+      record.chat ? null : (record.worktree?.path ?? record.projectCwd),
+      mcpPrefs,
     );
     if (council.overlayPath !== null) configOverlays.push(council.overlayPath);
-    if (record.worktree !== null) {
-      await linkProjectOmpDir(record.projectCwd, record.worktree.path);
-    }
     // One-shot watcher (issue #718): when the runtime rejects the delta
     // negotiation — or echoes full mode — the spawn streams full snapshots
     // instead. Silent-by-design fallback, loud once for the logs.
@@ -3310,6 +3324,12 @@ export class SessionManager {
   capabilitySnapshot(tabId: string): CapabilitySnapshot | null {
     const entry = this.live.get(tabId);
     return entry?.kind === "rpc-ui" ? entry.capabilities : null;
+  }
+
+  /** Canonical disabled-MCP key captured when this live native tab spawned; null when not live (issue #1567). */
+  sessionMcpDisabledKey(tabId: string): string | null {
+    const entry = this.live.get(tabId);
+    return entry?.kind === "rpc-ui" ? entry.launchedMcpDisabledKey : null;
   }
 
   /**

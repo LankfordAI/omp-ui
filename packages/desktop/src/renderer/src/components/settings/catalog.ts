@@ -113,6 +113,7 @@ export const SETTINGS_DOMAINS: readonly SettingsDomainSpec[] = [
     globalSubTabs: [
       { id: "all", label: "All" },
       { id: "approvals", label: "Approvals & Guards" },
+      { id: "mcp", label: "MCP servers" },
       { id: "runtime", label: "Tools & Runtime" },
       { id: "host-access", label: "Host access" },
     ],

@@ -108,7 +108,7 @@ function harness() {
   const service = new RoutineService({
     store,
     history,
-    catalog: { list: listCatalog },
+    catalog: { list: listCatalog, clearCache: () => {} },
     lifecycle,
     isEnabled: () => enabled.value,
     defaultWarnCostUsd: () => 2,

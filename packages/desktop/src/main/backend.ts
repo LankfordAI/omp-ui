@@ -13,6 +13,8 @@ import {
   discoverAgentNames,
   execOmpConfigRunner,
   createBranch,
+  isValidMcpServerName,
+  type ProjectMcpPreference,
   dispatchNotify,
   dispatchRequest,
   formatModelRole,
@@ -297,6 +299,7 @@ import { registerRemoteHandlers } from "./remote-handlers";
 import { McpEndpointService, type FleetSessionRow } from "./mcp-endpoint-service";
 import { WebhookService } from "./webhook-service";
 import { RoutineCatalogService } from "./routine-catalog";
+import { mcpSpawnPreferencesFor } from "./spawn-config";
 import { RoutineLifecycleManager } from "./routine-lifecycle";
 import { runRoutineScript } from "./routine-scripts";
 import { RoutineService } from "./routine-service";
@@ -1083,7 +1086,9 @@ export class MainBackend {
       history: routineHistory,
       catalog: new RoutineCatalogService({
         hasVaults: () => this.registry.getSetting("vaultRegistry").vaults.length > 0,
-        liveCapabilities: (projectCwd) => this.liveRoutineCapabilities(projectCwd),
+        liveCapabilities: (projectCwd, expectedMcpDisabledKey) =>
+          this.liveRoutineCapabilities(projectCwd, expectedMcpDisabledKey),
+        mcpPreferences: (projectCwd) => mcpSpawnPreferencesFor(this.registry, projectCwd, false),
         getOmpPath: () => this.ompPath,
         probeEnv: () => this.providerKeyOverlay(),
       }),
@@ -1617,6 +1622,19 @@ export class MainBackend {
           this.registry.setProjectWorkspacePolicy(projectPath, policy);
           void this.broadcast();
         },
+        [CH.setProjectMcpServerOverride]: async (
+          projectPath: string,
+          name: string,
+          pref: ProjectMcpPreference,
+        ) => {
+          this.registeredProjectPath(projectPath);
+          if (!isValidMcpServerName(name)) {
+            throw new Error(`Invalid MCP server name: ${JSON.stringify(name)}`);
+          }
+          this.registry.setProjectMcpServerOverride(projectPath, name, pref);
+          this.routines.clearCatalogCache();
+          void this.broadcast();
+        },
         [CH.setProjectLastFinishOutcome]: async (
           projectPath: string,
           outcome: FinishOutcome | null,
@@ -1725,6 +1743,7 @@ export class MainBackend {
           onRoutinesEnabledChanged: (enabled) => this.routines.onEnabledChanged(enabled),
           onSwarmEnabledChanged: (enabled) => this.swarms.onEnabledChanged(enabled),
           onRoutineSpendDefaultsChanged: () => this.routines.publish(),
+          onMcpPreferencesChanged: () => this.routines.clearCatalogCache(),
           themes: this.storedThemeDeps,
           themeRepositories: this.themeRepositories,
         }),
@@ -3548,10 +3567,16 @@ export class MainBackend {
   }
 
   /** The freshest capability snapshot any live native session in this project published (Routines catalog). */
-  private liveRoutineCapabilities(projectCwd: string): CapabilitySnapshot | null {
+  private liveRoutineCapabilities(projectCwd: string, expectedMcpDisabledKey?: string): CapabilitySnapshot | null {
     let best: CapabilitySnapshot | null = null;
     for (const s of this.registry.sessions) {
       if (s.projectCwd !== projectCwd || s.chat) continue;
+      if (
+        expectedMcpDisabledKey !== undefined &&
+        this.sessions.sessionMcpDisabledKey(s.tabId) !== expectedMcpDisabledKey
+      ) {
+        continue;
+      }
       const snap = this.sessions.capabilitySnapshot(s.tabId);
       if (snap !== null && snap.tools.status === "available" && (best === null || snap.updatedAt > best.updatedAt)) best = snap;
     }
@@ -4008,6 +4033,7 @@ export class MainBackend {
       routinesEnabled: this.registry.getSetting("routinesEnabled"),
       swarmEnabled: this.registry.getSetting("swarmEnabled"),
       swarmModels: this.registry.getSetting("swarmModels"),
+      mcpDisabled: this.registry.getSetting("mcpDisabled"),
       swarmDefaultSpendCapUsd: this.registry.getSetting("swarmDefaultSpendCapUsd"),
       routineWarnCostUsd: this.registry.getSetting("routineWarnCostUsd"),
       routineMaxCostUsd: this.registry.getSetting("routineMaxCostUsd"),
