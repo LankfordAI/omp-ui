@@ -442,8 +442,18 @@ const resume = (manager: SessionManager): Promise<{ tabId: string }> =>
 beforeEach(() => {
   // A previous test's killed git child can still hold this folder as cwd for
   // a beat; without a retry budget the rmdir races it and dies EBUSY on
-  // Windows (issue #503 class). force+retry absorbs the beat.
-  if (base) fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  // Windows (issue #503 class). Clear `base` first so a stubborn dir left by
+  // a timed-out test cannot cascade EBUSY into every subsequent test (issue #1589).
+  const prevBase = base;
+  base = "";
+  if (prevBase) {
+    try {
+      fs.rmSync(prevBase, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY") throw err;
+    }
+  }
   fakePtys.length = 0;
   fakeShells.length = 0;
   rpcInstances.length = 0;
@@ -4262,7 +4272,7 @@ describe("OS attention hooks (issue #271)", () => {
   });
 });
 
-describe("worktree sessions (issue #224)", () => {
+describe("worktree sessions (issue #224)", { timeout: 30_000 }, () => {
   const worktreesRoot = (): string => path.join(base, "worktrees");
 
   it("spawns a worktree session in its own checkout and persists it on the record", async () => {
@@ -4974,7 +4984,7 @@ describe("worktree sessions (issue #224)", () => {
   });
 });
 
-describe("convert to worktree (issue #225)", () => {
+describe("convert to worktree (issue #225)", { timeout: 30_000 }, () => {
   const worktreesRoot = (): string => path.join(base, "worktrees");
 
   it("kills a live session, patches the record, and respawns in the checkout", async () => {
@@ -5150,7 +5160,7 @@ describe("convert to worktree (issue #225)", () => {
   });
 });
 
-describe("release worktree (issue #334)", () => {
+describe("release worktree (issue #334)", { timeout: 30_000 }, () => {
   const worktreesRoot = (): string => path.join(base, "worktrees");
 
   /**
@@ -8031,7 +8041,7 @@ describe("merged-finish settle (issue #924)", () => {
     }
   });
 
-  it("queues behind the release's relaunch: the settle reaps the successor, never a mid-release death", async () => {
+  it("queues behind the release's relaunch: the settle reaps the successor, never a mid-release death", { timeout: 30_000 }, async () => {
     const { manager, registry } = setup();
     const project = await gitProject(base);
     registry.addProject(project);
@@ -12502,7 +12512,7 @@ describe("swarm graduation session-manager hardening (M6.1)", { timeout: 30_000 
   });
 });
 
-describe("MCP preferences overlay worktree link ordering (issue #1567)", () => {
+describe("MCP preferences overlay worktree link ordering (issue #1567)", { timeout: 30_000 }, () => {
   it("links .omp into a fresh worktree before writing omp-ui-mcp-preferences.yml in spawnRpc so project disabledExtensions are preserved", async () => {
     const { manager, registry } = setup();
     const project = await gitProject(base);
