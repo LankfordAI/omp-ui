@@ -191,7 +191,7 @@ export class LocalProjectRequests {
     if (checked.kind === "refused") return refused(checked.reason);
     if (checked.kind === "registered") return this.#accepted(checked.path);
     const real = checked.real;
-    const origin = await this.#gitLine(["remote", "get-url", "origin"], real);
+    const origin = fs.existsSync(path.join(real, ".git")) ? await this.#gitLine(["remote", "get-url", "origin"], real) : null;
     const prompt: ProjectRequestPrompt = {
       promptId: randomUUID(),
       verb: "register",
@@ -364,7 +364,8 @@ export class LocalProjectRequests {
   }
 
   async #accepted(dir: string): Promise<FleetProjectManageOutcome> {
-    return { status: "accepted", path: dir, headCommit: await this.#gitLine(["rev-parse", "HEAD"], dir) };
+    const headCommit = fs.existsSync(path.join(dir, ".git")) ? await this.#gitLine(["rev-parse", "HEAD"], dir) : null;
+    return { status: "accepted", path: dir, headCommit };
   }
 
   /** One trimmed line of git output, or null on failure or empty output. */
@@ -383,12 +384,18 @@ export class LocalProjectRequests {
     if (!path.isAbsolute(rawPath)) return { kind: "refused", reason: "register needs an absolute path" };
     const real = realpathOrNull(rawPath);
     if (real === null) return { kind: "refused", reason: `${rawPath} does not exist on this computer` };
+    let isDir: boolean;
+    try {
+      isDir = fs.statSync(real).isDirectory();
+    } catch {
+      isDir = false;
+    }
+    if (!isDir) return { kind: "refused", reason: `${rawPath} is not a directory on this computer` };
     for (const project of this.deps.projects()) {
       if (realpathOrNull(project.path) === real) return { kind: "registered", path: project.path };
     }
     const blocked = this.#blockedLocation(real);
     if (blocked !== null) return { kind: "refused", reason: blocked };
-    if (!fs.existsSync(path.join(real, ".git"))) return { kind: "refused", reason: `${real} is not a git checkout (no .git)` };
     return { kind: "new", real };
   }
 

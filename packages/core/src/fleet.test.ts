@@ -1267,6 +1267,120 @@ describe("dispatch tool defaults to this computer (#943)", () => {
   });
 });
 
+describe("non-git projects in fleet dispatch and machines listing (#1581)", () => {
+  const project = (p: string, patch: Partial<FleetHostProject> = {}): FleetHostProject => ({
+    path: p,
+    name: "plain",
+    repositoryKey: null,
+    headCommit: null,
+    providerReady: true,
+    advisor: false,
+    advisorModel: null,
+    ...patch,
+  });
+  const localMachine = (projects: FleetHostProject[], patch: Partial<FleetMachine> = {}): FleetMachine => ({
+    key: LOCAL_MACHINE_KEY,
+    nickname: null,
+    status: "ready",
+    error: null,
+    preference: "normal",
+    receivedAt: NOW,
+    grantRung: null,
+    grantCeiling: null,
+    memberExecEnabled: null,
+    report: report({ projects }),
+    address: null,
+    sshReachable: null,
+    maintenance: null,
+    ...patch,
+  });
+  const dispatchArgs = (patch: Partial<FleetToolDispatchArgs> = {}): FleetToolDispatchArgs => ({
+    prompt: "inspect notes",
+    title: null,
+    project: "/work/plain",
+    machines: null,
+    count: null,
+    workspace: null,
+    planMode: false,
+    model: null,
+    thinkingLevel: null,
+    ...patch,
+  });
+
+  it("parseFleetToolArguments preserves omitted workspace as null and explicit values verbatim", () => {
+    const omitted = parseFleetToolArguments("omp-ui_fleet_dispatch", { prompt: "p", project: "/work/plain" });
+    expect(omitted).toMatchObject({ ok: true, tool: "dispatch", args: { workspace: null } });
+    const explicitWt = parseFleetToolArguments("omp-ui_fleet_dispatch", { prompt: "p", project: "/work/plain", workspace: "worktree" });
+    expect(explicitWt).toMatchObject({ ok: true, tool: "dispatch", args: { workspace: "worktree" } });
+    const explicitCo = parseFleetToolArguments("omp-ui_fleet_dispatch", { prompt: "p", project: "/work/plain", workspace: "checkout" });
+    expect(explicitCo).toMatchObject({ ok: true, tool: "dispatch", args: { workspace: "checkout" } });
+  });
+
+  it("auto-falls back omitted workspace to checkout for a single-copy non-git project", () => {
+    const local = localMachine([project("/work/plain", { isGitRepo: false })]);
+    const localDefault = fleetToolDispatchRequest(dispatchArgs(), [local]);
+    expect(localDefault).toMatchObject({ ok: true, request: { workspace: "checkout" } });
+
+    const explicitLocal = fleetToolDispatchRequest(dispatchArgs({ machines: ["this computer"] }), [local]);
+    expect(explicitLocal).toMatchObject({ ok: true, request: { workspace: "checkout" } });
+
+    const autoSingle = fleetToolDispatchRequest(dispatchArgs(), [localMachine([project("/work/plain", { isGitRepo: false })], { preference: "manual" })]);
+    expect(autoSingle).toMatchObject({
+      ok: true,
+      request: { workspace: "checkout", targets: { kind: "auto", count: 1 } },
+    });
+  });
+
+  it("keeps omitted workspace as worktree when isGitRepo is true or omitted, and honors explicit worktree", () => {
+    const gitLocal = localMachine([project("/work/git", { isGitRepo: true })]);
+    expect(fleetToolDispatchRequest(dispatchArgs({ project: "/work/git" }), [gitLocal])).toMatchObject({
+      ok: true,
+      request: { workspace: "worktree" },
+    });
+
+    const olderPeer = localMachine([project("/work/legacy")]);
+    expect(fleetToolDispatchRequest(dispatchArgs({ project: "/work/legacy" }), [olderPeer])).toMatchObject({
+      ok: true,
+      request: { workspace: "worktree" },
+    });
+
+    const nonGit = localMachine([project("/work/plain", { isGitRepo: false })]);
+    expect(fleetToolDispatchRequest(dispatchArgs({ workspace: "worktree" }), [nonGit])).toMatchObject({
+      ok: true,
+      request: { workspace: "worktree" },
+    });
+  });
+
+  it("refuses multi-copy dispatches on a non-git project when workspace is omitted", () => {
+    const nonGit = localMachine([project("/work/plain", { isGitRepo: false })]);
+    expect(fleetToolDispatchRequest(dispatchArgs({ count: 2 }), [nonGit])).toEqual({
+      ok: false,
+      reason: '"/work/plain" is not a git repository, so it cannot run multiple copies in parallel worktrees',
+    });
+    expect(
+      fleetToolDispatchRequest(dispatchArgs({ machines: ["this computer", "this computer"] }), [nonGit]),
+    ).toEqual({
+      ok: false,
+      reason: '"/work/plain" is not a git repository, so it cannot run multiple copies in parallel worktrees',
+    });
+  });
+
+  it("formatFleetMachines prints (not a git repo) only when repositoryKey is null and isGitRepo is false", () => {
+    const text = formatFleetMachines([
+      localMachine([
+        project("/work/plain", { isGitRepo: false }),
+        project("/work/git-local", { isGitRepo: true }),
+        project("/work/legacy"),
+        project("/work/repo", { repositoryKey: "github.com/acme/repo", isGitRepo: true }),
+      ]),
+    ]);
+    expect(text).toContain("  - /work/plain (not a git repo)");
+    expect(text).toContain("  - /work/git-local (no repository key)");
+    expect(text).toContain("  - /work/legacy (no repository key)");
+    expect(text).toContain("  - /work/repo (github.com/acme/repo)");
+  });
+});
+
 describe("dispatch model choice (#956)", () => {
   const LUNA = "openrouter/openai/gpt-5.6-luna";
   const FLASH = "zai/glm-flash";

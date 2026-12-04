@@ -23,7 +23,7 @@ export {
   type GitRunner,
   type ParsedBranchStatus,
 } from "./branches";
-export { git } from "./git";
+export { git, probeGitWorkTree, type GitWorkTreeProbe } from "./git";
 export { parseRemoteWebUrl, pullRequestUrl, resolveBranchPushRemote } from "./pr-url";
 export {
   allPullRequestsMerged,

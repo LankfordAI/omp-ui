@@ -66,3 +66,35 @@ export async function git(
     throw error;
   }
 }
+
+const GIT_OID_RE = /^[0-9a-f]{40,64}$/i;
+
+export interface GitWorkTreeProbe {
+  isGitRepo: boolean;
+  headCommit: string | null;
+}
+
+/**
+ * Probes whether `cwd` sits inside a git work tree and its `HEAD` OID in one
+ * `git` invocation. Rejects on spawn/timeout/unexpected failures so callers
+ * can distinguish a non-git folder from a failed probe.
+ */
+export async function probeGitWorkTree(
+  cwd: string,
+  timeoutMs = 5_000,
+): Promise<GitWorkTreeProbe> {
+  const stdout = await git(cwd, ["rev-parse", "--is-inside-work-tree", "HEAD"], {
+    timeoutMs,
+    allowExit: [128],
+  });
+  const lines = stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  if (lines[0] !== "true") return { isGitRepo: false, headCommit: null };
+  const head = lines[1];
+  return {
+    isGitRepo: true,
+    headCommit: head !== undefined && GIT_OID_RE.test(head) ? head : null,
+  };
+}

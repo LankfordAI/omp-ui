@@ -322,6 +322,8 @@ export interface FleetHostProject {
   repositoryKey: string | null;
   /** `git rev-parse HEAD` of the project checkout; null when unknown. */
   headCommit: string | null;
+  /** True when git reports this project sits inside a git work tree; false when it is not a git repo; undefined when an older peer omitted it or the probe failed. */
+  isGitRepo?: boolean;
   /** The spawn provider gate for this path. */
   providerReady: boolean;
   /** Owner-resolved spawn advisor default. */
@@ -1891,7 +1893,8 @@ export interface FleetToolDispatchArgs {
   project: string;
   machines: string[] | null;
   count: number | null;
-  workspace: "worktree" | "checkout";
+  /** null = caller omitted workspace: "worktree" for git projects, auto-fallback to "checkout" for single-copy non-git projects. */
+  workspace: "worktree" | "checkout" | null;
   /** True starts each dispatched session in read-only Plan mode (#942). */
   planMode: boolean;
   /** #956; null = the owner decides. */
@@ -2150,7 +2153,7 @@ export function parseFleetToolArguments(name: string, raw: unknown): FleetToolAr
       project: a.project.trim(),
       machines,
       count,
-      workspace: a.workspace === "checkout" ? "checkout" : "worktree",
+      workspace: a.workspace === undefined ? null : (a.workspace as "worktree" | "checkout"),
       planMode: a.planMode === true,
       model,
       thinkingLevel,
@@ -2194,6 +2197,7 @@ export function fleetToolDispatchRequest(
   const ready = machines.filter((m) => m.status === "ready" && m.report !== null);
   const local = ready.find((m) => m.key === LOCAL_MACHINE_KEY);
   let reference: FleetTargetPick;
+  let referenceProject: FleetHostProject;
   let repositoryKey: string | null;
   // This computer's checkout of the project, for the #943 default.
   let localProject: FleetHostProject | undefined;
@@ -2202,6 +2206,7 @@ export function fleetToolDispatchRequest(
     const project = local?.report?.projects.find((p) => p.path === args.project);
     if (project === undefined) return refuse(`"${args.project}" is not a project registered on this computer`);
     reference = { machineKey: LOCAL_MACHINE_KEY, projectCwd: project.path };
+    referenceProject = project;
     repositoryKey = project.repositoryKey;
     localProject = project;
   } else {
@@ -2212,27 +2217,40 @@ export function fleetToolDispatchRequest(
       return refuse(`no ready fleet machine has a project with repository key "${args.project}"`);
     }
     reference = { machineKey: holder.key, projectCwd: project.path };
+    referenceProject = project;
     localProject = local?.report?.projects.find((p) => p.repositoryKey === repositoryKey && p.providerReady);
   }
-  const base = {
+  const common = {
     prompt: args.prompt,
     title: args.title,
-    workspace: args.workspace,
     planMode: args.planMode,
     ...(args.model === null ? {} : { model: args.model }),
     ...(args.thinkingLevel === null ? {} : { thinkingLevel: args.thinkingLevel }),
   } as const;
+  const nonGitMultiCopyRefusal = `"${args.project}" is not a git repository, so it cannot run multiple copies in parallel worktrees`;
   if (args.machines === null) {
     const count = args.count ?? 1;
     if (count === 1 && local !== undefined && local.preference !== "manual" && localProject?.providerReady === true) {
+      const workspace: "worktree" | "checkout" =
+        args.workspace ?? (localProject.isGitRepo === false ? "checkout" : "worktree");
       return {
         ok: true,
-        request: { ...base, targets: { kind: "explicit", picks: [{ machineKey: LOCAL_MACHINE_KEY, projectCwd: localProject.path }] } },
+        request: {
+          ...common,
+          workspace,
+          targets: { kind: "explicit", picks: [{ machineKey: LOCAL_MACHINE_KEY, projectCwd: localProject.path }] },
+        },
       };
     }
-    return { ok: true, request: { ...base, targets: { kind: "auto", reference, count } } };
+    if (args.workspace === null && count > 1 && referenceProject.isGitRepo === false) {
+      return refuse(nonGitMultiCopyRefusal);
+    }
+    const workspace: "worktree" | "checkout" =
+      args.workspace ?? (count === 1 && referenceProject.isGitRepo === false ? "checkout" : "worktree");
+    return { ok: true, request: { ...common, workspace, targets: { kind: "auto", reference, count } } };
   }
   const picks: FleetTargetPick[] = [];
+  const pickedProjects: FleetHostProject[] = [];
   for (const name of args.machines) {
     const wanted = name.toLowerCase();
     const machine =
@@ -2245,6 +2263,7 @@ export function fleetToolDispatchRequest(
     }
     if (byPath && machine.key === LOCAL_MACHINE_KEY) {
       picks.push({ machineKey: machine.key, projectCwd: reference.projectCwd });
+      pickedProjects.push(referenceProject);
       continue;
     }
     if (repositoryKey === null) {
@@ -2253,8 +2272,27 @@ export function fleetToolDispatchRequest(
     const project = machine.report.projects.find((p) => p.repositoryKey === repositoryKey);
     if (project === undefined) return refuse(`${fleetMachineName(machine)} has no project for ${repositoryKey}`);
     picks.push({ machineKey: machine.key, projectCwd: project.path });
+    pickedProjects.push(project);
   }
-  return { ok: true, request: { ...base, targets: { kind: "explicit", picks } } };
+  const seen = new Set<string>();
+  let hasDuplicatePick = false;
+  for (const p of picks) {
+    const key = `${p.machineKey}\0${p.projectCwd}`;
+    if (seen.has(key)) {
+      hasDuplicatePick = true;
+      break;
+    }
+    seen.add(key);
+  }
+  if (args.workspace === null && hasDuplicatePick && pickedProjects.some((p) => p.isGitRepo === false)) {
+    return refuse(nonGitMultiCopyRefusal);
+  }
+  const workspace: "worktree" | "checkout" =
+    args.workspace ??
+    (!hasDuplicatePick && pickedProjects.length > 0 && pickedProjects.every((p) => p.isGitRepo === false)
+      ? "checkout"
+      : "worktree");
+  return { ok: true, request: { ...common, workspace, targets: { kind: "explicit", picks } } };
 }
 
 /**
@@ -2405,7 +2443,13 @@ export function formatFleetMachines(machines: readonly FleetMachine[]): string {
     }
     for (const p of report.projects) {
       if (!p.providerReady) continue;
-      lines.push(`  - ${p.path} (${p.repositoryKey ?? "no repository key"})`);
+      const tag =
+        p.repositoryKey !== null
+          ? p.repositoryKey
+          : p.isGitRepo === false
+            ? "not a git repo"
+            : "no repository key";
+      lines.push(`  - ${p.path} (${tag})`);
     }
   }
   return lines.join("\n");

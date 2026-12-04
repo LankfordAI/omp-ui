@@ -378,8 +378,9 @@ export class McpEndpointService implements McpIntake {
     if (outcome === undefined) return { text: "omp-ui reported no outcome", outcome: "error", target, message: "no dispatch outcome" };
     const machine = fleetMachineName(machines.find((m) => m.key === outcome.machineKey) ?? { nickname: outcome.machineKey });
     if (outcome.status === "started") {
+      const autoCheckout = args.workspace === null && translated.request.workspace === "checkout";
       return {
-        text: `Started session ${outcome.tabId} on ${machine} in ${outcome.projectCwd}${args.planMode ? " (Plan mode)" : " (Build mode)"}${fleetChoiceText(outcome.choice)}. Poll session_status with session "${outcome.tabId}".`,
+        text: `Started session ${outcome.tabId} on ${machine} in ${outcome.projectCwd}${args.planMode ? " (Plan mode)" : " (Build mode)"}${autoCheckout ? " (project directory, not a git repo)" : ""}${fleetChoiceText(outcome.choice)}. Poll session_status with session "${outcome.tabId}".`,
         outcome: "ok",
         target,
         message: `tab ${outcome.tabId} on ${outcome.machineKey}`,

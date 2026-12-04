@@ -1249,6 +1249,48 @@ describe("HostBridge fleet tools (issue #899)", () => {
     expect(dispatched[0]!.req.thinkingLevel).toBe("low");
   });
 
+  it("auto-falls back omitted workspace to checkout on a non-git project and notes it in the reply (#1581)", async () => {
+    const PLAIN = "/work/plain";
+    const dispatched: Array<{ tabId: string; req: FleetDispatchRequest }> = [];
+    const localWithPlain: FleetMachine = {
+      ...MACHINES[0]!,
+      report: {
+        ...MACHINES[0]!.report!,
+        projects: [
+          ...MACHINES[0]!.report!.projects,
+          {
+            path: PLAIN,
+            name: "plain",
+            repositoryKey: null,
+            headCommit: null,
+            isGitRepo: false,
+            providerReady: true,
+            advisor: false,
+            advisorModel: null,
+          },
+        ],
+      },
+    };
+    const { bridge, sent } = fleetBridge({
+      machines: async () => [localWithPlain, MACHINES[1]!],
+      dispatch: async (tabId, req) => {
+        dispatched.push({ tabId, req });
+        return {
+          batchId: null,
+          outcomes: [{ dispatchId: "d-plain", machineKey: LOCAL_MACHINE_KEY, projectCwd: PLAIN, status: "started", tabId: "plain-tab", choice: null }],
+        };
+      },
+    });
+    const send = (frame: RpcFrame): void => void sent.push(frame);
+    bridge.route("t1", toolCallFrame("d-plain", FLEET_TOOLS[1], { prompt: "summarize docs", project: PLAIN }), send);
+    await settled();
+
+    expect(sent[0]).not.toHaveProperty("isError");
+    expect(dispatched).toHaveLength(1);
+    expect(dispatched[0]!.req.workspace).toBe("checkout");
+    expect(resultText(sent[0]!)).toContain("tab plain-tab; project directory (not a git repo)");
+  });
+
   it("answers strict refusals and a missing fleet as error results without dispatching", async () => {
     const dispatch = vi.fn(async (): Promise<FleetDispatchResult> => ({ batchId: null, outcomes: [] }));
     const { bridge, sent } = fleetBridge({ dispatch });

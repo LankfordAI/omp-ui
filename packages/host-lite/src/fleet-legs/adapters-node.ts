@@ -34,6 +34,7 @@ import {
   detectHostOs,
   detectPackageManagers,
   formatModelRole,
+  probeGitWorkTree,
   readInstalledOmpVersion,
   readOmpAdvisorDefaults,
   resolveRepositoryKey,
@@ -297,6 +298,13 @@ export function createProjectLegs(deps: ProjectAdapterDeps): FleetProjectLegs {
       } catch {
         return { status: "refused", reason: `${rawPath} does not exist on this machine` };
       }
+      let isDir: boolean;
+      try {
+        isDir = fs.statSync(real).isDirectory();
+      } catch {
+        isDir = false;
+      }
+      if (!isDir) return { status: "refused", reason: `${real} is not a directory on this machine` };
       const underRoot = roots.some((root) => {
         let realRoot: string;
         try {
@@ -307,13 +315,13 @@ export function createProjectLegs(deps: ProjectAdapterDeps): FleetProjectLegs {
         return real === realRoot || real.startsWith(realRoot + path.sep);
       });
       if (!underRoot) return { status: "refused", reason: `${real} is not under a declared project root` };
-      if (!fs.existsSync(path.join(real, ".git"))) return { status: "refused", reason: `${real} is not a git checkout (no .git)` };
       try {
         await deps.addProject(real);
       } catch (err) {
         return { status: "refused", reason: `registration failed: ${errMessage(err)}` };
       }
-      return { status: "accepted", path: real, headCommit: await headCommit(real) };
+      const head = fs.existsSync(path.join(real, ".git")) ? await headCommit(real) : null;
+      return { status: "accepted", path: real, headCommit: head };
     },
 
     async writeFiles(req, roots, isRegisteredPath): Promise<FleetProjectFilesOutcome> {
@@ -403,16 +411,17 @@ export function createHostReportLegs(deps: HostProbeDeps): FleetHostReportLegs {
       const registry = deps.registry;
       return Promise.all(
         registry.projects.map(async (project) => {
-          const [repositoryKey, headCommit] = await Promise.all([
+          const [repositoryKey, gitState] = await Promise.all([
             resolveRepositoryKey(project.path).catch(() => null),
-            gitHead(project.path),
+            probeGitWorkTree(project.path, 5_000).catch((): { isGitRepo?: boolean; headCommit: string | null } => ({ headCommit: null })),
           ]);
           const pinnedModel = project.defaultAdvisorModel ?? project.lastAdvisorModel;
           return {
             path: project.path,
             name: project.name,
             repositoryKey,
-            headCommit,
+            headCommit: gitState.headCommit,
+            ...(gitState.isGitRepo === undefined ? {} : { isGitRepo: gitState.isGitRepo }),
             providerReady: deps.providerReady(project.path),
             advisor: project.lastAdvisor ?? registry.getSetting("defaultAdvisor"),
             advisorModel: pinnedModel ?? readAdvisorModel(project.path),
@@ -470,18 +479,6 @@ export function createContainerUpdateLegs(deps: ContainerUpdateLegsDeps): FleetU
       return "no maintenance job with that id (containerized members update by redeploying the image)";
     },
   };
-}
-
-async function gitHead(dir: string): Promise<string | null> {
-  const { promise, resolve, reject } = Promise.withResolvers<{ stdout: Buffer }>();
-  execFileCb("git", ["rev-parse", "HEAD"], { cwd: dir, timeout: 5_000, maxBuffer: 1_048_576 }, (err, stdout) => {
-    if (err !== null) reject(err);
-    else resolve({ stdout: Buffer.from(stdout) });
-  });
-  return promise.then(
-    ({ stdout }: { stdout: Buffer }) => stdout.toString("utf8").trim() || null,
-    () => null,
-  );
 }
 
 function readAdvisorModel(projectCwd: string): string | null {

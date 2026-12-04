@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { git } from "./git";
+import { git, probeGitWorkTree } from "./git";
 
 const cleanups: string[] = [];
 afterEach(() => {
@@ -54,5 +54,47 @@ describe("git", () => {
     await expect(
       git(os.tmpdir(), ["fixture-hang"], { timeoutMs: 20, env: fixture.env }),
     ).rejects.toThrow("git fixture-hang timed out after 20 ms");
+  });
+});
+
+describe("probeGitWorkTree (#1581)", () => {
+  function makeTempDir(prefix: string): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+    cleanups.push(dir);
+    return dir;
+  }
+
+  it("returns isGitRepo: true and the HEAD OID for a committed git repo", async () => {
+    const dir = makeTempDir("git-probe-committed-");
+    await git(dir, ["init"]);
+    await git(dir, ["config", "user.email", "test@example.com"]);
+    await git(dir, ["config", "user.name", "Test"]);
+    fs.writeFileSync(path.join(dir, "a.txt"), "hello\n");
+    await git(dir, ["add", "a.txt"]);
+    await git(dir, ["commit", "-m", "init"]);
+
+    const probed = await probeGitWorkTree(dir);
+    expect(probed.isGitRepo).toBe(true);
+    expect(probed.headCommit).toMatch(/^[0-9a-f]{40,64}$/i);
+  });
+
+  it("returns isGitRepo: true and headCommit: null for an unborn git repo", async () => {
+    const dir = makeTempDir("git-probe-unborn-");
+    await git(dir, ["init"]);
+
+    expect(await probeGitWorkTree(dir)).toEqual({ isGitRepo: true, headCommit: null });
+  });
+
+  it("returns isGitRepo: false and headCommit: null for a bare git repo", async () => {
+    const dir = makeTempDir("git-probe-bare-");
+    await git(dir, ["init", "--bare"]);
+
+    expect(await probeGitWorkTree(dir)).toEqual({ isGitRepo: false, headCommit: null });
+  });
+
+  it("returns isGitRepo: false and headCommit: null for a plain non-git directory", async () => {
+    const dir = makeTempDir("git-probe-plain-");
+
+    expect(await probeGitWorkTree(dir)).toEqual({ isGitRepo: false, headCommit: null });
   });
 });

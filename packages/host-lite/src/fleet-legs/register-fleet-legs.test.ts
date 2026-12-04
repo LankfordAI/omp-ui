@@ -6,9 +6,13 @@
  * Calls ride the real `dispatchRequest` boundary — shared-codec decode, then
  * handler — exactly as the remote-access transport delivers them.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CH, dispatchNotify, dispatchRequest, type ChannelTable, type FleetAuditEntry, type FleetGrantRecord, type FleetRequester } from "@omp-ui/core";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CH, dispatchNotify, dispatchRequest, git, type ChannelTable, type FleetAuditEntry, type FleetGrantRecord, type FleetRequester, type ProjectRecord } from "@omp-ui/core";
 import { credentialDigest, withRemoteCredentialDigest } from "@omp-ui/server";
+import { createHostReportLegs, createProjectLegs } from "./adapters-node";
 import { registerFleetLegs } from "./register-fleet-legs";
 import type {
   FleetExecLegs,
@@ -634,5 +638,73 @@ describe("containerized immutable-image Fleet upkeep (#1372)", () => {
       status: "refused",
       reason: "no maintenance job with that id (containerized members update by redeploying the image)",
     });
+  });
+});
+
+describe("host-lite node adapters for non-git projects (#1581)", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("createProjectLegs().register accepts a plain directory under a declared root and refuses a regular file", async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-lite-proj-")));
+    dirs.push(root);
+    const plain = path.join(root, "plain");
+    const file = path.join(root, "file.txt");
+    fs.mkdirSync(plain);
+    fs.writeFileSync(file, "not a dir\n");
+
+    const added: string[] = [];
+    const legs = createProjectLegs({
+      addProject: async (dir) => {
+        added.push(dir);
+      },
+    });
+
+    expect(await legs.register(file, [root])).toEqual({
+      status: "refused",
+      reason: `${file} is not a directory on this machine`,
+    });
+    expect(await legs.register(plain, [root])).toEqual({
+      status: "accepted",
+      path: plain,
+      headCommit: null,
+    });
+    expect(added).toEqual([plain]);
+  });
+
+  it("createHostReportLegs().projects() reports isGitRepo accurately for git and plain directories", async () => {
+    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-lite-report-")));
+    dirs.push(base);
+    const plain = path.join(base, "plain");
+    const repo = path.join(base, "repo");
+    fs.mkdirSync(plain);
+    fs.mkdirSync(repo);
+    await git(repo, ["init"]);
+    await git(repo, ["config", "user.email", "test@example.com"]);
+    await git(repo, ["config", "user.name", "Test"]);
+    fs.writeFileSync(path.join(repo, "a.txt"), "hi\n");
+    await git(repo, ["add", "a.txt"]);
+    await git(repo, ["commit", "-m", "init"]);
+
+    const legs = createHostReportLegs({
+      registry: {
+        projects: [
+          { path: plain, name: "plain" } as ProjectRecord,
+          { path: repo, name: "repo" } as ProjectRecord,
+        ],
+        getSetting: () => false,
+      },
+      activity: () => ({ liveSessions: 0, runningTurns: 0 }),
+      providerReady: () => true,
+    });
+
+    const projects = await legs.projects();
+    const plainRow = projects.find((p) => p.path === plain);
+    const repoRow = projects.find((p) => p.path === repo);
+    expect(plainRow).toMatchObject({ path: plain, isGitRepo: false, headCommit: null });
+    expect(repoRow).toMatchObject({ path: repo, isGitRepo: true });
+    expect(repoRow?.headCommit).toMatch(/^[0-9a-f]{40,64}$/i);
   });
 });
