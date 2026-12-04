@@ -10,6 +10,7 @@ import { buildSessionCitationIndex } from "../lib/citations";
 import { collectSessionFiles } from "../lib/file-links";
 import { TabMachineContext } from "./MarkdownMachineContext";
 import { RoutineFocusContext } from "./MarkdownRoutineContext";
+import { TabPaintingContext } from "./TabPaintingContext";
 import { obsidianReplyLink, type ObsidianNoteTarget } from "@omp-ui/core/vault-shared";
 import { DEFAULT_THEME_ID, resolveTheme } from "../lib/themes";
 
@@ -214,6 +215,61 @@ describe("Markdown mermaid blocks (issue #361)", () => {
     expect(el.querySelector(".md-diagram")).toBeNull();
     expect(el.querySelector("pre")?.textContent).toContain("const x = 1");
     act(() => root.unmount());
+  });
+
+  it("defers mermaid rendering while tab is not painting and keeps SVG across hide/show (issue #1568)", async () => {
+    const src = uniq("flowchart LR; Hidden-->Shown");
+    const md = "```mermaid\n" + src + "\n```";
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+
+    act(() => {
+      root.render(
+        <TabPaintingContext.Provider value={false}>
+          <Markdown text={md} />
+        </TabPaintingContext.Provider>,
+      );
+    });
+    await act(async () => {});
+    expect(callsFor(src)).toBe(0);
+    expect(el.querySelector(".md-diagram")).toBeNull();
+
+    act(() => {
+      root.render(
+        <TabPaintingContext.Provider value={true}>
+          <Markdown text={md} />
+        </TabPaintingContext.Provider>,
+      );
+    });
+    await act(async () => {});
+    expect(callsFor(src)).toBe(1);
+    expect(el.querySelector(".md-diagram svg")).not.toBeNull();
+
+    // Hiding the tab keeps the rendered SVG mounted without flashing back to source.
+    act(() => {
+      root.render(
+        <TabPaintingContext.Provider value={false}>
+          <Markdown text={md} />
+        </TabPaintingContext.Provider>,
+      );
+    });
+    expect(el.querySelector(".md-diagram svg")).not.toBeNull();
+
+    // Showing the tab again keeps the SVG without re-invoking renderMermaid.
+    act(() => {
+      root.render(
+        <TabPaintingContext.Provider value={true}>
+          <Markdown text={md} />
+        </TabPaintingContext.Provider>,
+      );
+    });
+    await act(async () => {});
+    expect(el.querySelector(".md-diagram svg")).not.toBeNull();
+    expect(callsFor(src)).toBe(1);
+
+    act(() => root.unmount());
+    el.remove();
   });
 });
 

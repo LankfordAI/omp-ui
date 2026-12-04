@@ -314,8 +314,21 @@ export const renderMermaid: DiagramRenderer = (id, source, dark = false) => {
     } catch (err) {
       throw syntaxErrorFrom(err);
     }
-    const { svg } = await mermaid.render(id, source);
-    return svg;
+    const host = document.createElement("div");
+    host.setAttribute("aria-hidden", "true");
+    // Out of document flow so mermaid's temporary <svg> never extends body
+    // scrollHeight or triggers a root scrollbar (issue #1568). Keep
+    // visibility:hidden rather than display:none so Chromium still computes
+    // real SVG text metrics (getBBox / getComputedTextLength).
+    host.style.cssText =
+      "position:fixed;top:0;left:-10000px;visibility:hidden;pointer-events:none;";
+    document.body.appendChild(host);
+    try {
+      const { svg } = await mermaid.render(id, source, host);
+      return svg;
+    } finally {
+      host.remove();
+    }
   });
   renderChain = run.then(
     () => undefined,

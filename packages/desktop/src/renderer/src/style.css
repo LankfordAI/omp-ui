@@ -520,6 +520,11 @@
     height: var(--app-viewport-height, 100dvh);
   }
 
+  html,
+  body {
+    overflow: hidden;
+  }
+
   body {
     margin: 0;
     background: var(--color-void);

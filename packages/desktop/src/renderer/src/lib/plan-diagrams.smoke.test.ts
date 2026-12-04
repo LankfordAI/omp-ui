@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { composePlanSource, parsePlanSource } from "./plan-source";
 import { planDiagramTransform, renderMermaid, type PlanCanvas } from "./plan-diagrams";
 
@@ -98,5 +98,70 @@ describe("planDiagramTransform (real mermaid)", () => {
     expect(doc).not.toContain('<pre class="mermaid">');
     expect(doc).toContain("<p>before</p>");
     expect(doc).toContain("<p>after</p>");
+  }, 30_000);
+});
+
+describe("renderMermaid scratch host isolation (issue #1568)", () => {
+  it("passes an out-of-flow fixed host to mermaid.render and removes it after success", async () => {
+    const { default: mermaid } = await import("mermaid");
+    const baseline = document.body.children.length;
+    const observed: Array<{
+      container: Element | undefined;
+      position: string;
+      visibility: string;
+      pointerEvents: string;
+      ariaHidden: string | null;
+      attached: boolean;
+      inFlowBodyChildren: number;
+    }> = [];
+    const realRender = mermaid.render.bind(mermaid);
+    const spy = vi.spyOn(mermaid, "render").mockImplementation(async (id, text, container) => {
+      const el = container as HTMLElement | undefined;
+      const addedChildren = Array.from(document.body.children).slice(baseline);
+      const inFlow = addedChildren.filter(
+        (node) => (node as HTMLElement).style.position !== "fixed",
+      ).length;
+      observed.push({
+        container,
+        position: el?.style.position ?? "",
+        visibility: el?.style.visibility ?? "",
+        pointerEvents: el?.style.pointerEvents ?? "",
+        ariaHidden: el?.getAttribute("aria-hidden") ?? null,
+        attached: el !== undefined && el.parentElement === document.body,
+        inFlowBodyChildren: inFlow,
+      });
+      return realRender(id, text, container);
+    });
+    try {
+      const svg = await renderMermaid("iso-ok", "flowchart LR\n  A --> B", true);
+      expect(svg).toContain("<svg");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(observed).toHaveLength(1);
+    expect(observed[0]).toMatchObject({
+      position: "fixed",
+      visibility: "hidden",
+      pointerEvents: "none",
+      ariaHidden: "true",
+      attached: true,
+      inFlowBodyChildren: 0,
+    });
+    expect(document.body.children.length).toBe(baseline);
+  }, 30_000);
+
+  it("leaves no scratch host attached to document.body when parse or render fails", async () => {
+    const baseline = document.body.children.length;
+    await expect(renderMermaid("iso-parse-fail", "flowchart TD; A --> >B", true)).rejects.toThrow();
+    expect(document.body.children.length).toBe(baseline);
+
+    const { default: mermaid } = await import("mermaid");
+    const spy = vi.spyOn(mermaid, "render").mockRejectedValueOnce(new Error("boom"));
+    try {
+      await expect(renderMermaid("iso-render-fail", "flowchart LR\n  A --> B", true)).rejects.toThrow("boom");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(document.body.children.length).toBe(baseline);
   }, 30_000);
 });
