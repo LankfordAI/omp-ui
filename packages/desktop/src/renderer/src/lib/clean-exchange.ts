@@ -1,4 +1,5 @@
 import { HTML_ARTIFACT_TOOL_NAME } from "@omp-ui/core/html-artifact";
+import { OPENUI_TOOL_NAME } from "@omp-ui/core/openui-contract";
 import { isReplyWrite } from "@omp-ui/core/out-replies";
 import { toolIntentLabel } from "@omp-ui/core/tool-intent-label";
 import type { ExchangeChanges } from "./exchange-changes";
@@ -188,6 +189,7 @@ function isPresentedReplyWrite(item: RenderItem, replyWrites: boolean): boolean 
 
 function isPinnedTool(item: ToolItem, replyWrites: boolean): boolean {
   if (item.name === HTML_ARTIFACT_TOOL_NAME) return true;
+  if (item.name === OPENUI_TOOL_NAME) return item.status === "running" || item.status === "done";
   if (item.artifactCapture !== undefined) return true;
   if (isPresentedReplyWrite(item, replyWrites)) return true;
   if (item.name === "ask") return true;

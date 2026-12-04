@@ -4048,3 +4048,20 @@ describe("TranscriptView citation chips (issue #1554)", () => {
     act(() => root.unmount());
   });
 });
+
+describe("TranscriptView OpenUI routing (issue #1584)", () => {
+  it("routes omp-ui_render_ui tool items to OpenUiCard instead of generic ToolCard", () => {
+    const item: RenderItem = {
+      kind: "tool",
+      id: "t-openui",
+      toolCallId: "call-openui",
+      name: "omp-ui_render_ui",
+      args: { title: "Metrics", ui: 'root = Card([TextContent("Hello")])' },
+      status: "done",
+      resultText: "Rendered",
+    };
+    const { el, root } = render([item]);
+    expect(el.querySelector("[data-openui-card]")).not.toBeNull();
+    act(() => root.unmount());
+  });
+});
