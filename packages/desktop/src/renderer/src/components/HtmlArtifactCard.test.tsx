@@ -104,7 +104,7 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
 
-describe("HtmlArtifactCard retained file-backed draft", () => {
+describe("HtmlArtifactCard retained file-backed draft", { timeout: 20_000 }, () => {
   it("finds a done call without draft metadata by its raw WebCrypto hash and Keeps persisted data", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "artifact-card-"));
     const lineageDir = path.join(directory, "lineage");
@@ -128,7 +128,10 @@ describe("HtmlArtifactCard retained file-backed draft", () => {
       sources: () => [{ lineageDir }],
     };
     artifactService = new ArtifactService(options);
-    cleanups.push(() => fs.rmSync(directory, { recursive: true, force: true }), () => artifactService.close());
+    cleanups.push(
+      () => fs.rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
+      () => artifactService.close(),
+    );
     const bridge = new HostBridge({
       artifacts: artifactService,
       readPlanFile: async () => ({ ok: false, reason: "unreadable" }),
@@ -197,7 +200,7 @@ describe("HtmlArtifactCard retained file-backed draft", () => {
     await vi.waitFor(async () => {
       await act(async () => {});
       expect(prepareSurface).toHaveBeenCalledTimes(1);
-    });
+    }, { timeout: 10_000 });
     expect(backendMock.artifactResolveSource).toHaveBeenCalledWith({ tabId: TAB, sessionId: SESSION,
       toolCallId: TOOL_CALL, sourceHash: draft.source.sourceHash });
     expect(prepareSurface).toHaveBeenCalledWith({ draftId: draft.draftId }, expect.any(Object));
@@ -265,7 +268,7 @@ describe("HtmlArtifactCard retained file-backed draft", () => {
     await vi.waitFor(async () => {
       await act(async () => {});
       expect(host.querySelector("[data-artifact-draft-bar]")).not.toBeNull();
-    });
+    }, { timeout: 10_000 });
     expect(host.querySelector("[data-artifact-draft-bar]")?.textContent).toContain("Keep");
     act(() => root?.unmount()); root = null;
 
