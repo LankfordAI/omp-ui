@@ -58,6 +58,11 @@ export const PROVIDER_KEY_SPECS: readonly ProviderKeySpec[] = [
   { id: "mistral", label: "Mistral", group: "models", env: "MISTRAL_API_KEY" },
   { id: "zai", label: "z.ai (GLM)", group: "models", env: "ZAI_API_KEY" },
   { id: "minimax", label: "MiniMax", group: "models", env: "MINIMAX_API_KEY" },
+  // omp v19.4.3 registers minimax-cn / minimax-code / minimax-code-cn as
+  // separate providers with their own env keys (upstream docs/providers.md).
+  { id: "minimax-cn", label: "MiniMax CN", group: "models", env: "MINIMAX_CN_API_KEY" },
+  { id: "minimax-code", label: "MiniMax Code", group: "models", env: "MINIMAX_CODE_API_KEY" },
+  { id: "minimax-code-cn", label: "MiniMax Code CN", group: "models", env: "MINIMAX_CODE_CN_API_KEY" },
   { id: "kilo", label: "Kilo Gateway", group: "models", env: "KILO_API_KEY" },
   { id: "opencode", label: "OpenCode Zen", group: "models", env: "OPENCODE_API_KEY" },
   { id: "cursor", label: "Cursor", group: "models", env: "CURSOR_ACCESS_TOKEN" },
