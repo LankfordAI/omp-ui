@@ -65,6 +65,7 @@ function bridgeWriters(write: (id: (typeof RPC_BRIDGE_IDS)[number]) => string): 
     composerPredictions: () => write("composerPredictions"),
     fleetWake: () => write("fleetWake"),
     projectScope: () => write("projectScope"),
+    openUiGuidance: () => write("openUiGuidance"),
   };
 }
 
@@ -97,6 +98,7 @@ describe("writeRpcExtensions", () => {
         "/composerPredictions.ts",
         "/fleetWake.ts",
         "/projectScope.ts",
+        "/openUiGuidance.ts",
       ],
       loaded: {
         plan: false,
@@ -119,6 +121,7 @@ describe("writeRpcExtensions", () => {
         composerPredictions: true,
         fleetWake: true,
         projectScope: true,
+        openUiGuidance: true,
       },
     });
     expect(warning).toHaveBeenCalledTimes(2);

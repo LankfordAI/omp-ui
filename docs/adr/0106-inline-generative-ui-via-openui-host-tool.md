@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-03
-- **Issues:** [#1584](https://github.com/LankfordAI/omp-ui/issues/1584) (Phase 1), [#1583](https://github.com/LankfordAI/omp-ui/issues/1583) (Phase 2 boundary)
+- **Issues:** [#1584](https://github.com/LankfordAI/omp-ui/issues/1584) (Phase 1), [#1583](https://github.com/LankfordAI/omp-ui/issues/1583) (Phase 2 boundary), [#1597](https://github.com/LankfordAI/omp-ui/issues/1597) (proactive guidance amendment)
 - **Amends:** ADR-0043 (host tools & `#1127` direct-call admission)
 
 ## Context
@@ -46,3 +46,10 @@ Introduce a Phase 1 inline generative UI host tool, **`omp-ui_render_ui`**, pair
 - Agents gain a fast, safe, theme-matched inline UI surface across all clients with negligible prompt and entry-bundle overhead.
 - Keeping `packages/core/src/openui-spec.generated.json` checked in and verified by `openui:check` guarantees deterministic spec output in `host-lite` and CI without runtime introspection.
 - **Phase 2 boundary ([#1583](https://github.com/LankfordAI/omp-ui/issues/1583)):** Persisting OpenUI cards as managed Artifacts (Keep/revision acceptance, dataset binding, and scheduled refresh) and any host-mediated `Query()`/`Mutation()` execution are explicitly deferred to Phase 2.
+
+## Amendment: Proactive OpenUI Guidance (2026-12-04, #1597)
+
+To keep native sessions from treating `omp-ui_render_ui` as opt-in alongside `omp-ui_render_html`'s explicit-request fence, two complementary layers steer proactive card usage without inflating baseline prompt cost:
+
+1. **Proactive `omp-ui_render_ui` tool description (~245 tokens):** Pairs concrete *prefer* triggers (metrics/KPIs, numeric trends/charts, multi-item comparisons, structured tables, multi-section breakdowns, itineraries, interactive forms, clickable next steps) and *skip* triggers (brief answers, code edits, diffs, terminal diagnostics) plus a no-prose-duplication rule directly in `packages/core/src/host-bridge.ts`, while keeping the on-demand `omp-ui://openui/spec` design intact.
+2. **Hidden-context bridge (`omp-ui:openui-guidance`, ADR-0060):** `packages/core/src/openui-guidance-extension.ts` generates a content-deduped `display: false` bridge (`resendOn: ["session_compact", "session_branch", "session_switch"]`, `dedupe: "content"`) calibrated to **Chat** vs. **Project** posture and deferring explicit plan documents to the session's plan-file instructions. `SessionManager` arms it at protocol readiness only on human-facing interactive native sessions (Chats, human project sessions, user-initiated fleet dispatches, and swarm coordinators), skipping `agent` fleet children, `routine`, `webhook`, `mcp`, and non-coordinator swarm workers so unattended/machine-consumed runs do not emit cards nobody views.

@@ -14,6 +14,9 @@ import {
   projectScopeArmMessage,
   projectScopeGuidance,
   type ProjectScopeRole,
+  openUiGuidance,
+  openUiGuidanceArmMessage,
+  shouldArmOpenUiGuidance,
   type FleetToolAccess,
   readAskContext,
   renderSessionSummary,
@@ -1443,6 +1446,22 @@ export class SessionManager {
     };
   }
 
+  /** Proactive OpenUI guidance (#1597, ADR-0106): armed on human-facing interactive native sessions. */
+  private openUiGuidanceArm(record: OwnedSessionRecord): object | null {
+    const eligible = shouldArmOpenUiGuidance({
+      chat: record.chat,
+      requestedByKind: record.fleet?.requestedBy.kind ?? null,
+      routine: record.routine !== null,
+      swarmMember: record.swarm != null && record.swarm.role !== "coordinator",
+    });
+    if (!eligible) return null;
+    return {
+      type: "prompt",
+      id: `omp-ui-initial-openui-guidance-${randomUUID()}`,
+      message: openUiGuidanceArmMessage(openUiGuidance(record.chat ? "chat" : "project")),
+    };
+  }
+
   /**
    * The text a launching Ask chat arms: the staged artifact, else a fresh
    * render from a still-present source (a branch's new lineage dir has no
@@ -2595,6 +2614,7 @@ export class SessionManager {
       // Same access value as the fleet tool registration below (#1226), read
       // from the record as it is now, so a worktree relaunch names its checkout.
       const scopeArm = bridgeLoaded.projectScope ? this.projectScopeArm(current, entry.fleetToolAccess) : null;
+      const openUiArm = bridgeLoaded.openUiGuidance ? this.openUiGuidanceArm(current) : null;
       const commands = [...initialCommands];
       const tools = this.hostToolController.initial(entry, {
         vault: this.deps.vaultsEnabled !== false && this.deps.registry.getSetting("vaultRegistry").vaults.length > 0,
@@ -2624,7 +2644,8 @@ export class SessionManager {
       });
       commands.splice(registrationIndex + 2, 0, tools);
       // Ahead of set_event_filter, the tool registration, and the fleet prompt.
-      if (scopeArm !== null) commands.splice(registrationIndex, 0, scopeArm);
+      const preRegArms = [scopeArm, openUiArm].filter((arm): arm is object => arm !== null);
+      if (preRegArms.length > 0) commands.splice(registrationIndex, 0, ...preRegArms);
       const held = this.heldPrompts.initialCommand(current, entry.modelHold !== null);
       if (held !== null) commands.push(held);
       commands.push(...this.scheduledPrompts.initialCommands(current, entry.modelHold !== null, planMode && bridgeLoaded.plan));

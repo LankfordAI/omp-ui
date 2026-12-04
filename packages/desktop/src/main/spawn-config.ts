@@ -64,6 +64,7 @@ import {
   writeComposerPredictionsExtension,
   writeFleetWakeExtension,
   writeProjectScopeExtension,
+  writeOpenUiGuidanceExtension,
   writeChatOverlay,
   writeVaultOverlay,
   writeWorktreeOverlay,
@@ -610,6 +611,7 @@ export const RPC_BRIDGE_IDS = [
   "composerPredictions",
   "fleetWake",
   "projectScope",
+  "openUiGuidance",
 ] as const;
 export type RpcBridgeId = (typeof RPC_BRIDGE_IDS)[number];
 export type RpcBridgeWriters = Record<
@@ -638,6 +640,7 @@ const DEFAULT_RPC_BRIDGE_WRITERS: RpcBridgeWriters = {
   composerPredictions: writeComposerPredictionsExtension,
   fleetWake: writeFleetWakeExtension,
   projectScope: writeProjectScopeExtension,
+  openUiGuidance: writeOpenUiGuidanceExtension,
 };
 
 /** The per-spawn bridge gates (#1052); mirrors the registry flags that arm bridges. */
@@ -679,6 +682,7 @@ const RPC_BRIDGES: ReadonlyArray<{
   { id: "composerPredictions", logId: "composer-predictions", warning: "composer-predictions", enabled: () => true },
   { id: "fleetWake", logId: "fleet-wake", warning: "fleet-wake", enabled: () => true },
   { id: "projectScope", logId: "project-scope", warning: "project-scope", enabled: () => true },
+  { id: "openUiGuidance", logId: "openui-guidance", warning: "openui-guidance", enabled: () => true },
 ];
 export interface RpcExtensionWriteResult {
   paths: string[];

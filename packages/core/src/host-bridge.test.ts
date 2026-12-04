@@ -75,6 +75,9 @@ describe("host registration definitions", () => {
     expect(tools[2]!.description).toContain(OPENUI_SPEC_URI);
     expect(tools[2]!.description).toContain("Query()");
     expect(tools[2]!.description).toContain("@ToAssistant");
+    expect(tools[2]!.description).toContain("Use proactively (without waiting to be asked)");
+    expect(tools[2]!.description).toContain("instead of Markdown tables or long prose walls");
+    expect(tools[2]!.description).toContain("do not repeat a card's contents in surrounding prose");
   });
 
   it("publishes object-root host tools without provider-rejected root combinators", () => {

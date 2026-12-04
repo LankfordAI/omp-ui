@@ -586,6 +586,8 @@ function renderUiTool(artifacts: boolean): RpcHostToolDefinition {
     loadMode: "essential",
     description:
       "Stream a rich interactive OpenUI card natively in the transcript — dashboards, charts, tables, tabs, accordions, KPI cards, comparisons, itineraries, forms, and clickable follow-ups — across desktop, web, and Android. " +
+      "Use proactively (without waiting to be asked) whenever a reply centers on metrics or KPIs, numeric trends/charts, multi-item comparisons, structured tables, multi-section breakdowns, itineraries, interactive forms, or clickable next steps — instead of Markdown tables or long prose walls. " +
+      "Keep plain text for brief answers, code edits, diffs, and terminal diagnostics, and do not repeat a card's contents in surrounding prose. " +
       `Read ${OPENUI_SPEC_URI} once before your first call in a session for exact component signatures, positional argument order, and examples. ` +
       "Pass raw OpenUI Lang 1.0 statements starting with root = Card([...]) and no markdown code fences. " +
       "Call directly as its own tool call; calls from eval or subagents get no transcript card. " +
