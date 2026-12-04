@@ -19,6 +19,7 @@ import {
   SETTINGS_DOMAINS,
   SETTINGS_DOMAIN_BY_ID,
   SETTINGS_DOMAIN_GROUPS,
+  CHAT_SCOPE_CWD,
   projectSubTabsForDomain,
   projectVisibleDomains,
   resolveGlobalSettingsRoute,
@@ -71,6 +72,29 @@ function decodeProjectOption(raw: string): { projectCwd: string; instanceId: str
   if (sep < 0) return { projectCwd: rest, instanceId: null };
   return { instanceId: rest.slice(0, sep), projectCwd: rest.slice(sep + 1) };
 }
+
+/**
+ * The synthetic ProjectRecord for the Chat scope (issue #1579): a stable
+ * object so downstream memos don't churn when "Chat" is picked in the project
+ * selector. Only `path` and `name` carry meaning; every other field sits at
+ * its empty default because chats have no project state to show.
+ */
+const CHAT_SCOPE_PROJECT: ProjectRecord = {
+  path: CHAT_SCOPE_CWD,
+  name: "Chat",
+  addedAt: "",
+  lastModel: null,
+  lastThinkingLevel: null,
+  lastAdvisor: null,
+  lastAdvisorModel: null,
+  defaultModel: null,
+  defaultAdvisorModel: null,
+  browserClock: false,
+  councilRoster: null,
+  knowledgeHome: null,
+  repositoryKey: null,
+  icon: null,
+};
 
 function renderDomainBody(domain: SettingsDomainId, ctx: DomainViewContext): ReactNode {
   switch (domain) {
@@ -230,6 +254,12 @@ export function Settings() {
   // Resolve the selected ProjectRecord for Project scope (or pre-seeded remember target).
   const resolvedProject: ProjectRecord | null = useMemo(() => {
     if (target.projectCwd === null) return null;
+    // The Chat scope (issue #1579) is synthetic: a stable stand-in record so
+    // the auto-close effect sees a resolved target and the footer/panels have
+    // a record shape, with no real project state behind it.
+    if (target.projectCwd === CHAT_SCOPE_CWD && target.instanceId === null) {
+      return CHAT_SCOPE_PROJECT;
+    }
     const groups =
       target.instanceId === null
         ? state?.projects
@@ -249,6 +279,12 @@ export function Settings() {
   }, [target.scope, target.openedForProject, resolvedProject, totalProjectCount, closeSettings, setSettingsScope]);
 
   const isRemoteProject = target.scope === "project" && target.instanceId !== null;
+  // The Chat scope (issue #1579): a synthetic Project-scope target whose tool
+  // switches write the registry's chat-only map, never an .omp/config.yml.
+  const isChatScope =
+    target.scope === "project" &&
+    target.instanceId === null &&
+    target.projectCwd === CHAT_SCOPE_CWD;
   const councilEnabled = state?.councilEnabled === true;
   const swarmEnabled = isRemoteProject
     ? findInstance(state, target.instanceId)?.swarmEnabled === true
@@ -260,7 +296,10 @@ export function Settings() {
   const effectiveOmpProjectCwd =
     target.scope === "project"
       ? target.instanceId === null
-        ? target.projectCwd
+        ? // The Chat sentinel is not a path: read the neutral/global snapshot.
+          target.projectCwd === CHAT_SCOPE_CWD
+          ? null
+          : target.projectCwd
         : null
       : focusedTabProjectCwd;
 
@@ -358,8 +397,8 @@ export function Settings() {
 
   // Determine visible domains and sub-tabs for the active scope.
   const projectOpts = useMemo(
-    () => ({ isRemote: isRemoteProject, councilEnabled, swarmEnabled }),
-    [isRemoteProject, councilEnabled, swarmEnabled],
+    () => ({ isRemote: isRemoteProject, councilEnabled, swarmEnabled, isChat: isChatScope }),
+    [isRemoteProject, councilEnabled, swarmEnabled, isChatScope],
   );
 
   const visibleDomains = useMemo(
@@ -598,6 +637,8 @@ export function Settings() {
                     {p.name}
                   </option>
                 ))}
+                {/* The synthetic Chat scope (issue #1579): chats' tool gates, local host only. */}
+                <option value={encodeProjectOption(CHAT_SCOPE_CWD, null)}>Chat</option>
                 {remoteGroups.map((group) => (
                   <optgroup key={group.id} label={group.nickname}>
                     {group.projects.map((p) => (

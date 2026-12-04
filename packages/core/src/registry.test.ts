@@ -99,6 +99,39 @@ describe("artifact library graduation default-on and one-time seed (#1307)", () 
   });
 });
 
+describe("chat tool overrides (issue #1579)", () => {
+  it("defaults empty and loads only boolean entries from hand-edited registries", () => {
+    const file = tmpFile();
+    expect(Registry.load(file).getSetting("chatToolOverrides")).toEqual({});
+    for (const settings of [
+      {},
+      { chatToolOverrides: null },
+      { chatToolOverrides: [] },
+      { chatToolOverrides: "bash" },
+    ]) {
+      fs.writeFileSync(file, JSON.stringify({ schemaVersion: 1, settings, projects: [], sessions: [] }));
+      expect(Registry.load(file).getSetting("chatToolOverrides")).toEqual({});
+    }
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        schemaVersion: 1,
+        settings: { chatToolOverrides: { bash: false, "": true, glob: "yes", todo: true } },
+        projects: [],
+        sessions: [],
+      }),
+    );
+    expect(Registry.load(file).getSetting("chatToolOverrides")).toEqual({ bash: false, todo: true });
+  });
+
+  it("round-trips an explicit map across reload", () => {
+    const file = tmpFile();
+    const registry = Registry.load(file);
+    registry.setSetting("chatToolOverrides", { bash: false });
+    expect(Registry.load(file).getSetting("chatToolOverrides")).toEqual({ bash: false });
+  });
+});
+
 describe("model usage telemetry preference", () => {
   it("defaults sharing on for fresh, unset, and malformed preferences", () => {
     const file = tmpFile();

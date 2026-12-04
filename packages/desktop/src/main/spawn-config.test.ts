@@ -449,6 +449,31 @@ describe("writeSessionOverlays private pin (issue #852)", () => {
     }
   });
 });
+
+describe("writeSessionOverlays chat tool gates (issue #1579)", () => {
+  it("writes the gate keys into the chat overlay for a chat record", () => {
+    const dir = tmp();
+    const file = path.join(dir, "omp-ui-chat.yml");
+    const overlays = writeSessionOverlays(ownedSessionRecord({ chat: true }), dir, undefined, { inheritByDefault: false, roster: [] }, undefined, {
+      bash: false,
+    });
+    expect(overlays).toContain(file);
+    expect(fs.readFileSync(file, "utf8")).toBe(
+      "mnemopi:\n  scoping: global\nbash:\n  enabled: false\n",
+    );
+  });
+
+  it("leaves a non-chat record without the artifact even with overrides set", () => {
+    const dir = tmp();
+    const file = path.join(dir, "omp-ui-chat.yml");
+    const overlays = writeSessionOverlays(ownedSessionRecord(), dir, undefined, { inheritByDefault: false, roster: [] }, undefined, {
+      bash: false,
+    });
+    expect(overlays).not.toContain(file);
+    expect(fs.existsSync(file)).toBe(false);
+  });
+});
+
 describe("writeSessionOverlays worktree pin", () => {
   it("appends the worktree pin exactly once on every launch", () => {
     const dir = tmp();

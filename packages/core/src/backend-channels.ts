@@ -118,6 +118,11 @@ import type { SessionCapabilitiesResult, SetSessionToolEnabledResult, SetSession
 import type { SessionCapabilityOverrides } from "./types";
 import type { CollabAccess, CollabTabSnapshot, CollabTabState } from "./collab";
 import type {
+  ChatToolClearRequest,
+  ChatToolOverrideRequest,
+  ChatToolRows,
+} from "./chat-tools";
+import type {
   BrowserPaneEnsureResult,
   BrowserPaneInputEvent,
   BrowserPaneNavigate,
@@ -2071,6 +2076,34 @@ export const BACKEND_CHANNELS = {
     ...request<[req: ScopedCapabilityMutation], ScopedCapabilitiesResult>(
       [scopedCapabilityMutationCodec],
     ),
+  },
+  /**
+   * The Chat-scope tool gates (issue #1579): the global catalog with the
+   * registry's `chatToolOverrides` map folded into display state, plus the
+   * stored overrides themselves. Chats have no project directory, so their
+   * gates live app-global and ride into spawns via `omp-ui-chat.yml`.
+   */
+  getChatToolOverrides: {
+    channel: "capabilities:chat-tools",
+    ...request<[], ChatToolRows>([]),
+  },
+  /**
+   * Stores one chat tool override (and its gate-key sibling) and answers with
+   * the refreshed rows. Unknown tools reject before any write — the
+   * `setScopedCapability` discipline, kept.
+   */
+  setChatToolOverride: {
+    channel: "capabilities:chat-tools:set",
+    ...request<[req: ChatToolOverrideRequest], ChatToolRows>([
+      objectOf<ChatToolOverrideRequest>({ tool: str(), enabled: bool() }),
+    ]),
+  },
+  /** Deletes one chat tool override (and its sibling) so the row falls back to the global value. */
+  clearChatToolOverride: {
+    channel: "capabilities:chat-tools:clear",
+    ...request<[req: ChatToolClearRequest], ChatToolRows>([
+      objectOf<ChatToolClearRequest>({ tool: str() }),
+    ]),
   },
   /**
    * The advisor roster files (ADR-0039): omp's WATCHDOG.yml discovered and

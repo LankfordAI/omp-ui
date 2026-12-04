@@ -7,6 +7,7 @@ import {
   TOOL_INTERCEPTOR_RULES_KEY,
 } from "@omp-ui/core/omp-settings-keys";
 import { findRecord, sessionCwd, useStore } from "../../store";
+import { CHAT_SCOPE_CWD } from "./catalog";
 import { SkillsScopePanel, ToolsScopePanel } from "../CapabilitiesViewer";
 import { Button, Label, Switch } from "../ui";
 import { ApprovalModeSection } from "./ApprovalModeSection";
@@ -57,6 +58,9 @@ export function SafetyDomain({ ctx }: { ctx: DomainViewContext }) {
       );
     }
     if (ctx.subTab === "tools") {
+      // The Chat scope (issue #1579) reuses the same rows but reads/writes the
+      // registry's chat-only tool map, never this "project's" .omp/config.yml.
+      const chatMode = ctx.project.path === CHAT_SCOPE_CWD;
       return (
         <section
           data-setting-id="project-tools"
@@ -66,10 +70,21 @@ export function SafetyDomain({ ctx }: { ctx: DomainViewContext }) {
           <h3 id="project-settings-tools" className="px-4 pt-4 text-sm font-semibold text-ink">
             Tools
           </h3>
-          <ToolsScopePanel scopeCwd={ctx.project.path} instanceId={ctx.instanceId} />
-          <p className="px-4 pt-2 text-xs text-ink-faint">
-            Tool enable settings for this project's scope; they apply to sessions started afterwards.
-          </p>
+          {chatMode ? (
+            <>
+              <ToolsScopePanel chatMode scopeCwd={null} instanceId={ctx.instanceId} />
+              <p className="px-4 pt-2 text-xs text-ink-faint">
+                Tool enable settings for chats only; they apply to chats started or resumed afterwards.
+              </p>
+            </>
+          ) : (
+            <>
+              <ToolsScopePanel scopeCwd={ctx.project.path} instanceId={ctx.instanceId} />
+              <p className="px-4 pt-2 text-xs text-ink-faint">
+                Tool enable settings for this project&apos;s scope; they apply to sessions started afterwards.
+              </p>
+            </>
+          )}
         </section>
       );
     }

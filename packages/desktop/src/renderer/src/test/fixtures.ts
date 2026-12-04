@@ -75,6 +75,7 @@ export function backendState(patch: Partial<BackendState> = {}): BackendState {
     swarmEnabled: false,
     swarmDefaultSpendCapUsd: null,
     swarmModels: { coordinator: null, worker: null, verifier: null },
+    chatToolOverrides: {},
     swarms: [],
     fleetPlacement: {},
     fleetAgentDispatch: false,

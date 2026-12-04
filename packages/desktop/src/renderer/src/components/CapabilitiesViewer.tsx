@@ -678,17 +678,43 @@ type CatalogLoad =
   | { status: "loaded"; result: ScopedCapabilitiesResult }
   | { status: "error"; message: string };
 
-function useCatalogLoad(scopeCwd: string | null, instanceId: string | null, refreshKey: number | undefined): [
+function useCatalogLoad(
+  scopeCwd: string | null,
+  instanceId: string | null,
+  refreshKey: number | undefined,
+  /**
+   * Chat mode (issue #1579): load through `getChatToolOverrides` instead, the
+   * global catalog with the registry's chat-only map folded in. The returned
+   * fourth slot carries the stored overrides for badge/reset rendering.
+   */
+  chatMode = false,
+): [
   CatalogLoad,
   (next: CatalogLoad) => void,
   () => void,
+  Record<string, boolean>,
+  (next: Record<string, boolean>) => void,
 ] {
   const [load, setLoad] = useState<CatalogLoad>({ status: "loading" });
   const [retryKey, setRetryKey] = useState(0);
+  const [chatOverrides, setChatOverrides] = useState<Record<string, boolean>>({});
   const gen = useRef(0);
   useEffect(() => {
     const g = ++gen.current;
     setLoad({ status: "loading" });
+    if (chatMode) {
+      backendFor(instanceId).getChatToolOverrides().then(
+        (rows) => {
+          if (g !== gen.current) return;
+          setLoad({ status: "loaded", result: rows.result });
+          setChatOverrides(rows.overrides);
+        },
+        (err: unknown) => {
+          if (g === gen.current) setLoad({ status: "error", message: displayMessage(err) });
+        },
+      );
+      return;
+    }
     backendFor(instanceId).getScopedCapabilities(scopeCwd).then(
       (result) => {
         if (g === gen.current) setLoad({ status: "loaded", result });
@@ -697,8 +723,8 @@ function useCatalogLoad(scopeCwd: string | null, instanceId: string | null, refr
         if (g === gen.current) setLoad({ status: "error", message: displayMessage(err) });
       },
     );
-  }, [scopeCwd, instanceId, refreshKey, retryKey]);
-  return [load, setLoad, () => setRetryKey((k) => k + 1)];
+  }, [scopeCwd, instanceId, refreshKey, retryKey, chatMode]);
+  return [load, setLoad, () => setRetryKey((k) => k + 1), chatOverrides, setChatOverrides];
 }
 
 function CatalogError({ load, onRetry }: { load: { status: "error"; message: string }; onRetry: () => void }) {
@@ -973,6 +999,7 @@ export function ToolsScopePanel({
   query,
   refreshKey,
   onCounts,
+  chatMode = false,
 }: {
   scopeCwd: string | null;
   /** The remote instance whose config is read and written (issue #416); null for this host. */
@@ -980,8 +1007,20 @@ export function ToolsScopePanel({
   query?: string;
   refreshKey?: number;
   onCounts?: (visible: number, total: number | null) => void;
+  /**
+   * The Chat scope (issue #1579): rows come from `getChatToolOverrides` —
+   * the global catalog with the registry's chat-only map folded in — and
+   * switches write that map via `setChatToolOverride` /
+   * `clearChatToolOverride`, never omp config. `scopeCwd` is ignored.
+   */
+  chatMode?: boolean;
 }) {
-  const [load, setLoad, retry] = useCatalogLoad(scopeCwd, instanceId, refreshKey);
+  const [load, setLoad, retry, chatOverrides, setChatOverridesState] = useCatalogLoad(
+    scopeCwd,
+    instanceId,
+    refreshKey,
+    chatMode,
+  );
   const [pendingTool, setPendingTool] = useState<string | null>(null);
   const [toggleError, setToggleError] = useState<string | null>(null);
 
@@ -1010,10 +1049,35 @@ export function ToolsScopePanel({
   const toggle = (tool: string, next: boolean): void => {
     setPendingTool(tool);
     setToggleError(null);
-    backendFor(instanceId)
-      .setScopedCapability({ scopeCwd, kind: "tool", tool, enabled: next })
+    const apply = chatMode
+      ? backendFor(instanceId)
+          .setChatToolOverride({ tool, enabled: next })
+          .then((rows) => {
+            setLoad({ status: "loaded", result: rows.result });
+            setChatOverridesState(rows.overrides);
+          })
+      : backendFor(instanceId)
+          .setScopedCapability({ scopeCwd, kind: "tool", tool, enabled: next })
+          .then((result) => setLoad({ status: "loaded", result }));
+    apply
       .then(
-        (result) => setLoad({ status: "loaded", result }),
+        () => undefined,
+        (err: unknown) => setToggleError(displayMessage(err)),
+      )
+      .finally(() => setPendingTool(null));
+  };
+
+  // Chat mode: drop one override so the row falls back to the global value.
+  const resetOverride = (tool: string): void => {
+    setPendingTool(tool);
+    setToggleError(null);
+    backendFor(instanceId)
+      .clearChatToolOverride({ tool })
+      .then(
+        (rows) => {
+          setLoad({ status: "loaded", result: rows.result });
+          setChatOverridesState(rows.overrides);
+        },
         (err: unknown) => setToggleError(displayMessage(err)),
       )
       .finally(() => setPendingTool(null));
@@ -1032,7 +1096,9 @@ export function ToolsScopePanel({
             </p>
           )}
           <p className="px-4 py-1 text-xs leading-relaxed text-ink-faint">
-            Tool enable settings at this scope; they apply to sessions started afterwards. Per-session switches live in the session's capabilities view.
+            {chatMode
+              ? "Tool enable settings for chats only; they apply to chats started or resumed afterwards. Chats read them through their spawn overlay, which outranks the global settings."
+              : "Tool enable settings at this scope; they apply to sessions started afterwards. Per-session switches live in the session's capabilities view."}
           </p>
           {rows !== null && rows.length === 0 && (
             <Empty
@@ -1049,8 +1115,19 @@ export function ToolsScopePanel({
                       <Chip mono>{row.key}</Chip>
                       {row.enabled === null && <Chip>Unknown</Chip>}
                       {layerBadge(row.layer)}
+                      {chatMode && row.tool in chatOverrides && <Chip tone="iris">Chat</Chip>}
                     </div>
                   </div>
+                  {chatMode && row.tool in chatOverrides && (
+                    <Button
+                      size="xs"
+                      title={`Drop the chat override for ${row.tool}; the global value applies again`}
+                      disabled={pendingTool === row.tool}
+                      onClick={() => resetOverride(row.tool)}
+                    >
+                      Reset to global
+                    </Button>
+                  )}
                   <Switch
                     on={row.enabled === true}
                     label={
@@ -1061,9 +1138,11 @@ export function ToolsScopePanel({
                     title={
                       row.enabled === null
                         ? "omp publishes this key without a boolean state — nothing to toggle here"
-                        : scopeCwd === null
-                          ? "Writes the setting to omp's global layer via omp config set"
-                          : "Writes the setting to this project's .omp/config.yml in place"
+                        : chatMode
+                          ? "Writes the chat-only override; chats read it through their spawn overlay"
+                          : scopeCwd === null
+                            ? "Writes the setting to omp's global layer via omp config set"
+                            : "Writes the setting to this project's .omp/config.yml in place"
                     }
                     disabled={pendingTool === row.tool || row.enabled === null}
                     onChange={(next) => toggle(row.tool, next)}
@@ -1073,7 +1152,11 @@ export function ToolsScopePanel({
             </ul>
           )}
           <p className="px-4 pt-2 text-xs text-ink-faint">
-            {scopeCwd === null ? "Changes apply to new sessions in every project." : "Changes apply to new sessions in this project."}
+            {chatMode
+              ? "Changes apply to chats started or resumed afterwards."
+              : scopeCwd === null
+                ? "Changes apply to new sessions in every project."
+                : "Changes apply to new sessions in this project."}
           </p>
         </div>
       )}

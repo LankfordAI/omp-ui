@@ -260,6 +260,7 @@ export function writeSessionOverlays(
   gate: SpawnGate = NO_GATE,
   subagents: SubagentSpawnConfig = { inheritByDefault: false, roster: [] },
   mcpPrefs?: McpSpawnPreferences,
+  chatToolOverrides: Record<string, boolean> = {},
 ): string[] {
   const overlays: string[] = [];
   // The launch cwd omp actually resolves project-scope config in — a
@@ -382,10 +383,11 @@ export function writeSessionOverlays(
     console.warn("[private] could not write the overlay:", err);
   }
   // A Chat shares omp's global memory bank: a scratch cwd per chat would
-  // otherwise mint an empty project bank each time (ADR-0059). Derived from
-  // the record every launch.
+  // otherwise mint an empty project bank each time (ADR-0059). The same
+  // overlay carries the chat-only tool gates (issue #1579). Derived from the
+  // record every launch.
   try {
-    const overlay = writeChatOverlay(absLineageDir, record.chat);
+    const overlay = writeChatOverlay(absLineageDir, record.chat, chatToolOverrides);
     if (overlay !== null) overlays.push(overlay);
   } catch (err) {
     console.warn("[chat] could not write the overlay:", err);
@@ -489,8 +491,16 @@ export async function writeRpcOverlays(
   gate: SpawnGate = NO_GATE,
   subagents: SubagentSpawnConfig = { inheritByDefault: false, roster: [] },
   mcpPrefs?: McpSpawnPreferences,
+  chatToolOverrides: Record<string, boolean> = {},
 ): Promise<string[]> {
-  const overlays = writeSessionOverlays(record, absLineageDir, gate, subagents, mcpPrefs);
+  const overlays = writeSessionOverlays(
+    record,
+    absLineageDir,
+    gate,
+    subagents,
+    mcpPrefs,
+    chatToolOverrides,
+  );
   const projectCwd = record.worktree?.path ?? record.projectCwd;
   // Read concurrently with the compaction probe: omp continues goals only in the
   // modes `goal.continuationModes` lists, and rpc-ui is mode "rpc" (ADR-0046).
