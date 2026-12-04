@@ -23,7 +23,7 @@ import type { ProjectRequestPrompt } from "./project-request";
 import type { FleetGrantRaisePrompt } from "./grant-raise-request";
 import type { HeldSecretSummary, SecretRequestPrompt } from "./secret-request";
 import type { SpendTotals } from "./session-spend";
-import type { ProjectMcpOverrides, ProjectMcpPreference } from "./mcp-preferences";
+import type { ProjectMcpOverrides } from "./mcp-preferences";
 export type { ProjectMcpOverrides, ProjectMcpPreference } from "./mcp-preferences";
 import type {
   ResolvedSwarmRoleModel,

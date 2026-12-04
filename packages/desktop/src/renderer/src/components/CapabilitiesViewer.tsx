@@ -147,6 +147,8 @@ function Row({
   disabledInSettings?: boolean;
 }) {
   const shadowedSource = entry.shadowedBy?.split(":", 1)[0];
+  const disabledByExtensions = entry.state === "disabled" && entry.disabledBy === "disabledExtensions";
+  const disabledExtensionsTitle = "Disabled in config.yml (disabledExtensions).";
   // A config-disabled server cannot be session-enabled (issue #1431): omp has
   // no runtime connect API, so the switch is pinned and the row says why.
   const sessionSwitchDisabled =
@@ -155,7 +157,9 @@ function Row({
   const sessionSwitchTitle = onSessionOverride === undefined
     ? undefined
     : entry.state === "disabled" && sessionOverride !== true
-      ? "Session-enable is not expressible — this server is off in mcp.json; enable it there first"
+      ? disabledByExtensions
+        ? disabledExtensionsTitle
+        : "Session-enable is not expressible — this server is off in mcp.json; enable it there first"
       : sessionOverride === true
         ? `Presents its tools in this session — click to mask them (config unchanged)`
         : sessionOverride === false
@@ -246,7 +250,7 @@ function Row({
               ? `Disable ${entry.name}`
               : `Enable ${entry.name}`
           }
-          title={
+          title={disabledByExtensions ? disabledExtensionsTitle : (
             projectScoped
               ? pinnedGlobally
                 ? "Disabled at the user level — enable it globally from Settings → MCP servers"
@@ -260,8 +264,8 @@ function Row({
               : entry.writable
                 ? inPlaceTitle
                 : "Tool-owned file — toggled via omp's user-level override lists"
-          }
-          disabled={pending || pinnedGlobally}
+          )}
+          disabled={pending || disabledByExtensions || pinnedGlobally}
           onChange={(next) => onToggle(entry, next)}
         />
       )}

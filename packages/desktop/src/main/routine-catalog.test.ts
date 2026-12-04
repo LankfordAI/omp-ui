@@ -5,6 +5,7 @@ import {
   ROUTINE_CATALOG_PROBE_TIMEOUT_MS,
   RoutineCatalogService,
   inferMcpServerFromKey,
+  type RoutineCatalogServiceDeps,
 } from "./routine-catalog";
 
 function capTool(overrides: Partial<CapabilityTool> & { name: string }): CapabilityTool {
@@ -208,7 +209,7 @@ describe("RoutineCatalogService", () => {
 
   it("excludes preference-disabled MCP servers, passes expectedMcpDisabledKey to liveCapabilities, and forwards mcpPrefs to runProbe (issue #1567)", async () => {
     let globalDisabled: string[] = ["gmail"];
-    const liveCapabilities = vi.fn((_cwd: string, _expectedKey?: string) => null);
+    const liveCapabilities = vi.fn<RoutineCatalogServiceDeps["liveCapabilities"]>(() => null);
     const runProbe = vi.fn(async () =>
       capSnapshot([
         capTool({

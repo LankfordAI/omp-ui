@@ -631,6 +631,20 @@ describe("CapabilitiesViewer — MCP tab", () => {
     }
   });
 
+  it("pins the raw MCP switch when disabledExtensions turns the server off", async () => {
+    backendMock.getMcpServers.mockResolvedValue({
+      servers: [{ ...userNativeRow, state: "disabled", disabledBy: "disabledExtensions" }],
+      errors: [],
+    } satisfies McpServersResult);
+    useStore.setState({ capabilitiesViewer: { scopeCwd: null, section: "mcp", instanceId: null }, state: null });
+
+    await renderManager();
+
+    const pinned = switchFor(`Enable ${userNativeRow.name}`);
+    expect(pinned.disabled).toBe(true);
+    expect(pinned.dataset.tip).toBe("Disabled in config.yml (disabledExtensions).");
+  });
+
   it("keeps an allowlist-force-enabled row togglable and warns that the pin clears", async () => {
     const pinnedOn: McpServerEntry = {
       ...toolRow,

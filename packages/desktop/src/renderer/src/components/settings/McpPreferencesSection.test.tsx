@@ -187,20 +187,19 @@ describe("McpPreferencesSection", () => {
     );
   });
 
-  it("renders source-disabled rows without toggles and names mcp.json vs denylist causes", async () => {
+  it.each([
+    ["config", "Disabled in native (/home/user/.omp/mcp.json)."],
+    ["denylist", "Disabled by user denylist in mcp.json."],
+    ["disabledExtensions", "Disabled in config.yml (disabledExtensions)."],
+  ] as const)("renders a source-disabled row without toggles for %s", async (disabledBy, cause) => {
     backendMock.getMcpServers.mockResolvedValue({
-      servers: [
-        makeServer({ name: "off-config", state: "disabled", disabledBy: "config" }),
-        makeServer({ name: "off-deny", state: "disabled", disabledBy: "denylist" }),
-      ],
+      servers: [makeServer({ name: "off-server", state: "disabled", disabledBy })],
       errors: [],
     });
 
     await renderSection({ scope: "global", project: null, instanceId: null });
 
-    expect(document.body.textContent).toContain("Disabled in source");
-    expect(document.body.textContent).toContain("disabledExtensions");
-    expect(document.body.textContent).toContain("/home/user/.omp/mcp.json");
+    expect(Array.from(container.querySelectorAll("*"), (node) => node.textContent)).toContain(cause);
     expect(document.body.querySelectorAll('[role="group"]')).toHaveLength(0);
   });
 

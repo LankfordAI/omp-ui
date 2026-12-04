@@ -14,8 +14,11 @@ type LoadState =
   | { status: "loaded"; result: McpServersResult };
 
 function sourceDisabledCause(entry: McpServerEntry): string {
+  if (entry.disabledBy === "disabledExtensions") {
+    return "Disabled in config.yml (disabledExtensions).";
+  }
   if (entry.disabledBy === "denylist") {
-    return "Disabled by user denylist in config.yml (disabledExtensions).";
+    return "Disabled by user denylist in mcp.json.";
   }
   return `Disabled in ${entry.source} (${entry.sourcePath}).`;
 }

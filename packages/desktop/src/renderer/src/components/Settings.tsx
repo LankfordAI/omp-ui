@@ -105,8 +105,7 @@ function renderContextFooter(
       return (
         <p>
           Project MCP overrides are stored in omp-ui (never editing{" "}
-          <span className="font-mono">.omp/mcp.json</span> or repository files) and apply to new
-          sessions in this project.
+          <span className="font-mono">.omp/mcp.json</span> or repository files) and apply to new sessions in this project.
         </p>
       );
     }

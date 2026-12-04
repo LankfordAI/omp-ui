@@ -314,6 +314,8 @@ const VALID_ARGS = {
   setSecretAgentAccess: [true],
   setHibernateIdleMinutes: [30],
   setMcpServerEnabled: [{ projectCwd: null, name: "github", enabled: true }],
+  setGlobalMcpServerEnabled: ["github", false],
+  setProjectMcpServerOverride: ["/project", "github", "disabled"],
   setOmpAutoUpgrade: [true],
   setOmpUpdateCheckOnLaunch: [true],
   setPlanFormat: ["html"],

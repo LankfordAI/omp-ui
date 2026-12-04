@@ -3162,7 +3162,7 @@ describe("MCP global/project preferences (#1567)", () => {
 
     const reloaded = Registry.load(file);
     expect(reloaded.getSetting("mcpDisabled")).toEqual(["zeta"]);
-    expect(reloaded.getProjects().find((p) => p.path === "/tmp/proj-mcp")?.mcpOverrides).toEqual({
+    expect(reloaded.projects.find((p) => p.path === "/tmp/proj-mcp")?.mcpOverrides).toEqual({
       beta: false,
       zeta: true,
     });
@@ -3171,6 +3171,6 @@ describe("MCP global/project preferences (#1567)", () => {
     expect(reloaded.setProjectMcpServerOverride("/tmp/proj-mcp", "zeta", "default")).toBe(true);
     expect(reloaded.setProjectMcpServerOverride("/tmp/proj-mcp", "beta", "default")).toBe(true);
     expect(reloaded.setProjectMcpServerOverride("/tmp/proj-mcp", "beta", "default")).toBe(false);
-    expect(reloaded.getProjects().find((p) => p.path === "/tmp/proj-mcp")?.mcpOverrides).toBeNull();
+    expect(reloaded.projects.find((p) => p.path === "/tmp/proj-mcp")?.mcpOverrides).toBeNull();
   });
 });
