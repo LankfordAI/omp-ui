@@ -59,7 +59,6 @@ export function buildOpenUiTheme(theme: Theme): BuiltOpenUiTheme {
   const voidBg = t["--color-void"];
   const hover = t["--color-hover"];
   const line = t["--color-line"];
-  const lineSoft = t["--color-line-soft"];
   const lineStrong = t["--color-line-strong"];
   const ink = t["--color-ink"];
   const inkMid = t["--color-ink-mid"];

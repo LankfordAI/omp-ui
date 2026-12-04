@@ -10,16 +10,17 @@ const repoRoot = path.resolve(desktopDir, "../..");
 const libraryEntry = path.resolve(desktopDir, "src/renderer/src/lib/openui-library.tsx");
 const outputPath = path.resolve(repoRoot, "packages/core/src/openui-spec.generated.json");
 
-function canonicalize(value) {
+function canonicalize(value, parentKey) {
   if (Array.isArray(value)) {
-    return value.map(canonicalize);
+    return value.map((item) => canonicalize(item));
   }
   if (value !== null && typeof value === "object") {
     const out = {};
-    for (const key of Object.keys(value).sort()) {
+    const keys = parentKey === "properties" ? Object.keys(value) : Object.keys(value).sort();
+    for (const key of keys) {
       const v = value[key];
       if (v !== undefined) {
-        out[key] = canonicalize(v);
+        out[key] = canonicalize(v, key);
       }
     }
     return out;
@@ -108,6 +109,13 @@ function validateSpec(spec) {
   const defs = spec.schema.$defs ?? spec.schema.definitions ?? spec.schema.properties;
   if (!defs || typeof defs !== "object" || Object.keys(defs).length === 0) {
     throw new Error("Extracted OpenUI schema has no component definitions.");
+  }
+  const colProps = defs.Col?.properties;
+  const colKeys = colProps && typeof colProps === "object" ? Object.keys(colProps) : [];
+  if (colKeys[0] !== "label" || colKeys[1] !== "data") {
+    throw new Error(
+      `Expected Col.properties positional order to start with ["label", "data"], got ${JSON.stringify(colKeys)}.`,
+    );
   }
   if (typeof spec.prompt !== "string" || spec.prompt.trim().length === 0) {
     throw new Error("Extracted OpenUI prompt is empty.");

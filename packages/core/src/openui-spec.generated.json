@@ -23,6 +23,12 @@
         "additionalProperties": false,
         "description": "value is unique id, trigger is section title",
         "properties": {
+          "value": {
+            "type": "string"
+          },
+          "trigger": {
+            "type": "string"
+          },
           "content": {
             "items": {
               "anyOf": [
@@ -134,12 +140,6 @@
               ]
             },
             "type": "array"
-          },
-          "trigger": {
-            "type": "string"
-          },
-          "value": {
-            "type": "string"
           }
         },
         "required": [
@@ -171,11 +171,11 @@
           {
             "additionalProperties": false,
             "properties": {
-              "context": {
-                "type": "string"
-              },
               "type": {
                 "const": "continue_conversation",
+                "type": "string"
+              },
+              "context": {
                 "type": "string"
               }
             },
@@ -187,15 +187,15 @@
           {
             "additionalProperties": false,
             "properties": {
+              "type": {
+                "type": "string"
+              },
               "params": {
                 "additionalProperties": {},
                 "propertyNames": {
                   "type": "string"
                 },
                 "type": "object"
-              },
-              "type": {
-                "type": "string"
               }
             },
             "required": [
@@ -209,9 +209,6 @@
         "additionalProperties": false,
         "description": "Filled area under lines; use for cumulative totals or volume trends over time",
         "properties": {
-          "height": {
-            "type": "number"
-          },
           "labels": {
             "items": {
               "type": "string"
@@ -237,6 +234,9 @@
           },
           "yLabel": {
             "type": "string"
+          },
+          "height": {
+            "type": "number"
           }
         },
         "required": [
@@ -249,9 +249,6 @@
         "additionalProperties": false,
         "description": "Vertical bars; use for comparing values across categories with one or more series",
         "properties": {
-          "height": {
-            "type": "number"
-          },
           "labels": {
             "items": {
               "type": "string"
@@ -276,6 +273,9 @@
           },
           "yLabel": {
             "type": "string"
+          },
+          "height": {
+            "type": "number"
           }
         },
         "required": [
@@ -288,14 +288,15 @@
         "additionalProperties": false,
         "description": "Emphasized (bold) text line with optional subtext. variant 'number' uses tabular number styling; subtextVariant 'metric' colors a leading +/- subtext green/red.",
         "properties": {
-          "size": {
-            "default": "sm",
+          "variant": {
+            "default": "text",
             "enum": [
-              "xs",
-              "sm",
-              "md",
-              "lg"
+              "text",
+              "number"
             ],
+            "type": "string"
+          },
+          "value": {
             "type": "string"
           },
           "subtext": {
@@ -310,14 +311,13 @@
             ],
             "type": "string"
           },
-          "value": {
-            "type": "string"
-          },
-          "variant": {
-            "default": "text",
+          "size": {
+            "default": "sm",
             "enum": [
-              "text",
-              "number"
+              "xs",
+              "sm",
+              "md",
+              "lg"
             ],
             "type": "string"
           }
@@ -334,18 +334,17 @@
         "additionalProperties": false,
         "description": "Clickable button",
         "properties": {
-          "action": {
-            "$ref": "#/$defs/ActionExpression"
-          },
           "label": {
             "type": "string"
           },
-          "size": {
+          "action": {
+            "$ref": "#/$defs/ActionExpression"
+          },
+          "variant": {
             "enum": [
-              "extra-small",
-              "small",
-              "medium",
-              "large"
+              "primary",
+              "secondary",
+              "tertiary"
             ],
             "type": "string"
           },
@@ -356,11 +355,12 @@
             ],
             "type": "string"
           },
-          "variant": {
+          "size": {
             "enum": [
-              "primary",
-              "secondary",
-              "tertiary"
+              "extra-small",
+              "small",
+              "medium",
+              "large"
             ],
             "type": "string"
           }
@@ -397,12 +397,6 @@
         "additionalProperties": false,
         "description": "Callout banner. Optional visible is a reactive $boolean — auto-dismisses after 3s by setting $visible to false.",
         "properties": {
-          "description": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
           "variant": {
             "enum": [
               "info",
@@ -411,6 +405,12 @@
               "success",
               "neutral"
             ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
             "type": "string"
           },
           "visible": {
@@ -553,13 +553,13 @@
             "items": {
               "additionalProperties": false,
               "properties": {
-                "sourceName": {
+                "url": {
                   "type": "string"
                 },
                 "title": {
                   "type": "string"
                 },
-                "url": {
+                "sourceName": {
                   "type": "string"
                 }
               },
@@ -581,10 +581,10 @@
         "additionalProperties": false,
         "description": "Header with optional title and subtitle",
         "properties": {
-          "subtitle": {
+          "title": {
             "type": "string"
           },
-          "title": {
+          "subtitle": {
             "type": "string"
           }
         },
@@ -725,44 +725,44 @@
       "CheckBoxGroup": {
         "additionalProperties": false,
         "properties": {
+          "name": {
+            "type": "string"
+          },
           "items": {
             "items": {
               "$ref": "#/$defs/CheckBoxItem"
             },
             "type": "array"
           },
-          "name": {
-            "type": "string"
-          },
           "rules": {
             "additionalProperties": false,
             "properties": {
+              "required": {
+                "type": "boolean"
+              },
               "email": {
                 "type": "boolean"
               },
-              "max": {
-                "type": "number"
+              "url": {
+                "type": "boolean"
               },
-              "maxLength": {
-                "type": "number"
+              "numeric": {
+                "type": "boolean"
               },
               "min": {
+                "type": "number"
+              },
+              "max": {
                 "type": "number"
               },
               "minLength": {
                 "type": "number"
               },
-              "numeric": {
-                "type": "boolean"
+              "maxLength": {
+                "type": "number"
               },
               "pattern": {
                 "type": "string"
-              },
-              "required": {
-                "type": "boolean"
-              },
-              "url": {
-                "type": "boolean"
               }
             },
             "type": "object"
@@ -786,17 +786,17 @@
       "CheckBoxItem": {
         "additionalProperties": false,
         "properties": {
-          "defaultChecked": {
-            "type": "boolean"
+          "label": {
+            "type": "string"
           },
           "description": {
             "type": "string"
           },
-          "label": {
-            "type": "string"
-          },
           "name": {
             "type": "string"
+          },
+          "defaultChecked": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -810,17 +810,17 @@
         "additionalProperties": false,
         "description": "A single selectable chip inside a Chips group, with a value, label and optional icon.",
         "properties": {
-          "disabled": {
-            "type": "boolean"
-          },
-          "icon": {
-            "$ref": "#/$defs/Icon"
+          "value": {
+            "type": "string"
           },
           "label": {
             "type": "string"
           },
-          "value": {
-            "type": "string"
+          "icon": {
+            "$ref": "#/$defs/Icon"
+          },
+          "disabled": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -833,6 +833,57 @@
         "additionalProperties": false,
         "description": "A form field of compact selectable chips for choosing one or many short options; the selection is stored under `name`.",
         "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "default": "multiple",
+            "enum": [
+              "single",
+              "multiple"
+            ],
+            "type": "string"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/ChipItem"
+            },
+            "type": "array"
+          },
+          "rules": {
+            "additionalProperties": false,
+            "properties": {
+              "required": {
+                "type": "boolean"
+              },
+              "email": {
+                "type": "boolean"
+              },
+              "url": {
+                "type": "boolean"
+              },
+              "numeric": {
+                "type": "boolean"
+              },
+              "min": {
+                "type": "number"
+              },
+              "max": {
+                "type": "number"
+              },
+              "minLength": {
+                "type": "number"
+              },
+              "maxLength": {
+                "type": "number"
+              },
+              "pattern": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
           "defaultValue": {
             "anyOf": [
               {
@@ -845,57 +896,6 @@
                 "type": "array"
               }
             ]
-          },
-          "items": {
-            "default": [],
-            "items": {
-              "$ref": "#/$defs/ChipItem"
-            },
-            "type": "array"
-          },
-          "name": {
-            "type": "string"
-          },
-          "rules": {
-            "additionalProperties": false,
-            "properties": {
-              "email": {
-                "type": "boolean"
-              },
-              "max": {
-                "type": "number"
-              },
-              "maxLength": {
-                "type": "number"
-              },
-              "min": {
-                "type": "number"
-              },
-              "minLength": {
-                "type": "number"
-              },
-              "numeric": {
-                "type": "boolean"
-              },
-              "pattern": {
-                "type": "string"
-              },
-              "required": {
-                "type": "boolean"
-              },
-              "url": {
-                "type": "boolean"
-              }
-            },
-            "type": "object"
-          },
-          "type": {
-            "default": "multiple",
-            "enum": [
-              "single",
-              "multiple"
-            ],
-            "type": "string"
           }
         },
         "required": [
@@ -909,10 +909,10 @@
         "additionalProperties": false,
         "description": "Syntax-highlighted code block",
         "properties": {
-          "codeString": {
+          "language": {
             "type": "string"
           },
-          "language": {
+          "codeString": {
             "type": "string"
           }
         },
@@ -926,10 +926,10 @@
         "additionalProperties": false,
         "description": "Column definition — holds label + data array",
         "properties": {
-          "data": {},
           "label": {
             "type": "string"
           },
+          "data": {},
           "type": {
             "enum": [
               "string",
@@ -949,15 +949,6 @@
         "additionalProperties": false,
         "description": "A two-per-row grid or carousel of rich cards, each with an optional header, stacked body content (text, metrics, charts, lists, tags) and a price/button footer; an optional action makes every card clickable.",
         "properties": {
-          "action": {
-            "$ref": "#/$defs/ActionExpression"
-          },
-          "gap": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
           "items": {
             "items": {
               "$ref": "#/$defs/CompositeCardItem"
@@ -976,6 +967,15 @@
           "responsive": {
             "default": true,
             "type": "boolean"
+          },
+          "action": {
+            "$ref": "#/$defs/ActionExpression"
+          },
+          "gap": {
+            "type": [
+              "number",
+              "string"
+            ]
           }
         },
         "required": [
@@ -989,6 +989,28 @@
         "additionalProperties": false,
         "description": "A single card inside a CompositeCardBlock: an optional header (icon/image/text), a stack of body elements (text, metrics, charts, lists, tags), and an optional price/button footer.",
         "properties": {
+          "id": {
+            "type": "string"
+          },
+          "header": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/IconText"
+              },
+              {
+                "$ref": "#/$defs/ImageText"
+              },
+              {
+                "$ref": "#/$defs/ImageTextLarge"
+              },
+              {
+                "$ref": "#/$defs/Text"
+              },
+              {
+                "$ref": "#/$defs/Image"
+              }
+            ]
+          },
           "body": {
             "default": [],
             "items": {
@@ -1033,9 +1055,6 @@
           "footer": {
             "additionalProperties": false,
             "properties": {
-              "button": {
-                "$ref": "#/$defs/Button"
-              },
               "price": {
                 "anyOf": [
                   {
@@ -1045,31 +1064,12 @@
                     "$ref": "#/$defs/MetricIndicatorWithStrikethrough"
                   }
                 ]
+              },
+              "button": {
+                "$ref": "#/$defs/Button"
               }
             },
             "type": "object"
-          },
-          "header": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/IconText"
-              },
-              {
-                "$ref": "#/$defs/ImageText"
-              },
-              {
-                "$ref": "#/$defs/ImageTextLarge"
-              },
-              {
-                "$ref": "#/$defs/Text"
-              },
-              {
-                "$ref": "#/$defs/Image"
-              }
-            ]
-          },
-          "id": {
-            "type": "string"
           }
         },
         "required": [
@@ -1081,15 +1081,6 @@
         "additionalProperties": false,
         "description": "A grid or carousel of compact tinted context cards (title or tag plus a short bold body); an optional action makes every card clickable.",
         "properties": {
-          "action": {
-            "$ref": "#/$defs/ActionExpression"
-          },
-          "gap": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
           "items": {
             "items": {
               "$ref": "#/$defs/ContextCardItem"
@@ -1108,6 +1099,15 @@
           "responsive": {
             "default": true,
             "type": "boolean"
+          },
+          "action": {
+            "$ref": "#/$defs/ActionExpression"
+          },
+          "gap": {
+            "type": [
+              "number",
+              "string"
+            ]
           }
         },
         "required": [
@@ -1121,21 +1121,6 @@
         "additionalProperties": false,
         "description": "A single card inside a ContextCardBlock: a title (plain string or Tag), an optional markdown body, and an optional gray tint or background image.",
         "properties": {
-          "bgColor": {
-            "enum": [
-              "gray"
-            ],
-            "type": "string"
-          },
-          "bgImageAlt": {
-            "type": "string"
-          },
-          "bgImageSrc": {
-            "type": "string"
-          },
-          "body": {
-            "type": "string"
-          },
           "id": {
             "type": "string"
           },
@@ -1148,6 +1133,21 @@
                 "$ref": "#/$defs/Tag"
               }
             ]
+          },
+          "body": {
+            "type": "string"
+          },
+          "bgColor": {
+            "enum": [
+              "gray"
+            ],
+            "type": "string"
+          },
+          "bgImageSrc": {
+            "type": "string"
+          },
+          "bgImageAlt": {
+            "type": "string"
           }
         },
         "required": [
@@ -1158,6 +1158,9 @@
       "DatePicker": {
         "additionalProperties": false,
         "properties": {
+          "name": {
+            "type": "string"
+          },
           "mode": {
             "enum": [
               "single",
@@ -1165,38 +1168,35 @@
             ],
             "type": "string"
           },
-          "name": {
-            "type": "string"
-          },
           "rules": {
             "additionalProperties": false,
             "properties": {
+              "required": {
+                "type": "boolean"
+              },
               "email": {
                 "type": "boolean"
               },
-              "max": {
-                "type": "number"
+              "url": {
+                "type": "boolean"
               },
-              "maxLength": {
-                "type": "number"
+              "numeric": {
+                "type": "boolean"
               },
               "min": {
+                "type": "number"
+              },
+              "max": {
                 "type": "number"
               },
               "minLength": {
                 "type": "number"
               },
-              "numeric": {
-                "type": "boolean"
+              "maxLength": {
+                "type": "number"
               },
               "pattern": {
                 "type": "string"
-              },
-              "required": {
-                "type": "boolean"
-              },
-              "url": {
-                "type": "boolean"
               }
             },
             "type": "object"
@@ -1212,38 +1212,15 @@
         "additionalProperties": false,
         "description": "Spreadsheet-like table whose cells the user can edit inline (text, number, url, date, select columns); edits are saved back as a form field",
         "properties": {
+          "name": {
+            "default": "",
+            "type": "string"
+          },
           "columns": {
             "default": [],
             "items": {
               "additionalProperties": false,
               "properties": {
-                "header": {
-                  "default": "",
-                  "type": "string"
-                },
-                "key": {
-                  "default": "default",
-                  "type": "string"
-                },
-                "options": {
-                  "items": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "label": {
-                        "type": "string"
-                      },
-                      "value": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "value",
-                      "label"
-                    ],
-                    "type": "object"
-                  },
-                  "type": "array"
-                },
                 "type": {
                   "enum": [
                     "text",
@@ -1254,8 +1231,35 @@
                   ],
                   "type": "string"
                 },
+                "key": {
+                  "default": "default",
+                  "type": "string"
+                },
+                "header": {
+                  "default": "",
+                  "type": "string"
+                },
                 "width": {
                   "type": "number"
+                },
+                "options": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "value",
+                      "label"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
@@ -1292,10 +1296,6 @@
               "type": "object"
             },
             "type": "array"
-          },
-          "name": {
-            "default": "",
-            "type": "string"
           }
         },
         "required": [
@@ -1309,56 +1309,6 @@
         "additionalProperties": false,
         "description": "Two-column key/value rows (left label, right value). size 'default' supports optional header and footer rows; rightVariant 'number' uses tabular numbers.",
         "properties": {
-          "footer": {
-            "additionalProperties": false,
-            "properties": {
-              "left": {
-                "type": "string"
-              },
-              "right": {
-                "type": "string"
-              },
-              "rightVariant": {
-                "default": "text",
-                "enum": [
-                  "text",
-                  "number"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "left",
-              "right",
-              "rightVariant"
-            ],
-            "type": "object"
-          },
-          "header": {
-            "additionalProperties": false,
-            "properties": {
-              "left": {
-                "type": "string"
-              },
-              "right": {
-                "type": "string"
-              },
-              "rightVariant": {
-                "default": "text",
-                "enum": [
-                  "text",
-                  "number"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "left",
-              "right",
-              "rightVariant"
-            ],
-            "type": "object"
-          },
           "rows": {
             "default": [],
             "items": {
@@ -1395,6 +1345,56 @@
               "default"
             ],
             "type": "string"
+          },
+          "header": {
+            "additionalProperties": false,
+            "properties": {
+              "left": {
+                "type": "string"
+              },
+              "right": {
+                "type": "string"
+              },
+              "rightVariant": {
+                "default": "text",
+                "enum": [
+                  "text",
+                  "number"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "left",
+              "right",
+              "rightVariant"
+            ],
+            "type": "object"
+          },
+          "footer": {
+            "additionalProperties": false,
+            "properties": {
+              "left": {
+                "type": "string"
+              },
+              "right": {
+                "type": "string"
+              },
+              "rightVariant": {
+                "default": "text",
+                "enum": [
+                  "text",
+                  "number"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "left",
+              "right",
+              "rightVariant"
+            ],
+            "type": "object"
           }
         },
         "required": [
@@ -1436,6 +1436,9 @@
         "additionalProperties": false,
         "description": "Form container with fields and explicit action buttons",
         "properties": {
+          "name": {
+            "type": "string"
+          },
           "buttons": {
             "$ref": "#/$defs/Buttons"
           },
@@ -1445,9 +1448,6 @@
               "$ref": "#/$defs/FormControl"
             },
             "type": "array"
-          },
-          "name": {
-            "type": "string"
           }
         },
         "required": [
@@ -1461,7 +1461,7 @@
         "additionalProperties": false,
         "description": "Field with label, input component, and optional hint text",
         "properties": {
-          "hint": {
+          "label": {
             "type": "string"
           },
           "input": {
@@ -1495,7 +1495,7 @@
               }
             ]
           },
-          "label": {
+          "hint": {
             "type": "string"
           }
         },
@@ -1545,10 +1545,10 @@
         "additionalProperties": false,
         "description": "A lucide icon by kebab-case name (e.g. 'circle-check'). Optional category picks a topical fallback when the name doesn't resolve.",
         "properties": {
-          "category": {
+          "name": {
             "type": "string"
           },
-          "name": {
+          "category": {
             "type": "string"
           }
         },
@@ -1561,19 +1561,20 @@
         "additionalProperties": false,
         "description": "Icon-only button. name is the accessible label and the action label; icon is an Icon; action fires on click.",
         "properties": {
-          "action": {
-            "$ref": "#/$defs/ActionExpression"
+          "name": {
+            "type": "string"
           },
           "icon": {
             "$ref": "#/$defs/Icon"
           },
-          "name": {
-            "type": "string"
+          "action": {
+            "$ref": "#/$defs/ActionExpression"
           },
-          "shape": {
+          "variant": {
             "enum": [
-              "square",
-              "circle"
+              "primary",
+              "secondary",
+              "tertiary"
             ],
             "type": "string"
           },
@@ -1586,11 +1587,10 @@
             ],
             "type": "string"
           },
-          "variant": {
+          "shape": {
             "enum": [
-              "primary",
-              "secondary",
-              "tertiary"
+              "square",
+              "circle"
             ],
             "type": "string"
           }
@@ -1605,26 +1605,8 @@
         "additionalProperties": false,
         "description": "An icon badge with a title and optional subtitle, laid out horizontally or vertically. iconVariant sets the badge color.",
         "properties": {
-          "bold": {
-            "default": false,
-            "type": "boolean"
-          },
           "icon": {
             "$ref": "#/$defs/Icon"
-          },
-          "iconSize": {
-            "default": "m",
-            "enum": [
-              "xs",
-              "s",
-              "m",
-              "l",
-              "xl",
-              "sm",
-              "md",
-              "lg"
-            ],
-            "type": "string"
           },
           "iconVariant": {
             "default": "neutral",
@@ -1640,18 +1622,36 @@
             ],
             "type": "string"
           },
+          "iconSize": {
+            "default": "m",
+            "enum": [
+              "xs",
+              "s",
+              "m",
+              "l",
+              "xl",
+              "sm",
+              "md",
+              "lg"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "subtitle": {
+            "type": "string"
+          },
+          "bold": {
+            "default": false,
+            "type": "boolean"
+          },
           "layout": {
             "default": "horizontal",
             "enum": [
               "horizontal",
               "vertical"
             ],
-            "type": "string"
-          },
-          "subtitle": {
-            "type": "string"
-          },
-          "title": {
             "type": "string"
           }
         },
@@ -1685,10 +1685,10 @@
         "additionalProperties": false,
         "description": "Image block with loading state",
         "properties": {
-          "alt": {
+          "src": {
             "type": "string"
           },
-          "src": {
+          "alt": {
             "type": "string"
           }
         },
@@ -1705,13 +1705,13 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "src": {
+                  "type": "string"
+                },
                 "alt": {
                   "type": "string"
                 },
                 "details": {
-                  "type": "string"
-                },
-                "src": {
                   "type": "string"
                 }
               },
@@ -1732,15 +1732,21 @@
         "additionalProperties": false,
         "description": "A small square image (thumbnail/avatar) with a title and optional subtitle. src must be a real image URL.",
         "properties": {
+          "src": {
+            "type": "string"
+          },
           "alt": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "subtitle": {
             "type": "string"
           },
           "bold": {
             "default": false,
             "type": "boolean"
-          },
-          "imageSize": {
-            "type": "number"
           },
           "layout": {
             "default": "horizontal",
@@ -1750,14 +1756,8 @@
             ],
             "type": "string"
           },
-          "src": {
-            "type": "string"
-          },
-          "subtitle": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
+          "imageSize": {
+            "type": "number"
           }
         },
         "required": [
@@ -1772,21 +1772,21 @@
         "additionalProperties": false,
         "description": "A full-width banner image above a bold title and optional subtitle. src must be a real image URL.",
         "properties": {
+          "src": {
+            "type": "string"
+          },
           "alt": {
             "type": "string"
           },
-          "bold": {
-            "default": false,
-            "type": "boolean"
-          },
-          "src": {
+          "title": {
             "type": "string"
           },
           "subtitle": {
             "type": "string"
           },
-          "title": {
-            "type": "string"
+          "bold": {
+            "default": false,
+            "type": "boolean"
           }
         },
         "required": [
@@ -1800,10 +1800,10 @@
         "additionalProperties": false,
         "description": "Compact section heading with an optional one-line description, for use inside cards.",
         "properties": {
-          "description": {
+          "heading": {
             "type": "string"
           },
-          "heading": {
+          "description": {
             "type": "string"
           }
         },
@@ -1821,39 +1821,6 @@
           "placeholder": {
             "type": "string"
           },
-          "rules": {
-            "additionalProperties": false,
-            "properties": {
-              "email": {
-                "type": "boolean"
-              },
-              "max": {
-                "type": "number"
-              },
-              "maxLength": {
-                "type": "number"
-              },
-              "min": {
-                "type": "number"
-              },
-              "minLength": {
-                "type": "number"
-              },
-              "numeric": {
-                "type": "boolean"
-              },
-              "pattern": {
-                "type": "string"
-              },
-              "required": {
-                "type": "boolean"
-              },
-              "url": {
-                "type": "boolean"
-              }
-            },
-            "type": "object"
-          },
           "type": {
             "enum": [
               "text",
@@ -1863,6 +1830,39 @@
               "url"
             ],
             "type": "string"
+          },
+          "rules": {
+            "additionalProperties": false,
+            "properties": {
+              "required": {
+                "type": "boolean"
+              },
+              "email": {
+                "type": "boolean"
+              },
+              "url": {
+                "type": "boolean"
+              },
+              "numeric": {
+                "type": "boolean"
+              },
+              "min": {
+                "type": "number"
+              },
+              "max": {
+                "type": "number"
+              },
+              "minLength": {
+                "type": "number"
+              },
+              "maxLength": {
+                "type": "number"
+              },
+              "pattern": {
+                "type": "string"
+              }
+            },
+            "type": "object"
           },
           "value": {
             "type": "string"
@@ -1890,9 +1890,6 @@
         "additionalProperties": false,
         "description": "Lines over categories; use for trends and continuous data over time",
         "properties": {
-          "height": {
-            "type": "number"
-          },
           "labels": {
             "items": {
               "type": "string"
@@ -1918,6 +1915,9 @@
           },
           "yLabel": {
             "type": "string"
+          },
+          "height": {
+            "type": "number"
           }
         },
         "required": [
@@ -1936,17 +1936,17 @@
             },
             "type": "array"
           },
-          "size": {
-            "enum": [
-              "default",
-              "small"
-            ],
-            "type": "string"
-          },
           "variant": {
             "enum": [
               "number",
               "image"
+            ],
+            "type": "string"
+          },
+          "size": {
+            "enum": [
+              "default",
+              "small"
             ],
             "type": "string"
           }
@@ -1960,19 +1960,19 @@
         "additionalProperties": false,
         "description": "Item in a ListBlock — displays a title with an optional subtitle and image. When action is provided, the item becomes clickable.",
         "properties": {
-          "action": {
-            "$ref": "#/$defs/ActionExpression"
+          "title": {
+            "type": "string"
           },
-          "actionLabel": {
+          "subtitle": {
             "type": "string"
           },
           "image": {
             "additionalProperties": false,
             "properties": {
-              "alt": {
+              "src": {
                 "type": "string"
               },
-              "src": {
+              "alt": {
                 "type": "string"
               }
             },
@@ -1982,11 +1982,11 @@
             ],
             "type": "object"
           },
-          "subtitle": {
+          "actionLabel": {
             "type": "string"
           },
-          "title": {
-            "type": "string"
+          "action": {
+            "$ref": "#/$defs/ActionExpression"
           }
         },
         "required": [
@@ -2019,6 +2019,9 @@
         "additionalProperties": false,
         "description": "Headline metric value with an optional +/- percentage trend and subtext, all on one line.",
         "properties": {
+          "value": {
+            "type": "string"
+          },
           "subtext": {
             "type": "string"
           },
@@ -2041,9 +2044,6 @@
               "value"
             ],
             "type": "object"
-          },
-          "value": {
-            "type": "string"
           }
         },
         "required": [
@@ -2055,10 +2055,13 @@
         "additionalProperties": false,
         "description": "Headline metric value with an optional struck-through previousValue, a +/- percentage trend, and subtext below.",
         "properties": {
-          "previousValue": {
+          "value": {
             "type": "string"
           },
           "subtext": {
+            "type": "string"
+          },
+          "previousValue": {
             "type": "string"
           },
           "trend": {
@@ -2080,9 +2083,6 @@
               "value"
             ],
             "type": "object"
-          },
-          "value": {
-            "type": "string"
           }
         },
         "required": [
@@ -2094,13 +2094,13 @@
         "additionalProperties": false,
         "description": "A single selectable card inside an OptionCards group, with a value, title, optional subtitle and an optional Icon or Image on top.",
         "properties": {
-          "disabled": {
-            "type": "boolean"
-          },
-          "subtitle": {
+          "value": {
             "type": "string"
           },
           "title": {
+            "type": "string"
+          },
+          "subtitle": {
             "type": "string"
           },
           "topContent": {
@@ -2113,8 +2113,8 @@
               }
             ]
           },
-          "value": {
-            "type": "string"
+          "disabled": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -2127,6 +2127,57 @@
         "additionalProperties": false,
         "description": "A form field of selectable cards (title, optional subtitle, optional icon or image) laid out in a responsive grid for choosing one or many options; the selection is stored under `name`.",
         "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "default": "single",
+            "enum": [
+              "single",
+              "multiple"
+            ],
+            "type": "string"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/OptionCard"
+            },
+            "type": "array"
+          },
+          "rules": {
+            "additionalProperties": false,
+            "properties": {
+              "required": {
+                "type": "boolean"
+              },
+              "email": {
+                "type": "boolean"
+              },
+              "url": {
+                "type": "boolean"
+              },
+              "numeric": {
+                "type": "boolean"
+              },
+              "min": {
+                "type": "number"
+              },
+              "max": {
+                "type": "number"
+              },
+              "minLength": {
+                "type": "number"
+              },
+              "maxLength": {
+                "type": "number"
+              },
+              "pattern": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
           "defaultValue": {
             "anyOf": [
               {
@@ -2139,57 +2190,6 @@
                 "type": "array"
               }
             ]
-          },
-          "items": {
-            "default": [],
-            "items": {
-              "$ref": "#/$defs/OptionCard"
-            },
-            "type": "array"
-          },
-          "name": {
-            "type": "string"
-          },
-          "rules": {
-            "additionalProperties": false,
-            "properties": {
-              "email": {
-                "type": "boolean"
-              },
-              "max": {
-                "type": "number"
-              },
-              "maxLength": {
-                "type": "number"
-              },
-              "min": {
-                "type": "number"
-              },
-              "minLength": {
-                "type": "number"
-              },
-              "numeric": {
-                "type": "boolean"
-              },
-              "pattern": {
-                "type": "string"
-              },
-              "required": {
-                "type": "boolean"
-              },
-              "url": {
-                "type": "boolean"
-              }
-            },
-            "type": "object"
-          },
-          "type": {
-            "default": "single",
-            "enum": [
-              "single",
-              "multiple"
-            ],
-            "type": "string"
           }
         },
         "required": [
@@ -2203,15 +2203,6 @@
         "additionalProperties": false,
         "description": "A grid or horizontal carousel of compact overview cards, each with a heading (icon/image/text) on top and an inline metric below; optionally clickable with a shared action.",
         "properties": {
-          "action": {
-            "$ref": "#/$defs/ActionExpression"
-          },
-          "gap": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
           "items": {
             "items": {
               "$ref": "#/$defs/OverviewCardItem"
@@ -2230,6 +2221,15 @@
           "responsive": {
             "default": true,
             "type": "boolean"
+          },
+          "action": {
+            "$ref": "#/$defs/ActionExpression"
+          },
+          "gap": {
+            "type": [
+              "number",
+              "string"
+            ]
           }
         },
         "required": [
@@ -2243,9 +2243,6 @@
         "additionalProperties": false,
         "description": "One overview card: a heading slot at the top (IconText, ImageText or Text) and an optional MetricIndicatorInline at the bottom.",
         "properties": {
-          "bottom": {
-            "$ref": "#/$defs/MetricIndicatorInline"
-          },
           "id": {
             "type": "string"
           },
@@ -2261,6 +2258,9 @@
                 "$ref": "#/$defs/Text"
               }
             ]
+          },
+          "bottom": {
+            "$ref": "#/$defs/MetricIndicatorInline"
           }
         },
         "required": [
@@ -2272,13 +2272,6 @@
         "additionalProperties": false,
         "description": "Circular slices; use plucked arrays: PieChart(data.categories, data.values)",
         "properties": {
-          "appearance": {
-            "enum": [
-              "circular",
-              "semiCircular"
-            ],
-            "type": "string"
-          },
           "labels": {
             "items": {
               "type": "string"
@@ -2295,6 +2288,13 @@
             "enum": [
               "pie",
               "donut"
+            ],
+            "type": "string"
+          },
+          "appearance": {
+            "enum": [
+              "circular",
+              "semiCircular"
             ],
             "type": "string"
           }
@@ -2374,7 +2374,7 @@
       "RadioGroup": {
         "additionalProperties": false,
         "properties": {
-          "defaultValue": {
+          "name": {
             "type": "string"
           },
           "items": {
@@ -2383,38 +2383,38 @@
             },
             "type": "array"
           },
-          "name": {
+          "defaultValue": {
             "type": "string"
           },
           "rules": {
             "additionalProperties": false,
             "properties": {
+              "required": {
+                "type": "boolean"
+              },
               "email": {
                 "type": "boolean"
               },
-              "max": {
-                "type": "number"
+              "url": {
+                "type": "boolean"
               },
-              "maxLength": {
-                "type": "number"
+              "numeric": {
+                "type": "boolean"
               },
               "min": {
+                "type": "number"
+              },
+              "max": {
                 "type": "number"
               },
               "minLength": {
                 "type": "number"
               },
-              "numeric": {
-                "type": "boolean"
+              "maxLength": {
+                "type": "number"
               },
               "pattern": {
                 "type": "string"
-              },
-              "required": {
-                "type": "boolean"
-              },
-              "url": {
-                "type": "boolean"
               }
             },
             "type": "object"
@@ -2432,10 +2432,10 @@
       "RadioItem": {
         "additionalProperties": false,
         "properties": {
-          "description": {
+          "label": {
             "type": "string"
           },
-          "label": {
+          "description": {
             "type": "string"
           },
           "value": {
@@ -2495,14 +2495,14 @@
         "additionalProperties": false,
         "description": "Collapsible accordion sections. Auto-opens sections as they stream in. Use SectionItem for each section.",
         "properties": {
-          "isFoldable": {
-            "type": "boolean"
-          },
           "sections": {
             "items": {
               "$ref": "#/$defs/SectionItem"
             },
             "type": "array"
+          },
+          "isFoldable": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -2514,6 +2514,12 @@
         "additionalProperties": false,
         "description": "Section with a label and collapsible content — used inside SectionBlock",
         "properties": {
+          "value": {
+            "type": "string"
+          },
+          "trigger": {
+            "type": "string"
+          },
           "content": {
             "items": {
               "anyOf": [
@@ -2631,12 +2637,6 @@
               ]
             },
             "type": "array"
-          },
-          "trigger": {
-            "type": "string"
-          },
-          "value": {
-            "type": "string"
           }
         },
         "required": [
@@ -2649,14 +2649,14 @@
       "Select": {
         "additionalProperties": false,
         "properties": {
+          "name": {
+            "type": "string"
+          },
           "items": {
             "items": {
               "$ref": "#/$defs/SelectItem"
             },
             "type": "array"
-          },
-          "name": {
-            "type": "string"
           },
           "placeholder": {
             "type": "string"
@@ -2664,35 +2664,38 @@
           "rules": {
             "additionalProperties": false,
             "properties": {
+              "required": {
+                "type": "boolean"
+              },
               "email": {
                 "type": "boolean"
               },
-              "max": {
-                "type": "number"
+              "url": {
+                "type": "boolean"
               },
-              "maxLength": {
-                "type": "number"
+              "numeric": {
+                "type": "boolean"
               },
               "min": {
+                "type": "number"
+              },
+              "max": {
                 "type": "number"
               },
               "minLength": {
                 "type": "number"
               },
-              "numeric": {
-                "type": "boolean"
+              "maxLength": {
+                "type": "number"
               },
               "pattern": {
                 "type": "string"
-              },
-              "required": {
-                "type": "boolean"
-              },
-              "url": {
-                "type": "boolean"
               }
             },
             "type": "object"
+          },
+          "value": {
+            "type": "string"
           },
           "size": {
             "enum": [
@@ -2700,9 +2703,6 @@
               "medium",
               "large"
             ],
-            "type": "string"
-          },
-          "value": {
             "type": "string"
           }
         },
@@ -2716,10 +2716,10 @@
         "additionalProperties": false,
         "description": "Option for Select",
         "properties": {
-          "label": {
+          "value": {
             "type": "string"
           },
-          "value": {
+          "label": {
             "type": "string"
           }
         },
@@ -2733,15 +2733,15 @@
         "additionalProperties": false,
         "description": "Visual divider between content sections",
         "properties": {
-          "decorative": {
-            "type": "boolean"
-          },
           "orientation": {
             "enum": [
               "horizontal",
               "vertical"
             ],
             "type": "string"
+          },
+          "decorative": {
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -2813,6 +2813,25 @@
         "additionalProperties": false,
         "description": "Numeric slider input; supports continuous and discrete (stepped) variants",
         "properties": {
+          "name": {
+            "type": "string"
+          },
+          "variant": {
+            "enum": [
+              "continuous",
+              "discrete"
+            ],
+            "type": "string"
+          },
+          "min": {
+            "type": "number"
+          },
+          "max": {
+            "type": "number"
+          },
+          "step": {
+            "type": "number"
+          },
           "defaultValue": {
             "items": {
               "type": "number"
@@ -2822,63 +2841,44 @@
           "label": {
             "type": "string"
           },
-          "max": {
-            "type": "number"
-          },
-          "min": {
-            "type": "number"
-          },
-          "name": {
-            "type": "string"
-          },
           "rules": {
             "additionalProperties": false,
             "properties": {
+              "required": {
+                "type": "boolean"
+              },
               "email": {
                 "type": "boolean"
               },
-              "max": {
-                "type": "number"
+              "url": {
+                "type": "boolean"
               },
-              "maxLength": {
-                "type": "number"
+              "numeric": {
+                "type": "boolean"
               },
               "min": {
+                "type": "number"
+              },
+              "max": {
                 "type": "number"
               },
               "minLength": {
                 "type": "number"
               },
-              "numeric": {
-                "type": "boolean"
+              "maxLength": {
+                "type": "number"
               },
               "pattern": {
                 "type": "string"
-              },
-              "required": {
-                "type": "boolean"
-              },
-              "url": {
-                "type": "boolean"
               }
             },
             "type": "object"
-          },
-          "step": {
-            "type": "number"
           },
           "value": {
             "items": {
               "type": "number"
             },
             "type": "array"
-          },
-          "variant": {
-            "enum": [
-              "continuous",
-              "discrete"
-            ],
-            "type": "string"
           }
         },
         "required": [
@@ -2893,15 +2893,6 @@
         "additionalProperties": false,
         "description": "A responsive grid of compact label/value cards (2 per row) for showing several short facts side by side; optionally clickable with a shared action.",
         "properties": {
-          "action": {
-            "$ref": "#/$defs/ActionExpression"
-          },
-          "gap": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
           "items": {
             "items": {
               "$ref": "#/$defs/SnippetCardItem"
@@ -2919,6 +2910,15 @@
           "responsive": {
             "default": true,
             "type": "boolean"
+          },
+          "action": {
+            "$ref": "#/$defs/ActionExpression"
+          },
+          "gap": {
+            "type": [
+              "number",
+              "string"
+            ]
           }
         },
         "required": [
@@ -2981,10 +2981,10 @@
         "additionalProperties": false,
         "description": "title and details text for one step",
         "properties": {
-          "details": {
+          "title": {
             "type": "string"
           },
-          "title": {
+          "details": {
             "type": "string"
           }
         },
@@ -2998,13 +2998,21 @@
         "additionalProperties": false,
         "description": "Group of switch toggles",
         "properties": {
+          "name": {
+            "type": "string"
+          },
           "items": {
             "items": {
               "$ref": "#/$defs/SwitchItem"
             },
             "type": "array"
           },
-          "name": {
+          "variant": {
+            "enum": [
+              "clear",
+              "card",
+              "sunk"
+            ],
             "type": "string"
           },
           "value": {
@@ -3015,14 +3023,6 @@
               "type": "string"
             },
             "type": "object"
-          },
-          "variant": {
-            "enum": [
-              "clear",
-              "card",
-              "sunk"
-            ],
-            "type": "string"
           }
         },
         "required": [
@@ -3035,17 +3035,17 @@
         "additionalProperties": false,
         "description": "Individual switch toggle",
         "properties": {
-          "defaultChecked": {
-            "type": "boolean"
+          "label": {
+            "type": "string"
           },
           "description": {
             "type": "string"
           },
-          "label": {
-            "type": "string"
-          },
           "name": {
             "type": "string"
+          },
+          "defaultChecked": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -3057,6 +3057,12 @@
         "additionalProperties": false,
         "description": "value is unique id, trigger is tab label, content is array of components",
         "properties": {
+          "value": {
+            "type": "string"
+          },
+          "trigger": {
+            "type": "string"
+          },
           "content": {
             "items": {
               "anyOf": [
@@ -3171,12 +3177,6 @@
               ]
             },
             "type": "array"
-          },
-          "trigger": {
-            "type": "string"
-          },
-          "value": {
-            "type": "string"
           }
         },
         "required": [
@@ -3222,6 +3222,9 @@
         "additionalProperties": false,
         "description": "Styled tag/badge with optional Icon and variant",
         "properties": {
+          "text": {
+            "type": "string"
+          },
           "icon": {
             "$ref": "#/$defs/Icon"
           },
@@ -3231,9 +3234,6 @@
               "md",
               "lg"
             ],
-            "type": "string"
-          },
-          "text": {
             "type": "string"
           },
           "variant": {
@@ -3256,6 +3256,12 @@
         "additionalProperties": false,
         "description": "tags is an array of strings; optional size sm | md | lg",
         "properties": {
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "size": {
             "enum": [
               "sm",
@@ -3263,12 +3269,6 @@
               "lg"
             ],
             "type": "string"
-          },
-          "tags": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
           }
         },
         "required": [
@@ -3280,14 +3280,15 @@
         "additionalProperties": false,
         "description": "Plain text line with optional subtext. variant 'number' uses tabular number styling; subtextVariant 'metric' colors a leading +/- subtext green/red.",
         "properties": {
-          "size": {
-            "default": "sm",
+          "variant": {
+            "default": "text",
             "enum": [
-              "xs",
-              "sm",
-              "md",
-              "lg"
+              "text",
+              "number"
             ],
+            "type": "string"
+          },
+          "value": {
             "type": "string"
           },
           "subtext": {
@@ -3302,14 +3303,13 @@
             ],
             "type": "string"
           },
-          "value": {
-            "type": "string"
-          },
-          "variant": {
-            "default": "text",
+          "size": {
+            "default": "sm",
             "enum": [
-              "text",
-              "number"
+              "xs",
+              "sm",
+              "md",
+              "lg"
             ],
             "type": "string"
           }
@@ -3337,32 +3337,32 @@
           "rules": {
             "additionalProperties": false,
             "properties": {
+              "required": {
+                "type": "boolean"
+              },
               "email": {
                 "type": "boolean"
               },
-              "max": {
-                "type": "number"
+              "url": {
+                "type": "boolean"
               },
-              "maxLength": {
-                "type": "number"
+              "numeric": {
+                "type": "boolean"
               },
               "min": {
+                "type": "number"
+              },
+              "max": {
                 "type": "number"
               },
               "minLength": {
                 "type": "number"
               },
-              "numeric": {
-                "type": "boolean"
+              "maxLength": {
+                "type": "number"
               },
               "pattern": {
                 "type": "string"
-              },
-              "required": {
-                "type": "boolean"
-              },
-              "url": {
-                "type": "boolean"
               }
             },
             "type": "object"
@@ -3380,12 +3380,6 @@
         "additionalProperties": false,
         "description": "Text callout with variant, title, and description",
         "properties": {
-          "description": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
           "variant": {
             "enum": [
               "neutral",
@@ -3395,6 +3389,12 @@
               "danger"
             ],
             "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -3403,6 +3403,9 @@
         "additionalProperties": false,
         "description": "Text block. Supports markdown. Optional size: \"small\" | \"default\" | \"large\" | \"small-heavy\" | \"large-heavy\".",
         "properties": {
+          "text": {
+            "type": "string"
+          },
           "size": {
             "enum": [
               "small",
@@ -3411,9 +3414,6 @@
               "small-heavy",
               "large-heavy"
             ],
-            "type": "string"
-          },
-          "text": {
             "type": "string"
           }
         },
@@ -3426,15 +3426,6 @@
         "additionalProperties": false,
         "description": "A grid or carousel of photo-first cards: a full-bleed background image with a tag on top and a bold text panel at the bottom; an optional action makes every card clickable.",
         "properties": {
-          "action": {
-            "$ref": "#/$defs/ActionExpression"
-          },
-          "gap": {
-            "type": [
-              "number",
-              "string"
-            ]
-          },
           "items": {
             "items": {
               "$ref": "#/$defs/VisualCardItem"
@@ -3453,6 +3444,15 @@
           "responsive": {
             "default": true,
             "type": "boolean"
+          },
+          "action": {
+            "$ref": "#/$defs/ActionExpression"
+          },
+          "gap": {
+            "type": [
+              "number",
+              "string"
+            ]
           }
         },
         "required": [
@@ -3466,20 +3466,20 @@
         "additionalProperties": false,
         "description": "A single photo-first card inside a VisualCardBlock: a BoldText body panel, an optional Tag, and a background image (bgImageSrc must be a real URL; bgImageAlt is its alt text).",
         "properties": {
-          "bgImageAlt": {
-            "type": "string"
-          },
-          "bgImageSrc": {
-            "type": "string"
-          },
           "body": {
             "$ref": "#/$defs/BoldText"
           },
           "id": {
             "type": "string"
           },
+          "bgImageSrc": {
+            "type": "string"
+          },
           "tag": {
             "$ref": "#/$defs/Tag"
+          },
+          "bgImageAlt": {
+            "type": "string"
           }
         },
         "required": [
@@ -3491,101 +3491,23 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
-      "Accordion": {
-        "$ref": "#/$defs/Accordion"
-      },
-      "AccordionItem": {
-        "$ref": "#/$defs/AccordionItem"
-      },
-      "AreaChart": {
-        "$ref": "#/$defs/AreaChart"
-      },
-      "BarChart": {
-        "$ref": "#/$defs/BarChart"
-      },
-      "BoldText": {
-        "$ref": "#/$defs/BoldText"
-      },
-      "Button": {
-        "$ref": "#/$defs/Button"
-      },
-      "Buttons": {
-        "$ref": "#/$defs/Buttons"
-      },
-      "Callout": {
-        "$ref": "#/$defs/Callout"
-      },
       "Card": {
         "$ref": "#/$defs/Card"
       },
       "CardHeader": {
         "$ref": "#/$defs/CardHeader"
       },
-      "Carousel": {
-        "$ref": "#/$defs/Carousel"
+      "TextContent": {
+        "$ref": "#/$defs/TextContent"
       },
-      "CheckBoxGroup": {
-        "$ref": "#/$defs/CheckBoxGroup"
+      "MarkDownRenderer": {
+        "$ref": "#/$defs/MarkDownRenderer"
       },
-      "CheckBoxItem": {
-        "$ref": "#/$defs/CheckBoxItem"
+      "Callout": {
+        "$ref": "#/$defs/Callout"
       },
-      "ChipItem": {
-        "$ref": "#/$defs/ChipItem"
-      },
-      "Chips": {
-        "$ref": "#/$defs/Chips"
-      },
-      "CodeBlock": {
-        "$ref": "#/$defs/CodeBlock"
-      },
-      "Col": {
-        "$ref": "#/$defs/Col"
-      },
-      "CompositeCardBlock": {
-        "$ref": "#/$defs/CompositeCardBlock"
-      },
-      "CompositeCardItem": {
-        "$ref": "#/$defs/CompositeCardItem"
-      },
-      "ContextCardBlock": {
-        "$ref": "#/$defs/ContextCardBlock"
-      },
-      "ContextCardItem": {
-        "$ref": "#/$defs/ContextCardItem"
-      },
-      "DatePicker": {
-        "$ref": "#/$defs/DatePicker"
-      },
-      "EditableTable": {
-        "$ref": "#/$defs/EditableTable"
-      },
-      "EntityList": {
-        "$ref": "#/$defs/EntityList"
-      },
-      "FollowUpBlock": {
-        "$ref": "#/$defs/FollowUpBlock"
-      },
-      "FollowUpItem": {
-        "$ref": "#/$defs/FollowUpItem"
-      },
-      "Form": {
-        "$ref": "#/$defs/Form"
-      },
-      "FormControl": {
-        "$ref": "#/$defs/FormControl"
-      },
-      "HorizontalBarChart": {
-        "$ref": "#/$defs/HorizontalBarChart"
-      },
-      "Icon": {
-        "$ref": "#/$defs/Icon"
-      },
-      "IconButton": {
-        "$ref": "#/$defs/IconButton"
-      },
-      "IconText": {
-        "$ref": "#/$defs/IconText"
+      "TextCallout": {
+        "$ref": "#/$defs/TextCallout"
       },
       "Image": {
         "$ref": "#/$defs/Image"
@@ -3596,92 +3518,41 @@
       "ImageGallery": {
         "$ref": "#/$defs/ImageGallery"
       },
-      "ImageText": {
-        "$ref": "#/$defs/ImageText"
-      },
-      "ImageTextLarge": {
-        "$ref": "#/$defs/ImageTextLarge"
-      },
-      "InlineHeader": {
-        "$ref": "#/$defs/InlineHeader"
-      },
-      "Input": {
-        "$ref": "#/$defs/Input"
-      },
-      "Label": {
-        "$ref": "#/$defs/Label"
-      },
-      "LineChart": {
-        "$ref": "#/$defs/LineChart"
-      },
-      "ListBlock": {
-        "$ref": "#/$defs/ListBlock"
-      },
-      "ListItem": {
-        "$ref": "#/$defs/ListItem"
-      },
-      "MarkDownRenderer": {
-        "$ref": "#/$defs/MarkDownRenderer"
-      },
-      "MetricIndicatorInline": {
-        "$ref": "#/$defs/MetricIndicatorInline"
-      },
-      "MetricIndicatorWithStrikethrough": {
-        "$ref": "#/$defs/MetricIndicatorWithStrikethrough"
-      },
-      "OptionCard": {
-        "$ref": "#/$defs/OptionCard"
-      },
-      "OptionCards": {
-        "$ref": "#/$defs/OptionCards"
-      },
-      "OverviewCardBlock": {
-        "$ref": "#/$defs/OverviewCardBlock"
-      },
-      "OverviewCardItem": {
-        "$ref": "#/$defs/OverviewCardItem"
-      },
-      "PieChart": {
-        "$ref": "#/$defs/PieChart"
-      },
-      "Point": {
-        "$ref": "#/$defs/Point"
-      },
-      "RadarChart": {
-        "$ref": "#/$defs/RadarChart"
-      },
-      "RadialChart": {
-        "$ref": "#/$defs/RadialChart"
-      },
-      "RadioGroup": {
-        "$ref": "#/$defs/RadioGroup"
-      },
-      "RadioItem": {
-        "$ref": "#/$defs/RadioItem"
-      },
-      "ScatterChart": {
-        "$ref": "#/$defs/ScatterChart"
-      },
-      "ScatterSeries": {
-        "$ref": "#/$defs/ScatterSeries"
-      },
-      "SectionBlock": {
-        "$ref": "#/$defs/SectionBlock"
-      },
-      "SectionItem": {
-        "$ref": "#/$defs/SectionItem"
-      },
-      "Select": {
-        "$ref": "#/$defs/Select"
-      },
-      "SelectItem": {
-        "$ref": "#/$defs/SelectItem"
+      "CodeBlock": {
+        "$ref": "#/$defs/CodeBlock"
       },
       "Separator": {
         "$ref": "#/$defs/Separator"
       },
+      "Table": {
+        "$ref": "#/$defs/Table"
+      },
+      "Col": {
+        "$ref": "#/$defs/Col"
+      },
+      "BarChart": {
+        "$ref": "#/$defs/BarChart"
+      },
+      "LineChart": {
+        "$ref": "#/$defs/LineChart"
+      },
+      "AreaChart": {
+        "$ref": "#/$defs/AreaChart"
+      },
+      "RadarChart": {
+        "$ref": "#/$defs/RadarChart"
+      },
+      "HorizontalBarChart": {
+        "$ref": "#/$defs/HorizontalBarChart"
+      },
       "Series": {
         "$ref": "#/$defs/Series"
+      },
+      "PieChart": {
+        "$ref": "#/$defs/PieChart"
+      },
+      "RadialChart": {
+        "$ref": "#/$defs/RadialChart"
       },
       "SingleStackedBarChart": {
         "$ref": "#/$defs/SingleStackedBarChart"
@@ -3689,20 +3560,53 @@
       "Slice": {
         "$ref": "#/$defs/Slice"
       },
+      "ScatterChart": {
+        "$ref": "#/$defs/ScatterChart"
+      },
+      "ScatterSeries": {
+        "$ref": "#/$defs/ScatterSeries"
+      },
+      "Point": {
+        "$ref": "#/$defs/Point"
+      },
+      "Form": {
+        "$ref": "#/$defs/Form"
+      },
+      "FormControl": {
+        "$ref": "#/$defs/FormControl"
+      },
+      "Label": {
+        "$ref": "#/$defs/Label"
+      },
+      "Input": {
+        "$ref": "#/$defs/Input"
+      },
+      "TextArea": {
+        "$ref": "#/$defs/TextArea"
+      },
+      "Select": {
+        "$ref": "#/$defs/Select"
+      },
+      "SelectItem": {
+        "$ref": "#/$defs/SelectItem"
+      },
+      "DatePicker": {
+        "$ref": "#/$defs/DatePicker"
+      },
       "Slider": {
         "$ref": "#/$defs/Slider"
       },
-      "SnippetCardBlock": {
-        "$ref": "#/$defs/SnippetCardBlock"
+      "CheckBoxGroup": {
+        "$ref": "#/$defs/CheckBoxGroup"
       },
-      "SnippetCardItem": {
-        "$ref": "#/$defs/SnippetCardItem"
+      "CheckBoxItem": {
+        "$ref": "#/$defs/CheckBoxItem"
       },
-      "Steps": {
-        "$ref": "#/$defs/Steps"
+      "RadioGroup": {
+        "$ref": "#/$defs/RadioGroup"
       },
-      "StepsItem": {
-        "$ref": "#/$defs/StepsItem"
+      "RadioItem": {
+        "$ref": "#/$defs/RadioItem"
       },
       "SwitchGroup": {
         "$ref": "#/$defs/SwitchGroup"
@@ -3710,38 +3614,134 @@
       "SwitchItem": {
         "$ref": "#/$defs/SwitchItem"
       },
-      "TabItem": {
-        "$ref": "#/$defs/TabItem"
+      "Button": {
+        "$ref": "#/$defs/Button"
       },
-      "Table": {
-        "$ref": "#/$defs/Table"
+      "Buttons": {
+        "$ref": "#/$defs/Buttons"
+      },
+      "ListBlock": {
+        "$ref": "#/$defs/ListBlock"
+      },
+      "ListItem": {
+        "$ref": "#/$defs/ListItem"
+      },
+      "FollowUpBlock": {
+        "$ref": "#/$defs/FollowUpBlock"
+      },
+      "FollowUpItem": {
+        "$ref": "#/$defs/FollowUpItem"
+      },
+      "SectionBlock": {
+        "$ref": "#/$defs/SectionBlock"
+      },
+      "SectionItem": {
+        "$ref": "#/$defs/SectionItem"
       },
       "Tabs": {
         "$ref": "#/$defs/Tabs"
       },
-      "Tag": {
-        "$ref": "#/$defs/Tag"
+      "TabItem": {
+        "$ref": "#/$defs/TabItem"
+      },
+      "Accordion": {
+        "$ref": "#/$defs/Accordion"
+      },
+      "AccordionItem": {
+        "$ref": "#/$defs/AccordionItem"
+      },
+      "Steps": {
+        "$ref": "#/$defs/Steps"
+      },
+      "StepsItem": {
+        "$ref": "#/$defs/StepsItem"
+      },
+      "Carousel": {
+        "$ref": "#/$defs/Carousel"
       },
       "TagBlock": {
         "$ref": "#/$defs/TagBlock"
       },
+      "Tag": {
+        "$ref": "#/$defs/Tag"
+      },
+      "EntityList": {
+        "$ref": "#/$defs/EntityList"
+      },
+      "InlineHeader": {
+        "$ref": "#/$defs/InlineHeader"
+      },
+      "Icon": {
+        "$ref": "#/$defs/Icon"
+      },
+      "IconButton": {
+        "$ref": "#/$defs/IconButton"
+      },
+      "EditableTable": {
+        "$ref": "#/$defs/EditableTable"
+      },
+      "ChipItem": {
+        "$ref": "#/$defs/ChipItem"
+      },
+      "Chips": {
+        "$ref": "#/$defs/Chips"
+      },
+      "OptionCard": {
+        "$ref": "#/$defs/OptionCard"
+      },
+      "OptionCards": {
+        "$ref": "#/$defs/OptionCards"
+      },
       "Text": {
         "$ref": "#/$defs/Text"
       },
-      "TextArea": {
-        "$ref": "#/$defs/TextArea"
+      "BoldText": {
+        "$ref": "#/$defs/BoldText"
       },
-      "TextCallout": {
-        "$ref": "#/$defs/TextCallout"
+      "IconText": {
+        "$ref": "#/$defs/IconText"
       },
-      "TextContent": {
-        "$ref": "#/$defs/TextContent"
+      "ImageText": {
+        "$ref": "#/$defs/ImageText"
       },
-      "VisualCardBlock": {
-        "$ref": "#/$defs/VisualCardBlock"
+      "ImageTextLarge": {
+        "$ref": "#/$defs/ImageTextLarge"
+      },
+      "MetricIndicatorInline": {
+        "$ref": "#/$defs/MetricIndicatorInline"
+      },
+      "MetricIndicatorWithStrikethrough": {
+        "$ref": "#/$defs/MetricIndicatorWithStrikethrough"
+      },
+      "SnippetCardItem": {
+        "$ref": "#/$defs/SnippetCardItem"
+      },
+      "SnippetCardBlock": {
+        "$ref": "#/$defs/SnippetCardBlock"
+      },
+      "OverviewCardItem": {
+        "$ref": "#/$defs/OverviewCardItem"
+      },
+      "OverviewCardBlock": {
+        "$ref": "#/$defs/OverviewCardBlock"
+      },
+      "ContextCardItem": {
+        "$ref": "#/$defs/ContextCardItem"
+      },
+      "ContextCardBlock": {
+        "$ref": "#/$defs/ContextCardBlock"
+      },
+      "CompositeCardItem": {
+        "$ref": "#/$defs/CompositeCardItem"
+      },
+      "CompositeCardBlock": {
+        "$ref": "#/$defs/CompositeCardBlock"
       },
       "VisualCardItem": {
         "$ref": "#/$defs/VisualCardItem"
+      },
+      "VisualCardBlock": {
+        "$ref": "#/$defs/VisualCardBlock"
       }
     },
     "required": [
