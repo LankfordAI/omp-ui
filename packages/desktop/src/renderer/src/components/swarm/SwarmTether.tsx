@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { countSwarmWorkers, swarmMembersFor } from "./SwarmCardAdornments";
-import { deriveSidebarSessionState, useStore } from "../../store";
+import { deriveSidebarSessionState, findRecord, useStore } from "../../store";
 import { Chevron, Chip, Dot, type Tone } from "../ui";
 
 
@@ -49,7 +49,10 @@ export function SwarmTether({
   }
 
   if (workers.length === 0 && !swarmSummary) return null;
-  const unlandedWorkers = workers.filter((w) => w.worktree !== null);
+  const coordWorktreePath = findRecord(state, coordinatorTabId)?.worktree?.path ?? null;
+  const unlandedWorkers = workers.filter(
+    (w) => w.worktree !== null && w.worktree.path !== coordWorktreePath,
+  );
   let closedUnlandedOnly = false;
   if (swarmSummary?.status === "closed") {
     const allWorkersRetired =

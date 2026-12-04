@@ -1064,7 +1064,7 @@ function swarmCoordinatorTool(): RpcHostToolDefinition {
       "status (compact roster, spend, wake budget, unread count, and approval/paused state; optional waitMs long-polls up to 45000 ms and returns early on any board post or member state change), " +
       "models (list ranked catalog models with thinking efforts and roster/role-default/favorite tags; supports provider, excludeProvider, query, and limit filters), " +
       "title (set a new single-line swarm title up to 80 characters and lock it against auto-titling), " +
-      "close (post final summary, fence future wakes, settle idle workers, and report any unlanded worktrees).",
+      "close (post final summary, fence future wakes, settle workers, clean up already-landed worker worktrees, and preserve/report any unlanded worktrees).",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -1110,7 +1110,7 @@ function swarmCoordinatorTool(): RpcHostToolDefinition {
         },
         landedOn: {
           type: "string",
-          description: "Optional local branch the member's worktree commits already landed on (remove_member).",
+          description: "Optional local branch the member's worktree commits already landed on (remove_member, close).",
         },
         preserveWorktree: {
           type: "boolean",

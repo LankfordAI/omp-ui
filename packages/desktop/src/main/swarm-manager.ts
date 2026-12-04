@@ -1843,11 +1843,25 @@ export class SwarmManager implements FrameObserver {
       typeof args.summary === "string" && args.summary.trim().length > 0
         ? args.summary.trim()
         : "Swarm completed.";
+    const landedOn =
+      typeof args.landedOn === "string" && args.landedOn.trim() !== ""
+        ? args.landedOn.trim()
+        : undefined;
     const wasClosed = runtime.meta.status === "closed";
-    const unlanded = await this.closeSwarmInternal(runtime, summary, false, "completed");
-    const worktreeNote =
-      unlanded.length > 0
-        ? ` Unlanded worker worktrees preserved for user review/Finish: ${unlanded.join(", ")}.`
+    const { cleanedWorktrees, unlandedWorktrees } = await this.closeSwarmInternal(
+      runtime,
+      summary,
+      false,
+      "completed",
+      { landedOn },
+    );
+    const cleanedNote =
+      cleanedWorktrees.length > 0
+        ? ` Cleaned up landed worker worktrees: ${cleanedWorktrees.join(", ")}.`
+        : "";
+    const unlandedNote =
+      unlandedWorktrees.length > 0
+        ? ` Unlanded worker worktrees preserved for user review/Finish: ${unlandedWorktrees.join(", ")}.`
         : "";
     if (!wasClosed) {
       this.deps.notifySwarm?.({
@@ -1859,7 +1873,7 @@ export class SwarmManager implements FrameObserver {
     }
     return {
       ok: true,
-      text: `Closed swarm "${runtime.meta.title}".${worktreeNote}`,
+      text: `Closed swarm "${runtime.meta.title}".${cleanedNote}${unlandedNote}`,
     };
   }
 
@@ -1975,8 +1989,9 @@ export class SwarmManager implements FrameObserver {
     summary: string,
     abortRunning: boolean,
     closeReason: SwarmCloseReason,
-  ): Promise<string[]> {
-    if (runtime.meta.status === "closed") return [];
+    opts?: { landedOn?: string },
+  ): Promise<{ cleanedWorktrees: string[]; unlandedWorktrees: string[] }> {
+    if (runtime.meta.status === "closed") return { cleanedWorktrees: [], unlandedWorktrees: [] };
     this.flushPendingSpend(runtime);
     this.cancelQuiescenceTimer(runtime);
     runtime.meta.status = "closed";
@@ -2008,25 +2023,52 @@ export class SwarmManager implements FrameObserver {
       body: summary,
     });
 
+    const cleanedWorktrees: string[] = [];
     const unlandedWorktrees: string[] = [];
     for (const m of runtime.meta.members) {
       if (m.role === "coordinator") continue;
-      if (m.state !== "retired") {
-        if (this.deps.isLive(m.tabId) && this.deps.isTurnRunning(m.tabId)) {
-          this.deps.abortMember(m.tabId);
+      try {
+        if (m.state !== "retired") {
+          if (this.deps.isLive(m.tabId) && this.deps.isTurnRunning(m.tabId)) {
+            this.deps.abortMember(m.tabId);
+          }
+          this.deps.cancelPendingHumanGates?.(m.tabId);
         }
-        this.deps.cancelPendingHumanGates?.(m.tabId);
-        if (this.deps.isLive(m.tabId)) {
-          await this.deps.settleMember(m.tabId);
+        const rec =
+          m.workspace === "worktree" && m.worktreeBranch ? this.deps.getSession(m.tabId) : undefined;
+        if (m.workspace === "worktree" && m.worktreeBranch && rec?.worktree != null) {
+          const label = `@${m.handle} (${rec.worktree.branch})`;
+          if (closeReason === "completed" || closeReason === "stopped") {
+            let cleaned = false;
+            try {
+              const landed = await this.deps.landedFinishWorktree(m.tabId, opts?.landedOn);
+              cleaned = landed.ok;
+            } catch {
+              cleaned = false;
+            }
+            if (cleaned) {
+              cleanedWorktrees.push(label);
+            } else {
+              if (this.deps.isLive(m.tabId)) {
+                await this.deps.settleMember(m.tabId).catch(() => {});
+              }
+              unlandedWorktrees.push(label);
+            }
+          } else {
+            if (this.deps.isLive(m.tabId)) {
+              await this.deps.settleMember(m.tabId).catch(() => {});
+            }
+            unlandedWorktrees.push(label);
+          }
+        } else if (m.state !== "retired" && this.deps.isLive(m.tabId)) {
+          await this.deps.settleMember(m.tabId).catch(() => {});
         }
-        m.state = "retired";
-        m.retiredAtMs = this.now();
-      }
-      if (m.workspace === "worktree" && m.worktreeBranch) {
-        const rec = this.deps.getSession(m.tabId);
-        if (rec?.worktree != null) {
-          unlandedWorktrees.push(`@${m.handle} (${rec.worktree.branch})`);
+        if (m.state !== "retired") {
+          m.state = "retired";
+          m.retiredAtMs = this.now();
         }
+      } catch {
+        // Per-member failure must not abort settling remaining members or finalization.
       }
     }
 
@@ -2044,7 +2086,7 @@ export class SwarmManager implements FrameObserver {
 
     this.persistAndEmitMeta(runtime, runtime.meta.coordinatorTabId);
     this.notifyStatusWaiters(runtime);
-    return unlandedWorktrees;
+    return { cleanedWorktrees, unlandedWorktrees };
   }
 
   // ── UI IPC Entry Points ───────────────────────────────────────────────────

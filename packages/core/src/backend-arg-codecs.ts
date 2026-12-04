@@ -557,6 +557,7 @@ export const worktreeReleaseOptionsCodec: ArgCodec<WorktreeReleaseOptions> =
     keepBranch: bool(),
     mergedInto: nullable(str()),
     checkoutOnReturn: optional(nullable(str())),
+    requireClean: optional(bool()),
   });
 
 export const rpcFrameCodec: ArgCodec<RpcFrame> = record();

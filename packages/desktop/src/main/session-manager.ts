@@ -3674,7 +3674,11 @@ export class SessionManager {
         cleanup = await this.worktreeOps.reclaimOne(record.projectCwd, wt, {
           keepBranch: opts.keepBranch,
           mergedInto: opts.mergedInto,
+          ...(opts.requireClean ? { requireClean: true } : {}),
         });
+        if (opts.requireClean && cleanup.checkoutKept !== null) {
+          this.deps.registry.updateSession(tabId, { worktree: wt });
+        }
         // The session's own branch is the one just deleted or kept by the
         // reclaim; switching onto it would be nonsense either way (#431).
         if (switchTarget !== null && switchTarget !== wt.branch) {
@@ -4836,6 +4840,10 @@ export class SessionManager {
       return isEmptyCleanWorktree(rec.projectCwd, rec.worktree);
     };
     const target = sessions.find((s) => s.tabId === tabId);
+    const coordWorktreePath =
+      target?.swarm?.role === "coordinator" && target.worktree !== null
+        ? path.resolve(target.worktree.path)
+        : null;
     const descendants = [
       ...new Set([
         ...planHandoffDescendants(sessions, tabId),
@@ -4847,12 +4855,16 @@ export class SessionManager {
       Promise.all(
         descendants.map(async (id) => {
           const record = sessions.find((s) => s.tabId === id)!;
-          const emptyClean = await checkEmptyClean(record);
+          const sharesCoordWorktree =
+            coordWorktreePath !== null &&
+            record.worktree !== null &&
+            path.resolve(record.worktree.path) === coordWorktreePath;
+          const emptyClean = sharesCoordWorktree ? undefined : await checkEmptyClean(record);
           return {
             tabId: id,
             title: record.cachedTitle?.trim() || "New session",
             running: this.live.has(id),
-            worktree: record.worktree !== null,
+            worktree: !sharesCoordWorktree && record.worktree !== null,
             ...(emptyClean !== undefined ? { worktreeEmptyClean: emptyClean } : {}),
           };
         }),
@@ -4872,9 +4884,19 @@ export class SessionManager {
       await this.deps.swarm?.()?.onCoordinatorDeletedOrArchived(tabId);
       const workerIds = swarmWorkerTabIds(this.deps.registry.sessions, tabId);
       const swarmTitle = record.cachedTitle?.trim() || "Swarm";
+      const coordWorktreePath =
+        record.worktree !== null ? path.resolve(record.worktree.path) : null;
       for (const workerTabId of workerIds) {
         const workerRec = this.deps.registry.sessions.find((s) => s.tabId === workerTabId);
         if (!workerRec) continue;
+        const sharesCoordWorktree =
+          coordWorktreePath !== null &&
+          workerRec.worktree !== null &&
+          path.resolve(workerRec.worktree.path) === coordWorktreePath;
+        if (sharesCoordWorktree) {
+          await this.deleteInner(workerTabId);
+          continue;
+        }
         const canReclaim =
           workerRec.worktree === null ||
           (await isEmptyCleanWorktree(workerRec.projectCwd, workerRec.worktree));
@@ -5358,7 +5380,14 @@ export class SessionManager {
     }
     const landed = await this.worktreeOps.landedFinish(record.projectCwd, wt, landedOn);
     if (!landed.ok) return { ok: false, reason: landed.reason };
-    await this.releaseWorktree(tabId, { keepBranch: false, mergedInto: landed.destination });
+    const release = await this.releaseWorktree(tabId, {
+      keepBranch: false,
+      mergedInto: landed.destination,
+      requireClean: true,
+    });
+    if (release.checkoutKept !== null) {
+      return { ok: false, reason: `worktree checkout was not removed (${release.checkoutKept})` };
+    }
     return { ok: true, destination: landed.destination };
   }
 }
