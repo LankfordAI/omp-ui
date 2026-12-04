@@ -1840,6 +1840,10 @@ export interface ProviderKeyStatus {
   /** Null when no source supplies this credential. */
   masked: string | null;
   hint: string | null;
+  /** ISO date the provider's service stops, when omp announced one (#1596).
+   *  The row is still listed so a stored key reads as retired rather than
+   *  functional; once the date passes, no key here can authenticate. */
+  sunsetAt: string | null;
   /** True when a stored value is overriding an inherited one for the same variable. */
   shadowsEnvironment: boolean;
   /** Saved entries that exist but supply no usable decrypted value.

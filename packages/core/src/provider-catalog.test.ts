@@ -4,6 +4,7 @@ import {
   RPC_RISK_LOGIN_MIN_OMP,
   isOmpRpcLoginBlockedError,
   oauthLoginRiskFromRosterName,
+  providerSunset,
   resolveOAuthProviderSpecs,
   supportsRpcRiskLogin,
   terminalLoginCommand,
@@ -35,6 +36,17 @@ describe("PROVIDER_KEY_SPECS", () => {
     expect(providerSpecById("sambanova")).toBeUndefined();
   });
 
+  it("carries the omp v19.4.4 OpenCode Console label and the Yolo-Auto sunset (#1596)", () => {
+    // Upstream renamed OpenCode Zen (provider id/env unchanged) and announced
+    // the Yolo-Auto service shutdown for 2026-12-18.
+    expect(providerSpecById("opencode")?.label).toBe("OpenCode Console");
+    expect(providerSpecById("opencode")?.env).toBe("OPENCODE_API_KEY");
+    expect(providerSpecById("yolo-auto")?.sunsetAt).toBe("2026-12-18");
+    // Every other row keeps working normally: no accidental sunset.
+    const sunsetting = PROVIDER_KEY_SPECS.filter((spec) => spec.sunsetAt !== undefined);
+    expect(sunsetting.map((spec) => spec.id)).toEqual(["yolo-auto"]);
+  });
+
   it("catalogues the omp v19.4.3 MiniMax CN/Code providers for env hygiene", () => {
     // Upstream docs/providers.md at v19.4.3 registers these as separate
     // providers; without rows here their keys survive withoutProviderKeys and
@@ -50,6 +62,31 @@ describe("PROVIDER_KEY_SPECS", () => {
       KEEP_ME: "e",
     });
     expect(stripped).toEqual({ KEEP_ME: "e" });
+  });
+});
+
+describe("providerSunset", () => {
+  it("says nothing for providers without an announced shutdown", () => {
+    expect(providerSunset(null, new Date("2026-12-04T12:00:00Z"))).toBeNull();
+  });
+
+  it("warns ahead of the sunset day but leaves the row usable", () => {
+    const before = providerSunset("2026-12-18", new Date("2026-12-17T23:59:59Z"));
+    expect(before).not.toBeNull();
+    expect(before!.ended).toBe(false);
+    expect(before!.text).toContain("2026-12-18");
+  });
+
+  it("marks the service ended from the sunset day (UTC) on", () => {
+    const at = providerSunset("2026-12-18", new Date("2026-12-18T00:00:00Z"));
+    expect(at).toEqual({
+      ended: true,
+      text: "Service ended 2026-12-18; a key here can no longer authenticate.",
+    });
+  });
+
+  it("treats an unparseable sunset date as no sunset", () => {
+    expect(providerSunset("sometime next year", new Date())).toBeNull();
   });
 });
 
