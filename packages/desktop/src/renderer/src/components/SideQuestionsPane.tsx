@@ -9,7 +9,6 @@ import {
   formatBtwInjectText,
   splitBtwInject,
   type BtwImage,
-  type BtwInjectParts,
   type BtwTopic,
   type BtwTurnStatus,
 } from "@omp-ui/core/side-questions";
@@ -135,12 +134,12 @@ function TurnImages({ images }: { images: readonly BtwImage[] }) {
 function InjectBlock({
   tabId,
   turnKey,
-  parts,
+  text,
   sendable,
 }: {
   tabId: string;
   turnKey: string | undefined;
-  parts: BtwInjectParts;
+  text: string;
   sendable: boolean;
 }) {
   const mark = useStore((s) =>
@@ -148,14 +147,12 @@ function InjectBlock({
   );
   const injectSideQuestion = useStore((s) => s.injectSideQuestion);
   const [failed, setFailed] = useState(false);
-  const text = formatBtwInjectText(parts.inject);
   const send = (): void => {
     if (turnKey === undefined) return;
     setFailed(false);
     void injectSideQuestion(tabId, turnKey, text).then((ok) => {
       if (ok) return;
       // A refusal with no mark left by anyone else (another send or a blank
-      // block): back to pending, so say the send did not happen.
       if (useStore.getState().sideQuestionInjects[tabId]?.[turnKey] === undefined)
         setFailed(true);
     });
@@ -203,6 +200,14 @@ interface AnswerContext {
   tabId: string;
   /** The 18.16 gate: off, every answer is plain Markdown as before. */
   injectGate: boolean;
+  /**
+   * Server-parsed steering prompt from `btw_record.inject` (omp ≥ 19.4.3,
+   * issue #1578). When present on a completed turn, it is authoritative for
+   * both the displayed railed block text and the payload sent to the main
+   * session — even if omp strips `<inject>` tags from `answer` in a future
+   * version or reformats the block.
+   */
+  frameInject?: string;
   /** True while the turn streams: an unclosed block still shows railed. */
   running: boolean;
   turnKey: string | undefined;
@@ -210,12 +215,37 @@ interface AnswerContext {
 }
 
 /**
- * One answer as prose around its `<inject>` block (issue #1029). An unclosed
- * block is only ever a railed display while the turn runs — once the answer
- * is finished, upstream leaves it plain text, and so do we.
+ * One answer as prose around its `<inject>` block (issue #1029, #1578). An
+ * unclosed block is only ever a railed display while the turn runs — once the
+ * answer is finished, upstream leaves it plain text, and so do we. When a
+ * completed turn carries a server-parsed `frameInject` (omp ≥ 19.4.3), we
+ * trust it directly: if `answer` still contains `<inject>` tags (19.4.3
+ * streams `answer` verbatim), we split prose around them and render/send
+ * `frameInject`; if `answer` carries no closed block (e.g. server-stripped),
+ * we render `answer` as prose followed by the railed `frameInject` block.
  */
 function renderAnswer(answer: string, ctx: AnswerContext): ReactNode {
   const parts = ctx.injectGate ? splitBtwInject(answer) : undefined;
+  const structured = ctx.injectGate && !ctx.running ? ctx.frameInject : undefined;
+  if (structured !== undefined) {
+    if (parts !== undefined && parts.closed) {
+      const before = parts.before.trim() !== "";
+      const after = parts.after.trim() !== "";
+      return (
+        <>
+          {before && <Markdown text={parts.before} className={ANSWER_CLASS} />}
+          <InjectBlock tabId={ctx.tabId} turnKey={ctx.turnKey} text={structured} sendable={ctx.sendable} />
+          {after && <Markdown text={parts.after} className={ANSWER_CLASS} />}
+        </>
+      );
+    }
+    return (
+      <>
+        {answer.trim() !== "" && <Markdown text={answer} className={ANSWER_CLASS} />}
+        <InjectBlock tabId={ctx.tabId} turnKey={ctx.turnKey} text={structured} sendable={ctx.sendable} />
+      </>
+    );
+  }
   if (parts === undefined || (!parts.closed && !ctx.running)) {
     return <Markdown text={answer} className={ANSWER_CLASS} />;
   }
@@ -224,12 +254,16 @@ function renderAnswer(answer: string, ctx: AnswerContext): ReactNode {
   return (
     <>
       {before && <Markdown text={parts.before} className={ANSWER_CLASS} />}
-      <InjectBlock tabId={ctx.tabId} turnKey={ctx.turnKey} parts={parts} sendable={ctx.sendable && parts.closed} />
+      <InjectBlock
+        tabId={ctx.tabId}
+        turnKey={ctx.turnKey}
+        text={formatBtwInjectText(parts.inject)}
+        sendable={ctx.sendable && parts.closed}
+      />
       {after && <Markdown text={parts.after} className={ANSWER_CLASS} />}
     </>
   );
 }
-
 function TopicCard({
   topic,
   title,
@@ -277,10 +311,11 @@ function TopicCard({
             <div key={index} className="space-y-1">
               {index > 0 && <p className="text-xs font-medium leading-snug text-ink">{turn.question}</p>}
               {turn.images !== undefined && turn.images.length > 0 && <TurnImages images={turn.images} />}
-              {turn.answer !== "" &&
+              {(turn.answer !== "" || (injectGate && turn.inject !== undefined)) &&
                 renderAnswer(turn.answer, {
                   tabId,
                   injectGate,
+                  frameInject: turn.inject,
                   running: turn.status === "running",
                   // Matches upstream getBtwTurnKey; only the latest completed
                   // turn gets the send (issue #1029).

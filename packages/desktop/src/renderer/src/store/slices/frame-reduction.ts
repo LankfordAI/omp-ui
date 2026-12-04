@@ -1116,13 +1116,19 @@ export function createFrameReductionSlice(
         case "btw_record": {
           // Side-question state intake (issue #775): the full record on each
           // lifecycle change; last-per-id wins, healing any dropped delta.
+          // On omp ≥ 19.4.3 (issue #1578), a completed turn asked with
+          // `inject: true` also carries the server-parsed steering prompt in
+          // a top-level `inject` string field.
           // These frames never become transcript rows — return before the
           // agent-event reducer, the goal_updated precedent.
           const record = parseBtwRecord(
             JSON.stringify(field(frame, "record") ?? null),
           );
+          const inject = strField(frame, "inject");
           if (record !== null)
-            m.patchRpc(tabId, { sideQuestions: applyBtwRecord(tab.sideQuestions, record) });
+            m.patchRpc(tabId, {
+              sideQuestions: applyBtwRecord(tab.sideQuestions, record, inject),
+            });
           return;
         }
         case "btw_delta": {

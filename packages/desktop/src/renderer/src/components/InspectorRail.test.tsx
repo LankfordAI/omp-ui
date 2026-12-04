@@ -2200,6 +2200,94 @@ describe("Side questions pane (issue #775)", () => {
       expect(document.body.textContent).toContain("Hold off.");
       expect(injectButton()).toBeUndefined();
     });
+
+    it("uses btw_record.inject directly on omp 19.4.3+ for both verbatim and server-stripped answers (issue #1578)", async () => {
+      // Case 1: 19.4.3 streams answer verbatim AND supplies structured btw_record.inject.
+      const verbatimTopic = {
+        ...topic("a", "why is it looping?", "complete", INJECT_ANSWER),
+        turns: [
+          {
+            question: "why is it looping?",
+            answer: INJECT_ANSWER,
+            status: "complete" as const,
+            updatedAt: Date.now(),
+            inject: "Server-parsed steering prompt.",
+          },
+        ],
+      };
+      useStore.setState({
+        sideQuestionInjects: {},
+        rpc: {
+          [TAB]: runtime({
+            capabilities: cap("19.4.3"),
+            sideQuestions: snapshot({ topics: [verbatimTopic] }),
+          }),
+        },
+      });
+      renderRail();
+      openPane("side questions");
+      expandTopic("why is it looping?");
+      expect(document.body.textContent).toContain("It is looping.");
+      expect(document.body.textContent).toContain("That should do it.");
+      expect(document.body.textContent).toContain("Server-parsed steering prompt.");
+      expect(document.body.textContent).not.toContain("<inject>");
+      act(() => injectButton()!.click());
+      expect(promptFrames()).toHaveLength(1);
+      expect(promptFrames()[0]).toMatchObject({
+        message: "Server-parsed steering prompt.",
+        streamingBehavior: "steer",
+      });
+      ackPrompt(promptFrames()[0]!, true);
+      await flush();
+      expect(document.body.textContent).toContain("injected into main session");
+
+      // Case 2: answer has no <inject> tags (e.g. server-stripped), only structured turn.inject.
+      backendMock.rpcSend.mockReset();
+      const strippedTopic = {
+        ...topic("b", "what next?", "complete", "Just prose without tags."),
+        turns: [
+          {
+            question: "what next?",
+            answer: "Just prose without tags.",
+            status: "complete" as const,
+            updatedAt: Date.now(),
+            inject: "Run tests now.",
+          },
+        ],
+      };
+      act(() => {
+        useStore.setState({
+          sideQuestionInjects: {},
+          rpc: {
+            [TAB]: runtime({
+              capabilities: cap("19.4.3"),
+              sideQuestions: snapshot({ topics: [strippedTopic] }),
+            }),
+          },
+        });
+      });
+      expandTopic("what next?");
+      expect(document.body.textContent).toContain("Just prose without tags.");
+      expect(document.body.textContent).toContain("Run tests now.");
+      act(() => injectButton()!.click());
+      expect(promptFrames()).toHaveLength(1);
+      expect(promptFrames()[0]).toMatchObject({
+        message: "Run tests now.",
+        streamingBehavior: "steer",
+      });
+    });
+
+    it("falls back to client-side splitBtwInject on omp 19.4.2 when btw_record.inject is absent (issue #1578)", () => {
+      renderWithTopic(INJECT_ANSWER, "19.4.2");
+      const btn = injectButton();
+      expect(btn).toBeDefined();
+      act(() => btn!.click());
+      expect(promptFrames()).toHaveLength(1);
+      expect(promptFrames()[0]).toMatchObject({
+        message: "Stop retrying the build.",
+        streamingBehavior: "steer",
+      });
+    });
   });
 
   it("selects and opens the pane when another surface asks for it", () => {

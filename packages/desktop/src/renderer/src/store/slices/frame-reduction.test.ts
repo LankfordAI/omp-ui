@@ -5421,6 +5421,31 @@ describe("btw frames (issue #775)", () => {
     expect(snap()).toBeNull();
     expect(items()).toEqual([]);
   });
+
+  it("captures btw_record.inject on completed turns and ignores empty or non-string inject (issue #1578)", () => {
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "btw_record",
+      record: btwRecord({ status: "complete", answer: "Prose.\n<inject>Stop now.</inject>", updatedAt: 4 }),
+      inject: "Stop now.",
+    });
+    expect(snap()?.topics[0]?.turns[0]?.inject).toBe("Stop now.");
+
+    // Empty or non-string inject leaves turn.inject undefined without dropping the record.
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "btw_record",
+      record: btwRecord({ id: "t2", status: "complete", answer: "No steer.", updatedAt: 5 }),
+      inject: "   ",
+    });
+    expect(snap()?.topics.find((t) => t.id === "t2")?.turns[0]?.inject).toBeUndefined();
+
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "btw_record",
+      record: btwRecord({ id: "t3", status: "complete", answer: "Still fine.", updatedAt: 6 }),
+      inject: 42,
+    });
+    expect(snap()?.topics.find((t) => t.id === "t3")?.turns[0]?.inject).toBeUndefined();
+    expect(items()).toEqual([]);
+  });
 });
 
 describe("live voice frames (issue #778)", () => {

@@ -8,6 +8,7 @@ import {
   formatBtwInjectText,
   getBtwInject,
   parseBtwRecord,
+  resolveBtwTurnInject,
   splitBtwInject,
 } from "./side-questions";
 
@@ -341,5 +342,81 @@ describe("btw <inject> blocks (omp ≥ 18.16, issue #1029)", () => {
       after: "\nafter prose",
       closed: true,
     });
+  });
+});
+
+describe("structured btw_record.inject field (omp ≥ 19.4.3, issue #1578)", () => {
+  it("attaches a completed btw_record's top-level inject string to the latest turn only", () => {
+    const multi = parseBtwRecord(
+      JSON.stringify({
+        ...record,
+        id: "t1",
+        answer: "root answer",
+        followUps: [
+          { ...turn, question: "follow-up?", answer: "Prose\n<inject>Stop now.</inject>", updatedAt: 5 },
+        ],
+      }),
+    )!;
+    const topic = btwTopicFromRecord(multi, "Stop now.");
+    expect(topic.turns[0]?.inject).toBeUndefined();
+    expect(topic.turns[1]?.inject).toBe("Stop now.");
+    expect(resolveBtwTurnInject(topic.turns[1]!)).toBe("Stop now.");
+  });
+
+  it("ignores blank/whitespace inject strings and non-complete turns", () => {
+    const complete = parseBtwRecord(JSON.stringify({ ...record, id: "t1" }))!;
+    expect(btwTopicFromRecord(complete, "").turns[0]?.inject).toBeUndefined();
+    expect(btwTopicFromRecord(complete, "   \n\t ").turns[0]?.inject).toBeUndefined();
+
+    const running = parseBtwRecord(JSON.stringify({ ...record, id: "t1", status: "running" }))!;
+    expect(btwTopicFromRecord(running, "Stop now.").turns[0]?.inject).toBeUndefined();
+    expect(resolveBtwTurnInject(btwTopicFromRecord(running, "Stop now.").turns[0]!)).toBeUndefined();
+  });
+
+  it("retains server-parsed inject across get_btw_history refresh and follow-up frames for unchanged turns", () => {
+    const rootRec = parseBtwRecord(
+      JSON.stringify({ ...record, id: "t1", answer: "Root prose.", updatedAt: 2 }),
+    )!;
+    const afterComplete = applyBtwRecord(null, rootRec, "Steer root.");
+    expect(afterComplete.topics[0]?.turns[0]?.inject).toBe("Steer root.");
+
+    // Disk history record has no `inject` field; passing previous snapshot preserves it.
+    const afterRefresh = btwSnapshotFromRecords([rootRec], 10, afterComplete);
+    expect(afterRefresh.topics[0]?.turns[0]?.inject).toBe("Steer root.");
+
+    // A follow-up running/complete frame preserves root's inject while applying latest turn's inject.
+    const withFollowUp = parseBtwRecord(
+      JSON.stringify({
+        ...record,
+        id: "t1",
+        answer: "Root prose.",
+        updatedAt: 2,
+        followUps: [
+          { ...turn, question: "next?", answer: "Follow-up prose.", status: "complete", updatedAt: 8 },
+        ],
+      }),
+    )!;
+    const afterFollowUp = applyBtwRecord(afterRefresh, withFollowUp, "Steer follow-up.");
+    expect(afterFollowUp.topics[0]?.turns[0]?.inject).toBe("Steer root.");
+    expect(afterFollowUp.topics[0]?.turns[1]?.inject).toBe("Steer follow-up.");
+  });
+
+  it("prefers server-parsed turn.inject over answer markup and falls back to getBtwInject when absent", () => {
+    // Server-stripped answer (no <inject> tags) still resolves from turn.inject.
+    expect(
+      resolveBtwTurnInject({ answer: "Plain answer.", status: "complete", inject: "Server steering." }),
+    ).toBe("Server steering.");
+    // Divergent server-parsed value wins over client-side parsing.
+    expect(
+      resolveBtwTurnInject({
+        answer: "Prose <inject>raw text</inject>",
+        status: "complete",
+        inject: "Server parsed text.",
+      }),
+    ).toBe("Server parsed text.");
+    // Fallback for omp < 19.4.3 or history-loaded turns without frame inject.
+    expect(
+      resolveBtwTurnInject({ answer: "Prose <inject>Client parsed.</inject>", status: "complete" }),
+    ).toBe("Client parsed.");
   });
 });

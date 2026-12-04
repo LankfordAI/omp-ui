@@ -532,3 +532,64 @@ describe("btw <inject> sends to the main session (issue #1029)", () => {
     expect(injectMark("t1:0")).toBeUndefined();
   });
 });
+
+describe("native btw inject option gating (omp ≥ 19.4.3, issue #1578)", () => {
+  it("sends inject: true on omp 19.4.3+ for root questions and follow-ups", async () => {
+    setup("rpc-ui", null, "19.4.3");
+    const rootAsk = h.useStore.getState().askSideQuestion(h.TAB, "draft a steer");
+    for (const { tabId, cmd } of [...h.sent]) h.respond(tabId, cmd, {}, true);
+    await rootAsk;
+    expect(commands("btw")[0]).toMatchObject({
+      type: "btw",
+      question: "draft a steer",
+      inject: true,
+    });
+
+    h.sent.length = 0;
+    const followUp = h.useStore.getState().askSideQuestion(h.TAB, "refine it", "topic-1");
+    for (const { tabId, cmd } of [...h.sent]) h.respond(tabId, cmd, {}, true);
+    await followUp;
+    expect(commands("btw")[0]).toMatchObject({
+      type: "btw",
+      question: "refine it",
+      recordId: "topic-1",
+      inject: true,
+    });
+  });
+
+  it("omits inject on omp < 19.4.3 (down to MIN_SUPPORTED_OMP 19.2.1)", async () => {
+    setup("rpc-ui", null, "19.4.2");
+    const ask = h.useStore.getState().askSideQuestion(h.TAB, "draft a steer");
+    for (const { tabId, cmd } of [...h.sent]) h.respond(tabId, cmd, {}, true);
+    await ask;
+    expect(commands("btw")[0]).toMatchObject({ type: "btw", question: "draft a steer" });
+    expect("inject" in commands("btw")[0]!).toBe(false);
+
+    setup("rpc-ui", null, "19.2.1");
+    const askFloor = h.useStore.getState().askSideQuestion(h.TAB, "still works");
+    for (const { tabId, cmd } of [...h.sent]) h.respond(tabId, cmd, {}, true);
+    await askFloor;
+    expect("inject" in commands("btw")[0]!).toBe(false);
+  });
+
+  it("preserves server-parsed turn.inject across get_btw_history refreshes", async () => {
+    setup("rpc-ui", null, "19.4.3");
+    const rec = record("t1", { answer: "Prose.\n<inject>Stop.</inject>", updatedAt: 5 });
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "btw_record",
+      record: rec,
+      inject: "Stop.",
+    });
+    expect(h.useStore.getState().rpc[h.TAB]?.sideQuestions?.topics[0]?.turns[0]?.inject).toBe(
+      "Stop.",
+    );
+
+    const refreshing = h.useStore.getState().refreshSideQuestions(h.TAB);
+    const [sent] = [...h.sent];
+    h.respond(sent!.tabId, sent!.cmd, { records: [rec] }, true);
+    await refreshing;
+    expect(h.useStore.getState().rpc[h.TAB]?.sideQuestions?.topics[0]?.turns[0]?.inject).toBe(
+      "Stop.",
+    );
+  });
+});
