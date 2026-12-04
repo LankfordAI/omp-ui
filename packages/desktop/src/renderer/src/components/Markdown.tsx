@@ -733,9 +733,18 @@ const CodeBlock = memo(function CodeBlock({
     [isSvg, settled, text, theme],
   );
   // The diagram hook is called unconditionally (hook rules); `enabled` gates
-  // the work, exactly like the `enabled` flag on useHighlightTokens. mermaid
-  // has no shiki grammar, so pass no language and the pre stays plain.
-  const { svg, error: diagramError } = useDiagramSvg(text, isDiagram && settled);
+  // the work, exactly like the `enabled` flag on useHighlightTokens. Gate on
+  // `painting` so hidden background tabs never trigger mermaid layout until
+  // viewed, and latch once viewed so switching tabs away and back never
+  // flashes back to raw source (issue #1568). mermaid has no shiki grammar, so
+  // pass no language and the pre stays plain.
+  const diagramReadyRef = useRef(false);
+  if (!settled) diagramReadyRef.current = false;
+  else if (isDiagram && painting) diagramReadyRef.current = true;
+  const { svg, error: diagramError } = useDiagramSvg(
+    text,
+    isDiagram && settled && (painting || diagramReadyRef.current),
+  );
   // shiki has no svg grammar; the xml grammar tokenizes SVG markup. While the
   // image shows, tokenizing is waste — same idea as HtmlPlanBlock's gate, plus
   // the fallback code block (imgSrc null) still has to pay for its tokens.

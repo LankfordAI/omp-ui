@@ -30,7 +30,7 @@ function canMeasureLayout(): boolean {
   if (layoutCapable === undefined) {
     const el = document.createElement("div");
     el.textContent = "x";
-    el.style.cssText = "position:absolute;left:-10000px;top:0";
+    el.style.cssText = "position:fixed;left:-10000px;top:0;pointer-events:none";
     document.body.appendChild(el);
     layoutCapable = el.getBoundingClientRect().height > 0;
     el.remove();
@@ -132,7 +132,7 @@ export const probePlanLayout: LayoutProbe = (doc, width = 800) => {
   // real review frame would, and an inherited `hidden` would make every
   // valid child fail the new visibility check.
   frame.style.cssText =
-    `position:absolute;left:-100000px;top:0;width:${width}px;height:600px;pointer-events:none;border:0`;
+    `position:fixed;left:-100000px;top:0;width:${width}px;height:600px;pointer-events:none;border:0`;
   document.body.appendChild(frame);
   const childWin = frame.contentWindow;
   const childDoc = frame.contentDocument;
