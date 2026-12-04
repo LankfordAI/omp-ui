@@ -164,7 +164,7 @@ export function hostToolsDefinition(
       },
     },
     renderHtmlTool(opts.artifacts),
-    renderUiTool(),
+    renderUiTool(opts.artifacts),
   ];
   if (opts.vault) tools.push(...vaultTools());
   if (opts.fleet) tools.push(...fleetTools());
@@ -580,7 +580,7 @@ function renderHtmlTool(artifacts: boolean): RpcHostToolDefinition {
  * emits a direct tool call whose streamed OpenUI Lang program renders natively
  * across desktop, remote web, and Android without an arbitrary-JS guest.
  */
-function renderUiTool(): RpcHostToolDefinition {
+function renderUiTool(artifacts: boolean): RpcHostToolDefinition {
   return {
     name: OPENUI_TOOL_NAME,
     loadMode: "essential",
@@ -589,7 +589,10 @@ function renderUiTool(): RpcHostToolDefinition {
       `Read ${OPENUI_SPEC_URI} once before your first call in a session for exact component signatures, positional argument order, and examples. ` +
       "Pass raw OpenUI Lang 1.0 statements starting with root = Card([...]) and no markdown code fences. " +
       "Call directly as its own tool call; calls from eval or subagents get no transcript card. " +
-      "Inline all data directly in statements (Query() and Mutation() live tool calls are not supported); external http(s) image URLs are blocked. " +
+      (artifacts
+        ? "Optionally supply artifact:{protocolVersion:1,stateSchema,initialState,datasets,basedOn?:{referenceId}} to stage a managed OpenUI artifact for the Artifacts library (and query declared datasets via Query(\"<datasetId>\", {}, default)); otherwise inline all data directly (Mutation() is never supported). "
+        : "Inline all data directly in statements (Query() and Mutation() live tool calls are not supported); ") +
+      "External http(s) image URLs are blocked. " +
       "Interactive @ToAssistant clicks send immediately as the user's next prompt in this session.",
     parameters: {
       type: "object",
@@ -605,6 +608,7 @@ function renderUiTool(): RpcHostToolDefinition {
           type: "string",
           description: "Raw OpenUI Lang 1.0 program with root = Card([...]) as the first line. No markdown fences.",
         },
+        ...(artifacts ? { artifact: managedArtifactSchema() } : {}),
       },
     },
   };

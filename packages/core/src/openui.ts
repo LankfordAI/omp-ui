@@ -76,6 +76,7 @@ const SPEC_GUIDANCE = `Read ${OPENUI_SPEC_URI} for exact component signatures an
 export function validateOpenUiProgramWithParser(
   ui: string,
   parser: Parser,
+  options?: { allowedQueryTools?: readonly string[] },
 ): OpenUiValidationResult {
   let parsed: ParseResult;
   try {
@@ -94,11 +95,25 @@ export function validateOpenUiProgramWithParser(
     };
   }
 
-  if (parsed.queryStatements.length > 0 || parsed.mutationStatements.length > 0) {
+  const queryToolName = (q: ParseResult["queryStatements"][number]): string | null =>
+    q.toolAST !== null && q.toolAST.k === "Str" ? q.toolAST.v : null;
+  const allowedQueries = options?.allowedQueryTools ? new Set(options.allowedQueryTools) : null;
+  const disallowedQueries = allowedQueries === null
+    ? parsed.queryStatements
+    : parsed.queryStatements.filter((q) => {
+        const name = queryToolName(q);
+        return name === null || !allowedQueries.has(name);
+      });
+
+  if (disallowedQueries.length > 0 || parsed.mutationStatements.length > 0) {
     const reason =
-      "Query() and Mutation() live tool calls are not supported in omp-ui_render_ui; inline your data directly in OpenUI Lang statements.";
+      allowedQueries === null
+        ? "Query() and Mutation() live tool calls are not supported in omp-ui_render_ui; inline your data directly in OpenUI Lang statements, or supply managed artifact.datasets and query them via Query(\"<datasetId>\", {}, default)."
+        : parsed.mutationStatements.length > 0
+          ? "Mutation() live tool calls are not supported in omp-ui_render_ui; use local $state variables for interactive state."
+          : `Query() may only reference declared artifact.datasets (${[...allowedQueries].join(", ") || "none"}); unknown dataset tool(s): ${disallowedQueries.map((q) => queryToolName(q) ?? "<dynamic>").join(", ")}.`;
     const errors: OpenUIError[] = [
-      ...parsed.queryStatements.map((q) => ({
+      ...disallowedQueries.map((q) => ({
         source: "query" as const,
         code: "tool-error" as const,
         statementId: q.statementId,
@@ -150,6 +165,9 @@ export function validateOpenUiProgramWithParser(
 }
 
 /** Validates an OpenUI Lang 1.0 program against the checked-in omp-ui component spec. */
-export function validateOpenUiProgram(ui: string): OpenUiValidationResult {
-  return validateOpenUiProgramWithParser(ui, defaultParser());
+export function validateOpenUiProgram(
+  ui: string,
+  options?: { allowedQueryTools?: readonly string[] },
+): OpenUiValidationResult {
+  return validateOpenUiProgramWithParser(ui, defaultParser(), options);
 }

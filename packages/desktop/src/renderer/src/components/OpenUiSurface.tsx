@@ -23,9 +23,14 @@ import { IS_ELECTRON } from "../lib/platform";
 import { useTheme } from "../lib/themes";
 import { useTabMachine } from "./MarkdownMachineContext";
 
+export type OpenUiToolProvider = Record<string, (args: Record<string, unknown>) => Promise<unknown>>;
+
 export interface OpenUiSurfaceProps {
   response: string;
   isStreaming: boolean;
+  initialState?: Record<string, unknown>;
+  onStateUpdate?: (state: Record<string, unknown>) => void;
+  toolProvider?: OpenUiToolProvider | null;
   onContinueConversation?: (event: ActionEvent) => void;
   onNotice?: (message: string) => void;
   onRuntimeErrors?: (errors: OpenUIError[]) => void;
@@ -75,6 +80,9 @@ class OpenUiErrorBoundary extends Component<BoundaryProps, BoundaryState> {
 export function OpenUiSurface({
   response,
   isStreaming,
+  initialState,
+  onStateUpdate,
+  toolProvider = null,
   onContinueConversation,
   onNotice,
   onRuntimeErrors,
@@ -154,7 +162,9 @@ export function OpenUiSurface({
               response={response}
               library={ompUiOpenUiLibrary}
               isStreaming={isStreaming}
-              toolProvider={null}
+              initialState={initialState}
+              onStateUpdate={onStateUpdate}
+              toolProvider={toolProvider}
               publishObservability={false}
               onAction={handleAction}
               onError={handleErrors}

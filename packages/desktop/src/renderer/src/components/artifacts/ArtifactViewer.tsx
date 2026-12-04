@@ -2,6 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ARTIFACT_LIMITS,
   type ArtifactDescription,
+  type ArtifactFormat,
+  type ArtifactJson,
+  type ArtifactJsonObject,
   type ArtifactListItem,
 } from "@omp-ui/core/artifacts";
 import { backend, displayMessage } from "../../backend";
@@ -21,10 +24,18 @@ import {
   type ArtifactSurfaceReadyHandle,
   type ArtifactSurfaceStatus,
 } from "./ArtifactSurface";
+import { OpenUiArtifactSurface } from "./OpenUiArtifactSurface";
 
 export interface ArtifactViewerProps {
   description: ArtifactDescription;
-  preview: { html: string; source: { artifactId: string; codeRevisionId: string; dataSnapshotId: string } } | null;
+  preview: {
+    format?: ArtifactFormat;
+    html: string;
+    source: { artifactId: string; codeRevisionId: string; dataSnapshotId: string };
+    stateRevision?: number;
+    userState?: ArtifactJsonObject;
+    datasets?: Record<string, ArtifactJson>;
+  } | null;
   error: string | null;
   drawerOpen: boolean;
   drawerTab: "data" | "history";
@@ -144,7 +155,7 @@ export function ArtifactViewer({
 
   // Capture a raster thumbnail once a current-head managed surface is ready and settled.
   useEffect(() => {
-    if (!surfaceHandle || !artifact.managed || isHistorical) return;
+    if (!surfaceHandle || !artifact.managed || isHistorical || code.format === "openui") return;
     const slot = theme.dark ? description.thumbnails.dark : description.thumbnails.light;
     if (slot && !slot.stale) return;
     const tuple = `${artifact.artifactId}:${artifact.currentCodeRevisionId}:${artifact.currentDataSnapshotId}:${theme.dark ? "d" : "l"}`;
@@ -329,7 +340,9 @@ export function ArtifactViewer({
                   Open exact source
                 </MenuItem>
               )}
-              <MenuItem onSelect={() => { setOverflowOpen(false); onExportHtml(); }}>Export HTML source…</MenuItem>
+              <MenuItem onSelect={() => { setOverflowOpen(false); onExportHtml(); }}>
+                {code.format === "openui" ? "Export OpenUI source…" : "Export HTML source…"}
+              </MenuItem>
               <MenuItem onSelect={() => { setOverflowOpen(false); onPrune(); }}>Prune old versions…</MenuItem>
               <div className="my-1 border-t border-line-soft" />
               <MenuItem tone="rose" onSelect={() => { setOverflowOpen(false); onDelete(); }}>Delete artifact…</MenuItem>
@@ -457,18 +470,33 @@ export function ArtifactViewer({
               </div>
             )}
             {preview ? (
-              <ArtifactSurface
-                source={preview.source}
-                html={preview.html}
-                title={artifact.title}
-                managed={artifact.managed}
-                inline={true}
-                className="min-h-0 min-w-0 flex-1"
-                onReload={onReloadPreview}
-                onEscape={() => setExpanded(false)}
-                onSurfaceReady={setSurfaceHandle}
-                onStatusChange={setSurfaceStatus}
-              />
+              (preview.format ?? code.format) === "openui" ? (
+                <OpenUiArtifactSurface
+                  source={preview.source}
+                  ui={preview.html}
+                  managed={artifact.managed}
+                  historical={isHistorical}
+                  stateRevision={preview.stateRevision ?? snapshot.stateRevision}
+                  userState={preview.userState ?? {}}
+                  datasets={preview.datasets ?? {}}
+                  className="min-h-0 min-w-0 flex-1"
+                  onReload={onReloadPreview}
+                  onStatusChange={setSurfaceStatus}
+                />
+              ) : (
+                <ArtifactSurface
+                  source={preview.source}
+                  html={preview.html}
+                  title={artifact.title}
+                  managed={artifact.managed}
+                  inline={true}
+                  className="min-h-0 min-w-0 flex-1"
+                  onReload={onReloadPreview}
+                  onEscape={() => setExpanded(false)}
+                  onSurfaceReady={setSurfaceHandle}
+                  onStatusChange={setSurfaceStatus}
+                />
+              )
             ) : (
               <div className="grid flex-1 place-items-center text-xs text-ink-dim">Loading preview…</div>
             )}

@@ -3049,3 +3049,98 @@ describe("HostBridge session secrets direct-call admission (ADR-0105)", () => {
     expect(sent[3]).toMatchObject({ id: "s4", isError: true });
   });
 });
+
+describe("HostBridge managed OpenUI artifacts (Phase 2 / #1583)", () => {
+  it("stages managed omp-ui_render_ui drafts, permits declared Query(), and rejects Mutation() or undeclared Query()", async () => {
+    const stageRender = vi.fn(async (...args: [Record<string, unknown>]) => {
+      void args;
+      return {
+        draftId: "10000000-0000-4000-8000-000000000077",
+        source: { sourceHash: "b".repeat(64) },
+      };
+    });
+    const sent: RpcFrame[] = [];
+    const send = (frame: RpcFrame) => { sent.push(frame); };
+    const bridge = new HostBridge({
+      readPlanFile: async () => ({ ok: true, text: "# plan", sourceHash: "f".repeat(64), bytes: 6 }),
+      planSnapshot: () => null,
+      planRoot: () => "/sessions/lineage",
+      notify: () => "posted",
+      capabilitySessionId: () => null,
+      log: () => {},
+      artifacts: {
+        enabled: true,
+        stageRender,
+      } as unknown as NonNullable<HostBridgeDeps["artifacts"]>,
+    });
+
+    const managedArtifact = {
+      protocolVersion: 1,
+      stateSchema: "metrics-v1",
+      initialState: { filter: "open" },
+      datasets: [
+        {
+          id: "metrics",
+          title: "Metrics",
+          schema: "metrics-rows-v1",
+          value: [{ name: "Latency", value: 42 }],
+          provenance: {
+            source: { kind: "manual", label: "Test" },
+            method: { kind: "manual", description: "Seed" },
+            refresh: { kind: "session", requiredSources: [] },
+          },
+        },
+      ],
+    };
+
+    const emitDirect = (id: string, toolCallId: string, args: Record<string, unknown>) => {
+      bridge.route(
+        "t1",
+        { type: "message_start", message: { role: "assistant", content: [{ type: "toolCall", id: toolCallId, name: "omp-ui_render_ui", arguments: args }] } },
+        send,
+      );
+      bridge.route("t1", { ...toolCallFrame(id, "omp-ui_render_ui", args), toolCallId }, send);
+    };
+
+    // 1. Valid managed Query("metrics", ...) stages draft with format: "openui" and returns artifactDraft metadata
+    const validUi = [
+      'root = Card([CardHeader("Metrics"), tbl])',
+      'rows = Query("metrics", {}, [])',
+      'tbl = Table([Col("Name", rows.name)])',
+    ].join("\n");
+    emitDirect("u1", "tc-u1", { title: "Metrics", ui: validUi, artifact: managedArtifact });
+    await settled();
+    expect(stageRender).toHaveBeenCalledTimes(1);
+    expect(stageRender.mock.calls[0]?.[0]).toMatchObject({ format: "openui", tabId: "t1", toolCallId: "tc-u1" });
+    expect(sent[0]).toMatchObject({
+      type: "host_tool_result",
+      id: "u1",
+      result: {
+        details: {
+          artifactDraft: { version: 1, draftId: "10000000-0000-4000-8000-000000000077", sourceHash: "b".repeat(64) },
+        },
+      },
+    });
+
+    // 2. Undeclared Query("secret", ...) is rejected before staging
+    const undeclaredUi = [
+      'root = Card([CardHeader("Bad"), tbl])',
+      'rows = Query("secret", {}, [])',
+      'tbl = Table([Col("Name", rows.name)])',
+    ].join("\n");
+    emitDirect("u2", "tc-u2", { title: "Bad", ui: undeclaredUi, artifact: managedArtifact });
+    await settled();
+    expect(stageRender).toHaveBeenCalledTimes(1);
+    expect(sent[1]).toMatchObject({ id: "u2", isError: true });
+
+    // 3. Mutation() is always rejected even with managed artifact
+    const mutationUi = [
+      'root = Card([CardHeader("Mut")])',
+      'm = Mutation("metrics", {})',
+    ].join("\n");
+    emitDirect("u3", "tc-u3", { title: "Mut", ui: mutationUi, artifact: managedArtifact });
+    await settled();
+    expect(stageRender).toHaveBeenCalledTimes(1);
+    expect(sent[2]).toMatchObject({ id: "u3", isError: true });
+  });
+});

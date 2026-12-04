@@ -27,6 +27,7 @@ vi.mock("../lib/platform", () => ({
   IS_WINDOWS: false,
 }));
 Object.assign(window, { ompBackend: {} });
+const { backend } = await import("../backend");
 const { useStore } = await import("../store");
 const { OpenUiCard } = await import("./OpenUiCard");
 const { applyTheme, resolveTheme } = await import("../lib/themes");
@@ -527,5 +528,88 @@ describe("OpenUiCard", { timeout: 30_000 }, () => {
     });
     expect(container!.textContent).toContain("Validation refused: too large.");
     expect(container!.querySelector("[data-openui-card]")).toBeNull();
+  });
+
+  it("surfaces draft state save errors in an alert banner when artifactPatchDraftState fails", async () => {
+    const draftId = "10000000-0000-4000-8000-000000000088";
+    const resolveSourceMock = vi.fn(async () => ({
+      status: "draft" as const,
+      draft: {
+        draftId,
+        title: "Managed Card",
+        format: "openui" as const,
+        source: {
+          ownerInstanceId: "10000000-0000-4000-8000-000000000001",
+          lineageDir: "/tmp/lineage",
+          sessionId: "sess-openui-1",
+          runtimeKey: null,
+          toolCallId: "call-openui-managed",
+          sourceHash: "c".repeat(64),
+          createdAt: "2026-12-04T00:00:00.000Z",
+        },
+        originContext: { kind: "chat" as const },
+        managed: true,
+        basedOnReferenceId: null,
+        createdAt: "2026-12-04T00:00:00.000Z",
+        artifactId: null,
+        stateRevision: 0,
+        draftStateId: "10000000-0000-4000-8000-000000000089",
+        previewDataSnapshotId: null,
+      },
+    }));
+    const patchDraftStateMock = vi.fn(async () => {
+      throw new Error("Draft state conflict; reload required");
+    });
+    Object.assign(backend, {
+      artifactResolveSource: resolveSourceMock,
+      artifactPatchDraftState: patchDraftStateMock,
+    });
+    useStore.setState({
+      state: backendState({
+        artifactLibraryEnabled: true,
+        chats: [makeSessionSummary()],
+      }),
+    });
+
+    const ui = [
+      'root = Card([btn])',
+      '$count = 0',
+      'btn = Button("Increment", @Set($count, 1))',
+    ].join("\n");
+
+    act(() => {
+      root!.render(
+        <OpenUiCard
+          item={openUiTool({
+            toolCallId: "call-openui-managed",
+            artifactDraft: { version: 1, draftId, sourceHash: "c".repeat(64) },
+            args: {
+              title: "Managed Card",
+              ui,
+              artifact: {
+                protocolVersion: 1,
+                stateSchema: "counter-v1",
+                initialState: { count: 0 },
+                datasets: [],
+              },
+            },
+          })}
+          tabId={TAB}
+        />,
+      );
+    });
+    await flushLazy();
+    expect(resolveSourceMock).toHaveBeenCalledTimes(1);
+
+    const btn = [...container!.querySelectorAll("button")].find((b) => b.textContent?.includes("Increment"));
+    expect(btn).toBeDefined();
+    act(() => {
+      btn!.click();
+    });
+    await flushLazy();
+
+    expect(patchDraftStateMock).toHaveBeenCalledTimes(1);
+    const alert = container!.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Draft state conflict; reload required");
   });
 });

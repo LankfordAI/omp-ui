@@ -65,4 +65,56 @@ describe("historical artifact source authority", () => {
     expect(() => artifactSourceHash(JSON.parse('{"__proto__":1}'))).toThrow(/unsafe/i);
     expect(() => artifactSourceHash({ value: Number.NaN })).toThrow("finite");
   });
+
+  it("reconstructs successful omp-ui_render_ui historical sources and rejects mismatched toolResult names", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-openui-source-"));
+    const file = path.join(dir, "session.jsonl");
+    const sessionId = "10000000-0000-4000-8000-000000000099";
+    const toolCallId = "call_openui_1";
+    const args = { title: "OpenUI Card", ui: 'root = Card([CardHeader("Hello")])' };
+    fs.writeFileSync(
+      file,
+      [
+        JSON.stringify({ type: "session", id: sessionId }),
+        JSON.stringify({
+          type: "message",
+          timestamp: "2026-12-04T00:00:00.000Z",
+          message: { role: "assistant", content: [{ type: "toolCall", id: toolCallId, name: "omp-ui_render_ui", arguments: args }] },
+        }),
+        JSON.stringify({
+          type: "message",
+          message: { role: "toolResult", toolCallId, toolName: "omp-ui_render_ui", isError: false },
+        }),
+      ].join("\n") + "\n",
+    );
+    const res = await readHistoricalArtifactSource({
+      file,
+      sessionId,
+      toolCallId,
+      sourceHash: artifactSourceHash(args),
+    });
+    expect(res.args).toEqual(args);
+    expect(res.timestamp).toBe("2026-12-04T00:00:00.000Z");
+
+    // Mismatched toolResult toolName is rejected
+    const badFile = path.join(dir, "bad.jsonl");
+    fs.writeFileSync(
+      badFile,
+      [
+        JSON.stringify({ type: "session", id: sessionId }),
+        JSON.stringify({
+          type: "message",
+          message: { role: "assistant", content: [{ type: "toolCall", id: toolCallId, name: "omp-ui_render_ui", arguments: args }] },
+        }),
+        JSON.stringify({
+          type: "message",
+          message: { role: "toolResult", toolCallId, toolName: "omp-ui_render_html", isError: false },
+        }),
+      ].join("\n") + "\n",
+    );
+    await expect(
+      readHistoricalArtifactSource({ file: badFile, sessionId, toolCallId, sourceHash: artifactSourceHash(args) }),
+    ).rejects.toThrow(/successful/i);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 });

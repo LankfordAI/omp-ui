@@ -296,7 +296,7 @@ import { registerSettingsHandlers } from "./settings-handlers";
 import { ArtifactService } from "./artifact-service";
 import { registerArtifactHandlers } from "./artifact-handlers";
 import { sanitizeExportName } from "./artifact-export";
-import type { ArtifactSavePartRequest, ArtifactExportHtmlSourceRequest } from "@omp-ui/core/artifacts";
+import type { ArtifactSavePartRequest, ArtifactExportHtmlSourceRequest, ArtifactExportOpenUiSourceRequest } from "@omp-ui/core/artifacts";
 import { registerSttHandlers } from "./stt-handlers";
 import { registerAudioHandlers } from "./audio-handlers";
 import { applyAudioDevice, execPactlRunner } from "./audio-devices";
@@ -1782,6 +1782,13 @@ export class MainBackend {
           const result = await dialog.showSaveDialog(this.win, { defaultPath: `${sanitizeExportName(source.name)}.html`, filters: [{ name: "HTML", extensions: ["html"] }] });
           if (result.canceled || !result.filePath) return null;
           await fs.promises.writeFile(result.filePath, Buffer.from(source.html, "utf8"), { mode: 0o600 });
+          return result.filePath;
+        },
+        [CH.artifactExportOpenUiSource]: async (request: ArtifactExportOpenUiSourceRequest): Promise<string | null> => {
+          const source = this.artifacts.openUiSource(request);
+          const result = await dialog.showSaveDialog(this.win, { defaultPath: `${sanitizeExportName(source.name)}.openui`, filters: [{ name: "OpenUI", extensions: ["openui", "txt"] }] });
+          if (result.canceled || !result.filePath) return null;
+          await fs.promises.writeFile(result.filePath, Buffer.from(source.ui, "utf8"), { mode: 0o600 });
           return result.filePath;
         },
         ...registerVaultHandlers({
