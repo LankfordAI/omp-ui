@@ -25,8 +25,15 @@ export function artifactStateToOpenUiInitialState(
 /**
  * Computes a minimal CAS state patch (`set` / `remove`) from an OpenUI
  * `onStateUpdate` snapshot relative to the last persisted `ArtifactJsonObject`.
+ *
+ * Contract verified against `@openuidev/react-lang` (`useOpenUIState`):
+ * `onStateUpdate` always receives `store.getSnapshot()` — the full reactive
+ * store map initialized with every `$`-prefixed key from `initialState` (even
+ * keys not referenced by `$`-bindings) plus all declared `$` state variables.
+ * Absent keys are therefore genuine removals (or non-`$` keys filtered out
+ * here), while non-JSON values (`undefined`, functions, symbols) are skipped.
  * Only `$`-prefixed reactive variables whose stripped key is a valid artifact
- * key are persisted; non-JSON values are ignored.
+ * key are persisted.
  */
 export function diffOpenUiStateToArtifactPatch(
   nextState: Record<string, unknown>,

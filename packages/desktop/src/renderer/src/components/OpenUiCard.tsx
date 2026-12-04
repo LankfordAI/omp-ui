@@ -319,6 +319,7 @@ export function OpenUiCard({ item, tabId }: { item: ToolItem; tabId?: string }) 
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [draftStateError, setDraftStateError] = useState<string | null>(null);
   const [resolvedDraft, setResolvedDraft] = useState<{ draftId: string; stateRevision: number } | null>(null);
   const [kept, setKept] = useState(false);
   const sendingRef = useRef(false);
@@ -339,6 +340,7 @@ export function OpenUiCard({ item, tabId }: { item: ToolItem; tabId?: string }) 
       draftStateRevRef.current = resolvedDraft.stateRevision;
       draftSavingRef.current = false;
       pendingDraftStateRef.current = null;
+      setDraftStateError(null);
     }
   }, [resolvedDraft]);
 
@@ -381,14 +383,16 @@ export function OpenUiCard({ item, tabId }: { item: ToolItem; tabId?: string }) 
       .then((updated) => {
         draftStateRevRef.current = updated.stateRevision;
         draftSavingRef.current = false;
+        setDraftStateError(null);
         if (pendingDraftStateRef.current !== null) {
           flushDraftStateQueue();
         }
       })
-      .catch(() => {
+      .catch((reason: unknown) => {
         lastPersistedStateRef.current = prevPersisted;
         draftSavingRef.current = false;
         pendingDraftStateRef.current = null;
+        setDraftStateError(displayMessage(reason));
       });
   }, [resolvedDraft, kept, managedSpec]);
 
@@ -566,6 +570,14 @@ export function OpenUiCard({ item, tabId }: { item: ToolItem; tabId?: string }) 
         <div role="status" className="mt-1.5 flex items-center justify-between gap-2 rounded-md border border-line bg-surface px-2.5 py-1 text-xs text-ink-dim">
           <span>{notice}</span>
           <IconButton label="Dismiss notice" onClick={() => setNotice(null)}>
+            <IconClose />
+          </IconButton>
+        </div>
+      )}
+      {draftStateError !== null && (
+        <div role="alert" className="mt-1.5 flex items-center justify-between gap-2 rounded-md border border-rose/40 bg-rose/10 px-2.5 py-1 text-xs text-rose">
+          <span>{draftStateError}</span>
+          <IconButton label="Dismiss error" onClick={() => setDraftStateError(null)}>
             <IconClose />
           </IconButton>
         </div>

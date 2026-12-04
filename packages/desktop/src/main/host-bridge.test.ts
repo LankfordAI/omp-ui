@@ -3052,10 +3052,13 @@ describe("HostBridge session secrets direct-call admission (ADR-0105)", () => {
 
 describe("HostBridge managed OpenUI artifacts (Phase 2 / #1583)", () => {
   it("stages managed omp-ui_render_ui drafts, permits declared Query(), and rejects Mutation() or undeclared Query()", async () => {
-    const stageRender = vi.fn(async (_req: Record<string, unknown>) => ({
-      draftId: "10000000-0000-4000-8000-000000000077",
-      source: { sourceHash: "b".repeat(64) },
-    }));
+    const stageRender = vi.fn(async (...args: [Record<string, unknown>]) => {
+      void args;
+      return {
+        draftId: "10000000-0000-4000-8000-000000000077",
+        source: { sourceHash: "b".repeat(64) },
+      };
+    });
     const sent: RpcFrame[] = [];
     const send = (frame: RpcFrame) => { sent.push(frame); };
     const bridge = new HostBridge({
