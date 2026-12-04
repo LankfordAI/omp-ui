@@ -19,9 +19,11 @@
 // block in the answer text (issue #1029). The extraction below mirrors
 // upstream v18.16.0 `packages/tui/src/overlays/btw-history.ts`
 // (`splitBtwInject`) exactly, and rpc-ui streams answer text verbatim —
-// verified against upstream v18.16.0 `rpc-btw.ts`: no server-side strip and
-// no wire verb, so the block reaches this file intact.
-
+// verified against upstream v18.16.0 and v19.4.3 `rpc-btw.ts`: no server-side
+// strip of `answer`. From omp 19.4.3 (upstream #21389, issue #1578), the RPC
+// `btw` command accepts `inject: true` and the completed `btw_record` frame
+// carries the server-parsed steering prompt in a top-level `inject?: string`
+// field (already ANSI-stripped, tab-expanded, and trimmed by omp).
 /** Cap on one question, checked before anything is sent (never silently truncated). */
 export const BTW_QUESTION_CHAR_LIMIT = 32_000;
 
@@ -56,8 +58,14 @@ export interface BtwTurn {
   updatedAt: number;
   error?: string;
   images?: BtwImage[];
+  /**
+   * Server-parsed steering prompt from the completed `btw_record` frame's
+   * top-level `inject` field (omp ≥ 19.4.3, issue #1578). Not persisted in
+   * `btw-history/` files, so absent on turns loaded via `get_btw_history` or
+   * on omp < 19.4.3; retained across refreshes for the same completed turn.
+   */
+  inject?: string;
 }
-
 /**
  * One topic: a root question and its follow-ups. `question` is the root
  * question (the topic's title); `answer`, `status`, `updatedAt` and `error`
@@ -226,7 +234,10 @@ export function parseBtwRecord(json: string): BtwRecord | null {
 // ---------------------------------------------------------- snapshot reducers
 
 /** One history record → one topic: root question as title, latest turn's verdict. */
-export function btwTopicFromRecord(record: BtwRecord): BtwTopic {
+export function btwTopicFromRecord(
+  record: BtwRecord,
+  inject?: string,
+): BtwTopic {
   // The view turn drops the record's `createdAt`; the root plus follow-ups map
   // through the same projection so `turns` stays BtwTurn-clean.
   const turns: BtwTurn[] = [record, ...(record.followUps ?? [])].map(
@@ -240,6 +251,10 @@ export function btwTopicFromRecord(record: BtwRecord): BtwTopic {
     }),
   );
   const latest = turns[turns.length - 1] as BtwTurn;
+  const parsedInject = normalizeBtwFrameInject(inject);
+  if (parsedInject !== undefined && latest.status === "complete") {
+    latest.inject = parsedInject;
+  }
   return {
     id: record.id,
     question: record.question,
@@ -251,6 +266,47 @@ export function btwTopicFromRecord(record: BtwRecord): BtwTopic {
   };
 }
 
+/**
+ * Normalise the optional top-level `inject` string on a `btw_record` frame
+ * (omp ≥ 19.4.3). Upstream computes it via `getBtwRecordInject` (already
+ * formatted and trimmed, omitted when empty); guarding blank/whitespace-only
+ * strings here keeps the snapshot contract total.
+ */
+function normalizeBtwFrameInject(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+/**
+ * Copy previously captured server-parsed `inject` fields from an earlier
+ * topic onto matching unchanged turns (same index, updatedAt, status, answer).
+ * Needed because `get_btw_history` reads `btw-history/` disk records which do
+ * not store the ephemeral `btw_record.inject` frame field, and follow-up
+ * `btw_record` frames only carry `inject` for the newly completed latest turn.
+ */
+function carryTurnInjects(
+  previous: BtwTopic | undefined,
+  next: BtwTopic,
+): BtwTopic {
+  if (previous === undefined) return next;
+  let changed = false;
+  const turns = next.turns.map((turn, index) => {
+    if (turn.inject !== undefined || turn.status !== "complete") return turn;
+    const prevTurn = previous.turns[index];
+    if (
+      prevTurn?.inject !== undefined &&
+      prevTurn.status === "complete" &&
+      prevTurn.updatedAt === turn.updatedAt &&
+      prevTurn.answer === turn.answer
+    ) {
+      changed = true;
+      return { ...turn, inject: prevTurn.inject };
+    }
+    return turn;
+  });
+  return changed ? { ...next, turns } : next;
+}
 function deriveActive(topics: readonly BtwTopic[]): BtwSnapshot["active"] {
   for (const topic of topics) {
     const latest = topic.turns[topic.turns.length - 1];
@@ -275,11 +331,18 @@ const byNewestUpdate = (a: BtwTopic, b: BtwTopic): number =>
 export function btwSnapshotFromRecords(
   records: readonly unknown[],
   publishedAt: number,
+  previous?: BtwSnapshot | null,
 ): BtwSnapshot {
+  const priorById = new Map<string, BtwTopic>();
+  for (const topic of previous?.topics ?? []) priorById.set(topic.id, topic);
   const topics: BtwTopic[] = [];
   for (const value of records) {
     const record = parseBtwRecord(JSON.stringify(value));
-    if (record !== null) topics.push(btwTopicFromRecord(record));
+    if (record !== null) {
+      topics.push(
+        carryTurnInjects(priorById.get(record.id), btwTopicFromRecord(record)),
+      );
+    }
   }
   topics.sort(byNewestUpdate);
   return {
@@ -294,8 +357,10 @@ export function btwSnapshotFromRecords(
 export function applyBtwRecord(
   snapshot: BtwSnapshot | null,
   record: BtwRecord,
+  inject?: string,
 ): BtwSnapshot {
-  const topic = btwTopicFromRecord(record);
+  const previous = snapshot?.topics.find((t) => t.id === record.id);
+  const topic = carryTurnInjects(previous, btwTopicFromRecord(record, inject));
   const topics = (snapshot?.topics ?? []).filter((t) => t.id !== topic.id);
   topics.push(topic);
   topics.sort(byNewestUpdate);
@@ -405,4 +470,19 @@ export function getBtwInject(answer: string): string | undefined {
   if (parts === undefined || !parts.closed) return undefined;
   const text = formatBtwInjectText(parts.inject);
   return text.length > 0 ? text : undefined;
+}
+
+/**
+ * Resolve the steering prompt to send for one turn: on omp ≥ 19.4.3 prefer the
+ * server-parsed `turn.inject` carried by the completed `btw_record` frame, and
+ * fall back to client-side `getBtwInject(answer)` when absent (older omp
+ * binaries or turns loaded from `get_btw_history` before any live frame).
+ */
+export function resolveBtwTurnInject(
+  turn: Pick<BtwTurn, "answer" | "status" | "inject">,
+): string | undefined {
+  if (turn.status !== "complete") return undefined;
+  const fromFrame = normalizeBtwFrameInject(turn.inject);
+  if (fromFrame !== undefined) return fromFrame;
+  return getBtwInject(turn.answer);
 }

@@ -22,6 +22,7 @@ import {
   sideCommandRenderMessage,
   sideCommandTitle,
 } from "@omp-ui/core/side-commands";
+import { supportsNativeBtwInject } from "../../lib/btw-inject";
 import { field } from "../../lib/fields";
 import { NATIVE_BTW_MIN_OMP, supportsNativeBtw } from "../../lib/native-btw";
 import { randomId } from "../../lib/random-id";
@@ -148,9 +149,8 @@ export function createSideQuestionsSlice(
     // An omp below the native-command floor cannot answer: silence here, the
     // pane renders the unavailable line. Checked before the busy rule so an
     // unsupported omp never sees a false refusal.
-    if (
-      !supportsNativeBtw(get().rpc[tabId]?.capabilities?.ompVersion ?? null)
-    )
+    const ompVersion = get().rpc[tabId]?.capabilities?.ompVersion ?? null;
+    if (!supportsNativeBtw(ompVersion))
       return false;
     // One at a time, no queue: refused locally for instant feedback; omp
     // enforces the same rule as the truth (its refusal surfaces as sendFailed).
@@ -158,12 +158,18 @@ export function createSideQuestionsSlice(
       refuseSideQuestion(tabId, "A side question is still running — wait for it or cancel it.", get, m);
       return false;
     }
+    // omp ≥ 19.4.3 (upstream #21389, issue #1578): pass `inject: true` so omp
+    // enables steering-prompt drafting and emits the parsed prompt in the
+    // completed `btw_record` frame's `inject` field. Older binaries do not
+    // accept the option and stay on the client-side `splitBtwInject` path.
+    const nativeInject = supportsNativeBtwInject(ompVersion);
     const resp = await m.runCommand(
       tabId,
       {
         type: "btw",
         question: text,
         ...(topicId !== undefined ? { recordId: topicId } : {}),
+        ...(nativeInject ? { inject: true } : {}),
       },
       QUIET,
     );
@@ -218,10 +224,13 @@ export function createSideQuestionsSlice(
     const records = field(respData(resp), "records");
     if (!Array.isArray(records)) return;
     m.patchRpc(tabId, {
-      sideQuestions: btwSnapshotFromRecords(records, Date.now()),
+      sideQuestions: btwSnapshotFromRecords(
+        records,
+        Date.now(),
+        get().rpc[tabId]?.sideQuestions ?? null,
+      ),
     });
   };
-
   const runSideQuestionCommand = async (
     tabId: string,
     line: string,

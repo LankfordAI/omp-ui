@@ -28,6 +28,8 @@ import { LiveExitTracker, closeAwareSpawn, waitForOrExit } from "./test/live-exi
 const ompPath = resolveOmpBinary();
 /** Mirrors renderer lib/btw-inject.ts BTW_INJECT_MIN_OMP (issue #1029). */
 const BTW_INJECT_FLOOR = "18.16.0";
+/** Mirrors renderer lib/btw-inject.ts BTW_NATIVE_INJECT_MIN_OMP (issue #1578). */
+const BTW_NATIVE_INJECT_FLOOR = "19.4.3";
 
 interface Frame {
   type: string;
@@ -36,10 +38,10 @@ interface Frame {
   error?: string;
   data?: Record<string, unknown>;
   record?: Record<string, unknown>;
+  inject?: string;
   recordId?: string;
   delta?: string;
 }
-
 interface Scope {
   base: string;
   frames: Frame[];
@@ -158,25 +160,30 @@ describe.skipIf(ompPath === null)("omp streams <inject> blocks verbatim on the r
       return ctx.skip("no usable ambient omp config in this environment");
     }
 
+    const nativeInject = version !== null && compareVersions(version, BTW_NATIVE_INJECT_FLOOR) >= 0;
     const question = "Reply with exactly this and nothing else, no markdown fences: <inject>ping</inject>";
-    const asked = await request(scope, { type: "btw", question });
+    const asked = await request(scope, {
+      type: "btw",
+      question,
+      ...(nativeInject ? { inject: true } : {}),
+    });
     expect(asked.success).toBe(true);
     if (asked.success !== true) return ctx.skip(`no live model in this environment: ${asked.error}`);
     const running = parseBtwRecord(JSON.stringify(asked.data?.record ?? null));
     if (running === null) throw new Error("btw answered without a well-formed running record");
 
-    const settled = await pollUntil(
+    const settledFrame = await pollUntil(
       () =>
         scope.frames
           .filter((f) => f.type === "btw_record" && f.record?.id === running.id)
-          .map((f) => parseBtwRecord(JSON.stringify(f.record ?? null)))
-          .find((r) => r !== null && r.status !== "running") ?? undefined,
+          .map((f) => ({ frame: f, record: parseBtwRecord(JSON.stringify(f.record ?? null)) }))
+          .find(({ record }) => record !== null && record.status !== "running") ?? undefined,
       120_000,
       "the side question to settle",
     );
+    const settled = settledFrame.record;
     if (settled === null || settled.status !== "complete")
       return ctx.skip(`no live model in this environment: ${settled?.error ?? settled?.status}`);
-
     // The delta frames ride by unstripped. Some runtimes deliver the whole
     // answer only on the terminal record, so an empty delta stream is
     // tolerated; a nonempty one must carry the raw markup.
@@ -204,7 +211,12 @@ describe.skipIf(ompPath === null)("omp streams <inject> blocks verbatim on the r
       if (!parts) throw new Error("the echoed block did not parse as closed");
       expect(formatBtwInjectText(parts.inject)).not.toBe("");
     }
-
+    if (nativeInject) {
+      // omp ≥ 19.4.3 (issue #1578): completed btw_record carries the server-parsed
+      // steering prompt in its top-level `inject` field.
+      const expected = formatBtwInjectText(splitBtwInject(answer)!.inject);
+      expect(settledFrame.frame.inject).toBe(expected);
+    }
     // Prompt-path sanity: the same literal steering text is accepted verbatim
     // as an ordinary prompt (pre-admission ack), which is what the rail's
     // "Inject into main session" sends with streamingBehavior: "steer".
