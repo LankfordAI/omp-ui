@@ -173,3 +173,4 @@ components/TranscriptView.tsx: you
 
 # keys and compared values
 components/settings/AgentPrewalkAutoSection.tsx: on
+components/settings/EffortCeilingsSection.tsx: anthropic/claude

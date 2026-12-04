@@ -51,6 +51,7 @@ export function LiveVoiceSection({
   speechCloudEntry,
   speechSpeedEntry,
   localSpeedEntry,
+  sleepPreventionEntry,
   pendingKey,
   commit,
 }: {
@@ -62,6 +63,8 @@ export function LiveVoiceSection({
   speechSpeedEntry?: OmpSettingEntry;
   /** The tts.localSpeed snapshot entry; undefined when omp predates the key. */
   localSpeedEntry?: OmpSettingEntry;
+  /** The live.sleepPrevention snapshot entry (omp 19.4.3, issue #1576). */
+  sleepPreventionEntry?: OmpSettingEntry;
   pendingKey: string | null;
   commit: (key: string, value: OmpSettingValue) => void;
 }) {
@@ -82,7 +85,8 @@ export function LiveVoiceSection({
     entry === undefined &&
     speechCloudEntry === undefined &&
     speechSpeedEntry === undefined &&
-    localSpeedEntry === undefined
+    localSpeedEntry === undefined &&
+    sleepPreventionEntry === undefined
   ) {
     return null;
   }
@@ -134,6 +138,19 @@ export function LiveVoiceSection({
         )}
         {localSpeedEntry !== undefined && (
           <SpeedRow entry={localSpeedEntry} pendingKey={pendingKey} commit={commit} />
+        )}
+        {sleepPreventionEntry !== undefined && (
+          <Row
+            title={sleepPreventionEntry.key}
+            hint={sleepPreventionEntry.description}
+            badge={layerBadge(sleepPreventionEntry.layer)}
+          >
+            <SettingControl
+              entry={sleepPreventionEntry}
+              pendingKey={pendingKey}
+              commit={commit}
+            />
+          </Row>
         )}
         {samples.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 py-2.5">

@@ -11,7 +11,12 @@ import {
   COMPOSER_PREDICTION_ALTERNATIVES_KEY,
   COMPOSER_PREDICTIONS_KEY,
   CONTEXT_FILES_EXTRA_KEY,
+  EVAL_ENV_PASSTHROUGH_NAMES_KEY,
+  EVAL_ENV_PASSTHROUGH_PREFIXES_KEY,
+  LIVE_SLEEP_PREVENTION_SETTING_KEY,
   LIVE_VOICE_SETTING_KEY,
+  MCP_ACP_SERVERS_KEY,
+  MCP_ALLOWED_SERVERS_KEY,
   OMP_MAX_CONCURRENCY_KEY,
   OMP_SUBAGENT_MODELS_KEY,
   SESSION_MAX_COST_KEY,
@@ -19,12 +24,15 @@ import {
   SPEECH_SPEED_SETTING_KEY,
   SPEECH_CLOUD_SETTING_KEY,
   RESTRICTED_FOLDERS_KEY,
+  TASK_MAX_EFFORT_BY_MODEL_KEY,
   TTS_LOCAL_SPEED_SETTING_KEY,
   STATUS_LINE_SEGMENT_OPTIONS_KEY,
   TOOL_APPROVAL_POLICIES_KEY,
   TOOL_INTERCEPTOR_ENABLED_KEY,
   TOOL_INTERCEPTOR_RULES_KEY,
   UNPAUSED_PROVIDERS_KEY,
+  EVAL_ENV_PASSTHROUGH_SETTING_GROUP,
+  MCP_SERVER_ROSTER_SETTING_GROUP,
 } from "@omp-ui/core/omp-settings-keys";
 import { ModelRolesSection } from "./ModelRolesSection";
 import { SubagentModelsSection } from "./SubagentModelsSection";
@@ -41,6 +49,8 @@ import { UnpausedProvidersSection } from "./UnpausedProvidersSection";
 import { AgentPrewalkAutoSection } from "./AgentPrewalkAutoSection";
 import { AuthEncryptSection } from "./AuthEncryptSection";
 import { ToolInterceptorSection } from "./ToolInterceptorSection";
+import { StringListSettingSection } from "./StringListSettingSection";
+import { EffortCeilingsSection } from "./EffortCeilingsSection";
 
 // Localized hints that replace omp's own description for rows whose copy the
 // UI must state regardless of the installed binary's wording (#1063).
@@ -71,6 +81,21 @@ export const ROW_HINTS: Partial<Record<string, string>> = {
   // omp's own copy cannot say which surfaces this row actually affects.
   "input.confirmExit":
     "Gates the exit chord on an empty editor: double requires a second Ctrl+D within a short window, confirm shows a yes/no dialog whose default keeps the session, off quits at once (the default). Affects PTY/terminal tabs and standalone CLI runs — native transcript tabs run omp in RPC mode, which has no exit chord. Changes apply to sessions started afterwards.",
+  // omp 19.4.3 (issue #1576): same interactive-TUI scoping as confirmExit —
+  // omp's own copy cannot say native transcript tabs are unaffected.
+  "input.confirmClear":
+    "Gates clearing a non-empty prompt: double requires a second Ctrl+C within a short window, confirm shows a yes/no dialog, off clears at once (the default). A gated clear does not arm the double-Ctrl+C exit. Affects PTY/terminal tabs and standalone CLI runs — native transcript tabs run omp in RPC mode, where the composer is omp-ui's own. Changes apply to sessions started afterwards.",
+  "input.confirmInterrupt":
+    "Asks before Esc stops a running main-agent turn; only an explicit yes stops it. The working row's stop control stops at once either way. Affects PTY/terminal tabs and standalone CLI runs — native transcript tabs answer Esc through omp-ui's own interrupt control. Changes apply to sessions started afterwards.",
+  // The key-gesture constraint is TUI-side: omp-ui answers rpc-ui approvals
+  // through its own select card (packages/core/src/approval.ts), which this
+  // key never touches — the fact omp's copy cannot mention.
+  "tools.approvalKeys":
+    "Which keys answer an approval prompt: strict ignores Enter and leaves the arrow keys to the editor, so approving is a click or Ctrl+Enter and denying is Esc; a habitual Enter can't approve, deny, or send a half-written draft. Affects approval dialogs in PTY/terminal tabs and standalone CLI runs — omp-ui's native transcript answers approvals through its own select card, unaffected by this key. Changes apply to sessions started afterwards.",
+  // Cost preference: the renewals bill, and the beta is account-gated —
+  // users toggling it on should read that here, not in release notes.
+  "providers.anthropic.cacheKeepalive":
+    "Renews a Claude subscription session's 1-hour prompt cache every 30 seconds while active, where Anthropic offers the beta for your account. The renewals bill as cache writes, so this trades spend for cache warmth; once renewed, the entry expires about 5 minutes after the last renewal rather than an hour after the last request. Changes apply to sessions started afterwards.",
 };
 
 export function OmpPage({
@@ -259,6 +284,7 @@ export function OmpPage({
         speechCloudEntry={byKey.get(SPEECH_CLOUD_SETTING_KEY)}
         speechSpeedEntry={byKey.get(SPEECH_SPEED_SETTING_KEY)}
         localSpeedEntry={byKey.get(TTS_LOCAL_SPEED_SETTING_KEY)}
+        sleepPreventionEntry={byKey.get(LIVE_SLEEP_PREVENTION_SETTING_KEY)}
         pendingKey={pendingKey}
         commit={commit}
       />
@@ -272,6 +298,52 @@ export function OmpPage({
       <ComposerPredictionSection
         masterEntry={byKey.get(COMPOSER_PREDICTIONS_KEY)}
         alternativesEntry={byKey.get(COMPOSER_PREDICTION_ALTERNATIVES_KEY)}
+        pendingKey={pendingKey}
+        commit={commit}
+      />
+
+      {/* omp 19.4.3's two string-array rosters (issue #1576): shared editor —
+          the generic row would show each as a read-only JSON span. */}
+      <StringListSettingSection
+        title={MCP_SERVER_ROSTER_SETTING_GROUP.title}
+        description="mcp.allowedServers scopes every session to the servers it names (the config twin of --only-mcp); empty loads every discovered server. mcp.acpServers names on-disk servers omp acp sessions load alongside the host's mcpServers. Edits write the global layer."
+        rows={[
+          {
+            entry: byKey.get(MCP_ALLOWED_SERVERS_KEY),
+            label: MCP_ALLOWED_SERVERS_KEY,
+            placeholder: "context7",
+          },
+          {
+            entry: byKey.get(MCP_ACP_SERVERS_KEY),
+            label: MCP_ACP_SERVERS_KEY,
+            placeholder: "filesystem",
+          },
+        ]}
+        pendingKey={pendingKey}
+        commit={commit}
+      />
+
+      <StringListSettingSection
+        title={EVAL_ENV_PASSTHROUGH_SETTING_GROUP.title}
+        description="Extra environment variable names and prefixes Python eval kernels inherit (omp 19.4.3+); provider API keys stay blocked either way. Applies from the next kernel start. Edits write the global layer."
+        rows={[
+          {
+            entry: byKey.get(EVAL_ENV_PASSTHROUGH_NAMES_KEY),
+            label: EVAL_ENV_PASSTHROUGH_NAMES_KEY,
+            placeholder: "ST_AGENT",
+          },
+          {
+            entry: byKey.get(EVAL_ENV_PASSTHROUGH_PREFIXES_KEY),
+            label: EVAL_ENV_PASSTHROUGH_PREFIXES_KEY,
+            placeholder: "ATRIUM_",
+          },
+        ]}
+        pendingKey={pendingKey}
+        commit={commit}
+      />
+
+      <EffortCeilingsSection
+        entry={byKey.get(TASK_MAX_EFFORT_BY_MODEL_KEY)}
         pendingKey={pendingKey}
         commit={commit}
       />

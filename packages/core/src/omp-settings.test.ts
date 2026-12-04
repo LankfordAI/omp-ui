@@ -33,9 +33,14 @@ import {
   COMPOSER_PREDICTIONS_KEY,
   COMPOSER_PREDICTION_ALTERNATIVES_KEY,
   CONTEXT_FILES_EXTRA_KEY,
+  EVAL_ENV_PASSTHROUGH_NAMES_KEY,
+  EVAL_ENV_PASSTHROUGH_PREFIXES_KEY,
+  MCP_ACP_SERVERS_KEY,
+  MCP_ALLOWED_SERVERS_KEY,
   SESSION_MAX_COST_KEY,
   SESSION_WARN_COST_KEY,
   RESTRICTED_FOLDERS_KEY,
+  TASK_MAX_EFFORT_BY_MODEL_KEY,
   UNPAUSED_PROVIDERS_KEY,
 } from "./omp-settings-keys";
 
@@ -1854,6 +1859,246 @@ describe("readWebSearchProviders", () => {
     }
   });
 
+  it("reads and writes omp 19.4.3 keys (#1576: input.confirmClear/confirmInterrupt, tools.approvalKeys, thinkingProgressUpdates, providers.anthropic.cacheKeepalive, tui.titlePrefix, live.sleepPrevention, task.peerMessaging, launch.ownerNotifications, lsp project-trust gates, eval.workpool.freshAgents) and skips absent ones on older binaries", async () => {
+    const human = [
+      "input.confirmClear = off (off|double|confirm)",
+      "tools.approvalKeys = default (default|strict)",
+      "live.sleepPrevention = off (off|idle|display)",
+    ].join("\n");
+    const snapshot = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner(
+        {
+          global: {
+            "input.confirmClear": entry("double", "enum", "Clear Confirmation"),
+            "input.confirmInterrupt": entry(true, "boolean", "Confirm Stopping a Turn"),
+            "tools.approvalKeys": entry("strict", "enum", "Approval Keys"),
+            "thinkingProgressUpdates": entry(true, "boolean", "Progress updates instead of summaries"),
+            "providers.anthropic.cacheKeepalive": entry(false, "boolean", "Anthropic Cache Keepalive"),
+            "tui.titlePrefix": entry("🔵", "string", "Terminal Title Prefix"),
+            "live.sleepPrevention": entry("idle", "enum", "Live Sleep Prevention"),
+            "task.peerMessaging": entry(false, "boolean", "Subagent Messaging"),
+            "launch.ownerNotifications": entry(false, "boolean", "Service Notifications"),
+            "lsp.projectConfig": entry(false, "boolean", "Project LSP Config"),
+            "lsp.localBinaries": entry(true, "boolean", "Project-Local LSP Binaries"),
+            "lsp.workspaceDiagnostics": entry(false, "boolean", "Workspace Diagnostics"),
+            "eval.workpool.freshAgents": entry(true, "boolean", "Fresh Workpool Agents"),
+          },
+          pristine: {
+            "input.confirmClear": entry("off", "enum", "Clear Confirmation"),
+            "input.confirmInterrupt": entry(false, "boolean", "Confirm Stopping a Turn"),
+            "tools.approvalKeys": entry("default", "enum", "Approval Keys"),
+            "thinkingProgressUpdates": entry(false, "boolean", "Progress updates instead of summaries"),
+            "providers.anthropic.cacheKeepalive": entry(false, "boolean", "Anthropic Cache Keepalive"),
+            "tui.titlePrefix": entry("", "string", "Terminal Title Prefix"),
+            "live.sleepPrevention": entry("off", "enum", "Live Sleep Prevention"),
+            "task.peerMessaging": entry(true, "boolean", "Subagent Messaging"),
+            "launch.ownerNotifications": entry(true, "boolean", "Service Notifications"),
+            "lsp.projectConfig": entry(true, "boolean", "Project LSP Config"),
+            "lsp.localBinaries": entry(true, "boolean", "Project-Local LSP Binaries"),
+            "lsp.workspaceDiagnostics": entry(true, "boolean", "Workspace Diagnostics"),
+            "eval.workpool.freshAgents": entry(false, "boolean", "Fresh Workpool Agents"),
+          },
+          human,
+        },
+        null,
+      ),
+    );
+    expect(snapshot.error).toBeNull();
+    expect(snapshot.entries.find((e) => e.key === "input.confirmClear")).toMatchObject({
+      type: "enum",
+      value: "double",
+      options: ["off", "double", "confirm"],
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "input.confirmInterrupt")).toMatchObject({
+      type: "boolean",
+      value: true,
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "tools.approvalKeys")).toMatchObject({
+      type: "enum",
+      value: "strict",
+      options: ["default", "strict"],
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "thinkingProgressUpdates")).toMatchObject({
+      type: "boolean",
+      value: true,
+      layer: "global",
+    });
+    expect(
+      snapshot.entries.find((e) => e.key === "providers.anthropic.cacheKeepalive"),
+    ).toMatchObject({
+      type: "boolean",
+      value: false,
+      layer: "default",
+    });
+    expect(snapshot.entries.find((e) => e.key === "tui.titlePrefix")).toMatchObject({
+      type: "string",
+      value: "🔵",
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "live.sleepPrevention")).toMatchObject({
+      type: "enum",
+      value: "idle",
+      options: ["off", "idle", "display"],
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "task.peerMessaging")).toMatchObject({
+      type: "boolean",
+      value: false,
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "launch.ownerNotifications")).toMatchObject({
+      type: "boolean",
+      value: false,
+      layer: "global",
+    });
+    for (const key of ["lsp.projectConfig", "lsp.localBinaries", "lsp.workspaceDiagnostics"]) {
+      expect(snapshot.entries.find((e) => e.key === key), key).toBeDefined();
+    }
+    expect(snapshot.entries.find((e) => e.key === "eval.workpool.freshAgents")).toMatchObject({
+      type: "boolean",
+      value: true,
+      layer: "global",
+    });
+
+    const writes: (readonly string[])[] = [];
+    const writeRunner: OmpConfigRunner = async (args) => {
+      writes.push(args);
+      return "";
+    };
+    await writeOmpSetting({ ompPath: OMP, key: "input.confirmClear", value: "confirm" }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: "input.confirmInterrupt", value: true }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: "tools.approvalKeys", value: "strict" }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: "thinkingProgressUpdates", value: true }, writeRunner);
+    await writeOmpSetting(
+      { ompPath: OMP, key: "providers.anthropic.cacheKeepalive", value: true },
+      writeRunner,
+    );
+    await writeOmpSetting({ ompPath: OMP, key: "tui.titlePrefix", value: "" }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: "live.sleepPrevention", value: "display" }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: "task.peerMessaging", value: false }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: "launch.ownerNotifications", value: false }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: "lsp.workspaceDiagnostics", value: false }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: "eval.workpool.freshAgents", value: true }, writeRunner);
+    expect(writes).toEqual([
+      ["config", "set", "input.confirmClear", "confirm", "--json"],
+      ["config", "set", "input.confirmInterrupt", "true", "--json"],
+      ["config", "set", "tools.approvalKeys", "strict", "--json"],
+      ["config", "set", "thinkingProgressUpdates", "true", "--json"],
+      ["config", "set", "providers.anthropic.cacheKeepalive", "true", "--json"],
+      ["config", "set", "tui.titlePrefix", "", "--json"],
+      ["config", "set", "live.sleepPrevention", "display", "--json"],
+      ["config", "set", "task.peerMessaging", "false", "--json"],
+      ["config", "set", "launch.ownerNotifications", "false", "--json"],
+      ["config", "set", "lsp.workspaceDiagnostics", "false", "--json"],
+      ["config", "set", "eval.workpool.freshAgents", "true", "--json"],
+    ]);
+
+    // An older binary publishing none of the thirteen keys emits no rows.
+    const older = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner({ global: {}, pristine: {} }, null),
+    );
+    for (const key of [
+      "input.confirmClear",
+      "input.confirmInterrupt",
+      "tools.approvalKeys",
+      "thinkingProgressUpdates",
+      "providers.anthropic.cacheKeepalive",
+      "tui.titlePrefix",
+      "live.sleepPrevention",
+      "task.peerMessaging",
+      "launch.ownerNotifications",
+      "lsp.projectConfig",
+      "lsp.localBinaries",
+      "lsp.workspaceDiagnostics",
+      "eval.workpool.freshAgents",
+    ]) {
+      expect(older.entries.find((e) => e.key === key)).toBeUndefined();
+    }
+  });
+
+  it("reads and writes the omp 19.4.3 array rosters and effort record (#1576: mcp.allowedServers, mcp.acpServers, eval.envPassthrough.names/prefixes, task.maxEffortByModel) whole-value, and hides them on older binaries", async () => {
+    const snapshot = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner(
+        {
+          global: {
+            [MCP_ALLOWED_SERVERS_KEY]: entry(["context7"], "array", "Allowed MCP servers"),
+            [MCP_ACP_SERVERS_KEY]: entry([], "array", "ACP MCP servers"),
+            [EVAL_ENV_PASSTHROUGH_NAMES_KEY]: entry(["ST_AGENT"], "array", "Env passthrough names"),
+            [EVAL_ENV_PASSTHROUGH_PREFIXES_KEY]: entry([], "array", "Env passthrough prefixes"),
+            [TASK_MAX_EFFORT_BY_MODEL_KEY]: entry({ haiku: "medium" }, "record", "Per-model effort ceilings"),
+          },
+          pristine: {
+            [MCP_ALLOWED_SERVERS_KEY]: entry([], "array", "Allowed MCP servers"),
+            [MCP_ACP_SERVERS_KEY]: entry([], "array", "ACP MCP servers"),
+            [EVAL_ENV_PASSTHROUGH_NAMES_KEY]: entry([], "array", "Env passthrough names"),
+            [EVAL_ENV_PASSTHROUGH_PREFIXES_KEY]: entry([], "array", "Env passthrough prefixes"),
+            [TASK_MAX_EFFORT_BY_MODEL_KEY]: entry({}, "record", "Per-model effort ceilings"),
+          },
+        },
+        null,
+      ),
+    );
+    expect(snapshot.error).toBeNull();
+    expect(snapshot.entries.find((e) => e.key === MCP_ALLOWED_SERVERS_KEY)).toMatchObject({
+      type: "array",
+      value: ["context7"],
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === TASK_MAX_EFFORT_BY_MODEL_KEY)).toMatchObject({
+      type: "record",
+      value: { haiku: "medium" },
+      layer: "global",
+    });
+
+    const writes: (readonly string[])[] = [];
+    const writeRunner: OmpConfigRunner = async (args) => {
+      writes.push(args);
+      return "";
+    };
+    await writeOmpSetting({ ompPath: OMP, key: MCP_ALLOWED_SERVERS_KEY, value: ["context7", "gh"] }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: MCP_ACP_SERVERS_KEY, value: [] }, writeRunner);
+    await writeOmpSetting(
+      { ompPath: OMP, key: EVAL_ENV_PASSTHROUGH_NAMES_KEY, value: ["ST_AGENT"] },
+      writeRunner,
+    );
+    await writeOmpSetting(
+      { ompPath: OMP, key: TASK_MAX_EFFORT_BY_MODEL_KEY, value: { haiku: "medium", gpt: "low" } },
+      writeRunner,
+    );
+    expect(writes).toEqual([
+      ["config", "set", MCP_ALLOWED_SERVERS_KEY, JSON.stringify(["context7", "gh"]), "--json"],
+      ["config", "set", MCP_ACP_SERVERS_KEY, "[]", "--json"],
+      ["config", "set", EVAL_ENV_PASSTHROUGH_NAMES_KEY, JSON.stringify(["ST_AGENT"]), "--json"],
+      [
+        "config",
+        "set",
+        TASK_MAX_EFFORT_BY_MODEL_KEY,
+        JSON.stringify({ haiku: "medium", gpt: "low" }),
+        "--json",
+      ],
+    ]);
+
+    const older = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner({ global: {}, pristine: {} }, null),
+    );
+    for (const key of [
+      MCP_ALLOWED_SERVERS_KEY,
+      MCP_ACP_SERVERS_KEY,
+      EVAL_ENV_PASSTHROUGH_NAMES_KEY,
+      EVAL_ENV_PASSTHROUGH_PREFIXES_KEY,
+      TASK_MAX_EFFORT_BY_MODEL_KEY,
+    ]) {
+      expect(older.entries.find((e) => e.key === key)).toBeUndefined();
+    }
+  });
+
   it("parity with the live omp binary — skipped when there is none", async () => {
     const ompPath = resolveOmpBinary();
     if (ompPath === null) return;
@@ -1920,6 +2165,34 @@ describe("readWebSearchProviders", () => {
       });
       expect(snapshot.entries.find((e) => e.key === TOOL_INTERCEPTOR_RULES_KEY)).toMatchObject({
         type: "array",
+      });
+    }
+    if (version !== null && compareVersions(version, "19.4.3") >= 0) {
+      // The #1576 batch: the scalars ride generic rows, and the dedicated
+      // groups' keys stay published for their sections.
+      expect(snapshot.entries.find((e) => e.key === "input.confirmClear")).toMatchObject({
+        type: "enum",
+        options: expect.arrayContaining(["off", "double", "confirm"]),
+      });
+      expect(snapshot.entries.find((e) => e.key === "tools.approvalKeys")).toMatchObject({
+        type: "enum",
+        options: expect.arrayContaining(["default", "strict"]),
+      });
+      expect(snapshot.entries.find((e) => e.key === "live.sleepPrevention")).toMatchObject({
+        type: "enum",
+        options: expect.arrayContaining(["off", "idle", "display"]),
+      });
+      expect(snapshot.entries.find((e) => e.key === "thinkingProgressUpdates")).toMatchObject({
+        type: "boolean",
+      });
+      expect(
+        snapshot.entries.find((e) => e.key === "providers.anthropic.cacheKeepalive"),
+      ).toMatchObject({ type: "boolean" });
+      expect(snapshot.entries.find((e) => e.key === MCP_ALLOWED_SERVERS_KEY)).toMatchObject({
+        type: "array",
+      });
+      expect(snapshot.entries.find((e) => e.key === TASK_MAX_EFFORT_BY_MODEL_KEY)).toMatchObject({
+        type: "record",
       });
     }
   }, 30_000);
