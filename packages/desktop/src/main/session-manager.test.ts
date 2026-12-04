@@ -12363,3 +12363,40 @@ describe("swarm graduation session-manager hardening (M6.1)", { timeout: 30_000 
     expect(fs.existsSync(path.join(dirtyRec.worktree!.path, "uncommitted.txt"))).toBe(true);
   });
 });
+
+describe("MCP preferences overlay worktree link ordering (issue #1567)", () => {
+  it("links .omp into a fresh worktree before writing omp-ui-mcp-preferences.yml in spawnRpc so project disabledExtensions are preserved", async () => {
+    const { manager, registry } = setup();
+    const project = await gitProject(base);
+    // Write an untracked project .omp/config.yml with an existing disabledExtensions entry.
+    fs.mkdirSync(path.join(project, ".omp"), { recursive: true });
+    fs.writeFileSync(
+      path.join(project, ".omp", "config.yml"),
+      "disabledExtensions:\n  - mcp:from-project-config\n",
+      "utf8",
+    );
+    registry.addProject(project);
+    registry.setGlobalMcpServerEnabled("from-global-pref", false);
+
+    const { tabId } = await manager.spawn({
+      origin: "new",
+      projectCwd: project,
+      mode: "rpc-ui",
+      advisor: false,
+      cols: 80,
+      rows: 24,
+      worktree: { mint: { branch: "omp-ui/mcp-wt-order", baseRef: null, baseBranch: null } },
+    });
+
+    const record = registry.sessions.find((s) => s.tabId === tabId)!;
+    expect(record.worktree).not.toBeNull();
+    const overlayPath = path.join(base, "sessions", record.lineageDir, "omp-ui-mcp-preferences.yml");
+    expect(fs.existsSync(overlayPath)).toBe(true);
+    const yaml = fs.readFileSync(overlayPath, "utf8");
+    expect(yaml).toContain('"mcp:from-project-config"');
+    expect(yaml).toContain('"mcp:from-global-pref"');
+    expect(manager.sessionMcpDisabledKey(tabId)).toBe(
+      JSON.stringify(["from-global-pref", "from-project-config"]),
+    );
+  });
+});

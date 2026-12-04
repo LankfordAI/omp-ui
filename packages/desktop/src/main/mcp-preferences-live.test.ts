@@ -151,7 +151,7 @@ afterEach(() => {
 
 describe.skipIf(ompPath === null)("MCP preferences overlay on the real runtime (issue #1567)", () => {
   it(
-    "suppresses a globally disabled MCP server via --config overlay while keeping enabled servers",
+    "enforces all 4 global/project MCP preference combinations against the real runtime",
     async () => {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-mcp-live-"));
       cleanupDirs.push(root);
@@ -172,38 +172,44 @@ describe.skipIf(ompPath === null)("MCP preferences overlay on the real runtime (
         "utf8",
       );
 
-      // 1. Baseline: neither disabled -> alpha's tool is present.
-      const baseLineage = path.join(root, "lineage-base");
-      fs.mkdirSync(baseLineage, { recursive: true });
-      const baseModel = writeInertLiveModel(baseLineage);
-      const baseSnap = await probeCapabilities(projectDir, baseLineage, baseModel, [], ["alpha", "beta"]);
-      expect(baseSnap.tools.status).toBe("available");
-      if (baseSnap.tools.status === "available") {
-        const servers = new Set(baseSnap.tools.items.map((t) => t.mcpServerName));
-        expect(servers.has("alpha")).toBe(true);
-        expect(servers.has("beta")).toBe(true);
-      }
+      const runCase = async (
+        label: string,
+        globalDisabled: readonly string[],
+        projectOverrides: Record<string, boolean> | null,
+        waitForServers: readonly string[],
+      ): Promise<Set<string>> => {
+        const lineage = path.join(root, `lineage-${label}`);
+        fs.mkdirSync(lineage, { recursive: true });
+        const model = writeInertLiveModel(lineage);
+        const overlay = writeMcpPreferencesOverlay(lineage, projectDir, globalDisabled, projectOverrides);
+        const overlays = overlay.path !== null ? [overlay.path] : [];
+        const snap = await probeCapabilities(projectDir, lineage, model, overlays, waitForServers);
+        expect(snap.tools.status).toBe("available");
+        return snap.tools.status === "available"
+          ? new Set(snap.tools.items.map((t) => t.mcpServerName).filter((s): s is string => typeof s === "string"))
+          : new Set();
+      };
 
-      // 2. Disable alpha via writeMcpPreferencesOverlay -> beta stays, alpha is absent.
-      const disabledLineage = path.join(root, "lineage-disabled");
-      fs.mkdirSync(disabledLineage, { recursive: true });
-      const disabledModel = writeInertLiveModel(disabledLineage);
-      const mcpOverlay = writeMcpPreferencesOverlay(disabledLineage, projectDir, ["alpha"], null);
-      expect(mcpOverlay.path).not.toBeNull();
-      const disabledSnap = await probeCapabilities(
-        projectDir,
-        disabledLineage,
-        disabledModel,
-        [mcpOverlay.path!],
-        ["beta"],
-      );
-      expect(disabledSnap.tools.status).toBe("available");
-      if (disabledSnap.tools.status === "available") {
-        const servers = new Set(disabledSnap.tools.items.map((t) => t.mcpServerName));
-        expect(servers.has("beta")).toBe(true);
-        expect(servers.has("alpha")).toBe(false);
-      }
+      // (d1) Project Default + Global Enabled -> both alpha and beta load.
+      const defaultGlobalEnabled = await runCase("default-global-enabled", [], null, ["alpha", "beta"]);
+      expect(defaultGlobalEnabled.has("alpha")).toBe(true);
+      expect(defaultGlobalEnabled.has("beta")).toBe(true);
+
+      // (a) & (d2) Global Disabled + Project Default -> alpha is stopped, beta stays.
+      const globalDisabled = await runCase("global-disabled", ["alpha"], null, ["beta"]);
+      expect(globalDisabled.has("alpha")).toBe(false);
+      expect(globalDisabled.has("beta")).toBe(true);
+
+      // (b) Project Enabled overrides Global Disabled -> alpha spawns again alongside beta.
+      const projectEnabledOverride = await runCase("project-enabled", ["alpha"], { alpha: true }, ["alpha", "beta"]);
+      expect(projectEnabledOverride.has("alpha")).toBe(true);
+      expect(projectEnabledOverride.has("beta")).toBe(true);
+
+      // (c) Project Disabled overrides Global Enabled -> alpha is stopped, beta stays.
+      const projectDisabledOverride = await runCase("project-disabled", [], { alpha: false }, ["beta"]);
+      expect(projectDisabledOverride.has("alpha")).toBe(false);
+      expect(projectDisabledOverride.has("beta")).toBe(true);
     },
-    30_000,
+    60_000,
   );
 });
