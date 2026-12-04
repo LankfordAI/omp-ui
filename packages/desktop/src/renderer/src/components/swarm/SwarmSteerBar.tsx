@@ -14,18 +14,22 @@ export function SwarmSteerBar({
   target,
   onTargetChange,
   inputRef,
+  mode = "steer",
 }: {
+  mode?: "steer" | "reopen";
   tabId: string;
   members: readonly SwarmMember[];
   target: string;
   onTargetChange: (next: string) => void;
   inputRef: RefObject<HTMLInputElement | null>;
 }) {
+  const reopen = mode === "reopen";
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const steerSwarm = useStore((s) => s.steerSwarm);
 
   const options = useMemo<SteerOption[]>(() => {
+    if (reopen) return [{ value: "coordinator", label: "@coordinator" }];
     const active = members.filter((m) => m.state !== "retired");
     const ordered = [
       ...active.filter((m) => m.role === "coordinator"),
@@ -44,7 +48,7 @@ export function SwarmSteerBar({
     }
     list.push({ value: "all", label: "@all" });
     return list;
-  }, [members]);
+  }, [members, reopen]);
 
   const effectiveTarget = options.some((o) => o.value === target)
     ? target
@@ -73,6 +77,7 @@ export function SwarmSteerBar({
       <select
         aria-label="Recipient"
         value={effectiveTarget}
+        disabled={reopen}
         onChange={(e) => onTargetChange(e.target.value)}
         className="max-w-[36%] shrink-0 rounded border border-line bg-sunken px-2 py-1 font-mono text-xs text-ink"
       >
@@ -86,14 +91,18 @@ export function SwarmSteerBar({
         ref={inputRef}
         type="text"
         aria-label="Steer message"
-        placeholder="Steer the swarm. Your post lands on the board."
+        placeholder={
+          reopen
+            ? "Send follow-up to @coordinator to continue this swarm."
+            : "Steer the swarm. Your post lands on the board."
+        }
         value={draft}
         disabled={sending}
         onChange={(e) => setDraft(e.target.value)}
         className="min-w-0 flex-1 rounded border border-line bg-sunken px-2.5 py-1 text-xs text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none"
       />
-      <Button size="xs" type="submit" disabled={sending || !draft.trim()}>
-        Post
+      <Button size="xs" type="submit" tone={reopen ? "signal" : undefined} disabled={sending || !draft.trim()}>
+        {reopen ? "Continue" : "Post"}
       </Button>
     </form>
   );

@@ -1150,6 +1150,26 @@ export function formatSwarmCoordinatorKickoff(
   ].join("\n");
 }
 
+export function isSwarmReopenable(
+  status: SwarmStatus | null | undefined,
+  closeReason: SwarmCloseReason | null | undefined,
+): boolean {
+  return status === "closed" && (closeReason === "completed" || closeReason === "stopped");
+}
+
+export function formatSwarmReopenPrompt(meta: SwarmMeta, feedback: string): string {
+  const safeTitle = formatSafeSwarmTitle(meta.title);
+  return [
+    `[omp-ui swarm reopened — ${safeTitle} (${meta.swarmId})]`,
+    "",
+    "The user reopened this swarm with follow-up feedback. Your swarm host tools (`omp-ui_swarm`, `omp-ui_swarm_post`, `omp-ui_swarm_read`) are active again.",
+    "All previous workers were retired when the swarm closed; spawn fresh workers with `add_member` if additional delegated work or verification is needed, and call `omp-ui_swarm` with `action: \"close\"` and an updated summary when done.",
+    "",
+    "User follow-up:",
+    inertBlock(feedback, "text"),
+  ].join("\n");
+}
+
 export function formatSwarmMemberBriefPrompt(
   meta: SwarmMeta,
   member: SwarmMember,

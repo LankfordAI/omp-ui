@@ -28,6 +28,8 @@ interface Registration {
   desiredSwarmRole: SwarmHostToolRole;
   desiredRev: number;
   ackedRev: number;
+  /** Whether the reply that settled `ackedRev` was a real `success: true`; refusal, timeout, and send failure settle a revision without acknowledging it. */
+  ackedOk: boolean;
   pending: PendingCommand | null;
   waiters: Array<() => void>;
   swarmWaiters: SwarmWaiter[];
@@ -73,6 +75,7 @@ export class HostToolController {
       desiredSwarmRole: swarmRole,
       desiredRev: 1,
       ackedRev: 0,
+      ackedOk: false,
       pending: null,
       waiters: [],
       swarmWaiters: (pre?.waiters ?? []).map((resolve) => ({ targetRev: 1, resolve })),
@@ -134,6 +137,7 @@ export class HostToolController {
     if (
       registration.desiredSwarmRole === role &&
       registration.ackedRev === registration.desiredRev &&
+      registration.ackedOk &&
       registration.pending === null
     ) {
       return Promise.resolve(true);
@@ -161,6 +165,7 @@ export class HostToolController {
     }
     const ok = control.success === true;
     registration.ackedRev = pending.rev;
+    registration.ackedOk = ok;
     if (
       pending.epoch === registration.desiredEpoch &&
       pending.enabled === registration.desiredEnabled
@@ -213,6 +218,7 @@ export class HostToolController {
           return;
         }
         registration.ackedRev = pending.rev;
+        registration.ackedOk = false;
         if (pending.epoch === registration.desiredEpoch) {
           entry.artifactHostToolsEpoch = pending.epoch;
           entry.artifactAuthoringError =
@@ -248,7 +254,7 @@ export class HostToolController {
       registration.ackedRev === registration.desiredRev
     ) {
       this.settleArtifactWaiters(registration);
-      this.settleSwarmWaiters(registration, registration.ackedRev, true);
+      this.settleSwarmWaiters(registration, registration.ackedRev, registration.ackedOk);
       return;
     }
     registration.queued = true;
@@ -266,6 +272,7 @@ export class HostToolController {
       } catch (error) {
         this.cancelPending(registration);
         registration.ackedRev = registration.desiredRev;
+        registration.ackedOk = false;
         entry.artifactHostToolsEpoch = registration.desiredEpoch;
         entry.artifactAuthoringError = String(error);
         this.deps.error(entry.record.tabId, entry.artifactAuthoringError);

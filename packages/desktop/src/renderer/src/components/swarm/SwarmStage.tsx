@@ -1,4 +1,5 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { isSwarmReopenable } from "@omp-ui/core/swarm";
 import { useSwarmStageView } from "../../lib/swarm-stage-view";
 import { useStore } from "../../store";
 import { Button, Empty, Panel } from "../ui";
@@ -14,10 +15,14 @@ export function SwarmStage({
   tabId,
   active,
   onShowTranscript,
+  focusSteerSignal,
+  onFocusSteerHandled,
 }: {
   tabId: string;
   active: boolean;
   onShowTranscript: () => void;
+  focusSteerSignal?: number;
+  onFocusSteerHandled?: () => void;
 }) {
   const { swarmId, summary, detail, cache } = useSwarmStage(tabId);
   const view = useSwarmStageView();
@@ -33,6 +38,16 @@ export function SwarmStage({
   const handleFillPosts = useCallback(() => {
     if (swarmId) void fillSwarmPosts(tabId, swarmId);
   }, [tabId, swarmId, fillSwarmPosts]);
+  // Fires once per pending signal, after the steer bar has mounted (the stage may still be loading
+  // when the signal arrives), then reports it handled so the owner clears it and a later remount
+  // cannot replay it.
+  const hasStage = Boolean(cache?.detail && detail && summary && swarmId);
+  useEffect(() => {
+    if (focusSteerSignal === undefined || focusSteerSignal <= 0 || !hasStage) return;
+    setSteerTarget("coordinator");
+    steerInputRef.current?.focus();
+    onFocusSteerHandled?.();
+  }, [focusSteerSignal, hasStage, onFocusSteerHandled]);
 
   if (!cache?.detail || !detail || !summary || !swarmId) {
     if (!detail && cache?.error) {
@@ -53,6 +68,10 @@ export function SwarmStage({
   }
 
   const members = detail.meta.members;
+  const reopenable = isSwarmReopenable(
+    summary.status,
+    detail.meta.closeReason ?? summary.closeReason,
+  );
   const posts = cache.posts;
   const activity = cache.activity;
   const pendingApprovalTabIds = summary.pendingApprovalTabIds;
@@ -138,13 +157,14 @@ export function SwarmStage({
         )}
       </div>
 
-      {summary.status !== "closed" && (
+      {(summary.status !== "closed" || reopenable) && (
         <SwarmSteerBar
           tabId={tabId}
           members={members}
           target={steerTarget}
           onTargetChange={setSteerTarget}
           inputRef={steerInputRef}
+          mode={reopenable ? "reopen" : "steer"}
         />
       )}
 

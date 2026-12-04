@@ -543,6 +543,30 @@ describe("swarm attention marks (ADR-0103)", () => {
     expect(h.useStore.getState().unread["tab-coord"]).toBeUndefined();
   });
 
+  it("clears the stale completion mark when a closed swarm reopens, and keeps closed -> closed a no-op", () => {
+    seedDetail({ status: "closed", closeReason: "completed" });
+    h.useStore.getState().markUnread("tab-coord", "Swarm completed.");
+    h.useStore.getState().applySwarmEvent({
+      tabId: "tab-coord",
+      swarmId: "sw-1",
+      revision: 6,
+      kind: "meta",
+      detail: { meta: makeMeta({ status: "active" }), summary: makeSummary("active") },
+    });
+    expect(h.useStore.getState().unread["tab-coord"]).toBeUndefined();
+
+    seedDetail({ status: "closed", closeReason: "completed" });
+    h.useStore.getState().markUnread("tab-coord", "unseen reply");
+    h.useStore.getState().applySwarmEvent({
+      tabId: "tab-coord",
+      swarmId: "sw-1",
+      revision: 7,
+      kind: "meta",
+      detail: { meta: makeMeta({ status: "closed", closeReason: "completed" }), summary: makeSummary("closed") },
+    });
+    expect(h.useStore.getState().unread["tab-coord"]?.snippet).toBe("unseen reply");
+  });
+
   it("frame-reduction skips routine message_end marks during an active or paused swarm and resumes once closed", () => {
     const base = h.stateWithRecord(null);
     const coord = {

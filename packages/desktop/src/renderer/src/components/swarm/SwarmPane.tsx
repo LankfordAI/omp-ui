@@ -175,6 +175,7 @@ export function SwarmPane({ tabId, onJump }: { tabId: string; onJump?: () => voi
           members={members}
           viewedMember={viewedMember}
           swarmStatus={summary?.status ?? null}
+          closeReason={detail?.meta.closeReason ?? summary?.closeReason ?? null}
           hasMore={cache?.hasMore === true}
           loading={cache?.loading === true}
           onLoadOlder={() => void loadMoreSwarmPosts(tabId, swarmId)}

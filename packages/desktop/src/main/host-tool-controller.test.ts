@@ -19,7 +19,13 @@ function fixture() {
   let current: RpcLiveEntry | null = entry;
   const sent: RpcFrame[] = [];
   const errors: string[] = [];
-  entry.rpc = { send: (command: RpcFrame) => sent.push(command) } as never;
+  let failSend = false;
+  entry.rpc = {
+    send: (command: RpcFrame) => {
+      if (failSend) throw new Error("pipe closed");
+      sent.push(command);
+    },
+  } as never;
   const controller = new HostToolController({
     enabled: () => enabled,
     current: () => current,
@@ -57,6 +63,9 @@ function fixture() {
     },
     replace: () => {
       current = null;
+    },
+    setFailSend: (value: boolean) => {
+      failSend = value;
     },
   };
 }
@@ -173,6 +182,52 @@ describe("HostToolController", () => {
     expect(await nextSwarm).toBe(false);
     await nextArtifact;
     expect(f.entry.artifactAuthoringError).not.toBeNull();
+  });
+
+  it("never reports a refused, timed-out, or unsendable role registration as acknowledged on retry", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.controller.ready(f.entry);
+    f.ack(f.initial);
+
+    // Refusal: the retry must send a fresh set_host_tools and only succeed on its own ack.
+    const refused = f.controller.setSwarmRole(f.entry, "coordinator");
+    await Promise.resolve();
+    expect(f.sent).toHaveLength(1);
+    f.ack(f.sent[0]!, false);
+    expect(await refused).toBe(false);
+    const retry = f.controller.setSwarmRole(f.entry, "coordinator");
+    await Promise.resolve();
+    expect(f.sent).toHaveLength(2);
+    f.ack(f.sent[1]!);
+    expect(await retry).toBe(true);
+    // A genuinely acknowledged identical role is idempotent: no extra frame.
+    expect(await f.controller.setSwarmRole(f.entry, "coordinator")).toBe(true);
+    expect(f.sent).toHaveLength(2);
+
+    // Timeout: same contract.
+    const timedOut = f.controller.setSwarmRole(f.entry, "none");
+    await Promise.resolve();
+    expect(f.sent).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await timedOut).toBe(false);
+    const afterTimeout = f.controller.setSwarmRole(f.entry, "none");
+    await Promise.resolve();
+    expect(f.sent).toHaveLength(4);
+    f.ack(f.sent[3]!);
+    expect(await afterTimeout).toBe(true);
+
+    // Send failure: same contract.
+    f.setFailSend(true);
+    const unsendable = f.controller.setSwarmRole(f.entry, "coordinator");
+    await Promise.resolve();
+    expect(await unsendable).toBe(false);
+    f.setFailSend(false);
+    const afterSendFailure = f.controller.setSwarmRole(f.entry, "coordinator");
+    await Promise.resolve();
+    expect(f.sent).toHaveLength(5);
+    f.ack(f.sent[4]!);
+    expect(await afterSendFailure).toBe(true);
   });
 
   it("queues setSwarmRole called before initial() and resolves once OMP acks the initial roster", async () => {

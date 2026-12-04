@@ -24,6 +24,8 @@ import { SwarmManager } from "./swarm-manager";
  * - L3: Delta spend cap & resumeFromUi
  * - L4: Warm-park vs. concurrent wake
  * - L5: Cold restart recovery & resumeFromUi mention replay
+ * - L6: Reopen a closed swarm on user follow-up (real mid-session host-tool re-registration)
+ * - L7: Reopen a closed swarm whose coordinator process is dormant (real cold boot, host-tool ack before delivery)
  */
 
 const ompPath = resolveOmpBinary();
@@ -66,11 +68,41 @@ async function waitFor<T>(probe: () => T | undefined, timeoutMs: number, what: s
 interface ControlledProvider {
   baseUrl: string;
   requestCount: () => number;
+  /** Next completion request answers with this tool call instead of plain text (FIFO). */
+  enqueueToolCall(name: string, args: Record<string, unknown>): void;
   close(): Promise<void>;
 }
 
 async function startControlledProvider(): Promise<ControlledProvider> {
   let count = 0;
+  const scriptedToolCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
+  const toolCallChunk = (index: number, name: string, args: Record<string, unknown>) =>
+    `data: ${JSON.stringify({
+      id: `swarmlife-${index}`,
+      object: "chat.completion.chunk",
+      created: 0,
+      model: "inert",
+      choices: [
+        {
+          index: 0,
+          delta: {
+            role: "assistant",
+            tool_calls: [
+              { index: 0, id: `call-${index}`, type: "function", function: { name, arguments: JSON.stringify(args) } },
+            ],
+          },
+          finish_reason: null,
+        },
+      ],
+    })}\n\n` +
+    `data: ${JSON.stringify({
+      id: `swarmlife-${index}`,
+      object: "chat.completion.chunk",
+      created: 0,
+      model: "inert",
+      choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    })}\n\ndata: [DONE]\n\n`;
   const chunk = (index: number, delta: { role?: string; content?: string }, finishReason: "stop" | null) =>
     `data: ${JSON.stringify({
       id: `swarmlife-${index}`,
@@ -91,6 +123,11 @@ async function startControlledProvider(): Promise<ControlledProvider> {
     req.on("end", () => {
       const idx = count++;
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+      const scripted = scriptedToolCalls.shift();
+      if (scripted !== undefined) {
+        res.end(toolCallChunk(idx, scripted.name, scripted.args));
+        return;
+      }
       res.write(chunk(idx, { role: "assistant", content: "ok" }, null));
       res.end(chunk(idx, {}, "stop") + "data: [DONE]\n\n");
     });
@@ -105,6 +142,9 @@ async function startControlledProvider(): Promise<ControlledProvider> {
   return {
     baseUrl: `http://127.0.0.1:${addr.port}/v1`,
     requestCount: () => count,
+    enqueueToolCall: (name, args) => {
+      scriptedToolCalls.push({ name, args });
+    },
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.closeAllConnections();
@@ -640,5 +680,101 @@ describe.runIf(ompPath !== null)("swarm lifecycle live integration (M6.2)", { ti
       25_000,
       "replayed mention delivered to resumed worker",
     );
+  });
+  it("L6: closed swarm reopens on @coordinator follow-up; real omp re-registers host tools and runs add_member then close", async () => {
+    const h = await createLiveHarness();
+    const coordTabId = await spawnCoordinator(h);
+    const summary = await h.swarms.start(coordTabId, "Reopen live test");
+    // The kickoff turn must have hit the provider and finished before scripting the follow-up turns.
+    await waitFor(() => (h.provider.requestCount() >= 1 ? true : undefined), 20_000, "kickoff completion request");
+    await waitFor(
+      () => (h.sessions.isTurnRunning(coordTabId) ? undefined : true),
+      20_000,
+      "coordinator kickoff turn to finish",
+    );
+
+    const closeRes = await h.swarms.handleHostToolCall(coordTabId, null, {
+      id: "l6-close-1",
+      toolCallId: "t-l6-c1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "close", summary: "First pass done." },
+    });
+    expect(closeRes.ok).toBe(true);
+    expect(h.swarms.getDetailByTab(coordTabId)!.meta.status).toBe("closed");
+
+    // The reopened coordinator's next two model turns are scripted: add_member, then close.
+    h.provider.enqueueToolCall(SWARM_COORDINATOR_TOOL_NAME, {
+      action: "add_member",
+      handle: "late-worker",
+      role: "worker",
+      workspace: "shared",
+      model: "swarmprobe/inert",
+      brief: "Follow-up slice",
+    });
+    h.provider.enqueueToolCall(SWARM_COORDINATOR_TOOL_NAME, { action: "close", summary: "Follow-up done." });
+
+    await h.swarms.steerFromUi(coordTabId, "coordinator", "Please add one more slice");
+
+    // Real omp invoked omp-ui_swarm(add_member) and then close: only possible if set_host_tools re-registered.
+    const reclosed = await waitFor(() => {
+      const d = h.swarms.getDetailByTab(coordTabId)!;
+      return d.meta.status === "closed" && d.meta.members.some((m) => m.handle === "late-worker") ? d : undefined;
+    }, 30_000, "reopened coordinator to add a member and close again");
+    expect(reclosed.meta.closeReason).toBe("completed");
+
+    const posts = new SwarmStore(swarmsRootDir(h.registryFile)).readPosts(summary.swarmId);
+    const steer = posts.find((p) => p.kind === "user-steer");
+    expect(steer?.body).toBe("Please add one more slice");
+    const closePosts = posts.filter((p) => p.postId.startsWith("close-"));
+    expect(closePosts).toHaveLength(2);
+    expect(new Set(closePosts.map((p) => p.postId)).size).toBe(2);
+    expect(closePosts.at(-1)!.body).toBe("Follow-up done.");
+  });
+  it("L7: dormant coordinator reopens through a real cold boot; prompt is delivered only after host tools are acknowledged", async () => {
+    const h = await createLiveHarness();
+    const coordTabId = await spawnCoordinator(h);
+    const summary = await h.swarms.start(coordTabId, "Dormant reopen live test");
+    await waitFor(() => (h.provider.requestCount() >= 1 ? true : undefined), 20_000, "kickoff completion request");
+    await waitFor(
+      () => (h.sessions.isTurnRunning(coordTabId) ? undefined : true),
+      20_000,
+      "coordinator kickoff turn to finish",
+    );
+    const closeRes = await h.swarms.handleHostToolCall(coordTabId, null, {
+      id: "l7-close-1",
+      toolCallId: "t-l7-c1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "close", summary: "First pass done." },
+    });
+    expect(closeRes.ok).toBe(true);
+
+    // Coordinator process goes dormant (app restart / hibernation); the closed swarm stays on disk.
+    h.sessions.killAll();
+    expect(h.sessions.isLive(coordTabId)).toBe(false);
+    const reloaded = h.createSwarmManager();
+    reloaded.loadFromDisk();
+    expect(reloaded.getDetailByTab(coordTabId)!.meta.status).toBe("closed");
+
+    h.provider.enqueueToolCall(SWARM_COORDINATOR_TOOL_NAME, {
+      action: "add_member",
+      handle: "late-worker",
+      role: "worker",
+      workspace: "shared",
+      model: "swarmprobe/inert",
+      brief: "Follow-up slice",
+    });
+    h.provider.enqueueToolCall(SWARM_COORDINATOR_TOOL_NAME, { action: "close", summary: "Follow-up done." });
+
+    await reloaded.steerFromUi(coordTabId, "coordinator", "Continue after restart");
+    expect(h.sessions.isLive(coordTabId)).toBe(true);
+
+    const reclosed = await waitFor(() => {
+      const d = reloaded.getDetailByTab(coordTabId)!;
+      return d.meta.status === "closed" && d.meta.members.some((m) => m.handle === "late-worker") ? d : undefined;
+    }, 30_000, "cold-booted coordinator to add a member and close again");
+    expect(reclosed.meta.closeReason).toBe("completed");
+    const posts = new SwarmStore(swarmsRootDir(h.registryFile)).readPosts(summary.swarmId);
+    expect(posts.find((p) => p.kind === "user-steer")?.body).toBe("Continue after restart");
+    expect(posts.filter((p) => p.postId.startsWith("close-"))).toHaveLength(2);
   });
 });

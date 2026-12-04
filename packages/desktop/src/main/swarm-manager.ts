@@ -17,11 +17,13 @@ import {
   fleetWakeAcknowledgedId,
   formatSwarmCoordinatorKickoff,
   formatSwarmMemberBriefPrompt,
+  formatSwarmReopenPrompt,
   formatSwarmRosterSummary,
   formatSwarmModelsReport,
   formatSwarmWakeDigest,
   isNonTerminalAgentEnd,
   isObject,
+  isSwarmReopenable,
   isUsageLimitError,
   mergeSwarmRoleModelOverrides,
   normalizeControlFrame,
@@ -189,6 +191,8 @@ interface MemberRuntime {
   failedOnLimit: boolean;
   lastErrorMessage: string | null;
   stallAborted: boolean;
+  /** Set on reopen when the coordinator is dormant: the next spend snapshot rebases its baseline instead of counting closed-interval spend. */
+  pendingSpendRebase: boolean;
   spendUsd: number;
   warmParkTimer: ReturnType<typeof setTimeout> | null;
   pendingWake: PendingWakeBatch | null;
@@ -360,6 +364,7 @@ export class SwarmManager implements FrameObserver {
         failedOnLimit: false,
         lastErrorMessage: null,
         stallAborted: false,
+        pendingSpendRebase: false,
         spendUsd: 0,
         warmParkTimer: null,
         pendingWake: null,
@@ -1994,7 +1999,7 @@ export class SwarmManager implements FrameObserver {
     this.pruneWakeIdsForSwarm(runtime.meta.swarmId);
 
     this.appendPost(runtime, {
-      postId: `close-${runtime.meta.swarmId}-${this.now()}`,
+      postId: `close-${runtime.meta.swarmId}-${this.now()}-${randomUUID().slice(0, 6)}`,
       fromMemberId: null,
       fromHandle: "system",
       to: ["all"],
@@ -2119,7 +2124,7 @@ export class SwarmManager implements FrameObserver {
         throw new Error("Swarm orchestration is disabled.");
       }
       if (runtime.meta.status === "closed") {
-        throw new Error("Swarm is closed.");
+        return this.reopenClosedSwarmInternal(runtime, rawTo, validated.body);
       }
       const target = normalizeSwarmTarget(rawTo);
       if (target === null) {
@@ -2145,12 +2150,194 @@ export class SwarmManager implements FrameObserver {
     });
   }
 
+  /**
+   * Admission for a reopen. Runs before the coordinator is booted/re-armed and again
+   * after those awaits, because identity, turn, dialog, mode, and swarm membership
+   * can each change while OMP negotiates.
+   */
+  private assertReopenAdmissible(
+    runtime: SwarmRuntime,
+    opts: { holdsStartFence: boolean },
+  ): { coord: SwarmMember; live: boolean } {
+    if (!this.deps.isEnabled()) {
+      throw new Error("Swarm orchestration is disabled.");
+    }
+    if (runtime.meta.status !== "closed" || !isSwarmReopenable(runtime.meta.status, runtime.meta.closeReason)) {
+      throw new Error("Closed swarm cannot be reopened.");
+    }
+    const coord = runtime.meta.members.find((m) => m.role === "coordinator");
+    if (!coord || coord.state === "retired") {
+      throw new Error("Swarm coordinator is retired; start a new swarm instead.");
+    }
+    if (this.tabToSwarm.get(coord.tabId)?.swarmId !== runtime.meta.swarmId) {
+      throw new Error("This session no longer belongs to the swarm; start a new swarm instead.");
+    }
+    const record = this.deps.getSession(coord.tabId);
+    if (!record) throw new Error("Coordinator session not found.");
+    if (record.chat) throw new Error("/swarm is not supported in a Chat session; open a project session.");
+    if (record.routine != null) throw new Error("/swarm cannot run inside a Routine run.");
+    if (record.mode !== "rpc-ui") throw new Error("/swarm requires a native (rpc-ui) session.");
+    if (record.swarm?.swarmId !== runtime.meta.swarmId || record.swarm.role !== "coordinator") {
+      throw new Error("This session no longer belongs to the swarm; start a new swarm instead.");
+    }
+    if (coord.sessionId !== null && record.sessionId !== null && coord.sessionId !== record.sessionId) {
+      throw new Error("Session identity changed (/new or /switch); start a new swarm instead.");
+    }
+    if (!opts.holdsStartFence && this.pendingStartTabs.has(coord.tabId)) {
+      throw new Error("A swarm start is already in progress for this session.");
+    }
+    const live = this.deps.isLive(coord.tabId);
+    if (live && (this.deps.isTurnRunning(coord.tabId) || this.deps.isTurnAwaitingAsyncWork(coord.tabId))) {
+      throw new Error("Wait for @coordinator's current turn to finish before continuing the swarm.");
+    }
+    if (live && this.deps.awaitingHumanAnswer(coord.tabId)) {
+      throw new Error("Answer the pending dialog or plan review before continuing the swarm.");
+    }
+    const modeConflict = this.deps.activeModeConflict(coord.tabId);
+    if (modeConflict !== null) throw new Error(modeConflict);
+    const spendCheck = checkSwarmSpendCap(runtime.meta);
+    if (!spendCheck.ok) {
+      throw new Error(`${spendCheck.reason}. Start a new swarm or adjust spend cap settings to continue.`);
+    }
+
+    return { coord, live };
+  }
+
+  /**
+   * Explicit user follow-up on a swarm closed as `completed`/`stopped`: boot the
+   * coordinator if dormant, wait for OMP to acknowledge its swarm host tools, and
+   * only then flip the swarm back to `active` and deliver the follow-up as a
+   * framed prompt. Until that acknowledgment the swarm stays closed and nothing is
+   * persisted, so a failed boot or refused registration leaves the closed fence intact.
+   */
+  private async reopenClosedSwarmInternal(
+    runtime: SwarmRuntime,
+    rawTo: string,
+    body: string,
+  ): Promise<void> {
+    if (!isSwarmReopenable(runtime.meta.status, runtime.meta.closeReason)) {
+      throw new Error("Closed swarm cannot be reopened.");
+    }
+    if (normalizeSwarmTarget(rawTo) !== "coordinator") {
+      throw new Error("Closed swarms can only be reopened by messaging @coordinator.");
+    }
+    // Reserve the coordinator tab for the whole transaction: start() refuses while the
+    // tab is in pendingStartTabs, so a New swarm cannot replace this tab's swarm mid-reopen.
+    const { coord, live } = this.assertReopenAdmissible(runtime, { holdsStartFence: false });
+    this.pendingStartTabs.add(coord.tabId);
+    try {
+      await this.reopenReservedCoordinator(runtime, coord, live, body);
+    } finally {
+      this.pendingStartTabs.delete(coord.tabId);
+    }
+  }
+
+  private async reopenReservedCoordinator(
+    runtime: SwarmRuntime,
+    coord: SwarmMember,
+    live: boolean,
+    body: string,
+  ): Promise<void> {
+    // Post-restart closed swarms load lazily; hydrate board and activity before writing.
+    this.ensurePostsLoaded(runtime);
+    const activity = this.ensureActivityLoaded(runtime);
+    for (const m of runtime.meta.members) {
+      const mrt = this.getMemberRuntime(m.memberId);
+      if (mrt.lastActivity !== null) continue;
+      for (let i = activity.length - 1; i >= 0; i--) {
+        if (activity[i].memberId === m.memberId) {
+          mrt.lastActivity = activity[i];
+          break;
+        }
+      }
+    }
+
+    // Make the coordinator ready BEFORE touching swarm state: the swarm stays
+    // closed (no active publication, no board write) until OMP has acknowledged
+    // the coordinator host tools, so a failed boot or refusal needs no rollback.
+    try {
+      if (!live) {
+        // Boots the process to protocol ready; hostToolRoleForRecord is still "none"
+        // here, so the real registration is the acknowledged hot upgrade below.
+        await this.deps.resumeWorker(coord.tabId, []);
+      }
+      if (!(await this.deps.setCoordinatorHostTools(coord.tabId, "coordinator"))) {
+        throw new Error("OMP rejected or timed out re-registering swarm coordinator host tools.");
+      }
+      const after = this.assertReopenAdmissible(runtime, { holdsStartFence: true });
+      if (after.coord !== coord || !this.deps.isLive(coord.tabId)) {
+        throw new Error("Coordinator session changed while continuing the swarm; try again.");
+      }
+    } catch (err) {
+      // The swarm stays closed; do not leave a closed swarm's coordinator holding swarm tools
+      // (unless the tab has since been claimed by another swarm, whose tools must stay).
+      if (
+        runtime.meta.status === "closed" &&
+        this.tabToSwarm.get(coord.tabId)?.swarmId === runtime.meta.swarmId &&
+        this.deps.isLive(coord.tabId)
+      ) {
+        void this.deps.setCoordinatorHostTools(coord.tabId, "none").catch(() => {});
+      }
+      throw err;
+    }
+
+    const rt = this.getMemberRuntime(coord.memberId);
+    const meta = runtime.meta;
+    // Rebase the coordinator's spend baseline over the closed interval so spend
+    // accrued while closed (other tab activity, /new costs) never trips the cap.
+    // A freshly booted process has no trustworthy snapshot yet: absorb its first one.
+    const currentCost = live ? (this.deps.getSessionSpendCost?.(coord.tabId) ?? null) : null;
+    if (currentCost !== null && Number.isFinite(currentCost) && currentCost >= 0) {
+      coord.baselineSpendUsd = Math.max(
+        0,
+        Math.round((currentCost - (coord.spendUsd ?? 0)) * 10_000) / 10_000,
+      );
+      rt.pendingSpendRebase = false;
+    } else {
+      rt.pendingSpendRebase = true;
+    }
+
+    // Bounded headroom top-up so the follow-up turn cannot immediately re-trip a cap.
+    if (this.limits.maxPostsPerSwarm + (meta.extraPostHeadroom ?? 0) - meta.postCount < 20) {
+      meta.extraPostHeadroom = (meta.extraPostHeadroom ?? 0) + 60;
+    }
+    if (this.limits.maxWakesPerSwarm + (meta.extraWakeHeadroom ?? 0) - meta.totalWakes < 10) {
+      meta.extraWakeHeadroom = (meta.extraWakeHeadroom ?? 0) + 40;
+    }
+    if (this.limits.maxWakesPerMember + (coord.extraWakes ?? 0) - coord.wakeCount < 5) {
+      coord.extraWakes = (coord.extraWakes ?? 0) + 20;
+    }
+
+    meta.status = "active";
+    meta.closedAtMs = null;
+    meta.closeReason = null;
+    meta.pauseReason = null;
+    coord.state = "waiting";
+    coord.pauseReason = null;
+    coord.resetsAtMs = null;
+    rt.failedOnLimit = false;
+    rt.lastErrorMessage = null;
+    rt.stallAborted = false;
+    this.suppressNextTurnEndTabs.delete(coord.tabId);
+
+    this.deps.clearSwarmNotification?.(coord.tabId);
+    await this.steerInternal(
+      runtime,
+      [coord],
+      [coord.handle],
+      body,
+      formatSwarmReopenPrompt(meta, body),
+    );
+  }
+
   private async steerInternal(
     runtime: SwarmRuntime,
     targets: SwarmMember[],
     to: string[],
     text: string,
+    deliveryText?: string,
   ): Promise<void> {
+    const message = deliveryText ?? text;
     // Append user-steer marker on board
     const post = this.appendPost(runtime, {
       postId: `steer-${runtime.meta.swarmId}-${randomUUID().slice(0, 10)}`,
@@ -2183,8 +2370,8 @@ export class SwarmManager implements FrameObserver {
     for (const target of targets) {
       const cmd: RpcFrame =
         this.deps.isLive(target.tabId) && this.deps.isTurnRunning(target.tabId)
-          ? { id: `omp-ui-swarm-steer-${post.seq}`, type: "steer", message: text }
-          : { id: `omp-ui-swarm-steer-${post.seq}`, type: "prompt", message: text };
+          ? { id: `omp-ui-swarm-steer-${post.seq}`, type: "steer", message }
+          : { id: `omp-ui-swarm-steer-${post.seq}`, type: "prompt", message };
       if (this.deps.isLive(target.tabId)) {
         this.deps.sendRpc(target.tabId, cmd);
       } else {
@@ -2893,6 +3080,13 @@ export class SwarmManager implements FrameObserver {
     const member = runtime.meta.members.find((m) => m.memberId === ref.memberId);
     if (!member) return;
     const rt = this.getMemberRuntime(ref.memberId);
+    if (rt.pendingSpendRebase) {
+      member.baselineSpendUsd = Math.max(
+        0,
+        Math.round((totalCostUsd - (member.spendUsd ?? 0)) * 10_000) / 10_000,
+      );
+      rt.pendingSpendRebase = false;
+    }
     const delta = Math.max(0, totalCostUsd - (member.baselineSpendUsd ?? 0));
     const nextMemberSpend = Math.max(member.spendUsd ?? 0, rt.spendUsd, delta);
     if (rt.spendUsd === nextMemberSpend && member.spendUsd === nextMemberSpend) return;
