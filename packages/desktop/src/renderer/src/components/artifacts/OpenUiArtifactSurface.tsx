@@ -81,13 +81,19 @@ export function OpenUiArtifactSurface({
   const expectedSnapshotRef = useRef(source.dataSnapshotId);
   const expectedStateRevRef = useRef(stateRevision);
   const persistedStateRef = useRef<ArtifactJsonObject>(userState);
+  const savingRef = useRef(false);
+  const pendingStateRef = useRef<Record<string, unknown> | null>(null);
+  const generationRef = useRef(0);
   const statusChangeRef = useRef(onStatusChange);
   statusChangeRef.current = onStatusChange;
 
   useEffect(() => {
+    generationRef.current++;
     expectedSnapshotRef.current = source.dataSnapshotId;
     expectedStateRevRef.current = stateRevision;
     persistedStateRef.current = userState;
+    savingRef.current = false;
+    pendingStateRef.current = null;
     setError(null);
     setReloadRequired(false);
     setStatus(managed && !historical ? "saved" : "readOnly");
@@ -100,42 +106,63 @@ export function OpenUiArtifactSurface({
   const initialState = useMemo(() => artifactStateToOpenUiInitialState(userState), [userState]);
   const toolProvider = useMemo(() => buildOpenUiDatasetToolProvider(datasets), [datasets]);
 
+  const flushStateQueue = useCallback(() => {
+    if (savingRef.current) return;
+    const nextState = pendingStateRef.current;
+    if (!nextState) return;
+    pendingStateRef.current = null;
+
+    const diff = diffOpenUiStateToArtifactPatch(nextState, persistedStateRef.current);
+    if (!diff) return;
+
+    const generation = generationRef.current;
+    const expectedDataSnapshotId = expectedSnapshotRef.current;
+    const expectedStateRevision = expectedStateRevRef.current;
+    const prevPersisted = persistedStateRef.current;
+    savingRef.current = true;
+    persistedStateRef.current = diff.nextPersisted;
+    setStatus("saving");
+    setError(null);
+
+    void backend
+      .artifactPatchUserState({
+        artifactId: source.artifactId,
+        expectedCodeRevisionId: source.codeRevisionId,
+        expectedDataSnapshotId,
+        expectedStateRevision,
+        set: diff.set,
+        ...(diff.remove.length > 0 ? { remove: diff.remove } : {}),
+      })
+      .then((updated) => {
+        if (generationRef.current !== generation) return;
+        expectedSnapshotRef.current = updated.currentDataSnapshotId;
+        expectedStateRevRef.current = expectedStateRevision + 1;
+        savingRef.current = false;
+        useStore.getState().invalidateArtifactLibrary();
+        if (pendingStateRef.current !== null) {
+          flushStateQueue();
+        } else {
+          setStatus("saved");
+        }
+      })
+      .catch((reason: unknown) => {
+        if (generationRef.current !== generation) return;
+        persistedStateRef.current = prevPersisted;
+        savingRef.current = false;
+        pendingStateRef.current = null;
+        setError(displayMessage(reason));
+        setReloadRequired(true);
+        setStatus("not-saved");
+      });
+  }, [source.artifactId, source.codeRevisionId]);
+
   const handleStateUpdate = useCallback(
     (nextState: Record<string, unknown>) => {
       if (!managed || historical || reloadRequired) return;
-      const diff = diffOpenUiStateToArtifactPatch(nextState, persistedStateRef.current);
-      if (!diff) return;
-
-      const expectedDataSnapshotId = expectedSnapshotRef.current;
-      const expectedStateRevision = expectedStateRevRef.current;
-      const prevPersisted = persistedStateRef.current;
-      persistedStateRef.current = diff.nextPersisted;
-      setStatus("saving");
-      setError(null);
-
-      void backend
-        .artifactPatchUserState({
-          artifactId: source.artifactId,
-          expectedCodeRevisionId: source.codeRevisionId,
-          expectedDataSnapshotId,
-          expectedStateRevision,
-          set: diff.set,
-          ...(diff.remove.length > 0 ? { remove: diff.remove } : {}),
-        })
-        .then((updated) => {
-          expectedSnapshotRef.current = updated.currentDataSnapshotId;
-          expectedStateRevRef.current = expectedStateRevision + 1;
-          setStatus("saved");
-          useStore.getState().invalidateArtifactLibrary();
-        })
-        .catch((reason: unknown) => {
-          persistedStateRef.current = prevPersisted;
-          setError(displayMessage(reason));
-          setReloadRequired(true);
-          setStatus("not-saved");
-        });
+      pendingStateRef.current = nextState;
+      flushStateQueue();
     },
-    [managed, historical, reloadRequired, source.artifactId, source.codeRevisionId],
+    [managed, historical, reloadRequired, flushStateQueue],
   );
 
   return (

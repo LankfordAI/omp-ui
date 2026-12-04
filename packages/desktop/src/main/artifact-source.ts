@@ -2,7 +2,7 @@ import { createReadStream } from "node:fs";
 import { createGunzip } from "node:zlib";
 import type { Readable } from "node:stream";
 import { createHash } from "node:crypto";
-import { ArtifactError } from "@omp-ui/core";
+import { ArtifactError, HTML_ARTIFACT_TOOL_NAME, OPENUI_TOOL_NAME } from "@omp-ui/core";
 
 export const ARTIFACT_SOURCE_MAX_BYTES = 64 * 1024 * 1024;
 export const ARTIFACT_SOURCE_TIMEOUT_MS = 30_000;
@@ -150,21 +150,25 @@ export async function readHistoricalArtifactSource(request: HistoricalArtifactSo
   const signal = request.signal === undefined ? AbortSignal.timeout(ARTIFACT_SOURCE_TIMEOUT_MS)
     : AbortSignal.any([request.signal, AbortSignal.timeout(ARTIFACT_SOURCE_TIMEOUT_MS)]);
   let header: string | null = null;
-  let candidate: { start: number; size: number } | null = null;
+  let candidate: { start: number; size: number; toolName: string } | null = null;
   let success = false;
   let fields = new Map<string, Scalar>();
   let blockIndex = "";
   let block = new Map<string, Scalar>();
   let matches = 0;
+  let matchedToolName: string | null = null;
   let blockMatched = false;
+  const isRenderTool = (name: Scalar | undefined): name is string =>
+    name === HTML_ARTIFACT_TOOL_NAME || name === OPENUI_TOOL_NAME;
   const metadata = (path: string[], value: Scalar): void => {
     const key = path.join(".");
     if (["type", "id", "message.role", "message.toolCallId", "message.toolName", "message.isError"].includes(key)) fields.set(key, value);
     if (path.length !== 4 || path[0] !== "message" || path[1] !== "content" || !["type", "id", "name"].includes(path[3]!)) return;
     if (blockIndex !== path[2]) { blockIndex = path[2]!; block = new Map(); blockMatched = false; }
     block.set(path[3]!, value);
-    if (!blockMatched && block.get("type") === "toolCall" && block.get("id") === request.toolCallId && block.get("name") === "omp-ui_render_html") {
-      matches++; blockMatched = true;
+    const name = block.get("name");
+    if (!blockMatched && block.get("type") === "toolCall" && block.get("id") === request.toolCallId && isRenderTool(name)) {
+      matches++; matchedToolName = name; blockMatched = true;
     }
   };
   let scanner = new MetadataScanner(metadata);
@@ -179,17 +183,17 @@ export async function readHistoricalArtifactSource(request: HistoricalArtifactSo
       if (header !== request.sessionId) throw new ArtifactError("source-missing", "Source call precedes its session header");
       if (candidate !== null || matches > 1) throw new ArtifactError("source-missing", "Duplicate native tool call identity");
       if (size > ARTIFACT_SOURCE_MAX_BYTES) throw new ArtifactError("over-limit", "Target source record exceeds 64 MiB");
-      candidate = { start, size };
+      candidate = { start, size, toolName: matchedToolName! };
     }
     if (fields.get("type") === "message" && fields.get("message.role") === "toolResult"
       && fields.get("message.toolCallId") === request.toolCallId) {
-      success = candidate !== null && fields.get("message.toolName") === "omp-ui_render_html" && fields.get("message.isError") === false;
+      success = candidate !== null && fields.get("message.toolName") === candidate.toolName && fields.get("message.isError") === false;
     }
-    fields = new Map(); block = new Map(); blockIndex = ""; matches = 0; blockMatched = false;
+    fields = new Map(); block = new Map(); blockIndex = ""; matches = 0; matchedToolName = null; blockMatched = false;
     scanner = new MetadataScanner(metadata);
   });
   if (header !== request.sessionId || candidate === null || !success) throw new ArtifactError("source-missing", "Successful source tool call not found");
-  const selected = candidate as { start: number; size: number };
+  const selected = candidate as { start: number; size: number; toolName: string };
   const pieces: Buffer[] = [];
   await scanLines(request.file, signal, (chunk, _end, start, size) => {
     if (start !== selected.start) return;
@@ -202,7 +206,7 @@ export async function readHistoricalArtifactSource(request: HistoricalArtifactSo
   if (record.message?.role !== "assistant" || !Array.isArray(record.message.content)) throw new ArtifactError("source-missing", "Source changed while reading");
   const call = record.message.content.find((item: unknown) => item !== null && typeof item === "object"
     && (item as Record<string, unknown>).id === request.toolCallId) as Record<string, unknown> | undefined;
-  if (call?.type !== "toolCall" || call.name !== "omp-ui_render_html" || artifactSourceHash(call.arguments) !== request.sourceHash) {
+  if (call?.type !== "toolCall" || call.name !== selected.toolName || artifactSourceHash(call.arguments) !== request.sourceHash) {
     throw new ArtifactError("source-missing", "Source arguments do not match");
   }
   return { args: call.arguments, timestamp: typeof record.timestamp === "string" ? record.timestamp : null };

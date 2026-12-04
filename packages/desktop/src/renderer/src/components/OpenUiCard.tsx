@@ -324,6 +324,8 @@ export function OpenUiCard({ item, tabId }: { item: ToolItem; tabId?: string }) 
   const sendingRef = useRef(false);
   const draftStateRevRef = useRef(0);
   const lastPersistedStateRef = useRef<ArtifactJsonObject>({});
+  const draftSavingRef = useRef(false);
+  const pendingDraftStateRef = useRef<Record<string, unknown> | null>(null);
 
   const isStreaming = item.status === "running";
   const parsedCompleted = useMemo(
@@ -335,13 +337,14 @@ export function OpenUiCard({ item, tabId }: { item: ToolItem; tabId?: string }) 
   useEffect(() => {
     if (resolvedDraft) {
       draftStateRevRef.current = resolvedDraft.stateRevision;
+      draftSavingRef.current = false;
+      pendingDraftStateRef.current = null;
     }
   }, [resolvedDraft]);
 
   useEffect(() => {
     lastPersistedStateRef.current = managedSpec?.initialState ?? {};
   }, [managedSpec]);
-
   const initialState = useMemo(
     () => artifactStateToOpenUiInitialState(managedSpec?.initialState),
     [managedSpec],
@@ -356,28 +359,46 @@ export function OpenUiCard({ item, tabId }: { item: ToolItem; tabId?: string }) 
     return buildOpenUiDatasetToolProvider(map);
   }, [managedSpec]);
 
+  const flushDraftStateQueue = useCallback(() => {
+    if (!resolvedDraft || kept || !managedSpec || draftSavingRef.current) return;
+    const nextState = pendingDraftStateRef.current;
+    if (!nextState) return;
+    pendingDraftStateRef.current = null;
+
+    const diff = diffOpenUiStateToArtifactPatch(nextState, lastPersistedStateRef.current);
+    if (!diff) return;
+    const expectedStateRevision = draftStateRevRef.current;
+    const prevPersisted = lastPersistedStateRef.current;
+    draftSavingRef.current = true;
+    lastPersistedStateRef.current = diff.nextPersisted;
+    void backend
+      .artifactPatchDraftState({
+        draftId: resolvedDraft.draftId,
+        expectedStateRevision,
+        set: diff.set,
+        ...(diff.remove.length > 0 ? { remove: diff.remove } : {}),
+      })
+      .then((updated) => {
+        draftStateRevRef.current = updated.stateRevision;
+        draftSavingRef.current = false;
+        if (pendingDraftStateRef.current !== null) {
+          flushDraftStateQueue();
+        }
+      })
+      .catch(() => {
+        lastPersistedStateRef.current = prevPersisted;
+        draftSavingRef.current = false;
+        pendingDraftStateRef.current = null;
+      });
+  }, [resolvedDraft, kept, managedSpec]);
+
   const handleDraftStateUpdate = useCallback(
     (nextState: Record<string, unknown>) => {
       if (!resolvedDraft || kept || !managedSpec) return;
-      const diff = diffOpenUiStateToArtifactPatch(nextState, lastPersistedStateRef.current);
-      if (!diff) return;
-      const expectedStateRevision = draftStateRevRef.current;
-      lastPersistedStateRef.current = diff.nextPersisted;
-      void backend
-        .artifactPatchDraftState({
-          draftId: resolvedDraft.draftId,
-          expectedStateRevision,
-          set: diff.set,
-          ...(diff.remove.length > 0 ? { remove: diff.remove } : {}),
-        })
-        .then((updated) => {
-          draftStateRevRef.current = updated.stateRevision;
-        })
-        .catch(() => {
-          // Best-effort draft state sync; conflicts resolve on reload/Keep.
-        });
+      pendingDraftStateRef.current = nextState;
+      flushDraftStateQueue();
     },
-    [resolvedDraft, kept, managedSpec],
+    [resolvedDraft, kept, managedSpec, flushDraftStateQueue],
   );
   const handleContinue = useCallback(
     async (event: Parameters<NonNullable<OpenUiSurfaceProps["onContinueConversation"]>>[0]) => {
