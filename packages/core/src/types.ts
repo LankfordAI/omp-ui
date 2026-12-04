@@ -477,6 +477,9 @@ export interface WorktreeReleaseOptions {
    *  checkout on whatever branch it already holds. Optional: an older remote
    *  instance sends the two fields it knows (issue #416). */
   checkoutOnReturn?: string | null;
+  /** Clean-only removal without `--force` or recursive `rm` fallback. When true,
+   *  a kept checkout restores the session's worktree pointer instead of clearing it. */
+  requireClean?: boolean;
 }
 
 /**

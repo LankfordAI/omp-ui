@@ -19,6 +19,7 @@ export function SwarmUnlandedWorktreesBanner({
 
   const unlanded = members.flatMap((member) => {
     if (member.role === "coordinator") return [];
+    if (member.workspace !== "worktree") return [];
     if (swarmStatus !== "closed" && member.state !== "retired") return [];
     const worktree = findRecord(state, member.tabId)?.worktree ?? null;
     if (worktree === null) return [];

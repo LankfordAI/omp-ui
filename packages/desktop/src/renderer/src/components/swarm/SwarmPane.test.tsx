@@ -792,4 +792,69 @@ describe("SwarmPane", () => {
     await act(async () => raiseBtn.click());
     expect(spendRun.resumeSwarm).toHaveBeenCalledWith("tab-coord", { spendCapUsd: 12.5 });
   });
+
+  it("excludes workspace: shared members reusing coordinator worktree from unlanded banner and member actions", () => {
+    const detail = makeDetail();
+    // Remove isolated @docs worktree so only @verifier (workspace: "shared") carries a session worktree
+    detail.meta.members = detail.meta.members.filter((m) => m.handle !== "docs");
+    detail.meta.status = "active";
+    detail.summary.status = "active";
+    const coordWorktree = { path: "/tmp/wt-coord", branch: "feat/coord", base: "main" };
+    const { container } = seedSwarmStore("tab-coord", { detail });
+    act(() => {
+      const cur = useStore.getState().state!;
+      useStore.setState({
+        state: {
+          ...cur,
+          projects: cur.projects.map((p) => ({
+            ...p,
+            sessions: p.sessions.map((s) =>
+              s.tabId === "tab-coord" || s.tabId === "tab-verifier"
+                ? { ...s, worktree: coordWorktree }
+                : s,
+            ),
+          })),
+        },
+      });
+    });
+
+    // Switch to Members tab: @verifier must NOT expose "Finish worktree…" or worktree retire options
+    const membersTab = [...container.querySelectorAll('[role="tab"]')].find((b) =>
+      b.textContent?.startsWith("Members"),
+    ) as HTMLButtonElement;
+    act(() => membersTab.click());
+    const verifierRow = container.querySelector('[data-swarm-member-handle="verifier"]')!;
+    expect(verifierRow.textContent).not.toContain("Finish worktree…");
+    const retireBtn = [...verifierRow.querySelectorAll("button")].find((b) => b.textContent === "Retire")!;
+    act(() => retireBtn.click());
+    expect(verifierRow.textContent).not.toContain("Retire (verify landed)");
+    expect(verifierRow.textContent).not.toContain("Retire & keep worktree");
+
+    // Even after closing the swarm, @verifier must not appear in SwarmUnlandedWorktreesBanner
+    const closedDetail = makeDetail();
+    closedDetail.meta.members = closedDetail.meta.members
+      .filter((m) => m.handle === "coordinator" || m.handle === "verifier")
+      .map((m) => (m.role === "coordinator" ? m : { ...m, state: "retired" as const }));
+    closedDetail.meta.status = "closed";
+    closedDetail.summary.status = "closed";
+    const closedRun = seedSwarmStore("tab-coord", { detail: closedDetail });
+    act(() => {
+      const cur = useStore.getState().state!;
+      useStore.setState({
+        state: {
+          ...cur,
+          projects: cur.projects.map((p) => ({
+            ...p,
+            sessions: p.sessions.map((s) =>
+              s.tabId === "tab-coord" || s.tabId === "tab-verifier"
+                ? { ...s, worktree: coordWorktree }
+                : s,
+            ),
+          })),
+        },
+      });
+    });
+    expect(closedRun.container.textContent).not.toContain("unlanded worktree");
+    expect(closedRun.container.textContent).not.toContain("Finish worktree…");
+  });
 });

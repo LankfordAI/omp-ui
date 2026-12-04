@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import { CH } from "@omp-ui/core";
 import { SessionManager, type SessionManagerDependencies } from "./session-manager";
 import { resetGoalContinuationModesCache } from "./spawn-config";
+import { WorktreeOps } from "./worktree-ops";
 import * as WarmPool from "./warm-pool";
 import type { PaneContents, PaneEvent } from "./browser-pane-contents";
 import type { BridgeListener } from "./browser-pane-bridge";
@@ -12361,6 +12362,143 @@ describe("swarm graduation session-manager hardening (M6.1)", { timeout: 30_000 
     expect(promoted?.swarm).toBeNull();
     expect(promoted?.worktree).not.toBeNull();
     expect(fs.existsSync(path.join(dirtyRec.worktree!.path, "uncommitted.txt"))).toBe(true);
+  });
+
+  it("landedFinishSwarmWorktree passes requireClean: true and preserves worktree pointer when reclaim keeps checkout", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    const project = await gitProject(base);
+    registry.addProject(project);
+
+    const { tabId } = await manager.spawn({
+      origin: "new",
+      mode: "rpc-ui",
+      projectCwd: project,
+      worktree: { mint: { branch: "swarm/non-removable", baseRef: "main", baseBranch: null } },
+      advisor: false,
+      cols: 120,
+      rows: 36,
+    });
+    const wt = registry.sessions.find((s) => s.tabId === tabId)!.worktree!;
+    for (const inst of rpcInstances) {
+      inst.kill.mockImplementation(() => inst.exit(0));
+    }
+
+    const reclaimSpy = vi.spyOn(WorktreeOps.prototype, "reclaimOne").mockResolvedValueOnce({
+      checkoutKept: "failed",
+      branchOutcome: "not-attempted",
+    });
+
+    const res = await manager.landedFinishSwarmWorktree(tabId);
+    expect(res).toEqual({ ok: false, reason: "worktree checkout was not removed (failed)" });
+    expect(reclaimSpy).toHaveBeenCalledWith(
+      project,
+      wt,
+      expect.objectContaining({ keepBranch: false, requireClean: true }),
+    );
+    expect(registry.sessions.find((s) => s.tabId === tabId)?.worktree).toEqual(wt);
+  });
+
+  it("deleteSessionPreview and deleteSession treat shared-worktree swarm workers as non-worktree and delete them without reclaiming coordinator worktree", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    const project = await gitProject(base);
+    registry.addProject(project);
+
+    const { tabId: coordTabId } = await manager.spawn({
+      origin: "new",
+      mode: "rpc-ui",
+      projectCwd: project,
+      worktree: { mint: { branch: "feat/coord-wt", baseRef: "main", baseBranch: null } },
+      advisor: false,
+      cols: 120,
+      rows: 36,
+    });
+    const coordWorktree = registry.sessions.find((s) => s.tabId === coordTabId)!.worktree!;
+    fs.writeFileSync(path.join(coordWorktree.path, "coord-change.txt"), "coord dirty\n");
+    registry.updateSession(coordTabId, {
+      cachedTitle: "Worktree Swarm",
+      swarm: {
+        swarmId: "sw-shared-wt",
+        role: "coordinator",
+        handle: "coordinator",
+        group: null,
+        coordinatorTabId: coordTabId,
+      },
+    });
+
+    // Shared verifier reuses coordinator's worktree
+    const { tabId: verifierTabId } = await manager.spawnSwarmWorker({
+      request: {
+        origin: "new",
+        mode: "rpc-ui",
+        projectCwd: project,
+        advisor: false,
+        cols: 120,
+        rows: 36,
+        worktree: { reuse: coordWorktree },
+        swarm: {
+          swarmId: "sw-shared-wt",
+          memberId: "m-verifier",
+          role: "verifier",
+          handle: "verifier",
+          group: null,
+          coordinatorTabId: coordTabId,
+          initialBrief: "Verify",
+        },
+      },
+      model: null,
+      thinkingLevel: null,
+      approvalMode: null,
+    });
+    // Isolated worker with unlanded dirty file
+    const { tabId: isolatedWorkerId } = await manager.spawnSwarmWorker({
+      request: {
+        origin: "new",
+        mode: "rpc-ui",
+        projectCwd: project,
+        advisor: false,
+        cols: 120,
+        rows: 36,
+        worktree: { mint: { branch: "swarm/isolated-dirty", baseRef: "main", baseBranch: null } },
+        swarm: {
+          swarmId: "sw-shared-wt",
+          memberId: "m-isolated",
+          role: "worker",
+          handle: "isolated-w",
+          group: null,
+          coordinatorTabId: coordTabId,
+          initialBrief: "Isolated work",
+        },
+      },
+      model: null,
+      thinkingLevel: null,
+      approvalMode: null,
+    });
+    const isolatedRec = registry.sessions.find((s) => s.tabId === isolatedWorkerId)!;
+    fs.writeFileSync(path.join(isolatedRec.worktree!.path, "worker-dirty.txt"), "keep\n");
+
+    const preview = await manager.deleteSessionPreview(coordTabId);
+    const verifierRow = preview.descendants.find((d) => d.tabId === verifierTabId);
+    const isolatedRow = preview.descendants.find((d) => d.tabId === isolatedWorkerId);
+    expect(verifierRow).toBeDefined();
+    expect(verifierRow?.worktree).toBe(false);
+    expect(verifierRow?.worktreeEmptyClean).toBeUndefined();
+    expect(isolatedRow).toBeDefined();
+    expect(isolatedRow?.worktree).toBe(true);
+    expect(isolatedRow?.worktreeEmptyClean).toBe(false);
+
+    for (const inst of rpcInstances) {
+      inst.kill.mockImplementation(() => inst.exit(0));
+    }
+
+    await manager.deleteSession(coordTabId, false);
+
+    // Shared verifier is deleted (not promoted); isolated dirty worker is promoted
+    expect(registry.sessions.find((s) => s.tabId === coordTabId)).toBeUndefined();
+    expect(registry.sessions.find((s) => s.tabId === verifierTabId)).toBeUndefined();
+    const promoted = registry.sessions.find((s) => s.tabId === isolatedWorkerId);
+    expect(promoted).toBeDefined();
+    expect(promoted?.swarm).toBeNull();
+    expect(promoted?.worktree?.path).toBe(isolatedRec.worktree!.path);
   });
 });
 

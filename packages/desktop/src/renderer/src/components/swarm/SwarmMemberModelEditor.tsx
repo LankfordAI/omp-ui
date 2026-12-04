@@ -249,7 +249,7 @@ export function SwarmMemberActions({
   const openFinishWorktree = useStore((s) => s.openFinishWorktree);
 
   const isBusyState = member.state === "active" || member.state === "booting";
-  const isWorktreeMember = member.workspace === "worktree" || liveWorktree !== null;
+  const isWorktreeMember = member.workspace === "worktree";
   const resetCountdown = member.state === "paused" ? formatResetCountdown(member.resetsAtMs) : null;
 
   useEffect(() => {
@@ -320,7 +320,7 @@ export function SwarmMemberActions({
           Message
         </button>
       )}
-      {liveWorktree !== null && (
+      {isWorktreeMember && liveWorktree !== null && (
         <button
           type="button"
           onClick={() => openFinishWorktree(member.tabId)}

@@ -2701,4 +2701,37 @@ describe("Sidebar swarm card visual cues (issue #1543)", () => {
     });
     expect(document.body.querySelector('[role="group"][aria-label^="Swarm members for"]')).toBeNull();
   });
+
+  it("hides SwarmTether on a closed swarm when remaining workers only share the coordinator worktree", () => {
+    const base = state.projects[0]!.sessions[0]!;
+    const sharedWt = { path: "/tmp/wt-coord", branch: "feat/coord", base: "main" };
+    const coord = {
+      ...base,
+      tabId: "tab-1",
+      title: "Closed worktree swarm coord",
+      swarm: coordinatorSwarm,
+      worktree: sharedWt,
+    };
+    const sharedVerifier = {
+      ...base,
+      tabId: "tab-v1",
+      title: "Shared verifier",
+      swarm: workerSwarm("verifier"),
+      worktree: sharedWt,
+    };
+    const closedSummary = {
+      ...swarmSummary("closed", 2),
+      activeCount: 0,
+      waitingCount: 1,
+      retiredCount: 1,
+    };
+    useStore.setState({
+      state: backendState({
+        projects: [{ ...state.projects[0]!, sessions: [coord, sharedVerifier] }],
+        swarms: [closedSummary],
+      }),
+    });
+    renderSidebar();
+    expect(document.body.querySelector('[role="group"][aria-label^="Swarm members for"]')).toBeNull();
+  });
 });

@@ -53,6 +53,7 @@ function createHarness(opts: {
   getSessionSpendCost?: SwarmManagerDeps["getSessionSpendCost"];
   hostToolsImpl?: (tabId: string, role: "coordinator" | "none") => Promise<boolean>;
   onResume?: (tabId: string, initialCommands: RpcFrame[]) => void | Promise<void>;
+  landedFinishWorktree?: SwarmManagerDeps["landedFinishWorktree"];
 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-swarm-mgr-"));
   tempDirs.push(dir);
@@ -214,14 +215,16 @@ function createHarness(opts: {
       headRefPaths.push(cwd);
       return { baseRef: "deadbeef", baseBranch: "main" };
     },
-    landedFinishWorktree: async (tabId) => {
-      if (!landedOk) return { ok: false, reason: "branch has 2 unlanded commits" };
-      settled.push(tabId);
-      liveTabs.delete(tabId);
-      const rec = sessions.get(tabId);
-      if (rec) sessions.set(tabId, { ...rec, worktree: null });
-      return { ok: true, destination: "main" };
-    },
+    landedFinishWorktree:
+      opts.landedFinishWorktree ??
+      (async (tabId) => {
+        if (!landedOk) return { ok: false, reason: "branch has 2 unlanded commits" };
+        settled.push(tabId);
+        liveTabs.delete(tabId);
+        const rec = sessions.get(tabId);
+        if (rec) sessions.set(tabId, { ...rec, worktree: null });
+        return { ok: true, destination: "main" };
+      }),
     broadcast: () => {
       broadcastSnapshots.push([...callOrder]);
     },
@@ -3811,5 +3814,185 @@ describe("SwarmManager reopen on user follow-up", () => {
     expect(farMeta.extraPostHeadroom).toBeUndefined();
     expect(farMeta.extraWakeHeadroom).toBeUndefined();
     expect(farMeta.members.find((m) => m.role === "coordinator")!.extraWakes).toBeUndefined();
+  });
+});
+
+describe("SwarmManager close/stop worktree cleanup", () => {
+  it("close cleans landed worker worktrees (passing landedOn), preserves unlanded ones, and skips shared members", async () => {
+    const calls: Array<{ tabId: string; landedOn?: string }> = [];
+    const h = createHarness({
+      coordWorktree: { path: "/wt/coord", branch: "feat/coord", base: "main" },
+      landedFinishWorktree: async (tabId, landedOn) => {
+        calls.push({ tabId, landedOn });
+        const rec = h.sessions.get(tabId);
+        if (rec?.swarm?.handle === "landed-w") {
+          h.settled.push(tabId);
+          h.liveTabs.delete(tabId);
+          h.sessions.set(tabId, { ...rec, worktree: null });
+          return { ok: true, destination: landedOn ?? "main" };
+        }
+        return { ok: false, reason: "branch has unlanded commits" };
+      },
+    });
+    await h.mgr.start("tab-coord", "Ship feature");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c1",
+      toolCallId: "t1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "landed-w", role: "worker", workspace: "worktree", brief: "Work 1" },
+    });
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c2",
+      toolCallId: "t2",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "dirty-w", role: "worker", workspace: "worktree", brief: "Work 2" },
+    });
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c3",
+      toolCallId: "t3",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "verifier", role: "verifier", workspace: "shared", brief: "Verify" },
+    });
+
+    const detailBefore = h.mgr.getDetailByTab("tab-coord")!;
+    const landedMember = detailBefore.meta.members.find((m) => m.handle === "landed-w")!;
+    const dirtyMember = detailBefore.meta.members.find((m) => m.handle === "dirty-w")!;
+    const verifierMember = detailBefore.meta.members.find((m) => m.handle === "verifier")!;
+    // Shared verifier reuses coordinator worktree on its session record
+    expect(h.sessions.get(verifierMember.tabId)?.worktree?.path).toBe("/wt/coord");
+
+    const closeRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c4",
+      toolCallId: "t4",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "close", summary: "Done.", landedOn: "release/1.0" },
+    });
+    expect(closeRes.ok).toBe(true);
+    if (closeRes.ok) {
+      expect(closeRes.text).toContain(`Cleaned up landed worker worktrees: @landed-w (${landedMember.worktreeBranch}).`);
+      expect(closeRes.text).toContain(`Unlanded worker worktrees preserved for user review/Finish: @dirty-w (${dirtyMember.worktreeBranch}).`);
+      expect(closeRes.text).not.toContain("@verifier");
+    }
+    expect(calls).toEqual([
+      { tabId: landedMember.tabId, landedOn: "release/1.0" },
+      { tabId: dirtyMember.tabId, landedOn: "release/1.0" },
+    ]);
+    expect(h.sessions.get(landedMember.tabId)?.worktree).toBeNull();
+    expect(h.sessions.get(dirtyMember.tabId)?.worktree).not.toBeNull();
+    expect(h.sessions.get(verifierMember.tabId)?.worktree?.path).toBe("/wt/coord");
+    expect(h.liveTabs.has(dirtyMember.tabId)).toBe(false);
+    expect(h.liveTabs.has(verifierMember.tabId)).toBe(false);
+  });
+
+  it("stopFromUi cleans landed worker worktrees with default destination and preserves unlanded ones", async () => {
+    const calls: Array<{ tabId: string; landedOn?: string }> = [];
+    const h = createHarness({
+      landedFinishWorktree: async (tabId, landedOn) => {
+        calls.push({ tabId, landedOn });
+        const rec = h.sessions.get(tabId);
+        if (rec?.swarm?.handle === "landed-w") {
+          h.settled.push(tabId);
+          h.liveTabs.delete(tabId);
+          h.sessions.set(tabId, { ...rec, worktree: null });
+          return { ok: true, destination: "main" };
+        }
+        return { ok: false, reason: "dirty checkout" };
+      },
+    });
+    await h.mgr.start("tab-coord", "Stop test");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c1",
+      toolCallId: "t1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "landed-w", role: "worker", workspace: "worktree", brief: "Work 1" },
+    });
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c2",
+      toolCallId: "t2",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "unlanded-w", role: "worker", workspace: "worktree", brief: "Work 2" },
+    });
+
+    const detailBefore = h.mgr.getDetailByTab("tab-coord")!;
+    const landedMember = detailBefore.meta.members.find((m) => m.handle === "landed-w")!;
+    const unlandedMember = detailBefore.meta.members.find((m) => m.handle === "unlanded-w")!;
+
+    await h.mgr.stopFromUi("tab-coord");
+    expect(calls).toEqual([
+      { tabId: landedMember.tabId, landedOn: undefined },
+      { tabId: unlandedMember.tabId, landedOn: undefined },
+    ]);
+    expect(h.sessions.get(landedMember.tabId)?.worktree).toBeNull();
+    expect(h.sessions.get(unlandedMember.tabId)?.worktree).not.toBeNull();
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.status).toBe("closed");
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.closeReason).toBe("stopped");
+  });
+
+  it("survives a throw from one worker's landedFinishWorktree without blocking remaining workers or finalization", async () => {
+    const h = createHarness({
+      landedFinishWorktree: async (tabId) => {
+        const rec = h.sessions.get(tabId);
+        if (rec?.swarm?.handle === "exploding-w") {
+          throw new Error("git crashed");
+        }
+        h.settled.push(tabId);
+        h.liveTabs.delete(tabId);
+        if (rec) h.sessions.set(tabId, { ...rec, worktree: null });
+        return { ok: true, destination: "main" };
+      },
+    });
+    await h.mgr.start("tab-coord", "Resilience test");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c1",
+      toolCallId: "t1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "exploding-w", role: "worker", workspace: "worktree", brief: "Work 1" },
+    });
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c2",
+      toolCallId: "t2",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "healthy-w", role: "worker", workspace: "worktree", brief: "Work 2" },
+    });
+
+    const detailBefore = h.mgr.getDetailByTab("tab-coord")!;
+    const exploding = detailBefore.meta.members.find((m) => m.handle === "exploding-w")!;
+    const healthy = detailBefore.meta.members.find((m) => m.handle === "healthy-w")!;
+
+    const closeRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c3",
+      toolCallId: "t3",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "close", summary: "Finished with one failure." },
+    });
+    expect(closeRes.ok).toBe(true);
+    if (closeRes.ok) {
+      expect(closeRes.text).toContain(`Cleaned up landed worker worktrees: @healthy-w (${healthy.worktreeBranch}).`);
+      expect(closeRes.text).toContain(`Unlanded worker worktrees preserved for user review/Finish: @exploding-w (${exploding.worktreeBranch}).`);
+    }
+    expect(h.liveTabs.has(exploding.tabId)).toBe(false);
+    expect(h.sessions.get(exploding.tabId)?.worktree).not.toBeNull();
+    expect(h.sessions.get(healthy.tabId)?.worktree).toBeNull();
+    const detailAfter = h.mgr.getDetailByTab("tab-coord")!;
+    expect(detailAfter.meta.status).toBe("closed");
+    expect(detailAfter.meta.members.find((m) => m.handle === "exploding-w")!.state).toBe("retired");
+    expect(detailAfter.meta.members.find((m) => m.handle === "healthy-w")!.state).toBe("retired");
+  });
+
+  it("onCoordinatorDeletedOrArchived never calls landedFinishWorktree", async () => {
+    const landedSpy = vi.fn(async () => ({ ok: true as const, destination: "main" }));
+    const h = createHarness({ landedFinishWorktree: landedSpy });
+    await h.mgr.start("tab-coord", "Delete test");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c1",
+      toolCallId: "t1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: { action: "add_member", handle: "worker-a", role: "worker", workspace: "worktree", brief: "Work 1" },
+    });
+    const worker = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker-a")!;
+    await h.mgr.onCoordinatorDeletedOrArchived("tab-coord");
+    expect(landedSpy).not.toHaveBeenCalled();
+    expect(h.liveTabs.has(worker.tabId)).toBe(false);
+    expect(h.sessions.get(worker.tabId)?.worktree).not.toBeNull();
   });
 });
