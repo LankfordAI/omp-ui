@@ -39,6 +39,7 @@ import type {
   KnowledgeHome,
   ModelCatalogSnapshot,
   McpSetEnabledRequest,
+  ProjectMcpPreference,
   MemoryOverview,
   ExperimentDetail,
   ProjectExperiments,
@@ -293,6 +294,7 @@ import {
   swarmResumeOptionsCodec,
   swarmRoleModelsCodec,
   swarmDefaultSpendCapUsdCodec,
+  projectMcpPreferenceCodec,
 } from "./backend-arg-codecs";
 import type { SpillReadResult } from "./spill";
 import type { HeldPromptPayload, HeldPromptRequest } from "./held-prompt";
@@ -515,6 +517,15 @@ export const BACKEND_CHANNELS = {
     ...request<[projectPath: string, models: SwarmRoleModels | null], void>([
       str(),
       nullable(swarmRoleModelsCodec),
+    ]),
+  },
+  /** Sets a per-project MCP server preference override (issue #1567). */
+  setProjectMcpServerOverride: {
+    channel: "project:setMcpServerOverride",
+    ...request<[projectPath: string, name: string, pref: ProjectMcpPreference], void>([
+      str(),
+      str(),
+      projectMcpPreferenceCodec,
     ]),
   },
   /** Sets or clears the project's Knowledge home (CONTEXT.md "Knowledge home"); applies to the next spawn. */
@@ -853,6 +864,11 @@ export const BACKEND_CHANNELS = {
   setIssueAgentAccess: { channel: "settings:setIssueAgentAccess", ...request<[on: boolean], void>([bool()]) },
   /** Registers omp-ui_secret_exec / omp-ui_secret_http on interactive native sessions started or resumed afterwards (ADR-0105). */
   setSecretAgentAccess: { channel: "settings:setSecretAgentAccess", ...request<[on: boolean], void>([bool()]) },
+  /** Sets whether an MCP server is globally enabled or disabled (issue #1567). */
+  setGlobalMcpServerEnabled: {
+    channel: "settings:setGlobalMcpServerEnabled",
+    ...request<[name: string, enabled: boolean], void>([str(), bool()]),
+  },
   setFontFamilyId: { channel: "settings:setFontFamilyId", ...request<[id: string], void>([str()]) },
   setTranscriptWidth: {
     channel: "settings:setTranscriptWidth",

@@ -3134,3 +3134,43 @@ describe("transcriptStyle clean default and one-time seed (#1564)", () => {
     expect(reloaded.getSetting("transcriptStyleCleanDefaultSeeded")).toBe(true);
   });
 });
+
+describe("MCP global/project preferences (#1567)", () => {
+  it("defaults mcpDisabled to [] and round-trips global and per-project overrides", () => {
+    const file = tmpFile();
+    const reg = Registry.load(file);
+    expect(reg.getSetting("mcpDisabled")).toEqual([]);
+
+    const proj = reg.addProject("/tmp/proj-mcp");
+    expect(proj.mcpOverrides).toBeNull();
+
+    expect(reg.setGlobalMcpServerEnabled("zeta", false)).toBe(true);
+    expect(reg.setGlobalMcpServerEnabled("alpha", false)).toBe(true);
+    expect(reg.setGlobalMcpServerEnabled("alpha", false)).toBe(false);
+    expect(reg.setGlobalMcpServerEnabled("", false)).toBe(false);
+    expect(reg.getSetting("mcpDisabled")).toEqual(["alpha", "zeta"]);
+
+    expect(reg.setGlobalMcpServerEnabled("alpha", true)).toBe(true);
+    expect(reg.setGlobalMcpServerEnabled("alpha", true)).toBe(false);
+    expect(reg.getSetting("mcpDisabled")).toEqual(["zeta"]);
+
+    expect(reg.setProjectMcpServerOverride("/tmp/proj-mcp", "zeta", "enabled")).toBe(true);
+    expect(reg.setProjectMcpServerOverride("/tmp/proj-mcp", "zeta", "enabled")).toBe(false);
+    expect(reg.setProjectMcpServerOverride("/tmp/proj-mcp", "beta", "disabled")).toBe(true);
+    expect(reg.setProjectMcpServerOverride("/tmp/missing", "beta", "disabled")).toBe(false);
+    expect(reg.setProjectMcpServerOverride("/tmp/proj-mcp", "bad\0", "disabled")).toBe(false);
+
+    const reloaded = Registry.load(file);
+    expect(reloaded.getSetting("mcpDisabled")).toEqual(["zeta"]);
+    expect(reloaded.getProjects().find((p) => p.path === "/tmp/proj-mcp")?.mcpOverrides).toEqual({
+      beta: false,
+      zeta: true,
+    });
+
+    // Clearing all overrides normalizes back to null.
+    expect(reloaded.setProjectMcpServerOverride("/tmp/proj-mcp", "zeta", "default")).toBe(true);
+    expect(reloaded.setProjectMcpServerOverride("/tmp/proj-mcp", "beta", "default")).toBe(true);
+    expect(reloaded.setProjectMcpServerOverride("/tmp/proj-mcp", "beta", "default")).toBe(false);
+    expect(reloaded.getProjects().find((p) => p.path === "/tmp/proj-mcp")?.mcpOverrides).toBeNull();
+  });
+});

@@ -1471,3 +1471,6 @@ export const swarmDefaultSpendCapUsdCodec: ArgCodec<number> = codec(
   "a finite USD amount > 0 and <= 1000",
   (value): value is number => typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 1000,
 );
+
+/** Per-project MCP server preference override (`default` | `enabled` | `disabled`). */
+export const projectMcpPreferenceCodec = oneOf("default", "enabled", "disabled");

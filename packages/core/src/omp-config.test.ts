@@ -7,6 +7,7 @@ import {
   getOmpAgentDir,
   parseModelRole,
   readLayeredConfigLists,
+  readEffectiveTopLevelConfigList,
   readOmpAdvisorDefaults,
   readOmpModelRole,
 } from "./omp-config";
@@ -297,5 +298,74 @@ describe("readLayeredConfigLists flow-list quoting", () => {
     const env = agentDir("skills:\n  ignoredSkills: ['x, y', z]\n");
     const read = readLayeredConfigLists(tmpDir(), "skills", "ignoredSkills", env);
     expect(read.layers).toEqual([{ value: ["x, y", "z"] }]);
+  });
+});
+
+describe("readEffectiveTopLevelConfigList", () => {
+  it("returns undefined when neither global nor project config exists", () => {
+    const root = tmpDir();
+    const agent = path.join(root, "agent");
+    const project = path.join(root, "project");
+    fs.mkdirSync(agent, { recursive: true });
+    fs.mkdirSync(project, { recursive: true });
+    expect(
+      readEffectiveTopLevelConfigList(project, "disabledExtensions", { PI_CODING_AGENT_DIR: agent }),
+    ).toEqual({ ok: true, value: undefined });
+  });
+
+  it("prefers config.yml over config.yaml and lets project layer replace global layer", () => {
+    const root = tmpDir();
+    const agent = path.join(root, "agent");
+    const project = path.join(root, "project");
+    fs.mkdirSync(agent, { recursive: true });
+    fs.mkdirSync(path.join(project, ".omp"), { recursive: true });
+    fs.writeFileSync(path.join(agent, "config.yaml"), "disabledExtensions:\n  - mcp:from-yaml\n");
+    fs.writeFileSync(path.join(agent, "config.yml"), "disabledExtensions:\n  - mcp:from-yml\n");
+    expect(
+      readEffectiveTopLevelConfigList(project, "disabledExtensions", { PI_CODING_AGENT_DIR: agent }),
+    ).toEqual({ ok: true, value: ["mcp:from-yml"] });
+
+    fs.writeFileSync(
+      path.join(project, ".omp", "config.yaml"),
+      "disabledExtensions:\n  - mcp:project-yaml\n",
+    );
+    expect(
+      readEffectiveTopLevelConfigList(project, "disabledExtensions", { PI_CODING_AGENT_DIR: agent }),
+    ).toEqual({ ok: true, value: ["mcp:project-yaml"] });
+  });
+
+  it("treats empty or comment-only YAML as empty mapping without error", () => {
+    const root = tmpDir();
+    const agent = path.join(root, "agent");
+    fs.mkdirSync(agent, { recursive: true });
+    fs.writeFileSync(path.join(agent, "config.yml"), "# just a comment\n");
+    expect(
+      readEffectiveTopLevelConfigList(null, "disabledExtensions", { PI_CODING_AGENT_DIR: agent }),
+    ).toEqual({ ok: true, value: undefined });
+  });
+
+  it("returns ok:false on YAML parse error, non-mapping root, or non-string-array value", () => {
+    const root = tmpDir();
+    const agent = path.join(root, "agent");
+    fs.mkdirSync(agent, { recursive: true });
+    const cfgPath = path.join(agent, "config.yml");
+
+    fs.writeFileSync(cfgPath, "disabledExtensions: [unclosed\n");
+    const parseErr = readEffectiveTopLevelConfigList(null, "disabledExtensions", {
+      PI_CODING_AGENT_DIR: agent,
+    });
+    expect(parseErr.ok).toBe(false);
+
+    fs.writeFileSync(cfgPath, "- just-a-list\n");
+    const nonMap = readEffectiveTopLevelConfigList(null, "disabledExtensions", {
+      PI_CODING_AGENT_DIR: agent,
+    });
+    expect(nonMap.ok).toBe(false);
+
+    fs.writeFileSync(cfgPath, "disabledExtensions:\n  - mcp:ok\n  - 42\n");
+    const badItem = readEffectiveTopLevelConfigList(null, "disabledExtensions", {
+      PI_CODING_AGENT_DIR: agent,
+    });
+    expect(badItem.ok).toBe(false);
   });
 });

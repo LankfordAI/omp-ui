@@ -924,3 +924,50 @@ describe("setMcpServerEnabled (project scope)", () => {
     ).rejects.toThrow('Server "ghost" is not defined in any config source.');
   });
 });
+
+describe("resolveMcpServers disabledExtensions (#1567)", () => {
+  it("marks servers listed in disabledExtensions as disabled with disabledBy: disabledExtensions", async () => {
+    const { env, agent, project } = fixture();
+    writeJson(path.join(agent, "mcp.json"), {
+      mcpServers: {
+        alpha: { command: "alpha-bin" },
+        beta: { command: "beta-bin", enabled: false },
+        gamma: { command: "gamma-bin" },
+      },
+      disabledServers: ["gamma"],
+    });
+    fs.writeFileSync(
+      path.join(agent, "config.yml"),
+      "disabledExtensions:\n  - mcp:alpha\n  - mcp:beta\n  - mcp:gamma\n",
+    );
+
+    const result = await resolveMcpServers(project, env);
+    expect(result.errors).toEqual([]);
+    expect(result.servers.find((s) => s.name === "alpha")).toMatchObject({
+      state: "disabled",
+      disabledBy: "disabledExtensions",
+    });
+    // Existing config / denylist reasons take precedence over disabledExtensions.
+    expect(result.servers.find((s) => s.name === "beta")).toMatchObject({
+      state: "disabled",
+      disabledBy: "config",
+    });
+    expect(result.servers.find((s) => s.name === "gamma")).toMatchObject({
+      state: "disabled",
+      disabledBy: "denylist",
+    });
+  });
+
+  it("surfaces malformed disabledExtensions as an error without failing resolution", async () => {
+    const { env, agent, project } = fixture();
+    writeJson(path.join(agent, "mcp.json"), {
+      mcpServers: { alpha: { command: "alpha-bin" } },
+    });
+    fs.writeFileSync(path.join(agent, "config.yml"), "disabledExtensions: 123\n");
+
+    const result = await resolveMcpServers(project, env);
+    expect(result.servers.find((s) => s.name === "alpha")).toMatchObject({ state: "enabled" });
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0].path).toBe(path.join(agent, "config.yml"));
+  });
+});
