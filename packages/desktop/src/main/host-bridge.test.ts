@@ -174,6 +174,110 @@ describe("HostBridge render_html (issue #994)", () => {
   });
 });
 
+describe("HostBridge render_ui and omp-ui://openui/spec (issue #1584)", () => {
+  const validUi = 'root = Card([header])\nheader = CardHeader("Status", "Healthy")';
+  const directRefusal =
+    "render_ui refused: call omp-ui_render_ui directly as its own tool call; calls from eval or subagents get no transcript card.";
+
+  it("refuses unobserved or eval-wrapped omp-ui_render_ui calls", async () => {
+    const f = fixture();
+    f.bridge.route("t1", toolCallFrame("u1", "omp-ui_render_ui", { ui: validUi }), f.send);
+    await settled();
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0]).toMatchObject({ type: "host_tool_result", id: "u1", isError: true });
+    expect(resultText(f.sent[0])).toBe(directRefusal);
+  });
+
+  it.each(["message_start", "toolcall_start"] as const)(
+    "admits direct omp-ui_render_ui via %s and refuses second replay",
+    async (shape) => {
+      const f = fixture();
+      const observed: RpcFrame =
+        shape === "message_start"
+          ? assistantToolFrame("tc-u1", "omp-ui_render_ui", "message_start")
+          : {
+              type: "message_update",
+              assistantMessageEvent: {
+                type: "toolcall_start",
+                contentIndex: 0,
+                block: { type: "toolCall", id: "tc-u1", name: "omp-ui_render_ui" },
+              },
+            };
+      f.bridge.route("t1", observed, f.send);
+      f.bridge.route(
+        "t1",
+        toolCallFrame("u1", "omp-ui_render_ui", { title: "Health", ui: validUi }),
+        f.send,
+      );
+      await settled();
+      expect(f.sent).toHaveLength(1);
+      expect(f.sent[0]).toMatchObject({
+        type: "host_tool_result",
+        id: "u1",
+        result: { content: [{ type: "text" }] },
+      });
+      expect(f.sent[0]).not.toHaveProperty("isError");
+      expect(resultText(f.sent[0])).toContain("Health");
+
+      // Replaying the same toolCallId must be refused.
+      f.bridge.route("t1", assistantToolFrame("tc-u1", "omp-ui_render_ui", "message_end"), f.send);
+      f.bridge.route(
+        "t1",
+        { ...toolCallFrame("u2", "omp-ui_render_ui", { ui: validUi }), toolCallId: "tc-u1" },
+        f.send,
+      );
+      await settled();
+      expect(f.sent).toHaveLength(2);
+      expect(f.sent[1]).toMatchObject({ type: "host_tool_result", id: "u2", isError: true });
+      expect(resultText(f.sent[1])).toBe(directRefusal);
+    },
+  );
+
+  it("returns actionable errors for invalid args and invalid OpenUI Lang programs", async () => {
+    const f = fixture();
+    f.bridge.route("t1", assistantToolFrame("tc-u1", "omp-ui_render_ui"), f.send);
+    f.bridge.route(
+      "t1",
+      toolCallFrame("u1", "omp-ui_render_ui", { ui: "```openui\nroot = Card([])\n```" }),
+      f.send,
+    );
+    f.bridge.route("t1", assistantToolFrame("tc-u2", "omp-ui_render_ui"), f.send);
+    f.bridge.route(
+      "t1",
+      toolCallFrame("u2", "omp-ui_render_ui", { ui: 'root = Card([x])\nx = FakeComp("a")' }),
+      f.send,
+    );
+    await settled();
+    expect(f.sent).toHaveLength(2);
+    expect(f.sent[0]).toMatchObject({ type: "host_tool_result", id: "u1", isError: true });
+    expect(resultText(f.sent[0])).toContain("without markdown code fences");
+    expect(f.sent[1]).toMatchObject({ type: "host_tool_result", id: "u2", isError: true });
+    expect(resultText(f.sent[1])).toContain("FakeComp");
+    expect(resultText(f.sent[1])).toContain("omp-ui://openui/spec");
+  });
+
+  it("serves omp-ui://openui/spec as read-only text/markdown and rejects writes", async () => {
+    const f = fixture();
+    f.bridge.route("t1", uriRequestFrame("spec-r", "omp-ui://openui/spec", "read"), f.send);
+    f.bridge.route("t1", uriRequestFrame("spec-w", "omp-ui://openui/spec", "write"), f.send);
+    await settled();
+    expect(f.sent).toHaveLength(2);
+    expect(f.sent[0]).toMatchObject({
+      type: "host_uri_result",
+      id: "spec-r",
+      contentType: "text/markdown",
+    });
+    expect(f.sent[0]).not.toHaveProperty("isError");
+    expect(String((f.sent[0] as Record<string, unknown>).content)).toContain("Card");
+    expect(f.sent[1]).toMatchObject({
+      type: "host_uri_result",
+      id: "spec-w",
+      isError: true,
+      error: "the omp-ui:// scheme is read-only",
+    });
+  });
+});
+
 const artifactCleanups: (() => void)[] = [];
 afterEach(() => { for (const cleanup of artifactCleanups.splice(0)) cleanup(); });
 
@@ -824,7 +928,7 @@ describe("HostBridge omp-ui://plan", () => {
     f.bridge.route("t1", uriRequestFrame("u3", "omp-ui://plan", "write"), f.send);
     await settled();
     expect(f.sent[0]).toMatchObject({ isError: true, error: 'omp-ui registers no scheme "local://"' });
-    expect(f.sent[1]).toMatchObject({ isError: true, error: 'unknown omp-ui resource "settings"; available: plan, sessions' });
+    expect(f.sent[1]).toMatchObject({ isError: true, error: 'unknown omp-ui resource "settings"; available: plan, sessions, openui/spec' });
     expect(f.sent[2]).toMatchObject({ isError: true, error: "the omp-ui:// scheme is read-only" });
   });
 

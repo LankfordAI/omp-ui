@@ -9699,7 +9699,7 @@ describe("chat sessions (issue #894)", () => {
       const names = (Array.isArray(registration?.tools) ? registration.tools : []).map((tool: unknown) =>
         Core.isObject(tool) ? tool.name : null,
       );
-      expect(names).toEqual(["omp-ui_notify", "omp-ui_render_html", ...Core.FLEET_TOOLS]);
+      expect(names).toEqual(["omp-ui_notify", "omp-ui_render_html", "omp-ui_render_ui", ...Core.FLEET_TOOLS]);
     },
   );
 
@@ -10085,7 +10085,7 @@ describe("fleet dispatch on the owning side (issue #899, ADR-0061)", () => {
     const names = (Array.isArray(registration?.tools) ? registration.tools : []).map((tool: unknown) =>
       Core.isObject(tool) ? tool.name : null,
     );
-    const always = ["omp-ui_notify", "omp-ui_render_html"];
+    const always = ["omp-ui_notify", "omp-ui_render_html", "omp-ui_render_ui"];
     expect(names).toEqual(expected ? [...always, ...Core.FLEET_TOOLS] : always);
   });
 

@@ -26,6 +26,12 @@ import {
   HTML_ARTIFACT_TOOL_NAME,
   htmlArtifactResultText,
   parseHtmlArtifactArgs,
+  OPENUI_SPEC_RESOURCE_PATH,
+  OPENUI_TOOL_NAME,
+  openUiResultText,
+  openUiSpecDocument,
+  parseOpenUiArgs,
+  validateOpenUiProgram,
   HOST_URI_SCHEME,
   hostToolErrorResult,
   hostToolTextResult,
@@ -531,6 +537,7 @@ export class HostBridge {
         typeof raw.id !== "string" ||
         raw.id === "" ||
         (raw.name !== HTML_ARTIFACT_TOOL_NAME &&
+          raw.name !== OPENUI_TOOL_NAME &&
           raw.name !== ARTIFACT_CAPTURE_TOOL_NAME &&
           raw.name !== SECRET_EXEC_TOOL_NAME &&
           raw.name !== SECRET_HTTP_TOOL_NAME)
@@ -814,6 +821,31 @@ export class HostBridge {
         if (pending === undefined || this.pending.get(call.id) !== pending) return;
         this.answer(call.id, hostToolErrorResult(call.id, `render_html refused: ${error instanceof Error ? error.message : "unavailable"}`), send);
       }
+      return;
+    }
+    if (call.toolName === OPENUI_TOOL_NAME) {
+      if (!this.consumeDirectCall(tabId, call)) {
+        this.answer(
+          call.id,
+          hostToolErrorResult(
+            call.id,
+            "render_ui refused: call omp-ui_render_ui directly as its own tool call; calls from eval or subagents get no transcript card.",
+          ),
+          send,
+        );
+        return;
+      }
+      const parsed = parseOpenUiArgs(call.args);
+      if (!parsed.ok) {
+        this.answer(call.id, hostToolErrorResult(call.id, `render_ui refused: ${parsed.reason}`), send);
+        return;
+      }
+      const validated = validateOpenUiProgram(parsed.args.ui);
+      if (!validated.ok) {
+        this.answer(call.id, hostToolErrorResult(call.id, `render_ui refused: ${validated.reason}`), send);
+        return;
+      }
+      this.answer(call.id, hostToolTextResult(call.id, openUiResultText(parsed.args, validated.warnings.length)), send);
       return;
     }
     if (call.toolName === THEME_TOOL_NAME) {
@@ -1484,6 +1516,10 @@ export class HostBridge {
       await this.answerSessions(request.id, resourcePath, query, send);
       return;
     }
+    if (resourcePath === OPENUI_SPEC_RESOURCE_PATH) {
+      this.answer(request.id, hostUriReadResult(request.id, openUiSpecDocument(), "text/markdown"), send);
+      return;
+    }
     if (parseRoutineFocusUri(request.url) !== null) {
       this.answer(
         request.id,
@@ -1497,7 +1533,7 @@ export class HostBridge {
         request.id,
         hostUriErrorResult(
           request.id,
-          `unknown ${HOST_URI_SCHEME} resource "${parsed.resource}"; available: plan, sessions`,
+          `unknown ${HOST_URI_SCHEME} resource "${parsed.resource}"; available: plan, sessions, openui/spec`,
         ),
         send,
       );
