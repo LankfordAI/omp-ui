@@ -1,4 +1,5 @@
 import type { KeybindingOverrides } from "@omp-ui/core/keybindings";
+import type { ProjectMcpPreference } from "@omp-ui/core/mcp-preferences";
 import type { ThemeMode } from "@omp-ui/core/theme";
 import type { TranscriptPlanSelection } from "@omp-ui/core/plan";
 import type { TranscriptPlanCandidate } from "../lib/transcript-plan-source";
@@ -882,6 +883,8 @@ export interface SettingsSlice {
   setIssueAgentAccess(on: boolean): Promise<void>;
   /** Gives interactive native sessions started or resumed afterwards omp-ui_secret_exec / omp-ui_secret_http (ADR-0105); default off. */
   setSecretAgentAccess(on: boolean): Promise<void>;
+  /** Enables or disables an MCP server globally in omp-ui preferences (issue #1567). */
+  setGlobalMcpServerEnabled(name: string, enabled: boolean): Promise<void>;
   setTelemetryModelsEnabled(on: boolean): Promise<void>;
   setTelemetryThemesEnabled(on: boolean): Promise<void>;
   setDefaultAdvisor(on: boolean): Promise<void>;
@@ -1560,6 +1563,12 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   setProjectWorkspacePolicy(
     projectPath: string,
     policy: WorkspacePolicy | null,
+    instanceId?: string | null,
+  ): Promise<void>;
+  setProjectMcpServerOverride(
+    projectPath: string,
+    name: string,
+    pref: ProjectMcpPreference,
     instanceId?: string | null,
   ): Promise<void>;
   setProjectLastFinishOutcome(

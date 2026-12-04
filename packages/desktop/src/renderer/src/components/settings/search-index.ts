@@ -622,6 +622,21 @@ const STATIC_SETTINGS: readonly StaticSettingDef[] = [
 
   // ---- Global: Tools & Safety ----
   {
+    id: "global-mcp",
+    domain: "safety",
+    subTab: "mcp",
+    scope: "global",
+    source: "omp-ui",
+    title: "MCP servers",
+    hint: "Enable or disable discovered MCP servers globally in omp-ui preferences.",
+    keywords: ["mcp", "servers", "tools", "disable", "enable", "global"],
+    isModified: ({ state }) => (state?.mcpDisabled?.length ?? 0) > 0,
+    currentValue: ({ state }) => {
+      const count = state?.mcpDisabled?.length ?? 0;
+      return count > 0 ? `${count} disabled` : "All enabled";
+    },
+  },
+  {
     id: "device-agent-access",
     domain: "safety",
     subTab: "host-access",
@@ -928,11 +943,16 @@ const STATIC_SETTINGS: readonly StaticSettingDef[] = [
     domain: "safety",
     subTab: "mcp",
     scope: "project",
-    source: "omp",
+    source: "omp-ui",
     title: "Project MCP servers",
-    hint: "MCP servers configured for this project's scope.",
-    keywords: ["mcp", "servers", "tools", "project"],
-    isModified: () => false,
+    hint: "Override global MCP server preferences for this project without editing repo files.",
+    keywords: ["mcp", "servers", "tools", "project", "override"],
+    isModified: ({ project }) =>
+      project?.mcpOverrides != null && Object.keys(project.mcpOverrides).length > 0,
+    currentValue: ({ project }) => {
+      const count = project?.mcpOverrides != null ? Object.keys(project.mcpOverrides).length : 0;
+      return count === 0 ? "Default" : count === 1 ? "1 override" : `${count} overrides`;
+    },
   },
   {
     id: "project-skills",
@@ -1135,6 +1155,7 @@ export function countProjectOverrides(
   if (project.defaultAdvisorModel != null) count += 1;
   if (project.knowledgeHome != null) count += 1;
   if (project.swarmModels != null && Object.keys(project.swarmModels).length > 0) count += 1;
+  if (project.mcpOverrides != null && Object.keys(project.mcpOverrides).length > 0) count += 1;
   if (!isRemote && snapshot !== null) {
     const projectOmpKeys = [
       OMP_SUBAGENT_MODELS_KEY,

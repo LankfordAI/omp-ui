@@ -1666,4 +1666,31 @@ describe("CapabilitiesViewer — scope catalogs, unpinned (issue #383)", () => {
     expect(document.body.textContent).toContain("Could not read the configuration at this scope");
     expect(document.body.textContent).toContain("omp binary not found");
   });
+
+  it("renders a read-only Disabled in Settings chip when a source-enabled server is locally disabled", async () => {
+    backendMock.getMcpServers.mockResolvedValue({
+      servers: [
+        {
+          name: "github",
+          transport: "stdio",
+          endpoint: "npx -y @example/github",
+          source: "native",
+          scope: "user",
+          sourcePath: "/home/user/.omp/mcp.json",
+          state: "enabled",
+          effective: true,
+          writable: true,
+        },
+      ],
+      errors: [],
+    });
+    useStore.setState({
+      capabilitiesViewer: { scopeCwd: null, section: "mcp", instanceId: null },
+      state: backendState({ mcpDisabled: ["github"] }),
+      rpc: {},
+    });
+    await renderManager();
+
+    expect(document.body.textContent).toContain("Disabled in Settings");
+  });
 });

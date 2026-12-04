@@ -101,6 +101,15 @@ function renderContextFooter(
 ): ReactNode {
   if (target.scope === "project") {
     if (project === null) return null;
+    if (target.domain === "safety" && target.subTab === "mcp") {
+      return (
+        <p>
+          Project MCP overrides are stored in omp-ui (never editing{" "}
+          <span className="font-mono">.omp/mcp.json</span> or repository files) and apply to new
+          sessions in this project.
+        </p>
+      );
+    }
     if (target.domain === "safety" && (target.subTab === "skills" || target.subTab === "tools" || target.subTab === "approval")) {
       return (
         <p>
@@ -138,6 +147,13 @@ function renderContextFooter(
       }
       return <OmpFooter {...footerCtx} />;
     case "safety":
+      if (target.subTab === "mcp") {
+        return (
+          <p>
+            Global MCP preferences are saved locally in omp-ui and apply to new sessions.
+          </p>
+        );
+      }
       if (target.subTab === "host-access") return <GeneralFooter />;
       return <OmpFooter {...footerCtx} />;
     case "memory":

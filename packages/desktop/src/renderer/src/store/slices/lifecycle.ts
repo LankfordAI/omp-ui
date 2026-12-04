@@ -25,6 +25,7 @@ import type {
   ProjectWorktreeSetup,
   SwarmRoleModels,
 } from "@omp-ui/core/types";
+import type { ProjectMcpPreference } from "@omp-ui/core/mcp-preferences";
 import { LOCAL_MACHINE_KEY } from "@omp-ui/core/fleet";
 import { GUIDED_ROUTINE_COMMAND } from "@omp-ui/core/routine";
 import { backend, backendFor } from "../../backend";
@@ -113,6 +114,7 @@ export type LifecycleSlice = Pick<
   | "setProjectDefaultAdvisorModel"
   | "setProjectBrowserClock"
   | "setProjectWorkspacePolicy"
+  | "setProjectMcpServerOverride"
   | "setProjectLastFinishOutcome"
   | "setProjectWorktreeSetup"
   | "setProjectSwarmModels"
@@ -1007,6 +1009,15 @@ export function createLifecycleSlice(
     instanceId: string | null = null,
   ): Promise<void> => {
     await backendFor(instanceId).setProjectWorkspacePolicy(projectPath, policy);
+  };
+
+  const setProjectMcpServerOverride = async (
+    projectPath: string,
+    name: string,
+    pref: ProjectMcpPreference,
+    instanceId: string | null = null,
+  ): Promise<void> => {
+    await backendFor(instanceId).setProjectMcpServerOverride(projectPath, name, pref);
   };
 
   const setProjectLastFinishOutcome = async (
@@ -2459,6 +2470,7 @@ export function createLifecycleSlice(
     setProjectDefaultAdvisorModel,
     setProjectBrowserClock,
     setProjectWorkspacePolicy,
+    setProjectMcpServerOverride,
     setProjectLastFinishOutcome,
     setProjectWorktreeSetup,
     setProjectSwarmModels,
