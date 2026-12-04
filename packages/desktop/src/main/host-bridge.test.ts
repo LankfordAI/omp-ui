@@ -247,13 +247,21 @@ describe("HostBridge render_ui and omp-ui://openui/spec (issue #1584)", () => {
       toolCallFrame("u2", "omp-ui_render_ui", { ui: 'root = Card([x])\nx = FakeComp("a")' }),
       f.send,
     );
+    f.bridge.route("t1", assistantToolFrame("tc-u3", "omp-ui_render_ui"), f.send);
+    f.bridge.route(
+      "t1",
+      toolCallFrame("u3", "omp-ui_render_ui", { ui: `root = Card(${"[".repeat(5000)}${"]".repeat(5000)})` }),
+      f.send,
+    );
     await settled();
-    expect(f.sent).toHaveLength(2);
+    expect(f.sent).toHaveLength(3);
     expect(f.sent[0]).toMatchObject({ type: "host_tool_result", id: "u1", isError: true });
     expect(resultText(f.sent[0])).toContain("without markdown code fences");
     expect(f.sent[1]).toMatchObject({ type: "host_tool_result", id: "u2", isError: true });
     expect(resultText(f.sent[1])).toContain("FakeComp");
     expect(resultText(f.sent[1])).toContain("omp-ui://openui/spec");
+    expect(f.sent[2]).toMatchObject({ type: "host_tool_result", id: "u3", isError: true });
+    expect(resultText(f.sent[2])).toContain("render_ui refused:");
   });
 
   it("serves omp-ui://openui/spec as read-only text/markdown and rejects writes", async () => {

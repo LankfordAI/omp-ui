@@ -6,6 +6,7 @@ import {
   createParser,
   type LibraryJSONSchema,
   type OpenUIError,
+  type ParseResult,
   type Parser,
   type ValidationError,
 } from "@openuidev/lang-core";
@@ -76,7 +77,22 @@ export function validateOpenUiProgramWithParser(
   ui: string,
   parser: Parser,
 ): OpenUiValidationResult {
-  const parsed = parser.parse(ui);
+  let parsed: ParseResult;
+  try {
+    parsed = parser.parse(ui);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    const synthetic: OpenUIError = {
+      source: "parser",
+      code: "parse-exception",
+      message: detail || "Parser threw on input",
+    };
+    return {
+      ok: false,
+      errors: [synthetic],
+      reason: `Invalid OpenUI Lang program: ${formatOpenUiError(synthetic)}. ${SPEC_GUIDANCE}`,
+    };
+  }
 
   if (parsed.queryStatements.length > 0 || parsed.mutationStatements.length > 0) {
     const reason =

@@ -835,17 +835,25 @@ export class HostBridge {
         );
         return;
       }
-      const parsed = parseOpenUiArgs(call.args);
-      if (!parsed.ok) {
-        this.answer(call.id, hostToolErrorResult(call.id, `render_ui refused: ${parsed.reason}`), send);
-        return;
+      try {
+        const parsed = parseOpenUiArgs(call.args);
+        if (!parsed.ok) {
+          this.answer(call.id, hostToolErrorResult(call.id, `render_ui refused: ${parsed.reason}`), send);
+          return;
+        }
+        const validated = validateOpenUiProgram(parsed.args.ui);
+        if (!validated.ok) {
+          this.answer(call.id, hostToolErrorResult(call.id, `render_ui refused: ${validated.reason}`), send);
+          return;
+        }
+        this.answer(call.id, hostToolTextResult(call.id, openUiResultText(parsed.args, validated.warnings.length)), send);
+      } catch (error) {
+        this.answer(
+          call.id,
+          hostToolErrorResult(call.id, `render_ui refused: ${error instanceof Error ? error.message : "validation failed"}`),
+          send,
+        );
       }
-      const validated = validateOpenUiProgram(parsed.args.ui);
-      if (!validated.ok) {
-        this.answer(call.id, hostToolErrorResult(call.id, `render_ui refused: ${validated.reason}`), send);
-        return;
-      }
-      this.answer(call.id, hostToolTextResult(call.id, openUiResultText(parsed.args, validated.warnings.length)), send);
       return;
     }
     if (call.toolName === THEME_TOOL_NAME) {

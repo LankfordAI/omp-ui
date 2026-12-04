@@ -223,6 +223,16 @@ describe("validateOpenUiProgram", () => {
       expect(noRoot.reason).toContain(OPENUI_SPEC_URI);
     }
   });
+
+  it("converts parser exceptions (e.g. deeply nested RangeError) into structured validation failures", () => {
+    const deep = `root = Card(${"[".repeat(5000)}${"]".repeat(5000)})`;
+    const result = validateOpenUiProgram(deep);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.length).toBeGreaterThan(0);
+      expect(result.reason).toContain(OPENUI_SPEC_URI);
+    }
+  });
 });
 
 describe("openUiSpecDocument", () => {
