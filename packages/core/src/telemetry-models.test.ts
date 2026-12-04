@@ -13,6 +13,13 @@ describe("telemetryModelDimensions", () => {
     ["openai-codex", "gpt-5.1-codex"],
     ["xai-oauth", "grok-4"],
     ["amazon-bedrock", "amazon.nova-pro-v1:0"],
+    ["minimax", "MiniMax-M4"],
+    ["minimax-cn", "MiniMax-M4"],
+    // minimax-code / minimax-code-cn are omp v19.4.3 provider ids known only
+    // through PROVIDER_KEY_SPECS; models.dev names them differently.
+    ["minimax-code", "MiniMax-M4"],
+    ["minimax-code-cn", "MiniMax-M4"],
+    ["openrouter", "minimax/minimax-m4"],
   ])("preserves exact bundled public identifiers for %s/%s", (provider, model) => {
     expect(telemetryModelDimensions(provider, model)).toEqual({ provider, model });
   });

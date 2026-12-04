@@ -11,6 +11,7 @@ import {
   PROVIDER_ENV_NAMES,
   PROVIDER_KEY_SPECS,
   providerSpecById,
+  withoutProviderKeys,
   type LoginProvider,
 } from "./provider-catalog";
 
@@ -32,6 +33,23 @@ describe("PROVIDER_KEY_SPECS", () => {
       expect(providerSpecById(spec.id)).toBe(spec);
     }
     expect(providerSpecById("sambanova")).toBeUndefined();
+  });
+
+  it("catalogues the omp v19.4.3 MiniMax CN/Code providers for env hygiene", () => {
+    // Upstream docs/providers.md at v19.4.3 registers these as separate
+    // providers; without rows here their keys survive withoutProviderKeys and
+    // their sessions bucket as custom/other in telemetry.
+    expect(providerSpecById("minimax-cn")?.env).toBe("MINIMAX_CN_API_KEY");
+    expect(providerSpecById("minimax-code")?.env).toBe("MINIMAX_CODE_API_KEY");
+    expect(providerSpecById("minimax-code-cn")?.env).toBe("MINIMAX_CODE_CN_API_KEY");
+    const stripped = withoutProviderKeys({
+      MINIMAX_API_KEY: "a",
+      MINIMAX_CN_API_KEY: "b",
+      MINIMAX_CODE_API_KEY: "c",
+      MINIMAX_CODE_CN_API_KEY: "d",
+      KEEP_ME: "e",
+    });
+    expect(stripped).toEqual({ KEEP_ME: "e" });
   });
 });
 
