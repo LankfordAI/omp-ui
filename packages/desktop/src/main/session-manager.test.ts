@@ -103,15 +103,20 @@ const rpcInstances: {
 }[] = [];
 /**
  * The arm/prompt messages among a spawn's initial commands: host registration commands (#688) carry no message, and tests that assert the arm order filter them out.
- * The project scope arm every native session carries (#1227) is dropped too; its own describe pins it.
+ * The project scope arm (#1227) and OpenUI guidance arm (#1597) every interactive native session carries are dropped too; their own describes pin them.
  */
 function armMessages(initialCommands: unknown): unknown[] {
   const commands = initialCommands as Array<{ message?: unknown }> | undefined;
   const scope = `/${Core.PROJECT_SCOPE_COMMAND} `;
+  const openUi = `/${Core.OPENUI_GUIDANCE_COMMAND} `;
   return commands !== undefined
     ? commands
         .map((command) => command.message)
-        .filter((message) => message !== undefined && !(typeof message === "string" && message.startsWith(scope)))
+        .filter(
+          (message) =>
+            message !== undefined &&
+            !(typeof message === "string" && (message.startsWith(scope) || message.startsWith(openUi))),
+        )
     : [];
 }
 const watcherDisposes: Mock[] = [];
@@ -11410,6 +11415,107 @@ describe("project scope guidance arm (#1226, #1227)", () => {
     const arms = scopeArms(commands);
     expect(arms).toHaveLength(1);
     expect(scopeText(arms[0]!).includes("omp-ui_fleet_dispatch")).toBe(atReady);
+  });
+});
+
+describe("OpenUI guidance arm (#1597)", () => {
+  type Command = Record<string, unknown>;
+  const lastCommands = (): Command[] =>
+    (RpcClientMock.mock.calls.at(-1)?.[0]?.initialCommands ?? []) as Command[];
+  const openUiArms = (commands: Command[]): Command[] =>
+    commands.filter((c) => typeof c.id === "string" && c.id.startsWith("omp-ui-initial-openui-guidance-"));
+  const openUiText = (arm: Command): string => {
+    const message = String(arm.message);
+    const prefix = `/${Core.OPENUI_GUIDANCE_COMMAND} set `;
+    expect(message.startsWith(prefix)).toBe(true);
+    const parsed: unknown = JSON.parse(message.slice(prefix.length));
+    if (!Core.isObject(parsed) || typeof parsed.text !== "string") {
+      throw new Error(`unexpected OpenUI guidance payload: ${message}`);
+    }
+    return parsed.text;
+  };
+  const dispatchedBy = (kind: "user" | "agent" | "mcp" | "webhook" | "routine"): Partial<Core.OwnedSessionRecord> => ({
+    fleet: {
+      dispatchId: "d-1597",
+      batchId: null,
+      dispatchedAt: "2026-12-04T00:00:00.000Z",
+      requestedBy: { instanceId: "inst-a", label: "host-a", kind, sourceTabId: kind === "agent" ? "parent-tab" : null },
+    },
+  });
+
+  it("arms project posture once on a human project session, ahead of set_event_filter and set_host_tools", async () => {
+    const { manager } = setup({ mode: "rpc-ui" });
+    await resume(manager);
+    const commands = lastCommands();
+    const arms = openUiArms(commands);
+    expect(arms).toHaveLength(1);
+    const text = openUiText(arms[0]!);
+    expect(text).toContain("Reach for omp-ui_render_ui proactively");
+    expect(text).toContain("omp-ui://openui/spec");
+    const at = commands.indexOf(arms[0]!);
+    expect(at).toBeLessThan(commands.findIndex((c) => c.type === "set_event_filter"));
+    expect(at).toBeLessThan(commands.findIndex((c) => c.type === "set_host_tools"));
+  });
+
+  it("arms chat posture on a Chat session", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    registry.addSession(
+      ownedSessionRecord({ tabId: "chat-openui", lineageDir: "omp-ui--chat--openui", projectCwd: Core.chatDirPath(path.join(base, "chats")), chat: true }),
+    );
+    await manager.spawn({ origin: "resume", resumeTabId: "chat-openui", cols: 80, rows: 24 });
+    const arms = openUiArms(lastCommands());
+    expect(arms).toHaveLength(1);
+    expect(openUiText(arms[0]!)).toContain("Prefer omp-ui_render_ui by default");
+  });
+
+  it("arms on a user-initiated fleet dispatch", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    registry.updateSession(TAB, dispatchedBy("user"));
+    await resume(manager);
+    const arms = openUiArms(lastCommands());
+    expect(arms).toHaveLength(1);
+    expect(openUiText(arms[0]!)).toContain("Reach for omp-ui_render_ui proactively");
+  });
+
+  it("arms on a swarm coordinator", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    registry.updateSession(TAB, {
+      swarm: { swarmId: "sw-1597", handle: "coord", role: "coordinator", group: null, coordinatorTabId: TAB },
+    });
+    await resume(manager);
+    expect(openUiArms(lastCommands())).toHaveLength(1);
+  });
+
+  it.each(["agent", "mcp", "webhook", "routine"] as const)("skips arming on %s-dispatched sessions", async (kind) => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    registry.updateSession(TAB, dispatchedBy(kind));
+    await resume(manager);
+    expect(openUiArms(lastCommands())).toHaveLength(0);
+  });
+
+  it("skips arming on routine sessions even without fleet metadata", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    registry.updateSession(TAB, {
+      routine: {
+        id: "r-1597-abcdefghijklmnop",
+        name: "Nightly",
+        approvalEntries: {},
+        deniedBuiltins: [],
+        warnCostUsd: 2,
+        maxCostUsd: 5,
+      },
+    });
+    await resume(manager);
+    expect(openUiArms(lastCommands())).toHaveLength(0);
+  });
+
+  it("skips arming on non-coordinator swarm workers", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    registry.updateSession(TAB, {
+      swarm: { swarmId: "sw-1597", handle: "worker-1", role: "worker", group: null, coordinatorTabId: "coord-1" },
+    });
+    await resume(manager);
+    expect(openUiArms(lastCommands())).toHaveLength(0);
   });
 });
 

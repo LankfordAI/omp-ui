@@ -10,6 +10,9 @@ import {
   PROJECT_SCOPE_CUSTOM_TYPE,
   projectScopeArmMessage,
   writeProjectScopeExtension,
+  OPENUI_GUIDANCE_CUSTOM_TYPE,
+  openUiGuidanceArmMessage,
+  writeOpenUiGuidanceExtension,
   RpcClient,
   askContextArmMessage,
   carryoverContextArmMessage,
@@ -330,6 +333,49 @@ describe.skipIf(ompPath === null)("Project scope guidance content dedupe on the 
     const messages = await messagesAfterArm(scope);
     expect(pins(messages, PROJECT_SCOPE_CUSTOM_TYPE)).toEqual([expect.objectContaining({ content: "scope text A" })]);
     expectQuietArm(scope);
+  });
+});
+
+describe.skipIf(ompPath === null)("OpenUI guidance content dedupe on the real runtime (#1597)", () => {
+  const seeded = (sessionId: string, armText: string): SpawnOptions => ({
+    extension: writeOpenUiGuidanceExtension,
+    arm: openUiGuidanceArmMessage(armText),
+    seed: {
+      sessionId,
+      entries: [
+        userEntry("a1b2c3d4", null, "hello"),
+        pinEntry("e5f6a7b8", "a1b2c3d4", "openui guidance A", OPENUI_GUIDANCE_CUSTOM_TYPE),
+      ],
+    },
+  });
+
+  it("pins once as a hidden message on a fresh session", { timeout: 120_000 }, async () => {
+    const scope = track(
+      spawnScope({
+        extension: writeOpenUiGuidanceExtension,
+        arm: openUiGuidanceArmMessage("openui guidance fresh"),
+      }),
+    );
+    const messages = await messagesAfterArm(scope);
+    expect(pins(messages, OPENUI_GUIDANCE_CUSTOM_TYPE)).toEqual([
+      expect.objectContaining({ content: "openui guidance fresh", display: false }),
+    ]);
+    expectQuietArm(scope);
+  });
+
+  it("re-arming with the same text adds none and changed text appends one", { timeout: 120_000 }, async () => {
+    const same = track(spawnScope(seeded("019faa64-fdcd-7000-acfd-0123456789b1", "openui guidance A")));
+    expect(pins(await messagesAfterArm(same), OPENUI_GUIDANCE_CUSTOM_TYPE)).toEqual([
+      expect.objectContaining({ content: "openui guidance A" }),
+    ]);
+    expectQuietArm(same);
+
+    const changed = track(spawnScope(seeded("019faa64-fdcd-7000-acfd-0123456789b2", "openui guidance B")));
+    expect(pins(await messagesAfterArm(changed), OPENUI_GUIDANCE_CUSTOM_TYPE)).toEqual([
+      expect.objectContaining({ content: "openui guidance A" }),
+      expect.objectContaining({ content: "openui guidance B", display: false }),
+    ]);
+    expectQuietArm(changed);
   });
 });
 
