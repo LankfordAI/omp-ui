@@ -11,7 +11,7 @@ ARG HOST_LITE_VERSION=0.0.0
 WORKDIR /src
 
 # Copy workspace manifests first for deterministic dependency layer caching.
-COPY package.json package-lock.json ./
+COPY package.json package-lock.json .npmrc ./
 COPY packages/core/package.json packages/core/package.json
 COPY packages/server/package.json packages/server/package.json
 COPY packages/desktop/package.json packages/desktop/package.json

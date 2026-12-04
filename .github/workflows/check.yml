@@ -32,6 +32,9 @@ on:
 permissions:
   contents: read
 
+env:
+  OPENUI_TELEMETRY_DISABLED: "1"
+
 jobs:
   checks:
     runs-on: ${{ fromJSON(inputs.runner) }}
