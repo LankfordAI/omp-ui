@@ -12,11 +12,14 @@ import { CommitField, layerBadge } from "./rows";
  *
  * Every commit replaces the whole list: `omp config set` is replace-not-merge
  * for arrays, so each add/remove sends the full array — the same discipline
- * every other array and record writer on this page follows. Edits target the
- * Global layer like every other `omp config set` commit here; a project-layer
- * value stays visible through the effective value plus its badge. The generic
- * row would render these keys as a read-only JSON span (rows.tsx), which is
- * why they live in dedicated groups instead of OMP_SETTING_GROUPS.
+ * every other array and record writer on this page follows. The list is read
+ * from `entry.globalValue`, never the effective value (ADR-0031): a project
+ * layer may set these keys, and editing the effective list would bake its
+ * entries into the global file. A project-layer roster stays visible through
+ * the section's Project badge, but is not editable here — `omp config set` has
+ * no project verb. The generic row would render these keys as a read-only JSON
+ * span (rows.tsx), which is why they live in dedicated groups instead of
+ * OMP_SETTING_GROUPS.
  */
 export interface StringListRow {
   /** The snapshot entry; undefined when omp predates the key. */
@@ -77,10 +80,13 @@ function StringListRows({
   pendingKey: string | null;
   commit: (key: string, value: OmpSettingValue) => void;
 }) {
-  // entry.value is unvalidated JSON from omp; a non-array or non-string
-  // member degrades to an empty list rather than crashing the page.
-  const items = Array.isArray(entry.value)
-    ? entry.value.filter((v): v is string => typeof v === "string")
+  // The roster edited here is the GLOBAL layer's own value (ADR-0031):
+  // entry.globalValue is unvalidated JSON from omp, and a non-array or
+  // non-string member degrades to an empty list rather than crashing the page.
+  // The effective value is deliberately not used — its project-layer entries
+  // would be baked into the global file by the first add/remove.
+  const items = Array.isArray(entry.globalValue)
+    ? entry.globalValue.filter((v): v is string => typeof v === "string")
     : [];
   const pendingWrite = pendingKey === entry.key;
 

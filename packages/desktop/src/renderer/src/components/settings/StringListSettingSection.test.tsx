@@ -150,6 +150,41 @@ describe("StringListSettingSection (issue #1576)", () => {
     expect(commit).toHaveBeenCalledWith(MCP_ACP_SERVERS_KEY, ["filesystem", "puppeteer"]);
   });
 
+  it("edits the global layer's own roster, never baking project-layer entries in (ADR-0031)", async () => {
+    const commit = vi.fn();
+    // The effective read carries a project-only entry; the global layer has
+    // only context7. An add must merge with the GLOBAL list.
+    const entry: OmpSettingEntry = {
+      key: MCP_ALLOWED_SERVERS_KEY,
+      type: "array",
+      description: "",
+      value: ["project-server", "context7"],
+      globalValue: ["context7"],
+      options: null,
+      layer: "project",
+    };
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        <StringListSettingSection
+          title="MCP server rosters"
+          description="Roster rows."
+          rows={[{ entry, label: MCP_ALLOWED_SERVERS_KEY, placeholder: "example" }]}
+          pendingKey={null}
+          commit={commit}
+        />,
+      ),
+    );
+    // The listed roster is the global one; the project-only entry is absent.
+    expect(host.textContent).not.toContain("project-server");
+    const field = addField(MCP_ALLOWED_SERVERS_KEY);
+    await typeInto(field, "gh");
+    await pressEnter(field);
+    expect(commit).toHaveBeenCalledWith(MCP_ALLOWED_SERVERS_KEY, ["context7", "gh"]);
+  });
+
   it("degrades a malformed array value to an empty list", () => {
     const host = mount(rows([MCP_ALLOWED_SERVERS_KEY, "not-an-array" as unknown as OmpSettingValue]));
     expect(host.textContent).toContain(MCP_ALLOWED_SERVERS_KEY);
