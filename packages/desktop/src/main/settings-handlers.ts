@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   CH,
   importVsCodeThemeFiles,
+  isValidMcpServerName,
   normalizeKeybindingOverrides,
   parseFleetProjectRoots,
   parseSwarmRoleModels,
@@ -110,6 +111,7 @@ type SettingsHandlerChannels =
   | typeof CH.setFleetAgentDispatch
   | typeof CH.setFleetExecEnabled
   | typeof CH.setFleetExecCeiling
+  | typeof CH.setGlobalMcpServerEnabled
   | typeof CH.setFleetProjectRoots;
 
 interface SettingsHandlerDependencies {
@@ -129,6 +131,8 @@ interface SettingsHandlerDependencies {
   onSwarmEnabledChanged?: (enabled: boolean) => void;
   /** Default routine spend caps moved: republish `routines:state`. */
   onRoutineSpendDefaultsChanged?: () => void;
+  /** MCP global preference changed (issue #1567): clear routine tool catalog cache. */
+  onMcpPreferencesChanged?: () => void;
   /** Council graduation (amends #1055): seed the global roster from favorites. */
   seedCouncilRoster: () => Promise<void>;
   /** The one stored-theme save path (issue #1168); the host tool reuses the same object. */
@@ -299,5 +303,13 @@ export function registerSettingsHandlers(
     },
     // The parser is the sanitizer: non-absolute or control-char rows drop.
     [CH.setFleetProjectRoots]: (roots: string[]) => commit("fleetProjectRoots", parseFleetProjectRoots(roots)),
+    [CH.setGlobalMcpServerEnabled]: async (name: string, enabled: boolean) => {
+      if (!isValidMcpServerName(name)) {
+        throw new Error(`Invalid MCP server name: ${JSON.stringify(name)}`);
+      }
+      deps.registry.setGlobalMcpServerEnabled(name, enabled);
+      deps.onMcpPreferencesChanged?.();
+      await deps.broadcast();
+    },
   };
 }

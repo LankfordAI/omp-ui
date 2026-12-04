@@ -205,4 +205,43 @@ describe("RoutineCatalogService", () => {
     expect(inferMcpServerFromKey("mcp__gmail-work_send_message")).toBe("gmail-work");
     expect(inferMcpServerFromKey("mcp__jira_search")).toBe("jira");
   });
+
+  it("excludes preference-disabled MCP servers, passes expectedMcpDisabledKey to liveCapabilities, and forwards mcpPrefs to runProbe (issue #1567)", async () => {
+    let globalDisabled: string[] = ["gmail"];
+    const liveCapabilities = vi.fn((_cwd: string, _expectedKey?: string) => null);
+    const runProbe = vi.fn(async () =>
+      capSnapshot([
+        capTool({
+          name: "mcp__jira_search",
+          source: "mcp",
+          mcpServerName: "jira",
+          mcpToolName: "search",
+        }),
+      ]),
+    );
+
+    const svc = new RoutineCatalogService({
+      hasVaults: () => false,
+      liveCapabilities,
+      mcpPreferences: () => ({ globalDisabled, projectOverrides: null }),
+      resolveMcp: async () => mcpServers([{ name: "jira" }, { name: "gmail" }]),
+      runProbe,
+    });
+
+    const first = await svc.list("/proj");
+    expect(first.staleServers).toEqual([]);
+    expect(liveCapabilities).toHaveBeenCalledWith("/proj", JSON.stringify(["gmail"]));
+    expect(runProbe).toHaveBeenCalledWith(
+      "/proj",
+      expect.any(Number),
+      ["jira"],
+      { globalDisabled: ["gmail"], projectOverrides: null },
+    );
+
+    // Changing preferences changes the fingerprint and triggers a fresh probe even within TTL.
+    globalDisabled = [];
+    await svc.list("/proj");
+    expect(runProbe).toHaveBeenCalledTimes(2);
+    expect(liveCapabilities).toHaveBeenLastCalledWith("/proj", JSON.stringify([]));
+  });
 });

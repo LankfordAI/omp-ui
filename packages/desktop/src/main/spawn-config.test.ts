@@ -14,6 +14,7 @@ import {
 import * as Core from "@omp-ui/core";
 import {
   RPC_BRIDGE_IDS,
+  mcpSpawnPreferencesFor,
   writeCouncilForSpawn,
   readGoalContinuationModesCached,
   resetGoalContinuationModesCache,
@@ -906,5 +907,41 @@ describe("resolveSkillOverrides (issue #1431)", () => {
         env,
       ),
     ).toBeNull();
+  });
+});
+
+describe("MCP preferences overlay in writeSessionOverlays (issue #1567)", () => {
+  it("writes omp-ui-mcp-preferences.yml when global/project prefs disable a server, and omits for chat projectOverrides", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-mcp-spawn-"));
+    try {
+      const lineageDir = path.join(dir, "lineage");
+      fs.mkdirSync(lineageDir, { recursive: true });
+      const projectDir = path.join(dir, "proj");
+      fs.mkdirSync(projectDir, { recursive: true });
+      const fakeRegistry = {
+        getSetting: () => ["alpha"],
+        projects: [{ path: projectDir, mcpOverrides: { alpha: true, beta: false } }],
+      } as unknown as Parameters<typeof mcpSpawnPreferencesFor>[0];
+
+      const projPrefs = mcpSpawnPreferencesFor(fakeRegistry, projectDir, false);
+      expect(projPrefs).toEqual({ globalDisabled: ["alpha"], projectOverrides: { alpha: true, beta: false } });
+      const chatPrefs = mcpSpawnPreferencesFor(fakeRegistry, projectDir, true);
+      expect(chatPrefs).toEqual({ globalDisabled: ["alpha"], projectOverrides: null });
+
+      const overlays = writeSessionOverlays(
+        ownedSessionRecord({ projectCwd: projectDir }),
+        lineageDir,
+        undefined,
+        undefined,
+        projPrefs,
+      );
+      const mcpOverlay = overlays.find((p) => p.endsWith("omp-ui-mcp-preferences.yml"));
+      expect(mcpOverlay).toBeDefined();
+      const content = fs.readFileSync(mcpOverlay!, "utf8");
+      expect(content).toContain('"mcp:beta"');
+      expect(content).not.toContain('"mcp:alpha"');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

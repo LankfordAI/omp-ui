@@ -8,6 +8,7 @@ import {
   type Registry,
 } from "@omp-ui/core";
 import {
+  mcpSpawnPreferencesFor,
   writeCouncilForSpawn,
   writeRpcExtensions,
   writeRpcOverlays,
@@ -297,6 +298,7 @@ export class WarmRpcPool {
         plan.ompPath,
         this.deps.gate(),
         this.deps.subagentSpawnConfig(),
+        mcpSpawnPreferencesFor(this.deps.registry, plan.template.projectCwd, plan.template.chat),
       );
       if (council.overlayPath !== null) configOverlays.push(council.overlayPath);
       let resolveReady: () => void = () => {};

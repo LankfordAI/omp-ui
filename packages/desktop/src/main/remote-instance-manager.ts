@@ -7,6 +7,7 @@ import {
   FLEET_MEMBER_TERMINAL_EXIT,
   normalizeInstanceUrl,
   isObject,
+  parseGlobalMcpDisabled,
   parseSwarmRoleModels,
   REMOTE_PROXY_CHANNELS,
   REMOTE_TAB_EVENTS,
@@ -86,6 +87,8 @@ interface Entry {
   swarmEnabled: boolean;
   /** Per-role default model selectors for /swarm on the remote host. */
   swarmModels: SwarmRoleModels;
+  /** Globally disabled MCP server names on the remote host (issue #1567). */
+  mcpDisabled: string[];
   /** Compact swarm summaries owned by the remote host (ADR-0103). */
   swarms: BackendState["swarms"];
   tabIds: Set<string>;
@@ -137,6 +140,7 @@ export class RemoteInstanceManager {
         routinesEnabled: e.routinesEnabled,
         swarmEnabled: e.swarmEnabled,
         swarmModels: e.swarmModels,
+        mcpDisabled: e.mcpDisabled,
         swarms: e.swarms,
       });
     }
@@ -271,6 +275,7 @@ export class RemoteInstanceManager {
       entry.routinesEnabled = raced.state.routinesEnabled === true;
       entry.swarmEnabled = raced.state.swarmEnabled === true;
       entry.swarmModels = parseSwarmRoleModels(raced.state.swarmModels);
+      entry.mcpDisabled = parseGlobalMcpDisabled(raced.state.mcpDisabled);
       entry.swarms = Array.isArray(raced.state.swarms) ? raced.state.swarms : [];
       entry.attempt = 0;
       this.#set(entry, {});
@@ -355,6 +360,7 @@ export class RemoteInstanceManager {
       routinesEnabled: false,
       swarmEnabled: false,
       swarmModels: { ...EMPTY_SWARM_ROLE_MODELS },
+      mcpDisabled: [],
       swarms: [],
       tabIds: new Set(),
       attempt: 0,
@@ -507,6 +513,7 @@ export class RemoteInstanceManager {
     entry.routinesEnabled = state.routinesEnabled === true;
     entry.swarmEnabled = state.swarmEnabled === true;
     entry.swarmModels = parseSwarmRoleModels(state.swarmModels);
+    entry.mcpDisabled = parseGlobalMcpDisabled(state.mcpDisabled);
     entry.swarms = Array.isArray(state.swarms) ? state.swarms : [];
     entry.attempt = 0;
     this.#set(entry, { status: "joined", error: null, version: identity.version });
@@ -526,14 +533,16 @@ export class RemoteInstanceManager {
       const hasRoutinesEnabled = typeof partial?.routinesEnabled === "boolean";
       const hasSwarmEnabled = typeof partial?.swarmEnabled === "boolean";
       const hasSwarmModels = partial?.swarmModels !== undefined && isObject(partial.swarmModels);
+      const hasMcpDisabled = Array.isArray(partial?.mcpDisabled);
       const hasSwarms = Array.isArray(partial?.swarms);
       if (hasProjects) this.#adopt(entry, projects as ProjectGroup[]);
       if (hasFavorites) entry.modelFavorites = this.#favorites(favorites);
       if (hasRoutinesEnabled) entry.routinesEnabled = partial.routinesEnabled === true;
       if (hasSwarmEnabled) entry.swarmEnabled = partial.swarmEnabled === true;
       if (hasSwarmModels) entry.swarmModels = parseSwarmRoleModels(partial.swarmModels);
+      if (hasMcpDisabled) entry.mcpDisabled = parseGlobalMcpDisabled(partial.mcpDisabled);
       if (hasSwarms) entry.swarms = partial.swarms as BackendState["swarms"];
-      if (hasProjects || hasFavorites || hasRoutinesEnabled || hasSwarmEnabled || hasSwarmModels || hasSwarms) this.#set(entry, {});
+      if (hasProjects || hasFavorites || hasRoutinesEnabled || hasSwarmEnabled || hasSwarmModels || hasMcpDisabled || hasSwarms) this.#set(entry, {});
       return;
     }
     // #498: a host branch:changed is host-scoped (instanceId null). Re-stamp it

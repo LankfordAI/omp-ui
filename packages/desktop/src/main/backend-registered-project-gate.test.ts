@@ -240,4 +240,36 @@ describe("project-scoped channels are gated on registered projects", () => {
     );
     await expect(Promise.resolve().then(() => requests[CH.showPathInFolder](exportedHtml))).resolves.toBeUndefined();
   });
+
+  it("gates setProjectMcpServerOverride on registered projects and validates server names (issue #1567)", async () => {
+    const project = fs.mkdtempSync(path.join(base, "registered-mcp-"));
+    const unregistered = fs.mkdtempSync(path.join(base, "unregistered-mcp-"));
+    seedRegistry(registryFile, {
+      projects: [{
+        path: project, name: "project", addedAt: "2026-08-01T00:00:00.000Z",
+        lastModel: null, lastThinkingLevel: null, lastAdvisor: null, lastAdvisorModel: null,
+        defaultModel: null, defaultAdvisorModel: null, browserClock: false,
+        councilRoster: null, knowledgeHome: null, repositoryKey: null, icon: null,
+      }],
+    });
+    const be = new MainBackend(win as never, registryFile, { appVersion: "1.2.3" });
+    backends.push(be);
+    const requests = be.handlers().request;
+
+    await expect(
+      Promise.resolve().then(() => requests[CH.setProjectMcpServerOverride](unregistered, "github", "disabled")),
+    ).rejects.toThrow(/not registered/i);
+    await expect(
+      Promise.resolve().then(() => requests[CH.setProjectMcpServerOverride](project, "bad\nname", "disabled")),
+    ).rejects.toThrow(/Invalid MCP server name/);
+    await expect(
+      Promise.resolve().then(() => requests[CH.setGlobalMcpServerEnabled]("", false)),
+    ).rejects.toThrow(/Invalid MCP server name/);
+
+    await requests[CH.setGlobalMcpServerEnabled]("github", false);
+    await requests[CH.setProjectMcpServerOverride](project, "github", "enabled");
+    const state = await requests[CH.getState]();
+    expect(state.mcpDisabled).toEqual(["github"]);
+    expect(state.projects.find((p) => p.project.path === project)?.project.mcpOverrides).toEqual({ github: true });
+  });
 });
