@@ -29,6 +29,9 @@ import {
   formatModelRole,
   generateBranchNameWithOmp,
   getScopedCapabilities,
+  applyChatToolOverrides,
+  withChatToolOverride,
+  withoutChatToolOverride,
   getWatchdogRoster,
   hydrateSessionFile,
   isInChatsRoot,
@@ -107,6 +110,9 @@ import {
   type RpcFrame,
   type ScheduledPromptRequest,
   type ScopedCapabilityMutation,
+  type ChatToolClearRequest,
+  type ChatToolOverrideRequest,
+  type ChatToolRows,
   type ServiceTier,
   type SessionMode,
   type SessionSummary,
@@ -900,6 +906,35 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     [CH.setScopedCapability]: (req: ScopedCapabilityMutation) => {
       if (req.scopeCwd !== null) registeredSessionCwd(req.scopeCwd);
       return setScopedCapability(req, input.getOmpPath());
+    },
+    // Chat tool gates (issue #1579): same registry-backed shape as desktop.
+    [CH.getChatToolOverrides]: async (): Promise<ChatToolRows> => {
+      const result = await getScopedCapabilities(null, input.getOmpPath());
+      return {
+        result: applyChatToolOverrides(result, input.registry.getSetting("chatToolOverrides")),
+        overrides: { ...input.registry.getSetting("chatToolOverrides") },
+      };
+    },
+    [CH.setChatToolOverride]: async (req: ChatToolOverrideRequest): Promise<ChatToolRows> => {
+      const next = withChatToolOverride(
+        input.registry.getSetting("chatToolOverrides"),
+        req.tool,
+        req.enabled,
+      );
+      input.registry.setSetting("chatToolOverrides", next);
+      await broadcast();
+      const result = await getScopedCapabilities(null, input.getOmpPath());
+      return { result: applyChatToolOverrides(result, next), overrides: next };
+    },
+    [CH.clearChatToolOverride]: async (req: ChatToolClearRequest): Promise<ChatToolRows> => {
+      const next = withoutChatToolOverride(
+        input.registry.getSetting("chatToolOverrides"),
+        req.tool,
+      );
+      input.registry.setSetting("chatToolOverrides", next);
+      await broadcast();
+      const result = await getScopedCapabilities(null, input.getOmpPath());
+      return { result: applyChatToolOverrides(result, next), overrides: next };
     },
     [CH.getWatchdogRoster]: async (scopeCwd: string | null) => {
       if (scopeCwd !== null) registeredSessionCwd(scopeCwd);

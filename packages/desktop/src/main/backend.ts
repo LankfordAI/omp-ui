@@ -190,6 +190,12 @@ import {
   type ProjectIconRequest,
   type McpSetEnabledRequest,
   type ScopedCapabilityMutation,
+  applyChatToolOverrides,
+  withChatToolOverride,
+  withoutChatToolOverride,
+  type ChatToolClearRequest,
+  type ChatToolOverrideRequest,
+  type ChatToolRows,
   type CouncilWriteRequest,
   type WatchdogWriteRequest,
   type LiveState,
@@ -2226,6 +2232,38 @@ export class MainBackend {
           if (req.scopeCwd !== null) this.registeredSessionCwd(req.scopeCwd);
           return setScopedCapability(req, this.ompPath);
         },
+        // Chat tool gates (issue #1579): the global catalog folded with the
+        // registry's chat-only map; mutations never touch omp config — only
+        // the registry, and chats pick the map up through their spawn overlay.
+        [CH.getChatToolOverrides]: async (): Promise<ChatToolRows> => {
+          const result = await getScopedCapabilities(null, this.ompPath);
+          return {
+            result: applyChatToolOverrides(result, this.registry.getSetting("chatToolOverrides")),
+            overrides: { ...this.registry.getSetting("chatToolOverrides") },
+          };
+        },
+        [CH.setChatToolOverride]: async (req: ChatToolOverrideRequest): Promise<ChatToolRows> => {
+          // Validation throws before any registry write.
+          const next = withChatToolOverride(
+            this.registry.getSetting("chatToolOverrides"),
+            req.tool,
+            req.enabled,
+          );
+          this.registry.setSetting("chatToolOverrides", next);
+          await this.broadcast();
+          const result = await getScopedCapabilities(null, this.ompPath);
+          return { result: applyChatToolOverrides(result, next), overrides: next };
+        },
+        [CH.clearChatToolOverride]: async (req: ChatToolClearRequest): Promise<ChatToolRows> => {
+          const next = withoutChatToolOverride(
+            this.registry.getSetting("chatToolOverrides"),
+            req.tool,
+          );
+          this.registry.setSetting("chatToolOverrides", next);
+          await this.broadcast();
+          const result = await getScopedCapabilities(null, this.ompPath);
+          return { result: applyChatToolOverrides(result, next), overrides: next };
+        },
         [CH.getWatchdogRoster]: async (scopeCwd: string | null) => {
           if (scopeCwd !== null) this.registeredSessionCwd(scopeCwd);
           return getWatchdogRoster(
@@ -4033,6 +4071,7 @@ export class MainBackend {
       routinesEnabled: this.registry.getSetting("routinesEnabled"),
       swarmEnabled: this.registry.getSetting("swarmEnabled"),
       swarmModels: this.registry.getSetting("swarmModels"),
+      chatToolOverrides: this.registry.getSetting("chatToolOverrides"),
       mcpDisabled: this.registry.getSetting("mcpDisabled"),
       swarmDefaultSpendCapUsd: this.registry.getSetting("swarmDefaultSpendCapUsd"),
       routineWarnCostUsd: this.registry.getSetting("routineWarnCostUsd"),

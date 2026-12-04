@@ -364,6 +364,9 @@ const VALID_ARGS = {
   removeMcpClient: ["client-1"],
   clearMcpCalls: [],
   setScopedCapability: [{ scopeCwd: null, kind: "tool", tool: "bash", enabled: true }],
+  getChatToolOverrides: [],
+  setChatToolOverride: [{ tool: "bash", enabled: false }],
+  clearChatToolOverride: [{ tool: "checkpoint" }],
   getWatchdogRoster: [null],
   getCouncilRoster: [null],
   setCouncilRoster: [

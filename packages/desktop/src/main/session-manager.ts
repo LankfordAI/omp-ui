@@ -2012,6 +2012,7 @@ export class SessionManager {
         this.gate,
         this.subagentSpawnConfig(),
         mcpSpawnPreferencesFor(this.deps.registry, record.projectCwd, record.chat),
+        this.deps.registry.getSetting("chatToolOverrides"),
       ),
       // #1094: the overlay's hindsight.autoRetain pin loses to an exported
       // HINDSIGHT_AUTO_RETAIN=true (upstream's env handle outranks config
@@ -2376,6 +2377,7 @@ export class SessionManager {
       this.gate,
       this.subagentSpawnConfig(),
       mcpPrefs,
+      this.deps.registry.getSetting("chatToolOverrides"),
     );
     entry.launchedMcpDisabledKey = computeMcpDisabledKeyForSpawn(
       record.chat ? null : (record.worktree?.path ?? record.projectCwd),

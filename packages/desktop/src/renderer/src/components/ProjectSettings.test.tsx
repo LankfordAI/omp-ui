@@ -6,10 +6,12 @@ import type {
   McpServerEntry,
   McpServersResult,
   ProjectRecord,
+  ScopedCapabilitiesResult,
   SessionSummary,
 } from "@omp-ui/core/types";
 import { projectKey } from "../lib/project-key";
 import type { ModelInfo } from "../lib/rpc-types";
+import { CHAT_SCOPE_CWD } from "./settings/catalog";
 import { backendState, remoteInstance, rpcTabState } from "../test/fixtures";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -28,6 +30,9 @@ const backendMock = {
   setMcpServerEnabled: vi.fn(),
   getScopedCapabilities: vi.fn(),
   setScopedCapability: vi.fn(),
+  getChatToolOverrides: vi.fn(),
+  setChatToolOverride: vi.fn(),
+  clearChatToolOverride: vi.fn(),
   getAdvisorDefaults: vi.fn(async () => ({ enabled: false, model: "omp/advisor" })),
   setProjectDefaultModel: vi.fn(async () => {}),
   setProjectDefaultAdvisorModel: vi.fn(async () => {}),
@@ -170,7 +175,7 @@ const catalogModels: ModelInfo[] = [
 ];
 
 /** A catalog read with no rows: the sections still render, per #374's rule. */
-const emptyCatalog = () => ({
+const emptyCatalog = (): ScopedCapabilitiesResult => ({
   skills: {
     status: "available" as const,
     items: [],
@@ -185,6 +190,22 @@ const emptyCatalog = () => ({
   projectConfigPath: null,
   ompVersion: "18.1.10",
 });
+
+/** A catalog with tool rows: the Chat panel's rows and badges need them. */
+function catalogWithToolRows(
+  overrides: Record<string, boolean> = {},
+): ScopedCapabilitiesResult {
+  const base = emptyCatalog();
+  const rows = [
+    { tool: "bash", key: "bash.enabled", enabled: true, layer: "default" as const },
+    { tool: "web_search", key: "web_search.enabled", enabled: false, layer: "global" as const },
+  ].map((row) =>
+    Object.prototype.hasOwnProperty.call(overrides, row.tool)
+      ? { ...row, enabled: overrides[row.tool] ?? null }
+      : row,
+  );
+  return { ...base, tools: { status: "available", items: rows } };
+}
 
 /** Mirrors App.tsx's mounting: the dialog reads its project from the owning
  * registry — this host's, or a joined instance's (issue #416) — and passes the
@@ -302,6 +323,18 @@ beforeEach(() => {
   backendMock.setMcpServerEnabled.mockResolvedValue({ servers: [], errors: [] });
   backendMock.getScopedCapabilities.mockResolvedValue(emptyCatalog());
   backendMock.setScopedCapability.mockResolvedValue(emptyCatalog());
+  backendMock.getChatToolOverrides.mockResolvedValue({
+    result: catalogWithToolRows(),
+    overrides: {},
+  });
+  backendMock.setChatToolOverride.mockResolvedValue({
+    result: catalogWithToolRows(),
+    overrides: { bash: false },
+  });
+  backendMock.clearChatToolOverride.mockResolvedValue({
+    result: catalogWithToolRows(),
+    overrides: {},
+  });
   // A joined instance answers the same channels the local backend does.
   backendMock.remoteInstanceRequest.mockImplementation(
     async (_instanceId: string, channel: string) =>
@@ -919,6 +952,73 @@ describe("ProjectSettings", () => {
       coordinator: null,
       worker: "openai/gpt-5:high",
       verifier: null,
+    });
+  });
+
+  describe("Chat scope (issue #1579)", () => {
+    /** Open the dialog on the synthetic Chat target instead of a project. */
+    async function openChatScope(): Promise<void> {
+      await act(async () => {
+        useStore.getState().setSettingsProject(CHAT_SCOPE_CWD, null);
+      });
+      await act(async () => {});
+    }
+
+    it("lists a Chat option and shows only the Tools panel when picked", async () => {
+      await renderDialog();
+      const picker = document.body.querySelector<HTMLSelectElement>('select[aria-label="Project"]')!;
+      const chatOption = [...picker.options].find((o) => o.value === `local:${CHAT_SCOPE_CWD}`);
+      expect(chatOption).toBeDefined();
+      expect(chatOption!.textContent).toBe("Chat");
+      backendMock.getMcpServers.mockClear();
+      await choose(picker, `local:${CHAT_SCOPE_CWD}`);
+      await act(async () => {});
+
+      // Only the safety domain's tools panel survives: the Tools section mounts
+      // (its single sub-tab means no tab strip renders), and no MCP/skills
+      // panel or catalog read happens.
+      expect(document.querySelector('[data-setting-id="project-tools"]')).not.toBeNull();
+      expect(document.querySelector('[data-setting-id="project-mcp"]')).toBeNull();
+      expect(document.querySelector('[data-setting-id="project-skills"]')).toBeNull();
+      expect(backendMock.getMcpServers).not.toHaveBeenCalled();
+      // The chat panel reads through the chat channel, never the project catalog.
+      expect(backendMock.getChatToolOverrides).toHaveBeenCalled();
+      expect(backendMock.getScopedCapabilities).not.toHaveBeenCalled();
+    });
+
+    it("toggles through setChatToolOverride and resets through clearChatToolOverride", async () => {
+      await renderDialog();
+      await openChatScope();
+
+      const section = document.querySelector<HTMLElement>('[data-setting-id="project-tools"]')!;
+      // No override yet: bash follows the global (on), no Chat badge.
+      expect(section.textContent).not.toContain("Reset to global");
+      const bashSwitch = switchFor("Disable bash");
+      await act(async () => {
+        bashSwitch.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      });
+      await act(async () => {});
+      expect(backendMock.setChatToolOverride).toHaveBeenCalledWith({ tool: "bash", enabled: false });
+
+      // The refreshed answer carries the override: badge + reset appear.
+      expect(section.textContent).toContain("Reset to global");
+      const reset = [...section.querySelectorAll<HTMLButtonElement>("button")].find(
+        (b) => b.textContent?.trim() === "Reset to global",
+      )!;
+      await act(async () => {
+        reset.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      });
+      await act(async () => {});
+      expect(backendMock.clearChatToolOverride).toHaveBeenCalledWith({ tool: "bash" });
+    });
+
+    it("keeps the dialog open when only the chat sentinel resolves (no real projects)", async () => {
+      useStore.setState({
+        state: backendState({ defaultAdvisor: false, projects: [] }),
+      });
+      useStore.getState().openProjectSettings(CHAT_SCOPE_CWD, null);
+      await renderDialog();
+      expect(document.querySelector('[data-setting-id="project-tools"]')).not.toBeNull();
     });
   });
 });

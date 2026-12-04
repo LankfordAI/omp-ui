@@ -299,6 +299,7 @@ export class WarmRpcPool {
         this.deps.gate(),
         this.deps.subagentSpawnConfig(),
         mcpSpawnPreferencesFor(this.deps.registry, plan.template.projectCwd, plan.template.chat),
+        this.deps.registry.getSetting("chatToolOverrides"),
       );
       if (council.overlayPath !== null) configOverlays.push(council.overlayPath);
       let resolveReady: () => void = () => {};

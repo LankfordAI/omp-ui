@@ -143,6 +143,13 @@ export interface RegistrySettings {
   swarmEnabled: boolean;
   /** Global per-role default model selectors for /swarm (`coordinator`, `worker`, `verifier`). */
   swarmModels: SwarmRoleModels;
+  /**
+   * Per-tool enable overrides for Chat sessions (issue #1579); tool → boolean.
+   * An absent tool means the global setting applies. Chats have no project
+   * directory, so this map rides into every chat spawn/resume through the
+   * `omp-ui-chat.yml` overlay (see `writeChatOverlay`).
+   */
+  chatToolOverrides: Record<string, boolean>;
   /** Global default spend cap for new `/swarm` runs in USD (null = uncapped; > 0 and <= 1000). */
   swarmDefaultSpendCapUsd: number | null;
   /** Default per-run spend warning threshold in USD (0 = uncapped); default 2. */
@@ -478,6 +485,23 @@ export const SETTINGS: SettingDescriptors = {
     fallback: () => ({ ...EMPTY_SWARM_ROLE_MODELS }),
     parse: parseSwarmRoleModels,
   },
+  // Chat tool gates (issue #1579): keep only non-empty-string keys with real
+  // booleans; everything else in a hand-edited registry loads as the sanitized
+  // subset, never a throw.
+  chatToolOverrides: (() => {
+    const fallback = (): Record<string, boolean> => ({});
+    return {
+      fallback,
+      parse: (value: unknown): Record<string, boolean> => {
+        if (typeof value !== "object" || value === null || Array.isArray(value)) return fallback();
+        const out: Record<string, boolean> = {};
+        for (const [key, entry] of Object.entries(value)) {
+          if (key.length > 0 && typeof entry === "boolean") out[key] = entry;
+        }
+        return out;
+      },
+    };
+  })(),
   swarmDefaultSpendCapUsd: validatedSetting<number | null>(
     () => null,
     (value): value is number | null =>

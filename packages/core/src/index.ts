@@ -232,6 +232,15 @@ export {
 } from "./chat";
 export { chatOverlayPath, writeChatOverlay } from "./chat-overlay";
 export {
+  applyChatToolOverrides,
+  normalizeChatToolOverrides,
+  withChatToolOverride,
+  withoutChatToolOverride,
+  type ChatToolClearRequest,
+  type ChatToolOverrideRequest,
+  type ChatToolRows,
+} from "./chat-tools";
+export {
   PRIVATE_DISABLED_TOOLS,
   privateGuardArmMessage,
   privateGuardExtensionPath,

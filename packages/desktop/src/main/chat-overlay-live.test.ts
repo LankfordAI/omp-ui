@@ -57,6 +57,22 @@ export default function (pi) {
       ctx.ui.setStatus("chat-scoping-probe", scoping);
     },
   });
+  // Issue #1579: the chat overlay's tool-gate keys must reach the runtime's
+  // effective settings, not just its own file.
+  pi.registerCommand("chat-gate-probe", {
+    description: "publish the effective bash.enabled",
+    handler: async (_args, ctx) => {
+      let gate = "unreadable";
+      if (lookup !== null) {
+        try {
+          gate = String(lookup("bash.enabled")?.get?.(root?.settings ?? {}) ?? "unset");
+        } catch {
+          gate = "error";
+        }
+      }
+      ctx.ui.setStatus("chat-gate-probe", gate);
+    },
+  });
 }
 `;
 
@@ -88,7 +104,7 @@ interface Scope {
   exited: Promise<void>;
 }
 
-function spawnScope(chat: boolean): Scope {
+function spawnScope(chat: boolean, toolOverrides: Record<string, boolean> = {}): Scope {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-chatlive-"));
   const project = path.join(base, "proj");
   const lineage = path.join(base, "lin");
@@ -96,7 +112,7 @@ function spawnScope(chat: boolean): Scope {
   fs.mkdirSync(path.join(project, ".omp"), { recursive: true });
   fs.mkdirSync(lineage, { recursive: true });
   fs.writeFileSync(path.join(project, ".omp", "config.yml"), PROJECT_SCOPING);
-  const overlay = writeChatOverlay(lineage, chat);
+  const overlay = writeChatOverlay(lineage, chat, toolOverrides);
   const probeExt = path.join(lineage, "chat-scoping-probe.ts");
   fs.writeFileSync(probeExt, SCOPING_PROBE_EXT);
   const frames: Frame[] = [];
@@ -138,16 +154,16 @@ function spawnScope(chat: boolean): Scope {
   return { base, frames, client, exited };
 }
 
-async function probeScoping(scope: Scope): Promise<string> {
+async function probe(scope: Scope, key: string): Promise<string> {
   const from = scope.frames.length;
-  scope.client.send({ type: "prompt", message: "/chat-scoping-probe" } as never);
+  scope.client.send({ type: "prompt", message: `/${key}` } as never);
   return waitFor(
     () =>
       scope.frames
         .slice(from)
-        .find((f) => f.type === "extension_ui_request" && f.statusKey === "chat-scoping-probe")?.statusText,
+        .find((f) => f.type === "extension_ui_request" && f.statusKey === key)?.statusText,
     60_000,
-    "the chat-scoping-probe publish",
+    `the ${key} publish`,
   );
 }
 
@@ -172,10 +188,23 @@ function track(scope: Scope): Scope {
 
 describe.skipIf(ompPath === null)("chat memory overlay on the real runtime", () => {
   it("a chat reads the global bank over the project's per-project scoping", { timeout: 180_000 }, async () => {
-    expect(await probeScoping(track(spawnScope(true)))).toBe("global");
+    expect(await probe(track(spawnScope(true)), "chat-scoping-probe")).toBe("global");
   });
 
   it("an ordinary spawn of the same scope keeps the project's scoping", { timeout: 180_000 }, async () => {
-    expect(await probeScoping(track(spawnScope(false)))).toBe("per-project-tagged");
+    expect(await probe(track(spawnScope(false)), "chat-scoping-probe")).toBe("per-project-tagged");
+  });
+
+  // Issue #1579: the chat overlay's tool-gate keys must reach the runtime's
+  // effective settings; the binary rejecting/ignoring them is invisible in a
+  // unit test.
+  it("a chat spawn with the bash gate off reads bash.enabled false", { timeout: 180_000 }, async () => {
+    expect(await probe(track(spawnScope(true, { bash: false })), "chat-gate-probe")).toBe("false");
+  });
+
+  it("an ordinary spawn keeps bash on while the chat map turns it off", { timeout: 180_000 }, async () => {
+    // The non-chat path never carries the override (writeChatOverlay removes
+    // the artifact), so the runtime's default stands.
+    expect(await probe(track(spawnScope(false, { bash: false })), "chat-gate-probe")).not.toBe("false");
   });
 });

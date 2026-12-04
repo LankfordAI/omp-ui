@@ -325,15 +325,27 @@ export function resolveProjectSettingsRoute(section?: ProjectSettingsSectionId):
 }
 
 /**
+ * The synthetic Chat settings target (issue #1579). Chats (ADR-0059) have no
+ * project record and no working tree of their own, so "Chat" appears in the
+ * Project-scope picker as this sentinel path — never a real checkout path —
+ * and exposes only the Tools sub-tab, whose switches write the registry's
+ * chat-only tool-enable map.
+ */
+export const CHAT_SCOPE_CWD = "omp-ui:chat";
+
+/**
  * Returns the Project-scope sub-tabs visible for a domain given feature flags
- * and whether the selected project is on a remote instance.
+ * and whether the selected project is on a remote instance. The synthetic Chat
+ * target shows only safety/tools — every other panel edits a real project's
+ * `.omp/config.yml` or workspace state, which chats do not have.
  */
 export function projectSubTabsForDomain(
   domain: SettingsDomainId,
-  opts: { isRemote: boolean; councilEnabled: boolean; swarmEnabled: boolean },
+  opts: { isRemote: boolean; councilEnabled: boolean; swarmEnabled: boolean; isChat?: boolean },
 ): readonly SettingsSubTabSpec[] {
   const spec = SETTINGS_DOMAIN_BY_ID[domain];
   return spec.projectSubTabs.filter((tab) => {
+    if (opts.isChat === true) return domain === "safety" && tab.id === "tools";
     if (domain === "models" && tab.id === "subagents" && opts.isRemote) return false;
     if (domain === "safety" && tab.id === "approval" && opts.isRemote) return false;
     if (domain === "features" && tab.id === "council" && !opts.councilEnabled) return false;
@@ -347,6 +359,7 @@ export function projectVisibleDomains(opts: {
   isRemote: boolean;
   councilEnabled: boolean;
   swarmEnabled: boolean;
+  isChat?: boolean;
 }): readonly SettingsDomainSpec[] {
   return SETTINGS_DOMAINS.filter(
     (d) => projectSubTabsForDomain(d.id, opts).length > 0,
