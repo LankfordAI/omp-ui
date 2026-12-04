@@ -226,11 +226,23 @@ describe("validateOpenUiProgram", () => {
 });
 
 describe("openUiSpecDocument", () => {
-  it("returns non-empty markdown mentioning Card and excluding Query()/Mutation() tool instructions", () => {
+  it("returns non-empty markdown mentioning Card, excluding Query()/Mutation(), and aligned with image egress policy", () => {
     const doc = openUiSpecDocument();
     expect(doc.length).toBeGreaterThan(200);
     expect(doc).toContain("Card");
     expect(doc).not.toContain("Query(");
     expect(doc).not.toContain("Mutation(");
+    expect(doc).not.toMatch(/picsum\.photos|Use real, publicly accessible image URLs|src must be a real image URL|bgImageSrc must be a real URL/i);
+  });
+
+  it("ships prompt examples that all validate cleanly against validateOpenUiProgram", () => {
+    const doc = openUiSpecDocument();
+    const blocks = doc.split(/\nExample \d+ —[^\n]*\n\n/).slice(1);
+    expect(blocks.length).toBeGreaterThanOrEqual(5);
+    for (const raw of blocks) {
+      const program = raw.split(/\n\n(?=[A-Z#])/)[0]!.trim();
+      const result = validateOpenUiProgram(program);
+      expect(result.ok, result.ok ? undefined : result.reason).toBe(true);
+    }
   });
 });

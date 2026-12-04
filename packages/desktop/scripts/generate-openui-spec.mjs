@@ -29,6 +29,17 @@ function canonicalize(value, parentKey) {
 }
 
 const IMAGE_URL_RE = /https?:\/\/[^\s"'`)>]+\.(?:png|jpe?g|webp|gif|avif|svg)(?:[?#][^\s"'`)>]*)?/gi;
+const CONTRADICTORY_IMAGE_POLICY_RE =
+  /picsum\.photos|Use real, publicly accessible image URLs|src must be a real image URL|bgImageSrc must be a real URL|ONLY when you have real URLs/i;
+
+function sanitizeGeneratedPrompt(prompt) {
+  // Upstream openuiChatLibrary's Layout componentGroup bakes an external-image
+  // note directly into library.prompt(); replace it with omp-ui's egress policy.
+  return prompt.replace(
+    /^- Use real, publicly accessible image URLs[^\n]*$/m,
+    "- External http(s) image URLs are blocked in omp-ui; only inline data:image/* or blob: URIs are rendered (otherwise prefer Icon, charts, or tinted ContextCardItems).",
+  );
+}
 
 async function extractSpec() {
   const result = await build({
@@ -93,7 +104,11 @@ async function extractSpec() {
   const req = createRequire(import.meta.url);
   const fn = new Function("require", "module", "exports", "__filename", "__dirname", code);
   fn(req, mod, mod.exports, libraryEntry, path.dirname(libraryEntry));
-  return mod.exports.spec;
+  const spec = mod.exports.spec;
+  if (spec && typeof spec.prompt === "string") {
+    spec.prompt = sanitizeGeneratedPrompt(spec.prompt);
+  }
+  return spec;
 }
 
 function validateSpec(spec) {
@@ -127,6 +142,12 @@ function validateSpec(spec) {
   if (leakedImageUrls && leakedImageUrls.length > 0) {
     throw new Error(
       `Extracted OpenUI prompt contains external image URLs: ${leakedImageUrls.slice(0, 3).join(", ")}`,
+    );
+  }
+  const policyContradiction = spec.prompt.match(CONTRADICTORY_IMAGE_POLICY_RE);
+  if (policyContradiction) {
+    throw new Error(
+      `Extracted OpenUI prompt contradicts external-image egress policy: ${policyContradiction[0]}`,
     );
   }
 }

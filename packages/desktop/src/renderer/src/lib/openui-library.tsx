@@ -410,7 +410,7 @@ const SafeCodeBlock = defineComponent({
 const SafeImage = defineComponent({
   name: "Image",
   props: upstream.Image.props,
-  description: upstream.Image.description,
+  description: "Image with alt text and optional inline data:image/* or blob: URI (external http(s) URLs are blocked)",
   component: ({ props }) => {
     const safeSrc = sanitizeOpenUiImageSrc(props.src);
     if (safeSrc === null) return null;
@@ -421,7 +421,7 @@ const SafeImage = defineComponent({
 const SafeImageBlock = defineComponent({
   name: "ImageBlock",
   props: upstream.ImageBlock.props,
-  description: upstream.ImageBlock.description,
+  description: "Image block with loading state; src must be an inline data:image/* or blob: URI (external http(s) URLs are blocked)",
   component: ({ props }) => {
     const safeSrc = sanitizeOpenUiImageSrc(props.src);
     if (safeSrc === null) return null;
@@ -432,7 +432,7 @@ const SafeImageBlock = defineComponent({
 const SafeImageGalleryComponent = defineComponent({
   name: "ImageGallery",
   props: upstream.ImageGallery.props,
-  description: upstream.ImageGallery.description,
+  description: "Gallery grid of images with modal preview; each src must be an inline data:image/* or blob: URI (external http(s) URLs are blocked)",
   component: ({ props }) => {
     const raw = Array.isArray(props.images) ? props.images : [];
     const safeImages: Array<{ src: string; alt?: string; details?: string }> = [];
@@ -454,7 +454,7 @@ const SafeImageGalleryComponent = defineComponent({
 const SafeImageText = defineComponent({
   name: "ImageText",
   props: upstream.ImageText.props,
-  description: upstream.ImageText.description,
+  description: "A small square image (thumbnail/avatar) with a title and optional subtitle. src must be an inline data:image/* or blob: URI (external http(s) URLs are blocked; prefer IconText when no inline image exists).",
   component: ({ props }) => {
     const safeSrc = sanitizeOpenUiImageSrc(props.src);
     if (safeSrc === null) {
@@ -484,7 +484,7 @@ const SafeImageText = defineComponent({
 const SafeImageTextLarge = defineComponent({
   name: "ImageTextLarge",
   props: upstream.ImageTextLarge.props,
-  description: upstream.ImageTextLarge.description,
+  description: "A full-width banner image above a bold title and optional subtitle. src must be an inline data:image/* or blob: URI (external http(s) URLs are blocked).",
   component: ({ props }) => {
     const safeSrc = sanitizeOpenUiImageSrc(props.src);
     if (safeSrc === null) {
@@ -634,6 +634,14 @@ const SafeVisualCardBlock = defineComponent({
   },
 });
 
+const SafeVisualCardItem = defineComponent({
+  name: "VisualCardItem",
+  props: upstream.VisualCardItem.props,
+  description:
+    "A single card inside a VisualCardBlock: a BoldText body panel, an optional Tag, and an optional inline data:image/* or blob: background image (pass null for bgImageSrc when no inline image exists; external http(s) URLs are blocked).",
+  component: upstream.VisualCardItem.component,
+});
+
 const SafeListBlock = defineComponent({
   name: "ListBlock",
   props: upstream.ListBlock.props,
@@ -705,6 +713,7 @@ export const ompUiOpenUiLibrary = openuiChatLibrary.extend({
       SafeImageTextLarge,
       SafeContextCardBlock,
       SafeVisualCardBlock,
+      SafeVisualCardItem,
       SafeListBlock,
     ],
   },
@@ -716,11 +725,18 @@ function sanitizeExampleForOmpUi(example: string): string {
   return example
     .split("\n")
     .map((line) => {
+      if (line.startsWith("Example 3 —")) {
+        return "Example 3 — Form response (help-me-choose/plan asks: inspiration cards FIRST, then a compact form):";
+      }
+      if (line.startsWith("Example 4 —")) {
+        return "Example 4 — Recommendations with clickable cards and links (same pattern for products, movies, restaurants, articles):";
+      }
       if (
         /(?:ContextCardItem|VisualCardItem|ImageBlock|ImageText|ImageTextLarge|\bImage\()/i.test(line) &&
         REMOTE_IMAGE_URL_LINE_RE.test(line)
       ) {
-        return line.replace(/,\s*"https?:\/\/[^"]*"/gi, "");
+        // Preserve positional argument count when neutralizing an optional image URL slot.
+        return line.replace(/,\s*"https?:\/\/[^"]*"/gi, ", null");
       }
       return line;
     })
