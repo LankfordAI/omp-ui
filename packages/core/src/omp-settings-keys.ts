@@ -205,9 +205,20 @@ export const LIVE_VOICE_SETTING_KEY = "live.voice";
 export const SPEECH_CLOUD_SETTING_KEY = "speech.cloud";
 export const SPEECH_SPEED_SETTING_KEY = "speech.speed";
 export const TTS_LOCAL_SPEED_SETTING_KEY = "tts.localSpeed";
+/** omp 19.4.3 (issue #1576, upstream #21221): enum off|idle|display holding a
+ *  sleep-prevention assertion for the whole connected /live call (manual
+ *  locking is unaffected). Rendered in the same dedicated section as the voice
+ *  rows; its options ride in from `omp config list` via parseEnumOptions. */
+export const LIVE_SLEEP_PREVENTION_SETTING_KEY = "live.sleepPrevention";
 export const LIVE_VOICE_SETTING_GROUP: OmpSettingGroup = {
   title: "Live voice",
-  keys: [LIVE_VOICE_SETTING_KEY, SPEECH_CLOUD_SETTING_KEY, SPEECH_SPEED_SETTING_KEY, TTS_LOCAL_SPEED_SETTING_KEY],
+  keys: [
+    LIVE_VOICE_SETTING_KEY,
+    SPEECH_CLOUD_SETTING_KEY,
+    SPEECH_SPEED_SETTING_KEY,
+    TTS_LOCAL_SPEED_SETTING_KEY,
+    LIVE_SLEEP_PREVENTION_SETTING_KEY,
+  ],
 };
 
 /** The shared-work guard for the bash tool (omp 18.8.7, issue #832); scoped to
@@ -240,6 +251,11 @@ export const EDIT_MAGIC_MODEL_KEY = "edit.magic.model";
 
 /** Binary Ninja install directory override; "" auto-detects (issue #1275). */
 export const BINJA_INSTALL_DIR_KEY = "binja.installDir";
+
+/** Text before omp's live terminal title; "" (the default) puts no prefix
+ *  (omp 19.4.3, issue #1576). Exported so rows.tsx can list it among the
+ *  string keys whose empty draft is a real clear, not a no-op. */
+export const TUI_TITLE_PREFIX_KEY = "tui.titlePrefix";
 
 /**
  * Sharpshooter decision extraction (omp 18.12.0, issue #887). The shortest
@@ -364,6 +380,53 @@ export const AUTH_ENCRYPT_SETTING_GROUP: OmpSettingGroup = {
  * generic loop renders as a read-only JSON span (rows.tsx); a dedicated
  * section owns the editable rows.
  */
+/**
+ * The omp 19.4.3 MCP server rosters (issue #1576, upstream #19573 / #16783).
+ * `mcp.allowedServers` scopes a session to the on-disk servers it names — the
+ * config-backed twin of `--only-mcp`; empty loads every discovered server.
+ * `mcp.acpServers` names on-disk servers an `omp acp` session loads alongside
+ * the host's `session/new.mcpServers` list (a host entry of the same name
+ * wins). Allowlisted but NOT in OMP_SETTING_GROUPS: string arrays render as a
+ * read-only JSON span in the generic row (rows.tsx), so the page's "MCP
+ * server rosters" section (StringListSettingSection, one instance per key)
+ * owns the editable rows — whole-array replace, like every other array writer.
+ */
+export const MCP_ALLOWED_SERVERS_KEY = "mcp.allowedServers";
+export const MCP_ACP_SERVERS_KEY = "mcp.acpServers";
+export const MCP_SERVER_ROSTER_SETTING_GROUP: OmpSettingGroup = {
+  title: "MCP server rosters",
+  keys: [MCP_ALLOWED_SERVERS_KEY, MCP_ACP_SERVERS_KEY],
+};
+
+/**
+ * The omp 19.4.3 eval-kernel env passthrough rosters (issue #1576, upstream
+ * #14960): extra environment variable names (and name prefixes) Python eval
+ * kernels inherit; provider API keys stay blocked by omp regardless. Same
+ * array-editor reason as the MCP rosters — StringListSettingSection owns both
+ * rows, and the effective values apply from the next kernel start.
+ */
+export const EVAL_ENV_PASSTHROUGH_NAMES_KEY = "eval.envPassthrough.names";
+export const EVAL_ENV_PASSTHROUGH_PREFIXES_KEY = "eval.envPassthrough.prefixes";
+export const EVAL_ENV_PASSTHROUGH_SETTING_GROUP: OmpSettingGroup = {
+  title: "Eval env passthrough",
+  keys: [EVAL_ENV_PASSTHROUGH_NAMES_KEY, EVAL_ENV_PASSTHROUGH_PREFIXES_KEY],
+};
+
+/**
+ * The omp 19.4.3 per-model subagent effort ceilings (issue #1576, upstream
+ * #16728): model-selector substring → effort ceiling (`{ "haiku": "medium" }`),
+ * lowering `task.maxEffort` wherever the matching model is used, retry
+ * fallbacks included; the longest matching key wins. Allowlisted but NOT in
+ * OMP_SETTING_GROUPS: a record renders as a read-only JSON span there and is
+ * REPLACE-not-merge (ADR-0031), so EffortCeilingsSection owns the editable
+ * rows with whole-record spread writes.
+ */
+export const TASK_MAX_EFFORT_BY_MODEL_KEY = "task.maxEffortByModel";
+export const TASK_EFFORT_CEILINGS_SETTING_GROUP: OmpSettingGroup = {
+  title: "Subagent effort ceilings",
+  keys: [TASK_MAX_EFFORT_BY_MODEL_KEY],
+};
+
 export const TOOL_INTERCEPTOR_ENABLED_KEY = "toolInterceptor.enabled";
 export const TOOL_INTERCEPTOR_RULES_KEY = "toolInterceptor.rules";
 export const TOOL_INTERCEPTOR_SETTING_GROUP: OmpSettingGroup = {
@@ -468,6 +531,15 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // group; the generic row is enough here — PRIVACY_SETTING_GROUP's
       // dedicated Providers-page switch covers telemetry only.
       "secrets.enabled",
+      // omp 19.4.3 (issue #1576): show the short progress notes a model writes
+      // between tool calls instead of thinking summaries (Claude Fable 5,
+      // Mythos 5.1+, Opus 5.5, Sonnet 5.5). Plain boolean row.
+      "thinkingProgressUpdates",
+      // omp 19.4.3 (issue #1576): keeps a Claude subscription session's 1-hour
+      // prompt cache warm while active, renewing every 30 seconds where
+      // Anthropic offers the beta. A cost preference — the renewals bill — so
+      // OmpPage.tsx's row hint carries the spend caveat. Plain boolean row.
+      "providers.anthropic.cacheKeepalive",
     ],
   },
   {
@@ -489,6 +561,12 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // omp 19.4 (issue #1481): draws dashed language-labeled code frames in
       // terminal TUI instead of triple-backtick fence rows. Plain boolean row.
       "tui.codeFrame",
+      // omp 19.4.3 (issue #1576, upstream #20839): text put before omp's live
+      // terminal title (e.g. a per-profile emoji); empty for none, and an
+      // extension's own setTitle() title shows as is. Plain string row — "" is
+      // the documented clear, so SettingControl's empty-draft no-op needs this
+      // key in its sentinel list.
+      "tui.titlePrefix",
     ],
   },
   {
@@ -501,7 +579,19 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
     // without hand-editing layers; an older binary publishes no key, so the
     // per-key skip rule hides the row.
     title: "Input",
-    keys: ["input.confirmExit"],
+    keys: [
+      "input.confirmExit",
+      // omp 19.4.3 (issue #1576, upstream #21547 / #21229): the Ctrl+C sibling
+      // of confirmExit — enum off|double|confirm (default off) gating a clear
+      // of a non-empty prompt, whose options ride in via parseEnumOptions; a
+      // gated clear does not arm the double-Ctrl+C exit. confirmInterrupt is
+      // the plain boolean gate making Esc ask before stopping a running
+      // main-agent turn (the working row's stop control still stops at once).
+      // Both are interactive-TUI-side like confirmExit; OmpPage.tsx's row
+      // hints carry that scoping. Older binaries: per-key skip rule.
+      "input.confirmClear",
+      "input.confirmInterrupt",
+    ],
   },
   {
     // omp 19.2 (issue #1335): the Vim rework (upstream PR #20037) adds three
@@ -572,6 +662,15 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // win.act/win.expect (enum auto|on|off, default auto). Options ride in
       // via parseEnumOptions.
       "act.enabled",
+      // omp 19.4.3 (issue #1576, upstream #21419): which keys answer an
+      // approval prompt in the interactive TUI. Enum default|strict whose
+      // options ride in from `omp config list` via parseEnumOptions: strict
+      // ignores Enter and leaves arrows to the editor, so approve is a click
+      // or Ctrl+Enter and deny is Esc. The gesture constraint is TUI-side
+      // only — omp-ui answers rpc-ui approvals through its own select-card
+      // protocol (packages/core/src/approval.ts), which this key never
+      // touches; OmpPage.tsx's row hint carries that scoping.
+      "tools.approvalKeys",
       // omp 19.4.1 (issue #1511): the gitlab tool's enable gate (boolean,
       // default false). Plain Switch row; an older binary publishes no key,
       // so the per-key skip rule hides it.
@@ -607,17 +706,37 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
     // on — a default flip to false shipped with 19.2, so agents that relied
     // on eval-defined tools lose them silently without this row. A plain
     // boolean Switch row.
+    // omp 19.4.3 (issue #1576, upstream #16699): eval.workpool.freshAgents
+    // (boolean, default false) spawns a fresh workpool agent for every item
+    // instead of reusing idle workers — the default a workpool() call gets
+    // when it passes no freshAgents override of its own. Plain Switch row.
     title: "Python",
-    keys: [PYTHON_INTERPRETER_KEY, "python.kernelMode", "eval.tools.enabled"],
+    keys: [
+      PYTHON_INTERPRETER_KEY,
+      "python.kernelMode",
+      "eval.tools.enabled",
+      "eval.workpool.freshAgents",
+    ],
   },
   {
     // Per-call LSP request/diagnostic timeout. `lsp.requestTimeout` is an
     // omp 18.11.2 key; an older binary that doesn't publish it renders no
     // section — readOmpSettings' per-key rule already covers it (issue #871).
+    // omp 19.4.3 (issue #1576, upstream #18204): the project-trust gates —
+    // whether a repository may supply LSP config, server binaries, or
+    // workspace-diagnostic checkers that execute project-controlled code.
+    // Upstream reads these from user layers only (a project cannot turn its
+    // own checkers on); `omp config set` writes the global layer anyway, so
+    // the generic row is the right editor. Plain boolean Switch rows.
     title: "Language server",
     description:
       "Per-call timeout for language-server requests and diagnostics.",
-    keys: ["lsp.requestTimeout"],
+    keys: [
+      "lsp.requestTimeout",
+      "lsp.projectConfig",
+      "lsp.localBinaries",
+      "lsp.workspaceDiagnostics",
+    ],
   },
   {
     // omp 18.12.3 (issue #954): the `widget` model role designs one live widget
@@ -626,8 +745,16 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
     // omp 19.1 (issue #1275) adds pty.notify: enum on|off (default on) for the
     // "an interactive console is waiting on keyboard input" notices a bash pty
     // job raises; off silences them. Options ride in via parseEnumOptions.
+    // omp 19.4.3 (issue #1576, upstream #21015): launch.ownerNotifications
+    // (boolean, default true) delivers a bash service's exit and notify events
+    // to the session that started or adopted it. Off, services register
+    // without an owner: they stay listed in proc:// with status and logs, but
+    // no session is notified and wait does not wait on them (a service
+    // started with an explicit notify regex keeps its owner either way).
+    // omp-ui surfaces those events (async-notify.ts / async-notices.ts), so a
+    // user muting them needs the row. Plain boolean Switch row.
     title: "Background jobs",
-    keys: ["async.widgets", "pty.notify"],
+    keys: ["async.widgets", "pty.notify", "launch.ownerNotifications"],
   },
   {
     // omp 18.14 (issue #975): off by default. On, a task call may name each
@@ -658,6 +785,11 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // subagents from spawning nested subagents unless raised to 2+ or -1
       // (unlimited); 0 disables subagents. Plain number row.
       "task.maxRecursionDepth",
+      // omp 19.4.3 (issue #1576, upstream #20963): off, subagents get no peer
+      // roster and their `write agent://` sends fail — results still reach the
+      // parent and the main agent can still message its subagents. Plain
+      // boolean Switch row.
+      "task.peerMessaging",
     ],
   },
   GIT_SETTING_GROUP,
@@ -701,6 +833,12 @@ export const OMP_SETTING_KEYS: readonly string[] = [
   ...AGENT_PREWALK_AUTO_SETTING_GROUP.keys,
   ...AUTH_ENCRYPT_SETTING_GROUP.keys,
   ...TOOL_INTERCEPTOR_SETTING_GROUP.keys,
+  // omp 19.4.3 (issue #1576): the two array rosters and the effort-ceiling
+  // record — dedicated sections, so they ride the write boundary here rather
+  // than through OMP_SETTING_GROUPS.
+  ...MCP_SERVER_ROSTER_SETTING_GROUP.keys,
+  ...EVAL_ENV_PASSTHROUGH_SETTING_GROUP.keys,
+  ...TASK_EFFORT_CEILINGS_SETTING_GROUP.keys,
 ];
 /** modelRoles is a record edited per-role, so it is handled apart from the scalar list. */
 export const OMP_MODEL_ROLES_KEY = "modelRoles";
