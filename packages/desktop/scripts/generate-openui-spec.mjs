@@ -32,13 +32,26 @@ const IMAGE_URL_RE = /https?:\/\/[^\s"'`)>]+\.(?:png|jpe?g|webp|gif|avif|svg)(?:
 const CONTRADICTORY_IMAGE_POLICY_RE =
   /picsum\.photos|Use real, publicly accessible image URLs|src must be a real image URL|bgImageSrc must be a real URL|ONLY when you have real URLs/i;
 
+const MANAGED_OPENUI_ARTIFACT_SECTION = `
+
+## Managed OpenUI Artifacts (Artifacts Library & Scheduled Refreshes)
+
+When authoring a persistent/refreshable OpenUI artifact for the user's Artifacts library via \`omp-ui_render_ui\`:
+- Pass \`artifact: { protocolVersion: 1, stateSchema, initialState, datasets, basedOn?: { referenceId } }\` alongside \`title\` and \`ui\`.
+- Declare refreshable datasets in \`artifact.datasets\` and read them in OpenUI Lang using \`Query("<datasetId>", {}, defaultValue)\` (for example: \`rows = Query("metrics", {}, [])\`).
+- Only declared dataset IDs may be queried; live mutations are not supported.
+- Reactive \`$state\` variables (for example \`$filter = "all"\`) automatically persist to \`ArtifactDataSnapshot.userState\` under the stripped key name (\`filter\`) when the artifact is kept.
+- When revising an existing kept OpenUI artifact, pass \`artifact.basedOn: { referenceId }\` and preserve \`protocolVersion\`, \`stateSchema\`, and \`datasets\` IDs/schemas to remain revision-compatible.
+`;
+
 function sanitizeGeneratedPrompt(prompt) {
   // Upstream openuiChatLibrary's Layout componentGroup bakes an external-image
   // note directly into library.prompt(); replace it with omp-ui's egress policy.
-  return prompt.replace(
+  const sanitized = prompt.replace(
     /^- Use real, publicly accessible image URLs[^\n]*$/m,
     "- External http(s) image URLs are blocked in omp-ui; only inline data:image/* or blob: URIs are rendered (otherwise prefer Icon, charts, or tinted ContextCardItems).",
   );
+  return sanitized + MANAGED_OPENUI_ARTIFACT_SECTION;
 }
 
 async function extractSpec() {
@@ -135,8 +148,8 @@ function validateSpec(spec) {
   if (typeof spec.prompt !== "string" || spec.prompt.trim().length === 0) {
     throw new Error("Extracted OpenUI prompt is empty.");
   }
-  if (/\bQuery\s*\(|\bMutation\s*\(/.test(spec.prompt)) {
-    throw new Error("Extracted OpenUI prompt must not contain Query(...) or Mutation(...) instructions.");
+  if (/\bMutation\s*\(/.test(spec.prompt)) {
+    throw new Error("Extracted OpenUI prompt must not contain Mutation(...) instructions.");
   }
   const leakedImageUrls = spec.prompt.match(IMAGE_URL_RE);
   if (leakedImageUrls && leakedImageUrls.length > 0) {

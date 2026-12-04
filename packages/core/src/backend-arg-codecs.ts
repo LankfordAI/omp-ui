@@ -123,7 +123,7 @@ import { parseMcpClientInput, parseMcpClientPatch, type McpClientInput, type Mcp
 import { assertArtifactKey, assertArtifactUuid } from "./artifacts";
 import type {
   ArtifactAcceptRevisionRequest, ArtifactApplyCaptureRequest, ArtifactDeleteRequest,
-  ArtifactRenameRequest, ArtifactPinRequest, ArtifactPruneRequest, ArtifactReadThumbnailRequest, ArtifactRestoreSnapshotRequest, ArtifactSavePartRequest, ArtifactExportHtmlSourceRequest,
+  ArtifactRenameRequest, ArtifactPinRequest, ArtifactPruneRequest, ArtifactReadThumbnailRequest, ArtifactRestoreSnapshotRequest, ArtifactSavePartRequest, ArtifactExportHtmlSourceRequest, ArtifactExportOpenUiSourceRequest, ArtifactPatchUserStateRequest, ArtifactPatchDraftStateRequest, ArtifactJsonObject,
   ArtifactDescribeRequest, ArtifactKeepRequest, ArtifactListRequest,
   ArtifactPrepareRefreshRequest, ArtifactReadRequest, ArtifactReferenceRequest,
   ArtifactResolveSourceRequest,
@@ -362,6 +362,28 @@ const artifactThemeCodec: ArgCodec<{ dark: boolean; tokens: Record<string, strin
   },
 };
 export const artifactExportHtmlCodec = objectOf<ArtifactExportHtmlSourceRequest>({artifactId: artifactUuidCodec, codeRevisionId: artifactUuidCodec, theme: artifactThemeCodec});
+export const artifactExportOpenUiCodec = objectOf<ArtifactExportOpenUiSourceRequest>({artifactId: artifactUuidCodec, codeRevisionId: artifactUuidCodec});
+const artifactJsonObjectCodec: ArgCodec<ArtifactJsonObject> = {
+  expected: "a JSON object",
+  decode(value, path) {
+    const fields = record().decode(value, path);
+    return fields as ArtifactJsonObject;
+  },
+};
+export const artifactPatchUserStateCodec = objectOf<ArtifactPatchUserStateRequest>({
+  artifactId: artifactUuidCodec,
+  expectedCodeRevisionId: artifactUuidCodec,
+  expectedDataSnapshotId: artifactUuidCodec,
+  expectedStateRevision: artifactOffsetCodec,
+  set: artifactJsonObjectCodec,
+  remove: optional(arrayOf(artifactKeyCodec)),
+});
+export const artifactPatchDraftStateCodec = objectOf<ArtifactPatchDraftStateRequest>({
+  draftId: artifactUuidCodec,
+  expectedStateRevision: artifactOffsetCodec,
+  set: artifactJsonObjectCodec,
+  remove: optional(arrayOf(artifactKeyCodec)),
+});
 export const sessionModeCodec: ArgCodec<SessionMode> = oneOf("pty", "rpc-ui");
 export const agentModeCodec: ArgCodec<AgentMode> = oneOf("plan", "build");
 export const workspacePolicyCodec: ArgCodec<WorkspacePolicy> = oneOf("auto", "worktree", "checkout");

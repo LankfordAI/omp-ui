@@ -94,7 +94,7 @@ export function ArtifactGalleryCard({
   // Document-only cards whose active-polarity thumbnail is missing or stale request
   // lazy offscreen capture once visible on desktop.
   useEffect(() => {
-    if (!visible || row.managed) return;
+    if (!visible || row.managed || row.format === "openui") return;
     const host = window.ompArtifactHost;
     if (!host) return;
     const activeSlot = theme.dark ? row.thumbnails.dark : row.thumbnails.light;
@@ -168,6 +168,8 @@ export function ArtifactGalleryCard({
           ) : (
             <div className="flex h-full w-full flex-col justify-between p-3 text-ink-faint">
               <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider">
+                {row.format === "openui" && <span className="font-semibold text-signal">OpenUI</span>}
+                {row.format === "openui" && <span>·</span>}
                 <span>{row.managed ? "Managed" : "Document"}</span>
                 <span>·</span>
                 <span>{`v${row.revisionNumber}`}</span>
@@ -177,7 +179,6 @@ export function ArtifactGalleryCard({
             </div>
           )}
         </button>
-
         {statusChip && (
           <div className="pointer-events-none absolute left-2 top-2">
             <Chip tone={statusChip.tone}>{statusChip.label}</Chip>
@@ -241,6 +242,7 @@ export function ArtifactGalleryCard({
         </button>
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-dim">
           <Chip tone={row.managed ? "iris" : "neutral"}>{row.managed ? "Managed" : "Doc"}</Chip>
+          {row.format === "openui" && <Chip tone="signal">OpenUI</Chip>}
           <span className="min-w-0 truncate" title={row.originContext.kind === "project" ? row.originContext.path : "Chat"}>
             {originLabel}
           </span>

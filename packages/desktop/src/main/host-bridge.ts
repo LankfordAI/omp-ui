@@ -824,6 +824,7 @@ export class HostBridge {
       return;
     }
     if (call.toolName === OPENUI_TOOL_NAME) {
+      const pending = this.pending.get(call.id);
       if (!this.consumeDirectCall(tabId, call)) {
         this.answer(
           call.id,
@@ -841,13 +842,46 @@ export class HostBridge {
           this.answer(call.id, hostToolErrorResult(call.id, `render_ui refused: ${parsed.reason}`), send);
           return;
         }
-        const validated = validateOpenUiProgram(parsed.args.ui);
+        const allowedQueryTools = parsed.args.artifact
+          ? parsed.args.artifact.datasets.map((d) => d.id)
+          : undefined;
+        const validated = validateOpenUiProgram(
+          parsed.args.ui,
+          allowedQueryTools !== undefined ? { allowedQueryTools } : undefined,
+        );
         if (!validated.ok) {
           this.answer(call.id, hostToolErrorResult(call.id, `render_ui refused: ${validated.reason}`), send);
           return;
         }
-        this.answer(call.id, hostToolTextResult(call.id, openUiResultText(parsed.args, validated.warnings.length)), send);
+        if (this.deps.artifacts?.enabled) {
+          const authorizeRequest = (): void => {
+            if (pending === undefined || this.pending.get(call.id) !== pending) throw new Error("Artifact request is no longer pending");
+          };
+          const draft = await this.deps.artifacts.stageRender({
+            tabId,
+            toolCallId: call.toolCallId,
+            args: call.args,
+            format: "openui",
+            materialize: (args, localRoot, context) => this.materializeRenderArgs(args, localRoot, context),
+            authorizeRequest,
+          });
+          if (pending === undefined || this.pending.get(call.id) !== pending) return;
+          this.answer(
+            call.id,
+            hostToolResult(
+              call.id,
+              [{ type: "text", text: openUiResultText(parsed.args, validated.warnings.length) }],
+              { artifactDraft: { version: 1, draftId: draft.draftId, sourceHash: draft.source.sourceHash } },
+            ),
+            send,
+          );
+        } else if (parsed.args.artifact !== undefined) {
+          this.answer(call.id, hostToolErrorResult(call.id, "render_ui refused: Artifact library is disabled"), send);
+        } else {
+          this.answer(call.id, hostToolTextResult(call.id, openUiResultText(parsed.args, validated.warnings.length)), send);
+        }
       } catch (error) {
+        if (pending === undefined || this.pending.get(call.id) !== pending) return;
         this.answer(
           call.id,
           hostToolErrorResult(call.id, `render_ui refused: ${error instanceof Error ? error.message : "validation failed"}`),

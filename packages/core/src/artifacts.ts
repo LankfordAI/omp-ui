@@ -54,9 +54,10 @@ export type ManagedArtifactAuthoringSpec = Omit<ManagedArtifactSpec, "datasets">
 export interface ArtifactDatasetDefinition { id: string; title: string; schema: string }
 export interface ArtifactDefinition { protocolVersion: 1; stateSchema: string; datasets: ArtifactDatasetDefinition[] }
 export type ArtifactOriginContext = { kind: "project"; label: string; path: string } | { kind: "chat" };
-export interface ArtifactDraft { draftId: string; title: string; source: ArtifactSource; originContext: ArtifactOriginContext; managed: boolean; basedOnReferenceId: string | null; createdAt: string; artifactId: string | null; stateRevision: number; draftStateId: string; previewDataSnapshotId: string | null }
-export interface ArtifactRecord { artifactId: string; ownerInstanceId: string; title: string; managed: boolean; currentCodeRevisionId: string; currentDataSnapshotId: string; generation: number; keptAt: string; createdAt: string; updatedAt: string; pinnedAt: string | null; origin: ArtifactSource; originContext: ArtifactOriginContext; sourceDraftId: string }
-export interface ArtifactCodeRevision { codeRevisionId: string; artifactId: string; revisionNumber: number; baseRevisionId: string | null; html: string; definition: ArtifactDefinition | null; source: ArtifactSource; createdAt: string }
+export type ArtifactFormat = "html" | "openui";
+export interface ArtifactDraft { draftId: string; title: string; format?: ArtifactFormat; source: ArtifactSource; originContext: ArtifactOriginContext; managed: boolean; basedOnReferenceId: string | null; createdAt: string; artifactId: string | null; stateRevision: number; draftStateId: string; previewDataSnapshotId: string | null }
+export interface ArtifactRecord { artifactId: string; ownerInstanceId: string; title: string; format?: ArtifactFormat; managed: boolean; currentCodeRevisionId: string; currentDataSnapshotId: string; generation: number; keptAt: string; createdAt: string; updatedAt: string; pinnedAt: string | null; origin: ArtifactSource; originContext: ArtifactOriginContext; sourceDraftId: string }
+export interface ArtifactCodeRevision { codeRevisionId: string; artifactId: string; revisionNumber: number; baseRevisionId: string | null; format?: ArtifactFormat; html: string; definition: ArtifactDefinition | null; source: ArtifactSource; createdAt: string }
 export interface ArtifactDatasetSnapshot extends ArtifactDatasetInput { head: string }
 export interface ArtifactDataSnapshot { dataSnapshotId: string; artifactId: string; userState: ArtifactJsonObject; stateRevision: number; cause: "initial" | "user-edit" | "refresh" | "restore"; datasets: ArtifactDatasetSnapshot[]; createdAt: string }
 export interface ArtifactReference { version: 1; referenceId: string; ownerInstanceId: string; artifactId: string; codeRevisionId: string; dataSnapshotId: string; title: string; snapshotAt: string; includeData: boolean; machine: string; manifestUri: string; definitionUri: string; dataUri?: string; createdAt?: string }
@@ -115,7 +116,7 @@ export interface ArtifactDescribeRequest { artifactId: string; codeRevisionId?: 
 export interface ArtifactCaptureDescription extends Omit<ArtifactCaptureDraft, "datasets"> { appliedDataSnapshotId: string | null; datasets: Array<ArtifactDatasetDefinition & { provenance: ArtifactProvenance; valueBytes: number; currentValueBytes: number }> }
 export interface ArtifactCandidateDescription {draft: ArtifactDraft; definition: ArtifactDefinition | null; compatible: boolean; stale: boolean; expectedCodeRevisionId: string; currentDefinition: ArtifactDefinition | null; baseRevisionNumber: number | null; sourceTarget?: {tabId: string; sessionId: string | null; toolCallId: string | null} | null}
 export interface ArtifactDescription { artifact: ArtifactRecord; code: Omit<ArtifactCodeRevision, "html">; snapshot: Omit<ArtifactDataSnapshot, "userState" | "datasets"> & { datasets: Array<ArtifactDatasetDefinition & { head: string; provenance: ArtifactProvenance }> }; revisions: Array<Omit<ArtifactCodeRevision, "html" | "definition">>; snapshots: Array<Pick<ArtifactDataSnapshot, "dataSnapshotId" | "createdAt" | "cause" | "stateRevision">>; references: ArtifactReference[]; captures: ArtifactCaptureDescription[]; refreshRequests: ArtifactRefreshRequest[]; candidates: ArtifactCandidateDescription[]; retainedBytes: number; libraryBytesUsed: number; thumbnails: ArtifactThumbnailsMeta; sourceTarget?: { tabId: string; sessionId: string | null; toolCallId: string | null } | null }
-export interface ArtifactStageDocumentRequest { title: string; html: string; source: ArtifactSource; originContext: ArtifactOriginContext; managed?: ManagedArtifactSpec }
+export interface ArtifactStageDocumentRequest { title: string; format?: ArtifactFormat; html: string; source: ArtifactSource; originContext: ArtifactOriginContext; managed?: ManagedArtifactSpec }
 export type ArtifactSourceLookup = { status: "draft"; draft: ArtifactDraft; candidate?: { expectedCodeRevisionId: string; compatible: boolean; stale: boolean; definition: ArtifactDefinition | null; currentDefinition: ArtifactDefinition | null } } | { status: "kept"; artifact: ArtifactRecord } | { status: "deleted"; artifactId: string } | { status: "missing" };
 export interface ArtifactKeepRequest { draftId: string; title: string }
 export interface ArtifactAcceptRevisionRequest { draftId: string; expectedCodeRevisionId: string }
@@ -138,6 +139,7 @@ export interface ArtifactPruneResult { removedSnapshots: number; removedRevision
 export interface ArtifactRestoreSnapshotRequest { artifactId: string; dataSnapshotId: string; expectedCodeRevisionId: string }
 export interface ArtifactSavePartRequest { artifactId: string; codeRevisionId: string; dataSnapshotId: string; part: "dataset"; datasetId: string; captureId?: string }
 export interface ArtifactExportHtmlSourceRequest { artifactId: string; codeRevisionId: string; theme: { dark: boolean; tokens: Record<string, string> } }
+export interface ArtifactExportOpenUiSourceRequest { artifactId: string; codeRevisionId: string }
 export interface ArtifactLibraryChanged { epoch: number; artifactIds: string[]; kind: "changed" | "deleted" | "disabled" | "thumbnail" }
 export interface ArtifactResolveSourceRequest { tabId: string; sessionId: string | null; toolCallId: string | null; sourceHash: string; draftId?: string }
 export interface ArtifactReferenceRequest extends ArtifactCreateReferenceRequest { targetTabId: string }
@@ -293,9 +295,11 @@ export function validateManagedArtifactSpec(value: unknown): asserts value is Ma
   if (v.basedOn !== undefined) { const b = object(v.basedOn, ["referenceId"]); assertArtifactUuid(b.referenceId); }
 }
 export function validateArtifactDocument(value: ArtifactStageDocumentRequest): void {
-  validateArtifactJson(value); const v = object(value, ["title", "html", "source", "originContext", "managed"], ["title", "html", "source", "originContext"]);
+  validateArtifactJson(value); const v = object(value, ["title", "format", "html", "source", "originContext", "managed"], ["title", "html", "source", "originContext"]);
+  const format: ArtifactFormat = v.format === undefined ? "html" : (v.format === "html" || v.format === "openui" ? v.format : fail("Invalid artifact format"));
   string(v.title, ARTIFACT_LIMITS.titleChars); string(v.html, Number.MAX_SAFE_INTEGER);
-  if (artifactUtf8Bytes(v.html) > ARTIFACT_LIMITS.htmlBytes) throw new ArtifactError("over-limit", "HTML exceeds byte limit");
+  const maxBytes = format === "openui" ? 128 * 1024 : ARTIFACT_LIMITS.htmlBytes;
+  if (artifactUtf8Bytes(v.html) > maxBytes) throw new ArtifactError("over-limit", format === "openui" ? "OpenUI program exceeds byte limit" : "HTML exceeds byte limit");
   validateArtifactSource(v.source); if (v.managed !== undefined) validateManagedArtifactSpec(v.managed);
   const origin = object(v.originContext, ["kind", "label", "path"], ["kind"]);
   if (origin.kind === "project") { string(origin.label, 200); string(origin.path); }

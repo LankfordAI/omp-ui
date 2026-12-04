@@ -190,7 +190,7 @@ import type {
   ArtifactListRequest, ArtifactListResult, ArtifactPartResult, ArtifactPinRequest, ArtifactPrepareRefreshRequest,
   ArtifactReadRequest, ArtifactReadThumbnailRequest, ArtifactRecord, ArtifactReference, ArtifactReferenceRequest,
   ArtifactRefreshRequest, ArtifactResolveSourceRequest, ArtifactSourceLookup, ArtifactThumbnailResult,
-  ArtifactRenameRequest, ArtifactDiscardCaptureRequest, ArtifactDismissRefreshRequest, ArtifactPruneRequest, ArtifactPruneResult, ArtifactRestoreSnapshotRequest, ArtifactSavePartRequest, ArtifactExportHtmlSourceRequest,
+  ArtifactRenameRequest, ArtifactDiscardCaptureRequest, ArtifactDismissRefreshRequest, ArtifactPruneRequest, ArtifactPruneResult, ArtifactRestoreSnapshotRequest, ArtifactSavePartRequest, ArtifactExportHtmlSourceRequest, ArtifactExportOpenUiSourceRequest, ArtifactPatchUserStateRequest, ArtifactPatchDraftStateRequest, ArtifactDraft,
 } from "./artifacts";
 import { artifactFailure, serializeArtifactFailure } from "./artifacts";
 import { PLAN_DISMISS, PLAN_EXECUTE, PLAN_REFINE, type PlanAnswerResult, type PlanReviewVerdict } from "./plan";
@@ -288,7 +288,7 @@ import {
   artifactKeepCodec, artifactAcceptCodec, artifactReferenceCodec, artifactRefreshCodec,
   artifactApplyCodec, artifactDiscardCodec, artifactDeleteCodec,
   artifactRenameCodec, artifactPinCodec, artifactReadThumbnailCodec, artifactDiscardCaptureCodec, artifactDismissRefreshCodec, artifactPruneCodec, artifactRestoreCodec,
-  artifactSavePartCodec, artifactExportHtmlCodec,
+  artifactSavePartCodec, artifactExportHtmlCodec, artifactExportOpenUiCodec, artifactPatchUserStateCodec, artifactPatchDraftStateCodec,
   spillIdCodec,
   routineInputCodec,
   routinePatchCodec,
@@ -420,6 +420,9 @@ export const BACKEND_CHANNELS = {
   artifactRestoreSnapshot: { channel: "artifacts:restoreSnapshot", ...request<[input: ArtifactRestoreSnapshotRequest], ArtifactRecord>([artifactRestoreCodec]) },
   artifactSavePart: { channel: "artifacts:savePart", ...request<[input: ArtifactSavePartRequest], string | null>([artifactSavePartCodec]) },
   artifactExportHtmlSource: { channel: "artifacts:exportHtmlSource", ...request<[input: ArtifactExportHtmlSourceRequest], string | null>([artifactExportHtmlCodec]) },
+  artifactExportOpenUiSource: { channel: "artifacts:exportOpenUiSource", ...request<[input: ArtifactExportOpenUiSourceRequest], string | null>([artifactExportOpenUiCodec]) },
+  artifactPatchUserState: { channel: "artifacts:patchUserState", ...request<[input: ArtifactPatchUserStateRequest], ArtifactRecord>([artifactPatchUserStateCodec]) },
+  artifactPatchDraftState: { channel: "artifacts:patchDraftState", ...request<[input: ArtifactPatchDraftStateRequest], ArtifactDraft>([artifactPatchDraftStateCodec]) },
   onArtifactLibraryChanged: {channel: "artifacts:changed", ...event<[change: ArtifactLibraryChanged]>()},
   /**
    * Registers a directory as a project. `path` may be ~-prefixed or absolute;

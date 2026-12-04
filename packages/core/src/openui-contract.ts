@@ -1,3 +1,5 @@
+import { validateArtifactAuthoringSpec, type ManagedArtifactAuthoringSpec } from "./artifacts";
+
 // OpenUI inline generative UI contract (issue #1584, ADR-0106).
 // Pure — ZERO third-party or `node:` imports — so the renderer entry chunk
 // can import constants, arg validation, and streaming extraction without
@@ -21,6 +23,7 @@ export const OPENUI_TITLE_MAX = 200;
 export interface OpenUiArgs {
   title?: string;
   ui: string;
+  artifact?: ManagedArtifactAuthoringSpec;
 }
 
 const encoder = new TextEncoder();
@@ -48,7 +51,7 @@ export function parseOpenUiArgs(
   }
   const record = raw as Record<string, unknown>;
   for (const key of Object.keys(record)) {
-    if (key !== "ui" && key !== "title") {
+    if (key !== "ui" && key !== "title" && key !== "artifact") {
       return { ok: false, reason: `Unknown field: ${key}` };
     }
   }
@@ -86,9 +89,22 @@ export function parseOpenUiArgs(
     return { ok: false, reason: "Pass plain OpenUI Lang 1.0 statements without protocol markers." };
   }
 
+  let artifact: ManagedArtifactAuthoringSpec | undefined;
+  if (record.artifact !== undefined) {
+    try {
+      validateArtifactAuthoringSpec(record.artifact);
+      artifact = record.artifact;
+    } catch (error) {
+      return { ok: false, reason: error instanceof Error ? error.message : "Invalid managed artifact contract" };
+    }
+  }
   return {
     ok: true,
-    args: title !== undefined ? { title, ui } : { ui },
+    args: {
+      ...(title !== undefined ? { title } : {}),
+      ui,
+      ...(artifact !== undefined ? { artifact } : {}),
+    },
   };
 }
 

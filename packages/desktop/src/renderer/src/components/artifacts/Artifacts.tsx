@@ -3,6 +3,9 @@ import {
   ARTIFACT_LIMITS,
   ARTIFACT_PRUNE_KEEP_DEFAULTS,
   type ArtifactDescription,
+  type ArtifactFormat,
+  type ArtifactJson,
+  type ArtifactJsonObject,
   type ArtifactListItem,
 } from "@omp-ui/core/artifacts";
 import { composeHtmlArtifactDocument, htmlArtifactThemeCss } from "@omp-ui/core/html-artifact";
@@ -36,8 +39,12 @@ export function Artifacts() {
 
   const [description, setDescription] = useState<ArtifactDescription | null>(null);
   const [preview, setPreview] = useState<{
+    format: ArtifactFormat;
     html: string;
     source: { artifactId: string; codeRevisionId: string; dataSnapshotId: string };
+    stateRevision: number;
+    userState: ArtifactJsonObject;
+    datasets: Record<string, ArtifactJson>;
   } | null>(null);
   const [previewReload, setPreviewReload] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -168,13 +175,55 @@ export function Artifacts() {
       ) {
         throw new Error("The saved definition is invalid.");
       }
+      const format: ArtifactFormat =
+        "format" in parsed && parsed.format === "openui"
+          ? "openui"
+          : next.code.format === "openui"
+            ? "openui"
+            : "html";
+      let userState: ArtifactJsonObject = {};
+      const datasets: Record<string, ArtifactJson> = {};
+      if (format === "openui") {
+        const rawState = await readAllPart(
+          {
+            artifactId: selectedId,
+            codeRevisionId: next.code.codeRevisionId,
+            dataSnapshotId: next.snapshot.dataSnapshotId,
+            part: "state",
+          },
+          { maxBytes: ARTIFACT_LIMITS.stateBytes },
+        );
+        if (canceled) return;
+        const parsedState: unknown = JSON.parse(rawState);
+        if (parsedState !== null && typeof parsedState === "object" && !Array.isArray(parsedState)) {
+          userState = parsedState as ArtifactJsonObject;
+        }
+        for (const ds of next.snapshot.datasets) {
+          const rawDs = await readAllPart(
+            {
+              artifactId: selectedId,
+              codeRevisionId: next.code.codeRevisionId,
+              dataSnapshotId: next.snapshot.dataSnapshotId,
+              part: "dataset",
+              datasetId: ds.id,
+            },
+            { maxBytes: ARTIFACT_LIMITS.datasetBytes },
+          );
+          if (canceled) return;
+          datasets[ds.id] = JSON.parse(rawDs) as ArtifactJson;
+        }
+      }
       setPreview({
+        format,
         html: parsed.html,
         source: {
           artifactId: selectedId,
           codeRevisionId: next.code.codeRevisionId,
           dataSnapshotId: next.snapshot.dataSnapshotId,
         },
+        stateRevision: next.snapshot.stateRevision,
+        userState,
+        datasets,
       });
     })().catch((reason: unknown) => {
       if (!canceled) setError(displayMessage(reason));
@@ -315,14 +364,22 @@ export function Artifacts() {
 
   const exportHtml = async (): Promise<void> => {
     if (!description) return;
+    const isOpenUi = description.code.format === "openui";
     setExportBusy(true);
     try {
       if (IS_ELECTRON) {
-        await backend.artifactExportHtmlSource({
-          artifactId: description.artifact.artifactId,
-          codeRevisionId: description.code.codeRevisionId,
-          theme: { dark: theme.dark, tokens: theme.tokens },
-        });
+        if (isOpenUi) {
+          await backend.artifactExportOpenUiSource({
+            artifactId: description.artifact.artifactId,
+            codeRevisionId: description.code.codeRevisionId,
+          });
+        } else {
+          await backend.artifactExportHtmlSource({
+            artifactId: description.artifact.artifactId,
+            codeRevisionId: description.code.codeRevisionId,
+            theme: { dark: theme.dark, tokens: theme.tokens },
+          });
+        }
       } else {
         const page = await readAllPart({
           artifactId: description.artifact.artifactId,
@@ -331,16 +388,20 @@ export function Artifacts() {
           part: "definition",
         });
         const parsed: unknown = JSON.parse(page);
-        const html =
+        const sourceText =
           typeof parsed === "object" && parsed !== null && "html" in parsed && typeof parsed.html === "string"
             ? parsed.html
             : null;
-        if (html === null) throw new Error("The saved definition is invalid.");
-        downloadBlob(
-          safeDownloadName(description.artifact.title, "html"),
-          "text/html",
-          composeHtmlArtifactDocument(html, htmlArtifactThemeCss(theme.tokens, theme.dark), false),
-        );
+        if (sourceText === null) throw new Error("The saved definition is invalid.");
+        if (isOpenUi) {
+          downloadBlob(safeDownloadName(description.artifact.title, "openui"), "text/plain", sourceText);
+        } else {
+          downloadBlob(
+            safeDownloadName(description.artifact.title, "html"),
+            "text/html",
+            composeHtmlArtifactDocument(sourceText, htmlArtifactThemeCss(theme.tokens, theme.dark), false),
+          );
+        }
       }
       setExportingHtml(false);
     } catch (reason) {
@@ -518,9 +579,13 @@ export function Artifacts() {
           width="w-[min(30rem,96vw)]"
         >
           <div className="space-y-4 p-4">
-            <h2 id="artifact-export-html-title" className="text-base font-semibold">Export HTML source?</h2>
+            <h2 id="artifact-export-html-title" className="text-base font-semibold">
+              {description.code.format === "openui" ? "Export OpenUI source?" : "Export HTML source?"}
+            </h2>
             <p className="text-sm text-ink-mid">
-              The saved file runs outside omp-ui&apos;s protections, in a normal browser tab with full network access. Interactive behavior is not included — this exports the static (scripts-off) document only.
+              {description.code.format === "openui"
+                ? "This exports the raw OpenUI Lang source program (.openui)."
+                : "The saved file runs outside omp-ui's protections, in a normal browser tab with full network access. Interactive behavior is not included — this exports the static (scripts-off) document only."}
             </p>
             {description.artifact.managed && (
               <p className="text-sm text-ink-dim">Saved state and datasets are not embedded in the exported file.</p>
@@ -528,7 +593,9 @@ export function Artifacts() {
             {error && <p role="alert" className="text-sm text-rose">{error}</p>}
             <div className="flex flex-wrap justify-end gap-2">
               <Button disabled={exportBusy} onClick={() => setExportingHtml(false)}>Cancel</Button>
-              <Button disabled={exportBusy} variant="solid" onClick={() => void exportHtml()}>Export HTML</Button>
+              <Button disabled={exportBusy} variant="solid" onClick={() => void exportHtml()}>
+                {description.code.format === "openui" ? "Export OpenUI" : "Export HTML"}
+              </Button>
             </div>
           </div>
         </Modal>

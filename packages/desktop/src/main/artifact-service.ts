@@ -3,15 +3,16 @@ import { existsSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import {
   ArtifactError, ArtifactStore, ARTIFACT_LIMITS, assertArtifactUuid,
-  parseHtmlArtifactArgs, validateArtifactJson, normalizeArtifactAuthoringSpec, validateArtifactDatasets,
+  parseHtmlArtifactArgs, parseOpenUiArgs, validateArtifactJson, normalizeArtifactAuthoringSpec, validateArtifactDatasets,
   composeHtmlArtifactDocument, htmlArtifactThemeCss,
   type ArtifactJson, type ArtifactJsonObject, type ArtifactSource, type ArtifactDatasetInput, type ArtifactProvenance,
-  type ManagedArtifactSpec, type HtmlArtifactArgs, type ArtifactListRequest, type ArtifactListResult, type ArtifactDescribeRequest, type ArtifactOriginContext,
+  type ManagedArtifactSpec, type ManagedArtifactAuthoringSpec, type ArtifactFormat, type ArtifactListRequest, type ArtifactListResult, type ArtifactDescribeRequest, type ArtifactOriginContext,
   type ArtifactReadRequest, type ArtifactKeepRequest, type ArtifactAcceptRevisionRequest,
   type ArtifactReferenceRequest, type ArtifactPrepareRefreshRequest, type ArtifactApplyCaptureRequest,
   type ArtifactDeleteRequest, type ArtifactResolveSourceRequest, type ArtifactLibraryChanged,
   type ArtifactRenameRequest, type ArtifactPinRequest, type ArtifactReadThumbnailRequest,
-  type ArtifactDiscardCaptureRequest, type ArtifactDismissRefreshRequest, type ArtifactPruneRequest, type ArtifactRestoreSnapshotRequest, type ArtifactSavePartRequest, type ArtifactExportHtmlSourceRequest,
+  type ArtifactDiscardCaptureRequest, type ArtifactDismissRefreshRequest, type ArtifactPruneRequest, type ArtifactRestoreSnapshotRequest, type ArtifactSavePartRequest, type ArtifactExportHtmlSourceRequest, type ArtifactExportOpenUiSourceRequest,
+  type ArtifactPatchUserStateRequest, type ArtifactPatchDraftStateRequest,
 } from "@omp-ui/core";
 import { parseArtifactReferenceUri, parseArtifactPromptReferences, splitArtifactRefreshContext, withArtifactReferenceContext, withArtifactRefreshContext } from "@omp-ui/core";
 import type { ArtifactRefreshEntry, RoutineArtifactBinding } from "@omp-ui/core";
@@ -154,19 +155,19 @@ export class ArtifactService {
     return datasets;
   }
   async stageRender(request: {
-    tabId: string; toolCallId: string | null; args: unknown;
+    tabId: string; toolCallId: string | null; args: unknown; format?: ArtifactFormat;
     materialize?: (args: unknown, localRoot: string, context: { signal: AbortSignal; authorize(): void }) => Promise<unknown>;
     authorizeRequest?: () => void;
   }) {
     const target = this.target(request.tabId); const epoch = this.epoch;
     if (target.artifactsAvailable === false && request.args !== null && typeof request.args === "object" && "artifact" in request.args) throw new ArtifactError("unavailable", target.artifactError ?? "Artifact host tool registration is unavailable");
     const source = this.source(target, request.toolCallId, request.args);
-    const parsed = parseHtmlArtifactArgs(request.args);
-    if (!parsed.ok) throw new ArtifactError("unsupported-contract", parsed.reason);
-    const serviceAuthorize = this.authorizer(request.tabId, target, epoch, parsed.args.artifact !== undefined);
+    const format: ArtifactFormat = request.format === "openui" ? "openui" : "html";
+    const parsedDoc = this.parseStageArgs(request.args, format);
+    const serviceAuthorize = this.authorizer(request.tabId, target, epoch, parsedDoc.artifact !== undefined);
     const authorize = () => { request.authorizeRequest?.(); serviceAuthorize(); };
-    const fileBacked = parsed.args.artifact?.datasets.some(dataset => "valueFile" in dataset) ?? false;
-    if (!fileBacked) return this.stageDocument(request.tabId, target, epoch, parsed.args, source, authorize);
+    const fileBacked = parsedDoc.artifact?.datasets.some(dataset => "valueFile" in dataset) ?? false;
+    if (!fileBacked) return this.stageDocument(request.tabId, target, epoch, parsedDoc, source, authorize);
     if (request.materialize === undefined) throw new ArtifactError("unavailable", "File-backed dataset materialization is unavailable");
     if (target.sessionId === null) throw new ArtifactError("source-missing", "File-backed datasets require a materialized native session");
     const cancellation = new AbortController(); this.sourceReads.add(cancellation);
@@ -177,12 +178,21 @@ export class ArtifactService {
       const localRoot = await resolveArtifactLocalRoot({ transcriptPath, sessionId: target.sessionId,
         lineageDir: target.lineageDir, archiveLineageDir: target.archiveLineageDir }); authorize();
       const resolvedArgs = await request.materialize(request.args, localRoot, { signal: cancellation.signal, authorize }); authorize();
-      const resolved = parseHtmlArtifactArgs(resolvedArgs);
-      if (!resolved.ok) throw new ArtifactError("unsupported-contract", resolved.reason);
-      return this.stageDocument(request.tabId, target, epoch, resolved.args, source, authorize);
+      const resolvedDoc = this.parseStageArgs(resolvedArgs, format);
+      return this.stageDocument(request.tabId, target, epoch, resolvedDoc, source, authorize);
     } finally { this.sourceReads.delete(cancellation); }
   }
-  private stageDocument(tabId: string, target: ArtifactTarget, epoch: number, args: HtmlArtifactArgs, source: ArtifactSource,
+  private parseStageArgs(raw: unknown, format: ArtifactFormat): { title: string; html: string; format: ArtifactFormat; artifact?: ManagedArtifactAuthoringSpec } {
+    if (format === "openui") {
+      const parsed = parseOpenUiArgs(raw);
+      if (!parsed.ok) throw new ArtifactError("unsupported-contract", parsed.reason);
+      return { title: parsed.args.title ?? "Interactive view", html: parsed.args.ui, format: "openui", ...(parsed.args.artifact ? { artifact: parsed.args.artifact } : {}) };
+    }
+    const parsed = parseHtmlArtifactArgs(raw);
+    if (!parsed.ok) throw new ArtifactError("unsupported-contract", parsed.reason);
+    return { title: parsed.args.title, html: parsed.args.html, format: "html", ...(parsed.args.artifact ? { artifact: parsed.args.artifact } : {}) };
+  }
+  private stageDocument(tabId: string, target: ArtifactTarget, epoch: number, args: { title: string; html: string; format: ArtifactFormat; artifact?: ManagedArtifactAuthoringSpec }, source: ArtifactSource,
     authorize = this.authorizer(tabId, target, epoch)) {
     const originContext = target.originContext;
     if (originContext === undefined) throw new ArtifactError("source-missing", "Owning session origin is unavailable");
@@ -194,7 +204,7 @@ export class ArtifactService {
     const draft = this.run(authorize, () => {
       if (managed?.basedOn !== undefined) this.requireGrant(target, managed.basedOn.referenceId);
       if (target.sessionId !== null && target.runtimeKey !== null) this.storage().adoptSourceSession({ lineageDir: target.lineageDir, runtimeKey: target.runtimeKey, sessionId: target.sessionId });
-      return this.storage().stageDocument({ title: args.title, html: args.html, source, originContext, ...(managed ? { managed } : {}) });
+      return this.storage().stageDocument({ title: args.title, format: args.format, html: args.html, source, originContext, ...(managed ? { managed } : {}) });
     });
     this.publish([], "changed");
     return draft;
@@ -284,10 +294,10 @@ export class ArtifactService {
       throw new ArtifactError("source-missing", "Saved artifact source could not be read");
     } finally { this.sourceReads.delete(cancellation); }
     authorize();
-    const parsed = parseHtmlArtifactArgs(historical.args);
-    if (!parsed.ok) throw new ArtifactError("unsupported-contract", parsed.reason);
-    if (parsed.args.artifact?.datasets.some(dataset => "valueFile" in dataset)) throw new ArtifactError("source-missing", "File-backed artifact source cannot be reconstructed");
-    const draft = this.stageDocument(request.tabId, target, epoch, parsed.args, { ...source, createdAt: historical.timestamp ?? source.createdAt }, authorize);
+    const isOpenUi = historical.args !== null && typeof historical.args === "object" && !Array.isArray(historical.args) && "ui" in historical.args && !("html" in historical.args);
+    const parsedDoc = this.parseStageArgs(historical.args, isOpenUi ? "openui" : "html");
+    if (parsedDoc.artifact?.datasets.some(dataset => "valueFile" in dataset)) throw new ArtifactError("source-missing", "File-backed artifact source cannot be reconstructed");
+    const draft = this.stageDocument(request.tabId, target, epoch, parsedDoc, { ...source, createdAt: historical.timestamp ?? source.createdAt }, authorize);
     return this.storage().lookupSource({ source: draft.source });
   }
   list(request: ArtifactListRequest = {}): ArtifactListResult {
@@ -477,6 +487,21 @@ export class ArtifactService {
     const code = this.storage().readCode({ artifactId: request.artifactId, codeRevisionId: request.codeRevisionId });
     const record = this.storage().describe({ artifactId: request.artifactId }).artifact;
     return { name: record.title, html: composeHtmlArtifactDocument(code.html, htmlArtifactThemeCss(request.theme.tokens, request.theme.dark), false) };
+  }
+  openUiSource(request: ArtifactExportOpenUiSourceRequest): { name: string; ui: string } {
+    const code = this.storage().readCode({ artifactId: request.artifactId, codeRevisionId: request.codeRevisionId });
+    const record = this.storage().describe({ artifactId: request.artifactId }).artifact;
+    return { name: record.title, ui: code.html };
+  }
+  patchUserState(request: ArtifactPatchUserStateRequest) {
+    const value = this.humanMutation(store => store.patchUserState(request));
+    this.options.onChanged?.({ epoch: this.revision, artifactIds: [value.artifactId], kind: "changed" });
+    return value;
+  }
+  patchDraftState(request: ArtifactPatchDraftStateRequest) {
+    const value = this.humanMutation(store => store.patchDraftState(request));
+    this.options.onChanged?.({ epoch: this.revision, artifactIds: [], kind: "changed" });
+    return value;
   }
   delete(request: ArtifactDeleteRequest) { this.humanMutation(store => store.deleteArtifact(request)); this.publish([request.artifactId], "deleted"); }
   private requireGrant(target: ArtifactTarget, referenceId: string): void {
