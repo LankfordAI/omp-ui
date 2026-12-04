@@ -1,0 +1,48 @@
+# ADR-0106: Inline Generative UI via OpenUI Host Tool (`omp-ui_render_ui`)
+
+- **Status:** Accepted
+- **Date:** 2026-12-03
+- **Issues:** [#1584](https://github.com/LankfordAI/omp-ui/issues/1584) (Phase 1), [#1583](https://github.com/LankfordAI/omp-ui/issues/1583) (Phase 2 boundary)
+- **Amends:** ADR-0043 (host tools & `#1127` direct-call admission)
+
+## Context
+
+In the native transcript, agents previously had only `omp-ui_render_html` for visual output. `omp-ui_render_html` renders arbitrary HTML/CSS/JS inside an isolated `<webview>` guest (desktop) or sandboxed iframe, which is appropriate for custom freeform simulations and persisted managed Artifacts (ADR-0090 / ADR-0101), but heavy for routine structured responses — charts, sortable tables, KPI cards, interactive forms, and guided follow-up controls — and carries `<webview>` overhead, desktop-only quirks, and no shared design system with the surrounding transcript.
+
+We want agents to emit rich, interactive, theme-matched UI inline in the native transcript across Desktop, Remote Web, Android, and `host-lite` without executing arbitrary agent JavaScript, inflating the per-turn tool prompt, or bloating the renderer's entry bundle.
+
+## Decision
+
+Introduce a Phase 1 inline generative UI host tool, **`omp-ui_render_ui`**, paired with an on-demand read-only specification resource, **`omp-ui://openui/spec`**:
+
+1. **Essential host tool (`omp-ui_render_ui`):**
+   - Registered as `loadMode: "essential"` with a compact ~180-token description so it does not tax every turn's prompt budget.
+   - Rides `HostBridge`'s `#1127` direct-call admission (`directCalls` / `consumedDirectCalls`): calls originating from `eval`, subagents, `multi_tool_use`, or `xd://` wrappers are refused.
+   - Validated in `HostBridge` using `@openuidev/lang-core` before acceptance; malformed programs return structured validation diagnostics so the agent can retry cleanly.
+2. **On-demand specification resource (`omp-ui://openui/spec`):**
+   - Read-only URI resource backed by a checked-in generated JSON spec in `@omp-ui/core` (`packages/core/src/openui-spec.generated.json`), kept in sync by `openui:check`.
+   - Agents read `omp-ui://openui/spec` only when they need the full component catalog and OpenUI Lang grammar, avoiding a multi-kilobyte tool description on every turn.
+3. **Narrowed `omp-ui_render_html` scope:**
+   - `omp-ui_render_html`'s description is narrowed to persisted/managed Artifacts (ADR-0090 / ADR-0101) and custom freeform HTML/Canvas/SVG/JS simulations, steering routine structured visuals and interactive cards to `omp-ui_render_ui`.
+
+### Architectural & Security Invariants
+
+1. **Zero arbitrary agent JavaScript:** Rendering uses a strict whitelisted React component catalog (`@openuidev/react-ui`) with no `<webview>` guest and no agent-supplied scripts. The same renderer surface works interactively across Desktop, Remote Web, Android, and `host-lite`.
+2. **Zero outbound image/favicon egress:** `Card` drops Google favicon URLs (`CardSourceContext` sets `faviconUrl: ""`). All image-bearing components allow only `data:image/*` and `blob:` URIs. A capture-phase anchor guard plus `openOpenUiExternalUrl` enforce `isSafeHref` and remote loopback protection on every external link click.
+3. **Zero tool-provider execution in Phase 1:** `Query()` and `Mutation()` expressions are rejected at host validation and the renderer passes `toolProvider={null}`. Local reactive `$variables`, `@Set`, `@Reset`, and pure built-in functions remain enabled for client-side interactivity.
+4. **Zero entry-chunk bloat:** The `OpenUiCard` shell imports only the zero-dependency `@omp-ui/core/openui-contract` module. `OpenUiSurface` (which pulls `@openuidev/react-lang`, `@openuidev/react-ui`, `zod`, and layered CSS) is lazy-loaded as its own chunk; `check:bundle` asserts that `OpenUiSurface` remains lazy and that the entry chunk stays under `ENTRY_BUDGET_BYTES`.
+5. **Zero Electron or React in `@omp-ui/core` (ADR-0002):** `openui-contract.ts` and `openui.ts` remain pure Node/TypeScript so `host-lite` bundles identically with zero Electron or React dependencies.
+6. **Theme & cascade hygiene:** `style.css` declares `@layer theme, base, openui, components, utilities;` so OpenUI styles never clobber host utilities. Each card mounts a scoped `<ThemeProvider>` that never writes rules onto `body`. `GalleryModal` is replaced by `omp-ui`'s `Modal` (preventing `body.style.overflow` leaks). `@openuidev/devtools` auto-mount is suppressed via `globalThis[Symbol.for("openui.devtools.autoMount")] = true` and `publishObservability={false}`.
+7. **Interactive `@ToAssistant` (`ContinueConversation`) dispatch & Clean-mode pinning:** `@ToAssistant` dispatches immediately via `sendPrompt` only when the tab is a live session, idle, not held, has no blocking dialog, approval card, or pending plan review, and passes a local single-flight guard. Running and completed `OpenUiCard` render items stay pinned in Clean mode, while validation-retry calls fold into work disclosure.
+
+## Alternatives Considered
+
+- **Embedding `@openuidev/browser-bundle` inside `<webview>`:** Preserves `<webview>` isolation but forfeits native theme/layout integration, reintroduces desktop-only `<webview>` quirks, breaks parity with Remote Web and Android, and adds per-card process overhead for simple structured cards.
+- **Shipping the full OpenUI prompt specification inside the tool description:** Consumes thousands of tokens on every turn even in sessions that never render UI. Reading `omp-ui://openui/spec` on demand keeps baseline prompt cost to ~180 tokens.
+- **Combining Phase 2 persisted OpenUI Artifacts into Phase 1:** Conflates ephemeral inline generative UI with SQLite retention, revision acceptance, dataset snapshots, and scheduled refresh (ADR-0090 / ADR-0101), delaying Phase 1 delivery and coupling unrelated storage contracts.
+
+## Consequences
+
+- Agents gain a fast, safe, theme-matched inline UI surface across all clients with negligible prompt and entry-bundle overhead.
+- Keeping `packages/core/src/openui-spec.generated.json` checked in and verified by `openui:check` guarantees deterministic spec output in `host-lite` and CI without runtime introspection.
+- **Phase 2 boundary ([#1583](https://github.com/LankfordAI/omp-ui/issues/1583)):** Persisting OpenUI cards as managed Artifacts (Keep/revision acceptance, dataset binding, and scheduled refresh) and any host-mediated `Query()`/`Mutation()` execution are explicitly deferred to Phase 2.

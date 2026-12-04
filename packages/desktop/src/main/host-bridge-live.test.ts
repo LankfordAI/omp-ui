@@ -132,7 +132,7 @@ afterEach(async () => {
 });
 
 describe.skipIf(ompPath === null)("host registration on the real runtime", () => {
-  it("omp accepts the omp-ui scheme and the omp-ui_notify tool", async () => {
+  it("omp accepts the omp-ui scheme and the always-on host tools including omp-ui_render_ui", async () => {
     scope = spawnScope();
     const uriResponse = await waitFor(
       () => scope!.frames.find((f) => f.type === "response" && f.id === "omp-ui-host-uri-1"),
@@ -147,7 +147,7 @@ describe.skipIf(ompPath === null)("host registration on the real runtime", () =>
     );
     expect(toolsResponse).toMatchObject({
       success: true,
-      data: { toolNames: ["omp-ui_notify", "omp-ui_render_html"] },
+      data: { toolNames: ["omp-ui_notify", "omp-ui_render_html", "omp-ui_render_ui"] },
     });
   }, 60_000);
 });
@@ -187,6 +187,40 @@ describe.skipIf(ompPath === null || !hasApiKey)("host answering on the real runt
       isError: true,
       error: "no plan has been proposed for this session yet",
     });
+  }, 180_000);
+
+  it("omp hands an omp-ui://openui/spec read to the host bridge", async () => {
+    scope = spawnScope();
+    await waitFor(
+      () =>
+        scope!.frames.some((f) => f.type === "response" && f.id === "omp-ui-host-uri-1")
+          ? true
+          : undefined,
+      25_000,
+      "the scheme registration",
+    );
+    scope.client.send({
+      type: "prompt",
+      message: "Use the read tool on the URL omp-ui://openui/spec once. Then reply DONE.",
+    } as never);
+    const request = await waitFor(
+      () => scope!.frames.find((f) => f.type === "host_uri_request"),
+      90_000,
+      "the host_uri_request for omp-ui://openui/spec",
+    );
+    expect(request).toMatchObject({ operation: "read", url: "omp-ui://openui/spec" });
+    await waitFor(
+      () => (scope!.sent.some((f) => f.type === "host_uri_result") ? true : undefined),
+      10_000,
+      "the bridge's host_uri_result",
+    );
+    expect(scope.sent.filter((f) => f.type === "host_uri_result")).toHaveLength(1);
+    expect(scope.sent.at(-1)).toMatchObject({
+      type: "host_uri_result",
+      id: request.id,
+      contentType: "text/markdown",
+    });
+    expect(String((scope.sent.at(-1) as Record<string, unknown>).content)).toContain("Card");
   }, 180_000);
 
   it("omp hands an omp-ui_notify call to the host bridge", async () => {

@@ -18,6 +18,8 @@ import { formatBytes, formatCost, shortModelLabel, tokenCount } from "../lib/for
 import { splitInterviewDraft } from "../lib/interview-draft";
 import { supportsNarration } from "../lib/narration";
 import { isReplyWrite, replyWriteContent, supportsOutReplies } from "@omp-ui/core/out-replies";
+import { OPENUI_TOOL_NAME } from "@omp-ui/core/openui-contract";
+import { OpenUiCard } from "./OpenUiCard";
 import { useTranscriptScale } from "../lib/text-scale";
 import { columnCapFor, useTranscriptWidth } from "../lib/transcript-width";
 import { useTranscriptStyle } from "../lib/transcript-style";
@@ -1798,6 +1800,7 @@ const TranscriptRow = memo(function TranscriptRow({
     item.kind === "tool" &&
     !isPresentedReplyWrite(item, replyWrites) &&
     item.name !== HTML_ARTIFACT_TOOL_NAME &&
+    item.name !== OPENUI_TOOL_NAME &&
     !VAULT_WRITE_TOOLS.some((name) => name === item.name);
   const nested =
     nestedItems === undefined || genericCard ? undefined : (
@@ -1830,6 +1833,8 @@ const TranscriptRow = memo(function TranscriptRow({
           {/* The four vault write tools get their own card (issue #767); reads, search and list stay generic. */}
           {item.name === HTML_ARTIFACT_TOOL_NAME ? (
             <HtmlArtifactCard item={item} tabId={tabId} deferred={artifactDeferred} />
+          ) : item.name === OPENUI_TOOL_NAME ? (
+            <OpenUiCard item={item} tabId={tabId} />
           ) : VAULT_WRITE_TOOLS.some((name) => name === item.name) ? (
             <VaultToolCard item={item} tabId={tabId} />
           ) : (

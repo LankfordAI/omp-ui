@@ -38,6 +38,11 @@ import {
   HTML_ARTIFACT_TOOL_NAME,
 } from "./html-artifact";
 import {
+  OPENUI_SPEC_URI,
+  OPENUI_TITLE_MAX,
+  OPENUI_TOOL_NAME,
+} from "./openui-contract";
+import {
   SWARM_COORDINATOR_TOOL_NAME,
   SWARM_LIMITS,
   SWARM_POST_TOOL_NAME,
@@ -103,7 +108,7 @@ export interface RpcHostToolDefinition {
 export function hostUriSchemeDefinition(): RpcHostUriSchemeDefinition {
   return {
     scheme: HOST_URI_SCHEME,
-    description: "omp-ui app-owned virtual files: the session's current plan (omp-ui://plan) and the day's session index (omp-ui://sessions)",
+    description: "omp-ui app-owned virtual files: the session's current plan (omp-ui://plan), the day's session index (omp-ui://sessions), and the OpenUI component spec (omp-ui://openui/spec)",
     writable: false,
     immutable: true,
   };
@@ -137,7 +142,7 @@ export const ROUTINE_TOOL_CATALOG_TOOL_NAME = "omp-ui_routines_tool_catalog";
 /** Run one hook command on demand behind `routines:testScript`; nothing persisted. (#1311) */
 export const ROUTINE_TEST_SCRIPT_TOOL_NAME = "omp-ui_routines_test_script";
 
-/** Notify and render_html are always present; registered vaults enable the ten vault tools; the caller's fleet gate (every chat, or the fleet setting) enables the fleet tools; a session-bound device pane enables omp-ui_device; the theme agent-access setting enables omp-ui_theme_save, omp-ui_theme_set and omp-ui_theme_list after it; the issue agent-access setting enables omp-ui_issue_draft and omp-ui_issue_file after that; managed artifacts enable omp-ui_artifact_capture; the Routines gate enables the routines tools; the session-secrets gate enables omp-ui_secret_exec and omp-ui_secret_http. */
+/** Notify, render_html, and render_ui are always present; registered vaults enable the ten vault tools; the caller's fleet gate (every chat, or the fleet setting) enables the fleet tools; a session-bound device pane enables omp-ui_device; the theme agent-access setting enables omp-ui_theme_save, omp-ui_theme_set and omp-ui_theme_list after it; the issue agent-access setting enables omp-ui_issue_draft and omp-ui_issue_file after that; managed artifacts enable omp-ui_artifact_capture; the Routines gate enables the routines tools; the session-secrets gate enables omp-ui_secret_exec and omp-ui_secret_http. */
 export function hostToolsDefinition(
   opts: HostToolOptions = { vault: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false, secrets: false },
 ): RpcHostToolDefinition[] {
@@ -159,6 +164,7 @@ export function hostToolsDefinition(
       },
     },
     renderHtmlTool(opts.artifacts),
+    renderUiTool(),
   ];
   if (opts.vault) tools.push(...vaultTools());
   if (opts.fleet) tools.push(...fleetTools());
@@ -537,8 +543,7 @@ function renderHtmlTool(artifacts: boolean): RpcHostToolDefinition {
     name: HTML_ARTIFACT_TOOL_NAME,
     loadMode: "essential",
     description:
-      "Show the user a self-contained interactive HTML document that sits flush in their transcript at its own content height, with no card chrome around it — like a figure in prose: a chart of results, a sortable table, a dependency graph, a small simulator. " +
-      "Use it when a visual explains better than prose; never for plain text. " +
+      "Create or revise a persistent Artifact for the user's Artifacts library, or render custom freeform HTML/Canvas/SVG/JS simulations that omp-ui_render_ui's component catalog cannot express. Call this tool ONLY when the user explicitly asks for an Artifact (Keep/Refresh/saved state) or asks for custom freeform HTML/Canvas/SVG visuals; for standard charts, tables, dashboards, comparisons, itineraries, forms, tabs, and interactive chat UI, use omp-ui_render_ui instead. " +
       "Call it once your work is done, right before your final reply; the transcript shows every figure directly below the run's final reply, as the last thing in the turn. " +
       "Call directly as its own tool call. Calls made from eval or subagents get no card and cannot be kept. For large datasets, write the JSON to local:// and pass valueFile. " +
       "Body margin is reset and the page background matches the transcript canvas. Do not add a page wrapper background, outer border, or duplicate title heading; lead with the figure. The URL fragment is reserved for height reporting — keep all document state in JS. " +
@@ -566,6 +571,41 @@ function renderHtmlTool(artifacts: boolean): RpcHostToolDefinition {
         ...(artifacts ? { artifact: managedArtifactSchema() } : {}),
       },
       required: ["title", "html"],
+    },
+  };
+}
+
+/**
+ * Inline generative UI host tool (issue #1584, ADR-0106). Essential so the model
+ * emits a direct tool call whose streamed OpenUI Lang program renders natively
+ * across desktop, remote web, and Android without an arbitrary-JS guest.
+ */
+function renderUiTool(): RpcHostToolDefinition {
+  return {
+    name: OPENUI_TOOL_NAME,
+    loadMode: "essential",
+    description:
+      "Stream a rich interactive OpenUI card natively in the transcript — dashboards, charts, tables, tabs, accordions, KPI cards, comparisons, itineraries, forms, and clickable follow-ups — across desktop, web, and Android. " +
+      `Read ${OPENUI_SPEC_URI} once before your first call in a session for exact component signatures, positional argument order, and examples. ` +
+      "Pass raw OpenUI Lang 1.0 statements starting with root = Card([...]) and no markdown code fences. " +
+      "Call directly as its own tool call; calls from eval or subagents get no transcript card. " +
+      "Inline all data directly in statements (Query() and Mutation() live tool calls are not supported); external http(s) image URLs are blocked. " +
+      "Interactive @ToAssistant clicks send immediately as the user's next prompt in this session.",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["ui"],
+      properties: {
+        title: {
+          type: "string",
+          maxLength: OPENUI_TITLE_MAX,
+          description: "Short accessible title shown on expand and fallback.",
+        },
+        ui: {
+          type: "string",
+          description: "Raw OpenUI Lang 1.0 program with root = Card([...]) as the first line. No markdown fences.",
+        },
+      },
     },
   };
 }

@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  OPENUI_TELEMETRY_DISABLED: "1"
+
 concurrency:
   # Stale pushes to the same PR supersede one another. Push runs get their own
   # group per SHA so two commits landing on main while the gfx1201 pool is
@@ -141,6 +144,7 @@ jobs:
             packages/desktop/src/main \
             package.json \
             package-lock.json \
+            .npmrc \
             .dockerignore \
             .github/workflows/ci.yml | grep -q .; then
             echo "run=true" >> "$GITHUB_OUTPUT"

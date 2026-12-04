@@ -13,11 +13,11 @@
   },
   "main": "./out/main/index.js",
   "scripts": {
-    "predev": "npm run themes:generate && install-electron --no",
+    "predev": "npm run themes:generate && npm run openui:generate && install-electron --no",
     "dev": "electron-vite dev --watch",
     "predev:headless": "npm run predev",
     "dev:headless": "node scripts/dev-headless.mjs",
-    "build": "npm run themes:generate && electron-vite build && npm run build:web",
+    "build": "npm run themes:generate && npm run openui:generate && electron-vite build && npm run build:web",
     "build:web": "vite build --config vite.web.config.ts",
     "package": "npm run package:linux",
     "package:linux": "npm run build && electron-builder --linux",
@@ -38,7 +38,9 @@
     "icon": "node scripts/render-icon.mjs",
     "themes:generate": "node scripts/generate-theme-css.mjs",
     "themes:check": "node scripts/generate-theme-css.mjs --check",
-    "test": "npm run themes:check && npm run test:unit",
+    "openui:generate": "node scripts/generate-openui-spec.mjs",
+    "openui:check": "node scripts/generate-openui-spec.mjs --check",
+    "test": "npm run themes:check && npm run openui:check && npm run test:unit",
     "test:unit": "vitest run --passWithNoTests",
     "test:live": "vitest run --config vitest.live.config.ts",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
@@ -61,6 +63,9 @@
     "@fontsource/ubuntu": "^5.3.0",
     "@fontsource/ubuntu-mono": "^5.3.0",
     "@lezer/markdown": "^1.8.1",
+    "@openuidev/react-headless": "^0.20.3",
+    "@openuidev/react-lang": "^1.2.0",
+    "@openuidev/react-ui": "^0.20.3",
     "@shikijs/langs": "^4.4.3",
     "@tailwindcss/vite": "^4.3.3",
     "@types/node": "^26.1.2",
@@ -93,6 +98,7 @@
     "vite": "^7.2.4",
     "vitest": "^4.1.10",
     "ws": "^8.18.3",
+    "zod": "^4.6.7",
     "zustand": "^5.0.14"
   }
 }

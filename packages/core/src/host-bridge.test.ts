@@ -21,6 +21,7 @@ import {
   type RpcHostToolDefinition,
 } from "./host-bridge";
 import { HTML_ARTIFACT_TOOL_NAME } from "./html-artifact";
+import { OPENUI_SPEC_URI, OPENUI_TITLE_MAX, OPENUI_TOOL_NAME } from "./openui-contract";
 import { ISSUE_DRAFT_TOOL_NAME, ISSUE_FILE_TOOL_NAME } from "./issue-tool";
 import { THEME_LIST_TOOL_NAME, THEME_SET_TOOL_NAME, THEME_TOOL_NAME } from "./theme-tool";
 
@@ -32,11 +33,18 @@ describe("host registration definitions", () => {
     expect(definition.scheme).toMatch(/^[a-z][a-z0-9+.-]*$/);
     expect(definition.writable).toBe(false);
     expect(definition.immutable).toBe(true);
+    expect(definition.description).toContain("omp-ui://plan");
+    expect(definition.description).toContain("omp-ui://sessions");
+    expect(definition.description).toContain(OPENUI_SPEC_URI);
   });
 
-  it("registers notify and render_html as namespaced tools with object parameter schemas", () => {
+  it("registers notify, render_html, and render_ui as namespaced tools with object parameter schemas", () => {
     const tools = hostToolsDefinition();
-    expect(tools.map((tool) => tool.name)).toEqual([HOST_NOTIFY_TOOL_NAME, HTML_ARTIFACT_TOOL_NAME]);
+    expect(tools.map((tool) => tool.name)).toEqual([
+      HOST_NOTIFY_TOOL_NAME,
+      HTML_ARTIFACT_TOOL_NAME,
+      OPENUI_TOOL_NAME,
+    ]);
     for (const tool of tools) {
       // omp rejects the WHOLE set_host_tools command on a name collision; the
       // namespace is what keeps that impossible against built-ins.
@@ -49,6 +57,24 @@ describe("host registration definitions", () => {
       loadMode: "essential",
       parameters: { additionalProperties: false, required: ["title", "html"] },
     });
+    expect(tools[1]!.description).toContain("omp-ui_render_ui");
+    expect(tools[1]!.description).toContain("sandboxed with NO network");
+    expect(tools[2]).toMatchObject({
+      name: OPENUI_TOOL_NAME,
+      loadMode: "essential",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        required: ["ui"],
+        properties: {
+          title: { type: "string", maxLength: OPENUI_TITLE_MAX },
+          ui: { type: "string" },
+        },
+      },
+    });
+    expect(tools[2]!.description).toContain(OPENUI_SPEC_URI);
+    expect(tools[2]!.description).toContain("Query()");
+    expect(tools[2]!.description).toContain("@ToAssistant");
   });
 
   it("publishes object-root host tools without provider-rejected root combinators", () => {
@@ -122,6 +148,7 @@ describe("host registration definitions", () => {
           },
         },
         { name: "omp-ui_render_html" },
+        { name: "omp-ui_render_ui" },
       ],
     });
     expect(setHostToolsCommand({ vault: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false }, "tools-custom")).toMatchObject({ id: "tools-custom" });
@@ -131,6 +158,7 @@ describe("host registration definitions", () => {
     expect(hostToolsDefinition({ vault: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false }).map((tool) => tool.name)).toEqual([
       "omp-ui_notify",
       "omp-ui_render_html",
+      "omp-ui_render_ui",
     ]);
     const command = setHostToolsCommand({ vault: true, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false }, "vault-tools") as {
       id: string;
@@ -142,6 +170,7 @@ describe("host registration definitions", () => {
     expect(command.tools.map((tool) => tool.name)).toEqual([
       "omp-ui_notify",
       "omp-ui_render_html",
+      "omp-ui_render_ui",
       "omp-ui_vault_search",
       "omp-ui_vault_read",
       "omp-ui_vault_list",
@@ -153,7 +182,7 @@ describe("host registration definitions", () => {
       "omp-ui_vault_delete",
       "omp-ui_vault_refactor",
     ]);
-    for (const tool of command.tools.slice(2)) {
+    for (const tool of command.tools.slice(3)) {
       expect(tool.name).toMatch(/^[a-z][a-z0-9._-]*$/);
       expect(tool.loadMode).toBe("essential");
       expect(tool.parameters.type).toBe("object");
@@ -163,12 +192,13 @@ describe("host registration definitions", () => {
   });
 
   it.each([
-    [{ vault: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false }, ["omp-ui_notify", "omp-ui_render_html"]],
+    [{ vault: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false }, ["omp-ui_notify", "omp-ui_render_html", "omp-ui_render_ui"]],
     [
       { vault: false, fleet: true, device: false, theme: false, issues: false, artifacts: false, routines: false },
       [
         "omp-ui_notify",
         "omp-ui_render_html",
+        "omp-ui_render_ui",
         "omp-ui_fleet_machines",
         "omp-ui_fleet_dispatch",
         "omp-ui_fleet_status",
@@ -188,6 +218,7 @@ describe("host registration definitions", () => {
       [
         "omp-ui_notify",
         "omp-ui_render_html",
+        "omp-ui_render_ui",
         "omp-ui_vault_search",
         "omp-ui_vault_read",
         "omp-ui_vault_list",
@@ -205,6 +236,7 @@ describe("host registration definitions", () => {
       [
         "omp-ui_notify",
         "omp-ui_render_html",
+        "omp-ui_render_ui",
         "omp-ui_vault_search",
         "omp-ui_vault_read",
         "omp-ui_vault_list",
@@ -248,6 +280,7 @@ describe("host registration definitions", () => {
     expect(names).toEqual([
       "omp-ui_notify",
       "omp-ui_render_html",
+      "omp-ui_render_ui",
       "omp-ui_device",
       THEME_TOOL_NAME,
       THEME_SET_TOOL_NAME,
@@ -255,7 +288,7 @@ describe("host registration definitions", () => {
       "omp-ui_artifact_capture",
     ]);
     const theme = hostToolsDefinition({ vault: false, fleet: false, device: false, theme: true, issues: false, artifacts: false, routines: false });
-    for (const tool of theme.slice(2)) {
+    for (const tool of theme.slice(3)) {
       expect(tool.loadMode).toBe("essential");
       expect(tool.parameters.type).toBe("object");
       for (const key of ["oneOf", "anyOf", "allOf"]) expect(tool.parameters, key).not.toHaveProperty(key);
@@ -270,6 +303,7 @@ describe("host registration definitions", () => {
     expect(names).toEqual([
       "omp-ui_notify",
       "omp-ui_render_html",
+      "omp-ui_render_ui",
       THEME_TOOL_NAME,
       THEME_SET_TOOL_NAME,
       THEME_LIST_TOOL_NAME,
@@ -277,7 +311,7 @@ describe("host registration definitions", () => {
       ISSUE_FILE_TOOL_NAME,
       "omp-ui_artifact_capture",
     ]);
-    for (const tool of hostToolsDefinition({ vault: false, fleet: false, device: false, theme: false, issues: true, artifacts: false, routines: false }).slice(2)) {
+    for (const tool of hostToolsDefinition({ vault: false, fleet: false, device: false, theme: false, issues: true, artifacts: false, routines: false }).slice(3)) {
       expect(tool.loadMode).toBe("essential");
       expect(tool.parameters.type).toBe("object");
       expect(tool.parameters.additionalProperties).toBe(false);
@@ -288,7 +322,7 @@ describe("host registration definitions", () => {
   });
 
   it("advertises the fleet tools as essential strict object schemas", () => {
-    const fleet = hostToolsDefinition({ vault: false, fleet: true, device: false, theme: false, issues: false, artifacts: false, routines: false }).slice(2);
+    const fleet = hostToolsDefinition({ vault: false, fleet: true, device: false, theme: false, issues: false, artifacts: false, routines: false }).slice(3);
     for (const tool of fleet) {
       expect(tool.loadMode).toBe("essential");
       expect(tool.parameters.type).toBe("object");
@@ -328,7 +362,7 @@ describe("host registration definitions", () => {
   });
 
   it("advertises each tool's exact argument types, required fields and defaults", () => {
-    const actual = hostToolsDefinition({ vault: true, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false }).slice(2).map((tool) => {
+    const actual = hostToolsDefinition({ vault: true, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false }).slice(3).map((tool) => {
       const properties = tool.parameters.properties as Record<string, Record<string, unknown>>;
       return {
         name: tool.name,

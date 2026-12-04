@@ -1025,3 +1025,41 @@ describe("thinking duration rollup (issue #1513)", () => {
     expect(ex.work!).not.toHaveProperty("thinkingMs");
   });
 });
+
+describe("OpenUI tool pinning in Clean mode (issue #1584)", () => {
+  const build = (items: RenderItem[]): CleanExchange =>
+    buildCleanExchanges({
+      items,
+      runs: simpleRuns(items),
+      nestedItems: new Map(),
+      exchangeChanges: summarizeExchanges(items),
+      exchangeAnchors: anchorsFor(items),
+      turnActive: false,
+      replyWrites: true,
+      narrationEnabled: false,
+      toolCardFollows: new Set<string>(),
+    })[0]!;
+
+  it("pins omp-ui_render_ui when running or done, and folds it into work when error", () => {
+    const runningEx = build([
+      user("u1", "show", 1_000),
+      tool("t-run", "omp-ui_render_ui", { ui: "root = Card([])" }, { status: "running" }),
+    ]);
+    expect(runningEx.pinnedRows.some((r) => r.item.id === "t-run")).toBe(true);
+
+    const doneEx = build([
+      user("u2", "show", 1_000),
+      tool("t-done", "omp-ui_render_ui", { ui: "root = Card([])" }, { status: "done" }),
+      assistant("a2", "Here it is.", { timestamp: 2_000 }),
+    ]);
+    expect(doneEx.pinnedRows.some((r) => r.item.id === "t-done")).toBe(true);
+
+    const errEx = build([
+      user("u3", "show", 1_000),
+      tool("t-err", "omp-ui_render_ui", {}, { status: "error", resultText: "bad syntax" }),
+      assistant("a3", "Fixed it.", { timestamp: 2_000 }),
+    ]);
+    expect(errEx.pinnedRows.some((r) => r.item.id === "t-err")).toBe(false);
+    expect(errEx.work).not.toBeNull();
+  });
+});

@@ -32,6 +32,9 @@ on:
 permissions:
   contents: read
 
+env:
+  OPENUI_TELEMETRY_DISABLED: "1"
+
 jobs:
   checks:
     runs-on: ${{ fromJSON(inputs.runner) }}
@@ -56,6 +59,7 @@ jobs:
       - run: npm run typecheck
       - run: node --test scripts/release-artifacts.test.mjs scripts/release-notes.test.mjs scripts/close-landed-issues.test.mjs scripts/check-commit-refs.test.mjs
       - run: npm run themes:check --workspace @omp-ui/desktop
+      - run: npm run openui:check --workspace @omp-ui/desktop
       - run: npm test --workspace @omp-ui/core --workspace @omp-ui/host-lite --workspace @omp-ui/server
       # The session bundle is a generated artifact the lite member ships; this
       # rebuilds it from current sources so a drift-breaking edit to the

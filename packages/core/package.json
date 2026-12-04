@@ -98,16 +98,20 @@
     "./mcp-endpoint": "./src/mcp-endpoint.ts",
     "./swarm": "./src/swarm.ts",
     "./swarm-store": "./src/swarm-store.ts",
-    "./secret-request": "./src/secret-request.ts"
+    "./secret-request": "./src/secret-request.ts",
+    "./openui-contract": "./src/openui-contract.ts",
+    "./openui": "./src/openui.ts"
   },
   "scripts": {
     "test": "vitest run --passWithNoTests",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@openuidev/lang-core": "^1.2.0",
     "js-yaml": "^4.3.2",
     "minimatch": "^11.0.5",
-    "node-pty": "^1.1.0"
+    "node-pty": "^1.1.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/js-yaml": "^4.0.9",
