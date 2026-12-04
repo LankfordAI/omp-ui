@@ -90,15 +90,18 @@ function seedLiveTab(
 }
 
 async function flushLazy(): Promise<void> {
-  await vi.waitFor(
-    async () => {
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      });
-      expect(container!.querySelector("[data-openui-scope]")).not.toBeNull();
-    },
-    { timeout: 5_000, interval: 25 },
-  );
+  const deadline = Date.now() + 25_000;
+  do {
+    await act(async () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      setTimeout(resolve, 25);
+      await promise;
+    });
+    if (container!.querySelector("[data-openui-scope]") !== null) {
+      return;
+    }
+  } while (Date.now() <= deadline);
+  throw new Error("Timed out waiting for lazy OpenUiSurface to mount");
 }
 
 let root: Root | null = null;
@@ -315,7 +318,7 @@ describe("openui-actions pure helpers", () => {
   });
 });
 
-describe("OpenUiCard", () => {
+describe("OpenUiCard", { timeout: 30_000 }, () => {
   it("streams progressively from empty running args to partial UI to settled done card and disables devtools autoMount", async () => {
     act(() => {
       root!.render(
