@@ -1196,6 +1196,11 @@ describe("SessionHud gauge chip (issue #941)", () => {
     expect(sheet.textContent).toContain("available");
     expect(sheet.textContent).not.toContain("version");
     expect(sheet.textContent).not.toContain("omp-ui:");
+    // The chip truncates, so its tooltip has to carry the whole value on this face too.
+    const noticeChip = [...sheet.querySelectorAll<HTMLElement>("[data-tip]")].find(
+      (el) => el.querySelector("span.truncate")?.textContent === "available",
+    )!;
+    expect(noticeChip.getAttribute("data-tip")).toBe("advisor: available");
   });
 
   it("reads a dash without context usage", () => {

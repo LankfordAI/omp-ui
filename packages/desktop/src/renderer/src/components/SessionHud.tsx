@@ -2368,7 +2368,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
                 {limitsCluster && <div className="flex items-center justify-between gap-3"><Label>quota</Label>{limitsCluster}</div>}
                 {showAdvisor && (advisorStats.advisors.length > 0 || advisorStats.configWarnings.length > 0) && <AdvisorRosterView tabId={tabId} instanceId={instanceId} cwd={cwd} onEdit={projectCwd && !chat ? () => openProjectSettingsForRoster(projectCwd, instanceId, "advisors") : undefined} />}
                 {showAdvisor && <div className="flex items-center justify-between gap-3"><Label>advisor total</Label><span className="font-mono text-xs tabular-nums text-ink-mid" title={`Session-tree advisor usage: ${exactNum(advisorStats.totalTokens)} tokens · ${formatCost(advisorStats.cost)}`}>{`${compactNum(advisorStats.totalTokens)} tok · ${advisorStats.subscription && advisorStats.cost === 0 ? "sub" : formatCost(advisorStats.cost)}`}</span></div>}
-                {notices.length > 0 && <div className="flex flex-wrap gap-1.5">{notices.map(([key, text]) => <Chip key={key} mono truncate title={key}>{text}</Chip>)}</div>}
+                {notices.length > 0 && <div className="flex flex-wrap gap-1.5">{notices.map(([key, text]) => <Chip key={key} mono truncate title={`${key}: ${text}`}>{text}</Chip>)}</div>}
               </div>
             )}
             <div>
