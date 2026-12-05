@@ -29,6 +29,36 @@ export interface ProviderKeySpec {
   alsoRead?: readonly string[];
   /** Where to get the key, shown as the field's hint. */
   hint?: string;
+  /**
+   * ISO date (UTC) the provider's service stops, when omp has announced one.
+   * The row stays listed so a stored key explains itself instead of looking
+   * functional, but the page stops offering to add a key that can never
+   * authenticate (see {@link providerSunset}).
+   */
+  sunsetAt?: string;
+}
+
+/** How a sunsetting provider's row reads, relative to a caller-supplied clock. */
+export interface ProviderSunset {
+  /** True from the sunset day on: no key for this provider can authenticate. */
+  ended: boolean;
+  /** The sentence shown under the row label. */
+  text: string;
+}
+
+/**
+ * Describe a catalogued provider's announced shutdown, or null when it has
+ * none. `now` is injected so the comparison is testable and so the renderer's
+ * clock — the only thing this display depends on — is explicit. Days are
+ * compared in UTC, matching how an ISO date alone reads.
+ */
+export function providerSunset(sunsetAt: string | null, now: Date): ProviderSunset | null {
+  if (sunsetAt === null) return null;
+  const endsAt = Date.parse(`${sunsetAt}T00:00:00Z`);
+  if (!Number.isFinite(endsAt)) return null;
+  return now.getTime() >= endsAt
+    ? { ended: true, text: `Service ended ${sunsetAt}; a key here can no longer authenticate.` }
+    : { ended: false, text: `Service ends ${sunsetAt}; keys stop working that day.` };
 }
 
 export const PROVIDER_KEY_SPECS: readonly ProviderKeySpec[] = [
@@ -64,7 +94,9 @@ export const PROVIDER_KEY_SPECS: readonly ProviderKeySpec[] = [
   { id: "minimax-code", label: "MiniMax Code", group: "models", env: "MINIMAX_CODE_API_KEY" },
   { id: "minimax-code-cn", label: "MiniMax Code CN", group: "models", env: "MINIMAX_CODE_CN_API_KEY" },
   { id: "kilo", label: "Kilo Gateway", group: "models", env: "KILO_API_KEY" },
-  { id: "opencode", label: "OpenCode Zen", group: "models", env: "OPENCODE_API_KEY" },
+  // omp v19.4.4 renamed this provider OpenCode Console and moved it to the
+  // opencode.ai/inference endpoint; the id and env key are unchanged.
+  { id: "opencode", label: "OpenCode Console", group: "models", env: "OPENCODE_API_KEY" },
   { id: "cursor", label: "Cursor", group: "models", env: "CURSOR_ACCESS_TOKEN" },
   { id: "github-copilot", label: "GitHub Copilot", group: "models", env: "COPILOT_GITHUB_TOKEN" },
   { id: "azure", label: "Azure OpenAI", group: "models", env: "AZURE_OPENAI_API_KEY" },
@@ -96,7 +128,9 @@ export const PROVIDER_KEY_SPECS: readonly ProviderKeySpec[] = [
   // omp reads the combined `wk-<id>.ws-<secret>` proxy token; MODAL_BASE_URL is
   // an endpoint config, not a credential, so it stays out of the catalog.
   { id: "modal", label: "Modal", group: "models", env: "MODAL_PROXY_TOKEN" },
-  { id: "yolo-auto", label: "Yolo-Auto", group: "models", env: "YOLO_AUTO_API_KEY" },
+  // omp v19.4.4: the Yolo-Auto service shuts down 2026-12-18; it leaves
+  // upstream /login and stored keys stop resolving that day.
+  { id: "yolo-auto", label: "Yolo-Auto", group: "models", env: "YOLO_AUTO_API_KEY", sunsetAt: "2026-12-18" },
   { id: "abliteration", label: "Abliteration", group: "models", env: "ABLITERATION_API_KEY" },
   { id: "typesafe", label: "TypeSafe Jev", group: "models", env: "TYPESAFE_API_KEY" },
   { id: "exa", label: "Exa", group: "search", env: "EXA_API_KEY" },

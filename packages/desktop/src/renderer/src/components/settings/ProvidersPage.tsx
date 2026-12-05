@@ -23,7 +23,7 @@ import {
   OMP_MODEL_ROLES_KEY,
   OMP_TELEMETRY_EXPORT_KEY,
 } from "@omp-ui/core/omp-settings-keys";
-import { terminalLoginCommand } from "@omp-ui/core/provider-catalog";
+import { providerSunset, terminalLoginCommand } from "@omp-ui/core/provider-catalog";
 import { displayMessage } from "../../backend";
 import { cn } from "../../lib/cn";
 import { useStore } from "../../store";
@@ -86,6 +86,11 @@ function ProviderRow({
     if (editing) input.current?.focus();
   }, [editing]);
 
+  // A sunset provider that has already shut down: the row remains so a stored
+  // key reads as retired, but adding a key is pointless — it can never
+  // authenticate (#1596).
+  const sunset = providerSunset(row.sunsetAt, new Date());
+
   const save = (): void => {
     const value = draft.trim();
     if (value === "") return;
@@ -108,6 +113,11 @@ function ProviderRow({
               {row.label}
             </span>
             {sourceChip(row)}
+            {sunset !== null && (
+              <Chip tone={sunset.ended ? "rose" : "copper"}>
+                {sunset.ended ? "Service ended" : "Sunsetting"}
+              </Chip>
+            )}
             {row.unreadableStoredEnvs.length > 0 && (
               <Chip tone="copper">Saved key unreadable</Chip>
             )}
@@ -120,7 +130,7 @@ function ProviderRow({
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {!editing && (
+          {!editing && !(sunset?.ended ?? false) && (
             <Button size="xs" disabled={busy} onClick={() => setEditing(true)}>
               {row.source === "stored" || row.unreadableStoredEnvs.includes(row.env)
                 ? "Replace"
@@ -139,6 +149,12 @@ function ProviderRow({
           )}
         </div>
       </div>
+
+      {sunset !== null && (
+        <p className={cn("mt-1 text-sm leading-relaxed", sunset.ended ? "text-rose" : "text-copper")}>
+          {sunset.text}
+        </p>
+      )}
 
       {editing && (
         <div className="mt-2 flex items-center gap-1.5">

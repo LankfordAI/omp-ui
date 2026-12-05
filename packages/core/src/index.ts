@@ -638,6 +638,7 @@ export {
   RPC_RISK_LOGIN_MIN_OMP,
   isOmpRpcLoginBlockedError,
   oauthLoginRiskFromRosterName,
+  providerSunset,
   resolveOAuthProviderSpecs,
   supportsRpcRiskLogin,
   terminalLoginCommand,
@@ -648,6 +649,7 @@ export {
   type OAuthProviderSpec,
   type ProviderKeyGroup,
   type ProviderKeySpec,
+  type ProviderSunset,
 } from "./provider-catalog";
 export {
   LOGOUT_ACCOUNTS_MIN_OMP,

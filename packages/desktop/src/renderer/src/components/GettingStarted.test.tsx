@@ -110,6 +110,7 @@ function keyRow(patch: Partial<ProviderKeyStatus>): ProviderKeyStatus {
     source: "none",
     masked: null,
     hint: null,
+    sunsetAt: null,
     shadowsEnvironment: false,
     unreadableStoredEnvs: [],
     ...patch,

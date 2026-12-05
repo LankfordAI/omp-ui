@@ -389,6 +389,7 @@ export class ProviderKeys {
           (name) => this.encrypted.has(name) && !this.stored.has(name),
         ),
         hint: spec.hint ?? null,
+        sunsetAt: spec.sunsetAt ?? null,
         /**
          * A stored value shadows the ambient one; the page says so rather than
          * leaving the user to wonder why their shell export stopped mattering.

@@ -222,6 +222,7 @@ function keyRow(patch: Partial<ProviderKeyStatus> & { activeEnv: string }): Prov
     source: "stored",
     masked: "••••abcd",
     hint: null,
+    sunsetAt: null,
     shadowsEnvironment: false,
     unreadableStoredEnvs: [],
     ...patch,

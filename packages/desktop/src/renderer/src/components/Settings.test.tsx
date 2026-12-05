@@ -2554,6 +2554,7 @@ describe("Settings Providers page subscriptions (issue #368)", () => {
     source: "none",
     masked: null,
     hint: null,
+    sunsetAt: null,
     shadowsEnvironment: false,
     unreadableStoredEnvs: [],
   };
@@ -2887,6 +2888,44 @@ describe("Settings Providers page subscriptions (issue #368)", () => {
       "No provider credentials — omp can only offer models that need no key",
     );
   });
+
+  // #1596: a sunset provider's row reads as retired, not functional.
+  const yoloRow = (sunsetAt: string): ProviderKeyStatus => ({
+    ...keyRow,
+    id: "yolo-auto",
+    label: "Yolo-Auto",
+    env: "YOLO_AUTO_API_KEY",
+    activeEnv: "YOLO_AUTO_API_KEY",
+    sunsetAt,
+  });
+
+  it("still offers a key for a provider whose sunset has not arrived (issue #1596)", async () => {
+    seedProviders([], [yoloRow("2099-12-18")]);
+    await renderSettings();
+    expect(document.body.textContent).toContain("Sunsetting");
+    expect(document.body.textContent).toContain("Service ends 2099-12-18");
+    expect(buttonWithText("Add key")).not.toBeNull();
+  });
+
+  it("shows an ended sunset row with no way to add a key (issue #1596)", async () => {
+    seedProviders([], [yoloRow("2000-01-01")]);
+    await renderSettings();
+    expect(document.body.textContent).toContain("Service ended");
+    expect(document.body.textContent).toContain(
+      "a key here can no longer authenticate",
+    );
+    expect(buttonWithText("Add key")).toBeNull();
+    // The row stays listed so a stored key explains itself — only the
+    // pointless write affordance is gone.
+    expect(document.body.textContent).toContain("YOLO_AUTO_API_KEY");
+  });
+
+  it("keeps Remove available on an ended sunset row holding a stored key (issue #1596)", async () => {
+    seedProviders([], [{ ...yoloRow("2000-01-01"), source: "stored", masked: "••••cdef" }]);
+    await renderSettings();
+    expect(buttonWithText("Add key")).toBeNull();
+    expect(buttonWithText("Remove")).not.toBeNull();
+  });
 });
 
 describe("Settings Providers page web-search order (issue #394)", () => {
@@ -2899,6 +2938,7 @@ describe("Settings Providers page web-search order (issue #394)", () => {
     source: "none",
     masked: null,
     hint: null,
+    sunsetAt: null,
     shadowsEnvironment: false,
     unreadableStoredEnvs: [],
   };
