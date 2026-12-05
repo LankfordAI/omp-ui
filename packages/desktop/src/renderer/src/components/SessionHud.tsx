@@ -1813,7 +1813,7 @@ function GaugeChip({
                   <Label>extension status</Label>
                   <div className="flex flex-wrap gap-1.5">
                     {notices.map(([key, text]) => (
-                      <Chip key={key} mono title={`${key}: ${text}`}>
+                      <Chip key={key} mono truncate title={`${key}: ${text}`}>
                         {text}
                       </Chip>
                     ))}
@@ -2134,7 +2134,14 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   const label = hibernated
     ? "Hibernated"
     : resolvedFace.label;
-  const notices = Object.entries(extensionStatus ?? {}).filter(([, text]) => text.trim() !== "");
+  // Displayed notices are the extension's own channels. omp-ui's reserved
+  // "omp-ui:" prefix carries machine-readable bridge payloads (the tree and
+  // plan-transcript snapshots) that their panels read straight out of
+  // extensionStatus; surfacing them here would print raw JSON the user
+  // cannot act on.
+  const notices = Object.entries(extensionStatus ?? {}).filter(
+    ([key, text]) => !key.startsWith("omp-ui:") && text.trim() !== "",
+  );
   // Round-7 judge, Consistency 4: the mode appeared twice, at two sizes — this
   // 12px chip and the composer's 14px pill. The pill owns mode (it is where
   // mode is set), so the header no longer restates it. An exceptional Plan
@@ -2361,7 +2368,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
                 {limitsCluster && <div className="flex items-center justify-between gap-3"><Label>quota</Label>{limitsCluster}</div>}
                 {showAdvisor && (advisorStats.advisors.length > 0 || advisorStats.configWarnings.length > 0) && <AdvisorRosterView tabId={tabId} instanceId={instanceId} cwd={cwd} onEdit={projectCwd && !chat ? () => openProjectSettingsForRoster(projectCwd, instanceId, "advisors") : undefined} />}
                 {showAdvisor && <div className="flex items-center justify-between gap-3"><Label>advisor total</Label><span className="font-mono text-xs tabular-nums text-ink-mid" title={`Session-tree advisor usage: ${exactNum(advisorStats.totalTokens)} tokens · ${formatCost(advisorStats.cost)}`}>{`${compactNum(advisorStats.totalTokens)} tok · ${advisorStats.subscription && advisorStats.cost === 0 ? "sub" : formatCost(advisorStats.cost)}`}</span></div>}
-                {notices.length > 0 && <div className="flex flex-wrap gap-1.5">{notices.map(([key, text]) => <Chip key={key} mono title={key}>{text}</Chip>)}</div>}
+                {notices.length > 0 && <div className="flex flex-wrap gap-1.5">{notices.map(([key, text]) => <Chip key={key} mono truncate title={`${key}: ${text}`}>{text}</Chip>)}</div>}
               </div>
             )}
             <div>

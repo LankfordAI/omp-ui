@@ -1141,6 +1141,68 @@ describe("SessionHud gauge chip (issue #941)", () => {
     expect(compactSession).toHaveBeenCalledWith(TAB);
   });
 
+  it("never surfaces reserved omp-ui: bridge payloads as extension-status notices", () => {
+    useStore.setState({
+      rpc: {
+        [TAB]: {
+          ...useStore.getState().rpc[TAB]!,
+          extensionStatus: {
+            advisor: "available",
+            "omp-ui:tree": JSON.stringify({ version: 1, sessionId: "01a241e9-0000-4000-8000-000000000000" }),
+            "omp-ui:plan-transcript": JSON.stringify({ version: 1, sessionId: "01a241e9", available: true }),
+          },
+        },
+      },
+    });
+    const host = render();
+    openGauge(host);
+    const text = popover()!.textContent!;
+    expect(text).toContain("available");
+    expect(text).not.toContain("version");
+    expect(text).not.toContain("sessionId");
+    expect(text).not.toContain("omp-ui:");
+  });
+
+  it("truncates a long external status chip instead of overflowing the panel", () => {
+    const long = "x".repeat(300);
+    useStore.setState({
+      rpc: { [TAB]: { ...useStore.getState().rpc[TAB]!, extensionStatus: { "acme/bridge": long } } },
+    });
+    const host = render();
+    openGauge(host);
+    const chip = [...popover()!.querySelectorAll<HTMLElement>("[data-tip]")].find(
+      (el) => el.textContent?.includes("xxxx"),
+    )!;
+    expect(chip).toBeDefined();
+    expect(chip.querySelector("span.truncate")).not.toBeNull();
+    expect(chip.getAttribute("data-tip")).toBe(`acme/bridge: ${long}`);
+  });
+
+  it("keeps reserved payloads out of the compact session-actions sheet", () => {
+    useStore.setState({
+      rpc: {
+        [TAB]: {
+          ...useStore.getState().rpc[TAB]!,
+          extensionStatus: {
+            advisor: "available",
+            "omp-ui:tree": JSON.stringify({ version: 1, sessionId: "01a241e9-0000-4000-8000-000000000000" }),
+          },
+        },
+      },
+      compactSurface: "session-actions",
+    });
+    mountHud();
+    const sheet = document.body.querySelector('[role="dialog"][aria-label="Session actions"]')!;
+    expect(sheet.textContent).toContain("available");
+    expect(sheet.textContent).not.toContain("version");
+    expect(sheet.textContent).not.toContain("omp-ui:");
+    // The chip truncates, so its tooltip has to carry the whole value on this face too.
+    const noticeChip = [...sheet.querySelectorAll<HTMLElement>("[data-tip]")].find(
+      (el) => el.querySelector("span.truncate")?.textContent === "available",
+    )!;
+    expect(noticeChip.getAttribute("data-tip")).toBe("advisor: available");
+  });
+
   it("reads a dash without context usage", () => {
     useStore.setState({
       rpc: { [TAB]: { ...useStore.getState().rpc[TAB]!, session: { ...emptySessionRuntime(), contextUsage: null } } },
