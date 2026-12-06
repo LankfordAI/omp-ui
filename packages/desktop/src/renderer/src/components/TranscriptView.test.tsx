@@ -501,7 +501,7 @@ describe("TranscriptView follow mode", () => {
     const origRaf = window.requestAnimationFrame;
     const origCancelRaf = window.cancelAnimationFrame;
     const origNow = performance.now.bind(performance);
-    let now = 1000;
+    const now = 1000;
     let nextId = 1;
     const frames = new Map<number, FrameRequestCallback>();
 
