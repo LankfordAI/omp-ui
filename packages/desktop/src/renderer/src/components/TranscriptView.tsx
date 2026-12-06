@@ -2031,6 +2031,7 @@ export function TranscriptView({
 
   const hasPinnedRef = useRef(false);
   const prevItemsLengthRef = useRef(items.length);
+  const prevTailStreamingRef = useRef(false);
   const followChaseRef = useRef<{
     raf: number;
     lastTs: number;
@@ -2080,17 +2081,20 @@ export function TranscriptView({
   const loadOlderRef = useRef(loadOlder);
   loadOlderRef.current = loadOlder;
 
-  function pinToBottom(immediate = false) {
+  function pinToBottom(immediate = false, suppressSmooth = false) {
     const el = scrollRef.current;
     if (!el) return;
     const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
     const remaining = maxTop - el.scrollTop;
     // Ease incremental downward growth (line wraps, new paragraphs, tool cards)
     // across frames instead of jumping a full line height at once (#1428).
-    // Initial mount, tab switches, large multi-screen jumps, hidden tabs, and
-    // reduced-motion stay synchronous.
+    // Initial mount, tab switches, large multi-screen jumps, hidden tabs,
+    // reduced-motion, and an actively streaming tail stay synchronous (#1605):
+    // a streaming reply grows token-by-token on its own flush cadence, so an
+    // eased chase only lags it and snaps when the last flush lands.
     const shouldSmooth =
       !immediate &&
+      !suppressSmooth &&
       hasPinnedRef.current &&
       remaining > 1 &&
       remaining <= Math.max(600, el.clientHeight) &&
@@ -2357,6 +2361,11 @@ export function TranscriptView({
           (last.argsText?.length ?? 0) +
           (last.replies?.length ?? 0)
         : 0;
+  // The trailing reply is actively streaming: token-by-token text arrives on a
+  // ~100ms flush, so the tail already grows smoothly on its own. Gliding the
+  // viewport on top of that leaves it a line above the bottom and snaps at the
+  // final flush (#1605) — pin synchronously instead.
+  const tailStreaming = last?.kind === "assistant" && last.streaming === true;
 
   // Follow mode is exited only by a deliberate upward user scroll; content
   // growth and resizes never exit it because scroll anchoring is disabled.
@@ -2367,15 +2376,18 @@ export function TranscriptView({
   useLayoutEffect(() => {
     const prevLen = prevItemsLengthRef.current;
     prevItemsLengthRef.current = items.length;
+    const wasStreaming = prevTailStreamingRef.current;
+    prevTailStreamingRef.current = tailStreaming;
     if (items.length < prevLen) {
       setFollowWindowRows(TRANSCRIPT_WINDOW_ROWS);
     }
     if (!following) return;
     // Bulk hydration from an empty list lands immediately at the tail; single
-    // messages and streaming line wraps ease smoothly (#1428).
+    // messages and settled line wraps ease smoothly (#1428). An actively
+    // streaming tail (and its final settle commit) pins synchronously instead (#1605).
     const bulkHydrate = prevLen === 0 && items.length > 1;
-    pinToBottom(bulkHydrate);
-  }, [items.length, tailLength, following]);
+    pinToBottom(bulkHydrate, tailStreaming || wasStreaming);
+  }, [items.length, tailLength, following, tailStreaming]);
 
   // Headroom backfill (issue #1548): when collapsed turns leave the rendered
   // column shorter than viewport + scroll trigger (or post-loadOlder still sits
