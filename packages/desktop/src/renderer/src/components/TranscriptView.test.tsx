@@ -421,15 +421,15 @@ describe("TranscriptView follow mode", () => {
     };
 
     try {
-      const streaming: RenderItem = {
+      const settled: RenderItem = {
         kind: "assistant",
         id: "a1",
         text: "Line one",
         thinking: "",
         narration: "",
-        streaming: true,
+        streaming: false,
       };
-      const { el, root } = render([streaming]);
+      const { el, root } = render([settled]);
       const scroller = scrollEl(el);
       // Simulate Chromium clamping scrollTop to scrollHeight - clientHeight.
       let rawScrollHeight = 1000;
@@ -452,10 +452,10 @@ describe("TranscriptView follow mode", () => {
       expect(scroller.scrollTop).toBe(500);
       expect(frames.size).toBe(0);
 
-      // A streaming line wrap grows content by 32px: smooth chase starts instead of jumping at once.
+      // A settled line wrap grows content by 32px: smooth chase starts instead of jumping at once.
       rawScrollHeight = 1032;
       act(() => {
-        root.render(<TranscriptView items={[{ ...streaming, text: "Line one\nLine two" }]} />);
+        root.render(<TranscriptView items={[{ ...settled, text: "Line one\nLine two" }]} />);
       });
       expect(scroller.scrollTop).toBe(500);
       expect(frames.size).toBe(1);
@@ -473,12 +473,98 @@ describe("TranscriptView follow mode", () => {
       // Another growth starts a new chase; an upward wheel yields immediately.
       rawScrollHeight = 1080;
       act(() => {
-        root.render(<TranscriptView items={[{ ...streaming, text: "Line one\nLine two\nLine three" }]} />);
+        root.render(<TranscriptView items={[{ ...settled, text: "Line one\nLine two\nLine three" }]} />);
       });
       expect(frames.size).toBe(1);
       scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -40 }));
       expect(frames.size).toBe(0);
       expect(scroller.scrollTop).toBe(532);
+
+      act(() => root.unmount());
+    } finally {
+      if (origGetAnimations === undefined) {
+        delete (Element.prototype as Partial<Element>).getAnimations;
+      } else {
+        Object.defineProperty(Element.prototype, "getAnimations", {
+          configurable: true,
+          value: origGetAnimations,
+        });
+      }
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCancelRaf;
+      performance.now = origNow;
+    }
+  });
+
+  it("pins synchronously while the tail is actively streaming (#1605)", () => {
+    const origGetAnimations = Element.prototype.getAnimations;
+    const origRaf = window.requestAnimationFrame;
+    const origCancelRaf = window.cancelAnimationFrame;
+    const origNow = performance.now.bind(performance);
+    const now = 1000;
+    let nextId = 1;
+    const frames = new Map<number, FrameRequestCallback>();
+
+    Object.defineProperty(Element.prototype, "getAnimations", {
+      configurable: true,
+      value: () => [],
+    });
+    window.requestAnimationFrame = (cb) => {
+      const id = nextId++;
+      frames.set(id, cb);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      frames.delete(id);
+    };
+    performance.now = () => now;
+
+    try {
+      const streamingItem: RenderItem = {
+        kind: "assistant",
+        id: "a1",
+        text: "Line one",
+        thinking: "",
+        narration: "",
+        streaming: true,
+      };
+      const { el, root } = render([streamingItem]);
+      const scroller = scrollEl(el);
+      let rawScrollHeight = 1000;
+      const clientHeight = 500;
+      let storedTop = 0;
+      Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => rawScrollHeight });
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, get: () => clientHeight });
+      Object.defineProperty(scroller, "scrollTop", {
+        configurable: true,
+        get: () => storedTop,
+        set: (v: number) => {
+          storedTop = Math.max(0, Math.min(rawScrollHeight - clientHeight, v));
+        },
+      });
+
+      // Initial pin snaps synchronously to the exact bottom (500).
+      act(() => {
+        resizeCallback!({} as never, {} as never);
+      });
+      expect(scroller.scrollTop).toBe(500);
+      expect(frames.size).toBe(0);
+
+      // Streaming flush grows content: clamps synchronously without scheduling an eased chase.
+      rawScrollHeight = 1032;
+      act(() => {
+        root.render(<TranscriptView items={[{ ...streamingItem, text: "Line one\nLine two" }]} />);
+      });
+      expect(scroller.scrollTop).toBe(532);
+      expect(frames.size).toBe(0);
+
+      // When streaming settles, the final pin is still synchronous and exact.
+      rawScrollHeight = 1080;
+      act(() => {
+        root.render(<TranscriptView items={[{ ...streamingItem, streaming: false, text: "Line one\nLine two\nLine three" }]} />);
+      });
+      expect(scroller.scrollTop).toBe(580);
+      expect(frames.size).toBe(0);
 
       act(() => root.unmount());
     } finally {
