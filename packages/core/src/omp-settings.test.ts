@@ -2099,6 +2099,50 @@ describe("readWebSearchProviders", () => {
     }
   });
 
+  it("reads and writes the omp 19.4.5 usage.refreshInterval enum (#1608) and skips it on older binaries", async () => {
+    const human = "usage.refreshInterval = 5m (30s|1m|5m|off)";
+    const snapshot = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner(
+        {
+          global: {
+            "usage.refreshInterval": entry("1m", "enum", "Usage Refresh"),
+          },
+          pristine: {
+            "usage.refreshInterval": entry("5m", "enum", "Usage Refresh"),
+          },
+          human,
+        },
+        null,
+      ),
+    );
+    expect(snapshot.error).toBeNull();
+    expect(snapshot.entries.find((e) => e.key === "usage.refreshInterval")).toMatchObject({
+      type: "enum",
+      value: "1m",
+      options: ["30s", "1m", "5m", "off"],
+      layer: "global",
+    });
+
+    const writes: (readonly string[])[] = [];
+    const writeRunner: OmpConfigRunner = async (args) => {
+      writes.push(args);
+      return "";
+    };
+    await writeOmpSetting(
+      { ompPath: OMP, key: "usage.refreshInterval", value: "off" },
+      writeRunner,
+    );
+    expect(writes).toEqual([["config", "set", "usage.refreshInterval", "off", "--json"]]);
+
+    // An older binary (pre-19.4.5) publishing no key emits no row for it.
+    const older = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner({ global: {}, pristine: {} }, null),
+    );
+    expect(older.entries.find((e) => e.key === "usage.refreshInterval")).toBeUndefined();
+  });
+
   it("parity with the live omp binary — skipped when there is none", async () => {
     const ompPath = resolveOmpBinary();
     if (ompPath === null) return;

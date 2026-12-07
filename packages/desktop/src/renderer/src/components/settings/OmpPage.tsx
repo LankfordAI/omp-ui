@@ -96,6 +96,11 @@ export const ROW_HINTS: Partial<Record<string, string>> = {
   // users toggling it on should read that here, not in release notes.
   "providers.anthropic.cacheKeepalive":
     "Renews a Claude subscription session's 1-hour prompt cache every 30 seconds while active, where Anthropic offers the beta for your account. The renewals bill as cache writes, so this trades spend for cache warmth; once renewed, the entry expires about 5 minutes after the last renewal rather than an hour after the last request. Changes apply to sessions started afterwards.",
+  // omp 19.4.5 (issue #1608): the cadence also governs how fresh the quota
+  // readouts omp-ui shows from omp's usage reports are — omp's own copy only
+  // names its status line — and where usage comes from once polls are off.
+  "usage.refreshInterval":
+    "How often omp polls provider usage endpoints for the status-line quota and account ranking; the quota readouts omp-ui shows ride on the same reports. off stops background polls entirely — usage then comes only from response headers, /usage, and resets. An auth broker polls on its own schedule, unaffected. Changes apply to sessions started afterwards.",
 };
 
 export function OmpPage({
