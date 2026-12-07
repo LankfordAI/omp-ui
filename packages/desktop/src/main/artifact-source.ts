@@ -2,7 +2,7 @@ import { createReadStream } from "node:fs";
 import { createGunzip } from "node:zlib";
 import type { Readable } from "node:stream";
 import { createHash } from "node:crypto";
-import { ArtifactError, HTML_ARTIFACT_TOOL_NAME, OPENUI_TOOL_NAME } from "@omp-ui/core";
+import { ArtifactError, HTML_ARTIFACT_TOOL_NAME, OPENUI_TOOL_NAME, stripRenderToolIntent } from "@omp-ui/core";
 
 export const ARTIFACT_SOURCE_MAX_BYTES = 64 * 1024 * 1024;
 export const ARTIFACT_SOURCE_TIMEOUT_MS = 30_000;
@@ -25,7 +25,7 @@ export function canonicalArtifactArguments(value: unknown): string {
 }
 
 export function artifactSourceHash(args: unknown): string {
-  return createHash("sha256").update(canonicalArtifactArguments(args)).digest("hex");
+  return createHash("sha256").update(canonicalArtifactArguments(stripRenderToolIntent(args))).digest("hex");
 }
 
 type Scalar = string | number | boolean | null;
@@ -209,5 +209,5 @@ export async function readHistoricalArtifactSource(request: HistoricalArtifactSo
   if (call?.type !== "toolCall" || call.name !== selected.toolName || artifactSourceHash(call.arguments) !== request.sourceHash) {
     throw new ArtifactError("source-missing", "Source arguments do not match");
   }
-  return { args: call.arguments, timestamp: typeof record.timestamp === "string" ? record.timestamp : null };
+  return { args: stripRenderToolIntent(call.arguments), timestamp: typeof record.timestamp === "string" ? record.timestamp : null };
 }

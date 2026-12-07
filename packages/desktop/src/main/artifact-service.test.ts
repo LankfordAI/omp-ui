@@ -208,6 +208,51 @@ describe("main-owned artifact authority", () => {
     await expect(f.service.resolveSource({ tabId: "tab", sessionId: f.target.sessionId, toolCallId: "native-historic", sourceHash: artifactSourceHash({ ...authored, html: "forged" }) })).rejects.toThrow("arguments");
   });
 
+  it("resolves historical OpenUI and HTML sources whose persisted JSONL arguments include omp intent i", async () => {
+    const f = fixture();
+    const openUiLive = { title: "Historical UI", ui: 'root = Card([CardHeader("Historical UI")])' };
+    const openUiPersisted = { i: "Rendering historical UI", ...openUiLive };
+    const htmlLive = { title: "Historical HTML", html: "<p>historical</p>" };
+    const htmlPersisted = { i: "Rendering historical HTML", ...htmlLive };
+    const file = path.join(f.lineageDir, "session.jsonl");
+    fs.writeFileSync(file, [
+      { type: "session", id: f.target.sessionId },
+      {
+        type: "message",
+        timestamp: "2026-12-07T14:37:53.958Z",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "toolCall", id: "native-openui-intent", name: "omp-ui_render_ui", arguments: openUiPersisted },
+            { type: "toolCall", id: "native-html-intent", name: "omp-ui_render_html", arguments: htmlPersisted },
+          ],
+        },
+      },
+      { type: "message", message: { role: "toolResult", toolCallId: "native-openui-intent", toolName: "omp-ui_render_ui", isError: false, content: [] } },
+      { type: "message", message: { role: "toolResult", toolCallId: "native-html-intent", toolName: "omp-ui_render_html", isError: false, content: [] } },
+    ].map(row => JSON.stringify(row)).join("\n"));
+
+    const openUiFound = await f.service.resolveSource({
+      tabId: "tab",
+      sessionId: f.target.sessionId,
+      toolCallId: "native-openui-intent",
+      sourceHash: artifactSourceHash(openUiLive),
+    });
+    expect(openUiFound.status).toBe("draft");
+    if (openUiFound.status !== "draft") throw new Error("Expected historical OpenUI draft");
+    expect(f.service.resolveSurface({ draftId: openUiFound.draft.draftId }).html).toBe(openUiLive.ui);
+
+    const htmlFound = await f.service.resolveSource({
+      tabId: "tab",
+      sessionId: f.target.sessionId,
+      toolCallId: "native-html-intent",
+      sourceHash: artifactSourceHash(htmlLive),
+    });
+    expect(htmlFound.status).toBe("draft");
+    if (htmlFound.status !== "draft") throw new Error("Expected historical HTML draft");
+    expect(f.service.resolveSurface({ draftId: htmlFound.draft.draftId }).html).toBe(htmlLive.html);
+  });
+
   it("requires main materialization and an existing native transcript for file references", async () => {
     const f = fixture();
     await expect(f.service.stageRender({ tabId: "tab", toolCallId: "no-materializer", args: fileArgs() })).rejects.toThrow("materialization");

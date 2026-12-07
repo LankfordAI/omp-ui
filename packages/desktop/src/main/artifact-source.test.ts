@@ -117,4 +117,72 @@ describe("historical artifact source authority", () => {
     ).rejects.toThrow(/successful/i);
     fs.rmSync(dir, { recursive: true, force: true });
   });
+
+  it("normalizes top-level string i in artifactSourceHash and historical replay while keeping nested i", async () => {
+    const openUiBase = {
+      title: "Metrics",
+      ui: 'root = Card([CardHeader("Metrics")])',
+      artifact: { initialState: { i: "keep-nested" } },
+    };
+    const openUiWithIntent = { i: "Rendering metrics dashboard", ...openUiBase };
+    expect(artifactSourceHash(openUiWithIntent)).toBe(artifactSourceHash(openUiBase));
+    expect(artifactSourceHash({ ...openUiBase, artifact: { initialState: { i: "changed" } } }))
+      .not.toBe(artifactSourceHash(openUiBase));
+
+    const htmlBase = { title: "Chart", html: "<p>x</p>", height: 420 };
+    const htmlWithIntent = { i: "Rendering chart", ...htmlBase };
+    expect(artifactSourceHash(htmlWithIntent)).toBe(artifactSourceHash(htmlBase));
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-intent-source-"));
+    roots.push(dir);
+    const sessionId = "10000000-0000-4000-8000-0000000000ab";
+
+    const openUiFile = path.join(dir, "openui.jsonl");
+    fs.writeFileSync(
+      openUiFile,
+      [
+        JSON.stringify({ type: "session", id: sessionId }),
+        JSON.stringify({
+          type: "message",
+          timestamp: "2026-12-07T14:37:53.958Z",
+          message: { role: "assistant", content: [{ type: "toolCall", id: "tc-ou", name: "omp-ui_render_ui", arguments: openUiWithIntent }] },
+        }),
+        JSON.stringify({
+          type: "message",
+          message: { role: "toolResult", toolCallId: "tc-ou", toolName: "omp-ui_render_ui", isError: false },
+        }),
+      ].join("\n") + "\n",
+    );
+    const openUiRes = await readHistoricalArtifactSource({
+      file: openUiFile,
+      sessionId,
+      toolCallId: "tc-ou",
+      sourceHash: artifactSourceHash(openUiBase),
+    });
+    expect(openUiRes.args).toEqual(openUiBase);
+
+    const htmlFile = path.join(dir, "html.jsonl");
+    fs.writeFileSync(
+      htmlFile,
+      [
+        JSON.stringify({ type: "session", id: sessionId }),
+        JSON.stringify({
+          type: "message",
+          timestamp: "2026-12-07T14:37:53.958Z",
+          message: { role: "assistant", content: [{ type: "toolCall", id: "tc-html", name: "omp-ui_render_html", arguments: htmlWithIntent }] },
+        }),
+        JSON.stringify({
+          type: "message",
+          message: { role: "toolResult", toolCallId: "tc-html", toolName: "omp-ui_render_html", isError: false },
+        }),
+      ].join("\n") + "\n",
+    );
+    const htmlRes = await readHistoricalArtifactSource({
+      file: htmlFile,
+      sessionId,
+      toolCallId: "tc-html",
+      sourceHash: artifactSourceHash(htmlBase),
+    });
+    expect(htmlRes.args).toEqual(htmlBase);
+  });
 });

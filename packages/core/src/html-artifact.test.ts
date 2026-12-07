@@ -29,6 +29,23 @@ describe("parseHtmlArtifactArgs", () => {
     expect(tall.ok && tall.args.height).toBe(HTML_ARTIFACT_MAX_HEIGHT);
   });
 
+  it("accepts omp top-level intent string i, omits it from parsed args, and rejects non-string i", () => {
+    const parsed = parseHtmlArtifactArgs({ i: "Rendering chart", title: "Chart", html: "<p>x</p>" });
+    expect(parsed).toEqual({
+      ok: true,
+      args: { title: "Chart", html: "<p>x</p>", height: HTML_ARTIFACT_DEFAULT_HEIGHT },
+    });
+    expect(parsed.ok && "i" in parsed.args).toBe(false);
+    expect(parseHtmlArtifactArgs({ i: 42, title: "Chart", html: "<p>x</p>" })).toEqual({
+      ok: false,
+      reason: "Unknown field: i",
+    });
+    expect(parseHtmlArtifactArgs({ i: "Rendering chart", title: "Chart", html: "<p>x</p>", extra: 1 })).toEqual({
+      ok: false,
+      reason: "Unknown field: extra",
+    });
+  });
+
   it("accepts unresolved file-backed datasets without materializing placeholder values", () => {
     const artifact = fileArtifact();
     expect(parseHtmlArtifactArgs({ title: "Chart", html: "<p>x</p>", artifact })).toEqual({ ok: true, args: { title: "Chart", html: "<p>x</p>", height: HTML_ARTIFACT_DEFAULT_HEIGHT, artifact } });

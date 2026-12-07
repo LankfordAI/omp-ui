@@ -395,4 +395,56 @@ describe("HtmlArtifactCard flush posture", () => {
     expect(host.querySelector("webview, iframe")).toBeNull();
     expect(host.textContent).toContain("html must be a non-empty string");
   });
+
+  it("renders a replayed HTML artifact carrying args.i and resolves its fallback hash without i", async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "artifact-card-intent-"));
+    const lineageDir = path.join(directory, "lineage");
+    fs.mkdirSync(lineageDir, { recursive: true });
+    artifactService = new ArtifactService({
+      registryFile: path.join(directory, "registry.json"),
+      artifactsRoot: path.join(directory, "artifacts"),
+      ownerInstanceId: () => OWNER,
+      enabled: () => true,
+      scriptsEnabled: () => true,
+      resolveTarget: () => ({
+        ownerInstanceId: OWNER,
+        lineageDir,
+        sessionId: SESSION,
+        runtimeKey: RUNTIME,
+        native: true,
+        originContext: { kind: "chat" as const },
+      }),
+      sourcePath: async () => null,
+      sources: () => [{ lineageDir }],
+    });
+    cleanups.push(
+      () => fs.rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
+      () => artifactService.close(),
+    );
+
+    const liveArgs = { title: "Replayed Chart", html: "<p>chart</p>", height: 320 };
+    const staged = await artifactService.stageRender({ tabId: TAB, toolCallId: "call-intent-html", args: liveArgs });
+    const localProject = remoteOwnedState(TAB, "unused-remote").remoteInstances[0]!.projects[0]!;
+    const session = localProject.sessions[0]!;
+    useStore.setState({
+      state: backendState({
+        artifactLibraryEnabled: true,
+        htmlArtifactScripts: true,
+        projects: [{ ...localProject, sessions: [{ ...session, sessionId: SESSION, lineageDir }] }],
+      }),
+      activeTabId: TAB,
+    });
+
+    const replayedItem = artifact({
+      toolCallId: "call-intent-html",
+      args: { i: "Rendering chart", ...liveArgs },
+    });
+    const host = render(replayedItem, TAB);
+    expect(host.querySelector("webview")).not.toBeNull();
+    expect(host.querySelector("h3.sr-only")?.textContent).toBe("Replayed Chart");
+    await vi.waitFor(() => expect(backendMock.artifactResolveSource).toHaveBeenCalledTimes(1));
+    expect(backendMock.artifactResolveSource).toHaveBeenCalledWith(
+      expect.objectContaining({ sourceHash: staged.source.sourceHash }),
+    );
+  });
 });

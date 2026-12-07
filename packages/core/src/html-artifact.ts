@@ -1,4 +1,4 @@
-import { validateArtifactAuthoringSpec, type ManagedArtifactAuthoringSpec } from "./artifacts";
+import { stripRenderToolIntent, validateArtifactAuthoringSpec, type ManagedArtifactAuthoringSpec } from "./artifacts";
 
 // Interactive HTML artifacts (issue #994, ADR-0082). Pure — no `node:` or
 // Electron imports — because three places speak this one contract: main's
@@ -86,10 +86,11 @@ function clampHeight(raw: unknown): number {
 export function parseHtmlArtifactArgs(
   raw: unknown,
 ): { ok: true; args: HtmlArtifactArgs } | { ok: false; reason: string } {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+  const normalized = stripRenderToolIntent(raw);
+  if (normalized === null || typeof normalized !== "object" || Array.isArray(normalized)) {
     return { ok: false, reason: "arguments must be an object with title and html" };
   }
-  const record = raw as Record<string, unknown>;
+  const record = normalized as Record<string, unknown>;
   for (const key of Object.keys(record)) if (!["title", "html", "height", "artifact"].includes(key)) return { ok: false, reason: `Unknown field: ${key}` };
   const title = typeof record.title === "string" ? record.title.trim() : "";
   if (title === "") return { ok: false, reason: "title must be a non-empty string" };

@@ -808,7 +808,7 @@ export class HostBridge {
             if (pending === undefined || this.pending.get(call.id) !== pending) throw new Error("Artifact request is no longer pending");
           };
           const draft = await this.deps.artifacts.stageRender({ tabId, toolCallId: call.toolCallId, args: call.args,
-            materialize: (args, localRoot, context) => this.materializeRenderArgs(args, localRoot, context), authorizeRequest });
+            materialize: (args, localRoot, context) => this.materializeRenderArgs(args, localRoot, context, "html"), authorizeRequest });
           if (pending === undefined || this.pending.get(call.id) !== pending) return;
           this.answer(call.id, hostToolResult(call.id, [{ type: "text", text: htmlArtifactResultText(parsed.args) }],
             { artifactDraft: { version: 1, draftId: draft.draftId, sourceHash: draft.source.sourceHash } }), send);
@@ -862,7 +862,7 @@ export class HostBridge {
             toolCallId: call.toolCallId,
             args: call.args,
             format: "openui",
-            materialize: (args, localRoot, context) => this.materializeRenderArgs(args, localRoot, context),
+            materialize: (args, localRoot, context) => this.materializeRenderArgs(args, localRoot, context, "openui"),
             authorizeRequest,
           });
           if (pending === undefined || this.pending.get(call.id) !== pending) return;
@@ -1113,8 +1113,9 @@ export class HostBridge {
     args: unknown,
     localRoot: string,
     context: { signal: AbortSignal; authorize(): void },
+    format: "html" | "openui",
   ): Promise<unknown> {
-    const parsed = parseHtmlArtifactArgs(args);
+    const parsed = format === "openui" ? parseOpenUiArgs(args) : parseHtmlArtifactArgs(args);
     if (!parsed.ok) throw new Error(parsed.reason);
     const artifact = parsed.args.artifact;
     if (artifact === undefined) return args;
