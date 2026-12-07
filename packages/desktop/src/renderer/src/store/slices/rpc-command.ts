@@ -720,6 +720,7 @@ function freshRpcTabState(
     live: null,
     autoresearch: null,
     limits: null,
+    contextBreakdown: null,
     asyncJobs: null,
     asyncNotices: {},
     asyncJobsKill: null,
@@ -950,6 +951,11 @@ export function createRpcCommandSlice(
       // idempotent shot at ready; the bridge then auto-refreshes at turn ends
       // past omp's five-minute usage-probe cooldown.
       void get().refreshLimits(tabId);
+      // Arm the context-breakdown bridge (issue #1611): same shape — one
+      // quiet shot at ready binds its ui channel, the bridge then republishes
+      // at turn ends past its floor. An omp older than 19.4.7 answers
+      // `available: false` and both surfaces render nothing.
+      void get().refreshContextBreakdown(tabId);
       // Arm the background-jobs bridge (issue #835): binds its ui channel and
       // starts its digest-gated poll; every renderer that boots the tab
       // force-republishes.

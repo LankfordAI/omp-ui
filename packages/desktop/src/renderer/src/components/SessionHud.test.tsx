@@ -1132,6 +1132,59 @@ describe("SessionHud gauge chip (issue #941)", () => {
     expect(popover()).not.toBeNull();
   });
 
+  it("renders the context split from the breakdown bridge and hides an unavailable read (#1611)", () => {
+    useStore.setState({
+      rpc: {
+        [TAB]: {
+          ...useStore.getState().rpc[TAB]!,
+          contextBreakdown: {
+            available: true,
+            categories: [
+              { id: "systemPrompt", label: "System prompt", tokens: 5_000 },
+              { id: "messages", label: "Messages", tokens: 40_000 },
+            ],
+            usedTokens: 45_000,
+            freeTokens: 125_500,
+            autoCompactBufferTokens: 13_500,
+            contextWindow: 200_000,
+            thresholdTokens: 186_500,
+            snapcompactSavedTokens: null,
+            fetchedAtMs: 1_761_600_000_000,
+          },
+        },
+      },
+    });
+    const host = render();
+    openGauge(host);
+    const split = document.body.querySelector<HTMLElement>(".gauge-breakdown")!;
+    expect(split.textContent).toContain("context split");
+    expect(split.textContent).toContain("System prompt");
+    expect(split.textContent).toContain("Messages");
+    expect(split.textContent).toContain("Free");
+    expect(split.textContent).toContain("Compaction buffer");
+    // An unavailable read (omp < 19.4.7) renders nothing, not an empty section.
+    act(() => useStore.setState({
+      rpc: {
+        [TAB]: {
+          ...useStore.getState().rpc[TAB]!,
+          contextBreakdown: {
+            available: false,
+            unavailable: "this omp build exposes no context breakdown API (needs omp 19.4.7)",
+            categories: [],
+            usedTokens: 0,
+            freeTokens: 0,
+            autoCompactBufferTokens: 0,
+            contextWindow: 0,
+            thresholdTokens: null,
+            snapcompactSavedTokens: null,
+            fetchedAtMs: 0,
+          },
+        },
+      },
+    }));
+    expect(document.body.querySelector(".gauge-breakdown")).toBeNull();
+  });
+
   it("compacts from the popover", () => {
     const host = render();
     openGauge(host);

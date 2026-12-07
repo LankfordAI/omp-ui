@@ -1771,6 +1771,53 @@ describe("handleRpcFrame routing", () => {
       expect(tab.extensionStatus).toEqual({});
     });
 
+    it("claims the context-breakdown frame as state, not as displayed text (#1611)", () => {
+      h.useStore.getState().handleRpcFrame(h.TAB, {
+        type: "extension_ui_request",
+        id: "bd1",
+        method: "setStatus",
+        statusKey: "omp-ui:contextBreakdown",
+        statusText: JSON.stringify({
+          available: true,
+          categories: [
+            { id: "systemPrompt", label: "System prompt", tokens: 5_000 },
+            { id: "messages", label: "Messages", tokens: 40_000 },
+          ],
+          usedTokens: 45_000,
+          freeTokens: 125_500,
+          autoCompactBufferTokens: 13_500,
+          contextWindow: 200_000,
+          thresholdTokens: 186_500,
+          fetchedAtMs: 1_761_600_000_000,
+        }),
+      });
+      const tab = h.useStore.getState().rpc[h.TAB]!;
+      expect(tab.contextBreakdown).toMatchObject({
+        available: true,
+        usedTokens: 45_000,
+        contextWindow: 200_000,
+        categories: [
+          { id: "systemPrompt", label: "System prompt", tokens: 5_000 },
+          { id: "messages", label: "Messages", tokens: 40_000 },
+        ],
+      });
+      // The split is state, never a status chip.
+      expect(tab.extensionStatus).toEqual({});
+    });
+
+    it("clears the breakdown to an unavailable read without a chip", () => {
+      h.useStore.getState().handleRpcFrame(h.TAB, {
+        type: "extension_ui_request",
+        id: "bd2",
+        method: "setStatus",
+        statusKey: "omp-ui:contextBreakdown",
+        statusText: JSON.stringify({ available: false, unavailable: "this omp build exposes no context breakdown API (needs omp 19.4.7)" }),
+      });
+      const tab = h.useStore.getState().rpc[h.TAB]!;
+      expect(tab.contextBreakdown?.available).toBe(false);
+      expect(tab.extensionStatus).toEqual({});
+    });
+
     it("sets the wait chip from the UsageLimit bit without touching the stall path", () => {
       h.useStore.getState().handleRpcFrame(h.TAB, {
         type: "agent_start",

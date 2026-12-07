@@ -16,6 +16,7 @@ import { worktreeOverlayPath } from "./worktree-overlay";
 import { asyncJobsExtensionPath } from "./async-jobs-extension";
 import { sessionSpendExtensionPath } from "./session-spend-extension";
 import { limitsExtensionPath } from "./limits-extension";
+import { contextBreakdownExtensionPath } from "./context-breakdown-extension";
 import { mcpStatusExtensionPath } from "./mcp-status-extension";
 import { modelOverlayPath } from "./model-overlay";
 import { planExtensionPath } from "./plan-extension";
@@ -109,13 +110,14 @@ const LOG_FILES = [
   "breadcrumbs.log.old",
 ] as const;
 
-/** The 16 generated per-session files (10 extensions + 6 overlays). */
+/** The 17 generated per-session files (11 extensions + 6 overlays). */
 const GENERATED_FILE_SOURCES: ReadonlyArray<(lineageDir: string) => string> = [
   planExtensionPath,
   capabilitiesExtensionPath,
   advisorStatsExtensionPath,
   mcpStatusExtensionPath,
   limitsExtensionPath,
+  contextBreakdownExtensionPath,
   asyncJobsExtensionPath,
   sessionSpendExtensionPath,
   browserPaneExtensionPath,

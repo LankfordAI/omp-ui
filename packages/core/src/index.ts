@@ -286,6 +286,10 @@ export {
   writeAdvisorStatsExtension,
 } from "./advisor-stats-extension";
 export { limitsExtensionPath, writeLimitsExtension } from "./limits-extension";
+export {
+  contextBreakdownExtensionPath,
+  writeContextBreakdownExtension,
+} from "./context-breakdown-extension";
 export { asyncJobsExtensionPath, writeAsyncJobsExtension } from "./async-jobs-extension";
 export { sessionSpendExtensionPath, writeSessionSpendExtension } from "./session-spend-extension";
 export {
@@ -371,6 +375,13 @@ export {
   type QuotaLimitedAccount,
   type QuotaLimitedSummary,
 } from "./limits";
+export {
+  CONTEXT_BREAKDOWN_COMMAND,
+  CONTEXT_BREAKDOWN_STATUS_KEY,
+  parseContextBreakdown,
+  type ContextBreakdownCategory,
+  type ContextBreakdownView,
+} from "./context-breakdown";
 export {
   AGENT_KILL_LABEL,
   GENERIC_ABORT_SENTINEL,

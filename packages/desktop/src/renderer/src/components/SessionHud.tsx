@@ -6,6 +6,8 @@ import { compactionThresholdTokens } from "@omp-ui/core/compaction-threshold";
 import type { VibeSnapshot } from "@omp-ui/core/vibe";
 import { vibeWorkLive } from "@omp-ui/core/vibe";
 import type { LimitsView, QuotaLimitedSummary } from "@omp-ui/core/limits";
+import type { ContextBreakdownView } from "@omp-ui/core/context-breakdown";
+import { ContextBreakdownSection } from "./ContextBreakdown";
 import type { AutoresearchSnapshot } from "@omp-ui/core/autoresearch";
 import { ANONYMIZE_MIN_OMP, supportsAnonymize } from "../lib/anonymize";
 import { supportsClearContext } from "@omp-ui/core/clear-context";
@@ -1505,6 +1507,7 @@ function GaugeChip({
   spawnedSpend,
   warmingMethod,
   limits,
+  breakdown,
   advisor,
   notices,
   compacting,
@@ -1525,6 +1528,8 @@ function GaugeChip({
   warmingMethod: CacheWarmingMethod | null;
   /** Only when available with at least one window or a quota-limited summary. */
   limits: LimitsView | null;
+  /** Only when the bridge published an available split with categories. */
+  breakdown: ContextBreakdownView | null;
   /** Only when the advisor readout should show. */
   advisor: AdvisorStatsView | null;
   notices: [string, string][];
@@ -1778,6 +1783,9 @@ function GaugeChip({
                   <LimitsCluster limits={limits} layout="list" />
                 </div>
               )}
+              {breakdown && (
+                <ContextBreakdownSection breakdown={breakdown} className={GAUGE_SECTION} />
+              )}
               {advisor && (
                 <div className={cn(GAUGE_SECTION, "gauge-advisor space-y-2")}>
                   <div className={GAUGE_HEADER}>
@@ -2001,6 +2009,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   const refreshStats = useStore((s) => s.refreshStats);
   const refreshAdvisorStats = useStore((s) => s.refreshAdvisorStats);
   const refreshLimits = useStore((s) => s.refreshLimits);
+  const refreshContextBreakdown = useStore((s) => s.refreshContextBreakdown);
   const advisor = useStore((s) => findRecord(s.state, tabId)?.advisor);
   const approvalMode = useStore((s) => findRecord(s.state, tabId)?.approvalMode ?? null);
   const isPrivate = useStore((s) => findRecord(s.state, tabId)?.private === true);
@@ -2010,6 +2019,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   const vibe = useStore((s) => s.rpc[tabId]?.vibe);
   const autoresearch = useStore((s) => s.rpc[tabId]?.autoresearch);
   const limits = useStore((s) => s.rpc[tabId]?.limits);
+  const contextBreakdown = useStore((s) => s.rpc[tabId]?.contextBreakdown);
   const jobsCount = useStore((s) =>
     runningJobCount(s.rpc[tabId]?.asyncJobs ?? null, s.rpc[tabId]?.subagents ?? NO_SUBAGENTS),
   );
@@ -2075,6 +2085,12 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   const limitsReady =
     limits?.available === true && (limits.windows.length > 0 || limits.quotaLimited !== undefined)
       ? limits
+      : null;
+  // A split with no categories says nothing: a pre-19.4.7 omp publishes
+  // available:false, and an empty category list renders as nothing too.
+  const breakdownReady =
+    contextBreakdown?.available === true && contextBreakdown.categories.length > 0
+      ? contextBreakdown
       : null;
   const limitsCluster = limitsReady !== null && (
     <span className="shrink-0">
@@ -2292,6 +2308,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
     void refreshStats(tabId);
     if (status !== "running" && session?.isStreaming !== true) void refreshAdvisorStats(tabId);
     void refreshLimits(tabId);
+    void refreshContextBreakdown(tabId);
     void refreshAsyncJobs(tabId);
     void refreshSessionSpend(tabId);
   };
@@ -2330,11 +2347,12 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         <Sheet open={active && surface === "session-actions"} placement="bottom" label="Session actions" onClose={closeCompactSurface}>
           <div className="space-y-4 p-4">
             <TitleField tabId={tabId} title={title ?? "Untitled"} />
-            {(usage || mainSpend || advisorStats?.available === true || notices.length > 0 || worktree || quotaEvent != null || costCap != null || usageLimitChip || limitsCluster || isPrivate) && (
+            {(usage || breakdownReady || mainSpend || advisorStats?.available === true || notices.length > 0 || worktree || quotaEvent != null || costCap != null || usageLimitChip || limitsCluster || isPrivate) && (
               <div className="space-y-2 rounded-lg border border-line bg-raised/60 p-3">
                 {worktree && <div className="space-y-1"><div className="flex items-center justify-between gap-3"><Label>worktree</Label><span className="flex items-center gap-1"><Chip mono title={worktree.path}>⎇ {worktree.branch}</Chip><CopyButton text={worktree.branch} label="Copy" doneLabel="copied" /></span></div><div className="flex items-center justify-between gap-2"><span className="min-w-0 truncate font-mono text-xs text-ink-faint" title={worktree.path}>{worktree.path}</span><span className="flex shrink-0 items-center gap-1"><CopyButton text={worktree.path} label="Copy" doneLabel="copied" /><Button variant="ghost" size="xs" onClick={() => { closeCompactSurface(); useStore.getState().openFinishWorktree(tabId); }}>Finish worktree…</Button></span></div></div>}
                 {isPrivate && <div className="flex items-center justify-between gap-3"><Label>memory</Label><span className="flex items-center gap-1 text-ink-mid"><IconLock /><span title="Private — this session writes no memories or lessons">write-quiet — this session stores no memories or lessons</span></span></div>}
                 {usage && <div className="flex items-center justify-between gap-3"><Label>context</Label><ContextCluster usage={usage} markerTokens={markerTokens} /></div>}
+                {breakdownReady && <ContextBreakdownSection breakdown={breakdownReady} />}
                 {mainSpend && (
                   <div className="flex items-center justify-between gap-3">
                     <Label>spend</Label>
@@ -2489,6 +2507,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         spawnedSpend={spawnedSpend}
         warmingMethod={warmingMethod}
         limits={limitsReady}
+        breakdown={breakdownReady}
         advisor={showAdvisor ? advisorStats : null}
         notices={notices}
         compacting={session?.isCompacting === true || compacting}

@@ -24,6 +24,7 @@
     "./session-spend": "./src/session-spend.ts",
     "./composer-predictions": "./src/composer-predictions.ts",
     "./limits": "./src/limits.ts",
+    "./context-breakdown": "./src/context-breakdown.ts",
     "./held-prompt": "./src/held-prompt.ts",
     "./assistant-abort": "./src/assistant-abort.ts",
     "./scheduled-prompt": "./src/scheduled-prompt.ts",

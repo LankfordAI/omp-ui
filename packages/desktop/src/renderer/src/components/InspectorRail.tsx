@@ -39,6 +39,7 @@ import { useSplitSlot } from "./split-slot";
 import { AGENT_TONE } from "../lib/agent-tone";
 import { compactNum, exactNum, formatCost, relativeTime, sessionSpendTrustworthy, shortBase } from "../lib/format";
 import { contextReadout } from "../lib/context-readout";
+import { ContextBreakdownCluster } from "./ContextBreakdown";
 import { TodoPanel } from "./TodoPanel";
 import { SideQuestionsPane } from "./SideQuestionsPane";
 import { SubagentModelsControl } from "./SubagentModelsControl";
@@ -971,6 +972,13 @@ function SessionPane({ tabId, onJump }: { tabId: string; onJump?: () => void }) 
   const status = useStore((s) => s.rpc[tabId]?.status);
   const queueChip = queueChipView(status === "running", session?.queuedMessageCount ?? 0);
   const contextUsage = session?.contextUsage ?? stats?.contextUsage ?? null;
+  // The per-category split (issue #1611) is the bridge's authoritative read;
+  // null until first observed, `available:false` (omp < 19.4.7) hides it too.
+  const contextBreakdown = useStore((s) => s.rpc[tabId]?.contextBreakdown ?? null);
+  const breakdownReady =
+    contextBreakdown?.available === true && contextBreakdown.categories.length > 0
+      ? contextBreakdown
+      : null;
   const refreshState = useStore((s) => s.refreshState);
   const refreshStats = useStore((s) => s.refreshStats);
   // Drag-to-arrange (#1424): the stored permutation, the drag state, and the
@@ -1128,6 +1136,11 @@ function SessionPane({ tabId, onJump }: { tabId: string; onJump?: () => void }) 
                 </Num>
               </Row>
             </dl>
+            {breakdownReady !== null && (
+              <div className="pt-1">
+                <ContextBreakdownCluster breakdown={breakdownReady} />
+              </div>
+            )}
           </Section>
         );
       case "stats":
