@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ARTIFACT_LIMITS, ArtifactError, artifactDefinitionsCompatible, diffArtifactDefinitions, normalizeArtifactAuthoringSpec, pageArtifactText, validateArtifactAuthoringSpec, validateArtifactDatasets, validateArtifactJson, validateArtifactProvenance, validateArtifactSource, validateArtifactValueFile, validateManagedArtifactSpec, type ArtifactProvenance, type ManagedArtifactSpec } from "./artifacts";
+import { ARTIFACT_LIMITS, ArtifactError, artifactDefinitionsCompatible, diffArtifactDefinitions, normalizeArtifactAuthoringSpec, pageArtifactText, stripRenderToolIntent, validateArtifactAuthoringSpec, validateArtifactDatasets, validateArtifactJson, validateArtifactProvenance, validateArtifactSource, validateArtifactValueFile, validateManagedArtifactSpec, type ArtifactProvenance, type ManagedArtifactSpec } from "./artifacts";
 import { parseHtmlArtifactArgs } from "./html-artifact";
 
 const recordedAt = "2026-11-09T00:00:00.000Z";
@@ -130,5 +130,40 @@ describe("diffArtifactDefinitions", () => {
     expect(diff.datasetsAdded.map(d => d.id)).toEqual(["fresh"]);
     expect(diff.datasetsRemoved.map(d => d.id)).toEqual(["gone"]);
     expect(diff.datasetsChanged).toEqual([{ id: "a", currentSchema: "s1", candidateSchema: "s1-new" }]);
+  });
+});
+
+describe("stripRenderToolIntent", () => {
+  it("strips top-level string i without mutating input or touching nested i", () => {
+    const input = { i: "Rendering card", title: "X", artifact: { initialState: { i: "keep" } } };
+    const stripped = stripRenderToolIntent(input) as Record<string, unknown>;
+    expect(stripped).toEqual({ title: "X", artifact: { initialState: { i: "keep" } } });
+    expect(Object.hasOwn(stripped, "i")).toBe(false);
+    expect(input.i).toBe("Rendering card");
+  });
+
+  it("preserves null-prototype objects and ignores non-string, accessor, or non-plain inputs", () => {
+    const nullProto = Object.assign(Object.create(null), { i: "Intent", ui: "root = Card([])" });
+    const stripped = stripRenderToolIntent(nullProto) as Record<string, unknown>;
+    expect(Object.getPrototypeOf(stripped)).toBeNull();
+    expect(stripped).toEqual(Object.assign(Object.create(null), { ui: "root = Card([])" }));
+
+    const numIntent = { i: 123, ui: "root = Card([])" };
+    expect(stripRenderToolIntent(numIntent)).toBe(numIntent);
+    const objIntent = { i: { text: "bad" }, ui: "root = Card([])" };
+    expect(stripRenderToolIntent(objIntent)).toBe(objIntent);
+    const noIntent = { ui: "root = Card([])" };
+    expect(stripRenderToolIntent(noIntent)).toBe(noIntent);
+    let invoked = false;
+    const accessor = Object.defineProperty({ ui: "root = Card([])" }, "i", {
+      enumerable: true,
+      get() { invoked = true; return "nope"; },
+    });
+    expect(stripRenderToolIntent(accessor)).toBe(accessor);
+    expect(invoked).toBe(false);
+    const inherited = Object.create({ i: "inherited" });
+    expect(stripRenderToolIntent(inherited)).toBe(inherited);
+    expect(stripRenderToolIntent(null)).toBeNull();
+    expect(stripRenderToolIntent(["i"])).toEqual(["i"]);
   });
 });

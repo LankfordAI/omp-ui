@@ -3,13 +3,14 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OPENUI_TOOL_NAME } from "@omp-ui/core/openui-contract";
-import type { ToolItem } from "../lib/transcript";
+import { historyToItems, type ToolItem } from "../lib/transcript";
+import { artifactCanonicalJson } from "@omp-ui/core/artifacts";
 import {
   OPENUI_ACTION_PROMPT_MAX_BYTES,
   canDispatchOpenUiAction,
   formatOpenUiActionPrompt,
 } from "../lib/openui-actions";
-import { backendState, rpcTabState } from "../test/fixtures";
+import { backendState, remoteOwnedState, rpcTabState } from "../test/fixtures";
 import { TabMachineContext } from "./MarkdownMachineContext";
 import type { SessionSummary } from "@omp-ui/core/types";
 
@@ -611,5 +612,84 @@ describe("OpenUiCard", { timeout: 30_000 }, () => {
     expect(patchDraftStateMock).toHaveBeenCalledTimes(1);
     const alert = container!.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain("Draft state conflict; reload required");
+  });
+
+  it("renders replayed historyToItems omp-ui_render_ui cards carrying args.i on local and remote-owned tabs", async () => {
+    const argsWithoutIntent = {
+      title: "Replayed Dashboard",
+      ui: 'root = Card([TextContent("Replayed OpenUI body")])',
+    };
+    const argsWithIntent = { i: "Rendering dashboard card", ...argsWithoutIntent };
+    const items = historyToItems([
+      {
+        role: "assistant",
+        content: [{ type: "toolCall", id: "call-replay-1", name: OPENUI_TOOL_NAME, arguments: argsWithIntent }],
+      },
+      {
+        role: "toolResult",
+        toolCallId: "call-replay-1",
+        toolName: OPENUI_TOOL_NAME,
+        isError: false,
+        content: [{ type: "text", text: 'Rendered "Replayed Dashboard" (48 bytes) inline in the transcript.' }],
+      },
+    ]);
+    const replayed = items.find((entry): entry is ToolItem => entry.kind === "tool");
+    expect(replayed).toBeDefined();
+    expect(replayed!.args).toEqual(argsWithIntent);
+
+    // Local tab without artifactDraft metadata: fallback WebCrypto hash matches args without i.
+    const expectedDigest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(artifactCanonicalJson(argsWithoutIntent)),
+    );
+    const expectedHash = [...new Uint8Array(expectedDigest)].map((v) => v.toString(16).padStart(2, "0")).join("");
+    const resolveSourceMock = vi.fn(async () => ({ status: "missing" as const }));
+    Object.assign(backend, { artifactResolveSource: resolveSourceMock });
+    useStore.setState({
+      state: backendState({ artifactLibraryEnabled: true, chats: [makeSessionSummary()] }),
+    });
+
+    act(() => {
+      root!.render(<OpenUiCard item={replayed!} tabId={TAB} />);
+    });
+    await flushLazy();
+    expect(container!.textContent).toContain("Replayed OpenUI body");
+    expect(container!.textContent).not.toContain('Rendered "Replayed Dashboard"');
+    await vi.waitFor(() => expect(resolveSourceMock).toHaveBeenCalledTimes(1));
+    expect(resolveSourceMock).toHaveBeenCalledWith(expect.objectContaining({ sourceHash: expectedHash }));
+
+    // Remote-owned tab: still renders cleanly without invoking local resolveSource.
+    resolveSourceMock.mockClear();
+    useStore.setState({
+      state: remoteOwnedState(TAB, "remote-1"),
+    });
+    act(() => {
+      root!.render(<OpenUiCard item={replayed!} tabId={TAB} />);
+    });
+    await flushLazy();
+    expect(container!.textContent).toContain("Replayed OpenUI body");
+    expect(resolveSourceMock).not.toHaveBeenCalled();
+  });
+
+  it("displays parsed.reason (not success resultText) when status is done and args fail contract validation", () => {
+    act(() => {
+      root!.render(
+        <OpenUiCard
+          item={openUiTool({
+            status: "done",
+            args: {
+              title: "Broken",
+              ui: 'root = Card([TextContent("Hello")])',
+              extra: true,
+            },
+            resultText: 'Rendered "Broken" (40 bytes) inline in the transcript.',
+          })}
+          tabId={TAB}
+        />,
+      );
+    });
+    expect(container!.querySelector("[data-openui-card]")).toBeNull();
+    expect(container!.textContent).toContain("Unknown field: extra");
+    expect(container!.textContent).not.toContain('Rendered "Broken"');
   });
 });

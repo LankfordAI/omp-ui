@@ -11,7 +11,7 @@ import {
   htmlArtifactThemeCss,
   parseHtmlArtifactArgs,
 } from "@omp-ui/core/html-artifact";
-import { artifactCanonicalJson, artifactFailure, validateArtifactJson, ARTIFACT_LIMITS, type ArtifactSourceLookup } from "@omp-ui/core/artifacts";
+import { artifactCanonicalJson, artifactFailure, stripRenderToolIntent, validateArtifactJson, ARTIFACT_LIMITS, type ArtifactSourceLookup } from "@omp-ui/core/artifacts";
 import { backend, displayMessage } from "../backend";
 import { cn } from "../lib/cn";
 import { strField } from "../lib/fields";
@@ -203,8 +203,9 @@ function ArtifactActions({
     void (async () => {
       let sourceHash = item.artifactDraft?.sourceHash;
       if (!sourceHash) {
-        validateArtifactJson(item.args);
-        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(artifactCanonicalJson(item.args)));
+        const hashableArgs = stripRenderToolIntent(item.args);
+        validateArtifactJson(hashableArgs);
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(artifactCanonicalJson(hashableArgs)));
         sourceHash = [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("");
       }
       if (!ownerPresent) return;

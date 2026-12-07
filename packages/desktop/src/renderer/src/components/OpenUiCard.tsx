@@ -15,6 +15,7 @@ import {
   ARTIFACT_LIMITS,
   artifactCanonicalJson,
   artifactFailure,
+  stripRenderToolIntent,
   validateArtifactJson,
   type ArtifactJson,
   type ArtifactJsonObject,
@@ -126,8 +127,9 @@ function OpenUiArtifactActions({
     void (async () => {
       let sourceHash = item.artifactDraft?.sourceHash;
       if (!sourceHash) {
-        validateArtifactJson(item.args);
-        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(artifactCanonicalJson(item.args)));
+        const hashableArgs = stripRenderToolIntent(item.args);
+        validateArtifactJson(hashableArgs);
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(artifactCanonicalJson(hashableArgs)));
         sourceHash = [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("");
       }
       if (!ownerPresent) return;
@@ -494,10 +496,9 @@ export function OpenUiCard({ item, tabId }: { item: ToolItem; tabId?: string }) 
 
   const parsed = parseOpenUiArgs(item.args);
   if (!parsed.ok) {
-    const fallback = item.resultText?.trim() || parsed.reason;
     return (
       <Slab className="max-h-48 animate-rise" tone="rose">
-        {linkify(fallback)}
+        {linkify(parsed.reason)}
       </Slab>
     );
   }

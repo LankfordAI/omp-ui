@@ -41,6 +41,19 @@ describe("openui-contract constants & parseOpenUiArgs", () => {
     });
   });
 
+  it("accepts omp top-level intent string i, omits it from parsed args, and rejects non-string i", () => {
+    const ui = 'root = Card([CardHeader("Status")])';
+    const parsed = parseOpenUiArgs({ i: "Rendering status card", title: "Status", ui });
+    expect(parsed).toEqual({ ok: true, args: { title: "Status", ui } });
+    expect(parsed.ok && "i" in parsed.args).toBe(false);
+    expect(parseOpenUiArgs({ i: 123, ui })).toEqual({ ok: false, reason: "Unknown field: i" });
+    expect(parseOpenUiArgs({ i: { text: "nested" }, ui })).toEqual({ ok: false, reason: "Unknown field: i" });
+    expect(parseOpenUiArgs({ i: "Rendering status card", ui, extra: true })).toEqual({
+      ok: false,
+      reason: "Unknown field: extra",
+    });
+  });
+
   it("validates optional title length and non-blank string requirement", () => {
     const ui = "root = Card([])";
     expect(parseOpenUiArgs({ title: 123, ui })).toMatchObject({ ok: false });

@@ -1,4 +1,4 @@
-import { validateArtifactAuthoringSpec, type ManagedArtifactAuthoringSpec } from "./artifacts";
+import { stripRenderToolIntent, validateArtifactAuthoringSpec, type ManagedArtifactAuthoringSpec } from "./artifacts";
 
 // OpenUI inline generative UI contract (issue #1584, ADR-0106).
 // Pure — ZERO third-party or `node:` imports — so the renderer entry chunk
@@ -46,10 +46,11 @@ const CLOUD_MARKER_RE = /^\s*\]\]>openui:/m;
 export function parseOpenUiArgs(
   raw: unknown,
 ): { ok: true; args: OpenUiArgs } | { ok: false; reason: string } {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+  const normalized = stripRenderToolIntent(raw);
+  if (normalized === null || typeof normalized !== "object" || Array.isArray(normalized)) {
     return { ok: false, reason: "arguments must be an object with ui and optional title" };
   }
-  const record = raw as Record<string, unknown>;
+  const record = normalized as Record<string, unknown>;
   for (const key of Object.keys(record)) {
     if (key !== "ui" && key !== "title" && key !== "artifact") {
       return { ok: false, reason: `Unknown field: ${key}` };

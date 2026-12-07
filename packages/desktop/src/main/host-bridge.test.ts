@@ -3143,4 +3143,93 @@ describe("HostBridge managed OpenUI artifacts (Phase 2 / #1583)", () => {
     expect(stageRender).toHaveBeenCalledTimes(1);
     expect(sent[2]).toMatchObject({ id: "u3", isError: true });
   });
+
+  it("materializes file-backed datasets for managed omp-ui_render_ui drafts", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "host-bridge-openui-file-"));
+    const sessionId = "10000000-0000-4000-8000-000000000055";
+    const runtimeKey = "20000000-0000-4000-8000-000000000055";
+    const owner = randomUUID();
+    const stem = `2026-12-07T14-37-53-958Z_${sessionId}`;
+    const transcript = path.join(root, `${stem}.jsonl`);
+    fs.writeFileSync(transcript, `${JSON.stringify({ type: "session", id: sessionId })}\n`);
+    const local = path.join(root, stem, "local");
+    fs.mkdirSync(local, { recursive: true });
+    fs.writeFileSync(path.join(local, "metrics.json"), JSON.stringify([{ name: "Latency", value: 42 }]));
+    const service = new ArtifactService({
+      registryFile: path.join(root, "registry.json"),
+      artifactsRoot: path.join(root, "artifacts"),
+      ownerInstanceId: () => owner,
+      enabled: () => true,
+      scriptsEnabled: () => true,
+      resolveTarget: () => ({
+        ownerInstanceId: owner,
+        lineageDir: root,
+        sessionId,
+        runtimeKey,
+        native: true,
+        originContext: { kind: "chat" },
+      }),
+      sourcePath: async () => transcript,
+      sources: () => [{ lineageDir: root }],
+    });
+    try {
+      const sent: RpcFrame[] = [];
+      const send = (frame: RpcFrame) => { sent.push(frame); };
+      const bridge = new HostBridge({
+        readPlanFile: async () => ({ ok: true, text: "# plan", sourceHash: "f".repeat(64), bytes: 6 }),
+        planSnapshot: () => null,
+        planRoot: () => root,
+        notify: () => "posted",
+        capabilitySessionId: () => sessionId,
+        log: () => {},
+        artifacts: service,
+      });
+      const validUi = [
+        'root = Card([CardHeader("Metrics"), tbl])',
+        'rows = Query("metrics", {}, [])',
+        'tbl = Table([Col("Name", rows.name)])',
+      ].join("\n");
+      const authored = {
+        title: "Metrics",
+        ui: validUi,
+        artifact: {
+          protocolVersion: 1,
+          stateSchema: "metrics-v1",
+          initialState: {},
+          datasets: [{
+            id: "metrics",
+            title: "Metrics",
+            schema: "metrics-rows-v1",
+            valueFile: "local://metrics.json",
+            provenance: {
+              source: { kind: "file", label: "Metrics", locator: "local://metrics.json" },
+              method: { kind: "import", description: "Import metrics JSON" },
+              refresh: { kind: "manual", requiredSources: [] },
+            },
+          }],
+        },
+      };
+      const original = JSON.stringify(authored);
+      bridge.route(
+        "t1",
+        { type: "message_start", message: { role: "assistant", content: [{ type: "toolCall", id: "tc-ou-file", name: "omp-ui_render_ui", arguments: authored }] } },
+        send,
+      );
+      bridge.route("t1", { ...toolCallFrame("u-file", "omp-ui_render_ui", authored), toolCallId: "tc-ou-file" }, send);
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      expect(sent[0]).not.toHaveProperty("isError");
+      expect(JSON.stringify(authored)).toBe(original);
+      const frame = sent[0];
+      if (!frame || typeof frame !== "object" || !("result" in frame)) throw new Error("Expected host_tool_result");
+      const result = frame.result as { details?: { artifactDraft?: { draftId: string; sourceHash: string } } };
+      const details = result.details?.artifactDraft;
+      if (!details) throw new Error("Expected artifactDraft details");
+      expect(details.sourceHash).toBe(artifactSourceHash(authored));
+      const surface = service.resolveSurface({ draftId: details.draftId });
+      expect(surface.datasets.metrics!.value).toEqual([{ name: "Latency", value: 42 }]);
+    } finally {
+      service.close();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

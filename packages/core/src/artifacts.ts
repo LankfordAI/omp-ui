@@ -379,3 +379,23 @@ export function normalizeArtifactAuthoringSpec(value: unknown, host: { recordedA
   validateManagedArtifactSpec(result);
   return result;
 }
+
+/**
+ * Returns a shallow copy of a plain render-tool argument object without omp's
+ * top-level intent-tracing field `i` (issue #1231, #1617). Non-plain values,
+ * objects without `i`, and objects where `i` is not an own enumerable data
+ * string are returned unchanged so strict parsers still reject malformed `i`.
+ */
+export function stripRenderToolIntent(raw: unknown): unknown {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const proto = Object.getPrototypeOf(raw);
+  if (proto !== Object.prototype && proto !== null) return raw;
+  const desc = Object.getOwnPropertyDescriptor(raw, "i");
+  if (desc === undefined || !desc.enumerable || !("value" in desc) || typeof desc.value !== "string") return raw;
+  const copy: Record<string, unknown> = proto === null ? Object.create(null) : {};
+  for (const key of Reflect.ownKeys(raw)) {
+    if (key === "i") continue;
+    Object.defineProperty(copy, key, Object.getOwnPropertyDescriptor(raw, key)!);
+  }
+  return copy;
+}
