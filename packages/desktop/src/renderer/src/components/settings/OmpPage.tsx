@@ -26,6 +26,7 @@ import {
   SPEECH_CLOUD_SETTING_KEY,
   RESTRICTED_FOLDERS_KEY,
   TASK_MAX_EFFORT_BY_MODEL_KEY,
+  TASK_AGENT_MCP_KEY,
   TTS_LOCAL_SPEED_SETTING_KEY,
   STATUS_LINE_SEGMENT_OPTIONS_KEY,
   TOOL_APPROVAL_POLICIES_KEY,
@@ -53,6 +54,7 @@ import { ToolInterceptorSection } from "./ToolInterceptorSection";
 import { StringListSettingSection } from "./StringListSettingSection";
 import { ContinueShortcutsSection } from "./ContinueShortcutsSection";
 import { EffortCeilingsSection } from "./EffortCeilingsSection";
+import { AgentMcpSection } from "./AgentMcpSection";
 
 // Localized hints that replace omp's own description for rows whose copy the
 // UI must state regardless of the installed binary's wording (#1063).
@@ -107,6 +109,10 @@ export const ROW_HINTS: Partial<Record<string, string>> = {
   // names its status line — and where usage comes from once polls are off.
   "usage.refreshInterval":
     "How often omp polls provider usage endpoints for the status-line quota and account ranking; the quota readouts omp-ui shows ride on the same reports. off stops background polls entirely — usage then comes only from response headers, /usage, and resets. An auth broker polls on its own schedule, unaffected. Changes apply to sessions started afterwards.",
+  // omp 19.4.9 (issue #1622): omp's one-line description names the setting but
+  // not what either member does, and the enum scrape carries only the values.
+  "task.pendingJobs":
+    "What happens when a subagent ends a turn while background bash jobs it started are still running. handoff (the default) returns its result at once and passes those jobs to the parent, which receives their results and a notice naming them — they then show in the Jobs pane under the parent session; eval cells, child agents and isolated runs keep holding their subagent until they settle. block refuses every turn end while any job runs, reminding the subagent each time to wait on its jobs or cancel them. Changes apply to sessions started afterwards.",
 };
 
 export function OmpPage({
@@ -355,6 +361,15 @@ export function OmpPage({
 
       <EffortCeilingsSection
         entry={byKey.get(TASK_MAX_EFFORT_BY_MODEL_KEY)}
+        pendingKey={pendingKey}
+        commit={commit}
+      />
+
+      {/* omp 19.4.9's per-agent MCP access record (issue #1622): record-valued,
+          so the generic row would show it as a read-only JSON span — one field
+          per discovered agent writes the whole record back (ADR-0031). */}
+      <AgentMcpSection
+        entry={byKey.get(TASK_AGENT_MCP_KEY)}
         pendingKey={pendingKey}
         commit={commit}
       />

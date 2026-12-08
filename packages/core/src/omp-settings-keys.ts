@@ -444,6 +444,24 @@ export const INPUT_CONTINUE_SHORTCUTS_SETTING_GROUP: OmpSettingGroup = {
   keys: [INPUT_CONTINUE_SHORTCUTS_KEY],
 };
 
+/**
+ * The omp 19.4.9 per-agent MCP access record (issue #1622, upstream #8599):
+ * agent name → which MCP servers that agent's sessions see (`"*"` / `true` =
+ * every server the parent has, `"none"` / `false` = none, or a list of server
+ * names), replacing the agent definition's `mcp:` frontmatter without
+ * unpacking it; agents without an entry keep their frontmatter. Allowlisted
+ * but NOT in OMP_SETTING_GROUPS: a record renders as a read-only JSON span
+ * there (rows.tsx) and is REPLACE-not-merge, so AgentMcpSection owns the
+ * editable rows with the whole-record spread discipline (ADR-0031) — like
+ * task.agentPrewalkAuto above. An older binary publishes no key, hiding the
+ * section.
+ */
+export const TASK_AGENT_MCP_KEY = "task.agentMcp";
+export const TASK_AGENT_MCP_SETTING_GROUP: OmpSettingGroup = {
+  title: "Per-agent MCP access",
+  keys: [TASK_AGENT_MCP_KEY],
+};
+
 export const TOOL_INTERCEPTOR_ENABLED_KEY = "toolInterceptor.enabled";
 export const TOOL_INTERCEPTOR_RULES_KEY = "toolInterceptor.rules";
 export const TOOL_INTERCEPTOR_SETTING_GROUP: OmpSettingGroup = {
@@ -552,6 +570,14 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // between tool calls instead of thinking summaries (Claude Fable 5,
       // Mythos 5.1+, Opus 5.5, Sonnet 5.5). Plain boolean row.
       "thinkingProgressUpdates",
+      // omp 19.4.9 (issue #1622): after switching to Claude, keep code blocks
+      // and technical notes from other models' reasoning in their tool results
+      // instead of dropping that reasoning (default off). Upstream files it
+      // under its Model tab's Thinking group; thinkingProgressUpdates above —
+      // upstream's Model/Thinking sibling — is the existing home for that
+      // family here. Plain boolean row; an older binary publishes no key, so
+      // the per-key skip rule hides it.
+      "relocateForeignReasoning",
       // omp 19.4.3 (issue #1576): keeps a Claude subscription session's 1-hour
       // prompt cache warm while active, renewing every 30 seconds where
       // Anthropic offers the beta. A cost preference — the renewals bill — so
@@ -813,6 +839,15 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // subagents from spawning nested subagents unless raised to 2+ or -1
       // (unlimited); 0 disables subagents. Plain number row.
       "task.maxRecursionDepth",
+      // omp 19.4.9 (issue #1622, upstream #8599 pair): what a subagent that
+      // finishes with background bash jobs still running does. Enum
+      // handoff|block (default handoff) whose options ride in from `omp config
+      // list` via parseEnumOptions: handoff returns the result at once and
+      // passes its running bash jobs to the parent; block refuses every turn
+      // end while any job runs. OmpPage.tsx's row hint carries which jobs are
+      // unaffected by handoff. An older binary publishes no key, so the
+      // per-key skip rule hides the row.
+      "task.pendingJobs",
       // omp 19.4.3 (issue #1576, upstream #20963): off, subagents get no peer
       // roster and their `write agent://` sends fail — results still reach the
       // parent and the main agent can still message its subagents. Plain
@@ -871,6 +906,10 @@ export const OMP_SETTING_KEYS: readonly string[] = [
   // section, so it rides the write boundary here rather than through
   // OMP_SETTING_GROUPS.
   ...INPUT_CONTINUE_SHORTCUTS_SETTING_GROUP.keys,
+  // omp 19.4.9 (issue #1622): the per-agent MCP access record — a dedicated
+  // section, so it rides the write boundary here rather than through
+  // OMP_SETTING_GROUPS.
+  ...TASK_AGENT_MCP_SETTING_GROUP.keys,
 ];
 /** modelRoles is a record edited per-role, so it is handled apart from the scalar list. */
 export const OMP_MODEL_ROLES_KEY = "modelRoles";
