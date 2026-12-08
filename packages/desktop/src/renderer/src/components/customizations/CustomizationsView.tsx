@@ -80,6 +80,7 @@ export function CustomizationsView() {
   const [selected, setSelected] = useState<SelectedCustomization | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [connectingOfficial, setConnectingOfficial] = useState(false);
+  const [connectOfficialError, setConnectOfficialError] = useState<string | null>(null);
   const [reloadingSessions, setReloadingSessions] = useState(false);
   const [reloadNotice, setReloadNotice] = useState<string | null>(null);
 
@@ -266,13 +267,16 @@ export function CustomizationsView() {
   const loadMoreMcp = useCallback(() => {
     if (!mcpNextCursor || mcpLoadingMore) return;
     setMcpLoadingMore(true);
+    setMcpError(null);
     void backend
       .customizationsBrowseGithubMcp({ cursor: mcpNextCursor, limit: 30 })
       .then((page) => {
         setMcpServers((prev) => [...prev, ...page.servers]);
         setMcpNextCursor(page.nextCursor);
       })
-      .catch(() => {})
+      .catch((err) => {
+        setMcpError(displayMessage(err));
+      })
       .finally(() => setMcpLoadingMore(false));
   }, [mcpNextCursor, mcpLoadingMore]);
 
@@ -280,6 +284,7 @@ export function CustomizationsView() {
     if (!skillsHasMore || skillsLoadingMore) return;
     const nextPage = skillsPage + 1;
     setSkillsLoadingMore(true);
+    setSkillsError(null);
     void backend
       .customizationsBrowseSkillsSh({ feed: skillsFeed, page: nextPage, limit: 30 })
       .then((res) => {
@@ -287,12 +292,15 @@ export function CustomizationsView() {
         setSkillsPage(nextPage);
         setSkillsHasMore(res.hasMore);
       })
-      .catch(() => {})
+      .catch((err) => {
+        setSkillsError(displayMessage(err));
+      })
       .finally(() => setSkillsLoadingMore(false));
   }, [skillsHasMore, skillsLoadingMore, skillsPage, skillsFeed]);
 
   const connectOfficial = useCallback(() => {
     setConnectingOfficial(true);
+    setConnectOfficialError(null);
     void backend
       .customizationsManageMarketplace({
         action: "add",
@@ -303,7 +311,9 @@ export function CustomizationsView() {
         setStatusKey((k) => k + 1);
         setPluginsNonce((n) => n + 1);
       })
-      .catch(() => {})
+      .catch((err) => {
+        setConnectOfficialError(displayMessage(err));
+      })
       .finally(() => setConnectingOfficial(false));
   }, [projectCwd]);
 
@@ -444,11 +454,13 @@ export function CustomizationsView() {
             mcpServers={mcpServers}
             mcpNextCursor={mcpNextCursor}
             mcpLoadingMore={mcpLoadingMore}
+            mcpError={mcpError}
             onLoadMoreMcp={loadMoreMcp}
             skills={skills}
             skillsFeed={skillsFeed}
             skillsHasMore={skillsHasMore}
             skillsLoadingMore={skillsLoadingMore}
+            skillsError={skillsError}
             onChangeSkillsFeed={setSkillsFeed}
             onLoadMoreSkills={loadMoreSkills}
             plugins={plugins}
@@ -460,6 +472,7 @@ export function CustomizationsView() {
             sources={sources}
             officialMarketplaceConnected={status?.officialMarketplaceConnected ?? true}
             connectingOfficial={connectingOfficial}
+            connectOfficialError={connectOfficialError}
             onConnectOfficial={connectOfficial}
             searchQuery={debouncedSearch}
             mcpServers={mcpServers}

@@ -63,11 +63,13 @@ export function CategoryDrillDown({
   mcpServers,
   mcpNextCursor,
   mcpLoadingMore,
+  mcpError,
   onLoadMoreMcp,
   skills,
   skillsFeed,
   skillsHasMore,
   skillsLoadingMore,
+  skillsError,
   onChangeSkillsFeed,
   onLoadMoreSkills,
   plugins,
@@ -79,11 +81,13 @@ export function CategoryDrillDown({
   mcpServers: readonly GitHubMcpServerItem[];
   mcpNextCursor: string | null;
   mcpLoadingMore: boolean;
+  mcpError?: string | null;
   onLoadMoreMcp: () => void;
   skills: readonly SkillsShItem[];
   skillsFeed: SkillsShFeed;
   skillsHasMore: boolean;
   skillsLoadingMore: boolean;
+  skillsError?: string | null;
   onChangeSkillsFeed: (feed: SkillsShFeed) => void;
   onLoadMoreSkills: () => void;
   plugins: readonly OmpPluginCatalogEntry[];
@@ -271,6 +275,11 @@ export function CategoryDrillDown({
             </div>
           )}
 
+          {mcpError && (
+            <p role="alert" className="text-center text-xs text-rose">
+              {mcpError}
+            </p>
+          )}
           {mcpNextCursor !== null && (
             <div className="flex justify-center pt-2">
               <Button disabled={mcpLoadingMore} onClick={onLoadMoreMcp}>
@@ -376,6 +385,11 @@ export function CategoryDrillDown({
                   </button>
                 ))}
               </div>
+              {skillsError && (
+                <p role="alert" className="text-center text-xs text-rose">
+                  {skillsError}
+                </p>
+              )}
               {skillsHasMore && (
                 <div className="flex justify-center pt-2">
                   <Button disabled={skillsLoadingMore} onClick={onLoadMoreSkills}>

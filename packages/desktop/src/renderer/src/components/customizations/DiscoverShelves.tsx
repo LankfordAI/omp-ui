@@ -70,6 +70,7 @@ export function DiscoverShelves({
   sources,
   officialMarketplaceConnected,
   connectingOfficial,
+  connectOfficialError,
   onConnectOfficial,
   searchQuery,
   mcpServers,
@@ -94,6 +95,7 @@ export function DiscoverShelves({
   sources: CustomizationsSourcePrefs;
   officialMarketplaceConnected: boolean;
   connectingOfficial: boolean;
+  connectOfficialError: string | null;
   onConnectOfficial: () => void;
   searchQuery: string;
   mcpServers: readonly GitHubMcpServerItem[];
@@ -266,6 +268,11 @@ export function DiscoverShelves({
             <p className="text-xs text-ink-dim">
               Add the official marketplace to browse first-party and bundled plugins alongside GitHub MCPs and skills.
             </p>
+            {connectOfficialError && (
+              <p role="alert" className="mt-1 text-xs text-rose">
+                {connectOfficialError}
+              </p>
+            )}
           </div>
           <Button
             variant="solid"

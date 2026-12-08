@@ -240,4 +240,22 @@ describe("CustomizationsView", () => {
     expect(container.querySelector('[aria-label="Customization sources"]')).not.toBeNull();
     expect(container.textContent).toContain("Built-in feeds");
   });
+
+  it("surfaces an error when connecting the official marketplace fails", async () => {
+    mockBackend.customizationsManageMarketplace.mockRejectedValueOnce(new Error("omp binary not found"));
+    await act(async () => {
+      root.render(<CustomizationsView />);
+    });
+
+    const connectBtn = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent?.includes("Connect Anthropic official"),
+    );
+    expect(connectBtn).toBeDefined();
+    await act(async () => {
+      connectBtn!.click();
+    });
+
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("omp binary not found");
+  });
 });
