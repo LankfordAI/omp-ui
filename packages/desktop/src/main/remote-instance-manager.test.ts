@@ -76,6 +76,8 @@ interface FakeHost extends RemoteHost {
   nextNotify(ch: string): Promise<unknown[]>;
   emit(channel: string, args: unknown[]): void;
   projects: ProjectGroup[];
+  /** Optional override for `session:spawn` reply tabId (defaults to `"t-remote"`). */
+  nextSpawnTabId?: string;
   /** What `state:get` answers as `modelFavorites`; raw values exercise malformed input (#440). */
   favorites: unknown;
   routinesEnabled: boolean;
@@ -164,7 +166,7 @@ function fakeHost(
       },
       [CH.spawnSession]: (req: SpawnRequest) => {
         requests.push({ ch: CH.spawnSession, args: [req] });
-        return { tabId: "t-remote" };
+        return { tabId: host.nextSpawnTabId ?? "t-remote" };
       },
       [CH.setProjectKnowledgeHome]: (projectPath: string, home: unknown) => {
         requests.push({ ch: CH.setProjectKnowledgeHome, args: [projectPath, home] });
@@ -177,6 +179,7 @@ function fakeHost(
     notify: {
       [CH.tabViewed]: (clientId: string, tabId: string | null) => record(CH.tabViewed, [clientId, tabId]),
       [CH.ptyWrite]: (tabId: string, data: string) => record(CH.ptyWrite, [tabId, data]),
+      [CH.rpcSend]: (tabId: string, command: unknown) => record(CH.rpcSend, [tabId, command]),
       [CH.browserPaneSubscribe]: (tabId: string, clientId: string, on: boolean) =>
         record(CH.browserPaneSubscribe, [tabId, clientId, on]),
     },
@@ -642,6 +645,123 @@ describe("proxy and routing", () => {
     h.manager.forwardViewed("c1", null);
     await h.manager.request(h.manager.summaries()[0]!.id, CH.getState, []);
     expect(host.notified.filter((n) => n.ch === CH.tabViewed)).toHaveLength(2);
+  });
+
+  it("provisionally tracks a proxied session:spawn tabId before state:changed arrives and routes rpc:send to the remote (issue #1636)", async () => {
+    const host = fakeHost();
+    const server = await serve(host);
+    const h = harness();
+    const instance = await join(h, server.port);
+
+    const localRpcSend = vi.fn();
+    const table = {
+      request: {},
+      notify: { [CH.rpcSend]: localRpcSend },
+    } as unknown as ChannelTable;
+    const routed = routeByTab(table, (id) => h.manager.ownerOf(id), h.manager);
+    const notify = routed.notify as unknown as Record<string, (...a: unknown[]) => void>;
+
+    host.nextSpawnTabId = "t-cold-fresh";
+    const fresh: SpawnRequest = {
+      origin: "new",
+      mode: "rpc-ui",
+      projectCwd: "/remote/a",
+      advisor: false,
+      cols: 80,
+      rows: 24,
+      worktree: null,
+    };
+    const spawned = await h.manager.request(instance.id, CH.spawnSession, [fresh]);
+    expect(spawned).toEqual({ tabId: "t-cold-fresh" });
+    expect(h.manager.ownerOf("t-cold-fresh")).toBe(instance.id);
+
+    // Simulate cold omp emitting `ready` before any `state:changed` lands:
+    // the renderer's `get_state` over `rpc:send` must still route to the remote host.
+    const mirroredReady = h.nextSent(CH.onRpcFrame);
+    host.emit(CH.onRpcFrame, ["t-cold-fresh", { type: "ready" }]);
+    expect(await mirroredReady).toEqual(["t-cold-fresh", { type: "ready" }]);
+
+    const forwarded = host.nextNotify(CH.rpcSend);
+    notify[CH.rpcSend]!("t-cold-fresh", { type: "get_state", id: "boot-1" });
+    expect(await forwarded).toEqual(["t-cold-fresh", { type: "get_state", id: "boot-1" }]);
+    expect(localRpcSend).not.toHaveBeenCalled();
+  });
+
+  it("preserves provisional ownership across a stale state:changed, promotes on adoption, and removes on later deletion (issue #1636)", async () => {
+    const host = fakeHost();
+    const server = await serve(host);
+    const h = harness();
+    const instance = await join(h, server.port);
+
+    host.nextSpawnTabId = "t-cold-provisional";
+    const fresh: SpawnRequest = {
+      origin: "new",
+      mode: "rpc-ui",
+      projectCwd: "/remote/a",
+      advisor: false,
+      cols: 80,
+      rows: 24,
+      worktree: null,
+    };
+    await h.manager.request(instance.id, CH.spawnSession, [fresh]);
+    expect(h.manager.ownerOf("t-cold-provisional")).toBe(instance.id);
+
+    // Stale state:changed that predates the new tab must not erase provisional ownership.
+    const staleGroups = projectGroups(["/remote/a", "/remote/b"]);
+    host.emit(CH.onStateChanged, [{ projects: staleGroups }]);
+    await h.until((s) => s[0]!.projects.length === 2);
+    expect(h.manager.ownerOf("t-cold-provisional")).toBe(instance.id);
+
+    // Post-spawn state:changed containing the tab promotes it into tabIds.
+    const withTab = projectGroups(["/remote/a"]);
+    withTab[0]!.sessions.push({
+      ...ownedSessionRecord({ tabId: "t-cold-provisional", projectCwd: "/remote/a" }),
+      title: "cold fresh",
+      status: null,
+      live: "live",
+      pendingPlan: null,
+      planSettle: null,
+      streamStalled: false,
+    });
+    host.emit(CH.onStateChanged, [{ projects: withTab }]);
+    await h.until((s) => s[0]!.projects[0]!.sessions.some((x) => x.tabId === "t-cold-provisional"));
+    expect(h.manager.ownerOf("t-cold-provisional")).toBe(instance.id);
+
+    // Once promoted out of provisionalTabIds, a later deletion removes ownership normally.
+    host.emit(CH.onStateChanged, [{ projects: projectGroups(["/remote/a"]) }]);
+    await h.until((s) => s[0]!.projects[0]!.sessions.every((x) => x.tabId !== "t-cold-provisional"));
+    expect(h.manager.ownerOf("t-cold-provisional")).toBeNull();
+  });
+
+  it("clears stale provisional tab ids on reconnect state:get adoption (issue #1636)", async () => {
+    const host = fakeHost();
+    const server = await serve(host);
+    const port = server.port;
+    const h = harness();
+    const instance = await join(h, port);
+
+    host.nextSpawnTabId = "t-vanished-before-broadcast";
+    const fresh: SpawnRequest = {
+      origin: "new",
+      mode: "rpc-ui",
+      projectCwd: "/remote/a",
+      advisor: false,
+      cols: 80,
+      rows: 24,
+      worktree: null,
+    };
+    await h.manager.request(instance.id, CH.spawnSession, [fresh]);
+    expect(h.manager.ownerOf("t-vanished-before-broadcast")).toBe(instance.id);
+
+    // Drop and reconnect: host's authoritative state:get never lists the vanished tab.
+    await server.close();
+    servers.pop();
+    await h.until(status("unreachable"));
+    await serve(host, { port });
+    await h.manager.reconnect(instance.id);
+    expect(h.manager.summaries()[0]!.status).toBe("joined");
+    expect(h.manager.ownerOf("t-vanished-before-broadcast")).toBeNull();
+    expect(h.manager.ownerOf("t-remote")).toBe(instance.id);
   });
 });
 

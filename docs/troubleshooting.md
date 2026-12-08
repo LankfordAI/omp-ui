@@ -87,15 +87,15 @@ None needed: keep the strip visible and wait a few seconds. If it stays up after
 
 ### Cause
 
-The new tab paints the boot skeleton, the composer shows the restarting placeholder, and the model chip says no models are available on the host — then, after 60 seconds, a boot-stall banner. Before the fix for issue #907, a host that started the session from its warm session pool announced the session's first frame before it announced the session itself, so this app routed the tab's boot commands to itself and they were lost. A cold start (the first session after the host launched, or after a settings change) was unaffected, which is why the failure looked intermittent.
+The new tab paints the boot skeleton, the composer shows the restarting placeholder, and the model chip says no models are available on the host — then, after 60 seconds, a boot-stall banner (or, on a fresh plan handoff, a 15-second notice that the fresh session never finished starting). Before the fixes for issues #907 and #1636, a host could emit the session's first `ready` frame before publishing the session record via `state:changed` — both when adopting from the warm session pool (#907) and on cold fresh spawns when a large session registry slowed `state:changed` past child startup (#1636) — so this app routed the tab's boot commands to itself and they were lost.
 
 ### Check
 
-On the remote host, open the logs folder and read `breadcrumbs.log`: a `warm-adopt` line for the stuck tab's id confirms this cause. Then compare both apps' versions in Settings → About.
+On the remote host, open the logs folder and read `breadcrumbs.log`: a `warm-adopt` line for the stuck tab's id (or a `spawn-attempt` → `session-spawn` gap longer than ~400 ms on a cold spawn) confirms this cause. Then compare both apps' versions in Settings → About.
 
 ### Fix
 
-Update both apps to a build that contains the fix for issue #907 and restart them into it; the host owns the ordering, so the host's version is the one that matters. A stalled tab can be recovered without restarting: close it and open the session again from the sidebar.
+Update both apps to a build that contains the fixes for issues #907 and #1636 and restart them into it; the host owns the ordering, and the joining app also provisionally tracks newly spawned remote tab ids. A stalled tab can be recovered without restarting: close it and open the session again from the sidebar.
 
 ## A dismissed update card does not return
 

@@ -302,6 +302,7 @@ export class WarmRpcPool {
         this.deps.registry.getSetting("chatToolOverrides"),
       );
       if (council.overlayPath !== null) configOverlays.push(council.overlayPath);
+      if (this.#disposed) return;
       let resolveReady: () => void = () => {};
       const ready = new Promise<void>((resolve) => {
         resolveReady = resolve;

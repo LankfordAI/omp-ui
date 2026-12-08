@@ -2768,7 +2768,9 @@ describe("plan implementation handoff persistence (issue #238)", () => {
     const child = registry.sessions.find((session) => session.tabId === tabId)!;
     expect(child.lineageDir).not.toBe(LINEAGE);
     expect(child.planImplementationSource).toEqual(handoff);
-    expect(broadcastSources).toEqual([handoff]);
+    // Fresh rpc-ui spawns broadcast before constructing RpcClient (#1636) and
+    // again once live: every broadcast carrying the child sees the snapshot.
+    expect(broadcastSources).toEqual([handoff, handoff]);
   });
 
 
@@ -9613,6 +9615,80 @@ describe("warm-pool adoption hardening (issue #892)", () => {
       fs.rmSync(projectCwd, { recursive: true, force: true });
     }
   });
+
+  it("publishes a cold fresh rpc-ui record before constructing RpcClient (issue #1636)", async () => {
+    const { manager, registry, broadcast } = setup({ mode: "rpc-ui" });
+    const handoff = {
+      sourceTabId: TAB,
+      planTitle: "Cold plan handoff",
+      planFilePath: "local://plans/cold-plan-handoff.md",
+    };
+    const callsBefore = RpcClientMock.mock.calls.length;
+    const seen: Array<{ constructedDelta: number; tabIds: string[] }> = [];
+    broadcast.mockImplementation(async () => {
+      seen.push({
+        constructedDelta: RpcClientMock.mock.calls.length - callsBefore,
+        tabIds: registry.sessions.map((s) => s.tabId),
+      });
+    });
+
+    const { tabId } = await manager.spawn({
+      origin: "new",
+      worktree: null,
+      projectCwd: PROJECT,
+      mode: "rpc-ui",
+      advisor: false,
+      cols: 80,
+      rows: 24,
+      planImplementationSource: handoff,
+    });
+
+    const firstWithTab = seen.find((s) => s.tabIds.includes(tabId));
+    expect(firstWithTab).toBeDefined();
+    expect(firstWithTab?.constructedDelta).toBe(0);
+    expect(RpcClientMock.mock.calls.length - callsBefore).toBe(1);
+    const coldOpts = RpcClientMock.mock.calls[callsBefore]?.[0] as { deferArm?: boolean } | undefined;
+    expect(coldOpts?.deferArm).not.toBe(true);
+    expect(manager.isLive(tabId)).toBe(true);
+  });
+
+  it("aborts a cold fresh rpc-ui spawn without constructing RpcClient if deleted during pre-spawn broadcast (issue #1636)", async () => {
+    const { manager, registry, broadcast } = setup({ mode: "rpc-ui" });
+    const callsBefore = RpcClientMock.mock.calls.length;
+    broadcast.mockImplementationOnce(async () => {
+      const child = registry.sessions.find((s) => s.tabId !== TAB);
+      if (child) registry.removeSession(child.tabId);
+    });
+
+    await expect(
+      manager.spawn({
+        origin: "new",
+        worktree: null,
+        projectCwd: PROJECT,
+        mode: "rpc-ui",
+        advisor: false,
+        cols: 80,
+        rows: 24,
+      }),
+    ).rejects.toThrow(/was deleted while starting/);
+
+    expect(RpcClientMock.mock.calls.length).toBe(callsBefore);
+    expect(registry.sessions.map((s) => s.tabId)).toEqual([TAB]);
+  });
+
+  it("does not add an extra pre-spawn broadcast for origin: resume (issue #1636)", async () => {
+    const { manager, broadcast } = setup({ mode: "rpc-ui" });
+    const callsBefore = RpcClientMock.mock.calls.length;
+    const constructedAtBroadcast: number[] = [];
+    broadcast.mockImplementation(async () => {
+      constructedAtBroadcast.push(RpcClientMock.mock.calls.length - callsBefore);
+    });
+
+    await manager.spawn({ origin: "resume", resumeTabId: TAB, cols: 80, rows: 24 });
+
+    expect(constructedAtBroadcast).toEqual([1]);
+    expect(manager.isLive(TAB)).toBe(true);
+  });
 });
 
 describe("chat sessions (issue #894)", () => {
@@ -9776,15 +9852,14 @@ describe("chat sessions (issue #894)", () => {
   it("a failing chat spawn removes both the record and the dir", async () => {
     const { manager, registry, broadcast } = setup({ mode: "rpc-ui" });
     const failure = new Error("state publication failed");
-    broadcast.mockImplementationOnce(async () => {
-      // The rollback reaps the child: answer its SIGTERM with the exit edge.
-      const rpc = rpcInstances.at(-1)!;
-      rpc.kill.mockImplementation(() => rpc.exit(0));
-      throw failure;
-    });
+    const callsBefore = RpcClientMock.mock.calls.length;
+    // First broadcast is the pre-spawn publication (#1636): failing there
+    // rolls back record + chat dir before any RpcClient child is constructed.
+    broadcast.mockRejectedValueOnce(failure);
 
     await expect(spawnChat(manager)).rejects.toBe(failure);
 
+    expect(RpcClientMock.mock.calls.length).toBe(callsBefore);
     expect(registry.sessions.some((s) => s.chat)).toBe(false);
     expect(fs.readdirSync(chatsRoot())).toEqual([]);
   });

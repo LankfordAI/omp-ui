@@ -1834,7 +1834,16 @@ export class SessionManager {
               : record.agentMode === "plan"));
       const result =
         mode === "rpc-ui"
-          ? await this.spawnRpc(record, planMode, ompPath, req.origin === "resume" ? req.model : undefined, carryoverContext, warmHandoff, req.origin === "new" ? req.swarm?.memberId : undefined)
+          ? await this.spawnRpc(
+              record,
+              planMode,
+              ompPath,
+              req.origin === "resume" ? req.model : undefined,
+              carryoverContext,
+              warmHandoff,
+              req.origin === "new" ? req.swarm?.memberId : undefined,
+              fresh,
+            )
           : await this.spawnPty(record, req, ompPath);
       // Launch optional post-create command asynchronously without blocking tab open.
       if (mintedWorktree !== null) {
@@ -2133,6 +2142,7 @@ export class SessionManager {
     carryoverContext: string | null = null,
     warmHandoff: { slot: WarmSlot; planKey: string } | null = null,
     swarmMemberId?: string,
+    fresh = false,
   ): Promise<{ tabId: string }> {
     const absLineageDir = path.join(this.deps.getSessionsRoot(), record.lineageDir);
     const councilEnabled = this.deps.registry.getSetting("councilEnabled");
@@ -2657,24 +2667,26 @@ export class SessionManager {
         this.deps.breadcrumb?.record("warm-miss", { tabId: record.tabId });
       }
     }
-    // Publish before arm (issue #907): `arm()` replays the parked `ready`
-    // synchronously, and a joined instance routes this tab's boot commands
-    // by the owner it learns from `state:changed` alone. The child stays
-    // fully deferred across this await — no live entry exists yet, so no
-    // rpc:send can reach its un-negotiated stdin.
-    if (adopted !== null) {
+    // Publish before child frames can escape (#907, #1636):
+    // - A warm-adopted child replays its parked `ready` synchronously in `arm()`.
+    // - A cold fresh child can emit `ready` (~250-420 ms) before a slow
+    //   post-spawn `broadcast()` finishes on a large registry (~700-900 ms).
+    // Because a joined instance routes tab commands by the owner it learns from
+    // `state:changed`, publishing every fresh record before arm/spawn guarantees
+    // ownership lands on the WebSocket ahead of any `rpc:frame` for this tab.
+    if (adopted !== null || fresh) {
       try {
         await this.deps.broadcast();
       } catch (err) {
-        killWarmClient(adopted.client);
+        if (adopted !== null) killWarmClient(adopted.client);
         throw err;
       }
       if (!this.deps.registry.sessions.some((s) => s.tabId === record.tabId)) {
         // Deleted from the published row inside the window: nothing owns the dir.
-        killWarmClient(adopted.client);
+        if (adopted !== null) killWarmClient(adopted.client);
         throw new Error(`session ${record.tabId} was deleted while starting`);
       }
-      if (adopted.client.dead) {
+      if (adopted !== null && adopted.client.dead) {
         // The parked child died during the await (its inert sinks saw it): boot cold in the same dir.
         this.deps.breadcrumb?.record("warm-miss", { tabId: record.tabId });
         adopted = null;

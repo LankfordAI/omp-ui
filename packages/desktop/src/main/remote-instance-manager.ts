@@ -92,6 +92,8 @@ interface Entry {
   /** Compact swarm summaries owned by the remote host (ADR-0103). */
   swarms: BackendState["swarms"];
   tabIds: Set<string>;
+  /** Tab ids returned by proxied `session:spawn` before `state:changed` adopts them (#1636). */
+  provisionalTabIds: Set<string>;
   /** Consecutive failed connects since the last join; drives the backoff. */
   attempt: number;
   timer: NodeJS.Timeout | null;
@@ -155,7 +157,7 @@ export class RemoteInstanceManager {
   ownerOf(tabId: string): string | null {
     let fallback: string | null = null;
     for (const e of this.#entries.values()) {
-      if (!e.tabIds.has(tabId)) continue;
+      if (!e.tabIds.has(tabId) && !e.provisionalTabIds.has(tabId)) continue;
       if (e.status === "joined") return e.record.id;
       fallback ??= e.record.id;
     }
@@ -308,7 +310,20 @@ export class RemoteInstanceManager {
     ) {
       return Promise.reject(new Error("chats are host-local; start one on that instance"));
     }
-    return entry.client.request(channel, args);
+    const client = entry.client;
+    const pending = client.request(channel, args);
+    if (channel !== "session:spawn") return pending;
+    return pending.then((result) => {
+      if (
+        entry.client === client &&
+        isObject(result) &&
+        typeof result.tabId === "string" &&
+        !entry.tabIds.has(result.tabId)
+      ) {
+        entry.provisionalTabIds.add(result.tabId);
+      }
+      return result;
+    });
   }
 
   /** Same gate as {@link request}; a notify that fails it is dropped, as notifies always are. */
@@ -363,6 +378,7 @@ export class RemoteInstanceManager {
       mcpDisabled: [],
       swarms: [],
       tabIds: new Set(),
+      provisionalTabIds: new Set(),
       attempt: 0,
       timer: null,
       generation: 0,
@@ -508,6 +524,7 @@ export class RemoteInstanceManager {
     // and favorite model list fold in — its `remoteInstances` and every other
     // app-scoped field (settings, providers) never do, so a mutual join (A↔B)
     // is two directed edges and never a loop.
+    entry.provisionalTabIds.clear();
     this.#adopt(entry, state.projects);
     entry.modelFavorites = this.#favorites(state.modelFavorites);
     entry.routinesEnabled = state.routinesEnabled === true;
@@ -596,6 +613,7 @@ export class RemoteInstanceManager {
     const tabIds = new Set<string>();
     for (const group of projects) for (const session of group.sessions) tabIds.add(session.tabId);
     entry.tabIds = tabIds;
+    for (const tabId of tabIds) entry.provisionalTabIds.delete(tabId);
     for (const tabId of tabIds) {
       if (this.#warnedDuplicates.has(tabId)) continue;
       for (const other of this.#entries.values()) {
