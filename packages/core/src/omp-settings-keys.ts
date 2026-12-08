@@ -540,6 +540,15 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // Anthropic offers the beta. A cost preference — the renewals bill — so
       // OmpPage.tsx's row hint carries the spend caveat. Plain boolean row.
       "providers.anthropic.cacheKeepalive",
+      // omp 19.4.7 (issue #1613, upstream #21444): how Exa searches with an
+      // API key. Enum lite|full (default lite) whose options ride in from
+      // `omp config list` via parseEnumOptions: lite is Exa's low-latency
+      // search returning query-relevant highlights as snippets; full restores
+      // the pre-19.4.7 behavior — auto search with per-result summaries and a
+      // synthesized answer, which Exa bills for each summary. A cost
+      // preference, so OmpPage.tsx's row hint carries the billing caveat. An
+      // older binary publishes no key, so the per-key skip rule hides it.
+      "exa.searchMode",
     ],
   },
   {

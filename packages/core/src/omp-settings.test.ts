@@ -2021,6 +2021,51 @@ describe("readWebSearchProviders", () => {
     }
   });
 
+  it("reads and writes the omp 19.4.7 key (#1613: exa.searchMode) and skips it on an older binary", async () => {
+    const human = "exa.searchMode = lite (lite|full)";
+    const snapshot = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner(
+        {
+          global: {
+            "exa.searchMode": entry("full", "enum", "Exa Search Mode"),
+          },
+          pristine: {
+            "exa.searchMode": entry("lite", "enum", "Exa Search Mode"),
+          },
+          human,
+        },
+        null,
+      ),
+    );
+    expect(snapshot.error).toBeNull();
+    expect(snapshot.entries.find((e) => e.key === "exa.searchMode")).toMatchObject({
+      type: "enum",
+      value: "full",
+      options: ["lite", "full"],
+      layer: "global",
+    });
+
+    const writes: (readonly string[])[] = [];
+    const writeRunner: OmpConfigRunner = async (args) => {
+      writes.push(args);
+      return "";
+    };
+    await writeOmpSetting({ ompPath: OMP, key: "exa.searchMode", value: "lite" }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: "exa.searchMode", value: "full" }, writeRunner);
+    expect(writes).toEqual([
+      ["config", "set", "exa.searchMode", "lite", "--json"],
+      ["config", "set", "exa.searchMode", "full", "--json"],
+    ]);
+
+    // A binary below 19.4.7 publishes no such key: no row, nothing to write.
+    const older = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner({ global: {}, pristine: {} }, null),
+    );
+    expect(older.entries.find((e) => e.key === "exa.searchMode")).toBeUndefined();
+  });
+
   it("reads and writes the omp 19.4.3 array rosters and effort record (#1576: mcp.allowedServers, mcp.acpServers, eval.envPassthrough.names/prefixes, task.maxEffortByModel) whole-value, and hides them on older binaries", async () => {
     const snapshot = await readOmpSettings(
       { ompPath: OMP, projectCwd: null },
