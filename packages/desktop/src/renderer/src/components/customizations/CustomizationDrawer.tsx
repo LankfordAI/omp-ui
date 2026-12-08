@@ -266,6 +266,7 @@ export function CustomizationDrawer({
         action,
         spec: selection.item.id,
         allowScripts: allowScriptsConfirmed || undefined,
+        scope: targetScope,
         projectCwd,
       });
       setOutput(res.output || null);

@@ -259,6 +259,43 @@ describe("CustomizationsView", () => {
     expect(alert?.textContent).toContain("omp binary not found");
   });
 
+  it("self-heals status and hides official banner when connect rejects with already exists", async () => {
+    mockBackend.customizationsManageMarketplace.mockRejectedValueOnce(
+      new Error('Marketplace "claude-plugins-official" already exists'),
+    );
+    mockBackend.customizationsStatus
+      .mockResolvedValueOnce(SAMPLE_STATUS)
+      .mockResolvedValueOnce({
+        ...SAMPLE_STATUS,
+        officialMarketplaceConnected: true,
+        marketplaces: [
+          {
+            name: "claude-plugins-official",
+            source: "anthropics/claude-plugins-official",
+            pluginCount: 5,
+          },
+        ],
+      });
+
+    await act(async () => {
+      root.render(<CustomizationsView />);
+    });
+
+    expect(container.textContent).toContain("Connect Anthropic official");
+
+    const connectBtn = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent?.includes("Connect Anthropic official"),
+    );
+    expect(connectBtn).toBeDefined();
+    await act(async () => {
+      connectBtn!.click();
+    });
+
+    expect(mockBackend.customizationsStatus).toHaveBeenCalledTimes(2);
+    expect(container.textContent).not.toContain("Connect Anthropic official");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it("shows restart guidance without reload button for skill changes", async () => {
     useStore.setState({
       customizationsReloadPending: {

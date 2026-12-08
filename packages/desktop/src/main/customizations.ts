@@ -295,14 +295,21 @@ export class CustomizationsService {
   ): Promise<{ ok: boolean; output: string }> {
     const validCwd = this.#validateProjectCwd(req.projectCwd);
     return this.#enqueueMutation(async () => {
-      const result = await manageMarketplace(
-        this.#cliCtx(validCwd),
-        { ...req, projectCwd: validCwd },
-        this.deps.runner,
-      );
-      this.#pluginsCache.clear();
-      this.deps.onCatalogMutated?.();
-      return result;
+      try {
+        const result = await manageMarketplace(
+          this.#cliCtx(validCwd),
+          { ...req, projectCwd: validCwd },
+          this.deps.runner,
+        );
+        this.#pluginsCache.clear();
+        this.deps.onCatalogMutated?.();
+        return result;
+      } catch (err) {
+        if (req.action === "add" && /already exists/i.test(errorMessage(err))) {
+          this.#pluginsCache.clear();
+        }
+        throw err;
+      }
     });
   }
 
@@ -370,11 +377,17 @@ export class CustomizationsService {
   skillshareAction(
     req: CustomizationsSkillshareActionRequest,
   ): Promise<CustomizationsSkillshareActionResult> {
-    const validCwd = this.#validateProjectCwd(req.projectCwd);
+    const scope = req.scope ? this.#validateScope(req.scope) : undefined;
+    const effectiveCwd =
+      scope?.kind === "project"
+        ? scope.projectCwd
+        : scope?.kind === "user"
+          ? null
+          : this.#validateProjectCwd(req.projectCwd);
     return this.#enqueueMutation(async () => {
       const result = await runSkillshareAction(
-        this.#cliCtx(validCwd),
-        { ...req, projectCwd: validCwd },
+        this.#cliCtx(effectiveCwd),
+        { ...req, projectCwd: effectiveCwd, ...(scope ? { scope } : {}) },
         this.deps.runner,
       );
       this.deps.onCatalogMutated?.();

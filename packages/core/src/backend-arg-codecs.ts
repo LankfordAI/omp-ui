@@ -1855,6 +1855,9 @@ export const customizationsSkillshareActionCodec: ArgCodec<CustomizationsSkillsh
       if (typeof value.allowScripts !== "boolean") return fail(`${path}.allowScripts`, "a boolean");
       out.allowScripts = value.allowScripts;
     }
+    if (value.scope !== undefined) {
+      out.scope = decodeCustomizationScope(value.scope, `${path}.scope`);
+    }
     if (value.projectCwd !== undefined && value.projectCwd !== null) {
       if (typeof value.projectCwd !== "string") return fail(`${path}.projectCwd`, "a string or null");
       out.projectCwd = value.projectCwd;
