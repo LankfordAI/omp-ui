@@ -6,6 +6,7 @@ import {
   itemSearchText,
   markerItem,
   noticeItem,
+  parsePartialArgs,
   parseShellFork,
   preExchange,
   reduceEvent,
@@ -3751,5 +3752,158 @@ describe("attachment citation metadata preservation (issue #1554)", () => {
       { kind: "IMG", ref: 7, imageIndex: 1, path: "/tmp/hidden.png" },
       { kind: "VID", ref: 2, imageIndex: 1, path: "/tmp/hidden.mp4" },
     ]);
+  });
+});
+
+describe("Work Tape bashPrograms reduction (issue #1623)", () => {
+  const traceDetails = (state: "running" | "ok", ns?: number, st?: number) => ({
+    trace: {
+      v: 1,
+      seq: 3,
+      t_ns: 120_000_000,
+      script: "rg foo src | python3 parse.py",
+      units: [
+        {
+          at: 0,
+          line: 1,
+          nodes: [
+            { k: "simple", lo: 0, hi: 10, state: "ok", res: "external", at: 1_000_000, ns: 20_000_000, st: 0 },
+            { k: "word", p: 0, lo: 0, hi: 2, state: "ok" },
+            { k: "simple", lo: 13, hi: 29, state, res: "external", at: 25_000_000, ...(ns !== undefined ? { ns } : {}), ...(st !== undefined ? { st } : {}), ...(state === "running" ? { live: 1 } : {}) },
+            { k: "word", p: 2, lo: 13, hi: 20, state: "ok" },
+          ],
+        },
+      ],
+    },
+  });
+
+  it("reduces details.trace across tool_execution_update with heartbeat dedupe and tool_execution_end", () => {
+    const items = reduceEvent([], {
+      type: "tool_execution_start",
+      toolCallId: "b1",
+      toolName: "bash",
+      args: { command: "rg foo src | python3 parse.py" },
+    });
+    const firstUpdate = reduceEvent(items, {
+      type: "tool_execution_update",
+      toolCallId: "b1",
+      partialResult: { content: [], details: traceDetails("running") },
+    });
+    expect(firstUpdate).not.toBe(items);
+    const runningTool = firstUpdate[0]!;
+    expect(runningTool.kind).toBe("tool");
+    if (runningTool.kind !== "tool") return;
+    expect(runningTool.bashPrograms?.map((p) => [p.name, p.state])).toEqual([
+      ["rg", "ok"],
+      ["python3", "running"],
+    ]);
+
+    // Identical heartbeat frame returns the exact same array reference
+    const dupUpdate = reduceEvent(firstUpdate, {
+      type: "tool_execution_update",
+      toolCallId: "b1",
+      partialResult: { content: [], details: traceDetails("running") },
+    });
+    expect(dupUpdate).toBe(firstUpdate);
+
+    const ended = reduceEvent(firstUpdate, {
+      type: "tool_execution_end",
+      toolCallId: "b1",
+      toolName: "bash",
+      isError: false,
+      result: { content: [{ type: "text", text: "ok" }], details: traceDetails("ok", 80_000_000, 0) },
+    });
+    const doneTool = ended[0]!;
+    expect(doneTool.kind).toBe("tool");
+    if (doneTool.kind !== "tool") return;
+    expect(doneTool.bashPrograms?.map((p) => [p.name, p.state, p.durationMs])).toEqual([
+      ["rg", "ok", 20],
+      ["python3", "ok", 80],
+    ]);
+    expect(itemSearchText(doneTool)).toContain("python3");
+  });
+
+  it("hydrates bashPrograms in historyToItems and ignores details.trace on non-bash tools", () => {
+    const items = historyToItems([
+      {
+        role: "assistant",
+        content: [
+          { type: "toolCall", id: "b1", name: "bash", arguments: { command: "rg foo src | python3 parse.py" } },
+          { type: "toolCall", id: "r1", name: "read", arguments: { path: "a.ts" } },
+        ],
+      },
+      {
+        role: "toolResult",
+        toolCallId: "b1",
+        toolName: "bash",
+        content: [{ type: "text", text: "ok" }],
+        details: traceDetails("ok", 50_000_000, 0),
+      },
+      {
+        role: "toolResult",
+        toolCallId: "r1",
+        toolName: "read",
+        content: [{ type: "text", text: "file" }],
+        details: traceDetails("ok", 50_000_000, 0),
+      },
+    ]);
+    const bashItem = items.find((i) => i.kind === "tool" && i.toolCallId === "b1");
+    const readItem = items.find((i) => i.kind === "tool" && i.toolCallId === "r1");
+    expect(bashItem?.kind === "tool" && bashItem.bashPrograms?.length).toBe(2);
+    expect(readItem?.kind === "tool" && readItem.bashPrograms).toBeUndefined();
+  });
+});
+
+describe("parsePartialArgs trailing escape hardening (issue #1624)", () => {
+  it("repairs an odd trailing backslash inside an open string", () => {
+    expect(parsePartialArgs('{"html":"<form><p>Hello\\')).toEqual({ html: "<form><p>Hello" });
+    expect(parsePartialArgs('{"html":"<form><p>Slash\\\\\\')).toEqual({ html: "<form><p>Slash\\" });
+  });
+
+  it("preserves an even trailing backslash pair inside an open string", () => {
+    expect(parsePartialArgs('{"html":"<form><p>Slash\\\\')).toEqual({ html: "<form><p>Slash\\" });
+  });
+
+  it("strips an incomplete \\uXXXX escape at the end of an open string", () => {
+    expect(parsePartialArgs('{"html":"<form><p>Arrow \\u21')).toEqual({ html: "<form><p>Arrow " });
+    expect(parsePartialArgs('{"html":"<form><p>Arrow \\u')).toEqual({ html: "<form><p>Arrow " });
+    expect(parsePartialArgs('{"html":"<form><p>Escaped \\\\u21')).toEqual({ html: "<form><p>Escaped \\u21" });
+  });
+});
+
+describe("settled assistant request telemetry (issue #1625)", () => {
+  it("preserves requestId, providerRetries, and longestSilenceMs across message_end and historyToItems", () => {
+    const wireMsg = {
+      role: "assistant",
+      content: [{ type: "text", text: "Done." }],
+      requestId: "req_abc123",
+      ttft: 65_000,
+      duration: 90_000,
+      longestSilenceMs: 72_000,
+      providerRetries: [
+        { at: 1000, attempt: 1, maxAttempts: 5, status: 529, reason: "Overloaded", delayMs: 3000 },
+      ],
+    };
+
+    let items = reduceEvent([], { type: "message_start", message: { role: "assistant" } });
+    items = reduceEvent(items, { type: "message_end", message: wireMsg });
+    const liveItem = items[0]!;
+    expect(liveItem.kind).toBe("assistant");
+    if (liveItem.kind === "assistant") {
+      expect(liveItem.requestId).toBe("req_abc123");
+      expect(liveItem.ttftMs).toBe(65_000);
+      expect(liveItem.longestSilenceMs).toBe(72_000);
+      expect(liveItem.providerRetries).toHaveLength(1);
+      expect(liveItem.providerRetries?.[0]?.status).toBe(529);
+    }
+
+    const hist = historyToItems([wireMsg]);
+    const histItem = hist[0]!;
+    expect(histItem.kind).toBe("assistant");
+    if (histItem.kind === "assistant") {
+      expect(histItem.requestId).toBe("req_abc123");
+      expect(histItem.longestSilenceMs).toBe(72_000);
+      expect(histItem.providerRetries).toHaveLength(1);
+    }
   });
 });

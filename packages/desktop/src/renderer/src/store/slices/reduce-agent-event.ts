@@ -3,6 +3,7 @@ import { credentialFallbackFromFrame } from "@omp-ui/core/credential-fallback";
 import { LIVE_DELEGATION_CUSTOM_TYPE } from "@omp-ui/core/live-voice";
 import { MAGIC_KEYWORDS } from "@omp-ui/core/magic-keywords";
 import { agentEndAwaitsAsyncWork, isNonTerminalAgentEnd } from "@omp-ui/core/run-end";
+import { parseLiveRetryFromAutoRetryStart } from "@omp-ui/core/request-telemetry";
 import { parseCacheWarmingMethod } from "@omp-ui/core/session-spend";
 import { modelStreamCheckpointLabel } from "@omp-ui/core/stream-activity";
 import { OMP_ERROR_FLAG_USAGE_LIMIT } from "@omp-ui/core/held-prompt";
@@ -240,6 +241,27 @@ export function reduceAgentEvent(
     rpc.stallCount = retryStall.count;
     hasRpcPatch = true;
   }
+  if (type === "auto_retry_start") {
+    const parsedRetry = parseLiveRetryFromAutoRetryStart(frame, now);
+    if (parsedRetry !== null) {
+      rpc.liveRetry = parsedRetry;
+      hasRpcPatch = true;
+    }
+  } else if (type === "auto_retry_end") {
+    if (tab.liveRetry !== undefined) {
+      rpc.liveRetry = undefined;
+      hasRpcPatch = true;
+    }
+  } else if (type === "message_update") {
+    if (tab.liveRetry !== undefined) {
+      rpc.liveRetry = undefined;
+      hasRpcPatch = true;
+    }
+    if (tab.requestStartedAt !== undefined) {
+      rpc.requestStartedAt = undefined;
+      hasRpcPatch = true;
+    }
+  }
 
   // Quota signal beside the stall signal (issue #673): a UsageLimit-bit
   // auto_retry_start means the retry layer is waiting on a rate window; an
@@ -329,6 +351,8 @@ export function reduceAgentEvent(
     rpc.lastTurn = undefined;
     rpc.quotaEvent = undefined;
     rpc.costCap = undefined;
+    if (tab.liveRetry !== undefined) rpc.liveRetry = undefined;
+    if (tab.requestStartedAt !== undefined) rpc.requestStartedAt = undefined;
     rpc.activeTurnKeywords = [];
     // A wake's start ends any background-work wait (issue #1204); a run that
     // never paused never had the key set.
@@ -356,6 +380,8 @@ export function reduceAgentEvent(
   if (type === "turn_start") {
     runtimePatch.pendingTurnKeywords = [];
     runtimePatch.keywordInputBatchStarted = false;
+    rpc.requestStartedAt = now;
+    hasRpcPatch = true;
   }
 
   if (type === "message_start") {
@@ -409,6 +435,9 @@ export function reduceAgentEvent(
         runtimePatch.liveDelegatedTurnSeen = true;
         runtimePatch.liveCallSawDelegation = true;
       }
+    } else if (role === "assistant") {
+      rpc.requestStartedAt = now;
+      hasRpcPatch = true;
     }
   }
 
@@ -431,6 +460,8 @@ export function reduceAgentEvent(
         requestId: rawRequestId ? rawRequestId : undefined,
         repetitionStop: carriesRepetitionStop(message),
       };
+      if (tab.liveRetry !== undefined) rpc.liveRetry = undefined;
+      if (tab.requestStartedAt !== undefined) rpc.requestStartedAt = undefined;
       hasRpcPatch = true;
       // The delegated shot (issue #803): the first assistant message omp's
       // digest can read is the earliest frame `/rename` can title from.
@@ -516,6 +547,8 @@ export function reduceAgentEvent(
       runtimePatch.liveDelegatedTurnSeen = false;
       // The run's waiting level (issue #1204) closes with the run.
       if (tab.awaitingAsyncWork !== undefined) rpc.awaitingAsyncWork = undefined;
+      if (tab.liveRetry !== undefined) rpc.liveRetry = undefined;
+      if (tab.requestStartedAt !== undefined) rpc.requestStartedAt = undefined;
       if (tab.status === "running") {
         rpc.status = "ready";
         rpc.streamStallMs = undefined;

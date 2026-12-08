@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { formDialogResponse, validateFormDialog } from "@omp-ui/core/form-dialog";
-import { cardQuestionText, parseFormHtml, spansPlainText } from "./form-dialog-html";
+import { cardQuestionText, parseFormHtml, parseStreamingFormHtml, spansPlainText, trimIncompleteHtmlTail } from "./form-dialog-html";
 import { svgImageSrc } from "./svg-block";
 
 describe("parseFormHtml (issue #1271)", () => {
@@ -413,5 +413,35 @@ describe("MCP elicitation form shapes (issue #1516)", () => {
     if (tags?.kind !== "choice") throw new Error("expected a select");
     expect(tags.field.multi).toBe(true);
     expect(formDialogResponse([tags.field], { tags: { values: ["a"] } })).toEqual({ data: { tags: "a" } });
+  });
+});
+
+describe("trimIncompleteHtmlTail & parseStreamingFormHtml (issue #1624)", () => {
+  it("strips unclosed trailing tags and incomplete entities", () => {
+    expect(trimIncompleteHtmlTail('<form><p>Pick a store</p><label><input type="rad')).toBe(
+      "<form><p>Pick a store</p><label>",
+    );
+    expect(trimIncompleteHtmlTail("<form><p>A &amp")).toBe("<form><p>A ");
+    expect(trimIncompleteHtmlTail("<form><p>A &#x1f")).toBe("<form><p>A ");
+  });
+
+  it("drops an unclosed trailing <svg> block while keeping earlier completed <svg> blocks", () => {
+    const html =
+      '<form><svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>' +
+      '<p>Second diagram</p><svg viewBox="0 0 10 10"><rect x="1"';
+    const trimmed = trimIncompleteHtmlTail(html);
+    expect(trimmed).toBe('<form><svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg><p>Second diagram</p>');
+    const parsed = parseStreamingFormHtml(html);
+    const blocks = parsed.sections.flatMap(s => s.blocks);
+    expect(blocks.filter(b => b.kind === "svg")).toHaveLength(1);
+  });
+
+  it("progressively parses streaming form HTML without leaking half-open tags", () => {
+    const parsed = parseStreamingFormHtml(
+      '<form><fieldset><legend>Target environment</legend><label><input type="radio" name="env" value="staging"> Staging</label><label><input type="radio" na',
+    );
+    expect(parsed.sections).toHaveLength(1);
+    expect(spansPlainText(parsed.sections[0]!.title)).toBe("Target environment");
+    expect(parsed.fields).toHaveLength(1);
   });
 });

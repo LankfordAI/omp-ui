@@ -9,7 +9,8 @@ import type { DiagramRenderer } from "../lib/plan-diagrams";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 const rpcSend = vi.fn();
-Object.assign(window, { ompBackend: { rpcSend } });
+const attachImage = vi.fn(async () => "/tmp/omp-ask-img.png");
+Object.assign(window, { ompBackend: { rpcSend, attachImage } });
 const diagramStub = vi.hoisted(() => ({
   pending: new Map<string, { resolve: (svg: string) => void; reject: (err: Error) => void }>(),
 }));
@@ -1278,5 +1279,155 @@ describe("booldeck swipe deck, keyboard, conflicts, and mermaid (issue #1480)", 
     const mark = document.body.querySelector("mark");
     expect(mark?.textContent).toBe("stale");
     expect(mark?.className).toContain("bg-copper-wash");
+  });
+});
+
+describe("image paste in ask answers (issue #1624)", () => {
+  const button = (text: string) =>
+    [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => candidate.textContent?.trim() === text);
+  function makeImagePasteEvent(mimeType = "image/png", bytes = new Uint8Array([137, 80, 78, 71])): Event {
+    const file = new File([bytes], "shot.png", { type: mimeType });
+    Object.defineProperty(file, "arrayBuffer", {
+      value: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    });
+    const clipboardData = {
+      items: [{ kind: "file", type: mimeType, getAsFile: () => file }],
+      files: [file],
+    };
+    const evt = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(evt, "clipboardData", { value: clipboardData });
+    return evt;
+  }
+
+  beforeEach(() => {
+    attachImage.mockReset();
+    attachImage.mockResolvedValue("/tmp/omp-ask-img.png");
+  });
+
+  it("pastes an image into FormHtmlCard text input, satisfies required, and delivers scratch path", async () => {
+    renderDesktopHost([
+      {
+        id: "img-text",
+        method: "form",
+        html: '<form><label>Screenshot notes <input type="text" name="notes" required></label></form>',
+      },
+    ]);
+    const input = document.body.querySelector<HTMLInputElement>('input[type="text"]')!;
+    await act(async () => {
+      input.dispatchEvent(makeImagePasteEvent());
+    });
+    expect(attachImage).toHaveBeenCalledWith(TAB, expect.objectContaining({ mimeType: "image/png" }));
+    expect(document.body.querySelectorAll("[data-ask-image-chip]")).toHaveLength(1);
+
+    act(() => button("Submit")!.click());
+    expect(lastFrame()).toEqual({
+      type: "extension_ui_response",
+      id: "img-text",
+      data: { notes: "[Attached image: /tmp/omp-ask-img.png]" },
+    });
+  });
+
+  it("pastes an image into FormHtmlCard choice Other input and allows removing the chip", async () => {
+    renderDesktopHost([
+      {
+        id: "img-other",
+        method: "form",
+        html: '<form><fieldset><legend>Pick</legend><label><input type="radio" name="pick" value="a"> A</label><label><input type="radio" name="pick" value="b"> B</label></fieldset></form>',
+      },
+    ]);
+    const otherInput = document.body.querySelector<HTMLInputElement>('input[placeholder="Other (type your own)"]')!;
+    await act(async () => {
+      otherInput.dispatchEvent(makeImagePasteEvent());
+    });
+    expect(document.body.querySelectorAll("[data-ask-image-chip]")).toHaveLength(1);
+
+    const removeBtn = document.body.querySelector<HTMLButtonElement>('button[aria-label="Remove pasted image"]')!;
+    act(() => removeBtn.click());
+    expect(document.body.querySelectorAll("[data-ask-image-chip]")).toHaveLength(0);
+
+    await act(async () => {
+      otherInput.dispatchEvent(makeImagePasteEvent());
+    });
+    act(() => button("Submit")!.click());
+    expect(lastFrame()).toEqual({
+      type: "extension_ui_response",
+      id: "img-other",
+      data: { pick: "[Attached image: /tmp/omp-ask-img.png]" },
+    });
+  });
+
+  it("disables Submit while an image upload is still saving", async () => {
+    const deferred = Promise.withResolvers<string>();
+    attachImage.mockReturnValueOnce(deferred.promise);
+    renderDesktopHost([
+      {
+        id: "img-saving",
+        method: "form",
+        html: '<form><label>Note <input type="text" name="note"></label></form>',
+      },
+    ]);
+    const input = document.body.querySelector<HTMLInputElement>('input[type="text"]')!;
+    await act(async () => {
+      input.dispatchEvent(makeImagePasteEvent());
+    });
+    expect(button("Submit")!.disabled).toBe(true);
+
+    await act(async () => {
+      deferred.resolve("/tmp/omp-saved.png");
+    });
+    expect(button("Submit")!.disabled).toBe(false);
+  });
+
+  it("ignores image paste on number and password inputs", async () => {
+    renderDesktopHost([
+      {
+        id: "img-non-text",
+        method: "form",
+        html: '<form><label>Count <input type="number" name="count"></label><label>Secret <input type="password" name="secret"></label></form>',
+      },
+    ]);
+    const numInput = document.body.querySelector<HTMLInputElement>('input[type="number"]')!;
+    const pwInput = document.body.querySelector<HTMLInputElement>('input[type="password"]')!;
+    await act(async () => {
+      numInput.dispatchEvent(makeImagePasteEvent());
+      pwInput.dispatchEvent(makeImagePasteEvent());
+    });
+    expect(attachImage).not.toHaveBeenCalled();
+    expect(document.body.querySelectorAll("[data-ask-image-chip]")).toHaveLength(0);
+  });
+
+  it("pastes an image into AskFormCard custom input and delivers scratch path in customInput", async () => {
+    renderDesktopHost([
+      {
+        id: "img-ask",
+        method: "ask",
+        questions: [
+          {
+            id: "q1",
+            question: "What does it look like?",
+            options: [{ label: "Fine" }],
+          },
+        ],
+      },
+    ]);
+    const customInput = document.body.querySelector<HTMLInputElement>('input[placeholder="Other — type your own…"]')!;
+    await act(async () => {
+      customInput.dispatchEvent(makeImagePasteEvent());
+    });
+    expect(attachImage).toHaveBeenCalledWith(TAB, expect.objectContaining({ mimeType: "image/png" }));
+    expect(document.body.querySelectorAll("[data-ask-image-chip]")).toHaveLength(1);
+
+    act(() => button("Submit")!.click());
+    expect(lastFrame()).toEqual({
+      type: "extension_ui_response",
+      id: "img-ask",
+      answers: [
+        {
+          id: "q1",
+          selectedOptions: [],
+          customInput: "[Attached image: /tmp/omp-ask-img.png]",
+        },
+      ],
+    });
   });
 });

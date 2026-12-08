@@ -10,6 +10,7 @@ import { splitDocumentContext, type DocumentRef } from "./document-context";
 import { parseOmpDiff, type DiffRow } from "./omp-diff";
 import { parseVaultDetails, type VaultToolDetails } from "@omp-ui/core/vault-shared";
 import type { SessionReference } from "@omp-ui/core/types";
+import { parseProviderRetries, type ProviderRetryEntry } from "@omp-ui/core/request-telemetry";
 import {
   FLEET_WAKE_CUSTOM_TYPE,
   SWARM_WAKE_CUSTOM_TYPE,
@@ -33,6 +34,11 @@ import {
   sameToolCommandDispatches,
   type ToolCommandDispatch,
 } from "@omp-ui/core/tool-command-dispatch";
+import {
+  parseBashPrograms,
+  sameBashPrograms,
+  type BashProgramEntry,
+} from "@omp-ui/core/bash-trace-commands";
 import { parseSpillReference, type SpillReference } from "@omp-ui/core/spill";
 import { parseWebSearchFailures, type WebSearchProviderFailure } from "@omp-ui/core/web-search-failures";
 import {
@@ -142,6 +148,12 @@ export interface AssistantItem {
   abortReason?: string;
   durationMs?: number;
   ttftMs?: number;
+  /** OMP-reported provider request id (issue #1625). */
+  requestId?: string;
+  /** Provider auto-retries recorded on this settled assistant message (issue #1625). */
+  providerRetries?: ProviderRetryEntry[];
+  /** Longest stream silence in ms stamped by OMP when >= 60_000 (issue #1625). */
+  longestSilenceMs?: number;
   /** When the turn completed — epoch ms off the assistant message. */
   timestamp?: number;
 }
@@ -253,6 +265,9 @@ export interface ToolItem {
    *  bash card, since a command call ships no separate execution frames
    *  (issue #1274). Absent on pre-19.1 results and runs that dispatched none. */
   toolCommands?: ToolCommandDispatch[];
+  /** bash result `details.trace` (omp 19.4.9): Work Tape program breakdown
+   *  listing executed binaries/utilities in start order (issue #1623). */
+  bashPrograms?: BashProgramEntry[];
   /** The omp 19 spill (`local://<id>.log`) this result's output metadata references, when any
    *  carrier names one; the card offers View raw output only when the harness supports reading
    *  it. Parsed from `details.meta`; a pre-19 `artifact://` id lives in the same field and the
@@ -624,6 +639,7 @@ export function itemSearchText(item: RenderItem): string {
         item.name,
         item.intent,
         ...(item.toolCommands?.map((d) => d.tool) ?? []),
+        ...(item.bashPrograms?.map((p) => p.name ?? p.command) ?? []),
         typeof item.args === "string" ? item.args : JSON.stringify(item.args),
         item.path,
         item.op,
@@ -1142,11 +1158,19 @@ function assistantMeta(message: Record<string, unknown>): Partial<AssistantItem>
     })
       ? resolveAbortLabel({ errorId, errorMessage })
       : undefined;
+  const rawRequestId = strField(message, "requestId")?.trim();
+  const providerRetries = parseProviderRetries(field(message, "providerRetries"));
+  const rawLongestSilenceMs = numField(message, "longestSilenceMs");
+  const longestSilenceMs =
+    rawLongestSilenceMs !== undefined && Number.isFinite(rawLongestSilenceMs) && rawLongestSilenceMs > 0
+      ? rawLongestSilenceMs
+      : undefined;
   return {
     usage,
     model: strField(message, "model"),
     provider: strField(message, "provider"),
     responseId: strField(message, "responseId"),
+    ...(rawRequestId ? { requestId: rawRequestId } : {}),
     upstreamProvider: strField(message, "upstreamProvider"),
     stopReason,
     // Only a true flag is carried: absent covers older binaries and every
@@ -1157,6 +1181,8 @@ function assistantMeta(message: Record<string, unknown>): Partial<AssistantItem>
     ...(abortReason !== undefined ? { abortReason } : {}),
     durationMs: numField(message, "duration"),
     ttftMs: numField(message, "ttft"),
+    ...(providerRetries.length > 0 ? { providerRetries } : {}),
+    ...(longestSilenceMs !== undefined ? { longestSilenceMs } : {}),
     timestamp: numField(message, "timestamp"),
   };
 }
@@ -1307,6 +1333,16 @@ function toolCommandsField(
   if (name !== "bash") return {};
   const toolCommands = parseToolCommandDispatches(details);
   return toolCommands.length > 0 ? { toolCommands } : {};
+}
+
+/** omp 19.4.9 bash `details.trace`: Work Tape executed programs (issue #1623). */
+function bashProgramsField(
+  name: string | undefined,
+  details: unknown,
+): { bashPrograms?: BashProgramEntry[] } {
+  if (name !== "bash") return {};
+  const bashPrograms = parseBashPrograms(details);
+  return bashPrograms.length > 0 ? { bashPrograms } : {};
 }
 
 function spillField(details: unknown): { spillRef?: SpillReference } {
@@ -1565,7 +1601,7 @@ function appendLiveSwarmWake(items: RenderItem[], message: Record<string, unknow
  * `toolcall_end` — accumulated here into `argsText` and parsed best-effort.
  * `toolcall_end` is authoritative in both modes.
  */
-function parsePartialArgs(raw: string): unknown {
+export function parsePartialArgs(raw: string): unknown {
   if (raw.trim() === "") return undefined;
   try {
     return JSON.parse(raw);
@@ -1588,7 +1624,20 @@ function parsePartialArgs(raw: string): unknown {
     else if (ch === "[") closers.push("]");
     else if (ch === "}" || ch === "]") closers.pop();
   }
-  const repaired = `${raw.replace(/,\s*$/, "")}${inString ? '"' : ""}${closers.reverse().join("")}`;
+  let body = raw;
+  if (inString) {
+    if (escaped) {
+      body = body.slice(0, -1);
+    } else {
+      const unicodeTail = /(\\+)u[0-9a-fA-F]{0,3}$/.exec(body);
+      if (unicodeTail !== null && unicodeTail[1]!.length % 2 === 1) {
+        body = body.slice(0, body.length - unicodeTail[0].length + unicodeTail[1]!.length - 1);
+      }
+    }
+  } else {
+    body = body.replace(/,\s*$/, "");
+  }
+  const repaired = `${body}${inString ? '"' : ""}${closers.reverse().join("")}`;
   try {
     return JSON.parse(repaired);
   } catch {
@@ -1952,7 +2001,11 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
       const dispatchProgress =
         toolCommands.toolCommands !== undefined &&
         !sameToolCommandDispatches(item.toolCommands, toolCommands.toolCommands);
-      if (!partialText && replies.replies === undefined && toolTruncation.toolTruncation === undefined && !cwdProgress && !dispatchProgress) return items;
+      const bashPrograms = bashProgramsField(item.name, partial?.details);
+      const traceProgress =
+        bashPrograms.bashPrograms !== undefined &&
+        !sameBashPrograms(item.bashPrograms, bashPrograms.bashPrograms);
+      if (!partialText && replies.replies === undefined && toolTruncation.toolTruncation === undefined && !cwdProgress && !dispatchProgress && !traceProgress) return items;
       return replaceAt(items, idx, {
         ...item,
         ...(partialText ? { partialText } : {}),
@@ -1964,6 +2017,7 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
         ...spillField(partial?.details),
         ...toolTruncation,
         ...(dispatchProgress ? toolCommands : {}),
+        ...(traceProgress ? bashPrograms : {}),
       });
     }
 
@@ -1998,6 +2052,7 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
         toolTruncation: toolTruncationField(details).toolTruncation,
         ...spillField(details),
         ...toolCommandsField(item?.name ?? str(event.toolName), details),
+        ...bashProgramsField(item?.name ?? str(event.toolName), details),
         ...providerFailuresField(item?.name ?? str(event.toolName), details),
         ...askFactsField(item?.name ?? str(event.toolName), details),
       };
@@ -2314,6 +2369,7 @@ export function historyToItems(messages: unknown[]): RenderItem[] {
         ...toolTruncationField(details),
         ...spillField(details),
         ...toolCommandsField(item.name, details),
+        ...bashProgramsField(item.name, details),
         ...providerFailuresField(item.name, details),
         ...askFactsField(item.name, details),
       };

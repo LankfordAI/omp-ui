@@ -223,6 +223,14 @@ export {
   sameToolCommandDispatches,
   type ToolCommandDispatch,
 } from "./tool-command-dispatch";
+export {
+  formatBashProgramsTitle,
+  parseBashPrograms,
+  parseTapeCommands,
+  sameBashPrograms,
+  type BashProgramEntry,
+  type BashProgramState,
+} from "./bash-trace-commands";
 export { toolIntentLabel } from "./tool-intent-label";
 export {
   CHAT_DIR_RE,
@@ -769,3 +777,4 @@ export {
 export { readTelemetryModelUsage, type TelemetryModelUsageRow } from "./telemetry-stats";
 export { telemetryModelDimensions } from "./telemetry-models";
 export * from "./openui";
+export * from "./request-telemetry";

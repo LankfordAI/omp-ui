@@ -19,6 +19,13 @@ import { splitInterviewDraft } from "../lib/interview-draft";
 import { supportsNarration } from "../lib/narration";
 import { isReplyWrite, replyWriteContent, supportsOutReplies } from "@omp-ui/core/out-replies";
 import { OPENUI_TOOL_NAME } from "@omp-ui/core/openui-contract";
+import {
+  REQUEST_STALL_DISPLAY_MS,
+  formatLiveRetryStatus,
+  formatRequestNote,
+  type LiveRetryState,
+  type ProviderRetryEntry,
+} from "@omp-ui/core/request-telemetry";
 import { OpenUiCard } from "./OpenUiCard";
 import { useTranscriptScale } from "../lib/text-scale";
 import { columnCapFor, useTranscriptWidth } from "../lib/transcript-width";
@@ -103,6 +110,7 @@ import {
   IconRewind,
   Label,
   type Tone,
+  Chevron,
 } from "./ui";
 
 /** Re-entry threshold: this close to the tail still counts as following. */
@@ -274,6 +282,7 @@ function UsageStrip({
     item.provider ? `gateway: ${item.provider}` : null,
     item.upstreamProvider ? `upstream: ${item.upstreamProvider}` : null,
     item.responseId ? `response: ${item.responseId}` : null,
+    item.requestId ? `request: ${item.requestId}` : null,
     atTooltip,
   ]
     .filter(Boolean)
@@ -295,6 +304,10 @@ function UsageStrip({
     }
     const detail = [
       ...parts.filter((part) => part.kind === "other").map((part) => part.text),
+      ...(item.durationMs !== undefined && item.durationMs > 0
+        ? [`${formatDuration(item.durationMs)} total`]
+        : []),
+      ...(item.requestId ? [`request: ${item.requestId}`] : []),
       ...(atText === undefined ? [] : [atText]),
     ].join(" · ");
     return (
@@ -328,6 +341,19 @@ function UsageStrip({
           <span title={part.title}>{part.text}</span>
         </Fragment>
       ))}
+      {item.requestId && (
+        <>
+          {dot}
+          <span
+            data-request-id
+            data-selectable
+            title="Provider request ID"
+            className="select-text font-mono text-ink-faint"
+          >
+            {item.requestId}
+          </span>
+        </>
+      )}
       {at && (
         <>
           {dot}
@@ -350,6 +376,153 @@ function UsageStrip({
     </div>
   );
 }
+/**
+ * Quiet persistent note on settled replies that experienced provider retries,
+ * slow first token (>= 60s), or long stream silence (>= 60s) (issue #1625).
+ */
+function RequestNoteRow({
+  note,
+  retries,
+}: {
+  note: string;
+  retries?: readonly ProviderRetryEntry[];
+}) {
+  const [open, setOpen] = useState(false);
+  const hasRetries = retries !== undefined && retries.length > 0;
+
+  if (!hasRetries) {
+    return (
+      <div
+        data-request-note
+        className="flex items-center gap-1.5 text-xs text-ink-dim tabular-nums"
+      >
+        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-copper" />
+        <span>{note}</span>
+      </div>
+    );
+  }
+
+  return (
+    <div data-request-note className="flex flex-col gap-1 text-xs text-ink-dim tabular-nums">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+        className="inline-flex w-fit max-w-full items-center gap-1.5 rounded text-left text-xs text-ink-dim transition-colors hover:text-ink-mid"
+      >
+        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-copper" />
+        <span className="min-w-0 truncate">{note}</span>
+        <Chevron open={open} className="shrink-0 text-ink-faint" />
+      </button>
+      {open && (
+        <ul
+          data-request-note-retries
+          className="ml-1 flex flex-col gap-0.5 border-l border-line pl-2.5 text-xs text-ink-faint"
+        >
+          {retries.map((entry, idx) => (
+            <li key={`${entry.attempt}-${entry.at}-${idx}`} className="flex flex-wrap items-center gap-x-1.5">
+              <span className="text-copper">
+                Attempt {entry.attempt}
+                {entry.maxAttempts !== undefined ? `/${entry.maxAttempts}` : ""}
+              </span>
+              {entry.status !== undefined && <span>HTTP {entry.status}</span>}
+              <span>Backoff {formatDuration(entry.delayMs)}</span>
+              {entry.reason !== undefined && <span className="break-words">{entry.reason}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Compact live provider retry / quiet-stream status banner at the tail of
+ * Classic mode while a turn is active (issue #1625).
+ */
+function ClassicLiveRequestStatus({
+  liveRetry,
+  streamStallMs,
+  requestStartedAt,
+}: {
+  liveRetry?: LiveRetryState | null;
+  streamStallMs?: number;
+  requestStartedAt?: number;
+}) {
+  const [open, setOpen] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const hasLiveRetry = liveRetry !== undefined && liveRetry !== null;
+  const needsTick = hasLiveRetry || requestStartedAt !== undefined;
+
+  useEffect(() => {
+    if (!needsTick) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [needsTick]);
+
+  const waitMs =
+    !hasLiveRetry && requestStartedAt !== undefined ? Math.max(0, nowMs - requestStartedAt) : undefined;
+  const showStreamStall =
+    !hasLiveRetry && streamStallMs !== undefined && streamStallMs >= REQUEST_STALL_DISPLAY_MS;
+  const showWaiting =
+    !hasLiveRetry && !showStreamStall && waitMs !== undefined && waitMs >= REQUEST_STALL_DISPLAY_MS;
+
+  const statusText = hasLiveRetry
+    ? formatLiveRetryStatus(liveRetry, nowMs)
+    : showStreamStall
+      ? `No data for ${formatDuration(streamStallMs)}`
+      : showWaiting && waitMs !== undefined
+        ? `Waiting for response ${formatDuration(waitMs)}`
+        : undefined;
+
+  if (statusText === undefined) return null;
+
+  return (
+    <div data-classic-live-request-status className="flex flex-col gap-1 text-xs tabular-nums">
+      {hasLiveRetry ? (
+        <>
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((prev) => !prev)}
+            className="inline-flex w-fit max-w-full items-center gap-1.5 rounded text-left text-copper transition-colors hover:opacity-85"
+          >
+            <span aria-hidden="true" className="size-1.5 shrink-0 animate-pulse rounded-full bg-copper" />
+            <span data-live-request-status className="min-w-0 truncate">
+              {statusText}
+            </span>
+            <Chevron open={open} className="shrink-0 text-ink-faint" />
+          </button>
+          {open && (
+            <div
+              data-live-retry-detail
+              className="ml-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 border-l border-line pl-2.5 text-xs text-ink-dim"
+            >
+              <span className="text-copper">
+                Attempt {liveRetry.attempt}
+                {liveRetry.maxAttempts !== undefined ? `/${liveRetry.maxAttempts}` : ""}
+              </span>
+              {liveRetry.status !== undefined && <span>HTTP {liveRetry.status}</span>}
+              <span>Backoff {formatDuration(liveRetry.delayMs)}</span>
+              {liveRetry.reason !== undefined && (
+                <span className="min-w-0 break-words text-ink-faint">{liveRetry.reason}</span>
+              )}
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="inline-flex items-center gap-1.5 text-copper">
+          <span aria-hidden="true" className="size-1.5 shrink-0 animate-pulse rounded-full bg-copper" />
+          <span data-live-request-status>{statusText}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 
 /**
  * Reasoning reads as prose, not a log: markdown through the shared renderer,
@@ -409,7 +582,9 @@ function CleanReplyFooter({
         provider: exchangeReceipt.provider ?? item.provider,
         upstreamProvider: exchangeReceipt.upstreamProvider ?? item.upstreamProvider,
         responseId: exchangeReceipt.responseId ?? item.responseId,
+        requestId: exchangeReceipt.requestId ?? item.requestId,
         durationMs: exchangeReceipt.durationMs ?? item.durationMs,
+        ttftMs: exchangeReceipt.ttftMs ?? item.ttftMs,
         timestamp: receiptTimestamp,
         usage: exchangeReceipt.usage ?? item.usage,
       }
@@ -505,6 +680,25 @@ function AssistantBlock({
 
   const showCopy = !item.streaming && markdownSource !== "";
   const abortReason = !item.streaming ? item.abortReason : undefined;
+  const noteRetries = clean && exchangeReceipt?.providerRetries !== undefined
+    ? exchangeReceipt.providerRetries
+    : item.providerRetries;
+  const noteTtftMs = clean && exchangeReceipt?.ttftMs !== undefined
+    ? exchangeReceipt.ttftMs
+    : item.ttftMs;
+  const noteSilenceMs = clean && exchangeReceipt?.longestSilenceMs !== undefined
+    ? exchangeReceipt.longestSilenceMs
+    : item.longestSilenceMs;
+  const requestNote = !item.streaming
+    ? formatRequestNote(
+        {
+          providerRetries: noteRetries,
+          ttftMs: noteTtftMs,
+          longestSilenceMs: noteSilenceMs,
+        },
+        formatDuration,
+      )
+    : undefined;
 
   return (
     // `data-markdown-source` carries the turn's raw markdown so the selection
@@ -564,6 +758,9 @@ function AssistantBlock({
         <p data-assistant-abort-reason data-selectable className="text-xs text-rose">
           {abortReason}
         </p>
+      )}
+      {requestNote !== undefined && (
+        <RequestNoteRow note={requestNote} retries={noteRetries} />
       )}
       {clean ? (
         !item.streaming && (
@@ -2287,6 +2484,11 @@ export function TranscriptView({
       tabId !== undefined &&
       (s.rpc[tabId]?.status === "running" || s.rpc[tabId]?.busy === true),
   );
+  const liveRetry = useStore((s) => (tabId !== undefined ? s.rpc[tabId]?.liveRetry : undefined));
+  const streamStallMs = useStore((s) => (tabId !== undefined ? s.rpc[tabId]?.streamStallMs : undefined));
+  const requestStartedAt = useStore((s) =>
+    tabId !== undefined ? s.rpc[tabId]?.requestStartedAt : undefined,
+  );
   // Keep `.reading-card` off an empty transcript column so backdrop themes
   // never paint an empty floating strip while the first prompt lands (#1425).
   const hasPendingPrompt = useStore((s) => {
@@ -2931,6 +3133,9 @@ export function TranscriptView({
                   <ExchangeWorkDisclosure
                     work={exchange.work}
                     isWorking={exchange.isWorking}
+                    liveRetry={exchange.isWorking ? liveRetry : undefined}
+                    streamStallMs={exchange.isWorking ? streamStallMs : undefined}
+                    requestStartedAt={exchange.isWorking ? requestStartedAt : undefined}
                     findActiveId={find?.activeId}
                     findNonce={find?.nonce}
                     revealId={reveal?.id}
@@ -3091,6 +3296,13 @@ export function TranscriptView({
                     isLatest={trailingReceipt.anchorId === latestReceiptAnchorId}
                   />
                 </div>
+              )}
+              {turnActive && (
+                <ClassicLiveRequestStatus
+                  liveRetry={liveRetry}
+                  streamStallMs={streamStallMs}
+                  requestStartedAt={requestStartedAt}
+                />
               )}
             </>
           )}

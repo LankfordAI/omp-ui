@@ -3,6 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import { liveOutputSpeaking, type LiveAudioEntry } from "@omp-ui/core/live-voice";
 import type { CacheWarmingMethod, SpendTotals } from "@omp-ui/core/session-spend";
 import { PLAN_TRANSCRIPT_COMMAND, PLAN_TRANSCRIPT_STATUS_KEY } from "@omp-ui/core/plan";
+import { formatBashProgramsTitle } from "@omp-ui/core/bash-trace-commands";
 import { backendFor } from "../backend";
 import { cn } from "../lib/cn";
 import { editErrorKindLabel } from "../lib/edit-rejections";
@@ -345,6 +346,21 @@ function AgentsPane({ tabId }: { tabId: string }) {
                         {agent.completionPercent}%
                       </span>
                     )}
+                    {status === "running" && (agent.currentToolCommands?.length ?? 0) > 0 && (() => {
+                      const cmds = agent.currentToolCommands!;
+                      const summary =
+                        formatBashProgramsTitle(cmds) ??
+                        cmds.map((c) => c.name ?? c.command).join(" · ");
+                      return (
+                        <span
+                          data-subagent-commands=""
+                          className="min-w-0 truncate font-mono text-xs text-ink-faint"
+                          title={cmds.map((c) => c.command).join(" · ")}
+                        >
+                          {summary}
+                        </span>
+                      );
+                    })()}
                     {agent.label && (
                       <span className="min-w-0 flex-1 truncate text-xs text-ink-dim" title={agent.label}>
                         {agent.label}

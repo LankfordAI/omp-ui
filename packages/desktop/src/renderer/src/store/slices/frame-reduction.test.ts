@@ -7561,6 +7561,11 @@ describe("live stream-stall indicator (issue #228)", () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000_000);
     openAssistant();
+    // First delta clears requestStartedAt (#1625); subsequent pure token deltas must not bump rpc.
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "message_update",
+      assistantMessageEvent: { type: "text_delta", delta: "hi" },
+    });
     const beforeRpc = h.useStore.getState().rpc;
     const beforeTab = beforeRpc[h.TAB];
     const checkpointBefore = peekTabRuntime(h.TAB)?.streamCheckpoint;
@@ -7671,3 +7676,66 @@ describe("live stream-stall indicator (issue #228)", () => {
   });
 });
 
+
+describe("live retry and requestStartedAt lifecycle (issue #1625)", () => {
+  it("tracks liveRetry on auto_retry_start and clears on auto_retry_end, message_update, message_end, and agent_end", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    h.useStore.setState({ rpc: { [h.TAB]: rpcTabState() } });
+
+    h.useStore.getState().handleRpcFrame(h.TAB, { type: "agent_start" });
+    h.useStore.getState().handleRpcFrame(h.TAB, { type: "turn_start" });
+    expect(h.useStore.getState().rpc[h.TAB]!.requestStartedAt).toBe(1_000_000);
+
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "auto_retry_start",
+      attempt: 2,
+      maxAttempts: 5,
+      delayMs: 12_000,
+      errorMessage: "HTTP 529 overloaded",
+    });
+    expect(h.useStore.getState().rpc[h.TAB]!.liveRetry).toMatchObject({
+      startedAt: 1_000_000,
+      attempt: 2,
+      maxAttempts: 5,
+      delayMs: 12_000,
+      status: 529,
+    });
+
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "auto_retry_end",
+      success: true,
+      attempt: 2,
+      retryErrors: [],
+    });
+    expect(h.useStore.getState().rpc[h.TAB]!.liveRetry).toBeUndefined();
+
+    // Re-arm and verify message_update clears liveRetry
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "auto_retry_start",
+      attempt: 1,
+      maxAttempts: 3,
+      delayMs: 5_000,
+      errorMessage: "503 unavailable",
+    });
+    expect(h.useStore.getState().rpc[h.TAB]!.liveRetry?.status).toBe(503);
+
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "message_update",
+      assistantMessageEvent: { type: "text_delta", delta: "hi" },
+    });
+    expect(h.useStore.getState().rpc[h.TAB]!.liveRetry).toBeUndefined();
+    expect(h.useStore.getState().rpc[h.TAB]!.requestStartedAt).toBeUndefined();
+
+    // message_start (assistant) stamps requestStartedAt and terminal agent_end clears it
+    vi.setSystemTime(1_005_000);
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "message_start",
+      message: { role: "assistant" },
+    });
+    expect(h.useStore.getState().rpc[h.TAB]!.requestStartedAt).toBe(1_005_000);
+    h.useStore.getState().handleRpcFrame(h.TAB, { type: "agent_end" });
+    expect(h.useStore.getState().rpc[h.TAB]!.requestStartedAt).toBeUndefined();
+    expect(h.useStore.getState().rpc[h.TAB]!.liveRetry).toBeUndefined();
+  });
+});

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useReducer, useRef } from "react";
 import { supportsFormBooldeck } from "@omp-ui/core/form-dialog";
+import { backend } from "../backend";
 import { cn } from "../lib/cn";
 import { useCompactShell } from "../lib/responsive";
 import { field, numField, strField } from "../lib/fields";
@@ -612,6 +613,7 @@ export function ExtensionDialogHost({
                 key={strField(current, "id") ?? ""}
                 frame={current}
                 onAnswer={(response) => answerExtension(tabId, current, response)}
+                onAttachImage={(image) => backend.attachImage(tabId, image)}
               />
             )}
 
@@ -624,6 +626,7 @@ export function ExtensionDialogHost({
                 frame={current}
                 booldeckSupported={supportsFormBooldeck(ompVersion)}
                 onAnswer={(response) => answerExtension(tabId, current, response)}
+                onAttachImage={(image) => backend.attachImage(tabId, image)}
               />
             )}
 

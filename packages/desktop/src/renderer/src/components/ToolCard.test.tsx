@@ -1082,7 +1082,7 @@ describe("ToolCard ask answers (issue #1203)", () => {
 
   it("a running ask waits with a pending line instead of the form source", () => {
     const { el, root } = renderCard(
-      tool({ name: "ask", status: "running", args: { html } }),
+      tool({ name: "ask", status: "running", executionStarted: true, args: { html } }),
     );
     expect(el.textContent).toContain("Waiting for your answer…");
     // The form source stays behind the disclosure, never inline.
@@ -1283,6 +1283,100 @@ describe("ToolCard subagent model chips (issue #1513)", () => {
     const { el, root } = renderCard(tool({ name: "task", args: { agent: "scout", task: "dig" } }));
     expect(el.textContent).not.toContain("ran on");
     expect(el.querySelector("[data-tip^=\"Model this subagent\"]")).toBeNull();
+    act(() => root.unmount());
+  });
+});
+
+describe("ToolCard Work Tape bashPrograms (issue #1623)", () => {
+  const programs = [
+    { name: "rg", command: "rg foo src", startMs: 0, durationMs: 42, exitCode: 0, state: "ok" as const, runs: 2 },
+    { name: "python3", command: "python3 parse.py", startMs: 50, state: "running" as const },
+    { name: "sed", command: "sed -i s/a/b/ x", startMs: 100, durationMs: 15, exitCode: 2, state: "fail" as const },
+  ];
+
+  it("uses multi-program title fallback when no intent is set and preserves argSummary in title tooltip", () => {
+    const { el, root } = renderCard(
+      tool({
+        name: "bash",
+        args: { command: "rg foo src | python3 parse.py" },
+        bashPrograms: programs,
+      }),
+    );
+    const headlineSpan = el.querySelector<HTMLElement>("button span.truncate");
+    expect(headlineSpan?.textContent).toBe("rg ×2 · python3 · sed");
+    expect(headlineSpan?.getAttribute("title")).toBe("rg foo src | python3 parse.py");
+    act(() => root.unmount());
+  });
+
+  it("keeps explicit intent headline ahead of bashPrograms title", () => {
+    const { el, root } = renderCard(
+      tool({
+        name: "bash",
+        intent: "Scanning source files",
+        args: { command: "rg foo src | python3 parse.py" },
+        bashPrograms: programs,
+      }),
+    );
+    const headlineSpan = el.querySelector<HTMLElement>("button span.truncate");
+    expect(headlineSpan?.textContent).toBe("Scanning source files");
+    act(() => root.unmount());
+  });
+
+  it("renders BashProgramRows with timing, runs chip, exit code, and running state beside ToolCommandRows", () => {
+    const { el, root } = renderCard(
+      tool({
+        name: "bash",
+        args: { command: "rg foo src | python3 parse.py" },
+        toolCommands: [{ tool: "grep", mode: "execute", exitCode: 0 }],
+        bashPrograms: programs,
+      }),
+    );
+    expect(el.querySelectorAll("[data-tool-command]")).toHaveLength(1);
+    const rows = el.querySelectorAll<HTMLElement>("[data-bash-program]");
+    expect(rows).toHaveLength(3);
+    expect(rows[0]!.getAttribute("data-bash-program")).toBe("rg");
+    expect(rows[0]!.textContent).toContain("×2");
+    expect(rows[0]!.textContent).toContain("42ms");
+    expect(rows[1]!.querySelector('[title="Running"]')).not.toBeNull();
+    expect(rows[2]!.textContent).toContain("exit 2");
+    act(() => root.unmount());
+  });
+});
+
+describe("ToolCard streaming ask form preview (issue #1624)", () => {
+  it("renders AskDraftPreview and parsed headline while streaming before execution starts", () => {
+    const { el, root } = renderCard(
+      tool({
+        name: "ask",
+        status: "running",
+        executionStarted: false,
+        args: {
+          html: '<form><fieldset><legend>Choose deployment target</legend><label><input type="radio" name="env" value="prod"> Production</label><label><input type="rad',
+        },
+      }),
+    );
+    expect(el.textContent).toContain("Choose deployment target");
+    expect(el.textContent).toContain("Writing form…");
+    expect(el.textContent).toContain("Production");
+    expect(el.textContent).not.toContain("Waiting for your answer…");
+    expect(el.querySelector("[data-ask-draft-preview]")).not.toBeNull();
+    act(() => root.unmount());
+  });
+
+  it("switches to Waiting for your answer… once executionStarted is true", () => {
+    const { el, root } = renderCard(
+      tool({
+        name: "ask",
+        status: "running",
+        executionStarted: true,
+        args: {
+          html: '<form><fieldset><legend>Choose deployment target</legend><label><input type="radio" name="env" value="prod"> Production</label></fieldset></form>',
+        },
+      }),
+    );
+    expect(el.querySelector("[data-ask-draft-preview]")).toBeNull();
+    expect(el.textContent).toContain("Waiting for your answer…");
+    expect(el.textContent).not.toContain("Writing form…");
     act(() => root.unmount());
   });
 });
