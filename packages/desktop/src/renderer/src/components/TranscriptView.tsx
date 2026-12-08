@@ -360,6 +360,7 @@ function UsageStrip({
           <span title={clockTitle || undefined}>{atText}</span>
         </>
       )}
+      {dot}
       <button
         type="button"
         aria-expanded={true}

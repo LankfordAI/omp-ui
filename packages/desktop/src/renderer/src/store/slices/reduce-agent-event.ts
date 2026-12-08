@@ -257,6 +257,10 @@ export function reduceAgentEvent(
       rpc.liveRetry = undefined;
       hasRpcPatch = true;
     }
+    if (tab.requestStartedAt !== undefined) {
+      rpc.requestStartedAt = undefined;
+      hasRpcPatch = true;
+    }
   }
 
   // Quota signal beside the stall signal (issue #673): a UsageLimit-bit

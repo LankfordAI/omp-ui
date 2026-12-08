@@ -7561,6 +7561,11 @@ describe("live stream-stall indicator (issue #228)", () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000_000);
     openAssistant();
+    // First delta clears requestStartedAt (#1625); subsequent pure token deltas must not bump rpc.
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "message_update",
+      assistantMessageEvent: { type: "text_delta", delta: "hi" },
+    });
     const beforeRpc = h.useStore.getState().rpc;
     const beforeTab = beforeRpc[h.TAB];
     const checkpointBefore = peekTabRuntime(h.TAB)?.streamCheckpoint;
@@ -7720,6 +7725,7 @@ describe("live retry and requestStartedAt lifecycle (issue #1625)", () => {
       assistantMessageEvent: { type: "text_delta", delta: "hi" },
     });
     expect(h.useStore.getState().rpc[h.TAB]!.liveRetry).toBeUndefined();
+    expect(h.useStore.getState().rpc[h.TAB]!.requestStartedAt).toBeUndefined();
 
     // message_start (assistant) stamps requestStartedAt and terminal agent_end clears it
     vi.setSystemTime(1_005_000);
