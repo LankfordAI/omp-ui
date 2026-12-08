@@ -26,7 +26,7 @@ import { canSettle, deriveSidebarSessionState, findRecord, hasAnyRoutinesHost, i
 import { AttentionStack } from "./AttentionStack";
 import { SessionRow } from "./SessionRow";
 import { useSplitSlot } from "./split-slot";
-import { Button, Chevron, Collapsible, ConfirmDialog, Empty, IconArtifacts, IconButton, IconClose, IconFleet, IconHome, IconPlus, IconRefresh, IconSearch, Menu, MenuItem, MenuSeparator, Panel, ResizeHandle, Sheet, useAnimatedPresence } from "./ui";
+import { Button, Chevron, Collapsible, ConfirmDialog, Empty, IconArtifacts, IconButton, IconClose, IconCustomizations, IconFleet, IconHome, IconPlus, IconRefresh, IconSearch, Menu, MenuItem, MenuSeparator, Panel, ResizeHandle, Sheet, useAnimatedPresence } from "./ui";
 import { FIELD } from "./settings/rows";
 
 /* ------------------------------------------------------------------- icons */
@@ -605,6 +605,9 @@ export function Sidebar() {
   const openRoutines = useStore((st) => st.openRoutines);
   const requestCloseRoutines = useStore((st) => st.requestCloseRoutines);
   const routinesOpen = useStore((st) => st.routinesOpen);
+  const openCustomizations = useStore((st) => st.openCustomizations);
+  const closeCustomizations = useStore((st) => st.closeCustomizations);
+  const customizationsOpen = useStore((st) => st.customizationsOpen);
   const settledOpen = useSettledOpen();
   // Working now starts collapsed, #1037 — waiting sessions surface as
   // attention-stack cards instead of hiding inside an expanded section.
@@ -1413,6 +1416,18 @@ export function Sidebar() {
                 )}
               </IconButton>
             )}
+            <IconButton
+              label="Customizations"
+              pressed={customizationsOpen}
+              onClick={() => {
+                if (customizationsOpen) closeCustomizations();
+                else openCustomizations();
+                closeCompactSurface();
+              }}
+              className={footerButtonClass}
+            >
+              <IconCustomizations />
+            </IconButton>
             {hasInstances && (
               <IconButton
                 label="Fleet"

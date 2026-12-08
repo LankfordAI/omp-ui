@@ -331,3 +331,15 @@ export function IconInstance({ className }: { className?: string }) {
     </svg>
   );
 }
+
+/** Puzzle / storefront grid — the Customizations Store view in the sidebar footer (#1641). */
+export function IconCustomizations({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden className={cn("size-3.5", className)} {...ICON_STROKE}>
+      <rect x="2.25" y="2.25" width="4.75" height="4.75" rx="1" />
+      <rect x="9" y="2.25" width="4.75" height="4.75" rx="1" />
+      <rect x="2.25" y="9" width="4.75" height="4.75" rx="1" />
+      <path d="M11.375 9v4.75M9 11.375h4.75" />
+    </svg>
+  );
+}

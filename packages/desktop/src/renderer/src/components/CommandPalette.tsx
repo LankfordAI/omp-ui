@@ -95,6 +95,7 @@ export function CommandPalette() {
   const newChat = useStore((s) => s.newChat);
   const openProjectPicker = useStore((s) => s.openProjectPicker);
   const openCapabilitiesViewer = useStore((s) => s.openCapabilitiesViewer);
+  const openCustomizations = useStore((s) => s.openCustomizations);
   const openSessionTreeView = useStore((s) => s.openSessionTreeView);
   const settleSessions = useStore((s) => s.settleSessions);
   const openScheduleDialog = useStore((s) => s.openScheduleDialog);
@@ -249,6 +250,13 @@ export function CommandPalette() {
       name: "View capabilities",
       desc: "Global MCP servers, skills, and tools settings",
       run: () => openCapabilitiesViewer(null, undefined, "mcp"),
+    });
+    out.push({
+      id: "app:customizations",
+      group: "App",
+      name: "Open Customizations",
+      desc: "Browse and install MCP servers, plugins, and skills",
+      run: () => openCustomizations(),
     });
     if (experimentsEnabled) {
       out.push({
