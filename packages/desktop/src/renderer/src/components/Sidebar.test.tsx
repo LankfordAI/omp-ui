@@ -284,6 +284,7 @@ afterEach(() => {
     activeTabId: null,
     artifacts: null,
     routinesOpen: false,
+    customizationsOpen: false,
     routineFocusId: null,
     lab: null,
     stats: null,
@@ -2098,6 +2099,7 @@ describe("Sidebar footer (Variant A — Equal Flex Tiles, #1316)", () => {
       "Settings",
       "Artifacts",
       "Routines",
+      "Customizations",
       "Fleet",
     ]);
     for (const btn of buttons) {

@@ -205,7 +205,7 @@ export function createLabSlice(
         };
       }
     }
-    set({ lab: view, fleet: null, fleetTerminal: null, stats: null, artifacts: null, routinesOpen: false });
+    set({ lab: view, fleet: null, fleetTerminal: null, stats: null, artifacts: null, routinesOpen: false, customizationsOpen: false });
     if (view.projectCwd !== null) void loadExperiments(view.projectCwd, view.instanceId);
     if (view.experiment !== null) void loadExperimentDetail(view.experiment);
     if (refreshTimer === null) refreshTimer = window.setInterval(refresh, LAB_REFRESH_MS);
@@ -304,6 +304,7 @@ export function createLabSlice(
         fleet: null,
         fleetTerminal: null,
         routinesOpen: false,
+        customizationsOpen: false,
       }));
       void loadExperimentDetail(target);
       if (refreshTimer === null) refreshTimer = window.setInterval(refresh, LAB_REFRESH_MS);

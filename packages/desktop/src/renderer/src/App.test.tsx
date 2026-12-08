@@ -101,6 +101,7 @@ function seed(): void {
     // Same leakage guard for the model-picker request (#1157).
     modelPickerTab: null,
     routinesOpen: false,
+    customizationsOpen: false,
     routinesState: null,
   });
 }

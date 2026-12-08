@@ -102,6 +102,7 @@ import type { ArtifactReference, ArtifactRefreshEntry, DraftArtifactReference } 
 import type { ArtifactReferencesSlice } from "./slices/artifact-references";
 import type { ArtifactsSlice } from "./slices/artifacts";
 import type { RoutinesSlice } from "./slices/routines";
+import type { CustomizationsSlice } from "./slices/customizations";
 import type { DocumentRef } from "../lib/document-context";
 import type {
   BrowserPaneFrameHeader,
@@ -1295,7 +1296,7 @@ export interface PromptAttachments {
   refreshes?: ArtifactRefreshEntry[];
 }
 
-export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSlice, FleetSlice, UnreadSlice, ArtifactReferencesSlice, ArtifactsSlice, RoutinesSlice, SwarmSlice {
+export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSlice, FleetSlice, UnreadSlice, ArtifactReferencesSlice, ArtifactsSlice, RoutinesSlice, SwarmSlice, CustomizationsSlice {
   /** Resolves a saved session and adds its reference chip to the target composer. */
   referenceSession(targetTabId: string, sourceTabId: string): Promise<void>;
   state: BackendState | null;

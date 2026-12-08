@@ -1,0 +1,512 @@
+// Full-pane Customizations Store view (issue #1641).
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  DEFAULT_CUSTOMIZATIONS_SOURCES,
+  OFFICIAL_ANTHROPIC_MARKETPLACE_REPO,
+  type CustomizationsStatus,
+  type GitHubMcpServerItem,
+  type OmpPluginCatalogEntry,
+  type SkillshareSearchItem,
+  type SkillsShFeed,
+  type SkillsShItem,
+} from "@omp-ui/core/customizations-types";
+import { backend, displayMessage } from "../../backend";
+import { findRecord, sessionCwd, useStore } from "../../store";
+import { Button, ChoiceCapsule, Panel } from "../ui";
+import { CategoryDrillDown } from "./CategoryDrillDown";
+import { CustomizationDrawer } from "./CustomizationDrawer";
+import { DiscoverShelves, type SelectedCustomization } from "./DiscoverShelves";
+import { InstalledList } from "./InstalledList";
+import { SourcesDrawer } from "./SourcesDrawer";
+
+export function CustomizationsView() {
+  const route = useStore((s) => s.customizationsRoute);
+  const scope = useStore((s) => s.customizationsScope);
+  const reloadPending = useStore((s) => s.customizationsReloadPending);
+  const setRoute = useStore((s) => s.setCustomizationsRoute);
+  const setScope = useStore((s) => s.setCustomizationsScope);
+  const markReload = useStore((s) => s.markCustomizationsReload);
+  const dismissReload = useStore((s) => s.dismissCustomizationsReload);
+  const state = useStore((s) => s.state);
+  const tabs = useStore((s) => s.tabs);
+  const rpcTabs = useStore((s) => s.rpc);
+  const runSlashCommand = useStore((s) => s.runSlashCommand);
+
+  const projects = useMemo(
+    () => (state?.projects ?? []).map((p) => p.project.path),
+    [state?.projects],
+  );
+
+  // Fall back to user scope if the selected project is removed.
+  useEffect(() => {
+    if (scope.kind === "project" && !projects.includes(scope.projectCwd)) {
+      setScope({ kind: "user" });
+    }
+  }, [scope, projects, setScope]);
+
+  const projectCwd = scope.kind === "project" ? scope.projectCwd : null;
+
+  const [status, setStatus] = useState<CustomizationsStatus | null>(null);
+  const [statusKey, setStatusKey] = useState(0);
+
+  const [mcpServers, setMcpServers] = useState<GitHubMcpServerItem[]>([]);
+  const [mcpNextCursor, setMcpNextCursor] = useState<string | null>(null);
+  const [mcpLoading, setMcpLoading] = useState(false);
+  const [mcpLoadingMore, setMcpLoadingMore] = useState(false);
+  const [mcpError, setMcpError] = useState<string | null>(null);
+  const [mcpNonce, setMcpNonce] = useState(0);
+
+  const [plugins, setPlugins] = useState<OmpPluginCatalogEntry[]>([]);
+  const [pluginsLoading, setPluginsLoading] = useState(false);
+  const [pluginsError, setPluginsError] = useState<string | null>(null);
+  const [pluginsNonce, setPluginsNonce] = useState(0);
+
+  const [skillsFeed, setSkillsFeed] = useState<SkillsShFeed>("all-time");
+  const [skills, setSkills] = useState<SkillsShItem[]>([]);
+  const [skillsPage, setSkillsPage] = useState(1);
+  const [skillsHasMore, setSkillsHasMore] = useState(false);
+  const [skillsLoading, setSkillsLoading] = useState(false);
+  const [skillsLoadingMore, setSkillsLoadingMore] = useState(false);
+  const [skillsError, setSkillsError] = useState<string | null>(null);
+  const [skillsNonce, setSkillsNonce] = useState(0);
+
+  const [searchInput, setSearchInput] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [searchMcpServers, setSearchMcpServers] = useState<GitHubMcpServerItem[]>([]);
+  const [searchSkills, setSearchSkills] = useState<SkillsShItem[]>([]);
+  const [searchSkillshare, setSearchSkillshare] = useState<SkillshareSearchItem[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+
+  const [selected, setSelected] = useState<SelectedCustomization | null>(null);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [connectingOfficial, setConnectingOfficial] = useState(false);
+  const [reloadingSessions, setReloadingSessions] = useState(false);
+  const [reloadNotice, setReloadNotice] = useState<string | null>(null);
+
+  const sources = status?.sources ?? state?.customizationsSources ?? DEFAULT_CUSTOMIZATIONS_SOURCES;
+
+  // Debounce global search input (250ms).
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  // Escape closes open drawer first before any outer surface.
+  useEffect(() => {
+    if (selected === null && !sourcesOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (selected !== null) setSelected(null);
+      else if (sourcesOpen) setSourcesOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [selected, sourcesOpen]);
+
+  // Load status.
+  useEffect(() => {
+    let cancelled = false;
+    void backend
+      .customizationsStatus(projectCwd)
+      .then((res) => {
+        if (!cancelled) setStatus(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [projectCwd, statusKey]);
+
+  // Load GitHub MCP feed.
+  useEffect(() => {
+    if (!sources.githubMcp) {
+      setMcpServers([]);
+      setMcpNextCursor(null);
+      setMcpError(null);
+      return;
+    }
+    let cancelled = false;
+    setMcpLoading(true);
+    setMcpError(null);
+    void backend
+      .customizationsBrowseGithubMcp({ limit: 30, refresh: mcpNonce > 0 })
+      .then((page) => {
+        if (cancelled) return;
+        setMcpServers(page.servers);
+        setMcpNextCursor(page.nextCursor);
+      })
+      .catch((err) => {
+        if (!cancelled) setMcpError(displayMessage(err));
+      })
+      .finally(() => {
+        if (!cancelled) setMcpLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sources.githubMcp, mcpNonce]);
+
+  // Load plugin catalog.
+  useEffect(() => {
+    let cancelled = false;
+    setPluginsLoading(true);
+    setPluginsError(null);
+    void backend
+      .customizationsDiscoverPlugins({ projectCwd, refresh: pluginsNonce > 0 })
+      .then((list) => {
+        if (!cancelled) setPlugins(list);
+      })
+      .catch((err) => {
+        if (!cancelled) setPluginsError(displayMessage(err));
+      })
+      .finally(() => {
+        if (!cancelled) setPluginsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectCwd, pluginsNonce, statusKey]);
+
+  // Load skills.sh feed.
+  useEffect(() => {
+    if (!sources.skillsSh) {
+      setSkills([]);
+      setSkillsHasMore(false);
+      setSkillsError(null);
+      return;
+    }
+    let cancelled = false;
+    setSkillsLoading(true);
+    setSkillsError(null);
+    setSkillsPage(1);
+    void backend
+      .customizationsBrowseSkillsSh({ feed: skillsFeed, page: 1, limit: 30, refresh: skillsNonce > 0 })
+      .then((res) => {
+        if (cancelled) return;
+        setSkills(res.skills);
+        setSkillsHasMore(res.hasMore);
+      })
+      .catch((err) => {
+        if (!cancelled) setSkillsError(displayMessage(err));
+      })
+      .finally(() => {
+        if (!cancelled) setSkillsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sources.skillsSh, skillsFeed, skillsNonce]);
+
+  // Global search across all enabled sources in parallel.
+  useEffect(() => {
+    if (!debouncedSearch) {
+      setSearchMcpServers([]);
+      setSearchSkills([]);
+      setSearchSkillshare([]);
+      setSearchLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setSearchLoading(true);
+    const tasks: Promise<void>[] = [];
+    if (sources.githubMcp) {
+      tasks.push(
+        backend
+          .customizationsBrowseGithubMcp({ search: debouncedSearch, limit: 30 })
+          .then((page) => {
+            if (!cancelled) setSearchMcpServers(page.servers);
+          })
+          .catch(() => {
+            if (!cancelled) setSearchMcpServers([]);
+          }),
+      );
+    } else {
+      setSearchMcpServers([]);
+    }
+    if (sources.skillsSh) {
+      tasks.push(
+        backend
+          .customizationsBrowseSkillsSh({ search: debouncedSearch, limit: 30 })
+          .then((page) => {
+            if (!cancelled) setSearchSkills(page.skills);
+          })
+          .catch(() => {
+            if (!cancelled) setSearchSkills([]);
+          }),
+      );
+    } else {
+      setSearchSkills([]);
+    }
+    if (sources.skillshare) {
+      tasks.push(
+        backend
+          .customizationsBrowseSkillshare({ query: debouncedSearch, projectCwd })
+          .then((res) => {
+            if (!cancelled) setSearchSkillshare(res.items);
+          })
+          .catch(() => {
+            if (!cancelled) setSearchSkillshare([]);
+          }),
+      );
+    } else {
+      setSearchSkillshare([]);
+    }
+    void Promise.all(tasks).finally(() => {
+      if (!cancelled) setSearchLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [debouncedSearch, sources.githubMcp, sources.skillsSh, sources.skillshare, projectCwd]);
+
+  const loadMoreMcp = useCallback(() => {
+    if (!mcpNextCursor || mcpLoadingMore) return;
+    setMcpLoadingMore(true);
+    void backend
+      .customizationsBrowseGithubMcp({ cursor: mcpNextCursor, limit: 30 })
+      .then((page) => {
+        setMcpServers((prev) => [...prev, ...page.servers]);
+        setMcpNextCursor(page.nextCursor);
+      })
+      .catch(() => {})
+      .finally(() => setMcpLoadingMore(false));
+  }, [mcpNextCursor, mcpLoadingMore]);
+
+  const loadMoreSkills = useCallback(() => {
+    if (!skillsHasMore || skillsLoadingMore) return;
+    const nextPage = skillsPage + 1;
+    setSkillsLoadingMore(true);
+    void backend
+      .customizationsBrowseSkillsSh({ feed: skillsFeed, page: nextPage, limit: 30 })
+      .then((res) => {
+        setSkills((prev) => [...prev, ...res.skills]);
+        setSkillsPage(nextPage);
+        setSkillsHasMore(res.hasMore);
+      })
+      .catch(() => {})
+      .finally(() => setSkillsLoadingMore(false));
+  }, [skillsHasMore, skillsLoadingMore, skillsPage, skillsFeed]);
+
+  const connectOfficial = useCallback(() => {
+    setConnectingOfficial(true);
+    void backend
+      .customizationsManageMarketplace({
+        action: "add",
+        target: OFFICIAL_ANTHROPIC_MARKETPLACE_REPO,
+        projectCwd,
+      })
+      .then(() => {
+        setStatusKey((k) => k + 1);
+        setPluginsNonce((n) => n + 1);
+      })
+      .catch(() => {})
+      .finally(() => setConnectingOfficial(false));
+  }, [projectCwd]);
+
+  const handleMutated = useCallback(
+    (info: { kind: "mcp" | "plugin" | "skill"; needsRestart: boolean; summary: string }) => {
+      setStatusKey((k) => k + 1);
+      setReloadNotice(null);
+      markReload(info);
+    },
+    [markReload],
+  );
+
+  const reloadLiveSessions = useCallback(async () => {
+    if (!reloadPending) return;
+    setReloadingSessions(true);
+    setReloadNotice(null);
+    const cmd = reloadPending.kind === "mcp" ? "/mcp reload" : "/reload-plugins";
+    let reloaded = 0;
+    let skippedBusy = 0;
+
+    for (const tab of tabs) {
+      const record = findRecord(state, tab.tabId);
+      if (!record || record.live !== "live") continue;
+      if (projectCwd !== null && sessionCwd(record) !== projectCwd) continue;
+      if (tab.mode === "rpc-ui") {
+        const rpc = rpcTabs[tab.tabId];
+        if (rpc?.session.isStreaming || rpc?.status === "running") {
+          skippedBusy += 1;
+          continue;
+        }
+        await runSlashCommand(tab.tabId, cmd).catch(() => {});
+        reloaded += 1;
+      } else {
+        backend.ptyWrite(tab.tabId, `${cmd}\r`);
+        reloaded += 1;
+      }
+    }
+
+    setReloadingSessions(false);
+    if (skippedBusy > 0) {
+      setReloadNotice(
+        `Reloaded ${reloaded} idle session${reloaded === 1 ? "" : "s"}; ${skippedBusy} busy session${skippedBusy === 1 ? "" : "s"} skipped.`,
+      );
+    } else {
+      dismissReload();
+    }
+  }, [reloadPending, tabs, state, projectCwd, rpcTabs, runSlashCommand, dismissReload]);
+
+  const topTab = route.kind === "installed" ? "installed" : "discover";
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-surface text-ink">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <ChoiceCapsule
+            label="Customizations view"
+            value={topTab}
+            onChange={(next) =>
+              setRoute(next === "installed" ? { kind: "installed" } : { kind: "discover" })
+            }
+            options={[
+              { value: "discover", label: "Discover" },
+              { value: "installed", label: "Installed" },
+            ]}
+          />
+          <select
+            aria-label="Customization scope"
+            value={scope.kind === "user" ? "__user__" : scope.projectCwd}
+            onChange={(e) => {
+              const v = e.target.value;
+              setScope(
+                v === "__user__" ? { kind: "user" } : { kind: "project", projectCwd: v },
+              );
+            }}
+            className="h-7 max-w-60 rounded-md border border-line bg-panel px-2 text-xs text-ink focus:border-line-strong focus:outline-none"
+          >
+            <option value="__user__">Global (user)</option>
+            {projects.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <input
+            type="search"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder="Search MCP servers, plugins, skills…"
+            aria-label="Search customizations"
+            className="h-7 w-64 rounded-md border border-line bg-panel px-2.5 text-xs text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none"
+          />
+          <Button size="xs" onClick={() => setSourcesOpen(true)}>
+            Sources
+          </Button>
+        </div>
+      </header>
+
+      {reloadPending !== null && (
+        <div className="shrink-0 border-b border-line bg-copper-wash/20 px-5 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 text-xs text-ink">
+              <span className="font-medium">{reloadPending.summary}.</span>{" "}
+              {reloadPending.needsRestart
+                ? "Restart live sessions to apply this change."
+                : "Reload idle live sessions in this scope to pick up the change."}
+              {reloadNotice && <span className="ml-2 text-ink-dim">{reloadNotice}</span>}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {!reloadPending.needsRestart && (
+                <Button
+                  size="xs"
+                  variant="solid"
+                  tone="copper"
+                  disabled={reloadingSessions}
+                  onClick={() => void reloadLiveSessions()}
+                >
+                  {reloadingSessions ? "Reloading…" : "Reload live sessions"}
+                </Button>
+              )}
+              <Button size="xs" variant="ghost" onClick={dismissReload}>
+                Dismiss
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <main className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        {route.kind === "installed" ? (
+          <InstalledList status={status} scope={scope} onMutated={handleMutated} />
+        ) : route.kind === "section" ? (
+          <CategoryDrillDown
+            section={route.section}
+            projectCwd={projectCwd}
+            mcpServers={mcpServers}
+            mcpNextCursor={mcpNextCursor}
+            mcpLoadingMore={mcpLoadingMore}
+            onLoadMoreMcp={loadMoreMcp}
+            skills={skills}
+            skillsFeed={skillsFeed}
+            skillsHasMore={skillsHasMore}
+            skillsLoadingMore={skillsLoadingMore}
+            onChangeSkillsFeed={setSkillsFeed}
+            onLoadMoreSkills={loadMoreSkills}
+            plugins={plugins}
+            onBack={() => setRoute({ kind: "discover" })}
+            onSelect={setSelected}
+          />
+        ) : (
+          <DiscoverShelves
+            sources={sources}
+            officialMarketplaceConnected={status?.officialMarketplaceConnected ?? true}
+            connectingOfficial={connectingOfficial}
+            onConnectOfficial={connectOfficial}
+            searchQuery={debouncedSearch}
+            mcpServers={mcpServers}
+            mcpLoading={mcpLoading}
+            mcpError={mcpError}
+            onRetryMcp={() => setMcpNonce((n) => n + 1)}
+            plugins={plugins}
+            pluginsLoading={pluginsLoading}
+            pluginsError={pluginsError}
+            onRetryPlugins={() => setPluginsNonce((n) => n + 1)}
+            skills={skills}
+            skillsLoading={skillsLoading}
+            skillsError={skillsError}
+            onRetrySkills={() => setSkillsNonce((n) => n + 1)}
+            searchMcpServers={searchMcpServers}
+            searchSkills={searchSkills}
+            searchSkillshare={searchSkillshare}
+            searchLoading={searchLoading}
+            onSelect={setSelected}
+            onOpenSection={(section) => setRoute({ kind: "section", section })}
+          />
+        )}
+      </main>
+
+      {selected !== null && (
+        <CustomizationDrawer
+          selection={selected}
+          scope={scope}
+          status={status}
+          projects={projects}
+          onClose={() => setSelected(null)}
+          onMutated={handleMutated}
+        />
+      )}
+
+      {sourcesOpen && (
+        <SourcesDrawer
+          sources={sources}
+          marketplaces={status?.marketplaces ?? []}
+          projectCwd={projectCwd}
+          onClose={() => setSourcesOpen(false)}
+          onUpdated={() => {
+            setStatusKey((k) => k + 1);
+            setPluginsNonce((n) => n + 1);
+          }}
+        />
+      )}
+    </div>
+  );
+}

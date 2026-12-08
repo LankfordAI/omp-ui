@@ -260,6 +260,7 @@ describe("isHomeView and goHome (issue #1327)", () => {
     activeTabId: null,
     artifacts: null,
     routinesOpen: false,
+    customizationsOpen: false,
     lab: null,
     stats: null,
     fleet: null,
@@ -334,6 +335,7 @@ describe("isHomeView and goHome (issue #1327)", () => {
         }),
       ),
     ).toBe(false);
+    expect(isHomeView(base({ customizationsOpen: true }))).toBe(false);
 
     expect(
       isHomeView(
@@ -401,6 +403,7 @@ describe("isHomeView and goHome (issue #1327)", () => {
       fleetTerminal: "ft-1",
       artifacts: { artifactId: "a1" },
       routinesOpen: true,
+      customizationsOpen: true,
       routineFocusId: "r1",
       closeLab,
     };
@@ -426,6 +429,7 @@ describe("isHomeView and goHome (issue #1327)", () => {
       fleetTerminal: null,
       artifacts: null,
       routinesOpen: false,
+      customizationsOpen: false,
       routineFocusId: null,
     });
 

@@ -51,6 +51,13 @@ import {
   type RoutineDraftArtifactSeed,
 } from "./store/slices/routines";
 export type { PendingRoutineNavigation, RoutineDraftArtifactSeed };
+import {
+  createCustomizationsSlice,
+  type CustomizationsReloadPending,
+  type CustomizationsRoute,
+  type CustomizationsSection,
+} from "./store/slices/customizations";
+export type { CustomizationsReloadPending, CustomizationsRoute, CustomizationsSection };
 import { createSwarmSlice } from "./store/slices/swarm";
 import { createArtifactReferencesSlice } from "./store/slices/artifact-references";
 import {
@@ -573,6 +580,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
     ...fleet,
     ...createArtifactsSlice(set, get),
     ...createRoutinesSlice(set, get),
+    ...createCustomizationsSlice(set, get),
     ...createSwarmSlice(set, get, m),
     worktreeSetupState: {},
     dismissWorktreeSetupState: (tabId) =>

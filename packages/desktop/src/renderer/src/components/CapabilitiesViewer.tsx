@@ -1366,6 +1366,7 @@ export function CapabilitiesViewer({
   instanceId?: string | null;
 }) {
   const closeCapabilitiesViewer = useStore((s) => s.closeCapabilitiesViewer);
+  const openCustomizations = useStore((s) => s.openCustomizations);
   const refreshCapabilities = useStore((s) => s.refreshCapabilities);
   const setSessionToolEnabled = useStore((s) => s.setSessionToolEnabled);
   const setSessionCapabilityOverrides = useStore((s) => s.setSessionCapabilityOverrides);
@@ -1732,9 +1733,25 @@ export function CapabilitiesViewer({
         <p className="mb-1 chrome-label text-ink-faint">
           {scopeCwd === null ? "Global" : "Project"}
         </p>
-        <h2 id="capabilities-viewer-title" className="text-base font-semibold text-ink">
-          Capabilities
-        </h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 id="capabilities-viewer-title" className="text-base font-semibold text-ink">
+            Capabilities
+          </h2>
+          {tabId === undefined && (
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => {
+                closeCapabilitiesViewer();
+                openCustomizations({
+                  scope: scopeCwd === null ? { kind: "user" } : { kind: "project", projectCwd: scopeCwd },
+                });
+              }}
+            >
+              Browse Customizations
+            </Button>
+          )}
+        </div>
         {record !== undefined && record.title.length > 0 && (
           <p className="mt-0.5 truncate text-xs text-ink-mid">{`Session: ${record.title}`}</p>
         )}
