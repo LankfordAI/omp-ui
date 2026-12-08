@@ -271,6 +271,9 @@ describe("resolveOmpBinary", () => {
     expect(resolveOmpBinary({ PATH: "E:\\first;F:\\second" }, "win32", home, exists)).toBe(
       pathHit,
     );
+    expect(resolveOmpBinary({ Path: "E:\\first;F:\\second" }, "win32", home, exists)).toBe(
+      pathHit,
+    );
   });
 
   it("does not search Unix fallback locations on Windows", () => {

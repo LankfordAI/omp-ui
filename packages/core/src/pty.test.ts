@@ -23,6 +23,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
+import { readEnvPath } from "./env-path";
 import { defaultShell, normalizePtyKillSignal, ompLoginArgs, ompTuiArgs, ptyChunkToBuffer, spawnOmp, spawnOmpLogin } from "./pty";
 
 function spawnOmpArgs(opts: Omit<Parameters<typeof spawnOmp>[0], "lineageDir">): string[] {
@@ -159,7 +160,7 @@ describe("spawnOmp env", () => {
     expect(env.HINDSIGHT_AUTO_RETAIN).toBe("false");
     // The regular spawn environment still rides underneath the pin.
     expect(env.COLORTERM).toBe("truecolor");
-    expect(env.PATH?.startsWith("/bin")).toBe(true);
+    expect(readEnvPath(env)?.startsWith(path.dirname("/bin/omp"))).toBe(true);
   });
 
   it("leaves the env unpinned for an ordinary spawn", () => {
@@ -220,7 +221,7 @@ describe("spawnOmpLogin args", () => {
     // Same env treatment as the handoff TUI: ompChildEnv + the xterm colour
     // hint; no model flag — login runs no turn (issue #1197).
     expect(options.env.COLORTERM).toBe("truecolor");
-    expect(options.env.PATH?.startsWith("/bin")).toBe(true);
+    expect(readEnvPath(options.env)?.startsWith(path.dirname("/bin/omp"))).toBe(true);
     expect(argv.join(" ")).not.toContain("--model");
   });
 });

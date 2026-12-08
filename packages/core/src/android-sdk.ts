@@ -2,6 +2,7 @@ import { statSync } from "node:fs";
 import { homedir, tmpdir as osTmpdir } from "node:os";
 import path from "node:path";
 import { withoutAppImageRuntime } from "./appimage-env";
+import { prependEnvPath } from "./env-path";
 import { DEVICE_AVD_PATTERN, type DeviceInventory, type DeviceSdkStatus, type DeviceSystemImage } from "./device-pane";
 import { nativeAndroidAbi } from "./device-profiles";
 
@@ -161,11 +162,9 @@ export function androidChildEnv(
 ): NodeJS.ProcessEnv {
   const p = pathFor(platform);
   const env = { ...base };
-  const pathKey = platform === "win32" ? (Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "Path") : "PATH";
   const dirs = [p.dirname(paths.adb)];
   if (paths.emulator) dirs.push(p.dirname(paths.emulator));
-  const existing = env[pathKey];
-  env[pathKey] = [...dirs, ...(existing ? [existing] : [])].join(p.delimiter);
+  prependEnvPath(env, dirs, platform);
   env.ANDROID_HOME = paths.sdkRoot;
   return env;
 }

@@ -173,6 +173,28 @@ describe("androidChildEnv", () => {
     expect(env.PATH).toBe("/s/platform-tools:/s/emulator:/usr/bin");
     expect(env.ANDROID_HOME).toBe("/s");
   });
+
+  it("preserves mixed-case Path and deduplicates variants on win32", () => {
+    const paths: AndroidSdkPaths = {
+      sdkRoot: "C:\\Sdk",
+      adb: "C:\\Sdk\\platform-tools\\adb.exe",
+      emulator: "C:\\Sdk\\emulator\\emulator.exe",
+      avdmanager: null,
+    };
+    const single = androidChildEnv(paths, { Path: "C:\\Windows" }, "win32");
+    expect(single).toEqual({
+      Path: "C:\\Sdk\\platform-tools;C:\\Sdk\\emulator;C:\\Windows",
+      ANDROID_HOME: "C:\\Sdk",
+    });
+    expect("PATH" in single).toBe(false);
+
+    const dup = androidChildEnv(paths, { Path: "C:\\a", PATH: "C:\\b" }, "win32");
+    expect(dup).toEqual({
+      Path: "C:\\Sdk\\platform-tools;C:\\Sdk\\emulator;C:\\a;C:\\b",
+      ANDROID_HOME: "C:\\Sdk",
+    });
+    expect("PATH" in dup).toBe(false);
+  });
 });
 
 describe("parsers", () => {
