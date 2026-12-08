@@ -1572,6 +1572,10 @@ export const customizationsBrowseGithubMcpCodec: ArgCodec<CustomizationsBrowseGi
       }
       out.limit = value.limit;
     }
+    if (value.refresh !== undefined) {
+      if (typeof value.refresh !== "boolean") return fail(`${path}.refresh`, "a boolean");
+      out.refresh = value.refresh;
+    }
     return out;
   },
 };
@@ -1602,6 +1606,10 @@ export const customizationsBrowseSkillsShCodec: ArgCodec<CustomizationsBrowseSki
         return fail(`${path}.limit`, "a finite number or null");
       }
       out.limit = value.limit;
+    }
+    if (value.refresh !== undefined) {
+      if (typeof value.refresh !== "boolean") return fail(`${path}.refresh`, "a boolean");
+      out.refresh = value.refresh;
     }
     return out;
   },
@@ -1655,6 +1663,10 @@ export const customizationsDiscoverPluginsCodec: ArgCodec<CustomizationsDiscover
     if (value.projectCwd !== undefined && value.projectCwd !== null) {
       if (typeof value.projectCwd !== "string") return fail(`${path}.projectCwd`, "a string or null");
       out.projectCwd = value.projectCwd;
+    }
+    if (value.refresh !== undefined) {
+      if (typeof value.refresh !== "boolean") return fail(`${path}.refresh`, "a boolean");
+      out.refresh = value.refresh;
     }
     return out;
   },

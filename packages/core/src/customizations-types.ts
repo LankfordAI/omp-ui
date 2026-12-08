@@ -203,6 +203,7 @@ export interface CustomizationsBrowseGithubMcpRequest {
   cursor?: string | null;
   search?: string | null;
   limit?: number | null;
+  refresh?: boolean;
 }
 
 export interface CustomizationsBrowseSkillsShRequest {
@@ -210,6 +211,7 @@ export interface CustomizationsBrowseSkillsShRequest {
   page?: number;
   search?: string | null;
   limit?: number | null;
+  refresh?: boolean;
 }
 
 export interface CustomizationsPreviewSkillsShRequest {
@@ -227,6 +229,7 @@ export interface CustomizationsDiscoverPluginsRequest {
   marketplace?: string | null;
   query?: string | null;
   projectCwd?: string | null;
+  refresh?: boolean;
 }
 
 export interface CustomizationsManageMarketplaceRequest {
