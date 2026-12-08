@@ -109,6 +109,7 @@ type SettingsHandlerChannels =
   | typeof CH.setVaultNoteVoice
   | typeof CH.setFleetPlacement
   | typeof CH.setFleetAgentDispatch
+  | typeof CH.setFleetAgentHostTools
   | typeof CH.setFleetExecEnabled
   | typeof CH.setFleetExecCeiling
   | typeof CH.setGlobalMcpServerEnabled
@@ -288,6 +289,7 @@ export function registerSettingsHandlers(
       return commit("fleetPlacement", pref === "normal" ? rest : { ...rest, [machineKey]: pref });
     },
     [CH.setFleetAgentDispatch]: (value: boolean) => commit("fleetAgentDispatch", value),
+    [CH.setFleetAgentHostTools]: (value: boolean) => commit("fleetAgentHostTools", value),
     // The ladder is re-read per request, so flipping exec off lands instantly;
     // running detached execs are re-checked before the broadcast, so a slow or
     // failing state build cannot leave a revoked one running (issue #905).

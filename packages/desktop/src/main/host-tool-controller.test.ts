@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { HostToolController } from "./host-tool-controller";
 import { createRpcLiveEntry, type RpcLiveEntry } from "./live-entry";
 import { ownedSessionRecord } from "./test/fixtures";
-import { fleetToolAccess, type RpcFrame } from "@omp-ui/core";
+import { sessionToolAccess, type RpcFrame } from "@omp-ui/core";
 
 const controllers: HostToolController[] = [];
 afterEach(() => {
@@ -14,7 +14,8 @@ function fixture() {
   let enabled = true;
   const entry = createRpcLiveEntry(
     ownedSessionRecord(),
-    fleetToolAccess({ chat: false, agentDispatchEnabled: true, requestedByKind: null }),
+    sessionToolAccess({ chat: false, agentDispatchEnabled: true, requestedByKind: null }),
+    true,
   );
   let current: RpcLiveEntry | null = entry;
   const sent: RpcFrame[] = [];
@@ -34,6 +35,7 @@ function fixture() {
   controllers.push(controller);
   const initial = controller.initial(entry, {
     vault: true,
+    sessions: true,
     fleet: true,
     device: true,
     theme: false,
@@ -85,6 +87,7 @@ describe("HostToolController", () => {
     await off;
     expect(f.entry.hostToolOptions).toEqual({
       vault: true,
+      sessions: true,
       fleet: true,
       device: true,
       theme: false,

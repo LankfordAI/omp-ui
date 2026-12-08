@@ -132,7 +132,7 @@ export class WorktreeOps {
   }
 
   /**
-   * The already-landed check behind omp-ui_fleet_finish (issue #978): the
+   * The already-landed check behind omp-ui_session_finish (issue #978): the
    * destination resolved from the recorded base, the recorded branch in it,
    * the checkout clean, and the checkout's HEAD in it — an agent may have
    * worked on a branch of its own. Reads the HEAD reflog, so it must run

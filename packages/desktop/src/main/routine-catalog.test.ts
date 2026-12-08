@@ -72,7 +72,9 @@ describe("RoutineCatalogService", () => {
         description: "List Gmail messages",
       }),
       // Excluded outside-sender host tools must not enter the routine catalog
-      capTool({ name: "omp-ui_fleet_dispatch", source: "extension" }),
+      capTool({ name: "omp-ui_session_dispatch", source: "extension" }),
+      capTool({ name: "omp-ui_project_add", source: "extension" }),
+      capTool({ name: "omp-ui_fleet_exec", source: "extension" }),
       capTool({ name: "omp-ui_theme_save", source: "extension" }),
     ]);
 
@@ -97,7 +99,9 @@ describe("RoutineCatalogService", () => {
       groupLabel: "gmail-work",
       description: "List Gmail messages",
     });
-    expect(cat.tools.some((t) => t.key === "omp-ui_fleet_dispatch")).toBe(false);
+    expect(cat.tools.some((t) => t.key === "omp-ui_session_dispatch")).toBe(false);
+    expect(cat.tools.some((t) => t.key === "omp-ui_project_add")).toBe(false);
+    expect(cat.tools.some((t) => t.key === "omp-ui_fleet_exec")).toBe(false);
     expect(cat.tools.some((t) => t.key === "omp-ui_theme_save")).toBe(false);
   });
 

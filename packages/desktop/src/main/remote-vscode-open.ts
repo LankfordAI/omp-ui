@@ -19,7 +19,7 @@ export interface RemoteVsCodeOpenerDeps {
   enabled(): boolean;
   /** RemoteInstances.summaries(). */
   remotes(): RemoteInstanceSummary[];
-  /** FleetDispatcher.machine: the member's row with its cached port-22 probe. */
+  /** FleetHostManager.machine: the member's row with its cached port-22 probe. */
   machine(instanceId: string): Promise<FleetMachine | null>;
   /** ProjectOpener's cached `vscode:` handler probe. */
   vsCodeAvailable(): boolean;

@@ -311,6 +311,7 @@ describe.skipIf(ompPath === null)("swarm wake + mid-session set_host_tools live 
       // Start with swarmRole: "none" (zero swarm tools initially)
       const baseHostOpts = {
         vault: false,
+        sessions: false,
         fleet: false,
         device: false,
         theme: false,

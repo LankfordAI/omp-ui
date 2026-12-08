@@ -1201,6 +1201,65 @@ describe("session bundle", () => {
       fs.rmSync(base, { recursive: true, force: true });
     }
   });
+
+  it("createSessionBundle spawn and resume omit omp-ui_fleet_* when no outbound remotes exist (#1629)", { skip: process.platform === "win32", timeout: 30_000 }, async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-lite-spawn-"));
+    try {
+      const fakeOmp = writeFakeOmpScript(base);
+      const logPath = path.join(base, "fake-omp-cmds.log");
+      const { deps, registry } = fakeDeps(bundle, base);
+      registry.setSetting("fleetAgentDispatch", true);
+      registry.setSetting("fleetAgentHostTools", true);
+      const lite = bundle.createSessionBundle({
+        ...deps,
+        getOmpPath: () => fakeOmp,
+        pullRequestsEnabled: false,
+      });
+      const call = <T = unknown>(key: string, ...args: unknown[]): Promise<T> =>
+        Promise.resolve((lite.handlers[bundle.CH[key] as string] as (...a: unknown[]) => T | Promise<T>)(...args));
+
+      // Resume the seeded session and spawn a fresh one — neither has outbound remotes.
+      await call("spawnSession", { origin: "resume", resumeTabId: "tab-1", cols: 80, rows: 24 });
+      const spawned = (await call("spawnSession", {
+        origin: "new",
+        mode: "rpc-ui",
+        projectCwd: path.join(base, "proj"),
+        cols: 80,
+        rows: 24,
+        advisor: false,
+        worktree: null,
+      })) as { tabId: string };
+      expect(spawned.tabId).toBeTruthy();
+
+      await vi.waitFor(() => {
+        const lines = fs.existsSync(logPath)
+          ? fs.readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean)
+          : [];
+        const count = lines
+          .map((line) => JSON.parse(line) as { type?: string })
+          .filter((c) => c.type === "set_host_tools").length;
+        expect(count).toBe(2);
+      }, { timeout: 10_000 });
+
+      const cmds = fs
+        .readFileSync(logPath, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { type?: string; tools?: Array<{ name?: string }> })
+        .filter((c) => c.type === "set_host_tools");
+      expect(cmds).toHaveLength(2);
+      for (const cmd of cmds) {
+        const names = (cmd.tools ?? []).map((t) => t.name ?? "");
+        expect(names).toContain("omp-ui_session_dispatch");
+        expect(names).toContain("omp-ui_project_list");
+        expect(names.some((n) => n.startsWith("omp-ui_fleet_"))).toBe(false);
+      }
+
+      await lite.dispose();
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
 });
 
 /** Fake deps copied from packages/desktop/src/main/session-manager.test.ts setup(): the same seams lite ships without a real omp or window. */

@@ -3,8 +3,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { FLEET_TOOLS, LOCAL_MACHINE_KEY, PLAN_REVIEW_SENTINEL, PLAN_STATUS_KEY, hostToolsDefinition, parseVaultDetails, type FleetDispatchRequest, type FleetDispatchResult, type FleetMachine, type FleetProjectManageOutcome, type FleetRung, type ObsidianListEntry, type OwnedSessionRecord, type RpcFrame, type RoutineCatalogSnapshot, type RoutineDryRunResult, type RoutineRecord, type RoutinesState, type SessionsResourceDeps, type ThemeList, type ThemeSource, type VaultRegistry, type VaultToolDetails } from "@omp-ui/core";
-import { HostBridge, HOST_ANSWER_WATCHDOG_MS, type FleetBridgeDeps, type HostBridgeDeps, type HostCallControl, type VaultBridgeDeps, type VaultTabContext } from "./host-bridge";
+import { FLEET_TOOLS, LOCAL_MACHINE_KEY, PLAN_REVIEW_SENTINEL, PLAN_STATUS_KEY, PROJECT_TOOLS, SESSION_TOOLS, hostToolsDefinition, parseVaultDetails, type FleetDispatchRequest, type FleetDispatchResult, type FleetMachine, type FleetProjectManageOutcome, type FleetRung, type ObsidianListEntry, type OwnedSessionRecord, type ProjectAddToolArgs, type RpcFrame, type RoutineCatalogSnapshot, type RoutineDryRunResult, type RoutineRecord, type RoutinesState, type SessionsResourceDeps, type ThemeList, type ThemeSource, type VaultRegistry, type VaultToolDetails } from "@omp-ui/core";
+import { HostBridge, HOST_ANSWER_WATCHDOG_MS, type FleetBridgeDeps, type HostBridgeDeps, type HostCallControl, type ProjectBridgeDeps, type SessionDispatchBridgeDeps, type VaultBridgeDeps, type VaultTabContext } from "./host-bridge";
 import type { ConfinedPlanRead } from "./plan-file";
 import { ArtifactService } from "./artifact-service";
 import { withArtifactReferenceContext, withArtifactRefreshContext, type ArtifactJson } from "@omp-ui/core";
@@ -1227,66 +1227,92 @@ describe("HostBridge fleet tools (issue #899)", () => {
     },
   });
   const MACHINES = [machine(LOCAL_MACHINE_KEY, null), machine("remote-b", "studio", "full")];
-  const fleetBridge = (fleet: Partial<FleetBridgeDeps>): { bridge: HostBridge; sent: RpcFrame[]; logs: string[] } => {
+  interface SplitBridgeOverrides {
+    sessionDispatch?: Partial<SessionDispatchBridgeDeps>;
+    projects?: Partial<ProjectBridgeDeps>;
+    fleet?: Partial<FleetBridgeDeps>;
+  }
+
+  const splitBridge = (
+    overrides: SplitBridgeOverrides = {},
+  ): { bridge: HostBridge; sent: RpcFrame[]; logs: string[] } => {
     const sent: RpcFrame[] = [];
     const logs: string[] = [];
     const bridge = new HostBridge({
       ...fixtureDeps(),
       log: (line) => logs.push(line),
-      fleet: {
+      sessionDispatch: {
+        isAllowed: () => true,
         machines: async () => MACHINES,
         dispatch: async () => ({ batchId: null, outcomes: [] }),
         status: async () => "no sessions",
-        exec: async () => ({ status: "refused", reason: "not wired in this fixture" }),
-        projectManage: async () => ({ status: "refused", reason: "not wired in this fixture" }),
-        execDetach: async () => ({ status: "refused", reason: "not wired in this fixture" }),
-        execPoll: async () => ({ status: "refused", reason: "not wired in this fixture" }),
-        update: async () => ({ kind: "refused", reason: "not wired in this fixture" }),
         send: async () => ({ status: "refused", reason: "not wired in this fixture" }),
         finish: async () => ({ status: "refused", reason: "not wired in this fixture" }),
         stop: async () => ({ status: "refused", reason: "not wired in this fixture" }),
         settle: async () => ({ status: "refused", reason: "not wired in this fixture" }),
+        ...overrides.sessionDispatch,
+      },
+      projects: {
+        isAllowed: () => true,
+        list: async () => "Projects on this computer:\n- /work/repo (github.com/acme/repo)",
+        add: async () => ({ status: "refused", reason: "not wired in this fixture" }),
+        ...overrides.projects,
+      },
+      fleet: {
+        isAllowed: () => true,
+        machines: async () => MACHINES,
+        exec: async () => ({ status: "refused", reason: "not wired in this fixture" }),
+        execDetach: async () => ({ status: "refused", reason: "not wired in this fixture" }),
+        execPoll: async () => ({ status: "refused", reason: "not wired in this fixture" }),
+        projectManage: async () => ({ status: "refused", reason: "not wired in this fixture" }),
+        update: async () => ({ kind: "refused", reason: "not wired in this fixture" }),
         grantRaise: async () => ({ ok: false, reason: "not wired in this fixture" }),
-        ...fleet,
+        ...overrides.fleet,
       },
     });
     return { bridge, sent, logs };
   };
 
-  it("answers machines, dispatch, and status through the deps", async () => {
+  const fleetBridge = (fleet: Partial<FleetBridgeDeps>) => splitBridge({ fleet });
+  const sessionBridge = (sessionDispatch: Partial<SessionDispatchBridgeDeps>) => splitBridge({ sessionDispatch });
+  const projectBridge = (projects: Partial<ProjectBridgeDeps>) => splitBridge({ projects });
+
+  it("answers fleet machines, session dispatch, and session status through split deps", async () => {
     const dispatched: Array<{ tabId: string; req: FleetDispatchRequest }> = [];
     const statusSelectors: unknown[] = [];
-    const { bridge, sent, logs } = fleetBridge({
-      dispatch: async (tabId, req) => {
-        dispatched.push({ tabId, req });
-        return {
-          batchId: "batch-1",
-          outcomes: [
-            {
-              dispatchId: "d-1",
-              machineKey: LOCAL_MACHINE_KEY,
-              projectCwd: PROJECT,
-              status: "started",
-              tabId: "new-tab",
-              choice: { model: "openrouter/openai/gpt-5.6-luna", thinkingLevel: "low" },
-            },
-            { dispatchId: "d-2", machineKey: "remote-b", projectCwd: "/remote/remote-b/repo", status: "unknown", message: "remote connection lost" },
-          ],
-        };
-      },
-      status: async (sel, waitMs) => {
-        statusSelectors.push({ sel, waitMs });
-        return "- studio: Fix the flake: working";
+    const { bridge, sent, logs } = splitBridge({
+      sessionDispatch: {
+        dispatch: async (tabId, req) => {
+          dispatched.push({ tabId, req });
+          return {
+            batchId: "batch-1",
+            outcomes: [
+              {
+                dispatchId: "d-1",
+                machineKey: LOCAL_MACHINE_KEY,
+                projectCwd: PROJECT,
+                status: "started",
+                tabId: "new-tab",
+                choice: { model: "openrouter/openai/gpt-5.6-luna", thinkingLevel: "low" },
+              },
+              { dispatchId: "d-2", machineKey: "remote-b", projectCwd: "/remote/remote-b/repo", status: "unknown", message: "remote connection lost" },
+            ],
+          };
+        },
+        status: async (sel, waitMs) => {
+          statusSelectors.push({ sel, waitMs });
+          return "- studio: Fix the flake: working";
+        },
       },
     });
     const send = (frame: RpcFrame): void => void sent.push(frame);
     bridge.route("t1", toolCallFrame("m1", FLEET_TOOLS[0], {}), send);
     await settled();
-    bridge.route("t1", toolCallFrame("d1", FLEET_TOOLS[1], { prompt: "SECRET-PROMPT fix it", project: PROJECT, machines: ["this computer", "Studio"] }), send);
+    bridge.route("t1", toolCallFrame("d1", SESSION_TOOLS[0], { prompt: "SECRET-PROMPT fix it", project: PROJECT, machines: ["this computer", "Studio"] }), send);
     await settled();
-    bridge.route("t1", toolCallFrame("s1", FLEET_TOOLS[2], { batchId: "batch-1" }), send);
+    bridge.route("t1", toolCallFrame("s1", SESSION_TOOLS[1], { batchId: "batch-1" }), send);
     await settled();
-    bridge.route("t1", toolCallFrame("s2", FLEET_TOOLS[2], { dispatchId: "d-1", waitMs: 30_000 }), send);
+    bridge.route("t1", toolCallFrame("s2", SESSION_TOOLS[1], { dispatchId: "d-1", waitMs: 30_000 }), send);
     await settled();
 
     expect(sent.map((frame) => frame.id)).toEqual(["m1", "d1", "s1", "s2"]);
@@ -1315,19 +1341,84 @@ describe("HostBridge fleet tools (issue #899)", () => {
     expect(dispatchText).toContain("batch-1");
     expect(dispatchText).toContain("- this computer: started (tab new-tab; model openrouter/openai/gpt-5.6-luna, thinking low); dispatchId d-1");
     expect(dispatchText).toContain("- studio: unknown (remote connection lost); dispatchId d-2");
-    expect(dispatchText).toContain("omp-ui_fleet_status");
+    expect(dispatchText).toContain("omp-ui_session_status");
     expect(statusSelectors).toEqual([
       { sel: { batchId: "batch-1" }, waitMs: 0 },
       { sel: { dispatchId: "d-1" }, waitMs: 30_000 },
     ]);
     expect(resultText(sent[2]!)).toBe("- studio: Fix the flake: working");
     // One line per dispatch: machine keys and statuses, never the prompt.
-    expect(logs).toEqual([`omp-ui_fleet_dispatch from t1: ${LOCAL_MACHINE_KEY}=started, remote-b=unknown`]);
+    expect(logs).toEqual([`omp-ui_session_dispatch from t1: ${LOCAL_MACHINE_KEY}=started, remote-b=unknown`]);
+  });
+
+  it("enforces call-time authorization across session, project, and fleet namespaces (#1629)", async () => {
+    const dispatch = vi.fn();
+    const add = vi.fn();
+    const exec = vi.fn();
+    const machines = vi.fn(async () => MACHINES);
+    // Session-only tab: session + project allowed, fleet denied.
+    const sessionOnly = splitBridge({
+      sessionDispatch: { isAllowed: (tabId) => tabId === "t-session-only", dispatch, machines },
+      projects: { isAllowed: (tabId) => tabId === "t-session-only", add },
+      fleet: { isAllowed: () => false, exec, machines },
+    });
+    const send1 = (frame: RpcFrame): void => void sessionOnly.sent.push(frame);
+    sessionOnly.bridge.route("t-session-only", toolCallFrame("f1", "omp-ui_fleet_machines", {}), send1);
+    sessionOnly.bridge.route("t-session-only", toolCallFrame("f2", "omp-ui_fleet_exec", { machine: "studio", command: "id" }), send1);
+    sessionOnly.bridge.route("t-denied", toolCallFrame("s1", "omp-ui_session_dispatch", { prompt: "go", project: PROJECT }), send1);
+    sessionOnly.bridge.route("t-denied", toolCallFrame("p1", "omp-ui_project_list", {}), send1);
+    sessionOnly.bridge.route("t-denied", toolCallFrame("p2", "omp-ui_project_add", { verb: "register", path: "/x" }), send1);
+    await settled();
+
+    const byId = new Map(sessionOnly.sent.map((frame) => [frame.id, frame]));
+    expect([...byId.keys()].sort()).toEqual(["f1", "f2", "p1", "p2", "s1"]);
+    for (const frame of sessionOnly.sent) expect(frame).toMatchObject({ type: "host_tool_result", isError: true });
+    expect(resultText(byId.get("f1")!)).toBe("fleet host tools are not available in this session");
+    expect(resultText(byId.get("f2")!)).toBe("fleet host tools are not available in this session");
+    expect(resultText(byId.get("s1")!)).toBe("session dispatch tools are not available in this session");
+    expect(resultText(byId.get("p1")!)).toBe("project tools are not available in this session");
+    expect(resultText(byId.get("p2")!)).toBe("project tools are not available in this session");
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(add).not.toHaveBeenCalled();
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it("answers omp-ui_project_list and omp-ui_project_add through ProjectBridgeDeps (#1629)", async () => {
+    const added: Array<{ tabId: string; args: ProjectAddToolArgs }> = [];
+    const { bridge, sent, logs } = projectBridge({
+      list: async () => "Projects on this computer:\n- /work/repo (github.com/acme/repo)",
+      add: async (tabId, args) => {
+        added.push({ tabId, args });
+        return args.verb === "clone"
+          ? { status: "accepted", path: "/work/cloned", headCommit: "abc123" }
+          : { status: "refused", reason: "the user declined" };
+      },
+    });
+    const send = (frame: RpcFrame): void => void sent.push(frame);
+    bridge.route("t1", toolCallFrame("pl", PROJECT_TOOLS[0], {}), send);
+    await settled();
+    bridge.route("t1", toolCallFrame("pa1", PROJECT_TOOLS[1], { verb: "clone", repositoryUrl: "https://github.com/acme/cloned" }), send);
+    await settled();
+    bridge.route("t1", toolCallFrame("pa2", PROJECT_TOOLS[1], { verb: "register", path: "/work/other" }), send);
+    await settled();
+
+    for (const frame of sent) expect(frame).not.toHaveProperty("isError");
+    expect(resultText(sent[0]!)).toContain("Projects on this computer:");
+    expect(resultText(sent[1]!)).toBe("clone accepted: /work/cloned (HEAD abc123)");
+    expect(resultText(sent[2]!)).toBe("refused — the user declined");
+    expect(added).toEqual([
+      { tabId: "t1", args: { verb: "clone", repositoryUrl: "https://github.com/acme/cloned", path: null } },
+      { tabId: "t1", args: { verb: "register", repositoryUrl: null, path: "/work/other" } },
+    ]);
+    expect(logs).toEqual([
+      "omp-ui_project_add from t1: clone accepted",
+      "omp-ui_project_add from t1: register refused (the user declined)",
+    ]);
   });
 
   it("forwards planMode and the checkout workspace to the dispatch dep (issue #942)", async () => {
     const dispatched: Array<{ tabId: string; req: FleetDispatchRequest }> = [];
-    const { bridge, sent } = fleetBridge({
+    const { bridge, sent } = sessionBridge({
       dispatch: async (tabId, req) => {
         dispatched.push({ tabId, req });
         return {
@@ -1339,7 +1430,7 @@ describe("HostBridge fleet tools (issue #899)", () => {
     const send = (frame: RpcFrame): void => void sent.push(frame);
     bridge.route(
       "t1",
-      toolCallFrame("d1", FLEET_TOOLS[1], {
+      toolCallFrame("d1", SESSION_TOOLS[0], {
         prompt: "plan it",
         project: PROJECT,
         machines: ["this computer"],
@@ -1383,7 +1474,7 @@ describe("HostBridge fleet tools (issue #899)", () => {
         ],
       },
     };
-    const { bridge, sent } = fleetBridge({
+    const { bridge, sent } = sessionBridge({
       machines: async () => [localWithPlain, MACHINES[1]!],
       dispatch: async (tabId, req) => {
         dispatched.push({ tabId, req });
@@ -1394,7 +1485,7 @@ describe("HostBridge fleet tools (issue #899)", () => {
       },
     });
     const send = (frame: RpcFrame): void => void sent.push(frame);
-    bridge.route("t1", toolCallFrame("d-plain", FLEET_TOOLS[1], { prompt: "summarize docs", project: PLAIN }), send);
+    bridge.route("t1", toolCallFrame("d-plain", SESSION_TOOLS[0], { prompt: "summarize docs", project: PLAIN }), send);
     await settled();
 
     expect(sent[0]).not.toHaveProperty("isError");
@@ -1403,20 +1494,20 @@ describe("HostBridge fleet tools (issue #899)", () => {
     expect(resultText(sent[0]!)).toContain("tab plain-tab; project directory (not a git repo)");
   });
 
-  it("answers strict refusals and a missing fleet as error results without dispatching", async () => {
+  it("answers strict refusals and a missing fleet/session dep as error results without dispatching", async () => {
     const dispatch = vi.fn(async (): Promise<FleetDispatchResult> => ({ batchId: null, outcomes: [] }));
-    const { bridge, sent } = fleetBridge({ dispatch });
+    const { bridge, sent } = sessionBridge({ dispatch });
     const send = (frame: RpcFrame): void => void sent.push(frame);
     bridge.route("t1", toolCallFrame("a", FLEET_TOOLS[0], { extra: 1 }), send);
-    bridge.route("t1", toolCallFrame("b", FLEET_TOOLS[1], { prompt: "   ", project: PROJECT }), send);
-    bridge.route("t1", toolCallFrame("c", FLEET_TOOLS[1], { prompt: "go", project: PROJECT, machines: ["studio"], count: 2 }), send);
-    bridge.route("t1", toolCallFrame("d", FLEET_TOOLS[1], { prompt: "go", project: PROJECT, machines: ["nowhere"] }), send);
-    bridge.route("t1", toolCallFrame("e", FLEET_TOOLS[2], { batchId: "x", dispatchId: "y" }), send);
+    bridge.route("t1", toolCallFrame("b", SESSION_TOOLS[0], { prompt: "   ", project: PROJECT }), send);
+    bridge.route("t1", toolCallFrame("c", SESSION_TOOLS[0], { prompt: "go", project: PROJECT, machines: ["studio"], count: 2 }), send);
+    bridge.route("t1", toolCallFrame("d", SESSION_TOOLS[0], { prompt: "go", project: PROJECT, machines: ["nowhere"] }), send);
+    bridge.route("t1", toolCallFrame("e", SESSION_TOOLS[1], { batchId: "x", dispatchId: "y" }), send);
     bridge.route("t1", toolCallFrame("f", "omp-ui_fleet_launch", {}), send);
     const bare = new HostBridge(fixtureDeps());
     bare.route("t1", toolCallFrame("g", FLEET_TOOLS[0], {}), send);
-    bridge.route("t1", toolCallFrame("h", FLEET_TOOLS[1], { prompt: "go", project: PROJECT, machines: ["studio"], planMode: 1 }), send);
-    bridge.route("t1", toolCallFrame("i", FLEET_TOOLS[1], { prompt: "go", project: PROJECT, machines: ["studio"], thinkingLevel: "Turbo" }), send);
+    bridge.route("t1", toolCallFrame("h", SESSION_TOOLS[0], { prompt: "go", project: PROJECT, machines: ["studio"], planMode: 1 }), send);
+    bridge.route("t1", toolCallFrame("i", SESSION_TOOLS[0], { prompt: "go", project: PROJECT, machines: ["studio"], thinkingLevel: "Turbo" }), send);
     await settled();
 
     const byId = new Map(sent.map((frame) => [frame.id, frame]));
@@ -1427,7 +1518,7 @@ describe("HostBridge fleet tools (issue #899)", () => {
     expect(resultText(byId.get("d")!)).toBe('no fleet machine is named "nowhere"');
     expect(resultText(byId.get("e")!)).toBe("give exactly one of batchId or dispatchId");
     expect(resultText(byId.get("f")!)).toContain('unknown host tool "omp-ui_fleet_launch"');
-    expect(resultText(byId.get("g")!)).toBe("fleet tools are not available");
+    expect(resultText(byId.get("g")!)).toBe("fleet host tools are not available in this session");
     expect(resultText(byId.get("h")!)).toBe("planMode must be true or false");
     expect(resultText(byId.get("i")!)).toBe("thinkingLevel must be a thinking level word such as low or high, or auto");
     expect(dispatch).not.toHaveBeenCalled();
@@ -1435,10 +1526,10 @@ describe("HostBridge fleet tools (issue #899)", () => {
 
   it("a slow dispatch that honors its deadline still answers before the watchdog", async () => {
     vi.useFakeTimers();
-    // The SessionManager mapping hands FleetDispatcher a 45 s deadline; a dep
+    // The SessionManager mapping hands SessionScheduler a 45 s deadline; a dep
     // honoring it settles every target (unknown) at that bound.
     const DEADLINE_MS = 45_000;
-    const { bridge, sent } = fleetBridge({
+    const { bridge, sent } = sessionBridge({
       dispatch: () =>
         new Promise<FleetDispatchResult>((resolve) => {
           setTimeout(
@@ -1451,7 +1542,7 @@ describe("HostBridge fleet tools (issue #899)", () => {
           );
         }),
     });
-    bridge.route("t1", toolCallFrame("d1", FLEET_TOOLS[1], { prompt: "go", project: REPO_KEY, machines: ["studio"] }), (frame) => sent.push(frame));
+    bridge.route("t1", toolCallFrame("d1", SESSION_TOOLS[0], { prompt: "go", project: REPO_KEY, machines: ["studio"] }), (frame) => sent.push(frame));
     await vi.advanceTimersByTimeAsync(DEADLINE_MS);
     expect(sent).toHaveLength(1);
     expect(sent[0]).not.toHaveProperty("isError");
@@ -1475,11 +1566,11 @@ describe("HostBridge fleet tools (issue #899)", () => {
       },
     });
     const send = (frame: RpcFrame): void => void sent.push(frame);
-    bridge.route("t1", toolCallFrame("x1", FLEET_TOOLS[3], { machine: "studio", command: "SECRET-CMD uname -a", timeoutMs: 500 }), send);
+    bridge.route("t1", toolCallFrame("x1", "omp-ui_fleet_exec", { machine: "studio", command: "SECRET-CMD uname -a", timeoutMs: 500 }), send);
     await settled();
-    bridge.route("t1", toolCallFrame("x2", FLEET_TOOLS[3], { machine: "studio", command: "sleep 99" }), send);
+    bridge.route("t1", toolCallFrame("x2", "omp-ui_fleet_exec", { machine: "studio", command: "sleep 99" }), send);
     await settled();
-    bridge.route("t1", toolCallFrame("x3", FLEET_TOOLS[3], { machine: "studio", command: "id" }), send);
+    bridge.route("t1", toolCallFrame("x3", "omp-ui_fleet_exec", { machine: "studio", command: "id" }), send);
     await settled();
 
     expect(execs[0]).toEqual({ tabId: "t1", args: expect.objectContaining({ machine: "studio", command: "SECRET-CMD uname -a", timeoutMs: 500 }) });
@@ -1497,9 +1588,9 @@ describe("HostBridge fleet tools (issue #899)", () => {
     const projectManage = vi.fn();
     const { bridge, sent } = fleetBridge({ exec, projectManage });
     const send = (frame: RpcFrame): void => void sent.push(frame);
-    bridge.route("t1", toolCallFrame("a", FLEET_TOOLS[3], { machine: "studio" }), send);
-    bridge.route("t1", toolCallFrame("b", FLEET_TOOLS[3], { machine: "studio", command: "ls", env: { X: "1" } }), send);
-    bridge.route("t1", toolCallFrame("c", FLEET_TOOLS[4], { machine: "studio", verb: "delete" }), send);
+    bridge.route("t1", toolCallFrame("a", "omp-ui_fleet_exec", { machine: "studio" }), send);
+    bridge.route("t1", toolCallFrame("b", "omp-ui_fleet_exec", { machine: "studio", command: "ls", env: { X: "1" } }), send);
+    bridge.route("t1", toolCallFrame("c", "omp-ui_fleet_project", { machine: "studio", verb: "delete" }), send);
     await settled();
     expect(sent).toHaveLength(3);
     for (const frame of sent) expect(frame).toMatchObject({ type: "host_tool_result", isError: true });
@@ -1515,35 +1606,35 @@ describe("HostBridge fleet tools (issue #899)", () => {
     let next = 0;
     const { bridge, sent } = fleetBridge({ projectManage: async () => results[next++]! });
     const send = (frame: RpcFrame): void => void sent.push(frame);
-    bridge.route("t1", toolCallFrame("p1", FLEET_TOOLS[4], { machine: "studio", verb: "clone", repositoryUrl: "https://github.com/acme/app" }), send);
+    bridge.route("t1", toolCallFrame("p1", "omp-ui_fleet_project", { machine: "studio", verb: "clone", repositoryUrl: "https://github.com/acme/app" }), send);
     await settled();
-    bridge.route("t1", toolCallFrame("p2", FLEET_TOOLS[4], { machine: "studio", verb: "register", path: "/srv/repos/app" }), send);
+    bridge.route("t1", toolCallFrame("p2", "omp-ui_fleet_project", { machine: "studio", verb: "register", path: "/srv/repos/app" }), send);
     await settled();
     for (const frame of sent) expect(frame).not.toHaveProperty("isError");
     expect(resultText(sent[0]!)).toBe("clone accepted: /srv/repos/app (HEAD abc123)");
     expect(resultText(sent[1]!)).toBe("refused — no project roots are declared on this machine");
   });
 
-  describe("held project call control (#1228)", () => {
-    /** A projectManage dep that hands its control out and settles when the test says. */
+  describe("held project add call control (#1228, #1629)", () => {
+    /** A project add dep that hands its control out and settles when the test says. */
     const held = () => {
       let control: HostCallControl | undefined;
       let finish: (outcome: FleetProjectManageOutcome) => void = () => {};
-      const projectManage: FleetBridgeDeps["projectManage"] = (_tabId, _args, c) => {
+      const add: ProjectBridgeDeps["add"] = (_tabId, _args, c) => {
         control = c;
         const { promise, resolve } = Promise.withResolvers<FleetProjectManageOutcome>();
         finish = resolve;
         return promise;
       };
-      return { projectManage, control: () => control!, finish: (o: FleetProjectManageOutcome) => finish(o) };
+      return { add, control: () => control!, finish: (o: FleetProjectManageOutcome) => finish(o) };
     };
-    const ARGS = { machine: "this computer", verb: "register", path: "/srv/repos/app" };
+    const ARGS = { verb: "register", path: "/srv/repos/app" };
 
     it("a suspended request gets no watchdog answer, then answers when the dep resolves", async () => {
       vi.useFakeTimers();
       const h = held();
-      const { bridge, sent } = fleetBridge({ projectManage: h.projectManage });
-      bridge.route("t1", toolCallFrame("p1", FLEET_TOOLS[4], ARGS), (frame) => sent.push(frame));
+      const { bridge, sent } = projectBridge({ add: h.add });
+      bridge.route("t1", toolCallFrame("p1", "omp-ui_project_add", ARGS), (frame) => sent.push(frame));
       await vi.advanceTimersByTimeAsync(0);
       h.control().suspendWatchdog();
       await vi.advanceTimersByTimeAsync(HOST_ANSWER_WATCHDOG_MS * 3);
@@ -1557,8 +1648,8 @@ describe("HostBridge fleet tools (issue #899)", () => {
     it("a rearmed request answers the watchdog error after the new delay and aborts the signal", async () => {
       vi.useFakeTimers();
       const h = held();
-      const { bridge, sent } = fleetBridge({ projectManage: h.projectManage });
-      bridge.route("t1", toolCallFrame("p1", FLEET_TOOLS[4], ARGS), (frame) => sent.push(frame));
+      const { bridge, sent } = projectBridge({ add: h.add });
+      bridge.route("t1", toolCallFrame("p1", "omp-ui_project_add", ARGS), (frame) => sent.push(frame));
       await vi.advanceTimersByTimeAsync(0);
       h.control().suspendWatchdog();
       await vi.advanceTimersByTimeAsync(HOST_ANSWER_WATCHDOG_MS * 2);
@@ -1576,9 +1667,9 @@ describe("HostBridge fleet tools (issue #899)", () => {
 
     it("host_tool_cancel aborts the signal, and a later resolution sends nothing", async () => {
       const h = held();
-      const { bridge, sent } = fleetBridge({ projectManage: h.projectManage });
+      const { bridge, sent } = projectBridge({ add: h.add });
       const send = (frame: RpcFrame): void => void sent.push(frame);
-      bridge.route("t1", toolCallFrame("p1", FLEET_TOOLS[4], ARGS), send);
+      bridge.route("t1", toolCallFrame("p1", "omp-ui_project_add", ARGS), send);
       await settled();
       expect(h.control().signal.aborted).toBe(false);
       bridge.route("t1", { type: "host_tool_cancel", id: "cancel", targetId: "p1" }, send);
@@ -1592,8 +1683,8 @@ describe("HostBridge fleet tools (issue #899)", () => {
 
     it("forget aborts a held call's signal", async () => {
       const h = held();
-      const { bridge, sent } = fleetBridge({ projectManage: h.projectManage });
-      bridge.route("t1", toolCallFrame("p1", FLEET_TOOLS[4], ARGS), (frame) => sent.push(frame));
+      const { bridge, sent } = projectBridge({ add: h.add });
+      bridge.route("t1", toolCallFrame("p1", "omp-ui_project_add", ARGS), (frame) => sent.push(frame));
       await settled();
       bridge.forget("t1");
       expect(h.control().signal.aborted).toBe(true);
@@ -1616,9 +1707,9 @@ describe("HostBridge fleet tools (issue #899)", () => {
       },
     });
     const send = (frame: RpcFrame): void => void sent.push(frame);
-    bridge.route("t1", toolCallFrame("x1", FLEET_TOOLS[3], { machine: "studio", command: "SECRET-CMD dnf -y install rg", detach: true }), send);
+    bridge.route("t1", toolCallFrame("x1", "omp-ui_fleet_exec", { machine: "studio", command: "SECRET-CMD dnf -y install rg", detach: true }), send);
     await settled();
-    bridge.route("t1", toolCallFrame("x2", FLEET_TOOLS[3], { machine: "studio", command: "SECRET-CMD again", detach: true }), send);
+    bridge.route("t1", toolCallFrame("x2", "omp-ui_fleet_exec", { machine: "studio", command: "SECRET-CMD again", detach: true }), send);
     await settled();
 
     expect(exec).not.toHaveBeenCalled();
@@ -1656,7 +1747,7 @@ describe("HostBridge fleet tools (issue #899)", () => {
     });
     const send = (frame: RpcFrame): void => void sent.push(frame);
     for (let i = 0; i < outcomes.length; i += 1) {
-      bridge.route("t1", toolCallFrame(`p${i}`, FLEET_TOOLS[5], { machine: "studio", execId: i === 6 ? "e-9" : "e-1", ...(i === 0 ? { waitMs: 0 } : {}) }), send);
+      bridge.route("t1", toolCallFrame(`p${i}`, "omp-ui_fleet_exec_poll", { machine: "studio", execId: i === 6 ? "e-9" : "e-1", ...(i === 0 ? { waitMs: 0 } : {}) }), send);
       await settled();
     }
 
@@ -1687,9 +1778,9 @@ describe("HostBridge fleet tools (issue #899)", () => {
     const execPoll = vi.fn();
     const { bridge, sent } = fleetBridge({ execPoll });
     const send = (frame: RpcFrame): void => void sent.push(frame);
-    bridge.route("t1", toolCallFrame("a", FLEET_TOOLS[5], { machine: "studio", execId: " " }), send);
-    bridge.route("t1", toolCallFrame("b", FLEET_TOOLS[5], { machine: "studio", execId: "e-1", waitMs: 25_001 }), send);
-    bridge.route("t1", toolCallFrame("c", FLEET_TOOLS[5], { machine: "studio", execId: "e-1", cancel: "yes" }), send);
+    bridge.route("t1", toolCallFrame("a", "omp-ui_fleet_exec_poll", { machine: "studio", execId: " " }), send);
+    bridge.route("t1", toolCallFrame("b", "omp-ui_fleet_exec_poll", { machine: "studio", execId: "e-1", waitMs: 25_001 }), send);
+    bridge.route("t1", toolCallFrame("c", "omp-ui_fleet_exec_poll", { machine: "studio", execId: "e-1", cancel: "yes" }), send);
     await settled();
     expect(sent).toHaveLength(3);
     for (const frame of sent) expect(frame).toMatchObject({ type: "host_tool_result", isError: true });
@@ -1784,7 +1875,7 @@ describe("HostBridge fleet tools (issue #899)", () => {
                 : a.kind === "refused"
                   ? { machine: "this computer", target: "omp", action: "check" }
                   : { machine: "studio", target: "omp", action: "update", version: i === 4 ? "18.13.1" : undefined };
-      bridge.route("t1", toolCallFrame(`u${i}`, FLEET_TOOLS[6], args), send);
+      bridge.route("t1", toolCallFrame(`u${i}`, "omp-ui_fleet_update", args), send);
       await settled();
     }
 
@@ -1829,10 +1920,10 @@ describe("HostBridge fleet tools (issue #899)", () => {
     const update = vi.fn();
     const { bridge, sent } = fleetBridge({ update });
     const send = (frame: RpcFrame): void => void sent.push(frame);
-    bridge.route("t1", toolCallFrame("a", FLEET_TOOLS[6], { machine: "studio", target: "omp" }), send);
-    bridge.route("t1", toolCallFrame("b", FLEET_TOOLS[6], { machine: "studio", target: "other", action: "check" }), send);
-    bridge.route("t1", toolCallFrame("c", FLEET_TOOLS[6], { machine: "studio", target: "omp", action: "apply" }), send);
-    bridge.route("t1", toolCallFrame("d", FLEET_TOOLS[6], { machine: "studio", target: "app", action: "check", version: "v1.4" }), send);
+    bridge.route("t1", toolCallFrame("a", "omp-ui_fleet_update", { machine: "studio", target: "omp" }), send);
+    bridge.route("t1", toolCallFrame("b", "omp-ui_fleet_update", { machine: "studio", target: "other", action: "check" }), send);
+    bridge.route("t1", toolCallFrame("c", "omp-ui_fleet_update", { machine: "studio", target: "omp", action: "apply" }), send);
+    bridge.route("t1", toolCallFrame("d", "omp-ui_fleet_update", { machine: "studio", target: "app", action: "check", version: "v1.4" }), send);
     await settled();
     expect(sent).toHaveLength(4);
     for (const frame of sent) expect(frame).toMatchObject({ type: "host_tool_result", isError: true });
@@ -1845,7 +1936,7 @@ describe("HostBridge fleet tools (issue #899)", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
-  it("answers omp-ui_fleet_send for each outcome, logs no message text, and never dispatches (issue #959)", async () => {
+  it("answers omp-ui_session_send for each outcome, logs no message text, and never dispatches (issue #959)", async () => {
     const outcomes = [
       { status: "delivered" },
       { status: "queued", detail: "the session was not running; it is resuming and receives the message first" },
@@ -1855,7 +1946,7 @@ describe("HostBridge fleet tools (issue #899)", () => {
     let next = 0;
     const dispatch = vi.fn(async (): Promise<FleetDispatchResult> => ({ batchId: null, outcomes: [] }));
     const machines = vi.fn(async () => MACHINES);
-    const { bridge, sent, logs } = fleetBridge({
+    const { bridge, sent, logs } = sessionBridge({
       dispatch,
       machines,
       send: async (tabId, args) => {
@@ -1864,11 +1955,11 @@ describe("HostBridge fleet tools (issue #899)", () => {
       },
     });
     const send = (frame: RpcFrame): void => void sent.push(frame);
-    bridge.route("t1", toolCallFrame("x0", FLEET_TOOLS[7], { dispatchId: " d-1 ", message: "SECRET-FOLLOWUP rerun" }), send);
+    bridge.route("t1", toolCallFrame("x0", "omp-ui_session_send", { dispatchId: " d-1 ", message: "SECRET-FOLLOWUP rerun" }), send);
     await settled();
-    bridge.route("t1", toolCallFrame("x1", FLEET_TOOLS[7], { dispatchId: "d-2", message: "SECRET-FOLLOWUP rerun", mode: "steer" }), send);
+    bridge.route("t1", toolCallFrame("x1", "omp-ui_session_send", { dispatchId: "d-2", message: "SECRET-FOLLOWUP rerun", mode: "steer" }), send);
     await settled();
-    bridge.route("t1", toolCallFrame("x2", FLEET_TOOLS[7], { dispatchId: "d-3", message: "SECRET-FOLLOWUP rerun" }), send);
+    bridge.route("t1", toolCallFrame("x2", "omp-ui_session_send", { dispatchId: "d-3", message: "SECRET-FOLLOWUP rerun" }), send);
     await settled();
 
     expect(calls).toEqual([
@@ -1884,15 +1975,15 @@ describe("HostBridge fleet tools (issue #899)", () => {
       "refused — only the session that dispatched this work can send to it",
     ]);
     expect(logs).toEqual([
-      "omp-ui_fleet_send from t1: d-1 delivered",
-      "omp-ui_fleet_send from t1: d-2 queued",
-      "omp-ui_fleet_send from t1: d-3 refused",
+      "omp-ui_session_send from t1: d-1 delivered",
+      "omp-ui_session_send from t1: d-2 queued",
+      "omp-ui_session_send from t1: d-3 refused",
     ]);
     expect(dispatch).not.toHaveBeenCalled();
     expect(machines).not.toHaveBeenCalled();
   });
 
-  it("answers omp-ui_fleet_stop and omp-ui_fleet_settle for each outcome, logging ids only (issue #1400)", async () => {
+  it("answers omp-ui_session_stop and omp-ui_session_settle for each outcome, logging ids only (issue #1400)", async () => {
     const stopOutcomes = [
       { status: "stopped" },
       { status: "idle" },
@@ -1906,7 +1997,7 @@ describe("HostBridge fleet tools (issue #899)", () => {
     let nextStop = 0;
     let nextSettle = 0;
     const calls: Array<{ verb: string; tabId: string; dispatchId: string }> = [];
-    const { bridge, sent, logs } = fleetBridge({
+    const { bridge, sent, logs } = sessionBridge({
       stop: async (tabId, dispatchId) => {
         calls.push({ verb: "stop", tabId, dispatchId });
         return stopOutcomes[nextStop++]!;
@@ -1917,17 +2008,17 @@ describe("HostBridge fleet tools (issue #899)", () => {
       },
     });
     const send = (frame: RpcFrame): void => void sent.push(frame);
-    bridge.route("t1", toolCallFrame("s0", FLEET_TOOLS[8], { dispatchId: " d-1 " }), send);
+    bridge.route("t1", toolCallFrame("s0", "omp-ui_session_stop", { dispatchId: " d-1 " }), send);
     await settled();
-    bridge.route("t1", toolCallFrame("s1", FLEET_TOOLS[8], { dispatchId: "d-2" }), send);
+    bridge.route("t1", toolCallFrame("s1", "omp-ui_session_stop", { dispatchId: "d-2" }), send);
     await settled();
-    bridge.route("t1", toolCallFrame("s2", FLEET_TOOLS[8], { dispatchId: "d-3" }), send);
+    bridge.route("t1", toolCallFrame("s2", "omp-ui_session_stop", { dispatchId: "d-3" }), send);
     await settled();
-    bridge.route("t1", toolCallFrame("s3", FLEET_TOOLS[8], { dispatchId: "d-4" }), send);
+    bridge.route("t1", toolCallFrame("s3", "omp-ui_session_stop", { dispatchId: "d-4" }), send);
     await settled();
-    bridge.route("t1", toolCallFrame("t0", FLEET_TOOLS[10], { dispatchId: "e-1" }), send);
+    bridge.route("t1", toolCallFrame("t0", "omp-ui_session_settle", { dispatchId: "e-1" }), send);
     await settled();
-    bridge.route("t1", toolCallFrame("t1x", FLEET_TOOLS[10], { dispatchId: "e-2" }), send);
+    bridge.route("t1", toolCallFrame("t1x", "omp-ui_session_settle", { dispatchId: "e-2" }), send);
     await settled();
 
     expect(calls).toEqual([
@@ -1948,24 +2039,24 @@ describe("HostBridge fleet tools (issue #899)", () => {
       "refused — the session is still working; stop it first",
     ]);
     expect(logs).toEqual([
-      "omp-ui_fleet_stop from t1: d-1 stopped",
-      "omp-ui_fleet_stop from t1: d-2 idle",
-      "omp-ui_fleet_stop from t1: d-3 pending",
-      "omp-ui_fleet_stop from t1: d-4 refused",
-      "omp-ui_fleet_settle from t1: e-1 settled",
-      "omp-ui_fleet_settle from t1: e-2 refused",
+      "omp-ui_session_stop from t1: d-1 stopped",
+      "omp-ui_session_stop from t1: d-2 idle",
+      "omp-ui_session_stop from t1: d-3 pending",
+      "omp-ui_session_stop from t1: d-4 refused",
+      "omp-ui_session_settle from t1: e-1 settled",
+      "omp-ui_session_settle from t1: e-2 refused",
     ]);
   });
 
   it("refuses malformed stop and settle arguments without calling the deps", async () => {
     const stop = vi.fn();
     const settle = vi.fn();
-    const { bridge, sent } = fleetBridge({ stop, settle });
+    const { bridge, sent } = sessionBridge({ stop, settle });
     const send = (frame: RpcFrame): void => void sent.push(frame);
-    bridge.route("t1", toolCallFrame("a", FLEET_TOOLS[8], { dispatchId: "d-1", landedOn: "x" }), send);
-    bridge.route("t1", toolCallFrame("b", FLEET_TOOLS[8], { dispatchId: "  " }), send);
-    bridge.route("t1", toolCallFrame("c", FLEET_TOOLS[10], {}), send);
-    bridge.route("t1", toolCallFrame("d", FLEET_TOOLS[10], { dispatchId: 7 }), send);
+    bridge.route("t1", toolCallFrame("a", "omp-ui_session_stop", { dispatchId: "d-1", landedOn: "x" }), send);
+    bridge.route("t1", toolCallFrame("b", "omp-ui_session_stop", { dispatchId: "  " }), send);
+    bridge.route("t1", toolCallFrame("c", "omp-ui_session_settle", {}), send);
+    bridge.route("t1", toolCallFrame("d", "omp-ui_session_settle", { dispatchId: 7 }), send);
     await settled();
     expect(sent).toHaveLength(4);
     for (const frame of sent) expect(frame).toMatchObject({ type: "host_tool_result", isError: true });
@@ -2784,7 +2875,7 @@ describe("HostBridge routine authority (ADR-0100, U13, amended)", () => {
   }
 
   it("registers every routine tool when opts.routines and nothing older gains them", () => {
-    const all = hostToolsDefinition({ vault: true, fleet: true, device: true, theme: true, issues: true, artifacts: true, routines: true });
+    const all = hostToolsDefinition({ vault: true, sessions: true, fleet: true, device: true, theme: true, issues: true, artifacts: true, routines: true });
     expect(all.filter((tool) => /routine/i.test(tool.name)).map((tool) => tool.name)).toEqual([
       "omp-ui_routines_create",
       "omp-ui_routines_update",
@@ -2797,7 +2888,7 @@ describe("HostBridge routine authority (ADR-0100, U13, amended)", () => {
     ]);
     // Every pre-amendment option set (and the default) registers no routine tool.
     expect(hostToolsDefinition().some((tool) => /routine/i.test(tool.name))).toBe(false);
-    const legacy = hostToolsDefinition({ vault: true, fleet: true, device: true, theme: true, issues: true, artifacts: true, routines: false } as never);
+    const legacy = hostToolsDefinition({ vault: true, sessions: true, fleet: true, device: true, theme: true, issues: true, artifacts: true, routines: false } as never);
     expect(legacy.some((tool) => /routine/i.test(tool.name))).toBe(false);
   });
 

@@ -19,7 +19,7 @@ import {
 /**
  * Local-only RoutineScheduler dispatcher for Host Lite (issue #1368, ADR-0100).
  *
- * Mirrors `FleetDispatcher.dispatch` for local routine fires (`LOCAL_MACHINE_KEY`)
+ * Mirrors `SessionScheduler.dispatch` for local routine fires (`LOCAL_MACHINE_KEY`)
  * without needing owner-side remote-instance machinery. Races `spawnLocal`
  * against `deadlineMs` and settles any late-resolving orphan spawn so no
  * unlinked routine run can survive a deadline timeout.

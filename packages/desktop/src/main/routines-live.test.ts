@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEVICE_TOOL_NAME,
   FLEET_TOOLS,
+  PROJECT_TOOLS,
+  SESSION_TOOLS,
   HINDSIGHT_AUTO_RETAIN_ENV,
   ISSUE_DRAFT_TOOL_NAME,
   ISSUE_FILE_TOOL_NAME,
@@ -15,8 +17,9 @@ import {
   RpcClient,
   THEME_TOOL_NAME,
   capabilitiesMessage,
-  fleetToolAccess,
-  fleetToolsRegistered,
+  fleetHostToolsRegistered,
+  sessionToolAccess,
+  sessionToolsRegistered,
   approvalReply,
   isOutsideSenderKind,
   parseApprovalPrompt,
@@ -1106,7 +1109,7 @@ describe.skipIf(ompPath === null)("Routines compiled tool policy & guardrails on
 
     // L6(d): Outside-sender host-tool exclusions vs human control session.
     const registerHostTools = async (requestedByKind: "routine" | null) => {
-      const access = fleetToolAccess({
+      const access = sessionToolAccess({
         chat: false,
         agentDispatchEnabled: true,
         requestedByKind,
@@ -1114,7 +1117,13 @@ describe.skipIf(ompPath === null)("Routines compiled tool policy & guardrails on
       const hostCmd = setHostToolsCommand(
         {
           vault: true,
-          fleet: fleetToolsRegistered(access),
+          sessions: sessionToolsRegistered(access),
+          fleet: fleetHostToolsRegistered({
+            chat: false,
+            sessionAccess: access,
+            hasRemoteInstances: true,
+            hostToolsEnabled: true,
+          }),
           device: !isOutsideSenderKind(requestedByKind),
           theme: !isOutsideSenderKind(requestedByKind),
           issues: !isOutsideSenderKind(requestedByKind),
@@ -1140,9 +1149,9 @@ describe.skipIf(ompPath === null)("Routines compiled tool policy & guardrails on
     const routineHostTools = await registerHostTools("routine");
     const humanHostTools = await registerHostTools(null);
 
-    for (const fleetTool of FLEET_TOOLS) {
-      expect(routineHostTools).not.toContain(fleetTool);
-      expect(humanHostTools).toContain(fleetTool);
+    for (const tool of [...SESSION_TOOLS, ...PROJECT_TOOLS, ...FLEET_TOOLS]) {
+      expect(routineHostTools).not.toContain(tool);
+      expect(humanHostTools).toContain(tool);
     }
     expect(routineHostTools).not.toContain(DEVICE_TOOL_NAME);
     expect(routineHostTools).not.toContain(THEME_TOOL_NAME);

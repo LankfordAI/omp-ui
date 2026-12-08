@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { FleetToolProjectArgs, OwnedSessionRecord, ProjectRecord, ProjectRequestPrompt } from "@omp-ui/core";
+import type { OwnedSessionRecord, ProjectAddToolArgs, ProjectRecord, ProjectRequestPrompt } from "@omp-ui/core";
 import { LOCAL_CLONE_INACTIVITY_MS, LOCAL_CLONE_TIMEOUT_MS } from "@omp-ui/core";
 import type { HostCallControl } from "./host-bridge";
 import { LocalProjectRequests, execLocalGit, type LocalGitRunner, type LocalProjectRequestDeps } from "./local-project-request";
@@ -69,8 +69,8 @@ function harness(over: {
   return { requests: new LocalProjectRequests(deps), asked, added, progress, git };
 }
 
-const register = (p: string): FleetToolProjectArgs => ({ machine: "this computer", verb: "register", repositoryUrl: null, path: p });
-const clone = (url: string): FleetToolProjectArgs => ({ machine: "this computer", verb: "clone", repositoryUrl: url, path: null });
+const register = (p: string): ProjectAddToolArgs => ({ verb: "register", repositoryUrl: null, path: p });
+const clone = (url: string): ProjectAddToolArgs => ({ verb: "clone", repositoryUrl: url, path: null });
 
 describe("LocalProjectRequests (#1228)", () => {
   it("returns an already-registered path with no card", async () => {

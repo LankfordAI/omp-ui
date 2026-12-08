@@ -17,7 +17,7 @@ import {
   openUiGuidance,
   openUiGuidanceArmMessage,
   shouldArmOpenUiGuidance,
-  type FleetToolAccess,
+  type SessionToolAccess,
   readAskContext,
   renderSessionSummary,
   stageAskContext,
@@ -50,8 +50,10 @@ import {
   EVENT_FILTER_COMMAND_ID,
   serializeRpcCommand,
   isObject,
-  fleetToolAccess,
-  fleetToolsRegistered,
+  sessionToolAccess,
+  sessionToolsRegistered,
+  fleetHostToolsRegistered,
+  formatProjectList,
   isOutsideSenderKind,
   readInstalledOmpVersion,
   setEventFilterCommand,
@@ -152,6 +154,7 @@ import {
   type FleetToolExecArgs,
   type FleetToolExecPollArgs,
   type FleetToolProjectArgs,
+  type ProjectAddToolArgs,
   type FleetToolUpdateArgs,
   type FleetToolSendArgs,
   type FleetSendRequest,
@@ -306,32 +309,48 @@ function unreachableLiveEntry(entry: never): never {
 }
 
 /**
- * The structural fleet seam SessionManager answers agent fleet tools through
- * (issues #899 + #901, ADR-0061/0062); the desktop FleetDispatcher satisfies it.
+ * The structural session-scheduling seam SessionManager answers `omp-ui_session_*`
+ * tools through (issues #899, #1629; ADR-0061, ADR-0107); `SessionScheduler` satisfies it.
  */
-export interface FleetDispatcherLike {
-  machines(): Promise<FleetMachine[]>;
+export interface SessionSchedulerLike {
   dispatch(
     req: FleetDispatchRequest,
     who: { kind: "user" } | { kind: "agent"; sourceTabId: string },
     opts?: { deadlineMs?: number },
   ): Promise<FleetDispatchResult>;
   statusText(sel: { batchId: string } | { dispatchId: string }, waitMs: number): Promise<string>;
-  exec(tabId: string, args: FleetToolExecArgs): Promise<FleetExecOutcome>;
-  projectManage(tabId: string, args: FleetToolProjectArgs, control: HostCallControl): Promise<FleetProjectManageOutcome>;
-  execDetach(tabId: string, args: FleetToolExecArgs): Promise<FleetDetachedExecStartOutcome>;
-  execPoll(tabId: string, args: FleetToolExecPollArgs): Promise<FleetExecPollOutcome>;
-  /** Fleet maintenance on a member (fleet remote version update); refusals ride the answer. */
-  update(tabId: string, args: FleetToolUpdateArgs): Promise<FleetAgentUpdateAnswer>;
-  /** omp-ui_fleet_send (#959): a message into a session this tab dispatched. */
+  /** omp-ui_session_send (#959): a message into a session this tab dispatched. */
   send(tabId: string, args: FleetToolSendArgs): Promise<FleetSendOutcome>;
-  /** omp-ui_fleet_finish (#978): clean up an already-landed worktree session this tab dispatched. */
+  /** omp-ui_session_finish (#978): clean up an already-landed worktree session this tab dispatched. */
   finish(tabId: string, args: FleetToolFinishArgs): Promise<FleetFinishOutcome>;
-  /** omp-ui_fleet_stop (#1400): abort the running turn of a child this tab dispatched. */
+  /** omp-ui_session_stop (#1400): abort the running turn of a child this tab dispatched. */
   stop(tabId: string, dispatchId: string): Promise<FleetStopOutcome>;
-  /** omp-ui_fleet_settle (#1400): reap a child this tab dispatched. */
+  /** omp-ui_session_settle (#1400): reap a child this tab dispatched. */
   settle(tabId: string, dispatchId: string): Promise<FleetSettleOutcome>;
 }
+
+/**
+ * The structural fleet-host seam SessionManager answers `omp-ui_fleet_*` and
+ * project/machine listing through (issues #901, #905, #1629; ADR-0062, ADR-0107);
+ * `FleetHostManager` satisfies it.
+ */
+export interface FleetHostManagerLike {
+  machines(): Promise<FleetMachine[]>;
+  localMachine(): Promise<FleetMachine>;
+  exec(tabId: string, args: FleetToolExecArgs): Promise<FleetExecOutcome>;
+  execDetach(tabId: string, args: FleetToolExecArgs): Promise<FleetDetachedExecStartOutcome>;
+  execPoll(tabId: string, args: FleetToolExecPollArgs): Promise<FleetExecPollOutcome>;
+  remoteProjectManage(tabId: string, args: FleetToolProjectArgs): Promise<FleetProjectManageOutcome>;
+  /** Fleet maintenance on a member (fleet remote version update); refusals ride the answer. */
+  update(tabId: string, args: FleetToolUpdateArgs): Promise<FleetAgentUpdateAnswer>;
+}
+
+/** Card-gated local register/clone answerer behind `omp-ui_project_add` (#1228, #1629; ADR-0099). */
+export type LocalProjectAddFn = (
+  tabId: string,
+  args: ProjectAddToolArgs,
+  control: HostCallControl,
+) => Promise<FleetProjectManageOutcome>;
 
 /** The agent dispatch deadline: the answer must land inside HOST_ANSWER_WATCHDOG_MS (60 s). */
 const AGENT_FLEET_DEADLINE_MS = 45_000;
@@ -489,11 +508,20 @@ export interface SessionManagerDependencies {
   /** Force-enables the warm pool in tests; production never sets it. */
   forceWarmPool?: boolean;
   /**
-   * The fleet dispatcher behind the agent fleet tools (issue #899); read
-   * lazily because the backend builds it after this manager. Absent = the
-   * fleet tools answer as unavailable.
+   * The session scheduler behind `omp-ui_session_*` tools (issues #899, #1629);
+   * read lazily because the backend builds it after this manager. Absent =
+   * session dispatch tools answer as unavailable.
    */
-  fleet?: () => FleetDispatcherLike;
+  sessionScheduler?: () => SessionSchedulerLike;
+  /**
+   * The fleet host manager behind `omp-ui_fleet_*` and project/machine listing
+   * (issues #901, #1629); read lazily like `sessionScheduler`.
+   */
+  fleetHosts?: () => FleetHostManagerLike;
+  /** Card-gated local register/clone behind `omp-ui_project_add` (#1228, #1629); lazy like `fleetHosts`. */
+  localProjectAdd?: () => LocalProjectAddFn;
+  /** True when at least one non-self remote instance is configured; defaults to `() => false` (Host Lite). */
+  hasRemoteInstances?: () => boolean;
   /** Card-gated grant raise answerer (#1393); lazy like `fleet` — the backend constructs it after this manager. */
   grantRaiseRequests?: () => FleetGrantRaiseRequests | undefined;
   /** Card-gated ephemeral session secrets (ADR-0105); lazy like `grantRaiseRequests`. */
@@ -791,7 +819,18 @@ export class SessionManager {
         if (!this.awaitingHumanAnswer(tabId)) this.stallWatchdog.humanAnswered(tabId);
       },
     });
-    const fleet = deps.fleet;
+    const sessionScheduler = deps.sessionScheduler;
+    const fleetHosts = deps.fleetHosts;
+    const localProjectAdd = deps.localProjectAdd;
+    const hasRemoteInstances = deps.hasRemoteInstances ?? (() => false);
+    const sessionToolsAllowed = (tabId: string): boolean => {
+      const entry = this.live.get(tabId);
+      return entry?.kind === "rpc-ui" && sessionToolsRegistered(entry.sessionToolAccess);
+    };
+    const fleetToolsAllowed = (tabId: string): boolean => {
+      const entry = this.live.get(tabId);
+      return entry?.kind === "rpc-ui" && entry.fleetHostToolsRegistered === true;
+    };
     this.hostBridge = new HostBridge({
       artifacts: deps.artifacts,
       readPlanFile: (root, absPath) => readConfinedPlanFile(root, absPath),
@@ -882,34 +921,67 @@ export class SessionManager {
         },
         log: (message) => deps.mainLog?.(message),
       }),
-      ...(fleet === undefined
+      ...(sessionScheduler === undefined || fleetHosts === undefined
         ? {}
         : {
-            fleet: {
-              machines: () => fleet().machines(),
+            sessionDispatch: {
+              isAllowed: sessionToolsAllowed,
+              machines: () => fleetHosts().machines(),
               dispatch: (tabId, req) => {
                 const preferredModel = req.model === undefined ? this.activeSessionModel(tabId) : null;
                 const enriched = preferredModel === null ? req : { ...req, preferredModel };
-                return fleet().dispatch(enriched, { kind: "agent", sourceTabId: tabId }, { deadlineMs: AGENT_FLEET_DEADLINE_MS });
+                return sessionScheduler().dispatch(
+                  enriched,
+                  { kind: "agent", sourceTabId: tabId },
+                  { deadlineMs: AGENT_FLEET_DEADLINE_MS },
+                );
               },
-              status: (sel, waitMs) => fleet().statusText(sel, waitMs),
-              exec: (tabId, args) => fleet().exec(tabId, args),
-              projectManage: (tabId, args, control) => fleet().projectManage(tabId, args, control),
+              status: (sel, waitMs) => sessionScheduler().statusText(sel, waitMs),
+              send: (tabId, args) => sessionScheduler().send(tabId, args),
+              finish: (tabId, args) => sessionScheduler().finish(tabId, args),
+              stop: (tabId, dispatchId) => sessionScheduler().stop(tabId, dispatchId),
+              settle: (tabId, dispatchId) => sessionScheduler().settle(tabId, dispatchId),
+            },
+          }),
+      ...(fleetHosts === undefined && localProjectAdd === undefined
+        ? {}
+        : {
+            projects: {
+              isAllowed: sessionToolsAllowed,
+              list: async () => {
+                if (fleetHosts === undefined) return "No projects registered on this computer.";
+                const machines = hasRemoteInstances()
+                  ? await fleetHosts().machines()
+                  : [await fleetHosts().localMachine()];
+                return formatProjectList(machines);
+              },
+              add: (tabId, args, control) => {
+                if (localProjectAdd === undefined) {
+                  return Promise.resolve({ status: "refused", reason: "local project add is unavailable in this session" });
+                }
+                return localProjectAdd()(tabId, args, control);
+              },
+            },
+          }),
+      ...(fleetHosts === undefined
+        ? {}
+        : {
+            fleet: {
+              isAllowed: fleetToolsAllowed,
+              machines: () => fleetHosts().machines(),
+              exec: (tabId, args) => fleetHosts().exec(tabId, args),
+              // #905: detached exec start and poll, bounded the same way.
+              execDetach: (tabId, args) => fleetHosts().execDetach(tabId, args),
+              execPoll: (tabId, args) => fleetHosts().execPoll(tabId, args),
+              projectManage: (tabId, args) => fleetHosts().remoteProjectManage(tabId, args),
+              // Fleet remote version update: the manager answers polls for jobs it started; refusals ride the answer.
+              update: (tabId, args) => fleetHosts().update(tabId, args),
               grantRaise: (tabId, args, control) => {
                 const requests = deps.grantRaiseRequests?.();
                 return requests === undefined
                   ? Promise.resolve({ ok: false, reason: "grant raises are unavailable in this session" })
                   : requests.request(tabId, args, control);
               },
-              // #905: detached exec start and poll, bounded the same way.
-              execDetach: (tabId, args) => fleet().execDetach(tabId, args),
-              execPoll: (tabId, args) => fleet().execPoll(tabId, args),
-              // Fleet remote version update: the dispatcher answers polls for jobs it started; refusals ride the answer.
-              update: (tabId, args) => fleet().update(tabId, args),
-              send: (tabId, args) => fleet().send(tabId, args),
-              finish: (tabId, args) => fleet().finish(tabId, args),
-              stop: (tabId, dispatchId) => fleet().stop(tabId, dispatchId),
-              settle: (tabId, dispatchId) => fleet().settle(tabId, dispatchId),
             },
           }),
       ...(deps.secretRequests === undefined
@@ -1421,7 +1493,7 @@ export class SessionManager {
   }
 
   /** Project scope guidance (#1226, #1227, ADR-0098): every native session gets it. */
-  private projectScopeArm(record: OwnedSessionRecord, access: FleetToolAccess): object {
+  private projectScopeArm(record: OwnedSessionRecord, access: SessionToolAccess): object {
     const role: ProjectScopeRole =
       access === "agent-recursion" ? "report-to-parent"
       : access === "granted" ? (record.private ? "report-to-user" : "dispatch")
@@ -2071,17 +2143,24 @@ export class SessionManager {
     // Capture and prepare before any await: later Settings edits belong only
     // to the next process, including when this launch adopts a warm child.
     const council = writeCouncilForSpawn(absLineageDir, councilEnabled, globalCouncil, projectCouncil);
-    // The one fleet-tool capability read for this process: the `set_host_tools`
-    // gate below registers the fleet tools exactly on it, and the live entry
-    // carries it so the foreign-`omp` notice (#1076) advises from what this
-    // session actually has — never a re-derived boolean that can drift.
-    const fleetAccess = fleetToolAccess({
+    // The one session/fleet-tool capability read for this process: the
+    // `set_host_tools` gate below registers session/project and fleet tools
+    // exactly on it, and the live entry carries both so the foreign-`omp`
+    // notice (#1076) and call-time authorization (#1629) read what this
+    // session actually has — never re-derived booleans that can drift.
+    const sessionAccess = sessionToolAccess({
       chat: record.chat,
       agentDispatchEnabled: this.deps.registry.getSetting("fleetAgentDispatch"),
       requestedByKind: record.fleet?.requestedBy.kind ?? null,
       swarmMember: record.swarm != null && record.swarm.role !== "coordinator",
     });
-    const entry = createRpcLiveEntry(record, fleetAccess);
+    const fleetEnabled = fleetHostToolsRegistered({
+      chat: record.chat,
+      sessionAccess,
+      hasRemoteInstances: this.deps.hasRemoteInstances?.() ?? false,
+      hostToolsEnabled: this.deps.registry.getSetting("fleetAgentHostTools"),
+    });
+    const entry = createRpcLiveEntry(record, sessionAccess, fleetEnabled);
     const { paths: extensions, loaded: bridgeLoaded } = writeRpcExtensions(absLineageDir, {
       autoresearchEnabled: this.deps.registry.getSetting("autoresearchEnabled"),
       routineDeniedBuiltins: record.routine?.deniedBuiltins,
@@ -2605,20 +2684,27 @@ export class SessionManager {
       const current = this.deps.registry.sessions.find(session => session.tabId === record.tabId);
       if (current === undefined || this.live.get(record.tabId) !== entry)
         throw new Error("session was replaced or deleted before protocol readiness");
-      entry.fleetToolAccess = fleetToolAccess({
+      entry.sessionToolAccess = sessionToolAccess({
         chat: current.chat,
         agentDispatchEnabled: this.deps.registry.getSetting("fleetAgentDispatch"),
         requestedByKind: current.fleet?.requestedBy.kind ?? null,
         swarmMember: current.swarm != null && current.swarm.role !== "coordinator",
       });
-      // Same access value as the fleet tool registration below (#1226), read
+      entry.fleetHostToolsRegistered = fleetHostToolsRegistered({
+        chat: current.chat,
+        sessionAccess: entry.sessionToolAccess,
+        hasRemoteInstances: this.deps.hasRemoteInstances?.() ?? false,
+        hostToolsEnabled: this.deps.registry.getSetting("fleetAgentHostTools"),
+      });
+      // Same access value as the session tool registration below (#1226), read
       // from the record as it is now, so a worktree relaunch names its checkout.
-      const scopeArm = bridgeLoaded.projectScope ? this.projectScopeArm(current, entry.fleetToolAccess) : null;
+      const scopeArm = bridgeLoaded.projectScope ? this.projectScopeArm(current, entry.sessionToolAccess) : null;
       const openUiArm = bridgeLoaded.openUiGuidance ? this.openUiGuidanceArm(current) : null;
       const commands = [...initialCommands];
       const tools = this.hostToolController.initial(entry, {
         vault: this.deps.vaultsEnabled !== false && this.deps.registry.getSetting("vaultRegistry").vaults.length > 0,
-        fleet: fleetToolsRegistered(entry.fleetToolAccess),
+        sessions: sessionToolsRegistered(entry.sessionToolAccess),
+        fleet: entry.fleetHostToolsRegistered,
         device: this.deps.registry.getSetting("deviceAgentAccess") &&
           !isOutsideSenderKind(current.fleet?.requestedBy.kind),
         // Same outside-sender exclusions as the device tool: a webhook, MCP,
@@ -3032,7 +3118,7 @@ export class SessionManager {
     );
   }
 
-  /** omp-ui_fleet_send on the owner (#959): stages in the child's inbox, then prompts it live or resumes it. */
+  /** omp-ui_session_send on the owner (#959): stages in the child's inbox, then prompts it live or resumes it. */
   async fleetSend(req: FleetSendRequest): Promise<FleetSendOutcome> {
     const refused = (reason: string): FleetSendOutcome => ({ status: "refused", reason });
     const record = this.deps.registry.sessions.find((s) => s.fleet?.dispatchId === req.dispatchId);
@@ -3078,7 +3164,7 @@ export class SessionManager {
   }
 
   /**
-   * omp-ui_fleet_finish on the owner (#978): the Finish worktree settle path
+   * omp-ui_session_finish on the owner (#978): the Finish worktree settle path
    * for a dispatched worktree session whose work already landed. Order: every
    * refusal check while the session is untouched; settle (reap); re-check
    * the git facts, since the process could commit until it died; release the
@@ -4253,31 +4339,31 @@ export class SessionManager {
 
   /**
    * Why this tab may not raise a project request, or null when it may
-   * (#1228): a live native session with the fleet tools granted, not
-   * private, not in Plan mode. Granted already excludes agent-dispatched
-   * and webhook/MCP sessions; a chat is granted.
+   * (#1228, #1629): a live native session with the session/project tools
+   * granted, not private, not in Plan mode. Granted already excludes
+   * agent-dispatched and webhook/MCP sessions; a chat is granted.
    */
   projectRequestEligibility(tabId: string): string | null {
     const entry = this.live.get(tabId);
     const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
     if (entry?.kind !== "rpc-ui" || record === undefined) return "this session is not a live native session";
-    if (entry.fleetToolAccess !== "granted") return "this session cannot add projects";
+    if (entry.sessionToolAccess !== "granted") return "this session cannot add projects";
     if (record.private) return "private sessions do not add projects";
     if (record.agentMode === "plan") return "Plan mode: describe the project in your plan instead";
     return null;
   }
 
   /**
-   * Why this tab may not raise a grant raise, or null when it may (#1393):
-   * the same guards as a project request — a live native session with the
-   * fleet tools granted (which already excludes agent-dispatched, webhook,
-   * and MCP sessions, so no recursion), not private, not in Plan mode.
+   * Why this tab may not raise a grant raise, or null when it may (#1393, #1629):
+   * a live native session with the remote fleet host tools registered (which
+   * requires session access granted, at least one remote instance, and either
+   * Chat or `fleetAgentHostTools`), not private, not in Plan mode.
    */
   grantRaiseEligibility(tabId: string): string | null {
     const entry = this.live.get(tabId);
     const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
     if (entry?.kind !== "rpc-ui" || record === undefined) return "this session is not a live native session";
-    if (entry.fleetToolAccess !== "granted") return "this session cannot raise fleet access";
+    if (!entry.fleetHostToolsRegistered) return "this session cannot raise fleet access";
     if (record.private) return "private sessions do not raise fleet access";
     if (record.agentMode === "plan") return "Plan mode: a grant raise is a state change; propose it in your plan instead";
     return null;

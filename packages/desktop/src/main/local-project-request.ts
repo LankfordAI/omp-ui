@@ -10,7 +10,7 @@ import {
   parseCloneSource,
   withoutProviderKeys,
   type FleetProjectManageOutcome,
-  type FleetToolProjectArgs,
+  type ProjectAddToolArgs,
   type OwnedSessionRecord,
   type ProjectRecord,
   type ProjectRequestPrompt,
@@ -178,7 +178,7 @@ export class LocalProjectRequests {
     this.#now = deps.now ?? (() => new Date());
   }
 
-  async request(tabId: string, args: FleetToolProjectArgs, control: HostCallControl): Promise<FleetProjectManageOutcome> {
+  async request(tabId: string, args: ProjectAddToolArgs, control: HostCallControl): Promise<FleetProjectManageOutcome> {
     const ineligible = this.deps.eligibility(tabId);
     if (ineligible !== null) return refused(ineligible);
     const record = this.deps.record(tabId);
