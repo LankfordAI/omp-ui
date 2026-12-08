@@ -503,9 +503,8 @@ interface FileSnapshot {
  */
 class McpConfigWriteSet {
   private readonly snapshots = new Map<string, FileSnapshot>();
-  private readonly writes = new Map<string, string>();
+  private readonly writes = new Map<string, { text: string; mode?: number }>();
   private readonly configs = new Map<string, McpConfigFile>();
-
   async readConfig(filePath: string): Promise<McpConfigFile> {
     const planned = this.configs.get(filePath);
     if (planned !== undefined) return planned;
@@ -523,20 +522,20 @@ class McpConfigWriteSet {
     return snapshot.config;
   }
 
-  async stageConfig(filePath: string, config: McpConfigFile): Promise<void> {
+  async stageConfig(filePath: string, config: McpConfigFile, mode?: number): Promise<void> {
     if (!this.snapshots.has(filePath)) await this.readConfig(filePath);
     this.configs.set(filePath, config);
-    this.writes.set(
-      filePath,
-      JSON.stringify({ $schema: config.$schema ?? MCP_CONFIG_SCHEMA_URL, ...config }, null, 2),
-    );
+    this.writes.set(filePath, {
+      text: JSON.stringify({ $schema: config.$schema ?? MCP_CONFIG_SCHEMA_URL, ...config }, null, 2),
+      mode,
+    });
   }
 
   commit(): void {
     const committed: string[] = [];
     try {
-      for (const [filePath, text] of this.writes) {
-        atomicWrite.writeTextAtomic(filePath, text);
+      for (const [filePath, { text, mode }] of this.writes) {
+        atomicWrite.writeTextAtomic(filePath, text, mode);
         committed.push(filePath);
       }
     } catch (originalError) {
@@ -942,7 +941,6 @@ export async function upsertMcpServer(
       ? path.join(getOmpAgentDir(env), "mcp.json")
       : path.join(req.scope.projectCwd, ".omp", "mcp.json");
 
-  const existedBefore = fs.existsSync(targetPath);
   const writes = new McpConfigWriteSet();
   const config = await writes.readConfig(targetPath);
   const existingServers = asRecord(config.mcpServers) ?? {};
@@ -963,17 +961,9 @@ export async function upsertMcpServer(
     else delete updated.disabledServers;
   }
 
-  await writes.stageConfig(targetPath, updated);
+  const mode = hasSecrets && process.platform !== "win32" ? 0o600 : undefined;
+  await writes.stageConfig(targetPath, updated, mode);
   writes.commit();
-
-  if (!existedBefore && hasSecrets && process.platform !== "win32") {
-    try {
-      fs.chmodSync(targetPath, 0o600);
-    } catch {
-      // Best-effort permission tightening on non-POSIX filesystems.
-    }
-  }
-
   return resolveMcpServers(req.projectCwd, env);
 }
 

@@ -1017,6 +1017,33 @@ describe("upsertMcpServer & removeMcpServer (#1641)", () => {
     expect(afterRemove.servers.find((s) => s.name === "context7")).toBeUndefined();
   });
 
+  it("tightens permissions of a pre-existing 0644 mcp.json to 0600 when secrets are added", async () => {
+    const { env, agent, project } = fixture();
+    const mcpPath = path.join(agent, "mcp.json");
+    writeJson(mcpPath, { mcpServers: { plain: { command: "plain-bin" } } });
+    if (process.platform !== "win32") {
+      fs.chmodSync(mcpPath, 0o644);
+      expect(fs.statSync(mcpPath).mode & 0o777).toBe(0o644);
+    }
+
+    await upsertMcpServer(
+      {
+        projectCwd: project,
+        scope: { kind: "user" },
+        name: "with-secret",
+        transport: "stdio",
+        command: "npx",
+        args: ["-y", "demo-mcp"],
+        env: { API_TOKEN: "top-secret" },
+      },
+      env,
+    );
+
+    if (process.platform !== "win32") {
+      expect(fs.statSync(mcpPath).mode & 0o777).toBe(0o600);
+    }
+  });
+
   it("validates stdio command and http URL", async () => {
     const { env, project } = fixture();
     await expect(
