@@ -327,35 +327,46 @@ export function CustomizationsView() {
   );
 
   const reloadLiveSessions = useCallback(async () => {
-    if (!reloadPending) return;
+    if (!reloadPending || reloadPending.needsRestart || reloadPending.kind === "skill") return;
     setReloadingSessions(true);
     setReloadNotice(null);
     const cmd = reloadPending.kind === "mcp" ? "/mcp reload" : "/reload-plugins";
     let reloaded = 0;
     let skippedBusy = 0;
+    let skippedTerminal = 0;
 
     for (const tab of tabs) {
       const record = findRecord(state, tab.tabId);
       if (!record || record.live !== "live") continue;
       if (projectCwd !== null && sessionCwd(record) !== projectCwd) continue;
-      if (tab.mode === "rpc-ui") {
-        const rpc = rpcTabs[tab.tabId];
-        if (rpc?.session.isStreaming || rpc?.status === "running") {
-          skippedBusy += 1;
-          continue;
-        }
-        await runSlashCommand(tab.tabId, cmd).catch(() => {});
-        reloaded += 1;
-      } else {
-        backend.ptyWrite(tab.tabId, `${cmd}\r`);
-        reloaded += 1;
+      if (tab.mode !== "rpc-ui") {
+        // Terminal tabs have no idle/busy turn signal, so avoid injecting
+        // slash commands mid-operation into an interactive PTY.
+        skippedTerminal += 1;
+        continue;
       }
+      const rpc = rpcTabs[tab.tabId];
+      if (rpc?.session.isStreaming || rpc?.status === "running") {
+        skippedBusy += 1;
+        continue;
+      }
+      await runSlashCommand(tab.tabId, cmd).catch(() => {});
+      reloaded += 1;
     }
 
     setReloadingSessions(false);
-    if (skippedBusy > 0) {
+    if (skippedBusy > 0 || skippedTerminal > 0) {
+      const parts: string[] = [];
+      if (skippedBusy > 0) {
+        parts.push(`${skippedBusy} busy session${skippedBusy === 1 ? "" : "s"} skipped`);
+      }
+      if (skippedTerminal > 0) {
+        parts.push(
+          `${skippedTerminal} terminal session${skippedTerminal === 1 ? "" : "s"} skipped (run ${cmd} manually)`,
+        );
+      }
       setReloadNotice(
-        `Reloaded ${reloaded} idle session${reloaded === 1 ? "" : "s"}; ${skippedBusy} busy session${skippedBusy === 1 ? "" : "s"} skipped.`,
+        `Reloaded ${reloaded} idle session${reloaded === 1 ? "" : "s"}; ${parts.join("; ")}.`,
       );
     } else {
       dismissReload();
@@ -419,13 +430,13 @@ export function CustomizationsView() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 text-xs text-ink">
               <span className="font-medium">{reloadPending.summary}.</span>{" "}
-              {reloadPending.needsRestart
+              {reloadPending.needsRestart || reloadPending.kind === "skill"
                 ? "Restart live sessions to apply this change."
                 : "Reload idle live sessions in this scope to pick up the change."}
               {reloadNotice && <span className="ml-2 text-ink-dim">{reloadNotice}</span>}
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
-              {!reloadPending.needsRestart && (
+              {!reloadPending.needsRestart && reloadPending.kind !== "skill" && (
                 <Button
                   size="xs"
                   variant="solid"

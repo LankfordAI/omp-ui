@@ -246,7 +246,7 @@ export function CustomizationDrawer({
       });
       onMutated({
         kind: "skill",
-        needsRestart: false,
+        needsRestart: true,
         summary: `Installed skill ${selection.item.name}`,
       });
       onClose();
@@ -276,7 +276,7 @@ export function CustomizationDrawer({
       } else {
         onMutated({
           kind: "skill",
-          needsRestart: false,
+          needsRestart: true,
           summary: `${ACTION_PAST_TENSE[action]} skill ${selection.item.name}`,
         });
       }

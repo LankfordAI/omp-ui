@@ -101,7 +101,7 @@ export function InstalledList({
       });
       onMutated({
         kind: "skill",
-        needsRestart: false,
+        needsRestart: true,
         summary: `Removed skill ${skill.name}`,
       });
     } catch (err) {

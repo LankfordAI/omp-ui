@@ -258,4 +258,20 @@ describe("CustomizationsView", () => {
     const alert = container.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain("omp binary not found");
   });
+
+  it("shows restart guidance without reload button for skill changes", async () => {
+    useStore.setState({
+      customizationsReloadPending: {
+        kind: "skill",
+        needsRestart: true,
+        summary: "Installed skill React Best Practices",
+      },
+    });
+    await act(async () => {
+      root.render(<CustomizationsView />);
+    });
+
+    expect(container.textContent).toContain("Restart live sessions to apply this change.");
+    expect(container.textContent).not.toContain("Reload live sessions");
+  });
 });
