@@ -259,7 +259,7 @@ export class CustomizationsService {
   browseSkillsSh(req: CustomizationsBrowseSkillsShRequest): Promise<SkillsShPage> {
     const key = JSON.stringify([
       req.feed ?? "all-time",
-      req.page ?? 1,
+      req.page ?? 0,
       (req.search ?? "").trim(),
       req.limit ?? null,
     ]);

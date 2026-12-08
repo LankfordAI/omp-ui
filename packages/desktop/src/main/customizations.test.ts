@@ -166,6 +166,24 @@ describe("CustomizationsService caching & deduplication", () => {
     await expect(service.browseSkillsSh({ search: "flaky" })).resolves.toMatchObject({ skills: [] });
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
+
+  it("defaults browseSkillsSh cache key page to 0 and does not collide with page 1", async () => {
+    const fetchMock = vi.fn<CustomizationsHttpFetch>(async () =>
+      jsonFetchResponse({ skills: [] }),
+    );
+    const { service } = makeService({ fetch: fetchMock, now: () => 1_000 });
+
+    await service.browseSkillsSh({ feed: "all-time" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Omitted page shares cache with explicit page: 0.
+    await service.browseSkillsSh({ feed: "all-time", page: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // page: 1 must not collide with page: 0.
+    await service.browseSkillsSh({ feed: "all-time", page: 1 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("CustomizationsService mutation queue & cache invalidation", () => {
