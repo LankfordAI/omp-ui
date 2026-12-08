@@ -21,6 +21,8 @@ const backendMock = {
   reconnectRemoteInstance: vi.fn(async () => {}),
   refreshRemoteInstanceState: vi.fn(async () => {}),
   fleetGrantRequest: vi.fn(async (): Promise<{ ok: true; rung: "manage" }> => ({ ok: true, rung: "manage" })),
+  setFleetAgentDispatch: vi.fn(async () => {}),
+  setFleetAgentHostTools: vi.fn(async () => {}),
 };
 Object.assign(window, { ompBackend: backendMock });
 
@@ -372,5 +374,37 @@ describe("RemoteInstancesPage (issue #416)", () => {
     // The shared modal renders at the app root, not inside this page component;
     // assert the store contract the dialog consumes.
     expect(ceremony?.neededRung).toBe("manage");
+  });
+
+  it("renders and toggles both agent session dispatch and remote fleet host switches (#1629)", async () => {
+    useStore.setState({
+      state: backendState({
+        fleetAgentDispatch: false,
+        fleetAgentHostTools: false,
+      }),
+    });
+    render();
+
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("Let agents dispatch sessions");
+    expect(text).toContain("omp-ui_session_*");
+    expect(text).toContain("omp-ui_project_*");
+    expect(text).toContain("Let agents manage remote fleet hosts");
+    expect(text).toContain("omp-ui_fleet_*");
+
+    const dispatchSwitch = document.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Let agents dispatch sessions"]',
+    );
+    const hostToolsSwitch = document.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Let agents manage remote fleet hosts"]',
+    );
+    expect(dispatchSwitch?.getAttribute("aria-checked")).toBe("false");
+    expect(hostToolsSwitch?.getAttribute("aria-checked")).toBe("false");
+
+    await act(async () => dispatchSwitch!.click());
+    expect(backendMock.setFleetAgentDispatch).toHaveBeenCalledWith(true);
+
+    await act(async () => hostToolsSwitch!.click());
+    expect(backendMock.setFleetAgentHostTools).toHaveBeenCalledWith(true);
   });
 });

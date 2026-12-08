@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { guidedGoalPrompt } from "@omp-ui/core/goal";
-import { GUIDED_ROUTINE_INTERVIEW, guidedRoutinePrompt } from "@omp-ui/core/routine";
+import {
+  GUIDED_ROUTINE_DRAFT_CLOSE,
+  GUIDED_ROUTINE_DRAFT_LABEL,
+  GUIDED_ROUTINE_INTERVIEW,
+  PREVIOUS_GUIDED_ROUTINE_INTERVIEW,
+  guidedRoutinePrompt,
+} from "@omp-ui/core/routine";
 import { experimentInterviewPrompt } from "./experiment-kickoff";
 import { splitInterviewDraft } from "./interview-draft";
 
@@ -81,6 +87,23 @@ describe("splitInterviewDraft", () => {
     expect(tzOnly).not.toBeNull();
     expect(tzOnly!.draft).toBe("summarize issues");
     expect(tzOnly!.preamble).toContain("- Local time zone: UTC");
+  });
+
+  it("splits a pre-upgrade guided-routine kickoff using PREVIOUS_GUIDED_ROUTINE_INTERVIEW", () => {
+    const bareText = `${PREVIOUS_GUIDED_ROUTINE_INTERVIEW}\n\n${GUIDED_ROUTINE_DRAFT_LABEL}check open PRs at 9am${GUIDED_ROUTINE_DRAFT_CLOSE}`;
+    const bare = splitInterviewDraft(bareText);
+    expect(bare).not.toBeNull();
+    expect(bare!.caption).toBe("rough request");
+    expect(bare!.draft).toBe("check open PRs at 9am");
+    expect(bare!.preamble).toBe(PREVIOUS_GUIDED_ROUTINE_INTERVIEW);
+
+    const withDefaultsText = `${PREVIOUS_GUIDED_ROUTINE_INTERVIEW}\n\nSession defaults (override if the user specifies otherwise):\n- Default project: /projects/app\n- Local time zone: America/New_York\n\n${GUIDED_ROUTINE_DRAFT_LABEL}summarize issues${GUIDED_ROUTINE_DRAFT_CLOSE}`;
+    const withDefaults = splitInterviewDraft(withDefaultsText);
+    expect(withDefaults).not.toBeNull();
+    expect(withDefaults!.caption).toBe("rough request");
+    expect(withDefaults!.draft).toBe("summarize issues");
+    expect(withDefaults!.preamble).toContain("- Default project: /projects/app");
+    expect(withDefaults!.preamble).not.toContain("routine-draft");
   });
 
   it("returns null for bare guided-routine kickoffs, prose tags, or spoofed headers", () => {

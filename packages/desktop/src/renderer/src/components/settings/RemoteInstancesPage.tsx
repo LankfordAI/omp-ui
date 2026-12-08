@@ -552,6 +552,8 @@ export function RemoteInstancesPage() {
   const instances = useStore((s) => s.state?.remoteInstances ?? null);
   const fleetAgentDispatch = useStore((s) => s.state?.fleetAgentDispatch === true);
   const setFleetAgentDispatch = useStore((s) => s.setFleetAgentDispatch);
+  const fleetAgentHostTools = useStore((s) => s.state?.fleetAgentHostTools === true);
+  const setFleetAgentHostTools = useStore((s) => s.setFleetAgentHostTools);
   const remoteVsCodeEnabled = useStore((s) => s.state?.remoteVsCodeEnabled === true);
   const setRemoteVsCodeEnabled = useStore((s) => s.setRemoteVsCodeEnabled);
 
@@ -573,13 +575,23 @@ export function RemoteInstancesPage() {
         </div>
       )}
       <Row
-        title="Let agents dispatch fleet work"
-        hint="Adds fleet tools to project sessions started after this is on, including starting sessions in this computer's projects. Chats always have them; agent-dispatched sessions never do. Off, an agent that spawns omp by hand orphans a child session: invisible to omp-ui and spending money untracked."
+        title="Let agents dispatch sessions"
+        hint="Adds omp-ui_session_* and omp-ui_project_* tools to project sessions started after this is on so agents can list or add projects and start or manage child sessions locally or on eligible fleet hosts. Chats always have them; dispatched sessions never do. Off, an agent that spawns omp by hand orphans a child session: invisible to omp-ui and spending money untracked."
       >
         <Switch
           on={fleetAgentDispatch}
           onChange={(next) => void setFleetAgentDispatch(next)}
-          label="Let agents dispatch fleet work"
+          label="Let agents dispatch sessions"
+        />
+      </Row>
+      <Row
+        title="Let agents manage remote fleet hosts"
+        hint="Adds omp-ui_fleet_* tools (host inventory, remote shell exec, remote project provisioning, remote updates, and grant raises) to project sessions when remote instances are joined and session dispatch is enabled. Chats already carry them whenever remote instances are joined; member grant ladders still gate every remote call."
+      >
+        <Switch
+          on={fleetAgentHostTools}
+          onChange={(next) => void setFleetAgentHostTools(next)}
+          label="Let agents manage remote fleet hosts"
         />
       </Row>
       <Row title="Open remote projects in VS Code over SSH" hint="Adds Open in VS Code to a remote project's page and a remote session's title menu. VS Code on this computer connects with its Remote-SSH extension, your ssh config, and your ssh agent; omp-ui holds no keys. On by default.">

@@ -1,7 +1,7 @@
 // Fleet view domain (issue #899, ADR-0061): the Fleet surface's view state
 // and the in-memory requests behind unknown
 // outcomes. Placement, spawning, and the pending list belong to main's
-// FleetDispatcher; this slice only reads machines and forwards requests. The
+// SessionScheduler / FleetHostManager; this slice only reads machines and forwards requests. The
 // machine read is polled by the open view, so its failure lands in the view
 // (an error notice every five seconds would bury the app) while every user
 // action reports through reportError.
@@ -126,6 +126,14 @@ export function createFleetSlice(set: SetState, get: GetState): FleetSlice {
     async setFleetAgentDispatch(on) {
       try {
         await backend.setFleetAgentDispatch(on);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async setFleetAgentHostTools(on) {
+      try {
+        await backend.setFleetAgentHostTools(on);
       } catch (err) {
         get().reportError(err);
       }
