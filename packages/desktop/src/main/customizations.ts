@@ -377,9 +377,13 @@ export class CustomizationsService {
   skillshareAction(
     req: CustomizationsSkillshareActionRequest,
   ): Promise<CustomizationsSkillshareActionResult> {
-    const validCwd = this.#validateProjectCwd(req.projectCwd);
     const scope = req.scope ? this.#validateScope(req.scope) : undefined;
-    const effectiveCwd = scope?.kind === "project" ? scope.projectCwd : validCwd;
+    const effectiveCwd =
+      scope?.kind === "project"
+        ? scope.projectCwd
+        : scope?.kind === "user"
+          ? null
+          : this.#validateProjectCwd(req.projectCwd);
     return this.#enqueueMutation(async () => {
       const result = await runSkillshareAction(
         this.#cliCtx(effectiveCwd),

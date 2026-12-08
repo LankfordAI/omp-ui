@@ -512,8 +512,11 @@ function parseUpgradeDryRunUpdates(dryStdout: string): Map<string, string> {
       const next = str(u.available ?? u.nextVersion ?? u.latest ?? u.version);
       if (!id || !next) continue;
       const scope = u.scope === "project" || u.scope === "user" ? u.scope : null;
-      if (scope) updatesById.set(`${id}\0${scope}`, next);
-      updatesById.set(id, next);
+      if (scope) {
+        updatesById.set(`${id}\0${scope}`, next);
+      } else {
+        updatesById.set(id, next);
+      }
     }
     return updatesById;
   }
@@ -528,7 +531,6 @@ function parseUpgradeDryRunUpdates(dryStdout: string): Map<string, string> {
     const scope = m[2]!;
     const toVersion = m[4]!;
     updatesById.set(`${pluginId}\0${scope}`, toVersion);
-    updatesById.set(pluginId, toVersion);
   }
   return updatesById;
 }

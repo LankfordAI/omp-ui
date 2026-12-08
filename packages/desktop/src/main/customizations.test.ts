@@ -366,6 +366,22 @@ describe("CustomizationsService status, sources & project gate", () => {
       ),
     ).rejects.toThrow("that project is not registered here");
   });
+
+  it("ignores stale top-level projectCwd when skillshareAction is explicitly user-scoped", async () => {
+    const runner = vi.fn<OmpConfigRunner>(async () => "Installed\n");
+    const { service } = makeService({ runner });
+    const res = await service.skillshareAction({
+      action: "install",
+      spec: "@acme/demo",
+      scope: { kind: "user" },
+      projectCwd: unregisteredDir,
+    });
+    expect(res.ok).toBe(true);
+    expect(runner).toHaveBeenCalledWith(
+      ["skill", "install", "@acme/demo", "-g"],
+      expect.objectContaining({ cwd: os.homedir() }),
+    );
+  });
 });
 
 describe("MainBackend remote-scope boundary for customizationsInstallMcp", () => {

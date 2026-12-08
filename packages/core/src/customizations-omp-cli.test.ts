@@ -424,4 +424,31 @@ describe("customizations-omp-cli", () => {
       expect.objectContaining({ cwd: "/tmp/proj" }),
     );
   });
+
+  it("does not leak project-scoped dry-run upgrades onto a user-scoped install of the same plugin", async () => {
+    const runner = vi.fn<OmpConfigRunner>(async (args) => {
+      if (args[1] === "list") {
+        return JSON.stringify({
+          npm: [],
+          marketplace: [
+            {
+              id: "code-review@claude-plugins-official",
+              scope: "user",
+              entries: [{ scope: "user", version: "1.2.5", enabled: true }],
+            },
+            {
+              id: "code-review@claude-plugins-official",
+              scope: "project",
+              entries: [{ scope: "project", version: "1.1.0", enabled: true }],
+            },
+          ],
+        });
+      }
+      return "[dry-run] Would upgrade code-review@claude-plugins-official (project): 1.1.0 -> 1.2.5\n";
+    });
+
+    const installed = await listInstalledPlugins(ctx, runner);
+    expect(installed.find((p) => p.scope === "user")?.updateAvailable).toBeNull();
+    expect(installed.find((p) => p.scope === "project")?.updateAvailable).toBe("1.2.5");
+  });
 });
