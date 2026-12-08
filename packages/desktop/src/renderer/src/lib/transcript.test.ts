@@ -3753,3 +3753,102 @@ describe("attachment citation metadata preservation (issue #1554)", () => {
     ]);
   });
 });
+
+describe("Work Tape bashPrograms reduction (issue #1623)", () => {
+  const traceDetails = (state: "running" | "ok", ns?: number, st?: number) => ({
+    trace: {
+      v: 1,
+      seq: 3,
+      t_ns: 120_000_000,
+      script: "rg foo src | python3 parse.py",
+      units: [
+        {
+          at: 0,
+          line: 1,
+          nodes: [
+            { k: "simple", lo: 0, hi: 10, state: "ok", res: "external", at: 1_000_000, ns: 20_000_000, st: 0 },
+            { k: "word", p: 0, lo: 0, hi: 2, state: "ok" },
+            { k: "simple", lo: 13, hi: 29, state, res: "external", at: 25_000_000, ...(ns !== undefined ? { ns } : {}), ...(st !== undefined ? { st } : {}), ...(state === "running" ? { live: 1 } : {}) },
+            { k: "word", p: 2, lo: 13, hi: 20, state: "ok" },
+          ],
+        },
+      ],
+    },
+  });
+
+  it("reduces details.trace across tool_execution_update with heartbeat dedupe and tool_execution_end", () => {
+    const items = reduceEvent([], {
+      type: "tool_execution_start",
+      toolCallId: "b1",
+      toolName: "bash",
+      args: { command: "rg foo src | python3 parse.py" },
+    });
+    const firstUpdate = reduceEvent(items, {
+      type: "tool_execution_update",
+      toolCallId: "b1",
+      partialResult: { content: [], details: traceDetails("running") },
+    });
+    expect(firstUpdate).not.toBe(items);
+    const runningTool = firstUpdate[0]!;
+    expect(runningTool.kind).toBe("tool");
+    if (runningTool.kind !== "tool") return;
+    expect(runningTool.bashPrograms?.map((p) => [p.name, p.state])).toEqual([
+      ["rg", "ok"],
+      ["python3", "running"],
+    ]);
+
+    // Identical heartbeat frame returns the exact same array reference
+    const dupUpdate = reduceEvent(firstUpdate, {
+      type: "tool_execution_update",
+      toolCallId: "b1",
+      partialResult: { content: [], details: traceDetails("running") },
+    });
+    expect(dupUpdate).toBe(firstUpdate);
+
+    const ended = reduceEvent(firstUpdate, {
+      type: "tool_execution_end",
+      toolCallId: "b1",
+      toolName: "bash",
+      isError: false,
+      result: { content: [{ type: "text", text: "ok" }], details: traceDetails("ok", 80_000_000, 0) },
+    });
+    const doneTool = ended[0]!;
+    expect(doneTool.kind).toBe("tool");
+    if (doneTool.kind !== "tool") return;
+    expect(doneTool.bashPrograms?.map((p) => [p.name, p.state, p.durationMs])).toEqual([
+      ["rg", "ok", 20],
+      ["python3", "ok", 80],
+    ]);
+    expect(itemSearchText(doneTool)).toContain("python3");
+  });
+
+  it("hydrates bashPrograms in historyToItems and ignores details.trace on non-bash tools", () => {
+    const items = historyToItems([
+      {
+        role: "assistant",
+        content: [
+          { type: "toolCall", id: "b1", name: "bash", arguments: { command: "rg foo src | python3 parse.py" } },
+          { type: "toolCall", id: "r1", name: "read", arguments: { path: "a.ts" } },
+        ],
+      },
+      {
+        role: "toolResult",
+        toolCallId: "b1",
+        toolName: "bash",
+        content: [{ type: "text", text: "ok" }],
+        details: traceDetails("ok", 50_000_000, 0),
+      },
+      {
+        role: "toolResult",
+        toolCallId: "r1",
+        toolName: "read",
+        content: [{ type: "text", text: "file" }],
+        details: traceDetails("ok", 50_000_000, 0),
+      },
+    ]);
+    const bashItem = items.find((i) => i.kind === "tool" && i.toolCallId === "b1");
+    const readItem = items.find((i) => i.kind === "tool" && i.toolCallId === "r1");
+    expect(bashItem?.kind === "tool" && bashItem.bashPrograms?.length).toBe(2);
+    expect(readItem?.kind === "tool" && readItem.bashPrograms).toBeUndefined();
+  });
+});

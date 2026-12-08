@@ -6,6 +6,7 @@
  * throwing. A renderer must never crash because omp added or dropped a key.
  */
 import { arrField, boolField, field, isObj, numField, strField } from "./fields";
+import { parseTapeCommands, type BashProgramEntry } from "@omp-ui/core/bash-trace-commands";
 
 export interface ModelInfo {
   id: string;
@@ -218,6 +219,8 @@ export interface SubagentInfo {
   label?: string;
   /** omp 18.4.11+: the agent's own completion estimate, 0–100, while running. */
   completionPercent?: number;
+  /** omp 19.4.9+: Work Tape program entries currently running under this subagent's bash tool. */
+  currentToolCommands?: BashProgramEntry[];
 }
 
 /**
@@ -468,6 +471,7 @@ export function parseSubagents(value: unknown): SubagentInfo[] {
     if (id === undefined) continue;
     const progress = field(raw, "progress");
     const percent = numField(raw, "completionPercent") ?? numField(progress, "completionPercent");
+    const currentToolCommands = parseTapeCommands(field(progress, "currentToolCommands"));
     subagents.push({
       id,
       name: strField(raw, "name"),
@@ -488,6 +492,7 @@ export function parseSubagents(value: unknown): SubagentInfo[] {
         percent !== undefined && Number.isFinite(percent)
           ? Math.min(100, Math.max(0, percent))
           : undefined,
+      ...(currentToolCommands.length > 0 ? { currentToolCommands } : {}),
     });
   }
   return subagents;

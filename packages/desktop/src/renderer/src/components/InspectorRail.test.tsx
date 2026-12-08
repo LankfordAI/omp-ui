@@ -1160,6 +1160,30 @@ describe("desktop InspectorRail", () => {
     expect(document.body.textContent).not.toContain("67%");
   });
 
+  it("shows running subagent currentToolCommands in the row (issue #1623)", () => {
+    useStore.setState({
+      rpc: {
+        [TAB]: runtime({
+          subagents: [
+            {
+              id: "agent-1",
+              name: "worker",
+              status: "running",
+              currentToolCommands: [
+                { name: "rg", command: "rg foo src", startMs: 100, state: "ok" },
+                { name: "python3", command: "python3 check.py", startMs: 200, state: "running" },
+              ],
+            },
+          ],
+        }),
+      },
+    });
+    renderRail();
+    openPane("agents");
+    const cmdEl = document.body.querySelector<HTMLElement>("[data-subagent-commands]");
+    expect(cmdEl?.textContent).toBe("rg · python3");
+  });
+
   it("renders no estimate span for runtimes without completionPercent (issue #716)", () => {
     useStore.setState({
       rpc: {

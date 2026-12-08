@@ -222,6 +222,14 @@ export {
   sameToolCommandDispatches,
   type ToolCommandDispatch,
 } from "./tool-command-dispatch";
+export {
+  formatBashProgramsTitle,
+  parseBashPrograms,
+  parseTapeCommands,
+  sameBashPrograms,
+  type BashProgramEntry,
+  type BashProgramState,
+} from "./bash-trace-commands";
 export { toolIntentLabel } from "./tool-intent-label";
 export {
   CHAT_DIR_RE,

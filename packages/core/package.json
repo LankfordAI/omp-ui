@@ -73,6 +73,7 @@
     "./bash-truncation": "./src/bash-truncation.ts",
     "./bash-tool-truncation": "./src/bash-tool-truncation.ts",
     "./tool-command-dispatch": "./src/tool-command-dispatch.ts",
+    "./bash-trace-commands": "./src/bash-trace-commands.ts",
     "./tool-intent-label": "./src/tool-intent-label.ts",
     "./web-search-failures": "./src/web-search-failures.ts",
     "./session-command": "./src/session-command.ts",

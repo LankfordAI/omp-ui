@@ -1286,3 +1286,59 @@ describe("ToolCard subagent model chips (issue #1513)", () => {
     act(() => root.unmount());
   });
 });
+
+describe("ToolCard Work Tape bashPrograms (issue #1623)", () => {
+  const programs = [
+    { name: "rg", command: "rg foo src", startMs: 0, durationMs: 42, exitCode: 0, state: "ok" as const, runs: 2 },
+    { name: "python3", command: "python3 parse.py", startMs: 50, state: "running" as const },
+    { name: "sed", command: "sed -i s/a/b/ x", startMs: 100, durationMs: 15, exitCode: 2, state: "fail" as const },
+  ];
+
+  it("uses multi-program title fallback when no intent is set and preserves argSummary in title tooltip", () => {
+    const { el, root } = renderCard(
+      tool({
+        name: "bash",
+        args: { command: "rg foo src | python3 parse.py" },
+        bashPrograms: programs,
+      }),
+    );
+    const headlineSpan = el.querySelector<HTMLElement>("button span.truncate");
+    expect(headlineSpan?.textContent).toBe("rg ×2 · python3 · sed");
+    expect(headlineSpan?.getAttribute("title")).toBe("rg foo src | python3 parse.py");
+    act(() => root.unmount());
+  });
+
+  it("keeps explicit intent headline ahead of bashPrograms title", () => {
+    const { el, root } = renderCard(
+      tool({
+        name: "bash",
+        intent: "Scanning source files",
+        args: { command: "rg foo src | python3 parse.py" },
+        bashPrograms: programs,
+      }),
+    );
+    const headlineSpan = el.querySelector<HTMLElement>("button span.truncate");
+    expect(headlineSpan?.textContent).toBe("Scanning source files");
+    act(() => root.unmount());
+  });
+
+  it("renders BashProgramRows with timing, runs chip, exit code, and running state beside ToolCommandRows", () => {
+    const { el, root } = renderCard(
+      tool({
+        name: "bash",
+        args: { command: "rg foo src | python3 parse.py" },
+        toolCommands: [{ tool: "grep", mode: "execute", exitCode: 0 }],
+        bashPrograms: programs,
+      }),
+    );
+    expect(el.querySelectorAll("[data-tool-command]")).toHaveLength(1);
+    const rows = el.querySelectorAll<HTMLElement>("[data-bash-program]");
+    expect(rows).toHaveLength(3);
+    expect(rows[0]!.getAttribute("data-bash-program")).toBe("rg");
+    expect(rows[0]!.textContent).toContain("×2");
+    expect(rows[0]!.textContent).toContain("42ms");
+    expect(rows[1]!.querySelector('[title="Running"]')).not.toBeNull();
+    expect(rows[2]!.textContent).toContain("exit 2");
+    act(() => root.unmount());
+  });
+});

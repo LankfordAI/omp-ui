@@ -17,6 +17,7 @@ import { argSummary, pathFromArgs } from "../lib/tool-groups";
 import { isPlanArtifactPath } from "@omp-ui/core/plan";
 import { supportsSpillRead } from "@omp-ui/core/spill";
 import { toolIntentLabel } from "@omp-ui/core/tool-intent-label";
+import { formatBashProgramsTitle } from "@omp-ui/core/bash-trace-commands";
 import { useStore } from "../store";
 import { RawOutputViewer } from "./RawOutputViewer";
 import { DiffViewer, OpChip } from "./DiffViewer";
@@ -25,7 +26,7 @@ import { openImageViewer } from "./ImageViewer";
 import { linkify, Markdown } from "./Markdown";
 import { useMarkdownFileLink } from "./MarkdownFileLinkContext";
 import { parseFileLinkHref } from "../lib/file-links";
-import { Chip, Chevron, Collapsible, Disclosure, Label, Panel, ProgressSweep, type Tone } from "./ui";
+import { Chip, Chevron, Collapsible, Disclosure, Dot, Label, Panel, ProgressSweep, type Tone } from "./ui";
 
 /** Result blocks longer than this collapse; a done card with one also starts closed. */
 const LONG_OUTPUT_LINES = 12;
@@ -794,6 +795,54 @@ function ToolCommandRows({ item }: { item: ToolItem }) {
   );
 }
 
+/** Work Tape program breakdown for embedded-shell bash calls (issue #1623). */
+function BashProgramRows({ item }: { item: ToolItem }) {
+  if (item.name !== "bash") return null;
+  const programs = item.bashPrograms ?? [];
+  if (programs.length === 0) return null;
+  return (
+    <div className="space-y-1">
+      <Label>Programs</Label>
+      <ul className="space-y-0.5">
+        {programs.map((program, index) => (
+          <li
+            key={`${program.name ?? program.command}:${program.startMs}:${index}`}
+            data-bash-program={program.name ?? ""}
+            className="flex min-w-0 items-center gap-1.5"
+          >
+            <span className="shrink-0">
+              {program.state === "running" ? (
+                <Dot tone="copper" pulse title="Running" />
+              ) : program.state === "fail" ? (
+                <Dot tone="rose" title="Failed" />
+              ) : (
+                <CheckGlyph />
+              )}
+            </span>
+            <span
+              className="min-w-0 flex-1 truncate font-mono text-xs text-ink-mid"
+              title={program.command}
+            >
+              {program.command}
+            </span>
+            {program.runs !== undefined && program.runs > 1 && (
+              <Chip mono>{`×${program.runs}`}</Chip>
+            )}
+            {program.durationMs !== undefined && (
+              <span className="shrink-0 font-mono text-xs tabular-nums text-ink-faint">
+                {formatDuration(program.durationMs)}
+              </span>
+            )}
+            {program.exitCode !== undefined && program.exitCode !== 0 && (
+              <Chip tone="rose">exit {program.exitCode}</Chip>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** Tool-result metadata is distinct from RPC shell-row provenance. Keep the output notice intact. */
 function ToolTruncationFacts({ item }: { item: ToolItem }) {
   const metadata = item.toolTruncation;
@@ -908,8 +957,13 @@ export function ToolCard({
 
   // Upstream's brief-label rule (issue #1274) via the shared headline helper.
   const rawIntent = item.intent ?? strField(item.args, "i");
-  const fullHeadline = rawIntent ?? argSummary(item.args);
-  const headline = toolHeadline(item, fullHeadline);
+  const bashProgramsTitle =
+    item.name === "bash" && rawIntent === undefined
+      ? formatBashProgramsTitle(item.bashPrograms ?? [])
+      : undefined;
+  const rawFallback = argSummary(item.args);
+  const fullHeadline = rawIntent ?? rawFallback;
+  const headline = toolHeadline(item, rawIntent ?? bashProgramsTitle ?? rawFallback);
   const duration = item.wallTimeMs !== undefined ? formatDuration(item.wallTimeMs) : "";
   const draft = useMemo(() => editDraft(item.name, item.args), [item.name, item.args]);
   const taskFiles = useMemo(
@@ -960,6 +1014,7 @@ export function ToolCard({
     item.partialText !== undefined ||
     execDir !== null ||
     (item.name === "bash" && (item.toolCommands?.length ?? 0) > 0) ||
+    (item.name === "bash" && (item.bashPrograms?.length ?? 0) > 0) ||
     nestedBody !== undefined ||
     draft !== null ||
     (item.notes?.length ?? 0) > 0;
@@ -1105,6 +1160,7 @@ export function ToolCard({
           )}
 
           <ToolCommandRows item={item} />
+          <BashProgramRows item={item} />
 
           {/* Session tools this call invoked (issue #1274): the transcript view
               builds the indented child-card section; it lives inside this body,
