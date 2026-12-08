@@ -3,6 +3,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { getOmpAgentDir, readEffectiveTopLevelConfigList } from "./omp-config";
 import * as atomicWrite from "./atomic-write";
+import { isValidMcpServerName } from "./mcp-preferences";
+import type { McpRemoveServerRequest, McpUpsertServerRequest } from "./customizations-types";
 import type {
   McpServerEntry,
   McpServerSource,
@@ -867,4 +869,155 @@ async function stageProjectServerEnabled(
     }
     await stageClearUserAllowlistEntry(writes, userPath, name);
   }
+}
+
+/* ------------------------------------------------------ store upsert/remove */
+
+function validateHttpUrl(raw: string | undefined): string {
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  if (trimmed.length === 0) {
+    throw new Error("MCP http/sse server requires a non-empty url");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid MCP server URL: ${trimmed}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`MCP server URL must use http: or https: (got ${parsed.protocol})`);
+  }
+  return trimmed;
+}
+
+function cleanStringRecord(record: Record<string, string> | undefined): Record<string, string> | undefined {
+  if (!record) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(record)) {
+    if (k.trim().length === 0 || typeof v !== "string") continue;
+    out[k] = v;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * Inserts or updates an MCP server entry in the native writable `mcp.json` for
+ * the requested scope (`<ompAgentDir>/mcp.json` or `<projectCwd>/.omp/mcp.json`).
+ */
+export async function upsertMcpServer(
+  req: McpUpsertServerRequest,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<McpServersResult> {
+  if (!isValidMcpServerName(req.name)) {
+    throw new Error(`Invalid MCP server name: ${req.name}`);
+  }
+
+  const entry: RawServer = { type: req.transport };
+  let hasSecrets = false;
+  if (req.transport === "stdio") {
+    const command = typeof req.command === "string" ? req.command.trim() : "";
+    if (command.length === 0) {
+      throw new Error("MCP stdio server requires a non-empty command");
+    }
+    entry.command = command;
+    if (Array.isArray(req.args) && req.args.length > 0) {
+      entry.args = req.args.map((a) => String(a));
+    }
+    const envMap = cleanStringRecord(req.env);
+    if (envMap) {
+      entry.env = envMap;
+      hasSecrets = true;
+    }
+  } else {
+    entry.url = validateHttpUrl(req.url);
+    const headers = cleanStringRecord(req.headers);
+    if (headers) {
+      entry.headers = headers;
+      hasSecrets = true;
+    }
+  }
+
+  const targetPath =
+    req.scope.kind === "user"
+      ? path.join(getOmpAgentDir(env), "mcp.json")
+      : path.join(req.scope.projectCwd, ".omp", "mcp.json");
+
+  const existedBefore = fs.existsSync(targetPath);
+  const writes = new McpConfigWriteSet();
+  const config = await writes.readConfig(targetPath);
+  const existingServers = asRecord(config.mcpServers) ?? {};
+  if (Object.hasOwn(existingServers, req.name) && req.overwrite !== true) {
+    throw new Error(`MCP server "${req.name}" already exists in ${targetPath}`);
+  }
+
+  const updated: McpConfigFile = {
+    ...config,
+    mcpServers: {
+      ...(config.mcpServers ?? {}),
+      [req.name]: entry,
+    },
+  };
+  if (Array.isArray(config.disabledServers)) {
+    const filtered = readStringList(config, "disabledServers").filter((n) => n !== req.name);
+    if (filtered.length > 0) updated.disabledServers = filtered;
+    else delete updated.disabledServers;
+  }
+
+  await writes.stageConfig(targetPath, updated);
+  writes.commit();
+
+  if (!existedBefore && hasSecrets && process.platform !== "win32") {
+    try {
+      fs.chmodSync(targetPath, 0o600);
+    } catch {
+      // Best-effort permission tightening on non-POSIX filesystems.
+    }
+  }
+
+  return resolveMcpServers(req.projectCwd, env);
+}
+
+/**
+ * Removes an MCP server entry from the native writable `mcp.json` for the
+ * requested scope (never mutates external `.claude`/`.cursor`/`.vscode` files).
+ */
+export async function removeMcpServer(
+  req: McpRemoveServerRequest,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<McpServersResult> {
+  if (!isValidMcpServerName(req.name)) {
+    throw new Error(`Invalid MCP server name: ${req.name}`);
+  }
+
+  const targetPath =
+    req.scope.kind === "user"
+      ? path.join(getOmpAgentDir(env), "mcp.json")
+      : path.join(req.scope.projectCwd, ".omp", "mcp.json");
+
+  if (!fs.existsSync(targetPath)) {
+    return resolveMcpServers(req.projectCwd, env);
+  }
+
+  const writes = new McpConfigWriteSet();
+  const config = await writes.readConfig(targetPath);
+  const existingServers: Record<string, RawServer> = { ...(config.mcpServers ?? {}) };
+  delete existingServers[req.name];
+
+  const updated: McpConfigFile = {
+    ...config,
+    mcpServers: existingServers,
+  };
+  if (req.scope.kind === "user") {
+    const disabled = readStringList(config, "disabledServers").filter((n) => n !== req.name);
+    if (disabled.length > 0) updated.disabledServers = disabled;
+    else delete updated.disabledServers;
+
+    const enabled = readStringList(config, "enabledServers").filter((n) => n !== req.name);
+    if (enabled.length > 0) updated.enabledServers = enabled;
+    else delete updated.enabledServers;
+  }
+
+  await writes.stageConfig(targetPath, updated);
+  writes.commit();
+  return resolveMcpServers(req.projectCwd, env);
 }

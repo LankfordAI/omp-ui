@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as atomicWrite from "./atomic-write";
-import { resolveMcpServers, setMcpServerEnabled } from "./mcp-config";
+import { removeMcpServer, resolveMcpServers, setMcpServerEnabled, upsertMcpServer } from "./mcp-config";
 
 const tmpDirs: string[] = [];
 function tmpDir(): string {
@@ -969,5 +969,67 @@ describe("resolveMcpServers disabledExtensions (#1567)", () => {
     expect(result.servers.find((s) => s.name === "alpha")).toMatchObject({ state: "enabled" });
     expect(result.errors).toHaveLength(1);
     expect(result.errors[0].path).toBe(path.join(agent, "config.yml"));
+  });
+});
+
+describe("upsertMcpServer & removeMcpServer (#1641)", () => {
+  it("writes a new user http server with 0600 mode when headers are present, rejects collisions without overwrite, and removes cleanly", async () => {
+    const { env, agent, project } = fixture();
+    const res = await upsertMcpServer(
+      {
+        projectCwd: project,
+        scope: { kind: "user" },
+        name: "context7",
+        transport: "http",
+        url: "https://mcp.context7.com/mcp",
+        headers: { Authorization: "Bearer secret-token" },
+      },
+      env,
+    );
+    expect(res.servers.find((s) => s.name === "context7")).toMatchObject({
+      state: "enabled",
+      transport: "http",
+    });
+
+    const mcpPath = path.join(agent, "mcp.json");
+    if (process.platform !== "win32") {
+      const mode = fs.statSync(mcpPath).mode & 0o777;
+      expect(mode).toBe(0o600);
+    }
+
+    await expect(
+      upsertMcpServer(
+        {
+          projectCwd: project,
+          scope: { kind: "user" },
+          name: "context7",
+          transport: "http",
+          url: "https://mcp.context7.com/mcp",
+        },
+        env,
+      ),
+    ).rejects.toThrow(/already exists/);
+
+    const afterRemove = await removeMcpServer(
+      { projectCwd: project, scope: { kind: "user" }, name: "context7" },
+      env,
+    );
+    expect(afterRemove.servers.find((s) => s.name === "context7")).toBeUndefined();
+  });
+
+  it("validates stdio command and http URL", async () => {
+    const { env, project } = fixture();
+    await expect(
+      upsertMcpServer(
+        { projectCwd: project, scope: { kind: "project", projectCwd: project }, name: "bad", transport: "stdio", command: "" },
+        env,
+      ),
+    ).rejects.toThrow(/non-empty command/);
+    await expect(
+      upsertMcpServer(
+        { projectCwd: project, scope: { kind: "project", projectCwd: project }, name: "bad", transport: "http", url: "file:///etc/passwd" },
+        env,
+      ),
+    ).rejects.toThrow(/http: or https:/);
   });
 });
