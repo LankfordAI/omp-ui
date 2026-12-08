@@ -294,6 +294,7 @@ import { windowStatePath } from "./window-state";
 import { NO_BREADCRUMBS, type BreadcrumbSink } from "./breadcrumbs";
 import { readExperimentDetail, readProjectExperiments, readRunLog } from "./experiments";
 import { registerSettingsHandlers } from "./settings-handlers";
+import { CustomizationsService, registerCustomizationsHandlers } from "./customizations";
 import { ArtifactService } from "./artifact-service";
 import { registerArtifactHandlers } from "./artifact-handlers";
 import { sanitizeExportName } from "./artifact-export";
@@ -496,6 +497,8 @@ export class MainBackend {
   private readonly storedThemeDeps: StoredThemeDeps;
   /** Theme repositories (#1178): owns the listing cache, so one instance per host. */
   private readonly themeRepositories: ThemeRepositoryService;
+  /** Customizations Store (#1641): catalog caches, serialized mutations, and registered-project gate. */
+  private readonly customizations: CustomizationsService;
   /** The parsed dev/test gate; one value feeds every spawn and the state projection. */
   private readonly spawnGate: SpawnGate;
   /** Precomputed wire projection of `spawnGate`; identical on every broadcast. */
@@ -627,6 +630,14 @@ export class MainBackend {
       registry: this.registry,
       broadcast: () => this.broadcast(),
       themes: this.storedThemeDeps,
+    });
+    this.customizations = new CustomizationsService({
+      registry: this.registry,
+      broadcast: () => this.broadcast(),
+      ompPath: () => this.ompPath,
+      ompVersion: () => (this.ompPath ? readInstalledOmpVersion(this.ompPath) : null),
+      registeredProjectPath: (projectCwd) => this.registeredProjectPath(projectCwd),
+      onCatalogMutated: () => this.routines.clearCatalogCache(),
     });
     // Startup sweep: assets orphaned by a crash between store and registry write.
     void pruneThemeBackdrops(this.storedThemeDeps);
@@ -1763,6 +1774,7 @@ export class MainBackend {
           themes: this.storedThemeDeps,
           themeRepositories: this.themeRepositories,
         }),
+        ...registerCustomizationsHandlers(this.customizations),
         ...(scope === "remote" ? {
           [CH.setTelemetryThemesEnabled]: () => {
             throw new Error("Theme usage sharing can only be changed in the desktop app.");
@@ -1775,6 +1787,15 @@ export class MainBackend {
           // web client never needs it: its project picker runs on the owner.
           [CH.browseDirectories]: () => {
             throw new Error("Directory browsing is only available in the desktop app.");
+          },
+          [CH.customizationsInstallMcp]: (req) => {
+            if (
+              (req.env && Object.keys(req.env).length > 0) ||
+              (req.headers && Object.keys(req.headers).length > 0)
+            ) {
+              throw new Error("Installing an MCP server with credentials is only available in the desktop app.");
+            }
+            return this.customizations.installMcp(req);
           },
         } : {}),
         ...registerArtifactHandlers(this.artifacts),
@@ -4073,6 +4094,7 @@ export class MainBackend {
       darkThemeId: this.registry.getSetting("darkThemeId"),
       storedThemes: this.registry.getSetting("storedThemes"),
       themeRepositories: this.registry.getSetting("themeRepositories"),
+      customizationsSources: this.registry.getSetting("customizationsSources"),
       officialThemes: this.registry.getSetting("officialThemes"),
       backdropMotion: this.registry.getSetting("backdropMotion"),
       themeAgentAccess: this.registry.getSetting("themeAgentAccess"),

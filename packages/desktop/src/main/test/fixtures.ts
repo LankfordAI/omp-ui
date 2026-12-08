@@ -64,6 +64,7 @@ interface RegistrySettings {
   darkThemeId: string;
   storedThemes: unknown[];
   themeRepositories: string[];
+  customizationsSources: { githubMcp: boolean; skillsSh: boolean; skillshare: boolean };
   officialThemes: boolean;
   backdropMotion: boolean;
   themeAgentAccess: boolean;
@@ -219,6 +220,7 @@ export function seedRegistry(file: string, patch: RegistrySeedPatch = {}): void 
     darkThemeId: "graphite",
     storedThemes: [],
     themeRepositories: [],
+    customizationsSources: { githubMcp: true, skillsSh: true, skillshare: true },
     officialThemes: true,
     backdropMotion: true,
     themeAgentAccess: false,
