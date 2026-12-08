@@ -41,6 +41,7 @@ import {
   SESSION_MAX_COST_KEY,
   SESSION_WARN_COST_KEY,
   RESTRICTED_FOLDERS_KEY,
+  TASK_AGENT_MCP_KEY,
   TASK_MAX_EFFORT_BY_MODEL_KEY,
   UNPAUSED_PROVIDERS_KEY,
 } from "./omp-settings-keys";
@@ -2233,6 +2234,84 @@ describe("readWebSearchProviders", () => {
       fakeRunner({ global: {}, pristine: {} }, null),
     );
     expect(older.entries.find((e) => e.key === "usage.refreshInterval")).toBeUndefined();
+  });
+
+  it("reads and writes the omp 19.4.9 keys (#1622: task.pendingJobs, relocateForeignReasoning, task.agentMcp) and skips them on older binaries", async () => {
+    const human = "task.pendingJobs = handoff (handoff|block)";
+    const snapshot = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner(
+        {
+          global: {
+            "task.pendingJobs": entry("block", "enum", "Subagent Pending Jobs"),
+            relocateForeignReasoning: entry(true, "boolean", "Carry Foreign Reasoning to Claude"),
+            [TASK_AGENT_MCP_KEY]: entry({ scout: ["fs"] }, "record", "Agent MCP Servers"),
+          },
+          pristine: {
+            "task.pendingJobs": entry("handoff", "enum", "Subagent Pending Jobs"),
+            relocateForeignReasoning: entry(false, "boolean", "Carry Foreign Reasoning to Claude"),
+            [TASK_AGENT_MCP_KEY]: entry({}, "record", "Agent MCP Servers"),
+          },
+          human,
+        },
+        null,
+      ),
+    );
+    expect(snapshot.error).toBeNull();
+    expect(snapshot.entries.find((e) => e.key === "task.pendingJobs")).toMatchObject({
+      type: "enum",
+      value: "block",
+      options: ["handoff", "block"],
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "relocateForeignReasoning")).toMatchObject({
+      type: "boolean",
+      value: true,
+      layer: "global",
+    });
+    // REPLACE-not-merge record: globalValue is what the section spreads writes onto.
+    expect(snapshot.entries.find((e) => e.key === TASK_AGENT_MCP_KEY)).toMatchObject({
+      type: "record",
+      value: { scout: ["fs"] },
+      globalValue: { scout: ["fs"] },
+      layer: "global",
+    });
+
+    const writes: (readonly string[])[] = [];
+    const writeRunner: OmpConfigRunner = async (args) => {
+      writes.push(args);
+      return "";
+    };
+    await writeOmpSetting({ ompPath: OMP, key: "task.pendingJobs", value: "handoff" }, writeRunner);
+    await writeOmpSetting(
+      { ompPath: OMP, key: "relocateForeignReasoning", value: false },
+      writeRunner,
+    );
+    // The whole record rides every write; a per-agent edit is never a partial patch.
+    await writeOmpSetting(
+      { ompPath: OMP, key: TASK_AGENT_MCP_KEY, value: { scout: [], reviewer: "none" } },
+      writeRunner,
+    );
+    expect(writes).toEqual([
+      ["config", "set", "task.pendingJobs", "handoff", "--json"],
+      ["config", "set", "relocateForeignReasoning", "false", "--json"],
+      [
+        "config",
+        "set",
+        TASK_AGENT_MCP_KEY,
+        JSON.stringify({ scout: [], reviewer: "none" }),
+        "--json",
+      ],
+    ]);
+
+    // A binary below 19.4.9 publishes none of these keys: no rows, nothing to write.
+    const older = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner({ global: {}, pristine: {} }, null),
+    );
+    for (const key of ["task.pendingJobs", "relocateForeignReasoning", TASK_AGENT_MCP_KEY]) {
+      expect(older.entries.find((e) => e.key === key)).toBeUndefined();
+    }
   });
 
   it("parity with the live omp binary — skipped when there is none", async () => {
