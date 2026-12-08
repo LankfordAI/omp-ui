@@ -121,7 +121,7 @@ export function AgentMcpSection({
         ))}
       </div>
       {agents.length === 0 && (
-        <p className="mt-1.5 text-sm text-ink-faint">No agents discovered yet — focus a running session or refresh the roster from Subagent models.</p>
+        <p className="mt-1.5 text-sm text-ink-faint">No agents discovered yet — focus a live session or refresh the roster from Subagent models.</p>
       )}
     </section>
   );
