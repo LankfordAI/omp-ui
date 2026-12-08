@@ -13,6 +13,7 @@ import {
   CONTEXT_FILES_EXTRA_KEY,
   EVAL_ENV_PASSTHROUGH_NAMES_KEY,
   EVAL_ENV_PASSTHROUGH_PREFIXES_KEY,
+  INPUT_CONTINUE_SHORTCUTS_KEY,
   LIVE_SLEEP_PREVENTION_SETTING_KEY,
   LIVE_VOICE_SETTING_KEY,
   MCP_ACP_SERVERS_KEY,
@@ -50,6 +51,7 @@ import { AgentPrewalkAutoSection } from "./AgentPrewalkAutoSection";
 import { AuthEncryptSection } from "./AuthEncryptSection";
 import { ToolInterceptorSection } from "./ToolInterceptorSection";
 import { StringListSettingSection } from "./StringListSettingSection";
+import { ContinueShortcutsSection } from "./ContinueShortcutsSection";
 import { EffortCeilingsSection } from "./EffortCeilingsSection";
 
 // Localized hints that replace omp's own description for rows whose copy the
@@ -353,6 +355,15 @@ export function OmpPage({
 
       <EffortCeilingsSection
         entry={byKey.get(TASK_MAX_EFFORT_BY_MODEL_KEY)}
+        pendingKey={pendingKey}
+        commit={commit}
+      />
+
+      {/* omp 19.4.8's continue-shortcut roster (issue #1616): array-valued, so
+          the generic row would show it as a read-only JSON span — two switches
+          stand in for `.` and `c`, omp's only valid members. */}
+      <ContinueShortcutsSection
+        entry={byKey.get(INPUT_CONTINUE_SHORTCUTS_KEY)}
         pendingKey={pendingKey}
         commit={commit}
       />

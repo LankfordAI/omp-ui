@@ -35,6 +35,7 @@ import {
   CONTEXT_FILES_EXTRA_KEY,
   EVAL_ENV_PASSTHROUGH_NAMES_KEY,
   EVAL_ENV_PASSTHROUGH_PREFIXES_KEY,
+  INPUT_CONTINUE_SHORTCUTS_KEY,
   MCP_ACP_SERVERS_KEY,
   MCP_ALLOWED_SERVERS_KEY,
   SESSION_MAX_COST_KEY,
@@ -2140,6 +2141,54 @@ describe("readWebSearchProviders", () => {
     ]) {
       expect(older.entries.find((e) => e.key === key)).toBeUndefined();
     }
+  });
+
+  it("reads and writes the omp 19.4.8 input.continueShortcuts roster (#1616) whole-array, and hides it on older binaries", async () => {
+    const snapshot = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner(
+        {
+          global: {
+            [INPUT_CONTINUE_SHORTCUTS_KEY]: entry([".", "c"], "array", "Continue Shortcuts"),
+          },
+          pristine: {
+            [INPUT_CONTINUE_SHORTCUTS_KEY]: entry([".", "c"], "array", "Continue Shortcuts"),
+          },
+        },
+        null,
+      ),
+    );
+    expect(snapshot.error).toBeNull();
+    expect(snapshot.entries.find((e) => e.key === INPUT_CONTINUE_SHORTCUTS_KEY)).toMatchObject({
+      type: "array",
+      value: [".", "c"],
+      layer: "default",
+    });
+
+    const writes: (readonly string[])[] = [];
+    const writeRunner: OmpConfigRunner = async (args) => {
+      writes.push(args);
+      return "";
+    };
+    await writeOmpSetting(
+      { ompPath: OMP, key: INPUT_CONTINUE_SHORTCUTS_KEY, value: ["."] },
+      writeRunner,
+    );
+    await writeOmpSetting(
+      { ompPath: OMP, key: INPUT_CONTINUE_SHORTCUTS_KEY, value: [] },
+      writeRunner,
+    );
+    expect(writes).toEqual([
+      ["config", "set", INPUT_CONTINUE_SHORTCUTS_KEY, JSON.stringify(["."]), "--json"],
+      ["config", "set", INPUT_CONTINUE_SHORTCUTS_KEY, "[]", "--json"],
+    ]);
+
+    // A binary below 19.4.8 publishes no such key: no row, nothing to write.
+    const older = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner({ global: {}, pristine: {} }, null),
+    );
+    expect(older.entries.find((e) => e.key === INPUT_CONTINUE_SHORTCUTS_KEY)).toBeUndefined();
   });
 
   it("reads and writes the omp 19.4.5 usage.refreshInterval enum (#1608) and skips it on older binaries", async () => {
