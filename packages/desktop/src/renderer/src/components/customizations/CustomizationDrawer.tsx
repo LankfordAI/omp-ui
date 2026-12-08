@@ -22,6 +22,17 @@ function sortTransports(
     return aRemote - bRemote;
   });
 }
+const ACTION_PAST_TENSE: Record<
+  "install" | "uninstall" | "enable" | "disable" | "upgrade" | "update",
+  string
+> = {
+  install: "Installed",
+  uninstall: "Uninstalled",
+  enable: "Enabled",
+  disable: "Disabled",
+  upgrade: "Upgraded",
+  update: "Updated",
+};
 
 export function CustomizationDrawer({
   selection,
@@ -211,7 +222,7 @@ export function CustomizationDrawer({
         onMutated({
           kind: "plugin",
           needsRestart: res.needsRestart === true,
-          summary: `${action}d plugin ${selection.item.displayName}`,
+          summary: `${ACTION_PAST_TENSE[action]} plugin ${selection.item.displayName}`,
         });
       }
     } catch (err) {
@@ -266,7 +277,7 @@ export function CustomizationDrawer({
         onMutated({
           kind: "skill",
           needsRestart: false,
-          summary: `${action}d skill ${selection.item.name}`,
+          summary: `${ACTION_PAST_TENSE[action]} skill ${selection.item.name}`,
         });
       }
     } catch (err) {

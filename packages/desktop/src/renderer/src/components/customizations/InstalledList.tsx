@@ -9,6 +9,15 @@ import type {
 import { backend, displayMessage } from "../../backend";
 import { Button, Chip, Empty, Panel } from "../ui";
 
+const PLUGIN_ACTION_PAST_TENSE: Record<
+  "enable" | "disable" | "upgrade" | "uninstall",
+  string
+> = {
+  enable: "Enabled",
+  disable: "Disabled",
+  upgrade: "Upgraded",
+  uninstall: "Uninstalled",
+};
 export function InstalledList({
   status,
   scope,
@@ -55,7 +64,7 @@ export function InstalledList({
         onMutated({
           kind: "plugin",
           needsRestart: res.needsRestart === true,
-          summary: `${action}d plugin ${plugin.name}`,
+          summary: `${PLUGIN_ACTION_PAST_TENSE[action]} plugin ${plugin.name}`,
         });
       }
     } catch (err) {

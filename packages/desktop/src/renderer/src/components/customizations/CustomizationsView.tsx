@@ -63,7 +63,7 @@ export function CustomizationsView() {
 
   const [skillsFeed, setSkillsFeed] = useState<SkillsShFeed>("all-time");
   const [skills, setSkills] = useState<SkillsShItem[]>([]);
-  const [skillsPage, setSkillsPage] = useState(1);
+  const [skillsPage, setSkillsPage] = useState(0);
   const [skillsHasMore, setSkillsHasMore] = useState(false);
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [skillsLoadingMore, setSkillsLoadingMore] = useState(false);
@@ -182,9 +182,9 @@ export function CustomizationsView() {
     let cancelled = false;
     setSkillsLoading(true);
     setSkillsError(null);
-    setSkillsPage(1);
+    setSkillsPage(0);
     void backend
-      .customizationsBrowseSkillsSh({ feed: skillsFeed, page: 1, limit: 30, refresh: skillsNonce > 0 })
+      .customizationsBrowseSkillsSh({ feed: skillsFeed, page: 0, limit: 30, refresh: skillsNonce > 0 })
       .then((res) => {
         if (cancelled) return;
         setSkills(res.skills);
@@ -435,9 +435,9 @@ export function CustomizationsView() {
       )}
 
       <main className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-        {route.kind === "installed" ? (
+        {debouncedSearch.length === 0 && route.kind === "installed" ? (
           <InstalledList status={status} scope={scope} onMutated={handleMutated} />
-        ) : route.kind === "section" ? (
+        ) : debouncedSearch.length === 0 && route.kind === "section" ? (
           <CategoryDrillDown
             section={route.section}
             projectCwd={projectCwd}
