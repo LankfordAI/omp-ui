@@ -692,13 +692,6 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
     keys: ["mcp.shared", "mcp.idleStopMinutes"],
   },
   {
-    // omp 18.20+ (issue #1206): the system prompt's rule that makes `edit`
-    // mandatory for file edits and forbids sed/perl/python edits. On by
-    // default; off omits the edit guidance entirely. A plain boolean row.
-    title: "Prompt",
-    keys: ["encourageEdits"],
-  },
-  {
     // Python for the eval tool (#671). An omp that publishes neither key
     // renders no section — readOmpSettings' per-key rule already covers it.
     // omp 19.2 (issue #1335) adds eval.tools.enabled: eval cells define tools

@@ -343,7 +343,7 @@ export function SessionsDomain({ ctx }: { ctx: DomainViewContext }) {
                 />
               </div>
               <OmpSettingGroupBlocks
-                titles={["Sharpshooter", "Advisor", "Prompt"]}
+                titles={["Sharpshooter", "Advisor"]}
                 byKey={byKey}
                 pendingKey={ctx.pendingKey}
                 commit={ctx.commit}

@@ -95,7 +95,6 @@ export function domainForOmpGroupTitle(title: string): {
     case "Context":
     case "Sharpshooter":
     case "Advisor":
-    case "Prompt":
       return { domain: "sessions", subTab: "context" };
     case "Display":
       return { domain: "appearance", subTab: "display" };
