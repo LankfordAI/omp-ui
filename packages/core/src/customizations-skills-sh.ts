@@ -547,7 +547,7 @@ function scanSkillsDir(rootDir: string, scope: "user" | "project"): InstalledLoc
     const dirPath = path.join(rootDir, entry.name);
     const skillMdPath = path.join(dirPath, "SKILL.md");
     if (!fs.existsSync(skillMdPath)) continue;
-    let text = "";
+    let text: string;
     try {
       text = fs.readFileSync(skillMdPath, "utf8");
     } catch {

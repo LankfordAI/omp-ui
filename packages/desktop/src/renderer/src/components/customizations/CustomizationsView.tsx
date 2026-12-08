@@ -12,7 +12,7 @@ import {
 } from "@omp-ui/core/customizations-types";
 import { backend, displayMessage } from "../../backend";
 import { findRecord, sessionCwd, useStore } from "../../store";
-import { Button, ChoiceCapsule, Panel } from "../ui";
+import { Button, ChoiceCapsule } from "../ui";
 import { CategoryDrillDown } from "./CategoryDrillDown";
 import { CustomizationDrawer } from "./CustomizationDrawer";
 import { DiscoverShelves, type SelectedCustomization } from "./DiscoverShelves";
