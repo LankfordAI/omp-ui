@@ -821,3 +821,42 @@ export function parseFormHtml(html: unknown, opts?: ParseFormHtmlOptions): Parse
   if (!root) return { intro: "", sections: [], fields: [], cards: [] };
   return new FormHtmlBuilder(root, opts?.enableBooldeck ?? true).build();
 }
+
+/**
+ * Strips incomplete trailing markup from a streaming `<form>` HTML fragment so
+ * DOMParser renders completed elements progressively without half-open tags,
+ * partial entities, or unclosed `<svg>` blocks flickering in.
+ */
+export function trimIncompleteHtmlTail(html: string): string {
+  let trimmed = html;
+  // Drop any incomplete <svg ... block that lacks a closing </svg>, while
+  // keeping earlier completed <svg>...</svg> blocks intact.
+  let lastSvgOpen = -1;
+  const svgOpenRe = /<svg(?=[\s>/]|$)/gi;
+  for (let match = svgOpenRe.exec(trimmed); match !== null; match = svgOpenRe.exec(trimmed)) {
+    lastSvgOpen = match.index;
+  }
+  if (lastSvgOpen !== -1 && !/<\/svg\s*>/i.test(trimmed.slice(lastSvgOpen))) {
+    trimmed = trimmed.slice(0, lastSvgOpen);
+  }
+  // Drop any unclosed trailing tag (<div class="foo).
+  const lastLt = trimmed.lastIndexOf("<");
+  const lastGt = trimmed.lastIndexOf(">");
+  if (lastLt > lastGt) {
+    trimmed = trimmed.slice(0, lastLt);
+  }
+  // Drop any trailing incomplete HTML entity (&, &amp, &#12, &#x1f).
+  trimmed = trimmed.replace(/&#?\w*$/, "");
+  return trimmed;
+}
+
+/**
+ * Parses a streaming `<form>` HTML fragment by trimming incomplete trailing
+ * markup before running `parseFormHtml`.
+ */
+export function parseStreamingFormHtml(html: unknown, opts?: ParseFormHtmlOptions): ParsedFormHtml {
+  if (typeof html !== "string" || html === "") {
+    return { intro: "", sections: [], fields: [], cards: [] };
+  }
+  return parseFormHtml(trimIncompleteHtmlTail(html), opts);
+}

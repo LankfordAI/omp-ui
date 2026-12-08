@@ -1584,7 +1584,7 @@ function appendLiveSwarmWake(items: RenderItem[], message: Record<string, unknow
  * `toolcall_end` — accumulated here into `argsText` and parsed best-effort.
  * `toolcall_end` is authoritative in both modes.
  */
-function parsePartialArgs(raw: string): unknown {
+export function parsePartialArgs(raw: string): unknown {
   if (raw.trim() === "") return undefined;
   try {
     return JSON.parse(raw);
@@ -1607,7 +1607,20 @@ function parsePartialArgs(raw: string): unknown {
     else if (ch === "[") closers.push("]");
     else if (ch === "}" || ch === "]") closers.pop();
   }
-  const repaired = `${raw.replace(/,\s*$/, "")}${inString ? '"' : ""}${closers.reverse().join("")}`;
+  let body = raw;
+  if (inString) {
+    if (escaped) {
+      body = body.slice(0, -1);
+    } else {
+      const unicodeTail = /(\\+)u[0-9a-fA-F]{0,3}$/.exec(body);
+      if (unicodeTail !== null && unicodeTail[1]!.length % 2 === 1) {
+        body = body.slice(0, body.length - unicodeTail[0].length + unicodeTail[1]!.length - 1);
+      }
+    }
+  } else {
+    body = body.replace(/,\s*$/, "");
+  }
+  const repaired = `${body}${inString ? '"' : ""}${closers.reverse().join("")}`;
   try {
     return JSON.parse(repaired);
   } catch {

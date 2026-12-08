@@ -21,6 +21,13 @@ import { field } from "../lib/fields";
 import { svgImageSrc } from "../lib/svg-block";
 import { useTheme } from "../lib/themes";
 import { Button } from "./ui";
+import {
+  AskImageChips,
+  composeTextWithImages,
+  hasReadyImages,
+  useFieldImagePaste,
+  type AttachImageFn,
+} from "./AskImageChips";
 /**
  * The whole-HTML-form dialog (issue #1271): one card carrying the complete
  * `<form>` a `method: "form"` frame ships — omp 19.1's answer for the `ask`
@@ -47,6 +54,16 @@ const SUPPORTED_INPUT_TYPES: Record<string, true> = {
   "datetime-local": true,
   tel: true,
   search: true,
+  password: true,
+};
+
+/** Input types where pasting an image path makes no sense (numeric/date/secret). */
+const NON_IMAGE_PASTE_TYPES: Record<string, true> = {
+  number: true,
+  range: true,
+  date: true,
+  time: true,
+  "datetime-local": true,
   password: true,
 };
 
@@ -169,11 +186,14 @@ function FormSvgBlock({ markup, alt }: { markup: string; alt: string }) {
 export function FormHtmlCard({
   frame,
   onAnswer,
+  onAttachImage,
   booldeckSupported = true,
 }: {
   frame: unknown;
   /** Sends the wire response for this frame (data or cancelled). */
   onAnswer: (response: Record<string, unknown>) => void;
+  /** Materializes a pasted clipboard image into a scratch path. */
+  onAttachImage?: AttachImageFn;
   /** False on pre-19.4 omp binaries that reject booldeck boolean answers. */
   booldeckSupported?: boolean;
 }) {
@@ -194,6 +214,14 @@ export function FormHtmlCard({
     initialSelections(parsed.fields),
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const {
+    imagesByField,
+    noticesByField,
+    hasPendingUploads,
+    handlePaste,
+    handleBackspaceOnEmpty,
+    removeImage,
+  } = useFieldImagePaste(onAttachImage);
   const [cardIndex, setCardIndex] = useState(0);
   const [dragOffset, setDragOffset] = useState<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number } | null>(null);
@@ -276,11 +304,32 @@ export function FormHtmlCard({
   }
 
   const submit = (): void => {
+    if (hasPendingUploads) return;
     const wireFields = [
       ...parsed.fields.map(f => f.field),
       ...parsed.cards.map(c => c.field),
     ];
-    const found = validateFormDialog(wireFields, selections);
+    const effectiveSelections: Record<string, FormDialogSelection> = { ...selections };
+    for (const row of parsed.fields) {
+      const key = formFieldKey(row.field);
+      const pasted = imagesByField[key];
+      if (!hasReadyImages(pasted)) continue;
+      if (row.kind === "text") {
+        const currentText = effectiveSelections[key]?.text ?? row.value;
+        effectiveSelections[key] = {
+          ...effectiveSelections[key],
+          text: composeTextWithImages(currentText, pasted),
+        };
+      } else if (row.field.other) {
+        const currentOther = effectiveSelections[key]?.other ?? "";
+        effectiveSelections[key] = {
+          ...effectiveSelections[key],
+          values: row.field.multi ? (effectiveSelections[key]?.values ?? []) : [],
+          other: composeTextWithImages(currentOther, pasted),
+        };
+      }
+    }
+    const found = validateFormDialog(wireFields, effectiveSelections);
     const invalidKeys = Object.keys(found);
     if (invalidKeys.length > 0) {
       setErrors(found);
@@ -293,7 +342,7 @@ export function FormHtmlCard({
         ?.focus({ preventScroll: true });
       return;
     }
-    onAnswer(formDialogResponse(wireFields, selections));
+    onAnswer(formDialogResponse(wireFields, effectiveSelections));
   };
   function renderField(row: ParsedFormField, sectionTitle: string, hasPriorText: boolean): React.ReactNode {
     const key = formFieldKey(row.field);
@@ -370,18 +419,37 @@ export function FormHtmlCard({
             );
           })}
           {row.field.other && (
-            <input
-              type="text"
-              aria-label={`Other (${fallbackLegend || sectionTitle || row.field.name})`}
-              aria-invalid={error !== undefined || undefined}
-              className={cn(
-                "mt-1 w-full rounded-md border bg-void px-2 py-1.5 text-sm text-ink outline-none focus:border-ink-mid",
-                error !== undefined ? "border-rose" : "border-line",
-              )}
-              placeholder="Other (type your own)"
-              value={selection?.other ?? ""}
-              onChange={e => setOther(key, row.field.multi, e.target.value)}
-            />
+            <div>
+              <input
+                type="text"
+                aria-label={`Other (${fallbackLegend || sectionTitle || row.field.name})`}
+                aria-invalid={error !== undefined || undefined}
+                className={cn(
+                  "mt-1 w-full rounded-md border bg-void px-2 py-1.5 text-sm text-ink outline-none focus:border-ink-mid",
+                  error !== undefined ? "border-rose" : "border-line",
+                )}
+                placeholder="Other (type your own)"
+                value={selection?.other ?? ""}
+                onChange={e => setOther(key, row.field.multi, e.target.value)}
+                onPaste={e =>
+                  handlePaste(key, e, () => {
+                    clearError(key);
+                    if (!row.field.multi) {
+                      setSelections(prev => ({
+                        ...prev,
+                        [key]: { values: [], other: prev[key]?.other ?? "" },
+                      }));
+                    }
+                  })
+                }
+                onKeyDown={e => handleBackspaceOnEmpty(key, selection?.other ?? "", e)}
+              />
+              <AskImageChips
+                images={imagesByField[key]}
+                notice={noticesByField[key]}
+                onRemove={id => removeImage(key, id)}
+              />
+            </div>
           )}
           {error !== undefined && (
             <p role="alert" className="text-xs text-rose">
@@ -396,6 +464,7 @@ export function FormHtmlCard({
     const textValue = selection?.text ?? row.value;
     const rawType = row.field.type ?? "text";
     const inputType = SUPPORTED_INPUT_TYPES[rawType] === true ? rawType : "text";
+    const allowImagePaste = row.multiline || NON_IMAGE_PASTE_TYPES[inputType] !== true;
     const control = row.multiline ? (
       <textarea
         rows={row.rows}
@@ -407,6 +476,8 @@ export function FormHtmlCard({
         placeholder={row.placeholder}
         value={textValue}
         onChange={e => setText(key, e.target.value)}
+        onPaste={e => handlePaste(key, e, () => clearError(key))}
+        onKeyDown={e => handleBackspaceOnEmpty(key, textValue, e)}
       />
     ) : (
       <div className={cn(inputType === "range" && "flex items-center gap-2")}>
@@ -425,6 +496,8 @@ export function FormHtmlCard({
           placeholder={row.placeholder}
           value={textValue}
           onChange={e => setText(key, e.target.value)}
+          onPaste={allowImagePaste ? e => handlePaste(key, e, () => clearError(key)) : undefined}
+          onKeyDown={allowImagePaste ? e => handleBackspaceOnEmpty(key, textValue, e) : undefined}
         />
         {inputType === "range" && (
           <span className="shrink-0 font-mono text-xs tabular-nums text-ink-mid">{textValue}</span>
@@ -438,6 +511,13 @@ export function FormHtmlCard({
           {row.field.required && <span className="ml-0.5 text-rose">*</span>}
         </span>
         {control}
+        {allowImagePaste && (
+          <AskImageChips
+            images={imagesByField[key]}
+            notice={noticesByField[key]}
+            onRemove={id => removeImage(key, id)}
+          />
+        )}
         {error !== undefined && (
           <p role="alert" className="text-xs text-rose">
             {error}
@@ -981,7 +1061,7 @@ export function FormHtmlCard({
           <Button variant="ghost" size="xs" onClick={dismiss}>
             Cancel
           </Button>
-          <Button type="submit" variant="solid" tone="signal" size="xs">
+          <Button type="submit" variant="solid" tone="signal" size="xs" disabled={hasPendingUploads}>
             Submit
           </Button>
         </div>

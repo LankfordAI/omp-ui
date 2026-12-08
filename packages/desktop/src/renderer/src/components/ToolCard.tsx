@@ -20,6 +20,7 @@ import { toolIntentLabel } from "@omp-ui/core/tool-intent-label";
 import { formatBashProgramsTitle } from "@omp-ui/core/bash-trace-commands";
 import { useStore } from "../store";
 import { RawOutputViewer } from "./RawOutputViewer";
+import { AskDraftPreview, streamingAskHeadline } from "./AskDraftPreview";
 import { DiffViewer, OpChip } from "./DiffViewer";
 import { FileIcon } from "./FileIcon";
 import { openImageViewer } from "./ImageViewer";
@@ -956,6 +957,18 @@ export function ToolCard({
   );
 
   // Upstream's brief-label rule (issue #1274) via the shared headline helper.
+  const streamingAskHtml =
+    item.name === "ask" &&
+    item.status === "running" &&
+    item.askFacts === undefined &&
+    item.executionStarted !== true
+      ? strField(item.args, "html")
+      : undefined;
+  const askStreamTitle = useMemo(
+    () => (streamingAskHtml !== undefined ? streamingAskHeadline(streamingAskHtml) : undefined),
+    [streamingAskHtml],
+  );
+  // Upstream's brief-label rule (issue #1274) via the shared headline helper.
   const rawIntent = item.intent ?? strField(item.args, "i");
   const bashProgramsTitle =
     item.name === "bash" && rawIntent === undefined
@@ -963,7 +976,7 @@ export function ToolCard({
       : undefined;
   const rawFallback = argSummary(item.args);
   const fullHeadline = rawIntent ?? rawFallback;
-  const headline = toolHeadline(item, rawIntent ?? bashProgramsTitle ?? rawFallback);
+  const headline = askStreamTitle ?? toolHeadline(item, rawIntent ?? bashProgramsTitle ?? rawFallback);
   const duration = item.wallTimeMs !== undefined ? formatDuration(item.wallTimeMs) : "";
   const draft = useMemo(() => editDraft(item.name, item.args), [item.name, item.args]);
   const taskFiles = useMemo(
@@ -1090,10 +1103,15 @@ export function ToolCard({
           <div className="space-y-2 border-t border-line-soft px-2.5 py-2">
           <ToolArgs name={item.name} args={item.args} taskModels={item.taskModels} />
 
-          {/* `ask` still open: the dialog owns the interaction; say what the
-              card is waiting for instead of the form source (issue #1203). */}
+          {/* `ask` still open: while the model is still streaming args.html
+              (before execution starts), show a non-interactive preview; once
+              execution starts the interactive FormHtmlCard owns the answer. */}
           {item.name === "ask" && item.askFacts === undefined && item.status === "running" && (
-            <div className="text-xs text-ink-faint">Waiting for your answer…</div>
+            streamingAskHtml !== undefined ? (
+              <AskDraftPreview html={streamingAskHtml} />
+            ) : (
+              <div className="text-xs text-ink-faint">Waiting for your answer…</div>
+            )
           )}
 
           {item.askFacts !== undefined && <AskAnswers facts={item.askFacts} />}

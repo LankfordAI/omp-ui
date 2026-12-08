@@ -4,6 +4,13 @@ import { askDialogResponse, parseAskQuestions } from "@omp-ui/core/ask-dialog";
 import { cn } from "../lib/cn";
 import { field } from "../lib/fields";
 import { Button } from "./ui";
+import {
+  AskImageChips,
+  composeTextWithImages,
+  hasReadyImages,
+  useFieldImagePaste,
+  type AttachImageFn,
+} from "./AskImageChips";
 
 /**
  * The multi-question `ask` form (issue #1234): one scrollable card above the
@@ -108,10 +115,13 @@ function nextUnanswered(
 export function AskFormCard({
   frame,
   onAnswer,
+  onAttachImage,
 }: {
   frame: unknown;
   /** Sends the wire response for this frame (answers or cancelled). */
   onAnswer: (response: Record<string, unknown>) => void;
+  /** Materializes a pasted clipboard image into a scratch path. */
+  onAttachImage?: AttachImageFn;
 }) {
   const questions = useMemo(() => parseAskQuestions(field(frame, "questions")), [frame]);
   const [state, dispatch] = useReducer(
@@ -119,6 +129,28 @@ export function AskFormCard({
     { answers: {}, current: questions[0]?.id ?? null },
   );
   const fields = useRef(new Map<string, HTMLDivElement | null>());
+  const {
+    imagesByField,
+    noticesByField,
+    hasPendingUploads,
+    handlePaste,
+    handleBackspaceOnEmpty,
+    removeImage,
+  } = useFieldImagePaste(onAttachImage);
+
+  function composedAnswers(base: Record<string, AskDialogAnswer>): Record<string, AskDialogAnswer> {
+    const next: Record<string, AskDialogAnswer> = { ...base };
+    for (const q of questions) {
+      const pasted = imagesByField[q.id];
+      if (!hasReadyImages(pasted)) continue;
+      const prev = next[q.id] ?? { selectedOptions: [] };
+      next[q.id] = {
+        ...prev,
+        customInput: composeTextWithImages(prev.customInput ?? "", pasted),
+      };
+    }
+    return next;
+  }
   // Focus lands in the form's first open question when it opens, and follows
   // every open (click-to-edit, Enter-advance, Tab) — on the recommended
   // option's row where one exists, the card's cursor rule from upstream
@@ -136,7 +168,9 @@ export function AskFormCard({
     (cursor ?? container.querySelector<HTMLElement>("button, input"))?.focus({ preventScroll: true });
   }, [state.current, questions]);
 
-  const answeredCount = questions.filter((question) => isGiven(state.answers[question.id])).length;
+  const answeredCount = questions.filter(
+    (question) => isGiven(state.answers[question.id]) || hasReadyImages(imagesByField[question.id]),
+  ).length;
   const dismiss = (): void => {
     onAnswer({ cancelled: true });
   };
@@ -152,17 +186,25 @@ export function AskFormCard({
     const answers = { ...state.answers, [question.id]: { selectedOptions: [label] } };
     dispatch({ type: "activate", id: question.id, label });
     const next = nextUnanswered(questions, answers);
-    if (next === null) onAnswer(askDialogResponse(questions, answers));
-    else dispatch({ type: "open", id: next.id });
+    if (next === null) {
+      if (!hasPendingUploads) onAnswer(askDialogResponse(questions, composedAnswers(answers)));
+    } else {
+      dispatch({ type: "open", id: next.id });
+    }
   }
 
   /** Enter in the free-text field: move to the next question still empty
    *  besides this one, else submit — a half-typed answer here with nowhere
    *  else to go sends the form as the native card does. */
   function advanceFromText(questionId: string): void {
-    const next = questions.find((q) => q.id !== questionId && !isGiven(state.answers[q.id]));
-    if (next === undefined) onAnswer(askDialogResponse(questions, state.answers));
-    else dispatch({ type: "open", id: next.id });
+    const next = questions.find(
+      (q) => q.id !== questionId && !isGiven(state.answers[q.id]) && !hasReadyImages(imagesByField[q.id]),
+    );
+    if (next === undefined) {
+      if (!hasPendingUploads) onAnswer(askDialogResponse(questions, composedAnswers(state.answers)));
+    } else {
+      dispatch({ type: "open", id: next.id });
+    }
   }
 
   /** Tab/Shift-Tab walk the questions; at the first or last the key falls
@@ -192,7 +234,8 @@ export function AskFormCard({
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        onAnswer(askDialogResponse(questions, state.answers));
+        if (hasPendingUploads) return;
+        onAnswer(askDialogResponse(questions, composedAnswers(state.answers)));
       }}
     >
       <p className="mb-2 font-mono text-xs text-ink-faint">
@@ -295,7 +338,9 @@ export function AskFormCard({
                     aria-label={`Your own answer to: ${question.question}`}
                     placeholder="Other — type your own…"
                     onChange={(e) => dispatch({ type: "custom", id: question.id, value: e.target.value })}
+                    onPaste={(e) => handlePaste(question.id, e)}
                     onKeyDown={(e) => {
+                      handleBackspaceOnEmpty(question.id, answer?.customInput ?? "", e);
                       // The host's window listener skips text fields, so this
                       // field carries the Escape dismissal and the Enter
                       // advance itself.
@@ -309,6 +354,11 @@ export function AskFormCard({
                     }}
                     className="mt-1 w-full rounded-md border border-line bg-void px-2 py-1.5 text-sm text-ink outline-none focus:border-ink-mid"
                   />
+                  <AskImageChips
+                    images={imagesByField[question.id]}
+                    notice={noticesByField[question.id]}
+                    onRemove={(id) => removeImage(question.id, id)}
+                  />
                 </div>
               </div>
             </li>
@@ -321,7 +371,7 @@ export function AskFormCard({
           <Button variant="ghost" size="xs" onClick={dismiss}>
             Cancel
           </Button>
-          <Button type="submit" variant="solid" tone="signal" size="xs" title="Send the answers you chose">
+          <Button type="submit" variant="solid" tone="signal" size="xs" title="Send the answers you chose" disabled={hasPendingUploads}>
             Submit
           </Button>
         </span>

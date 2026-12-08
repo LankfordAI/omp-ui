@@ -6,6 +6,7 @@ import {
   itemSearchText,
   markerItem,
   noticeItem,
+  parsePartialArgs,
   parseShellFork,
   preExchange,
   reduceEvent,
@@ -3850,5 +3851,22 @@ describe("Work Tape bashPrograms reduction (issue #1623)", () => {
     const readItem = items.find((i) => i.kind === "tool" && i.toolCallId === "r1");
     expect(bashItem?.kind === "tool" && bashItem.bashPrograms?.length).toBe(2);
     expect(readItem?.kind === "tool" && readItem.bashPrograms).toBeUndefined();
+  });
+});
+
+describe("parsePartialArgs trailing escape hardening (issue #1624)", () => {
+  it("repairs an odd trailing backslash inside an open string", () => {
+    expect(parsePartialArgs('{"html":"<form><p>Hello\\')).toEqual({ html: "<form><p>Hello" });
+    expect(parsePartialArgs('{"html":"<form><p>Slash\\\\\\')).toEqual({ html: "<form><p>Slash\\" });
+  });
+
+  it("preserves an even trailing backslash pair inside an open string", () => {
+    expect(parsePartialArgs('{"html":"<form><p>Slash\\\\')).toEqual({ html: "<form><p>Slash\\" });
+  });
+
+  it("strips an incomplete \\uXXXX escape at the end of an open string", () => {
+    expect(parsePartialArgs('{"html":"<form><p>Arrow \\u21')).toEqual({ html: "<form><p>Arrow " });
+    expect(parsePartialArgs('{"html":"<form><p>Arrow \\u')).toEqual({ html: "<form><p>Arrow " });
+    expect(parsePartialArgs('{"html":"<form><p>Escaped \\\\u21')).toEqual({ html: "<form><p>Escaped \\u21" });
   });
 });
