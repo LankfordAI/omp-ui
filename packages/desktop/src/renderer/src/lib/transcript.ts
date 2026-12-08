@@ -10,6 +10,7 @@ import { splitDocumentContext, type DocumentRef } from "./document-context";
 import { parseOmpDiff, type DiffRow } from "./omp-diff";
 import { parseVaultDetails, type VaultToolDetails } from "@omp-ui/core/vault-shared";
 import type { SessionReference } from "@omp-ui/core/types";
+import { parseProviderRetries, type ProviderRetryEntry } from "@omp-ui/core/request-telemetry";
 import {
   FLEET_WAKE_CUSTOM_TYPE,
   SWARM_WAKE_CUSTOM_TYPE,
@@ -147,6 +148,12 @@ export interface AssistantItem {
   abortReason?: string;
   durationMs?: number;
   ttftMs?: number;
+  /** OMP-reported provider request id (issue #1625). */
+  requestId?: string;
+  /** Provider auto-retries recorded on this settled assistant message (issue #1625). */
+  providerRetries?: ProviderRetryEntry[];
+  /** Longest stream silence in ms stamped by OMP when >= 60_000 (issue #1625). */
+  longestSilenceMs?: number;
   /** When the turn completed — epoch ms off the assistant message. */
   timestamp?: number;
 }
@@ -1151,11 +1158,19 @@ function assistantMeta(message: Record<string, unknown>): Partial<AssistantItem>
     })
       ? resolveAbortLabel({ errorId, errorMessage })
       : undefined;
+  const rawRequestId = strField(message, "requestId")?.trim();
+  const providerRetries = parseProviderRetries(field(message, "providerRetries"));
+  const rawLongestSilenceMs = numField(message, "longestSilenceMs");
+  const longestSilenceMs =
+    rawLongestSilenceMs !== undefined && Number.isFinite(rawLongestSilenceMs) && rawLongestSilenceMs > 0
+      ? rawLongestSilenceMs
+      : undefined;
   return {
     usage,
     model: strField(message, "model"),
     provider: strField(message, "provider"),
     responseId: strField(message, "responseId"),
+    ...(rawRequestId ? { requestId: rawRequestId } : {}),
     upstreamProvider: strField(message, "upstreamProvider"),
     stopReason,
     // Only a true flag is carried: absent covers older binaries and every
@@ -1166,6 +1181,8 @@ function assistantMeta(message: Record<string, unknown>): Partial<AssistantItem>
     ...(abortReason !== undefined ? { abortReason } : {}),
     durationMs: numField(message, "duration"),
     ttftMs: numField(message, "ttft"),
+    ...(providerRetries.length > 0 ? { providerRetries } : {}),
+    ...(longestSilenceMs !== undefined ? { longestSilenceMs } : {}),
     timestamp: numField(message, "timestamp"),
   };
 }

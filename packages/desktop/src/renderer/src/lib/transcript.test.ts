@@ -3870,3 +3870,40 @@ describe("parsePartialArgs trailing escape hardening (issue #1624)", () => {
     expect(parsePartialArgs('{"html":"<form><p>Escaped \\\\u21')).toEqual({ html: "<form><p>Escaped \\u21" });
   });
 });
+
+describe("settled assistant request telemetry (issue #1625)", () => {
+  it("preserves requestId, providerRetries, and longestSilenceMs across message_end and historyToItems", () => {
+    const wireMsg = {
+      role: "assistant",
+      content: [{ type: "text", text: "Done." }],
+      requestId: "req_abc123",
+      ttft: 65_000,
+      duration: 90_000,
+      longestSilenceMs: 72_000,
+      providerRetries: [
+        { at: 1000, attempt: 1, maxAttempts: 5, status: 529, reason: "Overloaded", delayMs: 3000 },
+      ],
+    };
+
+    let items = reduceEvent([], { type: "message_start", message: { role: "assistant" } });
+    items = reduceEvent(items, { type: "message_end", message: wireMsg });
+    const liveItem = items[0]!;
+    expect(liveItem.kind).toBe("assistant");
+    if (liveItem.kind === "assistant") {
+      expect(liveItem.requestId).toBe("req_abc123");
+      expect(liveItem.ttftMs).toBe(65_000);
+      expect(liveItem.longestSilenceMs).toBe(72_000);
+      expect(liveItem.providerRetries).toHaveLength(1);
+      expect(liveItem.providerRetries?.[0]?.status).toBe(529);
+    }
+
+    const hist = historyToItems([wireMsg]);
+    const histItem = hist[0]!;
+    expect(histItem.kind).toBe("assistant");
+    if (histItem.kind === "assistant") {
+      expect(histItem.requestId).toBe("req_abc123");
+      expect(histItem.longestSilenceMs).toBe(72_000);
+      expect(histItem.providerRetries).toHaveLength(1);
+    }
+  });
+});

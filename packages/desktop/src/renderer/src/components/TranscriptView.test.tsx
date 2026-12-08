@@ -4151,3 +4151,78 @@ describe("TranscriptView OpenUI routing (issue #1584)", () => {
     act(() => root.unmount());
   });
 });
+
+describe("TranscriptView request telemetry & live retry/stall (issue #1625)", () => {
+  it("renders persistent request note and requestId in Classic mode UsageStrip", () => {
+    const item: RenderItem = {
+      kind: "assistant",
+      id: "a-telemetry",
+      text: "Completed after retry.",
+      thinking: "",
+      narration: "",
+      streaming: false,
+      requestId: "req_xyz789",
+      ttftMs: 65_000,
+      durationMs: 80_000,
+      longestSilenceMs: 70_000,
+      providerRetries: [
+        { at: 1000, attempt: 1, maxAttempts: 5, status: 529, reason: "Overloaded", delayMs: 3000 },
+      ],
+      usage: { input: 100, output: 50, cacheRead: 0, cacheWrite: 0, total: 150, cost: 0.01 },
+      model: "claude-sonnet-4-6",
+      timestamp: 1_700_000_000_000,
+    };
+    const { el, root } = render([item]);
+    const note = el.querySelector("[data-request-note]");
+    expect(note).not.toBeNull();
+    expect(note?.textContent).toContain("1 provider retry (529)");
+    expect(note?.textContent).toContain("first token after");
+    expect(note?.textContent).toContain("stream silent");
+
+    const usageBtn = el.querySelector<HTMLButtonElement>("button[data-usage-receipt]");
+    expect(usageBtn?.getAttribute("title")).toContain("request: req_xyz789");
+    act(() => {
+      usageBtn?.click();
+    });
+    expect(el.querySelector("[data-request-id]")?.textContent).toBe("req_xyz789");
+    act(() => root.unmount());
+  });
+
+  it("renders live retry countdown in ExchangeWorkDisclosure when Clean mode is active", () => {
+    const now = Date.now();
+    useStore.setState((s) => ({
+      ...s,
+      transcriptStyle: "clean",
+      rpc: {
+        ...s.rpc,
+        "tab-live-retry": {
+          ...s.rpc["tab-live-retry"],
+          status: "running",
+          busy: true,
+          liveRetry: {
+            startedAt: now,
+            attempt: 3,
+            maxAttempts: 10,
+            delayMs: 18_000,
+            status: 529,
+            reason: "Overloaded",
+          },
+        },
+      },
+    }));
+    const items: RenderItem[] = [
+      { kind: "user", id: "u-live", text: "Hello", timestamp: now - 5000 },
+      { kind: "assistant", id: "a-live", text: "", thinking: "Planning", narration: "", streaming: true },
+    ];
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    act(() => {
+      root.render(<TranscriptView items={items} tabId="tab-live-retry" />);
+    });
+    const status = el.querySelector("[data-live-request-status]");
+    expect(status?.textContent).toMatch(/529 · retry 3\/10 in \d+s/);
+    act(() => root.unmount());
+    el.remove();
+  });
+});

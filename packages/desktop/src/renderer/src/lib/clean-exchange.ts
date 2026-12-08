@@ -2,6 +2,7 @@ import { HTML_ARTIFACT_TOOL_NAME } from "@omp-ui/core/html-artifact";
 import { OPENUI_TOOL_NAME } from "@omp-ui/core/openui-contract";
 import { isReplyWrite } from "@omp-ui/core/out-replies";
 import { toolIntentLabel } from "@omp-ui/core/tool-intent-label";
+import { REQUEST_SLOW_TTFT_NOTE_MS, type ProviderRetryEntry } from "@omp-ui/core/request-telemetry";
 import type { ExchangeChanges } from "./exchange-changes";
 import { strField } from "./fields";
 import { argSummary, formatToolGroupSummary } from "./tool-groups";
@@ -49,6 +50,14 @@ export interface CleanExchangeReceipt {
   responseId?: string;
   /** Sum of assistant.durationMs across the exchange when available. */
   durationMs?: number;
+  /** Final assistant's time to first token, or max slow ttft across turns when an intermediate turn was slow. */
+  ttftMs?: number;
+  /** Last assistant's provider request id. */
+  requestId?: string;
+  /** Provider retries concatenated across all assistant turns in the exchange. */
+  providerRetries?: ProviderRetryEntry[];
+  /** Maximum stream silence across all assistant turns in the exchange. */
+  longestSilenceMs?: number;
   /** Completion timestamp of the final reply (epoch ms). */
   timestamp?: number;
   /** Summed token and cost usage across all assistant turns in the exchange. */
@@ -503,6 +512,11 @@ function computeFullExchangeMetrics(
   let upstreamProvider: string | undefined;
   let responseId: string | undefined;
   let receiptTimestamp: number | undefined;
+  let requestId: string | undefined;
+  let lastTtftMs: number | undefined;
+  let maxSlowTtftMs: number | undefined;
+  const providerRetries: ProviderRetryEntry[] = [];
+  let longestSilenceMs: number | undefined;
   let hasUsage = false;
   let usageInput = 0;
   let usageOutput = 0;
@@ -534,6 +548,24 @@ function computeFullExchangeMetrics(
       if (item.provider !== undefined) provider = item.provider;
       if (item.upstreamProvider !== undefined) upstreamProvider = item.upstreamProvider;
       if (item.responseId !== undefined) responseId = item.responseId;
+      if (item.requestId !== undefined) requestId = item.requestId;
+      if (item.ttftMs !== undefined && Number.isFinite(item.ttftMs) && item.ttftMs > 0) {
+        lastTtftMs = item.ttftMs;
+        if (item.ttftMs >= REQUEST_SLOW_TTFT_NOTE_MS && (maxSlowTtftMs === undefined || item.ttftMs > maxSlowTtftMs)) {
+          maxSlowTtftMs = item.ttftMs;
+        }
+      }
+      if (item.providerRetries !== undefined && item.providerRetries.length > 0) {
+        providerRetries.push(...item.providerRetries);
+      }
+      if (
+        item.longestSilenceMs !== undefined &&
+        Number.isFinite(item.longestSilenceMs) &&
+        item.longestSilenceMs > 0 &&
+        (longestSilenceMs === undefined || item.longestSilenceMs > longestSilenceMs)
+      ) {
+        longestSilenceMs = item.longestSilenceMs;
+      }
       if (ts !== undefined) receiptTimestamp = ts;
       if (item.durationMs !== undefined && Number.isFinite(item.durationMs) && item.durationMs > 0) {
         sumDurationMs += item.durationMs;
@@ -570,6 +602,19 @@ function computeFullExchangeMetrics(
     ...(upstreamProvider !== undefined ? { upstreamProvider } : {}),
     ...(responseId !== undefined ? { responseId } : {}),
     ...(hasDurationMs ? { durationMs: sumDurationMs } : {}),
+    ...(requestId !== undefined ? { requestId } : {}),
+    ...((maxSlowTtftMs !== undefined && (lastTtftMs === undefined || lastTtftMs < REQUEST_SLOW_TTFT_NOTE_MS)
+      ? maxSlowTtftMs
+      : lastTtftMs) !== undefined
+      ? {
+          ttftMs:
+            maxSlowTtftMs !== undefined && (lastTtftMs === undefined || lastTtftMs < REQUEST_SLOW_TTFT_NOTE_MS)
+              ? maxSlowTtftMs
+              : lastTtftMs,
+        }
+      : {}),
+    ...(providerRetries.length > 0 ? { providerRetries } : {}),
+    ...(longestSilenceMs !== undefined ? { longestSilenceMs } : {}),
     ...(receiptTimestamp !== undefined ? { timestamp: receiptTimestamp } : {}),
     ...(hasUsage
       ? {

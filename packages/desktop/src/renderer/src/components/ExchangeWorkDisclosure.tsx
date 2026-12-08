@@ -1,4 +1,9 @@
 import { Fragment, memo, useEffect, useState, type ReactNode } from "react";
+import {
+  REQUEST_STALL_DISPLAY_MS,
+  formatLiveRetryStatus,
+  type LiveRetryState,
+} from "@omp-ui/core/request-telemetry";
 import { cn } from "../lib/cn";
 import { formatCompactDuration, formatDuration } from "../lib/duration";
 import type { CleanExchangeWork, CleanWorkMeta, CleanWorkTurn } from "../lib/clean-exchange";
@@ -161,6 +166,9 @@ const WorkTurnRow = memo(function WorkTurnRow({
 export const ExchangeWorkDisclosure = memo(function ExchangeWorkDisclosure({
   work,
   isWorking,
+  liveRetry,
+  streamStallMs,
+  requestStartedAt,
   findActiveId,
   findNonce,
   revealId,
@@ -172,6 +180,9 @@ export const ExchangeWorkDisclosure = memo(function ExchangeWorkDisclosure({
 }: {
   work: CleanExchangeWork;
   isWorking: boolean;
+  liveRetry?: LiveRetryState | null;
+  streamStallMs?: number;
+  requestStartedAt?: number;
   findActiveId?: string;
   findNonce?: number;
   revealId?: string;
@@ -184,16 +195,19 @@ export const ExchangeWorkDisclosure = memo(function ExchangeWorkDisclosure({
   const [manualOpen, setManualOpen] = useState<boolean | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
+  const hasLiveRetry = isWorking && liveRetry !== undefined && liveRetry !== null;
+  const needsLiveTick =
+    isWorking && (work.startedAtMs !== undefined || hasLiveRetry || requestStartedAt !== undefined);
+
   // Tick once per second ONLY while this trailing exchange is actively working.
   useEffect(() => {
-    if (!isWorking || work.startedAtMs === undefined) return;
+    if (!needsLiveTick) return;
     setNowMs(Date.now());
     const timer = window.setInterval(() => {
       setNowMs(Date.now());
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [isWorking, work.startedAtMs]);
-
+  }, [needsLiveTick]);
   const containsTarget = (id: string | undefined): boolean => {
     if (id === undefined) return false;
     if (work.containedIds.has(id)) return true;
@@ -271,14 +285,36 @@ export const ExchangeWorkDisclosure = memo(function ExchangeWorkDisclosure({
     primaryLabel = "Details";
   }
 
-  const hasBody = work.entries.length > 0;
+  const waitForResponseMs =
+    isWorking && !hasLiveRetry && requestStartedAt !== undefined
+      ? Math.max(0, nowMs - requestStartedAt)
+      : undefined;
+  const showStreamStall =
+    isWorking && !hasLiveRetry && streamStallMs !== undefined && streamStallMs >= REQUEST_STALL_DISPLAY_MS;
+  const showWaitingForResponse =
+    isWorking &&
+    !hasLiveRetry &&
+    !showStreamStall &&
+    waitForResponseMs !== undefined &&
+    waitForResponseMs >= REQUEST_STALL_DISPLAY_MS &&
+    work.entries.length === 0;
+
+  const retryStatusText = hasLiveRetry ? formatLiveRetryStatus(liveRetry, nowMs) : undefined;
+  const quietStatusText = showStreamStall
+    ? `No data for ${formatDuration(streamStallMs)}`
+    : showWaitingForResponse && waitForResponseMs !== undefined
+      ? `Waiting for response ${formatDuration(waitForResponseMs)}`
+      : undefined;
+  const copperStatusText = retryStatusText ?? quietStatusText;
+
+  const hasBody = work.entries.length > 0 || hasLiveRetry;
   const singleThinkingTurn =
+    !hasLiveRetry &&
     work.entries.length === 1 &&
     work.entries[0]!.kind === "turn" &&
     work.entries[0]!.isThinkingOnly
       ? work.entries[0]!
       : null;
-
   return (
     <div
       className="min-w-0"
@@ -303,15 +339,31 @@ export const ExchangeWorkDisclosure = memo(function ExchangeWorkDisclosure({
         {isWorking && (
           <span
             aria-hidden="true"
-            className="size-1.5 shrink-0 animate-pulse rounded-full bg-signal"
+            className={cn(
+              "size-1.5 shrink-0 animate-pulse rounded-full",
+              copperStatusText !== undefined ? "bg-copper" : "bg-signal",
+            )}
           />
         )}
         <span className="shrink-0 tabular-nums">{primaryLabel}</span>
-        {isWorking && work.liveStatus !== undefined && (
+        {copperStatusText !== undefined ? (
           <>
             <span aria-hidden="true">·</span>
-            <span className="min-w-0 truncate">{work.liveStatus}</span>
+            <span
+              data-live-request-status
+              className="min-w-0 truncate text-copper tabular-nums"
+            >
+              {copperStatusText}
+            </span>
           </>
+        ) : (
+          isWorking &&
+          work.liveStatus !== undefined && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="min-w-0 truncate">{work.liveStatus}</span>
+            </>
+          )
         )}
         {hasBody && <Chevron open={open} className="shrink-0 text-ink-faint" />}
         {stepsLabel !== null && (
@@ -340,6 +392,22 @@ export const ExchangeWorkDisclosure = memo(function ExchangeWorkDisclosure({
       {hasBody && (
         <Collapsible open={open} unmountWhenClosed={true}>
           <div className="mt-2 ml-1 flex flex-col gap-1 border-l border-line pl-3">
+            {hasLiveRetry && (
+              <div
+                data-live-retry-detail
+                className="flex flex-wrap items-center gap-x-2 gap-y-0.5 py-0.5 text-xs text-ink-dim tabular-nums"
+              >
+                <span className="text-copper">
+                  Attempt {liveRetry.attempt}
+                  {liveRetry.maxAttempts !== undefined ? `/${liveRetry.maxAttempts}` : ""}
+                </span>
+                {liveRetry.status !== undefined && <span>HTTP {liveRetry.status}</span>}
+                <span>Backoff {formatDuration(liveRetry.delayMs)}</span>
+                {liveRetry.reason !== undefined && (
+                  <span className="min-w-0 break-words text-ink-faint">{liveRetry.reason}</span>
+                )}
+              </div>
+            )}
             {singleThinkingTurn !== null
               ? renderTurnBody(singleThinkingTurn, { directThinking: true })
               : work.entries.map((entry, index) =>

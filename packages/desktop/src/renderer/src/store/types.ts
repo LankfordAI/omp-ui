@@ -1,4 +1,5 @@
 import type { KeybindingOverrides } from "@omp-ui/core/keybindings";
+import type { LiveRetryState } from "@omp-ui/core/request-telemetry";
 import type { ProjectMcpPreference } from "@omp-ui/core/mcp-preferences";
 import type { ThemeMode } from "@omp-ui/core/theme";
 import type { TranscriptPlanSelection } from "@omp-ui/core/plan";
@@ -345,6 +346,10 @@ export interface RpcTabState {
    */
   streamStallMs?: number;
   stallCount: number;
+  /** Active provider auto-retry countdown state (issue #1625). */
+  liveRetry?: LiveRetryState | null;
+  /** Epoch ms when the current assistant request started waiting for its first token (issue #1625). */
+  requestStartedAt?: number;
   /**
    * The open run paused with only background work able to wake it (issue
    * #1204): set by a non-terminal `agent_end` carrying `awaitingAsyncWork`,

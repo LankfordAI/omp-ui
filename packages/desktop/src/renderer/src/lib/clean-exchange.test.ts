@@ -1063,3 +1063,44 @@ describe("OpenUI tool pinning in Clean mode (issue #1584)", () => {
     expect(errEx.work).not.toBeNull();
   });
 });
+
+describe("CleanExchangeReceipt request telemetry aggregation (issue #1625)", () => {
+  const build = (items: RenderItem[]): CleanExchange =>
+    buildCleanExchanges({
+      items,
+      runs: simpleRuns(items),
+      nestedItems: new Map(),
+      exchangeChanges: summarizeExchanges(items),
+      exchangeAnchors: anchorsFor(items),
+      turnActive: false,
+      replyWrites: true,
+      narrationEnabled: false,
+      toolCardFollows: new Set<string>(),
+    })[0]!;
+
+  it("aggregates providerRetries, longestSilenceMs, requestId, and slow intermediate ttftMs across turns", () => {
+    const ex = build([
+      user("u1", "go", 1_000),
+      assistant("a1", "", {
+        timestamp: 2_000,
+        requestId: "req_1",
+        ttftMs: 70_000,
+        longestSilenceMs: 65_000,
+        providerRetries: [{ at: 1500, attempt: 1, status: 529, delayMs: 2000 }],
+      }),
+      tool("t1", "read", { path: "a.ts" }, { status: "done" }),
+      assistant("a2", "All set.", {
+        timestamp: 3_000,
+        requestId: "req_2",
+        ttftMs: 1_200,
+        longestSilenceMs: 80_000,
+        providerRetries: [{ at: 2500, attempt: 1, status: 503, delayMs: 4000 }],
+      }),
+    ]);
+    expect(ex.receipt.requestId).toBe("req_2");
+    expect(ex.receipt.ttftMs).toBe(70_000);
+    expect(ex.receipt.longestSilenceMs).toBe(80_000);
+    expect(ex.receipt.providerRetries).toHaveLength(2);
+    expect(ex.receipt.providerRetries?.map((r) => r.status)).toEqual([529, 503]);
+  });
+});
