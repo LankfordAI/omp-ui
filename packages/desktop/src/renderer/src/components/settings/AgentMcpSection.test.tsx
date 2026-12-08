@@ -118,6 +118,26 @@ describe("AgentMcpSection (issue #1622)", () => {
     expect(commit).toHaveBeenCalledWith(TASK_AGENT_MCP_KEY, { reviewer: "*", task: "none" });
   });
 
+  it("shows a stored empty list as none and still clears it with an empty box", async () => {
+    // Upstream reads [] exactly like "none"; a blank field would make the
+    // documented empty-box clear impossible (the unchanged-draft guard would
+    // fire), so the value has to display as the keyword (#1633 review).
+    const commit = vi.fn();
+    mount(agentMcpEntry({ scout: [], reviewer: "fs" }), commit);
+    expect(field("scout").value).toBe("none");
+    await typeInto(field("scout"), "");
+    await pressEnter(field("scout"));
+    expect(commit).toHaveBeenCalledWith(TASK_AGENT_MCP_KEY, { reviewer: "fs" });
+  });
+
+  it("commits a draft that parses to no server names as none, never as an empty list", async () => {
+    const commit = vi.fn();
+    mount(agentMcpEntry({ reviewer: "fs" }), commit);
+    await typeInto(field("scout"), ",");
+    await pressEnter(field("scout"));
+    expect(commit).toHaveBeenCalledWith(TASK_AGENT_MCP_KEY, { reviewer: "fs", scout: "none" });
+  });
+
   it("removes an agent's key on an empty draft and never bakes a project value into the write", async () => {
     const commit = vi.fn();
     // Effective carries a project-only entry; the global record does not have it.

@@ -11,15 +11,29 @@ function recordOf(value: OmpSettingValue | undefined): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
 }
 
-/** How omp reads one entry (upstream parseAgentMcp): back to display text. */
+/** The server names one entry lists; upstream splits a hand-written CSV string too. */
+function namesOf(raw: unknown): string[] {
+  const items = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(",") : [];
+  return items
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+}
+
+/**
+ * How omp reads one entry (upstream parseAgentMcp), back to field text. An
+ * absent key is the only blank: every stored value renders something, so the
+ * documented empty-box clear always starts from a field that differs from it.
+ * `true` means every server and a list/CSV names servers; anything else —
+ * including an empty list or a bare comma, which upstream also reads as no
+ * servers — shows as `none`.
+ */
 function displayOf(raw: unknown): string {
-  if (raw === "*") return "*";
-  if (raw === "none") return "none";
-  if (Array.isArray(raw)) return raw.filter((v): v is string => typeof v === "string").join(", ");
-  // A hand-edited boolean reads as every/none server upstream.
+  if (raw === undefined) return "";
   if (raw === true) return "*";
   if (raw === false) return "none";
-  return "";
+  const names = namesOf(raw);
+  return names.length > 0 ? names.join(", ") : "none";
 }
 
 /**
@@ -64,11 +78,13 @@ export function AgentMcpSection({
     const merged: Record<string, unknown> = { ...record };
     if (value === "") delete merged[agent];
     else if (value === "*" || value === "none") merged[agent] = value;
-    else
-      merged[agent] = value
-        .split(",")
-        .map((item) => item.trim())
-        .filter((item) => item.length > 0);
+    else {
+      // Names commit as a list; a draft that parses to no names at all (a bare
+      // comma) commits as `none`, which is what upstream reads it as and what
+      // the field shows back.
+      const names = namesOf(value);
+      merged[agent] = names.length > 0 ? names : "none";
+    }
     commit(TASK_AGENT_MCP_KEY, merged);
   };
 
