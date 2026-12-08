@@ -522,6 +522,21 @@ describe("Registry.load", () => {
     expect(reloaded.getSetting("fleetAgentDispatch")).toBe(true);
   });
 
+  it("seeds fleetAgentHostTools from fleetAgentDispatch when absent, defaults false, and preserves explicit false (#1629)", () => {
+    expect(Registry.load(tmpFile()).getSetting("fleetAgentHostTools")).toBe(false);
+
+    const migratedFile = tmpFile();
+    fs.writeFileSync(migratedFile, JSON.stringify({ schemaVersion: 1, settings: { fleetAgentDispatch: true } }));
+    expect(Registry.load(migratedFile).getSetting("fleetAgentHostTools")).toBe(true);
+
+    const explicitFalseFile = tmpFile();
+    fs.writeFileSync(
+      explicitFalseFile,
+      JSON.stringify({ schemaVersion: 1, settings: { fleetAgentDispatch: true, fleetAgentHostTools: false } }),
+    );
+    expect(Registry.load(explicitFalseFile).getSetting("fleetAgentHostTools")).toBe(false);
+  });
+
   it("falls back to the locked-down ladder on malformed values and round-trips good ones (issue #901)", () => {
     const file = tmpFile();
     fs.writeFileSync(

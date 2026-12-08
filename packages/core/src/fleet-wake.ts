@@ -183,8 +183,8 @@ export function fleetWakeResultText(card: FleetWakeCard, summary: string): strin
   return capText(
     `Fleet result — dispatched session "${card.title}" on ${card.machine} finished its run ` +
       `(outcome: ${card.outcome}; dispatch ${card.dispatchId}; tab ${card.childTabId}).\n\n${summary}\n\n` +
-      `omp-ui reports each dispatched session's first finished run once. Use omp-ui_fleet_status with this ` +
-      `dispatchId for later changes, or omp-ui_fleet_send to give the session a follow-up.`,
+      `omp-ui reports each dispatched session's first finished run once. Use omp-ui_session_status with this ` +
+      `dispatchId for later changes, or omp-ui_session_send to give the session a follow-up.`,
   );
 }
 

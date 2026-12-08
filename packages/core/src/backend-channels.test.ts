@@ -477,6 +477,7 @@ const VALID_ARGS = {
   fleetDismissPending: ["dispatch-1"],
   setFleetPlacement: ["local", "less"],
   setFleetAgentDispatch: [true],
+  setFleetAgentHostTools: [true],
   fleetExec: [
     {
       requester: { instanceId: "instance-1", label: "workstation", kind: "agent", sourceTabId: "tab-1" },

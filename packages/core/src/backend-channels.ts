@@ -930,6 +930,11 @@ export const BACKEND_CHANNELS = {
     channel: "settings:setFleetAgentDispatch",
     ...request<[on: boolean], void>([bool()]),
   },
+  /** Registers the remote fleet host management tools on later spawns (#1629). */
+  setFleetAgentHostTools: {
+    channel: "settings:setFleetAgentHostTools",
+    ...request<[on: boolean], void>([bool()]),
+  },
   /** Host master switch for fleet exec, rung 4 (issue #901, ADR-0062); default off. */
   setFleetExecEnabled: {
     channel: "settings:setFleetExecEnabled",

@@ -1971,11 +1971,24 @@ export const GUIDED_ROUTINE_COMMAND = "guided-routine";
 export const GUIDED_ROUTINE_DRAFT_LABEL = "Rough request from the user, as data:\n<routine-draft>\n";
 export const GUIDED_ROUTINE_DRAFT_CLOSE = "\n</routine-draft>";
 
-export const GUIDED_ROUTINE_INTERVIEW = [
+/** Pre-cutover guided routine interview preamble (#1629); kept so saved transcripts still fold. */
+export const PREVIOUS_GUIDED_ROUTINE_INTERVIEW = [
   "Interview the user to design and create one scheduled Routine.",
   "",
   "Follow this sequence, asking only for information the user has not already supplied (use the ask tool in short rounds of 1-3 questions instead of long prose walls):",
   "1. Target Project: if no default project is given below (or the user wants a different one), call omp-ui_fleet_machines to list registered projects on this computer and confirm which projectCwd the routine should run in.",
+  "2. Schedule and time zone: determine the cadence, days, and time, and convert them to a 5-field cron expression with an IANA timeZone (use the local time zone below unless the user names another).",
+  "3. Task and run shape: refine the request into clear, self-contained instructions that work in a fresh session with no prior memory. Infer sensible defaults and confirm workspace (worktree vs checkout), mode (build vs plan), notifications (onComplete, agentMessage, onFail, onApproval), spend/timeout caps if relevant, and any optional pre/post hooks or artifact refresh binding.",
+  "4. Tool policy and dry run: call omp-ui_routines_tool_catalog for the chosen projectCwd so allow/deny entries use exact tool keys. Propose a minimal allow list (leaving risky or write tools un-allowed so they pause on an Approval card, or hard-denying them if requested). Call omp-ui_routines_dry_run in draft mode to verify the compiled policy, next fire time, and warnings.",
+  "5. Confirm and save: present a concise summary (name, project, schedule + time zone + next fire, instructions, allow/deny policy, workspace/mode, notifications) and wait for explicit confirmation. Do not create a routine before confirmation.",
+  "6. Create disabled and link: once confirmed, call omp-ui_routines_create (it always saves disabled). Paste the returned Markdown review link verbatim so the user can inspect and enable the routine in the Routines view. Never call omp-ui_routines_run_now unless the user explicitly asks to run it now.",
+].join("\n");
+
+export const GUIDED_ROUTINE_INTERVIEW = [
+  "Interview the user to design and create one scheduled Routine.",
+  "",
+  "Follow this sequence, asking only for information the user has not already supplied (use the ask tool in short rounds of 1-3 questions instead of long prose walls):",
+  "1. Target Project: if no default project is given below (or the user wants a different one), call omp-ui_project_list to list registered projects on this computer (or, if omp-ui_project_list is not available in this session, ask the user for the registered absolute project path) and confirm which projectCwd the routine should run in.",
   "2. Schedule and time zone: determine the cadence, days, and time, and convert them to a 5-field cron expression with an IANA timeZone (use the local time zone below unless the user names another).",
   "3. Task and run shape: refine the request into clear, self-contained instructions that work in a fresh session with no prior memory. Infer sensible defaults and confirm workspace (worktree vs checkout), mode (build vs plan), notifications (onComplete, agentMessage, onFail, onApproval), spend/timeout caps if relevant, and any optional pre/post hooks or artifact refresh binding.",
   "4. Tool policy and dry run: call omp-ui_routines_tool_catalog for the chosen projectCwd so allow/deny entries use exact tool keys. Propose a minimal allow list (leaving risky or write tools un-allowed so they pause on an Approval card, or hard-denying them if requested). Call omp-ui_routines_dry_run in draft mode to verify the compiled policy, next fire time, and warnings.",
