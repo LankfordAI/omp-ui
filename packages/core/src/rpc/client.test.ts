@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { setImmediate as tick } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readEnvPath } from "../env-path";
 import { RpcClient, type RpcChildProcess, type RpcSinks } from "./client";
 import { MAX_RPC_REASSEMBLED_BYTES, serializeRpcCommand } from "./codec";
 
@@ -117,7 +118,7 @@ describe("RpcClient spawn", () => {
       "--session-dir",
       h.lineageDir,
     ]);
-    expect(h.spawnEnv.PATH?.startsWith(`/opt/bun/bin`)).toBe(true);
+    expect(readEnvPath(h.spawnEnv)?.startsWith(path.dirname("/opt/bun/bin/omp"))).toBe(true);
   });
 
   it("merges the private session's child-env pin over the base env (#1094)", () => {

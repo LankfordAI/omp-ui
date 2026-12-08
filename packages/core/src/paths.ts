@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { readEnvPath } from "./env-path";
 import { slugifyProjectName } from "./worktree-branch";
 
 // Ported from @oh-my-pi/pi-utils src/dirs.ts (v18.17.0): profile validation.
@@ -158,7 +159,7 @@ export function resolveOmpBinary(
   if (env.OMP_UI_OMP_PATH) candidates.push(env.OMP_UI_OMP_PATH);
   candidates.push(managedOmpPath(env, platform, home));
   const delimiter = platform === "win32" ? ";" : path.delimiter;
-  for (const dir of (env.PATH ?? "").split(delimiter)) {
+  for (const dir of (readEnvPath(env, platform) ?? "").split(delimiter)) {
     if (dir) candidates.push(pathApi.join(dir, ompBinaryName(platform)));
   }
   candidates.push(pathApi.join(home, ".bun", "bin", ompBinaryName(platform)));

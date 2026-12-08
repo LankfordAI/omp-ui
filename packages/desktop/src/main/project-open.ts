@@ -3,7 +3,7 @@ import { accessSync, constants, existsSync } from "node:fs";
 import path from "node:path";
 
 import type { ProjectOpenAvailability, ProjectOpenTarget } from "@omp-ui/core";
-import { vscodeUrlPath, withoutAppImageRuntime } from "@omp-ui/core";
+import { readEnvPath, vscodeUrlPath, withoutAppImageRuntime } from "@omp-ui/core";
 import { app } from "electron";
 
 import { openExternal, openPath, spawnDetached } from "./system-open";
@@ -33,7 +33,7 @@ const electronHost: ProjectOpenHost = {
   openExternal: (url) => openExternal(url),
   openPath: (projectPath) => openPath(projectPath),
   findExecutable: (name) => {
-    for (const dir of (withoutAppImageRuntime().PATH ?? "").split(path.delimiter)) {
+    for (const dir of (readEnvPath(withoutAppImageRuntime()) ?? "").split(path.delimiter)) {
       if (dir === "") continue;
       const candidate = path.join(dir, name);
       try {

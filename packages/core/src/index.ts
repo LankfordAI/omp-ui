@@ -708,6 +708,7 @@ export {
   type TransferCliExec,
 } from "./session-transfer";
 export { withoutAppImageRuntime } from "./appimage-env";
+export { prependEnvPath, readEnvPath } from "./env-path";
 export {
   generateBranchNameWithOmp,
   parseBranchNameOutput,

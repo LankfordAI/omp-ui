@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import * as path from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readEnvPath } from "./env-path";
 import {
   ompChildEnv,
   runOmpOnce,
@@ -66,9 +67,51 @@ describe("ompChildEnv", () => {
   });
 
   it("uses only the omp directory when the base has no PATH", () => {
-    expect(ompChildEnv(path.join("resolved", "bin", "omp"), {}).PATH).toBe(
+    expect(readEnvPath(ompChildEnv(path.join("resolved", "bin", "omp"), {}))).toBe(
       path.join("resolved", "bin"),
     );
+  });
+
+  it("preserves mixed-case Path on Windows without adding a duplicate PATH key", () => {
+    const base = { Path: "C:\\a;C:\\b", KEEP: "yes" };
+    const env = ompChildEnv("C:\\Users\\u\\AppData\\Local\\omp\\omp.exe", base, "win32");
+
+    expect(env).toEqual({
+      Path: "C:\\Users\\u\\AppData\\Local\\omp;C:\\a;C:\\b",
+      KEEP: "yes",
+    });
+    expect("PATH" in env).toBe(false);
+    expect(base).toEqual({ Path: "C:\\a;C:\\b", KEEP: "yes" });
+  });
+
+  it("deduplicates mixed-case PATH variants on Windows", () => {
+    const env = ompChildEnv(
+      "C:\\Users\\u\\AppData\\Local\\omp\\omp.exe",
+      { Path: "C:\\a", PATH: "C:\\b", path: "C:\\c" },
+      "win32",
+    );
+
+    expect(env).toEqual({
+      Path: "C:\\Users\\u\\AppData\\Local\\omp;C:\\a;C:\\b;C:\\c",
+    });
+    expect("PATH" in env).toBe(false);
+    expect("path" in env).toBe(false);
+  });
+
+  it("uses only the omp directory on Windows when PATH is missing or empty", () => {
+    expect(ompChildEnv("C:\\Users\\u\\AppData\\Local\\omp\\omp.exe", {}, "win32")).toEqual({
+      Path: "C:\\Users\\u\\AppData\\Local\\omp",
+    });
+    expect(ompChildEnv("C:\\Users\\u\\AppData\\Local\\omp\\omp.exe", { Path: "" }, "win32")).toEqual({
+      Path: "C:\\Users\\u\\AppData\\Local\\omp",
+    });
+  });
+
+  it("leaves mixed-case Path untouched on POSIX", () => {
+    expect(ompChildEnv("/opt/omp/bin/omp", { PATH: "/usr/bin", Path: "untouched" }, "linux")).toEqual({
+      PATH: "/opt/omp/bin:/usr/bin",
+      Path: "untouched",
+    });
   });
 
   it.runIf(process.platform === "linux")(
@@ -100,7 +143,7 @@ describe("runOmpOnce", () => {
 
     expect(fake.invocation().ompPath).toBe("/opt/omp/bin/omp");
     expect(fake.invocation().argv).toBe(argv);
-    expect(fake.invocation().env.PATH?.startsWith(`/opt/omp/bin${path.delimiter}`)).toBe(true);
+    expect(readEnvPath(fake.invocation().env)?.startsWith(`${path.dirname("/opt/omp/bin/omp")}${path.delimiter}`)).toBe(true);
     expect(fake.stderr.listenerCount("data")).toBe(1);
     fake.stderr.write("Working...");
     fake.stdout.write("first");
