@@ -549,6 +549,15 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // preference, so OmpPage.tsx's row hint carries the billing caveat. An
       // older binary publishes no key, so the per-key skip rule hides it.
       "exa.searchMode",
+      // omp 19.4.5 (issue #1608, upstream #21208 / #20812): how often omp polls
+      // provider usage endpoints for the status-line quota and account
+      // ranking; enum 30s|1m|5m|off (default 5m) whose options ride in from
+      // `omp config list` via parseEnumOptions. Upstream files it under its
+      // Providers tab's Services group. `off` stops background polls entirely;
+      // OmpPage.tsx's row hint carries where usage then comes from and the
+      // auth-broker caveat. An older binary publishes no key, so the per-key
+      // skip rule hides the row.
+      "usage.refreshInterval",
     ],
   },
   {

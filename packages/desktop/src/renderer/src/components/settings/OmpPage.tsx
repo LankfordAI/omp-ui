@@ -100,6 +100,11 @@ export const ROW_HINTS: Partial<Record<string, string>> = {
   // lite by default, and omp's own one-line description cannot say full bills.
   "exa.searchMode":
     "How Exa searches with an API key: lite (the omp 19.4.7 default) is Exa's low-latency search returning query-relevant highlights as snippets; full restores the previous behavior — auto search with per-result summaries and a synthesized answer — which Exa bills for every result it summarizes. Affects sessions started afterwards.",
+  // omp 19.4.5 (issue #1608): the cadence also governs how fresh the quota
+  // readouts omp-ui shows from omp's usage reports are — omp's own copy only
+  // names its status line — and where usage comes from once polls are off.
+  "usage.refreshInterval":
+    "How often omp polls provider usage endpoints for the status-line quota and account ranking; the quota readouts omp-ui shows ride on the same reports. off stops background polls entirely — usage then comes only from response headers, /usage, and resets. An auth broker polls on its own schedule, unaffected. Changes apply to sessions started afterwards.",
 };
 
 export function OmpPage({
