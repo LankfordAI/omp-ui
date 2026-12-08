@@ -100,7 +100,7 @@ function candidate(machineKey: string, patch: Partial<PlacementCandidate> = {}, 
   return { machineKey, projectCwd: `/${machineKey}/proj`, weight: 50, report: report(reportPatch), receivedAt: NOW, ...patch };
 }
 
-describe("fleetToolAccess (#1076)", () => {
+describe("sessionToolAccess (#1076)", () => {
   it.each([
     ["a chat with the setting off", { chat: true, agentDispatchEnabled: false, requestedByKind: null }, "granted"],
     ["a chat with the setting on", { chat: true, agentDispatchEnabled: true, requestedByKind: null }, "granted"],
@@ -937,7 +937,7 @@ describe("omp-ui_fleet_update tool arguments", () => {
   });
 });
 
-describe("omp-ui_fleet_status waitMs (#958)", () => {
+describe("omp-ui_session_status waitMs (#958)", () => {
   it("defaults to 0 and accepts whole numbers up to the cap", () => {
     expect(parseSessionToolArguments("omp-ui_session_status", { dispatchId: " d-1 " })).toEqual({ ok: true, tool: "status", selector: { dispatchId: "d-1" }, waitMs: 0 });
     expect(parseSessionToolArguments("omp-ui_session_status", { batchId: "b", waitMs: FLEET_STATUS_WAIT_MAX_MS })).toEqual({
@@ -956,7 +956,7 @@ describe("omp-ui_fleet_status waitMs (#958)", () => {
   });
 });
 
-describe("omp-ui_fleet_send (#959)", () => {
+describe("omp-ui_session_send (#959)", () => {
   const requester = { instanceId: "inst-a", label: "studio", kind: "agent", sourceTabId: "tab-1" } as const;
   const send = (args: unknown) => parseSessionToolArguments("omp-ui_session_send", args);
 
@@ -989,7 +989,7 @@ describe("omp-ui_fleet_send (#959)", () => {
   });
 });
 
-describe("omp-ui_fleet_finish landedOn (#1013)", () => {
+describe("omp-ui_session_finish landedOn (#1013)", () => {
   const finishRequester = {
     instanceId: "inst-a",
     label: "studio",
@@ -1037,7 +1037,7 @@ describe("omp-ui_fleet_finish landedOn (#1013)", () => {
   });
 });
 
-describe("omp-ui_fleet_stop / omp-ui_fleet_settle arguments (#1400)", () => {
+describe("omp-ui_session_stop / omp-ui_session_settle arguments (#1400)", () => {
   it("parses dispatchId only, trimmed, discriminating stop from settle", () => {
     expect(parseSessionToolArguments("omp-ui_session_stop", { dispatchId: " d-1 " })).toEqual({
       ok: true,

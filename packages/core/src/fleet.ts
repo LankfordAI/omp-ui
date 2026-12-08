@@ -44,7 +44,7 @@ export const FLEET_DETACHED_EXEC_TIMEOUT_MS = 30 * 60_000;
 export const FLEET_EXEC_POLL_TAIL = 4_096;
 /** Longest a poll waits for the process to finish; inside the 45 s member-call bound. */
 export const FLEET_EXEC_POLL_WAIT_MAX_MS = 25_000;
-/** Longest omp-ui_fleet_status waits; inside the 60 s host-answer watchdog with the 5 s summary race. */
+/** Longest omp-ui_session_status waits; inside the 60 s host-answer watchdog with the 5 s summary race. */
 export const FLEET_STATUS_WAIT_MAX_MS = 45_000;
 /** Running detached execs per member, across all dispatchers. */
 export const FLEET_DETACHED_EXECS_RUNNING_MAX = 4;
