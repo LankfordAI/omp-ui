@@ -274,6 +274,7 @@ export function rpcTabState(patch: Partial<RpcTabState> = {}): RpcTabState {
     subagentControlError: null,
     autoresearch: null,
     limits: null,
+    contextBreakdown: null,
     asyncJobs: null,
     asyncNotices: {},
     asyncJobsKill: null,

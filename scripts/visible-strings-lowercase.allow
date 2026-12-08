@@ -67,6 +67,7 @@ components/AdvisorControl.tsx: dev/test
 components/ApprovalModeControl.tsx: approval mode
 components/AskFormCard.tsx: recommended
 components/ComposerActions.tsx: while running
+components/ContextBreakdown.tsx: context split
 components/HostModelPicker.tsx: host model picker
 components/HostModelPicker.tsx: recent
 components/InspectorRail.tsx: context

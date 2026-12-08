@@ -7,6 +7,7 @@ import type { ArtifactReference, ArtifactRefreshEntry } from "@omp-ui/core/artif
 import { withArtifactRefreshContext, withArtifactReferenceContext } from "@omp-ui/core/artifact-references";
 import { ADVISOR_STATS_COMMAND } from "@omp-ui/core/advisor-stats";
 import { LIMITS_COMMAND } from "@omp-ui/core/limits";
+import { CONTEXT_BREAKDOWN_COMMAND } from "@omp-ui/core/context-breakdown";
 import { SESSION_SPEND_COMMAND } from "@omp-ui/core/session-spend";
 import {
   COMPOSER_PREDICTIONS_COMMAND,
@@ -210,6 +211,7 @@ export type SessionParamsSlice = Pick<
   | "refreshStats"
   | "refreshAdvisorStats"
   | "refreshLimits"
+  | "refreshContextBreakdown"
   | "refreshSessionSpend"
   | "refreshComposerPredictions"
   | "requestComposerPrediction"
@@ -3129,6 +3131,11 @@ export function createSessionParamsSlice(
     await m.runBridgeCommand(tabId, LIMITS_COMMAND, "", { allowDuringBoot: true, quiet: true });
   };
 
+  const refreshContextBreakdown = async (tabId: string): Promise<void> => {
+    // The refreshLimits shape: the bridge answers over setStatus (issue #1611).
+    await m.runBridgeCommand(tabId, CONTEXT_BREAKDOWN_COMMAND, "", { allowDuringBoot: true, quiet: true });
+  };
+
   const refreshSessionSpend = async (tabId: string): Promise<void> => {
     // The refreshLimits shape: the bridge answers over setStatus (issue #866).
     await m.runBridgeCommand(tabId, SESSION_SPEND_COMMAND, "", { allowDuringBoot: true, quiet: true });
@@ -3306,6 +3313,7 @@ export function createSessionParamsSlice(
     refreshStats,
     refreshAdvisorStats,
     refreshLimits,
+    refreshContextBreakdown,
     refreshSessionSpend,
     refreshComposerPredictions,
     requestComposerPrediction,

@@ -121,6 +121,7 @@ import type { AsyncNoticeFeed } from "../lib/async-notices";
 import type { CacheWarmingMethod, SessionSpendSnapshot } from "@omp-ui/core/session-spend";
 import type { ComposerPredictionsSnapshot } from "@omp-ui/core/composer-predictions";
 import type { LimitsView } from "@omp-ui/core/limits";
+import type { ContextBreakdownView } from "@omp-ui/core/context-breakdown";
 import type { McpRuntimeStatus } from "@omp-ui/core/mcp-status";
 import type {
   CapabilitySectionId,
@@ -451,6 +452,12 @@ export interface RpcTabState {
   autoresearch: AutoresearchSnapshot | null;
   /** Rate-window snapshot as the limits bridge published it (issue #673); null until first observed. */
   limits: LimitsView | null;
+  /**
+   * Per-category context breakdown as the context-breakdown bridge published
+   * it (issue #1611, omp ≥ 19.4.7); null until first observed. Display state
+   * only — omp owns the category accounting behind `ctx.getContextBreakdown()`.
+   */
+  contextBreakdown: ContextBreakdownView | null;
   /**
    * The session's omp background jobs as the async-jobs bridge published them
    * (issue #835). Display state only — omp's async job manager owns the jobs;
@@ -2303,6 +2310,8 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   refreshStats(tabId: string): Promise<void>;
   refreshAdvisorStats(tabId: string): Promise<void>;
   refreshLimits(tabId: string): Promise<void>;
+  /** Arms the context-breakdown bridge and asks it to republish (issue #1611); quiet. */
+  refreshContextBreakdown(tabId: string): Promise<void>;
   /** Arms the session-spend bridge and asks it to republish (issue #866); quiet. */
   refreshSessionSpend(tabId: string): Promise<void>;
   /** Arms the composer-predictions bridge and asks it to republish (issue #1239); quiet. */
