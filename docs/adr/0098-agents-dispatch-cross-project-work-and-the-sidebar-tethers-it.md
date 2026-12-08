@@ -72,3 +72,5 @@ The arm rides ahead of `set_event_filter`, the host tool registration, and the f
 **Length tiers.** The paragraph names the real paths (agent dir, userData, sessions root, archive root), so the text can outgrow `PROJECT_SCOPE_TEXT_MAX` (4,000), and the bridge silently drops an arm above that cap. The text is built in three tiers and the first that fits wins: the full location with named paths; the generic location with named paths; the generic location with generic path names. The third tier measures 3,503 characters for *dispatch*, and every other role stays under 2,250.
 
 Still guidance, not a fence.
+
+**Amended 2026-12-08 (#1629, [ADR-0107](0107-split-session-scheduling-project-tools-and-fleet-host-management.md)):** Project scope guidance now gates on `sessionToolAccess` and directs cross-project work to `omp-ui_session_dispatch` and unregistered local repositories to `omp-ui_project_add` (replacing `omp-ui_fleet_dispatch` and `omp-ui_fleet_project` on `"this computer"`).

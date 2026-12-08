@@ -157,3 +157,4 @@ turned on; the owner's check is enforced on the inbound handler.**
   rung, `terminal`, above `full`, for a user-opened interactive shell on the
   member. Exec stays one bounded command; the master switch now gates Full
   control and everything above it.
+- ADR-0107 (split session scheduling, project tools, and fleet host management) — *amended (#1629):* remote Fleet host tools (`omp-ui_fleet_machines`, `_exec`, `_exec_poll`, `_project`, `_update`, `_grant_raise`) moved under `FleetHostManager` and the independent `fleetAgentHostTools` gate (*Let agents manage remote fleet hosts*), suppressed when 0 remote instances are joined; `omp-ui_fleet_project` now serves remote members only (refusing `"this computer"` in favor of `omp-ui_project_add`).
