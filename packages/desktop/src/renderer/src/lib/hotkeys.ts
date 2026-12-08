@@ -121,9 +121,11 @@ function firesInTextFields(combo: string): boolean {
 
 /** Bare letters belong to whatever the user is typing into. */
 export function isTypingTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || target.isContentEditable;
+  if (target === null || typeof target !== "object" || !("tagName" in target)) return false;
+  const el = target as { tagName: unknown; isContentEditable?: unknown };
+  if (typeof el.tagName !== "string") return false;
+  const tag = el.tagName.toUpperCase();
+  return tag === "INPUT" || tag === "TEXTAREA" || el.isContentEditable === true;
 }
 
 /** Every mounted map's latest-ref, so a focused surface can ask before it swallows a chord. */

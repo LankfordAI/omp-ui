@@ -4778,6 +4778,67 @@ describe("live voice in plan review", () => {
     expect(tab().live).toBe(current);
     expect(h.useStore.getState().liveVoice[h.TAB]?.armed).toBe(true);
   });
+
+  it("cancelling a release tail via acceptPlanReview or deferPlanReview closes the mic immediately", async () => {
+    vi.useFakeTimers();
+    try {
+      await arm();
+      const peer = h.livePeers.at(-1)!;
+      const pressing = h.useStore.getState().setLiveTalking(h.TAB, true);
+      await ack("live_mute");
+      await pressing;
+      expect(peer.micEnabled).toBe(true);
+
+      await h.useStore.getState().setLiveTalking(h.TAB, false);
+      // Still inside the 800 ms release tail: mic remains open until tail fires.
+      expect(peer.micEnabled).toBe(true);
+      expect(verbs("live_mute").map((entry) => entry.cmd.muted)).toEqual([false]);
+
+      // Entering Plan Review cancels timers before the tail expires; mic must close synchronously.
+      h.mockBackend.readPlanFile.mockReturnValueOnce(h.deferred<string | null>().promise);
+      h.useStore.getState().acceptPlanReview(h.TAB, {
+        frame: { id: "tail-review" },
+        request: { title: "tail-review", planFilePath: "local://tail-plan.html", planAbsPath: "/p/tail-plan.html" },
+      });
+      expect(peer.micEnabled).toBe(false);
+      expect(verbs("live_mute").map((entry) => entry.cmd.muted)).toEqual([false, true]);
+      await ack("live_mute");
+
+      // Repeat for deferPlanReview during a release tail.
+      const pressingAgain = h.useStore.getState().setLiveTalking(h.TAB, true);
+      await ack("live_mute");
+      await pressingAgain;
+      expect(peer.micEnabled).toBe(true);
+      await h.useStore.getState().setLiveTalking(h.TAB, false);
+      expect(peer.micEnabled).toBe(true);
+      h.useStore.getState().deferPlanReview(h.TAB);
+      expect(peer.micEnabled).toBe(false);
+      expect(verbs("live_mute").map((entry) => entry.cmd.muted)).toEqual([false, true, false, true]);
+      await ack("live_mute");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rejects hold-to-talk while a plan-review reconnect is in flight and keeps the new peer muted", async () => {
+    await arm();
+    await present();
+    await ack("live_stop");
+    // live_connect is now in flight on the replacement peer.
+    const replacementPeer = h.livePeers.at(-1)!;
+    expect(replacementPeer.micEnabled).toBe(false);
+    h.useStore.getState().handleRpcFrame(h.TAB, { type: "live_phase", phase: "connecting" });
+    const muteCountBefore = verbs("live_mute").length;
+
+    await h.useStore.getState().setLiveTalking(h.TAB, true);
+    expect(replacementPeer.micEnabled).toBe(false);
+    expect(peekTabRuntime(h.TAB)?.liveTalking).not.toBe(true);
+    expect(verbs("live_mute")).toHaveLength(muteCountBefore);
+
+    await ack("live_connect");
+    expect(replacementPeer.micEnabled).toBe(false);
+    expect(peekTabRuntime(h.TAB)?.liveTalking).toBe(false);
+  });
 });
 
 describe("prompt wire block order (issue #1139, ADR-0092)", () => {

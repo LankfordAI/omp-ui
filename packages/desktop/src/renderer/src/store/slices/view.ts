@@ -472,6 +472,7 @@ export function installLiveVoiceParkResumeGuard(
     if (left !== null && state.rpc[left] !== undefined) {
       const rt = m.runtime(left);
       // Leaving cancels even a start whose acknowledgment has not landed.
+      state.flushLiveTalkMute(left);
       bumpLiveVoiceGeneration(left);
       cancelLiveSwitch(left);
       const live = state.rpc[left]!.live;

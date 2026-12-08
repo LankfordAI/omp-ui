@@ -195,10 +195,12 @@ export function PlanReview({
   tabId,
   fill = false,
   dictationActive = false,
+  onPlanFrameChange,
 }: {
   tabId: string;
   fill?: boolean;
   dictationActive?: boolean;
+  onPlanFrameChange?: (frame: HTMLIFrameElement | null) => void;
 }) {
   const review = useStore((s) => s.rpc[tabId]?.planReview);
   const backRoot = useRef<HTMLDivElement>(null);
@@ -287,7 +289,13 @@ export function PlanReview({
   // select in this DOM; HTML plans select inside the review frame.
   const planDocRef = useRef<HTMLDivElement>(null);
   const [planFrame, setPlanFrame] = useState<HTMLIFrameElement | null>(null);
-  const onPlanFrame = useCallback((frame: HTMLIFrameElement | null) => setPlanFrame(frame), []);
+  const reviewActive = review != null && !deferred;
+  useEffect(() => {
+    onPlanFrameChange?.(reviewActive ? planFrame : null);
+    return () => {
+      onPlanFrameChange?.(null);
+    };
+  }, [onPlanFrameChange, planFrame, reviewActive]);
   const [planMenu, setPlanMenu] = useState<{ x: number; y: number; text: string } | null>(null);
   const [planComment, setPlanComment] = useState<SelectionAnchor | null>(null);
   const surfaceIdle = planMenu === null && planComment === null;
@@ -1007,7 +1015,7 @@ export function PlanReview({
                     source={planText ?? planHtml ?? ""}
                     title="Proposed plan"
                     className="min-h-0 flex-1"
-                    onFrame={onPlanFrame}
+                    onFrame={setPlanFrame}
                   />
                 ) : planText ? (
                   <Markdown text={planText} />

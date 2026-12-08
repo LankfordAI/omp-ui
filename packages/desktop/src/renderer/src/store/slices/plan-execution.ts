@@ -255,6 +255,7 @@ export function createPlanExecutionSlice(
   };
 
   const cancelReviewSwitch = (tabId: string): void => {
+    get().flushLiveTalkMute(tabId);
     bumpLiveVoiceGeneration(tabId);
     cancelLiveSwitch(tabId);
     clearLiveTimers(tabId);

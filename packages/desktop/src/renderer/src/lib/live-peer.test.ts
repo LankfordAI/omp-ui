@@ -75,4 +75,24 @@ describe("createSpeakerGate (half-duplex, ADR-0087)", () => {
     expect(speaker.plays).toBe(0);
     expect(speaker.pauses).toBe(0);
   });
+
+  it("startPlayback plays immediately when the microphone is closed", () => {
+    const speaker = stubSpeaker(false);
+    const gate = createSpeakerGate(speaker);
+    gate.startPlayback();
+    expect(speaker.plays).toBe(1);
+    expect(speaker.paused).toBe(false);
+  });
+
+  it("startPlayback defers playback while the microphone is open and starts it on close", () => {
+    const speaker = stubSpeaker(false);
+    const gate = createSpeakerGate(speaker);
+    gate.setMicOpen(true);
+    gate.startPlayback();
+    expect(speaker.plays).toBe(0);
+    expect(speaker.paused).toBe(true);
+    gate.setMicOpen(false);
+    expect(speaker.plays).toBe(1);
+    expect(speaker.paused).toBe(false);
+  });
 });
