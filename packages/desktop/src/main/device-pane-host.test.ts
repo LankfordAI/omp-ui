@@ -12,9 +12,18 @@ import {
   type EmulatorRotation,
 } from "@omp-ui/core";
 import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DevicePaneHost, type DeviceRunResult, type DevicePaneHostDeps, type EmulatorGrpc } from "./device-pane-host";
+import {
+  DevicePaneHost,
+  defaultRun,
+  resolveExecInvocation,
+  type DeviceRunResult,
+  type DevicePaneHostDeps,
+  type EmulatorGrpc,
+} from "./device-pane-host";
 import { GrpcStatusError } from "./emulator-grpc";
 
 const SDK: AndroidSdkPaths = {
@@ -1732,5 +1741,138 @@ describe("agent child ownership", () => {
     expect(answer.isError).toBe(true);
     expect(h.run).not.toHaveBeenCalled();
     expect((await h.host.inventory()).creation.available).toBe(false);
+  });
+});
+
+describe("Windows batch execution and defaultRun hardening", () => {
+  it("passes non-Windows paths and Windows native executables straight through", () => {
+    expect(
+      resolveExecInvocation("/sdk/cmdline-tools/latest/bin/avdmanager", ["list", "device"], {}, "linux"),
+    ).toEqual({
+      file: "/sdk/cmdline-tools/latest/bin/avdmanager",
+      args: ["list", "device"],
+      windowsVerbatimArguments: false,
+    });
+    expect(
+      resolveExecInvocation("/tmp/avdmanager.bat", ["list", "device"], {}, "darwin"),
+    ).toEqual({
+      file: "/tmp/avdmanager.bat",
+      args: ["list", "device"],
+      windowsVerbatimArguments: false,
+    });
+    expect(
+      resolveExecInvocation("C:\\Android\\Sdk\\platform-tools\\adb.exe", ["devices"], {}, "win32"),
+    ).toEqual({
+      file: "C:\\Android\\Sdk\\platform-tools\\adb.exe",
+      args: ["devices"],
+      windowsVerbatimArguments: false,
+    });
+  });
+
+  it("wraps .bat and .cmd invocations on win32 with cmd.exe /d /s /c and verbatim arguments", () => {
+    const env = { ComSpec: "C:\\Windows\\System32\\cmd.exe" };
+    expect(
+      resolveExecInvocation(
+        "C:/Users/Jane Doe/Program Files (x86)/Android/Sdk/cmdline-tools/latest/bin/avdmanager.BAT",
+        ["create", "avd", "-n", "Pixel_Fold_35", "-k", "system-images;android-35;google_apis;x86_64", "-d", "7.6in Foldable"],
+        env,
+        "win32",
+      ),
+    ).toEqual({
+      file: "C:\\Windows\\System32\\cmd.exe",
+      args: [
+        "/d",
+        "/s",
+        "/c",
+        "\"\"C:\\Users\\Jane Doe\\Program Files (x86)\\Android\\Sdk\\cmdline-tools\\latest\\bin\\avdmanager.BAT\" \"create\" \"avd\" \"-n\" \"Pixel_Fold_35\" \"-k\" \"system-images;android-35;google_apis;x86_64\" \"-d\" \"7.6in Foldable\"\"",
+      ],
+      windowsVerbatimArguments: true,
+    });
+
+    expect(
+      resolveExecInvocation("C:\\Sdk\\tool.cmd", ["path\\with\\trailing\\"], { COMSPEC: "D:\\cmd.exe" }, "win32"),
+    ).toEqual({
+      file: "D:\\cmd.exe",
+      args: ["/d", "/s", "/c", "\"\"C:\\Sdk\\tool.cmd\" \"path\\with\\trailing\\\\\"\""],
+      windowsVerbatimArguments: true,
+    });
+  });
+
+  it("falls back to cmd.exe when ComSpec is absent or blank", () => {
+    vi.stubEnv("ComSpec", "");
+    vi.stubEnv("COMSPEC", "   ");
+    expect(
+      resolveExecInvocation("C:\\Sdk\\avdmanager.bat", ["list", "device"], { ComSpec: "   " }, "win32"),
+    ).toEqual({
+      file: "cmd.exe",
+      args: ["/d", "/s", "/c", "\"\"C:\\Sdk\\avdmanager.bat\" \"list\" \"device\"\""],
+      windowsVerbatimArguments: true,
+    });
+  });
+
+  it.each([
+    ["CR in path", "C:\\Sdk\\bad\r.bat", ["list"]],
+    ["LF in path", "C:\\Sdk\\bad\n.bat", ["list"]],
+    ["NUL in path", "C:\\Sdk\\bad\0.bat", ["list"]],
+    ["quote in path", "C:\\Sdk\\bad\".bat", ["list"]],
+    ["percent in path", "C:\\Sdk\\%TEMP%\\avdmanager.bat", ["list"]],
+    ["CR in arg", "C:\\Sdk\\avdmanager.bat", ["a\rb"]],
+    ["LF in arg", "C:\\Sdk\\avdmanager.bat", ["a\nb"]],
+    ["NUL in arg", "C:\\Sdk\\avdmanager.bat", ["a\0b"]],
+    ["quote in arg", "C:\\Sdk\\avdmanager.bat", ["a\"b"]],
+    ["percent in arg", "C:\\Sdk\\avdmanager.bat", ["%PATH%"]],
+  ])("rejects disallowed Windows batch token (%s)", (_label, file, args) => {
+    expect(() => resolveExecInvocation(file, args, {}, "win32")).toThrow(/Disallowed character in Windows batch/);
+  });
+
+  it("resolves defaultRun spawn failures with the binary path instead of throwing", async () => {
+    vi.useRealTimers();
+    const missing = path.join(os.tmpdir(), "omp-ui-nonexistent-avdmanager-binary");
+    const result = await defaultRun(missing, ["list", "device"], { env: process.env, timeoutMs: 5_000 });
+    expect(result.code).toBeNull();
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain(missing);
+  });
+
+  it("degrades only creation in inventory() when avdmanager fails and surfaces stderr detail", async () => {
+    const h = harness({
+      run: async (file) => file === SDK.avdmanager
+        ? { code: null, stdout: "", stderr: `${SDK.avdmanager}: spawn EINVAL` }
+        : undefined,
+    });
+    const inventory = await h.host.inventory();
+    expect(inventory.targets).toEqual(expect.arrayContaining([
+      expect.objectContaining({ serial: SERIAL, avd: "Fold", state: "running" }),
+      expect.objectContaining({ avd: "Stopped", state: "stopped" }),
+    ]));
+    expect(inventory.images.map((i) => i.packageId)).toEqual([IMAGE]);
+    expect(inventory.creation.available).toBe(false);
+    expect(inventory.creation.reason).toContain("avdmanager could not list native device profiles:");
+    expect(inventory.creation.reason).toContain(`${SDK.avdmanager}: spawn EINVAL`);
+  });
+
+  it.runIf(process.platform === "win32")("executes a real .bat file on Windows preserving spaces and semicolons through %*", async () => {
+    vi.useRealTimers();
+    const root = await mkdtemp(path.join(os.tmpdir(), "omp ui sdk "));
+    try {
+      const batchPath = path.join(root, "avdmanager.bat");
+      await writeFile(
+        batchPath,
+        `@echo off\r\n"${process.execPath}" -e "process.stdout.write(JSON.stringify(process.argv.slice(1)))" %*\r\n`,
+        "utf8",
+      );
+      const args = ["create", "avd", "-n", "Pixel_Fold_35", "-k", "system-images;android-35;google_apis;x86_64", "-d", "7.6in Foldable"];
+      const okResult = await defaultRun(batchPath, args, { env: process.env, timeoutMs: 15_000 });
+      expect(okResult.code).toBe(0);
+      expect(JSON.parse(okResult.stdout)).toEqual(args);
+
+      const unsafeBatch = path.join(root, "%UNSAFE%.bat");
+      const rejected = await defaultRun(unsafeBatch, ["list", "device"], { env: process.env, timeoutMs: 5_000 });
+      expect(rejected.code).toBeNull();
+      expect(rejected.stdout).toBe("");
+      expect(rejected.stderr).toContain(unsafeBatch);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
