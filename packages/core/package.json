@@ -104,7 +104,8 @@
     "./secret-request": "./src/secret-request.ts",
     "./openui-contract": "./src/openui-contract.ts",
     "./openui": "./src/openui.ts",
-    "./request-telemetry": "./src/request-telemetry.ts"
+    "./request-telemetry": "./src/request-telemetry.ts",
+    "./customizations-types": "./src/customizations-types.ts"
   },
   "scripts": {
     "test": "vitest run --passWithNoTests",

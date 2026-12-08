@@ -213,6 +213,7 @@ export function createRoutinesSlice(set: SetState, get: GetState): RoutinesSlice
         fleet: null,
         fleetTerminal: null,
         compactSurface: null,
+        customizationsOpen: false,
       });
       void get().refreshRoutines(target);
       // Prefetch other enabled hosts in the background so dropdown counts/badges populate.

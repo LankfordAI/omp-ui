@@ -75,6 +75,22 @@ import {
   type RoutineTestScriptRequest,
 } from "./routine";
 import type {
+  CustomizationsBrowseGithubMcpRequest,
+  CustomizationsBrowseSkillshareRequest,
+  CustomizationsBrowseSkillsShRequest,
+  CustomizationsDiscoverPluginsRequest,
+  CustomizationsInstallSkillsShRequest,
+  CustomizationsManageMarketplaceRequest,
+  CustomizationsPluginActionRequest,
+  CustomizationsPreviewSkillsShRequest,
+  CustomizationsRemoveLocalSkillRequest,
+  CustomizationsSkillshareActionRequest,
+  CustomizationsSourcePrefs,
+  CustomizationScope,
+  McpRemoveServerRequest,
+  McpUpsertServerRequest,
+} from "./customizations-types";
+import type {
   AgentMode,
   ApprovalMode,
   SpendCapKey,
@@ -1497,3 +1513,352 @@ export const swarmDefaultSpendCapUsdCodec: ArgCodec<number> = codec(
 
 /** Per-project MCP server preference override (`default` | `enabled` | `disabled`). */
 export const projectMcpPreferenceCodec = oneOf("default", "enabled", "disabled");
+
+/* ------------------------------------------- Customizations Store (#1641) */
+
+function decodeCustomizationScope(value: unknown, path: string): CustomizationScope {
+  if (!isObject(value)) return fail(path, "a customization scope ({ kind: 'user' | 'project' })");
+  if (value.kind === "user") return { kind: "user" };
+  if (value.kind === "project") {
+    if (typeof value.projectCwd !== "string" || value.projectCwd.trim().length === 0) {
+      return fail(`${path}.projectCwd`, "a non-empty project path");
+    }
+    return { kind: "project", projectCwd: value.projectCwd };
+  }
+  return fail(`${path}.kind`, "'user' or 'project'");
+}
+
+function decodeStringRecord(value: unknown, path: string): Record<string, string> {
+  if (!isObject(value)) return fail(path, "a string-to-string record");
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (typeof v !== "string") return fail(`${path}.${k}`, "a string");
+    out[k] = v;
+  }
+  return out;
+}
+
+export const customizationsSourcePrefsCodec: ArgCodec<CustomizationsSourcePrefs> = {
+  expected: "a customizations source prefs object ({ githubMcp, skillsSh, skillshare })",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, this.expected);
+    if (typeof value.githubMcp !== "boolean") return fail(`${path}.githubMcp`, "a boolean");
+    if (typeof value.skillsSh !== "boolean") return fail(`${path}.skillsSh`, "a boolean");
+    if (typeof value.skillshare !== "boolean") return fail(`${path}.skillshare`, "a boolean");
+    return {
+      githubMcp: value.githubMcp,
+      skillsSh: value.skillsSh,
+      skillshare: value.skillshare,
+    };
+  },
+};
+
+export const customizationsBrowseGithubMcpCodec: ArgCodec<CustomizationsBrowseGithubMcpRequest> = {
+  expected: "a GitHub MCP browse request",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, this.expected);
+    const out: CustomizationsBrowseGithubMcpRequest = {};
+    if (value.cursor !== undefined && value.cursor !== null) {
+      if (typeof value.cursor !== "string") return fail(`${path}.cursor`, "a string or null");
+      out.cursor = value.cursor;
+    }
+    if (value.search !== undefined && value.search !== null) {
+      if (typeof value.search !== "string") return fail(`${path}.search`, "a string or null");
+      out.search = value.search;
+    }
+    if (value.limit !== undefined && value.limit !== null) {
+      if (typeof value.limit !== "number" || !Number.isFinite(value.limit)) {
+        return fail(`${path}.limit`, "a finite number or null");
+      }
+      out.limit = value.limit;
+    }
+    if (value.refresh !== undefined) {
+      if (typeof value.refresh !== "boolean") return fail(`${path}.refresh`, "a boolean");
+      out.refresh = value.refresh;
+    }
+    return out;
+  },
+};
+
+export const customizationsBrowseSkillsShCodec: ArgCodec<CustomizationsBrowseSkillsShRequest> = {
+  expected: "a skills.sh browse request",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, this.expected);
+    const out: CustomizationsBrowseSkillsShRequest = {};
+    if (value.feed !== undefined) {
+      if (value.feed !== "all-time" && value.feed !== "trending") {
+        return fail(`${path}.feed`, "'all-time' or 'trending'");
+      }
+      out.feed = value.feed;
+    }
+    if (value.page !== undefined) {
+      if (typeof value.page !== "number" || !Number.isFinite(value.page)) {
+        return fail(`${path}.page`, "a finite number");
+      }
+      out.page = value.page;
+    }
+    if (value.search !== undefined && value.search !== null) {
+      if (typeof value.search !== "string") return fail(`${path}.search`, "a string or null");
+      out.search = value.search;
+    }
+    if (value.limit !== undefined && value.limit !== null) {
+      if (typeof value.limit !== "number" || !Number.isFinite(value.limit)) {
+        return fail(`${path}.limit`, "a finite number or null");
+      }
+      out.limit = value.limit;
+    }
+    if (value.refresh !== undefined) {
+      if (typeof value.refresh !== "boolean") return fail(`${path}.refresh`, "a boolean");
+      out.refresh = value.refresh;
+    }
+    return out;
+  },
+};
+
+export const customizationsPreviewSkillsShCodec: ArgCodec<CustomizationsPreviewSkillsShRequest> = {
+  expected: "a skills.sh preview request",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, this.expected);
+    if (typeof value.repo !== "string" || value.repo.trim().length === 0) {
+      return fail(`${path}.repo`, "a non-empty repo string");
+    }
+    if (typeof value.skillId !== "string" || value.skillId.trim().length === 0) {
+      return fail(`${path}.skillId`, "a non-empty skillId string");
+    }
+    return {
+      repo: value.repo,
+      skillId: value.skillId,
+      scope: decodeCustomizationScope(value.scope, `${path}.scope`),
+    };
+  },
+};
+
+export const customizationsBrowseSkillshareCodec: ArgCodec<CustomizationsBrowseSkillshareRequest> = {
+  expected: "a skillshare browse request",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, this.expected);
+    if (typeof value.query !== "string") return fail(`${path}.query`, "a string");
+    const out: CustomizationsBrowseSkillshareRequest = { query: value.query };
+    if (value.projectCwd !== undefined && value.projectCwd !== null) {
+      if (typeof value.projectCwd !== "string") return fail(`${path}.projectCwd`, "a string or null");
+      out.projectCwd = value.projectCwd;
+    }
+    return out;
+  },
+};
+
+export const customizationsDiscoverPluginsCodec: ArgCodec<CustomizationsDiscoverPluginsRequest> = {
+  expected: "a plugin discover request",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, this.expected);
+    const out: CustomizationsDiscoverPluginsRequest = {};
+    if (value.marketplace !== undefined && value.marketplace !== null) {
+      if (typeof value.marketplace !== "string") return fail(`${path}.marketplace`, "a string or null");
+      out.marketplace = value.marketplace;
+    }
+    if (value.query !== undefined && value.query !== null) {
+      if (typeof value.query !== "string") return fail(`${path}.query`, "a string or null");
+      out.query = value.query;
+    }
+    if (value.projectCwd !== undefined && value.projectCwd !== null) {
+      if (typeof value.projectCwd !== "string") return fail(`${path}.projectCwd`, "a string or null");
+      out.projectCwd = value.projectCwd;
+    }
+    if (value.refresh !== undefined) {
+      if (typeof value.refresh !== "boolean") return fail(`${path}.refresh`, "a boolean");
+      out.refresh = value.refresh;
+    }
+    return out;
+  },
+};
+
+export const customizationsManageMarketplaceCodec: ArgCodec<CustomizationsManageMarketplaceRequest> = {
+  expected: "a marketplace manage request",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, this.expected);
+    if (value.action !== "add" && value.action !== "remove" && value.action !== "update") {
+      return fail(`${path}.action`, "'add', 'remove', or 'update'");
+    }
+    const out: CustomizationsManageMarketplaceRequest = { action: value.action };
+    if (value.target !== undefined && value.target !== null) {
+      if (typeof value.target !== "string") return fail(`${path}.target`, "a string or null");
+      out.target = value.target;
+    }
+    if (value.projectCwd !== undefined && value.projectCwd !== null) {
+      if (typeof value.projectCwd !== "string") return fail(`${path}.projectCwd`, "a string or null");
+      out.projectCwd = value.projectCwd;
+    }
+    return out;
+  },
+};
+
+export const mcpUpsertServerCodec: ArgCodec<McpUpsertServerRequest> = {
+  expected: "an MCP upsert server request",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, this.expected);
+    if (value.projectCwd !== null && typeof value.projectCwd !== "string") {
+      return fail(`${path}.projectCwd`, "a string or null");
+    }
+    if (typeof value.name !== "string" || value.name.length === 0) {
+      return fail(`${path}.name`, "a non-empty string");
+    }
+    if (value.transport !== "http" && value.transport !== "sse" && value.transport !== "stdio") {
+      return fail(`${path}.transport`, "'http', 'sse', or 'stdio'");
+    }
+    const out: McpUpsertServerRequest = {
+      projectCwd: value.projectCwd,
+      scope: decodeCustomizationScope(value.scope, `${path}.scope`),
+      name: value.name,
+      transport: value.transport,
+    };
+    if (value.url !== undefined) {
+      if (typeof value.url !== "string") return fail(`${path}.url`, "a string");
+      out.url = value.url;
+    }
+    if (value.headers !== undefined) {
+      out.headers = decodeStringRecord(value.headers, `${path}.headers`);
+    }
+    if (value.command !== undefined) {
+      if (typeof value.command !== "string") return fail(`${path}.command`, "a string");
+      out.command = value.command;
+    }
+    if (value.args !== undefined) {
+      if (!Array.isArray(value.args) || !value.args.every((a) => typeof a === "string")) {
+        return fail(`${path}.args`, "a string array");
+      }
+      out.args = value.args;
+    }
+    if (value.env !== undefined) {
+      out.env = decodeStringRecord(value.env, `${path}.env`);
+    }
+    if (value.overwrite !== undefined) {
+      if (typeof value.overwrite !== "boolean") return fail(`${path}.overwrite`, "a boolean");
+      out.overwrite = value.overwrite;
+    }
+    return out;
+  },
+};
+
+export const mcpRemoveServerCodec: ArgCodec<McpRemoveServerRequest> = {
+  expected: "an MCP remove server request",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, this.expected);
+    if (value.projectCwd !== null && typeof value.projectCwd !== "string") {
+      return fail(`${path}.projectCwd`, "a string or null");
+    }
+    if (typeof value.name !== "string" || value.name.length === 0) {
+      return fail(`${path}.name`, "a non-empty string");
+    }
+    return {
+      projectCwd: value.projectCwd,
+      scope: decodeCustomizationScope(value.scope, `${path}.scope`),
+      name: value.name,
+    };
+  },
+};
+
+export const customizationsPluginActionCodec: ArgCodec<CustomizationsPluginActionRequest> = {
+  expected: "a plugin action request",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, this.expected);
+    if (
+      value.action !== "install" &&
+      value.action !== "uninstall" &&
+      value.action !== "enable" &&
+      value.action !== "disable" &&
+      value.action !== "upgrade"
+    ) {
+      return fail(`${path}.action`, "'install', 'uninstall', 'enable', 'disable', or 'upgrade'");
+    }
+    if (typeof value.pluginId !== "string" || value.pluginId.trim().length === 0) {
+      return fail(`${path}.pluginId`, "a non-empty pluginId string");
+    }
+    const out: CustomizationsPluginActionRequest = {
+      action: value.action,
+      pluginId: value.pluginId,
+    };
+    if (value.scope !== undefined) {
+      out.scope = decodeCustomizationScope(value.scope, `${path}.scope`);
+    }
+    if (value.dryRun !== undefined) {
+      if (typeof value.dryRun !== "boolean") return fail(`${path}.dryRun`, "a boolean");
+      out.dryRun = value.dryRun;
+    }
+    if (value.force !== undefined) {
+      if (typeof value.force !== "boolean") return fail(`${path}.force`, "a boolean");
+      out.force = value.force;
+    }
+    if (value.projectCwd !== undefined && value.projectCwd !== null) {
+      if (typeof value.projectCwd !== "string") return fail(`${path}.projectCwd`, "a string or null");
+      out.projectCwd = value.projectCwd;
+    }
+    return out;
+  },
+};
+
+export const customizationsInstallSkillsShCodec: ArgCodec<CustomizationsInstallSkillsShRequest> = {
+  expected: "a skills.sh install request",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, this.expected);
+    if (typeof value.repo !== "string" || value.repo.trim().length === 0) {
+      return fail(`${path}.repo`, "a non-empty repo string");
+    }
+    if (typeof value.skillId !== "string" || value.skillId.trim().length === 0) {
+      return fail(`${path}.skillId`, "a non-empty skillId string");
+    }
+    if (typeof value.commit !== "string" || value.commit.trim().length === 0) {
+      return fail(`${path}.commit`, "a non-empty commit SHA string");
+    }
+    const out: CustomizationsInstallSkillsShRequest = {
+      repo: value.repo,
+      skillId: value.skillId,
+      commit: value.commit,
+      scope: decodeCustomizationScope(value.scope, `${path}.scope`),
+    };
+    if (value.overwrite !== undefined) {
+      if (typeof value.overwrite !== "boolean") return fail(`${path}.overwrite`, "a boolean");
+      out.overwrite = value.overwrite;
+    }
+    return out;
+  },
+};
+
+export const customizationsRemoveLocalSkillCodec: ArgCodec<CustomizationsRemoveLocalSkillRequest> = {
+  expected: "a remove local skill request",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, this.expected);
+    if (typeof value.skillId !== "string" || value.skillId.trim().length === 0) {
+      return fail(`${path}.skillId`, "a non-empty skillId string");
+    }
+    return {
+      skillId: value.skillId,
+      scope: decodeCustomizationScope(value.scope, `${path}.scope`),
+    };
+  },
+};
+
+export const customizationsSkillshareActionCodec: ArgCodec<CustomizationsSkillshareActionRequest> = {
+  expected: "a skillshare action request",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, this.expected);
+    if (value.action !== "install" && value.action !== "uninstall" && value.action !== "update") {
+      return fail(`${path}.action`, "'install', 'uninstall', or 'update'");
+    }
+    if (typeof value.spec !== "string" || value.spec.trim().length === 0) {
+      return fail(`${path}.spec`, "a non-empty spec string");
+    }
+    const out: CustomizationsSkillshareActionRequest = {
+      action: value.action,
+      spec: value.spec,
+    };
+    if (value.allowScripts !== undefined) {
+      if (typeof value.allowScripts !== "boolean") return fail(`${path}.allowScripts`, "a boolean");
+      out.allowScripts = value.allowScripts;
+    }
+    if (value.projectCwd !== undefined && value.projectCwd !== null) {
+      if (typeof value.projectCwd !== "string") return fail(`${path}.projectCwd`, "a string or null");
+      out.projectCwd = value.projectCwd;
+    }
+    return out;
+  },
+};

@@ -684,7 +684,7 @@ export {
   ProviderOAuth,
   type ProviderOAuthDeps,
 } from "./provider-oauth";
-export { resolveMcpServers, setMcpServerEnabled } from "./mcp-config";
+export { removeMcpServer, resolveMcpServers, setMcpServerEnabled, upsertMcpServer } from "./mcp-config";
 export {
   ompChildEnv,
   providerKeyEnv,
@@ -779,3 +779,8 @@ export { readTelemetryModelUsage, type TelemetryModelUsageRow } from "./telemetr
 export { telemetryModelDimensions } from "./telemetry-models";
 export * from "./openui";
 export * from "./request-telemetry";
+export * from "./customizations-types";
+export * from "./customizations-http";
+export * from "./customizations-github-mcp";
+export * from "./customizations-skills-sh";
+export * from "./customizations-omp-cli";

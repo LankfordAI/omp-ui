@@ -106,6 +106,117 @@ describe("project-scoped channels are gated on registered projects", () => {
       ["resolveFileMentions", () => requests[CH.resolveFileMentions](unregistered, "@foo")],
       ["openProject", () => requests[CH.openProject](unregistered, "files")],
       ["getMcpServers", () => requests[CH.getMcpServers](unregistered)],
+      ["customizationsStatus", () => requests[CH.customizationsStatus](unregistered)],
+      [
+        "customizationsPreviewSkillsSh",
+        () =>
+          requests[CH.customizationsPreviewSkillsSh]({
+            repo: "owner/repo",
+            skillId: "my-skill",
+            scope: { kind: "project", projectCwd: unregistered },
+          }),
+      ],
+      [
+        "customizationsBrowseSkillshare",
+        () => requests[CH.customizationsBrowseSkillshare]({ query: "test", projectCwd: unregistered }),
+      ],
+      [
+        "customizationsDiscoverPlugins",
+        () => requests[CH.customizationsDiscoverPlugins]({ projectCwd: unregistered }),
+      ],
+      [
+        "customizationsManageMarketplace",
+        () =>
+          requests[CH.customizationsManageMarketplace]({
+            action: "update",
+            projectCwd: unregistered,
+          }),
+      ],
+      [
+        "customizationsInstallMcp (projectCwd)",
+        () =>
+          requests[CH.customizationsInstallMcp]({
+            projectCwd: unregistered,
+            scope: { kind: "user" },
+            name: "srv",
+            transport: "http",
+            url: "https://example.com/mcp",
+          }),
+      ],
+      [
+        "customizationsInstallMcp (scope.projectCwd)",
+        () =>
+          requests[CH.customizationsInstallMcp]({
+            projectCwd: null,
+            scope: { kind: "project", projectCwd: unregistered },
+            name: "srv",
+            transport: "http",
+            url: "https://example.com/mcp",
+          }),
+      ],
+      [
+        "customizationsRemoveMcp (projectCwd)",
+        () =>
+          requests[CH.customizationsRemoveMcp]({
+            projectCwd: unregistered,
+            scope: { kind: "user" },
+            name: "srv",
+          }),
+      ],
+      [
+        "customizationsRemoveMcp (scope.projectCwd)",
+        () =>
+          requests[CH.customizationsRemoveMcp]({
+            projectCwd: null,
+            scope: { kind: "project", projectCwd: unregistered },
+            name: "srv",
+          }),
+      ],
+      [
+        "customizationsPluginAction (projectCwd)",
+        () =>
+          requests[CH.customizationsPluginAction]({
+            action: "install",
+            pluginId: "foo@bar",
+            projectCwd: unregistered,
+          }),
+      ],
+      [
+        "customizationsPluginAction (scope.projectCwd)",
+        () =>
+          requests[CH.customizationsPluginAction]({
+            action: "install",
+            pluginId: "foo@bar",
+            scope: { kind: "project", projectCwd: unregistered },
+          }),
+      ],
+      [
+        "customizationsInstallSkillsSh",
+        () =>
+          requests[CH.customizationsInstallSkillsSh]({
+            repo: "owner/repo",
+            skillId: "my-skill",
+            commit: "0123456789abcdef0123456789abcdef01234567",
+            scope: { kind: "project", projectCwd: unregistered },
+          }),
+      ],
+      [
+        "customizationsRemoveLocalSkill",
+        () =>
+          requests[CH.customizationsRemoveLocalSkill]({
+            skillId: "my-skill",
+            scope: { kind: "project", projectCwd: unregistered },
+          }),
+      ],
+      [
+        "customizationsSkillshareAction",
+        () =>
+          requests[CH.customizationsSkillshareAction]({
+            action: "install",
+            spec: "owner/skill",
+            projectCwd: unregistered,
+          }),
+      ],
     ];
     for (const [name, call] of gated) {
       await expect(Promise.resolve().then(call), name).rejects.toThrow(

@@ -390,6 +390,7 @@ describe("Lab view", () => {
       fleetTerminal: null,
       artifacts: null,
       routinesOpen: false,
+      customizationsOpen: false,
     });
   });
 

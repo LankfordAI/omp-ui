@@ -300,7 +300,44 @@ import {
   swarmRoleModelsCodec,
   swarmDefaultSpendCapUsdCodec,
   projectMcpPreferenceCodec,
+  customizationsSourcePrefsCodec,
+  customizationsBrowseGithubMcpCodec,
+  customizationsBrowseSkillsShCodec,
+  customizationsPreviewSkillsShCodec,
+  customizationsBrowseSkillshareCodec,
+  customizationsDiscoverPluginsCodec,
+  customizationsManageMarketplaceCodec,
+  mcpUpsertServerCodec,
+  mcpRemoveServerCodec,
+  customizationsPluginActionCodec,
+  customizationsInstallSkillsShCodec,
+  customizationsRemoveLocalSkillCodec,
+  customizationsSkillshareActionCodec,
 } from "./backend-arg-codecs";
+import type {
+  CustomizationsBrowseGithubMcpRequest,
+  CustomizationsBrowseSkillshareRequest,
+  CustomizationsBrowseSkillsShRequest,
+  CustomizationsDiscoverPluginsRequest,
+  CustomizationsInstallSkillsShRequest,
+  CustomizationsManageMarketplaceRequest,
+  CustomizationsPluginActionRequest,
+  CustomizationsPluginActionResult,
+  CustomizationsPreviewSkillsShRequest,
+  CustomizationsRemoveLocalSkillRequest,
+  CustomizationsSkillshareActionRequest,
+  CustomizationsSkillshareActionResult,
+  CustomizationsSourcePrefs,
+  CustomizationsStatus,
+  GitHubMcpPage,
+  InstalledLocalSkill,
+  McpRemoveServerRequest,
+  McpUpsertServerRequest,
+  OmpPluginCatalogEntry,
+  SkillshareSearchResult,
+  SkillsShInstallPreview,
+  SkillsShPage,
+} from "./customizations-types";
 import type { SpillReadResult } from "./spill";
 import type { HeldPromptPayload, HeldPromptRequest } from "./held-prompt";
 import type { ScheduledPromptRequest } from "./scheduled-prompt";
@@ -2915,6 +2952,83 @@ export const BACKEND_CHANNELS = {
   authImportPickedBundle: {
     channel: "auth:import-picked-bundle",
     ...request<[], AuthCarryResult>([]),
+  },
+  /* --------------------------------------- Customizations Store (#1641) */
+  customizationsStatus: {
+    channel: "customizations:status",
+    ...request<[projectCwd: string | null], CustomizationsStatus>([nullable(str())]),
+  },
+  customizationsBrowseGithubMcp: {
+    channel: "customizations:browseGithubMcp",
+    ...request<[req: CustomizationsBrowseGithubMcpRequest], GitHubMcpPage>([
+      customizationsBrowseGithubMcpCodec,
+    ]),
+  },
+  customizationsBrowseSkillsSh: {
+    channel: "customizations:browseSkillsSh",
+    ...request<[req: CustomizationsBrowseSkillsShRequest], SkillsShPage>([
+      customizationsBrowseSkillsShCodec,
+    ]),
+  },
+  customizationsPreviewSkillsSh: {
+    channel: "customizations:previewSkillsSh",
+    ...request<[req: CustomizationsPreviewSkillsShRequest], SkillsShInstallPreview>([
+      customizationsPreviewSkillsShCodec,
+    ]),
+  },
+  customizationsBrowseSkillshare: {
+    channel: "customizations:browseSkillshare",
+    ...request<[req: CustomizationsBrowseSkillshareRequest], SkillshareSearchResult>([
+      customizationsBrowseSkillshareCodec,
+    ]),
+  },
+  customizationsDiscoverPlugins: {
+    channel: "customizations:discoverPlugins",
+    ...request<[req: CustomizationsDiscoverPluginsRequest], OmpPluginCatalogEntry[]>([
+      customizationsDiscoverPluginsCodec,
+    ]),
+  },
+  customizationsManageMarketplace: {
+    channel: "customizations:manageMarketplace",
+    ...request<[req: CustomizationsManageMarketplaceRequest], { ok: boolean; output: string }>([
+      customizationsManageMarketplaceCodec,
+    ]),
+  },
+  customizationsInstallMcp: {
+    channel: "customizations:installMcp",
+    ...request<[req: McpUpsertServerRequest], McpServersResult>([mcpUpsertServerCodec]),
+  },
+  customizationsRemoveMcp: {
+    channel: "customizations:removeMcp",
+    ...request<[req: McpRemoveServerRequest], McpServersResult>([mcpRemoveServerCodec]),
+  },
+  customizationsPluginAction: {
+    channel: "customizations:pluginAction",
+    ...request<[req: CustomizationsPluginActionRequest], CustomizationsPluginActionResult>([
+      customizationsPluginActionCodec,
+    ]),
+  },
+  customizationsInstallSkillsSh: {
+    channel: "customizations:installSkillsSh",
+    ...request<[req: CustomizationsInstallSkillsShRequest], InstalledLocalSkill>([
+      customizationsInstallSkillsShCodec,
+    ]),
+  },
+  customizationsRemoveLocalSkill: {
+    channel: "customizations:removeLocalSkill",
+    ...request<[req: CustomizationsRemoveLocalSkillRequest], void>([
+      customizationsRemoveLocalSkillCodec,
+    ]),
+  },
+  customizationsSkillshareAction: {
+    channel: "customizations:skillshareAction",
+    ...request<[req: CustomizationsSkillshareActionRequest], CustomizationsSkillshareActionResult>([
+      customizationsSkillshareActionCodec,
+    ]),
+  },
+  setCustomizationsSources: {
+    channel: "settings:setCustomizationsSources",
+    ...request<[sources: CustomizationsSourcePrefs], void>([customizationsSourcePrefsCodec]),
   },
 } as const;
 export type BackendChannelSpec = typeof BACKEND_CHANNELS;

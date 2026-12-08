@@ -38,6 +38,10 @@ import {
   type PlacementPreference,
 } from "./fleet";
 import {
+  DEFAULT_CUSTOMIZATIONS_SOURCES,
+  type CustomizationsSourcePrefs,
+} from "./customizations-types";
+import {
   DEFAULT_LIGHT_THEME_ID,
   DEFAULT_THEME_ID,
   parseStoredThemes,
@@ -225,6 +229,8 @@ export interface RegistrySettings {
   themeRepositories: string[];
   /** Lists the official theme repository under Show without it being added (#1209); default on. */
   officialThemes: boolean;
+  /** Enabled external catalog sources in the Customizations Store (#1641); default all on. */
+  customizationsSources: CustomizationsSourcePrefs;
   /** Active font family id (see renderer lib/font-families.ts). */
   fontFamilyId: string;
   /** Transcript column width step (see renderer lib/transcript-width.ts); default wide (issue #391). */
@@ -616,6 +622,20 @@ export const SETTINGS: SettingDescriptors = {
     () => true,
     (value): value is boolean => typeof value === "boolean",
   ),
+  customizationsSources: {
+    fallback: () => ({ ...DEFAULT_CUSTOMIZATIONS_SOURCES }),
+    parse: (value: unknown): CustomizationsSourcePrefs => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        return { ...DEFAULT_CUSTOMIZATIONS_SOURCES };
+      }
+      const rec = value as Record<string, unknown>;
+      return {
+        githubMcp: typeof rec.githubMcp === "boolean" ? rec.githubMcp : DEFAULT_CUSTOMIZATIONS_SOURCES.githubMcp,
+        skillsSh: typeof rec.skillsSh === "boolean" ? rec.skillsSh : DEFAULT_CUSTOMIZATIONS_SOURCES.skillsSh,
+        skillshare: typeof rec.skillshare === "boolean" ? rec.skillshare : DEFAULT_CUSTOMIZATIONS_SOURCES.skillshare,
+      };
+    },
+  },
   // Any non-empty string is kept as-is: font family ids are validated by the
   // renderer's own table, so registries written by newer builds remain intact.
   fontFamilyId: validatedSetting(

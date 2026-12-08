@@ -621,6 +621,24 @@ const VALID_ARGS = {
   listSwarmActivity: ["tab-1", "sw-1", 0, 500],
   stopSwarm: ["tab-1"],
   resumeSwarm: ["tab-1", { spendCapUsd: null }],
+  customizationsStatus: [null],
+  customizationsBrowseGithubMcp: [{ search: "context7", limit: 24 }],
+  customizationsBrowseSkillsSh: [{ feed: "all-time", page: 0 }],
+  customizationsPreviewSkillsSh: [{ repo: "acme/skills", skillId: "demo", scope: { kind: "user" } }],
+  customizationsBrowseSkillshare: [{ query: "demo" }],
+  customizationsDiscoverPlugins: [{ marketplace: "claude-plugins-official" }],
+  customizationsManageMarketplace: [{ action: "add", target: "anthropics/claude-plugins-official" }],
+  customizationsInstallMcp: [
+    { projectCwd: null, scope: { kind: "user" }, name: "context7", transport: "http", url: "https://mcp.context7.com/mcp" },
+  ],
+  customizationsRemoveMcp: [{ projectCwd: null, scope: { kind: "user" }, name: "context7" }],
+  customizationsPluginAction: [{ action: "install", pluginId: "demo@official", dryRun: true }],
+  customizationsInstallSkillsSh: [
+    { repo: "acme/skills", skillId: "demo", commit: "a".repeat(40), scope: { kind: "user" } },
+  ],
+  customizationsRemoveLocalSkill: [{ skillId: "demo", scope: { kind: "user" } }],
+  customizationsSkillshareAction: [{ action: "install", spec: "acme/demo" }],
+  setCustomizationsSources: [{ githubMcp: true, skillsSh: true, skillshare: true }],
 } satisfies { [Method in InboundMethod]: MethodArgs<Method> };
 
 function recordingTransport() {
