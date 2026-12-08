@@ -96,6 +96,10 @@ export const ROW_HINTS: Partial<Record<string, string>> = {
   // users toggling it on should read that here, not in release notes.
   "providers.anthropic.cacheKeepalive":
     "Renews a Claude subscription session's 1-hour prompt cache every 30 seconds while active, where Anthropic offers the beta for your account. The renewals bill as cache writes, so this trades spend for cache warmth; once renewed, the entry expires about 5 minutes after the last renewal rather than an hour after the last request. Changes apply to sessions started afterwards.",
+  // Cost preference (omp 19.4.7, issue #1613): Exa switched keyed setups to
+  // lite by default, and omp's own one-line description cannot say full bills.
+  "exa.searchMode":
+    "How Exa searches with an API key: lite (the omp 19.4.7 default) is Exa's low-latency search returning query-relevant highlights as snippets; full restores the previous behavior — auto search with per-result summaries and a synthesized answer — which Exa bills for every result it summarizes. Affects sessions started afterwards.",
 };
 
 export function OmpPage({
