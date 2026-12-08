@@ -312,7 +312,13 @@ export function CustomizationsView() {
         setPluginsNonce((n) => n + 1);
       })
       .catch((err) => {
-        setConnectOfficialError(displayMessage(err));
+        const msg = displayMessage(err);
+        if (/already exists/i.test(msg)) {
+          setStatusKey((k) => k + 1);
+          setPluginsNonce((n) => n + 1);
+          return;
+        }
+        setConnectOfficialError(msg);
       })
       .finally(() => setConnectingOfficial(false));
   }, [projectCwd]);

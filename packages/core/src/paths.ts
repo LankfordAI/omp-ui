@@ -83,6 +83,74 @@ export function getArchiveRoot(sessionsRoot: string): string {
   return path.join(path.dirname(sessionsRoot), "archive", "sessions");
 }
 
+/**
+ * Exact port of omp's data-root resolution for root-level data files
+ * (e.g. marketplaces.json, plugins/). Mirrors getSessionsRoot's XDG existence
+ * gate, without appending `agent/`.
+ */
+export function getOmpDataRoot(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  home: string = os.homedir(),
+): string {
+  const pathApi = platform === "win32" ? path.win32 : path;
+  const profile = resolveProfile(env);
+  const configName = env.PI_CONFIG_DIR || ".omp";
+  const configRoot = profile
+    ? pathApi.join(home, configName, "profiles", profile)
+    : pathApi.join(home, configName);
+  const defaultAgent = pathApi.join(configRoot, "agent");
+  const agentDir =
+    !profile && env.PI_CODING_AGENT_DIR
+      ? pathApi.resolve(env.PI_CODING_AGENT_DIR)
+      : defaultAgent;
+  const isDefault = agentDir === defaultAgent;
+  if ((platform === "linux" || platform === "darwin") && isDefault) {
+    const xdg = env.XDG_DATA_HOME;
+    if (xdg) {
+      const candidate = profile
+        ? pathApi.join(xdg, "omp", "profiles", profile)
+        : pathApi.join(xdg, "omp");
+      try {
+        if (fs.existsSync(candidate)) return candidate;
+      } catch {
+        // fall through to configRoot
+      }
+    }
+  }
+  return configRoot;
+}
+
+/**
+ * Resolves omp's `marketplaces.json` path under the data root, falling back to
+ * the config root when omp hasn't migrated an existing config-root registry yet.
+ */
+export function getMarketplacesRegistryPath(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  home: string = os.homedir(),
+): string {
+  const pathApi = platform === "win32" ? path.win32 : path;
+  const dataRoot = getOmpDataRoot(env, platform, home);
+  const primary = pathApi.join(dataRoot, "marketplaces.json");
+  const profile = resolveProfile(env);
+  const configName = env.PI_CONFIG_DIR || ".omp";
+  const configRoot = profile
+    ? pathApi.join(home, configName, "profiles", profile)
+    : pathApi.join(home, configName);
+  if (dataRoot !== configRoot) {
+    try {
+      if (!fs.existsSync(primary)) {
+        const fallback = pathApi.join(configRoot, "marketplaces.json");
+        if (fs.existsSync(fallback)) return fallback;
+      }
+    } catch {
+      // ignore fs errors and return primary
+    }
+  }
+  return primary;
+}
+
 // ADR-0003: per-lineage session dirs, direct children of the sessions root.
 // The char class excludes both separators deliberately: this predicate gates a
 // recursive delete (archive.ts:deleteSessionFiles), and a `.+` here would let a

@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   canonicalCheckoutKey,
   getArchiveRoot,
+  getMarketplacesRegistryPath,
+  getOmpDataRoot,
   getSessionsRoot,
   isLineageDirName,
   managedOmpDir,
@@ -100,6 +102,56 @@ describe("getArchiveRoot", () => {
   it("is the sibling archive/sessions dir", () => {
     expect(getArchiveRoot(path.join("/a", "b", "sessions"))).toBe(
       path.join("/a", "b", "archive", "sessions"),
+    );
+  });
+});
+
+describe("getOmpDataRoot & getMarketplacesRegistryPath", () => {
+  it("defaults to ~/.omp and honors PI_CONFIG_DIR and profiles", () => {
+    expect(getOmpDataRoot({})).toBe(path.join(home, ".omp"));
+    expect(getOmpDataRoot({ PI_CONFIG_DIR: "custom" })).toBe(path.join(home, "custom"));
+    expect(getOmpDataRoot({ OMP_PROFILE: "work" })).toBe(
+      path.join(home, ".omp", "profiles", "work"),
+    );
+    expect(getOmpDataRoot({ PI_PROFILE: "work" })).toBe(
+      path.join(home, ".omp", "profiles", "work"),
+    );
+    expect(getMarketplacesRegistryPath({})).toBe(path.join(home, ".omp", "marketplaces.json"));
+  });
+
+  it.runIf(process.platform !== "win32")("takes the XDG data root only when the candidate dir exists", () => {
+    const xdg = mkTmp();
+    const fakeHome = mkTmp();
+    const env = { XDG_DATA_HOME: xdg };
+    expect(getOmpDataRoot(env, process.platform, fakeHome)).toBe(path.join(fakeHome, ".omp"));
+    fs.mkdirSync(path.join(xdg, "omp"), { recursive: true });
+    expect(getOmpDataRoot(env, process.platform, fakeHome)).toBe(path.join(xdg, "omp"));
+  });
+
+  it.runIf(process.platform !== "win32")("skips XDG when PI_CODING_AGENT_DIR overrides default agent dir", () => {
+    const xdg = mkTmp();
+    const fakeHome = mkTmp();
+    fs.mkdirSync(path.join(xdg, "omp"), { recursive: true });
+    expect(
+      getOmpDataRoot({ XDG_DATA_HOME: xdg, PI_CODING_AGENT_DIR: path.join(fakeHome, "agent") }, process.platform, fakeHome),
+    ).toBe(path.join(fakeHome, ".omp"));
+  });
+
+  it.runIf(process.platform !== "win32")("falls back to configRoot marketplaces.json when XDG file is absent", () => {
+    const xdg = mkTmp();
+    const fakeHome = mkTmp();
+    fs.mkdirSync(path.join(xdg, "omp"), { recursive: true });
+    fs.mkdirSync(path.join(fakeHome, ".omp"), { recursive: true });
+    const legacyPath = path.join(fakeHome, ".omp", "marketplaces.json");
+    fs.writeFileSync(legacyPath, JSON.stringify({ version: 1, marketplaces: [] }));
+    expect(getMarketplacesRegistryPath({ XDG_DATA_HOME: xdg }, process.platform, fakeHome)).toBe(
+      legacyPath,
+    );
+
+    const xdgPath = path.join(xdg, "omp", "marketplaces.json");
+    fs.writeFileSync(xdgPath, JSON.stringify({ version: 1, marketplaces: [] }));
+    expect(getMarketplacesRegistryPath({ XDG_DATA_HOME: xdg }, process.platform, fakeHome)).toBe(
+      xdgPath,
     );
   });
 });

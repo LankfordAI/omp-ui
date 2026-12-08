@@ -280,6 +280,7 @@ export interface CustomizationsSkillshareActionRequest {
   action: SkillshareActionKind;
   spec: string;
   allowScripts?: boolean;
+  scope?: CustomizationScope;
   projectCwd?: string | null;
 }
 

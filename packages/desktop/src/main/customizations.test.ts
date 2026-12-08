@@ -282,20 +282,52 @@ describe("CustomizationsService status, sources & project gate", () => {
     expect(s2.errors.length).toBeGreaterThanOrEqual(2);
   });
 
-  it("detects officialMarketplaceConnected and persists setSources", async () => {
+  it("detects officialMarketplaceConnected from omp/19.4.4 plain text and disk registry, and persists setSources", async () => {
     const broadcast = vi.fn(async () => {});
     const runner: OmpConfigRunner = async (args) => {
       if (args[1] === "marketplace") {
-        return JSON.stringify([
-          { name: OFFICIAL_ANTHROPIC_MARKETPLACE_NAME, source: "anthropics/claude-plugins-official" },
-        ]);
+        return [
+          "Configured Marketplaces:",
+          "",
+          `  ${OFFICIAL_ANTHROPIC_MARKETPLACE_NAME}  anthropics/claude-plugins-official`,
+          "",
+        ].join("\n");
       }
-      return JSON.stringify([]);
+      return JSON.stringify({ npm: [], marketplace: [] });
     };
     const { service, registry } = makeService({ runner, broadcast });
 
     const status = await service.status(registeredDir);
     expect(status.officialMarketplaceConnected).toBe(true);
+    expect(status.marketplaces).toHaveLength(1);
+
+    // Also verify disk-backed marketplaces.json detection without an injected runner.
+    const ompRoot = path.join(base, ".omp");
+    fs.mkdirSync(ompRoot, { recursive: true });
+    fs.writeFileSync(
+      path.join(ompRoot, "marketplaces.json"),
+      JSON.stringify({
+        version: 1,
+        marketplaces: [
+          {
+            name: OFFICIAL_ANTHROPIC_MARKETPLACE_NAME,
+            sourceUri: "anthropics/claude-plugins-official",
+            sourceType: "github",
+            catalogPath: path.join(ompRoot, "missing.json"),
+          },
+        ],
+      }),
+    );
+    const { service: diskService } = makeService({ ompPath: () => "/nonexistent/omp" });
+    const diskStatus = await diskService.status(registeredDir);
+    expect(diskStatus.officialMarketplaceConnected).toBe(true);
+    expect(diskStatus.marketplaces).toEqual([
+      {
+        name: OFFICIAL_ANTHROPIC_MARKETPLACE_NAME,
+        source: "anthropics/claude-plugins-official",
+        pluginCount: null,
+      },
+    ]);
 
     await service.setSources({ githubMcp: false, skillsSh: true, skillshare: false });
     expect(registry.getSetting("customizationsSources")).toEqual({
@@ -321,6 +353,15 @@ describe("CustomizationsService status, sources & project gate", () => {
           name: "ctx",
           transport: "http",
           url: "https://example.com/mcp",
+        }),
+      ),
+    ).rejects.toThrow("that project is not registered here");
+    await expect(
+      Promise.resolve().then(() =>
+        handlers[CH.customizationsSkillshareAction]({
+          action: "install",
+          spec: "@acme/demo",
+          scope: { kind: "project", projectCwd: unregisteredDir },
         }),
       ),
     ).rejects.toThrow("that project is not registered here");
