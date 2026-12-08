@@ -44,7 +44,7 @@ export const FLEET_DETACHED_EXEC_TIMEOUT_MS = 30 * 60_000;
 export const FLEET_EXEC_POLL_TAIL = 4_096;
 /** Longest a poll waits for the process to finish; inside the 45 s member-call bound. */
 export const FLEET_EXEC_POLL_WAIT_MAX_MS = 25_000;
-/** Longest omp-ui_fleet_status waits; inside the 60 s host-answer watchdog with the 5 s summary race. */
+/** Longest omp-ui_session_status waits; inside the 60 s host-answer watchdog with the 5 s summary race. */
 export const FLEET_STATUS_WAIT_MAX_MS = 45_000;
 /** Running detached execs per member, across all dispatchers. */
 export const FLEET_DETACHED_EXECS_RUNNING_MAX = 4;
@@ -73,22 +73,19 @@ export const FLEET_MEMBER_TERMINAL_EXIT = "fleet:memberTerminalExit";
 // eslint-disable-next-line no-control-regex
 export const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 
-/** The eleven agent-facing host tools (§6, issues #901, #905, #959, #978, #1400), in registration order. */
+/** The six remote-host fleet tools (§6, issues #901, #905, #1400, #1629), in registration order. */
 export const FLEET_TOOLS = [
   "omp-ui_fleet_machines",
-  "omp-ui_fleet_dispatch",
-  "omp-ui_fleet_status",
   "omp-ui_fleet_exec",
-  "omp-ui_fleet_project",
   "omp-ui_fleet_exec_poll",
+  "omp-ui_fleet_project",
   "omp-ui_fleet_update",
-  "omp-ui_fleet_send",
-  "omp-ui_fleet_stop",
-  "omp-ui_fleet_finish",
-  "omp-ui_fleet_settle",
   "omp-ui_fleet_grant_raise",
 ] as const;
 export type FleetToolName = (typeof FLEET_TOOLS)[number];
+
+export const EXEC_LOCAL_REFUSAL = "exec runs only on fleet members; use your own tools on this computer";
+export const PROJECT_LOCAL_REFUSAL = "omp-ui_fleet_project manages remote fleet members only; use omp-ui_project_add for this computer";
 
 // ── Grant ladder (issue #901, ADR-0062 as amended) ──────────────────────────
 
@@ -237,56 +234,6 @@ export function isOutsideSenderKind(
   kind: FleetRequester["kind"] | null | undefined,
 ): boolean {
   return kind === "webhook" || kind === "mcp" || kind === "routine";
-}
-
-/**
- * The agent-facing fleet-tool capability of one session — the single
- * authoritative rule (issue #1076), so no surface re-derives its own boolean.
- * `session-manager`'s spawn gate registers the fleet host tools exactly when
- * this is `"granted"`, and the foreign-`omp` launch notice (issues #1022,
- * #1076) tailors its advice to WHY a session does or does not carry them.
- */
-export type FleetToolAccess =
-  /** Registered: chats always carry the tools (#945); otherwise the setting is on and nothing withholds them (ADR-0048). */
-  | "granted"
-  /** Ordinary human-started session with the setting off (ADR-0048): turning on Settings → Remote instances helps here. */
-  | "setting-off"
-  /** Agent-dispatched: the no-recursion gate withholds the tools whatever the setting says (ADR-0061). */
-  | "agent-recursion"
-  /** Webhook-, MCP-, or routine-started: an outside sender never gets them, whatever the setting says (ADR-0075, ADR-0080, ADR-0100). */
-  | "external-sender";
-
-/** The inputs `fleetToolAccess` decides from — exactly what the spawn gate reads. */
-export interface FleetToolAccessInput {
-  /** True for a Chat record: a chat always carries the fleet tools (#945). */
-  chat: boolean;
-  /** The `fleetAgentDispatch` setting as read at this spawn (ADR-0048). */
-  agentDispatchEnabled: boolean;
-  /** `record.fleet?.requestedBy.kind ?? null`: how this session was started; null for a human one. */
-  requestedByKind: FleetRequester["kind"] | null;
-  /** True for non-coordinator /swarm workers (ADR-0103): withheld as agent-recursion. */
-  swarmMember?: boolean;
-}
-
-/**
- * The authoritative fleet-tool capability for one spawn (issue #1076). A chat
- * is granted before provenance is consulted — a chat is never dispatched
- * (#945). Otherwise an agent-dispatched session is refused by the no-recursion
- * gate and a webhook-/MCP-started one by its outside sender, both regardless
- * of the setting: those are deliberate refusals, not a switch to flip. Only
- * an ordinary human session follows the setting.
- */
-export function fleetToolAccess(input: FleetToolAccessInput): FleetToolAccess {
-  if (input.chat) return "granted";
-  if (input.swarmMember) return "agent-recursion";
-  if (input.requestedByKind === "agent") return "agent-recursion";
-  if (isOutsideSenderKind(input.requestedByKind)) return "external-sender";
-  return input.agentDispatchEnabled ? "granted" : "setting-off";
-}
-
-/** True exactly when the fleet host tools register for this access. */
-export function fleetToolsRegistered(access: FleetToolAccess): boolean {
-  return access === "granted";
 }
 
 /** Rides NewRpcSpawnRequest.fleet; validated by parseFleetSpawnSpec. */
@@ -1887,22 +1834,6 @@ export async function resolveFleetModelChoice(
 
 // ── Agent tools ─────────────────────────────────────────────────────────────
 
-export interface FleetToolDispatchArgs {
-  prompt: string;
-  title: string | null;
-  project: string;
-  machines: string[] | null;
-  count: number | null;
-  /** null = caller omitted workspace: "worktree" for git projects, auto-fallback to "checkout" for single-copy non-git projects. */
-  workspace: "worktree" | "checkout" | null;
-  /** True starts each dispatched session in read-only Plan mode (#942). */
-  planMode: boolean;
-  /** #956; null = the owner decides. */
-  model: string | null;
-  /** #956; null = the owner decides. */
-  thinkingLevel: string | null;
-}
-
 export interface FleetToolExecArgs {
   machine: string;
   command: string;
@@ -1943,16 +1874,10 @@ export interface FleetToolUpdateArgs {
 
 export type FleetToolArguments =
   | { ok: true; tool: "machines" }
-  | { ok: true; tool: "dispatch"; args: FleetToolDispatchArgs }
-  | { ok: true; tool: "status"; selector: { batchId: string } | { dispatchId: string }; waitMs: number }
   | { ok: true; tool: "exec"; args: FleetToolExecArgs }
   | { ok: true; tool: "project"; args: FleetToolProjectArgs }
   | { ok: true; tool: "execPoll"; args: FleetToolExecPollArgs }
   | { ok: true; tool: "update"; args: FleetToolUpdateArgs }
-  | { ok: true; tool: "send"; args: FleetToolSendArgs }
-  | { ok: true; tool: "stop"; args: FleetToolStopArgs }
-  | { ok: true; tool: "finish"; args: FleetToolFinishArgs }
-  | { ok: true; tool: "settle"; args: FleetToolSettleArgs }
   | { ok: true; tool: "grantRaise"; args: FleetToolGrantRaiseArgs }
   | { ok: false; reason: string };
 
@@ -1969,23 +1894,6 @@ export function parseFleetToolArguments(name: string, raw: unknown): FleetToolAr
   if (name === "omp-ui_fleet_machines") {
     const extra = unknownKey([]);
     return extra === undefined ? { ok: true, tool: "machines" } : refuse(`unknown argument "${extra}"`);
-  }
-  if (name === "omp-ui_fleet_status") {
-    const extra = unknownKey(["batchId", "dispatchId", "waitMs"]);
-    if (extra !== undefined) return refuse(`unknown argument "${extra}"`);
-    const hasBatch = a.batchId !== undefined;
-    const hasDispatch = a.dispatchId !== undefined;
-    if (hasBatch === hasDispatch) return refuse("give exactly one of batchId or dispatchId");
-    const value = hasBatch ? a.batchId : a.dispatchId;
-    if (typeof value !== "string" || value.trim() === "") return refuse(`${hasBatch ? "batchId" : "dispatchId"} must be a non-empty string`);
-    let waitMs = 0;
-    if (a.waitMs !== undefined) {
-      if (typeof a.waitMs !== "number" || !Number.isInteger(a.waitMs) || a.waitMs < 0 || a.waitMs > FLEET_STATUS_WAIT_MAX_MS) {
-        return refuse(`waitMs must be a whole number from 0 to ${FLEET_STATUS_WAIT_MAX_MS}`);
-      }
-      waitMs = a.waitMs;
-    }
-    return { ok: true, tool: "status", selector: hasBatch ? { batchId: value.trim() } : { dispatchId: value.trim() }, waitMs };
   }
   if (name === "omp-ui_fleet_exec") {
     const extra = unknownKey(["machine", "command", "cwd", "timeoutMs", "detach"]);
@@ -2077,88 +1985,7 @@ export function parseFleetToolArguments(name: string, raw: unknown): FleetToolAr
     }
     return { ok: true, tool: "update", args: { machine: a.machine.trim(), target: a.target, action: a.action, version } };
   }
-  if (name === "omp-ui_fleet_send") {
-    const extra = unknownKey(["dispatchId", "message", "mode"]);
-    if (extra !== undefined) return refuse(`unknown argument "${extra}"`);
-    if (typeof a.dispatchId !== "string" || a.dispatchId.trim() === "") return refuse("dispatchId must be a non-empty string");
-    if (typeof a.message !== "string" || a.message.trim() === "") return refuse("message must not be blank");
-    if (a.message.length > FLEET_SEND_MAX) return refuse(`message exceeds ${FLEET_SEND_MAX} characters`);
-    if (a.mode !== undefined && a.mode !== "queue" && a.mode !== "steer") return refuse("mode must be queue or steer");
-    return { ok: true, tool: "send", args: { dispatchId: a.dispatchId.trim(), message: a.message, mode: a.mode === "steer" ? "steer" : "queue" } };
-  }
-  if (name === "omp-ui_fleet_finish") {
-    const extra = unknownKey(["dispatchId", "landedOn"]);
-    if (extra !== undefined) return refuse(`unknown argument "${extra}"`);
-    if (typeof a.dispatchId !== "string" || a.dispatchId.trim() === "") return refuse("dispatchId must be a non-empty string");
-    let landedOn: string | undefined;
-    if (a.landedOn !== undefined) {
-      if (typeof a.landedOn !== "string" || a.landedOn.trim() === "") return refuse("landedOn must be a non-empty branch name");
-      landedOn = a.landedOn.trim();
-    }
-    // #1013: no own `landedOn` key when unset, so older owners keep decoding.
-    return { ok: true, tool: "finish", args: { dispatchId: a.dispatchId.trim(), ...(landedOn === undefined ? {} : { landedOn }) } };
-  }
-  if (name === "omp-ui_fleet_stop" || name === "omp-ui_fleet_settle") {
-    const extra = unknownKey(["dispatchId"]);
-    if (extra !== undefined) return refuse(`unknown argument "${extra}"`);
-    if (typeof a.dispatchId !== "string" || a.dispatchId.trim() === "")
-      return refuse("dispatchId must be a non-empty string");
-    return { ok: true, tool: name === "omp-ui_fleet_stop" ? "stop" : "settle", args: { dispatchId: a.dispatchId.trim() } };
-  }
-  if (name !== "omp-ui_fleet_dispatch") return refuse(`unknown host tool "${name}"`);
-  const extra = unknownKey(["prompt", "title", "project", "machines", "count", "workspace", "planMode", "model", "thinkingLevel"]);
-  if (extra !== undefined) return refuse(`unknown argument "${extra}"`);
-  let prompt: string;
-  let title: string | null = null;
-  let model: string | null = null;
-  let thinkingLevel: string | null = null;
-  try {
-    prompt = validateFleetPrompt(a.prompt);
-    if (a.title !== undefined) {
-      if (typeof a.title !== "string") return refuse("title must be a string");
-      title = a.title.trim() === "" ? null : validateFleetTitle(a.title);
-    }
-    if (a.model !== undefined) model = validateFleetModel(a.model);
-    if (a.thinkingLevel !== undefined) thinkingLevel = validateFleetThinkingLevel(a.thinkingLevel);
-  } catch (error) {
-    return refuse((error as Error).message);
-  }
-  if (typeof a.project !== "string" || a.project.trim() === "") return refuse("project must be a non-empty string");
-  let machines: string[] | null = null;
-  if (a.machines !== undefined) {
-    if (!Array.isArray(a.machines) || a.machines.length < 1 || a.machines.length > FLEET_BATCH_MAX) {
-      return refuse(`machines must list 1 to ${FLEET_BATCH_MAX} machine names`);
-    }
-    if (a.machines.some((m) => typeof m !== "string" || m.trim() === "")) return refuse("machines must be non-empty names");
-    machines = (a.machines as string[]).map((m) => m.trim());
-  }
-  let count: number | null = null;
-  if (a.count !== undefined) {
-    if (typeof a.count !== "number" || !Number.isInteger(a.count) || a.count < 1 || a.count > FLEET_BATCH_MAX) {
-      return refuse(`count must be a whole number from 1 to ${FLEET_BATCH_MAX}`);
-    }
-    count = a.count;
-  }
-  if (machines !== null && count !== null) return refuse("give either machines or count, not both");
-  if (a.workspace !== undefined && a.workspace !== "worktree" && a.workspace !== "checkout") {
-    return refuse("workspace must be worktree or checkout");
-  }
-  if (a.planMode !== undefined && typeof a.planMode !== "boolean") return refuse("planMode must be true or false");
-  return {
-    ok: true,
-    tool: "dispatch",
-    args: {
-      prompt,
-      title,
-      project: a.project.trim(),
-      machines,
-      count,
-      workspace: a.workspace === undefined ? null : (a.workspace as "worktree" | "checkout"),
-      planMode: a.planMode === true,
-      model,
-      thinkingLevel,
-    },
-  };
+  return refuse(`unknown host tool "${name}"`);
 }
 
 const THIS_COMPUTER = "this computer";
@@ -2178,121 +2005,6 @@ export function fleetMemberAddress(url: string): string | null {
   }
   const bare = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
   return bare === "" ? null : bare;
-}
-
-/**
- * Translate omp-ui_fleet_dispatch arguments into a dispatch request against
- * the current machines. `project` is an absolute path registered on this app,
- * or a repository key; `machines` are nicknames or "this computer".
- * With no machines and one copy, this computer takes the session when it is
- * ready, not Manual only, and holds the project with a ready model provider
- * (#943); otherwise the request falls back to automatic placement.
- * `planMode` passes through; the owner arms Plan mode before it delivers the prompt.
- * `model` and `thinkingLevel` pass through when given; the owner resolves and validates them.
- */
-export function fleetToolDispatchRequest(
-  args: FleetToolDispatchArgs,
-  machines: readonly FleetMachine[],
-): { ok: true; request: FleetDispatchRequest } | { ok: false; reason: string } {
-  const ready = machines.filter((m) => m.status === "ready" && m.report !== null);
-  const local = ready.find((m) => m.key === LOCAL_MACHINE_KEY);
-  let reference: FleetTargetPick;
-  let referenceProject: FleetHostProject;
-  let repositoryKey: string | null;
-  // This computer's checkout of the project, for the #943 default.
-  let localProject: FleetHostProject | undefined;
-  const byPath = args.project.startsWith("/") || args.project.startsWith("\\\\") || /^[A-Za-z]:[\\/]/.test(args.project);
-  if (byPath) {
-    const project = local?.report?.projects.find((p) => p.path === args.project);
-    if (project === undefined) return refuse(`"${args.project}" is not a project registered on this computer`);
-    reference = { machineKey: LOCAL_MACHINE_KEY, projectCwd: project.path };
-    referenceProject = project;
-    repositoryKey = project.repositoryKey;
-    localProject = project;
-  } else {
-    repositoryKey = args.project.toLowerCase();
-    const holder = ready.find((m) => m.report!.projects.some((p) => p.repositoryKey === repositoryKey));
-    const project = holder?.report!.projects.find((p) => p.repositoryKey === repositoryKey);
-    if (holder === undefined || project === undefined) {
-      return refuse(`no ready fleet machine has a project with repository key "${args.project}"`);
-    }
-    reference = { machineKey: holder.key, projectCwd: project.path };
-    referenceProject = project;
-    localProject = local?.report?.projects.find((p) => p.repositoryKey === repositoryKey && p.providerReady);
-  }
-  const common = {
-    prompt: args.prompt,
-    title: args.title,
-    planMode: args.planMode,
-    ...(args.model === null ? {} : { model: args.model }),
-    ...(args.thinkingLevel === null ? {} : { thinkingLevel: args.thinkingLevel }),
-  } as const;
-  const nonGitMultiCopyRefusal = `"${args.project}" is not a git repository, so it cannot run multiple copies in parallel worktrees`;
-  if (args.machines === null) {
-    const count = args.count ?? 1;
-    if (count === 1 && local !== undefined && local.preference !== "manual" && localProject?.providerReady === true) {
-      const workspace: "worktree" | "checkout" =
-        args.workspace ?? (localProject.isGitRepo === false ? "checkout" : "worktree");
-      return {
-        ok: true,
-        request: {
-          ...common,
-          workspace,
-          targets: { kind: "explicit", picks: [{ machineKey: LOCAL_MACHINE_KEY, projectCwd: localProject.path }] },
-        },
-      };
-    }
-    if (args.workspace === null && count > 1 && referenceProject.isGitRepo === false) {
-      return refuse(nonGitMultiCopyRefusal);
-    }
-    const workspace: "worktree" | "checkout" =
-      args.workspace ?? (count === 1 && referenceProject.isGitRepo === false ? "checkout" : "worktree");
-    return { ok: true, request: { ...common, workspace, targets: { kind: "auto", reference, count } } };
-  }
-  const picks: FleetTargetPick[] = [];
-  const pickedProjects: FleetHostProject[] = [];
-  for (const name of args.machines) {
-    const wanted = name.toLowerCase();
-    const machine =
-      wanted === THIS_COMPUTER
-        ? machines.find((m) => m.key === LOCAL_MACHINE_KEY)
-        : machines.find((m) => m.nickname !== null && m.nickname.toLowerCase() === wanted);
-    if (machine === undefined) return refuse(`no fleet machine is named "${name}"`);
-    if (machine.status !== "ready" || machine.report === null) {
-      return refuse(`${fleetMachineName(machine)} is not ready (${machine.status}${machine.error ? `: ${machine.error}` : ""})`);
-    }
-    if (byPath && machine.key === LOCAL_MACHINE_KEY) {
-      picks.push({ machineKey: machine.key, projectCwd: reference.projectCwd });
-      pickedProjects.push(referenceProject);
-      continue;
-    }
-    if (repositoryKey === null) {
-      return refuse(`"${args.project}" has no repository key, so only this computer can run it`);
-    }
-    const project = machine.report.projects.find((p) => p.repositoryKey === repositoryKey);
-    if (project === undefined) return refuse(`${fleetMachineName(machine)} has no project for ${repositoryKey}`);
-    picks.push({ machineKey: machine.key, projectCwd: project.path });
-    pickedProjects.push(project);
-  }
-  const seen = new Set<string>();
-  let hasDuplicatePick = false;
-  for (const p of picks) {
-    const key = `${p.machineKey}\0${p.projectCwd}`;
-    if (seen.has(key)) {
-      hasDuplicatePick = true;
-      break;
-    }
-    seen.add(key);
-  }
-  if (args.workspace === null && hasDuplicatePick && pickedProjects.some((p) => p.isGitRepo === false)) {
-    return refuse(nonGitMultiCopyRefusal);
-  }
-  const workspace: "worktree" | "checkout" =
-    args.workspace ??
-    (!hasDuplicatePick && pickedProjects.length > 0 && pickedProjects.every((p) => p.isGitRepo === false)
-      ? "checkout"
-      : "worktree");
-  return { ok: true, request: { ...common, workspace, targets: { kind: "explicit", picks } } };
 }
 
 /**

@@ -49,7 +49,7 @@ export function consumeFleetPrompt(absLineageDir: string): void {
 
 export const FLEET_INBOX_ARTIFACT = "fleet-inbox.json";
 
-/** One omp-ui_fleet_send message staged for a dispatched session (issue #959). */
+/** One omp-ui_session_send message staged for a dispatched session (issue #959). */
 export interface FleetInboxEntry {
   id: string;
   text: string;

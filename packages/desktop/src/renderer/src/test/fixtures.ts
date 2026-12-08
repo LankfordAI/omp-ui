@@ -79,6 +79,7 @@ export function backendState(patch: Partial<BackendState> = {}): BackendState {
     swarms: [],
     fleetPlacement: {},
     fleetAgentDispatch: false,
+    fleetAgentHostTools: false,
     fleetExecEnabled: false,
     fleetExecCeiling: "dispatch",
     fleetGrants: {},

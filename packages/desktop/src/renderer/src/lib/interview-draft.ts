@@ -9,6 +9,7 @@ import {
   GUIDED_ROUTINE_DRAFT_CLOSE,
   GUIDED_ROUTINE_DRAFT_LABEL,
   GUIDED_ROUTINE_INTERVIEW,
+  PREVIOUS_GUIDED_ROUTINE_INTERVIEW,
 } from "@omp-ui/core/routine";
 import { EXPERIMENT_INTERVIEW_HEAD } from "./experiment-kickoff";
 
@@ -58,14 +59,14 @@ export function splitInterviewDraft(text: string): InterviewDraft | null {
     if (draft === "") continue; // never emitted by the builders; never render an empty block
     return { preamble: spec.head.trimEnd(), caption: spec.caption, draft };
   }
-  if (
-    text.startsWith(GUIDED_ROUTINE_INTERVIEW) &&
-    text.endsWith(GUIDED_ROUTINE_DRAFT_CLOSE)
-  ) {
+  const routinePreambles = [GUIDED_ROUTINE_INTERVIEW, PREVIOUS_GUIDED_ROUTINE_INTERVIEW];
+  if (text.endsWith(GUIDED_ROUTINE_DRAFT_CLOSE)) {
     const openNeedle = `\n\n${GUIDED_ROUTINE_DRAFT_LABEL}`;
-    const openIdx = text.indexOf(openNeedle, GUIDED_ROUTINE_INTERVIEW.length);
-    if (openIdx !== -1) {
-      const middle = text.slice(GUIDED_ROUTINE_INTERVIEW.length, openIdx);
+    for (const head of routinePreambles) {
+      if (!text.startsWith(head)) continue;
+      const openIdx = text.indexOf(openNeedle, head.length);
+      if (openIdx === -1) continue;
+      const middle = text.slice(head.length, openIdx);
       if (middle === "" || GUIDED_ROUTINE_DEFAULTS_RE.test(middle)) {
         const bodyStart = openIdx + openNeedle.length;
         const bodyEnd = text.length - GUIDED_ROUTINE_DRAFT_CLOSE.length;

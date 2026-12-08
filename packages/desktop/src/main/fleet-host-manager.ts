@@ -1,45 +1,33 @@
 /**
- * Fleet dispatch, dispatching side (issue #899, ADR-0061): reads every fleet
- * member's host report, resolves a request to concrete targets, and sends one
- * `session:spawn` per target carrying the prompt. The owning instance delivers
- * the prompt itself; this side never retries, and an outcome it could not
- * learn waits in memory until a session with that dispatchId shows up.
+ * Fleet host manager (issue #1629, ADR-0107): owns fleet host inventory
+ * (`machines()`, `machine()`, `localMachine()`), requester identity, remote
+ * shell execution / detached exec / poll, remote project provisioning, grant
+ * raises, provider key rollout, project copy, and remote version updates.
+ *
+ * Session scheduling and child-session lifecycle live above this class in
+ * `SessionScheduler`.
  */
 import { randomUUID } from "node:crypto";
 import {
   CH,
+  EXEC_LOCAL_REFUSAL,
   FLEET_APP_NO_RELEASE_DETAIL,
   FLEET_EXEC_POLL_WAIT_MAX_MS,
   FLEET_RUNGS,
-  FLEET_STATUS_WAIT_MAX_MS,
   LOCAL_MACHINE_KEY,
-  PLACEMENT_WEIGHT,
-  choosePlacement,
-  deriveFleetTitle,
-  eligibleMachineCount,
-  fleetChildBusy,
-  fleetRungAtLeast,
-  fleetChoiceText,
+  PROJECT_LOCAL_REFUSAL,
   fleetMachineName,
   fleetMemberAddress,
-  fleetSessionState,
+  fleetRungAtLeast,
   fleetToolExecPollRequest,
   fleetToolExecRequest,
   fleetToolMachineKey,
   fleetToolUpdateRequest,
-  mintBranchName,
-  parseFleetDispatchRequest,
   parseFleetHostOs,
-  parseFleetModelChoice,
   parseFleetModelFavorites,
   parseFleetPackageManagers,
   parseFleetUpdateFacts,
-  validateFleetTitle,
-  worktreeBranchPrefix,
   type FleetAgentUpdateAnswer,
-  type FleetDispatchOutcome,
-  type FleetDispatchRequest,
-  type FleetDispatchResult,
   type FleetDetachedExecRequest,
   type FleetDetachedExecStartOutcome,
   type FleetExecOutcome,
@@ -48,11 +36,9 @@ import {
   type FleetExecRequest,
   type FleetGrantRaiseOutcome,
   type FleetGrantRaiseRequest,
-  type FleetHostProject,
   type FleetHostReport,
   type FleetMachine,
   type FleetMaintenanceRecord,
-  type FleetPendingDispatch,
   type FleetProjectFilesOutcome,
   type FleetProjectFilesRequest,
   type FleetProjectManageOutcome,
@@ -60,136 +46,59 @@ import {
   type FleetProviderKeyEntry,
   type FleetProviderKeysOutcome,
   type FleetProviderKeysRequest,
-  type FleetSendOutcome,
-  type FleetSendRequest,
-  type FleetFinishOutcome,
-  type FleetFinishRequest,
-  type FleetSessionRequest,
-  type FleetSettleOutcome,
-  type FleetStopOutcome,
   type FleetRequester,
   type FleetRung,
   type FleetToolExecArgs,
   type FleetToolExecPollArgs,
-  type FleetToolSendArgs,
-  type FleetToolFinishArgs,
   type FleetToolProjectArgs,
   type FleetToolUpdateArgs,
   type FleetUpdateAck,
-  type FleetUpdateMemberRequest,
-  type FleetUpdatePollOutcome,
-  type FleetUpdatePollRequest,
-  type FleetUpdateRequest,
   type FleetUpdateAllMember,
   type FleetUpdateAllRun,
   type FleetUpdateAllStart,
   type FleetUpdateAllStep,
-  type NewRpcSpawnRequest,
-  type SessionCapabilityOverrides,
-  type SessionRoutine,
-  type PlacementCandidate,
+  type FleetUpdateMemberRequest,
+  type FleetUpdatePollOutcome,
+  type FleetUpdatePollRequest,
+  type FleetUpdateRequest,
   type PlacementPreference,
-  type RemoteInstanceSummary,
-  type SessionSummary,
-  type SpawnAnswer,
   type ProjectCopyRead,
   type ProjectCopyResult,
+  type RemoteInstanceSummary,
 } from "@omp-ui/core";
-import type { HostCallControl } from "./host-bridge";
+import {
+  MEMBER_CALL_DEADLINE_MS,
+  TIMED_OUT,
+  callFleetMember,
+  messageOf,
+  onMember,
+  within,
+} from "./fleet-member-call";
 
 /** A joined member's report must arrive inside this window, or the member reads as an error. */
 const HOST_REPORT_TIMEOUT_MS = 4_000;
 /** The rung probe races this window; an older or slow peer reads grantRung null. */
 const GRANT_PROBE_TIMEOUT_MS = 4_000;
-/** Each status summary races this window; a slow owner reads "summary unavailable". */
-const SUMMARY_TIMEOUT_MS = 5_000;
-/** Exec/project/grant calls race this bound: inside the 60 s host-answer watchdog. */
-const MEMBER_CALL_DEADLINE_MS = 45_000;
 /** One maintenance poll races this bound beside the slower host-report wait, so a wedged member never stretches machines() past report time + 40 s. */
 const MAINTENANCE_POLL_DEADLINE_MS = 40_000;
-/**
- * The user-path ceiling for one spawn answer (issue #907): a wedged remote
- * session:spawn must settle as "unknown" — pending row plus retry — instead
- * of holding the New session dialog forever. A legit spawn settles in
- * milliseconds; the worst legit case rides the git worktree ceiling
- * (ADD_TIMEOUT_MS = 60 s, packages/core/src/worktree.ts) plus relay and
- * boot writes, so 90 s leaves ~30 s of margin. The agent path keeps its own
- * tighter bound (AGENT_FLEET_DEADLINE_MS, 45 s, inside the 60 s host-answer
- * watchdog).
- */
-const USER_FLEET_DEADLINE_MS = 90_000;
-const TIMED_OUT = Symbol("timed out");
 /** One TCP probe per host per window (issue #904): the Fleet view polls every 5 s and every tool call reads machines(). */
 const SSH_PROBE_TTL_MS = 15_000;
 
-export interface FleetDispatcherDeps {
+/** Fleet update verbs all refuse this computer: its own Settings → Updates owns it. */
+const UPDATE_LOCAL_REFUSAL = "this computer updates itself from Settings → Updates";
+
+export interface FleetHostManagerDeps {
   localReport(): Promise<FleetHostReport>;
-  /** sessions.spawn */
-  spawnLocal(req: NewRpcSpawnRequest): Promise<SpawnAnswer>;
-  /** remoteInstances.summaries() */
   remotes(): RemoteInstanceSummary[];
-  /** remoteInstances.request */
   request(id: string, channel: string, args: unknown[]): Promise<unknown>;
-  /** The registry's fleetPlacement setting. */
   preferences(): Record<string, PlacementPreference>;
   requesterBase(): { instanceId: string; label: string };
-  /** fleet.dispatchId over the local registry and every remote summary's sessions. */
-  knownDispatchIds(): Set<string>;
-  /** Every session of this app and its joined members, for the status tool. */
-  fleetSessions(): Promise<Array<{ machineKey: string; nickname: string | null; summary: SessionSummary }>>;
-  localSummary(tabId: string): Promise<string>;
-  broadcast(): Promise<void>;
-  /** ssh-probe.ts probeSshPort; never rejects. */
   probeSsh(host: string): Promise<boolean>;
-  /** ProviderKeys.rolloutValue on this machine (issue #905); throws on unknown names. */
   providerKeyValue(envName: string): string | null;
-  /** FleetWakeCoordinator.watch (issue #957): records an agent dispatch's non-failed outcomes for the dispatcher's wake-up. */
-  watchAgentDispatch(sourceTabId: string, dispatches: Array<{ dispatchId: string; machineKey: string }>): void;
-  /** Resolves after the next completed state broadcast, or after `timeoutMs`. */
-  nextBroadcast(timeoutMs: number): Promise<void>;
-  /** FleetServer.send on this machine (issue #959). */
-  sendLocal(req: FleetSendRequest): Promise<FleetSendOutcome>;
-  /** FleetServer.finish on this machine (issue #978). */
-  finishLocal(req: FleetFinishRequest): Promise<FleetFinishOutcome>;
-  /** FleetServer.stop on this machine (issue #1164). */
-  stopLocal(req: FleetSessionRequest): Promise<FleetStopOutcome>;
-  /** FleetServer.settle on this machine (issue #1165). */
-  settleLocal(req: FleetSessionRequest): Promise<FleetSettleOutcome>;
-  /** The registry read of one owned session's capability overrides (issue #1431); null when none. */
-  sessionCapabilityOverrides(tabId: string): SessionCapabilityOverrides | null;
-  /** readProjectCopyFiles on this machine (issue #992): re-scans the checkout and reads the picked files' bytes. */
   readProjectCopy(projectCwd: string, picked: readonly string[]): Promise<ProjectCopyRead>;
-  /** Card-gated local register/clone (#1228, ADR-0099); refusals ride the outcome. */
-  requestLocalProject(tabId: string, args: FleetToolProjectArgs, control: HostCallControl): Promise<FleetProjectManageOutcome>;
   now?: () => number;
   uuid?: () => string;
 }
-
-/** One resolved target: where the copy goes, or why it cannot. */
-interface ResolvedTarget {
-  machine: FleetMachine | null;
-  machineKey: string;
-  projectCwd: string;
-  project: FleetHostProject | null;
-  failure: string | null;
-}
-
-function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
-/** `work`, or TIMED_OUT once `ms` pass first; a rejection still rejects. Executor
- *  form, not Promise.withResolvers: the node tsconfig lib is ES2022 (system-open.ts). */
-function within<T>(work: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<typeof TIMED_OUT>((resolve) => {
-    timer = setTimeout(() => resolve(TIMED_OUT), ms);
-  });
-  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
-}
-
-/** exec, detached exec, and poll all refuse this computer: the agent has its own tools there. */
-const EXEC_LOCAL_REFUSAL = "exec runs only on fleet members; use your own tools on this computer";
 
 /** A member that predates #905 answers the detached-exec channels with "unknown channel". */
 function detachedExecUpdate<Outcome extends { status: string }>(outcome: Outcome, name: string): Outcome {
@@ -197,31 +106,6 @@ function detachedExecUpdate<Outcome extends { status: string }>(outcome: Outcome
     return { ...outcome, reason: `${name} runs an omp-ui without detached exec; update omp-ui there` };
   }
   return outcome;
-}
-
-/** Fleet update verbs all refuse this computer: its own Settings → Updates owns it. */
-const UPDATE_LOCAL_REFUSAL = "this computer updates itself from Settings → Updates";
-
-/**
- * Prefixes a member's own refusal with the machine it happened on (issue
- * #1398): on the manager, "fleet exec is off on this machine" reads as this
- * computer's switch. `On <nickname>: ` names the member without matching any
- * string — every refusal that came back from that member rides through here.
- */
-function onMember(name: string, reason: string): string {
-  return `On ${name}: ${reason}`;
-}
-
-/** Structural check for the `{ status: "refused"; reason: string }` member refusal shape. */
-function isRefusalOutcome(outcome: unknown): outcome is { status: "refused"; reason: string } {
-  return (
-    typeof outcome === "object" &&
-    outcome !== null &&
-    "status" in outcome &&
-    outcome.status === "refused" &&
-    "reason" in outcome &&
-    typeof outcome.reason === "string"
-  );
 }
 
 /** A member that predates the fleet update channels answers them with "unknown channel". */
@@ -264,15 +148,13 @@ function updateAllRequest(target: "omp" | "app", action: FleetUpdateRequest["act
   return { target, action, version: null, allowLiveSessions: false };
 }
 
-export class FleetDispatcher {
-  readonly #deps: FleetDispatcherDeps;
+export class FleetHostManager {
+  readonly #deps: FleetHostManagerDeps;
   readonly #now: () => number;
   readonly #uuid: () => string;
-  /** Unknown outcomes by dispatchId; in memory only (BackendState.fleetPending). */
-  readonly #pending = new Map<string, FleetPendingDispatch>();
   /** Cached port-22 probes by member address (issue #904). */
   readonly #sshProbes = new Map<string, { at: number; value: Promise<boolean> }>();
-  /** The last Fleet maintenance this dispatcher started on each member (fleet remote version update), keyed by machineKey: the chip this machine shows. */
+  /** The last Fleet maintenance this manager started on each member, keyed by machineKey: the chip this machine shows. */
   readonly #maintenance = new Map<string, FleetMaintenanceRecord>();
   /** Finished jobs whose settling machines() poll already carried them; dropped after one more poll shows them. */
   readonly #settledShowing = new Set<string>();
@@ -281,22 +163,22 @@ export class FleetDispatcher {
   /** The current or last Update all run (issue #990); in memory, replaced by the next start. */
   #updateAll: FleetUpdateAllRun | null = null;
 
-  constructor(deps: FleetDispatcherDeps) {
+  constructor(deps: FleetHostManagerDeps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
     this.#uuid = deps.uuid ?? randomUUID;
   }
 
-  /** This app first, then every joined member in store order; a member that is this app is skipped. */
-  machines(): Promise<FleetMachine[]> {
-    const preferences = this.#deps.preferences();
-    const local = this.#deps.localReport().then(
+  /** Just this computer's machine row, with zero remote probing (issue #1629). */
+  localMachine(): Promise<FleetMachine> {
+    const preference = this.#deps.preferences()[LOCAL_MACHINE_KEY] ?? "normal";
+    return this.#deps.localReport().then(
       (report): FleetMachine => ({
         key: LOCAL_MACHINE_KEY,
         nickname: null,
         status: "ready",
         error: null,
-        preference: preferences[LOCAL_MACHINE_KEY] ?? "normal",
+        preference,
         report,
         receivedAt: this.#now(),
         grantRung: null,
@@ -311,7 +193,7 @@ export class FleetDispatcher {
         nickname: null,
         status: "error",
         error: messageOf(err),
-        preference: preferences[LOCAL_MACHINE_KEY] ?? "normal",
+        preference,
         report: null,
         receivedAt: null,
         grantRung: null,
@@ -322,6 +204,12 @@ export class FleetDispatcher {
         maintenance: null,
       }),
     );
+  }
+
+  /** This app first, then every joined member in store order; a member that is this app is skipped. */
+  machines(): Promise<FleetMachine[]> {
+    const preferences = this.#deps.preferences();
+    const local = this.localMachine();
     const others = this.#deps.remotes().filter((remote) => remote.status !== "self");
     // A member that deregistered has no row left to poll from and nothing to
     // answer with: drop its entry here (a transiently unjoined member keeps
@@ -443,7 +331,7 @@ export class FleetDispatcher {
     return { ...this.#deps.requesterBase(), kind, sourceTabId };
   }
 
-  /** This dispatcher's rung on a member (issue #901), with that member's ceiling and exec switch (issue #1398); null for older/silent peers. */
+  /** This manager's rung on a member (issue #901), with that member's ceiling and exec switch (issue #1398); null for older/silent peers. */
   async #probeGrantRung(machineKey: string): Promise<{ rung: FleetRung; ceiling: FleetRung; execEnabled: boolean } | null> {
     try {
       const answer = await within(
@@ -462,386 +350,6 @@ export class FleetDispatcher {
     }
   }
 
-  async dispatch(
-    raw: FleetDispatchRequest,
-    who:
-      | { kind: "user" }
-      | { kind: "webhook" }
-      | { kind: "agent"; sourceTabId: string }
-      | { kind: "mcp"; sourceTabId: string }
-      | { kind: "routine"; routine: SessionRoutine },
-    opts: { deadlineMs?: number } = {},
-  ): Promise<FleetDispatchResult> {
-    // The channel codec already parsed a user request; the agent path arrives unparsed.
-    const req = parseFleetDispatchRequest(raw);
-    const machines = await this.machines();
-    const targets = this.#resolveTargets(req, machines);
-    const title = validateFleetTitle(req.title?.trim() || deriveFleetTitle(req.prompt));
-    const batchId = req.retryOf !== undefined ? req.retryOf.batchId : targets.length > 1 ? this.#uuid() : null;
-    const requestedBy = {
-      ...this.#deps.requesterBase(),
-      kind: who.kind,
-      sourceTabId: who.kind === "agent" || who.kind === "mcp" ? who.sourceTabId : null,
-    };
-    // An agent/MCP-dispatched child inherits its source session's
-    // capability overrides (issue #1431, plan §1.4): the source's owned
-    // record carries the map; a user/routine/webhook dispatch starts
-    // clean (a routine's tool policy already owns scope — ADR-0100). An
-    // MCP endpoint's client id is not an owned tab, so an unresolvable
-    // source simply starts clean. Carried even to remote hosts — an older
-    // one gets the #1329 retry-without-key below.
-    const inheritedOverrides =
-      who.kind === "agent" || who.kind === "mcp"
-        ? this.#deps.sessionCapabilityOverrides(who.sourceTabId)
-        : null;
-    let pendingAdded = false;
-    const outcomes = await Promise.all(
-      targets.map(async (target): Promise<FleetDispatchOutcome> => {
-        const dispatchId = req.retryOf?.dispatchId ?? this.#uuid();
-        const base = { dispatchId, machineKey: target.machineKey, projectCwd: target.projectCwd };
-        if (target.failure !== null || target.project === null) {
-          return { ...base, status: "failed", message: target.failure ?? "no project" };
-        }
-        const local = target.machineKey === LOCAL_MACHINE_KEY;
-        if (who.kind === "routine" && !local) {
-          return { ...base, status: "failed", message: "routines only target local projects" };
-        }
-        const spawn: NewRpcSpawnRequest = {
-          origin: "new",
-          mode: "rpc-ui",
-          projectCwd: target.projectCwd,
-          cols: 80,
-          rows: 24,
-          advisor: target.project.advisor,
-          advisorModel: target.project.advisorModel,
-          planMode: req.planMode,
-          ...(who.kind === "routine" ? { private: true } : {}),
-          ...(inheritedOverrides === null
-            ? {}
-            : {
-                capabilityOverrides: {
-                  mcpServers: { ...inheritedOverrides.mcpServers },
-                  skills: { ...inheritedOverrides.skills },
-                },
-              }),
-          worktree:
-            req.workspace === "worktree"
-              ? {
-                  mint: {
-                    branch: mintBranchName(worktreeBranchPrefix(target.projectCwd)),
-                    baseRef: null,
-                    baseBranch: null,
-                  },
-                }
-              : null,
-          fleet: {
-            dispatchId,
-            batchId,
-            title,
-            prompt: req.prompt,
-            requestedBy,
-            ...(req.model === undefined ? {} : { model: req.model }),
-            ...(req.preferredModel === undefined ? {} : { preferredModel: req.preferredModel }),
-            ...(req.thinkingLevel === undefined ? {} : { thinkingLevel: req.thinkingLevel }),
-            ...(who.kind === "routine" ? { routine: who.routine } : {}),
-          },
-        };
-        const sendSpawn = (s: NewRpcSpawnRequest): Promise<SpawnAnswer> =>
-          local
-            ? this.#deps.spawnLocal(s)
-            : (this.#deps.request(target.machineKey, CH.spawnSession, [s]) as Promise<SpawnAnswer>);
-        // Every dispatch is bounded (issue #907): the caller's deadline wins,
-        // the user path defaults to USER_FLEET_DEADLINE_MS. A wedged answer
-        // settles as "unknown" below instead of hanging the New session
-        // dialog; a local spawn rides the same bound, but its worst legit
-        // case (~65 s on the git ceiling) stays under the default.
-        const deadlineMs = opts.deadlineMs ?? USER_FLEET_DEADLINE_MS;
-        let unknown: string;
-        try {
-          let answer: SpawnAnswer | typeof TIMED_OUT;
-          try {
-            answer = await within(sendSpawn(spawn), deadlineMs);
-          } catch (err) {
-            // #1329: an older remote owner predating `preferredModel` rejects
-            // the unknown key before minting anything. Retry once without the
-            // soft preference so the remote falls back to its own favorites/project chain.
-            const msg = messageOf(err);
-            if (!local && spawn.fleet?.preferredModel !== undefined && msg.includes("unknown field preferredModel")) {
-              const { preferredModel: _dropped, ...compatFleet } = spawn.fleet;
-              answer = await within(sendSpawn({ ...spawn, fleet: compatFleet }), deadlineMs);
-            }
-            // #1431: an older remote owner predating `capabilityOverrides`
-            // rejects the unknown key before minting anything. Retry once
-            // without the key — the child falls back to clean overrides, and
-            // everything else about the dispatch is unchanged.
-            else if (!local && spawn.capabilityOverrides !== undefined && msg.includes("unknown field capabilityOverrides")) {
-              const { capabilityOverrides: _dropped, ...compatSpawn } = spawn;
-              answer = await within(sendSpawn(compatSpawn), deadlineMs);
-            } else {
-              throw err;
-            }
-          }
-          if (answer !== TIMED_OUT) {
-            this.#pending.delete(dispatchId);
-            return { ...base, status: "started", tabId: answer.tabId, choice: parseFleetModelChoice(answer.choice) };
-          }
-          unknown = `no answer within ${Math.round(deadlineMs / 1000)} s; the session may still start`;
-        } catch (err) {
-          const message = messageOf(err);
-          if (local || !message.includes("remote connection lost")) return { ...base, status: "failed", message };
-          unknown = `${message}; the session may have started`;
-        }
-        this.#pending.set(dispatchId, {
-          dispatchId,
-          batchId,
-          machineKey: target.machineKey,
-          nickname: target.machine?.nickname ?? null,
-          projectCwd: target.projectCwd,
-          title,
-          since: new Date(this.#now()).toISOString(),
-          message: unknown,
-        });
-        pendingAdded = true;
-        return { ...base, status: "unknown", message: unknown };
-      }),
-    );
-    if (who.kind === "agent") {
-      try {
-        this.#deps.watchAgentDispatch(
-          who.sourceTabId,
-          outcomes.filter((o) => o.status !== "failed").map((o) => ({ dispatchId: o.dispatchId, machineKey: o.machineKey })),
-        );
-      } catch (err) {
-        console.warn(`[fleet] ${who.sourceTabId}: recording the dispatch for wake-up failed:`, err);
-      }
-    }
-    if (pendingAdded) await this.#deps.broadcast();
-    return { batchId, outcomes };
-  }
-
-  #resolveTargets(req: FleetDispatchRequest, machines: FleetMachine[]): ResolvedTarget[] {
-    const byKey = new Map(machines.map((m) => [m.key, m]));
-    const wantsChoice = req.model !== undefined || req.thinkingLevel !== undefined;
-    const SKEW = (name: string) => `${name} runs an omp-ui without dispatch model selection; update omp-ui there`;
-    if (req.targets.kind === "explicit") {
-      return req.targets.picks.map((pick): ResolvedTarget => {
-        const machine = byKey.get(pick.machineKey) ?? null;
-        const target: ResolvedTarget = { machine, ...pick, project: null, failure: null };
-        if (machine === null) return { ...target, failure: `no fleet machine ${pick.machineKey}` };
-        const name = fleetMachineName(machine);
-        if (machine.status !== "ready" || machine.report === null) {
-          return { ...target, failure: `${name} is not ready (${machine.status}${machine.error ? `: ${machine.error}` : ""})` };
-        }
-        const project = machine.report.projects.find((p) => p.path === pick.projectCwd);
-        if (project === undefined) return { ...target, failure: `${name} has no project ${pick.projectCwd}` };
-        if (!project.providerReady) return { ...target, failure: `no model provider on ${name}` };
-        if (wantsChoice && machine.report.modelFavorites === null) return { ...target, failure: SKEW(name) };
-        return { ...target, project };
-      });
-    }
-    const { reference, count } = req.targets;
-    const refMachine = byKey.get(reference.machineKey);
-    const refProject = refMachine?.report?.projects.find((p) => p.path === reference.projectCwd);
-    if (refMachine === undefined || refMachine.status !== "ready" || refProject === undefined) {
-      throw new Error(`${reference.projectCwd} is not a ready project on that fleet machine`);
-    }
-    const key = refProject.repositoryKey;
-    const holders: Array<{ machine: FleetMachine; project: FleetHostProject }> = [];
-    if (key === null) {
-      holders.push({ machine: refMachine, project: refProject });
-    } else {
-      for (const machine of machines) {
-        if (machine.status !== "ready" || machine.report === null) continue;
-        const project =
-          machine === refMachine ? refProject : machine.report.projects.find((p) => p.repositoryKey === key && p.providerReady);
-        if (project !== undefined) holders.push({ machine, project });
-      }
-    }
-    const candidates: PlacementCandidate[] = holders
-      .filter((h) => h.project.providerReady && (!wantsChoice || h.machine.report!.modelFavorites !== null))
-      .map((h) => ({
-        machineKey: h.machine.key,
-        projectCwd: h.project.path,
-        weight: PLACEMENT_WEIGHT[h.machine.preference],
-        report: h.machine.report,
-        receivedAt: h.machine.receivedAt,
-      }));
-    const now = this.#now();
-    const picked = choosePlacement(candidates, now, count);
-    if (picked.length === 0) {
-      throw new Error(
-        `Only ${eligibleMachineCount(candidates, now)} fleet machines can take this work now (needs: same repository, a ready model provider${wantsChoice ? ", an omp-ui that supports model selection" : ""}, CPU under 95%, more than 5% memory free). Choose machines manually.`,
-      );
-    }
-    return picked.map((c) => {
-      const holder = holders.find((h) => h.machine.key === c.machineKey)!;
-      return { machine: holder.machine, machineKey: c.machineKey, projectCwd: c.projectCwd, project: holder.project, failure: null };
-    });
-  }
-
-  /** Unknown outcomes still unresolved; an entry drops once a session carries its dispatchId. */
-  pending(): FleetPendingDispatch[] {
-    if (this.#pending.size === 0) return [];
-    const known = this.#deps.knownDispatchIds();
-    for (const id of this.#pending.keys()) if (known.has(id)) this.#pending.delete(id);
-    return [...this.#pending.values()];
-  }
-
-  dismissPending(dispatchId: string): void {
-    this.#pending.delete(dispatchId);
-  }
-
-  /** The omp-ui_fleet_status answer: one line per matching session, then unresolved outcomes. */
-  async statusText(sel: { batchId: string } | { dispatchId: string }, waitMs = 0): Promise<string> {
-    const matches = (f: { batchId: string | null; dispatchId: string }): boolean =>
-      "batchId" in sel ? f.batchId === sel.batchId : f.dispatchId === sel.dispatchId;
-    if (waitMs > 0) {
-      // Busy: working, or idle/dormant before its first run finished (a fresh child is idle with no transcript yet).
-      // The wait ends only when some session leaves busy — settles or starts awaiting an answer.
-      const signature = async (): Promise<{ key: string; busy: boolean }> => {
-        const states = (await this.#deps.fleetSessions())
-          .filter((s) => s.summary.fleet != null && matches(s.summary.fleet))
-          .map((s) => {
-            const state = fleetSessionState(s.summary);
-            const busy = fleetChildBusy(s.summary);
-            return { id: s.summary.fleet!.dispatchId, state: busy ? "busy" : state };
-          });
-        const pending = this.pending().filter(matches);
-        return {
-          key: [...states.map((s) => `${s.id}=${s.state}`), ...pending.map((p) => `${p.dispatchId}=busy`)].sort().join("|"),
-          busy: states.some((s) => s.state === "busy") || pending.length > 0,
-        };
-      };
-      const first = await signature();
-      const deadline = this.#now() + Math.min(waitMs, FLEET_STATUS_WAIT_MAX_MS);
-      while (first.busy) {
-        const left = deadline - this.#now();
-        if (left <= 0) break;
-        await this.#deps.nextBroadcast(left);
-        if ((await signature()).key !== first.key) break;
-      }
-    }
-    const sessions = (await this.#deps.fleetSessions()).filter((s) => {
-      // An older remote's summary carries no fleet field at all.
-      const fleet = s.summary.fleet as SessionSummary["fleet"] | undefined;
-      return fleet != null && matches(fleet);
-    });
-    const pending = this.pending().filter(matches);
-    if (sessions.length === 0 && pending.length === 0) {
-      return "batchId" in sel
-        ? `No fleet dispatch matches batch ${sel.batchId}.`
-        : `No fleet dispatch matches dispatch ${sel.dispatchId}.`;
-    }
-    const lines = await Promise.all(
-      sessions.map(async ({ machineKey, nickname, summary }) => {
-        const state = fleetSessionState(summary);
-        const head = `- ${fleetMachineName({ nickname })} · ${summary.title} · ${state} (dispatch ${summary.fleet!.dispatchId}, tab ${summary.tabId}${fleetChoiceText({ model: summary.model ?? null, thinkingLevel: summary.thinkingLevel ?? null })})`;
-        if (state === "working") return head;
-        const read =
-          machineKey === LOCAL_MACHINE_KEY
-            ? this.#deps.localSummary(summary.tabId)
-            : this.#deps.request(machineKey, CH.fleetSessionSummary, [summary.tabId]);
-        const text = await within(read, SUMMARY_TIMEOUT_MS).catch(() => TIMED_OUT);
-        return `${head}\n\n${typeof text === "string" ? text.trim() : "summary unavailable"}\n`;
-      }),
-    );
-    for (const p of pending) {
-      lines.push(
-        `- ${fleetMachineName(p)} · ${p.title} · outcome unknown (dispatch ${p.dispatchId}, since ${p.since}): ${p.message}`,
-      );
-    }
-    return lines.join("\n");
-  }
-
-  /** The dispatcher-side pre-check every session verb shares: the child exists and this requester started it. The owner re-checks. */
-  async #ownedChild(
-    dispatchId: string,
-    kind: "agent" | "mcp",
-    sourceId: string,
-    verb: "send to" | "finish" | "stop" | "settle",
-  ): Promise<
-    { ok: true; row: { machineKey: string; nickname: string | null }; requester: FleetRequester } | { ok: false; reason: string }
-  > {
-    const s = (await this.#deps.fleetSessions()).find((x) => x.summary.fleet?.dispatchId === dispatchId);
-    if (s === undefined) {
-      return {
-        ok: false,
-        reason: this.pending().some((p) => p.dispatchId === dispatchId)
-          ? "that dispatch's outcome is still unknown"
-          : `no dispatched session has dispatch ${dispatchId}`,
-      };
-    }
-    const requester = this.requester(kind, sourceId);
-    const by = s.summary.fleet!.requestedBy;
-    if (by.kind !== kind || by.instanceId !== requester.instanceId || by.sourceTabId !== requester.sourceTabId) {
-      return {
-        ok: false,
-        reason:
-          kind === "mcp"
-            ? `only the MCP client that started this session can ${verb} it`
-            : `only the session that dispatched this work can ${verb} it`,
-      };
-    }
-    return { ok: true, row: s, requester };
-  }
-
-  /** This computer's verbs go straight to its FleetServer; a member's ride the proxied channel inside the member-call deadline. */
-  #toOwner<O>(
-    row: { machineKey: string; nickname: string | null },
-    channel: string,
-    req: unknown,
-    local: () => Promise<O>,
-  ): Promise<O | { status: "refused"; reason: string }> {
-    if (row.machineKey === LOCAL_MACHINE_KEY) return local();
-    return this.#memberCall<O>(row.machineKey, channel, [req], fleetMachineName({ nickname: row.nickname ?? row.machineKey }));
-  }
-
-  /**
-   * `omp-ui_fleet_send` (issue #959): a message to a child this session
-   * dispatched — or, with kind "mcp", one an MCP client started (ADR-0080);
-   * then `tabId` is the client id. Pre-checked here; the owner re-checks the requester.
-   */
-  async send(tabId: string, args: FleetToolSendArgs, kind: "agent" | "mcp" = "agent"): Promise<FleetSendOutcome> {
-    const owned = await this.#ownedChild(args.dispatchId, kind, tabId, "send to");
-    if (!owned.ok) return { status: "refused", reason: owned.reason };
-    const req: FleetSendRequest = { requester: owned.requester, dispatchId: args.dispatchId, message: args.message, mode: args.mode };
-    return this.#toOwner(owned.row, CH.fleetSend, req, () => this.#deps.sendLocal(req));
-  }
-
-  /**
-   * `omp-ui_fleet_finish` (issue #978): clean up an already-landed worktree
-   * session this session dispatched — or, with kind "mcp", one an MCP client
-   * started (#1166). Pre-checked here; the owner re-checks the requester and
-   * every git fact.
-   */
-  async finish(tabId: string, args: FleetToolFinishArgs, kind: "agent" | "mcp" = "agent"): Promise<FleetFinishOutcome> {
-    const owned = await this.#ownedChild(args.dispatchId, kind, tabId, "finish");
-    if (!owned.ok) return { status: "refused", reason: owned.reason };
-    // #1013: spread-guard so an unset landedOn emits no own key on the wire.
-    const req: FleetFinishRequest = {
-      requester: owned.requester,
-      dispatchId: args.dispatchId,
-      ...(args.landedOn === undefined ? {} : { landedOn: args.landedOn }),
-    };
-    return this.#toOwner(owned.row, CH.fleetFinish, req, () => this.#deps.finishLocal(req));
-  }
-
-  /** MCP stop_session (#1164) or `omp-ui_fleet_stop` (#1400): abort the running turn. */
-  async stop(tabId: string, dispatchId: string, kind: "agent" | "mcp" = "agent"): Promise<FleetStopOutcome> {
-    const owned = await this.#ownedChild(dispatchId, kind, tabId, "stop");
-    if (!owned.ok) return { status: "refused", reason: owned.reason };
-    const req: FleetSessionRequest = { requester: owned.requester, dispatchId };
-    return this.#toOwner(owned.row, CH.fleetStop, req, () => this.#deps.stopLocal(req));
-  }
-
-  /** MCP settle_session (#1165) or `omp-ui_fleet_settle` (#1400): reap the child. */
-  async settle(tabId: string, dispatchId: string, kind: "agent" | "mcp" = "agent"): Promise<FleetSettleOutcome> {
-    const owned = await this.#ownedChild(dispatchId, kind, tabId, "settle");
-    if (!owned.ok) return { status: "refused", reason: owned.reason };
-    const req: FleetSessionRequest = { requester: owned.requester, dispatchId };
-    return this.#toOwner(owned.row, CH.fleetSettle, req, () => this.#deps.settleLocal(req));
-  }
-
   /**
    * `omp-ui_fleet_exec` (issue #901): one bounded command on a member. This
    * computer is refused — the agent has its own tools there. The owner holds
@@ -857,7 +365,7 @@ export class FleetDispatcher {
     const name = fleetMachineName(machines.find((m) => m.key === translated.machineKey) ?? { nickname: translated.machineKey });
     const requester = this.requester("agent", tabId);
     const req: FleetExecRequest = { ...translated.request, requester };
-    return this.#memberCall(translated.machineKey, CH.fleetExec, [req], name);
+    return callFleetMember(this.#deps.request, translated.machineKey, CH.fleetExec, [req], name);
   }
 
   /**
@@ -871,11 +379,17 @@ export class FleetDispatcher {
     if (translated.machineKey === LOCAL_MACHINE_KEY) return { status: "refused", reason: EXEC_LOCAL_REFUSAL };
     const name = fleetMachineName(machines.find((m) => m.key === translated.machineKey) ?? { nickname: translated.machineKey });
     const req: FleetDetachedExecRequest = { ...translated.request, requester: this.requester("agent", tabId) };
-    const answer = await this.#memberCall<FleetDetachedExecStartOutcome>(translated.machineKey, CH.fleetExecDetach, [req], name);
+    const answer = await callFleetMember<FleetDetachedExecStartOutcome>(
+      this.#deps.request,
+      translated.machineKey,
+      CH.fleetExecDetach,
+      [req],
+      name,
+    );
     return detachedExecUpdate(answer, name);
   }
 
-  /** `omp-ui_fleet_exec_poll` (issue #905): the member answers only the dispatcher that started the exec. */
+  /** `omp-ui_fleet_exec_poll` (issue #905): the member answers only the requester that started the exec. */
   async execPoll(tabId: string, args: FleetToolExecPollArgs): Promise<FleetExecPollOutcome> {
     const machines = await this.machines();
     const translated = fleetToolExecPollRequest(args, machines);
@@ -883,23 +397,35 @@ export class FleetDispatcher {
     if (translated.machineKey === LOCAL_MACHINE_KEY) return { status: "refused", reason: EXEC_LOCAL_REFUSAL };
     const name = fleetMachineName(machines.find((m) => m.key === translated.machineKey) ?? { nickname: translated.machineKey });
     const req: FleetExecPollRequest = { ...translated.request, requester: this.requester("agent", tabId) };
-    const answer = await this.#memberCall<FleetExecPollOutcome>(translated.machineKey, CH.fleetExecPoll, [req], name);
+    const answer = await callFleetMember<FleetExecPollOutcome>(
+      this.#deps.request,
+      translated.machineKey,
+      CH.fleetExecPoll,
+      [req],
+      name,
+    );
     return detachedExecUpdate(answer, name);
   }
 
-  /** `omp-ui_fleet_project` (issue #901): rung-3 clone/register on a member; on this computer, a card-gated project request (#1228, ADR-0099). */
-  async projectManage(tabId: string, args: FleetToolProjectArgs, control: HostCallControl): Promise<FleetProjectManageOutcome> {
+  /**
+   * `omp-ui_fleet_project` (issues #901, #1629): rung-3 clone/register on a
+   * remote fleet member only. Refuses `"this computer"` directly — local
+   * registration/cloning goes through `omp-ui_project_add` (`LocalProjectRequests`).
+   */
+  async remoteProjectManage(tabId: string, args: FleetToolProjectArgs): Promise<FleetProjectManageOutcome> {
     const machines = await this.machines();
     const resolved = fleetToolMachineKey(args.machine, machines);
     if (!resolved.ok) return { status: "refused", reason: resolved.reason };
-    if (resolved.machineKey === LOCAL_MACHINE_KEY) return this.#deps.requestLocalProject(tabId, args, control);
+    if (resolved.machineKey === LOCAL_MACHINE_KEY) {
+      return { status: "refused", reason: PROJECT_LOCAL_REFUSAL };
+    }
     const name = fleetMachineName(machines.find((m) => m.key === resolved.machineKey) ?? { nickname: resolved.machineKey });
     const requester = this.requester("agent", tabId);
     const req: FleetProjectManageRequest =
       args.verb === "clone"
         ? { requester, verb: "clone", repositoryUrl: args.repositoryUrl ?? "" }
         : { requester, verb: "register", path: args.path ?? "" };
-    return this.#memberCall(resolved.machineKey, CH.fleetProjectManage, [req], name);
+    return callFleetMember(this.#deps.request, resolved.machineKey, CH.fleetProjectManage, [req], name);
   }
 
   /**
@@ -993,7 +519,13 @@ export class FleetDispatcher {
     }
     const requester = this.requester("user", null);
     const clone: FleetProjectManageRequest = { requester, verb: "clone", repositoryUrl };
-    const cloned = await this.#memberCall<FleetProjectManageOutcome>(machineKey, CH.fleetProjectManage, [clone], name);
+    const cloned = await callFleetMember<FleetProjectManageOutcome>(
+      this.#deps.request,
+      machineKey,
+      CH.fleetProjectManage,
+      [clone],
+      name,
+    );
     if (cloned.status !== "accepted") {
       // ADR-0064: a member clones with no credential of its own, so a private
       // or SSH-only repository is provisioned by an agent over the user's ssh.
@@ -1011,7 +543,13 @@ export class FleetDispatcher {
     };
     if (read.files.length === 0) return result;
     const req: FleetProjectFilesRequest = { requester, path: cloned.path, files: read.files };
-    const written = await this.#memberCall<FleetProjectFilesOutcome>(machineKey, CH.fleetProjectFiles, [req], name);
+    const written = await callFleetMember<FleetProjectFilesOutcome>(
+      this.#deps.request,
+      machineKey,
+      CH.fleetProjectFiles,
+      [req],
+      name,
+    );
     if (written.status !== "accepted") {
       const reason = written.reason.includes("unknown channel")
         ? `${name} runs an omp-ui without Project copy; update omp-ui there`
@@ -1025,10 +563,10 @@ export class FleetDispatcher {
   }
 
   /**
-   * Fleet remote version update to member `machineKey`, user-initiated: the
-   * member runs the maintenance on itself and this side only records the job
-   * it started, so `machines()` can show one chip. This computer is refused —
-   * its own Settings → Updates owns it. Refusals ride the ack, never an error.
+   * Fleet remote version update to member `machineKey`: the member runs the
+   * maintenance on itself and this side only records the job it started, so
+   * `machines()` can show one chip. This computer is refused — its own
+   * Settings → Updates owns it. Refusals ride the ack, never an error.
    */
   async updateMachine(
     machineKey: string,
@@ -1097,7 +635,8 @@ export class FleetDispatcher {
     const jobKey = updateJobKey(machineKey, args.target);
     const lastJobId = this.#updateJobs.get(jobKey);
     if (lastJobId !== undefined && args.action !== "apply") {
-      const polled = await this.#memberCall<FleetUpdatePollOutcome>(
+      const polled = await callFleetMember<FleetUpdatePollOutcome>(
+        this.#deps.request,
         machineKey,
         CH.fleetUpdatePoll,
         [{ requester: this.requester("agent", tabId), jobId: lastJobId, waitMs: 0 }],
@@ -1257,7 +796,8 @@ export class FleetDispatcher {
   ): Promise<{ state: "succeeded" | "failed" | "revoked"; detail: string | null }> {
     let misses = 0;
     for (;;) {
-      const polled = await this.#memberCall<FleetUpdatePollOutcome>(
+      const polled = await callFleetMember<FleetUpdatePollOutcome>(
+        this.#deps.request,
         member.machineKey,
         CH.fleetUpdatePoll,
         [{ requester: this.requester("user", null), jobId, waitMs: FLEET_EXEC_POLL_WAIT_MAX_MS }],
@@ -1322,30 +862,5 @@ export class FleetDispatcher {
     this.#settledShowing.add(machineKey);
     if (shownOnce) this.#dropMaintenance(machineKey);
     return record;
-  }
-
-  /**
-   * One member call inside the agent deadline; every failure reads as a
-   * refusal. A refusal that came back from the member (or the call failing)
-   * is prefixed with that member's name (issue #1398): the strings members
-   * say — "on this machine", "this machine's ceiling" — read as the manager's
-   * own computer otherwise. Refusal payloads the member produced still ride
-   * through with the prefix, so a dispatcher-side regex (update's
-   * "no answer from ") has to match through it.
-   */
-  async #memberCall<Outcome>(machineKey: string, channel: string, args: unknown[], name: string): Promise<Outcome | { status: "refused"; reason: string }> {
-    try {
-      const answer = await within(this.#deps.request(machineKey, channel, args), MEMBER_CALL_DEADLINE_MS);
-      if (answer === TIMED_OUT) return { status: "refused", reason: onMember(name, `no answer within ${MEMBER_CALL_DEADLINE_MS / 1000} s`) };
-      // A refusal rides the outcome shape ({ status: "refused", reason }); prefix
-      // it here, once, instead of matching member strings at every call site.
-      const outcome = answer as Outcome;
-      if (isRefusalOutcome(outcome)) {
-        return { ...outcome, reason: onMember(name, outcome.reason) };
-      }
-      return outcome;
-    } catch (err) {
-      return { status: "refused", reason: onMember(name, messageOf(err)) };
-    }
   }
 }

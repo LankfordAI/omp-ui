@@ -69,6 +69,10 @@ describe("device pane routing sets", () => {
   it("never proxies the device agent access setting to a joined instance", () => {
     expect(REMOTE_PROXY_CHANNELS.has("settings:setDeviceAgentAccess")).toBe(false);
   });
+
+  it("never proxies settings:setFleetAgentHostTools to a joined instance (#1629)", () => {
+    expect(REMOTE_PROXY_CHANNELS.has("settings:setFleetAgentHostTools")).toBe(false);
+  });
 });
 
 describe("autoresearch proxy channels (issue #559)", () => {

@@ -271,6 +271,8 @@ export interface RegistrySettings {
   fleetPlacement: Record<string, PlacementPreference>;
   /** Register the omp-ui_fleet_* host tools on new spawns (issue #899); default off. */
   fleetAgentDispatch: boolean;
+  /** Register the remote omp-ui_fleet_* host management tools on new spawns (#1629); default off. */
+  fleetAgentHostTools: boolean;
   /** Host master switch for fleet exec, rung 4 (issue #901, ADR-0062); default off. */
   fleetExecEnabled: boolean;
   /** What any dispatcher may at most hold on this machine (issue #901); default "dispatch". */
@@ -703,6 +705,10 @@ export const SETTINGS: SettingDescriptors = {
     () => false,
     (value): value is boolean => typeof value === "boolean",
   ),
+  fleetAgentHostTools: validatedSetting(
+    () => false,
+    (value): value is boolean => typeof value === "boolean",
+  ),
   fleetExecEnabled: validatedSetting(
     () => false,
     (value): value is boolean => typeof value === "boolean",
@@ -767,6 +773,11 @@ function parseSettings(raw: object | undefined): RegistrySettings {
   // emits SETTING_KEYS.
   if (!("storedThemes" in (values ?? {}))) {
     settings.storedThemes = parseStoredThemes(values?.["importedThemes"]);
+  }
+  // One-time migration (issue #1629): existing users with agent dispatch on
+  // keep remote fleet host tools enabled until they toggle it off.
+  if (!("fleetAgentHostTools" in (values ?? {}))) {
+    settings.fleetAgentHostTools = settings.fleetAgentDispatch;
   }
   return settings;
 }

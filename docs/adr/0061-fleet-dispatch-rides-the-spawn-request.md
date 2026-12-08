@@ -141,6 +141,8 @@ delivery.**
   "agent"`) never gets the fleet tools, so a dispatched agent cannot dispatch
   further.
 
+**Amended 2026-12-08 (#1629, [ADR-0107](0107-split-session-scheduling-project-tools-and-fleet-host-management.md)):** Session scheduling tools moved to `omp-ui_session_*` (`_dispatch`, `_status`, `_send`, `_stop`, `_finish`, `_settle`) under `SessionScheduler`, paired with local project tools `omp-ui_project_list` and `omp-ui_project_add` under `fleetAgentDispatch` (*Let agents dispatch sessions*). Remote Fleet host tools (`omp-ui_fleet_*`) moved to `FleetHostManager` behind the independent `fleetAgentHostTools` gate. The inter-host wire channels and `NewRpcSpawnRequest.fleet` / `OwnedSessionRecord.fleet` are unchanged.
+
 ## Consequences
 
 - Delivery survives the dispatcher: once `session:spawn` is acknowledged,

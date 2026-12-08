@@ -1223,6 +1223,7 @@ export interface FleetSlice {
   dispatchFleet(req: FleetDispatchRequest): Promise<FleetDispatchResult | null>;
   setFleetPlacement(machineKey: string, pref: PlacementPreference): Promise<void>;
   setFleetAgentDispatch(on: boolean): Promise<void>;
+  setFleetAgentHostTools(on: boolean): Promise<void>;
   /** The exec master switch (issue #901). */
   setFleetExecEnabled(on: boolean): Promise<void>;
   /** What any dispatcher may at most hold on this machine (issue #901). */

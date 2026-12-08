@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import {
   fleetMachineName,
-  fleetToolDispatchRequest,
+  sessionToolDispatchRequest,
   formatFleetMachines,
   DEVICE_TOOL_NAME,
   THEME_LIST_TOOL_NAME,
@@ -44,6 +44,8 @@ import {
   parseHostUriCancel,
   parseHostUriRequest,
   parseFleetToolArguments,
+  parseProjectToolArguments,
+  parseSessionToolArguments,
   fleetChoiceText,
   parseHostUrl,
   parseDayParam,
@@ -82,6 +84,7 @@ import {
   type FleetToolExecArgs,
   type FleetToolExecPollArgs,
   type FleetToolProjectArgs,
+  type ProjectAddToolArgs,
   type FleetToolSendArgs,
   type FleetToolFinishArgs,
   type FleetToolGrantRaiseArgs,
@@ -167,23 +170,15 @@ export interface VaultBridgeDeps {
   mainLog(line: string): void;
 }
 
-/** The tab-side fleet answerers (issues #899, #901, #905; ADR-0061/0062/0065); SessionManager maps them onto the FleetDispatcher. */
-export interface FleetBridgeDeps {
+/** Session scheduling host-tool answerers (`omp-ui_session_*`, issues #899, #959, #978, #1400, #1629). */
+export interface SessionDispatchBridgeDeps {
+  /** Call-time authorization check: true when `tabId` is live with session tools registered. */
+  isAllowed(tabId: string): boolean;
   machines(): Promise<FleetMachine[]>;
   /** Dispatches on behalf of the agent in `tabId`; the caller bounds it inside the answer watchdog. */
   dispatch(tabId: string, req: FleetDispatchRequest): Promise<FleetDispatchResult>;
   /** Status for a batch or dispatch; `waitMs` > 0 long-polls for a working session's next state change (issue #958). */
   status(sel: { batchId: string } | { dispatchId: string }, waitMs: number): Promise<string>;
-  /** One bounded command on a member (issue #901); refusals ride the outcome. */
-  exec(tabId: string, args: FleetToolExecArgs): Promise<FleetExecOutcome>;
-  /** Rung-3 clone/register on a member (issue #901), or a card-gated project request on this computer (#1228, ADR-0099). */
-  projectManage(tabId: string, args: FleetToolProjectArgs, control: HostCallControl): Promise<FleetProjectManageOutcome>;
-  /** Starts a detached exec on a member (issue #905); refusals ride the outcome. */
-  execDetach(tabId: string, args: FleetToolExecArgs): Promise<FleetDetachedExecStartOutcome>;
-  /** Polls, or cancels, one detached exec this app started (issue #905). */
-  execPoll(tabId: string, args: FleetToolExecPollArgs): Promise<FleetExecPollOutcome>;
-  /** Fleet maintenance on a member (fleet remote version update); refusals ride the answer. */
-  update(tabId: string, args: FleetToolUpdateArgs): Promise<FleetAgentUpdateAnswer>;
   /** Sends one message into a session this tab dispatched (issue #959); refusals ride the outcome. */
   send(tabId: string, args: FleetToolSendArgs): Promise<FleetSendOutcome>;
   /** Cleans up an already-landed worktree session this tab dispatched (issue #978); refusals ride the outcome. */
@@ -192,6 +187,33 @@ export interface FleetBridgeDeps {
   stop(tabId: string, dispatchId: string): Promise<FleetStopOutcome>;
   /** Reaps a session this tab dispatched (issue #1400); refusals ride the outcome. */
   settle(tabId: string, dispatchId: string): Promise<FleetSettleOutcome>;
+}
+
+/** Local project host-tool answerers (`omp-ui_project_*`, issues #1228, #1629; ADR-0099, ADR-0107). */
+export interface ProjectBridgeDeps {
+  /** Call-time authorization check: true when `tabId` is live with session/project tools registered. */
+  isAllowed(tabId: string): boolean;
+  /** Formats registered projects on this computer (and ready remote repository keys when remotes exist). */
+  list(): Promise<string>;
+  /** Card-gated register/clone on this computer (#1228, ADR-0099). */
+  add(tabId: string, args: ProjectAddToolArgs, control: HostCallControl): Promise<FleetProjectManageOutcome>;
+}
+
+/** Remote fleet host management answerers (`omp-ui_fleet_*`, issues #901, #905, #1393, #1629; ADR-0062/0065/0107). */
+export interface FleetBridgeDeps {
+  /** Call-time authorization check: true when `tabId` is live with remote fleet host tools registered. */
+  isAllowed(tabId: string): boolean;
+  machines(): Promise<FleetMachine[]>;
+  /** One bounded command on a member (issue #901); refusals ride the outcome. */
+  exec(tabId: string, args: FleetToolExecArgs): Promise<FleetExecOutcome>;
+  /** Starts a detached exec on a member (issue #905); refusals ride the outcome. */
+  execDetach(tabId: string, args: FleetToolExecArgs): Promise<FleetDetachedExecStartOutcome>;
+  /** Polls, or cancels, one detached exec this app started (issue #905). */
+  execPoll(tabId: string, args: FleetToolExecPollArgs): Promise<FleetExecPollOutcome>;
+  /** Rung-3 clone/register on a remote member (issue #901, #1629); refuses this computer. */
+  projectManage(tabId: string, args: FleetToolProjectArgs): Promise<FleetProjectManageOutcome>;
+  /** Fleet maintenance on a member (fleet remote version update); refusals ride the answer. */
+  update(tabId: string, args: FleetToolUpdateArgs): Promise<FleetAgentUpdateAnswer>;
   /** Card-gated grant raise on a joined member (#1393); the control suspends the watchdog while the card waits. */
   grantRaise(tabId: string, args: FleetToolGrantRaiseArgs, control: HostCallControl): Promise<FleetGrantRaiseOutcome>;
 }
@@ -225,7 +247,11 @@ export interface HostBridgeDeps {
   vault?: VaultBridgeDeps;
   /** Owned-session records behind omp-ui://sessions; absent means the index is off. */
   sessions?: SessionsResourceDeps;
-  /** The fleet tools' answerers; absent means the fleet tools answer as unavailable. */
+  /** The session scheduling tools' answerers (`omp-ui_session_*`); absent means they answer as unavailable. */
+  sessionDispatch?: SessionDispatchBridgeDeps;
+  /** The local project tools' answerers (`omp-ui_project_*`); absent means they answer as unavailable. */
+  projects?: ProjectBridgeDeps;
+  /** The remote fleet host tools' answerers (`omp-ui_fleet_*`); absent means they answer as unavailable. */
   fleet?: FleetBridgeDeps;
   /** The device host tool's answerer (#1006); absent means the device tool answers as unavailable. */
   device?: { run(tabId: string, args: unknown): Promise<{ content: HostToolContent[]; isError: boolean }> };
@@ -766,6 +792,14 @@ export class HostBridge {
       await this.answerVault(tabId, call, action, send);
       return;
     }
+    if (call.toolName.startsWith("omp-ui_session_")) {
+      await this.answerSessionDispatch(tabId, call, send);
+      return;
+    }
+    if (call.toolName.startsWith("omp-ui_project_")) {
+      await this.answerProject(tabId, call, send);
+      return;
+    }
     if (call.toolName.startsWith("omp-ui_fleet_")) {
       await this.answerFleet(tabId, call, send);
       return;
@@ -1130,6 +1164,142 @@ export class HostBridge {
     return { ...args as Record<string, unknown>, artifact: { ...artifact, datasets } };
   }
 
+  private async answerSessionDispatch(
+    tabId: string,
+    call: { id: string; toolName: string; args: unknown },
+    send: (frame: RpcFrame) => void,
+  ): Promise<void> {
+    const pending = this.pending.get(call.id);
+    const retained = (): boolean => pending !== undefined && this.pending.get(call.id) === pending;
+    const reply = (frame: RpcFrame): void => {
+      if (retained()) this.answer(call.id, frame, send);
+    };
+    const deps = this.deps.sessionDispatch;
+    if (deps === undefined || !deps.isAllowed(tabId)) {
+      reply(hostToolErrorResult(call.id, "session dispatch tools are not available in this session"));
+      return;
+    }
+    const parsed = parseSessionToolArguments(call.toolName, call.args);
+    if (!parsed.ok) {
+      reply(hostToolErrorResult(call.id, parsed.reason));
+      return;
+    }
+    try {
+      if (parsed.tool === "status") {
+        const text = await deps.status(parsed.selector, parsed.waitMs);
+        reply(hostToolTextResult(call.id, text));
+        return;
+      }
+      if (parsed.tool === "send") {
+        const outcome = await deps.send(tabId, parsed.args);
+        // Dispatch id and status only — the message never reaches the log.
+        this.deps.log(`omp-ui_session_send from ${tabId}: ${parsed.args.dispatchId} ${outcome.status}`);
+        const text =
+          outcome.status === "delivered"
+            ? `delivered to dispatch ${parsed.args.dispatchId}`
+            : outcome.status === "queued"
+              ? `queued — ${outcome.detail}`
+              : `refused — ${outcome.reason}`;
+        reply(hostToolTextResult(call.id, text));
+        return;
+      }
+      if (parsed.tool === "finish") {
+        const outcome = await deps.finish(tabId, parsed.args);
+        this.deps.log(`omp-ui_session_finish from ${tabId}: ${parsed.args.dispatchId} ${outcome.status}`);
+        reply(hostToolTextResult(call.id, fleetFinishText(`dispatch ${parsed.args.dispatchId}`, outcome)));
+        return;
+      }
+      if (parsed.tool === "stop") {
+        const outcome = await deps.stop(tabId, parsed.args.dispatchId);
+        this.deps.log(`omp-ui_session_stop from ${tabId}: ${parsed.args.dispatchId} ${outcome.status}`);
+        reply(hostToolTextResult(call.id, outcome.status === "refused" ? `refused — ${outcome.reason}` : `stopped: ${outcome.status}`));
+        return;
+      }
+      if (parsed.tool === "settle") {
+        const outcome = await deps.settle(tabId, parsed.args.dispatchId);
+        this.deps.log(`omp-ui_session_settle from ${tabId}: ${parsed.args.dispatchId} ${outcome.status}`);
+        reply(hostToolTextResult(call.id, outcome.status === "refused" ? `refused — ${outcome.reason}` : `settled`));
+        return;
+      }
+      const machines = await deps.machines();
+      if (!retained()) return;
+      const translated = sessionToolDispatchRequest(parsed.args, machines);
+      if (!translated.ok) {
+        reply(hostToolErrorResult(call.id, translated.reason));
+        return;
+      }
+      const result = await deps.dispatch(tabId, translated.request);
+      // Ids and statuses only — the prompt never reaches the log.
+      this.deps.log(
+        `omp-ui_session_dispatch from ${tabId}: ${result.outcomes.map((o) => `${o.machineKey}=${o.status}`).join(", ") || "no targets"}`,
+      );
+      const autoCheckout = parsed.args.workspace === null && translated.request.workspace === "checkout";
+      const lines = result.outcomes.map((o) => {
+        const machine = machines.find((m) => m.key === o.machineKey);
+        const name = machine === undefined ? o.machineKey : fleetMachineName(machine);
+        const detail =
+          o.status === "started"
+            ? `tab ${o.tabId}${fleetChoiceText(o.choice)}${autoCheckout ? "; project directory (not a git repo)" : ""}`
+            : o.message;
+        return `- ${name}: ${o.status} (${detail}); dispatchId ${o.dispatchId}`;
+      });
+      const poll = `omp-ui wakes this session with a Fleet result when each dispatched session finishes; you may end your turn. To check sooner, call omp-ui_session_status with ${result.batchId !== null ? `batchId ${result.batchId}` : "the dispatchId"} and waitMs. Do not dispatch again.`;
+      reply(
+        hostToolTextResult(
+          call.id,
+          [`Batch: ${result.batchId ?? "none (single dispatch)"}`, ...lines, "", poll].join("\n"),
+        ),
+      );
+    } catch (error) {
+      reply(hostToolErrorResult(call.id, `omp-ui could not complete the session call (${error instanceof Error ? error.message : String(error)})`));
+    }
+  }
+
+  private async answerProject(
+    tabId: string,
+    call: { id: string; toolName: string; args: unknown },
+    send: (frame: RpcFrame) => void,
+  ): Promise<void> {
+    const pending = this.pending.get(call.id);
+    const retained = (): boolean => pending !== undefined && this.pending.get(call.id) === pending;
+    const reply = (frame: RpcFrame): void => {
+      if (retained()) this.answer(call.id, frame, send);
+    };
+    const deps = this.deps.projects;
+    if (deps === undefined || !deps.isAllowed(tabId)) {
+      reply(hostToolErrorResult(call.id, "project tools are not available in this session"));
+      return;
+    }
+    const parsed = parseProjectToolArguments(call.toolName, call.args);
+    if (!parsed.ok) {
+      reply(hostToolErrorResult(call.id, parsed.reason));
+      return;
+    }
+    try {
+      if (parsed.tool === "list") {
+        const text = await deps.list();
+        reply(hostToolTextResult(call.id, text));
+        return;
+      }
+      const outcome = await deps.add(tabId, parsed.args, this.callControl(call.id, send));
+      this.deps.log(
+        `omp-ui_project_add from ${tabId}: ${parsed.args.verb} ${outcome.status}${outcome.status === "refused" ? ` (${outcome.reason})` : ""}`,
+      );
+      if (outcome.status === "refused") {
+        reply(hostToolTextResult(call.id, `refused — ${outcome.reason}`));
+        return;
+      }
+      reply(
+        hostToolTextResult(
+          call.id,
+          `${parsed.args.verb} accepted: ${outcome.path}${outcome.headCommit === null ? "" : ` (HEAD ${outcome.headCommit})`}`,
+        ),
+      );
+    } catch (error) {
+      reply(hostToolErrorResult(call.id, `omp-ui could not complete the project call (${error instanceof Error ? error.message : String(error)})`));
+    }
+  }
+
   private async answerFleet(
     tabId: string,
     call: { id: string; toolName: string; args: unknown },
@@ -1141,8 +1311,8 @@ export class HostBridge {
       if (retained()) this.answer(call.id, frame, send);
     };
     const deps = this.deps.fleet;
-    if (deps === undefined) {
-      reply(hostToolErrorResult(call.id, "fleet tools are not available"));
+    if (deps === undefined || !deps.isAllowed(tabId)) {
+      reply(hostToolErrorResult(call.id, "fleet host tools are not available in this session"));
       return;
     }
     const parsed = parseFleetToolArguments(call.toolName, call.args);
@@ -1154,11 +1324,6 @@ export class HostBridge {
       if (parsed.tool === "machines") {
         const machines = await deps.machines();
         reply(hostToolTextResult(call.id, formatFleetMachines(machines)));
-        return;
-      }
-      if (parsed.tool === "status") {
-        const text = await deps.status(parsed.selector, parsed.waitMs);
-        reply(hostToolTextResult(call.id, text));
         return;
       }
       if (parsed.tool === "exec" && parsed.args.detach) {
@@ -1229,7 +1394,7 @@ export class HostBridge {
         return;
       }
       if (parsed.tool === "project") {
-        const outcome = await deps.projectManage(tabId, parsed.args, this.callControl(call.id, send));
+        const outcome = await deps.projectManage(tabId, parsed.args);
         this.deps.log(
           `omp-ui_fleet_project from ${tabId}: ${parsed.args.machine} ${parsed.args.verb} ${outcome.status}${outcome.status === "refused" ? ` (${outcome.reason})` : ""}`,
         );
@@ -1258,76 +1423,13 @@ export class HostBridge {
         );
         return;
       }
-      if (parsed.tool === "update") {
-        const answer = await deps.update(tabId, parsed.args);
-        // Machine, target/action, and answer kind only — versions and refusal
-        // reasons stay out of the log; they ride the tool answer.
-        this.deps.log(
-          `omp-ui_fleet_update from ${tabId}: ${parsed.args.machine} ${parsed.args.target}/${parsed.args.action} ${answer.kind}`,
-        );
-        reply(hostToolTextResult(call.id, fleetUpdateAnswerText(parsed.args.machine, answer)));
-        return;
-      }
-      if (parsed.tool === "send") {
-        const outcome = await deps.send(tabId, parsed.args);
-        // Dispatch id and status only — the message never reaches the log.
-        this.deps.log(`omp-ui_fleet_send from ${tabId}: ${parsed.args.dispatchId} ${outcome.status}`);
-        const text =
-          outcome.status === "delivered"
-            ? `delivered to dispatch ${parsed.args.dispatchId}`
-            : outcome.status === "queued"
-              ? `queued — ${outcome.detail}`
-              : `refused — ${outcome.reason}`;
-        reply(hostToolTextResult(call.id, text));
-        return;
-      }
-      if (parsed.tool === "finish") {
-        const outcome = await deps.finish(tabId, parsed.args);
-        this.deps.log(`omp-ui_fleet_finish from ${tabId}: ${parsed.args.dispatchId} ${outcome.status}`);
-        reply(hostToolTextResult(call.id, fleetFinishText(`dispatch ${parsed.args.dispatchId}`, outcome)));
-        return;
-      }
-      if (parsed.tool === "stop") {
-        const outcome = await deps.stop(tabId, parsed.args.dispatchId);
-        this.deps.log(`omp-ui_fleet_stop from ${tabId}: ${parsed.args.dispatchId} ${outcome.status}`);
-        reply(hostToolTextResult(call.id, outcome.status === "refused" ? `refused — ${outcome.reason}` : `stopped: ${outcome.status}`));
-        return;
-      }
-      if (parsed.tool === "settle") {
-        const outcome = await deps.settle(tabId, parsed.args.dispatchId);
-        this.deps.log(`omp-ui_fleet_settle from ${tabId}: ${parsed.args.dispatchId} ${outcome.status}`);
-        reply(hostToolTextResult(call.id, outcome.status === "refused" ? `refused — ${outcome.reason}` : `settled`));
-        return;
-      }
-      const machines = await deps.machines();
-      if (!retained()) return;
-      const translated = fleetToolDispatchRequest(parsed.args, machines);
-      if (!translated.ok) {
-        reply(hostToolErrorResult(call.id, translated.reason));
-        return;
-      }
-      const result = await deps.dispatch(tabId, translated.request);
-      // Ids and statuses only — the prompt never reaches the log.
+      const answer = await deps.update(tabId, parsed.args);
+      // Machine, target/action, and answer kind only — versions and refusal
+      // reasons stay out of the log; they ride the tool answer.
       this.deps.log(
-        `omp-ui_fleet_dispatch from ${tabId}: ${result.outcomes.map((o) => `${o.machineKey}=${o.status}`).join(", ") || "no targets"}`,
+        `omp-ui_fleet_update from ${tabId}: ${parsed.args.machine} ${parsed.args.target}/${parsed.args.action} ${answer.kind}`,
       );
-      const autoCheckout = parsed.args.workspace === null && translated.request.workspace === "checkout";
-      const lines = result.outcomes.map((o) => {
-        const machine = machines.find((m) => m.key === o.machineKey);
-        const name = machine === undefined ? o.machineKey : fleetMachineName(machine);
-        const detail =
-          o.status === "started"
-            ? `tab ${o.tabId}${fleetChoiceText(o.choice)}${autoCheckout ? "; project directory (not a git repo)" : ""}`
-            : o.message;
-        return `- ${name}: ${o.status} (${detail}); dispatchId ${o.dispatchId}`;
-      });
-      const poll = `omp-ui wakes this session with a Fleet result when each dispatched session finishes; you may end your turn. To check sooner, call omp-ui_fleet_status with ${result.batchId !== null ? `batchId ${result.batchId}` : "the dispatchId"} and waitMs. Do not dispatch again.`;
-      reply(
-        hostToolTextResult(
-          call.id,
-          [`Batch: ${result.batchId ?? "none (single dispatch)"}`, ...lines, "", poll].join("\n"),
-        ),
-      );
+      reply(hostToolTextResult(call.id, fleetUpdateAnswerText(parsed.args.machine, answer)));
     } catch (error) {
       reply(hostToolErrorResult(call.id, `omp-ui could not complete the fleet call (${error instanceof Error ? error.message : String(error)})`));
     }

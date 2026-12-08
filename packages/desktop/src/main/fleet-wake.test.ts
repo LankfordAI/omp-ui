@@ -189,4 +189,50 @@ describe("FleetWakeCoordinator", () => {
     expect(d.log).toHaveBeenCalled();
     expect(fs.existsSync(file)).toBe(true);
   });
+
+  it("translates only the exact legacy wake footer when loading a pre-cutover staged ledger (#1629)", () => {
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${PARENT}.json`);
+    const legacySummary =
+      "Child summary mentioning omp-ui_fleet_status and omp-ui_fleet_send literally in prose.";
+    const legacyFooter =
+      "Use omp-ui_fleet_status with this dispatchId for later changes, or omp-ui_fleet_send to give the session a follow-up.";
+    const legacyText =
+      `Fleet result — dispatched session "Fix bug" on this computer finished its run (outcome: complete; dispatch d-old; tab child-old).\n\n` +
+      `${legacySummary}\n\n` +
+      `omp-ui reports each dispatched session's first finished run once. ${legacyFooter}`;
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        watches: [{ dispatchId: "d-old", machineKey: "local", resultStaged: true, questionKeys: [] }],
+        staged: [
+          {
+            card: {
+              wakeId: "d-old.result",
+              dispatchId: "d-old",
+              kind: "result",
+              title: "Fix bug",
+              machine: "this computer",
+              childTabId: "child-old",
+              outcome: "complete",
+            },
+            text: legacyText,
+          },
+        ],
+      }),
+    );
+
+    const reloaded = new FleetWakeCoordinator(deps());
+    const staged = reloaded.staged(PARENT);
+    expect(staged).toHaveLength(1);
+    expect(staged[0]!.card.wakeId).toBe("d-old.result");
+    // Child summary stays untouched.
+    expect(staged[0]!.text).toContain(legacySummary);
+    // Exact legacy footer is translated to the new session tool names.
+    expect(staged[0]!.text).toContain(
+      "Use omp-ui_session_status with this dispatchId for later changes, or omp-ui_session_send to give the session a follow-up.",
+    );
+    expect(staged[0]!.text.endsWith(legacyFooter)).toBe(false);
+  });
 });

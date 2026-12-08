@@ -12,9 +12,6 @@ import {
   fleetMemberAddress,
   fleetOsLabel,
   fleetChoiceText,
-  fleetToolAccess,
-  fleetToolDispatchRequest,
-  fleetToolsRegistered,
   fleetToolExecPollRequest,
   fleetToolExecRequest,
   fleetToolUpdateRequest,
@@ -52,9 +49,15 @@ import {
   type FleetModelChoiceInput,
   type FleetHostReport,
   type FleetMachine,
-  type FleetToolDispatchArgs,
   type PlacementCandidate,
 } from "./fleet";
+import {
+  parseSessionToolArguments,
+  sessionToolAccess,
+  sessionToolDispatchRequest,
+  sessionToolsRegistered,
+  type SessionToolDispatchArgs,
+} from "./session-dispatch";
 
 const NOW = 1_000_000;
 
@@ -97,7 +100,7 @@ function candidate(machineKey: string, patch: Partial<PlacementCandidate> = {}, 
   return { machineKey, projectCwd: `/${machineKey}/proj`, weight: 50, report: report(reportPatch), receivedAt: NOW, ...patch };
 }
 
-describe("fleetToolAccess (#1076)", () => {
+describe("sessionToolAccess (#1076)", () => {
   it.each([
     ["a chat with the setting off", { chat: true, agentDispatchEnabled: false, requestedByKind: null }, "granted"],
     ["a chat with the setting on", { chat: true, agentDispatchEnabled: true, requestedByKind: null }, "granted"],
@@ -114,8 +117,8 @@ describe("fleetToolAccess (#1076)", () => {
     ["a non-coordinator swarm worker with the setting on", { chat: false, agentDispatchEnabled: true, requestedByKind: null, swarmMember: true }, "agent-recursion"],
     ["a non-coordinator swarm worker with the setting off", { chat: false, agentDispatchEnabled: false, requestedByKind: null, swarmMember: true }, "agent-recursion"],
   ] as const)("registers for %s exactly when granted", (_label, input, expected) => {
-    expect(fleetToolAccess(input)).toBe(expected);
-    expect(fleetToolsRegistered(fleetToolAccess(input))).toBe(expected === "granted");
+    expect(sessionToolAccess(input)).toBe(expected);
+    expect(sessionToolsRegistered(sessionToolAccess(input))).toBe(expected === "granted");
   });
 
   it("isOutsideSenderKind covers webhook, mcp, and routine only", () => {
@@ -333,19 +336,13 @@ describe("parseFleetDispatchRequest", () => {
 describe("fleet exec ladder contracts (issue #901)", () => {
   const requester = { instanceId: "inst-a", label: "studio", kind: "agent", sourceTabId: "tab-1" } as const;
 
-  it("exposes the ten agent tools in registration order", () => {
+  it("exposes the six remote fleet tools in registration order", () => {
     expect(FLEET_TOOLS).toEqual([
       "omp-ui_fleet_machines",
-      "omp-ui_fleet_dispatch",
-      "omp-ui_fleet_status",
       "omp-ui_fleet_exec",
-      "omp-ui_fleet_project",
       "omp-ui_fleet_exec_poll",
+      "omp-ui_fleet_project",
       "omp-ui_fleet_update",
-      "omp-ui_fleet_send",
-      "omp-ui_fleet_stop",
-      "omp-ui_fleet_finish",
-      "omp-ui_fleet_settle",
       "omp-ui_fleet_grant_raise",
     ]);
   });
@@ -940,10 +937,10 @@ describe("omp-ui_fleet_update tool arguments", () => {
   });
 });
 
-describe("omp-ui_fleet_status waitMs (#958)", () => {
+describe("omp-ui_session_status waitMs (#958)", () => {
   it("defaults to 0 and accepts whole numbers up to the cap", () => {
-    expect(parseFleetToolArguments("omp-ui_fleet_status", { dispatchId: " d-1 " })).toEqual({ ok: true, tool: "status", selector: { dispatchId: "d-1" }, waitMs: 0 });
-    expect(parseFleetToolArguments("omp-ui_fleet_status", { batchId: "b", waitMs: FLEET_STATUS_WAIT_MAX_MS })).toEqual({
+    expect(parseSessionToolArguments("omp-ui_session_status", { dispatchId: " d-1 " })).toEqual({ ok: true, tool: "status", selector: { dispatchId: "d-1" }, waitMs: 0 });
+    expect(parseSessionToolArguments("omp-ui_session_status", { batchId: "b", waitMs: FLEET_STATUS_WAIT_MAX_MS })).toEqual({
       ok: true,
       tool: "status",
       selector: { batchId: "b" },
@@ -952,16 +949,16 @@ describe("omp-ui_fleet_status waitMs (#958)", () => {
   });
 
   it.each([-1, FLEET_STATUS_WAIT_MAX_MS + 1, 1.5, "100", null])("refuses waitMs %j", (waitMs) => {
-    expect(parseFleetToolArguments("omp-ui_fleet_status", { dispatchId: "d", waitMs })).toEqual({
+    expect(parseSessionToolArguments("omp-ui_session_status", { dispatchId: "d", waitMs })).toEqual({
       ok: false,
       reason: `waitMs must be a whole number from 0 to ${FLEET_STATUS_WAIT_MAX_MS}`,
     });
   });
 });
 
-describe("omp-ui_fleet_send (#959)", () => {
+describe("omp-ui_session_send (#959)", () => {
   const requester = { instanceId: "inst-a", label: "studio", kind: "agent", sourceTabId: "tab-1" } as const;
-  const send = (args: unknown) => parseFleetToolArguments("omp-ui_fleet_send", args);
+  const send = (args: unknown) => parseSessionToolArguments("omp-ui_session_send", args);
 
   it("defaults to queue and trims the dispatchId, never the message", () => {
     expect(send({ dispatchId: " d-1 ", message: " go on " })).toEqual({ ok: true, tool: "send", args: { dispatchId: "d-1", message: " go on ", mode: "queue" } });
@@ -992,7 +989,7 @@ describe("omp-ui_fleet_send (#959)", () => {
   });
 });
 
-describe("omp-ui_fleet_finish landedOn (#1013)", () => {
+describe("omp-ui_session_finish landedOn (#1013)", () => {
   const finishRequester = {
     instanceId: "inst-a",
     label: "studio",
@@ -1012,65 +1009,65 @@ describe("omp-ui_fleet_finish landedOn (#1013)", () => {
   });
 
   it("parses the tool argument trimmed, and refuses empty or wrong-typed landedOn", () => {
-    expect(parseFleetToolArguments("omp-ui_fleet_finish", { dispatchId: " d-1 " })).toEqual({
+    expect(parseSessionToolArguments("omp-ui_session_finish", { dispatchId: " d-1 " })).toEqual({
       ok: true,
       tool: "finish",
       args: { dispatchId: "d-1" },
     });
-    const bare = parseFleetToolArguments("omp-ui_fleet_finish", { dispatchId: "d-1" });
+    const bare = parseSessionToolArguments("omp-ui_session_finish", { dispatchId: "d-1" });
     if (!bare.ok || bare.tool !== "finish") throw new Error("bare finish args must parse");
     expect(Object.keys(bare.args)).toEqual(["dispatchId"]);
-    expect(parseFleetToolArguments("omp-ui_fleet_finish", { dispatchId: "d-1", landedOn: " feature/x " })).toEqual({
+    expect(parseSessionToolArguments("omp-ui_session_finish", { dispatchId: "d-1", landedOn: " feature/x " })).toEqual({
       ok: true,
       tool: "finish",
       args: { dispatchId: "d-1", landedOn: "feature/x" },
     });
-    expect(parseFleetToolArguments("omp-ui_fleet_finish", { dispatchId: "d-1", landedOn: "  " })).toEqual({
+    expect(parseSessionToolArguments("omp-ui_session_finish", { dispatchId: "d-1", landedOn: "  " })).toEqual({
       ok: false,
       reason: "landedOn must be a non-empty branch name",
     });
-    expect(parseFleetToolArguments("omp-ui_fleet_finish", { dispatchId: "d-1", landedOn: 7 })).toEqual({
+    expect(parseSessionToolArguments("omp-ui_session_finish", { dispatchId: "d-1", landedOn: 7 })).toEqual({
       ok: false,
       reason: "landedOn must be a non-empty branch name",
     });
-    expect(parseFleetToolArguments("omp-ui_fleet_finish", { dispatchId: "d-1", bogus: true })).toEqual({
+    expect(parseSessionToolArguments("omp-ui_session_finish", { dispatchId: "d-1", bogus: true })).toEqual({
       ok: false,
       reason: 'unknown argument "bogus"',
     });
   });
 });
 
-describe("omp-ui_fleet_stop / omp-ui_fleet_settle arguments (#1400)", () => {
+describe("omp-ui_session_stop / omp-ui_session_settle arguments (#1400)", () => {
   it("parses dispatchId only, trimmed, discriminating stop from settle", () => {
-    expect(parseFleetToolArguments("omp-ui_fleet_stop", { dispatchId: " d-1 " })).toEqual({
+    expect(parseSessionToolArguments("omp-ui_session_stop", { dispatchId: " d-1 " })).toEqual({
       ok: true,
       tool: "stop",
       args: { dispatchId: "d-1" },
     });
-    expect(parseFleetToolArguments("omp-ui_fleet_settle", { dispatchId: "d-1" })).toEqual({
+    expect(parseSessionToolArguments("omp-ui_session_settle", { dispatchId: "d-1" })).toEqual({
       ok: true,
       tool: "settle",
       args: { dispatchId: "d-1" },
     });
-    const bare = parseFleetToolArguments("omp-ui_fleet_stop", { dispatchId: "d-1" });
+    const bare = parseSessionToolArguments("omp-ui_session_stop", { dispatchId: "d-1" });
     if (!bare.ok || bare.tool !== "stop") throw new Error("bare stop args must parse");
     expect(Object.keys(bare.args)).toEqual(["dispatchId"]);
   });
 
   it("refuses unknown keys and blank, absent, or wrong-typed dispatchId", () => {
-    expect(parseFleetToolArguments("omp-ui_fleet_stop", { dispatchId: "d-1", landedOn: "x" })).toEqual({
+    expect(parseSessionToolArguments("omp-ui_session_stop", { dispatchId: "d-1", landedOn: "x" })).toEqual({
       ok: false,
       reason: 'unknown argument "landedOn"',
     });
-    expect(parseFleetToolArguments("omp-ui_fleet_settle", { dispatchId: "  " })).toEqual({
+    expect(parseSessionToolArguments("omp-ui_session_settle", { dispatchId: "  " })).toEqual({
       ok: false,
       reason: "dispatchId must be a non-empty string",
     });
-    expect(parseFleetToolArguments("omp-ui_fleet_settle", {})).toEqual({
+    expect(parseSessionToolArguments("omp-ui_session_settle", {})).toEqual({
       ok: false,
       reason: "dispatchId must be a non-empty string",
     });
-    expect(parseFleetToolArguments("omp-ui_fleet_settle", { dispatchId: 7 })).toEqual({
+    expect(parseSessionToolArguments("omp-ui_session_settle", { dispatchId: 7 })).toEqual({
       ok: false,
       reason: "dispatchId must be a non-empty string",
     });
@@ -1147,13 +1144,13 @@ describe("dispatch tool planMode (#942)", () => {
   };
 
   it("defaults planMode to false when omitted", () => {
-    const parsed = parseFleetToolArguments("omp-ui_fleet_dispatch", { prompt: "p", project: "/work/app" });
+    const parsed = parseSessionToolArguments("omp-ui_session_dispatch", { prompt: "p", project: "/work/app" });
     if (!parsed.ok || parsed.tool !== "dispatch") throw new Error("expected dispatch args");
     expect(parsed.args.planMode).toBe(false);
   });
 
   it("carries planMode true through to the explicit dispatch request", () => {
-    const parsed = parseFleetToolArguments("omp-ui_fleet_dispatch", {
+    const parsed = parseSessionToolArguments("omp-ui_session_dispatch", {
       prompt: "p",
       project: "/work/app",
       machines: ["this computer"],
@@ -1161,14 +1158,14 @@ describe("dispatch tool planMode (#942)", () => {
     });
     if (!parsed.ok || parsed.tool !== "dispatch") throw new Error("expected dispatch args");
     expect(parsed.args.planMode).toBe(true);
-    const result = fleetToolDispatchRequest(parsed.args, [local]);
+    const result = sessionToolDispatchRequest(parsed.args, [local]);
     if (!result.ok) throw new Error(result.reason);
     expect(result.request.planMode).toBe(true);
     expect(result.request.targets).toEqual({ kind: "explicit", picks: [{ machineKey: LOCAL_MACHINE_KEY, projectCwd: "/work/app" }] });
   });
 
   it("refuses a non-boolean planMode", () => {
-    expect(parseFleetToolArguments("omp-ui_fleet_dispatch", { prompt: "p", project: "/work/app", planMode: "yes" })).toEqual({
+    expect(parseSessionToolArguments("omp-ui_session_dispatch", { prompt: "p", project: "/work/app", planMode: "yes" })).toEqual({
       ok: false,
       reason: "planMode must be true or false",
     });
@@ -1203,7 +1200,7 @@ describe("dispatch tool defaults to this computer (#943)", () => {
     maintenance: null,
     ...patch,
   });
-  const args = (patch: Partial<FleetToolDispatchArgs> = {}): FleetToolDispatchArgs => ({
+  const args = (patch: Partial<SessionToolDispatchArgs> = {}): SessionToolDispatchArgs => ({
     prompt: "p",
     title: null,
     project: "/work/app",
@@ -1215,8 +1212,8 @@ describe("dispatch tool defaults to this computer (#943)", () => {
     thinkingLevel: null,
     ...patch,
   });
-  const targets = (a: FleetToolDispatchArgs, machines: FleetMachine[]) => {
-    const result = fleetToolDispatchRequest(a, machines);
+  const targets = (a: SessionToolDispatchArgs, machines: FleetMachine[]) => {
+    const result = sessionToolDispatchRequest(a, machines);
     if (!result.ok) throw new Error(result.reason);
     return result.request.targets;
   };
@@ -1294,7 +1291,7 @@ describe("non-git projects in fleet dispatch and machines listing (#1581)", () =
     maintenance: null,
     ...patch,
   });
-  const dispatchArgs = (patch: Partial<FleetToolDispatchArgs> = {}): FleetToolDispatchArgs => ({
+  const dispatchArgs = (patch: Partial<SessionToolDispatchArgs> = {}): SessionToolDispatchArgs => ({
     prompt: "inspect notes",
     title: null,
     project: "/work/plain",
@@ -1307,24 +1304,24 @@ describe("non-git projects in fleet dispatch and machines listing (#1581)", () =
     ...patch,
   });
 
-  it("parseFleetToolArguments preserves omitted workspace as null and explicit values verbatim", () => {
-    const omitted = parseFleetToolArguments("omp-ui_fleet_dispatch", { prompt: "p", project: "/work/plain" });
+  it("parseSessionToolArguments preserves omitted workspace as null and explicit values verbatim", () => {
+    const omitted = parseSessionToolArguments("omp-ui_session_dispatch", { prompt: "p", project: "/work/plain" });
     expect(omitted).toMatchObject({ ok: true, tool: "dispatch", args: { workspace: null } });
-    const explicitWt = parseFleetToolArguments("omp-ui_fleet_dispatch", { prompt: "p", project: "/work/plain", workspace: "worktree" });
+    const explicitWt = parseSessionToolArguments("omp-ui_session_dispatch", { prompt: "p", project: "/work/plain", workspace: "worktree" });
     expect(explicitWt).toMatchObject({ ok: true, tool: "dispatch", args: { workspace: "worktree" } });
-    const explicitCo = parseFleetToolArguments("omp-ui_fleet_dispatch", { prompt: "p", project: "/work/plain", workspace: "checkout" });
+    const explicitCo = parseSessionToolArguments("omp-ui_session_dispatch", { prompt: "p", project: "/work/plain", workspace: "checkout" });
     expect(explicitCo).toMatchObject({ ok: true, tool: "dispatch", args: { workspace: "checkout" } });
   });
 
   it("auto-falls back omitted workspace to checkout for a single-copy non-git project", () => {
     const local = localMachine([project("/work/plain", { isGitRepo: false })]);
-    const localDefault = fleetToolDispatchRequest(dispatchArgs(), [local]);
+    const localDefault = sessionToolDispatchRequest(dispatchArgs(), [local]);
     expect(localDefault).toMatchObject({ ok: true, request: { workspace: "checkout" } });
 
-    const explicitLocal = fleetToolDispatchRequest(dispatchArgs({ machines: ["this computer"] }), [local]);
+    const explicitLocal = sessionToolDispatchRequest(dispatchArgs({ machines: ["this computer"] }), [local]);
     expect(explicitLocal).toMatchObject({ ok: true, request: { workspace: "checkout" } });
 
-    const autoSingle = fleetToolDispatchRequest(dispatchArgs(), [localMachine([project("/work/plain", { isGitRepo: false })], { preference: "manual" })]);
+    const autoSingle = sessionToolDispatchRequest(dispatchArgs(), [localMachine([project("/work/plain", { isGitRepo: false })], { preference: "manual" })]);
     expect(autoSingle).toMatchObject({
       ok: true,
       request: { workspace: "checkout", targets: { kind: "auto", count: 1 } },
@@ -1333,19 +1330,19 @@ describe("non-git projects in fleet dispatch and machines listing (#1581)", () =
 
   it("keeps omitted workspace as worktree when isGitRepo is true or omitted, and honors explicit worktree", () => {
     const gitLocal = localMachine([project("/work/git", { isGitRepo: true })]);
-    expect(fleetToolDispatchRequest(dispatchArgs({ project: "/work/git" }), [gitLocal])).toMatchObject({
+    expect(sessionToolDispatchRequest(dispatchArgs({ project: "/work/git" }), [gitLocal])).toMatchObject({
       ok: true,
       request: { workspace: "worktree" },
     });
 
     const olderPeer = localMachine([project("/work/legacy")]);
-    expect(fleetToolDispatchRequest(dispatchArgs({ project: "/work/legacy" }), [olderPeer])).toMatchObject({
+    expect(sessionToolDispatchRequest(dispatchArgs({ project: "/work/legacy" }), [olderPeer])).toMatchObject({
       ok: true,
       request: { workspace: "worktree" },
     });
 
     const nonGit = localMachine([project("/work/plain", { isGitRepo: false })]);
-    expect(fleetToolDispatchRequest(dispatchArgs({ workspace: "worktree" }), [nonGit])).toMatchObject({
+    expect(sessionToolDispatchRequest(dispatchArgs({ workspace: "worktree" }), [nonGit])).toMatchObject({
       ok: true,
       request: { workspace: "worktree" },
     });
@@ -1353,12 +1350,12 @@ describe("non-git projects in fleet dispatch and machines listing (#1581)", () =
 
   it("refuses multi-copy dispatches on a non-git project when workspace is omitted", () => {
     const nonGit = localMachine([project("/work/plain", { isGitRepo: false })]);
-    expect(fleetToolDispatchRequest(dispatchArgs({ count: 2 }), [nonGit])).toEqual({
+    expect(sessionToolDispatchRequest(dispatchArgs({ count: 2 }), [nonGit])).toEqual({
       ok: false,
       reason: '"/work/plain" is not a git repository, so it cannot run multiple copies in parallel worktrees',
     });
     expect(
-      fleetToolDispatchRequest(dispatchArgs({ machines: ["this computer", "this computer"] }), [nonGit]),
+      sessionToolDispatchRequest(dispatchArgs({ machines: ["this computer", "this computer"] }), [nonGit]),
     ).toEqual({
       ok: false,
       reason: '"/work/plain" is not a git repository, so it cannot run multiple copies in parallel worktrees',
@@ -1609,7 +1606,7 @@ describe("dispatch model choice (#956)", () => {
 
   describe("dispatch tool arguments", () => {
     const base = { prompt: "p", project: "/work/app" };
-    const parse = (extra: Record<string, unknown>) => parseFleetToolArguments("omp-ui_fleet_dispatch", { ...base, ...extra });
+    const parse = (extra: Record<string, unknown>) => parseSessionToolArguments("omp-ui_session_dispatch", { ...base, ...extra });
     const local: FleetMachine = {
       key: LOCAL_MACHINE_KEY,
       nickname: null,
@@ -1633,7 +1630,7 @@ describe("dispatch model choice (#956)", () => {
       if (!parsed.ok || parsed.tool !== "dispatch") throw new Error("expected dispatch args");
       expect(parsed.args.model).toBeNull();
       expect(parsed.args.thinkingLevel).toBeNull();
-      const result = fleetToolDispatchRequest(parsed.args, [local]);
+      const result = sessionToolDispatchRequest(parsed.args, [local]);
       if (!result.ok) throw new Error(result.reason);
       expect(Object.keys(result.request)).not.toContain("model");
       expect(Object.keys(result.request)).not.toContain("thinkingLevel");
@@ -1642,7 +1639,7 @@ describe("dispatch model choice (#956)", () => {
     it("passes valid values into the dispatch request", () => {
       const parsed = parse({ model: ` ${LUNA} `, thinkingLevel: "low" });
       if (!parsed.ok || parsed.tool !== "dispatch") throw new Error("expected dispatch args");
-      const result = fleetToolDispatchRequest(parsed.args, [local]);
+      const result = sessionToolDispatchRequest(parsed.args, [local]);
       if (!result.ok) throw new Error(result.reason);
       expect(result.request.model).toBe(LUNA);
       expect(result.request.thinkingLevel).toBe("low");

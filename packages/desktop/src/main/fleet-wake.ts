@@ -74,11 +74,20 @@ function parseWatch(value: unknown): FleetWakeWatch | null {
   return { dispatchId, machineKey, resultStaged, questionKeys: [...questionKeys] };
 }
 
+const LEGACY_WAKE_FOOTER =
+  "Use omp-ui_fleet_status with this dispatchId for later changes, or omp-ui_fleet_send to give the session a follow-up.";
+const CURRENT_WAKE_FOOTER =
+  "Use omp-ui_session_status with this dispatchId for later changes, or omp-ui_session_send to give the session a follow-up.";
+
 function parseStaged(value: unknown): FleetWakeMessage | null {
   if (!isObject(value)) return null;
   const card = parseFleetWakeCard(value.card);
-  const text = value.text;
-  if (card === null || typeof text !== "string" || text.length < 1 || text.length > FLEET_WAKE_TEXT_MAX) return null;
+  const rawText = value.text;
+  if (card === null || typeof rawText !== "string" || rawText.length < 1 || rawText.length > FLEET_WAKE_TEXT_MAX) return null;
+  const text = rawText.endsWith(LEGACY_WAKE_FOOTER)
+    ? `${rawText.slice(0, -LEGACY_WAKE_FOOTER.length)}${CURRENT_WAKE_FOOTER}`
+    : rawText;
+  if (text.length > FLEET_WAKE_TEXT_MAX) return null;
   return { card, text };
 }
 

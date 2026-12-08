@@ -195,29 +195,39 @@ describe("host registration definitions", () => {
   });
 
   it.each([
-    [{ vault: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false }, ["omp-ui_notify", "omp-ui_render_html", "omp-ui_render_ui"]],
+    [{ vault: false, sessions: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false }, ["omp-ui_notify", "omp-ui_render_html", "omp-ui_render_ui"]],
     [
-      { vault: false, fleet: true, device: false, theme: false, issues: false, artifacts: false, routines: false },
+      { vault: false, sessions: true, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false },
+      [
+        "omp-ui_notify",
+        "omp-ui_render_html",
+        "omp-ui_render_ui",
+        "omp-ui_session_dispatch",
+        "omp-ui_session_status",
+        "omp-ui_session_send",
+        "omp-ui_session_stop",
+        "omp-ui_session_finish",
+        "omp-ui_session_settle",
+        "omp-ui_project_list",
+        "omp-ui_project_add",
+      ],
+    ],
+    [
+      { vault: false, sessions: false, fleet: true, device: false, theme: false, issues: false, artifacts: false, routines: false },
       [
         "omp-ui_notify",
         "omp-ui_render_html",
         "omp-ui_render_ui",
         "omp-ui_fleet_machines",
-        "omp-ui_fleet_dispatch",
-        "omp-ui_fleet_status",
         "omp-ui_fleet_exec",
-        "omp-ui_fleet_project",
         "omp-ui_fleet_exec_poll",
+        "omp-ui_fleet_project",
         "omp-ui_fleet_update",
-        "omp-ui_fleet_send",
-        "omp-ui_fleet_stop",
-        "omp-ui_fleet_finish",
-        "omp-ui_fleet_settle",
         "omp-ui_fleet_grant_raise",
       ],
     ],
     [
-      { vault: true, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false },
+      { vault: true, sessions: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false },
       [
         "omp-ui_notify",
         "omp-ui_render_html",
@@ -235,7 +245,7 @@ describe("host registration definitions", () => {
       ],
     ],
     [
-      { vault: true, fleet: true, device: false, theme: false, issues: false, artifacts: false, routines: false },
+      { vault: true, sessions: true, fleet: true, device: false, theme: false, issues: false, artifacts: false, routines: false },
       [
         "omp-ui_notify",
         "omp-ui_render_html",
@@ -250,17 +260,19 @@ describe("host registration definitions", () => {
         "omp-ui_vault_rename",
         "omp-ui_vault_delete",
         "omp-ui_vault_refactor",
+        "omp-ui_session_dispatch",
+        "omp-ui_session_status",
+        "omp-ui_session_send",
+        "omp-ui_session_stop",
+        "omp-ui_session_finish",
+        "omp-ui_session_settle",
+        "omp-ui_project_list",
+        "omp-ui_project_add",
         "omp-ui_fleet_machines",
-        "omp-ui_fleet_dispatch",
-        "omp-ui_fleet_status",
         "omp-ui_fleet_exec",
-        "omp-ui_fleet_project",
         "omp-ui_fleet_exec_poll",
+        "omp-ui_fleet_project",
         "omp-ui_fleet_update",
-        "omp-ui_fleet_send",
-        "omp-ui_fleet_stop",
-        "omp-ui_fleet_finish",
-        "omp-ui_fleet_settle",
         "omp-ui_fleet_grant_raise",
       ],
     ],
@@ -324,38 +336,52 @@ describe("host registration definitions", () => {
     expect(hostToolsDefinition().map((t) => t.name)).not.toContain(ISSUE_FILE_TOOL_NAME);
   });
 
-  it("advertises the fleet tools as essential strict object schemas", () => {
-    const fleet = hostToolsDefinition({ vault: false, fleet: true, device: false, theme: false, issues: false, artifacts: false, routines: false }).slice(3);
+  it("advertises the session, project, and fleet tools as essential strict object schemas", () => {
+    const sessionAndProject = hostToolsDefinition({ vault: false, sessions: true, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false }).slice(3);
+    for (const tool of sessionAndProject) {
+      expect(tool.loadMode).toBe("essential");
+      expect(tool.parameters.type).toBe("object");
+      expect(tool.parameters.additionalProperties).toBe(false);
+    }
+    expect(sessionAndProject).toHaveLength(8);
+    expect(sessionAndProject.map((tool) => tool.parameters.required ?? [])).toEqual([
+      ["prompt", "project"],
+      [],
+      ["dispatchId", "message"],
+      ["dispatchId"],
+      ["dispatchId"],
+      ["dispatchId"],
+      [],
+      ["verb"],
+    ]);
+    const status = sessionAndProject[1]!.parameters.properties as Record<string, Record<string, unknown>>;
+    expect(status.waitMs).toMatchObject({ type: "integer", minimum: 0, maximum: 45_000 });
+    const send = sessionAndProject[2]!.parameters.properties as Record<string, Record<string, unknown>>;
+    expect(send).toMatchObject({ dispatchId: { type: "string" }, message: { type: "string" }, mode: { type: "string", enum: ["queue", "steer"] } });
+    const finish = sessionAndProject[4]!.parameters.properties as Record<string, Record<string, unknown>>;
+    expect(finish).toMatchObject({ dispatchId: { type: "string" }, landedOn: { type: "string" } });
+    const projectAdd = sessionAndProject[7]!.parameters.properties as Record<string, Record<string, unknown>>;
+    expect(projectAdd).not.toHaveProperty("machine");
+
+    const fleet = hostToolsDefinition({ vault: false, sessions: false, fleet: true, device: false, theme: false, issues: false, artifacts: false, routines: false }).slice(3);
     for (const tool of fleet) {
       expect(tool.loadMode).toBe("essential");
       expect(tool.parameters.type).toBe("object");
       expect(tool.parameters.additionalProperties).toBe(false);
     }
-    expect(fleet).toHaveLength(12);
+    expect(fleet).toHaveLength(6);
     expect(fleet.map((tool) => tool.parameters.required ?? [])).toEqual([
       [],
-      ["prompt", "project"],
-      [],
       ["machine", "command"],
-      ["machine", "verb"],
       ["machine", "execId"],
+      ["machine", "verb"],
       ["machine", "target", "action"],
-      ["dispatchId", "message"],
-      ["dispatchId"],
-      ["dispatchId"],
-      ["dispatchId"],
       ["machine", "rung"],
     ]);
-    const status = fleet[2]!.parameters.properties as Record<string, Record<string, unknown>>;
-    expect(status.waitMs).toMatchObject({ type: "integer", minimum: 0, maximum: 45_000 });
-    const send = fleet[7]!.parameters.properties as Record<string, Record<string, unknown>>;
-    expect(send).toMatchObject({ dispatchId: { type: "string" }, message: { type: "string" }, mode: { type: "string", enum: ["queue", "steer"] } });
-    const exec = fleet[3]!.parameters.properties as Record<string, Record<string, unknown>>;
+    const exec = fleet[1]!.parameters.properties as Record<string, Record<string, unknown>>;
     expect(exec.detach).toMatchObject({ type: "boolean" });
     expect(exec.timeoutMs).toMatchObject({ type: "integer", minimum: 100, maximum: 30 * 60_000 });
-    const finish = fleet[9]!.parameters.properties as Record<string, Record<string, unknown>>;
-    expect(finish).toMatchObject({ dispatchId: { type: "string" }, landedOn: { type: "string" } });
-    const poll = fleet[5]!.parameters.properties as Record<string, Record<string, unknown>>;
+    const poll = fleet[2]!.parameters.properties as Record<string, Record<string, unknown>>;
     expect(poll).toMatchObject({
       machine: { type: "string" },
       execId: { type: "string" },

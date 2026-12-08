@@ -18,7 +18,7 @@ export interface FleetGrantRaiseRequestsDeps {
   /** SessionManager.grantRaiseEligibility: null when the tab may ask. */
   eligibility(tabId: string): string | null;
   machines(): Promise<FleetMachine[]>;
-  /** FleetDispatcher.requestGrant — the existing proxied ceremony. */
+  /** FleetHostManager.requestGrant — the existing proxied ceremony. */
   requestGrant(machineKey: string, rung: FleetRung, secret: string): Promise<FleetGrantRaiseOutcome>;
   /** CardRequestGate.request on the grantRaises instance. */
   ask(tabId: string, prompt: FleetGrantRaisePrompt, signal: AbortSignal): Promise<CardOutcome<{ kind: "allow"; secret: string } | { kind: "deny" }>>;
@@ -30,7 +30,7 @@ const refused = (reason: string): FleetGrantRaiseOutcome => ({ ok: false, reason
  * Agents ask a joined member for a higher access rung through a confirmation
  * card (#1393). The card collects the member's credential from the user; the
  * secret lives only in the card's answer and rides once into
- * FleetDispatcher.requestGrant — never into a log, a refusal reason, or the
+ * FleetHostManager.requestGrant — never into a log, a refusal reason, or the
  * broadcast. The member's own checks (credential, ceiling, binding) are
  * untouched.
  */

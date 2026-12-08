@@ -269,7 +269,8 @@ import { RemoteServerManager } from "./remote-server";
 import { RemoteInstanceManager } from "./remote-instance-manager";
 import { routeByTab } from "./remote-route";
 import { SessionManager } from "./session-manager";
-import { FleetDispatcher } from "./fleet-dispatcher";
+import { FleetHostManager } from "./fleet-host-manager";
+import { SessionScheduler } from "./session-scheduler";
 import { FleetServer } from "./fleet-server";
 import { LocalProjectRequests } from "./local-project-request";
 import { FleetGrantRaiseRequests } from "./fleet-grant-raise";
@@ -412,8 +413,10 @@ export class MainBackend {
   private readonly swarms: SwarmManager;
   /** Joined remote instances (issue #416): their sockets, credentials, and merged registries. */
   private readonly remoteInstances: RemoteInstanceManager;
-  /** Fleet dispatch, dispatching side (issue #899, ADR-0061). */
-  private readonly fleet: FleetDispatcher;
+  /** Fleet host inventory and remote host management (issue #1629, ADR-0107). */
+  private readonly fleetHosts: FleetHostManager;
+  /** Session scheduling and child-session lifecycle (issues #899, #1629; ADR-0061, ADR-0107). */
+  private readonly sessionScheduler: SessionScheduler;
   /** Fleet exec ladder, node side (issue #901, ADR-0062): this machine's ceiling. */
   private readonly fleetServer: FleetServer;
   /** Card-gated project requests on this computer (#1228, ADR-0099). */
@@ -464,7 +467,7 @@ export class MainBackend {
   private readonly remoteVsCode = new RemoteVsCodeOpener({
     enabled: () => this.registry.getSetting("remoteVsCodeEnabled"),
     remotes: () => this.remoteInstances.summaries(),
-    machine: (instanceId) => this.fleet.machine(instanceId),
+    machine: (instanceId) => this.fleetHosts.machine(instanceId),
     vsCodeAvailable: () => this.projectOpener.availability().vsCode,
     openUrl: (url, label) => this.projectOpener.openRemoteUrlInVsCode(url, label),
   });
@@ -770,9 +773,12 @@ export class MainBackend {
           list: () => Promise.resolve(this.listThemesForTool()),
           set: (args) => this.setThemeFromTool(args),
         },
-        // Lazy: the dispatcher is constructed after remoteInstances, below.
-        fleet: () => this.fleet,
-        // Lazy like `fleet`: constructed just before the dispatcher, above.
+        // Lazy: host manager and scheduler are constructed after remoteInstances, below.
+        sessionScheduler: () => this.sessionScheduler,
+        fleetHosts: () => this.fleetHosts,
+        localProjectAdd: () => (tabId, args, control) => this.localProjectRequests.request(tabId, args, control),
+        hasRemoteInstances: () => this.remoteInstances.summaries().some((r) => r.status !== "self"),
+        // Lazy like `fleetHosts`: constructed just before the host manager, below.
         grantRaiseRequests: () => this.grantRaiseRequests,
         // Lazy like `grantRaiseRequests`: constructed right after sessions.
         secretRequests: () => this.secretRequests,
@@ -946,7 +952,7 @@ export class MainBackend {
       ),
       enabled: () => this.registry.getSetting("webhooksEnabled"),
       setEnabled: (on) => this.registry.setSetting("webhooksEnabled", on),
-      dispatch: (req, dispatchOpts) => this.fleet.dispatch(req, { kind: "webhook" }, dispatchOpts),
+      dispatch: (req, dispatchOpts) => this.sessionScheduler.dispatch(req, { kind: "webhook" }, dispatchOpts),
       send: (state) => this.send(CH.onWebhooksState, state),
     });
     this.mcp = new McpEndpointService({
@@ -955,14 +961,14 @@ export class MainBackend {
       enabled: () => this.registry.getSetting("mcpEndpointEnabled"),
       setEnabled: (on) => this.registry.setSetting("mcpEndpointEnabled", on),
       instanceId: () => this.registry.getSetting("instanceId"),
-      machines: () => this.fleet.machines(),
+      machines: () => this.fleetHosts.machines(),
       sessions: () => this.fleetSessionRows(),
       summary: (machineKey, tabId) => this.fleetChildSummary(machineKey, tabId),
-      dispatch: (clientId, req, dispatchOpts) => this.fleet.dispatch(req, { kind: "mcp", sourceTabId: clientId }, dispatchOpts),
-      send: (clientId, args) => this.fleet.send(clientId, args, "mcp"),
-      finish: (clientId, args) => this.fleet.finish(clientId, args, "mcp"),
-      stop: (clientId, dispatchId) => this.fleet.stop(clientId, dispatchId, "mcp"),
-      settle: (clientId, dispatchId) => this.fleet.settle(clientId, dispatchId, "mcp"),
+      dispatch: (clientId, req, dispatchOpts) => this.sessionScheduler.dispatch(req, { kind: "mcp", sourceTabId: clientId }, dispatchOpts),
+      send: (clientId, args) => this.sessionScheduler.send(clientId, args, "mcp"),
+      finish: (clientId, args) => this.sessionScheduler.finish(clientId, args, "mcp"),
+      stop: (clientId, dispatchId) => this.sessionScheduler.stop(clientId, dispatchId, "mcp"),
+      settle: (clientId, dispatchId) => this.sessionScheduler.settle(clientId, dispatchId, "mcp"),
       nextBroadcast: (timeoutMs) => this.#nextBroadcast(timeoutMs),
       publish: (state) => this.send(CH.onMcpEndpointState, state),
     });
@@ -1044,8 +1050,8 @@ export class MainBackend {
     });
     this.grantRaiseRequests = new FleetGrantRaiseRequests({
       eligibility: (tabId) => this.sessions.grantRaiseEligibility(tabId),
-      machines: () => this.fleet.machines(),
-      requestGrant: (machineKey, rung, secret) => this.fleet.requestGrant(machineKey, rung, secret),
+      machines: () => this.fleetHosts.machines(),
+      requestGrant: (machineKey, rung, secret) => this.fleetHosts.requestGrant(machineKey, rung, secret),
       ask: (tabId, prompt, signal) => this.sessions.grantRaises.request(tabId, prompt, signal),
     });
     this.secretRequests = new SecretRequestService({
@@ -1055,13 +1061,20 @@ export class MainBackend {
       ask: (tabId, prompt, signal) => this.sessions.secretRequests.request(tabId, prompt, signal),
       broadcast: () => this.broadcast(),
     });
-    this.fleet = new FleetDispatcher({
+    this.fleetHosts = new FleetHostManager({
       localReport: () => this.fleetHostReport(),
-      spawnLocal: (req) => this.sessions.spawn(req),
       remotes: () => this.remoteInstances.summaries(),
       request: (id, channel, args) => this.remoteInstances.request(id, channel, args),
       preferences: () => this.registry.getSetting("fleetPlacement"),
       requesterBase: () => ({ instanceId: this.registry.getSetting("instanceId"), label: this.fleetLabel }),
+      probeSsh: (host) => probeSshPort(host),
+      providerKeyValue: (envName) => this.providerKeys.rolloutValue(envName),
+      readProjectCopy: (projectCwd, picked) => readProjectCopyFiles(this.registeredProjectPath(projectCwd), picked),
+    });
+    this.sessionScheduler = new SessionScheduler({
+      hosts: this.fleetHosts,
+      spawnLocal: (req) => this.sessions.spawn(req),
+      request: (id, channel, args) => this.remoteInstances.request(id, channel, args),
       knownDispatchIds: () => {
         const ids = new Set<string>();
         for (const s of this.registry.sessions) if (s.fleet !== null) ids.add(s.fleet.dispatchId);
@@ -1075,8 +1088,6 @@ export class MainBackend {
       fleetSessions: () => this.fleetSessionRows(),
       localSummary: (tabId) => this.fleetSessionSummary(tabId),
       broadcast: () => this.broadcast(),
-      probeSsh: (host) => probeSshPort(host),
-      providerKeyValue: (envName) => this.providerKeys.rolloutValue(envName),
       watchAgentDispatch: (sourceTabId, dispatches) => this.fleetWake.watch(sourceTabId, dispatches),
       nextBroadcast: (timeoutMs) => this.#nextBroadcast(timeoutMs),
       sendLocal: (req) => this.fleetServer.send(req),
@@ -1085,8 +1096,6 @@ export class MainBackend {
       settleLocal: (req) => this.fleetServer.settle(req),
       sessionCapabilityOverrides: (tabId) =>
         this.registry.findSession(tabId)?.capabilityOverrides ?? null,
-      readProjectCopy: (projectCwd, picked) => readProjectCopyFiles(this.registeredProjectPath(projectCwd), picked),
-      requestLocalProject: (tabId, args, control) => this.localProjectRequests.request(tabId, args, control),
     });
     this.routines = new RoutineService({
       store: new RoutineStore(opts.routinesFile ?? path.join(path.dirname(registryFile), "routines.json")),
@@ -1127,7 +1136,7 @@ export class MainBackend {
       isTurnRunning: (tabId) => this.sessions.isTurnRunning(tabId),
       awaitingHumanAnswer: (tabId) => this.sessions.pendingAnswer(tabId),
       deleteSession: (tabId, cascade) => this.sessions.deleteSession(tabId, cascade),
-      dispatch: (req, who, dispatchOpts) => this.fleet.dispatch(req, who, dispatchOpts),
+      dispatch: (req, who, dispatchOpts) => this.sessionScheduler.dispatch(req, who, dispatchOpts),
       artifactRefreshBlocked: (binding) => {
         if (!this.artifacts.enabled) return "The artifact library is disabled";
         return this.artifacts.artifactRefreshBlocked(binding);
@@ -1246,7 +1255,7 @@ export class MainBackend {
       remotes: () => this.remoteInstances.summaries(),
       request: (id, channel, args) => this.remoteInstances.request(id, channel, args),
       notify: (id, channel, args) => this.remoteInstances.notify(id, channel, args),
-      requester: () => this.fleet.requester("user", null),
+      requester: () => this.fleetHosts.requester("user", null),
       send: (channel, args) => this.send(channel, ...args),
       broadcast: () => void this.broadcast(),
     });
@@ -2478,8 +2487,8 @@ export class MainBackend {
         // sessionSummary cross the proxy; the rest orchestrate in this main.
         [CH.fleetHostReport]: () => this.fleetHostReport(),
         [CH.fleetSessionSummary]: (tabId: string) => this.fleetSessionSummary(tabId),
-        [CH.fleetMachines]: () => this.fleet.machines(),
-        [CH.fleetDispatch]: (req: FleetDispatchRequest) => this.fleet.dispatch(req, { kind: "user" }),
+        [CH.fleetMachines]: () => this.fleetHosts.machines(),
+        [CH.fleetDispatch]: (req: FleetDispatchRequest) => this.sessionScheduler.dispatch(req, { kind: "user" }),
         // Fleet exec ladder (issue #901, ADR-0062): these arrive through the
         // proxy as well; every rung decision lands inside FleetServer.
         [CH.fleetExec]: (req: FleetExecRequest) => this.fleetServer.exec(req),
@@ -2489,7 +2498,7 @@ export class MainBackend {
         [CH.fleetProjectFiles]: (req: FleetProjectFilesRequest) => this.fleetServer.projectFiles(req),
         [CH.fleetProjectCopyPreview]: (projectCwd: string) => previewProjectCopy(this.registeredProjectPath(projectCwd)),
         [CH.fleetCopyProject]: (machineKey: string, projectCwd: string, files: string[]) =>
-          this.fleet.copyProject(machineKey, projectCwd, files),
+          this.fleetHosts.copyProject(machineKey, projectCwd, files),
         [CH.fleetGrantRung]: (req: FleetRequester) => this.fleetServer.grantRung(req),
         [CH.fleetGrantRaise]: (req: FleetGrantRaiseRequest) => this.fleetServer.grantRaise(req),
         // Detached exec and Provider key rollout (issue #905): the first three
@@ -2506,7 +2515,7 @@ export class MainBackend {
         [CH.fleetSettle]: (req: FleetSessionRequest) => this.fleetServer.settle(req),
         [CH.fleetProviderKeys]: (req: FleetProviderKeysRequest) => this.fleetServer.providerKeys(req),
         [CH.fleetRolloutProviderKeys]: (machineKey: string, envNames: string[]) =>
-          this.fleet.rolloutProviderKeys(machineKey, envNames),
+          this.fleetHosts.rolloutProviderKeys(machineKey, envNames),
         // Fleet remote version update: member/poll arrive through the proxy;
         // the local-machine request orchestrates in this main like dispatch.
         [CH.fleetUpdateMember]: (req: FleetUpdateMemberRequest) => this.fleetServer.updateMember(req),
@@ -2521,9 +2530,9 @@ export class MainBackend {
           this.fleetTerminals.start(machineKey, cols, rows),
         [CH.fleetTerminalClose]: (terminalId: string) => this.fleetTerminals.close(terminalId),
         [CH.fleetUpdateMachine]: (machineKey: string, req: FleetUpdateRequest) =>
-          this.fleet.updateMachine(machineKey, req),
-        [CH.fleetUpdateAll]: () => this.fleet.updateAll(),
-        [CH.fleetUpdateAllStatus]: () => this.fleet.updateAllStatus(),
+          this.fleetHosts.updateMachine(machineKey, req),
+        [CH.fleetUpdateAll]: () => this.fleetHosts.updateAll(),
+        [CH.fleetUpdateAllStatus]: () => this.fleetHosts.updateAllStatus(),
         [CH.fleetAudit]: () => this.fleetServer.auditEntries(),
         [CH.fleetGrantSet]: async (dispatcherId: string, rung: FleetRung | null) => {
           this.fleetServer.setGrant(dispatcherId, rung);
@@ -2532,9 +2541,9 @@ export class MainBackend {
         // The manager-side ceremony (issue #901): proxies the freshly typed
         // secret to the member's own fleet:grantRaise; never reads the stored one.
         [CH.fleetGrantRequest]: (machineKey: string, rung: FleetRung, secret: string) =>
-          this.fleet.requestGrant(machineKey, rung, secret),
+          this.fleetHosts.requestGrant(machineKey, rung, secret),
         [CH.fleetDismissPending]: async (dispatchId: string) => {
-          this.fleet.dismissPending(dispatchId);
+          this.sessionScheduler.dismissPending(dispatchId);
           await this.broadcast();
         },
         [CH.previewDiagnosticsBundle]: async () =>
@@ -4105,11 +4114,12 @@ export class MainBackend {
       remoteInstances: this.remoteInstances.summaries(),
       fleetPlacement: this.registry.getSetting("fleetPlacement"),
       fleetAgentDispatch: this.registry.getSetting("fleetAgentDispatch"),
+      fleetAgentHostTools: this.registry.getSetting("fleetAgentHostTools"),
       fleetExecEnabled: this.registry.getSetting("fleetExecEnabled"),
       fleetExecCeiling: this.registry.getSetting("fleetExecCeiling"),
       fleetGrants: redactFleetGrants(this.registry.getSetting("fleetGrants")),
       fleetProjectRoots: this.registry.getSetting("fleetProjectRoots"),
-      fleetPending: this.fleet.pending(),
+      fleetPending: this.sessionScheduler.pending(),
       fleetTerminals: this.fleetTerminals.list(),
       swarms: this.swarms.listSummaries(),
     };

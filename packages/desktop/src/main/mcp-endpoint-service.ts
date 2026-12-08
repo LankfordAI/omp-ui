@@ -1,8 +1,8 @@
 /**
  * MCP endpoint, host side (issue #996, ADR-0080): owns the client store (token
  * hashes), the call audit list, and the in-memory rate limits, and answers
- * each tools/call from the same FleetDispatcher the omp-ui_fleet_* host tools
- * use. The server package owns HTTP, JSON-RPC, and the tool listing.
+ * each tools/call from the same SessionScheduler / FleetHostManager the
+ * omp-ui_session_* and omp-ui_fleet_* host tools use. The server package owns HTTP, JSON-RPC, and the tool listing.
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -15,7 +15,7 @@ import {
   fleetFinishText,
   fleetMachineName,
   fleetSessionState,
-  fleetToolDispatchRequest,
+  sessionToolDispatchRequest,
   fleetToolMachineKey,
   formatFleetMachines,
   mcpScopeAllows,
@@ -77,13 +77,13 @@ export interface McpEndpointServiceDeps {
   sessions(): Promise<FleetSessionRow[]>;
   /** The owner-rendered summary (title line plus latest landed reply). */
   summary(machineKey: string, tabId: string): Promise<string>;
-  /** FleetDispatcher.dispatch with requester kind "mcp" and the client id. */
+  /** SessionScheduler.dispatch with requester kind "mcp" and the client id. */
   dispatch(clientId: string, req: FleetDispatchRequest, opts: { deadlineMs: number }): Promise<FleetDispatchResult>;
-  /** FleetDispatcher.send with requester kind "mcp" and the client id. */
+  /** SessionScheduler.send with requester kind "mcp" and the client id. */
   send(clientId: string, args: FleetToolSendArgs): Promise<FleetSendOutcome>;
-  /** FleetDispatcher.finish with requester kind "mcp" and the client id. */
+  /** SessionScheduler.finish with requester kind "mcp" and the client id. */
   finish(clientId: string, args: FleetToolFinishArgs): Promise<FleetFinishOutcome>;
-  /** FleetDispatcher.stop / settle (kind "mcp"). */
+  /** SessionScheduler.stop / settle (kind "mcp"). */
   stop(clientId: string, dispatchId: string): Promise<FleetStopOutcome>;
   settle(clientId: string, dispatchId: string): Promise<FleetSettleOutcome>;
   /** Resolves after the next completed state broadcast, or after timeoutMs. */
@@ -356,7 +356,7 @@ export class McpEndpointService implements McpIntake {
       return refusedAnswer((err as Error).message, target);
     }
     const machines = await this.#deps.machines();
-    const translated = fleetToolDispatchRequest(
+    const translated = sessionToolDispatchRequest(
       {
         prompt,
         title,

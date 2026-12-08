@@ -94,6 +94,7 @@ interface RegistrySettings {
   instanceId: string;
   fleetPlacement: Record<string, PlacementPreference>;
   fleetAgentDispatch: boolean;
+  fleetAgentHostTools: boolean;
   fleetExecEnabled: boolean;
   fleetExecCeiling: FleetRung;
   fleetGrants: Record<string, FleetGrantRecord>;
@@ -245,6 +246,7 @@ export function seedRegistry(file: string, patch: RegistrySeedPatch = {}): void 
     instanceId: "",
     fleetPlacement: {},
     fleetAgentDispatch: false,
+    fleetAgentHostTools: false,
     fleetExecEnabled: false,
     fleetExecCeiling: "dispatch",
     fleetGrants: {},

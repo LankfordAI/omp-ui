@@ -44,7 +44,7 @@ export interface WebhookServiceDeps {
   /** The `webhooksEnabled` setting. */
   enabled(): boolean;
   setEnabled(on: boolean): void;
-  /** FleetDispatcher.dispatch with the webhook requester. */
+  /** SessionScheduler.dispatch with the webhook requester. */
   dispatch(req: FleetDispatchRequest, opts: { deadlineMs: number }): Promise<FleetDispatchResult>;
   /** Pushes `webhooks:state` to every client. */
   send(state: WebhooksState): void;

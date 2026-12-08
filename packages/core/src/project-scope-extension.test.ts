@@ -31,13 +31,13 @@ const ROLE_MARK: Record<ProjectScopeRole, string> = {
 };
 
 describe("projectScopeGuidance (#1226, #1227)", () => {
-  it("dispatch text names the project, the fleet tools, planMode true, and local project requests", () => {
+  it("dispatch text names the project, the session/project tools, planMode true, and local project requests", () => {
     const text = guidance("dispatch");
     expect(text).toContain('the project "scope-a" at /repos/scope-a.');
-    expect(text).toContain("omp-ui_fleet_machines");
-    expect(text).toContain("omp-ui_fleet_dispatch");
-    expect(text).toContain("omp-ui_fleet_project");
-    expect(text).toContain('machine "this computer"');
+    expect(text).toContain("omp-ui_project_list");
+    expect(text).toContain("omp-ui_session_dispatch");
+    expect(text).toContain("omp-ui_project_add");
+    expect(text).not.toContain("omp-ui_fleet_");
     expect(text).toContain("planMode true");
     expect(text).not.toContain("working in the checkout");
   });
@@ -64,7 +64,7 @@ describe("projectScopeGuidance (#1226, #1227)", () => {
     const text = guidance("dispatch", { kind: "chat", projectName: "ignored", projectCwd: "/chats/c1", checkoutPath: "/chats/c1" });
     expect(text).toContain("belongs to no project");
     expect(text).not.toContain("ignored");
-    expect(text).toContain("omp-ui_fleet_dispatch");
+    expect(text).toContain("omp-ui_session_dispatch");
   });
 
   it("a realistic worktree location uses tier 1: the checkout path and the real fences", () => {

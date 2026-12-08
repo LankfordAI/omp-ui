@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { HostToolOptions } from "@omp-ui/core/host-bridge";
 import type {
   CapabilitySnapshot,
-  FleetToolAccess,
+  SessionToolAccess,
   ModelHold,
   OwnedSessionRecord,
   PtyHandle,
@@ -40,10 +40,16 @@ export interface RpcLiveEntry extends LiveEntryBase {
   artifactHostToolsEpoch: number;
   artifactAuthoringError: string | null;
   /**
-   * This process's fleet-tool capability, captured on its actual protocol-ready
-   * rail. Hot artifact updates retain this membership rather than re-deriving it.
+   * This process's session/project-tool capability, captured on its actual
+   * protocol-ready rail. Hot artifact updates retain this membership rather
+   * than re-deriving it.
    */
-  fleetToolAccess: FleetToolAccess;
+  sessionToolAccess: SessionToolAccess;
+  /**
+   * Whether this process registered the 6 remote fleet host tools
+   * (`omp-ui_fleet_*`), captured on its actual protocol-ready rail (#1629).
+   */
+  fleetHostToolsRegistered: boolean;
   /** Latest capability snapshot the bridge published; null until the first valid frame. */
   capabilities: CapabilitySnapshot | null;
   /** True when this spawn successfully wrote (and armed) the capabilities bridge. */
@@ -102,7 +108,11 @@ export function wirePtyData(
   entry.detachPtyData = pty.onData(send);
 }
 
-export function createRpcLiveEntry(record: OwnedSessionRecord, fleetToolAccess: FleetToolAccess): RpcLiveEntry {
+export function createRpcLiveEntry(
+  record: OwnedSessionRecord,
+  sessionToolAccess: SessionToolAccess,
+  fleetHostToolsRegistered = false,
+): RpcLiveEntry {
   return {
     ...createLiveEntryBase(record),
     kind: "rpc-ui",
@@ -112,7 +122,8 @@ export function createRpcLiveEntry(record: OwnedSessionRecord, fleetToolAccess: 
     hostToolsReady: false,
     artifactHostToolsEpoch: -1,
     artifactAuthoringError: null,
-    fleetToolAccess,
+    sessionToolAccess,
+    fleetHostToolsRegistered,
     capabilities: null,
     capabilitiesBridgeLoaded: false,
     councilStatus: { status: "starting" },

@@ -252,8 +252,9 @@ explicit chat marker; no project record exists and the chats root can never be
 registered. Chats list in the sidebar alongside project sessions, labelled
 *chat*, and a chat starts from the **Project quick-open**'s *Chat* row
 or directly with `mod+shift+o`
-(chat tabs share the tab strip). Chats run in Build mode only, always carry
-the fleet tools (so a chat can start sessions in projects, Plan mode
+Chats run in Build mode only, always carry the session scheduling and local
+project tools (plus the remote Fleet host tools when at least one remote
+instance is joined, so a chat can start sessions in projects, Plan mode
 included), share omp's global memory bank, seed from the last model a chat
 used, and hibernate as one group — at most the freshest chat stays warm. A
 branch of a chat is a chat sharing its directory; deleting the last record
@@ -1249,7 +1250,7 @@ remote instance), a prompt template, a mode, a workspace, a per-webhook secret
 checked as a GitHub HMAC signature or a bearer token, and an optional hourly
 limit. The request body joins the prompt after the template as a fenced block
 labelled untrusted. The session is a Fleet dispatch whose requester kind is
-`webhook`, so it never gets the fleet tools. Every delivery to a known webhook
+`webhook`, so it never gets the session scheduling, project, or Fleet host tools. Every delivery to a known webhook
 lands in **Recent deliveries** with its outcome. The remote credential never
 authenticates a delivery, and a webhook secret never opens the app.
 _Avoid_: hook, trigger, inbound integration
@@ -1264,7 +1265,7 @@ it), and sends to, stops, settles, or finishes a session it started (issue
 Accept MCP clients**. Each **MCP client** has its own bearer token (shown
 once, stored only as a hash) and a scope — Read only, Dispatch, or Send —
 mirroring the Fleet access rungs. A session it starts is a Fleet dispatch
-whose requester kind is `mcp`: Plan mode by default, never the fleet tools.
+whose requester kind is `mcp`: Plan mode by default, never the session scheduling, project, or Fleet host tools.
 Every call lands in **Recent MCP calls**. The remote credential never opens
 it, and a client token never opens the app. Not the **MCP manager**, which
 lists the MCP servers omp itself connects to.
@@ -1298,7 +1299,7 @@ session it resumes)
 The **Owned session** subtype one fire of a **Routine** starts: a fresh
 background native session at the routine's destination, prompted with its
 instructions and held to its **Tool policy**, started as a Fleet dispatch
-whose requester kind is `routine` — never fleet tools (the ADR-0075 rule) — so
+whose requester kind is `routine` — never session scheduling, project, or Fleet host tools (the ADR-0075 rule) — so
 its Session HUD reads "Started by the routine {name}". It lists nowhere in the
 sidebar while it needs nothing from a human; while an **Approval card** or
 another answer holds it, it surfaces in the **Attention stack** and the footer
@@ -1462,7 +1463,7 @@ session sense a merged finish does settle: a run whose outcome is a landed
 merge (already-merged included) reaps the session's process and its row moves
 to Settled, regardless of the idle-hibernation setting; a keep finish leaves
 the session live (#924). The session that dispatched a worktree session can
-run the already-merged settle itself with `omp-ui_fleet_finish` (an MCP client
+run the already-merged settle itself with `omp-ui_session_finish` (an MCP client
 does the same for a session it started with `finish_session`): it
 settles the session and releases its worktree only when the work is
 already in its base (#978), or in the branch the finisher declares in

@@ -1,4 +1,4 @@
-import { CH, type FleetToolAccess, type RpcFrame } from "@omp-ui/core";
+import { CH, type RpcFrame, type SessionToolAccess } from "@omp-ui/core";
 import type { FrameObserver } from "./frame-observer";
 import type { LiveEntry } from "./live-entry";
 
@@ -476,47 +476,47 @@ const ORPHAN_SYMPTOM =
   "answers its prompts. ";
 
 /**
- * What to do about it, per the session's actual fleet-tool access (issue #1076).
+ * What to do about it, per the session's actual session-tool access (issues #1076, #1629).
  * The advice names the route that really exists for THIS session — decided by
- * the one `fleetToolAccess` rule the spawn gate itself uses — never a setting
+ * the one `sessionToolAccess` rule the spawn gate itself uses — never a setting
  * trip that cannot help: a chat already carries the tools whatever the setting
  * says (#945), and a dispatched or outside-sender session is refused them on
  * purpose, so no toggle changes it.
  */
-function guidance(access: FleetToolAccess): string {
+function guidance(access: SessionToolAccess): string {
   switch (access) {
     case "granted":
       // A chat, or an ordinary session with the setting already on: the tools
       // are HERE; pointing at Settings would send the user to a switch that is
       // already doing its job (or one chats ignore).
       return (
-        "This session already has the fleet tools (`omp-ui_fleet_machines`, " +
-        "`omp-ui_fleet_dispatch`): use them to start sessions omp-ui can see, " +
+        "This session already has the session dispatch tools (`omp-ui_project_list`, " +
+        "`omp-ui_session_dispatch`): use them to start sessions omp-ui can see, " +
         "wake and manage instead of spawning `omp` by hand."
       );
     case "setting-off":
       // The only case where the setting is the honest fix.
       return (
         "To give an agent sessions omp-ui can see, wake and manage, enable " +
-        "Settings → Remote instances → “Let agents dispatch fleet work” and use " +
-        "the fleet tools instead of spawning `omp` by hand."
+        "Settings → Remote instances → “Let agents dispatch sessions” and use " +
+        "`omp-ui_project_list` and `omp-ui_session_dispatch` instead of spawning `omp` by hand."
       );
     case "agent-recursion":
       // ADR-0061's no-recursion gate: no toggle opens this. The supported move
       // is to hand the need back up the dispatch chain.
       return (
         "This session was dispatched by another agent, so omp-ui deliberately " +
-        "withholds the fleet tools from it — no setting changes that (ADR-0061). " +
-        "Work that needs its own agent session belongs in your reply: say what " +
-        "needs dispatching and let the dispatching session (or the user) start it."
+        "withholds the session dispatch tools (`omp-ui_project_list`, `omp-ui_session_dispatch`) from it — " +
+        "no setting changes that (ADR-0061). Work that needs its own agent session " +
+        "belongs in your reply: say what needs dispatching and let the dispatching session (or the user) start it."
       );
     case "external-sender":
       // ADR-0075 / ADR-0080 / ADR-0100: an outside sender's session, tools refused on
       // purpose; the honest route is a human-started session.
       return (
         "This session was started by a webhook, an MCP client, or a routine, so omp-ui " +
-        "deliberately withholds the fleet tools from it — no setting changes " +
-        "that (ADR-0075, ADR-0080, ADR-0100). Work that needs its own agent session has " +
+        "deliberately withholds the session dispatch tools (`omp-ui_project_list`, `omp-ui_session_dispatch`) from it — " +
+        "no setting changes that (ADR-0075, ADR-0080, ADR-0100). Work that needs its own agent session has " +
         "to be asked of the user in a session they start here."
       );
   }
@@ -554,7 +554,7 @@ export class ForeignOmpTracker implements FrameObserver {
       level: "warn",
       source: "omp-ui",
       reason: "foreign-omp-launch",
-      message: ORPHAN_SYMPTOM + guidance(entry.fleetToolAccess),
+      message: ORPHAN_SYMPTOM + guidance(entry.sessionToolAccess),
     });
   }
 

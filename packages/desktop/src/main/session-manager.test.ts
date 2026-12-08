@@ -288,7 +288,7 @@ type SwarmAnswerHooks = Partial<
 > &
   Partial<Pick<SwarmManager, "onFrame" | "onExit" | "hostToolRoleForRecord">>;
 
-function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: string; knowledgeHome?: Core.KnowledgeHome | null; appVersion?: string; mainLog?: (line: string) => void; attention?: Attention; swarm?: SwarmAnswerHooks; providerEnv?: Record<string, string>; hasOAuthProvider?: () => boolean; hasConfiguredModelsFileProvider?: () => boolean; spawnGate?: SpawnGate; planVerify?: (html: string, themeId: string, signal: AbortSignal) => Promise<Core.PlanRenderResult>; hostNotify?: (tabId: string, title: string | null, message: string) => string; vaultProject?: (displayName: string, projectCwd: string) => Promise<Core.VaultProjectIdentity>; warm?: boolean; hibernateIdleMinutes?: number; resolveModelHold?: SessionManagerDependencies["resolveModelHold"]; readModelSelectorError?: SessionManagerDependencies["readModelSelectorError"]; readModelCatalog?: SessionManagerDependencies["readModelCatalog"]; fleet?: SessionManagerDependencies["fleet"]; fleetWake?: SessionManagerDependencies["fleetWake"]; themes?: SessionManagerDependencies["themes"]; artifacts?: SessionManagerDependencies["artifacts"]; onTurnEnded?: SessionManagerDependencies["onTurnEnded"] } = {}): {
+function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: string; knowledgeHome?: Core.KnowledgeHome | null; appVersion?: string; mainLog?: (line: string) => void; attention?: Attention; swarm?: SwarmAnswerHooks; providerEnv?: Record<string, string>; hasOAuthProvider?: () => boolean; hasConfiguredModelsFileProvider?: () => boolean; spawnGate?: SpawnGate; planVerify?: (html: string, themeId: string, signal: AbortSignal) => Promise<Core.PlanRenderResult>; hostNotify?: (tabId: string, title: string | null, message: string) => string; vaultProject?: (displayName: string, projectCwd: string) => Promise<Core.VaultProjectIdentity>; warm?: boolean; hibernateIdleMinutes?: number; resolveModelHold?: SessionManagerDependencies["resolveModelHold"]; readModelSelectorError?: SessionManagerDependencies["readModelSelectorError"]; readModelCatalog?: SessionManagerDependencies["readModelCatalog"]; sessionScheduler?: SessionManagerDependencies["sessionScheduler"]; fleetHosts?: SessionManagerDependencies["fleetHosts"]; localProjectAdd?: SessionManagerDependencies["localProjectAdd"]; hasRemoteInstances?: SessionManagerDependencies["hasRemoteInstances"]; fleetWake?: SessionManagerDependencies["fleetWake"]; themes?: SessionManagerDependencies["themes"]; artifacts?: SessionManagerDependencies["artifacts"]; onTurnEnded?: SessionManagerDependencies["onTurnEnded"] } = {}): {
   manager: SessionManager;
   registry: Core.Registry;
   broadcast: Mock;
@@ -363,7 +363,10 @@ function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: 
     resolveModelHold: opts.resolveModelHold,
     readModelSelectorError: opts.readModelSelectorError,
     readModelCatalog: opts.readModelCatalog,
-    fleet: opts.fleet,
+    sessionScheduler: opts.sessionScheduler,
+    fleetHosts: opts.fleetHosts,
+    localProjectAdd: opts.localProjectAdd,
+    hasRemoteInstances: opts.hasRemoteInstances,
     fleetWake: opts.fleetWake,
     getOmpPath: () => "/test/omp",
     // The collab poll never shells out in tests: every probe reads as a CLI
@@ -3487,7 +3490,7 @@ describe("human-answer published state (issue #436)", () => {
   });
 
   it("holds a grant raise through the card and settles it on the answer (#1393)", async () => {
-    const { manager, registry } = setup({ mode: "rpc-ui" });
+    const { manager, registry } = setup({ mode: "rpc-ui", hasRemoteInstances: () => true });
     registry.setSetting("fleetAgentDispatch", true);
     await manager.spawn({ origin: "new", chat: true, mode: "rpc-ui", advisor: false, cols: 80, rows: 24 });
     const tabId = registry.sessions.at(-1)!.tabId;
@@ -3513,8 +3516,25 @@ describe("human-answer published state (issue #436)", () => {
     });
   });
 
+  it("refuses grantRaiseEligibility on a session-only tab (no fleet host tools) (#1629)", async () => {
+    // 0 remotes: chat has session/project tools only, not fleet host tools.
+    const noRemotes = setup({ mode: "rpc-ui", hasRemoteInstances: () => false });
+    await noRemotes.manager.spawn({ origin: "new", chat: true, mode: "rpc-ui", advisor: false, cols: 80, rows: 24 });
+    const chatTab = noRemotes.registry.sessions.at(-1)!.tabId;
+    expect(noRemotes.manager.projectRequestEligibility(chatTab)).toBeNull();
+    expect(noRemotes.manager.grantRaiseEligibility(chatTab)).toBe("this session cannot raise fleet access");
+
+    // Remotes exist, dispatch on, host tools off: ordinary project tab is session-only.
+    const sessionOnly = setup({ mode: "rpc-ui", hasRemoteInstances: () => true });
+    sessionOnly.registry.setSetting("fleetAgentDispatch", true);
+    sessionOnly.registry.setSetting("fleetAgentHostTools", false);
+    await resume(sessionOnly.manager);
+    expect(sessionOnly.manager.projectRequestEligibility(TAB)).toBeNull();
+    expect(sessionOnly.manager.grantRaiseEligibility(TAB)).toBe("this session cannot raise fleet access");
+  });
+
   it("refuses an allow without a secret, and a plan-mode tab entirely (#1393)", async () => {
-    const { manager, registry } = setup({ mode: "rpc-ui" });
+    const { manager, registry } = setup({ mode: "rpc-ui", hasRemoteInstances: () => true });
     registry.setSetting("fleetAgentDispatch", true);
     await manager.spawn({ origin: "new", chat: true, mode: "rpc-ui", advisor: false, cols: 80, rows: 24 });
     const tabId = registry.sessions.at(-1)!.tabId;
@@ -6158,8 +6178,8 @@ describe("foreign omp launch notice (#1022)", () => {
     expect(notices[0]).toMatchObject({ type: "omp_ui_notice", level: "warn", reason: "foreign-omp-launch" });
   });
 
-  // #1076: the advice rides the session's ACTUAL fleet-tool access — the same
-  // `fleetToolAccess` rule the `set_host_tools` gate registers from — not a
+  // #1076, #1629: the advice rides the session's ACTUAL session-tool access — the same
+  // `sessionToolAccess` rule the `set_host_tools` gate registers from — not a
   // blanket trip to a setting chats ignore and dispatched sessions can't flip.
   const launchAndNoticeMessage = async (
     manager: SessionManager,
@@ -6178,8 +6198,8 @@ describe("foreign omp launch notice (#1022)", () => {
     await manager.spawn({ origin: "new", chat: true, mode: "rpc-ui", advisor: false, cols: 80, rows: 24 });
 
     const message = await launchAndNoticeMessage(manager, sent);
-    expect(message).toContain("already has the fleet tools");
-    expect(message).not.toContain("Let agents dispatch fleet work");
+    expect(message).toContain("already has the session dispatch tools");
+    expect(message).not.toContain("Let agents dispatch sessions");
   });
 
   it("an ordinary session with the setting on is sent to the tools, not the setting (#1076)", async () => {
@@ -6188,8 +6208,8 @@ describe("foreign omp launch notice (#1022)", () => {
     await resumeRpc(manager);
 
     const message = await launchAndNoticeMessage(manager, sent);
-    expect(message).toContain("already has the fleet tools");
-    expect(message).not.toContain("Let agents dispatch fleet work");
+    expect(message).toContain("already has the session dispatch tools");
+    expect(message).not.toContain("Let agents dispatch sessions");
   });
 
   it("an ordinary session with the setting off is sent to the setting (#1076)", async () => {
@@ -6197,7 +6217,7 @@ describe("foreign omp launch notice (#1022)", () => {
     await resumeRpc(manager);
 
     const message = await launchAndNoticeMessage(manager, sent);
-    expect(message).toContain("Settings → Remote instances → “Let agents dispatch fleet work”");
+    expect(message).toContain("Settings → Remote instances → “Let agents dispatch sessions”");
   });
 
   it("an agent-dispatched session gets honest no-recursion advice even with the setting on (#1076)", async () => {
@@ -6211,7 +6231,7 @@ describe("foreign omp launch notice (#1022)", () => {
     const message = await launchAndNoticeMessage(manager, sent);
     expect(message).toContain("dispatched by another agent");
     expect(message).toContain("ADR-0061");
-    expect(message).not.toContain("Let agents dispatch fleet work");
+    expect(message).not.toContain("Let agents dispatch sessions");
   });
 
   it.each(["webhook", "mcp", "routine"] as const)("a %s-started session gets honest outside-sender advice even with the setting on (#1076, ADR-0100)", async (kind) => {
@@ -6226,7 +6246,7 @@ describe("foreign omp launch notice (#1022)", () => {
     expect(message).toContain("webhook, an MCP client, or a routine");
     expect(message).toContain("ADR-0075");
     expect(message).toContain("ADR-0100");
-    expect(message).not.toContain("Let agents dispatch fleet work");
+    expect(message).not.toContain("Let agents dispatch sessions");
   });
 
   it("stays silent for ordinary bash commands", async () => {
@@ -9691,10 +9711,11 @@ describe("chat sessions (issue #894)", () => {
   });
 
   it.each(["new", "resume"] as const)(
-    "registers the fleet tools on a %s chat with the fleet setting off (#945)",
+    "registers session & project tools (and fleet tools only when remotes exist) on a %s chat with settings off (#945, #1629)",
     async (origin) => {
-      const { manager, registry } = setup({ mode: "rpc-ui" });
+      const { manager, registry } = setup({ mode: "rpc-ui", hasRemoteInstances: () => false });
       registry.setSetting("fleetAgentDispatch", false);
+      registry.setSetting("fleetAgentHostTools", false);
       registry.setSetting("vaultRegistry", { vaults: [], defaultWriteVault: null });
       if (origin === "new") {
         await spawnChat(manager);
@@ -9714,7 +9735,34 @@ describe("chat sessions (issue #894)", () => {
       const names = (Array.isArray(registration?.tools) ? registration.tools : []).map((tool: unknown) =>
         Core.isObject(tool) ? tool.name : null,
       );
-      expect(names).toEqual(["omp-ui_notify", "omp-ui_render_html", "omp-ui_render_ui", ...Core.FLEET_TOOLS]);
+      // 0 remotes: Chats get session + project tools, no fleet host tools.
+      expect(names).toEqual([
+        "omp-ui_notify",
+        "omp-ui_render_html",
+        "omp-ui_render_ui",
+        ...Core.SESSION_TOOLS,
+        ...Core.PROJECT_TOOLS,
+      ]);
+
+      // With remotes: Chats also get fleet host tools even when fleetAgentHostTools is off.
+      const withRemotes = setup({ mode: "rpc-ui", hasRemoteInstances: () => true });
+      withRemotes.registry.setSetting("fleetAgentDispatch", false);
+      withRemotes.registry.setSetting("fleetAgentHostTools", false);
+      withRemotes.registry.setSetting("vaultRegistry", { vaults: [], defaultWriteVault: null });
+      await spawnChat(withRemotes.manager);
+      const remoteCommands = (RpcClientMock.mock.calls.at(-1)?.[0]?.initialCommands ?? []) as Array<Record<string, unknown>>;
+      const remoteReg = remoteCommands.find((c) => c.type === "set_host_tools");
+      const remoteNames = (Array.isArray(remoteReg?.tools) ? remoteReg.tools : []).map((tool: unknown) =>
+        Core.isObject(tool) ? tool.name : null,
+      );
+      expect(remoteNames).toEqual([
+        "omp-ui_notify",
+        "omp-ui_render_html",
+        "omp-ui_render_ui",
+        ...Core.SESSION_TOOLS,
+        ...Core.PROJECT_TOOLS,
+        ...Core.FLEET_TOOLS,
+      ]);
     },
   );
 
@@ -10083,26 +10131,39 @@ describe("fleet dispatch on the owning side (issue #899, ADR-0061)", () => {
   });
 
   it.each([
-    ["setting off, user-dispatched", false, "user", false],
-    ["setting on, user-dispatched", true, "user", true],
-    ["setting on, agent-dispatched", true, "agent", false],
-    ["setting on, webhook-started", true, "webhook", false],
-    ["setting on, MCP-started", true, "mcp", false],
-    ["setting on, routine-started", true, "routine", false],
-    ["setting on, not dispatched", true, null, true],
-  ] as const)("registers the fleet tools only when allowed (%s)", async (_label, setting, kind, expected) => {
-    const { manager, registry } = setup({ mode: "rpc-ui" });
-    registry.setSetting("fleetAgentDispatch", setting);
-    if (kind === null) await resume(manager);
-    else await fleetSpawn(manager, { kind });
+    ["setting off, user-dispatched, no remotes", false, false, false, "user", false, false],
+    ["setting on, user-dispatched, no remotes", true, true, false, "user", true, false],
+    ["setting on, host tools off, remotes exist, user-dispatched", true, false, true, "user", true, false],
+    ["setting on, host tools on, remotes exist, user-dispatched", true, true, true, "user", true, true],
+    ["setting on, agent-dispatched, remotes exist", true, true, true, "agent", false, false],
+    ["setting on, webhook-started, remotes exist", true, true, true, "webhook", false, false],
+    ["setting on, MCP-started, remotes exist", true, true, true, "mcp", false, false],
+    ["setting on, routine-started, remotes exist", true, true, true, "routine", false, false],
+    ["setting on, host tools on, remotes exist, not dispatched", true, true, true, null, true, true],
+    ["setting on, host tools off, remotes exist, not dispatched", true, false, true, null, true, false],
+  ] as const)(
+    "registers session/project and fleet tools only when allowed (%s)",
+    async (_label, dispatchSetting, hostSetting, hasRemotes, kind, expectSessions, expectFleet) => {
+      const { manager, registry } = setup({ mode: "rpc-ui", hasRemoteInstances: () => hasRemotes });
+      registry.setSetting("fleetAgentDispatch", dispatchSetting);
+      registry.setSetting("fleetAgentHostTools", hostSetting);
+      if (kind === null) await resume(manager);
+      else await fleetSpawn(manager, { kind });
 
-    const registration = commandsOf().find((c) => c.type === "set_host_tools");
-    const names = (Array.isArray(registration?.tools) ? registration.tools : []).map((tool: unknown) =>
-      Core.isObject(tool) ? tool.name : null,
-    );
-    const always = ["omp-ui_notify", "omp-ui_render_html", "omp-ui_render_ui"];
-    expect(names).toEqual(expected ? [...always, ...Core.FLEET_TOOLS] : always);
-  });
+      const registration = commandsOf().find((c) => c.type === "set_host_tools");
+      const names = (Array.isArray(registration?.tools) ? registration.tools : []).map((tool: unknown) =>
+        Core.isObject(tool) ? tool.name : null,
+      );
+      const expected = [
+        "omp-ui_notify",
+        "omp-ui_render_html",
+        "omp-ui_render_ui",
+        ...(expectSessions ? [...Core.SESSION_TOOLS, ...Core.PROJECT_TOOLS] : []),
+        ...(expectFleet ? [...Core.FLEET_TOOLS] : []),
+      ];
+      expect(names).toEqual(expected);
+    },
+  );
 
   it("stamps routine metadata, private pin, always-ask approvalMode, routine guard arm, and keeps vault tools while excluding outside-sender host tools (U8, ADR-0100)", async () => {
     const { manager, registry, sessionsRoot } = setup({ mode: "rpc-ui" });
@@ -10151,6 +10212,8 @@ describe("fleet dispatch on the owning side (issue #899, ADR-0061)", () => {
       const names = (Array.isArray(registration?.tools) ? registration.tools : []).map((tool: unknown) =>
         Core.isObject(tool) ? String(tool.name) : "",
       );
+      expect(names.some((n) => n.startsWith("omp-ui_session_"))).toBe(false);
+      expect(names.some((n) => n.startsWith("omp-ui_project_"))).toBe(false);
       expect(names.some((n) => n.startsWith("omp-ui_fleet_"))).toBe(false);
       expect(names).not.toContain(Core.DEVICE_TOOL_NAME);
       expect(names).not.toContain(Core.ISSUE_DRAFT_TOOL_NAME);
@@ -10231,9 +10294,9 @@ describe("fleet dispatch on the owning side (issue #899, ADR-0061)", () => {
       expect(fallback.choice?.model).toBe("a/fav");
     });
 
-    it("attaches the dispatching session's live active model as preferredModel on omp-ui_fleet_dispatch (#1329)", async () => {
+    it("attaches the dispatching session's live active model as preferredModel on omp-ui_session_dispatch (#1329, #1629)", async () => {
       const dispatched: Array<{ req: Core.FleetDispatchRequest; who: unknown }> = [];
-      const fakeFleet = {
+      const fakeHosts = {
         machines: async (): Promise<Core.FleetMachine[]> => [
           {
             key: Core.LOCAL_MACHINE_KEY,
@@ -10279,6 +10342,9 @@ describe("fleet dispatch on the owning side (issue #899, ADR-0061)", () => {
             },
           },
         ],
+        localMachine: async (): Promise<Core.FleetMachine> => (await fakeHosts.machines())[0]!,
+      };
+      const fakeScheduler = {
         dispatch: async (req: Core.FleetDispatchRequest, who: unknown): Promise<Core.FleetDispatchResult> => {
           dispatched.push({ req, who });
           return {
@@ -10289,7 +10355,8 @@ describe("fleet dispatch on the owning side (issue #899, ADR-0061)", () => {
       };
       const { manager, registry } = setup({
         mode: "rpc-ui",
-        fleet: () => fakeFleet as never,
+        fleetHosts: () => fakeHosts as never,
+        sessionScheduler: () => fakeScheduler as never,
       });
       registry.setSetting("fleetAgentDispatch", true);
       registry.setSessionModel(TAB, "anthropic/claude-boot", "high");
@@ -10301,7 +10368,7 @@ describe("fleet dispatch on the owning side (issue #899, ADR-0061)", () => {
         type: "host_tool_call",
         id: "call-1",
         toolCallId: "tc-call-1",
-        toolName: "omp-ui_fleet_dispatch",
+        toolName: "omp-ui_session_dispatch",
         arguments: { prompt: "do work", project: PROJECT },
       });
       await settle();
@@ -10317,7 +10384,7 @@ describe("fleet dispatch on the owning side (issue #899, ADR-0061)", () => {
         type: "host_tool_call",
         id: "call-2",
         toolCallId: "tc-call-2",
-        toolName: "omp-ui_fleet_dispatch",
+        toolName: "omp-ui_session_dispatch",
         arguments: { prompt: "do more work", project: PROJECT },
       });
       await settle();
@@ -10329,12 +10396,114 @@ describe("fleet dispatch on the owning side (issue #899, ADR-0061)", () => {
         type: "host_tool_call",
         id: "call-3",
         toolCallId: "tc-call-3",
-        toolName: "omp-ui_fleet_dispatch",
+        toolName: "omp-ui_session_dispatch",
         arguments: { prompt: "use explicit", project: PROJECT, model: "zai/glm-flash" },
       });
       await settle();
       expect(dispatched[2]?.req.model).toBe("zai/glm-flash");
       expect(dispatched[2]?.req.preferredModel).toBeUndefined();
+    });
+
+    it("omp-ui_project_list calls localMachine() when 0 remotes exist and machines() when remotes exist (#1629)", async () => {
+      const makeMachine = (key: string, nickname: string | null, projPath: string, repoKey: string | null): Core.FleetMachine => ({
+        key,
+        nickname,
+        status: "ready",
+        error: null,
+        preference: "normal",
+        receivedAt: Date.now(),
+        grantRung: null,
+        grantCeiling: null,
+        memberExecEnabled: null,
+        address: null,
+        sshReachable: null,
+        maintenance: null,
+        report: {
+          instanceId: `inst-${key}`,
+          label: key,
+          version: "1.0.0",
+          platform: "linux",
+          arch: "x64",
+          cpuCount: 8,
+          cpuUtilization: 0.1,
+          totalMemoryBytes: 16e9,
+          availableMemoryBytes: 8e9,
+          liveSessions: 0,
+          runningTurns: 0,
+          sampledAt: Date.now(),
+          projects: [
+            { path: projPath, name: "proj", repositoryKey: repoKey, headCommit: null, providerReady: true, advisor: false, advisorModel: null },
+          ],
+          user: "u",
+          projectRoots: [],
+          os: null,
+          packageManagers: null,
+          ompVersion: null,
+          ompPath: null,
+          ompPinned: false,
+          ompBelowMinimum: false,
+          packageFormat: null,
+          appLatestVersion: null,
+          appUpdateStaged: false,
+          modelFavorites: [],
+        },
+      });
+      const localM = makeMachine(Core.LOCAL_MACHINE_KEY, null, PROJECT, "github.com/acme/proj");
+      const remoteM = makeMachine("r1", "studio", "/srv/proj", "github.com/acme/proj");
+
+      // Case 1: 0 remotes -> calls localMachine() only, never machines().
+      const localOnlyHosts = {
+        localMachine: vi.fn(async () => localM),
+        machines: vi.fn(async () => [localM, remoteM]),
+      };
+      const h0 = setup({
+        mode: "rpc-ui",
+        fleetHosts: () => localOnlyHosts as never,
+        hasRemoteInstances: () => false,
+      });
+      h0.registry.setSetting("fleetAgentDispatch", true);
+      await resume(h0.manager);
+      const rpc0 = rpcInstances.at(-1)!;
+      rpc0.frame({
+        type: "host_tool_call",
+        id: "pl-0",
+        toolCallId: "tc-pl-0",
+        toolName: "omp-ui_project_list",
+        arguments: {},
+      });
+      await settle();
+      expect(localOnlyHosts.localMachine).toHaveBeenCalledTimes(1);
+      expect(localOnlyHosts.machines).not.toHaveBeenCalled();
+      const reply0 = rpc0.send.mock.calls.find(([f]) => (f as Record<string, unknown>).id === "pl-0")?.[0] as Record<string, unknown>;
+      expect(JSON.stringify(reply0)).toContain("Projects on this computer:");
+      expect(JSON.stringify(reply0)).not.toContain("Available on fleet machines:");
+
+      // Case 2: remotes exist -> calls machines(), never localMachine().
+      const remoteHosts = {
+        localMachine: vi.fn(async () => localM),
+        machines: vi.fn(async () => [localM, remoteM]),
+      };
+      const h1 = setup({
+        mode: "rpc-ui",
+        fleetHosts: () => remoteHosts as never,
+        hasRemoteInstances: () => true,
+      });
+      h1.registry.setSetting("fleetAgentDispatch", true);
+      await resume(h1.manager);
+      const rpc1 = rpcInstances.at(-1)!;
+      rpc1.frame({
+        type: "host_tool_call",
+        id: "pl-1",
+        toolCallId: "tc-pl-1",
+        toolName: "omp-ui_project_list",
+        arguments: {},
+      });
+      await settle();
+      expect(remoteHosts.machines).toHaveBeenCalledTimes(1);
+      expect(remoteHosts.localMachine).not.toHaveBeenCalled();
+      const reply1 = rpc1.send.mock.calls.find(([f]) => (f as Record<string, unknown>).id === "pl-1")?.[0] as Record<string, unknown>;
+      expect(JSON.stringify(reply1)).toContain("Available on fleet machines:");
+      expect(JSON.stringify(reply1)).toContain("studio");
     });
   });
 
@@ -11286,12 +11455,12 @@ describe("project scope guidance arm (#1226, #1227)", () => {
     expect(message.startsWith(prefix)).toBe(true);
     return (JSON.parse(message.slice(prefix.length)) as { text: string }).text;
   };
-  const fleetTools = (commands: Command[]): boolean => {
+  const sessionTools = (commands: Command[]): boolean => {
     const registration = commands.find((c) => c.type === "set_host_tools");
     const names = (Array.isArray(registration?.tools) ? registration.tools : []).map((tool: unknown) =>
       Core.isObject(tool) ? tool.name : null,
     );
-    return Core.FLEET_TOOLS.every((name) => names.includes(name));
+    return [...Core.SESSION_TOOLS, ...Core.PROJECT_TOOLS].every((name) => names.includes(name));
   };
   const dispatchedBy = (kind: "agent" | "mcp"): Partial<Core.OwnedSessionRecord> => ({
     fleet: {
@@ -11311,7 +11480,7 @@ describe("project scope guidance arm (#1226, #1227)", () => {
     expect(arms).toHaveLength(1);
     const text = scopeText(arms[0]!);
     expect(text).toContain(`the project "proj" at ${PROJECT}.`);
-    expect(text).toContain("omp-ui_fleet_dispatch");
+    expect(text).toContain("omp-ui_session_dispatch");
     const at = commands.indexOf(arms[0]!);
     expect(at).toBeLessThan(commands.findIndex((c) => c.type === "set_event_filter"));
     expect(at).toBeLessThan(commands.findIndex((c) => c.type === "set_host_tools"));
@@ -11324,11 +11493,11 @@ describe("project scope guidance arm (#1226, #1227)", () => {
     expect(arms).toHaveLength(1);
     const text = scopeText(arms[0]!);
     expect(text).toContain("This session cannot dispatch work to other sessions.");
-    expect(text).not.toContain("omp-ui_fleet_dispatch");
+    expect(text).not.toContain("omp-ui_session_dispatch");
     expect(text).toContain("Files outside your checkout");
   });
 
-  it("arms the chat opening with the dispatch text in a chat, which carries the fleet tools", async () => {
+  it("arms the chat opening with the dispatch text in a chat, which carries the session and project tools", async () => {
     const { manager, registry } = setup({ mode: "rpc-ui" });
     registry.setSetting("fleetAgentDispatch", true);
     registry.addSession(
@@ -11336,13 +11505,13 @@ describe("project scope guidance arm (#1226, #1227)", () => {
     );
     await manager.spawn({ origin: "resume", resumeTabId: "chat-scope", cols: 80, rows: 24 });
     const commands = lastCommands();
-    expect(fleetTools(commands)).toBe(true);
+    expect(sessionTools(commands)).toBe(true);
     const arms = scopeArms(commands);
     expect(arms).toHaveLength(1);
     const text = scopeText(arms[0]!);
     expect(text).toContain("belongs to no project");
-    expect(text).toContain("omp-ui_fleet_dispatch");
-    expect(text).toContain('machine "this computer"');
+    expect(text).toContain("omp-ui_session_dispatch");
+    expect(text).toContain("omp-ui_project_add");
   });
 
   it("gives a private session the report-to-user text", async () => {
@@ -11354,7 +11523,7 @@ describe("project scope guidance arm (#1226, #1227)", () => {
     expect(arms).toHaveLength(1);
     const text = scopeText(arms[0]!);
     expect(text).toContain("This is a private session");
-    expect(text).not.toContain("omp-ui_fleet_dispatch");
+    expect(text).not.toContain("omp-ui_session_dispatch");
   });
 
   it("gives an agent-dispatched session the report-to-parent text before its fleet prompt", async () => {
@@ -11368,7 +11537,7 @@ describe("project scope guidance arm (#1226, #1227)", () => {
     expect(arms).toHaveLength(1);
     const text = scopeText(arms[0]!);
     expect(text).toContain("Another session dispatched this one");
-    expect(text).not.toContain("omp-ui_fleet_dispatch");
+    expect(text).not.toContain("omp-ui_session_dispatch");
     const prompt = commands.findIndex((c) => c.id === Core.fleetPromptCommandId("d-1226"));
     expect(prompt).toBeGreaterThan(-1);
     expect(commands.indexOf(arms[0]!)).toBeLessThan(prompt);
@@ -11383,7 +11552,7 @@ describe("project scope guidance arm (#1226, #1227)", () => {
     expect(arms).toHaveLength(1);
     const text = scopeText(arms[0]!);
     expect(text).toContain("This session cannot dispatch work to other sessions.");
-    expect(text).not.toContain("omp-ui_fleet_dispatch");
+    expect(text).not.toContain("omp-ui_session_dispatch");
   });
 
   it("names the worktree checkout", async () => {
@@ -11411,10 +11580,10 @@ describe("project scope guidance arm (#1226, #1227)", () => {
     } as unknown as typeof Core.RpcClient);
     await resume(manager);
     const commands = lastCommands();
-    expect(fleetTools(commands)).toBe(atReady);
+    expect(sessionTools(commands)).toBe(atReady);
     const arms = scopeArms(commands);
     expect(arms).toHaveLength(1);
-    expect(scopeText(arms[0]!).includes("omp-ui_fleet_dispatch")).toBe(atReady);
+    expect(scopeText(arms[0]!).includes("omp-ui_session_dispatch")).toBe(atReady);
   });
 });
 

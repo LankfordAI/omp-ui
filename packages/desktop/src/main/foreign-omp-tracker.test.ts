@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CH, type FleetToolAccess, type RpcFrame } from "@omp-ui/core";
+import { CH, type RpcFrame, type SessionToolAccess } from "@omp-ui/core";
 import { ForeignOmpTracker, launchesBareOmpSession } from "./foreign-omp-tracker";
 import { createRpcLiveEntry } from "./live-entry";
 import { ownedSessionRecord } from "./test/fixtures";
@@ -8,8 +8,8 @@ function bash(command: string): RpcFrame {
   return { type: "tool_execution_start", toolCallId: "t1", toolName: "bash", args: { command } } as RpcFrame;
 }
 
-/** The live entry the manager hands the observer: one rpc-ui spawn with this fleet access. */
-function entry(access: FleetToolAccess) {
+/** The live entry the manager hands the observer: one rpc-ui spawn with this session-tool access. */
+function entry(access: SessionToolAccess) {
   return createRpcLiveEntry(ownedSessionRecord(), access);
 }
 
@@ -30,7 +30,7 @@ describe("ForeignOmpTracker (#1022)", () => {
     expect(notices).toHaveLength(1);
     expect(notices[0]).toMatchObject({ type: "omp_ui_notice", level: "warn", reason: "foreign-omp-launch" });
     expect(String(notices[0]!.message)).toContain("invisible to omp-ui");
-    expect(String(notices[0]!.message)).toContain("Let agents dispatch fleet work");
+    expect(String(notices[0]!.message)).toContain("Let agents dispatch sessions");
   });
 
   it("warns once per live process, and again after the process dies", () => {
@@ -65,8 +65,8 @@ describe("ForeignOmpTracker (#1022)", () => {
   });
 });
 
-describe("ForeignOmpTracker guidance follows fleet access (#1076)", () => {
-  const messageFor = (access: FleetToolAccess): string => {
+describe("ForeignOmpTracker guidance follows session access (#1076, #1629)", () => {
+  const messageFor = (access: SessionToolAccess): string => {
     const { tracker, notices } = makeTracker();
     tracker.onFrame("tab", bash("omp 'go'"), entry(access));
     expect(notices).toHaveLength(1);
@@ -75,32 +75,38 @@ describe("ForeignOmpTracker guidance follows fleet access (#1076)", () => {
 
   it("a session that already has the tools is sent to the tools, never the setting", () => {
     const message = messageFor("granted");
-    expect(message).toContain("already has the fleet tools");
-    expect(message).toContain("omp-ui_fleet_dispatch");
-    expect(message).not.toContain("Let agents dispatch fleet work");
+    expect(message).toContain("already has the session dispatch tools");
+    expect(message).toContain("omp-ui_project_list");
+    expect(message).toContain("omp-ui_session_dispatch");
+    expect(message).not.toContain("Let agents dispatch sessions");
     expect(message).not.toContain("Settings");
   });
 
   it("an ordinary session with the setting off is sent to the setting", () => {
     const message = messageFor("setting-off");
-    expect(message).toContain("Settings → Remote instances → “Let agents dispatch fleet work”");
+    expect(message).toContain("Settings → Remote instances → “Let agents dispatch sessions”");
+    expect(message).toContain("omp-ui_project_list");
+    expect(message).toContain("omp-ui_session_dispatch");
   });
 
   it("an agent-dispatched session gets the honest no-recursion advice, not the setting", () => {
     const message = messageFor("agent-recursion");
     expect(message).toContain("dispatched by another agent");
+    expect(message).toContain("omp-ui_project_list");
+    expect(message).toContain("omp-ui_session_dispatch");
     expect(message).toContain("ADR-0061");
-    expect(message).not.toContain("Let agents dispatch fleet work");
+    expect(message).not.toContain("Let agents dispatch sessions");
   });
 
   it("a webhook-, MCP-, or routine-started session gets the honest outside-sender advice, not the setting", () => {
     const message = messageFor("external-sender");
     expect(message).toContain("webhook, an MCP client, or a routine");
+    expect(message).toContain("omp-ui_project_list");
+    expect(message).toContain("omp-ui_session_dispatch");
     expect(message).toContain("ADR-0075");
     expect(message).toContain("ADR-0100");
-    expect(message).not.toContain("Let agents dispatch fleet work");
+    expect(message).not.toContain("Let agents dispatch sessions");
   });
-
   it("the orphan symptom rides every branch", () => {
     for (const access of ["granted", "setting-off", "agent-recursion", "external-sender"] as const) {
       expect(messageFor(access)).toContain("invisible to omp-ui");

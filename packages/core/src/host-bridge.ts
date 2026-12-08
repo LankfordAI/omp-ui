@@ -28,6 +28,7 @@ import {
   FLEET_STATUS_WAIT_MAX_MS,
   FLEET_TOOLS,
 } from "./fleet";
+import { PROJECT_TOOLS, SESSION_TOOLS } from "./session-dispatch";
 import {
   ARTIFACT_CAPTURE_TOOL_NAME,
   HTML_ARTIFACT_DEFAULT_HEIGHT,
@@ -117,6 +118,7 @@ export function hostUriSchemeDefinition(): RpcHostUriSchemeDefinition {
 export type SwarmHostToolRole = "none" | "coordinator" | "member";
 export interface HostToolOptions {
   vault: boolean;
+  sessions?: boolean;
   fleet: boolean;
   device: boolean;
   theme: boolean;
@@ -142,9 +144,9 @@ export const ROUTINE_TOOL_CATALOG_TOOL_NAME = "omp-ui_routines_tool_catalog";
 /** Run one hook command on demand behind `routines:testScript`; nothing persisted. (#1311) */
 export const ROUTINE_TEST_SCRIPT_TOOL_NAME = "omp-ui_routines_test_script";
 
-/** Notify, render_html, and render_ui are always present; registered vaults enable the ten vault tools; the caller's fleet gate (every chat, or the fleet setting) enables the fleet tools; a session-bound device pane enables omp-ui_device; the theme agent-access setting enables omp-ui_theme_save, omp-ui_theme_set and omp-ui_theme_list after it; the issue agent-access setting enables omp-ui_issue_draft and omp-ui_issue_file after that; managed artifacts enable omp-ui_artifact_capture; the Routines gate enables the routines tools; the session-secrets gate enables omp-ui_secret_exec and omp-ui_secret_http. */
+/** Notify, render_html, and render_ui are always present; registered vaults enable the ten vault tools; the session gate enables the six session tools and two project tools; the fleet host gate enables the six remote fleet tools; a session-bound device pane enables omp-ui_device; the theme agent-access setting enables omp-ui_theme_save, omp-ui_theme_set and omp-ui_theme_list after it; the issue agent-access setting enables omp-ui_issue_draft and omp-ui_issue_file after that; managed artifacts enable omp-ui_artifact_capture; the Routines gate enables the routines tools; the session-secrets gate enables omp-ui_secret_exec and omp-ui_secret_http. */
 export function hostToolsDefinition(
-  opts: HostToolOptions = { vault: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false, secrets: false },
+  opts: HostToolOptions = { vault: false, sessions: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false, secrets: false },
 ): RpcHostToolDefinition[] {
   const tools: RpcHostToolDefinition[] = [
     {
@@ -167,6 +169,7 @@ export function hostToolsDefinition(
     renderUiTool(opts.artifacts),
   ];
   if (opts.vault) tools.push(...vaultTools());
+  if (opts.sessions) tools.push(...sessionTools(), ...projectTools());
   if (opts.fleet) tools.push(...fleetTools());
   if (opts.device) tools.push(deviceTool());
   if (opts.theme) tools.push(themeTool(), themeSetTool(), themeListTool());
@@ -258,7 +261,7 @@ function routineCreateTool(): RpcHostToolDefinition {
     description:
       "Create a scheduled Routine in the user's Routines library. Call it ONLY when the user explicitly asked for a recurring scheduled agent run; never for one-off timing of your own work. " +
       "The routine is always saved DISABLED and cannot be enabled or run by you; use omp-ui_routines_update to edit it later, including an explicit enabled:true to arm it only when the user asked for that. The user must otherwise open it and turn on the enable switch before it ever fires. " +
-      "projectCwd must be a registered project path (omp-ui_fleet_machines lists them). allow lists exact omp tool keys the routine may use unprompted; deny hard-denies keys at fire time (omp-ui_routines_tool_catalog lists the exact keys for a project); anything else prompts the user at fire time. " +
+      "projectCwd must be a registered project path (omp-ui_project_list lists them). allow lists exact omp tool keys the routine may use unprompted; deny hard-denies keys at fire time (omp-ui_routines_tool_catalog lists the exact keys for a project); anything else prompts the user at fire time. " +
       `name ≤ 80 characters, instructions ≤ ${ROUTINE_INSTRUCTIONS_MAX}, timeZone an IANA zone, schedule a cron expression. ` +
       `scripts are optional shell hooks run before/after each fire (≤ ${ROUTINE_SCRIPT_MAX} characters per phase); they land only in the disabled draft and are shown to the user for review before they can ever run. ` +
       "Paste the returned Markdown review link verbatim into your reply so the user can open the routine for review.",
@@ -837,27 +840,18 @@ function vaultTools(): RpcHostToolDefinition[] {
 }
 
 /**
- * The fleet tools (issue #899, ADR-0061). Registered on every chat (#945), and
- * on other sessions only while the user turned on "Let agents dispatch fleet
- * work" and the session was not itself agent-dispatched. A remote-owned
- * session answers from its own host's fleet; omp's host-tool approval tier
- * governs each call.
+ * The session scheduling tools (issues #899, #959, #978, #1164, #1165, #1629).
+ * Registered on every chat (#945), and on other sessions while the user turned on
+ * agent dispatch and the session was not itself agent-dispatched.
  */
-function fleetTools(): RpcHostToolDefinition[] {
-  const [machines, dispatch, status, exec, project, execPoll, update, send, stop, finish, settle, grantRaise] = FLEET_TOOLS;
+function sessionTools(): RpcHostToolDefinition[] {
+  const [dispatch, status, send, stop, finish, settle] = SESSION_TOOLS;
   return [
-    {
-      name: machines,
-      loadMode: "essential",
-      description:
-        "List the omp-ui fleet: this computer plus every joined omp-ui instance, with status, CPU and free memory, live sessions and running turns, placement preference, and your access rung on each member. Each member also gets an ssh line (the user@address to reach it with your own ssh, where the address is the host this app joined it at and omp-ui holds no SSH keys; whether its port 22 answered; its platform; the project roots it accepts checkouts under), a system line: its OS and the package managers found on it, with a manager not on the member's PATH listed with its absolute path, and a favorites line (the models an agent dispatch falls back to, in order, when the dispatching session's model cannot run there). Then each ready machine's projects and repository keys. Use the names and keys with omp-ui_fleet_dispatch.",
-      parameters: { type: "object", properties: {}, additionalProperties: false },
-    },
     {
       name: dispatch,
       loadMode: "essential",
       description:
-        "Start new omp sessions on fleet machines, this computer included, each running the given prompt unattended on the named machine, in a fresh worktree by default for git projects (or directly in the project directory for a single-copy non-git project when workspace is omitted). Sessions start in Build mode; set planMode true to start them in read-only Plan mode, where a prompt that asks for a plan ends at a plan review the user answers (omp-ui_fleet_status then reports awaiting answer). A read-only planning session does not need its own worktree: workspace checkout is enough. Without machines, one session starts on this computer when this computer has the project with a ready model provider; leave machines out unless the user names a machine. Otherwise, and whenever count asks for more than one copy, omp-ui places the work automatically on the least-loaded machines with the same repository. Each session starts on model and thinkingLevel when given; without model it defaults to this session's active model when the target machine can run it, otherwise that machine's first runnable favorite (omp-ui_fleet_machines lists each machine's favorites), else its project default. The owning machine refuses an explicit model or level it cannot run. Returns a batch id and one line per session, naming the model and thinking level it started on. Dispatching is not idempotent: poll progress with omp-ui_fleet_status instead of dispatching again. When a session you dispatched finishes its first run, omp-ui posts a Fleet result into this session and starts a turn, so you can end your turn instead of polling; a session that needs the user's answer posts a Fleet notice.",
+        "Start new omp sessions on this computer or joined fleet machines, each running the given prompt unattended on the target machine, in a fresh worktree by default for git projects (or directly in the project directory for a single-copy non-git project when workspace is omitted). Sessions start in Build mode; set planMode true to start them in read-only Plan mode, where a prompt that asks for a plan ends at a plan review the user answers (omp-ui_session_status then reports awaiting answer). A read-only planning session does not need its own worktree: workspace checkout is enough. Without machines, one session starts on this computer when this computer has the project with a ready model provider; leave machines out unless the user names a machine. Otherwise, and whenever count asks for more than one copy, omp-ui places the work automatically on the least-loaded machines with the same repository. Each session starts on model and thinkingLevel when given; without model it defaults to this session's active model when the target machine can run it, otherwise that machine's first runnable favorite, else its project default. The owning machine refuses an explicit model or level it cannot run. Returns a batch id and one line per session, naming the model and thinking level it started on. Dispatching is not idempotent: poll progress with omp-ui_session_status instead of dispatching again. When a session you dispatched finishes its first run, omp-ui posts a Fleet result into this session and starts a turn, so you can end your turn instead of polling; a session that needs the user's answer posts a Fleet notice.",
       parameters: {
         type: "object",
         properties: {
@@ -865,12 +859,12 @@ function fleetTools(): RpcHostToolDefinition[] {
           title: { type: "string", description: "Session title; defaults to the prompt's first line." },
           project: {
             type: "string",
-            description: "An absolute path of a project registered on this computer, or a repository key (host/owner/repo) from omp-ui_fleet_machines.",
+            description: "An absolute path of a project registered on this computer, or a repository key (host/owner/repo) from omp-ui_project_list.",
           },
           machines: {
             type: "array",
             items: { type: "string" },
-            description: 'Machine nicknames, or "this computer". Omit to start on this computer when it has the project, else automatic placement.',
+            description: 'Machine nicknames from omp-ui_project_list (or omp-ui_fleet_machines when available), or "this computer". Omit to start on this computer when it has the project, else automatic placement.',
           },
           count: {
             type: "integer",
@@ -906,7 +900,7 @@ function fleetTools(): RpcHostToolDefinition[] {
       name: status,
       loadMode: "essential",
       description:
-        "Report on fleet sessions from one dispatch: machine, title, state (working, awaiting answer, idle, dormant), and the session summary once it is not working. Give exactly one of batchId or dispatchId from omp-ui_fleet_dispatch. Poll this instead of re-dispatching; with waitMs it waits for a working session to finish or change state before answering.",
+        "Report on dispatched sessions from one dispatch: machine, title, state (working, awaiting answer, idle, dormant), and the session summary once it is not working. Give exactly one of batchId or dispatchId from omp-ui_session_dispatch. Poll this instead of re-dispatching; with waitMs it waits for a working session to finish or change state before answering.",
       parameters: {
         type: "object",
         properties: {
@@ -921,6 +915,120 @@ function fleetTools(): RpcHostToolDefinition[] {
         },
         additionalProperties: false,
       },
+    },
+    {
+      name: send,
+      loadMode: "essential",
+      description:
+        "Send a message into a session you started with omp-ui_session_dispatch: mode queue (default) delivers it after the session's current turn, or starts a turn when it is idle; mode steer delivers it into the running turn. Only the session that dispatched the work can send to it. A session waiting for the user's answer, held on an unreachable model, or in terminal mode refuses; a session that is not running resumes and receives the message first.",
+      parameters: {
+        type: "object",
+        properties: {
+          dispatchId: { type: "string", description: "The dispatchId omp-ui_session_dispatch reported." },
+          message: { type: "string", description: `The message, at most ${FLEET_SEND_MAX} characters.` },
+          mode: { type: "string", enum: ["queue", "steer"] },
+        },
+        required: ["dispatchId", "message"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: stop,
+      loadMode: "essential",
+      description:
+        "Stop the running turn of a session you started with omp-ui_session_dispatch. Sends an abort into the child's running turn; answers idle when nothing is running and pending when the child did not confirm within its ack window. Refused while the child is waiting for the user's answer — only the user can answer it. Never touches the child's worktree, branch, or record; follow with omp-ui_session_settle to close the session.",
+      parameters: {
+        type: "object",
+        properties: {
+          dispatchId: { type: "string", description: "The dispatchId omp-ui_session_dispatch reported." },
+        },
+        required: ["dispatchId"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: finish,
+      loadMode: "essential",
+      description:
+        "Clean up a worktree session you started with omp-ui_session_dispatch once its work is already landed (for example after it rebased, fast-forwarded the base, and pushed): removes its worktree, deletes its worktree branch and any fully merged branch it created there, and settles the session. By default the work must be in the branch the worktree was based on; when it landed somewhere else, declare that branch in landedOn — it is verified, never trusted. Only the session that dispatched the work can finish it. It never merges, pushes, or discards work: it refuses while the session is working, waiting for the user's answer, has uncommitted changes, or holds work its destination lacks — landed means merged in, or every ahead commit present as an equivalent patch (a rebased/cherry-picked landing counts; a multi-commit squash does not).",
+      parameters: {
+        type: "object",
+        properties: {
+          dispatchId: { type: "string", description: "The dispatchId omp-ui_session_dispatch reported." },
+          landedOn: {
+            type: "string",
+            description:
+              "Optional local branch the work already landed on when it is not the base branch (for example a release branch you merged into and pushed). Omit for the usual landing on the base.",
+          },
+        },
+        required: ["dispatchId"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: settle,
+      loadMode: "essential",
+      description:
+        "Settle a session you started with omp-ui_session_dispatch: its process stops and its row moves to Settled. Refused while the child is still working (stop it first), waiting for the user's answer, or mid-operation. This is the close path for a checkout-workspace child, which omp-ui_session_finish cannot finish; for worktree children prefer omp-ui_session_finish, which also removes the worktree and merged branches.",
+      parameters: {
+        type: "object",
+        properties: {
+          dispatchId: { type: "string", description: "The dispatchId omp-ui_session_dispatch reported." },
+        },
+        required: ["dispatchId"],
+        additionalProperties: false,
+      },
+    },
+  ];
+}
+
+/**
+ * The local project tools (issues #1226, #1629, ADR-0099). Registered alongside
+ * sessionTools whenever session dispatch is granted.
+ */
+function projectTools(): RpcHostToolDefinition[] {
+  const [list, add] = PROJECT_TOOLS;
+  return [
+    {
+      name: list,
+      loadMode: "essential",
+      description:
+        "List projects registered on this computer (with path, repository key or git-repo status, and provider readiness) plus repository keys available on ready joined fleet machines when remotes are configured. Use the paths and repository keys with omp-ui_session_dispatch or omp-ui_routines_create.",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+    },
+    {
+      name: add,
+      loadMode: "essential",
+      description:
+        "Register or clone a project on this computer through a user approval card (ADR-0099): verb register adds an existing folder (git repo or plain directory) by absolute path, and verb clone fetches an https or SSH URL. omp-ui asks the user to approve each request, and for a clone where to save it, so the call waits for that answer. A refusal means do not add the project another way.",
+      parameters: {
+        type: "object",
+        properties: {
+          verb: { type: "string", enum: ["clone", "register"] },
+          repositoryUrl: { type: "string", description: "clone only: https or SSH repository URL." },
+          path: { type: "string", description: "register only: absolute directory path on this computer." },
+        },
+        required: ["verb"],
+        additionalProperties: false,
+      },
+    },
+  ];
+}
+
+/**
+ * The remote fleet host management tools (issues #901, #905, #1400, #1629).
+ * Registered only when session tools are granted, at least one remote instance
+ * is configured, and either the session is a chat or fleetAgentHostTools is on.
+ */
+function fleetTools(): RpcHostToolDefinition[] {
+  const [machines, exec, execPoll, project, update, grantRaise] = FLEET_TOOLS;
+  return [
+    {
+      name: machines,
+      loadMode: "essential",
+      description:
+        "List the omp-ui fleet: this computer plus every joined omp-ui instance, with status, CPU and free memory, live sessions and running turns, placement preference, and your access rung on each member. Each member also gets an ssh line (the user@address to reach it with your own ssh, where the address is the host this app joined it at and omp-ui holds no SSH keys; whether its port 22 answered; its platform; the project roots it accepts checkouts under), a system line: its OS and the package managers found on it, with a manager not on the member's PATH listed with its absolute path, and a favorites line (the models an agent dispatch falls back to, in order, when the dispatching session's model cannot run there). Then each ready machine's projects and repository keys. Use the names and keys with omp-ui_session_dispatch or omp-ui_fleet_* tools.",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
     },
     {
       name: exec,
@@ -952,23 +1060,6 @@ function fleetTools(): RpcHostToolDefinition[] {
       },
     },
     {
-      name: project,
-      loadMode: "essential",
-      description:
-        'On this computer (machine "this computer"), register adds an existing folder (git repo or plain directory) by absolute path and clone fetches an https or SSH URL; omp-ui asks the user to approve each request, and for a clone where to save it, so the call waits for that answer. A refusal means do not add the project another way. On a fleet member: Manage projects on a fleet member within its declared roots (issue #901): verb clone clones an https repository URL into a root, verb register adds an existing folder (git repo or plain directory) under one. Needs the manage rung on that member; refusals come back as text with the reason. To provision a member with a repository https clone cannot reach (private, SSH-only remote) or that needs setup: ssh -o BatchMode=yes to the user@address omp-ui_fleet_machines lists, git clone into one of its project roots, run the repository\'s own setup inside the clone (npm install, python -m venv, ...; a Windows member\'s ssh shell is cmd or PowerShell), then call register with that folder\'s absolute path exactly as the root is listed.',
-      parameters: {
-        type: "object",
-        properties: {
-          machine: { type: "string" },
-          verb: { type: "string", enum: ["clone", "register"] },
-          repositoryUrl: { type: "string", description: "clone only: https URL, no credentials." },
-          path: { type: "string", description: "register only: absolute folder path (under a declared root on a fleet member)." },
-        },
-        required: ["machine", "verb"],
-        additionalProperties: false,
-      },
-    },
-    {
       name: execPoll,
       loadMode: "essential",
       description:
@@ -991,6 +1082,23 @@ function fleetTools(): RpcHostToolDefinition[] {
       },
     },
     {
+      name: project,
+      loadMode: "essential",
+      description:
+        'Manage projects on a remote fleet member within its declared roots (issue #901): verb clone clones an https repository URL into a root, verb register adds an existing folder (git repo or plain directory) under one. Needs the manage rung on that member; refuses "this computer" (use omp-ui_project_add for this computer). Refusals come back as text with the reason. To provision a member with a repository https clone cannot reach (private, SSH-only remote) or that needs setup: ssh -o BatchMode=yes to the user@address omp-ui_fleet_machines lists, git clone into one of its project roots, run the repository\'s own setup inside the clone (npm install, python -m venv, ...; a Windows member\'s ssh shell is cmd or PowerShell), then call register with that folder\'s absolute path exactly as the root is listed.',
+      parameters: {
+        type: "object",
+        properties: {
+          machine: { type: "string", description: 'Remote machine nickname from omp-ui_fleet_machines; "this computer" is refused.' },
+          verb: { type: "string", enum: ["clone", "register"] },
+          repositoryUrl: { type: "string", description: "clone only: https URL, no credentials." },
+          path: { type: "string", description: "register only: absolute folder path under a declared root on that fleet member." },
+        },
+        required: ["machine", "verb"],
+        additionalProperties: false,
+      },
+    },
+    {
       name: update,
       loadMode: "essential",
       description:
@@ -1007,69 +1115,6 @@ function fleetTools(): RpcHostToolDefinition[] {
           },
         },
         required: ["machine", "target", "action"],
-        additionalProperties: false,
-      },
-    },
-    {
-      name: send,
-      loadMode: "essential",
-      description:
-        "Send a message into a session you started with omp-ui_fleet_dispatch: mode queue (default) delivers it after the session's current turn, or starts a turn when it is idle; mode steer delivers it into the running turn. Only the session that dispatched the work can send to it. A session waiting for the user's answer, held on an unreachable model, or in terminal mode refuses; a session that is not running resumes and receives the message first.",
-      parameters: {
-        type: "object",
-        properties: {
-          dispatchId: { type: "string", description: "The dispatchId omp-ui_fleet_dispatch reported." },
-          message: { type: "string", description: `The message, at most ${FLEET_SEND_MAX} characters.` },
-          mode: { type: "string", enum: ["queue", "steer"] },
-        },
-        required: ["dispatchId", "message"],
-        additionalProperties: false,
-      },
-    },
-    {
-      name: stop,
-      loadMode: "essential",
-      description:
-        "Stop the running turn of a session you started with omp-ui_fleet_dispatch. Sends an abort into the child's running turn; answers idle when nothing is running and pending when the child did not confirm within its ack window. Refused while the child is waiting for the user's answer — only the user can answer it. Never touches the child's worktree, branch, or record; follow with omp-ui_fleet_settle to close the session.",
-      parameters: {
-        type: "object",
-        properties: {
-          dispatchId: { type: "string", description: "The dispatchId omp-ui_fleet_dispatch reported." },
-        },
-        required: ["dispatchId"],
-        additionalProperties: false,
-      },
-    },
-    {
-      name: finish,
-      loadMode: "essential",
-      description:
-        "Clean up a worktree session you started with omp-ui_fleet_dispatch once its work is already landed (for example after it rebased, fast-forwarded the base, and pushed): removes its worktree, deletes its worktree branch and any fully merged branch it created there, and settles the session. By default the work must be in the branch the worktree was based on; when it landed somewhere else, declare that branch in landedOn — it is verified, never trusted. Only the session that dispatched the work can finish it. It never merges, pushes, or discards work: it refuses while the session is working, waiting for the user's answer, has uncommitted changes, or holds work its destination lacks — landed means merged in, or every ahead commit present as an equivalent patch (a rebased/cherry-picked landing counts; a multi-commit squash does not).",
-      parameters: {
-        type: "object",
-        properties: {
-          dispatchId: { type: "string", description: "The dispatchId omp-ui_fleet_dispatch reported." },
-          landedOn: {
-            type: "string",
-            description:
-              "Optional local branch the work already landed on when it is not the base branch (for example a release branch you merged into and pushed). Omit for the usual landing on the base.",
-          },
-        },
-        required: ["dispatchId"],
-        additionalProperties: false,
-      },
-    },
-    {
-      name: settle,
-      loadMode: "essential",
-      description:
-        "Settle a session you started with omp-ui_fleet_dispatch: its process stops and its row moves to Settled. Refused while the child is still working (stop it first), waiting for the user's answer, or mid-operation. This is the close path for a checkout-workspace child, which omp-ui_fleet_finish cannot finish; for worktree children prefer omp-ui_fleet_finish, which also removes the worktree and merged branches.",
-      parameters: {
-        type: "object",
-        properties: {
-          dispatchId: { type: "string", description: "The dispatchId omp-ui_fleet_dispatch reported." },
-        },
-        required: ["dispatchId"],
         additionalProperties: false,
       },
     },
@@ -1428,7 +1473,7 @@ export function setHostUriSchemesCommand(id = "omp-ui-host-uri-1"): object {
 }
 
 export function setHostToolsCommand(
-  opts: HostToolOptions = { vault: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false, secrets: false },
+  opts: HostToolOptions = { vault: false, sessions: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false, secrets: false },
   id = "omp-ui-host-tools-1",
 ): object {
   return { id, type: "set_host_tools", tools: hostToolsDefinition(opts) };

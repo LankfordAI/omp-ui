@@ -27,7 +27,7 @@ import { WorktreeBranchFields } from "./WorktreeBranchFields";
  * launches through launchSession — optionally in a fresh worktree, with an
  * optional title and first prompt riding the spawn render-side as a seed —
  * while "fleet" ports FleetDispatchDialog's fields verbatim and builds a
- * FleetDispatchRequest for main's FleetDispatcher (ADR-0061 provenance stays
+ * FleetDispatchRequest for main's SessionScheduler (ADR-0061 provenance stays
  * on dispatches; the local seed is not staged through it). An empty prompt is
  * legal locally (an idle session) and illegal on the fleet. Start in
  * background (`mod+alt+enter` unless rebound, issues #982/#998) launches "here" without leaving
