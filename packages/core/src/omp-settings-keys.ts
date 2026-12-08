@@ -427,6 +427,23 @@ export const TASK_EFFORT_CEILINGS_SETTING_GROUP: OmpSettingGroup = {
   keys: [TASK_MAX_EFFORT_BY_MODEL_KEY],
 };
 
+/**
+ * The omp 19.4.8 continue shortcuts (issue #1616, upstream #22034): which of
+ * the `.` and `c` submitted texts resume the agent instead of sending a
+ * message (`[".", "c"]` by default; `[]` sends both as normal messages).
+ * Allowlisted but NOT in OMP_SETTING_GROUPS: a string array renders as a
+ * read-only JSON span there (rows.tsx), so ContinueShortcutsSection owns the
+ * editable rows as two checkboxes with whole-array replace writes (the same
+ * discipline as the 19.4.3 rosters). Upstream restricts the members to `.` and
+ * `c` (config validation rejects anything else); an older binary publishes no
+ * key, so the per-key skip rule hides the section.
+ */
+export const INPUT_CONTINUE_SHORTCUTS_KEY = "input.continueShortcuts";
+export const INPUT_CONTINUE_SHORTCUTS_SETTING_GROUP: OmpSettingGroup = {
+  title: "Continue shortcuts",
+  keys: [INPUT_CONTINUE_SHORTCUTS_KEY],
+};
+
 export const TOOL_INTERCEPTOR_ENABLED_KEY = "toolInterceptor.enabled";
 export const TOOL_INTERCEPTOR_RULES_KEY = "toolInterceptor.rules";
 export const TOOL_INTERCEPTOR_SETTING_GROUP: OmpSettingGroup = {
@@ -850,6 +867,10 @@ export const OMP_SETTING_KEYS: readonly string[] = [
   ...MCP_SERVER_ROSTER_SETTING_GROUP.keys,
   ...EVAL_ENV_PASSTHROUGH_SETTING_GROUP.keys,
   ...TASK_EFFORT_CEILINGS_SETTING_GROUP.keys,
+  // omp 19.4.8 (issue #1616): the continue-shortcut roster — a dedicated
+  // section, so it rides the write boundary here rather than through
+  // OMP_SETTING_GROUPS.
+  ...INPUT_CONTINUE_SHORTCUTS_SETTING_GROUP.keys,
 ];
 /** modelRoles is a record edited per-role, so it is handled apart from the scalar list. */
 export const OMP_MODEL_ROLES_KEY = "modelRoles";
