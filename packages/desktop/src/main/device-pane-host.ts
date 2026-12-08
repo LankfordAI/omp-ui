@@ -268,17 +268,97 @@ function newEntry(tabId: string): DeviceEntry {
     lastEncodeMs: null, maxEncodeMs: null,
   };
 }
-function defaultRun(file: string, args: string[], opts: { env: NodeJS.ProcessEnv; cwd?: string; timeoutMs: number; maxOutputBytes?: number }): Promise<DeviceRunResult> {
+export interface ExecInvocation {
+  file: string;
+  args: string[];
+  windowsVerbatimArguments: boolean;
+}
+
+const WIN32_BATCH_RE = /\.(?:bat|cmd)$/i;
+// Reject NUL, newlines (break cmd.exe /c command lines), double quotes (break token quoting),
+// and percent signs (expanded as %VAR% inside cmd.exe double quotes).
+const WIN32_BATCH_UNSAFE_RE = /[\0\r\n"%]/;
+
+function envCaseInsensitive(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const lower = name.toLowerCase();
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === lower) {
+      const value = env[key]?.trim();
+      if (value) return value;
+    }
+  }
+  return undefined;
+}
+
+function quoteWin32BatchToken(value: string, label: string): string {
+  if (WIN32_BATCH_UNSAFE_RE.test(value)) {
+    throw new Error(`Disallowed character in Windows batch ${label}`);
+  }
+  // Double trailing backslashes so a trailing `\` does not escape the closing `"` under MSVCRT parsing.
+  return `"${value.replace(/(\\+)$/, "$1$1")}"`;
+}
+
+export function resolveExecInvocation(
+  file: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): ExecInvocation {
+  if (platform !== "win32" || !WIN32_BATCH_RE.test(file)) {
+    return { file, args: [...args], windowsVerbatimArguments: false };
+  }
+  const normalizedFile = path.win32.normalize(file);
+  const tokens = [
+    quoteWin32BatchToken(normalizedFile, "command"),
+    ...args.map((arg, index) => quoteWin32BatchToken(arg, `argument ${index}`)),
+  ];
+  return {
+    file: envCaseInsensitive(env, "COMSPEC") ?? envCaseInsensitive(process.env, "COMSPEC") ?? "cmd.exe",
+    args: ["/d", "/s", "/c", `"${tokens.join(" ")}"`],
+    windowsVerbatimArguments: true,
+  };
+}
+
+export function defaultRun(
+  file: string,
+  args: string[],
+  opts: { env: NodeJS.ProcessEnv; cwd?: string; timeoutMs: number; maxOutputBytes?: number },
+): Promise<DeviceRunResult> {
   const { promise, resolve } = Promise.withResolvers<DeviceRunResult>();
-  execFile(file, args, { env: opts.env, cwd: opts.cwd, timeout: opts.timeoutMs, maxBuffer: opts.maxOutputBytes ?? 16 * 1024 * 1024, encoding: "utf8" }, (error, stdout, stderr) => {
-    const code = error === null ? 0 : "code" in error && typeof error.code === "number" ? error.code : null;
-    resolve({ code, stdout: stdout ?? "", stderr: stderr || error?.message || "" });
-  });
+  let invocation: ExecInvocation;
+  try {
+    invocation = resolveExecInvocation(file, args, opts.env);
+  } catch (err) {
+    resolve({ code: null, stdout: "", stderr: `${file}: ${errorText(err)}` });
+    return promise;
+  }
+  try {
+    execFile(
+      invocation.file,
+      invocation.args,
+      {
+        env: opts.env,
+        cwd: opts.cwd,
+        timeout: opts.timeoutMs,
+        maxBuffer: opts.maxOutputBytes ?? 16 * 1024 * 1024,
+        encoding: "utf8",
+        windowsHide: true,
+        ...(invocation.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+      },
+      (error, stdout, stderr) => {
+        const code = error === null ? 0 : "code" in error && typeof error.code === "number" ? error.code : null;
+        const detail = stderr || (error ? `${file}: ${error.message}` : "");
+        resolve({ code, stdout: stdout ?? "", stderr: detail });
+      },
+    );
+  } catch (err) {
+    resolve({ code: null, stdout: "", stderr: `${file}: ${errorText(err)}` });
+  }
   return promise;
 }
 function defaultSpawnDetached(file: string, args: string[], env: NodeJS.ProcessEnv): number | null {
   try {
-    const child = spawn(file, args, { env, detached: true, stdio: "ignore" });
+    const child = spawn(file, args, { env, detached: true, stdio: "ignore", windowsHide: true });
     child.on("error", () => {});
     child.unref();
     return child.pid ?? null;
@@ -458,7 +538,10 @@ export class DevicePaneHost {
     const creation = androidCreationReadiness(sdk, process.arch, images);
     if (devicesOut !== null && devicesOut.code !== 0) {
       creation.available = false;
-      creation.reason = "avdmanager could not list native device profiles.";
+      const detail = devicesOut.stderr.trim().slice(0, 300);
+      creation.reason = detail
+        ? `avdmanager could not list native device profiles: ${detail}`
+        : "avdmanager could not list native device profiles.";
     }
     const profiles = createProfileOffers(parseSdkDevices(devicesOut?.stdout ?? ""), images, avds, creation.reason);
     const profileNames = new Map(profiles.map((profile) => [profile.id, profile.name]));
