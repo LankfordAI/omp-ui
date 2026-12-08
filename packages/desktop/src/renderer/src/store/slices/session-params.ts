@@ -171,6 +171,7 @@ export type SessionParamsSlice = Pick<
   | "parkLiveVoice"
   | "stopLiveVoice"
   | "setLiveTalking"
+  | "flushLiveTalkMute"
   | "clearLiveError"
   | "abandonStalledLiveConnect"
   | "switchLiveVoice"
@@ -1667,6 +1668,7 @@ export function createSessionParamsSlice(
       liveReviewFailedSourceKey: undefined,
       liveTalking: false,
     });
+    rt.livePeer?.setMicEnabled(false);
     m.syncLiveVoiceBadge(tabId);
     const reported = get().rpc[tabId]?.live;
     livePatch(tabId, {
@@ -1786,6 +1788,7 @@ export function createSessionParamsSlice(
       if (!stopped || !valid()) return;
     }
     if (!valid() || hasLiveCall(get().rpc[tabId]?.live)) return;
+    flushLiveTalkMute(tabId);
     clearLiveTimers(tabId);
     bumpLiveVoiceGeneration(tabId);
     entry.generation = liveVoiceGeneration(tabId);
@@ -1913,11 +1916,28 @@ export function createSessionParamsSlice(
       return;
     }
     if (rt.liveVoiceOwner !== true || rt.liveArmed !== true || rt.liveTalking === true ||
+      rt.liveStartInFlight !== undefined || rt.liveStopInFlight !== undefined ||
       !hasLiveCall(get().rpc[tabId]?.live) || !liveAdmitted(tabId)) return;
     const micStillOpen = cancelLiveTimer(tabId, "talkTail");
     m.patchRuntime(tabId, { liveTalking: true });
     m.syncLiveVoiceBadge(tabId);
     if (!micStillOpen) await sendLiveMute(tabId, rt, false);
+  };
+
+  const flushLiveTalkMute = (tabId: string): void => {
+    const rt = peekTabRuntime(tabId);
+    if (rt === undefined) return;
+    const tailWasPending = cancelLiveTimer(tabId, "talkTail");
+    const wasTalking = rt.liveTalking === true;
+    if (!tailWasPending && !wasTalking) return;
+    if (wasTalking) {
+      m.patchRuntime(tabId, { liveTalking: false });
+      m.syncLiveVoiceBadge(tabId);
+    }
+    rt.livePeer?.setMicEnabled(false);
+    if (hasLiveCall(get().rpc[tabId]?.live) && liveAdmitted(tabId)) {
+      void sendLiveMute(tabId, rt, true);
+    }
   };
 
   const clearLiveError = (tabId: string): void => {
@@ -3273,6 +3293,7 @@ export function createSessionParamsSlice(
     parkLiveVoice,
     stopLiveVoice,
     setLiveTalking,
+    flushLiveTalkMute,
     clearLiveError,
     abandonStalledLiveConnect,
     switchLiveVoice,

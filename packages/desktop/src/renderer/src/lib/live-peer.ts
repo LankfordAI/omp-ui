@@ -54,7 +54,10 @@ export interface PlayableSpeaker {
  * only if it was actually playing when the hold began. State-change driven:
  * repeated opens or closes are no-ops.
  */
-export function createSpeakerGate(speaker: PlayableSpeaker): { setMicOpen(open: boolean): void } {
+export function createSpeakerGate(speaker: PlayableSpeaker): {
+  setMicOpen(open: boolean): void;
+  startPlayback(): void;
+} {
   let micOpen = false;
   let resumeAfterHold = false;
   return {
@@ -68,6 +71,13 @@ export function createSpeakerGate(speaker: PlayableSpeaker): { setMicOpen(open: 
         resumeAfterHold = false;
         void speaker.play().catch(() => undefined);
       }
+    },
+    startPlayback(): void {
+      if (micOpen) {
+        resumeAfterHold = true;
+        return;
+      }
+      void speaker.play().catch(() => undefined);
     },
   };
 }
@@ -138,7 +148,7 @@ async function openBrowserLivePeer(events: LivePeerEvents): Promise<LivePeer> {
   pc.ontrack = (e) => {
     const stream = e.streams[0] ?? new MediaStream([e.track]);
     speaker.srcObject = stream;
-    void speaker.play().catch(() => undefined);
+    speakerGate.startPlayback();
     const node = ctx.createAnalyser();
     ctx.createMediaStreamSource(stream).connect(node);
     outputMeter = { node, buffer: new Float32Array(node.fftSize) };

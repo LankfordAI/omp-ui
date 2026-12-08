@@ -26,16 +26,16 @@ const seed = (live: LiveSnapshot | null = OPEN): void => {
   });
 };
 
-function Probe({ viewed }: { viewed: boolean }) {
-  useLiveTalkHotkey(TAB, viewed);
+function Probe({ viewed, frame = null }: { viewed: boolean; frame?: HTMLIFrameElement | null }) {
+  useLiveTalkHotkey(TAB, viewed, frame);
   return null;
 }
 
-const mount = (viewed = true): void => {
+const mount = (viewed = true, frame: HTMLIFrameElement | null = null): void => {
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  act(() => root!.render(<Probe viewed={viewed} />));
+  act(() => root!.render(<Probe viewed={viewed} frame={frame} />));
 };
 
 const press = (type: "keydown" | "keyup", init: KeyboardEventInit = {}, target: EventTarget = window): void => {
@@ -128,5 +128,84 @@ describe("useLiveTalkHotkey (ADR-0070)", () => {
     press("keydown");
     press("keyup");
     expect(setLiveTalking).not.toHaveBeenCalled();
+  });
+
+  it("handles R hold and release inside a same-origin plan iframe and rebinds on load", () => {
+    seed();
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    mount(true, frame);
+    const childWin = frame.contentWindow!;
+    press("keydown", {}, childWin);
+    expect(setLiveTalking).toHaveBeenLastCalledWith(TAB, true);
+    press("keyup", {}, childWin);
+    expect(setLiveTalking).toHaveBeenLastCalledWith(TAB, false);
+    expect(setLiveTalking).toHaveBeenCalledTimes(2);
+
+    act(() => { frame.dispatchEvent(new Event("load")); });
+    press("keydown", {}, childWin);
+    expect(setLiveTalking).toHaveBeenLastCalledWith(TAB, true);
+    press("keyup", {}, childWin);
+    expect(setLiveTalking).toHaveBeenLastCalledWith(TAB, false);
+    expect(setLiveTalking).toHaveBeenCalledTimes(4);
+  });
+
+  it("ignores R typed into a textarea inside the child iframe (cross-realm isTypingTarget)", () => {
+    seed();
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    mount(true, frame);
+    const childDoc = frame.contentDocument!;
+    const childWin = frame.contentWindow!;
+    const area = childDoc.createElement("textarea");
+    childDoc.body.append(area);
+    const ChildKeyboardEvent = (childWin as Window & typeof globalThis).KeyboardEvent;
+    act(() => {
+      area.dispatchEvent(new ChildKeyboardEvent("keydown", { key: "r", bubbles: true }));
+    });
+    expect(setLiveTalking).not.toHaveBeenCalled();
+  });
+
+  it("keeps hold across parent-to-iframe focus transfer and releases on real child blur", () => {
+    seed();
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    mount(true, frame);
+    const childWin = frame.contentWindow!;
+
+    press("keydown");
+    expect(setLiveTalking).toHaveBeenLastCalledWith(TAB, true);
+    const activeEl = vi.spyOn(document, "activeElement", "get").mockReturnValue(frame);
+    try {
+      act(() => { window.dispatchEvent(new Event("blur")); });
+      expect(setLiveTalking).toHaveBeenCalledTimes(1);
+    } finally {
+      activeEl.mockRestore();
+    }
+
+    const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    try {
+      act(() => { childWin.dispatchEvent(new Event("blur")); });
+      expect(setLiveTalking).toHaveBeenLastCalledWith(TAB, false);
+      expect(setLiveTalking).toHaveBeenCalledTimes(2);
+    } finally {
+      hasFocus.mockRestore();
+    }
+  });
+
+  it("resets a held key latch when live.connectionId changes on reconnect", () => {
+    seed({ ...OPEN, connectionId: "conn-1" });
+    mount();
+    press("keydown");
+    expect(setLiveTalking).toHaveBeenLastCalledWith(TAB, true);
+    act(() => {
+      useStore.setState({
+        rpc: { [TAB]: rpcTabState({ live: { ...OPEN, connectionId: "conn-2" } }) },
+      });
+    });
+    expect(setLiveTalking).toHaveBeenLastCalledWith(TAB, false);
+    press("keydown");
+    expect(setLiveTalking).toHaveBeenLastCalledWith(TAB, true);
+    expect(setLiveTalking).toHaveBeenCalledTimes(3);
   });
 });

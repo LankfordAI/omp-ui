@@ -338,7 +338,8 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
     viewingSubagent === null &&
     !columnTaken &&
     !(planReviewOpen && active);
-  useLiveTalkHotkey(tabId, active && !swarmStage);
+  const [planFrame, setPlanFrame] = useState<HTMLIFrameElement | null>(null);
+  useLiveTalkHotkey(tabId, active && !swarmStage, planReviewOpen ? planFrame : null);
   const surface = useStore((s) => s.compactSurface);
   const closeBrowserPane = useStore((s) => s.closeBrowserPane);
   const closeDevicePane = useStore((s) => s.closeDevicePane);
@@ -601,7 +602,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                     gate and extension dialogs must stay answerable. Remounts
                     on switch; a half-typed editor draft resets, while pending
                     requests themselves live in the store. */}
-                {active && <PlanReview tabId={tabId} dictationActive={dictationActive} />}
+                {active && <PlanReview tabId={tabId} dictationActive={dictationActive} onPlanFrameChange={setPlanFrame} />}
                 {/* The approval card rides along for the same reason (issue
                     #681): a session blocked behind the subagent view must
                     stay answerable. The inset mirrors the scroller's padding
@@ -632,7 +633,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                 {/* Keep a deferred gate mounted while its transcript is shown:
                     PlanReview returns null while deferred, but its staged
                     execution destination survives reopening the same gate. */}
-                {active && rpc?.planReview != null && <PlanReview tabId={tabId} fill dictationActive={dictationActive} />}
+                {active && rpc?.planReview != null && <PlanReview tabId={tabId} fill dictationActive={dictationActive} onPlanFrameChange={setPlanFrame} />}
                 {swarmStage ? (
                   <Suspense fallback={null}>
                     <SwarmStage

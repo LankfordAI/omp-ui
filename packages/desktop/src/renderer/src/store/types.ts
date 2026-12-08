@@ -1997,6 +1997,10 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
    *  (the peer's track and omp's `live_mute`); a release closes it after
    *  LIVE_TALK_RELEASE_TAIL_MS. Owner-only. */
   setLiveTalking(tabId: string, talking: boolean): Promise<void>;
+  /** Cancels any pending hold-to-talk release tail and closes the peer
+   *  microphone synchronously before a plan-gate or tab-leave transition
+   *  clears live timers. */
+  flushLiveTalkMute(tabId: string): void;
   /** Drops the live error strip; keeps a running session's snapshot. */
   clearLiveError(tabId: string): void;
   /** The connecting watchdog's verdict (#827): locally end a live snapshot
