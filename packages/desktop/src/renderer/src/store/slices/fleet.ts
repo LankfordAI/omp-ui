@@ -282,5 +282,22 @@ export function createFleetSlice(set: SetState, get: GetState): FleetSlice {
         return null;
       }
     },
+
+    async keepBatchWinner(winnerTabId, siblings) {
+      const skippedOffline = siblings.filter((s) => !s.online);
+      if (skippedOffline.length > 0) {
+        const machines = [...new Set(skippedOffline.map((s) => s.nickname ?? "This computer"))];
+        const count = skippedOffline.length;
+        const sessionWord = count === 1 ? "session" : "sessions";
+        get().reportNotice(
+          `Skipped ${count} unreachable ${sessionWord} on ${machines.join(", ")} (offline).`,
+        );
+      }
+      const reachableLiveIds = siblings.filter((s) => s.online && s.live).map((s) => s.tabId);
+      if (reachableLiveIds.length > 0) {
+        await get().settleSessions(reachableLiveIds);
+      }
+      await get().openSession(winnerTabId);
+    },
   };
 }

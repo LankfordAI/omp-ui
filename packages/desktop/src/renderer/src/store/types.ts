@@ -1212,6 +1212,14 @@ export interface FleetRetryEntry {
   pick: FleetTargetPick;
 }
 
+/** One sibling session considered when keeping a batch winner and settling the rest. */
+export interface FleetBatchSibling {
+  tabId: string;
+  nickname: string | null;
+  online: boolean;
+  live: boolean;
+}
+
 export interface FleetSlice {
   fleet: FleetView | null;
   /**
@@ -1262,6 +1270,8 @@ export interface FleetSlice {
   dismissFleetReturnInvite(inviteId: string): Promise<void>;
   /** Pulls a remote fleet session's branch into the matching local checkout; null on transport error. */
   pullFleetBranch(tabId: string, localBranchName?: string | null, opts?: FleetPullBranchOptions): Promise<FleetPullBranchResult | null>;
+  /** Keeps the chosen batch winner open and settles reachable live siblings, reporting skipped offline members once. */
+  keepBatchWinner(winnerTabId: string, siblings: readonly FleetBatchSibling[]): Promise<void>;
 }
 
 /**

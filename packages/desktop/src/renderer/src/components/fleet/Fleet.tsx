@@ -19,6 +19,10 @@ import {
   type FleetUpdateAllStep,
   type PlacementPreference,
 } from "@omp-ui/core/fleet";
+import { backendFor } from "../../backend";
+import { formatDuration } from "../../lib/duration";
+import { formatCost, shortModelLabel } from "../../lib/format";
+import { diffCounts, parseBranchDiff } from "../../lib/omp-diff";
 import { startVisibleInterval } from "../../lib/visible-interval";
 import { deriveSidebarSessionState, useStore, type SidebarSessionState } from "../../store";
 import { SESSION_FACE } from "../SessionRow";
@@ -85,6 +89,10 @@ interface FleetRow {
   summary: SessionSummary & { fleet: NonNullable<SessionSummary["fleet"]> };
   /** Null for this app. */
   nickname: string | null;
+  /** Null for this app; joined remote instance id otherwise. */
+  instanceId: string | null;
+  /** True for this app or a joined remote instance; false when disconnected/unreachable. */
+  instanceOnline: boolean;
   /** Repository key of the project group containing this session; null when unknown. */
   repositoryKey: string | null;
 }
@@ -576,7 +584,7 @@ function DispatchRow({ row, state }: { row: FleetRow; state: SidebarSessionState
   const [pulling, setPulling] = useState(false);
   const [pullFeedback, setPullFeedback] = useState<{ tone: "ok" | "warn" | "error"; text: string } | null>(null);
   const { summary } = row;
-  const canPull = hasMatchingLocalProject && (summary.worktree != null || summary.projectCwd !== "");
+  const canPull = hasMatchingLocalProject && row.instanceOnline && (summary.worktree != null || summary.projectCwd !== "");
   const face = SESSION_FACE[state];
   const requestedBy = summary.fleet.requestedBy;
   const handlePull = async (): Promise<void> => {
@@ -651,8 +659,315 @@ function DispatchRow({ row, state }: { row: FleetRow; state: SidebarSessionState
   );
 }
 
+type BatchDiffMetric =
+  | { status: "loading" }
+  | { status: "offline" }
+  | { status: "clean" }
+  | { status: "changes"; files: number; added: number; removed: number }
+  | { status: "error" };
+
+type BatchSummaryMetric =
+  | { status: "loading" }
+  | { status: "offline" }
+  | { status: "ready"; text: string }
+  | { status: "error" };
+
+interface BatchMemberMetrics {
+  diff: BatchDiffMetric;
+  summary: BatchSummaryMetric;
+}
+
+/** Strips renderSessionSummary's markdown heading prefix to show the latest assistant snippet cleanly. */
+function extractSummarySnippet(raw: string): string {
+  const marker = "## Where it landed";
+  const idx = raw.indexOf(marker);
+  const body = idx === -1 ? raw : raw.slice(idx + marker.length);
+  return body.trim();
+}
+
+/** Elapsed duration from dispatch time to last cached modification (or now while active). */
+function formatElapsed(dispatchedAt: string, cachedModified: string | null): string {
+  const startMs = Date.parse(dispatchedAt);
+  if (Number.isNaN(startMs)) return "—";
+  const modifiedMs = cachedModified !== null ? Date.parse(cachedModified) : Number.NaN;
+  const endMs = !Number.isNaN(modifiedMs) && modifiedMs >= startMs ? modifiedMs : Date.now();
+  const elapsedMs = Math.max(0, endMs - startMs);
+  if (elapsedMs < 60_000) return "<1m";
+  return formatDuration(elapsedMs);
+}
+
+/** Model + thinking level label for a batch comparison chip; null when no model is recorded. */
+function modelChipLabel(summary: SessionSummary): string | null {
+  if (!summary.model) return null;
+  const label = shortModelLabel(summary.model);
+  return summary.thinkingLevel ? `${label} · ${summary.thinkingLevel}` : label;
+}
+
+/** Spend cost label from SessionSummary.spend; em-dash when unknown. */
+function formatSpend(summary: SessionSummary): string {
+  const cost = summary.spend?.cost;
+  if (typeof cost !== "number" || !Number.isFinite(cost)) return "—";
+  return formatCost(cost);
+}
+
+function BatchCompareCard({
+  row,
+  state,
+  metrics,
+  allRows,
+  localRepoKeys,
+}: {
+  row: FleetRow;
+  state: SidebarSessionState;
+  metrics: BatchMemberMetrics;
+  allRows: readonly FleetRow[];
+  localRepoKeys: ReadonlySet<string>;
+}) {
+  const openSession = useStore((s) => s.openSession);
+  const pullFleetBranch = useStore((s) => s.pullFleetBranch);
+  const keepBatchWinner = useStore((s) => s.keepBatchWinner);
+  const [pulling, setPulling] = useState(false);
+  const [settling, setSettling] = useState(false);
+  const { summary } = row;
+  const face = SESSION_FACE[state];
+  const modelLabel = modelChipLabel(summary);
+  const canPull =
+    row.nickname !== null &&
+    row.instanceOnline &&
+    row.repositoryKey !== null &&
+    localRepoKeys.has(row.repositoryKey) &&
+    (summary.worktree != null || summary.projectCwd !== "");
+
+  const handlePull = async (): Promise<void> => {
+    if (pulling) return;
+    setPulling(true);
+    try {
+      await pullFleetBranch(summary.tabId);
+    } finally {
+      setPulling(false);
+    }
+  };
+
+  const handleKeepWinner = async (): Promise<void> => {
+    if (settling) return;
+    setSettling(true);
+    try {
+      const siblings = allRows
+        .filter((other) => other.summary.tabId !== summary.tabId)
+        .map((other) => ({
+          tabId: other.summary.tabId,
+          nickname: other.nickname,
+          online: other.instanceOnline,
+          live: other.summary.live === "live",
+        }));
+      await keepBatchWinner(summary.tabId, siblings);
+    } finally {
+      setSettling(false);
+    }
+  };
+
+  const diffText =
+    metrics.diff.status === "offline"
+      ? "offline"
+      : metrics.diff.status === "loading"
+        ? "Loading…"
+        : metrics.diff.status === "error"
+          ? "Diff unavailable"
+          : metrics.diff.status === "clean"
+            ? "No changes"
+            : `${metrics.diff.files} ${metrics.diff.files === 1 ? "file" : "files"} · +${metrics.diff.added} / -${metrics.diff.removed}`;
+
+  const summaryText =
+    metrics.summary.status === "offline"
+      ? "offline"
+      : metrics.summary.status === "loading"
+        ? "Loading summary…"
+        : metrics.summary.status === "error"
+          ? "Summary unavailable."
+          : metrics.summary.text || "Summary unavailable.";
+
+  return (
+    <div
+      data-batch-card={summary.tabId}
+      className="flex flex-col gap-1.5 rounded border border-line-soft bg-panel/40 p-2.5 text-xs"
+    >
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Dot tone={face.tone} pulse={face.pulse} title={face.title} />
+        <span className="font-medium text-ink">{row.nickname ?? "This computer"}</span>
+        <span className={face.textClass}>{face.label}</span>
+        {!row.instanceOnline && <Chip tone="rose">offline</Chip>}
+        {modelLabel !== null && <span data-batch-model><Chip>{modelLabel}</Chip></span>}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-2xs tabular-nums text-ink-mid">
+        <span data-batch-spend title={summary.spend ? `$${summary.spend.cost}` : undefined}>
+          {formatSpend(summary)}
+        </span>
+        <span data-batch-elapsed>{formatElapsed(summary.fleet.dispatchedAt, summary.cachedModified)}</span>
+        <span data-batch-diff>{diffText}</span>
+      </div>
+      <p
+        data-batch-summary
+        className="line-clamp-3 whitespace-pre-wrap break-words text-xs text-ink-mid"
+      >
+        {summaryText}
+      </p>
+      <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-1">
+        <Button variant="ghost" size="xs" onClick={() => void openSession(summary.tabId)}>
+          Open
+        </Button>
+        {canPull && (
+          <Button
+            variant="ghost"
+            size="xs"
+            disabled={pulling}
+            title="Pull this remote session's branch into the matching local checkout"
+            onClick={() => void handlePull()}
+          >
+            {pulling ? "Pulling…" : "Pull branch locally"}
+          </Button>
+        )}
+        <Button
+          variant="ghost"
+          size="xs"
+          tone="signal"
+          disabled={settling || !row.instanceOnline}
+          onClick={() => void handleKeepWinner()}
+        >
+          Keep winner &amp; settle others
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function BatchCompareGrid({
+  rows,
+  states,
+  localRepoKeys,
+}: {
+  rows: FleetRow[];
+  states: SidebarSessionState[];
+  localRepoKeys: ReadonlySet<string>;
+}) {
+  const [metricsByTab, setMetricsByTab] = useState<Record<string, BatchMemberMetrics>>({});
+  const loadKey = rows
+    .map((r) => `${r.summary.tabId}:${r.instanceId ?? "local"}:${r.instanceOnline ? "1" : "0"}:${r.summary.worktree?.path ?? r.summary.projectCwd}:${r.summary.worktree?.base ?? ""}`)
+    .join("|");
+
+  useEffect(() => {
+    let cancelled = false;
+    const initial: Record<string, BatchMemberMetrics> = {};
+    for (const row of rows) {
+      initial[row.summary.tabId] = row.instanceOnline
+        ? { diff: { status: "loading" }, summary: { status: "loading" } }
+        : { diff: { status: "offline" }, summary: { status: "offline" } };
+    }
+    setMetricsByTab(initial);
+
+    for (const row of rows) {
+      if (!row.instanceOnline) continue;
+      const { tabId } = row.summary;
+      const diffCwd = row.summary.worktree?.path ?? row.summary.projectCwd;
+      const diffBase = row.summary.worktree?.base ?? null;
+      const targetBackend = backendFor(row.instanceId);
+
+      void targetBackend
+        .getBranchDiff(diffCwd, diffBase)
+        .then((branch) => {
+          if (cancelled) return;
+          const files = parseBranchDiff(branch.diff, branch.untracked);
+          let added = 0;
+          let removed = 0;
+          for (const file of files) {
+            const counts = diffCounts(file.rows);
+            added += counts.added;
+            removed += counts.removed;
+          }
+          const diff: BatchDiffMetric =
+            files.length === 0
+              ? { status: "clean" }
+              : { status: "changes", files: files.length, added, removed };
+          setMetricsByTab((prev) => {
+            const current = prev[tabId];
+            return {
+              ...prev,
+              [tabId]: { diff, summary: current?.summary ?? { status: "loading" } },
+            };
+          });
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setMetricsByTab((prev) => {
+            const current = prev[tabId];
+            return {
+              ...prev,
+              [tabId]: { diff: { status: "error" }, summary: current?.summary ?? { status: "loading" } },
+            };
+          });
+        });
+
+      void targetBackend
+        .fleetSessionSummary(tabId)
+        .then((raw) => {
+          if (cancelled) return;
+          const snippet = extractSummarySnippet(raw);
+          setMetricsByTab((prev) => {
+            const current = prev[tabId];
+            return {
+              ...prev,
+              [tabId]: { diff: current?.diff ?? { status: "loading" }, summary: { status: "ready", text: snippet } },
+            };
+          });
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setMetricsByTab((prev) => {
+            const current = prev[tabId];
+            return {
+              ...prev,
+              [tabId]: { diff: current?.diff ?? { status: "loading" }, summary: { status: "error" } },
+            };
+          });
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loadKey]);
+
+  return (
+    <div data-batch-compare-grid className="mt-1.5 grid grid-cols-1 gap-2 md:grid-cols-2">
+      {rows.map((row, index) => {
+        const fallback: BatchMemberMetrics = row.instanceOnline
+          ? { diff: { status: "loading" }, summary: { status: "loading" } }
+          : { diff: { status: "offline" }, summary: { status: "offline" } };
+        return (
+          <BatchCompareCard
+            key={row.summary.tabId}
+            row={row}
+            state={states[index]!}
+            metrics={metricsByTab[row.summary.tabId] ?? fallback}
+            allRows={rows}
+            localRepoKeys={localRepoKeys}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
 /** One dispatch batch (or a lone dispatch): its sessions newest first, with per-state counts. */
-function DispatchGroup({ batchId, rows }: { batchId: string | null; rows: FleetRow[] }) {
+function DispatchGroup({
+  batchId,
+  rows,
+  localRepoKeys,
+}: {
+  batchId: string | null;
+  rows: FleetRow[];
+  localRepoKeys: ReadonlySet<string>;
+}) {
+  const [comparing, setComparing] = useState(false);
   // A joined string, not an array: the selector must compare stably or every
   // rpc frame re-renders the group.
   const statesKey = useStore((s) =>
@@ -661,6 +976,7 @@ function DispatchGroup({ batchId, rows }: { batchId: string | null; rows: FleetR
   const states = statesKey.split(",") as SidebarSessionState[];
   const counts = new Map<SidebarSessionState, number>();
   for (const state of states) counts.set(state, (counts.get(state) ?? 0) + 1);
+  const canCompare = batchId !== null && rows.length >= 2;
   return (
     <div className="py-1" data-batch-id={batchId ?? undefined}>
       {batchId !== null && (
@@ -672,6 +988,17 @@ function DispatchGroup({ batchId, rows }: { batchId: string | null; rows: FleetR
               {`${count} ${SESSION_FACE[state].label.toLowerCase()}`}
             </span>
           ))}
+          {canCompare && (
+            <button
+              type="button"
+              aria-expanded={comparing}
+              data-compare-batch={batchId}
+              onClick={() => setComparing((v) => !v)}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-transparent bg-transparent min-h-6 px-2 py-px text-sm font-medium text-ink-mid transition-[background-color,border-color,color,filter,opacity,transform] duration-150 hover:bg-hover hover:text-ink active:scale-[0.98] motion-reduce:active:scale-100"
+            >
+              Compare batch
+            </button>
+          )}
         </div>
       )}
       <ul className={batchId === null ? undefined : "border-l border-line-soft pl-2"}>
@@ -679,24 +1006,51 @@ function DispatchGroup({ batchId, rows }: { batchId: string | null; rows: FleetR
           <DispatchRow key={row.summary.tabId} row={row} state={states[index]!} />
         ))}
       </ul>
+      {canCompare && comparing && (
+        <BatchCompareGrid rows={rows} states={states} localRepoKeys={localRepoKeys} />
+      )}
     </div>
   );
 }
 
 function DispatchesSection() {
   const state = useStore((s) => s.state);
+  const localRepoKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const group of state?.projects ?? []) {
+      if (group.project.repositoryKey !== null) keys.add(group.project.repositoryKey);
+    }
+    return keys;
+  }, [state]);
   const groups = useMemo(() => {
     const rows: FleetRow[] = [];
-    const collect = (sessions: SessionSummary[], nickname: string | null, repositoryKey: string | null): void => {
+    const collect = (
+      sessions: SessionSummary[],
+      nickname: string | null,
+      instanceId: string | null,
+      instanceOnline: boolean,
+      repositoryKey: string | null,
+    ): void => {
       for (const summary of sessions) {
         if (summary.fleet != null && summary.live === "live") {
-          rows.push({ summary: summary as FleetRow["summary"], nickname, repositoryKey });
+          rows.push({
+            summary: summary as FleetRow["summary"],
+            nickname,
+            instanceId,
+            instanceOnline,
+            repositoryKey,
+          });
         }
       }
     };
-    for (const group of state?.projects ?? []) collect(group.sessions, null, group.project.repositoryKey);
+    for (const group of state?.projects ?? []) {
+      collect(group.sessions, null, null, true, group.project.repositoryKey);
+    }
     for (const instance of state?.remoteInstances ?? []) {
-      for (const group of instance.projects) collect(group.sessions, instance.nickname, group.project.repositoryKey);
+      const online = instance.status === "joined";
+      for (const group of instance.projects) {
+        collect(group.sessions, instance.nickname, instance.id, online, group.project.repositoryKey);
+      }
     }
     rows.sort((a, b) => b.summary.fleet.dispatchedAt.localeCompare(a.summary.fleet.dispatchedAt));
     // Insertion order follows the newest member, so groups stay newest first.
@@ -715,7 +1069,9 @@ function DispatchesSection() {
       {groups.length === 0 ? (
         <p className="text-xs text-ink-faint">No unsettled dispatches.</p>
       ) : (
-        groups.map(([key, group]) => <DispatchGroup key={key} batchId={group.batchId} rows={group.rows} />)
+        groups.map(([key, group]) => (
+          <DispatchGroup key={key} batchId={group.batchId} rows={group.rows} localRepoKeys={localRepoKeys} />
+        ))
       )}
     </Section>
   );
