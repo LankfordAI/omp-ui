@@ -1,4 +1,13 @@
-import type { BackendState, ChannelTable, ProjectRecord, RequestHandlers, RoutinesState } from "@omp-ui/core";
+import type {
+  BackendState,
+  ChannelTable,
+  FleetGrantRecord,
+  FleetRung,
+  ProjectRecord,
+  RemoteBind,
+  RequestHandlers,
+  RoutinesState,
+} from "@omp-ui/core";
 import type { FleetProviderKeyLegs, FleetSessionLegs } from "./fleet-legs/types";
 
 /**
@@ -81,4 +90,27 @@ export interface LiteRoutinesControl {
   enable(caps?: { warnUsd?: number; maxUsd?: number }): Promise<RoutinesState>;
   disable(): Promise<RoutinesState>;
   setSpendDefaults(caps: { warnUsd?: number; maxUsd?: number }): Promise<RoutinesState>;
+}
+
+/**
+ * Redacted snapshot of a Host Lite member's local Fleet access settings.
+ * Served over the OS-local control socket — never over LAN WebSockets.
+ */
+export interface LiteAccessStatus {
+  ceiling: FleetRung;
+  projectRoots: string[];
+  grants: Record<string, FleetGrantRecord>;
+  remoteBind: RemoteBind;
+  remotePort: number;
+}
+
+/**
+ * Atomic operator mutations for Fleet access policy on Host Lite. Called
+ * exclusively by `LocalControlServer` (never exposed over LAN WebSockets).
+ */
+export interface LiteAccessControl {
+  status(): LiteAccessStatus;
+  setCeiling(ceiling: FleetRung): Promise<LiteAccessStatus>;
+  updateRoots(action: "add" | "remove" | "set", paths: string[]): Promise<LiteAccessStatus>;
+  setGrant(dispatcherId: string, rung: FleetRung | null): Promise<LiteAccessStatus>;
 }

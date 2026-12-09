@@ -89,6 +89,26 @@ The image pre-creates `/home/node/.omp`, `/home/node/.omp/natives`, and `/home/n
 docker compose -f packages/host-lite/docker/compose.yaml exec omp-ui-lite omp-ui-lite routines enable
 ```
 
+## Fleet access and network configuration
+
+Configure Fleet access policy and listener settings declaratively via environment variables in `compose.yaml` (applied on every boot):
+
+| Variable | Meaning |
+| --- | --- |
+| `OMP_UI_LITE_CEILING` | Fleet execution ceiling (`observe`, `dispatch`, `manage`, `full`, or `terminal`). Fails fast on invalid values. |
+| `OMP_UI_LITE_PROJECT_ROOTS` | `:`-separated list of allowed absolute project root directories (for example `/projects` or `/projects:/srv/repos`; `/` is rejected). |
+| `OMP_UI_LITE_BIND` | Listener bind mode (`lan` or `localhost`; defaults to `lan`). |
+| `OMP_UI_LITE_PORT` | Listener TCP port (`1024..65535`; defaults to `4677`). |
+
+You can also inspect or mutate Fleet access live inside a running container via `omp-ui-lite access` (communicates over `/data/control.sock`):
+
+```bash
+docker compose -f packages/host-lite/docker/compose.yaml exec omp-ui-lite omp-ui-lite access status
+docker compose -f packages/host-lite/docker/compose.yaml exec omp-ui-lite omp-ui-lite access ceiling full
+docker compose -f packages/host-lite/docker/compose.yaml exec omp-ui-lite omp-ui-lite access roots add /projects
+docker compose -f packages/host-lite/docker/compose.yaml exec omp-ui-lite omp-ui-lite access grants list
+```
+
 ## Updating (redeploy-only)
 
 The container image is immutable (`OMP_UI_LITE_CONTAINER=1`, `packageFormat: "container"`):

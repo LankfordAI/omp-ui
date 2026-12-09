@@ -1,6 +1,20 @@
 import * as fs from "node:fs";
+import * as path from "node:path";
 import { randomUUID } from "node:crypto";
-import { CH, Registry, resolveRepositoryKey, type RemoteState } from "@omp-ui/core";
+import {
+  CH,
+  FLEET_RUNGS,
+  fleetGrantOf,
+  fleetRungAtLeast,
+  isUnsafeFleetId,
+  parseFleetProjectRoots,
+  redactFleetGrants,
+  Registry,
+  resolveRepositoryKey,
+  type FleetRung,
+  type RemoteBind,
+  type RemoteState,
+} from "@omp-ui/core";
 import { mintRemoteToken } from "@omp-ui/server";
 import { ensureInstanceId, ensureLiteHome, resolveLiteHome } from "./config";
 import { acquireDataDirLockAsync, type DataDirLock } from "./data-dir-lock";
@@ -8,7 +22,7 @@ import { startLocalControlServer, type LocalControlServer } from "./local-contro
 import { LiteBackend, registryOnlySessions } from "./lite-backend";
 import { LiteRemoteServer } from "./remote-server";
 import type { FleetLegsHandle } from "./fleet-legs";
-import type { LiteKeyCipher, LiteSessions } from "./seams";
+import type { LiteAccessControl, LiteAccessStatus, LiteKeyCipher, LiteSessions } from "./seams";
 
 /**
  * The headless `lite` fleet member's boot (issue #1010): data dir → registry →
@@ -126,6 +140,70 @@ export function applyRoutinesEnvOverride(registry: Registry, env: NodeJS.Process
 }
 
 /**
+ * Boot-time overrides for Fleet access and listener settings via environment
+ * variables (`OMP_UI_LITE_CEILING`, `OMP_UI_LITE_PROJECT_ROOTS`,
+ * `OMP_UI_LITE_BIND`, `OMP_UI_LITE_PORT`). Unset or whitespace-only leaves the
+ * persisted setting untouched; any invalid value throws loudly so misconfigured
+ * containers/services fail fast at startup.
+ */
+export function applyFleetEnvOverrides(registry: Registry, env: NodeJS.ProcessEnv): void {
+  const rawCeiling = env.OMP_UI_LITE_CEILING;
+  if (rawCeiling !== undefined) {
+    const normalized = rawCeiling.trim().toLowerCase();
+    if (normalized !== "") {
+      if (!(FLEET_RUNGS as readonly string[]).includes(normalized)) {
+        throw new Error(`OMP_UI_LITE_CEILING must be one of ${FLEET_RUNGS.join(", ")} (got "${rawCeiling}")`);
+      }
+      const ceiling = normalized as FleetRung;
+      registry.setSettings({
+        fleetExecCeiling: ceiling,
+        fleetExecEnabled: fleetRungAtLeast(ceiling, "full"),
+      });
+    }
+  }
+
+  const rawRoots = env.OMP_UI_LITE_PROJECT_ROOTS;
+  if (rawRoots !== undefined && rawRoots.trim() !== "") {
+    const entries = rawRoots
+      .split(path.delimiter)
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== "");
+    for (const entry of entries) {
+      if (parseFleetProjectRoots([entry]).length === 0) {
+        throw new Error(`OMP_UI_LITE_PROJECT_ROOTS contains invalid root "${entry}"`);
+      }
+    }
+    registry.setSetting("fleetProjectRoots", parseFleetProjectRoots(entries));
+  }
+
+  const rawBind = env.OMP_UI_LITE_BIND;
+  if (rawBind !== undefined) {
+    const normalized = rawBind.trim().toLowerCase();
+    if (normalized !== "") {
+      if (normalized !== "lan" && normalized !== "localhost") {
+        throw new Error(`OMP_UI_LITE_BIND must be "lan" or "localhost" (got "${rawBind}")`);
+      }
+      registry.setSetting("remoteBind", normalized as RemoteBind);
+    }
+  }
+
+  const rawPort = env.OMP_UI_LITE_PORT;
+  if (rawPort !== undefined) {
+    const normalized = rawPort.trim();
+    if (normalized !== "") {
+      if (!/^\d+$/.test(normalized)) {
+        throw new Error(`OMP_UI_LITE_PORT must be an integer between 1024 and 65535 (got "${rawPort}")`);
+      }
+      const port = Number(normalized);
+      if (!Number.isSafeInteger(port) || port < 1024 || port > 65535) {
+        throw new Error(`OMP_UI_LITE_PORT must be an integer between 1024 and 65535 (got "${rawPort}")`);
+      }
+      registry.setSetting("remotePort", port);
+    }
+  }
+}
+
+/**
  * Resolve `repositoryKey` for every project that still has null (issue #903,
  * #1374) so pre-existing registries learn their fleet repo keys without a
  * re-add. One shared callback when any key lands; a failed probe skips just
@@ -190,6 +268,7 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
       log(`omp-ui-lite: first boot — remote access on ${MEMBER_DEFAULTS.remoteBind}`);
     }
     applyRoutinesEnvOverride(registry, env);
+    applyFleetEnvOverrides(registry, env);
     // Mint at boot so `status` and pairing always have a credential, even before the listener first runs.
     if (registry.getSetting("remoteToken") === "") registry.setSetting("remoteToken", mintRemoteToken());
     const instanceId = ensureInstanceId(dataDir, randomUUID);
@@ -267,9 +346,86 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
       }
     }
 
+    const readAccessStatus = (): LiteAccessStatus => ({
+      ceiling: loadedRegistry.getSetting("fleetExecCeiling"),
+      projectRoots: [...loadedRegistry.getSetting("fleetProjectRoots")],
+      grants: redactFleetGrants(loadedRegistry.getSetting("fleetGrants")),
+      remoteBind: loadedRegistry.getSetting("remoteBind"),
+      remotePort: loadedRegistry.getSetting("remotePort"),
+    });
+    const broadcastState = async (): Promise<void> => {
+      if (stopped) return;
+      backend.emit(CH.onStateChanged, [await backend.state()]);
+    };
+    const accessControl: LiteAccessControl = {
+      status: readAccessStatus,
+      async setCeiling(ceiling) {
+        loadedRegistry.setSettings({
+          fleetExecCeiling: ceiling,
+          fleetExecEnabled: fleetRungAtLeast(ceiling, "full"),
+        });
+        liveFleet?.enforceLadder();
+        await broadcastState();
+        return readAccessStatus();
+      },
+      async updateRoots(action, paths) {
+        if (action === "add" || action === "set") {
+          for (const rawPath of paths) {
+            if (parseFleetProjectRoots([rawPath]).length === 0) {
+              throw new Error(`invalid project root: "${rawPath}"`);
+            }
+          }
+          const current = loadedRegistry.getSetting("fleetProjectRoots");
+          const next =
+            action === "add"
+              ? parseFleetProjectRoots([...current, ...paths])
+              : parseFleetProjectRoots(paths);
+          loadedRegistry.setSetting("fleetProjectRoots", next);
+        } else {
+          const current = loadedRegistry.getSetting("fleetProjectRoots");
+          const targets = new Set<string>(paths);
+          for (const normalized of parseFleetProjectRoots(paths)) {
+            targets.add(normalized);
+          }
+          const next = current.filter((root) => !targets.has(root));
+          loadedRegistry.setSetting("fleetProjectRoots", next);
+        }
+        await broadcastState();
+        return readAccessStatus();
+      },
+      async setGrant(dispatcherId, rung) {
+        if (dispatcherId.trim() === "" || isUnsafeFleetId(dispatcherId)) {
+          throw new Error("dispatcher id must be a non-empty safe identifier");
+        }
+        const grants = { ...loadedRegistry.getSetting("fleetGrants") };
+        const existing = fleetGrantOf(grants, dispatcherId);
+        if (rung === null) {
+          if (existing !== undefined) {
+            grants[dispatcherId] = {
+              label: existing.label,
+              updatedAt: new Date().toISOString(),
+            };
+            loadedRegistry.setSetting("fleetGrants", grants);
+          }
+        } else {
+          grants[dispatcherId] = {
+            label: existing?.label ?? dispatcherId,
+            rung,
+            updatedAt: new Date().toISOString(),
+            ...(existing?.credentialDigest === undefined ? {} : { credentialDigest: existing.credentialDigest }),
+          };
+          loadedRegistry.setSetting("fleetGrants", grants);
+        }
+        liveFleet?.enforceLadder();
+        await broadcastState();
+        return readAccessStatus();
+      },
+    };
+
     localControl = await startLocalControlServer({
       dataDir,
       routinesControl: sessions.routinesControl,
+      accessControl,
     });
 
     if (opts.listen !== false) {

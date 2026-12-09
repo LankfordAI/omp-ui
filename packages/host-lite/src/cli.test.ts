@@ -576,3 +576,242 @@ describe("omp-ui-lite version, token, and kernel data-dir lock (#1372)", () => {
     }
   });
 });
+
+describe("omp-ui-lite init and access CLI", () => {
+  it("init creates data dir idempotently, preserves token, applies flags, and rejects bad options", async () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-lite-init-"));
+    dirs.push(parent);
+    const dir = path.join(parent, "home");
+
+    const runCli = (args: string[]) => {
+      const board = io();
+      return runLiteCli(args, {
+        io: board,
+        serve: async () => ({ stop: async () => {} }),
+        connect: connectInstanceClient,
+        resolveDataDir: () => dir,
+      }).then((code) => ({ code, board }));
+    };
+
+    const first = await runCli([
+      "init",
+      "--ceiling",
+      "full",
+      "--root",
+      "/srv/repos",
+      "--port",
+      "4888",
+      "--bind",
+      "localhost",
+      "--routines",
+    ]);
+    expect(first.code).toBe(LITE_EXIT.OK);
+    expect(first.board.out).toHaveLength(1);
+    expect(first.board.out[0]).toMatch(/^http:\/\/.+:4888\/\?t=.+$/);
+    if (process.platform !== "win32") {
+      expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
+    }
+
+    const reg1 = Registry.load(path.join(dir, "registry.json"));
+    const token1 = reg1.getSetting("remoteToken");
+    const instanceId1 = reg1.getSetting("instanceId");
+    expect(token1).not.toBe("");
+    expect(instanceId1).not.toBe("");
+    expect(first.board.out[0]).toContain(`/?t=${token1}`);
+    expect(reg1.getSetting("remoteEnabled")).toBe(true);
+    expect(reg1.getSetting("fleetExecCeiling")).toBe("full");
+    expect(reg1.getSetting("fleetExecEnabled")).toBe(true);
+    expect(reg1.getSetting("fleetProjectRoots")).toEqual(["/srv/repos"]);
+    expect(reg1.getSetting("remotePort")).toBe(4888);
+    expect(reg1.getSetting("remoteBind")).toBe("localhost");
+    expect(reg1.getSetting("routinesEnabled")).toBe(true);
+
+    // Second run preserves existing token, instanceId, bind, port, routines, and merges roots.
+    const second = await runCli(["init", "--ceiling", "manage", "--root", "/srv/repos", "--root", "/srv/extra"]);
+    expect(second.code).toBe(LITE_EXIT.OK);
+    expect(second.board.out[0]).toBe(first.board.out[0]);
+
+    const reg2 = Registry.load(path.join(dir, "registry.json"));
+    expect(reg2.getSetting("remoteToken")).toBe(token1);
+    expect(reg2.getSetting("instanceId")).toBe(instanceId1);
+    expect(reg2.getSetting("fleetExecCeiling")).toBe("manage");
+    expect(reg2.getSetting("fleetExecEnabled")).toBe(false);
+    expect(reg2.getSetting("fleetProjectRoots")).toEqual(["/srv/repos", "/srv/extra"]);
+    expect(reg2.getSetting("remotePort")).toBe(4888);
+    expect(reg2.getSetting("remoteBind")).toBe("localhost");
+    expect(reg2.getSetting("routinesEnabled")).toBe(true);
+
+    // Bad init flags exit USAGE (2).
+    expect((await runCli(["init", "--ceiling", "admin"])).code).toBe(LITE_EXIT.USAGE);
+    expect((await runCli(["init", "--root", "/"])).code).toBe(LITE_EXIT.USAGE);
+    expect((await runCli(["init", "--root", "relative/path"])).code).toBe(LITE_EXIT.USAGE);
+    expect((await runCli(["init", "--port", "80"])).code).toBe(LITE_EXIT.USAGE);
+    expect((await runCli(["init", "--bind", "all"])).code).toBe(LITE_EXIT.USAGE);
+    expect((await runCli(["init", "--bogus"])).code).toBe(LITE_EXIT.USAGE);
+  });
+
+  it("supports offline access status, ceiling, roots, and grants without leaving secrets unredacted", async () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-lite-access-off-"));
+    dirs.push(parent);
+    const dir = path.join(parent, "fresh-home");
+
+    const runCli = (args: string[]) => {
+      const board = io();
+      return runLiteCli(args, {
+        io: board,
+        serve: async () => ({ stop: async () => {} }),
+        connect: connectInstanceClient,
+        resolveDataDir: () => dir,
+      }).then((code) => ({ code, board }));
+    };
+
+    // Offline status on fresh dir creates no files.
+    const st0 = await runCli(["access"]);
+    expect(st0.code).toBe(LITE_EXIT.OK);
+    expect(st0.board.out.join("\n")).toContain("ceiling: dispatch");
+    expect(st0.board.out.join("\n")).toContain("daemon offline");
+    expect(fs.existsSync(dir)).toBe(false);
+
+    // Offline roots list & grants list on fresh dir create no files.
+    const rl0 = await runCli(["access", "roots", "list"]);
+    expect(rl0.code).toBe(LITE_EXIT.OK);
+    expect(rl0.board.out).toEqual(["(none)"]);
+    const gl0 = await runCli(["access", "grants", "list"]);
+    expect(gl0.code).toBe(LITE_EXIT.OK);
+    expect(gl0.board.out).toEqual(["(none)"]);
+    expect(fs.existsSync(dir)).toBe(false);
+
+    // Offline ceiling mutation persists both fleetExecCeiling and fleetExecEnabled.
+    const c1 = await runCli(["access", "ceiling", "full"]);
+    expect(c1.code).toBe(LITE_EXIT.OK);
+    expect(c1.board.out.join("\n")).toContain("full");
+    expect(c1.board.out.join("\n")).toContain("daemon offline");
+    let reg = Registry.load(path.join(dir, "registry.json"));
+    expect(reg.getSetting("fleetExecCeiling")).toBe("full");
+    expect(reg.getSetting("fleetExecEnabled")).toBe(true);
+    expect(reg.getSetting("remoteEnabled")).toBe(true);
+    expect(reg.getSetting("remoteBind")).toBe("lan");
+
+    const c2 = await runCli(["access", "ceiling", "observe"]);
+    expect(c2.code).toBe(LITE_EXIT.OK);
+    reg = Registry.load(path.join(dir, "registry.json"));
+    expect(reg.getSetting("fleetExecCeiling")).toBe("observe");
+    expect(reg.getSetting("fleetExecEnabled")).toBe(false);
+
+    // Offline roots add / list / remove.
+    const ra1 = await runCli(["access", "roots", "add", "/srv/alpha/"]);
+    expect(ra1.code).toBe(LITE_EXIT.OK);
+    const ra2 = await runCli(["access", "roots", "add", "/srv/beta"]);
+    expect(ra2.code).toBe(LITE_EXIT.OK);
+    const rl1 = await runCli(["access", "roots", "list"]);
+    expect(rl1.code).toBe(LITE_EXIT.OK);
+    expect(rl1.board.out).toEqual(["/srv/alpha", "/srv/beta"]);
+
+    const rr1 = await runCli(["access", "roots", "remove", "/srv/alpha/"]);
+    expect(rr1.code).toBe(LITE_EXIT.OK);
+    const rl2 = await runCli(["access", "roots", "list"]);
+    expect(rl2.code).toBe(LITE_EXIT.OK);
+    expect(rl2.board.out).toEqual(["/srv/beta"]);
+
+    // Offline grants set / list / reset (keeping label, dropping credentialDigest on reset, never leaking digest).
+    const digest = "a".repeat(64);
+    reg = Registry.load(path.join(dir, "registry.json"));
+    reg.setSetting("fleetGrants", {
+      "disp-1": { label: "studio-mac", updatedAt: "2026-01-01T00:00:00.000Z", credentialDigest: digest },
+    });
+    reg.flush();
+
+    const gs1 = await runCli(["access", "grants", "set", "disp-1", "manage"]);
+    expect(gs1.code).toBe(LITE_EXIT.OK);
+    const gl1 = await runCli(["access", "grants", "list"]);
+    expect(gl1.code).toBe(LITE_EXIT.OK);
+    expect(gl1.board.out).toEqual(["disp-1 (studio-mac): manage"]);
+    expect(gl1.board.out.join("\n")).not.toContain(digest);
+
+    const gsReset = await runCli(["access", "grants", "set", "disp-1", "reset"]);
+    expect(gsReset.code).toBe(LITE_EXIT.OK);
+    const gl2 = await runCli(["access", "grants", "list"]);
+    expect(gl2.code).toBe(LITE_EXIT.OK);
+    expect(gl2.board.out).toEqual(["disp-1 (studio-mac): dispatch (default)"]);
+    reg = Registry.load(path.join(dir, "registry.json"));
+    expect(reg.getSetting("fleetGrants")["disp-1"]?.rung).toBeUndefined();
+    expect(reg.getSetting("fleetGrants")["disp-1"]?.credentialDigest).toBeUndefined();
+    expect(reg.getSetting("fleetGrants")["disp-1"]?.label).toBe("studio-mac");
+
+    // Usage errors exit USAGE (2).
+    expect((await runCli(["access", "ceiling"])).code).toBe(LITE_EXIT.USAGE);
+    expect((await runCli(["access", "ceiling", "root"])).code).toBe(LITE_EXIT.USAGE);
+    expect((await runCli(["access", "roots", "add"])).code).toBe(LITE_EXIT.USAGE);
+    expect((await runCli(["access", "roots", "add", "/"])).code).toBe(LITE_EXIT.USAGE);
+    expect((await runCli(["access", "roots", "add", "relative"])).code).toBe(LITE_EXIT.USAGE);
+    expect((await runCli(["access", "roots", "remove"])).code).toBe(LITE_EXIT.USAGE);
+    expect((await runCli(["access", "grants", "set", "disp-1"])).code).toBe(LITE_EXIT.USAGE);
+    expect((await runCli(["access", "grants", "set", "__proto__", "full"])).code).toBe(LITE_EXIT.USAGE);
+    expect((await runCli(["access", "grants", "set", "disp-1", "superuser"])).code).toBe(LITE_EXIT.USAGE);
+    expect((await runCli(["access", "bogus"])).code).toBe(LITE_EXIT.USAGE);
+  });
+
+  it("controls a live daemon's Fleet access settings over the local control socket", async () => {
+    const dir = memberDir(false);
+    const instance = await startLiteFleetMember({
+      dataDir: dir,
+      version: "0.0.0",
+      listen: false,
+      sessions: noSessions,
+      log: () => {},
+    });
+    instances.push(instance);
+
+    const runCli = (args: string[]) => {
+      const board = io();
+      return runLiteCli(args, {
+        io: board,
+        serve: async () => ({ stop: async () => {} }),
+        connect: connectInstanceClient,
+        resolveDataDir: () => dir,
+      }).then((code) => ({ code, board }));
+    };
+
+    const st0 = await runCli(["access", "status"]);
+    expect(st0.code).toBe(LITE_EXIT.OK);
+    expect(st0.board.out.join("\n")).toContain("ceiling: dispatch");
+    expect(st0.board.out.join("\n")).not.toContain("daemon offline");
+
+    const c1 = await runCli(["access", "ceiling", "terminal"]);
+    expect(c1.code).toBe(LITE_EXIT.OK);
+    expect(c1.board.out.join("\n")).toContain("ceiling: terminal");
+    expect(c1.board.out.join("\n")).not.toContain("daemon offline");
+    expect(instance.registry.getSetting("fleetExecCeiling")).toBe("terminal");
+    expect(instance.registry.getSetting("fleetExecEnabled")).toBe(true);
+
+    const ra1 = await runCli(["access", "roots", "add", "/srv/work"]);
+    expect(ra1.code).toBe(LITE_EXIT.OK);
+    expect(instance.registry.getSetting("fleetProjectRoots")).toEqual(["/srv/work"]);
+
+    const rl1 = await runCli(["access", "roots", "list"]);
+    expect(rl1.code).toBe(LITE_EXIT.OK);
+    expect(rl1.board.out).toEqual(["/srv/work"]);
+
+    const rr1 = await runCli(["access", "roots", "remove", "/srv/work"]);
+    expect(rr1.code).toBe(LITE_EXIT.OK);
+    expect(instance.registry.getSetting("fleetProjectRoots")).toEqual([]);
+
+    const gs1 = await runCli(["access", "grants", "set", "mgr-42", "full"]);
+    expect(gs1.code).toBe(LITE_EXIT.OK);
+    expect(instance.registry.getSetting("fleetGrants")["mgr-42"]?.rung).toBe("full");
+
+    const gl1 = await runCli(["access", "grants", "list"]);
+    expect(gl1.code).toBe(LITE_EXIT.OK);
+    expect(gl1.board.out).toEqual(["mgr-42 (mgr-42): full"]);
+
+    const gsReset = await runCli(["access", "grants", "set", "mgr-42", "reset"]);
+    expect(gsReset.code).toBe(LITE_EXIT.OK);
+    expect(instance.registry.getSetting("fleetGrants")["mgr-42"]?.rung).toBeUndefined();
+
+    // Live status reflects updated ceiling and grants.
+    const st1 = await runCli(["access", "status"]);
+    expect(st1.code).toBe(LITE_EXIT.OK);
+    expect(st1.board.out.join("\n")).toContain("ceiling: terminal");
+    expect(st1.board.out.join("\n")).toContain("mgr-42 (mgr-42): dispatch (default)");
+  });
+});

@@ -1,27 +1,44 @@
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
+  CONTROL_CHARS,
+  FLEET_RUNGS,
   ROUTINE_DEFAULT_MAX_COST_USD,
   ROUTINE_DEFAULT_WARN_COST_USD,
   Registry,
+  fleetGrantOf,
+  fleetRungAtLeast,
+  isUnsafeFleetId,
+  parseFleetGrants,
+  parseFleetProjectRoots,
   parseRoutineSpendDefaults,
+  redactFleetGrants,
   routineActiveRunTabIds,
+  type FleetGrantRecord,
+  type FleetRung,
+  type RemoteBind,
 } from "@omp-ui/core";
-import { connectInstanceClient, type InstanceClient } from "@omp-ui/server";
+import { connectInstanceClient, mintRemoteToken, type InstanceClient } from "@omp-ui/server";
 import { pathToFileURL } from "node:url";
-import { ensureLiteHome, resolveLiteHome } from "./config";
+import { ensureInstanceId, ensureLiteHome, resolveLiteHome } from "./config";
 import { acquireDataDirLockAsync, DataDirLockedError } from "./data-dir-lock";
 import {
   LocalControlHttpError,
   LocalControlUnavailableError,
   disableLocalRoutines,
   enableLocalRoutines,
+  fetchLocalAccessStatus,
   fetchLocalRoutinesStatus,
+  setLocalAccessCeiling,
+  setLocalAccessGrant,
   setLocalRoutineSpend,
+  updateLocalAccessRoots,
   type LocalControlSpendPatch,
 } from "./local-control";
 import { bootProductionLite } from "./production-boot";
+import type { LiteAccessStatus } from "./seams";
 import { PACKAGE_VERSION, seedMemberDefaults } from "./serve";
 /**
  * The `omp-ui-lite` command (issue #1010): `serve` runs the headless fleet member
@@ -59,10 +76,19 @@ const ROUTINES_DISABLED_MESSAGE = "Routines is disabled in Settings → Routines
 const HELP = `Usage: omp-ui-lite <command>
 
 Commands:
+  init [--ceiling <rung>] [--root <path> ...] [--port <n>] [--bind lan|localhost] [--routines]
+                                             Initialize the data dir, mint a join token, apply options, and print the pairing URL.
   serve                                      Run the headless fleet member in the foreground (never daemonizes).
   status                                     Print the local listener's bind/port/url and whether it answers state:get.
   token [--url]                              Print the persisted remote join token (or tokenized template URL with --url).
   version, --version, -v                     Print the omp-ui-lite version.
+  access [status]                            Print Fleet access ceiling, project roots, grants, and bind/port.
+  access ceiling <observe|dispatch|manage|full|terminal>
+                                             Set this host's Fleet access ceiling.
+  access roots list|add <abs-path>|remove <abs-path>
+                                             List, add, or remove Fleet project roots.
+  access grants list|set <dispatcherId> <rung|reset>
+                                             List or update per-dispatcher Fleet grants.
   routines [status]                          Print host-local Routines gate status, spend defaults, and run counts.
   routines enable [--warn <usd>] [--max <usd>]   Enable Routines on this host (optionally setting spend defaults).
   routines disable                           Disable Routines on this host without reaping live runs.
@@ -70,9 +96,13 @@ Commands:
   help                                       Show this help.
 
 Environment:
-  OMP_UI_LITE_HOME       Data dir override (default: <appData>/omp-ui-lite[-dev]).
-  OMP_UI_LITE_ROUTINES   Boot override for routinesEnabled (1/true or 0/false).
-  OMP_UI_LITE_CONTAINER  Set to 1/true in container images for immutable-image Fleet upkeep behavior.
+  OMP_UI_LITE_HOME           Data dir override (default: <appData>/omp-ui-lite[-dev]).
+  OMP_UI_LITE_CEILING        Boot override for Fleet access ceiling (observe|dispatch|manage|full|terminal).
+  OMP_UI_LITE_PROJECT_ROOTS  Boot override for Fleet project roots (path-delimiter separated).
+  OMP_UI_LITE_BIND           Boot override for remote bind (lan|localhost).
+  OMP_UI_LITE_PORT           Boot override for remote port (1024-65535).
+  OMP_UI_LITE_ROUTINES       Boot override for routinesEnabled (1/true or 0/false).
+  OMP_UI_LITE_CONTAINER      Set to 1/true in container images for immutable-image Fleet upkeep behavior.
 `;
 
 export async function runLiteCli(argv: readonly string[], deps: LiteCliDeps): Promise<LiteExitCode> {
@@ -89,9 +119,11 @@ export async function runLiteCli(argv: readonly string[], deps: LiteCliDeps): Pr
     deps.io.stdout(HELP);
     return LITE_EXIT.OK;
   }
+  if (command === "init") return runInit(argv.slice(1), deps);
   if (command === "serve") return runServe(deps);
   if (command === "status") return runStatus(deps);
   if (command === "token") return runToken(argv.slice(1), deps);
+  if (command === "access") return runAccess(argv.slice(1), deps);
   if (command === "routines") return runRoutines(argv.slice(1), deps);
   deps.io.stderr(`omp-ui-lite: unknown command "${command}"`);
   deps.io.stdout(HELP);
@@ -503,6 +535,532 @@ async function runRoutines(args: readonly string[], deps: LiteCliDeps): Promise<
   deps.io.stderr(`omp-ui-lite routines: unknown subcommand "${sub}"`);
   deps.io.stdout(HELP);
   return LITE_EXIT.USAGE;
+}
+
+function parseFleetRungArg(raw: string): FleetRung | null {
+  const normalized = raw.trim().toLowerCase();
+  return (FLEET_RUNGS as readonly string[]).includes(normalized) ? (normalized as FleetRung) : null;
+}
+
+function parsePortArg(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const port = Number(trimmed);
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) return null;
+  return port;
+}
+
+function parseBindArg(raw: string): RemoteBind | null {
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "lan" || normalized === "localhost") return normalized;
+  return null;
+}
+
+/** Side-effect-free read of persisted Fleet access settings from registry.json (never creates files). */
+function readOfflineAccessStatus(dataDir: string): LiteAccessStatus {
+  const defaults: LiteAccessStatus = {
+    ceiling: "dispatch",
+    projectRoots: [],
+    grants: {},
+    remoteBind: "localhost",
+    remotePort: 4677,
+  };
+  const registryFile = path.join(dataDir, "registry.json");
+  let raw: string;
+  try {
+    raw = fs.readFileSync(registryFile, "utf8");
+  } catch {
+    return defaults;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed === null || typeof parsed !== "object" || !("settings" in parsed)) return defaults;
+    const settings = parsed.settings;
+    if (settings === null || typeof settings !== "object") return defaults;
+    const rec = settings as Record<string, unknown>;
+    let ceiling: FleetRung =
+      typeof rec.fleetExecCeiling === "string" && (FLEET_RUNGS as readonly string[]).includes(rec.fleetExecCeiling)
+        ? (rec.fleetExecCeiling as FleetRung)
+        : defaults.ceiling;
+    if (
+      rec.fleetCeilingUnifiedSeeded !== true &&
+      rec.fleetExecEnabled === false &&
+      fleetRungAtLeast(ceiling, "full")
+    ) {
+      ceiling = "manage";
+    }
+    const remoteBind: RemoteBind = rec.remoteBind === "lan" ? "lan" : "localhost";
+    const remotePort =
+      typeof rec.remotePort === "number" &&
+      Number.isInteger(rec.remotePort) &&
+      rec.remotePort >= 1024 &&
+      rec.remotePort <= 65535
+        ? rec.remotePort
+        : defaults.remotePort;
+    return {
+      ceiling,
+      projectRoots: parseFleetProjectRoots(rec.fleetProjectRoots),
+      grants: redactFleetGrants(parseFleetGrants(rec.fleetGrants)),
+      remoteBind,
+      remotePort,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function formatGrantEntries(grants: Readonly<Record<string, FleetGrantRecord>>): string[] {
+  const entries = Object.entries(grants).sort(([a], [b]) => a.localeCompare(b));
+  return entries.map(([id, grant]) => {
+    const labelSuffix = grant.label !== "" ? ` (${grant.label})` : "";
+    return `${id}${labelSuffix}: ${grant.rung ?? "dispatch (default)"}`;
+  });
+}
+
+function printAccessStatus(io: LiteCliIo, status: LiteAccessStatus, offline: boolean): void {
+  const suffix = offline ? " — daemon offline" : "";
+  io.stdout(`ceiling: ${status.ceiling}${suffix}`);
+  io.stdout(`bind: ${status.remoteBind}, port: ${status.remotePort}`);
+  io.stdout(
+    status.projectRoots.length === 0
+      ? "project roots: (none)"
+      : `project roots: ${status.projectRoots.join(", ")}`,
+  );
+  const grantLines = formatGrantEntries(status.grants);
+  if (grantLines.length === 0) {
+    io.stdout("grants: (none)");
+  } else {
+    io.stdout("grants:");
+    for (const line of grantLines) {
+      io.stdout(`  ${line}`);
+    }
+  }
+}
+
+async function fetchAccessStatusOrOffline(
+  dataDir: string,
+  cmdLabel: string,
+  deps: LiteCliDeps,
+): Promise<{ ok: true; status: LiteAccessStatus; offline: boolean } | { ok: false; code: LiteExitCode }> {
+  try {
+    const status = await fetchLocalAccessStatus(dataDir);
+    return { ok: true, status, offline: false };
+  } catch (err) {
+    if (err instanceof LocalControlHttpError) {
+      deps.io.stderr(`${cmdLabel}: ${err.message}`);
+      return { ok: false, code: LITE_EXIT.OPERATIONAL };
+    }
+    if (!(err instanceof LocalControlUnavailableError)) {
+      deps.io.stderr(`${cmdLabel}: ${err instanceof Error ? err.message : String(err)}`);
+      return { ok: false, code: LITE_EXIT.OPERATIONAL };
+    }
+    return { ok: true, status: readOfflineAccessStatus(dataDir), offline: true };
+  }
+}
+
+async function runAccess(args: readonly string[], deps: LiteCliDeps): Promise<LiteExitCode> {
+  const sub = args[0] ?? "status";
+  const rest = args.slice(1);
+  const dataDir = (deps.resolveDataDir ?? resolveLiteHome)(deps.io.env);
+
+  if (sub === "status") {
+    if (rest.length > 0) {
+      deps.io.stderr(`omp-ui-lite access status: unexpected argument "${rest[0]}"`);
+      return LITE_EXIT.USAGE;
+    }
+    const res = await fetchAccessStatusOrOffline(dataDir, "omp-ui-lite access status", deps);
+    if (!res.ok) return res.code;
+    printAccessStatus(deps.io, res.status, res.offline);
+    return LITE_EXIT.OK;
+  }
+
+  if (sub === "ceiling") {
+    if (rest.length !== 1) {
+      deps.io.stderr(`omp-ui-lite access ceiling: expected one rung (${FLEET_RUNGS.join("|")})`);
+      return LITE_EXIT.USAGE;
+    }
+    const rung = parseFleetRungArg(rest[0]!);
+    if (rung === null) {
+      deps.io.stderr(`omp-ui-lite access ceiling: invalid rung "${rest[0]}" (expected ${FLEET_RUNGS.join("|")})`);
+      return LITE_EXIT.USAGE;
+    }
+    try {
+      const status = await setLocalAccessCeiling(dataDir, rung);
+      deps.io.stdout(`ceiling: ${status.ceiling}`);
+      return LITE_EXIT.OK;
+    } catch (err) {
+      if (err instanceof LocalControlHttpError) {
+        deps.io.stderr(`omp-ui-lite access ceiling: ${err.message}`);
+        return LITE_EXIT.OPERATIONAL;
+      }
+      if (!(err instanceof LocalControlUnavailableError)) {
+        deps.io.stderr(`omp-ui-lite access ceiling: ${err instanceof Error ? err.message : String(err)}`);
+        return LITE_EXIT.OPERATIONAL;
+      }
+    }
+    let lock;
+    try {
+      lock = await acquireDataDirLockAsync(dataDir);
+    } catch (err) {
+      deps.io.stderr(
+        `omp-ui-lite access ceiling: ${err instanceof DataDirLockedError ? err.message : err instanceof Error ? err.message : String(err)}`,
+      );
+      return LITE_EXIT.OPERATIONAL;
+    }
+    try {
+      const registryFile = path.join(dataDir, "registry.json");
+      const fresh = !fs.existsSync(registryFile);
+      const registry = Registry.load(registryFile);
+      seedMemberDefaults(registry, fresh);
+      registry.setSettings({
+        fleetExecCeiling: rung,
+        fleetExecEnabled: fleetRungAtLeast(rung, "full"),
+      });
+      registry.flush();
+      deps.io.stdout(`ceiling: ${rung} — daemon offline`);
+      return LITE_EXIT.OK;
+    } finally {
+      await (lock.releaseAsync ? lock.releaseAsync() : Promise.resolve(lock.release()));
+    }
+  }
+
+  if (sub === "roots") {
+    const action = rest[0] ?? "list";
+    const actionRest = rest.slice(1);
+
+    if (action === "list") {
+      if (actionRest.length > 0) {
+        deps.io.stderr(`omp-ui-lite access roots list: unexpected argument "${actionRest[0]}"`);
+        return LITE_EXIT.USAGE;
+      }
+      const res = await fetchAccessStatusOrOffline(dataDir, "omp-ui-lite access roots list", deps);
+      if (!res.ok) return res.code;
+      if (res.status.projectRoots.length === 0) {
+        deps.io.stdout("(none)");
+      } else {
+        for (const root of res.status.projectRoots) {
+          deps.io.stdout(root);
+        }
+      }
+      return LITE_EXIT.OK;
+    }
+
+    if (action === "add" || action === "remove") {
+      if (actionRest.length !== 1 || actionRest[0]!.trim() === "") {
+        deps.io.stderr(`omp-ui-lite access roots ${action}: expected one absolute path`);
+        return LITE_EXIT.USAGE;
+      }
+      const rawPath = actionRest[0]!;
+      const normalized = parseFleetProjectRoots([rawPath]);
+      if (action === "add" && normalized.length !== 1) {
+        deps.io.stderr(
+          `omp-ui-lite access roots add: invalid project root "${rawPath}" (must be an absolute non-root path without traversal segments)`,
+        );
+        return LITE_EXIT.USAGE;
+      }
+      try {
+        const status = await updateLocalAccessRoots(dataDir, action, [rawPath]);
+        deps.io.stdout(
+          status.projectRoots.length === 0
+            ? "project roots: (none)"
+            : `project roots: ${status.projectRoots.join(", ")}`,
+        );
+        return LITE_EXIT.OK;
+      } catch (err) {
+        if (err instanceof LocalControlHttpError) {
+          deps.io.stderr(`omp-ui-lite access roots ${action}: ${err.message}`);
+          return LITE_EXIT.OPERATIONAL;
+        }
+        if (!(err instanceof LocalControlUnavailableError)) {
+          deps.io.stderr(`omp-ui-lite access roots ${action}: ${err instanceof Error ? err.message : String(err)}`);
+          return LITE_EXIT.OPERATIONAL;
+        }
+      }
+      let lock;
+      try {
+        lock = await acquireDataDirLockAsync(dataDir);
+      } catch (err) {
+        deps.io.stderr(
+          `omp-ui-lite access roots ${action}: ${err instanceof DataDirLockedError ? err.message : err instanceof Error ? err.message : String(err)}`,
+        );
+        return LITE_EXIT.OPERATIONAL;
+      }
+      try {
+        const registryFile = path.join(dataDir, "registry.json");
+        const fresh = !fs.existsSync(registryFile);
+        const registry = Registry.load(registryFile);
+        seedMemberDefaults(registry, fresh);
+        const current = registry.getSetting("fleetProjectRoots");
+        let next: string[];
+        if (action === "add") {
+          next = parseFleetProjectRoots([...current, normalized[0]!]);
+        } else {
+          const targets = new Set<string>([rawPath, ...normalized]);
+          next = current.filter((root) => !targets.has(root));
+        }
+        registry.setSetting("fleetProjectRoots", next);
+        registry.flush();
+        deps.io.stdout(
+          next.length === 0
+            ? "project roots: (none) — daemon offline"
+            : `project roots: ${next.join(", ")} — daemon offline`,
+        );
+        return LITE_EXIT.OK;
+      } finally {
+        await (lock.releaseAsync ? lock.releaseAsync() : Promise.resolve(lock.release()));
+      }
+    }
+
+    deps.io.stderr(`omp-ui-lite access roots: unknown subcommand "${action}"`);
+    deps.io.stdout(HELP);
+    return LITE_EXIT.USAGE;
+  }
+
+  if (sub === "grants") {
+    const action = rest[0] ?? "list";
+    const actionRest = rest.slice(1);
+
+    if (action === "list") {
+      if (actionRest.length > 0) {
+        deps.io.stderr(`omp-ui-lite access grants list: unexpected argument "${actionRest[0]}"`);
+        return LITE_EXIT.USAGE;
+      }
+      const res = await fetchAccessStatusOrOffline(dataDir, "omp-ui-lite access grants list", deps);
+      if (!res.ok) return res.code;
+      const lines = formatGrantEntries(res.status.grants);
+      if (lines.length === 0) {
+        deps.io.stdout("(none)");
+      } else {
+        for (const line of lines) {
+          deps.io.stdout(line);
+        }
+      }
+      return LITE_EXIT.OK;
+    }
+
+    if (action === "set") {
+      if (actionRest.length !== 2) {
+        deps.io.stderr(
+          `omp-ui-lite access grants set: expected <dispatcherId> <${FLEET_RUNGS.join("|")}|reset>`,
+        );
+        return LITE_EXIT.USAGE;
+      }
+      const dispatcherId = actionRest[0]!;
+      const rawValue = actionRest[1]!;
+      if (dispatcherId === "" || dispatcherId.length > 128 || CONTROL_CHARS.test(dispatcherId) || isUnsafeFleetId(dispatcherId)) {
+        deps.io.stderr(`omp-ui-lite access grants set: invalid dispatcher id "${dispatcherId}"`);
+        return LITE_EXIT.USAGE;
+      }
+      const normalizedValue = rawValue.trim().toLowerCase();
+      let rung: FleetRung | null;
+      if (normalizedValue === "reset") {
+        rung = null;
+      } else {
+        const parsedRung = parseFleetRungArg(rawValue);
+        if (parsedRung === null) {
+          deps.io.stderr(
+            `omp-ui-lite access grants set: invalid rung "${rawValue}" (expected ${FLEET_RUNGS.join("|")}|reset)`,
+          );
+          return LITE_EXIT.USAGE;
+        }
+        rung = parsedRung;
+      }
+      try {
+        await setLocalAccessGrant(dataDir, dispatcherId, rung);
+        deps.io.stdout(`grant ${dispatcherId}: ${rung ?? "dispatch (default)"}`);
+        return LITE_EXIT.OK;
+      } catch (err) {
+        if (err instanceof LocalControlHttpError) {
+          deps.io.stderr(`omp-ui-lite access grants set: ${err.message}`);
+          return LITE_EXIT.OPERATIONAL;
+        }
+        if (!(err instanceof LocalControlUnavailableError)) {
+          deps.io.stderr(`omp-ui-lite access grants set: ${err instanceof Error ? err.message : String(err)}`);
+          return LITE_EXIT.OPERATIONAL;
+        }
+      }
+      let lock;
+      try {
+        lock = await acquireDataDirLockAsync(dataDir);
+      } catch (err) {
+        deps.io.stderr(
+          `omp-ui-lite access grants set: ${err instanceof DataDirLockedError ? err.message : err instanceof Error ? err.message : String(err)}`,
+        );
+        return LITE_EXIT.OPERATIONAL;
+      }
+      try {
+        const registryFile = path.join(dataDir, "registry.json");
+        const fresh = !fs.existsSync(registryFile);
+        const registry = Registry.load(registryFile);
+        seedMemberDefaults(registry, fresh);
+        const grants = { ...registry.getSetting("fleetGrants") };
+        const prev = fleetGrantOf(grants, dispatcherId);
+        if (rung === null) {
+          if (prev !== undefined) {
+            grants[dispatcherId] = {
+              label: prev.label,
+              updatedAt: new Date().toISOString(),
+            };
+          } else {
+            delete grants[dispatcherId];
+          }
+        } else {
+          grants[dispatcherId] = {
+            ...(prev?.credentialDigest === undefined ? {} : { credentialDigest: prev.credentialDigest }),
+            label: prev?.label ?? dispatcherId,
+            rung,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+        registry.setSetting("fleetGrants", grants);
+        registry.flush();
+        deps.io.stdout(`grant ${dispatcherId}: ${rung ?? "dispatch (default)"} — daemon offline`);
+        return LITE_EXIT.OK;
+      } finally {
+        await (lock.releaseAsync ? lock.releaseAsync() : Promise.resolve(lock.release()));
+      }
+    }
+
+    deps.io.stderr(`omp-ui-lite access grants: unknown subcommand "${action}"`);
+    deps.io.stdout(HELP);
+    return LITE_EXIT.USAGE;
+  }
+
+  deps.io.stderr(`omp-ui-lite access: unknown subcommand "${sub}"`);
+  deps.io.stdout(HELP);
+  return LITE_EXIT.USAGE;
+}
+
+interface ParsedInitFlags {
+  ceiling?: FleetRung;
+  roots: string[];
+  port?: number;
+  bind?: RemoteBind;
+  routines: boolean;
+}
+
+function parseInitFlags(args: readonly string[]): { ok: true; flags: ParsedInitFlags } | { ok: false; message: string } {
+  const flags: ParsedInitFlags = { roots: [], routines: false };
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (arg === "--routines") {
+      flags.routines = true;
+      continue;
+    }
+    let flag: "--ceiling" | "--root" | "--port" | "--bind";
+    let rawValue: string | undefined;
+    if (arg === "--ceiling" || arg === "--root" || arg === "--port" || arg === "--bind") {
+      flag = arg;
+      rawValue = args[++i];
+    } else if (arg.startsWith("--ceiling=")) {
+      flag = "--ceiling";
+      rawValue = arg.slice("--ceiling=".length);
+    } else if (arg.startsWith("--root=")) {
+      flag = "--root";
+      rawValue = arg.slice("--root=".length);
+    } else if (arg.startsWith("--port=")) {
+      flag = "--port";
+      rawValue = arg.slice("--port=".length);
+    } else if (arg.startsWith("--bind=")) {
+      flag = "--bind";
+      rawValue = arg.slice("--bind=".length);
+    } else {
+      return { ok: false, message: `unknown option "${arg}"` };
+    }
+    if (rawValue === undefined || rawValue.trim() === "") {
+      return { ok: false, message: `${flag} requires a value` };
+    }
+    if (flag === "--ceiling") {
+      const rung = parseFleetRungArg(rawValue);
+      if (rung === null) {
+        return { ok: false, message: `--ceiling must be one of ${FLEET_RUNGS.join("|")} (got "${rawValue}")` };
+      }
+      flags.ceiling = rung;
+    } else if (flag === "--root") {
+      const normalized = parseFleetProjectRoots([rawValue]);
+      if (normalized.length !== 1) {
+        return {
+          ok: false,
+          message: `--root "${rawValue}" must be an absolute non-root path without traversal segments`,
+        };
+      }
+      flags.roots.push(normalized[0]!);
+    } else if (flag === "--port") {
+      const port = parsePortArg(rawValue);
+      if (port === null) {
+        return { ok: false, message: `--port must be an integer between 1024 and 65535 (got "${rawValue}")` };
+      }
+      flags.port = port;
+    } else {
+      const bind = parseBindArg(rawValue);
+      if (bind === null) {
+        return { ok: false, message: `--bind must be "lan" or "localhost" (got "${rawValue}")` };
+      }
+      flags.bind = bind;
+    }
+  }
+  return { ok: true, flags };
+}
+
+async function runInit(args: readonly string[], deps: LiteCliDeps): Promise<LiteExitCode> {
+  const parsed = parseInitFlags(args);
+  if (!parsed.ok) {
+    deps.io.stderr(`omp-ui-lite init: ${parsed.message}`);
+    return LITE_EXIT.USAGE;
+  }
+  const dataDir = (deps.resolveDataDir ?? resolveLiteHome)(deps.io.env);
+  ensureLiteHome(dataDir);
+  let lock;
+  try {
+    lock = await acquireDataDirLockAsync(dataDir);
+  } catch (err) {
+    deps.io.stderr(
+      `omp-ui-lite init: ${err instanceof DataDirLockedError ? err.message : err instanceof Error ? err.message : String(err)}`,
+    );
+    return LITE_EXIT.OPERATIONAL;
+  }
+  try {
+    const registryFile = path.join(dataDir, "registry.json");
+    const fresh = !fs.existsSync(registryFile);
+    const registry = Registry.load(registryFile);
+    seedMemberDefaults(registry, fresh);
+    let token = registry.getSetting("remoteToken").trim();
+    if (token === "") {
+      token = mintRemoteToken();
+      registry.setSetting("remoteToken", token);
+    }
+    const instanceId = ensureInstanceId(dataDir, randomUUID);
+    if (registry.getSetting("instanceId") !== instanceId) {
+      registry.setSetting("instanceId", instanceId);
+    }
+    const { ceiling, roots, port, bind, routines } = parsed.flags;
+    if (ceiling !== undefined) {
+      registry.setSettings({
+        fleetExecCeiling: ceiling,
+        fleetExecEnabled: fleetRungAtLeast(ceiling, "full"),
+      });
+    }
+    if (roots.length > 0) {
+      const merged = parseFleetProjectRoots([...registry.getSetting("fleetProjectRoots"), ...roots]);
+      registry.setSetting("fleetProjectRoots", merged);
+    }
+    if (port !== undefined) {
+      registry.setSetting("remotePort", port);
+    }
+    if (bind !== undefined) {
+      registry.setSetting("remoteBind", bind);
+    }
+    if (routines) {
+      registry.setSetting("routinesEnabled", true);
+    }
+    registry.flush();
+    const effectivePort = registry.getSetting("remotePort");
+    const host = os.hostname() || "<host>";
+    deps.io.stdout(`http://${host}:${effectivePort}/?t=${token}`);
+    return LITE_EXIT.OK;
+  } finally {
+    await (lock.releaseAsync ? lock.releaseAsync() : Promise.resolve(lock.release()));
+  }
 }
 
 /** Null = alive; otherwise the one-line human reason. */

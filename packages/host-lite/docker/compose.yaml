@@ -22,6 +22,11 @@ services:
       TZ: UTC
       # Uncomment to enable host-local Routines at boot (off by default).
       # OMP_UI_LITE_ROUTINES: "1"
+      # Optional Fleet access and listener boot overrides:
+      # OMP_UI_LITE_CEILING: "dispatch"
+      # OMP_UI_LITE_PROJECT_ROOTS: "/projects"
+      # OMP_UI_LITE_BIND: "lan"
+      # OMP_UI_LITE_PORT: "4677"
       # Env-first provider credentials (preferred in containers; rotate by updating and restarting).
       # OPENROUTER_API_KEY: "${OPENROUTER_API_KEY}"
       # ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY}"
