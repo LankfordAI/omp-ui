@@ -351,7 +351,7 @@ export class FleetGitBundleService {
     const transferId = crypto.randomUUID();
     const tempDir = makeTempBundleDir(this.#tmpDir);
     const bundlePath = path.join(tempDir, "incoming.bundle");
-    let fd: number | null = null;
+    let fd: number;
     try {
       fd = fs.openSync(bundlePath, "wx", 0o600);
     } catch (err) {
@@ -658,7 +658,7 @@ export class FleetGitBundleService {
     const remaining = transfer.totalBytes - transfer.offset;
     const toRead = Math.min(this.#chunkBytes, Math.max(0, remaining));
     const buf = Buffer.allocUnsafe(toRead);
-    let bytesRead = 0;
+    let bytesRead: number;
     try {
       bytesRead = toRead > 0 ? fs.readSync(transfer.fd, buf, 0, toRead, transfer.offset) : 0;
     } catch (err) {

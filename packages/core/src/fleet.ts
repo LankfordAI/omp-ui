@@ -1979,7 +1979,7 @@ export function parseFleetProjectRoots(value: unknown): string[] {
     if (typeof entry !== "string" || entry.length === 0 || entry.length > 4_096 || CONTROL_CHARS.test(entry)) {
       continue;
     }
-    let normalized: string | null = null;
+    let normalized: string;
     if (entry.startsWith("\\\\")) {
       // UNC path: \\server\share\subpath (reject bare \\, \\server, \\server\share, or . / .. segments).
       const rawSegments = entry.slice(2).split(/[\\/]+/);

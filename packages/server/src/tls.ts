@@ -376,7 +376,7 @@ function verifyConnectedTlsSocket(socket: tls.TLSSocket, expectedFp: string): Tl
     return new TlsFingerprintMismatchError(expectedFp, null);
   }
   if (verifySpkiFingerprint(raw, expectedFp)) return null;
-  let actual: string | null = null;
+  let actual: string | null;
   try {
     actual = computeSpkiFingerprint(raw);
   } catch {

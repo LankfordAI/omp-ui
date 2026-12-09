@@ -33,7 +33,6 @@ import {
   observedFrameModel,
   observedFrameThinkingLevel,
   normalizeSwarmActivityLabel,
-  normalizeSwarmGroup,
   normalizeSwarmHandle,
   normalizeSwarmTarget,
   parseLimits,
@@ -50,7 +49,6 @@ import {
   swarmWakeDeliveredCard,
   swarmsRootDir,
   usageResetMs,
-  validateNewMemberHandle,
   validateSwarmPostBody,
   type ApprovalMode,
   type HostToolCall,
@@ -76,7 +74,6 @@ import {
   type SwarmSummary,
   type SwarmWakeCard,
   type SwarmWakeKind,
-  type SwarmWorkspace,
   type SwarmWorkerToolCallPayload,
 } from "@omp-ui/core";
 import type { SwarmNotificationPayload } from "./desktop-notifier";

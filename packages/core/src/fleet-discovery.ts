@@ -216,7 +216,10 @@ function encodeResourceRecord(
 }
 
 function sanitizeInstanceLabel(label: string): string {
-  const cleaned = label.replace(/[\x00-\x1f\x7f.]/g, "-").trim();
+  const cleaned = [...label].map((ch) => {
+    const cp = ch.codePointAt(0) ?? 0;
+    return cp <= 0x1f || cp === 0x7f || ch === "." ? "-" : ch;
+  }).join("").trim();
   const nonEmpty = cleaned === "" ? "omp-ui" : cleaned;
   // Truncate to at most 63 UTF-8 bytes to keep a valid single DNS label.
   let out = "";

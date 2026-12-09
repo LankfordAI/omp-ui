@@ -32,7 +32,7 @@ const backendMock = {
     }),
   ),
   fleetSessionSummary: vi.fn(async () => "# Summary\n\n## Where it landed\n\nDone."),
-  remoteInstanceRequest: vi.fn(async (_instanceId: string, channel: string, _args: unknown[]): Promise<unknown> => {
+  remoteInstanceRequest: vi.fn(async (_instanceId: string, channel: string): Promise<unknown> => {
     if (channel === "branch:diff") {
       return { branch: "main", repoRoot: "/remote/p", diff: "", untracked: [], mergeBase: null, baseRef: null } satisfies BranchDiff;
     }

@@ -230,9 +230,7 @@ describe("startRemoteServer HTTPS + WSS + discovery healthz + SPKI TOFU pinning"
 
     let httpRequestsReceived = 0;
     let upgradeEventsReceived = 0;
-    let closedTlsConnections = 0;
     const seenAuthHeaders: string[] = [];
-    const socketClosedWaiters: Array<() => void> = [];
 
     const rawServer = https.createServer(
       { cert: serverCert.certPem, key: serverCert.keyPem },
@@ -243,12 +241,6 @@ describe("startRemoteServer HTTPS + WSS + discovery healthz + SPKI TOFU pinning"
         res.end("should never be reached");
       },
     );
-    rawServer.on("secureConnection", (tlsSocket) => {
-      tlsSocket.once("close", () => {
-        closedTlsConnections++;
-        for (const fn of socketClosedWaiters.splice(0)) fn();
-      });
-    });
     rawServer.on("upgrade", (req, socket) => {
       upgradeEventsReceived++;
       if (req.headers.authorization) seenAuthHeaders.push(req.headers.authorization);
@@ -256,16 +248,6 @@ describe("startRemoteServer HTTPS + WSS + discovery healthz + SPKI TOFU pinning"
     });
     rawHttpsServers.push(rawServer);
 
-    const waitForClosed = (targetCount: number): Promise<void> => {
-      if (closedTlsConnections >= targetCount) return Promise.resolve();
-      return new Promise<void>((resolve) => {
-        const check = (): void => {
-          if (closedTlsConnections >= targetCount) resolve();
-          else socketClosedWaiters.push(check);
-        };
-        socketClosedWaiters.push(check);
-      });
-    };
     await new Promise<void>((resolve) => rawServer.listen(0, "127.0.0.1", () => resolve()));
     const address = rawServer.address();
     if (address === null || typeof address === "string") {
