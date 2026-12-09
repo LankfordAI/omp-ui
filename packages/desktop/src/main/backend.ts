@@ -2873,9 +2873,9 @@ export class MainBackend {
         [CH.fleetAcceptReturnInvite]: async (inviteId: string) => {
           const invite = this.pendingReturnInvites.get(inviteId);
           if (!invite) throw new Error(`unknown return invite ${inviteId}`);
-          this.pendingReturnInvites.delete(inviteId);
           const { pairingCode } = normalizeInstanceUrl(invite.url);
           if (!pairingCode) {
+            this.pendingReturnInvites.delete(inviteId);
             await this.broadcast();
             throw new Error("return invite URL is missing a pairing code");
           }
@@ -2884,6 +2884,7 @@ export class MainBackend {
             nickname: invite.label,
             secret: { kind: "pair", value: pairingCode },
           });
+          this.pendingReturnInvites.delete(inviteId);
           await this.broadcast();
         },
         [CH.fleetDismissReturnInvite]: async (inviteId: string) => {
