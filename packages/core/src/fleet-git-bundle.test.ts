@@ -238,7 +238,7 @@ describe("FleetGitBundleService and local helpers (real git repos)", () => {
       expect(finish.sha).toBe(headSha);
       expect(finish.projectCwd).toBe(path.join(fs.realpathSync(projectRoot), "my-new-app"));
       expect(registered).toEqual([finish.projectCwd]);
-      expect(fs.readFileSync(path.join(finish.projectCwd, "hello.txt"), "utf8")).toBe("world\n");
+      expect(fs.readFileSync(path.join(finish.projectCwd, "hello.txt"), "utf8").replace(/\r\n/g, "\n")).toBe("world\n");
     } finally {
       bundle.cleanup();
       service.dispose();
