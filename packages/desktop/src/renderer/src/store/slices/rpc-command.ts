@@ -23,6 +23,7 @@ import {
   parseSessionStats,
 } from "../../lib/rpc-types";
 import { isLowSignalTitleInput, isUntitled } from "../../lib/session-title";
+import { clearSpawnChanges, ensureSpawnChanges } from "../../lib/subagent-changes";
 import { historyToItems, noticeItem } from "../../lib/transcript";
 import {
   RPC_COMMAND_TIMEOUT_MS,
@@ -656,6 +657,10 @@ export function disposeTabRuntime(
     // The stop belongs to the dying process; the successor's next prompt reports its own.
     costCap: null,
   });
+  // A child read settled against the dying process must not merge into the
+  // successor's items (#1653); the successor re-reads its spawns' transcript
+  // files from scratch — they survive the reboot.
+  clearSpawnChanges(tabId);
   rpcCommandMachinery.abandon(tabId, reason, m);
   m.discardTabRuntime(tabId);
 }
@@ -801,6 +806,12 @@ export function createRpcCommandSlice(
     // baseline moves past them so nothing here is ever answered.
     advisorReplyWatcher.reset(tabId);
     stallContinueWatcher.reset(tabId);
+    // The replayed transcript carries spawn-bearing cards whose child runs
+    // live in transcript files beside the session file and survive the
+    // reboot (#1653): re-resolve them now so a reopened session's receipts
+    // count the delegated edits too. Idempotent, quiet, and gated internally
+    // (a still-running async child waits for its jobs snapshot).
+    void ensureSpawnChanges(tabId, get, m);
   };
 
   const bootRpcTab = async (tabId: string, opts?: { fromReady?: boolean }): Promise<void> => {

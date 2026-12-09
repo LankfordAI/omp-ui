@@ -45,6 +45,13 @@ export const ExchangeChangesCard = memo(function ExchangeChangesCard({
   const open = manualOpen ?? (defaultOpen ?? isLatest);
   const files = useMemo(() => groupExchangeFiles(changes), [changes]);
   const totals = useMemo(() => exchangeTotals(changes), [changes]);
+  // Distinct spawned agents whose edits this rollup includes (#1653): the
+  // quiet proof a later growth in the totals came from children, not a
+  // miscount.
+  const spawnCount = useMemo(
+    () => new Set(changes.entries.map((e) => e.spawnId).filter((id) => id !== undefined)).size,
+    [changes],
+  );
 
   const openReview = (selectedPath?: string): void => {
     if (tabId !== undefined) {
@@ -100,6 +107,15 @@ export const ExchangeChangesCard = memo(function ExchangeChangesCard({
           <span>Review</span>
         </button>
       </div>
+      {spawnCount > 0 && (
+        // Spawned agents' edits are folded into the counts above (#1653); this
+        // names their source so grown-after-turn totals read as intended.
+        <div className="px-3 pt-1 text-[11px] leading-none text-ink-dim">
+          <span className="tab-label">
+            {spawnCount === 1 ? "incl. 1 spawned agent" : `incl. ${spawnCount} spawned agents`}
+          </span>
+        </div>
+      )}
       <Collapsible open={open}>
         <div className="divide-y divide-line-soft/50 border-t border-line-soft">
           {files.map((file) => {

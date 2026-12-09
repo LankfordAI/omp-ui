@@ -75,6 +75,7 @@ import {
   parseSessionStats,
 } from "../../lib/rpc-types";
 import { reduceSubagentFrame, SUBAGENT_BUFFER_CAP, subagentKey } from "../../lib/subagent-events";
+import { ensureSpawnChanges } from "../../lib/subagent-changes";
 import { isActiveSwarmSession, isRoutineRun, isSwarmWorker } from "../../lib/sidebar-sessions";
 import {
   markerItem,
@@ -493,6 +494,13 @@ export function createFrameReductionSlice(
         const cwd = sessionCwd(rec);
         if (cwd !== undefined)
           get().refreshBranchDiff(cwd, findOwner(get().state, tabId)?.instanceId ?? null);
+        return;
+      }
+      case "collect-spawn-changes": {
+        // Spawned-agent edits for the exchange receipt (#1653): one quiet
+        // `get_subagent_messages` per uncached spawn id, off the reduction
+        // path. Never rejects; a failure leaves today's main-only counts.
+        void ensureSpawnChanges(tabId, get, m);
         return;
       }
       case "settle-browser-pane-close": {

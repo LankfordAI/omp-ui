@@ -251,6 +251,52 @@ describe("summarizeExchanges", () => {
     expect(changes.files).toBe(1);
     expect(groupExchangeFiles(changes).map((g) => g.key)).toEqual(["diff"]);
   });
+
+  // Spawned-agent edits (#1653): entries read from a child transcript ride the
+  // exchange that owns the spawning card.
+  it("folds spawned-agent entries into the spawning card's exchange and raises files", () => {
+    const task: ToolItem = { ...tool("t1", undefined), name: "task", taskSpawns: [{ index: 0, id: "A" }] };
+    const spawnChanges = new Map([
+      ["t1-call", [{ itemId: "A#0", spawnId: "A", path: "src/child.ts", rows: rows([["add", "x"]]) }]],
+    ]);
+    const map = summarizeExchanges([user("u1"), task, assistant("a1")], spawnChanges);
+    const changes = map.get("a1")!;
+    expect(changes.entries.map((e) => e.itemId)).toEqual(["A#0"]);
+    expect(changes.files).toBe(1);
+    expect(exchangeTotals(changes)).toEqual({ added: 1, removed: 0 });
+  });
+
+  it("groups a path both main and child touched into one file with summed counts", () => {
+    const task: ToolItem = { ...tool("t1", undefined), name: "task", taskSpawns: [{ index: 0, id: "A" }] };
+    const spawnChanges = new Map([
+      [
+        "t1-call",
+        [
+          { itemId: "main#0", path: "src/a.ts", rows: rows([["add", "m"]]) },
+          { itemId: "A#0", spawnId: "A", path: "src/a.ts", rows: rows([["add", "c"], ["del", "o"]]) },
+        ],
+      ],
+    ]);
+    const changes = summarizeExchanges([user("u1"), task, assistant("a1")], spawnChanges).get("a1")!;
+    expect(changes.files).toBe(1);
+    const [group] = groupExchangeFiles(changes);
+    expect(group).toMatchObject({ key: "src/a.ts", added: 2, removed: 1 });
+    expect(exchangeTotals(changes)).toEqual({ added: 2, removed: 1 });
+  });
+
+  it("leaves derived totals identical when a touched host card re-merges the same cached ids", () => {
+    // A host-card touch replaces taskSpawns with a fresh array; the merge keys
+    // on toolCallId and contributes the same cached entry set exactly once.
+    const before: ToolItem = { ...tool("t1", undefined), name: "task", taskSpawns: [{ index: 0, id: "A" }] };
+    const after: ToolItem = { ...before, taskSpawns: [{ index: 0, id: "A" }] };
+    const spawnChanges = new Map([
+      ["t1-call", [{ itemId: "A#0", spawnId: "A", path: "src/child.ts", rows: rows([["add", "x"]]) }]],
+    ]);
+    const a = summarizeExchanges([user("u1"), before, assistant("a1")], spawnChanges).get("a1")!;
+    const b = summarizeExchanges([user("u1"), after, assistant("a1")], spawnChanges).get("a1")!;
+    expect(exchangeTotals(b)).toEqual(exchangeTotals(a));
+    expect(b.files).toBe(a.files);
+  });
 });
 
 describe("groupExchangeFiles", () => {

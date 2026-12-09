@@ -14,6 +14,7 @@ import { copyFallback } from "../lib/clipboard";
 import { isAndroidShell } from "../lib/android-shell";
 import { formatDuration, formatRelativeTime } from "../lib/duration";
 import { summarizeExchanges } from "../lib/exchange-changes";
+import { collectSpawnChanges } from "../lib/subagent-changes";
 import { formatBytes, formatCost, shortModelLabel, tokenCount } from "../lib/format";
 import { splitInterviewDraft } from "../lib/interview-draft";
 import { supportsNarration } from "../lib/narration";
@@ -2464,7 +2465,16 @@ export function TranscriptView({
   // anchor rule summarizeExchanges keys by (ambient rows skipped) so a run
   // can find its rollup at a user boundary; the walk's ending anchor is the
   // trailing exchange's key.
-  const exchangeChanges = useMemo(() => summarizeExchanges(items), [items]);
+  // Spawned agents' own edits (#1653): child entries cached by
+  // lib/subagent-changes plus anything already streamed into the per-agent
+  // buffers, merged so delegating a turn never undercounts the receipt.
+  const subagentItems = useStore((s) =>
+    tabId === undefined ? undefined : s.rpc[tabId]?.subagentItems,
+  );
+  const exchangeChanges = useMemo(
+    () => summarizeExchanges(items, collectSpawnChanges(items, (id) => subagentItems?.[id], tabId)),
+    [items, subagentItems],
+  );
   const exchangeAnchors = useMemo(() => {
     const byUserId = new Map<string, string>();
     let anchor: string | null = null;

@@ -31,7 +31,7 @@ function splitLines(text: string): string[] {
  * Virtual URIs (`out://`, `local://`, `artifact://`) and failed/in-flight
  * writes are excluded.
  */
-function entryFromTool(item: ToolItem): ExchangeChangeEntry[] {
+export function entryFromTool(item: ToolItem): ExchangeChangeEntry[] {
   if (item.perFileDiffs !== undefined) {
     return item.perFileDiffs.map((f, i) => ({
       itemId: `${item.id}#${i}`,
@@ -115,6 +115,9 @@ function entryFromTool(item: ToolItem): ExchangeChangeEntry[] {
 /** One diff-bearing tool card folded into an exchange's change rollup. */
 export interface ExchangeChangeEntry {
   itemId: string;
+  /** The spawned agent whose transcript this entry was read from (#1653);
+   *  set only on child entries merged in by lib/subagent-changes.ts. */
+  spawnId?: string;
   path?: string;
   op?: string;
   /** Shared by reference with the tool item — never cloned. */
@@ -237,8 +240,18 @@ export function exchangeTotals(changes: ExchangeChanges): {
  * gets no map entry at all. A card without a path counts once as a single
  * pseudo-file ("diff"); zero-row entries still count as a file. Rows are
  * aliased, never copied — callers must treat them as read-only.
+ *
+ * `spawnChanges` (issue #1653) carries each spawned agent's own edit entries,
+ * keyed by the host card's toolCallId: a `task` card whose spawns were read
+ * contributes its children's entries too, attributed to the exchange that
+ * asked for them — no timestamp guessing. An id repeating across cards counts
+ * on each card that started it; line totals follow for free because readers
+ * count them lazily over `entries`.
  */
-export function summarizeExchanges(items: readonly RenderItem[]): Map<string, ExchangeChanges> {
+export function summarizeExchanges(
+  items: readonly RenderItem[],
+  spawnChanges?: ReadonlyMap<string, ExchangeChangeEntry[]>,
+): Map<string, ExchangeChanges> {
   const map = new Map<string, ExchangeChanges>();
   let entries: ExchangeChangeEntry[] = [];
   let anchorId: string | null = null;
@@ -273,6 +286,10 @@ export function summarizeExchanges(items: readonly RenderItem[]): Map<string, Ex
     }
     if (item.kind === "tool") {
       entries.push(...entryFromTool(item));
+      if (spawnChanges !== undefined) {
+        const spawned = spawnChanges.get(item.toolCallId);
+        if (spawned !== undefined) entries.push(...spawned);
+      }
     }
   }
   flush();

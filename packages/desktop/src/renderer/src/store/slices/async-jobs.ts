@@ -9,6 +9,7 @@ import {
   type AsyncJobsSnapshot,
 } from "@omp-ui/core/async-jobs";
 import { randomId } from "../../lib/random-id";
+import { ensureSpawnChanges } from "../../lib/subagent-changes";
 import { isNewerSnapshot } from "../snapshot-acceptance";
 import type { UiStore } from "../types";
 import { RpcCommandAbandonedError, type GetState, type StoreMachinery } from "./shared";
@@ -44,9 +45,20 @@ export function acceptAsyncJobsSnapshot(
       asyncJobsKill: null,
       asyncJobsKillError: result.ok ? null : result.text,
     });
-    return true;
+  } else {
+    m.patchRpc(tabId, { asyncJobs: snapshot });
   }
-  m.patchRpc(tabId, { asyncJobs: snapshot });
+  // A snapshot that shows a task-type job past running means one async spawn's
+  // child transcript is whole now (#1653): read the uncached spawns once
+  // (idempotent — cached ids never re-read) so the exchange receipt grows to
+  // include the child's edits. While every task job still runs, nothing reads:
+  // a partial transcript would undercount.
+  if (
+    [...snapshot.running, ...snapshot.recent].some(
+      (job) => job.type === "task" && job.status !== "running",
+    )
+  )
+    void ensureSpawnChanges(tabId, get, m);
   return true;
 }
 
