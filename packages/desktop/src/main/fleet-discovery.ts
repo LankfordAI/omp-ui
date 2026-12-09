@@ -271,6 +271,11 @@ async function queryMdnsPeers(
   });
   socket.on("listening", () => {
     try {
+      socket.addMembership(MDNS_MULTICAST_ADDR);
+    } catch {
+      // Best effort: continue even if multicast join fails on a restricted interface.
+    }
+    try {
       const query = Buffer.from(encodeMdnsQuery());
       socket.send(query, MDNS_PORT, MDNS_MULTICAST_ADDR, (err) => {
         if (err) finish();
@@ -284,11 +289,10 @@ async function queryMdnsPeers(
   });
 
   try {
-    socket.bind(0);
+    socket.bind(MDNS_PORT);
   } catch {
     finish();
   }
-
   return promise;
 }
 

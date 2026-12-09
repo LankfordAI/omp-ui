@@ -4387,4 +4387,63 @@ describe("SwarmManager cross-host remote workers (Phase 8)", () => {
     expect(settledRemote).toEqual(["tab-remote-wt"]);
     expect(h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "gpu-wt")!.state).toBe("retired");
   });
+
+  it("preserves prior pause reason across remote host disconnect and reconnect", async () => {
+    const h = createHarness({
+      localInstanceId: () => "inst-coord-1",
+      resolveRemotePlacement: async () => ({
+        ok: true,
+        machineKey: "inst-gpu-1",
+        machineLabel: "gpu-box",
+        projectCwd: "/srv/repo",
+        syncBaseRef: null,
+      }),
+      spawnRemoteWorker: async () => {
+        h.liveTabs.add("tab-remote-paused");
+        return { tabId: "tab-remote-paused" };
+      },
+    });
+
+    await h.mgr.start("tab-coord", "Preserve pause reason");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c1",
+      toolCallId: "t1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: {
+        action: "add_member",
+        handle: "gpu-w",
+        role: "worker",
+        workspace: "shared",
+        machine: "gpu-box",
+        brief: "Work remotely",
+      },
+    });
+
+    // Pause the remote worker due to a usage limit error.
+    h.mgr.onFrame("tab-remote-paused", {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        stopReason: "error",
+        errorId: OMP_ERROR_FLAG_USAGE_LIMIT,
+        errorMessage: "usage limit exceeded",
+      },
+    });
+    h.mgr.onFrame("tab-remote-paused", { type: "agent_end", isTerminal: true });
+    const beforeDrop = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "gpu-w")!;
+    expect(beforeDrop.state).toBe("paused");
+    const originalReason = beforeDrop.pauseReason;
+    expect(originalReason).not.toBe("host unreachable");
+
+    // Transient disconnect and reconnect must not overwrite or clear the existing pause condition.
+    h.mgr.onRemoteHostStatusChanged("inst-gpu-1", false);
+    const duringDrop = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "gpu-w")!;
+    expect(duringDrop.state).toBe("paused");
+    expect(duringDrop.pauseReason).toBe(originalReason);
+
+    h.mgr.onRemoteHostStatusChanged("inst-gpu-1", true);
+    const afterRejoin = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "gpu-w")!;
+    expect(afterRejoin.state).toBe("paused");
+    expect(afterRejoin.pauseReason).toBe(originalReason);
+  });
 });

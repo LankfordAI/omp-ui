@@ -1318,7 +1318,7 @@ export class SwarmManager implements FrameObserver {
             }
           }
           rt.wakingPromptSent = false;
-          if (m.state !== "paused" || m.pauseReason !== HOST_UNREACHABLE_PAUSE_REASON) {
+          if (m.state !== "paused") {
             m.state = "paused";
             m.pauseReason = HOST_UNREACHABLE_PAUSE_REASON;
             m.lastActivityMs = this.now();
