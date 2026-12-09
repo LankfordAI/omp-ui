@@ -1818,6 +1818,8 @@ export const BACKEND_CHANNELS = {
     channel: "fleet:projectManage",
     ...request<[req: FleetProjectManageRequest], FleetProjectManageOutcome>([fleetProjectManageCodec]),
   },
+  /** Native folder picker for declaring a Fleet project root on this computer. Local only. */
+  fleetPickProjectRoot: { channel: "fleet:pickProjectRoot", ...request<[], string | null>([]) },
   /** Project copy (issue #992): writes a copy's gitignored files into the owner's new checkout (rung 3). Proxied, main-to-main. */
   fleetProjectFiles: {
     channel: "fleet:projectFiles",

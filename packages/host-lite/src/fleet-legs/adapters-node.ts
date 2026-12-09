@@ -233,6 +233,10 @@ export interface ProjectAdapterDeps {
   execGit?: (file: string, args: string[], opts: { cwd: string; timeout: number }) => Promise<{ stdout: Buffer }>;
 }
 
+function isRootDir(realPath: string): boolean {
+  return path.parse(realPath).root === realPath;
+}
+
 export function createProjectLegs(deps: ProjectAdapterDeps): FleetProjectLegs {
   const git = (args: string[], opts: { cwd: string; timeout: number }): Promise<{ stdout: Buffer }> => {
     if (deps.execGit !== undefined) return deps.execGit("git", args, opts);
@@ -267,6 +271,13 @@ export function createProjectLegs(deps: ProjectAdapterDeps): FleetProjectLegs {
       if (name === null) return { status: "refused", reason: "repositoryUrl has no usable repository name" };
       let dest: string | null = null;
       for (const root of roots) {
+        let realRoot: string;
+        try {
+          realRoot = fs.realpathSync(root);
+        } catch {
+          continue;
+        }
+        if (isRootDir(realRoot)) continue;
         const candidate = path.join(root, name);
         if (!fs.existsSync(candidate)) {
           dest = candidate;
@@ -312,6 +323,7 @@ export function createProjectLegs(deps: ProjectAdapterDeps): FleetProjectLegs {
         } catch {
           return false;
         }
+        if (isRootDir(realRoot)) return false;
         return real === realRoot || real.startsWith(realRoot + path.sep);
       });
       if (!underRoot) return { status: "refused", reason: `${real} is not under a declared project root` };
@@ -332,11 +344,14 @@ export function createProjectLegs(deps: ProjectAdapterDeps): FleetProjectLegs {
         return { status: "refused", reason: `${req.path} does not exist on this machine` };
       }
       const underRoot = roots.some((root) => {
+        let realRoot: string;
         try {
-          return real.startsWith(fs.realpathSync(root) + path.sep);
+          realRoot = fs.realpathSync(root);
         } catch {
           return false;
         }
+        if (isRootDir(realRoot)) return false;
+        return real.startsWith(realRoot + path.sep);
       });
       if (!underRoot) return { status: "refused", reason: `${real} is not under a declared project root` };
       if (!isRegisteredPath(real)) return { status: "refused", reason: `${real} is not a registered project` };

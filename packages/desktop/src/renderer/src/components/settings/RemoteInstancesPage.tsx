@@ -8,8 +8,9 @@ import {
   type FleetRung,
 } from "@omp-ui/core/fleet";
 import { defaultNickname, normalizeInstanceUrl } from "@omp-ui/core/remote-instances";
-import { displayMessage } from "../../backend";
+import { backend, displayMessage } from "../../backend";
 import { cn } from "../../lib/cn";
+import { IS_ELECTRON } from "../../lib/platform";
 import { remoteInstanceStatusLabel, remoteInstanceStatusTone } from "../../lib/remote-instance-status";
 import { useStore } from "../../store";
 import { Button, Chip, ChoiceCapsule, Dot, Empty, Label, Panel, Switch } from "../ui";
@@ -334,16 +335,14 @@ function DispatcherGrantRow({ dispatcherId, record }: { dispatcherId: string; re
 }
 
 /**
- * Fleet access (issue #901), this machine as a member: the exec master
- * switch, the ceiling every grant bows to, the declared clone/register roots,
- * and one row per dispatcher that has reached this machine.
+ * Fleet access (issue #901), this machine as a member: the ceiling every grant
+ * bows to, the declared clone/register roots, and one row per dispatcher that
+ * has reached this machine.
  */
 function FleetAccessSection() {
-  const execEnabled = useStore((s) => s.state?.fleetExecEnabled === true);
   const ceiling = useStore((s) => s.state?.fleetExecCeiling ?? "dispatch");
   const roots = useStore((s) => s.state?.fleetProjectRoots ?? []);
   const grants = useStore((s) => s.state?.fleetGrants ?? null);
-  const setFleetExecEnabled = useStore((s) => s.setFleetExecEnabled);
   const setFleetExecCeiling = useStore((s) => s.setFleetExecCeiling);
   const setFleetProjectRoots = useStore((s) => s.setFleetProjectRoots);
   const [draftRoot, setDraftRoot] = useState("");
@@ -355,16 +354,19 @@ function FleetAccessSection() {
     void setFleetProjectRoots([...roots, value]);
   };
 
+  const browseRoot = (): void => {
+    void backend.fleetPickProjectRoot().then((picked) => {
+      if (picked === null || roots.includes(picked)) return;
+      void setFleetProjectRoots([...roots, picked]);
+    });
+  };
+
   return (
     <div className="space-y-1">
-      <Row title="Allow fleet exec" hint="Lets a dispatcher run one bounded command on this machine's shell, or open a terminal here at the Terminal rung. Off by default; also needs the ceiling and a grant.">
-        <Switch
-          on={execEnabled}
-          onChange={(next) => void setFleetExecEnabled(next)}
-          label="Allow fleet exec"
-        />
-      </Row>
-      <Row title="Fleet exec ceiling" hint="The highest rung any dispatcher can hold here, whatever its grant says.">
+      <Row
+        title="Fleet exec ceiling"
+        hint="The highest rung any dispatcher can hold here, whatever its grant says. Full control enables bounded commands; Terminal enables interactive shells."
+      >
         <ChoiceCapsule
           label="Fleet exec ceiling"
           value={ceiling}
@@ -415,6 +417,11 @@ function FleetAccessSection() {
           <Button size="xs" disabled={draftRoot.trim() === ""} onClick={addRoot}>
             Add
           </Button>
+          {IS_ELECTRON && (
+            <Button size="xs" variant="ghost" onClick={browseRoot}>
+              Browse…
+            </Button>
+          )}
         </div>
       </div>
       <Label>Dispatchers on this computer</Label>

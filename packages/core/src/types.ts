@@ -1012,6 +1012,7 @@ type BackendBroadcastSettings = Omit<
   | "streamStallTenMinDefaultSeeded"
   | "swarmDefaultOnSeeded"
   | "transcriptStyleCleanDefaultSeeded"
+  | "fleetCeilingUnifiedSeeded"
   | "remoteEnabled"
   | "remoteBind"
   | "remotePort"

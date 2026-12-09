@@ -235,6 +235,7 @@ describe("registry file mode", () => {
           streamStallTenMinDefaultSeeded: true,
           swarmDefaultOnSeeded: true,
           transcriptStyleCleanDefaultSeeded: true,
+          fleetCeilingUnifiedSeeded: true,
         },
       }),
       { mode: 0o644 },
@@ -272,6 +273,7 @@ describe("Registry.load", () => {
     expect(reg.getSetting("streamStallAbortSeconds")).toBe(600);
     expect(reg.getSetting("transcriptStyle")).toBe("clean");
     expect(reg.getSetting("transcriptStyleCleanDefaultSeeded")).toBe(true);
+    expect(reg.getSetting("fleetCeilingUnifiedSeeded")).toBe(true);
     // Issue #647: the mic button is off, and the dictation model auto-resolves.
     expect(reg.getSetting("voiceInputEnabled")).toBe(false);
     expect(reg.getSetting("sttModel")).toBeNull();
@@ -1009,6 +1011,7 @@ describe("Registry persistence", () => {
           streamStallTenMinDefaultSeeded: true,
           swarmDefaultOnSeeded: true,
           transcriptStyleCleanDefaultSeeded: true,
+          fleetCeilingUnifiedSeeded: true,
         },
       }),
     );
@@ -3147,6 +3150,7 @@ describe("transcriptStyle clean default and one-time seed (#1564)", () => {
           streamStallTenMinDefaultSeeded: true,
           swarmDefaultOnSeeded: true,
           transcriptStyle: "detailed",
+          fleetCeilingUnifiedSeeded: true,
         },
         projects: [],
         sessions: [],
@@ -3220,5 +3224,92 @@ describe("MCP global/project preferences (#1567)", () => {
     expect(reloaded.setProjectMcpServerOverride("/tmp/proj-mcp", "beta", "default")).toBe(true);
     expect(reloaded.setProjectMcpServerOverride("/tmp/proj-mcp", "beta", "default")).toBe(false);
     expect(reloaded.projects.find((p) => p.path === "/tmp/proj-mcp")?.mcpOverrides).toBeNull();
+  });
+});
+
+describe("fleetExecCeiling unified master-gate migration", () => {
+  it("clamps legacy fleetExecEnabled: false with terminal ceiling down to manage and persists marker", () => {
+    const file = tmpFile();
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        schemaVersion: 1,
+        settings: {
+          fleetExecEnabled: false,
+          fleetExecCeiling: "terminal",
+        },
+        projects: [],
+        sessions: [],
+      }),
+    );
+    const migrated = Registry.load(file);
+    expect(migrated.getSetting("fleetExecCeiling")).toBe("manage");
+    expect(migrated.getSetting("fleetCeilingUnifiedSeeded")).toBe(true);
+
+    const onDisk = JSON.parse(fs.readFileSync(file, "utf8")) as { settings: Record<string, unknown> };
+    expect(onDisk.settings.fleetExecCeiling).toBe("manage");
+    expect(onDisk.settings.fleetCeilingUnifiedSeeded).toBe(true);
+  });
+
+  it("clamps legacy fleetExecEnabled: false with full ceiling down to manage", () => {
+    const file = tmpFile();
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        schemaVersion: 1,
+        settings: {
+          fleetExecEnabled: false,
+          fleetExecCeiling: "full",
+        },
+        projects: [],
+        sessions: [],
+      }),
+    );
+    const migrated = Registry.load(file);
+    expect(migrated.getSetting("fleetExecCeiling")).toBe("manage");
+    expect(migrated.getSetting("fleetCeilingUnifiedSeeded")).toBe(true);
+  });
+
+  it("keeps full ceiling when legacy fleetExecEnabled was true", () => {
+    const file = tmpFile();
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        schemaVersion: 1,
+        settings: {
+          fleetExecEnabled: true,
+          fleetExecCeiling: "full",
+        },
+        projects: [],
+        sessions: [],
+      }),
+    );
+    const migrated = Registry.load(file);
+    expect(migrated.getSetting("fleetExecCeiling")).toBe("full");
+    expect(migrated.getSetting("fleetCeilingUnifiedSeeded")).toBe(true);
+  });
+
+  it("persists raising fleetExecCeiling to full after migration even when fleetExecEnabled stayed false", () => {
+    const file = tmpFile();
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        schemaVersion: 1,
+        settings: {
+          fleetExecEnabled: false,
+          fleetExecCeiling: "terminal",
+        },
+        projects: [],
+        sessions: [],
+      }),
+    );
+    const migrated = Registry.load(file);
+    expect(migrated.getSetting("fleetExecCeiling")).toBe("manage");
+    expect(migrated.getSetting("fleetExecEnabled")).toBe(false);
+
+    migrated.setSetting("fleetExecCeiling", "full");
+    const reloaded = Registry.load(file);
+    expect(reloaded.getSetting("fleetExecCeiling")).toBe("full");
+    expect(reloaded.getSetting("fleetCeilingUnifiedSeeded")).toBe(true);
   });
 });

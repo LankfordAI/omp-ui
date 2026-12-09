@@ -90,6 +90,7 @@ import {
   ProviderKeys,
   providerKeyEnv,
   redactFleetGrants,
+  fleetRungAtLeast,
   withoutProviderKeys,
   Registry,
   RemoteInstanceStore,
@@ -2559,6 +2560,12 @@ export class MainBackend {
           this.fleetServer.setGrant(dispatcherId, rung);
           await this.broadcast();
         },
+        [CH.fleetPickProjectRoot]: async () => {
+          const result = await dialog.showOpenDialog(this.win, {
+            properties: ["openDirectory", "createDirectory"],
+          });
+          return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0]!;
+        },
         // The manager-side ceremony (issue #901): proxies the freshly typed
         // secret to the member's own fleet:grantRaise; never reads the stored one.
         [CH.fleetGrantRequest]: (machineKey: string, rung: FleetRung, secret: string) =>
@@ -4137,7 +4144,7 @@ export class MainBackend {
       fleetPlacement: this.registry.getSetting("fleetPlacement"),
       fleetAgentDispatch: this.registry.getSetting("fleetAgentDispatch"),
       fleetAgentHostTools: this.registry.getSetting("fleetAgentHostTools"),
-      fleetExecEnabled: this.registry.getSetting("fleetExecEnabled"),
+      fleetExecEnabled: fleetRungAtLeast(this.registry.getSetting("fleetExecCeiling"), "full"),
       fleetExecCeiling: this.registry.getSetting("fleetExecCeiling"),
       fleetGrants: redactFleetGrants(this.registry.getSetting("fleetGrants")),
       fleetProjectRoots: this.registry.getSetting("fleetProjectRoots"),

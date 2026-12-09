@@ -23,6 +23,8 @@ const backendMock = {
   fleetGrantRequest: vi.fn(async (): Promise<{ ok: true; rung: "manage" }> => ({ ok: true, rung: "manage" })),
   setFleetAgentDispatch: vi.fn(async () => {}),
   setFleetAgentHostTools: vi.fn(async () => {}),
+  setFleetProjectRoots: vi.fn(async () => {}),
+  fleetPickProjectRoot: vi.fn<() => Promise<string | null>>(async () => null),
 };
 Object.assign(window, { ompBackend: backendMock });
 
@@ -63,6 +65,10 @@ async function typeInto(el: HTMLInputElement, value: string): Promise<void> {
 beforeEach(() => {
   backendMock.addRemoteInstance.mockReset();
   backendMock.addRemoteInstance.mockResolvedValue(undefined);
+  backendMock.setFleetProjectRoots.mockReset();
+  backendMock.setFleetProjectRoots.mockResolvedValue(undefined);
+  backendMock.fleetPickProjectRoot.mockReset();
+  backendMock.fleetPickProjectRoot.mockResolvedValue(null);
   useStore.setState({ state: backendState(), lifecycleConfirmation: null, errorNotices: [] });
 });
 
@@ -406,5 +412,50 @@ describe("RemoteInstancesPage (issue #416)", () => {
 
     await act(async () => hostToolsSwitch!.click());
     expect(backendMock.setFleetAgentHostTools).toHaveBeenCalledWith(true);
+  });
+
+  it("omits the removed Allow fleet exec switch and hides Browse… outside Electron", () => {
+    render();
+    expect(document.body.textContent ?? "").not.toContain("Allow fleet exec");
+    const browse = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
+      (candidate) => candidate.textContent === "Browse…",
+    );
+    expect(browse).toBeUndefined();
+  });
+
+  it("shows Browse… in Electron and appends the picked project root", async () => {
+    const origUa = Object.getOwnPropertyDescriptor(navigator, "userAgent");
+    Object.defineProperty(navigator, "userAgent", {
+      value: "Mozilla/5.0 Electron/35.0.0",
+      configurable: true,
+    });
+    // Re-import after resetting modules so lib/platform.ts re-evaluates IS_ELECTRON from navigator.userAgent.
+    vi.resetModules();
+    try {
+      const { useStore: electronStore } = await import("../../store");
+      const { RemoteInstancesPage: ElectronPage } = await import("./RemoteInstancesPage");
+      electronStore.setState({
+        state: backendState({ fleetProjectRoots: ["/srv/existing"] }),
+        lifecycleConfirmation: null,
+        errorNotices: [],
+      });
+      backendMock.fleetPickProjectRoot.mockResolvedValueOnce("/srv/picked");
+
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      root = createRoot(host);
+      act(() => root!.render(<ElectronPage />));
+
+      await act(async () => button("Browse…").click());
+      expect(backendMock.fleetPickProjectRoot).toHaveBeenCalledTimes(1);
+      expect(backendMock.setFleetProjectRoots).toHaveBeenCalledWith(["/srv/existing", "/srv/picked"]);
+    } finally {
+      if (origUa) {
+        Object.defineProperty(navigator, "userAgent", origUa);
+      } else {
+        Reflect.deleteProperty(navigator, "userAgent");
+      }
+      vi.resetModules();
+    }
   });
 });

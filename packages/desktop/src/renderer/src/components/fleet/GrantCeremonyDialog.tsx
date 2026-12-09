@@ -55,6 +55,8 @@ export function GrantCeremonyDialog(): ReactElement | null {
       ? (FLEET_RAISE_RUNGS.find((r) => fleetRungRank(r) <= fleetRungRank(ceiling)) ?? rung)
       : rung;
   const aboveCeiling = ceiling !== null && FLEET_RAISE_RUNGS.every((r) => fleetRungRank(r) > fleetRungRank(ceiling));
+  // Only fires for legacy pre-unification peers that report memberExecEnabled === false
+  // below a full/terminal ceiling; unified peers derive execEnabled from the ceiling.
   const execWarning = execEnabled === false && (effectiveRung === "full" || effectiveRung === "terminal");
   const bindingRefusal = outcome !== null && !outcome.ok && outcome.reason.endsWith(FLEET_BINDING_REFUSAL);
 

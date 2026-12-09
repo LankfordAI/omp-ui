@@ -192,6 +192,7 @@ const NON_BROADCAST_SETTINGS: readonly string[] = [
   "streamStallTenMinDefaultSeeded",
   "swarmDefaultOnSeeded",
   "transcriptStyleCleanDefaultSeeded",
+  "fleetCeilingUnifiedSeeded",
   "remoteEnabled",
   "remoteBind",
   "remotePort",

@@ -159,9 +159,6 @@ export function registerFleetLegs(deps: FleetLegsDeps): FleetLegsHandle {
     if (!fleetRungAtLeast(rung, need)) {
       return { ok: false, reason: `${requester.label} holds fleet access "${rung}" on this machine; this call needs "${need}"` };
     }
-    if (fleetRungAtLeast(need, "full") && !registry.getSetting("fleetExecEnabled")) {
-      return { ok: false, reason: "fleet exec is off on this machine (Settings → Remote instances → Fleet access)" };
-    }
     return { ok: true, rung };
   };
 
@@ -180,10 +177,11 @@ export function registerFleetLegs(deps: FleetLegsDeps): FleetLegsHandle {
   // `fleet:grantRung`: the dispatcher's effective rung here (observe floor — never refused).
   request[CH.fleetGrantRung] = (requester: FleetRequester) => {
     recordFirstSight(requester);
+    const ceiling = registry.getSetting("fleetExecCeiling");
     return {
-      rung: fleetEffectiveRung(fleetGrantOf(registry.getSetting("fleetGrants"), requester.instanceId), registry.getSetting("fleetExecCeiling")),
-      ceiling: registry.getSetting("fleetExecCeiling"),
-      execEnabled: registry.getSetting("fleetExecEnabled"),
+      rung: fleetEffectiveRung(fleetGrantOf(registry.getSetting("fleetGrants"), requester.instanceId), ceiling),
+      ceiling,
+      execEnabled: fleetRungAtLeast(ceiling, "full"),
     };
   };
 

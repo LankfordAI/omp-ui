@@ -9,9 +9,10 @@ import { seedRegistry } from "./test/fixtures";
 
 // The real MainBackend imports electron; stub the surfaces it touches (backend-remote-instances.test.ts's pattern).
 const handlers = new Map<string, (e: unknown, ...args: unknown[]) => unknown>();
+const { showOpenDialog } = vi.hoisted(() => ({ showOpenDialog: vi.fn() }));
 vi.mock("electron", () => ({
   app: { isPackaged: false, getVersion: () => "0.0.0", getPath: () => os.tmpdir() },
-  dialog: { showOpenDialog: vi.fn() },
+  dialog: { showOpenDialog },
   safeStorage: {
     isEncryptionAvailable: () => true,
     getSelectedStorageBackend: () => "test_stub",
@@ -79,15 +80,18 @@ describe.skipIf(process.platform === "win32")("fleet exec ladder wiring (issue #
     expect(state.fleetGrants[MANAGER.instanceId]?.rung).toBeUndefined();
   });
 
-  it("runs only once the master switch, the ceiling, and the grant all allow it", async () => {
+  it("runs once the ceiling and grant allow it, and derives fleetExecEnabled from the ceiling", async () => {
     boot();
-    await invoke(CH.setFleetExecEnabled, true);
     await invoke(CH.setFleetExecCeiling, "full");
+    expect(await invoke<BackendState>(CH.getState)).toMatchObject({ fleetExecEnabled: true, fleetExecCeiling: "full" });
+    expect(await invoke(CH.fleetGrantRung, MANAGER)).toEqual({ rung: "dispatch", ceiling: "full", execEnabled: true });
     expect(await exec("echo hi")).toMatchObject({ status: "refused" }); // default grant is dispatch
     await invoke(CH.fleetGrantSet, MANAGER.instanceId, "full");
     expect(await exec("echo hi")).toMatchObject({ status: "accepted", exitCode: 0, stdout: "hi\n" });
-    await invoke(CH.setFleetExecEnabled, false); // the switch lands on the next request
-    expect(await exec("echo hi")).toMatchObject({ status: "refused", reason: expect.stringContaining("fleet exec is off") });
+    await invoke(CH.setFleetExecCeiling, "manage"); // lowering the ceiling refuses the next request
+    expect(await invoke<BackendState>(CH.getState)).toMatchObject({ fleetExecEnabled: false, fleetExecCeiling: "manage" });
+    expect(await invoke(CH.fleetGrantRung, MANAGER)).toEqual({ rung: "manage", ceiling: "manage", execEnabled: false });
+    expect(await exec("echo hi")).toMatchObject({ status: "refused", reason: expect.stringContaining('this call needs "full"') });
 
     const audit = await invoke<FleetAuditEntry[]>(CH.fleetAudit);
     expect(audit.filter((e) => e.action === "exec").map((e) => e.accepted)).toEqual([false, true, false]);
@@ -96,7 +100,6 @@ describe.skipIf(process.platform === "win32")("fleet exec ladder wiring (issue #
 
   it("raises a grant only with this machine's token, clamped by the ceiling", async () => {
     boot();
-    await invoke(CH.setFleetExecEnabled, true);
     await invoke(CH.setFleetExecCeiling, "full");
     expect(await invoke(CH.fleetGrantRaise, { requester: MANAGER, targetRung: "full", credential: "wrong" })).toMatchObject({ ok: false });
     expect(await exec("echo hi")).toMatchObject({ status: "refused" });
@@ -105,7 +108,7 @@ describe.skipIf(process.platform === "win32")("fleet exec ladder wiring (issue #
 
     // Lowering the ceiling caps the stored grant without touching it.
     await invoke(CH.setFleetExecCeiling, "manage");
-    expect(await invoke(CH.fleetGrantRung, MANAGER)).toMatchObject({ rung: "manage" });
+    expect(await invoke(CH.fleetGrantRung, MANAGER)).toMatchObject({ rung: "manage", execEnabled: false });
     expect(await exec("echo hi")).toMatchObject({ status: "refused" });
   });
 
@@ -131,6 +134,17 @@ describe.skipIf(process.platform === "win32")("fleet exec ladder wiring (issue #
     boot();
     await invoke(CH.setFleetProjectRoots, ["/srv/repos", "relative", "C:\\code"]);
     expect((await invoke<BackendState>(CH.getState)).fleetProjectRoots).toEqual(["/srv/repos", "C:\\code"]);
+  });
+
+  it("picks a project root folder via Electron dialog or returns null on cancel", async () => {
+    boot();
+    showOpenDialog.mockReset();
+    showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ["/srv/repos"] });
+    expect(await invoke(CH.fleetPickProjectRoot)).toBe("/srv/repos");
+    showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: ["/srv/repos"] });
+    expect(await invoke(CH.fleetPickProjectRoot)).toBeNull();
+    showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [] });
+    expect(await invoke(CH.fleetPickProjectRoot)).toBeNull();
   });
 
   // #906: a fleet register lands on the same add path as the user's project:add.

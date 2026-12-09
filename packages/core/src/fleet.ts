@@ -1720,17 +1720,72 @@ export function parseFleetProjectFilesRequest(value: unknown): FleetProjectFiles
   return { requester, path: dir, files };
 }
 
-/** Registry-safe project roots: absolute directories only; anything else drops the entry. */
+/**
+ * True when a normalized or realpath-resolved directory path is a filesystem
+ * root (`/` on POSIX, a Windows drive root like `C:\` or `C:/`, or a bare UNC
+ * host/share root like `\\server` or `\\server\share`). Pure string check so
+ * `fleet.ts` stays browser-safe.
+ */
+export function isFilesystemRootPath(realPath: string): boolean {
+  if (realPath.length === 0) return true;
+  if (realPath.startsWith("\\\\")) {
+    const segments = realPath.slice(2).split(/[\\/]+/).filter((s) => s.length > 0);
+    return segments.length < 3;
+  }
+  if (/^[A-Za-z]:[\\/]*$/.test(realPath)) return true;
+  if (realPath.startsWith("/")) {
+    const segments = realPath.split("/").filter((s) => s.length > 0 && s !== ".");
+    return segments.length === 0;
+  }
+  return false;
+}
+
+/**
+ * Registry-safe project roots: absolute non-root directories without traversal
+ * segments, normalized and deduplicated; anything else drops the entry.
+ */
 export function parseFleetProjectRoots(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
-  return value.filter(
-    (root): root is string =>
-      typeof root === "string" &&
-      root.length > 1 &&
-      root.length <= 4_096 &&
-      !CONTROL_CHARS.test(root) &&
-      (root.startsWith("/") || /^[A-Za-z]:[\\/]/.test(root) || root.startsWith("\\\\")),
-  );
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string" || entry.length === 0 || entry.length > 4_096 || CONTROL_CHARS.test(entry)) {
+      continue;
+    }
+    let normalized: string | null = null;
+    if (entry.startsWith("\\\\")) {
+      // UNC path: \\server\share\subpath (reject bare \\, \\server, \\server\share, or . / .. segments).
+      const rawSegments = entry.slice(2).split(/[\\/]+/);
+      if (rawSegments.some((s) => s === "." || s === "..")) continue;
+      const segments = rawSegments.filter((s) => s.length > 0);
+      if (segments.length < 3) continue;
+      normalized = `\\\\${segments.join("\\")}`;
+    } else if (/^[A-Za-z]:[\\/]/.test(entry)) {
+      // Windows drive path: preserve the separator style (backslash vs forward slash),
+      // collapse repeated separators, strip trailing separators, reject . / .. and bare drive roots.
+      const drive = entry.slice(0, 2);
+      const sep = entry[2]!;
+      const rest = entry.slice(3);
+      const rawSegments = rest.split(/[\\/]+/);
+      if (rawSegments.some((s) => s === "." || s === "..")) continue;
+      const segments = rawSegments.filter((s) => s.length > 0);
+      if (segments.length === 0) continue;
+      normalized = `${drive}${sep}${segments.join(sep)}`;
+    } else if (entry.startsWith("/")) {
+      // POSIX path: reject .. segments, drop empty and . segments, reject root "/".
+      const rawSegments = entry.split("/");
+      if (rawSegments.some((s) => s === "..")) continue;
+      const segments = rawSegments.filter((s) => s.length > 0 && s !== ".");
+      if (segments.length === 0) continue;
+      normalized = `/${segments.join("/")}`;
+    } else {
+      continue;
+    }
+    if (isFilesystemRootPath(normalized) || seen.has(normalized)) continue;
+    seen.add(normalized);
+    out.push(normalized);
+  }
+  return out;
 }
 
 // ── Model choice (#956) ─────────────────────────────────────────────────────

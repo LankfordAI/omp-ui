@@ -137,8 +137,8 @@ const execCall = (over: Record<string, unknown> = {}) => [{ requester: MANAGER, 
 // ── exec round-trip incl. detach -> poll -> result ───────────────────────────
 
 describe("lite member exec legs (mirrors backend-fleet-exec.test.ts)", () => {
-  it("runs only once the master switch, the ceiling, and the grant all allow it", async () => {
-    const registry = fakeRegistry({ fleetExecEnabled: true, fleetExecCeiling: "full" });
+  it("runs once the ceiling and the grant allow it, and refuses when the ceiling drops", async () => {
+    const registry = fakeRegistry({ fleetExecEnabled: false, fleetExecCeiling: "full" });
     const audit: FleetAuditEntry[] = [];
     const exec = fakeExec();
     const legs = registerFleetLegs({ registry, host: hostSeam(), exec, auditSink: (e) => audit.push(e) });
@@ -161,10 +161,10 @@ describe("lite member exec legs (mirrors backend-fleet-exec.test.ts)", () => {
     });
     expect(exec.calls).toEqual(["run echo hi"]);
 
-    registry.setSetting("fleetExecEnabled", false); // the switch lands on the next request
+    registry.setSetting("fleetExecCeiling", "manage"); // lowering the ceiling lands on the next request
     expect(await dispatchRequest(table, CH.fleetExec, execCall())).toMatchObject({
       status: "refused",
-      reason: expect.stringContaining("fleet exec is off"),
+      reason: expect.stringContaining('this call needs "full"'),
     });
 
     // The same accepted/refused ledger the desktop test asserts.
@@ -247,8 +247,10 @@ describe("lite member grant store (issue #901 raise ceremony)", () => {
     expect(stateChanged).toHaveBeenCalledTimes(1);
 
     // Lowering the ceiling caps the effective rung without touching the store.
+    registry.setSetting("fleetExecCeiling", "full");
+    expect(await dispatchRequest(table, CH.fleetGrantRung, [MANAGER])).toEqual({ rung: "full", ceiling: "full", execEnabled: true });
     registry.setSetting("fleetExecCeiling", "manage");
-    expect(await dispatchRequest(table, CH.fleetGrantRung, [MANAGER])).toMatchObject({ rung: "manage" });
+    expect(await dispatchRequest(table, CH.fleetGrantRung, [MANAGER])).toEqual({ rung: "manage", ceiling: "manage", execEnabled: false });
     // A raise above the ceiling is refused with the member's own text.
     expect(await dispatchRequest(table, CH.fleetGrantRaise, [{ requester: MANAGER, targetRung: "terminal", credential: TOKEN }])).toEqual({
       ok: false,
@@ -355,13 +357,17 @@ describe("lite member terminal legs (mirrors fleet-server.test.ts ordering)", ()
     expect(terminals.events).toEqual([]);
   });
 
-  it("keeps the master switch above the Terminal rung too", async () => {
+  it("gates the Terminal rung strictly on ceiling rather than legacy fleetExecEnabled", async () => {
     const registry = fakeRegistry({ fleetExecCeiling: "terminal", fleetExecEnabled: false });
     registry.setSetting("fleetGrants", { [MANAGER.instanceId]: { rung: "terminal", label: "desk", updatedAt: "t" } });
     const table = tableOf(registerFleetLegs({ registry, host: hostSeam(), terminals: fakeTerminals() }));
-    expect(await dispatchRequest(table, CH.fleetTerminalOpen, [{ requester: MANAGER, terminalId: "t-1", cols: 80, rows: 24 }])).toMatchObject({
+    expect(await dispatchRequest(table, CH.fleetTerminalOpen, [{ requester: MANAGER, terminalId: "t-1", cols: 80, rows: 24 }])).toEqual({
+      status: "accepted",
+    });
+    registry.setSetting("fleetExecCeiling", "full");
+    expect(await dispatchRequest(table, CH.fleetTerminalOpen, [{ requester: MANAGER, terminalId: "t-2", cols: 80, rows: 24 }])).toMatchObject({
       status: "refused",
-      reason: expect.stringContaining("fleet exec is off"),
+      reason: expect.stringContaining('needs "terminal"'),
     });
   });
 });
@@ -672,6 +678,46 @@ describe("host-lite node adapters for non-git projects (#1581)", () => {
       headCommit: null,
     });
     expect(added).toEqual([plain]);
+  });
+
+  it("createProjectLegs rejects a declared root symlink pointing to the filesystem root in register, clone, and writeFiles", async () => {
+    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-lite-root-link-")));
+    dirs.push(base);
+    const fsRoot = path.parse(base).root;
+    const symlinkRoot = path.join(base, "root-link");
+    const project = path.join(base, "proj");
+    fs.mkdirSync(project);
+    fs.symlinkSync(fsRoot, symlinkRoot);
+
+    const execGit = vi.fn(async () => ({ stdout: Buffer.from("") }));
+    const legs = createProjectLegs({
+      addProject: async () => {},
+      execGit,
+    });
+
+    expect(await legs.register(project, [symlinkRoot])).toEqual({
+      status: "refused",
+      reason: expect.stringContaining("not under a declared project root"),
+    });
+    expect(await legs.clone("https://github.com/acme/repo.git", [symlinkRoot])).toMatchObject({
+      status: "refused",
+    });
+    expect(execGit).not.toHaveBeenCalled();
+    expect(
+      await legs.writeFiles(
+        {
+          requester: MANAGER,
+          path: project,
+          files: [{ path: ".env", data: Buffer.from("A=1").toString("base64"), executable: false }],
+        },
+        [symlinkRoot],
+        () => true,
+      ),
+    ).toEqual({
+      status: "refused",
+      reason: expect.stringContaining("not under a declared project root"),
+    });
+    expect(fs.existsSync(path.join(project, ".env"))).toBe(false);
   });
 
   it("createHostReportLegs().projects() reports isGitRepo accurately for git and plain directories", async () => {

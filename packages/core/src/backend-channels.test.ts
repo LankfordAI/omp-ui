@@ -489,6 +489,7 @@ const VALID_ARGS = {
   fleetProjectManage: [
     { requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null }, verb: "clone", repositoryUrl: "https://github.com/owner/repo.git" },
   ],
+  fleetPickProjectRoot: [],
   fleetGrantRung: [{ instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null }],
   fleetGrantRaise: [
     {

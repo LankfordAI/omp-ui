@@ -28,6 +28,7 @@ import { isProjectIcon } from "./project-icon";
 import { parsePullRequestLinks } from "./pull-requests";
 import { parseKeybindingOverrides, type KeybindingOverrides } from "./keybindings";
 import {
+  fleetRungAtLeast,
   isFleetProvenance,
   parseFleetGrants,
   parseFleetPlacement,
@@ -203,6 +204,9 @@ export interface RegistrySettings {
   /** One-time seed marker (#1564): legacy registries persisted the old detailed
    *  default; the first load on a new build flips transcriptStyle to clean once. */
   transcriptStyleCleanDefaultSeeded: boolean;
+  /** One-time migration marker: unified fleetExecCeiling clamps legacy
+   *  `fleetExecEnabled: false` + ceiling >= "full" down to "manage" once. */
+  fleetCeilingUnifiedSeeded: boolean;
   /**
    * App-wide Council roster for /council (ADR-0088): null = unset. Members
    * resolve project → global → empty, so with neither document set no
@@ -582,6 +586,10 @@ export const SETTINGS: SettingDescriptors = {
     () => false,
     (value): value is boolean => typeof value === "boolean",
   ),
+  fleetCeilingUnifiedSeeded: validatedSetting(
+    () => false,
+    (value): value is boolean => typeof value === "boolean",
+  ),
   councilRoster: validatedSetting<CouncilDocument | null>(
     () => null,
     (value): value is CouncilDocument | null => value === null || isCouncilDocument(value),
@@ -799,6 +807,19 @@ function parseSettings(raw: object | undefined): RegistrySettings {
   if (!("fleetAgentHostTools" in (values ?? {}))) {
     settings.fleetAgentHostTools = settings.fleetAgentDispatch;
   }
+  // One-time migration: `fleetExecCeiling` is now the sole member-side master
+  // gate for exec and terminal rungs. Legacy registries that had the old
+  // `fleetExecEnabled: false` master switch off while holding a ceiling of
+  // "full" or "terminal" clamp once to "manage" so upgrading never widens
+  // access silently.
+  if (
+    !settings.fleetCeilingUnifiedSeeded &&
+    values !== undefined &&
+    values["fleetExecEnabled"] === false &&
+    fleetRungAtLeast(settings.fleetExecCeiling, "full")
+  ) {
+    settings.fleetExecCeiling = "manage";
+  }
   return settings;
 }
 
@@ -818,6 +839,7 @@ function emptyRegistry(): RegistryData {
       streamStallTenMinDefaultSeeded: true,
       swarmDefaultOnSeeded: true,
       transcriptStyleCleanDefaultSeeded: true,
+      fleetCeilingUnifiedSeeded: true,
     },
     projects: [],
     sessions: [],
@@ -1357,6 +1379,19 @@ function seedTranscriptStyleCleanDefault(file: string, data: RegistryData): void
 }
 
 /**
+ * One-time migration: `fleetExecCeiling` is the sole member-side master gate
+ * for exec and terminal rungs. `parseSettings` already clamped any legacy
+ * `fleetExecEnabled: false` + ceiling >= "full" down to `"manage"`; persist
+ * the marker once so a later explicit raise to `"full"` or `"terminal"` is
+ * never re-clamped.
+ */
+function seedFleetCeilingUnified(file: string, data: RegistryData): void {
+  if (data.settings.fleetCeilingUnifiedSeeded) return;
+  data.settings.fleetCeilingUnifiedSeeded = true;
+  writeRegistry(file, data);
+}
+
+/**
  * omp-ui's own state (projects + owned sessions), persisted as JSON.
  * Records are per lineage (one per spawned process); `sessionId: null` is
  * valid at every layer — a session can live minutes or forever without a file.
@@ -1413,6 +1448,7 @@ export class Registry {
       seedStreamStallTenMinDefault(file, data);
       seedSwarmDefaultOn(file, data);
       seedTranscriptStyleCleanDefault(file, data);
+      seedFleetCeilingUnified(file, data);
       return registry;
     }
     // Corrupt (or unknown schemaVersion): quarantine and start empty.

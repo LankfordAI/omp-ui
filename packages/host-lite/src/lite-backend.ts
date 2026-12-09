@@ -1,5 +1,6 @@
 import {
   CH,
+  fleetRungAtLeast,
   redactFleetGrants,
   type BackendState,
   type ChannelTable,
@@ -81,6 +82,7 @@ type BroadcastSettings = Omit<
   | "themeAgentAccessDefaultOnSeeded"
   | "streamStallTenMinDefaultSeeded"
   | "transcriptStyleCleanDefaultSeeded"
+  | "fleetCeilingUnifiedSeeded"
   | "remoteEnabled"
   | "remoteBind"
   | "remotePort"
@@ -110,6 +112,7 @@ export function broadcastSettings(registry: Registry): BroadcastSettings {
     streamStallTenMinDefaultSeeded: _m6,
     swarmDefaultOnSeeded: _m7,
     transcriptStyleCleanDefaultSeeded: _m8,
+    fleetCeilingUnifiedSeeded: _m9,
     remoteEnabled: _e,
     remoteBind: _b,
     remotePort: _p,
@@ -126,6 +129,7 @@ export function broadcastSettings(registry: Registry): BroadcastSettings {
   } = snapshot;
   return {
     ...broadcast,
+    fleetExecEnabled: fleetRungAtLeast(broadcast.fleetExecCeiling, "full"),
     fleetGrants: redactFleetGrants(broadcast.fleetGrants),
     artifactLibraryEnabled: false,
     swarmEnabled: false,

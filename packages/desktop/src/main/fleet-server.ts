@@ -77,6 +77,9 @@ import { appendMainLog } from "./main-log";
 
 const AUDIT_RING_CAPACITY = 200;
 const AUDIT_DETAIL_LIMIT = 200;
+function isRootDir(realPath: string): boolean {
+  return path.parse(realPath).root === realPath;
+}
 
 /**
  * Run one bounded command: fresh child, no PTY, no stdin, byte-capped output,
@@ -212,8 +215,8 @@ export class FleetServer {
   }
 
   /**
-   * The ladder check: effective rung = min(grant ?? "dispatch", ceiling);
-   * Full control and above additionally require the host master switch.
+   * The ladder check: effective rung = min(grant ?? "dispatch", ceiling).
+   * The ceiling is the sole member-side master gate.
    * First sight of a dispatcher records it (label only) so the Fleet-access
    * UI can name it.
    */
@@ -240,9 +243,6 @@ export class FleetServer {
     if (!fleetRungAtLeast(rung, need)) {
       return { ok: false, reason: `${requester.label} holds fleet access "${rung}" on this machine; this call needs "${need}"` };
     }
-    if (fleetRungAtLeast(need, "full") && !registry.getSetting("fleetExecEnabled")) {
-      return { ok: false, reason: "fleet exec is off on this machine (Settings → Remote instances → Fleet access)" };
-    }
     return { ok: true, rung };
   }
 
@@ -250,10 +250,11 @@ export class FleetServer {
   grantRung(requester: FleetRequester): { rung: FleetRung; ceiling: FleetRung; execEnabled: boolean } {
     this.#recordFirstSight(requester);
     const registry = this.#deps.registry;
+    const ceiling = registry.getSetting("fleetExecCeiling");
     return {
-      rung: fleetEffectiveRung(fleetGrantOf(registry.getSetting("fleetGrants"), requester.instanceId), registry.getSetting("fleetExecCeiling")),
-      ceiling: registry.getSetting("fleetExecCeiling"),
-      execEnabled: registry.getSetting("fleetExecEnabled"),
+      rung: fleetEffectiveRung(fleetGrantOf(registry.getSetting("fleetGrants"), requester.instanceId), ceiling),
+      ceiling,
+      execEnabled: fleetRungAtLeast(ceiling, "full"),
     };
   }
 
@@ -606,9 +607,9 @@ export class FleetServer {
    */
   enforceLadder(): void {
     const registry = this.#deps.registry;
+    const ceiling = registry.getSetting("fleetExecCeiling");
     const holds = (id: string, need: FleetRung) =>
-      registry.getSetting("fleetExecEnabled") &&
-      fleetRungAtLeast(fleetEffectiveRung(fleetGrantOf(registry.getSetting("fleetGrants"), id), registry.getSetting("fleetExecCeiling")), need);
+      fleetRungAtLeast(fleetEffectiveRung(fleetGrantOf(registry.getSetting("fleetGrants"), id), ceiling), need);
     this.#detached.revokeWhere((id) => holds(id, "full"));
     this.#maintenance.revokeWhere((id) => holds(id, "full"));
     this.#terminals.revokeWhere((id) => holds(id, "terminal"));
@@ -658,6 +659,13 @@ export class FleetServer {
     if (name === null) return { status: "refused", reason: "repositoryUrl has no usable repository name" };
     let dest: string | null = null;
     for (const root of roots) {
+      let realRoot: string;
+      try {
+        realRoot = fs.realpathSync(root);
+      } catch {
+        continue;
+      }
+      if (isRootDir(realRoot)) continue;
       const candidate = path.join(root, name);
       if (!fs.existsSync(candidate)) {
         dest = candidate;
@@ -704,6 +712,7 @@ export class FleetServer {
       } catch {
         return false;
       }
+      if (isRootDir(realRoot)) return false;
       return real === realRoot || real.startsWith(realRoot + path.sep);
     });
     if (!underRoot) return { status: "refused", reason: `${real} is not under a declared project root` };
@@ -742,11 +751,14 @@ export class FleetServer {
     }
     const roots = this.#deps.registry.getSetting("fleetProjectRoots");
     const underRoot = roots.some((root) => {
+      let realRoot: string;
       try {
-        return real.startsWith(fs.realpathSync(root) + path.sep);
+        realRoot = fs.realpathSync(root);
       } catch {
         return false;
       }
+      if (isRootDir(realRoot)) return false;
+      return real.startsWith(realRoot + path.sep);
     });
     if (!underRoot) return refuse(`${real} is not under a declared project root`);
     const registered = this.#deps.registry.projects.some((p) => {

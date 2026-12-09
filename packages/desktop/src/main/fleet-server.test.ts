@@ -216,7 +216,7 @@ describe("FleetServer ladder (issue #901)", () => {
   });
 
   // Every grant × ceiling: the effective rung never exceeds the ceiling, and
-  // Full control and Terminal additionally need the master switch.
+  // the ceiling is the sole member-side master gate.
   it.each(FLEET_RUNGS.flatMap((g) => FLEET_RUNGS.map((c) => [g, c] as const)))(
     "grant %s under ceiling %s",
     (granted, ceiling) => {
@@ -225,25 +225,29 @@ describe("FleetServer ladder (issue #901)", () => {
       const s = server();
       const rank = (r: FleetRung): number => FLEET_RUNGS.indexOf(r);
       const effective = FLEET_RUNGS[Math.min(rank(granted), rank(ceiling))]!;
-      const switched = (need: FleetRung) => rank(need) >= rank("full");
-      expect(s.grantRung(A).rung).toBe(effective);
+      expect(s.grantRung(A)).toEqual({
+        rung: effective,
+        ceiling,
+        execEnabled: rank(ceiling) >= rank("full"),
+      });
       for (const need of FLEET_RUNGS) {
-        const verdict = s.check(A, need);
-        if (switched(need)) expect(verdict.ok).toBe(false); // master switch off
-        else expect(verdict.ok).toBe(rank(effective) >= rank(need));
-      }
-      registry.setSetting("fleetExecEnabled", true);
-      for (const need of FLEET_RUNGS.filter(switched)) {
-        expect(server().check(A, need).ok).toBe(rank(effective) >= rank(need));
+        expect(s.check(A, need).ok).toBe(rank(effective) >= rank(need));
       }
     },
   );
 
-  it("names the switch when only the master switch blocks exec", () => {
-    registry.setSetting("fleetExecCeiling", "full");
-    grant(A.instanceId, "full");
-    const verdict = server().check(A, "full");
-    expect(verdict).toEqual({ ok: false, reason: expect.stringContaining("fleet exec is off") });
+  it("allows exec and terminal from ceiling alone without a separate fleetExecEnabled toggle", () => {
+    registry.setSetting("fleetExecEnabled", false);
+    registry.setSetting("fleetExecCeiling", "terminal");
+    grant(A.instanceId, "terminal");
+    const s = server();
+    expect(s.check(A, "full")).toEqual({ ok: true, rung: "terminal" });
+    expect(s.check(A, "terminal")).toEqual({ ok: true, rung: "terminal" });
+    expect(s.grantRung(A)).toEqual({ rung: "terminal", ceiling: "terminal", execEnabled: true });
+
+    registry.setSetting("fleetExecCeiling", "manage");
+    expect(s.check(A, "full")).toEqual({ ok: false, reason: expect.stringContaining('this call needs "full"') });
+    expect(s.grantRung(A)).toEqual({ rung: "manage", ceiling: "manage", execEnabled: false });
   });
 });
 
@@ -252,7 +256,6 @@ posix("FleetServer fleet terminal (issue #991)", () => {
   const open = (s: FleetServer, who: FleetRequester, terminalId: string) =>
     s.terminalOpen({ requester: who, terminalId, cols: 80, rows: 24 });
   const openLadder = () => {
-    registry.setSetting("fleetExecEnabled", true);
     registry.setSetting("fleetExecCeiling", "terminal");
   };
 
@@ -266,7 +269,7 @@ posix("FleetServer fleet terminal (issue #991)", () => {
   });
 
   it("is unreachable at the default ceiling even with a Terminal grant", () => {
-    registry.setSetting("fleetExecEnabled", true);
+    registry.setSetting("fleetExecCeiling", "dispatch");
     grant(A.instanceId, "terminal");
     expect(open(server(), A, "t-1").status).toBe("refused");
     expect(spawned).toEqual([]);
@@ -302,6 +305,18 @@ posix("FleetServer fleet terminal (issue #991)", () => {
     const s = server();
     open(s, A, "t-1");
     s.setGrant(A.instanceId, "full");
+    expect(spawned[0]!.killed).toBe(true);
+    spawned[0]!.exit(129);
+    expect(s.auditEntries().at(-1)).toMatchObject({ action: "terminal", detail: "t-1 ended (revoked)" });
+  });
+
+  it("ends the shell when lowering the ceiling drops the dispatcher below Terminal", () => {
+    openLadder();
+    grant(A.instanceId, "terminal");
+    const s = server();
+    open(s, A, "t-1");
+    registry.setSetting("fleetExecCeiling", "manage");
+    s.enforceLadder();
     expect(spawned[0]!.killed).toBe(true);
     spawned[0]!.exit(129);
     expect(s.auditEntries().at(-1)).toMatchObject({ action: "terminal", detail: "t-1 ended (revoked)" });
@@ -692,6 +707,24 @@ describe("FleetServer.projectManage", () => {
     });
     expect(s.auditEntries().at(-1)).toMatchObject({ action: "manage", accepted: false });
   });
+
+  it("rejects a declared project root symlink that resolves to the filesystem root", async () => {
+    const fsRoot = path.parse(base).root;
+    const symlinkRoot = path.join(base, "root-link");
+    const checkout = path.join(base, "app");
+    fs.mkdirSync(path.join(checkout, ".git"), { recursive: true });
+    fs.symlinkSync(fsRoot, symlinkRoot);
+    registry.setSetting("fleetProjectRoots", [symlinkRoot]);
+    const s = server(execGit);
+    expect(await s.projectManage({ requester: A, verb: "register", path: checkout })).toEqual({
+      status: "refused",
+      reason: expect.stringContaining("not under a declared project root"),
+    });
+    expect(await s.projectManage({ requester: A, verb: "clone", repositoryUrl: "https://github.com/acme/repo.git" })).toMatchObject({
+      status: "refused",
+    });
+    expect(execGit).not.toHaveBeenCalled();
+  });
 });
 
 posix("FleetServer.projectFiles (Project copy, issue #992)", () => {
@@ -756,29 +789,44 @@ posix("FleetServer.projectFiles (Project copy, issue #992)", () => {
       fs.rmSync(outside, { recursive: true, force: true });
     }
   });
+
+  it("refuses projectFiles when the only declared root is a symlink to the filesystem root", async () => {
+    const fsRoot = path.parse(base).root;
+    const symlinkRoot = path.join(base, "root-link");
+    fs.symlinkSync(fsRoot, symlinkRoot);
+    registry.setSetting("fleetProjectRoots", [symlinkRoot]);
+    const outcome = await server().projectFiles({
+      requester: A,
+      path: checkout,
+      files: [{ path: ".env", data: b64("A=1"), executable: false }],
+    });
+    expect(outcome).toEqual({
+      status: "refused",
+      reason: expect.stringContaining("not under a declared project root"),
+    });
+    expect(fs.existsSync(path.join(checkout, ".env"))).toBe(false);
+  });
 });
 
 function openFull(instanceId: string): void {
-  registry.setSetting("fleetExecEnabled", true);
   registry.setSetting("fleetExecCeiling", "full");
   grant(instanceId, "full");
 }
 
 posix("FleetServer detached exec (issue #905)", () => {
-  it("follows the ladder: refused below Full control and with the master switch off", () => {
+  it("follows the ladder: refused below Full control and when the ceiling drops below Full", () => {
     registry.setSetting("fleetExecCeiling", "full");
     grant(A.instanceId, "manage");
-    registry.setSetting("fleetExecEnabled", true);
     const s = server();
     expect(s.execDetach({ requester: A, command: "sleep 1", cwd: null, timeoutMs: null })).toEqual({
       status: "refused",
       reason: expect.stringContaining('this call needs "full"'),
     });
     grant(A.instanceId, "full");
-    registry.setSetting("fleetExecEnabled", false);
+    registry.setSetting("fleetExecCeiling", "manage");
     expect(s.execDetach({ requester: A, command: "sleep 2", cwd: null, timeoutMs: null })).toEqual({
       status: "refused",
-      reason: expect.stringContaining("fleet exec is off"),
+      reason: expect.stringContaining('this call needs "full"'),
     });
     expect(s.auditEntries()).toEqual([
       expect.objectContaining({ action: "exec-detached", rung: "full", accepted: false, detail: "sleep 1" }),
@@ -818,6 +866,20 @@ posix("FleetServer detached exec (issue #905)", () => {
       exitCode: null,
     });
     expect(s.auditEntries().at(-1)).toMatchObject({ action: "exec-detached", accepted: true, detail: `${start.execId.slice(0, 8)} revoked` });
+  });
+
+  it("revokes a running exec when lowering the ceiling drops it below Full control", async () => {
+    openFull(A.instanceId);
+    const s = server();
+    const start = s.execDetach({ requester: A, command: "sleep 30", cwd: null, timeoutMs: null });
+    if (start.status !== "accepted") throw new Error(start.reason);
+    registry.setSetting("fleetExecCeiling", "manage");
+    s.enforceLadder();
+    expect(await s.execPoll({ requester: A, execId: start.execId, waitMs: 5_000, cancel: false })).toMatchObject({
+      status: "accepted",
+      state: "revoked",
+      exitCode: null,
+    });
   });
 });
 
@@ -903,16 +965,14 @@ describe("FleetServer.updateMember (fleet remote version update)", () => {
     expect(updateStubs.checkOmpUpdate).not.toHaveBeenCalled();
   });
 
-  it("refuses with the master switch off even at a full grant, and on a manage ceiling", async () => {
+  it("refuses when the ceiling drops to manage even at a full grant", async () => {
     openFull(A.instanceId);
-    registry.setSetting("fleetExecEnabled", false);
+    registry.setSetting("fleetExecCeiling", "manage");
     const s = server();
     expect(await s.updateMember(updateReq({ target: "app", action: "stage" }))).toEqual({
       status: "refused",
-      reason: "fleet exec is off on this machine (Settings → Remote instances → Fleet access)",
+      reason: 'studio holds fleet access "manage" on this machine; this call needs "full"',
     });
-    registry.setSetting("fleetExecEnabled", true);
-    registry.setSetting("fleetExecCeiling", "manage");
     expect(await s.updateMember(updateReq({ target: "app", action: "apply" }))).toEqual({
       status: "refused",
       reason: 'studio holds fleet access "manage" on this machine; this call needs "full"',

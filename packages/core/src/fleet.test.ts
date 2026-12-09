@@ -18,6 +18,7 @@ import {
   fleetVersionsLine,
   formatFleetMachines,
   isFleetProvenance,
+  isFilesystemRootPath,
   isOutsideSenderKind,
   maskCommandSecrets,
   LOCAL_MACHINE_KEY,
@@ -389,14 +390,46 @@ describe("fleet exec ladder contracts (issue #901)", () => {
     expect(parseFleetGrants([1, 2])).toEqual({});
   });
 
-  it("keeps only absolute project roots", () => {
-    expect(parseFleetProjectRoots(["/srv/repos", "C:\\repos", "D:/code", "\\\\nas\\share", "relative/dir", "/", "", 3, "/bad\u0000root"])).toEqual([
-      "/srv/repos",
-      "C:\\repos",
-      "D:/code",
-      "\\\\nas\\share",
-    ]);
+  it("keeps only non-root normalized absolute project roots without traversal", () => {
+    expect(
+      parseFleetProjectRoots([
+        "/",
+        "//",
+        "/./",
+        "/.",
+        "///./",
+        "C:\\",
+        "C:/",
+        "\\\\server\\share",
+        "\\\\server\\",
+        "\\\\",
+        "/srv/../etc",
+        "C:\\code\\..\\secret",
+        "\\\\srv\\share\\..\\other",
+        "relative/dir",
+        "",
+        3,
+        "/bad\u0000root",
+        "/srv/repos/",
+        "/srv/repos",
+        "//srv///repos/./",
+        "C:\\code\\",
+        "C:\\\\code",
+        "D:/code/",
+        "\\\\srv\\share\\repos\\",
+        "\\\\srv\\share\\repos",
+      ]),
+    ).toEqual(["/srv/repos", "C:\\code", "D:/code", "\\\\srv\\share\\repos"]);
     expect(parseFleetProjectRoots("not an array")).toEqual([]);
+  });
+
+  it("identifies POSIX, Windows drive, and bare UNC roots via isFilesystemRootPath", () => {
+    for (const root of ["", "/", "//", "/.", "/./", "C:\\", "C:/", "c:", "\\\\", "\\\\server", "\\\\server\\share", "\\\\server\\share\\"]) {
+      expect(isFilesystemRootPath(root), root).toBe(true);
+    }
+    for (const dir of ["/srv", "/srv/repos", "C:\\code", "D:/code", "\\\\server\\share\\repos"]) {
+      expect(isFilesystemRootPath(dir), dir).toBe(false);
+    }
   });
 
   it("parses the exec and project tool arguments with plain refusals", () => {
