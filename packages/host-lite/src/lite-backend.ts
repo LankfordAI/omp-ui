@@ -156,33 +156,29 @@ export class LiteBackend implements RemoteHost {
       }
       const payload = args[0];
       if (coversRegistrySessions(deps.registry, payload)) {
-        const merged = mergeRegistryState(deps.registry, payload);
         if (this.#pendingAsyncState === 0) {
-          this.emit(channel, [merged]);
+          try {
+            this.emit(channel, [mergeRegistryState(deps.registry, payload)]);
+          } catch (err: unknown) {
+            console.warn(`[host-lite] state:changed broadcast failed: ${String(err)}`);
+          }
           return;
         }
-        this.#pendingAsyncState += 1;
-        const broadcast = this.#stateChain.then(() => {
-          this.emit(channel, [merged]);
+        const merged = (() => {
+          try {
+            return { ok: true as const, value: mergeRegistryState(deps.registry, payload) };
+          } catch (err: unknown) {
+            return { ok: false as const, err };
+          }
+        })();
+        this.#enqueueStateBroadcast(() => {
+          if (!merged.ok) throw merged.err;
+          this.emit(channel, [merged.value]);
         });
-        this.#stateChain = broadcast
-          .catch(() => {})
-          .finally(() => {
-            this.#pendingAsyncState -= 1;
-          });
         return;
       }
-      this.#pendingAsyncState += 1;
-      const broadcast = this.#stateChain.then(async () => {
+      this.#enqueueStateBroadcast(async () => {
         this.emit(channel, [await this.state()]);
-      });
-      this.#stateChain = broadcast
-        .catch(() => {})
-        .finally(() => {
-          this.#pendingAsyncState -= 1;
-        });
-      void broadcast.catch((err: unknown) => {
-        console.warn(`[host-lite] state:changed broadcast failed: ${String(err)}`);
       });
     });
     this.#fleet = deps.fleet ?? null;
@@ -220,6 +216,18 @@ export class LiteBackend implements RemoteHost {
   async state(): Promise<BackendState> {
     const base = await this.deps.sessions.state();
     return mergeRegistryState(this.deps.registry, base);
+  }
+
+  #enqueueStateBroadcast(run: () => void | Promise<void>): void {
+    this.#pendingAsyncState += 1;
+    this.#stateChain = this.#stateChain
+      .then(run)
+      .catch((err: unknown) => {
+        console.warn(`[host-lite] state:changed broadcast failed: ${String(err)}`);
+      })
+      .finally(() => {
+        this.#pendingAsyncState -= 1;
+      });
   }
 
   #buildTable(): ChannelTable {
