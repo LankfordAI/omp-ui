@@ -1292,8 +1292,14 @@ export interface LiveVoiceBadge {
   armed: boolean;
   parked: boolean;
   pending: boolean;
-  /** Hold-to-talk held; the capsule's pressed state. */
+  /** Hold-to-talk held (or talk-lock active); the capsule's active talking state. */
   talking: boolean;
+  /** Talk-lock latched (ADR-0109): survives window blur until explicitly unlocked. */
+  talkLocked?: boolean;
+  /** Buffered STT turn is currently finalizing in-flight phrase transcriptions. */
+  transcribing?: boolean;
+  /** Raw WebRTC server VAD closed a user turn while the user was still holding talk. */
+  turnSplit?: boolean;
 }
 
 /** One Settle action's undo record (issue #980): every session it settled, in request order. */
@@ -2029,15 +2035,18 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   /** Stops omp's live voice session (issue #778); `live_end` is the truth.
    *  Clears the #811 armed intent and the recap/pending buffers. */
   stopLiveVoice(tabId: string): Promise<void>;
-  /** Hold-to-talk (ADR-0070): opens the open call's microphone while held
-   *  (the peer's track and omp's `live_mute`); a release closes it after
-   *  LIVE_TALK_RELEASE_TAIL_MS. Owner-only. */
+  /** Hold-to-talk (ADR-0070, ADR-0109): opens capture while held (client-buffered
+   *  STT when voice input is configured, raw WebRTC peer mic otherwise). Owner-only. */
   setLiveTalking(tabId: string, talking: boolean): Promise<void>;
+  /** Talk-lock toggle (ADR-0109): latches talking across window blur until
+   *  explicitly unlocked (or call stop / tab park). Owner-only. */
+  setLiveTalkLocked(tabId: string, locked: boolean): Promise<void>;
+  /** Cancels an in-progress buffered long-turn capture without committing (Escape). */
+  cancelLiveTalking(tabId: string): void;
   /** Cancels any pending hold-to-talk release tail and closes the peer
    *  microphone synchronously before a plan-gate or tab-leave transition
    *  clears live timers. */
   flushLiveTalkMute(tabId: string): void;
-  /** Drops the live error strip; keeps a running session's snapshot. */
   clearLiveError(tabId: string): void;
   /** The connecting watchdog's verdict (#827): locally end a live snapshot
    *  stuck on `connecting` so the pill becomes a restartable error. */

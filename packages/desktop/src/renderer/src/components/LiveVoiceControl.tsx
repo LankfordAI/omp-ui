@@ -56,12 +56,24 @@ export function LiveVoiceControl({
   const startLiveVoice = useStore((s) => s.startLiveVoice);
   const stopLiveVoice = useStore((s) => s.stopLiveVoice);
   const setLiveTalking = useStore((s) => s.setLiveTalking);
+  const setLiveTalkLocked = useStore((s) => s.setLiveTalkLocked);
   const talking = useStore((s) => s.liveVoice[tabId]?.talking === true);
+  const talkLocked = useStore((s) => s.liveVoice[tabId]?.talkLocked === true);
+  const transcribing = useStore((s) => s.liveVoice[tabId]?.transcribing === true);
+  const turnSplit = useStore((s) => s.liveVoice[tabId]?.turnSplit === true);
   const working = useStore((s) => s.rpc[tabId]?.status === "running");
 
   const active = live !== null && !live.ended;
   const display = live === null ? null : liveDisplayPhase(live, { talking, working });
   const levels = live?.levels ?? null;
+
+  const activePhaseText = transcribing
+    ? "Transcribing…"
+    : talkLocked
+      ? "Locked · talking"
+      : display !== null
+        ? PHASE_LABEL[display](holdLabel)
+        : "…";
 
   const talkButton = (
     <button
@@ -69,33 +81,54 @@ export function LiveVoiceControl({
       disabled={disabled}
       aria-label="Hold to talk"
       title={`Hold to talk, or hold ${holdLabel} anywhere outside a text field. The microphone is closed whenever you are not holding.`}
-      aria-pressed={talking}
+      aria-pressed={talking && !talkLocked}
       onPointerDown={(e) => {
-        if (e.button !== 0) return;
+        if (e.button !== 0 || talkLocked) return;
         e.currentTarget.setPointerCapture(e.pointerId);
         void setLiveTalking(tabId, true);
       }}
-      onPointerUp={() => void setLiveTalking(tabId, false)}
-      onPointerCancel={() => void setLiveTalking(tabId, false)}
+      onPointerUp={() => { if (!talkLocked) void setLiveTalking(tabId, false); }}
+      onPointerCancel={() => { if (!talkLocked) void setLiveTalking(tabId, false); }}
       onKeyDown={(e) => {
-        if ((e.key === " " || e.key === "Enter") && !e.repeat) {
+        if ((e.key === " " || e.key === "Enter") && !e.repeat && !talkLocked) {
           e.preventDefault();
           void setLiveTalking(tabId, true);
         }
       }}
       onKeyUp={(e) => {
-        if (e.key === " " || e.key === "Enter") {
+        if ((e.key === " " || e.key === "Enter") && !talkLocked) {
           e.preventDefault();
           void setLiveTalking(tabId, false);
         }
       }}
-      onBlur={() => void setLiveTalking(tabId, false)}
+      onBlur={() => { if (!talkLocked) void setLiveTalking(tabId, false); }}
       className={cn(CAPSULE_SEGMENT, "font-mono text-ink-mid", talking && "text-ink")}
     >
       <IconMic className="size-3" />
     </button>
   );
 
+  const lockButton = (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-label={talkLocked ? "Unlock talk" : "Lock talk"}
+      title={
+        talkLocked
+          ? `Unlock and send (Shift+${holdLabel}, or Escape to cancel)`
+          : `Lock talk for long prompts (Shift+${holdLabel}) — stays open across window switches`
+      }
+      aria-pressed={talkLocked}
+      onClick={() => void setLiveTalkLocked(tabId, !talkLocked)}
+      className={cn(
+        CAPSULE_SEGMENT,
+        "font-mono text-xs text-ink-mid",
+        talkLocked && "text-signal",
+      )}
+    >
+      {talkLocked ? "Send" : "Lock"}
+    </button>
+  );
   if (layout === "sheet") {
     return (
       <div className={cn("flex min-h-11 items-center justify-between gap-2", className)}>
@@ -103,15 +136,18 @@ export function LiveVoiceControl({
           <span className="text-xs">Start live voice</span>
           <span className="font-mono text-xs">
             {active
-              ? display !== null
-                ? PHASE_LABEL[display](holdLabel)
-                : "…"
+              ? activePhaseText
               : parked
                 ? "Voice · parked"
                 : "Off"}
           </span>
         </span>
-        {active && talkButton}
+        {active && (
+          <span className="flex items-center gap-1">
+            {talkButton}
+            {lockButton}
+          </span>
+        )}
         <Switch
           on={active || parked}
           disabled={disabled || (!(active || parked) && startDisabled)}
@@ -181,10 +217,19 @@ export function LiveVoiceControl({
         title="Stop live voice"
         className={cn(CAPSULE_SEGMENT, "text-sm")}
       >
-        <Dot tone={phaseTone} pulse={display === "listening" || display === "working"} />
-        {display !== null ? PHASE_LABEL[display](holdLabel) : "…"}
+        <Dot tone={phaseTone} pulse={display === "listening" || display === "working" || talkLocked} />
+        {activePhaseText}
       </button>
       {talkButton}
+      {lockButton}
+      {turnSplit && (
+        <span
+          className="px-1.5 font-mono text-[10px] text-copper"
+          title="Server VAD ended the turn while you were still holding talk. Configure a dictation STT model for buffered long turns."
+        >
+          Split mid-hold
+        </span>
+      )}
       {levels !== null && (
         <span className="flex min-w-0 items-center gap-1 px-1.5" aria-hidden>
           <span className="flex w-8 flex-col gap-px">

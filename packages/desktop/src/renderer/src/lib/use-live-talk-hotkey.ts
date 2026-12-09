@@ -4,12 +4,15 @@ import { isTypingTarget } from "./hotkeys";
 import { useKeybinding } from "./keybindings";
 
 /**
- * Hold-to-talk for live voice (ADR-0070): the #707 bare-R gesture, on the
- * hold-to-talk key (`R` unless rebound, issue #998). Dictation's
- * listener is suppressed while a call is open (#805), so a press never
- * reaches both. Same guards: no modifiers, no auto-repeat, no composition,
- * never from a text field; the release lands from anywhere, and window blur
- * or teardown releases a held key (no keyup arrives after alt-Tab).
+ * Hold-to-talk and talk-lock for live voice (ADR-0070, ADR-0109):
+ * - Hold `R` (unless rebound, issue #998) outside a text field to talk;
+ *   releasing `R` or blurring the window ends the hold so a lost keyup after
+ *   Alt-Tab cannot stick the mic open.
+ * - `Shift+R` toggles talk-lock, which stays latched across window blur until
+ *   explicitly unlocked (`Shift+R` again, pressing `R`, or clicking unlock).
+ * - `Escape` cancels an active buffered capture without committing.
+ * Dictation's listener is suppressed while a call is open (#805), so a press
+ * never reaches both.
  */
 export function useLiveTalkHotkey(
   tabId: string,
@@ -23,6 +26,8 @@ export function useLiveTalkHotkey(
   });
   const connectionId = useStore((s) => s.rpc[tabId]?.live?.connectionId ?? null);
   const setLiveTalking = useStore((s) => s.setLiveTalking);
+  const setLiveTalkLocked = useStore((s) => s.setLiveTalkLocked);
+  const cancelLiveTalking = useStore((s) => s.cancelLiveTalking);
   const holdKey = useKeybinding("holdToTalk");
   useEffect(() => {
     if (!enabled) return;
@@ -33,10 +38,35 @@ export function useLiveTalkHotkey(
     const release = (): void => {
       if (!held) return;
       held = false;
+      // When talk-lock is latched, blur/release does not end capture.
+      if (useStore.getState().liveVoice[tabId]?.talkLocked === true) return;
       void setLiveTalking(tabId, false);
     };
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (held || e.repeat || e.shiftKey || !isR(e) || isTypingTarget(e.target)) return;
+      if (e.key === "Escape" && !e.isComposing && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const badge = useStore.getState().liveVoice[tabId];
+        if (badge?.talking === true || badge?.talkLocked === true) {
+          e.preventDefault();
+          held = false;
+          cancelLiveTalking(tabId);
+        }
+        return;
+      }
+      if (e.repeat || !isR(e) || isTypingTarget(e.target)) return;
+      const locked = useStore.getState().liveVoice[tabId]?.talkLocked === true;
+      if (e.shiftKey) {
+        e.preventDefault();
+        held = false;
+        void setLiveTalkLocked(tabId, !locked);
+        return;
+      }
+      if (locked) {
+        // Pressing bare R while locked unlocks and commits.
+        e.preventDefault();
+        void setLiveTalkLocked(tabId, false);
+        return;
+      }
+      if (held) return;
       held = true;
       void setLiveTalking(tabId, true);
     };
@@ -90,5 +120,5 @@ export function useLiveTalkHotkey(
       unbindFrame?.();
       release();
     };
-  }, [connectionId, enabled, extraFrame, holdKey, setLiveTalking, tabId]);
+  }, [cancelLiveTalking, connectionId, enabled, extraFrame, holdKey, setLiveTalking, setLiveTalkLocked, tabId]);
 }

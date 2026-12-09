@@ -1,4 +1,9 @@
 import { describe, expect, it } from "vitest";
+import {
+  agentFinalMessageAppends,
+  bufferedUserContextAppends,
+  liveContextAppendEvent,
+} from "./live-voice";
 import { randomUUID } from "node:crypto";
 import {
   applyLiveEnd,
@@ -579,5 +584,40 @@ describe("live transcript history (#817)", () => {
         `{"role":"user","turn":0,"text":"${"x".repeat(LIVE_HISTORY_TEXT_MAX_BYTES)}"}`,
       ),
     ).not.toBeNull();
+  });
+});
+
+describe("buffered long-turn context appends (ADR-0109)", () => {
+  it("emits silent developer chunks when speakable is false (normal coding turn)", () => {
+    const longText = "word ".repeat(140).trim(); // > 500 bytes
+    const appends = bufferedUserContextAppends(longText, { speakable: false });
+    expect(appends.length).toBeGreaterThan(1);
+    for (const append of appends) {
+      expect(append.channel).toBe("developer");
+      expect(new TextEncoder().encode(append.text).byteLength).toBeLessThanOrEqual(500);
+    }
+    expect(appends.map((a) => a.text).join("")).toBe(longText);
+  });
+
+  it("emits developer prefix chunks and one trailing speakable chunk for plan-review turns", () => {
+    const longText = "detail ".repeat(120).trim();
+    const appends = bufferedUserContextAppends(longText, { speakable: true });
+    expect(appends.length).toBeGreaterThan(1);
+    for (const append of appends.slice(0, -1)) {
+      expect(append.channel).toBe("developer");
+    }
+    expect(appends.at(-1)?.channel).toBe("speakable");
+    expect(liveContextAppendEvent(appends.at(-1)!)).toEqual({
+      type: "session.context.append",
+      channel: "speakable",
+      content: [{ type: "input_text", text: appends.at(-1)!.text }],
+    });
+  });
+
+  it("returns empty for blank input and formats Agent Final Message appends", () => {
+    expect(bufferedUserContextAppends("   ", { speakable: true })).toEqual([]);
+    expect(agentFinalMessageAppends("  ")).toEqual([]);
+    const finalAppends = agentFinalMessageAppends("Done: all tests pass.");
+    expect(finalAppends).toEqual([{ text: '"Agent Final Message":\n\nDone: all tests pass.' }]);
   });
 });

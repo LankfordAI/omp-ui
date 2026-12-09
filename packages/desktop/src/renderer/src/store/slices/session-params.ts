@@ -111,6 +111,8 @@ import {
   appendLiveRecap,
   applyLiveEnd,
   applyLivePhase,
+  applyLiveTranscript,
+  bufferedUserContextAppends,
   buildLiveInstructions,
   emptyLiveSnapshot,
   liveContextAppendEvent,
@@ -123,6 +125,7 @@ import {
 } from "@omp-ui/core/live-voice";
 import { supportsNativeLive } from "../../lib/live-voice";
 import { canOpenLivePeer, openLivePeer, type LivePeer } from "../../lib/live-peer";
+import { openSttCapture, sttMicErrorMessage } from "../../lib/stt-capture";
 import { planReviewText } from "../../lib/plan-review-text";
 import type { CompactionOutcome, PromptAttachments, RpcTabState, UiStore, WordPredictionFeedback } from "../types";
 
@@ -171,6 +174,8 @@ export type SessionParamsSlice = Pick<
   | "parkLiveVoice"
   | "stopLiveVoice"
   | "setLiveTalking"
+  | "setLiveTalkLocked"
+  | "cancelLiveTalking"
   | "flushLiveTalkMute"
   | "clearLiveError"
   | "abandonStalledLiveConnect"
@@ -1390,6 +1395,11 @@ export function createSessionParamsSlice(
     liveReviewExplicitBriefingKey: undefined,
     liveReviewFailedSourceKey: undefined,
     liveTalking: false,
+    liveTalkLocked: false,
+    liveBufferedCapture: undefined,
+    liveBufferedTranscribing: false,
+    liveBufferedRpcTurnSeen: false,
+    liveTurnSplit: false,
   };
 
   /** Exact loaded bytes are projected once per source, never from a second read. */
@@ -1531,6 +1541,19 @@ export function createSessionParamsSlice(
           if (opened !== undefined && rt.livePeer === opened && peekTabRuntime(tabId) === rt)
             get().reportLiveLevels(tabId, input, output);
         },
+        onUserTurnDone: () => {
+          if (
+            opened !== undefined &&
+            rt.livePeer === opened &&
+            peekTabRuntime(tabId) === rt &&
+            rt.liveTalking === true &&
+            rt.liveBufferedCapture === undefined &&
+            rt.liveTurnSplit !== true
+          ) {
+            m.patchRuntime(tabId, { liveTurnSplit: true });
+            m.syncLiveVoiceBadge(tabId);
+          }
+        },
         onFailed: () => {
           if (opened !== undefined) failLivePeer(tabId, rt, opened);
         },
@@ -1667,6 +1690,11 @@ export function createSessionParamsSlice(
       liveReviewAppliedSourceKey: opts?.instructions === undefined ? review?.sourceKey ?? null : null,
       liveReviewFailedSourceKey: undefined,
       liveTalking: false,
+      liveTalkLocked: false,
+      liveBufferedCapture: undefined,
+      liveBufferedTranscribing: false,
+      liveBufferedRpcTurnSeen: false,
+      liveTurnSplit: false,
     });
     rt.livePeer?.setMicEnabled(false);
     m.syncLiveVoiceBadge(tabId);
@@ -1718,9 +1746,17 @@ export function createSessionParamsSlice(
     cancelLiveTimer(tabId, "talkTail");
     cancelLiveTimer(tabId, "orphan");
     liveTalkRequests.delete(rt);
+    // Cancel any active buffered STT capture before folding turns so its mic
+    // stream never leaks and its unfinished preview never enters the recap.
+    cancelBufferedCaptureOnly(tabId, rt);
+    const turnsToFold = get().rpc[tabId]?.live?.turns ?? live.turns;
     m.patchRuntime(tabId, {
-      liveRecap: appendLiveRecap(rt.liveRecap, live.turns),
+      liveRecap: appendLiveRecap(rt.liveRecap, turnsToFold),
       liveTalking: false,
+      liveTalkLocked: false,
+      liveBufferedCapture: undefined,
+      liveBufferedTranscribing: false,
+      liveTurnSplit: false,
       liveParked: true,
     });
     m.syncLiveVoiceBadge(tabId);
@@ -1856,6 +1892,7 @@ export function createSessionParamsSlice(
     clearLiveTimers(tabId);
     const existingStop = rt.liveStopInFlight;
     liveTalkRequests.delete(rt);
+    cancelBufferedCaptureOnly(tabId, rt);
     m.patchRuntime(tabId, clearLiveVoiceState);
     m.syncLiveVoiceBadge(tabId);
     publishPlanVoice(tabId);
@@ -1899,13 +1936,242 @@ export function createSessionParamsSlice(
     if (current != null) livePatch(tabId, { ...current, error: "the live voice command could not be sent" });
   };
 
+  const canUseBufferedLiveCapture = (): boolean =>
+    get().state?.voiceInputEnabled === true;
+
+  const nextBufferedUserTurnNumber = (tabId: string): number => {
+    const turns = get().rpc[tabId]?.live?.turns ?? [];
+    let maxTurn = 0;
+    for (const t of turns) {
+      if (t.role === "user" && t.turn > maxTurn) maxTurn = t.turn;
+    }
+    return maxTurn + 1;
+  };
+
+  const dropBufferedPreview = (tabId: string, turnNumber: number): void => {
+    const current = get().rpc[tabId]?.live;
+    if (current == null) return;
+    const turns = current.turns.filter((t) => !(t.role === "user" && t.turn === turnNumber && !t.final));
+    if (turns.length !== current.turns.length) {
+      livePatch(tabId, { ...current, turns });
+    }
+  };
+
+  /** Cancels an active buffered STT capture (closing its mic stream, dropping
+   *  its non-final preview, and releasing the half-duplex speaker pause). */
+  const cancelBufferedCaptureOnly = (tabId: string, rt: TabRuntime): boolean => {
+    const cap = rt.liveBufferedCapture;
+    if (cap === undefined) return false;
+    cap.cancelled = true;
+    cap.handle?.cancel();
+    dropBufferedPreview(tabId, cap.turnNumber);
+    rt.livePeer?.setSpeakerPaused(false);
+    return true;
+  };
+
+  const commitBufferedTurn = async (tabId: string, rt: TabRuntime, text: string, turnNumber: number): Promise<void> => {
+    const trimmed = text.trim();
+    if (trimmed === "") {
+      dropBufferedPreview(tabId, turnNumber);
+      return;
+    }
+    const current = get().rpc[tabId]?.live;
+    if (peekTabRuntime(tabId) !== rt || !hasLiveCall(current)) return;
+    const finalTurn = { role: "user" as const, turn: turnNumber, text: trimmed, final: true };
+    // `live.turns` is the source of truth for the open connection; `parkLiveCall`
+    // and `live_end` fold `live.turns` into `liveRecap` once on close (avoiding
+    // duplicate recap entries).
+    livePatch(tabId, applyLiveTranscript(current, finalTurn));
+    if (current.connectionId !== null) {
+      void get().appendLiveHistory(tabId, current.connectionId, finalTurn);
+    }
+    const isPlanReview = get().rpc[tabId]?.planReview !== null && get().rpc[tabId]?.planDeferred !== true;
+    if (isPlanReview) {
+      // ADR-0109 / ADR-0073: plan review forbids delegation; deliver over oai-events
+      // with silent `developer` prefix chunks and a trailing `speakable` chunk.
+      const appends = bufferedUserContextAppends(trimmed, { speakable: true });
+      for (const append of appends) {
+        rt.livePeer?.send(liveContextAppendEvent(append));
+      }
+      return;
+    }
+    // ADR-0109: normal coding turn. `session.context.append` never emits
+    // `delegation.created` on `quicksilver=v2`, so submit verbatim via ordinary
+    // RPC `prompt` and mirror silently on `developer` for voice continuity.
+    const devAppends = bufferedUserContextAppends(trimmed, { speakable: false });
+    for (const append of devAppends) {
+      rt.livePeer?.send(liveContextAppendEvent(append));
+    }
+    m.patchRuntime(tabId, { liveBufferedRpcTurnSeen: true });
+    const sent = await get().sendPrompt(tabId, trimmed);
+    if (!sent && peekTabRuntime(tabId) === rt) {
+      m.patchRuntime(tabId, { liveBufferedRpcTurnSeen: false });
+    }
+  };
+  const finishBufferedCapture = async (tabId: string, rt: TabRuntime): Promise<void> => {
+    const cap = rt.liveBufferedCapture;
+    if (cap === undefined || cap.cancelled) return;
+    if (cap.handle === null) {
+      // Released while getUserMedia was still opening; finish as soon as it resolves.
+      cap.pendingFinish = true;
+      return;
+    }
+    const handle = cap.handle;
+    m.patchRuntime(tabId, { liveBufferedTranscribing: true });
+    m.syncLiveVoiceBadge(tabId);
+    // Capture stops recording as soon as finish() begins; resume local speaker.
+    rt.livePeer?.setSpeakerPaused(false);
+    let joined: string;
+    try {
+      joined = await handle.finish();
+    } finally {
+      if (peekTabRuntime(tabId) === rt && rt.liveBufferedCapture === cap) {
+        m.patchRuntime(tabId, {
+          liveBufferedCapture: undefined,
+          liveBufferedTranscribing: false,
+        });
+        m.syncLiveVoiceBadge(tabId);
+      }
+    }
+    if (cap.cancelled || peekTabRuntime(tabId) !== rt) return;
+    await commitBufferedTurn(tabId, rt, joined, cap.turnNumber);
+  };
+
+  const startBufferedCapture = async (tabId: string, rt: TabRuntime): Promise<void> => {
+    const turnNumber = nextBufferedUserTurnNumber(tabId);
+    const cap: NonNullable<TabRuntime["liveBufferedCapture"]> = {
+      handle: null,
+      turnNumber,
+      phrases: [],
+      cancelled: false,
+      pendingFinish: false,
+    };
+    // Keep WebRTC mic muted so quicksilver=v2 server VAD never hears pauses,
+    // while pausing local assistant playback (ADR-0087 half-duplex) so the
+    // buffered STT microphone never picks up the assistant speaking on speakers.
+    rt.livePeer?.setMicEnabled(false);
+    rt.livePeer?.setSpeakerPaused(true);
+    m.patchRuntime(tabId, {
+      liveBufferedCapture: cap,
+      liveBufferedTranscribing: false,
+      liveTurnSplit: false,
+    });
+    m.syncLiveVoiceBadge(tabId);
+    try {
+      const handle = await openSttCapture({
+        transcribe: (audioBase64) => backend.transcribeAudio({ audioBase64, language: null }),
+        onPhrase: (phrase) => {
+          if (cap.cancelled || peekTabRuntime(tabId) !== rt || rt.liveBufferedCapture !== cap) return;
+          cap.phrases.push(phrase);
+          const current = get().rpc[tabId]?.live;
+          if (hasLiveCall(current)) {
+            livePatch(
+              tabId,
+              applyLiveTranscript(current, {
+                role: "user",
+                turn: cap.turnNumber,
+                text: cap.phrases.join(" "),
+                final: false,
+              }),
+            );
+          }
+        },
+        onError: (message) => {
+          if (cap.cancelled || peekTabRuntime(tabId) !== rt || rt.liveBufferedCapture !== cap) return;
+          cap.cancelled = true;
+          dropBufferedPreview(tabId, cap.turnNumber);
+          rt.livePeer?.setSpeakerPaused(false);
+          m.patchRuntime(tabId, {
+            liveTalking: false,
+            liveTalkLocked: false,
+            liveBufferedCapture: undefined,
+            liveBufferedTranscribing: false,
+          });
+          m.syncLiveVoiceBadge(tabId);
+          const current = get().rpc[tabId]?.live;
+          if (current != null) livePatch(tabId, { ...current, error: message });
+        },
+      });
+      if (cap.cancelled || peekTabRuntime(tabId) !== rt || rt.liveBufferedCapture !== cap) {
+        handle.cancel();
+        return;
+      }
+      cap.handle = handle;
+      if (cap.pendingFinish) {
+        await finishBufferedCapture(tabId, rt);
+      }
+    } catch (err) {
+      if (cap.cancelled || peekTabRuntime(tabId) !== rt || rt.liveBufferedCapture !== cap) return;
+      cap.cancelled = true;
+      dropBufferedPreview(tabId, cap.turnNumber);
+      rt.livePeer?.setSpeakerPaused(false);
+      m.patchRuntime(tabId, {
+        liveTalking: false,
+        liveTalkLocked: false,
+        liveBufferedCapture: undefined,
+        liveBufferedTranscribing: false,
+      });
+      m.syncLiveVoiceBadge(tabId);
+      const current = get().rpc[tabId]?.live;
+      if (current != null) livePatch(tabId, { ...current, error: sttMicErrorMessage(err) });
+    }
+  };
+
+  const cancelLiveTalking = (tabId: string): void => {
+    const rt = peekTabRuntime(tabId);
+    if (rt === undefined) return;
+    if (cancelBufferedCaptureOnly(tabId, rt)) {
+      m.patchRuntime(tabId, {
+        liveTalking: false,
+        liveTalkLocked: false,
+        liveBufferedCapture: undefined,
+        liveBufferedTranscribing: false,
+      });
+      m.syncLiveVoiceBadge(tabId);
+      return;
+    }
+    if (rt.liveTalkLocked === true || rt.liveTalking === true) {
+      m.patchRuntime(tabId, { liveTalkLocked: false });
+      void setLiveTalking(tabId, false);
+    }
+  };
+
+  const setLiveTalkLocked = async (tabId: string, locked: boolean): Promise<void> => {
+    const rt = peekTabRuntime(tabId);
+    if (rt === undefined) return;
+    if (locked) {
+      if (rt.liveTalkLocked === true) return;
+      if (
+        rt.liveVoiceOwner !== true || rt.liveArmed !== true ||
+        rt.liveStartInFlight !== undefined || rt.liveStopInFlight !== undefined ||
+        !hasLiveCall(get().rpc[tabId]?.live) || !liveAdmitted(tabId)
+      ) return;
+      m.patchRuntime(tabId, { liveTalkLocked: true });
+      m.syncLiveVoiceBadge(tabId);
+      if (rt.liveTalking !== true) {
+        await setLiveTalking(tabId, true);
+      }
+      return;
+    }
+    if (rt.liveTalkLocked !== true) return;
+    m.patchRuntime(tabId, { liveTalkLocked: false });
+    m.syncLiveVoiceBadge(tabId);
+    if (rt.liveTalking === true) {
+      await setLiveTalking(tabId, false);
+    }
+  };
+
   const setLiveTalking = async (tabId: string, talking: boolean): Promise<void> => {
     const rt = peekTabRuntime(tabId);
     if (rt === undefined) return;
     if (!talking) {
       if (rt.liveTalking !== true) return;
-      m.patchRuntime(tabId, { liveTalking: false });
+      m.patchRuntime(tabId, { liveTalking: false, liveTalkLocked: false });
       m.syncLiveVoiceBadge(tabId);
+      if (rt.liveBufferedCapture !== undefined) {
+        await finishBufferedCapture(tabId, rt);
+        return;
+      }
       if (!hasLiveCall(get().rpc[tabId]?.live)) return;
       const generation = liveVoiceGeneration(tabId);
       armLiveTimer(tabId, "talkTail", LIVE_TALK_RELEASE_TAIL_MS, () => {
@@ -1919,8 +2185,12 @@ export function createSessionParamsSlice(
       rt.liveStartInFlight !== undefined || rt.liveStopInFlight !== undefined ||
       !hasLiveCall(get().rpc[tabId]?.live) || !liveAdmitted(tabId)) return;
     const micStillOpen = cancelLiveTimer(tabId, "talkTail");
-    m.patchRuntime(tabId, { liveTalking: true });
+    m.patchRuntime(tabId, { liveTalking: true, liveTurnSplit: false });
     m.syncLiveVoiceBadge(tabId);
+    if (canUseBufferedLiveCapture()) {
+      await startBufferedCapture(tabId, rt);
+      return;
+    }
     if (!micStillOpen) await sendLiveMute(tabId, rt, false);
   };
 
@@ -1929,17 +2199,24 @@ export function createSessionParamsSlice(
     if (rt === undefined) return;
     const tailWasPending = cancelLiveTimer(tabId, "talkTail");
     const wasTalking = rt.liveTalking === true;
-    if (!tailWasPending && !wasTalking) return;
-    if (wasTalking) {
-      m.patchRuntime(tabId, { liveTalking: false });
+    const wasLocked = rt.liveTalkLocked === true;
+    const bufferedCancelled = cancelBufferedCaptureOnly(tabId, rt);
+    if (!tailWasPending && !wasTalking && !wasLocked && !bufferedCancelled) return;
+    if (wasTalking || wasLocked || bufferedCancelled || rt.liveTurnSplit === true) {
+      m.patchRuntime(tabId, {
+        liveTalking: false,
+        liveTalkLocked: false,
+        liveBufferedCapture: undefined,
+        liveBufferedTranscribing: false,
+        liveTurnSplit: false,
+      });
       m.syncLiveVoiceBadge(tabId);
     }
     rt.livePeer?.setMicEnabled(false);
-    if (hasLiveCall(get().rpc[tabId]?.live) && liveAdmitted(tabId)) {
+    if (!bufferedCancelled && hasLiveCall(get().rpc[tabId]?.live) && liveAdmitted(tabId)) {
       void sendLiveMute(tabId, rt, true);
     }
   };
-
   const clearLiveError = (tabId: string): void => {
     const current = get().rpc[tabId]?.live;
     if (current === null || current === undefined) return;
@@ -3293,6 +3570,8 @@ export function createSessionParamsSlice(
     parkLiveVoice,
     stopLiveVoice,
     setLiveTalking,
+    setLiveTalkLocked,
+    cancelLiveTalking,
     flushLiveTalkMute,
     clearLiveError,
     abandonStalledLiveConnect,

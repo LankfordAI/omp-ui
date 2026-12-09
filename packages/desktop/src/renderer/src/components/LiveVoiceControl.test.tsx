@@ -17,6 +17,7 @@ const TAB = "tab-live";
 const startLiveVoice = vi.fn(async () => {});
 const stopLiveVoice = vi.fn(async () => {});
 const setLiveTalking = vi.fn(async () => {});
+const setLiveTalkLocked = vi.fn(async () => {});
 let root: Root | null = null;
 
 /** Seeds the live snapshot the control reads; the gate is the callsite's job. */
@@ -27,6 +28,7 @@ const seed = (live: LiveSnapshot | null): void => {
     startLiveVoice,
     stopLiveVoice,
     setLiveTalking,
+    setLiveTalkLocked,
   });
 };
 
@@ -207,5 +209,36 @@ describe("LiveVoiceControl (issue #778)", () => {
     act(() => cancel.click());
     expect(stopLiveVoice).toHaveBeenCalledWith(TAB);
     expect(startLiveVoice).not.toHaveBeenCalled();
+  });
+
+  it("toggles talk-lock via Lock/Send button and shows Split mid-hold indicator (ADR-0109)", () => {
+    setLiveTalkLocked.mockClear();
+    seed(LISTENING);
+    const host = render();
+    const lock = button("Lock talk")!;
+    expect(lock).not.toBeNull();
+    act(() => lock.click());
+    expect(setLiveTalkLocked).toHaveBeenCalledWith(TAB, true);
+
+    act(() => {
+      useStore.setState({
+        liveVoice: {
+          [TAB]: { armed: true, parked: false, pending: false, talking: true, talkLocked: true },
+        },
+      });
+    });
+    expect(host.textContent).toContain("Locked · talking");
+    const unlock = button("Unlock talk")!;
+    act(() => unlock.click());
+    expect(setLiveTalkLocked).toHaveBeenLastCalledWith(TAB, false);
+
+    act(() => {
+      useStore.setState({
+        liveVoice: {
+          [TAB]: { armed: true, parked: false, pending: false, talking: true, turnSplit: true },
+        },
+      });
+    });
+    expect(host.textContent).toContain("Split mid-hold");
   });
 });

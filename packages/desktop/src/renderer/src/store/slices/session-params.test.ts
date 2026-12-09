@@ -13,6 +13,7 @@ import {
   withArtifactReferenceContext,
 } from "@omp-ui/core/artifact-references";
 import { withAnnotationContext } from "../../lib/annotations";
+import { setSttCaptureFactoryForTests, type SttCaptureEvents } from "../../lib/stt-capture";
 import { withAttachmentRoutingContext } from "../../lib/attachment-routing";
 import { withDocumentContext } from "../../lib/document-context";
 import { splitSessionReferenceContext, withSessionReferenceContext } from "../../lib/session-references";
@@ -3966,6 +3967,232 @@ describe("live voice actions (issue #778)", () => {
       expect(peekTabRuntime(h.TAB)?.liveTalking).toBe(false);
       expect(badge()?.talking).toBe(false);
       expect(live()?.error).toBe("the live voice command could not be sent");
+    });
+
+    it("buffers long turns via STT when voiceInputEnabled, keeps WebRTC mic muted, submits RPC prompt + developer copy, and speaks final answer on agent_end (ADR-0109)", async () => {
+      let eventsRef: SttCaptureEvents | null = null;
+      const finishGate = Promise.withResolvers<string>();
+      setSttCaptureFactoryForTests(async (events) => {
+        eventsRef = events;
+        return {
+          finish: () => finishGate.promise,
+          cancel: () => undefined,
+        };
+      });
+      try {
+        h.useStore.setState({
+          state: { ...h.useStore.getState().state!, voiceInputEnabled: true },
+        });
+        await openCall();
+        await h.useStore.getState().setLiveTalking(h.TAB, true);
+        expect(muteFrames()).toEqual([]);
+        expect(badge()?.talking).toBe(true);
+
+        eventsRef!.onPhrase("Refactor the retry loop");
+        expect(live()?.turns).toContainEqual({
+          role: "user",
+          turn: 1,
+          text: "Refactor the retry loop",
+          final: false,
+        });
+
+        const releasing = h.useStore.getState().setLiveTalking(h.TAB, false);
+        expect(badge()?.transcribing).toBe(true);
+        finishGate.resolve("Refactor the retry loop and add tests.");
+        await h.flushMicrotasks();
+        for (const { cmd } of h.sent.filter(({ cmd }) => cmd.type === "prompt")) {
+          h.respond(h.TAB, cmd, {});
+        }
+        await releasing;
+        expect(badge()?.transcribing).toBeUndefined();
+        expect(h.sent.some(({ cmd }) => cmd.type === "prompt" && cmd.message === "Refactor the retry loop and add tests.")).toBe(true);
+        expect(live()?.turns).toContainEqual({
+          role: "user",
+          turn: 1,
+          text: "Refactor the retry loop and add tests.",
+          final: true,
+        });
+      } finally {
+        setSttCaptureFactoryForTests(null);
+      }
+    });
+
+    it("cancels buffered capture on cancelLiveTalking without sending a prompt (ADR-0109)", async () => {
+      let cancelled = false;
+      let eventsRef: SttCaptureEvents | null = null;
+      setSttCaptureFactoryForTests(async (events) => {
+        eventsRef = events;
+        return {
+          finish: async () => "should not commit",
+          cancel: () => { cancelled = true; },
+        };
+      });
+      try {
+        h.useStore.setState({
+          state: { ...h.useStore.getState().state!, voiceInputEnabled: true },
+        });
+        await openCall();
+        await h.useStore.getState().setLiveTalkLocked(h.TAB, true);
+        expect(badge()?.talkLocked).toBe(true);
+        eventsRef!.onPhrase("Half a thought");
+        h.useStore.getState().cancelLiveTalking(h.TAB);
+        expect(cancelled).toBe(true);
+        expect(badge()?.talking).toBe(false);
+        expect(badge()?.talkLocked).toBeUndefined();
+        expect(live()?.turns.filter((t) => t.role === "user")).toEqual([]);
+        expect(h.sent.some(({ cmd }) => cmd.type === "prompt")).toBe(false);
+      } finally {
+        setSttCaptureFactoryForTests(null);
+      }
+    });
+
+    it("flags turnSplit when a final user live_transcript arrives while holding raw WebRTC talk (ADR-0109)", async () => {
+      await openCall();
+      await press();
+      expect(badge()?.turnSplit).toBeUndefined();
+      h.useStore.getState().handleRpcFrame(h.TAB, {
+        type: "live_transcript",
+        role: "user",
+        turn: 1,
+        text: "First half",
+        final: true,
+      });
+      expect(badge()?.turnSplit).toBe(true);
+    });
+
+    it("cancels buffered capture mic and clears all ADR-0109 runtime flags on stopLiveVoice and parkLiveVoice", async () => {
+      let cancelCount = 0;
+      setSttCaptureFactoryForTests(async () => ({
+        finish: async () => "never",
+        cancel: () => { cancelCount += 1; },
+      }));
+      try {
+        h.useStore.setState({
+          state: { ...h.useStore.getState().state!, voiceInputEnabled: true },
+        });
+        // 1. parkLiveVoice cancels active buffered capture & clears lock/preview without leaking mic
+        await openCall();
+        await h.useStore.getState().setLiveTalkLocked(h.TAB, true);
+        expect(h.livePeers.at(-1)!.speakerPaused).toBe(true);
+        const parking = h.useStore.getState().parkLiveVoice(h.TAB);
+        await h.flushMicrotasks();
+        for (const { cmd } of h.sent.splice(0)) h.respond(h.TAB, cmd, {});
+        await parking;
+        expect(cancelCount).toBe(1);
+        expect(peekTabRuntime(h.TAB)?.liveBufferedCapture).toBeUndefined();
+        expect(peekTabRuntime(h.TAB)?.liveTalkLocked).toBe(false);
+        expect(peekTabRuntime(h.TAB)?.liveBufferedTranscribing).toBe(false);
+        expect(peekTabRuntime(h.TAB)?.liveTurnSplit).toBe(false);
+        expect(badge()?.talkLocked).toBeUndefined();
+
+        // 2. stopLiveVoice cancels active buffered capture & clears every ADR-0109 field
+        const resuming = h.useStore.getState().startLiveVoice(h.TAB);
+        await h.flushMicrotasks();
+        for (const { cmd } of h.sent.splice(0)) h.respond(h.TAB, cmd, {});
+        await resuming;
+        h.useStore.getState().handleRpcFrame(h.TAB, { type: "live_phase", phase: "muted" });
+        await h.useStore.getState().setLiveTalkLocked(h.TAB, true);
+        peekTabRuntime(h.TAB)!.liveBufferedRpcTurnSeen = true;
+        peekTabRuntime(h.TAB)!.liveTurnSplit = true;
+        const stopping = h.useStore.getState().stopLiveVoice(h.TAB);
+        await h.flushMicrotasks();
+        for (const { cmd } of h.sent.splice(0)) h.respond(h.TAB, cmd, {});
+        await stopping;
+        expect(cancelCount).toBe(2);
+        expect(peekTabRuntime(h.TAB)?.liveBufferedCapture).toBeUndefined();
+        expect(peekTabRuntime(h.TAB)?.liveTalkLocked).toBe(false);
+        expect(peekTabRuntime(h.TAB)?.liveBufferedTranscribing).toBe(false);
+        expect(peekTabRuntime(h.TAB)?.liveBufferedRpcTurnSeen).toBe(false);
+        expect(peekTabRuntime(h.TAB)?.liveTurnSplit).toBe(false);
+      } finally {
+        setSttCaptureFactoryForTests(null);
+      }
+    });
+
+    it("folds a committed buffered turn into liveRecap exactly once on park (no duplicate recap entry)", async () => {
+      setSttCaptureFactoryForTests(async () => ({
+        finish: async () => "Summarize the diff.",
+        cancel: () => undefined,
+      }));
+      try {
+        h.useStore.setState({
+          state: { ...h.useStore.getState().state!, voiceInputEnabled: true },
+        });
+        await openCall();
+        await h.useStore.getState().setLiveTalking(h.TAB, true);
+        const releasing = h.useStore.getState().setLiveTalking(h.TAB, false);
+        await h.flushMicrotasks();
+        for (const { cmd } of h.sent.filter(({ cmd }) => cmd.type === "prompt")) {
+          h.respond(h.TAB, cmd, {});
+        }
+        await releasing;
+        expect(peekTabRuntime(h.TAB)?.liveRecap).toEqual([]);
+
+        const parking = h.useStore.getState().parkLiveVoice(h.TAB);
+        await h.flushMicrotasks();
+        for (const { cmd } of h.sent.splice(0)) h.respond(h.TAB, cmd, {});
+        await parking;
+        expect(peekTabRuntime(h.TAB)?.liveRecap).toEqual([
+          { role: "user", turn: 1, text: "Summarize the diff.", final: true },
+        ]);
+      } finally {
+        setSttCaptureFactoryForTests(null);
+      }
+    });
+
+    it("pauses local speaker playback during buffered capture (ADR-0087 half-duplex) and resumes on finish or cancel", async () => {
+      const finishGate = Promise.withResolvers<string>();
+      setSttCaptureFactoryForTests(async () => ({
+        finish: () => finishGate.promise,
+        cancel: () => undefined,
+      }));
+      try {
+        h.useStore.setState({
+          state: { ...h.useStore.getState().state!, voiceInputEnabled: true },
+        });
+        await openCall();
+        const peer = h.livePeers.at(-1)!;
+        expect(peer.speakerPaused).toBe(false);
+
+        await h.useStore.getState().setLiveTalking(h.TAB, true);
+        expect(peer.micEnabled).toBe(false);
+        expect(peer.speakerPaused).toBe(true);
+
+        const releasing = h.useStore.getState().setLiveTalking(h.TAB, false);
+        expect(peer.speakerPaused).toBe(false);
+        finishGate.resolve("");
+        await releasing;
+
+        await h.useStore.getState().setLiveTalkLocked(h.TAB, true);
+        expect(peer.speakerPaused).toBe(true);
+        h.useStore.getState().cancelLiveTalking(h.TAB);
+        expect(peer.speakerPaused).toBe(false);
+      } finally {
+        setSttCaptureFactoryForTests(null);
+      }
+    });
+
+    it("clears liveBufferedRpcTurnSeen if sendPrompt fails so a later turn does not trigger an unexpected readout", async () => {
+      setSttCaptureFactoryForTests(async () => ({
+        finish: async () => "Run the benchmark.",
+        cancel: () => undefined,
+      }));
+      try {
+        h.useStore.setState({
+          state: { ...h.useStore.getState().state!, voiceInputEnabled: true },
+        });
+        await openCall();
+        await h.useStore.getState().setLiveTalking(h.TAB, true);
+        const releasing = h.useStore.getState().setLiveTalking(h.TAB, false);
+        await h.flushMicrotasks();
+        for (const { cmd } of h.sent.filter(({ cmd }) => cmd.type === "prompt")) {
+          h.respond(h.TAB, cmd, "prompt rejected", false);
+        }
+        await releasing;
+        expect(peekTabRuntime(h.TAB)?.liveBufferedRpcTurnSeen).toBe(false);
+      } finally {
+        setSttCaptureFactoryForTests(null);
+      }
     });
   });
 

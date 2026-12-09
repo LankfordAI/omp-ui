@@ -10,6 +10,9 @@ export interface LivePeerEvents {
   onSessionStarted(): void;
   /** Microphone and speaker RMS in [0, 1], edge-triggered at ≤ 10 Hz. */
   onLevels(input: number, output: number): void;
+  /** The realtime server closed a user audio turn (`turn.done` with role `"user"`).
+   *  Used to detect premature mid-hold splits on the raw WebRTC path (ADR-0109). */
+  onUserTurnDone?(): void;
   /** The audio path died: the peer connection, the data channel, or the mic. */
   onFailed(message: string): void;
 }
@@ -25,6 +28,13 @@ export interface LivePeer {
    * playback falls silent, so the call never hears itself through speakers.
    */
   setMicEnabled(enabled: boolean): void;
+  /**
+   * Half-duplex speaker pause without opening the WebRTC mic track (ADR-0109):
+   * pauses local assistant playback while client-buffered STT capture is
+   * recording so speakers never bleed into the buffered mic, and resumes
+   * playback on release if it was playing when capture started.
+   */
+  setSpeakerPaused(paused: boolean): void;
   /** One client event on the data channel; false when the channel is not open. */
   send(event: object): boolean;
   /** Idempotent: stops the mic, the speaker, the meters, and the connection. */
@@ -162,8 +172,19 @@ async function openBrowserLivePeer(events: LivePeerEvents): Promise<LivePeer> {
     if (typeof e.data !== "string") return;
     try {
       const event: unknown = JSON.parse(e.data);
-      if (typeof event === "object" && event !== null && "type" in event && event.type === "session.started")
+      if (typeof event !== "object" || event === null || !("type" in event)) return;
+      if (event.type === "session.started") {
         events.onSessionStarted();
+      } else if (
+        event.type === "turn.done" &&
+        "turn" in event &&
+        typeof event.turn === "object" &&
+        event.turn !== null &&
+        "role" in event.turn &&
+        event.turn.role === "user"
+      ) {
+        events.onUserTurnDone?.();
+      }
     } catch {
       // Not ours to judge: omp's sideband reports the call's errors.
     }
@@ -199,6 +220,10 @@ async function openBrowserLivePeer(events: LivePeerEvents): Promise<LivePeer> {
       if (closed) return;
       track.enabled = enabled;
       speakerGate.setMicOpen(enabled);
+    },
+    setSpeakerPaused: (paused) => {
+      if (closed) return;
+      speakerGate.setMicOpen(paused);
     },
     send: (event) => {
       if (closed || channel.readyState !== "open") return false;
