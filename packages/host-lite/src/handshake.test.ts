@@ -285,6 +285,55 @@ describe("lite member owner handshake (issue #1010)", () => {
     expect(broadcast).not.toHaveProperty("remoteToken");
   });
 
+  it("emits a full state:changed ahead of an immediate rpc:frame without calling slow sessions.state() (#1647)", async () => {
+    const base = fakeSessions(emptyState());
+    let stateCalls = 0;
+    const slowStateGate = Promise.withResolvers<void>();
+    let gateState = false;
+    const sessions: FakeSessions = {
+      ...base,
+      state: async () => {
+        stateCalls += 1;
+        if (gateState) await slowStateGate.promise;
+        return await base.state();
+      },
+    };
+    const instance = await boot(sessions);
+    instance.registry.addProject("/repo/fresh");
+    instance.registry.addSession(sessionRecord("tab-fresh", "/repo/fresh"));
+    const fullState = emptyState({
+      projects: [
+        {
+          project: { path: "/repo/fresh" } as never,
+          sessions: [summary("tab-fresh", "/repo/fresh")],
+        },
+      ],
+    });
+    base.setState(fullState);
+
+    const client = await join(instance);
+    const received: Array<{ channel: string; args: unknown[] }> = [];
+    const twoEvents = Promise.withResolvers<void>();
+    client.onEvent((channel, args) => {
+      received.push({ channel, args });
+      if (received.length === 2) twoEvents.resolve();
+    });
+
+    // Gate sessions.state() so any async fallback would lose to rpc:frame.
+    const callsBefore = stateCalls;
+    gateState = true;
+    base.emit(CH.onStateChanged, [fullState]);
+    base.emit(CH.onRpcFrame, ["tab-fresh", { type: "ready" }]);
+
+    await twoEvents.promise;
+    slowStateGate.resolve();
+    expect(received.map((e) => e.channel)).toEqual([CH.onStateChanged, CH.onRpcFrame]);
+    const [broadcast] = received[0]!.args as [BackendState];
+    expect(broadcast.projects[0]?.sessions.map((s) => s.tabId)).toEqual(["tab-fresh"]);
+    expect(received[1]!.args).toEqual(["tab-fresh", { type: "ready" }]);
+    expect(stateCalls).toBe(callsBefore);
+  });
+
   it("keeps desktop-only channels absent: the transport answers unknown channel", async () => {
     const instance = await boot(fakeSessions(emptyState()));
     const client = await join(instance);

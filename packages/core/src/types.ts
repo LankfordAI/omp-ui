@@ -1782,6 +1782,8 @@ export interface RemoteInstanceSummary {
   swarms?: SwarmSummary[];
   /** Globally disabled MCP server names on this remote host (omitted by older servers). */
   mcpDisabled?: string[];
+  /** Tab ids returned by proxied `session:spawn` not yet adopted into `projects`. */
+  provisionalTabIds?: string[];
 }
 
 /** Answer to `instance:identity`; lets a joiner detect itself and version skew. */

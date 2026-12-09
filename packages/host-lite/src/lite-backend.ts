@@ -137,24 +137,50 @@ export class LiteBackend implements RemoteHost {
   #table: ChannelTable;
   /** The fleet member legs merged into the table; set at construction or via attachFleet. */
   #fleet: FleetLegsHandle | null;
-  /** Serializes merged state:changed broadcasts so a slow seam can't interleave two. */
+  /** Serializes async merged state:changed broadcasts when a seam emits without full rows. */
   #stateChain: Promise<void> = Promise.resolve();
+  #pendingAsyncState = 0;
 
   constructor(private readonly deps: LiteBackendDeps) {
-    // One sessions subscription for the backend's whole life. `state:changed`
-    // is re-anchored through the same registry merge as `state:get` — joined
-    // owners get the identical full BackendState the desktop broadcasts, never
-    // the seam's unmerged view; every other channel rides out verbatim.
+    // One sessions subscription for the backend's whole life. When the seam's
+    // `state:changed` payload already covers every non-chat registry session
+    // (production `session-bundle/entry.ts`), merge and emit synchronously so
+    // `state:changed` reaches WebSocket sinks strictly before a following
+    // `rpc:frame` (`ready`) or `session:spawn` reply. Incomplete seam signals
+    // fall back to `await this.state()` serialized on `#stateChain`.
     // The unsubscribe is dead by construction once close() drops the backend.
     deps.sessions.on((channel, args) => {
       if (channel !== CH.onStateChanged) {
         this.emit(channel, args);
         return;
       }
+      const payload = args[0];
+      if (coversRegistrySessions(deps.registry, payload)) {
+        const merged = mergeRegistryState(deps.registry, payload);
+        if (this.#pendingAsyncState === 0) {
+          this.emit(channel, [merged]);
+          return;
+        }
+        this.#pendingAsyncState += 1;
+        const broadcast = this.#stateChain.then(() => {
+          this.emit(channel, [merged]);
+        });
+        this.#stateChain = broadcast
+          .catch(() => {})
+          .finally(() => {
+            this.#pendingAsyncState -= 1;
+          });
+        return;
+      }
+      this.#pendingAsyncState += 1;
       const broadcast = this.#stateChain.then(async () => {
         this.emit(channel, [await this.state()]);
       });
-      this.#stateChain = broadcast.catch(() => {});
+      this.#stateChain = broadcast
+        .catch(() => {})
+        .finally(() => {
+          this.#pendingAsyncState -= 1;
+        });
       void broadcast.catch((err: unknown) => {
         console.warn(`[host-lite] state:changed broadcast failed: ${String(err)}`);
       });
@@ -281,6 +307,25 @@ export class LiteBackend implements RemoteHost {
       } as ChannelTable["notify"],
     };
   }
+}
+
+function coversRegistrySessions(registry: Registry, candidate: unknown): candidate is BackendState {
+  if (candidate === null || typeof candidate !== "object") return false;
+  const projects = (candidate as Partial<BackendState>).projects;
+  if (!Array.isArray(projects)) return false;
+  const present = new Set<string>();
+  for (const group of projects) {
+    if (group === null || typeof group !== "object" || !Array.isArray(group.sessions)) return false;
+    for (const session of group.sessions) {
+      if (session !== null && typeof session === "object" && typeof session.tabId === "string") {
+        present.add(session.tabId);
+      }
+    }
+  }
+  for (const record of registry.sessions) {
+    if (!record.chat && !present.has(record.tabId)) return false;
+  }
+  return true;
 }
 
 /**

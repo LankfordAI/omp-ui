@@ -367,6 +367,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
         .flatMap((g) => g.sessions)
         .find((r) => r.tabId === tab.tabId);
       if (record === undefined) {
+        if (inst.provisionalTabIds?.includes(tab.tabId) === true) continue;
         dropped.push(tab.tabId);
         continue;
       }

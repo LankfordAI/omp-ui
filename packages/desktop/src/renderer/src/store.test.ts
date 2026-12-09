@@ -1489,6 +1489,7 @@ describe("mounted tab reconciliation (issues #416 and #510)", () => {
   const withInstance = (
     status: "joined" | "unreachable",
     sessions: SessionSummary[],
+    extra: Partial<Parameters<typeof remoteInstance>[0]> = {},
   ): BackendState =>
     makeBackendState({
       remoteInstances: [
@@ -1516,6 +1517,7 @@ describe("mounted tab reconciliation (issues #416 and #510)", () => {
               sessions,
             },
           ],
+          ...extra,
         }),
       ],
     });
@@ -1753,6 +1755,72 @@ describe("mounted tab reconciliation (issues #416 and #510)", () => {
     expect(st.tabs).toEqual([]);
     expect(st.activeTabId).toBeNull();
     expect(st.rpc[RPC]).toBeUndefined();
+  });
+
+  it("retains a provisional remote tab across a stale state:changed, then drops it once adopted and deleted (#1647)", async () => {
+    const FRESH = "fresh-impl";
+    const planning = record(RPC, "rpc-ui");
+    const { fresh, onState } = await seeded(withInstance("joined", [planning]));
+    fresh.setState({
+      tabs: [
+        tabInfo({ tabId: RPC, mode: "rpc-ui", projectCwd: "/p", instanceId: INSTANCE }),
+        tabInfo({ tabId: FRESH, mode: "rpc-ui", projectCwd: "/p", instanceId: INSTANCE }),
+      ],
+      rpc: {
+        [RPC]: rpcTabState({ status: "ready" }),
+        [FRESH]: rpcTabState({ status: "starting" }),
+      },
+      activeTabId: FRESH,
+    });
+
+    // Stale state:changed omits FRESH from projects while provisionalTabIds carries it.
+    onState(withInstance("joined", [planning], { provisionalTabIds: [FRESH] }));
+    let st = fresh.getState();
+    expect(st.tabs.map((t) => t.tabId)).toEqual([RPC, FRESH]);
+    expect(st.activeTabId).toBe(FRESH);
+    expect(st.rpc[FRESH]?.status).toBe("starting");
+
+    // Adoption into projects clears provisionalTabIds and keeps the tab mounted.
+    const freshRec = record(FRESH, "rpc-ui");
+    onState(withInstance("joined", [planning, freshRec]));
+    st = fresh.getState();
+    expect(st.tabs.map((t) => t.tabId)).toEqual([RPC, FRESH]);
+    expect(st.activeTabId).toBe(FRESH);
+    expect(st.rpc[FRESH]).toBeDefined();
+
+    // Subsequent deletion after adoption drops the tab and clears its rpc slot.
+    onState(withInstance("joined", [planning]));
+    st = fresh.getState();
+    expect(st.tabs.map((t) => t.tabId)).toEqual([RPC]);
+    expect(st.rpc[FRESH]).toBeUndefined();
+  });
+
+  it("drops a provisional remote tab on reconnect when the remote no longer lists it (#1647)", async () => {
+    const FRESH = "fresh-impl";
+    const planning = record(RPC, "rpc-ui");
+    const { fresh, onState } = await seeded(
+      withInstance("joined", [planning], { provisionalTabIds: [FRESH] }),
+    );
+    fresh.setState({
+      tabs: [
+        tabInfo({ tabId: RPC, mode: "rpc-ui", projectCwd: "/p", instanceId: INSTANCE }),
+        tabInfo({ tabId: FRESH, mode: "rpc-ui", projectCwd: "/p", instanceId: INSTANCE }),
+      ],
+      rpc: {
+        [RPC]: rpcTabState({ status: "ready" }),
+        [FRESH]: rpcTabState({ status: "starting" }),
+      },
+      activeTabId: FRESH,
+    });
+
+    onState(withInstance("unreachable", [planning], { provisionalTabIds: [FRESH] }));
+    expect(fresh.getState().tabs.map((t) => t.tabId)).toEqual([RPC, FRESH]);
+
+    // Rejoin clears provisionalTabIds on main; absent from projects means drop.
+    onState(withInstance("joined", [planning]));
+    const st = fresh.getState();
+    expect(st.tabs.map((t) => t.tabId)).toEqual([RPC]);
+    expect(st.rpc[FRESH]).toBeUndefined();
   });
 });
 // #498: the store listens for branch:changed and re-reads local refs for the
