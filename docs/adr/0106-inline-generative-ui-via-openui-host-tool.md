@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-03
-- **Issues:** [#1584](https://github.com/LankfordAI/omp-ui/issues/1584) (Phase 1), [#1583](https://github.com/LankfordAI/omp-ui/issues/1583) (Phase 2 boundary), [#1597](https://github.com/LankfordAI/omp-ui/issues/1597) (proactive guidance amendment)
+- **Issues:** [#1584](https://github.com/LankfordAI/omp-ui/issues/1584) (Phase 1), [#1583](https://github.com/LankfordAI/omp-ui/issues/1583) (Phase 2 boundary), [#1597](https://github.com/LankfordAI/omp-ui/issues/1597) (proactive guidance amendment), [#1660](https://github.com/LankfordAI/omp-ui/issues/1660) (split spec sections amendment)
 - **Amends:** ADR-0043 (host tools & `#1127` direct-call admission)
 
 ## Context
@@ -55,3 +55,11 @@ To keep native sessions from treating `omp-ui_render_ui` as opt-in alongside `om
 2. **Hidden-context bridge (`omp-ui:openui-guidance`, ADR-0060):** `packages/core/src/openui-guidance-extension.ts` generates a content-deduped `display: false` bridge (`resendOn: ["session_compact", "session_branch", "session_switch"]`, `dedupe: "content"`) calibrated to **Chat** vs. **Project** posture and deferring explicit plan documents to the session's plan-file instructions. `SessionManager` arms it at protocol readiness only on human-facing interactive native sessions (Chats, human project sessions, user-initiated fleet dispatches, and swarm coordinators), skipping `agent` fleet children, `routine`, `webhook`, `mcp`, and non-coordinator swarm workers so unattended/machine-consumed runs do not emit cards nobody views.
 
 **Amended 2026-12-09 (#1655, [ADR-0108](0108-standing-guidance-via-before-agent-start.md)):** Proactive OpenUI guidance (`packages/core/src/openui-guidance.ts`) now delivers as the `openUi` section of the consolidated `omp-ui-standing-guidance.ts` bridge via `before_agent_start` instead of a content-deduped hidden custom message, and drops the obsolete "replaces any earlier" sentence.
+
+## Amendment: Split `omp-ui://openui/spec` into Core + On-Demand Sections (2026-12-09, #1660)
+
+The monolithic `omp-ui://openui/spec` document grew to ~56.6K chars (~15.7K tokens), loading all 17 card-block components, all 19 form components, built-in data functions, managed artifact rules, and five long examples into context even for routine tables, charts, and explainers.
+
+1. **Slim core + five on-demand section URIs:** `generate-openui-spec.mjs` now emits one deterministic `packages/core/src/openui-spec.generated.json` containing the unchanged full JSON Schema (85 definitions), a slim core `prompt` served at `omp-ui://openui/spec` (~23K chars), five static markdown `sections` served read-only at `omp-ui://openui/spec/{cards,forms,functions,artifacts,examples}`, and a `componentSections` lookup table mapping every `Cards` and `Forms` component to its section slug.
+2. **Section-targeted validation errors:** `validateOpenUiProgramWithParser` inspects each fatal `OpenUIError` (`unknown-function` -> `omp-ui://openui/spec/functions`, `componentSections[error.component]` -> `omp-ui://openui/spec/cards` or `omp-ui://openui/spec/forms`, core/unknown errors -> `omp-ui://openui/spec`) and appends only the matching section URI(s) so a single retry reads only the missing section.
+3. **Bundle & core purity preserved:** All section URI constants and `parseOpenUiSpecResourcePath` live in zero-dependency `packages/core/src/openui-contract.ts` (invariant #4), while `packages/core/src/openui.ts` stays pure Node/TS (invariant #5).

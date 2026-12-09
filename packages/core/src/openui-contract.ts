@@ -14,6 +14,54 @@ export const OPENUI_SPEC_URI = "omp-ui://openui/spec";
 /** Resource path beneath `omp-ui://` for the OpenUI component spec. */
 export const OPENUI_SPEC_RESOURCE_PATH = "openui/spec";
 
+/** Prefix beneath `omp-ui://` for on-demand OpenUI spec sections (#1660). */
+export const OPENUI_SPEC_SECTION_PREFIX = "openui/spec/";
+
+/** On-demand sub-section slugs beneath `omp-ui://openui/spec/<section>` (#1660). */
+export const OPENUI_SPEC_SECTIONS = [
+  "cards",
+  "forms",
+  "functions",
+  "artifacts",
+  "examples",
+] as const;
+export type OpenUiSpecSection = (typeof OPENUI_SPEC_SECTIONS)[number];
+
+const OPENUI_SPEC_SECTION_SET: ReadonlySet<string> = new Set(OPENUI_SPEC_SECTIONS);
+
+/** Full host URI for one on-demand OpenUI spec section. */
+export function openUiSpecSectionUri(section: OpenUiSpecSection): string {
+  return `${OPENUI_SPEC_URI}/${section}`;
+}
+
+/** Resource path beneath `omp-ui://` for one on-demand OpenUI spec section. */
+export function openUiSpecSectionResourcePath(section: OpenUiSpecSection): string {
+  return `${OPENUI_SPEC_SECTION_PREFIX}${section}`;
+}
+
+/**
+ * Parses a host-URI resource path (already stripped of query string) for
+ * `openui/spec` or `openui/spec/<section>`.
+ * Returns:
+ * - `null` when the path is outside the `openui/spec` namespace.
+ * - `{ kind: "core" }` for exact `openui/spec`.
+ * - `{ kind: "section", slug, known }` for `openui/spec/<slug>` (`known` is
+ *   `null` for empty, trailing-slash, nested, or unknown slugs).
+ */
+export function parseOpenUiSpecResourcePath(
+  resourcePath: string,
+): { kind: "core" } | { kind: "section"; slug: string; known: OpenUiSpecSection | null } | null {
+  if (resourcePath === OPENUI_SPEC_RESOURCE_PATH) {
+    return { kind: "core" };
+  }
+  if (!resourcePath.startsWith(OPENUI_SPEC_SECTION_PREFIX)) {
+    return null;
+  }
+  const slug = resourcePath.slice(OPENUI_SPEC_SECTION_PREFIX.length);
+  const known = OPENUI_SPEC_SECTION_SET.has(slug) ? (slug as OpenUiSpecSection) : null;
+  return { kind: "section", slug, known };
+}
+
 /** One program's UTF-8 byte budget (persisted in session files & replays). */
 export const OPENUI_MAX_BYTES = 128 * 1024;
 
