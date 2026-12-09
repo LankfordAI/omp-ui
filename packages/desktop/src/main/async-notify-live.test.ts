@@ -261,7 +261,9 @@ describe.skipIf(ompPath === null || ompMajor() < 19)("async-notify wire live (re
       const settled = report as AsyncNotifyReport;
       // The wire contract our renderer keys on, verbatim.
       expect(settled.type).toBe("bash");
-      expect(settled.id).toMatch(/^bg_\d+$/);
+      // omp 19.4+ names background bash jobs from the command (e.g. "printf-1")
+      // instead of "bg_N"; accept any non-empty slug/bg job id.
+      expect(settled.id).toMatch(/^[a-z0-9][a-z0-9._-]*$/i);
       expect(settled.pattern).toBe("NOTIFYPROBE");
       expect(settled.lines).toContain("NOTIFYPROBE one");
       expect(settled.lines).toContain("NOTIFYPROBE two");
