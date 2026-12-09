@@ -13,6 +13,8 @@ const { useLiveTalkHotkey } = await import("./use-live-talk-hotkey");
 
 const TAB = "tab-live";
 const setLiveTalking = vi.fn(async () => {});
+const setLiveTalkLocked = vi.fn(async () => {});
+const cancelLiveTalking = vi.fn();
 let root: Root | null = null;
 
 const OPEN: LiveSnapshot = { phase: "muted", levels: null, turns: [], ended: false, error: null, connectionId: null };
@@ -23,6 +25,8 @@ const seed = (live: LiveSnapshot | null = OPEN): void => {
     rpc: { [TAB]: rpcTabState({ live }) },
     liveVoice: { [TAB]: { armed: true, parked: false, pending: false, talking: false } },
     setLiveTalking,
+    setLiveTalkLocked,
+    cancelLiveTalking,
   });
 };
 
@@ -207,5 +211,44 @@ describe("useLiveTalkHotkey (ADR-0070)", () => {
     press("keydown");
     expect(setLiveTalking).toHaveBeenLastCalledWith(TAB, true);
     expect(setLiveTalking).toHaveBeenCalledTimes(3);
+  });
+
+  it("toggles talk-lock on Shift+R, survives window blur while locked, and unlocks on bare R or Shift+R (ADR-0109)", () => {
+    setLiveTalkLocked.mockClear();
+    cancelLiveTalking.mockClear();
+    seed();
+    mount();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "R", shiftKey: true, bubbles: true }));
+    });
+    expect(setLiveTalkLocked).toHaveBeenLastCalledWith(TAB, true);
+
+    // Simulate store reflecting talkLocked: true
+    act(() => {
+      useStore.setState({
+        liveVoice: { [TAB]: { armed: true, parked: false, pending: false, talking: true, talkLocked: true } },
+      });
+    });
+    // Window blur must NOT release talk-lock
+    act(() => { window.dispatchEvent(new Event("blur")); });
+    expect(setLiveTalking).not.toHaveBeenCalledWith(TAB, false);
+    expect(setLiveTalkLocked).toHaveBeenCalledTimes(1);
+
+    // Bare R while locked unlocks and commits
+    press("keydown");
+    expect(setLiveTalkLocked).toHaveBeenLastCalledWith(TAB, false);
+  });
+
+  it("cancels active talking on Escape (ADR-0109)", () => {
+    cancelLiveTalking.mockClear();
+    seed();
+    useStore.setState({
+      liveVoice: { [TAB]: { armed: true, parked: false, pending: false, talking: true, talkLocked: true } },
+    });
+    mount();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(cancelLiveTalking).toHaveBeenCalledWith(TAB);
   });
 });

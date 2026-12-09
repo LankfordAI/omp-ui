@@ -49,10 +49,10 @@ export interface FakeLivePeer extends LivePeer {
   events: LivePeerEvents;
   sentEvents: object[];
   micEnabled: boolean;
+  speakerPaused: boolean;
   closed: boolean;
   answer: string | null;
 }
-
 const livePeers: FakeLivePeer[] = [];
 /** Records every peer in `livePeers`. A suite that re-evaluates the store
  *  (`vi.resetModules`) installs it on its fresh `lib/live-peer` instance. */
@@ -61,6 +61,7 @@ const fakeLivePeerFactory: LivePeerFactory = async (events) => {
     events,
     sentEvents: [],
     micEnabled: false,
+    speakerPaused: false,
     closed: false,
     answer: null,
     offer: `v=0 fake-offer-${livePeers.length}`,
@@ -69,6 +70,10 @@ const fakeLivePeerFactory: LivePeerFactory = async (events) => {
     },
     setMicEnabled: (enabled) => {
       peer.micEnabled = enabled;
+      peer.speakerPaused = enabled;
+    },
+    setSpeakerPaused: (paused) => {
+      peer.speakerPaused = paused;
     },
     send: (event) => {
       if (peer.closed) return false;

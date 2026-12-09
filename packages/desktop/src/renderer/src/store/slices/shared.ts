@@ -16,6 +16,7 @@ import type { LiveTurn } from "@omp-ui/core/live-voice";
 import type { LivePeer } from "../../lib/live-peer";
 import type { Annotation } from "../../lib/annotations";
 import type { SessionReference } from "@omp-ui/core/types";
+import type { SttCaptureHandle } from "../../lib/stt-capture";
 import type { ArtifactReference, ArtifactRefreshEntry } from "@omp-ui/core/artifacts";
 import { backgroundWorkInFlight } from "../../lib/async-jobs";
 import { formatDuration } from "../../lib/duration";
@@ -162,9 +163,27 @@ export interface TabRuntime {
   /** Armed, but no realtime call is open: the tab is not the viewed tab
    *  (#811), or the call ended on its own. */
   liveParked?: boolean;
-  /** Hold-to-talk (ADR-0070): the user is holding R or the talk button on
-   *  this tab's open call. Cleared by release, park, stop, and live_end. */
+  /** Hold-to-talk (ADR-0070): the user is holding R, the talk button, or talk-lock
+   *  on this tab's open call. Cleared by release, cancel, park, stop, and live_end. */
   liveTalking?: boolean;
+  /** Talk-lock latched (ADR-0109): survives window blur until unlocked. */
+  liveTalkLocked?: boolean;
+  /** Buffered STT capture active for this tab's current talk take (ADR-0109). */
+  liveBufferedCapture?: {
+    handle: SttCaptureHandle | null;
+    turnNumber: number;
+    phrases: string[];
+    cancelled: boolean;
+    pendingFinish: boolean;
+  };
+  /** True while a buffered STT take is draining final phrase transcriptions. */
+  liveBufferedTranscribing?: boolean;
+  /** True when a buffered coding prompt was submitted via RPC `prompt` on this
+   *  open call, so `agent_end` should speak `"Agent Final Message"` over
+   *  `oai-events` if no `delegation.created` handled the turn (ADR-0109). */
+  liveBufferedRpcTurnSeen?: boolean;
+  /** Raw WebRTC server VAD closed a user turn while `liveTalking` was true. */
+  liveTurnSplit?: boolean;
   /** Rolling spoken transcript (#811): appended at every park, read by the
    *  instruction builder on every start. */
   liveRecap: LiveTurn[];
@@ -764,6 +783,11 @@ export function peekTabRuntime(tabId: string): TabRuntime | undefined {
  */
 export function stopOwnedLiveCallsForUnload(): void {
   for (const [tabId, runtime] of tabRuntimes) {
+    if (runtime.liveBufferedCapture !== undefined) {
+      runtime.liveBufferedCapture.cancelled = true;
+      runtime.liveBufferedCapture.handle?.cancel();
+      runtime.liveBufferedCapture = undefined;
+    }
     const peer = runtime.livePeer;
     if (peer === undefined) continue;
     runtime.livePeer = undefined;
@@ -880,6 +904,9 @@ export function createMachinery(
     const parked = rt?.liveParked === true;
     const pending = (rt?.livePendingFeedback.length ?? 0) > 0;
     const talking = rt?.liveTalking === true;
+    const talkLocked = rt?.liveTalkLocked === true;
+    const transcribing = rt?.liveBufferedTranscribing === true;
+    const turnSplit = rt?.liveTurnSplit === true;
     set((s) => {
       const current = s.liveVoice[tabId];
       if (
@@ -887,16 +914,32 @@ export function createMachinery(
         current.armed === armed &&
         current.parked === parked &&
         current.pending === pending &&
-        current.talking === talking
+        current.talking === talking &&
+        (current.talkLocked === true) === talkLocked &&
+        (current.transcribing === true) === transcribing &&
+        (current.turnSplit === true) === turnSplit
       )
         return s;
-      if (!armed && !parked && !pending && !talking) {
+      if (!armed && !parked && !pending && !talking && !talkLocked && !transcribing && !turnSplit) {
         if (current === undefined) return s;
         const next = { ...s.liveVoice };
         delete next[tabId];
         return { liveVoice: next };
       }
-      return { liveVoice: { ...s.liveVoice, [tabId]: { armed, parked, pending, talking } } };
+      return {
+        liveVoice: {
+          ...s.liveVoice,
+          [tabId]: {
+            armed,
+            parked,
+            pending,
+            talking,
+            ...(talkLocked ? { talkLocked: true } : {}),
+            ...(transcribing ? { transcribing: true } : {}),
+            ...(turnSplit ? { turnSplit: true } : {}),
+          },
+        },
+      };
     });
   };
 
@@ -920,7 +963,12 @@ export function createMachinery(
     // Live switch side channels die with the runtime; the generation bumps so
     // a relaunch under this tab id can never match a captured generation (#815).
     disposeLiveSwitch(tabId);
-    // The process is gone or replaced: its call's mic and speaker go too.
+    // The process is gone or replaced: its call's mic, buffered capture, and speaker go too.
+    if (current.liveBufferedCapture !== undefined) {
+      current.liveBufferedCapture.cancelled = true;
+      current.liveBufferedCapture.handle?.cancel();
+      current.liveBufferedCapture = undefined;
+    }
     current.livePeer?.close();
     tabRuntimes.delete(tabId);
   };

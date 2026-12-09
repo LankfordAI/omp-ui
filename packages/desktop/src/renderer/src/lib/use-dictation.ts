@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { backend } from "../backend";
 import { useStore } from "../store";
-import { bytesToBase64 } from "./clipboard-image";
+import { encodeSttPhrase, sttInvokeMessage, sttMicErrorMessage } from "./stt-capture";
 import { PhraseSegmenter } from "./stt-segmenter";
-import { concatChunks, encodeWavPcm16, resampleLinear, STT_SAMPLE_RATE } from "./stt-wav";
 
 /**
  * Dictation capture (issue #647). MediaRecorder/Blob are deliberately absent:
@@ -21,8 +20,6 @@ import { concatChunks, encodeWavPcm16, resampleLinear, STT_SAMPLE_RATE } from ".
 
 export type DictationPhase = "off" | "requesting" | "recording" | "transcribing" | "error";
 
-/** ½ s at 16 kHz: a shorter phrase is a mis-click and is never billed. */
-const MIN_SAMPLES_AT_16K = 8_000;
 
 /** Where transcribed phrases go: the Composer's draft. */
 export interface DictationSink {
@@ -69,11 +66,6 @@ interface Take {
   failed: boolean;
 }
 
-/** A rejected invoke's message without Electron's remote-method wrapper. */
-function invokeMessage(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err);
-  return raw.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, "");
-}
 
 function closeCapture(cap: Capture): Promise<void> {
   cap.processor.disconnect();
@@ -134,13 +126,13 @@ export function useDictation(target: DictationSink): Dictation {
 
   const dispatch = useCallback(
     (owner: Take, chunks: Float32Array[], sampleRate: number): void => {
-      const mono16 = resampleLinear(concatChunks(chunks).samples, sampleRate, STT_SAMPLE_RATE);
-      if (mono16.length < MIN_SAMPLES_AT_16K) return;
+      const audioBase64 = encodeSttPhrase(chunks, sampleRate);
+      if (audioBase64 === null) return;
       // The local main transcribes whatever tab is focused (issue #659): the
       // mic, the `sttModel` setting, and the provider credential all belong
       // to this app, and `stt:transcribe` rides no instance proxy.
       const request = backend.transcribeAudio({
-        audioBase64: bytesToBase64(encodeWavPcm16(mono16, STT_SAMPLE_RATE)),
+        audioBase64,
         // null lets the provider auto-detect; omp-ui does not guess locales.
         language: null,
       });
@@ -155,7 +147,7 @@ export function useDictation(target: DictationSink): Dictation {
           if (take.current !== owner || owner.failed) return;
           // A gap would splice later phrases onto earlier ones: end the take.
           owner.failed = true;
-          fail(invokeMessage(err));
+          fail(sttInvokeMessage(err));
           return;
         }
         if (take.current !== owner || owner.failed || text === "") return;
@@ -269,14 +261,7 @@ export function useDictation(target: DictationSink): Dictation {
         tick.current = requestAnimationFrame(step);
       })
       .catch((err: unknown) => {
-        const name = err instanceof Error && "name" in err ? (err as DOMException).name : "";
-        fail(
-          name === "NotAllowedError"
-            ? "microphone access was blocked — check your OS privacy settings"
-            : name === "NotReadableError"
-              ? "the microphone is busy or missing"
-              : `could not open the microphone: ${err instanceof Error ? err.message : String(err)}`,
-        );
+        fail(sttMicErrorMessage(err));
       });
   }, [dispatch, fail, finish, goto, supported]);
 

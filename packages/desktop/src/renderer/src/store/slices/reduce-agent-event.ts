@@ -78,8 +78,8 @@ type AfterCommitEffect =
       item: NoticeItem;
     }
   | { phase: "after-commit"; type: "trigger-stall-continue"; repetition?: true }
-  | { phase: "after-commit"; type: "store-live-pending-feedback"; callOpen: boolean };
-
+  | { phase: "after-commit"; type: "store-live-pending-feedback"; callOpen: boolean }
+  | { phase: "after-commit"; type: "speak-live-buffered-answer" };
 /**
  * Effects are ordered within each phase. The explicit pre-commit phase keeps
  * the advisor cursor's agent_end ordering visible rather than hiding it in the
@@ -545,9 +545,24 @@ export function reduceAgentEvent(
         (closedForTurn || runtime.liveCallSawDelegation !== true)
       ) {
         effects.push({ phase: "after-commit", type: "store-live-pending-feedback", callOpen });
+      } else if (
+        runtime.liveVoiceOwner === true &&
+        runtime.liveArmed === true &&
+        runtime.liveBufferedRpcTurnSeen === true &&
+        runtime.liveDelegatedTurnSeen !== true
+      ) {
+        // ADR-0109: a buffered Branch B coding turn ran via ordinary RPC `prompt`,
+        // so omp's live controller has no `#activeDelegationId` to auto-append the
+        // answer. If the call is still open, speak it directly over `oai-events`;
+        // if parked/closed, queue it in `livePendingFeedback` for the next resume.
+        if (!closedForTurn) {
+          effects.push({ phase: "after-commit", type: "speak-live-buffered-answer" });
+        } else {
+          effects.push({ phase: "after-commit", type: "store-live-pending-feedback", callOpen: false });
+        }
       }
       runtimePatch.liveDelegatedTurnSeen = false;
-      // The run's waiting level (issue #1204) closes with the run.
+      runtimePatch.liveBufferedRpcTurnSeen = false;
       if (tab.awaitingAsyncWork !== undefined) rpc.awaitingAsyncWork = undefined;
       if (tab.liveRetry !== undefined) rpc.liveRetry = undefined;
       if (tab.requestStartedAt !== undefined) rpc.requestStartedAt = undefined;

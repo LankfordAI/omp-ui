@@ -16,6 +16,7 @@ import {
   SESSION_SPEND_STATUS_KEY,
   parseSessionSpendSnapshot,
 } from "@omp-ui/core/session-spend";
+import { agentFinalMessageAppends, liveContextAppendEvent } from "@omp-ui/core/live-voice";
 import {
   COMPOSER_PREDICTIONS_STATUS_KEY,
   parseComposerPredictionsSnapshot,
@@ -567,6 +568,31 @@ export function createFrameReductionSlice(
         });
         m.syncLiveVoiceBadge(tabId);
         if (effect.callOpen) scheduleOrphanRestart(tabId);
+        return;
+      }
+      case "speak-live-buffered-answer": {
+        const items = m.effectiveItems(tabId);
+        let text = "";
+        for (let i = items.length - 1; i >= 0; i--) {
+          const item = items[i]!;
+          if (item.kind === "assistant" && item.text.trim() !== "") {
+            text = item.text;
+            break;
+          }
+        }
+        if (text === "") return;
+        const rt = m.runtime(tabId);
+        const peer = rt.livePeer;
+        if (peer !== undefined) {
+          for (const append of agentFinalMessageAppends(text)) {
+            peer.send(liveContextAppendEvent(append));
+          }
+        } else {
+          m.patchRuntime(tabId, {
+            livePendingFeedback: [...rt.livePendingFeedback, text],
+          });
+          m.syncLiveVoiceBadge(tabId);
+        }
         return;
       }
       default: {
@@ -1195,7 +1221,20 @@ export function createFrameReductionSlice(
             if (turn.final && live.connectionId !== null) {
               void get().appendLiveHistory(tabId, live.connectionId, turn);
             }
-            // The resume's instructions carried `livePendingIncluded`
+            // ADR-0109: premature turn-split indicator on the raw WebRTC path —
+            // a final user turn arriving while the user is still holding talk
+            // means server VAD split the turn mid-hold.
+            if (turn.role === "user" && turn.final) {
+              const liveRt = m.runtime(tabId);
+              if (
+                liveRt.liveTalking === true &&
+                liveRt.liveBufferedCapture === undefined &&
+                liveRt.liveTurnSplit !== true
+              ) {
+                m.patchRuntime(tabId, { liveTurnSplit: true });
+                m.syncLiveVoiceBadge(tabId);
+              }
+            }
             // pending answers; the call's first final assistant transcript
             // proves the model got its turn — clear exactly that prefix
             // (#811, AC 4: never on tab selection; later arrivals stay
@@ -1230,11 +1269,27 @@ export function createFrameReductionSlice(
             m.patchRuntime(tabId, { livePeer: undefined });
             endedPeer.close();
           }
-          if (m.runtime(tabId).liveTalking === true) {
-            m.patchRuntime(tabId, { liveTalking: false });
+          const endRt = m.runtime(tabId);
+          if (endRt.liveBufferedCapture !== undefined) {
+            endRt.liveBufferedCapture.cancelled = true;
+            endRt.liveBufferedCapture.handle?.cancel();
+          }
+          if (
+            endRt.liveTalking === true ||
+            endRt.liveTalkLocked === true ||
+            endRt.liveBufferedCapture !== undefined ||
+            endRt.liveBufferedTranscribing === true ||
+            endRt.liveTurnSplit === true
+          ) {
+            m.patchRuntime(tabId, {
+              liveTalking: false,
+              liveTalkLocked: false,
+              liveBufferedCapture: undefined,
+              liveBufferedTranscribing: false,
+              liveTurnSplit: false,
+            });
             m.syncLiveVoiceBadge(tabId);
           }
-          // #811: a call that ended on its own (omp's idle timeout, a
           // realtime-side error) never ran parkLiveVoice's recap fold —
           // without it, the resume would speak a recap missing the
           // conversation that just happened. An armed session keeps its

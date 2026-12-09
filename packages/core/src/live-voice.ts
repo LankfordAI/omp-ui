@@ -139,19 +139,21 @@ export function parseLivePhaseFrame(frame: unknown): LivePhase | null {
     : null;
 }
 
-/** One context append for the open call (issue #967). `commentary` is the
- *  silent channel — context the model keeps but does not speak; omitted
- *  means speakable, which the server answers with a spoken response. */
+/** One context append for the open call (issue #967, ADR-0109).
+ *  `commentary` and `developer` are silent channels (context the model keeps
+ *  without speaking; `developer` stays silent without backchannels on
+ *  `quicksilver=v2`). `speakable` or omitted triggers a spoken response. */
 export interface LiveContextAppend {
   text: string;
-  channel?: "commentary";
+  channel?: "commentary" | "developer" | "speakable";
 }
 
 /** The realtime client event that adds context to the open call (verified
- *  on omp 18.14.0's `gpt-live-1-codex` call, issue #967). It is the only
- *  client event that makes the model speak unprompted: `response.create` is
- *  refused on a client-delegation session, and `session.update` may not
- *  change instructions after initialization. */
+ *  on omp 18.14.0's `gpt-live-1-codex` and omp 19.4.9's `gpt-live-1.1-codex`,
+ *  issue #967, ADR-0109). It is the only client event that makes the model
+ *  speak unprompted: `response.create` is refused on a client-delegation
+ *  session, and `session.update` may not change instructions after
+ *  initialization. */
 export function liveContextAppendEvent(append: LiveContextAppend): object {
   return {
     type: "session.context.append",
@@ -166,7 +168,7 @@ const CONTEXT_APPEND_MAX_BYTES = 500;
 
 /** Splits text into ≤ 500-byte UTF-8 chunks on code-point boundaries, the
  *  same split omp's `chunkContextText` makes. */
-function contextAppendChunks(text: string): string[] {
+export function contextAppendChunks(text: string): string[] {
   const chunks: string[] = [];
   let start = 0;
   let bytes = 0;
@@ -459,7 +461,40 @@ export interface LiveInstructions {
 
 /** omp 18.14.0 `live/prompts/agent-final-message.md`: the frame its own
  *  controller appends when a delegated turn ends on an open call. */
-const agentFinalMessage = (message: string): string => `"Agent Final Message":\n\n${message}`;
+export const agentFinalMessage = (message: string): string => `"Agent Final Message":\n\n${message}`;
+
+/**
+ * Builds context appends for a client-buffered user turn (ADR-0109).
+ * - `speakable: false` (normal coding turn already submitted via RPC `prompt`):
+ *   every chunk rides the silent `developer` channel for conversational
+ *   continuity.
+ * - `speakable: true` (voice-only / plan-review turn where no RPC delegation
+ *   runs): prefix chunks ride `developer` (silent) and the final chunk rides
+ *   `speakable` so the voice model answers once with full context.
+ */
+export function bufferedUserContextAppends(
+  text: string,
+  opts: { speakable: boolean },
+): LiveContextAppend[] {
+  const trimmed = text.trim();
+  if (trimmed === "") return [];
+  const chunks = contextAppendChunks(trimmed);
+  if (!opts.speakable) {
+    return chunks.map((chunk) => ({ text: chunk, channel: "developer" }));
+  }
+  return chunks.map((chunk, i) => ({
+    text: chunk,
+    channel: i === chunks.length - 1 ? "speakable" : "developer",
+  }));
+}
+
+/** Builds speakable `"Agent Final Message"` appends for an open call when a
+ *  buffered RPC turn finishes without a server `delegation.created` (ADR-0109). */
+export function agentFinalMessageAppends(message: string): LiveContextAppend[] {
+  const trimmed = message.trim();
+  if (trimmed === "") return [];
+  return contextAppendChunks(agentFinalMessage(trimmed)).map((text) => ({ text }));
+}
 
 const recapLine = (turn: LiveTurn): string =>
   `${turn.role === "user" ? "User" : "Assistant"}: ${turn.text}`;

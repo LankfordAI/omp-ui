@@ -39,6 +39,7 @@ export function LiveVoiceStrip({
   // A parked call ended the snapshot but keeps its turns visible with the
   // resume hint (#811/#815): the strip would otherwise vanish mid-thought.
   const parked = useStore((s) => s.liveVoice[tabId]?.parked === true);
+  const turnSplit = useStore((s) => s.liveVoice[tabId]?.turnSplit === true);
   const clearLiveError = useStore((s) => s.clearLiveError);
   const loadLiveRecording = useStore((s) => s.loadLiveRecording);
   const playLiveRecording = useStore((s) => s.playLiveRecording);
@@ -316,6 +317,11 @@ export function LiveVoiceStrip({
           </div>
         ))}
       </div>
+      {turnSplit && error === null && (
+        <div className="px-3 pb-1.5 pt-1 text-xs text-copper">
+          Turn split mid-hold — server VAD closed the turn during a pause.
+        </div>
+      )}
       {live !== null && live.ended && error === null && parked && (
         <div className="px-3 pb-2 pt-1 text-xs text-ink-faint">
           The call is closed for now and reopens when you return to this session. Click to turn live voice off.
