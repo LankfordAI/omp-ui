@@ -144,6 +144,7 @@ export class RemoteInstanceManager {
         swarmModels: e.swarmModels,
         mcpDisabled: e.mcpDisabled,
         swarms: e.swarms,
+        ...(e.provisionalTabIds.size > 0 ? { provisionalTabIds: [...e.provisionalTabIds] } : {}),
       });
     }
     return out;
@@ -313,14 +314,18 @@ export class RemoteInstanceManager {
     const client = entry.client;
     const pending = client.request(channel, args);
     if (channel !== "session:spawn") return pending;
-    return pending.then((result) => {
-      if (
-        entry.client === client &&
-        isObject(result) &&
-        typeof result.tabId === "string" &&
-        !entry.tabIds.has(result.tabId)
-      ) {
-        entry.provisionalTabIds.add(result.tabId);
+    return pending.then(async (result) => {
+      if (entry.client === client && isObject(result) && typeof result.tabId === "string") {
+        if (!entry.tabIds.has(result.tabId)) {
+          entry.provisionalTabIds.add(result.tabId);
+        }
+        try {
+          await this.deps.broadcast();
+        } catch (err: unknown) {
+          console.warn(
+            `[remote-instances] post-spawn broadcast failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
       }
       return result;
     });

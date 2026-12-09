@@ -233,7 +233,9 @@ interface Harness {
 let base = "";
 const managers: RemoteInstanceManager[] = [];
 
-function harness(opts: { localInstanceId?: string; file?: string } = {}): Harness {
+function harness(
+  opts: { localInstanceId?: string; file?: string; onBroadcast?: () => Promise<void> } = {},
+): Harness {
   const file = opts.file ?? path.join(base, "remote-instances.json");
   const store = new RemoteInstanceStore(file, fakeCipher);
   const sent: Harness["sent"] = [];
@@ -265,6 +267,7 @@ function harness(opts: { localInstanceId?: string; file?: string } = {}): Harnes
       if (i !== -1) windowWaiters.splice(i, 1)[0]!.resolve(args);
     },
     broadcast: async () => {
+      if (opts.onBroadcast) await opts.onBroadcast();
       h.broadcasts += 1;
       const s = manager.summaries();
       for (const w of waiters.splice(0)) {
@@ -762,6 +765,99 @@ describe("proxy and routing", () => {
     expect(h.manager.summaries()[0]!.status).toBe("joined");
     expect(h.manager.ownerOf("t-vanished-before-broadcast")).toBeNull();
     expect(h.manager.ownerOf("t-remote")).toBe(instance.id);
+  });
+
+  it("awaits local broadcast on proxied session:spawn and projects provisionalTabIds until adoption (#1647)", async () => {
+    const broadcastRelease = Promise.withResolvers<void>();
+    let seenDuringBroadcast: string[] | undefined;
+    let gateNextBroadcast = false;
+    const broadcastEntered = Promise.withResolvers<void>();
+    const host = fakeHost();
+    const server = await serve(host);
+    const h = harness({
+      onBroadcast: async () => {
+        if (!gateNextBroadcast) return;
+        gateNextBroadcast = false;
+        seenDuringBroadcast = h.manager.summaries()[0]?.provisionalTabIds;
+        broadcastEntered.resolve();
+        await broadcastRelease.promise;
+      },
+    });
+    const instance = await join(h, server.port);
+    expect(h.manager.summaries()[0]!.provisionalTabIds).toBeUndefined();
+
+    host.nextSpawnTabId = "t-cold-fresh";
+    const fresh: SpawnRequest = {
+      origin: "new",
+      mode: "rpc-ui",
+      projectCwd: "/remote/a",
+      advisor: false,
+      cols: 80,
+      rows: 24,
+      worktree: null,
+    };
+    gateNextBroadcast = true;
+    let resolved: unknown = null;
+    const req = h.manager.request(instance.id, CH.spawnSession, [fresh]).then((res) => {
+      resolved = res;
+      return res;
+    });
+
+    await broadcastEntered.promise;
+    expect(seenDuringBroadcast).toEqual(["t-cold-fresh"]);
+    // Request must stay pending while the post-spawn local broadcast is in flight.
+    await Promise.resolve();
+    expect(resolved).toBeNull();
+
+    broadcastRelease.resolve();
+    expect(await req).toEqual({ tabId: "t-cold-fresh" });
+    expect(h.manager.summaries()[0]!.provisionalTabIds).toEqual(["t-cold-fresh"]);
+
+    // Once state:changed adopts the tab, provisionalTabIds disappears from the summary.
+    const withTab = projectGroups(["/remote/a"]);
+    withTab[0]!.sessions.push({
+      ...ownedSessionRecord({ tabId: "t-cold-fresh", projectCwd: "/remote/a" }),
+      title: "cold fresh",
+      status: null,
+      live: "live",
+      pendingPlan: null,
+      planSettle: null,
+      streamStalled: false,
+    });
+    host.emit(CH.onStateChanged, [{ projects: withTab }]);
+    await h.until((s) => s[0]!.projects[0]!.sessions.some((x) => x.tabId === "t-cold-fresh"));
+    expect(h.manager.summaries()[0]!.provisionalTabIds).toBeUndefined();
+  });
+
+  it("does not reject a succeeded remote session:spawn when post-spawn broadcast fails (#1647)", async () => {
+    let failNextBroadcast = false;
+    const host = fakeHost();
+    const server = await serve(host);
+    const h = harness({
+      onBroadcast: async () => {
+        if (!failNextBroadcast) return;
+        failNextBroadcast = false;
+        throw new Error("transient broadcast failure");
+      },
+    });
+    const instance = await join(h, server.port);
+
+    host.nextSpawnTabId = "t-broadcast-fail";
+    const fresh: SpawnRequest = {
+      origin: "new",
+      mode: "rpc-ui",
+      projectCwd: "/remote/a",
+      advisor: false,
+      cols: 80,
+      rows: 24,
+      worktree: null,
+    };
+    failNextBroadcast = true;
+    await expect(h.manager.request(instance.id, CH.spawnSession, [fresh])).resolves.toEqual({
+      tabId: "t-broadcast-fail",
+    });
+    expect(h.manager.ownerOf("t-broadcast-fail")).toBe(instance.id);
+    expect(h.manager.summaries()[0]!.provisionalTabIds).toEqual(["t-broadcast-fail"]);
   });
 });
 
