@@ -62,6 +62,8 @@ export interface RpcLiveEntry extends LiveEntryBase {
   advisorStatsBridgeLoaded: boolean;
   /** True when this spawn minted the browser pane's bridge endpoint and armed the extension (#519). */
   browserPaneArmed: boolean;
+  /** Resolved vault write target captured at spawn for standing pointer & omp-ui://guide/vault (#1656). */
+  knowledgeVaultWrite: { vault: string; both: boolean } | null;
   /** Set when this spawn booted unpinned because the pinned model's endpoint did not answer (#932); cleared by a successful set_model. */
   modelHold: ModelHold | null;
   /** Ids of set_model commands sent while held; a successful response to one lifts the hold. */
@@ -130,6 +132,7 @@ export function createRpcLiveEntry(
     planBridgeLoaded: false,
     advisorStatsBridgeLoaded: false,
     browserPaneArmed: false,
+    knowledgeVaultWrite: null,
     modelHold: null,
     modelHoldPicks: new Set(),
     fleetWakeBridgeLoaded: false,

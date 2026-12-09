@@ -35,6 +35,9 @@ import {
   openUiSpecDocument,
   parseOpenUiArgs,
   validateOpenUiProgram,
+  GUIDE_SLUGS,
+  parseGuideResourcePath,
+  type GuideSlug,
   HOST_URI_SCHEME,
   hostToolErrorResult,
   hostToolTextResult,
@@ -243,6 +246,10 @@ export interface SecretBridgeDeps {
   ): Promise<{ ok: true; text: string } | { ok: false; error: string }>;
 }
 
+export type GuideReadResult =
+  | { ok: true; content: string }
+  | { ok: false; error: string };
+
 export interface HostBridgeDeps {
   /** Confined read of one plan artifact under the tab's lineage root. */
   readPlanFile: (root: string, absPath: string) => Promise<ConfinedPlanRead>;
@@ -303,6 +310,8 @@ export interface HostBridgeDeps {
   ) => Promise<{ ok: true; text: string } | { ok: false; error: string }>;
   /** Card-gated ephemeral session secrets (ADR-0105); absent means secret tools answer as unavailable. */
   secrets?: SecretBridgeDeps;
+  /** Session-aware on-demand guides behind `omp-ui://guide/<slug>` (#1656). */
+  guide?: (tabId: string, slug: GuideSlug) => Promise<GuideReadResult> | GuideReadResult;
 }
 
 /** One line per gate failure, in English: the agent reads it to adjust and call again (#1168). */
@@ -1704,6 +1713,53 @@ export class HostBridge {
       this.answer(request.id, hostUriReadResult(request.id, artifactsSpecDocument(), "text/markdown"), send);
       return;
     }
+    const guideMatch = parseGuideResourcePath(resourcePath);
+    if (guideMatch !== null) {
+      if (guideMatch.known === null) {
+        this.answer(
+          request.id,
+          hostUriErrorResult(
+            request.id,
+            `unknown guide "${guideMatch.slug}"; available: ${GUIDE_SLUGS.join(", ")}`,
+          ),
+          send,
+        );
+        return;
+      }
+      if (this.deps.guide === undefined) {
+        this.answer(
+          request.id,
+          hostUriErrorResult(
+            request.id,
+            `guide "${guideMatch.known}" is not available in this session`,
+          ),
+          send,
+        );
+        return;
+      }
+      try {
+        const res = await this.deps.guide(tabId, guideMatch.known);
+        if (!this.pending.has(request.id)) return;
+        this.answer(
+          request.id,
+          res.ok
+            ? hostUriReadResult(request.id, res.content, "text/markdown")
+            : hostUriErrorResult(request.id, res.error),
+          send,
+        );
+      } catch (error) {
+        if (!this.pending.has(request.id)) return;
+        this.answer(
+          request.id,
+          hostUriErrorResult(
+            request.id,
+            error instanceof Error ? error.message : `failed to read guide "${guideMatch.known}"`,
+          ),
+          send,
+        );
+      }
+      return;
+    }
     if (parseRoutineFocusUri(request.url) !== null) {
       this.answer(
         request.id,
@@ -1717,7 +1773,7 @@ export class HostBridge {
         request.id,
         hostUriErrorResult(
           request.id,
-          `unknown ${HOST_URI_SCHEME} resource "${parsed.resource}"; available: plan, sessions, openui/spec, artifacts/spec`,
+          `unknown ${HOST_URI_SCHEME} resource "${parsed.resource}"; available: plan, sessions, guide/dispatch, guide/vault, guide/browser-pane, openui/spec, artifacts/spec`,
         ),
         send,
       );

@@ -49,3 +49,12 @@ Meanwhile, omp's `before_agent_start` extension hook allows returning `{ systemP
 - Standing guidance leaves zero `custom_message` clutter in transcripts, never duplicates across resumes or compactions, and drops four generated extensions + four startup slash commands down to one.
 - Task subagents remain isolated by closure scoping alone without monkey-patching `AgentSession.prototype`.
 - Every session on omp < 19.4.9 auto-upgrades to the new floor on launch per `harness-floor.ts`.
+
+## Amendment (2026-12-09): On-Demand `omp-ui://guide/*` References (#1656)
+
+The standing guidance block delivered via `before_agent_start` is trimmed from ~8.0 KB down to ~1.6 KB by keeping only always-active boundary rules, proactive triggers, and explicit read pointers inline while serving the full session-aware Markdown guides on demand through `HostBridge`:
+
+- `omp-ui://guide/dispatch` (`projectScopeGuide`): full cross-repository dispatch, `omp-ui_project_add`, live Plan/Build mode status, 2,000-character forwarding rule, and outside-checkout symlink/agent-folder/sudo rules. The standing `projectScope` pointer retains project/chat identity, role boundary, and the one-line hard fence on omp-ui data, omp session/auth folders, and omp's agent folder.
+- `omp-ui://guide/vault` (`knowledgeVaultGuide`): full vault write boundary, search-before-write, both-home `docs/`, wikilinks, cleanup tools, Day write-up via `omp-ui://sessions`, configured `vaultNoteVoice`, and Reply link Markdown rules. The standing `knowledgeVault` pointer retains the vault name and proactive write trigger (preserving ADR-0048 finding #754 R7).
+- `omp-ui://guide/browser-pane` (`browserPaneGuide`): full browser pane routing policy, live `browser.open({ name: "pane", url, app: "<cdpUrl>" })` snippet, and single-page lifecycle rules. The standing `browserPane` pointer retains pane availability and the direct-tools-first routing rule without embedding the loopback CDP token in the system prompt.
+- `openUiGuidance` stays inline (tightened to ~410–435 chars) because its detailed component spec already lives at `omp-ui://openui/spec` and proactive rendering must remain visible without an extra read hop.

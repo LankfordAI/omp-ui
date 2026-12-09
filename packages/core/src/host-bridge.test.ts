@@ -22,6 +22,7 @@ import {
 } from "./host-bridge";
 import { ARTIFACTS_SPEC_URI, HTML_ARTIFACT_TOOL_NAME } from "./html-artifact";
 import { OPENUI_SPEC_URI, OPENUI_TITLE_MAX, OPENUI_TOOL_NAME } from "./openui-contract";
+import { BROWSER_PANE_GUIDE_URI, DISPATCH_GUIDE_URI, VAULT_GUIDE_URI } from "./guides";
 import { ISSUE_DRAFT_TOOL_NAME, ISSUE_FILE_TOOL_NAME } from "./issue-tool";
 import { FLEET_REQUIRES_MAX } from "./fleet";
 import { THEME_LIST_TOOL_NAME, THEME_SET_TOOL_NAME, THEME_TOOL_NAME } from "./theme-tool";
@@ -36,6 +37,9 @@ describe("host registration definitions", () => {
     expect(definition.immutable).toBe(true);
     expect(definition.description).toContain("omp-ui://plan");
     expect(definition.description).toContain("omp-ui://sessions");
+    expect(definition.description).toContain(DISPATCH_GUIDE_URI);
+    expect(definition.description).toContain(VAULT_GUIDE_URI);
+    expect(definition.description).toContain(BROWSER_PANE_GUIDE_URI);
     expect(definition.description).toContain(OPENUI_SPEC_URI);
     expect(definition.description).toContain(ARTIFACTS_SPEC_URI);
   });

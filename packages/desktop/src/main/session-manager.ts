@@ -6,12 +6,16 @@ import {
   CH,
   base64Bytes,
   bracketedImagePaste,
-  browserPaneInstruction,
+  browserPaneGuide,
+  browserPaneStandingGuidance,
   canonicalCheckoutKey,
   capabilityToolMutationMessage,
   askContextArmMessage,
   askContextText,
   projectScopeGuidance,
+  projectScopeGuide,
+  type GuideSlug,
+  type ProjectScopeInput,
   type ProjectScopeRole,
   openUiGuidance,
   shouldArmOpenUiGuidance,
@@ -77,6 +81,7 @@ import {
   withoutProviderKeys,
   isWithin,
   knowledgeVaultGuidance,
+  knowledgeVaultGuide,
   mcpRuntimeStatusMessage,
   privateChildEnv,
   providerKeyEnv,
@@ -845,6 +850,7 @@ export class SessionManager {
     };
     this.hostBridge = new HostBridge({
       artifacts: deps.artifacts,
+      guide: (tabId, slug) => this.readGuide(tabId, slug),
       readPlanFile: (root, absPath) => readConfinedPlanFile(root, absPath),
       planSnapshot: (tabId, absPath) => this.planSnapshotFor(tabId, absPath),
       planRoot: (tabId) => {
@@ -1545,14 +1551,13 @@ export class SessionManager {
     return askContextText({ sessionId: source.sessionId, summary, transcriptPath: loc.filePath, ompVersion });
   }
 
-  /** Project scope guidance text (#1226, #1227, ADR-0098, ADR-0108): every native session gets it. */
-  private projectScopeText(record: OwnedSessionRecord, access: SessionToolAccess): string {
+  private projectScopeInput(record: OwnedSessionRecord, access: SessionToolAccess): ProjectScopeInput {
     const role: ProjectScopeRole =
       access === "agent-recursion" ? "report-to-parent"
       : access === "granted" ? (record.private ? "report-to-user" : "dispatch")
       : "no-dispatch"; // setting-off, external-sender
     const project = record.chat ? undefined : this.deps.registry.projects.find((p) => p.path === record.projectCwd);
-    return projectScopeGuidance({
+    return {
       kind: record.chat ? "chat" : "project",
       projectName: project?.name ?? path.basename(record.projectCwd),
       projectCwd: record.projectCwd,
@@ -1564,7 +1569,54 @@ export class SessionManager {
         sessionsRoot: this.deps.getSessionsRoot(),
         archiveRoot: this.deps.getArchiveRoot(),
       },
-    });
+    };
+  }
+
+  /** Project scope guidance pointer (#1226, #1227, ADR-0098, ADR-0108, #1656): every native session gets it. */
+  private projectScopeText(record: OwnedSessionRecord, access: SessionToolAccess): string {
+    return projectScopeGuidance(this.projectScopeInput(record, access));
+  }
+
+  /** Session-aware on-demand Markdown guides behind `omp-ui://guide/<slug>` (#1656). */
+  private readGuide(tabId: string, slug: GuideSlug): { ok: true; content: string } | { ok: false; error: string } {
+    const entry = this.live.get(tabId);
+    const record = this.deps.registry.findSession(tabId);
+    if (entry === undefined || entry.kind !== "rpc-ui" || record === undefined) {
+      return { ok: false, error: `session is not live for guide "${slug}"` };
+    }
+    if (slug === "dispatch") {
+      const planMode = this.planGates.status(tabId)?.enabled ?? record.agentMode === "plan";
+      return {
+        ok: true,
+        content: projectScopeGuide({
+          ...this.projectScopeInput(record, entry.sessionToolAccess),
+          planMode,
+        }),
+      };
+    }
+    if (slug === "vault") {
+      const vaults = this.deps.registry.getSetting("vaultRegistry");
+      // `entry.knowledgeVaultWrite` is intentionally resolved once at spawn (alongside
+      // vault tool registration) so guide reads never re-run git; a vault registered
+      // mid-session takes effect on relaunch, while voice changes apply live.
+      if (record.private || vaults.vaults.length === 0) {
+        return { ok: false, error: "no Obsidian vault guide is available in this session" };
+      }
+      const content = knowledgeVaultGuide({
+        write: entry.knowledgeVaultWrite,
+        dayWriteUp: true,
+        voice: this.deps.registry.getSetting("vaultNoteVoice"),
+      });
+      if (content === null) {
+        return { ok: false, error: "no Obsidian vault guide is available in this session" };
+      }
+      return { ok: true, content };
+    }
+    const endpoint = entry.browserPaneArmed ? this.browserPanes.endpoint(tabId) : null;
+    if (endpoint === null) {
+      return { ok: false, error: "the browser pane is not available in this session" };
+    }
+    return { ok: true, content: browserPaneGuide(endpoint) };
   }
 
   /** Proactive OpenUI guidance text (#1597, ADR-0106, ADR-0108): armed on human-facing interactive native sessions. */
@@ -2284,7 +2336,7 @@ export class SessionManager {
         message: capabilitiesMessage(),
       });
     }
-    const browserPaneText = cdpUrl !== null ? browserPaneInstruction(cdpUrl) : null;
+    const browserPaneText = cdpUrl !== null ? browserPaneStandingGuidance() : null;
     // The vault project identity (#787, #794): resolved once per rpc launch
     // beside the Knowledge-home resolve — every launch (fresh, resume,
     // relaunch) re-enters here, so a changed remote takes effect on the next
@@ -2311,20 +2363,23 @@ export class SessionManager {
     // computed once per spawn and delivered through the standing-guidance bridge.
     // With no vault registered the section has nothing to say, so no git runs.
     let knowledgeVaultText: string | null = null;
-    if (!record.private && bridgeLoaded.standingGuidance && vaults.vaults.length > 0) {
+    if (!record.private && vaults.vaults.length > 0) {
       const homeProject = this.deps.registry.projects.find((project) => project.path === record.projectCwd);
       const resolved = record.chat
         ? chatKnowledgeHome(vaults)
         : await resolveKnowledgeHome(homeProject?.knowledgeHome ?? null, record.projectCwd, vaults);
-      knowledgeVaultText = knowledgeVaultGuidance({
-        write:
-          resolved.kind === "vault" || resolved.kind === "both"
-            ? { vault: resolved.vault, both: resolved.kind === "both" }
-            : null,
-        // The enclosing guard is "a vault is registered" (#760): every native session gets the day part.
-        dayWriteUp: true,
-        voice: this.deps.registry.getSetting("vaultNoteVoice"),
-      });
+      entry.knowledgeVaultWrite =
+        resolved.kind === "vault" || resolved.kind === "both"
+          ? { vault: resolved.vault, both: resolved.kind === "both" }
+          : null;
+      if (bridgeLoaded.standingGuidance) {
+        knowledgeVaultText = knowledgeVaultGuidance({
+          write: entry.knowledgeVaultWrite,
+          // The enclosing guard is "a vault is registered" (#760): every native session gets the day part.
+          dayWriteUp: true,
+          voice: this.deps.registry.getSetting("vaultNoteVoice"),
+        });
+      }
     }
     // The Ask chat's pinned context (#895, ADR-0060). The title goes to omp's
     // header only while unmaterialized: after that the header owns it and a

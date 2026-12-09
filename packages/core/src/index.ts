@@ -107,6 +107,7 @@ export * from "./theme-repository-format";
 export * from "./theme-repository";
 export * from "./issue-tool";
 export * from "./standing-guidance-extension";
+export * from "./guides";
 export * from "./knowledge-vault-guidance";
 export * from "./ask-context";
 export * from "./project-scope";

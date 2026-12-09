@@ -276,6 +276,11 @@ export class BrowserPaneHost {
     return listener.url;
   }
 
+  /** Current loopback CDP URL for `tabId`, or null when no bridge listener is minted (#1656). */
+  endpoint(tabId: string): string | null {
+    return this.entries.get(tabId)?.listener?.url ?? null;
+  }
+
   /** Creates the page if absent (user open or first CDP client) and answers the tail of the ladder. */
   async ensure(
     tabId: string,
