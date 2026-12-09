@@ -175,12 +175,14 @@ describe("standing guidance runtime contract (#1655)", () => {
     expect(root.beforeAgentStart({ reason: "prompt", systemPrompt: first!.systemPrompt })).toBeUndefined();
   });
 
-  it("returns undefined on reason === 'revive' and when unarmed", async () => {
+  it("returns undefined on reason === 'revive', when unarmed, or when systemPrompt is not an array", async () => {
     const root = instantiate(loadFactory());
     expect(root.beforeAgentStart({ reason: "prompt", systemPrompt: ["base"] })).toBeUndefined();
 
     await root.invoke(commandArgs(standingGuidanceSetMessage({ projectScope: "scope-text" })));
     expect(root.beforeAgentStart({ reason: "revive", systemPrompt: ["base"] })).toBeUndefined();
+    expect(root.beforeAgentStart({ reason: "prompt" })).toBeUndefined();
+    expect(root.beforeAgentStart({ reason: "prompt", systemPrompt: "not-an-array" as unknown as string[] })).toBeUndefined();
     expect(root.beforeAgentStart({ reason: "prompt", systemPrompt: ["base"] })).toEqual({
       systemPrompt: ["base", "scope-text"],
     });

@@ -191,9 +191,8 @@ export default function (pi: StandingGuidanceExtensionApi) {
   if (typeof pi.on === "function") {
     pi.on("before_agent_start", (event: BeforeAgentStartEvent) => {
       if (event?.reason === "revive" || cachedBlock === null) return undefined;
-      const base = Array.isArray(event?.systemPrompt)
-        ? (event.systemPrompt as string[])
-        : [];
+      if (!Array.isArray(event?.systemPrompt)) return undefined;
+      const base = event.systemPrompt as string[];
       if (base.includes(cachedBlock)) return undefined;
       return { systemPrompt: [...base, cachedBlock] };
     });
