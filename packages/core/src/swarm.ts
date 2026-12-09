@@ -1,3 +1,4 @@
+import { isApprovalMode } from "./approval";
 import type { ApprovalMode, ModelCatalogSnapshot } from "./types";
 import type { RpcFrame } from "./rpc/codec";
 import { isObject } from "./guards";
@@ -138,6 +139,12 @@ export interface SwarmSpawnSpec {
   coordinatorTabId: string;
   initialBrief: string;
   remoteCoordinator?: SwarmRemoteCoordinator;
+  /** Optional model override applied atomically at spawn before the initial brief runs. */
+  model?: string | null;
+  /** Optional thinking-level override paired with `model` at spawn. */
+  thinkingLevel?: string | null;
+  /** Optional approval-mode override applied atomically at spawn before the initial brief runs. */
+  approvalMode?: ApprovalMode | null;
 }
 
 export interface SwarmMember {
@@ -834,6 +841,9 @@ export function parseSwarmSpawnSpec(value: unknown): SwarmSpawnSpec {
     coordinatorTabId: true,
     initialBrief: true,
     remoteCoordinator: true,
+    model: true,
+    thinkingLevel: true,
+    approvalMode: true,
   };
   for (const key of Object.keys(value)) {
     if (!Object.hasOwn(allowed, key)) {
@@ -866,6 +876,30 @@ export function parseSwarmSpawnSpec(value: unknown): SwarmSpawnSpec {
   if (value.remoteCoordinator !== undefined) {
     remoteCoordinator = parseSwarmRemoteCoordinator(value.remoteCoordinator, "spawn request.swarm.remoteCoordinator");
   }
+  let model: string | null | undefined;
+  if (value.model !== undefined) {
+    if (value.model !== null && (typeof value.model !== "string" || value.model.trim().length === 0 || CONTROL_CHARS.test(value.model))) {
+      throw new Error("spawn request.swarm.model must be null or a non-empty string");
+    }
+    model = value.model === null ? null : value.model.trim();
+  }
+  let thinkingLevel: string | null | undefined;
+  if (value.thinkingLevel !== undefined) {
+    if (
+      value.thinkingLevel !== null &&
+      (typeof value.thinkingLevel !== "string" || value.thinkingLevel.trim().length === 0 || CONTROL_CHARS.test(value.thinkingLevel))
+    ) {
+      throw new Error("spawn request.swarm.thinkingLevel must be null or a non-empty string");
+    }
+    thinkingLevel = value.thinkingLevel === null ? null : value.thinkingLevel.trim();
+  }
+  let approvalMode: ApprovalMode | null | undefined;
+  if (value.approvalMode !== undefined) {
+    if (value.approvalMode !== null && !isApprovalMode(value.approvalMode)) {
+      throw new Error("spawn request.swarm.approvalMode must be null or a valid approval mode");
+    }
+    approvalMode = value.approvalMode;
+  }
   return {
     swarmId,
     memberId,
@@ -875,6 +909,9 @@ export function parseSwarmSpawnSpec(value: unknown): SwarmSpawnSpec {
     coordinatorTabId,
     initialBrief,
     ...(remoteCoordinator !== undefined ? { remoteCoordinator } : {}),
+    ...(model !== undefined ? { model } : {}),
+    ...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
+    ...(approvalMode !== undefined ? { approvalMode } : {}),
   };
 }
 

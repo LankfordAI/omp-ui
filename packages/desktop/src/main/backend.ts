@@ -1391,28 +1391,20 @@ export class MainBackend {
         this.sessions.landedFinishSwarmWorktree(tabId, landedOn),
       resolveRemotePlacement: (opts) => this.resolveRemoteSwarmPlacement(opts),
       spawnRemoteWorker: async (machineKey, req: NewRpcSpawnRequest, spawnOpts) => {
-        const res = (await this.remoteInstances.request(machineKey, CH.spawnSession, [req])) as { tabId: string };
-        try {
-          if (spawnOpts.model) {
-            await this.remoteInstances.request(machineKey, CH.setSessionModel, [
-              res.tabId,
-              spawnOpts.model,
-              spawnOpts.thinkingLevel,
-            ]);
-          }
-          if (spawnOpts.approvalMode !== null) {
-            await this.remoteInstances.request(machineKey, CH.setSessionApprovalMode, [
-              res.tabId,
-              spawnOpts.approvalMode,
-            ]);
-          }
-        } catch (err) {
-          await this.remoteInstances
-            .request(machineKey, CH.settleSession, [res.tabId])
-            .catch(() => undefined);
-          throw err;
-        }
-        return res;
+        // Carry model, thinkingLevel, and approvalMode directly in req.swarm so the remote host
+        // applies them atomically at spawn before the initial brief runs (no post-spawn race).
+        const enrichedReq: NewRpcSpawnRequest = req.swarm
+          ? {
+              ...req,
+              swarm: {
+                ...req.swarm,
+                ...(spawnOpts.model !== null ? { model: spawnOpts.model } : {}),
+                ...(spawnOpts.thinkingLevel !== null ? { thinkingLevel: spawnOpts.thinkingLevel } : {}),
+                ...(spawnOpts.approvalMode !== null ? { approvalMode: spawnOpts.approvalMode } : {}),
+              },
+            }
+          : req;
+        return (await this.remoteInstances.request(machineKey, CH.spawnSession, [enrichedReq])) as { tabId: string };
       },
       resumeRemoteWorker: async (machineKey, tabId, initialCommands) => {
         await this.remoteInstances.request(machineKey, CH.swarmWorkerResume, [tabId, initialCommands]);

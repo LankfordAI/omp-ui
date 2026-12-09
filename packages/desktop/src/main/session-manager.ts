@@ -1761,20 +1761,20 @@ export class SessionManager {
           approvalMode: req.fleet?.routine
             ? "always-ask"
             : req.swarm
-              ? (this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)?.approvalMode ?? null)
+              ? (this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)?.approvalMode ?? req.swarm.approvalMode ?? null)
               : null,
           // (approvalMode set above)
           serviceTier: null,
           model: chat
             ? this.deps.registry.getSetting("chatLastModel")
-            : req.swarm && this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)?.model
-              ? this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)!.model
+            : req.swarm && (this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)?.model ?? req.swarm.model)
+              ? (this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)?.model ?? req.swarm.model ?? null)
               : fleetChoice !== null
                 ? fleetChoice.model
                 : (project?.defaultModel ?? project?.lastModel ?? null),
           thinkingLevel:
-            req.swarm && this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)?.model
-              ? this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)!.thinkingLevel
+            req.swarm && (this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)?.model ?? req.swarm.model)
+              ? (this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)?.thinkingLevel ?? req.swarm.thinkingLevel ?? null)
               : fleetChoice !== null
                 ? fleetChoice.thinkingLevel
                 : thinkingSeed,
