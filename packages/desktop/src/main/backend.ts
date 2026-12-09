@@ -12,6 +12,7 @@ import {
   sweepOrphanFleetWorkspaces,
   mintBranchName,
   worktreeBranchPrefix,
+  PROVIDER_KEY_SPECS,
   type FleetEphemeralWorkspace,
   browseDirectories,
   effectiveThemeId,
@@ -4350,10 +4351,12 @@ export class MainBackend {
     const providerEligibleOn = (machine: FleetMachine, project: FleetHostProject | undefined): boolean => {
       if (machine.key === LOCAL_MACHINE_KEY) return project?.providerReady === true;
       if (project?.providerReady === true) return true;
-      if ((machine.report?.configuredProviders?.length ?? 0) > 0) return true;
+      const hasModelProvider = (machine.report?.configuredProviders ?? []).some(
+        (p) => !PROVIDER_KEY_SPECS.some((s) => s.group === "search" && s.id === p.toLowerCase()),
+      );
+      if (hasModelProvider) return true;
       return canForwardKeys;
     };
-
     let chosen: FleetMachine | undefined;
     let chosenProject: FleetHostProject | undefined;
 
