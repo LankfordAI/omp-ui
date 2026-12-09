@@ -135,16 +135,34 @@ export function PublisherMonogram({
   );
 }
 
+export interface WeeklyTrendSummary {
+  firstWeek: number;
+  latestWeek: number;
+  /** Signed percentage change from week 1 to latest week, or null when week 1 is 0. */
+  deltaPct: number | null;
+}
+
+/** Computes latest weekly installs and 8-week percentage change for a skill trend series. */
+export function summarizeWeeklyTrend(values: readonly number[]): WeeklyTrendSummary | null {
+  if (values.length < 2) return null;
+  const firstWeek = values[0] ?? 0;
+  const latestWeek = values[values.length - 1] ?? 0;
+  const deltaPct = firstWeek > 0 ? Math.round(((latestWeek - firstWeek) / firstWeek) * 100) : null;
+  return { firstWeek, latestWeek, deltaPct };
+}
+
 /** Min-max normalized 8-week sparkline with semantic rising/declining tone. */
 export function SkillSparkline({
   values,
   width = 64,
   height = 18,
+  showTooltip = false,
   className,
 }: {
   values: readonly number[];
   width?: number;
   height?: number;
+  showTooltip?: boolean;
   className?: string;
 }) {
   if (values.length < 2) return null;
@@ -166,19 +184,27 @@ export function SkillSparkline({
   const first = values[0] ?? 0;
   const last = values[values.length - 1] ?? 0;
   const risingOrFlat = last >= first;
+  const summaryTitle = showTooltip
+    ? `W1: ${formatCompactCount(first)} → W${values.length}: ${formatCompactCount(last)} (${values
+        .map((v, i) => `W${i + 1}: ${formatCompactCount(v)}`)
+        .join(", ")})`
+    : undefined;
 
   return (
     <svg
       width={width}
       height={height}
       viewBox={`0 0 ${width} ${height}`}
-      aria-hidden
+      aria-hidden={!showTooltip}
+      role={showTooltip ? "img" : undefined}
+      aria-label={summaryTitle}
       className={cn(
         "shrink-0",
         risingOrFlat ? "text-signal" : "text-ink-faint",
         className,
       )}
     >
+      {summaryTitle && <title>{summaryTitle}</title>}
       <polyline
         fill="none"
         stroke="currentColor"

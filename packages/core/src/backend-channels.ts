@@ -304,6 +304,7 @@ import {
   customizationsBrowseGithubMcpCodec,
   customizationsBrowseSkillsShCodec,
   customizationsPreviewSkillsShCodec,
+  customizationsReadSkillsShFileCodec,
   customizationsBrowseSkillshareCodec,
   customizationsDiscoverPluginsCodec,
   customizationsManageMarketplaceCodec,
@@ -324,6 +325,7 @@ import type {
   CustomizationsPluginActionRequest,
   CustomizationsPluginActionResult,
   CustomizationsPreviewSkillsShRequest,
+  CustomizationsReadSkillsShFileRequest,
   CustomizationsRemoveLocalSkillRequest,
   CustomizationsSkillshareActionRequest,
   CustomizationsSkillshareActionResult,
@@ -336,6 +338,7 @@ import type {
   OmpPluginCatalogEntry,
   SkillshareSearchResult,
   SkillsShInstallPreview,
+  SkillsShFileContent,
   SkillsShPage,
 } from "./customizations-types";
 import type { SpillReadResult } from "./spill";
@@ -2974,6 +2977,12 @@ export const BACKEND_CHANNELS = {
     channel: "customizations:previewSkillsSh",
     ...request<[req: CustomizationsPreviewSkillsShRequest], SkillsShInstallPreview>([
       customizationsPreviewSkillsShCodec,
+    ]),
+  },
+  customizationsReadSkillsShFile: {
+    channel: "customizations:readSkillsShFile",
+    ...request<[req: CustomizationsReadSkillsShFileRequest], SkillsShFileContent>([
+      customizationsReadSkillsShFileCodec,
     ]),
   },
   customizationsBrowseSkillshare: {

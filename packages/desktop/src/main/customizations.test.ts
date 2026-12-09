@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CH,
+  gitBlobSha,
   OFFICIAL_ANTHROPIC_MARKETPLACE_NAME,
   Registry,
   type CustomizationsHttpFetch,
@@ -183,6 +184,37 @@ describe("CustomizationsService caching & deduplication", () => {
     // page: 1 must not collide with page: 0.
     await service.browseSkillsSh({ feed: "all-time", page: 1 });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("caches and deduplicates readSkillsShFile via service and handler", async () => {
+    const bytes = new TextEncoder().encode("#!/bin/sh\necho hi\n");
+    const sha = gitBlobSha(bytes);
+    const commit = "a".repeat(40);
+    const deferred = Promise.withResolvers<Awaited<ReturnType<CustomizationsHttpFetch>>>();
+    const fetchMock = vi.fn<CustomizationsHttpFetch>(() => deferred.promise);
+    const { service } = makeService({ fetch: fetchMock, now: () => 2_000 });
+    const handlers = registerCustomizationsHandlers(service);
+
+    const req = {
+      repo: "acme/skills",
+      commit,
+      rootPath: "skills/demo",
+      relPath: "run.sh",
+      expectedSha: sha,
+    };
+    const p1 = handlers[CH.customizationsReadSkillsShFile](req);
+    const p2 = service.readSkillsShFile(req);
+    await Promise.resolve();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    deferred.resolve(new Response(bytes, { status: 200 }));
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1.text).toBe("#!/bin/sh\necho hi\n");
+    expect(r2).toEqual(r1);
+
+    // Subsequent read hits cache without another fetch.
+    await expect(service.readSkillsShFile(req)).resolves.toEqual(r1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 

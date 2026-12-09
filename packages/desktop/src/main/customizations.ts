@@ -11,6 +11,7 @@ import {
   listMarketplaces,
   manageMarketplace,
   previewSkillsShInstall,
+  readSkillsShFile,
   removeLocalSkill,
   removeMcpServer,
   resolveMcpServers,
@@ -29,6 +30,7 @@ import {
   type CustomizationsPluginActionRequest,
   type CustomizationsPluginActionResult,
   type CustomizationsPreviewSkillsShRequest,
+  type CustomizationsReadSkillsShFileRequest,
   type CustomizationsRemoveLocalSkillRequest,
   type CustomizationsSkillshareActionRequest,
   type CustomizationsSkillshareActionResult,
@@ -47,6 +49,7 @@ import {
   type Registry,
   type RequestHandlers,
   type SkillshareSearchResult,
+  type SkillsShFileContent,
   type SkillsShInstallPreview,
   type SkillsShPage,
 } from "@omp-ui/core";
@@ -142,6 +145,7 @@ export class CustomizationsService {
   readonly #now: () => number;
   readonly #githubMcpCache: TimedLruCache<GitHubMcpPage>;
   readonly #skillsShCache: TimedLruCache<SkillsShPage>;
+  readonly #skillsShFileCache: TimedLruCache<SkillsShFileContent>;
   readonly #pluginsCache: TimedLruCache<OmpPluginCatalogEntry[]>;
   #mutationQueue: Promise<unknown> = Promise.resolve();
 
@@ -149,6 +153,7 @@ export class CustomizationsService {
     this.#now = deps.now ?? Date.now;
     this.#githubMcpCache = new TimedLruCache(CACHE_MAX_ENTRIES, LISTING_TTL_MS, this.#now);
     this.#skillsShCache = new TimedLruCache(CACHE_MAX_ENTRIES, LISTING_TTL_MS, this.#now);
+    this.#skillsShFileCache = new TimedLruCache(CACHE_MAX_ENTRIES, LISTING_TTL_MS, this.#now);
     this.#pluginsCache = new TimedLruCache(CACHE_MAX_ENTRIES, LISTING_TTL_MS, this.#now);
   }
 
@@ -271,6 +276,19 @@ export class CustomizationsService {
   previewSkillsSh(req: CustomizationsPreviewSkillsShRequest): Promise<SkillsShInstallPreview> {
     const scope = this.#validateScope(req.scope);
     return previewSkillsShInstall({ ...req, scope }, this.#env(), this.deps.fetch, this.#now);
+  }
+
+  readSkillsShFile(req: CustomizationsReadSkillsShFileRequest): Promise<SkillsShFileContent> {
+    const key = JSON.stringify([
+      req.repo,
+      req.commit,
+      req.rootPath,
+      req.relPath,
+      req.expectedSha,
+    ]);
+    return this.#skillsShFileCache.getOrFetch(key, false, () =>
+      readSkillsShFile(req, this.deps.fetch, this.#now),
+    );
   }
 
   browseSkillshare(req: CustomizationsBrowseSkillshareRequest): Promise<SkillshareSearchResult> {
@@ -410,6 +428,7 @@ export type CustomizationsHandlerChannels =
   | typeof CH.customizationsBrowseGithubMcp
   | typeof CH.customizationsBrowseSkillsSh
   | typeof CH.customizationsPreviewSkillsSh
+  | typeof CH.customizationsReadSkillsShFile
   | typeof CH.customizationsBrowseSkillshare
   | typeof CH.customizationsDiscoverPlugins
   | typeof CH.customizationsManageMarketplace
@@ -429,6 +448,7 @@ export function registerCustomizationsHandlers(
     [CH.customizationsBrowseGithubMcp]: (req) => service.browseGithubMcp(req),
     [CH.customizationsBrowseSkillsSh]: (req) => service.browseSkillsSh(req),
     [CH.customizationsPreviewSkillsSh]: (req) => service.previewSkillsSh(req),
+    [CH.customizationsReadSkillsShFile]: (req) => service.readSkillsShFile(req),
     [CH.customizationsBrowseSkillshare]: (req) => service.browseSkillshare(req),
     [CH.customizationsDiscoverPlugins]: (req) => service.discoverPlugins(req),
     [CH.customizationsManageMarketplace]: (req) => service.manageMarketplace(req),

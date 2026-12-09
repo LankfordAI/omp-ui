@@ -7,7 +7,10 @@ import {
   fetchSkillsShPage,
   installSkillsShSkill,
   listInstalledLocalSkills,
+  MAX_INSPECT_FILE_CHARS,
+  parseSkillMarkdown,
   previewSkillsShInstall,
+  readSkillsShFile,
   removeLocalSkill,
 } from "./customizations-skills-sh";
 import type { CustomizationsHttpFetch, CustomizationsHttpResponse } from "./customizations-http";
@@ -118,7 +121,17 @@ describe("previewSkillsShInstall / installSkillsShSkill / removeLocalSkill", () 
     expect(preview.commit).toBe(COMMIT_SHA);
     expect(preview.hasScripts).toBe(true);
     expect(preview.alreadyExists).toBe(false);
+    expect(preview.installedOrigin).toBeNull();
     expect(preview.files).toHaveLength(2);
+    expect(preview.files[0]!.sha).toBe(gitBlobSha(helperSh));
+    expect(preview.files[1]!.sha).toBe(gitBlobSha(skillMd));
+    expect(preview.frontmatter).toMatchObject({
+      name: "Demo Skill",
+      description: "Does demo things",
+    });
+    expect(preview.skillMarkdown).toBe("# Demo\n");
+    expect(preview.skillMarkdownTruncated).toBe(false);
+    expect(preview.skillMarkdownError).toBeNull();
 
     const installed = await installSkillsShSkill(
       { repo: "acme/skills", skillId: "demo", commit: COMMIT_SHA, scope: { kind: "user" } },
@@ -133,6 +146,21 @@ describe("previewSkillsShInstall / installSkillsShSkill / removeLocalSkill", () 
     const listed = listInstalledLocalSkills(null, env);
     expect(listed).toHaveLength(1);
     expect(listed[0]!.skillId).toBe("demo");
+
+    // Re-previewing after install surfaces installedOrigin and ownedByOmpUi.
+    const previewInstalled = await previewSkillsShInstall(
+      { repo: "acme/skills", skillId: "demo", scope: { kind: "user" } },
+      env,
+      fetchImpl,
+    );
+    expect(previewInstalled.alreadyExists).toBe(true);
+    expect(previewInstalled.ownedByOmpUi).toBe(true);
+    expect(previewInstalled.installedOrigin).toMatchObject({
+      source: "skills.sh",
+      repo: "acme/skills",
+      skillId: "demo",
+      commit: COMMIT_SHA,
+    });
 
     removeLocalSkill({ skillId: "demo", scope: { kind: "user" } }, env);
     expect(listInstalledLocalSkills(null, env)).toHaveLength(0);
@@ -199,5 +227,213 @@ describe("previewSkillsShInstall / installSkillsShSkill / removeLocalSkill", () 
     expect(() => removeLocalSkill({ skillId: "manual", scope: { kind: "user" } }, env)).toThrow(
       /not installed by omp-ui/,
     );
+  });
+
+  it("falls back non-fatally when raw SKILL.md fetch fails during preview", async () => {
+    const home = makeTempDir();
+    const env = { HOME: home };
+    const skillMd = new TextEncoder().encode("# Demo\n");
+    const fetchImpl = vi.fn<CustomizationsHttpFetch>(async (url) => {
+      if (url.endsWith("/commits/HEAD")) return textResponse(COMMIT_SHA);
+      if (url.includes("/git/trees/")) {
+        return textResponse(
+          JSON.stringify({
+            truncated: false,
+            tree: [
+              {
+                path: "skills/demo/SKILL.md",
+                mode: "100644",
+                type: "blob",
+                sha: gitBlobSha(skillMd),
+                size: skillMd.length,
+              },
+            ],
+          }),
+        );
+      }
+      return textResponse("upstream outage", 502);
+    });
+
+    const preview = await previewSkillsShInstall(
+      { repo: "acme/skills", skillId: "demo", scope: { kind: "user" } },
+      env,
+      fetchImpl,
+    );
+    expect(preview.commit).toBe(COMMIT_SHA);
+    expect(preview.files).toHaveLength(1);
+    expect(preview.frontmatter).toBeNull();
+    expect(preview.skillMarkdown).toBeNull();
+    expect(preview.skillMarkdownTruncated).toBe(false);
+    expect(preview.skillMarkdownError).toMatch(/502/);
+  });
+});
+
+describe("parseSkillMarkdown", () => {
+  it("parses multiline YAML description, allowed-tools string/array, and nested metadata", () => {
+    const rawStringTools = [
+      "---",
+      "name: Agent Browser",
+      "description: >",
+      "  Automates web browsing",
+      "  with headless Chromium.",
+      "license: MIT",
+      "compatibility: Claude Code & omp",
+      "allowed-tools: Bash(agent-browser:*) Read, Grep",
+      "metadata:",
+      "  author: vercel-labs",
+      "  version: 1.4",
+      "---",
+      "",
+      "# Agent Browser",
+      "",
+      "Use this skill to inspect web apps.",
+    ].join("\n");
+
+    const parsed = parseSkillMarkdown(rawStringTools, "agent-browser");
+    expect(parsed.frontmatter).toEqual({
+      name: "Agent Browser",
+      description: "Automates web browsing with headless Chromium.",
+      license: "MIT",
+      version: "1.4",
+      author: "vercel-labs",
+      compatibility: "Claude Code & omp",
+      allowedTools: ["Bash(agent-browser:*)", "Read", "Grep"],
+    });
+    expect(parsed.body).toBe("# Agent Browser\n\nUse this skill to inspect web apps.");
+
+    const rawArrayTools = [
+      "---",
+      "name: Array Tools",
+      "allowed-tools:",
+      "  - Read",
+      "  - Bash(git:*)",
+      "---",
+      "Body text",
+    ].join("\n");
+    const parsedArr = parseSkillMarkdown(rawArrayTools, "array-tools");
+    expect(parsedArr.frontmatter.allowedTools).toEqual(["Read", "Bash(git:*)"]);
+    expect(parsedArr.body).toBe("Body text");
+  });
+
+  it("falls back safely on malformed YAML with unquoted colons", () => {
+    const raw = [
+      "---",
+      "name: Broken YAML",
+      "description: Note: handles unquoted: colons gracefully",
+      "license: Apache-2.0",
+      "allowed-tools: Bash(npm:*) Read",
+      "---",
+      "# Heading",
+    ].join("\n");
+
+    const parsed = parseSkillMarkdown(raw, "broken");
+    expect(parsed.frontmatter).toEqual({
+      name: "Broken YAML",
+      description: "Note: handles unquoted: colons gracefully",
+      license: "Apache-2.0",
+      version: null,
+      author: null,
+      compatibility: null,
+      allowedTools: ["Bash(npm:*)", "Read"],
+    });
+    expect(parsed.body).toBe("# Heading");
+  });
+});
+
+describe("readSkillsShFile", () => {
+  it("returns blob-verified UTF-8 text and detects binary and truncated content", async () => {
+    const scriptBytes = new TextEncoder().encode("#!/bin/sh\necho ok\n");
+    const binBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02]);
+    const longText = "x".repeat(MAX_INSPECT_FILE_CHARS + 50);
+    const longBytes = new TextEncoder().encode(longText);
+
+    const fetchImpl = vi.fn<CustomizationsHttpFetch>(async (url) => {
+      if (url.endsWith("/skills/demo/run.sh")) return bytesResponse(scriptBytes);
+      if (url.endsWith("/skills/demo/icon.bin")) return bytesResponse(binBytes);
+      if (url.endsWith("/skills/demo/big.txt")) return bytesResponse(longBytes);
+      return textResponse("not found", 404);
+    });
+
+    const scriptRes = await readSkillsShFile(
+      {
+        repo: "acme/skills",
+        commit: COMMIT_SHA,
+        rootPath: "skills/demo",
+        relPath: "run.sh",
+        expectedSha: gitBlobSha(scriptBytes),
+      },
+      fetchImpl,
+    );
+    expect(scriptRes).toEqual({
+      relPath: "run.sh",
+      size: scriptBytes.length,
+      isBinary: false,
+      truncated: false,
+      text: "#!/bin/sh\necho ok\n",
+    });
+
+    const binRes = await readSkillsShFile(
+      {
+        repo: "acme/skills",
+        commit: COMMIT_SHA,
+        rootPath: "skills/demo",
+        relPath: "icon.bin",
+        expectedSha: gitBlobSha(binBytes),
+      },
+      fetchImpl,
+    );
+    expect(binRes).toEqual({
+      relPath: "icon.bin",
+      size: binBytes.length,
+      isBinary: true,
+      truncated: false,
+      text: null,
+    });
+
+    const bigRes = await readSkillsShFile(
+      {
+        repo: "acme/skills",
+        commit: COMMIT_SHA,
+        rootPath: "skills/demo",
+        relPath: "big.txt",
+        expectedSha: gitBlobSha(longBytes),
+      },
+      fetchImpl,
+    );
+    expect(bigRes.isBinary).toBe(false);
+    expect(bigRes.truncated).toBe(true);
+    expect(bigRes.text?.length).toBe(MAX_INSPECT_FILE_CHARS);
+  });
+
+  it("rejects SHA mismatch and path traversal", async () => {
+    const real = new TextEncoder().encode("real");
+    const tampered = new TextEncoder().encode("tampered");
+    const fetchImpl = vi.fn<CustomizationsHttpFetch>(async () => bytesResponse(tampered));
+
+    await expect(
+      readSkillsShFile(
+        {
+          repo: "acme/skills",
+          commit: COMMIT_SHA,
+          rootPath: "skills/demo",
+          relPath: "run.sh",
+          expectedSha: gitBlobSha(real),
+        },
+        fetchImpl,
+      ),
+    ).rejects.toThrow(/Integrity check failed/);
+
+    await expect(
+      readSkillsShFile(
+        {
+          repo: "acme/skills",
+          commit: COMMIT_SHA,
+          rootPath: "skills/demo",
+          relPath: "../secret.txt",
+          expectedSha: gitBlobSha(real),
+        },
+        fetchImpl,
+      ),
+    ).rejects.toThrow(/Unsafe file path/);
   });
 });

@@ -90,6 +90,19 @@ export interface SkillsShInstallPreviewFile {
   relPath: string;
   size: number;
   isScript: boolean;
+  /** 40-hex Git blob SHA-1 from the resolved tree; verified on file read. */
+  sha: string;
+}
+
+export interface SkillsShFrontmatter {
+  name: string;
+  description: string;
+  license: string | null;
+  version: string | null;
+  author: string | null;
+  compatibility: string | null;
+  /** Normalized list from `allowed-tools` (space/comma-delimited string or YAML array). */
+  allowedTools: string[];
 }
 
 export interface SkillsShInstallPreview {
@@ -102,6 +115,33 @@ export interface SkillsShInstallPreview {
   hasScripts: boolean;
   alreadyExists: boolean;
   ownedByOmpUi: boolean;
+  /** Present when `ownedByOmpUi` is true (from local `.omp-ui-origin.json`). */
+  installedOrigin: InstalledLocalSkillOrigin | null;
+  /** Parsed SKILL.md frontmatter; null only if SKILL.md fetch/decode failed non-fatally. */
+  frontmatter: SkillsShFrontmatter | null;
+  /** SKILL.md body with YAML frontmatter stripped (capped at 64 KiB for display). */
+  skillMarkdown: string | null;
+  /** True when `skillMarkdown` was truncated to the preview display cap. */
+  skillMarkdownTruncated: boolean;
+  /** Non-fatal notice when SKILL.md could not be fetched for preview. */
+  skillMarkdownError: string | null;
+}
+
+export interface CustomizationsReadSkillsShFileRequest {
+  repo: string;
+  commit: string;
+  rootPath: string;
+  relPath: string;
+  expectedSha: string;
+}
+
+export interface SkillsShFileContent {
+  relPath: string;
+  size: number;
+  isBinary: boolean;
+  truncated: boolean;
+  /** UTF-8 text when `!isBinary`, otherwise null. */
+  text: string | null;
 }
 
 export interface OmpMarketplaceSummary {

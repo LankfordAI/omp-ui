@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { randomBytes } from "node:crypto";
+import * as yaml from "js-yaml";
 import { isObject } from "./guards";
 import { gitBlobSha } from "./theme-repository";
 import { parseThemeRepositoryRef } from "./theme-repository-format";
@@ -18,10 +19,13 @@ import {
   type CustomizationsBrowseSkillsShRequest,
   type CustomizationsInstallSkillsShRequest,
   type CustomizationsPreviewSkillsShRequest,
+  type CustomizationsReadSkillsShFileRequest,
   type CustomizationsRemoveLocalSkillRequest,
   type CustomizationScope,
   type InstalledLocalSkill,
   type InstalledLocalSkillOrigin,
+  type SkillsShFileContent,
+  type SkillsShFrontmatter,
   type SkillsShInstallPreview,
   type SkillsShInstallPreviewFile,
   type SkillsShItem,
@@ -36,6 +40,20 @@ const MAX_SKILL_FILE_BYTES = 256 * 1024;
 const MAX_SKILL_TOTAL_BYTES = 2 * 1024 * 1024;
 const ORIGIN_FILE = ".omp-ui-origin.json";
 const GITHUB_API_HEADERS = { "X-GitHub-Api-Version": "2022-11-28" };
+export const MAX_PREVIEW_MARKDOWN_CHARS = 65_536;
+export const MAX_INSPECT_FILE_CHARS = 65_536;
+
+const BINARY_FILE_EXTS: Record<string, true> = {
+  ".png": true,
+  ".jpg": true,
+  ".jpeg": true,
+  ".webp": true,
+  ".gif": true,
+  ".ico": true,
+  ".pdf": true,
+  ".zip": true,
+  ".wasm": true,
+};
 
 const SAFE_NON_SCRIPT_EXTS: Record<string, true> = {
   ".md": true,
@@ -340,29 +358,182 @@ function readOriginFile(skillDir: string): InstalledLocalSkillOrigin | null {
   }
 }
 
-function parseSkillFrontmatter(skillMdText: string, fallbackName: string): { name: string; description: string } {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(skillMdText);
-  if (!match) return { name: fallbackName, description: "" };
-  const block = match[1]!;
-  let name = fallbackName;
-  let description = "";
-  for (const line of block.split(/\r?\n/)) {
-    const nameMatch = /^name:\s*(.+)$/.exec(line);
-    if (nameMatch) {
-      name = nameMatch[1]!.trim().replace(/^["']|["']$/g, "");
-      continue;
-    }
-    const descMatch = /^description:\s*(.+)$/.exec(line);
-    if (descMatch) {
-      description = descMatch[1]!.trim().replace(/^["']|["']$/g, "");
+function scalarStr(value: unknown): string | null {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
+  return null;
+}
+
+function splitAllowedTools(raw: string): string[] {
+  const out: string[] = [];
+  let current = "";
+  let depth = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (ch === "(") {
+      depth += 1;
+      current += ch;
+    } else if (ch === ")") {
+      depth = Math.max(0, depth - 1);
+      current += ch;
+    } else if (depth === 0 && (ch === "," || /\s/.test(ch))) {
+      const trimmed = current.trim();
+      if (trimmed.length > 0) out.push(trimmed);
+      current = "";
+    } else {
+      current += ch;
     }
   }
-  return { name: name || fallbackName, description };
+  const tail = current.trim();
+  if (tail.length > 0) out.push(tail);
+  return out;
+}
+
+function normalizeAllowedTools(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => (typeof item === "string" ? item.trim() : ""))
+      .filter((item) => item.length > 0);
+  }
+  if (typeof value === "string") {
+    return splitAllowedTools(value);
+  }
+  return [];
+}
+
+function stripQuotes(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function parseSkillFrontmatterFallback(block: string, fallbackName: string): SkillsShFrontmatter {
+  let name = fallbackName;
+  let description = "";
+  let license: string | null = null;
+  let version: string | null = null;
+  let author: string | null = null;
+  let compatibility: string | null = null;
+  let allowedTools: string[] = [];
+
+  for (const line of block.split(/\r?\n/)) {
+    const kv = /^([A-Za-z0-9_-]+):\s*(.+)$/.exec(line);
+    if (!kv) continue;
+    const key = kv[1]!.toLowerCase();
+    const val = stripQuotes(kv[2]!);
+    if (!val) continue;
+    if (key === "name") name = val;
+    else if (key === "description") description = val;
+    else if (key === "license") license = val;
+    else if (key === "version") version = val;
+    else if (key === "author") author = val;
+    else if (key === "compatibility") compatibility = val;
+    else if (key === "allowed-tools" || key === "allowedtools") {
+      allowedTools = splitAllowedTools(val);
+    }
+  }
+  return {
+    name: name || fallbackName,
+    description,
+    license,
+    version,
+    author,
+    compatibility,
+    allowedTools,
+  };
+}
+
+/**
+ * Parses a `SKILL.md` document into normalized frontmatter metadata and a
+ * stripped Markdown body. Uses `js-yaml` with a safe line-scanner fallback
+ * when a skill contains non-strict YAML (such as unquoted colons).
+ */
+export function parseSkillMarkdown(
+  rawText: string,
+  fallbackName: string,
+): { frontmatter: SkillsShFrontmatter; body: string } {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(rawText);
+  if (!match) {
+    return {
+      frontmatter: {
+        name: fallbackName,
+        description: "",
+        license: null,
+        version: null,
+        author: null,
+        compatibility: null,
+        allowedTools: [],
+      },
+      body: rawText.trim(),
+    };
+  }
+
+  const block = match[1]!;
+  const body = rawText.slice(match[0].length).replace(/^(?:\r?\n)+/, "");
+
+  try {
+    const parsed: unknown = yaml.load(block, { schema: yaml.JSON_SCHEMA });
+    if (isObject(parsed)) {
+      const meta = isObject(parsed.metadata) ? parsed.metadata : null;
+      const name = scalarStr(parsed.name) ?? fallbackName;
+      const description = scalarStr(parsed.description) ?? "";
+      const license = scalarStr(parsed.license);
+      const version = scalarStr(parsed.version) ?? (meta ? scalarStr(meta.version) : null);
+      const author = scalarStr(parsed.author) ?? (meta ? scalarStr(meta.author) : null);
+      const compatibility = scalarStr(parsed.compatibility);
+      const allowedTools = normalizeAllowedTools(parsed["allowed-tools"] ?? parsed.allowedTools);
+      return {
+        frontmatter: {
+          name,
+          description,
+          license,
+          version,
+          author,
+          compatibility,
+          allowedTools,
+        },
+        body,
+      };
+    }
+  } catch {
+    // Fall through to permissive line-by-line parser for unquoted colons etc.
+  }
+
+  return {
+    frontmatter: parseSkillFrontmatterFallback(block, fallbackName),
+    body,
+  };
+}
+
+function parseSkillFrontmatter(skillMdText: string, fallbackName: string): SkillsShFrontmatter {
+  return parseSkillMarkdown(skillMdText, fallbackName).frontmatter;
+}
+
+function isBinaryContent(relPath: string, bytes: Uint8Array): boolean {
+  const ext = path.posix.extname(relPath).toLowerCase();
+  if (BINARY_FILE_EXTS[ext] === true) return true;
+  const scanLen = Math.min(bytes.length, 8192);
+  for (let i = 0; i < scanLen; i++) {
+    if (bytes[i] === 0) return true;
+  }
+  return false;
 }
 
 /**
  * Previews a skills.sh skill install by resolving HEAD, inspecting the git tree,
- * checking safety caps and scripts, and checking local install state.
+ * checking safety caps and scripts, fetching & verifying `SKILL.md` from
+ * `raw.githubusercontent.com`, and checking local install state.
  */
 export async function previewSkillsShInstall(
   req: CustomizationsPreviewSkillsShRequest,
@@ -399,12 +570,54 @@ export async function previewSkillsShInstall(
   const rootDir = skillsRootForScope(req.scope, env);
   const targetDir = path.join(rootDir, req.skillId);
   const alreadyExists = fs.existsSync(targetDir);
-  const ownedByOmpUi = alreadyExists && readOriginFile(targetDir) !== null;
+  const installedOrigin = alreadyExists ? readOriginFile(targetDir) : null;
+  const ownedByOmpUi = installedOrigin !== null;
+
+  let frontmatter: SkillsShFrontmatter | null = null;
+  let skillMarkdown: string | null = null;
+  let skillMarkdownTruncated = false;
+  let skillMarkdownError: string | null = null;
+
+  const skillMdEntry = validated.files.find((f) => f.relPath === "SKILL.md");
+  if (skillMdEntry) {
+    try {
+      const encodedSkillMdPath = skillMdEntry.fullPath.split("/").map(encodeURIComponent).join("/");
+      const rawRes = await customizationsHttpGet(
+        `https://raw.githubusercontent.com/${canonicalRepo}/${commit}/${encodedSkillMdPath}`,
+        {
+          maxBytes: MAX_SKILL_FILE_BYTES,
+          fetchImpl,
+          now,
+        },
+      );
+      if (!rawRes.ok) {
+        skillMarkdownError = rawRes.message;
+      } else {
+        const actualSha = gitBlobSha(rawRes.bytes);
+        if (actualSha !== skillMdEntry.sha) {
+          skillMarkdownError = `Integrity check failed for "SKILL.md"`;
+        } else {
+          const decoded = new TextDecoder("utf-8", { fatal: false }).decode(rawRes.bytes);
+          const parsed = parseSkillMarkdown(decoded, req.skillId);
+          frontmatter = parsed.frontmatter;
+          if (parsed.body.length > MAX_PREVIEW_MARKDOWN_CHARS) {
+            skillMarkdown = parsed.body.slice(0, MAX_PREVIEW_MARKDOWN_CHARS);
+            skillMarkdownTruncated = true;
+          } else {
+            skillMarkdown = parsed.body;
+          }
+        }
+      }
+    } catch (err) {
+      skillMarkdownError = err instanceof Error ? err.message : String(err);
+    }
+  }
 
   const files: SkillsShInstallPreviewFile[] = validated.files.map((f) => ({
     relPath: f.relPath,
     size: f.size,
     isScript: f.isScript,
+    sha: f.sha,
   }));
 
   return {
@@ -417,6 +630,76 @@ export async function previewSkillsShInstall(
     hasScripts: validated.hasScripts,
     alreadyExists,
     ownedByOmpUi,
+    installedOrigin,
+    frontmatter,
+    skillMarkdown,
+    skillMarkdownTruncated,
+    skillMarkdownError,
+  };
+}
+
+/**
+ * Fetches and blob-SHA-verifies a single file inside a skills.sh skill directory
+ * via `raw.githubusercontent.com` for on-demand inspection in the drawer.
+ */
+export async function readSkillsShFile(
+  req: CustomizationsReadSkillsShFileRequest,
+  fetchImpl?: CustomizationsHttpFetch,
+  now?: () => number,
+): Promise<SkillsShFileContent> {
+  const canonicalRepo = parseThemeRepositoryRef(req.repo);
+  if (!canonicalRepo) {
+    throw new Error(`Invalid GitHub repository reference: ${req.repo}`);
+  }
+  if (!GIT_SHA.test(req.commit)) {
+    throw new Error("Commit SHA must be a 40-character lowercase hex string");
+  }
+  if (!GIT_SHA.test(req.expectedSha)) {
+    throw new Error("Expected blob SHA must be a 40-character lowercase hex string");
+  }
+  if (!isSafeRelPath(req.rootPath)) {
+    throw new Error(`Unsafe root path "${req.rootPath}"`);
+  }
+  if (!isSafeRelPath(req.relPath)) {
+    throw new Error(`Unsafe file path "${req.relPath}"`);
+  }
+
+  const fullPath = `${req.rootPath}/${req.relPath}`;
+  const encodedPath = fullPath.split("/").map(encodeURIComponent).join("/");
+  const res = await customizationsHttpGet(
+    `https://raw.githubusercontent.com/${canonicalRepo}/${req.commit}/${encodedPath}`,
+    {
+      maxBytes: MAX_SKILL_FILE_BYTES,
+      fetchImpl,
+      now,
+    },
+  );
+  if (!res.ok) throw new Error(res.message);
+
+  const actualSha = gitBlobSha(res.bytes);
+  if (actualSha !== req.expectedSha) {
+    throw new Error(`Integrity check failed for "${req.relPath}"`);
+  }
+
+  if (isBinaryContent(req.relPath, res.bytes)) {
+    return {
+      relPath: req.relPath,
+      size: res.bytes.length,
+      isBinary: true,
+      truncated: false,
+      text: null,
+    };
+  }
+
+  const decoded = new TextDecoder("utf-8", { fatal: false }).decode(res.bytes);
+  const truncated = decoded.length > MAX_INSPECT_FILE_CHARS;
+  const text = truncated ? decoded.slice(0, MAX_INSPECT_FILE_CHARS) : decoded;
+  return {
+    relPath: req.relPath,
+    size: res.bytes.length,
+    isBinary: false,
+    truncated,
+    text,
   };
 }
 

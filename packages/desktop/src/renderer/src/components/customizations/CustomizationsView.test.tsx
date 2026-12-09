@@ -14,6 +14,7 @@ const mockBackend = vi.hoisted(() => ({
   customizationsBrowseGithubMcp: vi.fn<() => Promise<GitHubMcpPage>>(),
   customizationsBrowseSkillsSh: vi.fn<() => Promise<SkillsShPage>>(),
   customizationsPreviewSkillsSh: vi.fn(),
+  customizationsReadSkillsShFile: vi.fn(),
   customizationsBrowseSkillshare: vi.fn(),
   customizationsDiscoverPlugins: vi.fn<() => Promise<OmpPluginCatalogEntry[]>>(),
   customizationsManageMarketplace: vi.fn(),
@@ -396,5 +397,101 @@ describe("CustomizationsView", () => {
       (closeBtn as HTMLButtonElement).click();
     });
     expect(useStore.getState().customizationsOpen).toBe(false);
+  });
+
+  it("renders enriched skills.sh drawer with description, allowed tools, SKILL.md, links, trend delta, update state, and file inspector", async () => {
+    const oldCommit = "1".repeat(40);
+    const newCommit = "2".repeat(40);
+    const skillSha = "3".repeat(40);
+    const scriptSha = "4".repeat(40);
+
+    mockBackend.customizationsPreviewSkillsSh.mockResolvedValue({
+      repo: "vercel-labs/agent-skills",
+      skillId: "react-best-practices",
+      commit: newCommit,
+      rootPath: "skills/react-best-practices",
+      files: [
+        { relPath: "SKILL.md", size: 220, isScript: false, sha: skillSha },
+        { relPath: "scripts/check.sh", size: 128, isScript: true, sha: scriptSha },
+      ],
+      totalBytes: 348,
+      hasScripts: true,
+      alreadyExists: true,
+      ownedByOmpUi: true,
+      installedOrigin: {
+        source: "skills.sh",
+        repo: "vercel-labs/agent-skills",
+        skillId: "react-best-practices",
+        commit: oldCommit,
+        installedAt: "2026-10-01T00:00:00.000Z",
+      },
+      frontmatter: {
+        name: "React Best Practices",
+        description: "Guides agents through modern React component and hook patterns.",
+        license: "MIT",
+        version: "2.1.0",
+        author: "vercel-labs",
+        compatibility: "omp",
+        allowedTools: ["Bash(agent-browser:*)", "Read"],
+      },
+      skillMarkdown: "# React Guide\n\nPrefer pure render functions.",
+      skillMarkdownTruncated: false,
+      skillMarkdownError: null,
+    });
+
+    mockBackend.customizationsReadSkillsShFile.mockResolvedValue({
+      relPath: "scripts/check.sh",
+      size: 128,
+      isBinary: false,
+      truncated: false,
+      text: "#!/bin/sh\necho checking react\n",
+    });
+
+    await act(async () => {
+      root.render(<CustomizationsView />);
+    });
+
+    const skillRow = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("React Best Practices"),
+    );
+    expect(skillRow).toBeDefined();
+    await act(async () => {
+      skillRow!.click();
+    });
+
+    const dialog = container.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    const text = dialog!.textContent ?? "";
+    expect(text).toContain("Guides agents through modern React component and hook patterns.");
+    expect(text).toContain("Allowed tools");
+    expect(text).toContain("Bash(agent-browser:*)");
+    expect(text).toContain("MIT");
+    expect(text).toContain("v2.1.0");
+    expect(text).toContain("View on GitHub");
+    expect(text).toContain("View on skills.sh");
+    expect(text).toContain("420 / wk");
+    expect(text).toContain("+320%");
+    expect(text).toContain("Update available");
+    expect(text).toContain("Update skill");
+    expect(text).toContain("Remove");
+    expect(text).toContain("Prefer pure render functions.");
+
+    // Click script file to inspect its verified contents inline.
+    const scriptBtn = [...dialog!.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("scripts/check.sh"),
+    );
+    expect(scriptBtn).toBeDefined();
+    await act(async () => {
+      scriptBtn!.click();
+    });
+
+    expect(mockBackend.customizationsReadSkillsShFile).toHaveBeenCalledWith({
+      repo: "vercel-labs/agent-skills",
+      commit: newCommit,
+      rootPath: "skills/react-best-practices",
+      relPath: "scripts/check.sh",
+      expectedSha: scriptSha,
+    });
+    expect(dialog!.textContent).toContain("echo checking react");
   });
 });

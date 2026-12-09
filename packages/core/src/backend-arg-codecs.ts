@@ -83,6 +83,7 @@ import type {
   CustomizationsManageMarketplaceRequest,
   CustomizationsPluginActionRequest,
   CustomizationsPreviewSkillsShRequest,
+  CustomizationsReadSkillsShFileRequest,
   CustomizationsRemoveLocalSkillRequest,
   CustomizationsSkillshareActionRequest,
   CustomizationsSourcePrefs,
@@ -134,6 +135,7 @@ import { parseWebhookInput, parseWebhookPatch, type WebhookInput, type WebhookPa
 import { VSCODE_THEME_FILE_BYTES_MAX, type VsCodeThemeFileInput } from "./vscode-theme";
 import { isStoredThemeDraft, type StoredThemeDraft } from "./theme-file";
 import { isRepositoryThemeInstallRequest, type RepositoryThemeInstallRequest } from "./theme-repository-format";
+import { GIT_SHA } from "./theme-origin";
 import { keybindingOverridesError, type KeybindingOverrides } from "./keybindings";
 import { parseMcpClientInput, parseMcpClientPatch, type McpClientInput, type McpClientPatch } from "./mcp-endpoint";
 import { assertArtifactKey, assertArtifactUuid } from "./artifacts";
@@ -1629,6 +1631,42 @@ export const customizationsPreviewSkillsShCodec: ArgCodec<CustomizationsPreviewS
       repo: value.repo,
       skillId: value.skillId,
       scope: decodeCustomizationScope(value.scope, `${path}.scope`),
+    };
+  },
+};
+
+function isSafeSkillsShRelPath(value: string): boolean {
+  if (value.length === 0 || value.startsWith("/") || value.includes("\\") || value.includes("\0")) {
+    return false;
+  }
+  return value.split("/").every((seg) => seg.length > 0 && seg !== "." && seg !== "..");
+}
+
+export const customizationsReadSkillsShFileCodec: ArgCodec<CustomizationsReadSkillsShFileRequest> = {
+  expected: "a skills.sh file read request",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, this.expected);
+    if (typeof value.repo !== "string" || value.repo.trim().length === 0) {
+      return fail(`${path}.repo`, "a non-empty repo string");
+    }
+    if (typeof value.commit !== "string" || !GIT_SHA.test(value.commit)) {
+      return fail(`${path}.commit`, "a 40-hex commit SHA");
+    }
+    if (typeof value.rootPath !== "string" || !isSafeSkillsShRelPath(value.rootPath)) {
+      return fail(`${path}.rootPath`, "a safe relative root path");
+    }
+    if (typeof value.relPath !== "string" || !isSafeSkillsShRelPath(value.relPath)) {
+      return fail(`${path}.relPath`, "a safe relative file path");
+    }
+    if (typeof value.expectedSha !== "string" || !GIT_SHA.test(value.expectedSha)) {
+      return fail(`${path}.expectedSha`, "a 40-hex blob SHA");
+    }
+    return {
+      repo: value.repo,
+      commit: value.commit,
+      rootPath: value.rootPath,
+      relPath: value.relPath,
+      expectedSha: value.expectedSha,
     };
   },
 };
