@@ -37,6 +37,7 @@ function fakeRegistry(settings: Partial<FleetLegsSettings> = {}): FleetLegsRegis
     fleetExecCeiling: "dispatch",
     fleetGrants: {},
     fleetProjectRoots: [],
+    fleetMachineTags: [],
     ...settings,
   };
   return {
@@ -752,6 +753,61 @@ describe("host-lite node adapters for non-git projects (#1581)", () => {
     expect(plainRow).toMatchObject({ path: plain, isGitRepo: false, headCommit: null });
     expect(repoRow).toMatchObject({ path: repo, isGitRepo: true });
     expect(repoRow?.headCommit).toMatch(/^[0-9a-f]{40,64}$/i);
+  });
+
+  it("fleet:hostReport includes capabilities merged with live fleetMachineTags and createHostReportLegs exposes capabilities", async () => {
+    const registry = fakeRegistry({ fleetMachineTags: ["gpu-box", "linux-build"] });
+    const seenTags: string[][] = [];
+    const disposed: number[] = [];
+    const handle = registerFleetLegs({
+      registry,
+      host: hostSeam({
+        capabilities: (tags) => {
+          seenTags.push([...tags]);
+          return {
+            platform: "linux",
+            arch: "x64",
+            gpus: [{ vendor: "nvidia", name: "RTX 4090", vramMb: 24576 }],
+            toolchains: ["docker", "git", "node"],
+            tags: [...tags],
+          };
+        },
+        dispose: () => {
+          disposed.push(1);
+        },
+      }),
+    });
+
+    const report = (await dispatchRequest(tableOf(handle), CH.fleetHostReport, [])) as Record<string, unknown>;
+    expect(seenTags).toEqual([["gpu-box", "linux-build"]]);
+    expect(report.capabilities).toEqual({
+      platform: "linux",
+      arch: "x64",
+      gpus: [{ vendor: "nvidia", name: "RTX 4090", vramMb: 24576 }],
+      toolchains: ["docker", "git", "node"],
+      tags: ["gpu-box", "linux-build"],
+    });
+
+    handle.dispose();
+    expect(disposed).toEqual([1]);
+
+    // Omitting capabilities probe reports null.
+    const noCapHandle = registerFleetLegs({ registry, host: hostSeam() });
+    const noCapReport = (await dispatchRequest(tableOf(noCapHandle), CH.fleetHostReport, [])) as Record<string, unknown>;
+    expect(noCapReport.capabilities).toBeNull();
+
+    // Production adapter exposes sync capabilities(tags) backed by cached probe.
+    const prodHost = createHostReportLegs({
+      registry: { projects: [], getSetting: () => false },
+      activity: () => ({ liveSessions: 0, runningTurns: 0 }),
+      providerReady: () => true,
+    });
+    const caps = prodHost.capabilities?.(["  Build-Box ", "build-box", "invalid tag!"]);
+    expect(caps).toBeDefined();
+    expect(caps?.tags).toEqual(["build-box"]);
+    expect(typeof caps?.platform).toBe("string");
+    expect(typeof caps?.arch).toBe("string");
+    prodHost.dispose?.();
   });
 });
 

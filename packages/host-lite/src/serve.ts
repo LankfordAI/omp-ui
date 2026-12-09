@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   CH,
+  FLEET_MACHINE_TAG_PATTERN,
   FLEET_PAIR_QUERY_PARAM,
   FLEET_RUNGS,
   FleetPairingInviteManager,
@@ -12,6 +13,7 @@ import {
   fleetGrantOf,
   fleetRungAtLeast,
   isUnsafeFleetId,
+  parseFleetMachineTags,
   parseFleetProjectRoots,
   redactFleetGrants,
   Registry,
@@ -150,8 +152,8 @@ export function applyRoutinesEnvOverride(registry: Registry, env: NodeJS.Process
 /**
  * Boot-time overrides for Fleet access and listener settings via environment
  * variables (`OMP_UI_LITE_CEILING`, `OMP_UI_LITE_PROJECT_ROOTS`,
- * `OMP_UI_LITE_BIND`, `OMP_UI_LITE_PORT`, `OMP_UI_LITE_TLS`,
- * `OMP_UI_LITE_ADVERTISE_LAN`). Unset or whitespace-only leaves the persisted
+ * `OMP_UI_LITE_TAGS`, `OMP_UI_LITE_BIND`, `OMP_UI_LITE_PORT`,
+ * `OMP_UI_LITE_TLS`, `OMP_UI_LITE_ADVERTISE_LAN`). Unset or whitespace-only leaves the persisted
  * setting untouched; any invalid value throws loudly so misconfigured
  * containers/services fail fast at startup.
  */
@@ -184,6 +186,21 @@ export function applyFleetEnvOverrides(registry: Registry, env: NodeJS.ProcessEn
     }
     registry.setSetting("fleetProjectRoots", parseFleetProjectRoots(entries));
   }
+  const rawTags = env.OMP_UI_LITE_TAGS;
+  if (rawTags !== undefined && rawTags.trim() !== "") {
+    const entries = rawTags
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== "");
+    for (const entry of entries) {
+      const normalized = entry.toLowerCase();
+      if (!FLEET_MACHINE_TAG_PATTERN.test(normalized)) {
+        throw new Error(`OMP_UI_LITE_TAGS contains invalid machine tag "${entry}"`);
+      }
+    }
+    registry.setSetting("fleetMachineTags", parseFleetMachineTags(entries));
+  }
+
 
   const rawBind = env.OMP_UI_LITE_BIND;
   if (rawBind !== undefined) {
@@ -429,6 +446,7 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
       grants: redactFleetGrants(loadedRegistry.getSetting("fleetGrants")),
       remoteBind: loadedRegistry.getSetting("remoteBind"),
       remotePort: loadedRegistry.getSetting("remotePort"),
+      tags: [...loadedRegistry.getSetting("fleetMachineTags")],
     });
     const broadcastState = async (): Promise<void> => {
       if (stopped) return;
@@ -494,6 +512,17 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
           loadedRegistry.setSetting("fleetGrants", grants);
         }
         liveFleet?.enforceLadder();
+        await broadcastState();
+        return readAccessStatus();
+      },
+      async setTags(tags) {
+        for (const rawTag of tags) {
+          const normalized = rawTag.trim().toLowerCase();
+          if (!FLEET_MACHINE_TAG_PATTERN.test(normalized)) {
+            throw new Error(`invalid machine tag: "${rawTag}"`);
+          }
+        }
+        loadedRegistry.setSetting("fleetMachineTags", parseFleetMachineTags(tags));
         await broadcastState();
         return readAccessStatus();
       },

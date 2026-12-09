@@ -146,6 +146,7 @@ describe("fleet channels (issue #899)", () => {
       "settings:setFleetExecEnabled",
       "settings:setFleetExecCeiling",
       "settings:setFleetProjectRoots",
+      "settings:setFleetMachineTags",
       "fleet:pickProjectRoot",
     ]) {
       expect(REMOTE_PROXY_CHANNELS.has(channel), channel).toBe(false);

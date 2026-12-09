@@ -155,6 +155,7 @@ import {
   readProjectCopyFiles,
   detectProjectIcon,
   projectIconDataUrl,
+  createCachedCapabilitiesProbe,
   sampleHostResources,
   detectHostOs,
   detectPackageManagers,
@@ -455,6 +456,8 @@ export class MainBackend {
   /** The member's OS, probed once per process; package managers cached 60 s (issue #905). */
   private fleetOs: Promise<FleetHostOs> | null = null;
   private fleetPackageManagers: { at: number; value: Promise<FleetPackageManager[]> } | null = null;
+  /** Host capabilities probe (GPUs, toolchains, platform/arch), warmed in background and refreshed every 10 min. */
+  private readonly capabilitiesProbe = createCachedCapabilitiesProbe();
   /** The managed omp binary's version (fleet remote version update): one
    *  child spawn per 60 s, not one per report. */
   private fleetOmpVersion: { at: number; value: Promise<string | null> } | null = null;
@@ -3853,6 +3856,7 @@ export class MainBackend {
     const headsSettled = this.headWatchers.disposeAll();
     this.fleetServer.dispose();
     this.fleetTerminals.dispose();
+    this.capabilitiesProbe.dispose();
     this.remoteInstances.stop();
     void this.remote.stop();
     return Promise.allSettled([
@@ -4042,6 +4046,7 @@ export class MainBackend {
       appLatestVersion: this.appUpdater.state.latestVersion,
       appUpdateStaged: this.appUpdater.state.status === "downloaded",
       modelFavorites: this.registry.getFavorites(),
+      capabilities: this.capabilitiesProbe.read(this.registry.getSetting("fleetMachineTags")),
     };
   }
 
@@ -4365,6 +4370,7 @@ export class MainBackend {
       fleetPeers: this.fleetPeers.list(),
       fleetPendingReturnInvites: [...this.pendingReturnInvites.values()],
       fleetProjectRoots: this.registry.getSetting("fleetProjectRoots"),
+      fleetMachineTags: this.registry.getSetting("fleetMachineTags"),
       fleetPending: this.sessionScheduler.pending(),
       fleetTerminals: this.fleetTerminals.list(),
       swarms: this.swarms.listSummaries(),

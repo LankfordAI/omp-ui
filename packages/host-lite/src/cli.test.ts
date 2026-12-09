@@ -899,6 +899,73 @@ describe("omp-ui-lite init and access CLI", () => {
     expect(st1.board.out.join("\n")).toContain("ceiling: terminal");
     expect(st1.board.out.join("\n")).toContain("mgr-42 (mgr-42): dispatch (default)");
   });
+
+  it("manages Fleet machine tags via `access tags list/set` both live and offline", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-lite-tags-cli-"));
+    dirs.push(dir);
+
+    const runCli = (args: string[]) => {
+      const board = io();
+      return runLiteCli(args, {
+        io: board,
+        serve: async () => ({ stop: async () => {} }),
+        connect: connectInstanceClient,
+        resolveDataDir: () => dir,
+      }).then((code) => ({ code, board }));
+    };
+
+    // Offline: list empty, set tags, verify in status + list, reject invalid, clear.
+    const listEmpty = await runCli(["access", "tags", "list"]);
+    expect(listEmpty.code).toBe(LITE_EXIT.OK);
+    expect(listEmpty.board.out).toEqual(["(none) — daemon offline"]);
+
+    const setOff = await runCli(["access", "tags", "set", "GPU-Box,cuda,gpu-box"]);
+    expect(setOff.code).toBe(LITE_EXIT.OK);
+    expect(setOff.board.out).toEqual(["tags: gpu-box, cuda — daemon offline"]);
+
+    const listOff = await runCli(["access", "tags", "list"]);
+    expect(listOff.code).toBe(LITE_EXIT.OK);
+    expect(listOff.board.out).toEqual(["gpu-box", "cuda"]);
+
+    const statusOff = await runCli(["access", "status"]);
+    expect(statusOff.code).toBe(LITE_EXIT.OK);
+    expect(statusOff.board.out.join("\n")).toContain("tags: gpu-box, cuda");
+
+    const badTag = await runCli(["access", "tags", "set", "bad tag!"]);
+    expect(badTag.code).toBe(LITE_EXIT.USAGE);
+
+    const clearOff = await runCli(["access", "tags", "set", "clear"]);
+    expect(clearOff.code).toBe(LITE_EXIT.OK);
+    expect(clearOff.board.out).toEqual(["tags: (none) — daemon offline"]);
+
+    // Live daemon: set via local control socket, list, status, and clear via --clear.
+    const instance = await startLiteFleetMember({
+      dataDir: dir,
+      version: "0.0.0",
+      sessions: noSessions,
+      listen: false,
+      log: () => {},
+    });
+    instances.push(instance);
+
+    const setLive = await runCli(["access", "tags", "set", "build,linux-x64"]);
+    expect(setLive.code).toBe(LITE_EXIT.OK);
+    expect(setLive.board.out).toEqual(["tags: build, linux-x64"]);
+    expect(instance.registry.getSetting("fleetMachineTags")).toEqual(["build", "linux-x64"]);
+
+    const listLive = await runCli(["access", "tags", "list"]);
+    expect(listLive.code).toBe(LITE_EXIT.OK);
+    expect(listLive.board.out).toEqual(["build", "linux-x64"]);
+
+    const statusLive = await runCli(["access", "status"]);
+    expect(statusLive.code).toBe(LITE_EXIT.OK);
+    expect(statusLive.board.out.join("\n")).toContain("tags: build, linux-x64");
+
+    const clearLive = await runCli(["access", "tags", "set", "--clear"]);
+    expect(clearLive.code).toBe(LITE_EXIT.OK);
+    expect(clearLive.board.out).toEqual(["tags: (none)"]);
+    expect(instance.registry.getSetting("fleetMachineTags")).toEqual([]);
+  });
 });
 
 describe("omp-ui-lite pair and access peers CLI", () => {

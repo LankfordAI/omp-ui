@@ -31,6 +31,7 @@ import {
   FLEET_EXEC_OUTPUT_MAX,
   FLEET_EXEC_TIMEOUT_MIN_MS,
   FLEET_EXEC_TIMEOUT_MS,
+  createCachedCapabilitiesProbe,
   detectHostOs,
   detectPackageManagers,
   formatModelRole,
@@ -410,6 +411,7 @@ export interface HostProbeDeps {
  */
 export function createHostReportLegs(deps: HostProbeDeps): FleetHostReportLegs {
   const env = deps.env ?? process.env;
+  const capabilitiesProbe = createCachedCapabilitiesProbe();
   return {
     resources: () => sampleHostResources(),
     os: () => detectHostOs(),
@@ -421,6 +423,8 @@ export function createHostReportLegs(deps: HostProbeDeps): FleetHostReportLegs {
     ompPath: () => resolveOmp(env),
     ompPinned: () => isLiteOmpPinned(env),
     packageFormat: deps.packageFormat ?? null,
+    capabilities: (tags) => capabilitiesProbe.read(tags),
+    dispose: () => capabilitiesProbe.dispose(),
     activity: deps.activity,
     async projects(): Promise<FleetHostProject[]> {
       const registry = deps.registry;

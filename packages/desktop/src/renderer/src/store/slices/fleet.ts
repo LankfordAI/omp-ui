@@ -163,6 +163,14 @@ export function createFleetSlice(set: SetState, get: GetState): FleetSlice {
       }
     },
 
+    async setFleetMachineTags(tags) {
+      try {
+        await backend.setFleetMachineTags(tags);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
     async setFleetGrant(dispatcherId, rung) {
       try {
         await backend.fleetGrantSet(dispatcherId, rung);

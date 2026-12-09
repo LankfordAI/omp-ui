@@ -5,6 +5,7 @@ import {
   importVsCodeThemeFiles,
   isValidMcpServerName,
   normalizeKeybindingOverrides,
+  parseFleetMachineTags,
   parseFleetProjectRoots,
   parseSwarmRoleModels,
   sniffBackdropMime,
@@ -114,7 +115,8 @@ type SettingsHandlerChannels =
   | typeof CH.setFleetExecEnabled
   | typeof CH.setFleetExecCeiling
   | typeof CH.setGlobalMcpServerEnabled
-  | typeof CH.setFleetProjectRoots;
+  | typeof CH.setFleetProjectRoots
+  | typeof CH.setFleetMachineTags;
 
 interface SettingsHandlerDependencies {
   registry: Registry;
@@ -311,6 +313,7 @@ export function registerSettingsHandlers(
     },
     // The parser is the sanitizer: non-absolute or control-char rows drop.
     [CH.setFleetProjectRoots]: (roots: string[]) => commit("fleetProjectRoots", parseFleetProjectRoots(roots)),
+    [CH.setFleetMachineTags]: (tags: string[]) => commit("fleetMachineTags", parseFleetMachineTags(tags)),
     [CH.setGlobalMcpServerEnabled]: async (name: string, enabled: boolean) => {
       if (!isValidMcpServerName(name)) {
         throw new Error(`Invalid MCP server name: ${JSON.stringify(name)}`);

@@ -7,6 +7,7 @@ import {
   LOCAL_MACHINE_KEY,
   PLACEMENT_PREFERENCES,
   type FleetAuditEntry,
+  type FleetHostGpu,
   type FleetMachine,
   type FleetMachineStatus,
   type FleetMaintenanceRecord,
@@ -114,6 +115,13 @@ function ompChipTitle(report: NonNullable<FleetMachine["report"]>): string {
   return report.ompPinned ? `${path} · pinned by OMP_UI_OMP_PATH` : `${path}`;
 }
 
+/** Compact GPU chip label: name plus rounded VRAM in GB when reported. */
+function gpuChipLabel(gpu: FleetHostGpu): string {
+  return gpu.vramMb !== null && gpu.vramMb > 0
+    ? `${gpu.name} (${Math.round(gpu.vramMb / 1024)} GB)`
+    : gpu.name;
+}
+
 /**
  * The last Fleet maintenance this controller started on the member (ADR-0066):
  * dispatcher-side bookkeeping over the member's own job record, refreshed by
@@ -178,6 +186,9 @@ function MachineRow({
   const report = machine.report;
   // ADR-0066: the maintenance chip reads the last job we started here, if any.
   const maintenance = machine.maintenance;
+  const capabilities = report?.capabilities ?? null;
+  const gpus = capabilities?.gpus ?? [];
+  const machineTags = capabilities?.tags ?? [];
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5 text-xs" data-machine-key={machine.key}>
       <span className="flex min-w-0 items-center gap-1.5">
@@ -256,6 +267,24 @@ function MachineRow({
             </Chip>
           </span>
         )}
+        {gpus.length > 0 && (
+          <span data-machine-gpu className="min-w-0">
+            <Chip
+              mono
+              truncate
+              title={gpus.map(gpuChipLabel).join(", ")}
+            >
+              {gpus.length === 1 ? gpuChipLabel(gpus[0]!) : `${gpuChipLabel(gpus[0]!)} +${gpus.length - 1}`}
+            </Chip>
+          </span>
+        )}
+        {machineTags.map((tag) => (
+          <span key={tag} data-machine-tag={tag} className="min-w-0">
+            <Chip mono truncate title={`Machine tag: ${tag}`}>
+              {`#${tag}`}
+            </Chip>
+          </span>
+        ))}
       </span>
       <span className="min-w-0 flex-1 truncate text-ink-mid">
         {machine.status === "unsupported" ? (

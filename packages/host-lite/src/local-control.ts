@@ -190,6 +190,15 @@ function parsePeerRevokeBody(raw: unknown): string {
   }
   return peerId.trim();
 }
+function parseTagsBody(raw: unknown): string[] {
+  const obj = parseJsonObject(raw);
+  const tags = obj.tags;
+  if (!Array.isArray(tags) || !tags.every((t): t is string => typeof t === "string")) {
+    throw new LocalControlHttpError(400, "tags must be an array of strings");
+  }
+  return tags;
+}
+
 
 function isDisabledError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
@@ -207,7 +216,8 @@ function isValidationError(err: unknown): boolean {
     msg.includes("dispatcherId") ||
     msg.includes("pairing invite") ||
     msg.includes("preset rung") ||
-    msg.includes("peerId")
+    msg.includes("peerId") ||
+    msg.includes("invalid machine tag")
   );
 }
 
@@ -301,6 +311,11 @@ export async function startLocalControlServer(opts: {
           if (method === "POST" && pathname === "/access/grants") {
             const { dispatcherId, rung } = parseGrantBody(await readJsonBody(req));
             sendJson(res, 200, await access.setGrant(dispatcherId, rung));
+            return;
+          }
+          if (method === "POST" && pathname === "/access/tags") {
+            const tags = parseTagsBody(await readJsonBody(req));
+            sendJson(res, 200, await access.setTags(tags));
             return;
           }
           if (method === "POST" && pathname === "/access/pair") {
@@ -634,6 +649,20 @@ export function setLocalAccessGrant(
     platform,
   });
 }
+export function setLocalAccessTags(
+  dataDir: string,
+  tags: string[],
+  platform?: NodeJS.Platform,
+): Promise<LiteAccessStatus> {
+  return requestLocalControl<LiteAccessStatus>({
+    dataDir,
+    method: "POST",
+    path: "/access/tags",
+    body: { tags },
+    platform,
+  });
+}
+
 
 export function createLocalPairingInvite(
   dataDir: string,

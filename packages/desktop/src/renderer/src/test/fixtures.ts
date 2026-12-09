@@ -84,6 +84,7 @@ export function backendState(patch: Partial<BackendState> = {}): BackendState {
     fleetExecCeiling: "dispatch",
     fleetGrants: {},
     fleetProjectRoots: [],
+    fleetMachineTags: [],
     customizationsSources: { githubMcp: true, skillsSh: true, skillshare: true },
     ...patch,
   };

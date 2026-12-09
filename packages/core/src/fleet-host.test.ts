@@ -4,10 +4,12 @@ import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   consumeFleetInbox,
+  createCachedCapabilitiesProbe,
   detectHostOs,
   detectPackageManagers,
   FLEET_INBOX_ARTIFACT,
   parseOsRelease,
+  probeHostCapabilities,
   readFleetInbox,
   stageFleetInbox,
 } from "./fleet-host";
@@ -291,5 +293,173 @@ describe("fleet send inbox (#959)", () => {
     const lineage = dir();
     fs.writeFileSync(path.join(lineage, FLEET_INBOX_ARTIFACT), content);
     expect(readFleetInbox(lineage)).toEqual([]);
+  });
+});
+
+describe("probeHostCapabilities (Phase 5)", () => {
+  it("detects NVIDIA GPUs, toolchains, ANDROID_HOME, and normalized tags on Linux", async () => {
+    const caps = await probeHostCapabilities({
+      platform: "linux",
+      arch: "x64",
+      tags: ["  Build-Box ", "build-box", "-invalid"],
+      env: {
+        PATH: "/usr/local/bin:/usr/bin",
+        ANDROID_HOME: "/opt/android-sdk",
+      },
+      exec: async (file, args) => {
+        if (file === "nvidia-smi") {
+          expect(args).toEqual(["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"]);
+          return "NVIDIA GeForce RTX 4090, 24564\nNVIDIA RTX A4000, 16376\n";
+        }
+        throw new Error(`ENOENT: ${file}`);
+      },
+      isExecutableFile: executables(
+        "/usr/bin/docker",
+        "/usr/local/bin/rustc",
+        "/usr/bin/python3",
+        "/usr/bin/node",
+        "/usr/local/bin/bun",
+      ),
+      isDirectory: async (p) => p === "/opt/android-sdk",
+    });
+
+    expect(caps).toEqual({
+      platform: "linux",
+      arch: "x64",
+      gpus: [
+        { name: "NVIDIA GeForce RTX 4090", vramMb: 24564, vendor: "nvidia" },
+        { name: "NVIDIA RTX A4000", vramMb: 16376, vendor: "nvidia" },
+      ],
+      toolchains: ["docker", "cuda", "android-sdk", "rust", "python", "node", "bun"],
+      tags: ["build-box"],
+    });
+  });
+
+  it("detects Apple Silicon GPU and Xcode on darwin arm64", async () => {
+    const caps = await probeHostCapabilities({
+      platform: "darwin",
+      arch: "arm64",
+      env: { PATH: "/usr/bin:/opt/homebrew/bin" },
+      exec: async (file, args) => {
+        if (file === "sysctl" && args[1] === "machdep.cpu.brand_string") return "Apple M3 Max";
+        if (file === "sysctl" && args[1] === "hw.memsize") return String(64 * 1024 * 1024 * 1024);
+        throw new Error(`unexpected: ${file}`);
+      },
+      isExecutableFile: executables("/usr/bin/xcodebuild", "/opt/homebrew/bin/go"),
+      isDirectory: async () => false,
+    });
+
+    expect(caps).toEqual({
+      platform: "darwin",
+      arch: "arm64",
+      gpus: [{ name: "Apple M3 Max", vramMb: 65536, vendor: "apple" }],
+      toolchains: ["xcode", "go"],
+      tags: [],
+    });
+  });
+
+  it("detects AMD ROCm GPUs on Linux and degrades cleanly when commands fail or time out", async () => {
+    const amdCaps = await probeHostCapabilities({
+      platform: "linux",
+      arch: "x64",
+      env: { PATH: "/usr/bin" },
+      exec: async (file, args) => {
+        if (file === "rocm-smi" && args.includes("--csv")) {
+          return "device,Card series,VRAM Total Memory (B)\ncard0,Radeon RX 7900 XTX,25769803776\n";
+        }
+        throw new Error("ETIMEDOUT");
+      },
+      isExecutableFile: executables("/usr/bin/rocm-smi", "/usr/bin/podman"),
+      isDirectory: async () => false,
+    });
+    expect(amdCaps.gpus).toEqual([{ name: "Radeon RX 7900 XTX", vramMb: 24576, vendor: "amd" }]);
+    expect(amdCaps.toolchains).toEqual(["podman", "rocm"]);
+
+    const failedCaps = await probeHostCapabilities({
+      platform: "linux",
+      arch: "x64",
+      env: { PATH: "" },
+      exec: async () => {
+        throw new Error("ETIMEDOUT");
+      },
+      isExecutableFile: async () => {
+        throw new Error("EACCES");
+      },
+      isDirectory: async () => {
+        throw new Error("EACCES");
+      },
+    });
+    expect(failedCaps).toEqual({
+      platform: "linux",
+      arch: "x64",
+      gpus: [],
+      toolchains: [],
+      tags: [],
+    });
+  });
+});
+
+describe("createCachedCapabilitiesProbe (Phase 5)", () => {
+  it("returns immediately while warm-up is in flight, merges live tags, and refreshes after refreshMs", async () => {
+    let probeCount = 0;
+    let currentTime = 1_000;
+    let releaseFirst: (() => void) | null = null;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const probe = createCachedCapabilitiesProbe({
+      platform: "linux",
+      arch: "x64",
+      refreshMs: 600_000,
+      now: () => currentTime,
+      env: { PATH: "/usr/bin" },
+      exec: async (file) => {
+        if (file === "nvidia-smi") {
+          probeCount += 1;
+          if (probeCount === 1) await firstGate;
+          return probeCount === 1 ? "RTX 4090, 24576" : "RTX 5090, 32768";
+        }
+        throw new Error("ENOENT");
+      },
+      isExecutableFile: executables("/usr/bin/docker"),
+      isDirectory: async () => false,
+    });
+
+    // Immediate non-blocking read while initial probe is still in-flight
+    expect(probe.read(["Initial-Tag"])).toEqual({
+      platform: "linux",
+      arch: "x64",
+      gpus: [],
+      toolchains: [],
+      tags: ["initial-tag"],
+    });
+
+    releaseFirst!();
+    await probe.refresh();
+    expect(probe.read(["Live-Tag"])).toEqual({
+      platform: "linux",
+      arch: "x64",
+      gpus: [{ name: "RTX 4090", vramMb: 24576, vendor: "nvidia" }],
+      toolchains: ["docker", "cuda"],
+      tags: ["live-tag"],
+    });
+    expect(probeCount).toBe(1);
+
+    // Before refreshMs elapses, read does not re-probe
+    currentTime += 599_999;
+    probe.read([]);
+    expect(probeCount).toBe(1);
+
+    // After refreshMs elapses, read triggers an async refresh without blocking
+    currentTime += 1;
+    const staleRead = probe.read(["new-tag"]);
+    expect(staleRead.gpus[0]?.name).toBe("RTX 4090");
+    expect(staleRead.tags).toEqual(["new-tag"]);
+    await probe.refresh();
+    expect(probe.read([]).gpus[0]?.name).toBe("RTX 5090");
+    expect(probeCount).toBe(2);
+
+    probe.dispose();
   });
 });

@@ -158,6 +158,7 @@ describe("parseSessionToolArguments (#1629)", () => {
         planMode: false,
         model: null,
         thinkingLevel: null,
+        requires: null,
       },
     });
     expect(
@@ -184,6 +185,7 @@ describe("parseSessionToolArguments (#1629)", () => {
         planMode: true,
         model: "anthropic/claude-sonnet-4-5",
         thinkingLevel: "high",
+        requires: null,
       },
     });
   });

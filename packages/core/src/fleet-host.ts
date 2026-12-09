@@ -11,7 +11,14 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import type { FleetHostOs, FleetPackageManager, FleetSendMode } from "./fleet";
+import {
+  parseFleetMachineTags,
+  type FleetHostCapabilities,
+  type FleetHostGpu,
+  type FleetHostOs,
+  type FleetPackageManager,
+  type FleetSendMode,
+} from "./fleet";
 import { writeTextAtomic } from "./atomic-write";
 import {
   removeLineageArtifact,
@@ -461,4 +468,351 @@ export async function detectPackageManagers(
       m !== null &&
       (table[i].unless === undefined || !names.has(table[i].unless)),
   );
+}
+
+// ── Host capability probes (Phase 5) ────────────────────────────────────────
+
+export interface HostCapabilitiesProbeOptions {
+  tags?: readonly string[];
+  platform?: NodeJS.Platform;
+  arch?: string;
+  env?: NodeJS.ProcessEnv;
+  /** Default: execFile with a 2 s timeout; resolves stdout trimmed. */
+  exec?: (file: string, args: string[]) => Promise<string>;
+  /** Default: stat isFile, then access X_OK (F_OK on win32). */
+  isExecutableFile?: (p: string) => Promise<boolean>;
+  /** Default: checks if a directory path exists (for ANDROID_HOME / ANDROID_SDK_ROOT). */
+  isDirectory?: (p: string) => Promise<boolean>;
+}
+
+export interface CachedCapabilitiesProbeOptions extends Omit<HostCapabilitiesProbeOptions, "tags"> {
+  /** Refresh interval in milliseconds; default 10 minutes (600_000 ms). */
+  refreshMs?: number;
+  /** Optional clock for testing. */
+  now?: () => number;
+}
+
+export interface CachedCapabilitiesProbe {
+  /** Synchronous, non-blocking read of the latest probed capabilities merged with live `tags`. */
+  read(tags: readonly string[]): FleetHostCapabilities;
+  /** Trigger or await an immediate probe refresh (never throws). */
+  refresh(): Promise<FleetHostCapabilities>;
+  /** Stops any background refresh scheduling. */
+  dispose(): void;
+}
+
+const DEFAULT_CAPABILITIES_REFRESH_MS = 600_000;
+
+function normalizeCapabilityPlatform(platform: NodeJS.Platform): FleetHostCapabilities["platform"] {
+  if (platform === "linux" || platform === "darwin" || platform === "win32") return platform;
+  return "other";
+}
+
+async function defaultIsDirectory(p: string): Promise<boolean> {
+  try {
+    return (await fs.promises.stat(p)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+async function hasExecutableOnPath(
+  binaries: readonly string[],
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+  isExecutableFile: (p: string) => Promise<boolean>,
+): Promise<boolean> {
+  const pathApi = platform === "win32" ? path.win32 : path.posix;
+  const pathDirs = (envValue(env, "PATH", platform) ?? "")
+    .split(pathApi.delimiter)
+    .filter((dir) => dir !== "");
+  for (const dir of pathDirs) {
+    for (const bin of binaries) {
+      const names = platform === "win32" && !/\.(exe|cmd|bat)$/i.test(bin) ? [`${bin}.exe`, `${bin}.cmd`, bin] : [bin];
+      for (const name of names) {
+        try {
+          if (await isExecutableFile(pathApi.join(dir, name))) return true;
+        } catch {
+          // ignore individual probe failures
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function parseNvidiaSmiCsv(stdout: string): FleetHostGpu[] {
+  const gpus: FleetHostGpu[] = [];
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (line === "") continue;
+    const comma = line.lastIndexOf(",");
+    if (comma <= 0) {
+      gpus.push({ name: line, vramMb: null, vendor: "nvidia" });
+      continue;
+    }
+    const name = line.slice(0, comma).trim();
+    if (name === "") continue;
+    const rawMem = line.slice(comma + 1).trim();
+    const parsedMem = Number(rawMem);
+    const vramMb = Number.isFinite(parsedMem) && parsedMem > 0 ? Math.round(parsedMem) : null;
+    gpus.push({ name, vramMb, vendor: "nvidia" });
+  }
+  return gpus;
+}
+
+function parseRocmSmiOutput(stdout: string): FleetHostGpu[] {
+  const lines = stdout
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l !== "");
+  if (lines.length === 0) return [];
+  const gpus: FleetHostGpu[] = [];
+  // CSV form from `rocm-smi --showproductname --showmeminfo vram --csv`
+  const header = lines[0]!.toLowerCase();
+  if (header.includes(",")) {
+    const cols = header.split(",").map((c) => c.trim());
+    const nameIdx = cols.findIndex((c) => c.includes("card series") || c.includes("card model") || c.includes("product"));
+    const vramIdx = cols.findIndex((c) => c.includes("vram total memory"));
+    for (const row of lines.slice(1)) {
+      const parts = row.split(",").map((p) => p.trim().replace(/^"|"$/g, ""));
+      const name = (nameIdx >= 0 ? parts[nameIdx] : parts[1]) ?? "";
+      if (name === "") continue;
+      let vramMb: number | null = null;
+      if (vramIdx >= 0 && parts[vramIdx] !== undefined) {
+        const bytes = Number(parts[vramIdx]);
+        if (Number.isFinite(bytes) && bytes > 0) {
+          vramMb = Math.round(bytes / (1024 * 1024));
+        }
+      }
+      gpus.push({ name, vramMb, vendor: "amd" });
+    }
+    return gpus;
+  }
+  // Plain text fallback from `rocm-smi --showproductname`
+  for (const line of lines) {
+    const match = /Card\s+(?:series|model)\s*:\s*(.+)$/i.exec(line);
+    if (match !== null) {
+      const name = match[1]!.trim();
+      if (name !== "") gpus.push({ name, vramMb: null, vendor: "amd" });
+    }
+  }
+  return gpus;
+}
+
+async function probeGpus(
+  platform: NodeJS.Platform,
+  arch: string,
+  exec: (file: string, args: string[]) => Promise<string>,
+): Promise<FleetHostGpu[]> {
+  const gpus: FleetHostGpu[] = [];
+
+  // Apple Silicon (darwin + arm64)
+  if (platform === "darwin" && arch === "arm64") {
+    let brand = "";
+    let memBytes = 0;
+    try {
+      brand = (await exec("sysctl", ["-n", "machdep.cpu.brand_string"])).trim();
+    } catch {
+      // fall through to default Apple Silicon label
+    }
+    try {
+      const raw = (await exec("sysctl", ["-n", "hw.memsize"])).trim();
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed > 0) memBytes = parsed;
+    } catch {
+      // vramMb stays null
+    }
+    gpus.push({
+      name: brand || "Apple Silicon",
+      vramMb: memBytes > 0 ? Math.round(memBytes / (1024 * 1024)) : null,
+      vendor: "apple",
+    });
+    return gpus;
+  }
+
+  // NVIDIA (linux, win32, etc.)
+  try {
+    const out = await exec("nvidia-smi", [
+      "--query-gpu=name,memory.total",
+      "--format=csv,noheader,nounits",
+    ]);
+    gpus.push(...parseNvidiaSmiCsv(out));
+  } catch {
+    // nvidia-smi unavailable or timed out
+  }
+
+  // AMD ROCm (linux)
+  if (platform === "linux") {
+    try {
+      const out = await exec("rocm-smi", ["--showproductname", "--showmeminfo", "vram", "--csv"]);
+      gpus.push(...parseRocmSmiOutput(out));
+    } catch {
+      try {
+        const out = await exec("rocm-smi", ["--showproductname"]);
+        gpus.push(...parseRocmSmiOutput(out));
+      } catch {
+        // rocm-smi unavailable or timed out
+      }
+    }
+  }
+
+  return gpus;
+}
+
+const TOOLCHAIN_BINARIES: ReadonlyArray<{ name: string; binaries: readonly string[] }> = [
+  { name: "docker", binaries: ["docker"] },
+  { name: "podman", binaries: ["podman"] },
+  { name: "rust", binaries: ["rustc"] },
+  { name: "go", binaries: ["go"] },
+  { name: "python", binaries: ["python3", "python"] },
+  { name: "node", binaries: ["node"] },
+  { name: "bun", binaries: ["bun"] },
+];
+
+/**
+ * Probes GPUs, toolchains, platform, and arch on this host. Never throws;
+ * GPU commands use a 2 s timeout and degrade cleanly to [].
+ */
+export async function probeHostCapabilities(
+  opts: HostCapabilitiesProbeOptions = {},
+): Promise<FleetHostCapabilities> {
+  const platform = opts.platform ?? process.platform;
+  const arch = (opts.arch ?? process.arch).toLowerCase();
+  const env = opts.env ?? process.env;
+  const exec = opts.exec ?? defaultRun;
+  const isExecutableFile = opts.isExecutableFile ?? defaultIsExecutableFile;
+  const isDirectory = opts.isDirectory ?? defaultIsDirectory;
+
+  const [
+    gpus,
+    binaryChecks,
+    hasNvcc,
+    hasRocmSmi,
+    hasXcodebuild,
+    hasAndroidSdk,
+  ] = await Promise.all([
+    probeGpus(platform, arch, exec),
+    Promise.all(
+      TOOLCHAIN_BINARIES.map(async (tc) => ({
+        name: tc.name,
+        found: await hasExecutableOnPath(tc.binaries, platform, env, isExecutableFile),
+      })),
+    ),
+    hasExecutableOnPath(["nvcc"], platform, env, isExecutableFile),
+    platform === "linux" ? hasExecutableOnPath(["rocm-smi"], platform, env, isExecutableFile) : Promise.resolve(false),
+    platform === "darwin" ? hasExecutableOnPath(["xcodebuild"], platform, env, isExecutableFile) : Promise.resolve(false),
+    (async (): Promise<boolean> => {
+      for (const key of ["ANDROID_HOME", "ANDROID_SDK_ROOT"]) {
+        const dir = envValue(env, key, platform);
+        if (dir !== undefined && dir.trim() !== "") {
+          try {
+            if (await isDirectory(dir.trim())) return true;
+          } catch {
+            // ignore
+          }
+        }
+      }
+      return false;
+    })(),
+  ]);
+
+  const foundMap = new Map(binaryChecks.map((b) => [b.name, b.found]));
+  const toolchains: string[] = [];
+  const pushTool = (name: string, present: boolean): void => {
+    if (present && !toolchains.includes(name)) toolchains.push(name);
+  };
+  pushTool("docker", foundMap.get("docker") === true);
+  pushTool("podman", foundMap.get("podman") === true);
+  pushTool("cuda", hasNvcc || gpus.some((g) => g.vendor === "nvidia"));
+  pushTool("rocm", hasRocmSmi || gpus.some((g) => g.vendor === "amd"));
+  pushTool("xcode", hasXcodebuild);
+  pushTool("android-sdk", hasAndroidSdk);
+  pushTool("rust", foundMap.get("rust") === true);
+  pushTool("go", foundMap.get("go") === true);
+  pushTool("python", foundMap.get("python") === true);
+  pushTool("node", foundMap.get("node") === true);
+  pushTool("bun", foundMap.get("bun") === true);
+
+  return {
+    platform: normalizeCapabilityPlatform(platform),
+    arch,
+    gpus,
+    toolchains,
+    tags: parseFleetMachineTags(opts.tags ?? []),
+  };
+}
+
+/**
+ * Non-blocking cached host capabilities probe: kicks off an async warm-up probe
+ * immediately at construction and refreshes asynchronously once every `refreshMs`
+ * (default 10 minutes). `read(tags)` always returns immediately with the latest
+ * cached hardware/toolchains merged with the live normalized `tags`.
+ */
+export function createCachedCapabilitiesProbe(
+  opts: CachedCapabilitiesProbeOptions = {},
+): CachedCapabilitiesProbe {
+  const platform = opts.platform ?? process.platform;
+  const arch = (opts.arch ?? process.arch).toLowerCase();
+  const refreshMs = opts.refreshMs ?? DEFAULT_CAPABILITIES_REFRESH_MS;
+  const now = opts.now ?? Date.now;
+
+  let cached: Omit<FleetHostCapabilities, "tags"> = {
+    platform: normalizeCapabilityPlatform(platform),
+    arch,
+    gpus: [],
+    toolchains: [],
+  };
+  let lastProbeAt = 0;
+  let inFlight: Promise<FleetHostCapabilities> | null = null;
+  let disposed = false;
+
+  const runProbe = (): Promise<FleetHostCapabilities> => {
+    if (inFlight !== null) return inFlight;
+    inFlight = probeHostCapabilities(opts)
+      .then((result) => {
+        if (!disposed) {
+          cached = {
+            platform: result.platform,
+            arch: result.arch,
+            gpus: result.gpus,
+            toolchains: result.toolchains,
+          };
+          lastProbeAt = now();
+        }
+        return result;
+      })
+      .catch(() => ({
+        ...cached,
+        tags: [],
+      }))
+      .finally(() => {
+        inFlight = null;
+      });
+    return inFlight;
+  };
+
+  // Warm up asynchronously at boot without blocking the caller.
+  void runProbe();
+
+  return {
+    read(tags: readonly string[]): FleetHostCapabilities {
+      if (!disposed && inFlight === null && lastProbeAt > 0 && now() - lastProbeAt >= refreshMs) {
+        void runProbe();
+      }
+      return {
+        platform: cached.platform,
+        arch: cached.arch,
+        gpus: cached.gpus.map((g) => ({ ...g })),
+        toolchains: [...cached.toolchains],
+        tags: parseFleetMachineTags(tags),
+      };
+    },
+    refresh(): Promise<FleetHostCapabilities> {
+      return runProbe();
+    },
+    dispose(): void {
+      disposed = true;
+    },
+  };
 }

@@ -27,6 +27,7 @@ const backendMock = {
   setFleetAgentDispatch: vi.fn(async () => {}),
   setFleetAgentHostTools: vi.fn(async () => {}),
   setFleetProjectRoots: vi.fn(async () => {}),
+  setFleetMachineTags: vi.fn(async () => {}),
   fleetPickProjectRoot: vi.fn<() => Promise<string | null>>(async () => null),
   fleetPeerCreateInvite: vi.fn<(rung: FleetRung, ttlMs?: number | null) => Promise<FleetPairingInviteView>>(
     async (rung) => ({
@@ -86,6 +87,8 @@ beforeEach(() => {
   backendMock.addRemoteInstance.mockResolvedValue(undefined);
   backendMock.setFleetProjectRoots.mockReset();
   backendMock.setFleetProjectRoots.mockResolvedValue(undefined);
+  backendMock.setFleetMachineTags.mockReset();
+  backendMock.setFleetMachineTags.mockResolvedValue(undefined);
   backendMock.fleetPickProjectRoot.mockReset();
   backendMock.fleetPickProjectRoot.mockResolvedValue(null);
   backendMock.fleetPeerCreateInvite.mockReset();
@@ -710,5 +713,23 @@ describe("RemoteInstancesPage (issue #416)", () => {
       secret: { kind: "password", value: "secret-pass" },
       tlsFingerprint: "sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     });
+  });
+
+  it("adds and removes machine tags via setFleetMachineTags", async () => {
+    useStore.setState({
+      state: backendState({ fleetMachineTags: ["gpu-box"] }),
+    });
+    render();
+
+    expect(document.body.querySelector('[data-machine-tag-item="gpu-box"]')).not.toBeNull();
+
+    await typeInto(input("Machine tags"), " Build.1 ");
+    await act(async () => button("Add tag").click());
+    expect(backendMock.setFleetMachineTags).toHaveBeenCalledWith(["gpu-box", "build.1"]);
+
+    const removeBtn = document.body.querySelector<HTMLButtonElement>('button[aria-label="Remove tag gpu-box"]');
+    expect(removeBtn).not.toBeNull();
+    await act(async () => removeBtn!.click());
+    expect(backendMock.setFleetMachineTags).toHaveBeenCalledWith([]);
   });
 });

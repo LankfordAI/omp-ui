@@ -545,6 +545,7 @@ export function registerFleetLegs(deps: FleetLegsDeps): FleetLegsHandle {
       host.ompVersion === undefined ? Promise.resolve(null) : host.ompVersion().catch(() => null),
     ]);
     const activity = host.activity();
+    const tags = registry.getSetting("fleetMachineTags") ?? [];
     return {
       instanceId: registry.getSetting("instanceId"),
       label,
@@ -571,6 +572,7 @@ export function registerFleetLegs(deps: FleetLegsDeps): FleetLegsHandle {
       appLatestVersion: null,
       appUpdateStaged: false,
       modelFavorites: [...registry.getSetting("modelFavorites")],
+      capabilities: host.capabilities?.(tags) ?? null,
     };
   };
 
@@ -582,6 +584,7 @@ export function registerFleetLegs(deps: FleetLegsDeps): FleetLegsHandle {
     dispose(): void {
       deps.exec?.dispose();
       deps.terminals?.dispose();
+      deps.host.dispose?.();
     },
   };
 }

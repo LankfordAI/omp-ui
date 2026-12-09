@@ -895,4 +895,48 @@ describe("Fleet view", () => {
     expect(appSection.textContent).toContain("immutable container image");
     expect(buttons(dialog, "Stage update")).toHaveLength(0);
   });
+
+  it("renders GPU and user tag chips on MachineRow when capabilities are reported", () => {
+    seedWith([
+      machine({
+        key: "local",
+        report: report({
+          capabilities: {
+            platform: "linux",
+            arch: "x64",
+            gpus: [
+              { name: "NVIDIA GeForce RTX 4090", vramMb: 24576, vendor: "nvidia" },
+              { name: "NVIDIA GeForce RTX 4090", vramMb: 24576, vendor: "nvidia" },
+            ],
+            toolchains: ["docker", "cuda"],
+            tags: ["gpu-box", "build"],
+          },
+        }),
+      }),
+      machine({
+        key: "inst-1",
+        nickname: "studio-mac",
+        report: report({
+          capabilities: {
+            platform: "darwin",
+            arch: "arm64",
+            gpus: [{ name: "Apple M3 Max", vramMb: null, vendor: "apple" }],
+            toolchains: ["bun"],
+            tags: ["mac-ci"],
+          },
+        }),
+      }),
+    ]);
+    render();
+
+    const localRow = row("local");
+    const localGpu = localRow.querySelector("[data-machine-gpu]");
+    expect(localGpu?.textContent).toBe("NVIDIA GeForce RTX 4090 (24 GB) +1");
+    expect(localRow.querySelector('[data-machine-tag="gpu-box"]')?.textContent).toBe("#gpu-box");
+    expect(localRow.querySelector('[data-machine-tag="build"]')?.textContent).toBe("#build");
+
+    const macRow = row("inst-1");
+    expect(macRow.querySelector("[data-machine-gpu]")?.textContent).toBe("Apple M3 Max");
+    expect(macRow.querySelector('[data-machine-tag="mac-ci"]')?.textContent).toBe("#mac-ci");
+  });
 });

@@ -10,6 +10,7 @@ import {
   requestLocalControl,
   setLocalAccessCeiling,
   setLocalAccessGrant,
+  setLocalAccessTags,
   startLocalControlServer,
   updateLocalAccessRoots,
   type LocalControlServer,
@@ -79,6 +80,7 @@ describe("local control /access/* routes", () => {
       setCeiling: async () => accessStub.status(),
       updateRoots: async () => accessStub.status(),
       setGrant: async () => accessStub.status(),
+      setTags: async () => accessStub.status(),
       createPairingInvite: () => ({
         presetRung: "dispatch",
         expiresAt: "2026-12-09T00:10:00.000Z",
@@ -147,6 +149,7 @@ describe("local control /access/* routes", () => {
       },
       remoteBind: "localhost",
       remotePort: 5511,
+      tags: [],
     });
     expect(initial.grants["disp-1"]).not.toHaveProperty("credentialDigest");
 
@@ -258,6 +261,38 @@ describe("local control /access/* routes", () => {
 
     expect(emitted.filter((ch) => ch === CH.onStateChanged).length).toBeGreaterThanOrEqual(3);
   });
+
+  it("handles POST /access/tags via setLocalAccessTags and rejects invalid tags with 400", async () => {
+    const dir = tempDir();
+    const instance = await startLiteFleetMember({
+      dataDir: dir,
+      version: "0.0.0",
+      sessions: noSessions,
+      listen: false,
+      log: () => {},
+    });
+    instances.push(instance);
+
+    const emitted: string[] = [];
+    instance.backend.addSink((channel) => emitted.push(channel));
+
+    const initial = await fetchLocalAccessStatus(dir);
+    expect(initial.tags).toEqual([]);
+
+    const updated = await setLocalAccessTags(dir, ["GPU-Box", "cuda", "gpu-box"]);
+    expect(updated.tags).toEqual(["gpu-box", "cuda"]);
+    expect(instance.registry.getSetting("fleetMachineTags")).toEqual(["gpu-box", "cuda"]);
+    expect(emitted.filter((ch) => ch === CH.onStateChanged).length).toBeGreaterThanOrEqual(1);
+
+    await expect(setLocalAccessTags(dir, ["bad tag!"])).rejects.toMatchObject({ statusCode: 400 });
+    await expect(
+      requestLocalControl({ dataDir: dir, method: "POST", path: "/access/tags", body: { tags: "not-array" } }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+
+    const cleared = await setLocalAccessTags(dir, []);
+    expect(cleared.tags).toEqual([]);
+    expect(instance.registry.getSetting("fleetMachineTags")).toEqual([]);
+  });
 });
 
 describe("applyFleetEnvOverrides", () => {
@@ -268,6 +303,7 @@ describe("applyFleetEnvOverrides", () => {
       fleetExecCeiling: "manage",
       fleetExecEnabled: false,
       fleetProjectRoots: ["/srv/keep"],
+      fleetMachineTags: ["keep-tag"],
       remoteBind: "localhost",
       remotePort: 6000,
     });
@@ -275,6 +311,7 @@ describe("applyFleetEnvOverrides", () => {
     applyFleetEnvOverrides(registry, {
       OMP_UI_LITE_CEILING: "   ",
       OMP_UI_LITE_PROJECT_ROOTS: "\t ",
+      OMP_UI_LITE_TAGS: "  ",
       OMP_UI_LITE_BIND: "",
       OMP_UI_LITE_PORT: "  ",
       OMP_UI_LITE_TLS: " ",
@@ -283,6 +320,7 @@ describe("applyFleetEnvOverrides", () => {
 
     expect(registry.getSetting("fleetExecCeiling")).toBe("manage");
     expect(registry.getSetting("fleetProjectRoots")).toEqual(["/srv/keep"]);
+    expect(registry.getSetting("fleetMachineTags")).toEqual(["keep-tag"]);
     expect(registry.getSetting("remoteBind")).toBe("localhost");
     expect(registry.getSetting("remotePort")).toBe(6000);
     expect(registry.getSetting("remoteTlsMode")).toBe("self-signed");
@@ -298,6 +336,7 @@ describe("applyFleetEnvOverrides", () => {
     applyFleetEnvOverrides(registry, {
       OMP_UI_LITE_CEILING: "  FULL ",
       OMP_UI_LITE_PROJECT_ROOTS: ` ${rootA}${path.delimiter}${rootB}${path.delimiter}${rootA} `,
+      OMP_UI_LITE_TAGS: " GPU-Box , cuda , gpu-box ",
       OMP_UI_LITE_BIND: " Localhost ",
       OMP_UI_LITE_PORT: " 7443 ",
       OMP_UI_LITE_TLS: " OFF ",
@@ -307,6 +346,7 @@ describe("applyFleetEnvOverrides", () => {
     expect(registry.getSetting("fleetExecCeiling")).toBe("full");
     expect(registry.getSetting("fleetExecEnabled")).toBe(true);
     expect(registry.getSetting("fleetProjectRoots")).toEqual([rootA, rootB]);
+    expect(registry.getSetting("fleetMachineTags")).toEqual(["gpu-box", "cuda"]);
     expect(registry.getSetting("remoteBind")).toBe("localhost");
     expect(registry.getSetting("remotePort")).toBe(7443);
     expect(registry.getSetting("remoteTlsMode")).toBe("off");
@@ -340,6 +380,8 @@ describe("applyFleetEnvOverrides", () => {
         OMP_UI_LITE_PROJECT_ROOTS: `${path.resolve(dir, "ok")}${path.delimiter}relative/bad`,
       }),
     ).toThrow(/OMP_UI_LITE_PROJECT_ROOTS/);
+    expect(() => applyFleetEnvOverrides(registry, { OMP_UI_LITE_TAGS: "good,bad tag!" })).toThrow(/OMP_UI_LITE_TAGS/);
+    expect(() => applyFleetEnvOverrides(registry, { OMP_UI_LITE_TAGS: "-leading-dash" })).toThrow(/OMP_UI_LITE_TAGS/);
     expect(() => applyFleetEnvOverrides(registry, { OMP_UI_LITE_BIND: "all" })).toThrow(/OMP_UI_LITE_BIND/);
     expect(() => applyFleetEnvOverrides(registry, { OMP_UI_LITE_PORT: "80" })).toThrow(/OMP_UI_LITE_PORT/);
     expect(() => applyFleetEnvOverrides(registry, { OMP_UI_LITE_PORT: "70000" })).toThrow(/OMP_UI_LITE_PORT/);

@@ -994,6 +994,11 @@ export const BACKEND_CHANNELS = {
     channel: "settings:setFleetProjectRoots",
     ...request<[roots: string[]], void>([arrayOf(str())]),
   },
+  /** User/admin capability tags advertised in this machine's fleet host report, whole-list set. */
+  setFleetMachineTags: {
+    channel: "settings:setFleetMachineTags",
+    ...request<[tags: string[]], void>([arrayOf(str())]),
+  },
   /** Clears the remembered omp-ui update dismissal so the offer can return. */
   clearDismissedAppUpdate: {
     channel: "settings:clearDismissedAppUpdate",

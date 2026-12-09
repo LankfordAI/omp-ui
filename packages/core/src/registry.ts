@@ -31,6 +31,7 @@ import {
   fleetRungAtLeast,
   isFleetProvenance,
   parseFleetGrants,
+  parseFleetMachineTags,
   parseFleetPlacement,
   parseFleetProjectRoots,
   FLEET_RUNGS,
@@ -296,6 +297,8 @@ export interface RegistrySettings {
   fleetGrants: Record<string, FleetGrantRecord>;
   /** Absolute directories rung-3 fleet verbs may write into (issue #901); default []. */
   fleetProjectRoots: string[];
+  /** User/admin capability tags advertised in this machine's fleet host report; default []. */
+  fleetMachineTags: string[];
   /** Accept webhooks master switch (issue #997, ADR-0075); default off. Host-local, never broadcast. */
   webhooksEnabled: boolean;
   /** Accept MCP clients master switch (issue #996, ADR-0080); default off. Host-local, never broadcast. */
@@ -761,6 +764,7 @@ export const SETTINGS: SettingDescriptors = {
   // Fresh object every parse: setSetting no-ops on Object.is equality.
   fleetGrants: { fallback: () => ({}), parse: parseFleetGrants },
   fleetProjectRoots: { fallback: () => [], parse: parseFleetProjectRoots },
+  fleetMachineTags: { fallback: () => [], parse: parseFleetMachineTags },
   webhooksEnabled: validatedSetting(
     () => false,
     (value): value is boolean => typeof value === "boolean",

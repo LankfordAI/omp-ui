@@ -23,6 +23,7 @@ import {
   fleetToolExecRequest,
   fleetToolMachineKey,
   fleetToolUpdateRequest,
+  parseFleetHostCapabilities,
   parseFleetHostOs,
   parseFleetModelFavorites,
   parseFleetPackageManagers,
@@ -290,6 +291,7 @@ export class FleetHostManager {
         packageManagers: parseFleetPackageManagers(report.packageManagers),
         ...parseFleetUpdateFacts(report),
         modelFavorites: parseFleetModelFavorites(report.modelFavorites),
+        capabilities: parseFleetHostCapabilities(report.capabilities),
       };
       return {
         ...machine,

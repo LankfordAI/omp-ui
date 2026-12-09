@@ -24,6 +24,7 @@ import {
   FLEET_COMMAND_MAX,
   FLEET_DETACHED_EXEC_TIMEOUT_MS,
   FLEET_EXEC_POLL_WAIT_MAX_MS,
+  FLEET_REQUIRES_MAX,
   FLEET_SEND_MAX,
   FLEET_STATUS_WAIT_MAX_MS,
   FLEET_TOOLS,
@@ -890,6 +891,13 @@ function sessionTools(): RpcHostToolDefinition[] {
             type: "string",
             description:
               "Main thinking level: one of the model's levels (such as low, medium, high) or auto. Omit to keep that machine's default.",
+          },
+          requires: {
+            type: "array",
+            items: { type: "string" },
+            maxItems: FLEET_REQUIRES_MAX,
+            description:
+              'Optional capability requirements every target machine must satisfy: platform (linux, macos, windows), arch (x64, arm64), GPU (gpu, gpu:nvidia, gpu:apple, gpu:amd), detected toolchains (docker, podman, cuda, rocm, xcode, android-sdk, rust, go, python, node, bun), or machine tags (tag:<name> or bare tag).',
           },
         },
         required: ["prompt", "project"],

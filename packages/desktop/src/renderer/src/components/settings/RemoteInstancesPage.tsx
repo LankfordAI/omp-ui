@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { RemoteInstanceInput, RemoteInstanceSummary } from "@omp-ui/core/types";
 import {
+  FLEET_MACHINE_TAG_PATTERN,
+  FLEET_MACHINE_TAGS_MAX,
   FLEET_RUNGS,
   fleetRungAtLeast,
   fleetRungRank,
@@ -448,12 +450,15 @@ const EMPTY_RETURN_INVITES: readonly FleetPendingReturnInvite[] = [];
 function FleetAccessSection() {
   const ceiling = useStore((s) => s.state?.fleetExecCeiling ?? "dispatch");
   const roots = useStore((s) => s.state?.fleetProjectRoots) ?? EMPTY_STRINGS;
+  const machineTags = useStore((s) => s.state?.fleetMachineTags) ?? EMPTY_STRINGS;
   const grants = useStore((s) => s.state?.fleetGrants ?? null);
   const peers = useStore((s) => s.state?.fleetPeers) ?? EMPTY_PEERS;
   const setFleetExecCeiling = useStore((s) => s.setFleetExecCeiling);
   const setFleetProjectRoots = useStore((s) => s.setFleetProjectRoots);
+  const setFleetMachineTags = useStore((s) => s.setFleetMachineTags);
   const createFleetPairingInvite = useStore((s) => s.createFleetPairingInvite);
   const [draftRoot, setDraftRoot] = useState("");
+  const [draftTag, setDraftTag] = useState("");
   const [pairRung, setPairRung] = useState<FleetRung | null>(null);
   const [pairingBusy, setPairingBusy] = useState(false);
   const [activeInvite, setActiveInvite] = useState<FleetPairingInviteView | null>(null);
@@ -474,6 +479,19 @@ function FleetAccessSection() {
     if (value === "") return;
     setDraftRoot("");
     void setFleetProjectRoots([...roots, value]);
+  };
+
+  const normalizedDraftTag = draftTag.trim().toLowerCase();
+  const canAddTag =
+    normalizedDraftTag !== "" &&
+    FLEET_MACHINE_TAG_PATTERN.test(normalizedDraftTag) &&
+    !machineTags.includes(normalizedDraftTag) &&
+    machineTags.length < FLEET_MACHINE_TAGS_MAX;
+
+  const addTag = (): void => {
+    if (!canAddTag) return;
+    setDraftTag("");
+    void setFleetMachineTags([...machineTags, normalizedDraftTag]);
   };
 
   const browseRoot = (): void => {
@@ -603,6 +621,53 @@ function FleetAccessSection() {
               Browse…
             </Button>
           )}
+        </div>
+      </div>
+      <div className="py-2">
+        <Label>Machine tags</Label>
+        <p className="mb-1.5 text-sm leading-relaxed text-ink-faint">
+          Labels advertised by this machine and matched by <code>requires</code> in Fleet dispatch (lowercase letters, digits, <code>.</code>, <code>_</code>, <code>-</code>).
+        </p>
+        {machineTags.length === 0 ? (
+          <p className="text-xs text-ink-dim">No machine tags set.</p>
+        ) : (
+          <div className="flex flex-wrap gap-1.5">
+            {machineTags.map((tag) => (
+              <span key={tag} data-machine-tag-item={tag}>
+                <Chip mono>
+                  <span>{`#${tag}`}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove tag ${tag}`}
+                    className="ml-0.5 text-ink-faint hover:text-rose"
+                    onClick={() => void setFleetMachineTags(machineTags.filter((t) => t !== tag))}
+                  >
+                    ×
+                  </button>
+                </Chip>
+              </span>
+            ))}
+          </div>
+        )}
+        <div className="mt-1.5 flex items-center gap-1.5">
+          <input
+            type="text"
+            value={draftTag}
+            spellCheck={false}
+            placeholder="gpu-box"
+            aria-label="Machine tags"
+            className={cn(FIELD, "flex-1")}
+            onChange={(e) => setDraftTag(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                addTag();
+              }
+            }}
+          />
+          <Button size="xs" disabled={!canAddTag} onClick={addTag}>
+            Add tag
+          </Button>
         </div>
       </div>
       <Label>Dispatchers on this computer</Label>

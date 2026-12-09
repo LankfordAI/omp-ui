@@ -554,7 +554,13 @@ describe("Registry.load", () => {
       file,
       JSON.stringify({
         schemaVersion: 1,
-        settings: { fleetExecEnabled: "yes", fleetExecCeiling: "root", fleetGrants: [], fleetProjectRoots: "/srv" },
+        settings: {
+          fleetExecEnabled: "yes",
+          fleetExecCeiling: "root",
+          fleetGrants: [],
+          fleetProjectRoots: "/srv",
+          fleetMachineTags: "gpu",
+        },
       }),
     );
     const broken = Registry.load(file);
@@ -562,16 +568,19 @@ describe("Registry.load", () => {
     expect(broken.getSetting("fleetExecCeiling")).toBe("dispatch");
     expect(broken.getSetting("fleetGrants")).toEqual({});
     expect(broken.getSetting("fleetProjectRoots")).toEqual([]);
+    expect(broken.getSetting("fleetMachineTags")).toEqual([]);
 
     broken.setSetting("fleetExecEnabled", true);
     broken.setSetting("fleetExecCeiling", "full");
     broken.setSetting("fleetGrants", { "inst-a": { rung: "full", label: "studio", updatedAt: "t" } });
     broken.setSetting("fleetProjectRoots", ["/srv/repos"]);
+    broken.setSetting("fleetMachineTags", ["  GPU-Box ", "build.1", "-bad"]);
     const reloaded = Registry.load(file);
     expect(reloaded.getSetting("fleetExecEnabled")).toBe(true);
     expect(reloaded.getSetting("fleetExecCeiling")).toBe("full");
     expect(reloaded.getSetting("fleetGrants")).toEqual({ "inst-a": { rung: "full", label: "studio", updatedAt: "t" } });
     expect(reloaded.getSetting("fleetProjectRoots")).toEqual(["/srv/repos"]);
+    expect(reloaded.getSetting("fleetMachineTags")).toEqual(["gpu-box", "build.1"]);
   });
 
   it("accepts only bounded integer remote ports", () => {

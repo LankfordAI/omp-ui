@@ -1240,6 +1240,8 @@ export interface FleetSlice {
   setFleetExecCeiling(rung: FleetRung): Promise<void>;
   /** The declared clone/register roots (issue #901), whole-list set. */
   setFleetProjectRoots(roots: string[]): Promise<void>;
+  /** User-declared machine capability tags, whole-list set. */
+  setFleetMachineTags(tags: string[]): Promise<void>;
   /** Node-local grant edit; null resets the rung to the join default (issue #901). */
   setFleetGrant(dispatcherId: string, rung: FleetRung | null): Promise<void>;
   /** The member's re-presentation ceremony; the outcome renders in the panel (issue #901). */

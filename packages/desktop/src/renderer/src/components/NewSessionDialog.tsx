@@ -2,8 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import {
   FLEET_BATCH_MAX,
   FLEET_PROMPT_MAX,
+  FLEET_REQUIRES_MAX,
   FLEET_TITLE_MAX,
   LOCAL_MACHINE_KEY,
+  matchesFleetRequirement,
+  parseFleetRequires,
   type FleetDispatchOutcome,
   type FleetDispatchRequest,
   type FleetHostProject,
@@ -210,6 +213,68 @@ export function NewSessionDialog() {
     }
     return out;
   }, [options, reference]);
+
+  /** Capability/tag requirement tokens selectable on the Fleet face. */
+  const [requires, setRequires] = useState<string[]>([]);
+  const [draftRequire, setDraftRequire] = useState("");
+  const readyMachines = useMemo(
+    () => (machines ?? []).filter((m) => m.status === "ready" && m.report !== null),
+    [machines],
+  );
+  const availableRequires = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const add = (token: string): void => {
+      const normalized = token.trim().toLowerCase();
+      if (normalized === "" || seen.has(normalized)) return;
+      seen.add(normalized);
+      out.push(normalized);
+    };
+    for (const m of readyMachines) {
+      const caps = m.report?.capabilities;
+      if (caps == null) continue;
+      if (caps.gpus.length > 0) {
+        add("gpu");
+        for (const gpu of caps.gpus) {
+          if (gpu.vendor === "nvidia" || gpu.vendor === "apple" || gpu.vendor === "amd" || gpu.vendor === "intel") {
+            add(`gpu:${gpu.vendor}`);
+          }
+        }
+      }
+      if (caps.platform === "linux") add("linux");
+      else if (caps.platform === "darwin") add("macos");
+      else if (caps.platform === "win32") add("windows");
+      const arch = caps.arch.toLowerCase();
+      if (arch === "arm64" || arch === "x64") add(arch);
+      for (const tool of caps.toolchains) add(tool);
+      for (const tag of caps.tags) add(tag);
+    }
+    for (const token of requires) add(token);
+    return out;
+  }, [readyMachines, requires]);
+  const matchingReadyCount = useMemo(() => {
+    if (requires.length === 0) return readyMachines.length;
+    return readyMachines.filter((m) =>
+      requires.every((token) => matchesFleetRequirement(m.report?.capabilities, token)),
+    ).length;
+  }, [readyMachines, requires]);
+  const toggleRequire = (token: string): void => {
+    setRequires((prev) => {
+      if (prev.includes(token)) return prev.filter((item) => item !== token);
+      if (prev.length >= FLEET_REQUIRES_MAX) return prev;
+      return [...prev, token];
+    });
+  };
+  const addCustomRequire = (): void => {
+    const parsed = parseFleetRequires([draftRequire]);
+    if (parsed.length === 0) return;
+    const token = parsed[0]!;
+    setDraftRequire("");
+    setRequires((prev) => {
+      if (prev.includes(token) || prev.length >= FLEET_REQUIRES_MAX) return prev;
+      return [...prev, token];
+    });
+  };
 
   const [runOn, setRunOn] = useState<"auto" | "choose">("auto");
   const [autoCopies, setAutoCopies] = useState(1);
@@ -441,6 +506,7 @@ export function NewSessionDialog() {
         title: title.trim() === "" ? null : title.trim(),
         workspace: effectiveWorkspace,
         planMode,
+        ...(requires.length > 0 ? { requires } : {}),
       };
       setBusy(true);
       const result = await dispatchFleet(req);
@@ -929,6 +995,75 @@ export function NewSessionDialog() {
                   })}
                 </ul>
               )}
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <p className={LABEL}>Requires (optional)</p>
+                {requires.length > 0 && (
+                  <span
+                    data-fleet-requires-match
+                    className={
+                      matchingReadyCount === 0
+                        ? "text-xs text-rose"
+                        : "text-xs text-ink-faint"
+                    }
+                  >
+                    {matchingReadyCount === 1
+                      ? "1 ready machine matches"
+                      : `${matchingReadyCount} ready machines match`}
+                  </span>
+                )}
+              </div>
+              {availableRequires.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label="Required capabilities">
+                  {availableRequires.map((token) => {
+                    const active = requires.includes(token);
+                    return (
+                      <button
+                        key={token}
+                        type="button"
+                        disabled={busy || (!active && requires.length >= FLEET_REQUIRES_MAX)}
+                        aria-pressed={active}
+                        data-require-chip={token}
+                        onClick={() => toggleRequire(token)}
+                        className={
+                          active
+                            ? "inline-flex items-center rounded border border-signal bg-signal/15 px-1.5 py-0.5 font-mono text-xs text-ink transition-colors"
+                            : "inline-flex items-center rounded border border-line bg-raised px-1.5 py-0.5 font-mono text-xs text-ink-mid transition-colors hover:border-ink-mid hover:text-ink"
+                        }
+                      >
+                        {token}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="mt-1.5 flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={draftRequire}
+                  disabled={busy || requires.length >= FLEET_REQUIRES_MAX}
+                  spellCheck={false}
+                  placeholder="Add requirement (e.g. gpu:nvidia, cuda, docker)"
+                  aria-label="Add requirement"
+                  className="min-w-0 flex-1 rounded-md border border-line bg-void px-2 py-1 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
+                  onChange={(event) => setDraftRequire(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      addCustomRequire();
+                    }
+                  }}
+                />
+                <Button
+                  size="xs"
+                  disabled={busy || draftRequire.trim() === "" || requires.length >= FLEET_REQUIRES_MAX}
+                  onClick={addCustomRequire}
+                >
+                  Add
+                </Button>
+              </div>
             </div>
 
             <div className="flex flex-wrap gap-6">

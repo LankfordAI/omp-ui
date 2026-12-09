@@ -26,6 +26,7 @@ import type {
   FleetSessionRequest,
   FleetSettleOutcome,
   FleetStopOutcome,
+  FleetHostCapabilities,
   FleetHostOs,
   FleetHostProject,
   FleetPackageManager,
@@ -65,7 +66,8 @@ export type FleetLegsSettingKey =
   | "fleetExecEnabled"
   | "fleetExecCeiling"
   | "fleetGrants"
-  | "fleetProjectRoots";
+  | "fleetProjectRoots"
+  | "fleetMachineTags";
 
 export type FleetLegsSettings = Pick<RegistrySettings, FleetLegsSettingKey>;
 
@@ -171,6 +173,10 @@ export interface FleetHostReportLegs {
   ompPinned?(): boolean;
   /** Package format reported to fleet owners ("container" inside the official container image, null on bare metal). */
   packageFormat?: AppPackageFormat | null;
+  /** Cached host capabilities (platform, arch, GPUs, toolchains) merged with live machine tags. */
+  capabilities?(tags: readonly string[]): FleetHostCapabilities;
+  /** Optional lifecycle cleanup for cached probes. */
+  dispose?(): void;
 }
 
 /**

@@ -30,6 +30,17 @@ export const FLEET_REPORT_MAX_SKEW_MS = 5_000;
 /** The derived title (no explicit one given) keeps this many code points of the prompt's first line. */
 export const FLEET_DERIVED_TITLE_MAX = 80;
 const FLEET_ID_MAX = 128;
+export const FLEET_MACHINE_TAGS_MAX = 16;
+export const FLEET_MACHINE_TAG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,31}$/;
+export const FLEET_REQUIRES_MAX = 16;
+const FLEET_REQUIREMENT_MAX_LEN = 64;
+const FLEET_CAPABILITY_GPUS_MAX = 8;
+const FLEET_CAPABILITY_GPU_NAME_MAX = 128;
+const FLEET_CAPABILITY_TOOLCHAINS_MAX = 32;
+const FLEET_CAPABILITY_TOOLCHAIN_MAX_LEN = 32;
+const FLEET_CAPABILITY_ARCH_MAX = 32;
+const FLEET_GPU_VENDORS = ["nvidia", "amd", "apple", "intel", "other"] as const;
+const FLEET_CAPABILITY_PLATFORMS = ["linux", "darwin", "win32", "other"] as const;
 
 // Bounded-execution limits (issue #901, ADR-0062). Owner caps sit below the
 // manager's 45 s agent bound, which sits below the 60 s host-answer watchdog.
@@ -293,6 +304,22 @@ export interface FleetPackageManager {
   /** True when found on the PATH fleet exec children inherit; false when found only at a known install location. */
   onPath: boolean;
 }
+export type FleetGpuVendor = (typeof FLEET_GPU_VENDORS)[number];
+
+export interface FleetHostGpu {
+  name: string;
+  vramMb: number | null;
+  vendor: FleetGpuVendor;
+}
+
+export interface FleetHostCapabilities {
+  platform: "linux" | "darwin" | "win32" | "other";
+  arch: string;
+  gpus: FleetHostGpu[];
+  toolchains: string[];
+  tags: string[];
+}
+
 
 export interface FleetHostReport {
   instanceId: string;
@@ -336,6 +363,8 @@ export interface FleetHostReport {
   /** The member's favorite models (`provider/id`, star order): what an agent
    *  dispatch with no model tries first (#956); null when the member predates #956. */
   modelFavorites: string[] | null;
+  /** Optional hardware, toolchain, and user-tag capabilities; null/omitted for older peers. */
+  capabilities?: FleetHostCapabilities | null;
 }
 
 const FLEET_OS_NAME_MAX = 128;
@@ -389,6 +418,133 @@ export function parseFleetPackageManagers(value: unknown): FleetPackageManager[]
     out.push({ name: m.name, path: m.path, onPath: m.onPath });
   }
   return out;
+}
+
+/** Registry-safe machine tags: lowercased/trimmed, matching FLEET_MACHINE_TAG_PATTERN, deduped in order, capped at FLEET_MACHINE_TAGS_MAX. */
+export function parseFleetMachineTags(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of value) {
+    if (out.length >= FLEET_MACHINE_TAGS_MAX) break;
+    if (typeof raw !== "string") continue;
+    const tag = raw.trim().toLowerCase();
+    if (!FLEET_MACHINE_TAG_PATTERN.test(tag) || seen.has(tag)) continue;
+    seen.add(tag);
+    out.push(tag);
+  }
+  return out;
+}
+
+/** Normalizer for a remote report's `capabilities`: bounded, sanitized, or null when missing/malformed. */
+export function parseFleetHostCapabilities(value: unknown): FleetHostCapabilities | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const c = value as ObjectValue;
+  if (
+    typeof c.platform !== "string" ||
+    !(FLEET_CAPABILITY_PLATFORMS as readonly string[]).includes(c.platform)
+  ) {
+    return null;
+  }
+  if (typeof c.arch !== "string") return null;
+  // eslint-disable-next-line no-control-regex
+  const arch = c.arch.replace(/[\u0000-\u001f\u007f-\u009f]+/g, "").trim().toLowerCase();
+  if (arch === "" || arch.length > FLEET_CAPABILITY_ARCH_MAX) return null;
+
+  const gpus: FleetHostGpu[] = [];
+  if (Array.isArray(c.gpus)) {
+    for (const raw of c.gpus) {
+      if (gpus.length >= FLEET_CAPABILITY_GPUS_MAX) break;
+      if (raw === null || typeof raw !== "object" || Array.isArray(raw)) continue;
+      const g = raw as ObjectValue;
+      if (typeof g.name !== "string") continue;
+      // eslint-disable-next-line no-control-regex
+      const name = g.name.replace(/[\u0000-\u001f\u007f-\u009f]+/g, "").trim();
+      if (name === "" || name.length > FLEET_CAPABILITY_GPU_NAME_MAX) continue;
+      let vramMb: number | null = null;
+      if (g.vramMb !== null && g.vramMb !== undefined) {
+        if (typeof g.vramMb !== "number" || !Number.isFinite(g.vramMb) || g.vramMb < 0) continue;
+        vramMb = Math.round(g.vramMb);
+      }
+      const vendor: FleetGpuVendor =
+        typeof g.vendor === "string" && (FLEET_GPU_VENDORS as readonly string[]).includes(g.vendor)
+          ? (g.vendor as FleetGpuVendor)
+          : "other";
+      gpus.push({ name, vramMb, vendor });
+    }
+  }
+
+  const toolchains: string[] = [];
+  if (Array.isArray(c.toolchains)) {
+    const seen = new Set<string>();
+    for (const raw of c.toolchains) {
+      if (toolchains.length >= FLEET_CAPABILITY_TOOLCHAINS_MAX) break;
+      if (typeof raw !== "string") continue;
+      // eslint-disable-next-line no-control-regex
+      const tc = raw.replace(/[\u0000-\u001f\u007f-\u009f]+/g, "").trim().toLowerCase();
+      if (tc === "" || tc.length > FLEET_CAPABILITY_TOOLCHAIN_MAX_LEN || seen.has(tc)) continue;
+      seen.add(tc);
+      toolchains.push(tc);
+    }
+  }
+
+  return {
+    platform: c.platform as FleetHostCapabilities["platform"],
+    arch,
+    gpus,
+    toolchains,
+    tags: parseFleetMachineTags(c.tags),
+  };
+}
+
+/** Normalizes a list of capability requirement tokens: lowercase, trimmed, non-empty, <=64 chars, no control chars, deduped, capped at FLEET_REQUIRES_MAX. */
+export function parseFleetRequires(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of value) {
+    if (out.length >= FLEET_REQUIRES_MAX) break;
+    if (typeof raw !== "string") continue;
+    const token = raw.trim().toLowerCase();
+    if (token === "" || token.length > FLEET_REQUIREMENT_MAX_LEN || CONTROL_CHARS.test(token) || seen.has(token)) continue;
+    seen.add(token);
+    out.push(token);
+  }
+  return out;
+}
+
+/** True when `caps` satisfies a single capability requirement token (platform, arch, gpu, gpu:<vendor>, tag:<name>, toolchain, or bare tag). */
+export function matchesFleetRequirement(
+  caps: FleetHostCapabilities | null | undefined,
+  token: string,
+): boolean {
+  if (caps === null || caps === undefined) return false;
+  const t = token.trim().toLowerCase();
+  if (t === "") return false;
+  if (t === "linux") return caps.platform === "linux";
+  if (t === "macos" || t === "darwin" || t === "mac") return caps.platform === "darwin";
+  if (t === "windows" || t === "win32") return caps.platform === "win32";
+  if (t === "x64" || t === "amd64") return caps.arch.toLowerCase() === "x64";
+  if (t === "arm64" || t === "aarch64") return caps.arch.toLowerCase() === "arm64";
+  if (caps.arch.toLowerCase() === t) return true;
+  if (t === "gpu") return caps.gpus.length > 0;
+  if (t.startsWith("gpu:")) {
+    const vendor = t.slice("gpu:".length);
+    return vendor !== "" && caps.gpus.some((g) => g.vendor === vendor);
+  }
+  if (t.startsWith("tag:")) {
+    const tag = t.slice("tag:".length);
+    return tag !== "" && caps.tags.includes(tag);
+  }
+  return caps.toolchains.includes(t) || caps.tags.includes(t);
+}
+
+/** Returns every requirement token in `requires` that `caps` does not satisfy. */
+export function unmetFleetRequirements(
+  caps: FleetHostCapabilities | null | undefined,
+  requires: readonly string[],
+): string[] {
+  return requires.filter((token) => !matchesFleetRequirement(caps, token));
 }
 
 // ── Fleet remote version update (fleet members update themselves) ─────────
@@ -503,6 +659,8 @@ export interface FleetDispatchRequest {
   /** #1329: dispatching agent's active model; preferred when `model` is absent, falling back cleanly if unrunnable. */
   preferredModel?: string;
   thinkingLevel?: string;
+  /** Optional capability tokens every target machine must satisfy (platform, arch, gpu, toolchains, tags). */
+  requires?: string[];
 }
 
 /** The main model and level a dispatched session's record started with (#956); model null = omp's own default. */
@@ -554,7 +712,7 @@ export interface PlacementCandidate {
   receivedAt: number | null;
 }
 
-/** 0 = ineligible. weight * cpuCount * (1 - cpu) * (available / total). */
+/** 0 = ineligible. weight * cpuCount * (1 - cpu) * (available / total) / (1 + 0.35 * runningTurns). */
 export function placementScore(c: PlacementCandidate, now: number): number {
   const report = c.report;
   if (report === null || c.receivedAt === null) return 0;
@@ -565,7 +723,9 @@ export function placementScore(c: PlacementCandidate, now: number): number {
   if (!(report.cpuCount > 0) || !(report.totalMemoryBytes > 0)) return 0;
   const memory = report.availableMemoryBytes / report.totalMemoryBytes;
   if (!Number.isFinite(memory) || memory <= 0.05) return 0;
-  return c.weight * report.cpuCount * (1 - Math.max(0, cpu)) * Math.min(1, memory);
+  const base = c.weight * report.cpuCount * (1 - Math.max(0, cpu)) * Math.min(1, memory);
+  const turnFactor = 1 / (1 + 0.35 * Math.max(0, report.runningTurns));
+  return base * turnFactor;
 }
 
 /** Distinct machines, best first; ties keep input order. Returns [] when fewer
@@ -796,7 +956,7 @@ export function parseFleetDispatchRequest(value: unknown): FleetDispatchRequest 
   const req = objectValue(value, "dispatch request");
   rejectUnknownKeys(
     req,
-    ["targets", "prompt", "title", "workspace", "planMode", "retryOf", "model", "preferredModel", "thinkingLevel"],
+    ["targets", "prompt", "title", "workspace", "planMode", "retryOf", "model", "preferredModel", "thinkingLevel", "requires"],
     "dispatch request",
   );
   const t = objectValue(req.targets, "dispatch request.targets");
@@ -858,6 +1018,27 @@ export function parseFleetDispatchRequest(value: unknown): FleetDispatchRequest 
     req.preferredModel === undefined ? undefined : validateFleetModel(req.preferredModel, "dispatch request.preferredModel");
   const thinkingLevel =
     req.thinkingLevel === undefined ? undefined : validateFleetThinkingLevel(req.thinkingLevel, "dispatch request.thinkingLevel");
+  let requires: string[] | undefined;
+  if (req.requires !== undefined) {
+    if (!Array.isArray(req.requires)) {
+      throw new Error("dispatch request.requires must be an array of capability tokens");
+    }
+    if (req.requires.length > FLEET_REQUIRES_MAX) {
+      throw new Error(`dispatch request.requires may list at most ${FLEET_REQUIRES_MAX} capabilities`);
+    }
+    for (let i = 0; i < req.requires.length; i += 1) {
+      const raw = req.requires[i];
+      if (typeof raw !== "string") {
+        throw new Error(`dispatch request.requires[${i}] must be a non-empty string`);
+      }
+      const token = raw.trim();
+      if (token === "" || token.length > FLEET_REQUIREMENT_MAX_LEN || CONTROL_CHARS.test(token)) {
+        throw new Error(`dispatch request.requires[${i}] must be a valid capability token`);
+      }
+    }
+    const parsed = parseFleetRequires(req.requires);
+    if (parsed.length > 0) requires = parsed;
+  }
   return {
     targets,
     prompt,
@@ -868,6 +1049,7 @@ export function parseFleetDispatchRequest(value: unknown): FleetDispatchRequest 
     ...(model === undefined ? {} : { model }),
     ...(preferredModel === undefined ? {} : { preferredModel }),
     ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
+    ...(requires === undefined ? {} : { requires }),
   };
 }
 
@@ -2151,6 +2333,31 @@ export function fleetVersionsLine(report: FleetHostReport): string {
   return `versions: omp-ui ${report.version}${appBits.length > 0 ? ` (${appBits.join(" | ")})` : ""}, ${omp}${ompBits.length > 0 ? ` (${ompBits.join(" | ")})` : ""}`;
 }
 
+function formatGpuSummary(gpu: FleetHostGpu): string {
+  if (gpu.vramMb === null || gpu.vramMb <= 0) return gpu.name;
+  if (gpu.vramMb >= 1024) {
+    const gb = gpu.vramMb / 1024;
+    const rounded = Math.round(gb * 10) / 10;
+    const label = Number.isInteger(rounded) ? `${rounded} GB` : `${rounded.toFixed(1)} GB`;
+    return `${gpu.name} (${label})`;
+  }
+  return `${gpu.name} (${gpu.vramMb} MB)`;
+}
+
+function formatFleetCapabilitiesLine(caps: FleetHostCapabilities): string {
+  const sections: string[] = [`${caps.platform}/${caps.arch}`];
+  if (caps.gpus.length > 0) {
+    sections.push(`gpu: ${caps.gpus.map(formatGpuSummary).join(", ")}`);
+  }
+  if (caps.toolchains.length > 0) {
+    sections.push(`tools: ${caps.toolchains.join(", ")}`);
+  }
+  if (caps.tags.length > 0) {
+    sections.push(`tags: ${caps.tags.join(", ")}`);
+  }
+  return `capabilities: ${sections.join(" · ")}`;
+}
+
 /** The omp-ui_fleet_machines answer: one line per machine, then each ready project. */
 export function formatFleetMachines(machines: readonly FleetMachine[]): string {
   if (machines.length === 0) return "No fleet machines.";
@@ -2207,6 +2414,9 @@ export function formatFleetMachines(machines: readonly FleetMachine[]): string {
             ? "none found"
             : report.packageManagers.map((pm) => (pm.onPath ? pm.name : `${pm.name} at ${pm.path}`)).join(", ");
       lines.push(`  system: ${system}; package managers: ${managers}`);
+    }
+    if (report.capabilities !== undefined && report.capabilities !== null) {
+      lines.push(`  ${formatFleetCapabilitiesLine(report.capabilities)}`);
     }
     for (const p of report.projects) {
       if (!p.providerReady) continue;

@@ -101,6 +101,7 @@ interface RegistrySettings {
   fleetCeilingUnifiedSeeded: boolean;
   fleetGrants: Record<string, FleetGrantRecord>;
   fleetProjectRoots: string[];
+  fleetMachineTags: string[];
 }
 
 interface RegistrySeed {
@@ -255,6 +256,7 @@ export function seedRegistry(file: string, patch: RegistrySeedPatch = {}): void 
     fleetCeilingUnifiedSeeded: true,
     fleetGrants: {},
     fleetProjectRoots: [],
+    fleetMachineTags: [],
     ...patch.settings,
   };
   settings.modelFavorites = [...settings.modelFavorites];

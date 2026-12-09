@@ -104,6 +104,7 @@ export interface LiteAccessStatus {
   grants: Record<string, FleetGrantRecord>;
   remoteBind: RemoteBind;
   remotePort: number;
+  tags?: string[];
 }
 
 /**
@@ -115,6 +116,7 @@ export interface LiteAccessControl {
   setCeiling(ceiling: FleetRung): Promise<LiteAccessStatus>;
   updateRoots(action: "add" | "remove" | "set", paths: string[]): Promise<LiteAccessStatus>;
   setGrant(dispatcherId: string, rung: FleetRung | null): Promise<LiteAccessStatus>;
+  setTags(tags: string[]): Promise<LiteAccessStatus>;
   createPairingInvite(opts?: { rung?: FleetRung; ttlMs?: number }): FleetPairingInviteView;
   listPeers(): FleetPeerView[];
   revokePeer(peerId: string): Promise<boolean>;

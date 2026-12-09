@@ -3,7 +3,9 @@ import {
   choosePlacement,
   FLEET_COMMAND_MAX,
   FLEET_EXEC_POLL_WAIT_MAX_MS,
+  FLEET_MACHINE_TAGS_MAX,
   FLEET_PROMPT_MAX,
+  FLEET_REQUIRES_MAX,
   FLEET_SEND_MAX,
   FLEET_STATUS_WAIT_MAX_MS,
   FLEET_TOOLS,
@@ -21,6 +23,7 @@ import {
   isFilesystemRootPath,
   isOutsideSenderKind,
   maskCommandSecrets,
+  matchesFleetRequirement,
   LOCAL_MACHINE_KEY,
   parseFleetDetachedExecRequest,
   parseFleetDispatchRequest,
@@ -28,12 +31,15 @@ import {
   parseFleetExecRequest,
   parseFleetFinishRequest,
   parseFleetGrants,
+  parseFleetHostCapabilities,
   parseFleetHostOs,
+  parseFleetMachineTags,
   parseFleetModelChoice,
   parseFleetModelFavorites,
   parseFleetPackageManagers,
   parseFleetProjectManageRequest,
   parseFleetRequester,
+  parseFleetRequires,
   parseFleetProjectRoots,
   parseFleetProviderKeysRequest,
   parseFleetSpawnSpec,
@@ -45,7 +51,9 @@ import {
   parseFleetUpdateRequest,
   placementScore,
   resolveFleetModelChoice,
+  unmetFleetRequirements,
   validateFleetCommand,
+  type FleetHostCapabilities,
   type FleetHostProject,
   type FleetModelChoiceInput,
   type FleetHostReport,
@@ -136,6 +144,20 @@ describe("sessionToolAccess (#1076)", () => {
 describe("placementScore", () => {
   it("scores an eligible report as weight * cores * idle CPU * free memory", () => {
     expect(placementScore(candidate("a"), NOW)).toBe(50 * 8 * 0.5 * 0.5);
+  });
+
+  it("penalizes active running turns with 1 / (1 + 0.35 * runningTurns) so idle beats busy", () => {
+    const idle = candidate("idle", {}, { runningTurns: 0 });
+    const busyOne = candidate("busy1", {}, { runningTurns: 1 });
+    const busyFour = candidate("busy4", {}, { runningTurns: 4 });
+    expect(placementScore(idle, NOW)).toBe(100);
+    expect(placementScore(busyOne, NOW)).toBeCloseTo(100 / 1.35, 6);
+    expect(placementScore(busyFour, NOW)).toBeCloseTo(100 / 2.4, 6);
+    expect(choosePlacement([busyFour, busyOne, idle], NOW, 3).map((c) => c.machineKey)).toEqual([
+      "idle",
+      "busy1",
+      "busy4",
+    ]);
   });
 
   it.each([
@@ -310,6 +332,25 @@ describe("parseFleetDispatchRequest", () => {
     expect(() => parseFleetDispatchRequest({ ...request, preferredModel: "nope" })).toThrow(
       "dispatch request.preferredModel must be a provider/id selector such as openrouter/openai/gpt-5.6-luna",
     );
+  });
+
+  it("accepts and normalizes requires, omitting it when empty or absent", () => {
+    const raw = { ...request, requires: [" GPU:NVIDIA ", "docker", "gpu:nvidia"] };
+    expect(parseFleetDispatchRequest(raw)).toEqual({
+      ...request,
+      requires: ["gpu:nvidia", "docker"],
+    });
+    expect(Object.keys(parseFleetDispatchRequest({ ...request, requires: [] }))).not.toContain("requires");
+    expect(Object.keys(parseFleetDispatchRequest(request))).not.toContain("requires");
+    expect(() => parseFleetDispatchRequest({ ...request, requires: "gpu" })).toThrow();
+    expect(() => parseFleetDispatchRequest({ ...request, requires: [""] })).toThrow();
+    expect(() => parseFleetDispatchRequest({ ...request, requires: ["bad\x00tok"] })).toThrow();
+    expect(() =>
+      parseFleetDispatchRequest({
+        ...request,
+        requires: Array.from({ length: FLEET_REQUIRES_MAX + 1 }, (_, i) => `tag-${i}`),
+      }),
+    ).toThrow();
   });
 
   it.each([
@@ -553,6 +594,42 @@ describe("member address and ssh line (issue #904)", () => {
     expect(starred[2]).toBe("  favorites: a/one, b/two");
     const older = formatFleetMachines([machine({ address: null }, { modelFavorites: null })]).split("\n");
     expect(older[2]).toBe("  favorites: not reported (update omp-ui there to choose models)");
+  });
+
+  it("prints a concise capabilities line when report.capabilities is present and omits empty sections", () => {
+    const full = formatFleetMachines([
+      machine(
+        { address: null, sshReachable: null },
+        {
+          capabilities: {
+            platform: "linux",
+            arch: "x64",
+            gpus: [{ name: "RTX 4090", vramMb: 24576, vendor: "nvidia" }],
+            toolchains: ["docker", "cuda", "rust"],
+            tags: ["build"],
+          },
+        },
+      ),
+    ]).split("\n");
+    expect(full).toContain(
+      "  capabilities: linux/x64 · gpu: RTX 4090 (24 GB) · tools: docker, cuda, rust · tags: build",
+    );
+
+    const minimal = formatFleetMachines([
+      machine(
+        { address: null, sshReachable: null },
+        {
+          capabilities: {
+            platform: "darwin",
+            arch: "arm64",
+            gpus: [],
+            toolchains: [],
+            tags: [],
+          },
+        },
+      ),
+    ]).split("\n");
+    expect(minimal).toContain("  capabilities: darwin/arm64");
   });
 });
 
@@ -1758,5 +1835,168 @@ describe("maskCommandSecrets (fleet audit ring)", () => {
     expect(maskCommandSecrets("path=/very/long/path/value run")).toBe(
       "path=/very/long/path/value run",
     );
+  });
+});
+
+describe("fleet host capabilities, tags, and requirements (Phase 5)", () => {
+  const linuxGpu: FleetHostCapabilities = {
+    platform: "linux",
+    arch: "x64",
+    gpus: [{ name: "NVIDIA GeForce RTX 4090", vramMb: 24576, vendor: "nvidia" }],
+    toolchains: ["docker", "cuda", "rust", "node"],
+    tags: ["gpu-box", "build.fast"],
+  };
+  const macArm: FleetHostCapabilities = {
+    platform: "darwin",
+    arch: "arm64",
+    gpus: [{ name: "Apple M3 Max", vramMb: 65536, vendor: "apple" }],
+    toolchains: ["xcode", "node", "bun"],
+    tags: ["ios"],
+  };
+
+  it("parseFleetMachineTags normalizes, validates, deduplicates, and caps at FLEET_MACHINE_TAGS_MAX", () => {
+    expect(
+      parseFleetMachineTags(["  GPU-Box ", "gpu-box", "Build_1.0", "-bad", "has space", "", 42, "ok"]),
+    ).toEqual(["gpu-box", "build_1.0", "ok"]);
+    expect(
+      parseFleetMachineTags(Array.from({ length: FLEET_MACHINE_TAGS_MAX + 5 }, (_, i) => `t${i}`)),
+    ).toHaveLength(FLEET_MACHINE_TAGS_MAX);
+    expect(parseFleetMachineTags("not-an-array")).toEqual([]);
+  });
+
+  it("parseFleetHostCapabilities bounds gpus/toolchains/tags, strips control chars, and rejects invalid shapes", () => {
+    const parsed = parseFleetHostCapabilities({
+      platform: "linux",
+      arch: " X64\u0007 ",
+      gpus: [
+        { name: "RTX 4090\u0000", vramMb: 24576.4, vendor: "nvidia" },
+        { name: "Mystery", vramMb: null, vendor: "unknown-vendor" },
+        { name: "", vramMb: 100, vendor: "amd" },
+        ...Array.from({ length: 12 }, (_, i) => ({ name: `GPU ${i}`, vramMb: 1024, vendor: "intel" })),
+      ],
+      toolchains: ["Docker", "docker", "CUDA\u001b", ...Array.from({ length: 40 }, (_, i) => `tc${i}`)],
+      tags: ["Build", "-invalid", "build"],
+    });
+    expect(parsed).not.toBeNull();
+    expect(parsed!.platform).toBe("linux");
+    expect(parsed!.arch).toBe("x64");
+    expect(parsed!.gpus).toHaveLength(8);
+    expect(parsed!.gpus[0]).toEqual({ name: "RTX 4090", vramMb: 24576, vendor: "nvidia" });
+    expect(parsed!.gpus[1]).toEqual({ name: "Mystery", vramMb: null, vendor: "other" });
+    expect(parsed!.toolchains).toHaveLength(32);
+    expect(parsed!.toolchains.slice(0, 2)).toEqual(["docker", "cuda"]);
+    expect(parsed!.tags).toEqual(["build"]);
+
+    expect(parseFleetHostCapabilities(null)).toBeNull();
+    expect(parseFleetHostCapabilities({ platform: "solaris", arch: "x64" })).toBeNull();
+    expect(parseFleetHostCapabilities({ platform: "linux", arch: "" })).toBeNull();
+  });
+
+  it("parseFleetRequires trims, lowercases, dedupes, filters invalid tokens, and caps", () => {
+    expect(parseFleetRequires([" GPU:NVIDIA ", "gpu:nvidia", "", "bad\u0001", "x".repeat(65), "docker"])).toEqual([
+      "gpu:nvidia",
+      "docker",
+    ]);
+    expect(
+      parseFleetRequires(Array.from({ length: FLEET_REQUIRES_MAX + 5 }, (_, i) => `req${i}`)),
+    ).toHaveLength(FLEET_REQUIRES_MAX);
+  });
+
+  it("matchesFleetRequirement handles platforms, arch aliases, GPUs, toolchains, tags, and older null caps", () => {
+    expect(matchesFleetRequirement(null, "linux")).toBe(false);
+    expect(matchesFleetRequirement(undefined, "gpu")).toBe(false);
+
+    expect(matchesFleetRequirement(linuxGpu, "linux")).toBe(true);
+    expect(matchesFleetRequirement(linuxGpu, "macos")).toBe(false);
+    expect(matchesFleetRequirement(linuxGpu, "amd64")).toBe(true);
+    expect(matchesFleetRequirement(linuxGpu, "x64")).toBe(true);
+    expect(matchesFleetRequirement(linuxGpu, "arm64")).toBe(false);
+    expect(matchesFleetRequirement(linuxGpu, "gpu")).toBe(true);
+    expect(matchesFleetRequirement(linuxGpu, "gpu:nvidia")).toBe(true);
+    expect(matchesFleetRequirement(linuxGpu, "gpu:apple")).toBe(false);
+    expect(matchesFleetRequirement(linuxGpu, "docker")).toBe(true);
+    expect(matchesFleetRequirement(linuxGpu, "tag:gpu-box")).toBe(true);
+    expect(matchesFleetRequirement(linuxGpu, "gpu-box")).toBe(true);
+    expect(matchesFleetRequirement(linuxGpu, "tag:docker")).toBe(false);
+
+    expect(matchesFleetRequirement(macArm, "macos")).toBe(true);
+    expect(matchesFleetRequirement(macArm, "darwin")).toBe(true);
+    expect(matchesFleetRequirement(macArm, "mac")).toBe(true);
+    expect(matchesFleetRequirement(macArm, "aarch64")).toBe(true);
+    expect(matchesFleetRequirement(macArm, "gpu:apple")).toBe(true);
+    expect(matchesFleetRequirement(macArm, "xcode")).toBe(true);
+    expect(matchesFleetRequirement(macArm, "ios")).toBe(true);
+  });
+
+  it("unmetFleetRequirements returns only unsatisfied tokens", () => {
+    expect(unmetFleetRequirements(linuxGpu, ["linux", "gpu:nvidia", "xcode", "tag:missing"])).toEqual([
+      "xcode",
+      "tag:missing",
+    ]);
+    expect(unmetFleetRequirements(null, ["linux", "docker"])).toEqual(["linux", "docker"]);
+  });
+
+  it("threads requires through parseSessionToolArguments and sessionToolDispatchRequest, falling back to auto when local does not match", () => {
+    const parsed = parseSessionToolArguments("omp-ui_session_dispatch", {
+      prompt: "run cuda bench",
+      project: "github.com/acme/app",
+      requires: [" GPU:NVIDIA ", "cuda"],
+    });
+    if (!parsed.ok || parsed.tool !== "dispatch") throw new Error("expected dispatch args");
+    expect(parsed.args.requires).toEqual(["gpu:nvidia", "cuda"]);
+
+    const proj: FleetHostProject = {
+      path: "/work/app",
+      name: "app",
+      repositoryKey: "github.com/acme/app",
+      headCommit: null,
+      providerReady: true,
+      advisor: false,
+      advisorModel: null,
+    };
+    const localMac: FleetMachine = {
+      key: LOCAL_MACHINE_KEY,
+      nickname: null,
+      status: "ready",
+      error: null,
+      preference: "normal",
+      receivedAt: NOW,
+      grantRung: null,
+      grantCeiling: null,
+      memberExecEnabled: null,
+      report: report({ projects: [proj], capabilities: macArm }),
+      address: null,
+      sshReachable: null,
+      maintenance: null,
+    };
+    const remoteGpu: FleetMachine = {
+      ...localMac,
+      key: "r1",
+      nickname: "rig",
+      grantRung: "dispatch",
+      report: report({ projects: [{ ...proj, path: "/srv/app" }], capabilities: linuxGpu }),
+      address: "10.0.0.5",
+    };
+
+    // Local Mac does not match gpu:nvidia + cuda -> routes to auto instead of local explicit
+    const autoRes = sessionToolDispatchRequest(parsed.args, [localMac, remoteGpu]);
+    if (!autoRes.ok) throw new Error(autoRes.reason);
+    expect(autoRes.request.requires).toEqual(["gpu:nvidia", "cuda"]);
+    expect(autoRes.request.targets.kind).toBe("auto");
+
+    // When local DOES satisfy requires, single-copy default still picks local
+    const macParsed = parseSessionToolArguments("omp-ui_session_dispatch", {
+      prompt: "build ios",
+      project: "github.com/acme/app",
+      requires: ["macos", "xcode"],
+    });
+    if (!macParsed.ok || macParsed.tool !== "dispatch") throw new Error("expected dispatch args");
+    const localRes = sessionToolDispatchRequest(macParsed.args, [localMac, remoteGpu]);
+    if (!localRes.ok) throw new Error(localRes.reason);
+    expect(localRes.request.requires).toEqual(["macos", "xcode"]);
+    expect(localRes.request.targets).toEqual({
+      kind: "explicit",
+      picks: [{ machineKey: LOCAL_MACHINE_KEY, projectCwd: "/work/app" }],
+    });
   });
 });

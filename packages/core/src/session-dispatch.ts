@@ -4,12 +4,16 @@
  * argument parsing, dispatch request translation, and project list formatting.
  */
 import {
+  CONTROL_CHARS,
   FLEET_BATCH_MAX,
+  FLEET_REQUIRES_MAX,
   FLEET_SEND_MAX,
   FLEET_STATUS_WAIT_MAX_MS,
   LOCAL_MACHINE_KEY,
   fleetMachineName,
   isOutsideSenderKind,
+  matchesFleetRequirement,
+  parseFleetRequires,
   validateFleetModel,
   validateFleetPrompt,
   validateFleetThinkingLevel,
@@ -122,6 +126,8 @@ export interface SessionToolDispatchArgs {
   model: string | null;
   /** #956; null = the owner decides. */
   thinkingLevel: string | null;
+  /** Optional capability tokens target machines must satisfy; null when omitted. */
+  requires?: string[] | null;
 }
 
 export type SessionToolArguments =
@@ -215,7 +221,7 @@ export function parseSessionToolArguments(name: string, raw: unknown): SessionTo
   }
 
   if (name !== "omp-ui_session_dispatch") return refuse(`unknown host tool "${name}"`);
-  const extra = unknownKey(["prompt", "title", "project", "machines", "count", "workspace", "planMode", "model", "thinkingLevel"]);
+  const extra = unknownKey(["prompt", "title", "project", "machines", "count", "workspace", "planMode", "model", "thinkingLevel", "requires"]);
   if (extra !== undefined) return refuse(`unknown argument "${extra}"`);
   let prompt: string;
   let title: string | null = null;
@@ -253,6 +259,21 @@ export function parseSessionToolArguments(name: string, raw: unknown): SessionTo
     return refuse("workspace must be worktree or checkout");
   }
   if (a.planMode !== undefined && typeof a.planMode !== "boolean") return refuse("planMode must be true or false");
+  let requires: string[] | null = null;
+  if (a.requires !== undefined) {
+    if (!Array.isArray(a.requires) || a.requires.length > FLEET_REQUIRES_MAX) {
+      return refuse(`requires must list up to ${FLEET_REQUIRES_MAX} capability tokens`);
+    }
+    for (const rawReq of a.requires) {
+      if (typeof rawReq !== "string") return refuse("requires entries must be non-empty strings");
+      const trimmed = rawReq.trim();
+      if (trimmed === "" || trimmed.length > 64 || CONTROL_CHARS.test(trimmed)) {
+        return refuse("requires entries must be valid capability tokens");
+      }
+    }
+    const parsedReqs = parseFleetRequires(a.requires);
+    requires = parsedReqs.length > 0 ? parsedReqs : null;
+  }
   return {
     ok: true,
     tool: "dispatch",
@@ -266,6 +287,7 @@ export function parseSessionToolArguments(name: string, raw: unknown): SessionTo
       planMode: a.planMode === true,
       model,
       thinkingLevel,
+      requires,
     },
   };
 }
@@ -345,17 +367,28 @@ export function sessionToolDispatchRequest(
     referenceProject = project;
     localProject = local?.report?.projects.find((p) => p.repositoryKey === repositoryKey && p.providerReady);
   }
+  const normalizedRequires = args.requires && args.requires.length > 0 ? parseFleetRequires(args.requires) : [];
   const common = {
     prompt: args.prompt,
     title: args.title,
     planMode: args.planMode,
     ...(args.model === null ? {} : { model: args.model }),
     ...(args.thinkingLevel === null ? {} : { thinkingLevel: args.thinkingLevel }),
+    ...(normalizedRequires.length === 0 ? {} : { requires: normalizedRequires }),
   } as const;
   const nonGitMultiCopyRefusal = `"${args.project}" is not a git repository, so it cannot run multiple copies in parallel worktrees`;
   if (args.machines === null) {
     const count = args.count ?? 1;
-    if (count === 1 && local !== undefined && local.preference !== "manual" && localProject?.providerReady === true) {
+    const localMatchesRequires =
+      normalizedRequires.length === 0 ||
+      normalizedRequires.every((token) => matchesFleetRequirement(local?.report?.capabilities, token));
+    if (
+      count === 1 &&
+      local !== undefined &&
+      local.preference !== "manual" &&
+      localProject?.providerReady === true &&
+      localMatchesRequires
+    ) {
       const workspace: "worktree" | "checkout" =
         args.workspace ?? (localProject.isGitRepo === false ? "checkout" : "worktree");
       return {

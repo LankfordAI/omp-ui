@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
   CONTROL_CHARS,
+  FLEET_MACHINE_TAG_PATTERN,
   FLEET_PAIR_DEFAULT_TTL_MS,
   FLEET_PAIR_MAX_TTL_MS,
   FLEET_PAIR_MIN_TTL_MS,
@@ -17,6 +18,7 @@ import {
   fleetRungAtLeast,
   isUnsafeFleetId,
   parseFleetGrants,
+  parseFleetMachineTags,
   parseFleetProjectRoots,
   parseRoutineSpendDefaults,
   redactFleetGrants,
@@ -48,6 +50,7 @@ import {
   revokeLocalPeer,
   setLocalAccessCeiling,
   setLocalAccessGrant,
+  setLocalAccessTags,
   setLocalRoutineSpend,
   updateLocalAccessRoots,
   type LocalControlSpendPatch,
@@ -107,6 +110,7 @@ Commands:
                                              List, add, or remove Fleet project roots.
   access grants list|set <dispatcherId> <rung|reset>
                                              List or update per-dispatcher Fleet grants.
+  access tags list|set <t1,t2,...|clear>     List or set this host's Fleet machine tags.
   access peers list|revoke <peerId>          List paired Fleet peers or revoke one peer credential.
   routines [status]                          Print host-local Routines gate status, spend defaults, and run counts.
   routines enable [--warn <usd>] [--max <usd>]   Enable Routines on this host (optionally setting spend defaults).
@@ -118,6 +122,7 @@ Environment:
   OMP_UI_LITE_HOME           Data dir override (default: <appData>/omp-ui-lite[-dev]).
   OMP_UI_LITE_CEILING        Boot override for Fleet access ceiling (observe|dispatch|manage|full|terminal).
   OMP_UI_LITE_PROJECT_ROOTS  Boot override for Fleet project roots (path-delimiter separated).
+  OMP_UI_LITE_TAGS           Boot override for Fleet machine tags (comma-separated).
   OMP_UI_LITE_BIND           Boot override for remote bind (lan|localhost).
   OMP_UI_LITE_PORT           Boot override for remote port (1024-65535).
   OMP_UI_LITE_TLS            Boot override for remote TLS mode (off|self-signed|custom).
@@ -658,6 +663,7 @@ function readOfflineAccessStatus(dataDir: string): LiteAccessStatus {
     grants: {},
     remoteBind: "localhost",
     remotePort: 4677,
+    tags: [],
   };
   const registryFile = path.join(dataDir, "registry.json");
   let raw: string;
@@ -697,6 +703,7 @@ function readOfflineAccessStatus(dataDir: string): LiteAccessStatus {
       grants: redactFleetGrants(parseFleetGrants(rec.fleetGrants)),
       remoteBind,
       remotePort,
+      tags: parseFleetMachineTags(rec.fleetMachineTags),
     };
   } catch {
     return defaults;
@@ -720,6 +727,8 @@ function printAccessStatus(io: LiteCliIo, status: LiteAccessStatus, offline: boo
       ? "project roots: (none)"
       : `project roots: ${status.projectRoots.join(", ")}`,
   );
+  const tags = status.tags ?? [];
+  io.stdout(tags.length === 0 ? "tags: (none)" : `tags: ${tags.join(", ")}`);
   const grantLines = formatGrantEntries(status.grants);
   if (grantLines.length === 0) {
     io.stdout("grants: (none)");
@@ -1019,6 +1028,104 @@ async function runAccess(args: readonly string[], deps: LiteCliDeps): Promise<Li
     deps.io.stdout(HELP);
     return LITE_EXIT.USAGE;
   }
+  if (sub === "tags") {
+    const action = rest[0] ?? "list";
+    const actionRest = rest.slice(1);
+
+    if (action === "list") {
+      if (actionRest.length > 0) {
+        deps.io.stderr(`omp-ui-lite access tags list: unexpected argument "${actionRest[0]}"`);
+        return LITE_EXIT.USAGE;
+      }
+      const res = await fetchAccessStatusOrOffline(dataDir, "omp-ui-lite access tags list", deps);
+      if (!res.ok) return res.code;
+      const tags = res.status.tags ?? [];
+      if (tags.length === 0) {
+        deps.io.stdout(res.offline ? "(none) — daemon offline" : "(none)");
+      } else {
+        for (const tag of tags) {
+          deps.io.stdout(tag);
+        }
+      }
+      return LITE_EXIT.OK;
+    }
+
+    if (action === "set") {
+      if (actionRest.length !== 1) {
+        deps.io.stderr("omp-ui-lite access tags set: expected <t1,t2,...> or clear|--clear");
+        return LITE_EXIT.USAGE;
+      }
+      const rawArg = actionRest[0]!.trim();
+      let parsedTags: string[];
+      if (rawArg === "" || rawArg === "clear" || rawArg === "--clear") {
+        parsedTags = [];
+      } else {
+        const rawEntries = rawArg
+          .split(",")
+          .map((entry) => entry.trim())
+          .filter((entry) => entry !== "");
+        if (rawEntries.length === 0) {
+          parsedTags = [];
+        } else {
+          for (const entry of rawEntries) {
+            const normalized = entry.toLowerCase();
+            if (!FLEET_MACHINE_TAG_PATTERN.test(normalized)) {
+              deps.io.stderr(
+                `omp-ui-lite access tags set: invalid machine tag "${entry}" (must match ${FLEET_MACHINE_TAG_PATTERN.source})`,
+              );
+              return LITE_EXIT.USAGE;
+            }
+          }
+          parsedTags = parseFleetMachineTags(rawEntries);
+        }
+      }
+      try {
+        const status = await setLocalAccessTags(dataDir, parsedTags);
+        const nextTags = status.tags ?? [];
+        deps.io.stdout(nextTags.length === 0 ? "tags: (none)" : `tags: ${nextTags.join(", ")}`);
+        return LITE_EXIT.OK;
+      } catch (err) {
+        if (err instanceof LocalControlHttpError) {
+          deps.io.stderr(`omp-ui-lite access tags set: ${err.message}`);
+          return LITE_EXIT.OPERATIONAL;
+        }
+        if (!(err instanceof LocalControlUnavailableError)) {
+          deps.io.stderr(`omp-ui-lite access tags set: ${err instanceof Error ? err.message : String(err)}`);
+          return LITE_EXIT.OPERATIONAL;
+        }
+      }
+      let lock;
+      try {
+        lock = await acquireDataDirLockAsync(dataDir);
+      } catch (err) {
+        deps.io.stderr(
+          `omp-ui-lite access tags set: ${err instanceof DataDirLockedError ? err.message : err instanceof Error ? err.message : String(err)}`,
+        );
+        return LITE_EXIT.OPERATIONAL;
+      }
+      try {
+        const registryFile = path.join(dataDir, "registry.json");
+        const fresh = !fs.existsSync(registryFile);
+        const registry = Registry.load(registryFile);
+        seedMemberDefaults(registry, fresh);
+        registry.setSetting("fleetMachineTags", parsedTags);
+        registry.flush();
+        deps.io.stdout(
+          parsedTags.length === 0
+            ? "tags: (none) — daemon offline"
+            : `tags: ${parsedTags.join(", ")} — daemon offline`,
+        );
+        return LITE_EXIT.OK;
+      } finally {
+        await (lock.releaseAsync ? lock.releaseAsync() : Promise.resolve(lock.release()));
+      }
+    }
+
+    deps.io.stderr(`omp-ui-lite access tags: unknown subcommand "${action}"`);
+    deps.io.stdout(HELP);
+    return LITE_EXIT.USAGE;
+  }
+
 
   if (sub === "peers") {
     const action = rest[0] ?? "list";

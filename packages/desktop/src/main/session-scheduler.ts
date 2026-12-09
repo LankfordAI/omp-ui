@@ -21,6 +21,7 @@ import {
   mintBranchName,
   parseFleetDispatchRequest,
   parseFleetModelChoice,
+  unmetFleetRequirements,
   validateFleetTitle,
   worktreeBranchPrefix,
   type FleetDispatchOutcome,
@@ -265,6 +266,7 @@ export class SessionScheduler {
   #resolveTargets(req: FleetDispatchRequest, machines: FleetMachine[]): ResolvedTarget[] {
     const byKey = new Map(machines.map((m) => [m.key, m]));
     const wantsChoice = req.model !== undefined || req.thinkingLevel !== undefined;
+    const requires = req.requires ?? [];
     const SKEW = (name: string) => `${name} runs an omp-ui without dispatch model selection; update omp-ui there`;
     if (req.targets.kind === "explicit") {
       return req.targets.picks.map((pick): ResolvedTarget => {
@@ -279,6 +281,12 @@ export class SessionScheduler {
         if (project === undefined) return { ...target, failure: `${name} has no project ${pick.projectCwd}` };
         if (!project.providerReady) return { ...target, failure: `no model provider on ${name}` };
         if (wantsChoice && machine.report.modelFavorites === null) return { ...target, failure: SKEW(name) };
+        if (requires.length > 0) {
+          const missing = unmetFleetRequirements(machine.report.capabilities, requires);
+          if (missing.length > 0) {
+            return { ...target, failure: `${name} is missing required capabilities: ${missing.join(", ")}` };
+          }
+        }
         return { ...target, project };
       });
     }
@@ -300,20 +308,40 @@ export class SessionScheduler {
         if (project !== undefined) holders.push({ machine, project });
       }
     }
-    const candidates: PlacementCandidate[] = holders
-      .filter((h) => h.project.providerReady && (!wantsChoice || h.machine.report!.modelFavorites !== null))
-      .map((h) => ({
-        machineKey: h.machine.key,
-        projectCwd: h.project.path,
-        weight: PLACEMENT_WEIGHT[h.machine.preference],
-        report: h.machine.report,
-        receivedAt: h.machine.receivedAt,
-      }));
+    const baseHolders = holders.filter(
+      (h) => h.project.providerReady && (!wantsChoice || h.machine.report!.modelFavorites !== null),
+    );
+    const excludedForRequires: Array<{ name: string; missing: string[] }> = [];
+    const eligibleHolders = baseHolders.filter((h) => {
+      if (requires.length === 0) return true;
+      const missing = unmetFleetRequirements(h.machine.report?.capabilities, requires);
+      if (missing.length > 0) {
+        excludedForRequires.push({ name: fleetMachineName(h.machine), missing });
+        return false;
+      }
+      return true;
+    });
+    const candidates: PlacementCandidate[] = eligibleHolders.map((h) => ({
+      machineKey: h.machine.key,
+      projectCwd: h.project.path,
+      weight: PLACEMENT_WEIGHT[h.machine.preference],
+      report: h.machine.report,
+      receivedAt: h.machine.receivedAt,
+    }));
     const now = this.#now();
     const picked = choosePlacement(candidates, now, count);
     if (picked.length === 0) {
+      const available = eligibleMachineCount(candidates, now);
+      if (requires.length > 0 && excludedForRequires.length > 0) {
+        const details = excludedForRequires.map((e) => `${e.name} (missing: ${e.missing.join(", ")})`).join(", ");
+        const reqList = requires.join(", ");
+        if (available === 0) {
+          throw new Error(`No fleet machines satisfy requires [${reqList}]: ${details}`);
+        }
+        throw new Error(`Only ${available} fleet machines satisfy requires [${reqList}]: ${details}`);
+      }
       throw new Error(
-        `Only ${eligibleMachineCount(candidates, now)} fleet machines can take this work now (needs: same repository, a ready model provider${wantsChoice ? ", an omp-ui that supports model selection" : ""}, CPU under 95%, more than 5% memory free). Choose machines manually.`,
+        `Only ${available} fleet machines can take this work now (needs: same repository, a ready model provider${wantsChoice ? ", an omp-ui that supports model selection" : ""}${requires.length > 0 ? `, requires [${requires.join(", ")}]` : ""}, CPU under 95%, more than 5% memory free). Choose machines manually.`,
       );
     }
     return picked.map((c) => {
