@@ -1,4 +1,4 @@
-// Discover shelves & global search results for Customizations Store (#1641).
+// Editorial Discover shelves & global search results for Customizations Store (#1645).
 import { useMemo } from "react";
 import {
   groupPluginsByCategory,
@@ -10,31 +10,42 @@ import {
 } from "@omp-ui/core/customizations-types";
 import { fuzzyBest } from "../../lib/fuzzy";
 import type { CustomizationsSection } from "../../store";
-import { Button, Chip, Empty, Panel } from "../ui";
-import { SpotlightHero, type SpotlightSelection } from "./SpotlightHero";
+import { Button, Empty, Panel } from "../ui";
+import {
+  formatCompactCount,
+  McpServerCard,
+  PluginCard,
+  PublisherMonogram,
+  SkillLeaderboardRow,
+  type InstalledCustomizationsIndex,
+} from "./shared";
+import {
+  selectSpotlightItems,
+  SpotlightHero,
+  type SpotlightSelection,
+} from "./SpotlightHero";
 
 export type SelectedCustomization =
   | SpotlightSelection
   | { kind: "skillshare"; item: SkillshareSearchItem };
 
-function formatCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
-  return String(n);
-}
-
 function ShelfHeader({
   title,
+  subtitle,
   count,
   onSeeAll,
 }: {
   title: string;
+  subtitle?: string;
   count: number;
   onSeeAll?: () => void;
 }) {
   return (
-    <div className="mb-2 flex items-center justify-between gap-2">
-      <h3 className="text-sm font-semibold text-ink">{title}</h3>
+    <div className="mb-2.5 flex items-baseline justify-between gap-2">
+      <div className="flex min-w-0 items-baseline gap-2">
+        <h3 className="font-display text-sm font-semibold tracking-tight text-ink">{title}</h3>
+        {subtitle && <span className="truncate text-xs text-ink-faint">{subtitle}</span>}
+      </div>
       {onSeeAll && (
         <Button variant="ghost" size="xs" onClick={onSeeAll}>
           {`See all (${count})`}
@@ -68,10 +79,12 @@ function FeedErrorCard({
 
 export function DiscoverShelves({
   sources,
+  installed,
   officialMarketplaceConnected,
   connectingOfficial,
   connectOfficialError,
   onConnectOfficial,
+  onOpenSources,
   searchQuery,
   mcpServers,
   mcpLoading,
@@ -93,10 +106,12 @@ export function DiscoverShelves({
   onOpenSection,
 }: {
   sources: CustomizationsSourcePrefs;
+  installed: InstalledCustomizationsIndex;
   officialMarketplaceConnected: boolean;
   connectingOfficial: boolean;
   connectOfficialError: string | null;
   onConnectOfficial: () => void;
+  onOpenSources: () => void;
   searchQuery: string;
   mcpServers: readonly GitHubMcpServerItem[];
   mcpLoading: boolean;
@@ -119,6 +134,24 @@ export function DiscoverShelves({
 }) {
   const categoryGroups = useMemo(() => groupPluginsByCategory(plugins), [plugins]);
   const trimmedQuery = searchQuery.trim();
+
+  const spotlight = useMemo(
+    () =>
+      selectSpotlightItems({
+        mcpServers: sources.githubMcp ? mcpServers : [],
+        plugins,
+        skills: sources.skillsSh ? skills : [],
+      }),
+    [sources.githubMcp, sources.skillsSh, mcpServers, plugins, skills],
+  );
+
+  // Exclude hero MCP servers from the first shelf when the catalog has > 6 items,
+  // preventing Spotlight/shelf duplication while preserving small catalogs.
+  const shelfMcpServers = useMemo(() => {
+    if (mcpServers.length <= 6) return mcpServers.slice(0, 6);
+    const filtered = mcpServers.filter((srv) => !spotlight.excludedMcpIds.has(srv.id));
+    return (filtered.length > 0 ? filtered : mcpServers).slice(0, 6);
+  }, [mcpServers, spotlight.excludedMcpIds]);
 
   const matchingPlugins = useMemo(() => {
     if (!trimmedQuery) return [];
@@ -143,9 +176,9 @@ export function DiscoverShelves({
       searchSkillshare.length;
 
     return (
-      <div className="flex flex-col gap-5">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-ink">
+          <h2 className="font-display text-sm font-semibold tracking-tight text-ink">
             {searchLoading
               ? `Searching for "${trimmedQuery}"…`
               : `${totalResults} result${totalResults === 1 ? "" : "s"} for "${trimmedQuery}"`}
@@ -156,30 +189,25 @@ export function DiscoverShelves({
           <Empty
             title="No matching customizations"
             hint="Try a shorter keyword or enable additional feeds in Sources."
+            action={
+              <Button size="xs" onClick={onOpenSources}>
+                Open sources
+              </Button>
+            }
           />
         )}
 
         {sources.githubMcp && searchMcpServers.length > 0 && (
           <section>
             <ShelfHeader title="GitHub MCP servers" count={searchMcpServers.length} />
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {searchMcpServers.map((item) => (
-                <button
+                <McpServerCard
                   key={item.id}
-                  type="button"
+                  item={item}
+                  installed={installed.mcpKeys.has(item.serverKey)}
                   onClick={() => onSelect({ kind: "mcp", item })}
-                  className="flex flex-col justify-between gap-1.5 rounded-lg border border-line bg-panel p-3 text-left transition-colors hover:border-line-strong hover:bg-hover"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="truncate text-sm font-medium text-ink">{item.title}</span>
-                    {item.stars > 0 && (
-                      <Chip tone="neutral" className="shrink-0 font-mono">
-                        ★ {formatCount(item.stars)}
-                      </Chip>
-                    )}
-                  </div>
-                  <p className="line-clamp-2 text-xs text-ink-dim">{item.description}</p>
-                </button>
+                />
               ))}
             </div>
           </section>
@@ -188,24 +216,15 @@ export function DiscoverShelves({
         {matchingPlugins.length > 0 && (
           <section>
             <ShelfHeader title="Plugins" count={matchingPlugins.length} />
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {matchingPlugins.map((item) => (
-                <button
+                <PluginCard
                   key={item.id}
-                  type="button"
+                  item={item}
+                  installed={installed.pluginIds.has(item.id)}
+                  showCategory
                   onClick={() => onSelect({ kind: "plugin", item })}
-                  className="flex flex-col justify-between gap-1.5 rounded-lg border border-line bg-panel p-3 text-left transition-colors hover:border-line-strong hover:bg-hover"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="truncate text-sm font-medium text-ink">{item.displayName}</span>
-                    {item.category && (
-                      <Chip tone="iris" className="shrink-0">
-                        {item.category}
-                      </Chip>
-                    )}
-                  </div>
-                  <p className="line-clamp-2 text-xs text-ink-dim">{item.description}</p>
-                </button>
+                />
               ))}
             </div>
           </section>
@@ -214,22 +233,15 @@ export function DiscoverShelves({
         {sources.skillsSh && searchSkills.length > 0 && (
           <section>
             <ShelfHeader title="Agent skills" count={searchSkills.length} />
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {searchSkills.map((item) => (
-                <button
+            <div className="divide-y divide-line-soft overflow-hidden rounded-xl border border-line bg-raised">
+              {searchSkills.map((item, idx) => (
+                <SkillLeaderboardRow
                   key={item.id}
-                  type="button"
+                  item={item}
+                  rank={idx + 1}
+                  installed={installed.skillIds.has(item.skillId)}
                   onClick={() => onSelect({ kind: "skill", item })}
-                  className="flex flex-col justify-between gap-1.5 rounded-lg border border-line bg-panel p-3 text-left transition-colors hover:border-line-strong hover:bg-hover"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="truncate text-sm font-medium text-ink">{item.name}</span>
-                    <Chip tone="signal" className="shrink-0 font-mono">
-                      {formatCount(item.installs)}
-                    </Chip>
-                  </div>
-                  <p className="truncate font-mono text-xs text-ink-dim">{item.source}</p>
-                </button>
+                />
               ))}
             </div>
           </section>
@@ -238,16 +250,30 @@ export function DiscoverShelves({
         {sources.skillshare && searchSkillshare.length > 0 && (
           <section>
             <ShelfHeader title="Skillshare registry" count={searchSkillshare.length} />
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="divide-y divide-line-soft overflow-hidden rounded-xl border border-line bg-raised">
               {searchSkillshare.map((item) => (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => onSelect({ kind: "skillshare", item })}
-                  className="flex flex-col justify-between gap-1.5 rounded-lg border border-line bg-panel p-3 text-left transition-colors hover:border-line-strong hover:bg-hover"
+                  className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-overlay"
                 >
-                  <span className="truncate text-sm font-medium text-ink">{item.name}</span>
-                  <p className="line-clamp-2 text-xs text-ink-dim">{item.description}</p>
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <PublisherMonogram
+                      label={item.name}
+                      seed={item.author ?? item.id}
+                      size="sm"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-ink">{item.name}</p>
+                      <p className="truncate text-xs text-ink-dim">{item.description}</p>
+                    </div>
+                  </div>
+                  {item.downloads !== null && (
+                    <span className="shrink-0 font-mono text-xs tabular-nums text-ink-mid">
+                      {formatCompactCount(item.downloads)}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -257,68 +283,64 @@ export function DiscoverShelves({
     );
   }
 
+  const anyFeedEnabled = sources.githubMcp || sources.skillsSh || plugins.length > 0 || pluginsLoading;
+  const heroLoading =
+    (sources.githubMcp && mcpLoading && mcpServers.length === 0) ||
+    (sources.skillsSh && skillsLoading && skills.length === 0) ||
+    (pluginsLoading && plugins.length === 0);
+
   return (
-    <div className="flex flex-col gap-5">
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
       {!officialMarketplaceConnected && (
-        <Panel className="flex flex-wrap items-center justify-between gap-3 border-copper/40 bg-copper-wash/20 p-3">
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-ink">
-              Connect Anthropic official plugin marketplace
-            </p>
-            <p className="text-xs text-ink-dim">
-              Add the official marketplace to browse first-party and bundled plugins alongside GitHub MCPs and skills.
-            </p>
-            {connectOfficialError && (
-              <p role="alert" className="mt-1 text-xs text-rose">
-                {connectOfficialError}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-copper-dim/50 bg-copper-wash/35 px-3.5 py-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <PublisherMonogram label="Anthropic" seed="anthropic-official" size="sm" />
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-ink">
+                Anthropic official plugin marketplace
+                <span className="ml-1.5 font-normal text-ink-dim">
+                  — Browse curated first-party and partner plugins alongside MCP servers and skills.
+                </span>
               </p>
-            )}
+              {connectOfficialError && (
+                <p role="alert" className="mt-1 text-xs text-rose">
+                  {connectOfficialError}
+                </p>
+              )}
+            </div>
           </div>
           <Button
             variant="solid"
             tone="copper"
-            size="sm"
+            size="xs"
             disabled={connectingOfficial}
             onClick={onConnectOfficial}
           >
             {connectingOfficial ? "Connecting…" : "Connect Anthropic official"}
           </Button>
-        </Panel>
+        </div>
       )}
 
-      <SpotlightHero
-        mcpServers={mcpServers}
-        plugins={plugins}
-        skills={skills}
-        mcpLoading={mcpLoading}
-        pluginsLoading={pluginsLoading}
-        skillsLoading={skillsLoading}
-        onSelect={onSelect}
-      />
-
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="mr-1 text-xs font-medium text-ink-faint">Browse all</span>
-        {sources.githubMcp && (
-          <Button size="xs" variant="outline" onClick={() => onOpenSection("github-mcp")}>
-            MCP servers
-          </Button>
-        )}
-        {sources.skillsSh && (
-          <Button size="xs" variant="outline" onClick={() => onOpenSection("skills")}>
-            Agent skills
-          </Button>
-        )}
-        {categoryGroups.map((group) => (
-          <Button
-            key={group.category}
-            size="xs"
-            variant="outline"
-            onClick={() => onOpenSection(`cat:${group.category}`)}
-          >
-            {`${group.category} (${group.entries.length})`}
-          </Button>
-        ))}
-      </div>
+      {!anyFeedEnabled ? (
+        <Panel className="p-2">
+          <Empty
+            title="All catalog feeds are disabled"
+            hint="Enable GitHub MCP, Skills directory, or connect a plugin marketplace in Sources."
+            action={
+              <Button size="xs" onClick={onOpenSources}>
+                Open sources
+              </Button>
+            }
+          />
+        </Panel>
+      ) : (
+        <SpotlightHero
+          layout={spotlight}
+          loading={heroLoading}
+          installed={installed}
+          onSelect={onSelect}
+        />
+      )}
 
       {sources.githubMcp && (
         <section>
@@ -334,39 +356,25 @@ export function DiscoverShelves({
               onRetry={onRetryMcp}
             />
           ) : mcpLoading && mcpServers.length === 0 ? (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="h-24 animate-pulse rounded-lg border border-line bg-panel" />
+                <div
+                  key={i}
+                  className="h-32 animate-pulse rounded-xl border border-line bg-raised"
+                />
               ))}
             </div>
+          ) : shelfMcpServers.length === 0 ? (
+            <Panel className="p-4 text-xs text-ink-dim">No GitHub MCP servers loaded yet.</Panel>
           ) : (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {mcpServers.slice(0, 6).map((item) => (
-                <button
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {shelfMcpServers.map((item) => (
+                <McpServerCard
                   key={item.id}
-                  type="button"
+                  item={item}
+                  installed={installed.mcpKeys.has(item.serverKey)}
                   onClick={() => onSelect({ kind: "mcp", item })}
-                  className="flex flex-col justify-between gap-1.5 rounded-lg border border-line bg-panel p-3 text-left transition-colors hover:border-line-strong hover:bg-hover"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="truncate text-sm font-medium text-ink">{item.title}</span>
-                    {item.stars > 0 && (
-                      <Chip tone="neutral" className="shrink-0 font-mono">
-                        ★ {formatCount(item.stars)}
-                      </Chip>
-                    )}
-                  </div>
-                  <p className="line-clamp-2 text-xs text-ink-dim">
-                    {item.description || "MCP server"}
-                  </p>
-                  <div className="flex flex-wrap gap-1">
-                    {item.transports.slice(0, 2).map((t) => (
-                      <Chip key={t.id} tone="neutral">
-                        {t.badge}
-                      </Chip>
-                    ))}
-                  </div>
-                </button>
+                />
               ))}
             </div>
           )}
@@ -376,7 +384,8 @@ export function DiscoverShelves({
       {sources.skillsSh && (
         <section>
           <ShelfHeader
-            title="Agent skills"
+            title="Agent skills leaderboard"
+            subtitle="8-week install trend on skills.sh"
             count={skills.length}
             onSeeAll={() => onOpenSection("skills")}
           />
@@ -387,31 +396,23 @@ export function DiscoverShelves({
               onRetry={onRetrySkills}
             />
           ) : skillsLoading && skills.length === 0 ? (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="divide-y divide-line-soft overflow-hidden rounded-xl border border-line bg-raised">
               {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="h-20 animate-pulse rounded-lg border border-line bg-panel" />
+                <div key={i} className="h-13 animate-pulse px-3.5 py-2.5" />
               ))}
             </div>
+          ) : skills.length === 0 ? (
+            <Panel className="p-4 text-xs text-ink-dim">No skills loaded yet.</Panel>
           ) : (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {skills.slice(0, 6).map((item) => (
-                <button
+            <div className="divide-y divide-line-soft overflow-hidden rounded-xl border border-line bg-raised">
+              {skills.slice(0, 6).map((item, idx) => (
+                <SkillLeaderboardRow
                   key={item.id}
-                  type="button"
+                  item={item}
+                  rank={idx + 1}
+                  installed={installed.skillIds.has(item.skillId)}
                   onClick={() => onSelect({ kind: "skill", item })}
-                  className="flex flex-col justify-between gap-1.5 rounded-lg border border-line bg-panel p-3 text-left transition-colors hover:border-line-strong hover:bg-hover"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="truncate text-sm font-medium text-ink">{item.name}</span>
-                    <Chip tone="signal" className="shrink-0 font-mono">
-                      {formatCount(item.installs)}
-                    </Chip>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-mono text-xs text-ink-dim">{item.source}</span>
-                    {item.isOfficial && <Chip tone="iris">Official</Chip>}
-                  </div>
-                </button>
+                />
               ))}
             </div>
           )}
@@ -425,37 +426,43 @@ export function DiscoverShelves({
           onRetry={onRetryPlugins}
         />
       ) : (
-        categoryGroups.map((group) => (
-          <section key={group.category}>
-            <ShelfHeader
-              title={group.category}
-              count={group.entries.length}
-              onSeeAll={() => onOpenSection(`cat:${group.category}`)}
-            />
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {group.entries.slice(0, 6).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelect({ kind: "plugin", item })}
-                  className="flex flex-col justify-between gap-1.5 rounded-lg border border-line bg-panel p-3 text-left transition-colors hover:border-line-strong hover:bg-hover"
+        categoryGroups.length > 0 && (
+          <div className="flex flex-col gap-6">
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-line-soft pt-4">
+              <span className="mr-1 text-xs font-medium text-ink-faint">Plugin categories</span>
+              {categoryGroups.map((group) => (
+                <Button
+                  key={group.category}
+                  size="xs"
+                  variant="outline"
+                  onClick={() => onOpenSection(`cat:${group.category}`)}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="truncate text-sm font-medium text-ink">{item.displayName}</span>
-                    {item.bundledKind !== null && (
-                      <Chip tone="signal" className="shrink-0">
-                        Bundled
-                      </Chip>
-                    )}
-                  </div>
-                  <p className="line-clamp-2 text-xs text-ink-dim">
-                    {item.description || item.marketplace}
-                  </p>
-                </button>
+                  {`${group.category} (${group.entries.length})`}
+                </Button>
               ))}
             </div>
-          </section>
-        ))
+
+            {categoryGroups.map((group) => (
+              <section key={group.category}>
+                <ShelfHeader
+                  title={group.category}
+                  count={group.entries.length}
+                  onSeeAll={() => onOpenSection(`cat:${group.category}`)}
+                />
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {group.entries.slice(0, 6).map((item) => (
+                    <PluginCard
+                      key={item.id}
+                      item={item}
+                      installed={installed.pluginIds.has(item.id)}
+                      onClick={() => onSelect({ kind: "plugin", item })}
+                    />
+                  ))}
+                </div>
+              </section>
+            ))}
+          </div>
+        )
       )}
     </div>
   );

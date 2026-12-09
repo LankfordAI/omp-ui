@@ -107,4 +107,56 @@ describe("fetchGitHubMcpPage", () => {
     expect(server.transports[4]!.command).toBe("docker");
     expect(server.transports[4]!.requiresDocker).toBe(true);
   });
+
+  it("extracts nested publisher-provided github metadata from v0.1 responses", async () => {
+    const fetchImpl = vi.fn<CustomizationsHttpFetch>(async () =>
+      jsonResponse({
+        servers: [
+          {
+            server: {
+              name: "io.github.microsoft/markitdown-mcp",
+              description: "Convert files to Markdown",
+              version: "0.1.2",
+              repository: { url: "https://github.com/microsoft/markitdown" },
+              _meta: {
+                "io.modelcontextprotocol.registry/publisher-provided": {
+                  github: {
+                    displayName: "Markitdown",
+                    nameWithOwner: "microsoft/markitdown",
+                    stargazerCount: 200412,
+                    isInOrganization: true,
+                    primaryLanguage: "Python",
+                    license: "MIT",
+                  },
+                },
+              },
+              packages: [
+                {
+                  registryType: "pypi",
+                  identifier: "markitdown-mcp",
+                },
+              ],
+            },
+            _meta: {
+              "io.modelcontextprotocol.registry/official": {
+                status: "active",
+              },
+            },
+          },
+        ],
+        metadata: { nextCursor: null, count: 1 },
+      }),
+    );
+
+    const page = await fetchGitHubMcpPage({}, fetchImpl);
+    expect(page.servers).toHaveLength(1);
+    const server = page.servers[0]!;
+    expect(server.title).toBe("Markitdown");
+    expect(server.stars).toBe(200412);
+    expect(server.isOrg).toBe(true);
+    expect(server.license).toBe("MIT");
+    expect(server.owner).toBe("microsoft");
+    expect(server.language).toBe("Python");
+    expect(server.serverKey).toBe("markitdown-mcp");
+  });
 });

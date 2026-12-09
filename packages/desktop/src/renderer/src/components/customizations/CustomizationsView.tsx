@@ -12,11 +12,12 @@ import {
 } from "@omp-ui/core/customizations-types";
 import { backend, displayMessage } from "../../backend";
 import { findRecord, sessionCwd, useStore } from "../../store";
-import { Button, ChoiceCapsule } from "../ui";
+import { Button, ChoiceCapsule, IconButton, IconClose, IconSearch } from "../ui";
 import { CategoryDrillDown } from "./CategoryDrillDown";
 import { CustomizationDrawer } from "./CustomizationDrawer";
 import { DiscoverShelves, type SelectedCustomization } from "./DiscoverShelves";
 import { InstalledList } from "./InstalledList";
+import { buildInstalledIndex, shortProjectName } from "./shared";
 import { SourcesDrawer } from "./SourcesDrawer";
 
 export function CustomizationsView() {
@@ -27,6 +28,7 @@ export function CustomizationsView() {
   const setScope = useStore((s) => s.setCustomizationsScope);
   const markReload = useStore((s) => s.markCustomizationsReload);
   const dismissReload = useStore((s) => s.dismissCustomizationsReload);
+  const closeCustomizations = useStore((s) => s.closeCustomizations);
   const state = useStore((s) => s.state);
   const tabs = useStore((s) => s.tabs);
   const rpcTabs = useStore((s) => s.rpc);
@@ -380,11 +382,16 @@ export function CustomizationsView() {
   }, [reloadPending, tabs, state, projectCwd, rpcTabs, runSlashCommand, dismissReload]);
 
   const topTab = route.kind === "installed" ? "installed" : "discover";
+  const installedIndex = useMemo(() => buildInstalledIndex(status, scope), [status, scope]);
+  const scopeTooltip = scope.kind === "project" ? scope.projectCwd : "Global (user)";
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface text-ink">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line chrome-void px-5 py-2.5">
         <div className="flex flex-wrap items-center gap-3">
+          <h1 className="font-display text-sm font-semibold tracking-tight text-ink">
+            Customizations
+          </h1>
           <ChoiceCapsule
             label="Customizations view"
             value={topTab}
@@ -393,11 +400,24 @@ export function CustomizationsView() {
             }
             options={[
               { value: "discover", label: "Discover" },
-              { value: "installed", label: "Installed" },
+              {
+                value: "installed",
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>Installed</span>
+                    {status !== null && (
+                      <span className="rounded bg-sunken px-1 font-mono text-[11px] tabular-nums text-ink-mid">
+                        {installedIndex.total}
+                      </span>
+                    )}
+                  </span>
+                ),
+              },
             ]}
           />
           <select
             aria-label="Customization scope"
+            title={scopeTooltip}
             value={scope.kind === "user" ? "__user__" : scope.projectCwd}
             onChange={(e) => {
               const v = e.target.value;
@@ -405,35 +425,41 @@ export function CustomizationsView() {
                 v === "__user__" ? { kind: "user" } : { kind: "project", projectCwd: v },
               );
             }}
-            className="h-7 max-w-60 rounded-md border border-line bg-panel px-2 text-xs text-ink focus:border-line-strong focus:outline-none"
+            className="h-7 max-w-52 rounded-md border border-line bg-raised px-2 text-xs text-ink focus:border-line-strong focus:outline-none"
           >
             <option value="__user__">Global (user)</option>
             {projects.map((p) => (
-              <option key={p} value={p}>
-                {p}
+              <option key={p} value={p} title={p}>
+                {shortProjectName(p)}
               </option>
             ))}
           </select>
         </div>
 
         <div className="flex items-center gap-2">
-          <input
-            type="search"
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Search MCP servers, plugins, skills…"
-            aria-label="Search customizations"
-            className="h-7 w-64 rounded-md border border-line bg-panel px-2.5 text-xs text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none"
-          />
+          <div className="relative">
+            <IconSearch className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint" />
+            <input
+              type="search"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search MCP servers, plugins, skills…"
+              aria-label="Search customizations"
+              className="h-7 w-64 rounded-md border border-line bg-raised pl-7.5 pr-2.5 text-xs text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none"
+            />
+          </div>
           <Button size="xs" onClick={() => setSourcesOpen(true)}>
             Sources
           </Button>
+          <IconButton label="Close customizations" onClick={closeCustomizations}>
+            <IconClose />
+          </IconButton>
         </div>
       </header>
 
       {reloadPending !== null && (
-        <div className="shrink-0 border-b border-line bg-copper-wash/20 px-5 py-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="shrink-0 border-b border-copper-dim/50 bg-copper-wash/60 px-5 py-2.5">
+          <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 text-xs text-ink">
               <span className="font-medium">{reloadPending.summary}.</span>{" "}
               {reloadPending.needsRestart || reloadPending.kind === "skill"
@@ -461,13 +487,14 @@ export function CustomizationsView() {
         </div>
       )}
 
-      <main className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+      <main className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
         {debouncedSearch.length === 0 && route.kind === "installed" ? (
           <InstalledList status={status} scope={scope} onMutated={handleMutated} />
         ) : debouncedSearch.length === 0 && route.kind === "section" ? (
           <CategoryDrillDown
             section={route.section}
             projectCwd={projectCwd}
+            installed={installedIndex}
             mcpServers={mcpServers}
             mcpNextCursor={mcpNextCursor}
             mcpLoadingMore={mcpLoadingMore}
@@ -487,10 +514,12 @@ export function CustomizationsView() {
         ) : (
           <DiscoverShelves
             sources={sources}
+            installed={installedIndex}
             officialMarketplaceConnected={status?.officialMarketplaceConnected ?? true}
             connectingOfficial={connectingOfficial}
             connectOfficialError={connectOfficialError}
             onConnectOfficial={connectOfficial}
+            onOpenSources={() => setSourcesOpen(true)}
             searchQuery={debouncedSearch}
             mcpServers={mcpServers}
             mcpLoading={mcpLoading}
@@ -513,7 +542,6 @@ export function CustomizationsView() {
           />
         )}
       </main>
-
       {selected !== null && (
         <CustomizationDrawer
           selection={selected}

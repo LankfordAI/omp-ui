@@ -12,7 +12,16 @@ import {
 import { backend, displayMessage } from "../../backend";
 import { Button, Chip, IconButton, IconClose, Panel } from "../ui";
 import type { SelectedCustomization } from "./DiscoverShelves";
-
+import {
+  deriveMcpOwner,
+  deriveSkillOwner,
+  formatCompactCount,
+  formatMcpSubtitle,
+  PublisherMonogram,
+  shortProjectName,
+  SkillSparkline,
+  StarCount,
+} from "./shared";
 function sortTransports(
   transports: readonly GitHubMcpTransportOption[],
 ): GitHubMcpTransportOption[] {
@@ -304,32 +313,91 @@ export function CustomizationDrawer({
           : "Vendor Git"
       : null;
 
+  const monogramSeed =
+    selection.kind === "mcp"
+      ? deriveMcpOwner(selection.item)
+      : selection.kind === "plugin"
+        ? `${selection.item.marketplace}:${selection.item.author ?? selection.item.name}`
+        : selection.kind === "skill"
+          ? deriveSkillOwner(selection.item)
+          : selection.item.author ?? selection.item.id;
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      className="fixed inset-0 z-50 flex justify-end bg-void/50"
+      className="fixed inset-0 z-50 flex justify-end bg-void/60"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div className="flex h-full w-full max-w-lg flex-col border-l border-line bg-surface shadow-2xl">
-        <header className="flex items-start justify-between gap-2 border-b border-line px-4 py-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h2 className="truncate text-base font-semibold text-ink">{title}</h2>
-              {provenanceLabel && <Chip tone="iris">{provenanceLabel}</Chip>}
+        <header className="flex items-start justify-between gap-3 border-b border-line bg-void px-4 py-3.5">
+          <div className="flex min-w-0 items-start gap-3">
+            <PublisherMonogram label={title} seed={monogramSeed} size="md" className="mt-0.5" />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h2 className="truncate font-display text-base font-semibold tracking-tight text-ink">
+                  {title}
+                </h2>
+                {provenanceLabel && <Chip tone="iris">{provenanceLabel}</Chip>}
+                {selection.kind === "skill" && selection.item.isOfficial && (
+                  <Chip tone="iris">Official</Chip>
+                )}
+              </div>
+              {selection.kind === "mcp" && (
+                <p className="truncate font-mono text-xs text-ink-dim">
+                  {formatMcpSubtitle(selection.item)}
+                </p>
+              )}
+              {selection.kind === "plugin" && (
+                <p className="truncate font-mono text-xs text-ink-dim">{selection.item.id}</p>
+              )}
+              {selection.kind === "skill" && (
+                <p className="truncate font-mono text-xs text-ink-dim">{selection.item.source}</p>
+              )}
+              {selection.kind === "skillshare" && selection.item.author && (
+                <p className="truncate font-mono text-xs text-ink-dim">{selection.item.author}</p>
+              )}
+
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {selection.kind === "mcp" && (
+                  <>
+                    <StarCount stars={selection.item.stars} />
+                    {selection.item.language && (
+                      <Chip tone="neutral">{selection.item.language}</Chip>
+                    )}
+                    {selection.item.license && (
+                      <Chip tone="neutral">{selection.item.license}</Chip>
+                    )}
+                    {selection.item.version && (
+                      <Chip tone="neutral" mono>
+                        {`v${selection.item.version}`}
+                      </Chip>
+                    )}
+                  </>
+                )}
+                {selection.kind === "plugin" && (
+                  <>
+                    {selection.item.category && (
+                      <Chip tone="neutral">{selection.item.category}</Chip>
+                    )}
+                    {selection.item.hasLsp && <Chip tone="neutral">LSP</Chip>}
+                    {selection.item.version && (
+                      <Chip tone="neutral" mono>
+                        {selection.item.version}
+                      </Chip>
+                    )}
+                  </>
+                )}
+                {selection.kind === "skill" && (
+                  <span className="font-mono text-xs tabular-nums text-ink-mid">
+                    {`${formatCompactCount(selection.item.installs)} installs`}
+                  </span>
+                )}
+              </div>
             </div>
-            {selection.kind === "mcp" && selection.item.repo && (
-              <p className="truncate font-mono text-xs text-ink-dim">{selection.item.repo}</p>
-            )}
-            {selection.kind === "plugin" && (
-              <p className="truncate font-mono text-xs text-ink-dim">{selection.item.id}</p>
-            )}
-            {selection.kind === "skill" && (
-              <p className="truncate font-mono text-xs text-ink-dim">{selection.item.source}</p>
-            )}
           </div>
           <IconButton label="Close details" onClick={onClose}>
             <IconClose />
@@ -338,7 +406,7 @@ export function CustomizationDrawer({
 
         <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
           {error && (
-            <Panel className="border-rose/40 bg-rose-wash/20 p-3 text-xs text-rose">
+            <Panel className="border-rose/40 bg-rose-wash/25 p-3 text-xs text-rose">
               {error}
             </Panel>
           )}
@@ -349,6 +417,7 @@ export function CustomizationDrawer({
             </label>
             <select
               id="drawer-scope-select"
+              title={targetScope.kind === "project" ? targetScope.projectCwd : "Global (user)"}
               value={targetScope.kind === "user" ? "__user__" : targetScope.projectCwd}
               onChange={(e) => {
                 const v = e.target.value;
@@ -356,17 +425,16 @@ export function CustomizationDrawer({
                   v === "__user__" ? { kind: "user" } : { kind: "project", projectCwd: v },
                 );
               }}
-              className="h-7 rounded-md border border-line bg-panel px-2 text-xs text-ink focus:border-line-strong focus:outline-none"
+              className="h-7 max-w-56 rounded-md border border-line bg-raised px-2 text-xs text-ink focus:border-line-strong focus:outline-none"
             >
               <option value="__user__">Global (user)</option>
               {projects.map((p) => (
-                <option key={p} value={p}>
-                  {p}
+                <option key={p} value={p} title={p}>
+                  {shortProjectName(p)}
                 </option>
               ))}
             </select>
           </div>
-
           {selection.kind === "mcp" && (
             <>
               <p className="text-xs leading-relaxed text-ink-dim">{selection.item.description}</p>
@@ -383,7 +451,7 @@ export function CustomizationDrawer({
                     {sortedTransports.map((t) => (
                       <label
                         key={t.id}
-                        className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-line bg-panel px-3 py-2 text-xs text-ink"
+                        className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-line bg-raised px-3 py-2 text-xs text-ink transition-colors hover:border-line-strong hover:bg-overlay"
                       >
                         <span className="flex items-center gap-2">
                           <input
@@ -408,7 +476,7 @@ export function CustomizationDrawer({
                       type="text"
                       value={serverKey}
                       onChange={(e) => setServerKey(e.target.value)}
-                      className="h-8 rounded-md border border-line bg-panel px-2.5 font-mono text-xs text-ink focus:border-line-strong focus:outline-none"
+                      className="h-8 rounded-md border border-line bg-raised px-2.5 font-mono text-xs text-ink focus:border-line-strong focus:outline-none"
                     />
                   </div>
 
@@ -434,7 +502,7 @@ export function CustomizationDrawer({
                               }))
                             }
                             placeholder={field.description ?? field.name}
-                            className="h-8 rounded-md border border-line bg-panel px-2.5 font-mono text-xs text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none"
+                            className="h-8 rounded-md border border-line bg-raised px-2.5 font-mono text-xs text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none"
                           />
                         </div>
                       ))}
@@ -464,7 +532,7 @@ export function CustomizationDrawer({
                       <span className="text-xs font-medium text-ink-mid">
                         Configuration preview
                       </span>
-                      <pre className="max-h-40 overflow-auto rounded-md border border-line bg-panel p-2.5 font-mono text-xs text-ink-dim">
+                      <pre className="max-h-40 overflow-auto rounded-md border border-line bg-sunken p-2.5 font-mono text-xs text-ink-dim">
                         {buildRedactedMcpPreview(serverKey, activeTransport, fieldValues)}
                       </pre>
                     </div>
@@ -497,9 +565,9 @@ export function CustomizationDrawer({
           {selection.kind === "plugin" && (
             <>
               <p className="text-xs leading-relaxed text-ink-dim">{selection.item.description}</p>
-              <Panel className="p-2.5 font-mono text-xs text-ink-dim">
+              <pre className="overflow-x-auto rounded-md border border-line bg-sunken p-2.5 font-mono text-xs text-ink-dim">
                 {`omp plugin install ${selection.item.id}`}
-              </Panel>
+              </pre>
 
               <div className="flex flex-wrap items-center gap-2">
                 <Button
@@ -551,7 +619,7 @@ export function CustomizationDrawer({
               </div>
 
               {output && (
-                <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-md border border-line bg-panel p-2.5 font-mono text-xs text-ink-dim">
+                <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-md border border-line bg-sunken p-2.5 font-mono text-xs text-ink-dim">
                   {output}
                 </pre>
               )}
@@ -560,6 +628,17 @@ export function CustomizationDrawer({
 
           {selection.kind === "skill" && (
             <>
+              {selection.item.weeklyInstalls.length >= 2 && (
+                <Panel className="flex items-center justify-between gap-3 p-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-ink">8-week install trend</p>
+                    <p className="font-mono text-xs tabular-nums text-ink-dim">
+                      {`${selection.item.installs.toLocaleString("en-US")} total installs`}
+                    </p>
+                  </div>
+                  <SkillSparkline values={selection.item.weeklyInstalls} width={92} height={24} />
+                </Panel>
+              )}
               {!selection.item.installableViaGithub ? (
                 <Panel className="p-3 text-xs text-ink-dim">
                   This entry is hosted outside GitHub and cannot be installed directly from here.
@@ -679,7 +758,7 @@ export function CustomizationDrawer({
                 </Button>
               </div>
               {output && (
-                <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-md border border-line bg-panel p-2.5 font-mono text-xs text-ink-dim">
+                <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-md border border-line bg-sunken p-2.5 font-mono text-xs text-ink-dim">
                   {output}
                 </pre>
               )}
