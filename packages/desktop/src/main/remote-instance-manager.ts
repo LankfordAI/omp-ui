@@ -12,6 +12,7 @@ import {
   parseSwarmRoleModels,
   REMOTE_PROXY_CHANNELS,
   REMOTE_TAB_EVENTS,
+  SWARM_WORKER_TOOL_CALL_EVENT,
   validateNickname,
   type BackendState,
   type FleetReturnInviteOffer,
@@ -24,6 +25,7 @@ import {
   type RemoteInstanceStore,
   type RemoteInstanceSummary,
   type SwarmRoleModels,
+  type SwarmWorkerToolCallPayload,
 } from "@omp-ui/core";
 import {
   connectInstanceClient,
@@ -56,6 +58,10 @@ export interface RemoteInstanceManagerDeps {
   broadcast: () => Promise<void>;
   /** A member's own fleet terminal event (issue #991); converted locally, never mirrored into sinks. */
   onMemberTerminalEvent?: (instanceId: string, channel: string, args: unknown[]) => void;
+  /** A remote swarm worker invoked a board tool (`swarm:workerToolCall`, Phase 8); routed directly to SwarmManager, never mirrored into sinks. */
+  onSwarmWorkerToolCall?: (instanceId: string, payload: SwarmWorkerToolCallPayload) => void;
+  /** Fired whenever a remote instance's connection status transitions (Phase 8). */
+  onInstanceStatusChanged?: (instanceId: string, status: RemoteInstanceStatus) => void;
   /** Optional return invite factory used when pairing with `mutualJoin: true`. */
   createReturnInvite?: () => FleetReturnInviteOffer | null;
   /** Test seams. */
@@ -272,10 +278,14 @@ export class RemoteInstanceManager {
     const entry = this.#entries.get(id);
     this.deps.store.remove(id);
     if (!entry) return;
+    const prevStatus = entry.status;
     this.#cancelTimer(entry);
     this.#detach(entry);
     this.#entries.delete(id);
     this.#forgetViewed(id);
+    if (prevStatus === "joined") {
+      this.deps.onInstanceStatusChanged?.(id, "unreachable");
+    }
     await this.deps.broadcast();
   }
 
@@ -498,7 +508,11 @@ export class RemoteInstanceManager {
     entry: Entry,
     patch: Partial<Pick<Entry, "status" | "error" | "version">>,
   ): void {
+    const prevStatus = entry.status;
     Object.assign(entry, patch);
+    if (patch.status !== undefined && patch.status !== prevStatus) {
+      this.deps.onInstanceStatusChanged?.(entry.record.id, entry.status);
+    }
     void this.deps.broadcast().catch((err: unknown) => {
       console.warn(
         `[remote-instances] broadcast failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -679,6 +693,13 @@ export class RemoteInstanceManager {
     // ids it opened; relaying them would loop on a mutual join.
     if (channel === FLEET_MEMBER_TERMINAL_DATA || channel === FLEET_MEMBER_TERMINAL_EXIT) {
       this.deps.onMemberTerminalEvent?.(entry.record.id, channel, args);
+      return;
+    }
+    if (channel === SWARM_WORKER_TOOL_CALL_EVENT) {
+      const payload = args[0];
+      if (isObject(payload)) {
+        this.deps.onSwarmWorkerToolCall?.(entry.record.id, payload as unknown as SwarmWorkerToolCallPayload);
+      }
       return;
     }
     if (channel === "swarm:event") {

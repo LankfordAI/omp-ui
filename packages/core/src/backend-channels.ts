@@ -109,6 +109,8 @@ import type {
   SwarmStartOptions,
   SwarmResumeOptions,
   SwarmSummary,
+  SwarmWorkerToolCallPayload,
+  SwarmWorkerToolReplyPayload,
 } from "./types";
 import type { LiveAudioEntry, LiveAudioLoad, LiveHistoryEntry, LiveHistoryTurn } from "./live-voice";
 import type { SubagentModelMap } from "./subagent-model";
@@ -328,6 +330,7 @@ import {
   swarmResumeOptionsCodec,
   swarmRoleModelsCodec,
   swarmDefaultSpendCapUsdCodec,
+  swarmWorkerToolReplyCodec,
   projectMcpPreferenceCodec,
   customizationsSourcePrefsCodec,
   customizationsBrowseGithubMcpCodec,
@@ -2904,6 +2907,22 @@ export const BACKEND_CHANNELS = {
   unpauseSwarmMember: {
     channel: "swarm:unpauseMember",
     ...request<[tabId: string, memberId: string], void>([str(), str()]),
+  },
+  swarmWorkerPark: {
+    channel: "swarm:workerPark",
+    ...request<[tabId: string], boolean>([str()]),
+  },
+  swarmWorkerResume: {
+    channel: "swarm:workerResume",
+    ...request<[tabId: string, initialCommands: RpcFrame[]], void>([str(), arrayOf(rpcFrameCodec)]),
+  },
+  swarmWorkerToolReply: {
+    channel: "swarm:workerToolReply",
+    ...request<[reply: SwarmWorkerToolReplyPayload], void>([swarmWorkerToolReplyCodec]),
+  },
+  onSwarmWorkerToolCall: {
+    channel: "swarm:workerToolCall",
+    ...event<[payload: SwarmWorkerToolCallPayload]>(),
   },
   onSwarmEvent: {
     channel: "swarm:event",

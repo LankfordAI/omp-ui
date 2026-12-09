@@ -1243,6 +1243,18 @@ function swarmCoordinatorTool(): RpcHostToolDefinition {
           type: "string",
           description: "Optional thinking level (low, medium, high, auto) for add_member or set_model.",
         },
+        machine: {
+          type: "string",
+          description:
+            'Optional target fleet machine nickname or "this computer" for add_member. Omit to run on this computer (or auto-place when requires is set).',
+        },
+        requires: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: FLEET_REQUIRES_MAX,
+          description:
+            'Optional capability requirements the target machine must satisfy for add_member (platform, arch, gpu, gpu:<vendor>, toolchain, or machine tag).',
+        },
         landedOn: {
           type: "string",
           description: "Optional local branch the member's worktree commits already landed on (remove_member, close).",

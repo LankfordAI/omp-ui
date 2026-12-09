@@ -77,6 +77,7 @@ import {
   type SwarmResumeOptions,
   type SwarmRoleModels,
   type SwarmStartOptions,
+  type SwarmWorkerToolReplyPayload,
 } from "./swarm";
 import { parseScheduledPromptRequest, type ScheduledPromptRequest } from "./scheduled-prompt";
 import {
@@ -1625,6 +1626,33 @@ export const swarmDefaultSpendCapUsdCodec: ArgCodec<number> = codec(
   "a finite USD amount > 0 and <= 1000",
   (value): value is number => typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 1000,
 );
+
+/** Remote swarm worker tool reply relayed from coordinator back to worker host. */
+export const swarmWorkerToolReplyCodec: ArgCodec<SwarmWorkerToolReplyPayload> = {
+  expected: "a valid swarm worker tool reply payload",
+  decode(value, path) {
+    const fields = record().decode(value, path);
+    exactKeys(fields, ["callId", "result"], path);
+    const callId = str().decode(fields["callId"], `${path}.callId`);
+    if (callId.length === 0 || callId.length > 128) {
+      fail(`${path}.callId`, "a non-empty callId of at most 128 characters");
+    }
+    const res = record().decode(fields["result"], `${path}.result`);
+    const ok = bool().decode(res["ok"], `${path}.result.ok`);
+    if (ok) {
+      exactKeys(res, ["ok", "text"], `${path}.result`);
+      return {
+        callId,
+        result: { ok: true, text: str().decode(res["text"], `${path}.result.text`) },
+      };
+    }
+    exactKeys(res, ["ok", "error"], `${path}.result`);
+    return {
+      callId,
+      result: { ok: false, error: str().decode(res["error"], `${path}.result.error`) },
+    };
+  },
+};
 
 /** Per-project MCP server preference override (`default` | `enabled` | `disabled`). */
 export const projectMcpPreferenceCodec = oneOf("default", "enabled", "disabled");

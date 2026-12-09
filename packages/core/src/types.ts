@@ -46,6 +46,9 @@ import type {
   SwarmResumeOptions,
   SwarmStatus,
   SwarmSummary,
+  SwarmRemoteCoordinator,
+  SwarmWorkerToolCallPayload,
+  SwarmWorkerToolReplyPayload,
   SwarmWorkspace,
 } from "./swarm";
 export type {
@@ -68,6 +71,9 @@ export type {
   SwarmResumeOptions,
   SwarmStatus,
   SwarmSummary,
+  SwarmRemoteCoordinator,
+  SwarmWorkerToolCallPayload,
+  SwarmWorkerToolReplyPayload,
   SwarmWorkspace,
 };
 export type {

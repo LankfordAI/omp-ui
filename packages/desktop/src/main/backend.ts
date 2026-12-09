@@ -146,6 +146,13 @@ import {
   FLEET_LABEL_MAX,
   FLEET_MEMBER_TERMINAL_DATA,
   FLEET_MEMBER_TERMINAL_EXIT,
+  PLACEMENT_WEIGHT,
+  choosePlacement,
+  fleetMachineName,
+  unmetFleetRequirements,
+  SWARM_WORKER_TOOL_CALL_EVENT,
+  type FleetHostProject,
+  type FleetMachine,
   LOCAL_MACHINE_KEY,
   git,
   probeGitWorkTree,
@@ -274,6 +281,9 @@ import {
   type RemoteTlsMode,
   resolveAllSwarmRoleModels,
   resolveSwarmModelChoice,
+  type NewRpcSpawnRequest,
+  type PlacementCandidate,
+  type SwarmWorkerToolReplyPayload,
   type SwarmRoleModels,
 } from "@omp-ui/core";
 import type { ThemePreference } from "@omp-ui/core/theme";
@@ -332,6 +342,7 @@ import { RoutineLifecycleManager } from "./routine-lifecycle";
 import { runRoutineScript } from "./routine-scripts";
 import { RoutineService } from "./routine-service";
 import { SwarmManager } from "./swarm-manager";
+import { RemoteSwarmWorkerRelay } from "./swarm-worker-relay";
 import { registerVaultHandlers } from "./vault-handlers";
 import { DESKTOP_PANE_PORT, DESKTOP_PANE_PORT_REQUEST, type DesktopFrameDelivery, type DesktopMediaMessage } from "../browser-pane-desktop-protocol";
 import { createDesktopPaneStream } from "./browser-pane-desktop-stream";
@@ -431,6 +442,8 @@ export class MainBackend {
   private routineLifecycle: RoutineLifecycleManager | null = null;
   /** Experimental /swarm multi-agent orchestration (ADR-0103, #1492). */
   private readonly swarms: SwarmManager;
+  /** Relay forwarding remote /swarm worker board tools back to their coordinator (Phase 8). */
+  private readonly swarmWorkerRelay: RemoteSwarmWorkerRelay;
   /** Joined remote instances (issue #416): their sockets, credentials, and merged registries. */
   private readonly remoteInstances: RemoteInstanceManager;
   /** Fleet host inventory and remote host management (issue #1629, ADR-0107). */
@@ -745,6 +758,7 @@ export class MainBackend {
     const routineHistory = new RoutineRunHistory(
       opts.routineRunsFile ?? path.join(path.dirname(registryFile), "routine-runs.json"),
     );
+    this.swarmWorkerRelay = new RemoteSwarmWorkerRelay((channel, args) => this.send(channel, ...args));
     this.sessions =
       opts.sessions ??
       new SessionManager({
@@ -824,6 +838,7 @@ export class MainBackend {
         fleetWake: () => this.fleetWake,
         // Lazy like `fleet`: constructed right after sessions so it can drive spawn/resume/park/settle.
         swarm: () => this.swarms,
+        swarmWorkerRelay: this.swarmWorkerRelay,
         browserPane: {
           // Cache the app window's real page dpr; screen.scaleFactor lies on Wayland
           // fractional scaling (reports 1 while the page renders at 1.5) (#557).
@@ -1149,10 +1164,36 @@ export class MainBackend {
         };
       },
       localVersion: this.appVersion,
-      send: (ch, args) => this.send(ch, ...args),
+      send: (ch, args) => {
+        if (ch === CH.onRpcFrame && typeof args[0] === "string" && args[1] !== undefined && this.swarms?.ownsTab(args[0])) {
+          this.swarms.onRpcFrame(args[0], args[1] as RpcFrame);
+        }
+        this.send(ch, ...args);
+      },
       sendToRenderers: (ch, args) => this.sendToRenderers(ch, args),
       broadcast: () => this.broadcast(),
       onMemberTerminalEvent: (instanceId, channel, args) => this.fleetTerminals.onMemberEvent(instanceId, channel, args),
+      onSwarmWorkerToolCall: (instanceId, payload) => {
+        void this.swarms
+          .handleRemoteWorkerToolCall(instanceId, payload)
+          .catch((err: unknown) => ({
+            ok: false as const,
+            error: err instanceof Error ? err.message : String(err),
+          }))
+          .then((result) =>
+            this.remoteInstances.request(instanceId, CH.swarmWorkerToolReply, [
+              { callId: payload.callId, result },
+            ]),
+          )
+          .catch((err: unknown) => {
+            console.warn(
+              `[swarm] failed to send worker tool reply to ${instanceId}: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          });
+      },
+      onInstanceStatusChanged: (instanceId, status) => {
+        this.swarms?.onRemoteHostStatusChanged(instanceId, status === "joined");
+      },
     });
     this.localProjectRequests = new LocalProjectRequests({
       eligibility: (tabId) => this.sessions.projectRequestEligibility(tabId),
@@ -1284,16 +1325,25 @@ export class MainBackend {
       getModelCatalog: () => readModelCatalog({ ompPath: this.ompPath, env: this.providerProbeEnv() }),
       isProviderReachable: async (provider) => (await resolveModelHold(`${provider}/_`)) === null,
       getSessions: () => this.registry.sessions,
-      getSession: (tabId) => this.registry.sessions.find((s) => s.tabId === tabId),
+      getSession: (tabId) => this.registry.sessions.find((s) => s.tabId === tabId) ?? this.findRemoteSessionSummary(tabId),
       updateSession: (tabId, patch) => this.registry.updateSession(tabId, patch),
-      isLive: (tabId) => this.sessions.isLive(tabId),
-      isTurnRunning: (tabId) => this.sessions.isTurnRunning(tabId),
-      isTurnAwaitingAsyncWork: (tabId) => this.sessions.isTurnAwaitingAsyncWork(tabId),
-      awaitingHumanAnswer: (tabId) => this.sessions.pendingAnswer(tabId),
+      isLive: (tabId) => this.sessions.isLive(tabId) || this.findRemoteSessionSummary(tabId)?.live === "live",
+      isTurnRunning: (tabId) =>
+        this.sessions.isTurnRunning(tabId) || this.findRemoteSessionSummary(tabId)?.turnRunning === true,
+      isTurnAwaitingAsyncWork: (tabId) =>
+        this.sessions.isTurnAwaitingAsyncWork(tabId) ||
+        this.findRemoteSessionSummary(tabId)?.turnAwaitingAsyncWork === true,
+      awaitingHumanAnswer: (tabId) =>
+        this.sessions.pendingAnswer(tabId) ||
+        this.findRemoteSessionSummary(tabId)?.awaitingHumanAnswer === true,
       isViewed: (tabId) => this.sessions.isViewedInDesktop(tabId),
       getSessionSpendCost: (tabId) => {
         const snap = this.sessions.sessionSpendSnapshot(tabId);
-        return snap?.available === true ? snap.total.cost : null;
+        if (snap?.available === true) return snap.total.cost;
+        const remote = this.findRemoteSessionSummary(tabId);
+        return typeof remote?.spend?.cost === "number" && Number.isFinite(remote.spend.cost)
+          ? remote.spend.cost
+          : null;
       },
       activeModeConflict: (tabId) => this.sessions.activeModeConflictForSwarm(tabId),
       setCoordinatorHostTools: (tabId, role) => this.sessions.setSwarmHostRole(tabId, role),
@@ -1339,6 +1389,52 @@ export class MainBackend {
       },
       landedFinishWorktree: (tabId, landedOn) =>
         this.sessions.landedFinishSwarmWorktree(tabId, landedOn),
+      resolveRemotePlacement: (opts) => this.resolveRemoteSwarmPlacement(opts),
+      spawnRemoteWorker: async (machineKey, req: NewRpcSpawnRequest, spawnOpts) => {
+        const res = (await this.remoteInstances.request(machineKey, CH.spawnSession, [req])) as { tabId: string };
+        if (spawnOpts.model) {
+          await this.remoteInstances
+            .request(machineKey, CH.setSessionModel, [res.tabId, spawnOpts.model, spawnOpts.thinkingLevel])
+            .catch(() => undefined);
+        }
+        if (spawnOpts.approvalMode !== null) {
+          await this.remoteInstances
+            .request(machineKey, CH.setSessionApprovalMode, [res.tabId, spawnOpts.approvalMode])
+            .catch(() => undefined);
+        }
+        return res;
+      },
+      resumeRemoteWorker: async (machineKey, tabId, initialCommands) => {
+        await this.remoteInstances.request(machineKey, CH.swarmWorkerResume, [tabId, initialCommands]);
+      },
+      parkRemoteWorker: async (machineKey, tabId) =>
+        (await this.remoteInstances.request(machineKey, CH.swarmWorkerPark, [tabId])) as boolean,
+      settleRemoteMember: async (machineKey, tabId) => {
+        await this.remoteInstances.request(machineKey, CH.settleSession, [tabId]);
+        return true;
+      },
+      abortRemoteMember: (machineKey, tabId) => {
+        this.remoteInstances.notify(machineKey, CH.rpcSend, [
+          tabId,
+          { id: `omp-ui-swarm-abort-${randomUUID()}`, type: "abort" },
+        ]);
+      },
+      setRemoteSessionModel: async (machineKey, tabId, model, thinkingLevel) => {
+        await this.remoteInstances.request(machineKey, CH.setSessionModel, [tabId, model, thinkingLevel]);
+      },
+      sendRemoteRpc: (machineKey, tabId, cmd) => {
+        this.remoteInstances.notify(machineKey, CH.rpcSend, [tabId, cmd]);
+      },
+      pullRemoteWorkerBranch: async (tabId) => {
+        const pulled = await this.sessionScheduler.pullBranch(tabId);
+        return pulled.ok
+          ? { ok: true, localBranch: pulled.localBranch }
+          : { ok: false, reason: pulled.reason };
+      },
+      isMachineJoined: (machineKey) =>
+        machineKey === LOCAL_MACHINE_KEY ||
+        this.remoteInstances.summaries().some((r) => r.id === machineKey && r.status === "joined"),
+      localInstanceId: () => this.registry.getSetting("instanceId"),
       broadcast: () => void this.broadcast(),
       emitEvent: (event) => this.send(CH.onSwarmEvent, event),
       notifySwarm: (payload) => this.notifier.notifySwarm(payload),
@@ -1622,6 +1718,8 @@ export class MainBackend {
     }
     // A member's fleet terminal bytes are for the dispatcher across the join (#991), never this window.
     if (channel === FLEET_MEMBER_TERMINAL_DATA || channel === FLEET_MEMBER_TERMINAL_EXIT) return;
+    // Cross-host swarm worker tool calls ride WS to the coordinator, never this window.
+    if (channel === SWARM_WORKER_TOOL_CALL_EVENT) return;
     if (this.win.isDestroyed()) return;
     const wc = this.win.webContents;
     // A crashed renderer is not "destroyed" — sending into it throws
@@ -2598,6 +2696,12 @@ export class MainBackend {
           this.swarms.abortMemberFromUi(tabId, memberId),
         [CH.unpauseSwarmMember]: async (tabId: string, memberId: string) => {
           await this.swarms.unpauseMemberFromUi(tabId, memberId);
+        },
+        [CH.swarmWorkerPark]: (tabId: string) => this.sessions.parkSwarmWorker(tabId),
+        [CH.swarmWorkerResume]: (tabId: string, initialCommands: RpcFrame[]) =>
+          this.sessions.resumeSwarmWorker(tabId, initialCommands),
+        [CH.swarmWorkerToolReply]: (reply: SwarmWorkerToolReplyPayload) => {
+          this.swarmWorkerRelay.deliverReply(reply);
         },
         // MCP endpoint (issue #996, ADR-0080): host-local like remote:*; the state never carries a token.
         [CH.getMcpEndpointState]: () => this.mcp.state(),
@@ -3877,6 +3981,7 @@ export class MainBackend {
     this.snoozeClock.dispose();
     this.routines.dispose();
     this.swarms.dispose();
+    this.swarmWorkerRelay.dispose();
     const prsSettled = this.pullRequests.dispose();
     this.transfers.dispose();
     this.sessions.killAll();
@@ -4127,6 +4232,155 @@ export class MainBackend {
       r.projects.flatMap((g) => g.sessions.map((summary) => ({ machineKey: r.id, nickname: r.nickname, summary }))),
     );
     return [...local, ...remote];
+  }
+
+  /** Looks up a session summary on any joined remote instance by tabId. */
+  private findRemoteSessionSummary(tabId: string): SessionSummary | undefined {
+    for (const remote of this.remoteInstances?.summaries() ?? []) {
+      for (const group of remote.projects) {
+        const found = group.sessions.find((s) => s.tabId === tabId);
+        if (found !== undefined) return found;
+      }
+    }
+    return undefined;
+  }
+
+  /** Resolves cross-host placement for a /swarm worker (`machine` / `requires`) and syncs HEAD commit. */
+  private async resolveRemoteSwarmPlacement(opts: {
+    projectCwd: string;
+    machine?: string;
+    requires?: string[];
+  }): Promise<
+    | {
+        ok: true;
+        machineKey: string;
+        machineLabel: string;
+        projectCwd: string;
+        syncBaseRef?: string | null;
+      }
+    | { ok: false; reason: string }
+  > {
+    const machines = await this.fleetHosts.machines();
+    const localMachine = machines.find((m) => m.key === LOCAL_MACHINE_KEY);
+    const localProjects = localMachine?.report?.projects ?? [];
+    const localProject = localProjects.find((p) => p.path === opts.projectCwd);
+    const repoKey = localProject?.repositoryKey ?? null;
+    const requires = opts.requires ?? [];
+
+    const findProjectOn = (machine: FleetMachine): FleetHostProject | undefined => {
+      const projects = machine.report?.projects ?? [];
+      if (repoKey !== null) {
+        const byKey = projects.find((p) => p.repositoryKey === repoKey);
+        if (byKey !== undefined) return byKey;
+      }
+      return projects.find((p) => p.path === opts.projectCwd);
+    };
+
+    let chosen: FleetMachine | undefined;
+    let chosenProject: FleetHostProject | undefined;
+
+    if (opts.machine !== undefined) {
+      const needle = opts.machine.trim().toLowerCase();
+      chosen = machines.find(
+        (m) =>
+          m.key.toLowerCase() === needle ||
+          (m.nickname !== null && m.nickname.trim().toLowerCase() === needle) ||
+          fleetMachineName(m).toLowerCase() === needle,
+      );
+      if (chosen === undefined) {
+        return { ok: false, reason: `Unknown fleet machine "${opts.machine}".` };
+      }
+      const name = fleetMachineName(chosen);
+      if (chosen.status !== "ready" || chosen.report === null) {
+        return {
+          ok: false,
+          reason: `${name} is not ready (${chosen.status}${chosen.error ? `: ${chosen.error}` : ""}).`,
+        };
+      }
+      if (requires.length > 0) {
+        const missing = unmetFleetRequirements(chosen.report.capabilities, requires);
+        if (missing.length > 0) {
+          return { ok: false, reason: `${name} is missing required capabilities: ${missing.join(", ")}.` };
+        }
+      }
+      chosenProject = findProjectOn(chosen);
+      if (chosenProject === undefined) {
+        return { ok: false, reason: `${name} does not have a matching checkout for ${opts.projectCwd}.` };
+      }
+      if (!chosenProject.providerReady) {
+        return { ok: false, reason: `${name} has no ready model provider for ${chosenProject.path}.` };
+      }
+    } else {
+      const eligible: Array<{
+        machine: FleetMachine;
+        project: FleetHostProject;
+      }> = [];
+      const missingNotes: string[] = [];
+      for (const machine of machines) {
+        if (machine.status !== "ready" || machine.report === null) continue;
+        const project = findProjectOn(machine);
+        if (project === undefined || !project.providerReady) continue;
+        if (requires.length > 0) {
+          const missing = unmetFleetRequirements(machine.report.capabilities, requires);
+          if (missing.length > 0) {
+            missingNotes.push(`${fleetMachineName(machine)} (missing: ${missing.join(", ")})`);
+            continue;
+          }
+        }
+        eligible.push({ machine, project });
+      }
+      const candidates: PlacementCandidate[] = eligible.map(({ machine, project }) => ({
+        machineKey: machine.key,
+        projectCwd: project.path,
+        weight: PLACEMENT_WEIGHT[machine.preference],
+        report: machine.report,
+        receivedAt: machine.receivedAt,
+      }));
+      const picked = choosePlacement(candidates, Date.now(), 1);
+      if (picked.length === 0) {
+        const reqList = requires.join(", ");
+        const detail = missingNotes.length > 0 ? `: ${missingNotes.join(", ")}` : "";
+        return {
+          ok: false,
+          reason:
+            requires.length > 0
+              ? `No fleet machine satisfies requires [${reqList}]${detail}.`
+              : "No eligible fleet machine is available for this repository.",
+        };
+      }
+      const hit = eligible.find((e) => e.machine.key === picked[0]!.machineKey)!;
+      chosen = hit.machine;
+      chosenProject = hit.project;
+    }
+
+    const machineLabel = fleetMachineName(chosen);
+    if (chosen.key === LOCAL_MACHINE_KEY) {
+      return {
+        ok: true,
+        machineKey: LOCAL_MACHINE_KEY,
+        machineLabel,
+        projectCwd: chosenProject.path,
+        syncBaseRef: null,
+      };
+    }
+
+    const synced = await this.sessionScheduler.syncBaseCommitToRemote({
+      localCwd: opts.projectCwd,
+      machineKey: chosen.key,
+      machineName: machineLabel,
+      projectCwd: chosenProject.path,
+      memberHeadSha: chosenProject.headCommit,
+    });
+    if (!synced.ok) {
+      return { ok: false, reason: `Failed to sync base commit to ${machineLabel}: ${synced.reason}` };
+    }
+    return {
+      ok: true,
+      machineKey: chosen.key,
+      machineLabel,
+      projectCwd: chosenProject.path,
+      syncBaseRef: synced.baseRef,
+    };
   }
 
   /** The owner-rendered summary the fleet status tool reads (issue #899). */

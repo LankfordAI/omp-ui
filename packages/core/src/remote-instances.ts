@@ -370,6 +370,12 @@ export const REMOTE_PROXY_CHANNELS: ReadonlySet<string> = new Set<string>([
   "routines:toolCatalog",
   // RoutineEditor model picker reads the owning host's chat model catalog.
   "models:readChat",
+  // Cross-host /swarm worker lifecycle and tool relay (Phase 8): proxied to the
+  // worker's owning host; worker tool calls ride swarm:workerToolCall directly
+  // to the coordinator's RemoteInstanceManager callback (never in REMOTE_TAB_EVENTS).
+  "swarm:workerPark",
+  "swarm:workerResume",
+  "swarm:workerToolReply",
 ]);
 
 /** Events a joined instance emits that are mirrored to local sinks unchanged. */

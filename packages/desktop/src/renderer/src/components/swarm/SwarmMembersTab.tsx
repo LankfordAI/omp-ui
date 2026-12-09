@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { LOCAL_MACHINE_KEY } from "@omp-ui/core/fleet";
 import type { SwarmMember, SwarmStatus } from "@omp-ui/core/types";
 import type { ModelInfo } from "../../lib/rpc-types";
 import { useStore } from "../../store";
@@ -21,6 +22,7 @@ function MemberRow({
   tabId,
   instanceId,
   member,
+  remoteMachineLabel,
   swarmStatus,
   isCurrentTab,
   isPendingApproval,
@@ -34,6 +36,7 @@ function MemberRow({
   tabId: string;
   instanceId: string | null;
   member: SwarmMember;
+  remoteMachineLabel: string | null;
   swarmStatus: SwarmStatus | null;
   isCurrentTab: boolean;
   isPendingApproval: boolean;
@@ -75,6 +78,11 @@ function MemberRow({
             <Chip mono className="shrink-0 text-[10px]">
               {`group:${member.group}`}
             </Chip>
+          )}
+          {remoteMachineLabel && member.machineKey && (
+            <span data-swarm-member-machine={member.machineKey} className="shrink-0">
+              <Chip className="text-[10px]">{remoteMachineLabel}</Chip>
+            </span>
           )}
         </button>
         {member.lastPostSeq > 0 && (
@@ -146,6 +154,7 @@ export function SwarmMembersTab({
 }) {
   const [showRetired, setShowRetired] = useState(false);
   const openSession = useStore((s) => s.openSession);
+  const state = useStore((s) => s.state);
   const setSwarmMemberModel = useStore((s) => s.setSwarmMemberModel);
   const { instanceId, catalog, availableModels, ensureCatalog } = useSwarmModelCatalog(tabId);
 
@@ -184,6 +193,15 @@ export function SwarmMembersTab({
     return updated !== null;
   };
 
+  const resolveRemoteMachineLabel = (m: SwarmMember): string | null => {
+    if (!m.machineKey || m.machineKey === LOCAL_MACHINE_KEY) return null;
+    return (
+      m.machineLabel ??
+      state?.remoteInstances.find((i) => i.id === m.machineKey)?.nickname ??
+      m.machineKey
+    );
+  };
+
   const renderGroup = (heading: string, list: readonly SwarmMember[]) => {
     if (list.length === 0) return null;
     return (
@@ -198,6 +216,7 @@ export function SwarmMembersTab({
               tabId={tabId}
               instanceId={instanceId}
               member={m}
+              remoteMachineLabel={resolveRemoteMachineLabel(m)}
               swarmStatus={swarmStatus}
               isCurrentTab={m.tabId === tabId}
               isPendingApproval={approvalSet.has(m.tabId)}
@@ -239,6 +258,7 @@ export function SwarmMembersTab({
                   tabId={tabId}
                   instanceId={instanceId}
                   member={m}
+                  remoteMachineLabel={resolveRemoteMachineLabel(m)}
                   swarmStatus={swarmStatus}
                   isCurrentTab={m.tabId === tabId}
                   isPendingApproval={false}

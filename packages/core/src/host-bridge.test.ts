@@ -23,6 +23,7 @@ import {
 import { HTML_ARTIFACT_TOOL_NAME } from "./html-artifact";
 import { OPENUI_SPEC_URI, OPENUI_TITLE_MAX, OPENUI_TOOL_NAME } from "./openui-contract";
 import { ISSUE_DRAFT_TOOL_NAME, ISSUE_FILE_TOOL_NAME } from "./issue-tool";
+import { FLEET_REQUIRES_MAX } from "./fleet";
 import { THEME_LIST_TOOL_NAME, THEME_SET_TOOL_NAME, THEME_TOOL_NAME } from "./theme-tool";
 
 describe("host registration definitions", () => {
@@ -768,5 +769,11 @@ describe("swarm tool schemas (ADR-0103)", () => {
       maximum: 40,
     });
     expect(props.title).toMatchObject({ type: "string" });
+    expect(props.machine).toMatchObject({ type: "string" });
+    expect(props.requires).toMatchObject({
+      type: "array",
+      items: { type: "string" },
+      maxItems: FLEET_REQUIRES_MAX,
+    });
   });
 });

@@ -1,7 +1,13 @@
 import type { ApprovalMode, ModelCatalogSnapshot } from "./types";
 import type { RpcFrame } from "./rpc/codec";
 import { isObject } from "./guards";
-import { resolveFleetModelChoice } from "./fleet";
+import {
+  CONTROL_CHARS,
+  FLEET_REQUIRES_MAX,
+  LOCAL_MACHINE_KEY,
+  parseFleetRequires,
+  resolveFleetModelChoice,
+} from "./fleet";
 import { FLEET_WAKE_TEXT_MAX } from "./fleet-wake";
 import { formatModelRole, parseModelRole } from "./model-role";
 import { inertBlock, inertInline, keywordsIn } from "./magic-keywords";
@@ -73,12 +79,54 @@ export const SWARM_RESERVED_HANDLES: Readonly<Record<string, true>> = {
   group: true,
 };
 
+export const SWARM_WORKER_TOOL_CALL_EVENT = "swarm:workerToolCall";
+export const SWARM_WORKER_TOOL_TIMEOUT_MS = 15_000;
+
+export interface SwarmRemoteCoordinator {
+  instanceId: string;
+  swarmId: string;
+  memberId: string;
+}
+
+export interface SwarmWorkerToolCallPayload {
+  callId: string;
+  coordinatorInstanceId: string;
+  swarmId: string;
+  memberId: string;
+  tabId: string;
+  sessionId: string | null;
+  tool: "omp-ui_swarm_post" | "omp-ui_swarm_read";
+  args: Record<string, unknown>;
+}
+
+export interface SwarmWorkerToolReplyPayload {
+  callId: string;
+  result: { ok: true; text: string } | { ok: false; error: string };
+}
+
+export interface SwarmAddMemberArgs {
+  handle: string;
+  group: string | null;
+  role: "worker" | "verifier";
+  brief: string;
+  workspace: SwarmWorkspace;
+  model: string | null;
+  thinkingLevel: string | null;
+  machine?: string;
+  requires?: string[];
+}
+
+export function swarmMemberMachineKey(member: Pick<SwarmMember, "machineKey">): string {
+  return member.machineKey ?? LOCAL_MACHINE_KEY;
+}
+
 export interface SessionSwarmMembership {
   swarmId: string;
   role: SwarmRole;
   handle: string;
   group: string | null;
   coordinatorTabId: string;
+  remoteCoordinator?: SwarmRemoteCoordinator | null;
 }
 
 export interface SwarmSpawnSpec {
@@ -89,6 +137,7 @@ export interface SwarmSpawnSpec {
   group: string | null;
   coordinatorTabId: string;
   initialBrief: string;
+  remoteCoordinator?: SwarmRemoteCoordinator;
 }
 
 export interface SwarmMember {
@@ -116,6 +165,9 @@ export interface SwarmMember {
   spendUsd?: number;
   extraWakes?: number;
   baselineSpendUsd?: number;
+  machineKey?: string;
+  machineLabel?: string | null;
+  projectCwd?: string;
 }
 
 export interface SwarmPost {
@@ -713,6 +765,45 @@ export function deriveSwarmSummary(
   };
 }
 
+export function isSwarmRemoteCoordinator(value: unknown): value is SwarmRemoteCoordinator {
+  if (!isObject(value)) return false;
+  if (typeof value.instanceId !== "string" || value.instanceId.length === 0 || value.instanceId.length > 128) {
+    return false;
+  }
+  if (typeof value.swarmId !== "string" || !SWARM_ID_PATTERN.test(value.swarmId)) return false;
+  if (typeof value.memberId !== "string" || value.memberId.length === 0 || value.memberId.length > 128) {
+    return false;
+  }
+  return true;
+}
+
+export function parseSwarmRemoteCoordinator(value: unknown, label = "remoteCoordinator"): SwarmRemoteCoordinator {
+  if (!isObject(value)) {
+    throw new Error(`${label} must be an object`);
+  }
+  const allowed: Record<string, true> = {
+    instanceId: true,
+    swarmId: true,
+    memberId: true,
+  };
+  for (const key of Object.keys(value)) {
+    if (!Object.hasOwn(allowed, key)) {
+      throw new Error(`${label} has unknown field ${key}`);
+    }
+  }
+  const { instanceId, swarmId, memberId } = value;
+  if (typeof instanceId !== "string" || instanceId.length === 0 || instanceId.length > 128) {
+    throw new Error(`${label}.instanceId must be a non-empty string`);
+  }
+  if (typeof swarmId !== "string" || !SWARM_ID_PATTERN.test(swarmId)) {
+    throw new Error(`${label}.swarmId must be a valid swarm id`);
+  }
+  if (typeof memberId !== "string" || memberId.length === 0 || memberId.length > 128) {
+    throw new Error(`${label}.memberId must be a non-empty string`);
+  }
+  return { instanceId, swarmId, memberId };
+}
+
 export function isSessionSwarmMembership(value: unknown): value is SessionSwarmMembership {
   if (!isObject(value)) return false;
   if (typeof value.swarmId !== "string" || !SWARM_ID_PATTERN.test(value.swarmId)) return false;
@@ -720,6 +811,13 @@ export function isSessionSwarmMembership(value: unknown): value is SessionSwarmM
   if (typeof value.handle !== "string" || !SWARM_HANDLE_PATTERN.test(value.handle)) return false;
   if (value.group !== null && (typeof value.group !== "string" || !SWARM_GROUP_PATTERN.test(value.group))) return false;
   if (typeof value.coordinatorTabId !== "string" || value.coordinatorTabId.length === 0) return false;
+  if (
+    value.remoteCoordinator !== undefined &&
+    value.remoteCoordinator !== null &&
+    !isSwarmRemoteCoordinator(value.remoteCoordinator)
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -735,6 +833,7 @@ export function parseSwarmSpawnSpec(value: unknown): SwarmSpawnSpec {
     group: true,
     coordinatorTabId: true,
     initialBrief: true,
+    remoteCoordinator: true,
   };
   for (const key of Object.keys(value)) {
     if (!Object.hasOwn(allowed, key)) {
@@ -763,6 +862,10 @@ export function parseSwarmSpawnSpec(value: unknown): SwarmSpawnSpec {
   if (typeof initialBrief !== "string" || initialBrief.trim().length === 0) {
     throw new Error("spawn request.swarm.initialBrief must be a non-empty string");
   }
+  let remoteCoordinator: SwarmRemoteCoordinator | undefined;
+  if (value.remoteCoordinator !== undefined) {
+    remoteCoordinator = parseSwarmRemoteCoordinator(value.remoteCoordinator, "spawn request.swarm.remoteCoordinator");
+  }
   return {
     swarmId,
     memberId,
@@ -771,7 +874,122 @@ export function parseSwarmSpawnSpec(value: unknown): SwarmSpawnSpec {
     group,
     coordinatorTabId,
     initialBrief,
+    ...(remoteCoordinator !== undefined ? { remoteCoordinator } : {}),
   };
+}
+
+export function parseSwarmAddMemberArgs(
+  raw: unknown,
+): { ok: true; args: SwarmAddMemberArgs } | { ok: false; reason: string } {
+  if (!isObject(raw)) {
+    return { ok: false, reason: "arguments must be an object" };
+  }
+  const handleRes = validateNewMemberHandle(raw.handle);
+  if (!handleRes.ok) return handleRes;
+  const role = raw.role === "verifier" ? "verifier" : raw.role === "worker" ? "worker" : null;
+  if (!role) return { ok: false, reason: 'role must be "worker" or "verifier".' };
+  const validBrief = validateSwarmPostBody(raw.brief);
+  if (!validBrief.ok) return { ok: false, reason: `brief: ${validBrief.reason}` };
+  let workspace: SwarmWorkspace;
+  if (raw.workspace === undefined) {
+    workspace = role === "worker" ? "worktree" : "shared";
+  } else if (raw.workspace === "worktree" || raw.workspace === "shared") {
+    workspace = raw.workspace;
+  } else {
+    return { ok: false, reason: 'workspace must be "worktree" or "shared".' };
+  }
+  const group = raw.group !== undefined ? normalizeSwarmGroup(raw.group) : null;
+  if (raw.group !== undefined && raw.group !== null && raw.group !== "" && group === null) {
+    return { ok: false, reason: "group must match ^[a-z][a-z0-9-]{0,31}$." };
+  }
+  if (raw.model !== undefined && raw.model !== null && typeof raw.model !== "string") {
+    return { ok: false, reason: "model must be a string." };
+  }
+  const model = typeof raw.model === "string" && raw.model.trim().length > 0 ? raw.model.trim() : null;
+  if (raw.thinkingLevel !== undefined && raw.thinkingLevel !== null && typeof raw.thinkingLevel !== "string") {
+    return { ok: false, reason: "thinkingLevel must be a string." };
+  }
+  const thinkingLevel =
+    typeof raw.thinkingLevel === "string" && raw.thinkingLevel.trim().length > 0
+      ? raw.thinkingLevel.trim()
+      : null;
+  let machine: string | undefined;
+  if (raw.machine !== undefined && raw.machine !== null) {
+    if (typeof raw.machine !== "string") {
+      return { ok: false, reason: "machine must be a string." };
+    }
+    const trimmed = raw.machine.trim();
+    if (trimmed.length === 0 || CONTROL_CHARS.test(trimmed)) {
+      return { ok: false, reason: 'machine must be a non-empty machine nickname or "this computer".' };
+    }
+    machine = trimmed;
+  }
+  let requires: string[] | undefined;
+  if (raw.requires !== undefined && raw.requires !== null) {
+    if (!Array.isArray(raw.requires) || raw.requires.length > FLEET_REQUIRES_MAX) {
+      return { ok: false, reason: `requires must list up to ${FLEET_REQUIRES_MAX} capability tokens.` };
+    }
+    for (const rawReq of raw.requires) {
+      if (typeof rawReq !== "string") {
+        return { ok: false, reason: "requires entries must be non-empty strings." };
+      }
+      const trimmed = rawReq.trim();
+      if (trimmed.length === 0 || trimmed.length > 64 || CONTROL_CHARS.test(trimmed)) {
+        return { ok: false, reason: "requires entries must be valid capability tokens." };
+      }
+    }
+    const parsedReqs = parseFleetRequires(raw.requires);
+    if (parsedReqs.length > 0) {
+      requires = parsedReqs;
+    }
+  }
+  return {
+    ok: true,
+    args: {
+      handle: handleRes.handle,
+      group,
+      role,
+      brief: validBrief.body,
+      workspace,
+      model,
+      thinkingLevel,
+      ...(machine !== undefined ? { machine } : {}),
+      ...(requires !== undefined ? { requires } : {}),
+    },
+  };
+}
+
+export type SwarmToolAction =
+  | { action: "add_member"; args: SwarmAddMemberArgs }
+  | { action: "set_model"; args: Record<string, unknown> }
+  | { action: "remove_member"; args: Record<string, unknown> }
+  | { action: "status"; args: Record<string, unknown> }
+  | { action: "models"; args: Record<string, unknown> }
+  | { action: "title"; args: Record<string, unknown> }
+  | { action: "close"; args: Record<string, unknown> };
+
+export function parseSwarmToolAction(
+  raw: unknown,
+): { ok: true; parsed: SwarmToolAction } | { ok: false; reason: string } {
+  if (!isObject(raw)) {
+    return { ok: false, reason: "arguments must be an object" };
+  }
+  switch (raw.action) {
+    case "add_member": {
+      const parsed = parseSwarmAddMemberArgs(raw);
+      if (!parsed.ok) return parsed;
+      return { ok: true, parsed: { action: "add_member", args: parsed.args } };
+    }
+    case "set_model":
+    case "remove_member":
+    case "status":
+    case "models":
+    case "title":
+    case "close":
+      return { ok: true, parsed: { action: raw.action, args: raw } };
+    default:
+      return { ok: false, reason: `Unknown omp-ui_swarm action: ${String(raw.action)}` };
+  }
 }
 
 export function parseSwarmMember(raw: unknown): SwarmMember | null {
@@ -812,6 +1030,22 @@ export function parseSwarmMember(raw: unknown): SwarmMember | null {
   ) {
     return null;
   }
+  if (
+    raw.machineKey !== undefined &&
+    (typeof raw.machineKey !== "string" || raw.machineKey.length === 0 || raw.machineKey.length > 64)
+  ) {
+    return null;
+  }
+  if (
+    raw.machineLabel !== undefined &&
+    raw.machineLabel !== null &&
+    typeof raw.machineLabel !== "string"
+  ) {
+    return null;
+  }
+  if (raw.projectCwd !== undefined && (typeof raw.projectCwd !== "string" || raw.projectCwd.length === 0)) {
+    return null;
+  }
 
   return {
     memberId: raw.memberId,
@@ -838,6 +1072,9 @@ export function parseSwarmMember(raw: unknown): SwarmMember | null {
     ...(raw.spendUsd !== undefined ? { spendUsd: raw.spendUsd } : {}),
     ...(raw.extraWakes !== undefined ? { extraWakes: raw.extraWakes } : {}),
     ...(raw.baselineSpendUsd !== undefined ? { baselineSpendUsd: raw.baselineSpendUsd } : {}),
+    ...(raw.machineKey !== undefined ? { machineKey: raw.machineKey } : {}),
+    ...(raw.machineLabel !== undefined ? { machineLabel: raw.machineLabel } : {}),
+    ...(raw.projectCwd !== undefined ? { projectCwd: raw.projectCwd } : {}),
   };
 }
 

@@ -338,4 +338,11 @@ describe("swarm role models proxy channels (#1495)", () => {
     expect(TAB_ROUTED_REQUESTS.has("project:setSwarmModels")).toBe(false);
     expect(REMOTE_PROXY_CHANNELS.has("settings:setSwarmModels")).toBe(false);
   });
+  it("proxies cross-host swarm worker lifecycle and tool reply channels while keeping swarm:workerToolCall out of REMOTE_TAB_EVENTS", () => {
+    for (const channel of ["swarm:workerPark", "swarm:workerResume", "swarm:workerToolReply"]) {
+      expect(REMOTE_PROXY_CHANNELS.has(channel), channel).toBe(true);
+    }
+    expect(REMOTE_TAB_EVENTS.has("swarm:workerToolCall")).toBe(false);
+    expect(REMOTE_PROXY_CHANNELS.has("swarm:workerToolCall")).toBe(false);
+  });
 });

@@ -16,6 +16,7 @@ import {
   type OwnedSessionRecord,
   type RpcFrame,
   type SwarmEvent,
+  type NewRpcSpawnRequest,
   type SwarmRoleModels,
 } from "@omp-ui/core";
 import { SwarmManager, type SwarmManagerDeps } from "./swarm-manager";
@@ -54,6 +55,16 @@ function createHarness(opts: {
   hostToolsImpl?: (tabId: string, role: "coordinator" | "none") => Promise<boolean>;
   onResume?: (tabId: string, initialCommands: RpcFrame[]) => void | Promise<void>;
   landedFinishWorktree?: SwarmManagerDeps["landedFinishWorktree"];
+  resolveRemotePlacement?: SwarmManagerDeps["resolveRemotePlacement"];
+  spawnRemoteWorker?: SwarmManagerDeps["spawnRemoteWorker"];
+  resumeRemoteWorker?: SwarmManagerDeps["resumeRemoteWorker"];
+  parkRemoteWorker?: SwarmManagerDeps["parkRemoteWorker"];
+  settleRemoteMember?: SwarmManagerDeps["settleRemoteMember"];
+  abortRemoteMember?: SwarmManagerDeps["abortRemoteMember"];
+  setRemoteSessionModel?: SwarmManagerDeps["setRemoteSessionModel"];
+  sendRemoteRpc?: SwarmManagerDeps["sendRemoteRpc"];
+  pullRemoteWorkerBranch?: SwarmManagerDeps["pullRemoteWorkerBranch"];
+  localInstanceId?: SwarmManagerDeps["localInstanceId"];
 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-swarm-mgr-"));
   tempDirs.push(dir);
@@ -225,6 +236,16 @@ function createHarness(opts: {
         if (rec) sessions.set(tabId, { ...rec, worktree: null });
         return { ok: true, destination: "main" };
       }),
+    resolveRemotePlacement: opts.resolveRemotePlacement,
+    spawnRemoteWorker: opts.spawnRemoteWorker,
+    resumeRemoteWorker: opts.resumeRemoteWorker,
+    parkRemoteWorker: opts.parkRemoteWorker,
+    settleRemoteMember: opts.settleRemoteMember,
+    abortRemoteMember: opts.abortRemoteMember,
+    setRemoteSessionModel: opts.setRemoteSessionModel,
+    sendRemoteRpc: opts.sendRemoteRpc,
+    pullRemoteWorkerBranch: opts.pullRemoteWorkerBranch,
+    localInstanceId: opts.localInstanceId,
     broadcast: () => {
       broadcastSnapshots.push([...callOrder]);
     },
@@ -3994,5 +4015,327 @@ describe("SwarmManager close/stop worktree cleanup", () => {
     expect(landedSpy).not.toHaveBeenCalled();
     expect(h.liveTabs.has(worker.tabId)).toBe(false);
     expect(h.sessions.get(worker.tabId)?.worktree).not.toBeNull();
+  });
+});
+
+describe("SwarmManager cross-host remote workers (Phase 8)", () => {
+  it("resolves remote placement for machine/requires, spawns with remoteCoordinator, and stores host metadata", async () => {
+    const placements: Array<{ projectCwd: string; machine?: string; requires?: string[] }> = [];
+    const remoteSpawns: Array<{ machineKey: string; req: NewRpcSpawnRequest }> = [];
+    const h = createHarness({
+      localInstanceId: () => "inst-coord-1",
+      resolveRemotePlacement: async (opts) => {
+        placements.push(opts);
+        return {
+          ok: true,
+          machineKey: "inst-gpu-1",
+          machineLabel: "gpu-box",
+          projectCwd: "/srv/repo",
+          syncBaseRef: "refs/omp-ui-sync/abc123",
+        };
+      },
+      spawnRemoteWorker: async (machineKey, req) => {
+        remoteSpawns.push({ machineKey, req });
+        return { tabId: `tab-remote-${remoteSpawns.length}` };
+      },
+    });
+
+    await h.mgr.start("tab-coord", "Run cross-host build");
+    const addRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c1",
+      toolCallId: "t1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: {
+        action: "add_member",
+        handle: "gpu-worker",
+        role: "worker",
+        workspace: "worktree",
+        machine: "gpu-box",
+        requires: ["gpu:nvidia"],
+        brief: "Compile CUDA kernels",
+      },
+    });
+
+    expect(addRes.ok).toBe(true);
+    expect(placements).toEqual([
+      { projectCwd: "/repo", machine: "gpu-box", requires: ["gpu:nvidia"] },
+    ]);
+    expect(remoteSpawns).toHaveLength(1);
+    expect(remoteSpawns[0]!.machineKey).toBe("inst-gpu-1");
+    expect(remoteSpawns[0]!.req.projectCwd).toBe("/srv/repo");
+    expect(remoteSpawns[0]!.req.worktree).toEqual({
+      mint: {
+        branch: expect.stringMatching(/^swarm\/.*-gpu-worker$/),
+        baseRef: "refs/omp-ui-sync/abc123",
+        baseBranch: null,
+      },
+    });
+    const detail = h.mgr.getDetailByTab("tab-coord")!;
+    const member = detail.meta.members.find((m) => m.handle === "gpu-worker")!;
+    expect(member.tabId).toBe("tab-remote-1");
+    expect(member.machineKey).toBe("inst-gpu-1");
+    expect(member.machineLabel).toBe("gpu-box");
+    expect(member.projectCwd).toBe("/srv/repo");
+    expect(remoteSpawns[0]!.req.swarm?.remoteCoordinator).toEqual({
+      instanceId: "inst-coord-1",
+      swarmId: detail.meta.swarmId,
+      memberId: member.memberId,
+    });
+    expect(h.spawnedWorkers).toHaveLength(0);
+  });
+
+  it("executes relayed board tools atomically and enforces machineKey, sessionId binding, and retired checks", async () => {
+    const h = createHarness({
+      localInstanceId: () => "inst-coord-1",
+      resolveRemotePlacement: async () => ({
+        ok: true,
+        machineKey: "inst-gpu-1",
+        machineLabel: "gpu-box",
+        projectCwd: "/srv/repo",
+        syncBaseRef: null,
+      }),
+      spawnRemoteWorker: async () => ({ tabId: "tab-remote-1" }),
+      settleRemoteMember: async () => true,
+    });
+
+    await h.mgr.start("tab-coord", "Cross-host board test");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c1",
+      toolCallId: "t1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: {
+        action: "add_member",
+        handle: "gpu-worker",
+        role: "worker",
+        workspace: "shared",
+        machine: "gpu-box",
+        brief: "Run remote checks",
+      },
+    });
+
+    const detail = h.mgr.getDetailByTab("tab-coord")!;
+    const worker = detail.meta.members.find((m) => m.handle === "gpu-worker")!;
+
+    // Wrong machineKey is rejected.
+    const wrongHost = await h.mgr.handleRemoteWorkerToolCall("inst-other", {
+      callId: "call-1",
+      coordinatorInstanceId: "inst-coord-1",
+      swarmId: detail.meta.swarmId,
+      memberId: worker.memberId,
+      tabId: worker.tabId,
+      sessionId: "sess-remote-1",
+      tool: SWARM_POST_TOOL_NAME,
+      args: { to: ["coordinator"], body: "spoofed" },
+    });
+    expect(wrongHost.ok).toBe(false);
+
+    // First valid call binds sessionId and appends post atomically.
+    const postRes = await h.mgr.handleRemoteWorkerToolCall("inst-gpu-1", {
+      callId: "call-2",
+      coordinatorInstanceId: "inst-coord-1",
+      swarmId: detail.meta.swarmId,
+      memberId: worker.memberId,
+      tabId: worker.tabId,
+      sessionId: "sess-remote-1",
+      tool: SWARM_POST_TOOL_NAME,
+      args: { postId: "remote-post-1", to: ["coordinator"], body: "[done] Built on gpu-box" },
+    });
+    expect(postRes.ok).toBe(true);
+    expect(
+      h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.memberId === worker.memberId)?.sessionId,
+    ).toBe("sess-remote-1");
+
+    // Valid read with the same sessionId succeeds and sees the board.
+    const readRes = await h.mgr.handleRemoteWorkerToolCall("inst-gpu-1", {
+      callId: "call-3",
+      coordinatorInstanceId: "inst-coord-1",
+      swarmId: detail.meta.swarmId,
+      memberId: worker.memberId,
+      tabId: worker.tabId,
+      sessionId: "sess-remote-1",
+      tool: SWARM_READ_TOOL_NAME,
+      args: { sinceSeq: 0 },
+    });
+    expect(readRes.ok).toBe(true);
+    if (readRes.ok) {
+      expect(readRes.text).toContain("[done] Built on gpu-box");
+    }
+
+    // Mismatched sessionId is fenced.
+    const fenced = await h.mgr.handleRemoteWorkerToolCall("inst-gpu-1", {
+      callId: "call-4",
+      coordinatorInstanceId: "inst-coord-1",
+      swarmId: detail.meta.swarmId,
+      memberId: worker.memberId,
+      tabId: worker.tabId,
+      sessionId: "sess-switched",
+      tool: SWARM_POST_TOOL_NAME,
+      args: { to: ["coordinator"], body: "should fail" },
+    });
+    expect(fenced.ok).toBe(false);
+    if (!fenced.ok) expect(fenced.error).toMatch(/fenced/i);
+
+    // Retiring the member rejects further relayed tool calls.
+    await h.mgr.removeMemberFromUi("tab-coord", worker.memberId);
+    const afterRetire = await h.mgr.handleRemoteWorkerToolCall("inst-gpu-1", {
+      callId: "call-5",
+      coordinatorInstanceId: "inst-coord-1",
+      swarmId: detail.meta.swarmId,
+      memberId: worker.memberId,
+      tabId: worker.tabId,
+      sessionId: "sess-remote-1",
+      tool: SWARM_READ_TOOL_NAME,
+      args: { sinceSeq: 0 },
+    });
+    expect(afterRetire.ok).toBe(false);
+    if (!afterRetire.ok) expect(afterRetire.error).toMatch(/retired/i);
+  });
+
+  it("pauses remote workers on host disconnect without closing swarm, and resumes + flushes pending wakes on rejoin", async () => {
+    vi.useFakeTimers();
+    const remoteRpcSent: Array<{ machineKey: string; tabId: string; cmd: RpcFrame }> = [];
+    const remoteResumed: Array<{ machineKey: string; tabId: string; cmds: RpcFrame[] }> = [];
+    const h = createHarness({
+      limits: { wakeDebounceMs: 50, quiescenceMs: 500 },
+      localInstanceId: () => "inst-coord-1",
+      resolveRemotePlacement: async () => ({
+        ok: true,
+        machineKey: "inst-gpu-1",
+        machineLabel: "gpu-box",
+        projectCwd: "/srv/repo",
+        syncBaseRef: null,
+      }),
+      spawnRemoteWorker: async () => {
+        h.liveTabs.add("tab-remote-1");
+        return { tabId: "tab-remote-1" };
+      },
+      sendRemoteRpc: (machineKey, tabId, cmd) => {
+        remoteRpcSent.push({ machineKey, tabId, cmd });
+      },
+      resumeRemoteWorker: async (machineKey, tabId, cmds) => {
+        remoteResumed.push({ machineKey, tabId, cmds });
+        h.liveTabs.add(tabId);
+      },
+    });
+
+    await h.mgr.start("tab-coord", "Disconnect resilience");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c1",
+      toolCallId: "t1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: {
+        action: "add_member",
+        handle: "gpu-worker",
+        role: "worker",
+        workspace: "shared",
+        machine: "gpu-box",
+        brief: "Build remote target",
+      },
+    });
+    // Coordinator and worker settle into waiting.
+    h.mgr.onFrame("tab-coord", { type: "agent_end" });
+    h.mgr.onFrame("tab-remote-1", { type: "agent_end" });
+
+    // Host drops: worker transitions to paused ("host unreachable"), swarm stays active and does not fire quiescence.
+    h.mgr.onRemoteHostStatusChanged("inst-gpu-1", false);
+    const duringDrop = h.mgr.getDetailByTab("tab-coord")!;
+    expect(duringDrop.meta.status).toBe("active");
+    const droppedWorker = duringDrop.meta.members.find((m) => m.handle === "gpu-worker")!;
+    expect(droppedWorker.state).toBe("paused");
+    expect(droppedWorker.pauseReason).toBe("host unreachable");
+
+    // Coordinator posts a mention while remote host is offline.
+    const postRes = await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c2",
+      toolCallId: "t2",
+      toolName: SWARM_POST_TOOL_NAME,
+      args: { to: ["gpu-worker"], body: "Please re-run tests once back online" },
+    });
+    expect(postRes.ok).toBe(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(remoteRpcSent).toHaveLength(0);
+    expect(remoteResumed).toHaveLength(0);
+    // Quiescence must NOT have fired while a worker is host unreachable.
+    expect(h.mgr.listPostsByTab("tab-coord", 0, 50).posts.some((p) => p.body.includes("quiescence"))).toBe(false);
+
+    // Host rejoins: worker returns to waiting and pending unread mention flushes immediately.
+    h.mgr.onRemoteHostStatusChanged("inst-gpu-1", true);
+    await vi.advanceTimersByTimeAsync(100);
+    const afterRejoin = h.mgr.getDetailByTab("tab-coord")!;
+    const rejoinedWorker = afterRejoin.meta.members.find((m) => m.handle === "gpu-worker")!;
+    expect(rejoinedWorker.state).toBe("waiting");
+    expect(rejoinedWorker.pauseReason).toBeNull();
+    expect(remoteRpcSent.length + remoteResumed.length).toBeGreaterThan(0);
+    const deliveredCmd = remoteRpcSent[0]?.cmd ?? remoteResumed[0]?.cmds[0];
+    expect(String(deliveredCmd?.message ?? "")).toContain("Please re-run tests once back online");
+  });
+
+  it("counts remote worker spend toward totalSpendUsd and aborts both local and remote workers when spendCapUsd trips", async () => {
+    const remoteAborts: Array<{ machineKey: string; tabId: string }> = [];
+    const h = createHarness({
+      localInstanceId: () => "inst-coord-1",
+      resolveRemotePlacement: async () => ({
+        ok: true,
+        machineKey: "inst-gpu-1",
+        machineLabel: "gpu-box",
+        projectCwd: "/srv/repo",
+        syncBaseRef: null,
+      }),
+      spawnRemoteWorker: async () => {
+        h.liveTabs.add("tab-remote-1");
+        h.runningTabs.add("tab-remote-1");
+        return { tabId: "tab-remote-1" };
+      },
+      abortRemoteMember: (machineKey, tabId) => {
+        remoteAborts.push({ machineKey, tabId });
+      },
+    });
+
+    await h.mgr.start("tab-coord", "Spend cap test", { spendCapUsd: 2.0 });
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c1",
+      toolCallId: "t1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: {
+        action: "add_member",
+        handle: "local-w",
+        role: "worker",
+        workspace: "shared",
+        brief: "Local work",
+      },
+    });
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c2",
+      toolCallId: "t2",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: {
+        action: "add_member",
+        handle: "remote-w",
+        role: "worker",
+        workspace: "shared",
+        machine: "gpu-box",
+        brief: "Remote work",
+      },
+    });
+
+    const detailBefore = h.mgr.getDetailByTab("tab-coord")!;
+    const localWorker = detailBefore.meta.members.find((m) => m.handle === "local-w")!;
+    const remoteWorker = detailBefore.meta.members.find((m) => m.handle === "remote-w")!;
+    h.runningTabs.add(localWorker.tabId);
+    h.runningTabs.add(remoteWorker.tabId);
+
+    // Local worker spends $0.80 (still under $2.00 cap).
+    h.mgr.onSpendChanged(localWorker.tabId, 0.8);
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.status).toBe("active");
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.totalSpendUsd).toBeCloseTo(0.8, 4);
+
+    // Remote worker spends $1.30 -> total $2.10 trips $2.00 cap and aborts both local & remote workers.
+    h.mgr.onSpendChanged(remoteWorker.tabId, 1.3);
+    const detailAfter = h.mgr.getDetailByTab("tab-coord")!;
+    expect(detailAfter.meta.status).toBe("paused");
+    expect(detailAfter.meta.totalSpendUsd).toBeCloseTo(2.1, 4);
+    expect(detailAfter.meta.pauseReason).toMatch(/spend cap/i);
+    expect(h.aborted).toContain(localWorker.tabId);
+    expect(remoteAborts).toEqual([{ machineKey: "inst-gpu-1", tabId: remoteWorker.tabId }]);
   });
 });

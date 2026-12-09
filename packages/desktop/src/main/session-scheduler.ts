@@ -758,6 +758,36 @@ export class SessionScheduler {
     }
   }
 
+  /**
+   * Ensures `machineKey`'s checkout at `projectCwd` contains the local checkout's
+   * HEAD commit via Phase 6 git-bundle sync, returning `baseRef` for worktree minting.
+   */
+  async syncBaseCommitToRemote(params: {
+    localCwd: string;
+    machineKey: string;
+    machineName: string;
+    projectCwd: string;
+    memberHeadSha: string | null;
+    syncId?: string;
+    deadlineMs?: number;
+  }): Promise<{ ok: true; baseRef: string | null } | { ok: false; reason: string }> {
+    if (!hasLocalGitCheckout(params.localCwd)) {
+      return { ok: true, baseRef: null };
+    }
+    return this.#syncBaseCommitToMember({
+      localCwd: params.localCwd,
+      machineKey: params.machineKey,
+      machineName: params.machineName,
+      projectCwd: params.projectCwd,
+      memberHeadSha: params.memberHeadSha,
+      dispatchId: params.syncId ?? this.#uuid(),
+      syncMode: "commit",
+      explicitBaseCommit: null,
+      requester: this.#deps.hosts.requester("user", null),
+      deadlineMs: params.deadlineMs ?? USER_FLEET_DEADLINE_MS,
+    });
+  }
+
   /** Unknown outcomes still unresolved; an entry drops once a session carries its dispatchId. */
   pending(): FleetPendingDispatch[] {
     if (this.#pending.size === 0) return [];

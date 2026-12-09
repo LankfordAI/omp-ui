@@ -344,6 +344,9 @@ const VALID_ARGS = {
   pauseSwarm: ["tab-1"],
   abortSwarmMember: ["tab-1", "member-1"],
   unpauseSwarmMember: ["tab-1", "member-1"],
+  swarmWorkerPark: ["tab-1"],
+  swarmWorkerResume: ["tab-1", [{ type: "prompt", message: "wake" }]],
+  swarmWorkerToolReply: [{ callId: "call-1", result: { ok: true, text: "posted #3" } }],
   getWebhooksState: [],
   setWebhooksEnabled: [true],
   createWebhook: [
@@ -963,6 +966,11 @@ describe("transport dispatch", () => {
     [CH.getSessionCouncilStatus, [null], "argument 0"],
     [CH.getSessionCouncilStatus, [42], "argument 0"],
     [CH.getSessionCouncilStatus, ["tab-1", "extra"], "expected at most 1"],
+    [CH.swarmWorkerPark, [42], "argument 0"],
+    [CH.swarmWorkerResume, ["tab-1", "not-an-array"], "argument 1"],
+    [CH.swarmWorkerToolReply, [{ callId: "", result: { ok: true, text: "ok" } }], "argument 0.callId"],
+    [CH.swarmWorkerToolReply, [{ callId: "call-1", result: { ok: true, error: "wrong" } }], "argument 0.result"],
+    [CH.swarmWorkerToolReply, [{ callId: "call-1", result: { ok: false, text: "wrong" } }], "argument 0.result"],
   ] as const)("rejects malformed request arguments before the handler", async (channel, args, path) => {
     const { table, calls } = recordingTable();
     await expect(dispatchRequest(table, channel, [...args])).rejects.toThrow(path);
