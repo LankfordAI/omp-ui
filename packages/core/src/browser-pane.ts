@@ -1,15 +1,8 @@
-// The browser pane wire contract (issue #519, ADR-0029). Pure — zero imports —
-// because renderer, desktop main, the server, and the generated extension all
-// share it: the renderer imports it via the @omp-ui/core/browser-pane subpath
-// exactly like capabilities.ts. The generating half (browser-pane-extension.ts)
-// interpolates these constants into the extension source, so the hidden
-// command, the custom-message type, and the agent's instruction text can never
-// drift between the two sides of the channel.
+// The browser pane wire contract (issue #519, ADR-0029, ADR-0108). Pure — zero
+// imports — because renderer, desktop main, and the server all share it: the
+// renderer imports it via the @omp-ui/core/browser-pane subpath exactly like
+// capabilities.ts.
 
-/** Hidden slash command the spawner sends to arm the extension (`set <json>` / `clear`). */
-export const BROWSER_PANE_COMMAND = "omp-ui-browser-pane";
-/** `customType` of the one hidden message the agent receives (#530). */
-export const BROWSER_PANE_CUSTOM_TYPE = "omp-ui:browser-pane";
 /** The one app-wide partition every pane page lives in (#531). */
 export const BROWSER_PANE_PARTITION = "persist:browser-pane";
 export const BROWSER_PANE_FPS = 30;
@@ -222,44 +215,15 @@ function hasControlCharacters(url: string): boolean {
   return false;
 }
 
-// Hidden slash messages the spawner sends (initialCommands) — the
-// capabilitiesMessage() idiom.
-
-export function browserPaneSetMessage(cdpUrl: string): string {
-  return `/${BROWSER_PANE_COMMAND} set ${JSON.stringify({ cdpUrl })}`;
-}
-
-export function browserPaneClearMessage(): string {
-  return `/${BROWSER_PANE_COMMAND} clear`;
-}
-
-/** The only endpoint shape the extension accepts: loopback host, port, 256-bit base64url token path. */
+/** The only endpoint shape minted by the browser pane bridge: loopback host, port, 256-bit base64url token path. */
 export const BROWSER_PANE_ENDPOINT_PATTERN = "^http://127\\.0\\.0\\.1:\\d{1,5}/[A-Za-z0-9_-]{43}$";
-const ENDPOINT_RE = new RegExp(BROWSER_PANE_ENDPOINT_PATTERN);
-
-/** Strict parse of the `set` payload; null unless `{ cdpUrl }` matches the endpoint pattern with no extra keys. */
-export function parseBrowserPaneSetArgs(args: string): { cdpUrl: string } | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(args);
-  } catch {
-    return null;
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
-  if (!("cdpUrl" in parsed) || Object.keys(parsed).length !== 1) return null;
-  const cdpUrl = parsed.cdpUrl;
-  if (typeof cdpUrl !== "string" || !ENDPOINT_RE.test(cdpUrl)) return null;
-  return { cdpUrl };
-}
 
 /** The string `app` argument around the endpoint (issue #1188). */
 export const BROWSER_PANE_APP_URL_FORM: readonly [string, string] = ['app: "', '" });'];
 
 /**
- * The hidden message the agent receives (#530, plus the direct-tools-first
- * routing policy of #561), split around the endpoint and around the `app`
- * argument so the generated extension and core compose the same text.
- *
+ * The standing instruction text the agent receives (#530, plus the
+ * direct-tools-first routing policy of #561, delivered via ADR-0108).
  * Issue #1031 retired the old "tab.click hangs against this endpoint; click
  * with tab.run(…)" workaround sentence and the version gate that dropped it:
  * re-proven obsolete on a live pane endpoint with omp 18.17 — `tab.click(sel)`
@@ -270,10 +234,10 @@ export const BROWSER_PANE_APP_URL_FORM: readonly [string, string] = ['app: "', '
  */
 export const BROWSER_PANE_INSTRUCTION_PARTS: readonly [string, string] = [
   '[omp-ui browser pane] This session has a browser pane the user sees live beside the transcript. It is available when the task requires browser interaction. Prefer the most direct interface: use read/search for repository files and static web content, and use installed CLIs or APIs with existing credentials for structured service work. Do not open a service console or begin interactive sign-in when an authenticated local CLI or API can complete the task. Use the browser pane for rendered UI, client-side JavaScript, browser state, browser-only authentication, or when the user explicitly asks to see or interact with a page. If a preferred CLI or API reports that browser authentication is required, use the pane for that authentication and then return to the CLI or API. To drive it from the eval kernel:\n  const tab = await browser.open({ name: "pane", url: "<http or https URL>", ',
-  '\nThe endpoint has exactly one page: every name you open shares it and its `url` navigates it. The user can click and type in the same page at any time, so observe before you act. tab.close only disconnects; the page stays open for the user; a pane you opened collapses on its own once you disconnect. Only http and https URLs load. This supersedes any earlier omp-ui browser pane endpoint.',
+  '\nThe endpoint has exactly one page: every name you open shares it and its `url` navigates it. The user can click and type in the same page at any time, so observe before you act. tab.close only disconnects; the page stays open for the user; a pane you opened collapses on its own once you disconnect. Only http and https URLs load.',
 ];
 
-/** The hidden message body with the CDP endpoint as a string `app` argument. */
+/** The standing guidance body with the CDP endpoint as a string `app` argument. */
 export function browserPaneInstruction(cdpUrl: string): string {
   return BROWSER_PANE_INSTRUCTION_PARTS[0] + BROWSER_PANE_APP_URL_FORM[0] + cdpUrl + BROWSER_PANE_APP_URL_FORM[1] + BROWSER_PANE_INSTRUCTION_PARTS[1];
 }

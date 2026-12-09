@@ -4,7 +4,7 @@ import {
   projectScopeGuidance,
   type ProjectScopeInput,
   type ProjectScopeRole,
-} from "./project-scope-extension";
+} from "./project-scope";
 
 const fences = {
   agentDir: "/home/u/.omp/agent",
@@ -30,10 +30,11 @@ const ROLE_MARK: Record<ProjectScopeRole, string> = {
   "no-dispatch": "This session cannot dispatch work to other sessions.",
 };
 
-describe("projectScopeGuidance (#1226, #1227)", () => {
+describe("projectScopeGuidance (#1226, #1227, #1655)", () => {
   it("dispatch text names the project, the session/project tools, planMode true, and local project requests", () => {
     const text = guidance("dispatch");
     expect(text).toContain('the project "scope-a" at /repos/scope-a.');
+    expect(text).not.toContain("replaces any earlier");
     expect(text).toContain("omp-ui_project_list");
     expect(text).toContain("omp-ui_session_dispatch");
     expect(text).toContain("omp-ui_project_add");
@@ -63,6 +64,7 @@ describe("projectScopeGuidance (#1226, #1227)", () => {
   it("a chat opens with the chat text and never names a project", () => {
     const text = guidance("dispatch", { kind: "chat", projectName: "ignored", projectCwd: "/chats/c1", checkoutPath: "/chats/c1" });
     expect(text).toContain("belongs to no project");
+    expect(text).not.toContain("replaces any earlier");
     expect(text).not.toContain("ignored");
     expect(text).toContain("omp-ui_session_dispatch");
   });

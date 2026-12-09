@@ -557,7 +557,7 @@ describe("native btw inject option gating (omp ≥ 19.4.3, issue #1578)", () => 
     });
   });
 
-  it("omits inject on omp < 19.4.3 (down to MIN_SUPPORTED_OMP 19.2.1)", async () => {
+  it("omits inject on omp < 19.4.3", async () => {
     setup("rpc-ui", null, "19.4.2");
     const ask = h.useStore.getState().askSideQuestion(h.TAB, "draft a steer");
     for (const { tabId, cmd } of [...h.sent]) h.respond(tabId, cmd, {}, true);

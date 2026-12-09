@@ -74,3 +74,5 @@ The arm rides ahead of `set_event_filter`, the host tool registration, and the f
 Still guidance, not a fence.
 
 **Amended 2026-12-08 (#1629, [ADR-0107](0107-split-session-scheduling-project-tools-and-fleet-host-management.md)):** Project scope guidance now gates on `sessionToolAccess` and directs cross-project work to `omp-ui_session_dispatch` and unregistered local repositories to `omp-ui_project_add` (replacing `omp-ui_fleet_dispatch` and `omp-ui_fleet_project` on `"this computer"`).
+
+**Amended 2026-12-09 (#1655, [ADR-0108](0108-standing-guidance-via-before-agent-start.md)):** Project scope guidance (`packages/core/src/project-scope.ts`) now delivers as the `projectScope` section of the consolidated `omp-ui-standing-guidance.ts` bridge via `before_agent_start` instead of a content-deduped hidden custom message, and drops the obsolete "replaces any earlier" sentence.

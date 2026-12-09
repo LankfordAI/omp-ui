@@ -1,59 +1,19 @@
-import * as path from "node:path";
-import { writeLineageArtifact } from "./lineage-artifact";
-import { hiddenContextArmMessage, hiddenContextExtensionSource } from "./hidden-context-extension";
-
 /**
- * Project scope guidance (#1226, #1227, ADR-0098): one hidden custom message
- * every native session carries. It tells a project session to make
- * repository changes only inside its own checkout (a chat: in no repository),
- * where other repositories' work goes instead (a dispatched session, the
- * dispatching session, or the user), and how to treat files outside every
- * repository. The main process arms it at protocol readiness from the same
- * fleet tool access value that registers the fleet tools.
- *
- * Unlike the Ask pin, the text changes when the checkout or role changes
- * (worktree convert/release, fork, migration, setting flip), so the bridge
- * dedupes on content: it sends only when the latest project scope message on
- * the branch is absent or differs. Every text opens by saying it replaces any
- * earlier one. Guidance, not enforcement.
+ * Project scope guidance (#1226, #1227, ADR-0098, ADR-0108): pure text
+ * composition for the `projectScope` section of the standing guidance bridge.
+ * Tells a project session to make repository changes only inside its own
+ * checkout (a chat: in no repository), where other repositories' work goes
+ * instead (a dispatched session, the dispatching session, or the user), and
+ * how to treat files outside every repository. Guidance, not enforcement.
  */
 
-export const PROJECT_SCOPE_COMMAND = "omp-ui-project-scope";
-export const PROJECT_SCOPE_CUSTOM_TYPE = "omp-ui:project-scope";
 export const PROJECT_SCOPE_TEXT_MAX = 4_000;
-/** The extension file lives beside the transcript so it dies with the lineage. */
-const EXTENSION = "omp-ui-project-scope.ts";
-
-export function projectScopeExtensionPath(lineageDir: string): string {
-  return path.join(lineageDir, EXTENSION);
-}
-
-/** Rewritten on every rpc spawn, like every generated bridge. */
-export function writeProjectScopeExtension(lineageDir: string): string {
-  return writeLineageArtifact(
-    lineageDir,
-    projectScopeExtensionPath(lineageDir),
-    hiddenContextExtensionSource({
-      command: PROJECT_SCOPE_COMMAND,
-      customType: PROJECT_SCOPE_CUSTOM_TYPE,
-      textMax: PROJECT_SCOPE_TEXT_MAX,
-      label: "omp-ui project scope",
-      resendOn: ["session_compact", "session_branch", "session_switch"],
-      dedupe: "content",
-    }),
-  );
-}
-
-/** The hidden slash command the spawner pushes ahead of the readiness commands. */
-export function projectScopeArmMessage(text: string): string {
-  return hiddenContextArmMessage(PROJECT_SCOPE_COMMAND, text);
-}
 
 /**
- * - `dispatch`: the session may dispatch other repositories' work (fleet tools granted, not private).
+ * - `dispatch`: the session may dispatch other repositories' work (session tools granted, not private).
  * - `report-to-parent`: an agent-dispatched session; it reports other repositories' needs back.
- * - `report-to-user`: a private session with the fleet tools; it never hands its context to a dispatched session.
- * - `no-dispatch`: a session without the fleet tools (setting off, or started by an external sender).
+ * - `report-to-user`: a private session with the session tools; it never hands its context to a dispatched session.
+ * - `no-dispatch`: a session without the session tools (setting off, or started by an external sender).
  */
 export type ProjectScopeRole = "dispatch" | "report-to-parent" | "report-to-user" | "no-dispatch";
 
@@ -98,11 +58,11 @@ const ROLE_TEXT: Record<ProjectScopeRole, string> = {
 };
 
 function opening(location: string): string {
-  return `omp-ui project scope. This replaces any earlier omp-ui project scope message. ${location} Make repository changes only inside that checkout. Reading other repositories for context is fine, and this rule does not limit session artifacts (local://) or the omp-ui vault tools, which follow their own rules.`;
+  return `omp-ui project scope. ${location} Make repository changes only inside that checkout. Reading other repositories for context is fine, and this rule does not limit session artifacts (local://) or the omp-ui vault tools, which follow their own rules.`;
 }
 
 const CHAT_OPENING =
-  "omp-ui project scope. This replaces any earlier omp-ui project scope message. This session is a chat: it belongs to no project, and its working directory is a scratch folder. Do not edit any repository from this chat. Reading repositories for context is fine, and this rule does not limit session artifacts (local://) or the omp-ui vault tools, which follow their own rules.";
+  "omp-ui project scope. This session is a chat: it belongs to no project, and its working directory is a scratch folder. Do not edit any repository from this chat. Reading repositories for context is fine, and this rule does not limit session artifacts (local://) or the omp-ui vault tools, which follow their own rules.";
 
 interface FenceNames {
   agent: string;
@@ -147,10 +107,10 @@ function outsideFiles(names: FenceNames, child: boolean): string {
 }
 
 /**
- * Model-facing guidance. Never exceeds PROJECT_SCOPE_TEXT_MAX (the bridge
- * drops an over-cap arm silently). Three tiers, first that fits wins:
- * full location + named fences, LOCATION_FALLBACK + named fences,
- * LOCATION_FALLBACK + generic fences. Role paragraphs are always intact.
+ * Model-facing guidance. Never exceeds PROJECT_SCOPE_TEXT_MAX. Three tiers,
+ * first that fits wins: full location + named fences, LOCATION_FALLBACK +
+ * named fences, LOCATION_FALLBACK + generic fences. Role paragraphs are always
+ * intact.
  */
 export function projectScopeGuidance(input: ProjectScopeInput): string {
   const role = ROLE_TEXT[input.role];

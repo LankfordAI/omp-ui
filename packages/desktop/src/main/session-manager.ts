@@ -6,17 +6,17 @@ import {
   CH,
   base64Bytes,
   bracketedImagePaste,
-  browserPaneSetMessage,
+  browserPaneInstruction,
   canonicalCheckoutKey,
   capabilityToolMutationMessage,
   askContextArmMessage,
   askContextText,
-  projectScopeArmMessage,
   projectScopeGuidance,
   type ProjectScopeRole,
   openUiGuidance,
-  openUiGuidanceArmMessage,
   shouldArmOpenUiGuidance,
+  standingGuidanceSetMessage,
+  type StandingGuidanceSections,
   type SessionToolAccess,
   readAskContext,
   renderSessionSummary,
@@ -76,7 +76,6 @@ import {
   withoutAppImageRuntime,
   withoutProviderKeys,
   isWithin,
-  knowledgeVaultArmMessage,
   knowledgeVaultGuidance,
   mcpRuntimeStatusMessage,
   privateChildEnv,
@@ -1546,34 +1545,30 @@ export class SessionManager {
     return askContextText({ sessionId: source.sessionId, summary, transcriptPath: loc.filePath, ompVersion });
   }
 
-  /** Project scope guidance (#1226, #1227, ADR-0098): every native session gets it. */
-  private projectScopeArm(record: OwnedSessionRecord, access: SessionToolAccess): object {
+  /** Project scope guidance text (#1226, #1227, ADR-0098, ADR-0108): every native session gets it. */
+  private projectScopeText(record: OwnedSessionRecord, access: SessionToolAccess): string {
     const role: ProjectScopeRole =
       access === "agent-recursion" ? "report-to-parent"
       : access === "granted" ? (record.private ? "report-to-user" : "dispatch")
       : "no-dispatch"; // setting-off, external-sender
     const project = record.chat ? undefined : this.deps.registry.projects.find((p) => p.path === record.projectCwd);
-    return {
-      type: "prompt",
-      id: `omp-ui-initial-project-scope-${randomUUID()}`,
-      message: projectScopeArmMessage(projectScopeGuidance({
-        kind: record.chat ? "chat" : "project",
-        projectName: project?.name ?? path.basename(record.projectCwd),
-        projectCwd: record.projectCwd,
-        checkoutPath: record.worktree?.path ?? record.projectCwd,
-        role,
-        fences: {
-          agentDir: getOmpAgentDir(),
-          userData: path.dirname(this.deps.registryFile),
-          sessionsRoot: this.deps.getSessionsRoot(),
-          archiveRoot: this.deps.getArchiveRoot(),
-        },
-      })),
-    };
+    return projectScopeGuidance({
+      kind: record.chat ? "chat" : "project",
+      projectName: project?.name ?? path.basename(record.projectCwd),
+      projectCwd: record.projectCwd,
+      checkoutPath: record.worktree?.path ?? record.projectCwd,
+      role,
+      fences: {
+        agentDir: getOmpAgentDir(),
+        userData: path.dirname(this.deps.registryFile),
+        sessionsRoot: this.deps.getSessionsRoot(),
+        archiveRoot: this.deps.getArchiveRoot(),
+      },
+    });
   }
 
-  /** Proactive OpenUI guidance (#1597, ADR-0106): armed on human-facing interactive native sessions. */
-  private openUiGuidanceArm(record: OwnedSessionRecord): object | null {
+  /** Proactive OpenUI guidance text (#1597, ADR-0106, ADR-0108): armed on human-facing interactive native sessions. */
+  private openUiGuidanceText(record: OwnedSessionRecord): string | null {
     const eligible = shouldArmOpenUiGuidance({
       chat: record.chat,
       requestedByKind: record.fleet?.requestedBy.kind ?? null,
@@ -1581,11 +1576,7 @@ export class SessionManager {
       swarmMember: record.swarm != null && record.swarm.role !== "coordinator",
     });
     if (!eligible) return null;
-    return {
-      type: "prompt",
-      id: `omp-ui-initial-openui-guidance-${randomUUID()}`,
-      message: openUiGuidanceArmMessage(openUiGuidance(record.chat ? "chat" : "project")),
-    };
+    return openUiGuidance(record.chat ? "chat" : "project");
   }
 
   /**
@@ -2255,7 +2246,7 @@ export class SessionManager {
     entry.fleetWakeBridgeLoaded = bridgeLoaded.fleetWake;
     // The bridge listener outlives the process: a relaunch under the same tab
     // reuses the endpoint, so the agent's remembered URL stays valid (#519).
-    const cdpUrl = bridgeLoaded.browserPane ? await this.browserPanes.ensureEndpoint(record.tabId) : null;
+    const cdpUrl = bridgeLoaded.standingGuidance ? await this.browserPanes.ensureEndpoint(record.tabId) : null;
     entry.browserPaneArmed = cdpUrl !== null;
     // The registration commands ride at the tail: like every initialCommand
     // they land before the first turn either way, but the host tool/scheme
@@ -2293,17 +2284,11 @@ export class SessionManager {
         message: capabilitiesMessage(),
       });
     }
-    if (cdpUrl !== null) {
-      initialCommands.push({
-        type: "prompt",
-        id: `omp-ui-initial-browser-pane-${randomUUID()}`,
-        message: browserPaneSetMessage(cdpUrl),
-      });
-    }
+    const browserPaneText = cdpUrl !== null ? browserPaneInstruction(cdpUrl) : null;
     // The vault project identity (#787, #794): resolved once per rpc launch
     // beside the Knowledge-home resolve — every launch (fresh, resume,
     // relaunch) re-enters here, so a changed remote takes effect on the next
-    // launch. Independent of bridgeLoaded.knowledgeVault: the vault tools
+    // launch. Independent of bridgeLoaded.standingGuidance: the vault tools
     // register on registry non-emptiness alone, so a docs-home project can
     // still be handed them.
     if (vaults.vaults.length > 0) {
@@ -2322,15 +2307,16 @@ export class SessionManager {
             ),
       );
     }
-    // The Knowledge home's hidden guidance (#766, #768, ADR-0048), sent once per
-    // spawn, so a change reaches the next spawn. With no vault registered the
-    // message has nothing to say: there is no write part and no day part, so no git runs.
-    if (!record.private && bridgeLoaded.knowledgeVault && vaults.vaults.length > 0) {
+    // The Knowledge home's standing guidance (#766, #768, ADR-0048, ADR-0108),
+    // computed once per spawn and delivered through the standing-guidance bridge.
+    // With no vault registered the section has nothing to say, so no git runs.
+    let knowledgeVaultText: string | null = null;
+    if (!record.private && bridgeLoaded.standingGuidance && vaults.vaults.length > 0) {
       const homeProject = this.deps.registry.projects.find((project) => project.path === record.projectCwd);
       const resolved = record.chat
         ? chatKnowledgeHome(vaults)
         : await resolveKnowledgeHome(homeProject?.knowledgeHome ?? null, record.projectCwd, vaults);
-      const guidance = knowledgeVaultGuidance({
+      knowledgeVaultText = knowledgeVaultGuidance({
         write:
           resolved.kind === "vault" || resolved.kind === "both"
             ? { vault: resolved.vault, both: resolved.kind === "both" }
@@ -2339,13 +2325,6 @@ export class SessionManager {
         dayWriteUp: true,
         voice: this.deps.registry.getSetting("vaultNoteVoice"),
       });
-      if (guidance !== null) {
-        initialCommands.push({
-          type: "prompt",
-          id: `omp-ui-initial-knowledge-vault-${randomUUID()}`,
-          message: knowledgeVaultArmMessage(guidance),
-        });
-      }
     }
     // The Ask chat's pinned context (#895, ADR-0060). The title goes to omp's
     // header only while unmaterialized: after that the header owns it and a
@@ -2765,10 +2744,24 @@ export class SessionManager {
         hasRemoteInstances: this.deps.hasRemoteInstances?.() ?? false,
         hostToolsEnabled: this.deps.registry.getSetting("fleetAgentHostTools"),
       });
-      // Same access value as the session tool registration below (#1226), read
-      // from the record as it is now, so a worktree relaunch names its checkout.
-      const scopeArm = bridgeLoaded.projectScope ? this.projectScopeArm(current, entry.sessionToolAccess) : null;
-      const openUiArm = bridgeLoaded.openUiGuidance ? this.openUiGuidanceArm(current) : null;
+      // Consolidated standing guidance (#1655, ADR-0108): all active sections
+      // ride one /omp-ui-standing-guidance set {...} command ahead of
+      // set_event_filter, set_host_tools, and any fleet prompt.
+      let standingGuidanceArm: object | null = null;
+      if (bridgeLoaded.standingGuidance) {
+        const sections: StandingGuidanceSections = {
+          projectScope: this.projectScopeText(current, entry.sessionToolAccess),
+        };
+        if (knowledgeVaultText !== null) sections.knowledgeVault = knowledgeVaultText;
+        if (browserPaneText !== null) sections.browserPane = browserPaneText;
+        const openUiText = this.openUiGuidanceText(current);
+        if (openUiText !== null) sections.openUi = openUiText;
+        standingGuidanceArm = {
+          type: "prompt",
+          id: `omp-ui-initial-standing-guidance-${randomUUID()}`,
+          message: standingGuidanceSetMessage(sections),
+        };
+      }
       const commands = [...initialCommands];
       const held = this.heldPrompts.initialCommand(current, entry.modelHold !== null);
       if (held !== null) commands.push(held);
@@ -2829,8 +2822,7 @@ export class SessionManager {
       });
       commands.splice(registrationIndex + 2, 0, tools);
       // Ahead of set_event_filter, the tool registration, and the fleet prompt.
-      const preRegArms = [scopeArm, openUiArm].filter((arm): arm is object => arm !== null);
-      if (preRegArms.length > 0) commands.splice(registrationIndex, 0, ...preRegArms);
+      if (standingGuidanceArm !== null) commands.splice(registrationIndex, 0, standingGuidanceArm);
       for (const command of commands) {
         if (isObject(command) && MODEL_HOLD_COMMANDS.has(String(command.type)) && typeof command.message === "string")
           this.admitArtifactPrompt(record.tabId, command.message);

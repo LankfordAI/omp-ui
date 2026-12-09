@@ -261,8 +261,10 @@ describe.skipIf(ompPath === null)("omp's native fork command on the real runtime
     expect(header).toBeDefined();
     expect(header!.id).toBe(newId);
     expect(header!.parentSession).toBe(originalFile);
-    // The new file ends on the fork path: the forked entry is its last entry.
-    expect(lines.at(-1)!.id).toBe(entryId);
+    // The new file ends on the fork path: the forked entry is its last message
+    // entry (omp 19.4+ may append a trailing `session_activation` custom marker).
+    const messageLines = lines.filter((line) => line.type === "message");
+    expect(messageLines.at(-1)?.id).toBe(entryId);
 
     // The source file is byte-identical and still on disk.
     expect(fs.readFileSync(originalFile)).toEqual(originalBytes);

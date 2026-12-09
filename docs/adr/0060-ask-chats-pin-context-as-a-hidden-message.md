@@ -1,8 +1,9 @@
 # Ask chats pin the source session's summary as one hidden message, never a system-prompt flag
 
 > **Status:** Accepted, 2026-10-20 ([#895](https://github.com/LankfordAI/omp-ui/issues/895));
-> amended by [#1189](https://github.com/LankfordAI/omp-ui/issues/1189) (2026-11-16):
-> the deep-dive tail is version-routed — see *Amended by #1189*.
+> amended by [#1189](https://github.com/LankfordAI/omp-ui/issues/1189) (2026-11-16),
+> [#1214](https://github.com/LankfordAI/omp-ui/issues/1214), and
+> [ADR-0108](0108-standing-guidance-via-before-agent-start.md) ([#1655](https://github.com/LankfordAI/omp-ui/issues/1655), 2026-12-09).
 
 *Ask about this session* starts a fresh **Chat** (ADR-0059) about another
 session: the user wants to ask "what did that session decide, and why?"
@@ -159,3 +160,11 @@ so no surface of the chat hides with the seance window closing.
 With the omp 18.22.0 floor, the pinned tail always points to `read` on the
 transcript path or `archive.session(path)` in eval. It no longer checks the
 harness version; neither route wakes the source session.
+
+## Amended by #1655 (ADR-0108): snapshots only
+
+[ADR-0108](0108-standing-guidance-via-before-agent-start.md) moved standing
+guidance (`projectScope`, `knowledgeVault`, `browserPane`, `openUi`) onto
+`before_agent_start` system-prompt appending (`omp-ui-standing-guidance.ts`).
+`hidden-context-extension.ts` now serves only snapshot bridges (Ask chat pin
+and Restart carryover), and the unused `dedupe: "content"` mode is removed.

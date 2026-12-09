@@ -7,7 +7,7 @@ import type { GitRunner } from "./branches";
 import { projectSlug } from "./paths";
 import { advisorOverlayPath } from "./advisor-overlay";
 import { advisorStatsExtensionPath } from "./advisor-stats-extension";
-import { browserPaneExtensionPath } from "./browser-pane-extension";
+import { standingGuidanceExtensionPath } from "./standing-guidance-extension";
 import { capabilitiesExtensionPath } from "./capabilities-extension";
 import { compactionMethodOverlayPath } from "./compaction-overlay";
 import { gitGuardOverlayPath } from "./git-guard-overlay";
@@ -120,7 +120,7 @@ const GENERATED_FILE_SOURCES: ReadonlyArray<(lineageDir: string) => string> = [
   contextBreakdownExtensionPath,
   asyncJobsExtensionPath,
   sessionSpendExtensionPath,
-  browserPaneExtensionPath,
+  standingGuidanceExtensionPath,
   treeExtensionPath,
   sideCommandsExtensionPath,
   advisorOverlayPath,
