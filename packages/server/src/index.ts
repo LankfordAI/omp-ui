@@ -656,7 +656,13 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         json(400, { error: err instanceof Error ? err.message : "invalid pairing request" });
         return;
       }
-      const outcome = auth.redeemInvite(parsed);
+      let outcome: ReturnType<FleetPeerAuth["redeemInvite"]>;
+      try {
+        outcome = auth.redeemInvite(parsed);
+      } catch {
+        json(500, { error: "internal pairing error" });
+        return;
+      }
       if (outcome.status === 200) {
         loginThrottle.clear(ip);
         json(200, outcome.body);

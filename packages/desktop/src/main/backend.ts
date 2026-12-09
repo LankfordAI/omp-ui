@@ -3027,6 +3027,9 @@ export class MainBackend {
           [CH.fleetPullBranch]: () => {
             throw new Error("Pulling a remote fleet branch is only available in the desktop app.");
           },
+          [CH.fleetPickProjectRoot]: () => {
+            throw new Error("Picking a Fleet project root folder is only available in the desktop app.");
+          },
         } : {}),
       },
       notify: {

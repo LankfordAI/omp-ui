@@ -904,7 +904,7 @@ function sessionTools(): RpcHostToolDefinition[] {
             type: "string",
             enum: [...FLEET_SYNC_BASE_MODES],
             description:
-              'Optional local git sync before remote dispatch: "none" (default, use the target machine\'s checkout as-is), "commit" (bundle local HEAD commits onto the target machine before creating its worktree), or "commit-and-wip" (bundle local HEAD plus uncommitted working-tree changes as a snapshot commit without mutating the local checkout).',
+              'Optional local git sync before remote worktree dispatch: "commit" (default when dispatching from a local git checkout: bundle missing local HEAD commits onto the target machine before creating its worktree), "commit-and-wip" (bundle local HEAD plus uncommitted working-tree changes as a snapshot commit without mutating the local checkout), or "none" (skip syncing and use the target machine\'s checkout as-is).',
           },
           autoProvision: {
             type: "boolean",
