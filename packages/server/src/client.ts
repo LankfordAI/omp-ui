@@ -20,6 +20,18 @@ import {
   isCredentialClose,
   nextFrameRetryDelay,
 } from "./transport-core";
+import {
+  FLEET_PAIR_PATH,
+  FLEET_PEER_TOKEN_PREFIX,
+  type FleetPairRedeemRequest,
+  type FleetPairRedeemResponse,
+} from "@omp-ui/core/fleet-peers";
+import { FLEET_RUNGS, type FleetRung } from "@omp-ui/core/fleet";
+import {
+  createPinnedHttpsAgent,
+  pinnedHttpsRequest,
+  TlsFingerprintMismatchError,
+} from "./tls";
 
 /**
  * The dial-out half of the remote transport (issue #416): one omp-ui's main
@@ -41,13 +53,28 @@ export interface InstanceClient {
 
 export type InstanceConnectFailure =
   | { kind: "unauthorized" }
-  | { kind: "unreachable"; message: string };
+  | { kind: "unreachable"; message: string }
+  | { kind: "tls-mismatch"; message: string; expected: string; actual: string | null };
+
+const TLS_MISMATCH_MESSAGE = "certificate fingerprint changed — re-verify in Edit";
 
 export class InstanceConnectError extends Error {
   constructor(readonly failure: InstanceConnectFailure) {
     super(failure.kind === "unauthorized" ? "credential rejected" : failure.message);
     this.name = "InstanceConnectError";
   }
+}
+
+function tlsMismatchFailure(err: unknown): InstanceConnectFailure | null {
+  if (err instanceof TlsFingerprintMismatchError) {
+    return {
+      kind: "tls-mismatch",
+      message: TLS_MISMATCH_MESSAGE,
+      expected: err.expected,
+      actual: err.actual,
+    };
+  }
+  return null;
 }
 
 const DEFAULT_CONNECT_TIMEOUT_MS = REMOTE_CONNECT_TIMEOUT_MS;
@@ -59,14 +86,22 @@ const DEFAULT_CONNECT_TIMEOUT_MS = REMOTE_CONNECT_TIMEOUT_MS;
 export function connectInstanceClient(
   origin: string,
   credential: string,
-  opts: { timeoutMs?: number } = {},
+  opts: { timeoutMs?: number; tlsFingerprint?: string | null } = {},
 ): Promise<InstanceClient> {
   return new Promise<InstanceClient>((resolve, reject) => {
     const headers = { authorization: `Bearer ${credential}` };
     const base = origin.replace(/^http/, "ws");
+    const usePinnedTls =
+      origin.startsWith("https://") &&
+      typeof opts.tlsFingerprint === "string" &&
+      opts.tlsFingerprint.length > 0;
+    const makeWsOpts = () =>
+      usePinnedTls
+        ? { headers, agent: createPinnedHttpsAgent(opts.tlsFingerprint!) }
+        : { headers };
     let ws: WebSocket;
     try {
-      ws = new WebSocket(`${base}${REMOTE_WS_PATH}`, { headers });
+      ws = new WebSocket(`${base}${REMOTE_WS_PATH}`, makeWsOpts());
     } catch (err) {
       reject(new InstanceConnectError({
         kind: "unreachable",
@@ -74,7 +109,6 @@ export function connectInstanceClient(
       }));
       return;
     }
-
     const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
     const eventCbs: Array<(channel: string, args: unknown[]) => void | Promise<void>> = [];
     const closeCbs: Array<(code: number, reason: string) => void> = [];
@@ -163,7 +197,7 @@ export function connectInstanceClient(
       if (stopped || ws.readyState !== WebSocket.OPEN || frameKey === null || frames !== null) return;
       const socket = new WebSocket(
         `${base}${REMOTE_FRAME_WS_PATH}?${REMOTE_FRAME_KEY_PARAM}=${frameKey}`,
-        { headers },
+        makeWsOpts(),
       );
       frames = socket;
       frameTimer = setTimeout(() => socket.terminate(), DEFAULT_CONNECT_TIMEOUT_MS);
@@ -198,8 +232,13 @@ export function connectInstanceClient(
           socket.terminate();
         }
       });
-      socket.on("error", () => {
-        // Close schedules an independent retry; an HTTP 401 above instead tears down the pair.
+      socket.on("error", (err: Error) => {
+        const mismatch = tlsMismatchFailure(err);
+        if (mismatch !== null) {
+          failure = mismatch;
+          stop();
+        }
+        // Otherwise close schedules an independent retry; an HTTP 401 above instead tears down the pair.
       });
       socket.on("close", (code) => {
         if (frames !== socket) return;
@@ -223,6 +262,11 @@ export function connectInstanceClient(
     });
 
     ws.on("error", (err: Error) => {
+      const mismatch = tlsMismatchFailure(err);
+      if (mismatch !== null) {
+        failure = mismatch;
+        return;
+      }
       if (failure === null) failure = { kind: "unreachable", message: err.message };
     });
 
@@ -282,16 +326,78 @@ export function connectInstanceClient(
  * credential the server set in its cookie. 401 → "Wrong password."; 429 →
  * "Too many attempts. Try again in Ns."; anything else → the status text.
  */
-export async function signInForCredential(origin: string, password: string): Promise<string> {
-  let response: Response;
-  try {
-    response = await fetch(`${origin}/login`, {
+interface HttpPostResult {
+  status: number;
+  statusText: string;
+  contentType: string;
+  retryAfter: string | null;
+  setCookies: string[];
+  bodyText: string;
+}
+
+async function postToOrigin(
+  origin: string,
+  urlPath: string,
+  contentType: string,
+  body: string,
+  tlsFingerprint?: string | null,
+): Promise<HttpPostResult> {
+  const fullUrl = `${origin}${urlPath}`;
+  const usePinnedTls =
+    origin.startsWith("https://") &&
+    typeof tlsFingerprint === "string" &&
+    tlsFingerprint.length > 0;
+  if (usePinnedTls) {
+    const res = await pinnedHttpsRequest(fullUrl, tlsFingerprint, {
       method: "POST",
-      redirect: "manual",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ password }),
+      headers: { "content-type": contentType },
+      body,
     });
+    const rawCt = res.headers["content-type"];
+    const rawRetry = res.headers["retry-after"];
+    const rawSetCookie = res.headers["set-cookie"];
+    return {
+      status: res.status,
+      statusText: res.statusText,
+      contentType: Array.isArray(rawCt) ? (rawCt[0] ?? "") : (rawCt ?? ""),
+      retryAfter: Array.isArray(rawRetry) ? (rawRetry[0] ?? null) : (rawRetry ?? null),
+      setCookies: Array.isArray(rawSetCookie) ? rawSetCookie : rawSetCookie ? [rawSetCookie] : [],
+      bodyText: res.body.toString("utf8"),
+    };
+  }
+  const response = await fetch(fullUrl, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": contentType },
+    body,
+  });
+  return {
+    status: response.status,
+    statusText: response.statusText,
+    contentType: response.headers.get("content-type") ?? "",
+    retryAfter: response.headers.get("retry-after"),
+    setCookies: response.headers.getSetCookie(),
+    bodyText: await response.text(),
+  };
+}
+
+export async function signInForCredential(
+  origin: string,
+  password: string,
+  opts: { tlsFingerprint?: string | null } = {},
+): Promise<string> {
+  let response: HttpPostResult;
+  try {
+    response = await postToOrigin(
+      origin,
+      "/login",
+      "application/x-www-form-urlencoded",
+      new URLSearchParams({ password }).toString(),
+      opts.tlsFingerprint,
+    );
   } catch (err) {
+    const mismatch = tlsMismatchFailure(err);
+    if (mismatch !== null) throw new InstanceConnectError(mismatch);
     throw new Error(
       `could not reach ${origin}: ${err instanceof Error ? err.message : String(err)}`,
       { cause: err },
@@ -300,13 +406,13 @@ export async function signInForCredential(origin: string, password: string): Pro
   if (response.status === 401) {
     // A password-enabled remote answers the form with its login page; a token-only remote has
     // no /login route and falls through to the bare text 401 (server/index.ts).
-    const html = (response.headers.get("content-type") ?? "").includes("text/html");
+    const html = response.contentType.includes("text/html");
     throw new Error(
       html ? "Wrong password." : "the remote has no sign-in password — join with its access token instead",
     );
   }
   if (response.status === 429) {
-    const retryAfter = response.headers.get("retry-after") ?? "?";
+    const retryAfter = response.retryAfter ?? "?";
     throw new Error(`Too many attempts. Try again in ${retryAfter}s.`);
   }
   if (response.status !== 302) {
@@ -314,11 +420,114 @@ export async function signInForCredential(origin: string, password: string): Pro
       `sign-in failed: HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}`,
     );
   }
-  for (const cookie of response.headers.getSetCookie()) {
+  for (const cookie of response.setCookies) {
     if (!cookie.startsWith(`${REMOTE_COOKIE}=`)) continue;
     const raw = cookie.slice(REMOTE_COOKIE.length + 1);
     const end = raw.indexOf(";");
     return decodeURIComponent(end === -1 ? raw : raw.slice(0, end));
   }
   throw new Error("sign-in succeeded but the remote set no credential cookie");
+}
+
+function isFleetRung(value: unknown): value is FleetRung {
+  return typeof value === "string" && (FLEET_RUNGS as readonly string[]).includes(value);
+}
+
+function parseRedeemResponse(body: unknown): FleetPairRedeemResponse | null {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return null;
+  const r = body as Record<string, unknown>;
+  if (
+    typeof r.peerToken !== "string" ||
+    !r.peerToken.startsWith(FLEET_PEER_TOKEN_PREFIX) ||
+    r.peerToken.length <= FLEET_PEER_TOKEN_PREFIX.length
+  ) {
+    return null;
+  }
+  if (typeof r.peerId !== "string" || r.peerId === "") return null;
+  if (typeof r.memberInstanceId !== "string" || r.memberInstanceId === "") return null;
+  if (!isFleetRung(r.effectiveRung) || !isFleetRung(r.ceiling)) return null;
+  return {
+    peerToken: r.peerToken,
+    peerId: r.peerId,
+    memberInstanceId: r.memberInstanceId,
+    effectiveRung: r.effectiveRung,
+    ceiling: r.ceiling,
+  };
+}
+
+function readErrorField(bodyText: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(bodyText);
+    if (parsed !== null && typeof parsed === "object" && "error" in parsed && typeof parsed.error === "string") {
+      const msg = parsed.error.trim();
+      return msg === "" ? null : msg;
+    }
+  } catch {
+    // Non-JSON error body (e.g., older remote returning plain text 401/404).
+  }
+  return null;
+}
+
+/**
+ * Exchanges a one-time Fleet pairing code for a per-peer token via
+ * `POST /fleet/pair/redeem`. Maps HTTP and network errors into clear messages.
+ */
+export async function redeemFleetPairingCode(
+  origin: string,
+  req: FleetPairRedeemRequest,
+  opts: { tlsFingerprint?: string | null } = {},
+): Promise<FleetPairRedeemResponse> {
+  let response: HttpPostResult;
+  try {
+    response = await postToOrigin(
+      origin,
+      FLEET_PAIR_PATH,
+      "application/json",
+      JSON.stringify(req),
+      opts.tlsFingerprint,
+    );
+  } catch (err) {
+    const mismatch = tlsMismatchFailure(err);
+    if (mismatch !== null) throw new InstanceConnectError(mismatch);
+    throw new Error(
+      `could not reach ${origin}: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err },
+    );
+  }
+  if (response.status === 429) {
+    const retryAfter = response.retryAfter ?? "?";
+    throw new Error(`Too many attempts. Try again in ${retryAfter}s.`);
+  }
+  if (response.status === 404) {
+    throw new Error("this remote does not support one-time Fleet pairing codes — upgrade it or join with a token/password");
+  }
+  if (response.status === 401) {
+    if (!response.contentType.includes("application/json")) {
+      // An older peer without /fleet/pair/redeem falls through to the unauthenticated plain-text 401.
+      throw new Error("this remote does not support one-time Fleet pairing codes — upgrade it or join with a token/password");
+    }
+    const reason = readErrorField(response.bodyText);
+    throw new Error(reason ?? "Pairing code invalid or expired.");
+  }
+  if (response.status === 403) {
+    const reason = readErrorField(response.bodyText);
+    throw new Error(reason ?? "Pairing was refused by the remote.");
+  }
+  if (response.status !== 200) {
+    const reason = readErrorField(response.bodyText);
+    throw new Error(
+      reason ?? `pairing failed: HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}`,
+    );
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(response.bodyText);
+  } catch {
+    throw new Error("pairing failed: remote returned a malformed JSON response");
+  }
+  const parsed = parseRedeemResponse(body);
+  if (parsed === null) {
+    throw new Error("pairing failed: remote returned an unexpected pairing payload");
+  }
+  return parsed;
 }

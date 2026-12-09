@@ -201,26 +201,9 @@ try {
     'test -r /home/node/.omp/agent/models.yml && touch /home/node/.omp/natives/.probe && rm /home/node/.omp/natives/.probe',
   ]);
 
-  // 3. Boot primary container with seeded Full fleet ceiling so updateMember reaches handler
-  step("3/8 Booting primary container with OMP_UI_LITE_ROUTINES=1 on fresh volume");
+  // 3. Boot primary container with declarative OMP_UI_LITE_CEILING=full so updateMember reaches handler
+  step("3/8 Booting primary container with OMP_UI_LITE_ROUTINES=1 and OMP_UI_LITE_CEILING=full on fresh volume");
   docker(["volume", "create", dataVol]);
-  // Seed fleetExecEnabled + fleetExecCeiling=full inside the fresh volume while preserving first-boot token minting.
-  const seedScript = `
-    const fs = require("node:fs");
-    fs.writeFileSync("/data/registry.json", JSON.stringify({
-      schemaVersion: 1,
-      projects: [],
-      sessions: [],
-      settings: {
-        remoteEnabled: true,
-        remoteBind: "lan",
-        remotePort: 4677,
-        fleetExecEnabled: true,
-        fleetExecCeiling: "full"
-      }
-    }, null, 2) + "\\n", { mode: 0o600 });
-  `;
-  docker(["run", "--rm", "-v", `${dataVol}:/data`, imageRef, "node", "-e", seedScript]);
 
   const primaryName = `${runId}-primary`;
   const hostname = "smoke-host";
@@ -236,6 +219,10 @@ try {
     "127.0.0.1:0:4677",
     "-e",
     "OMP_UI_LITE_ROUTINES=1",
+    "-e",
+    "OMP_UI_LITE_CEILING=full",
+    "-e",
+    "OMP_UI_LITE_TLS=off",
     "-v",
     `${dataVol}:/data`,
     imageRef,
@@ -411,6 +398,11 @@ try {
   ]);
   const keyStatus = await waitForStatus(keyName);
   assert(keyStatus.includes("reachable"), `unseeded fresh-volume container failed healthcheck: ${keyStatus}`);
+  const keyTokenUrl = docker(["exec", keyName, "omp-ui-lite", "token", "--url"]);
+  assert(
+    keyTokenUrl.includes("https://") && keyTokenUrl.includes("&fp=sha256%3A"),
+    `expected fresh-install self-signed TLS URL with SPKI fingerprint, got: ${keyTokenUrl}`,
+  );
   const keyLogs = docker(["logs", keyName]);
   assert(
     keyLogs.includes("first boot — remote access on lan"),

@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import type { BrowserPaneEnsureResult } from "./browser-pane";
 import {
+  normalizeInstanceUrl,
   REMOTE_PROXY_CHANNELS,
   REMOTE_TAB_EVENTS,
   TAB_ROUTED_NOTIFIES,
@@ -145,6 +146,8 @@ describe("fleet channels (issue #899)", () => {
       "settings:setFleetExecEnabled",
       "settings:setFleetExecCeiling",
       "settings:setFleetProjectRoots",
+      "settings:setFleetMachineTags",
+      "fleet:pickProjectRoot",
     ]) {
       expect(REMOTE_PROXY_CHANNELS.has(channel), channel).toBe(false);
     }
@@ -166,6 +169,92 @@ describe("fleet channels (issue #899)", () => {
 
   it("proxies fleet send to the owner (#959)", () => {
     expect(REMOTE_PROXY_CHANNELS.has("fleet:send")).toBe(true);
+  });
+
+  it("never proxies per-peer invite, rung, revoke, or return-invite channels", () => {
+    for (const channel of [
+      "fleet:peerCreateInvite",
+      "fleet:peerSetRung",
+      "fleet:peerRevoke",
+      "fleet:acceptReturnInvite",
+      "fleet:dismissReturnInvite",
+    ]) {
+      expect(REMOTE_PROXY_CHANNELS.has(channel), channel).toBe(false);
+    }
+  });
+  it("never proxies TLS, LAN advertise, discovery, or Tailscale info channels", () => {
+    for (const channel of [
+      "remote:setTlsMode",
+      "remote:setAdvertiseLan",
+      "fleet:discoverPeers",
+      "remote:tailscaleInfo",
+    ]) {
+      expect(REMOTE_PROXY_CHANNELS.has(channel), channel).toBe(false);
+    }
+  });
+  it("proxies the seven fleet git-bundle channels and keeps fleet:pullBranch local-only", () => {
+    for (const channel of [
+      "fleet:gitHasCommit",
+      "fleet:gitBundlePushStart",
+      "fleet:gitBundlePushChunk",
+      "fleet:gitBundlePushFinish",
+      "fleet:gitBundlePullStart",
+      "fleet:gitBundlePullChunk",
+      "fleet:gitBundlePullAbort",
+    ]) {
+      expect(REMOTE_PROXY_CHANNELS.has(channel), channel).toBe(true);
+    }
+    expect(REMOTE_PROXY_CHANNELS.has("fleet:pullBranch")).toBe(false);
+  });
+});
+
+describe("normalizeInstanceUrl", () => {
+  it("extracts ?t= tokens, ?pair= pairing codes, and ?fp= TLS fingerprints independently and together", () => {
+    expect(normalizeInstanceUrl("http://192.168.1.10:4242")).toEqual({
+      origin: "http://192.168.1.10:4242",
+      token: null,
+      pairingCode: null,
+      tlsFingerprint: null,
+    });
+    expect(normalizeInstanceUrl("https://host.local:4242/?t=tok123")).toEqual({
+      origin: "https://host.local:4242",
+      token: "tok123",
+      pairingCode: null,
+      tlsFingerprint: null,
+    });
+    expect(normalizeInstanceUrl("https://host.local:4242/?pair=code_abc")).toEqual({
+      origin: "https://host.local:4242",
+      token: null,
+      pairingCode: "code_abc",
+      tlsFingerprint: null,
+    });
+    expect(normalizeInstanceUrl("http://host.local:4242/?t=tok123&pair=code_abc")).toEqual({
+      origin: "http://host.local:4242",
+      token: "tok123",
+      pairingCode: "code_abc",
+      tlsFingerprint: null,
+    });
+    const fp = "sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    expect(normalizeInstanceUrl(`https://host.local:4242/?fp=${encodeURIComponent(fp)}`)).toEqual({
+      origin: "https://host.local:4242",
+      token: null,
+      pairingCode: null,
+      tlsFingerprint: fp,
+    });
+    expect(
+      normalizeInstanceUrl(`https://host.local:4242/?t=tok123&pair=code_abc&fp=${encodeURIComponent(fp)}`),
+    ).toEqual({
+      origin: "https://host.local:4242",
+      token: "tok123",
+      pairingCode: "code_abc",
+      tlsFingerprint: fp,
+    });
+    expect(normalizeInstanceUrl("http://host.local:4242/?t=&pair=&fp=")).toEqual({
+      origin: "http://host.local:4242",
+      token: null,
+      pairingCode: null,
+      tlsFingerprint: null,
+    });
   });
 });
 
@@ -248,5 +337,12 @@ describe("swarm role models proxy channels (#1495)", () => {
     expect(REMOTE_PROXY_CHANNELS.has("project:setSwarmModels")).toBe(true);
     expect(TAB_ROUTED_REQUESTS.has("project:setSwarmModels")).toBe(false);
     expect(REMOTE_PROXY_CHANNELS.has("settings:setSwarmModels")).toBe(false);
+  });
+  it("proxies cross-host swarm worker lifecycle and tool reply channels while keeping swarm:workerToolCall out of REMOTE_TAB_EVENTS", () => {
+    for (const channel of ["swarm:workerPark", "swarm:workerResume", "swarm:workerToolReply"]) {
+      expect(REMOTE_PROXY_CHANNELS.has(channel), channel).toBe(true);
+    }
+    expect(REMOTE_TAB_EVENTS.has("swarm:workerToolCall")).toBe(false);
+    expect(REMOTE_PROXY_CHANNELS.has("swarm:workerToolCall")).toBe(false);
   });
 });

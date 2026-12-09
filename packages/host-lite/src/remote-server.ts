@@ -1,10 +1,16 @@
-import type { RemoteBind, RemoteState } from "@omp-ui/core";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import type { RemoteBind, RemoteState, RemoteTlsMode } from "@omp-ui/core";
 import {
+  ensureSelfSignedTlsCert,
   mintRemoteToken,
   startRemoteServer,
+  type FleetPeerAuth,
   type RemoteHost,
   type RemoteServerHandle,
 } from "@omp-ui/server";
+import { LiteMdnsAdvertiser } from "./discovery";
 
 /**
  * The lite member's remote listener lifecycle (issue #1010): packages/server
@@ -23,6 +29,8 @@ export interface LiteRemoteSettings {
   passwordHash: string;
   /** Hex salt for passwordHash; "" = password auth off. */
   passwordSalt: string;
+  tlsMode?: RemoteTlsMode;
+  advertiseLan?: boolean;
 }
 
 export interface LiteRemoteServerDeps {
@@ -35,6 +43,16 @@ export interface LiteRemoteServerDeps {
   send: (state: RemoteState) => void;
   /** The member version the transport reports. */
   version?: string;
+  /** Per-peer Fleet auth + one-time pairing invite redemption. */
+  fleetPeers?: FleetPeerAuth;
+  /** Directory holding `tls-cert.pem` / `tls-key.pem` for TLS modes. */
+  tlsDir?: string;
+  /** Stable instance id for `/healthz?discover=1` and mDNS TXT `id`. */
+  instanceId?: () => string;
+  /** Machine label for mDNS TXT `name`. */
+  label?: () => string;
+  /** Optional logger for mDNS bind degradation notices. */
+  log?: (line: string) => void;
 }
 
 /** True when both tuples name the same listener. */
@@ -45,8 +63,33 @@ function sameTarget(a: LiteRemoteSettings, b: LiteRemoteSettings): boolean {
     a.port === b.port &&
     a.token === b.token &&
     a.passwordHash === b.passwordHash &&
-    a.passwordSalt === b.passwordSalt
+    a.passwordSalt === b.passwordSalt &&
+    (a.tlsMode ?? "off") === (b.tlsMode ?? "off") &&
+    (a.advertiseLan ?? false) === (b.advertiseLan ?? false)
   );
+}
+
+function resolveTls(
+  tlsMode: RemoteTlsMode,
+  tlsDir: string | undefined,
+): { cert: string; key: string } | null {
+  if (tlsMode === "off") return null;
+  if (tlsDir === undefined || tlsDir.trim() === "") {
+    throw new Error(`TLS mode "${tlsMode}" requires tlsDir`);
+  }
+  if (tlsMode === "self-signed") {
+    const { certPem, keyPem } = ensureSelfSignedTlsCert(tlsDir);
+    return { cert: certPem, key: keyPem };
+  }
+  const certPath = path.join(tlsDir, "tls-cert.pem");
+  const keyPath = path.join(tlsDir, "tls-key.pem");
+  if (!fs.existsSync(certPath) || !fs.existsSync(keyPath)) {
+    throw new Error(`custom TLS requires ${certPath} and ${keyPath}`);
+  }
+  return {
+    cert: fs.readFileSync(certPath, "utf8"),
+    key: fs.readFileSync(keyPath, "utf8"),
+  };
 }
 
 export class LiteRemoteServer {
@@ -56,7 +99,7 @@ export class LiteRemoteServer {
   #running: LiteRemoteSettings | null = null;
   /** Serializes reconciliation so two rapid settings changes never race two listeners onto one port. */
   #chain: Promise<void> = Promise.resolve();
-
+  readonly #mdns = new LiteMdnsAdvertiser();
   constructor(private readonly deps: LiteRemoteServerDeps) {
     const s = deps.getSettings();
     this.#state = this.#snapshot(s, "stopped", [], [], false, null);
@@ -83,6 +126,11 @@ export class LiteRemoteServer {
     });
   }
 
+  /** Immediately closes every WS authenticated by `peerId` with REMOTE_CLOSE_REVOKED (4001). */
+  disconnectPeer(peerId: string): void {
+    this.#handle?.disconnectPeer(peerId);
+  }
+
   #queue(force: boolean): Promise<void> {
     return this.#enqueue(() => this.#reconcile(force));
   }
@@ -96,6 +144,7 @@ export class LiteRemoteServer {
   }
 
   async #closeRunning(): Promise<void> {
+    this.#mdns.stop();
     const handle = this.#handle;
     this.#handle = null;
     this.#running = null;
@@ -125,6 +174,9 @@ export class LiteRemoteServer {
         desired.passwordHash !== "" && desired.passwordSalt !== ""
           ? { salt: desired.passwordSalt, hash: desired.passwordHash }
           : null;
+      const tlsMode: RemoteTlsMode = desired.tlsMode ?? "off";
+      const tls = resolveTls(tlsMode, this.deps.tlsDir);
+      const instanceId = this.deps.instanceId?.();
       const handle = await startRemoteServer({
         host: this.deps.host,
         token: desired.token,
@@ -133,9 +185,24 @@ export class LiteRemoteServer {
         webRoot: this.deps.webRoot,
         password,
         version: this.deps.version,
+        fleetPeers: this.deps.fleetPeers,
+        tls,
+        instanceId,
       });
       this.#handle = handle;
       this.#running = desired;
+      if (desired.bind === "lan" && desired.advertiseLan === true) {
+        this.#mdns.start({
+          label: this.deps.label?.() ?? os.hostname(),
+          instanceId: instanceId ?? "",
+          port: handle.port,
+          proto: handle.tlsFingerprint !== null ? "https" : "http",
+          tlsFingerprint: handle.tlsFingerprint,
+          log: this.deps.log,
+        });
+      } else {
+        this.#mdns.stop();
+      }
       this.#publish(
         // Primary URLs are bare once a password exists; the token fallback always rides
         // tokenUrls. Field by field — never spread desired — so passwordHash/passwordSalt
@@ -148,6 +215,7 @@ export class LiteRemoteServer {
           handle.webBundleMissing,
           null,
           handle.port,
+          handle.tlsFingerprint,
         ),
       );
     } catch (err) {
@@ -166,12 +234,16 @@ export class LiteRemoteServer {
     webBundleMissing: boolean,
     error: string | null,
     livePort?: number,
+    tlsFingerprint: string | null = null,
   ): RemoteState {
     return {
       status,
       enabled: s.enabled,
       bind: s.bind,
       port: livePort ?? s.port,
+      tlsMode: s.tlsMode ?? "off",
+      tlsFingerprint,
+      advertiseLan: s.advertiseLan ?? false,
       token: s.token,
       hasPassword: s.passwordHash !== "",
       urls,

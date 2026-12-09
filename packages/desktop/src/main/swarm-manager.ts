@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
   LIMITS_STATUS_KEY,
+  LOCAL_MACHINE_KEY,
+  SESSION_SPEND_STATUS_KEY,
   SWARM_COORDINATOR_TOOL_NAME,
   SWARM_LIMITS,
   SWARM_POST_TOOL_NAME,
@@ -31,21 +33,22 @@ import {
   observedFrameModel,
   observedFrameThinkingLevel,
   normalizeSwarmActivityLabel,
-  normalizeSwarmGroup,
   normalizeSwarmHandle,
   normalizeSwarmTarget,
   parseLimits,
+  parseSessionSpendSnapshot,
+  parseSwarmAddMemberArgs,
   parseProjectSwarmRoleModels,
   resolveSwarmTargets,
   sanitizeSwarmTitle,
   swarmActivityLabel,
+  swarmMemberMachineKey,
   swarmStateLabel,
   swarmWakeArmMessage,
   swarmWakeCommandId,
   swarmWakeDeliveredCard,
   swarmsRootDir,
   usageResetMs,
-  validateNewMemberHandle,
   validateSwarmPostBody,
   type ApprovalMode,
   type HostToolCall,
@@ -71,13 +74,14 @@ import {
   type SwarmSummary,
   type SwarmWakeCard,
   type SwarmWakeKind,
-  type SwarmWorkspace,
+  type SwarmWorkerToolCallPayload,
 } from "@omp-ui/core";
 import type { SwarmNotificationPayload } from "./desktop-notifier";
 import type { FrameObserver } from "./frame-observer";
 import type { HostCallControl } from "./host-bridge";
 
 const RESUME_RETRY_BACKOFF_MS = [2_000, 5_000, 15_000] as const;
+const HOST_UNREACHABLE_PAUSE_REASON = "host unreachable";
 
 // Mirrors the untitled check in session-manager.ts: a missing title or the
 // placeholder "New session" counts as untitled, so an explicit swarm title may
@@ -168,6 +172,50 @@ export interface SwarmManagerDeps {
     tabId: string,
     landedOn?: string,
   ) => Promise<{ ok: true; destination: string } | { ok: false; reason: string }>;
+  /** Cross-host /swarm worker hooks (Phase 8); all optional so local-only setups work unchanged. */
+  resolveRemotePlacement?: (opts: {
+    projectCwd: string;
+    machine?: string;
+    requires?: string[];
+  }) => Promise<
+    | {
+        ok: true;
+        machineKey: string;
+        machineLabel: string;
+        projectCwd: string;
+        syncBaseRef?: string | null;
+      }
+    | { ok: false; reason: string }
+  >;
+  spawnRemoteWorker?: (
+    machineKey: string,
+    req: NewRpcSpawnRequest,
+    opts: {
+      model: string | null;
+      thinkingLevel: string | null;
+      approvalMode: ApprovalMode | null;
+    },
+  ) => Promise<{ tabId: string }>;
+  resumeRemoteWorker?: (
+    machineKey: string,
+    tabId: string,
+    initialCommands: RpcFrame[],
+  ) => Promise<void>;
+  parkRemoteWorker?: (machineKey: string, tabId: string) => Promise<boolean>;
+  settleRemoteMember?: (machineKey: string, tabId: string) => Promise<boolean>;
+  abortRemoteMember?: (machineKey: string, tabId: string) => void;
+  setRemoteSessionModel?: (
+    machineKey: string,
+    tabId: string,
+    model: string,
+    thinkingLevel: string | null,
+  ) => Promise<void>;
+  sendRemoteRpc?: (machineKey: string, tabId: string, cmd: RpcFrame) => void;
+  pullRemoteWorkerBranch?: (
+    tabId: string,
+  ) => Promise<{ ok: true; localBranch: string } | { ok: false; reason: string }>;
+  isMachineJoined?: (machineKey: string) => boolean;
+  localInstanceId?: () => string;
   broadcast: () => void;
   emitEvent: (event: SwarmEvent) => void;
   notifySwarm?: (payload: SwarmNotificationPayload) => void;
@@ -624,6 +672,74 @@ export class SwarmManager implements FrameObserver {
     return [...this.swarms.values()]
       .sort((a, b) => b.meta.createdAtMs - a.meta.createdAtMs)
       .map((r) => this.buildSummary(r.meta));
+  }
+
+  /** True when `tabId` is registered as any member (local or remote) of a tracked swarm. */
+  ownsTab(tabId: string): boolean {
+    return this.tabToSwarm.has(tabId);
+  }
+
+  /** Alias for `onFrame` used by remote `rpc:frame` forwarding in MainBackend. */
+  onRpcFrame(tabId: string, frame: RpcFrame): void {
+    this.onFrame(tabId, frame);
+  }
+
+  private isRemoteMember(member: Pick<SwarmMember, "machineKey">): boolean {
+    return swarmMemberMachineKey(member) !== LOCAL_MACHINE_KEY;
+  }
+
+  private sendRpcToMember(member: SwarmMember, cmd: RpcFrame): void {
+    const machineKey = swarmMemberMachineKey(member);
+    if (machineKey !== LOCAL_MACHINE_KEY && this.deps.sendRemoteRpc) {
+      this.deps.sendRemoteRpc(machineKey, member.tabId, cmd);
+      return;
+    }
+    this.deps.sendRpc(member.tabId, cmd);
+  }
+
+  private resumeMemberSession(member: SwarmMember, initialCommands: RpcFrame[]): Promise<void> {
+    const machineKey = swarmMemberMachineKey(member);
+    if (machineKey !== LOCAL_MACHINE_KEY && this.deps.resumeRemoteWorker) {
+      return this.deps.resumeRemoteWorker(machineKey, member.tabId, initialCommands);
+    }
+    return this.deps.resumeWorker(member.tabId, initialCommands);
+  }
+
+  private parkMemberSession(member: SwarmMember): Promise<boolean> {
+    const machineKey = swarmMemberMachineKey(member);
+    if (machineKey !== LOCAL_MACHINE_KEY && this.deps.parkRemoteWorker) {
+      return this.deps.parkRemoteWorker(machineKey, member.tabId);
+    }
+    return this.deps.parkWorker(member.tabId);
+  }
+
+  private settleMemberSession(member: SwarmMember): Promise<boolean> {
+    const machineKey = swarmMemberMachineKey(member);
+    if (machineKey !== LOCAL_MACHINE_KEY && this.deps.settleRemoteMember) {
+      return this.deps.settleRemoteMember(machineKey, member.tabId);
+    }
+    return this.deps.settleMember(member.tabId);
+  }
+
+  private abortMemberSession(member: SwarmMember): void {
+    const machineKey = swarmMemberMachineKey(member);
+    if (machineKey !== LOCAL_MACHINE_KEY && this.deps.abortRemoteMember) {
+      this.deps.abortRemoteMember(machineKey, member.tabId);
+      return;
+    }
+    this.deps.abortMember(member.tabId);
+  }
+
+  private setMemberSessionModel(
+    member: SwarmMember,
+    model: string,
+    thinkingLevel: string | null,
+  ): Promise<void> {
+    const machineKey = swarmMemberMachineKey(member);
+    if (machineKey !== LOCAL_MACHINE_KEY && this.deps.setRemoteSessionModel) {
+      return this.deps.setRemoteSessionModel(machineKey, member.tabId, model, thinkingLevel);
+    }
+    return this.deps.setSessionModel(member.tabId, model, thinkingLevel);
   }
 
   getDetailByTab(tabId: string): SwarmDetail | null {
@@ -1108,6 +1224,154 @@ export class SwarmManager implements FrameObserver {
     return { ok: false, error: `Unknown swarm tool: ${call.toolName}` };
   }
 
+  /**
+   * Executes a relayed board tool call (`omp-ui_swarm_post` / `omp-ui_swarm_read`)
+   * from a remote worker hosted on `machineKey` (Phase 8).
+   */
+  async handleRemoteWorkerToolCall(
+    machineKey: string,
+    payload: SwarmWorkerToolCallPayload,
+  ): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+    if (!this.deps.isEnabled()) {
+      return { ok: false, error: "/swarm orchestration is currently disabled." };
+    }
+    const runtime = this.swarms.get(payload.swarmId);
+    if (!runtime) {
+      return { ok: false, error: "Swarm state is no longer available." };
+    }
+    const member = runtime.meta.members.find((m) => m.memberId === payload.memberId);
+    if (!member) {
+      return { ok: false, error: "Unknown swarm member." };
+    }
+    if (swarmMemberMachineKey(member) !== machineKey) {
+      return {
+        ok: false,
+        error: `Swarm member @${member.handle} is not hosted on ${machineKey}.`,
+      };
+    }
+    if (member.role === "coordinator") {
+      return { ok: false, error: "Coordinator cannot invoke remote worker relay." };
+    }
+    if (member.state === "retired") {
+      return { ok: false, error: "This member has been retired from the swarm." };
+    }
+    if (payload.tabId && member.tabId && payload.tabId !== member.tabId) {
+      return { ok: false, error: "Tab identity mismatch for remote swarm member." };
+    }
+    // Bind materialized sessionId on first call; refuse on mismatch (/new or /switch fence).
+    const effectiveSessionId = payload.sessionId ?? null;
+    if (member.sessionId === null && effectiveSessionId !== null) {
+      member.sessionId = effectiveSessionId;
+      this.store.writeMeta(runtime.meta);
+    } else if (
+      member.sessionId !== null &&
+      effectiveSessionId !== null &&
+      member.sessionId !== effectiveSessionId
+    ) {
+      return {
+        ok: false,
+        error: "Session identity changed (/new or /switch); swarm authority is fenced.",
+      };
+    }
+
+    if (payload.tool === SWARM_READ_TOOL_NAME) {
+      return this.handleReadTool(runtime, member, payload.args);
+    }
+    if (payload.tool === SWARM_POST_TOOL_NAME) {
+      return this.handlePostTool(runtime, member, payload.args);
+    }
+    return { ok: false, error: `Remote workers may only invoke board tools, not ${String(payload.tool)}.` };
+  }
+
+  /**
+   * Handles remote host connectivity transitions (Phase 8).
+   * - Offline: pause non-retired workers on `machineKey` with `pauseReason = "host unreachable"`
+   *   and pause quiescence while offline without retiring or closing the swarm.
+   * - Online: restore host-unreachable workers to `"waiting"`, re-sync read cursors / pending
+   *   unread mentions, flush pending wakes, and re-arm quiescence.
+   */
+  onRemoteHostStatusChanged(machineKey: string, online: boolean): void {
+    if (this.disposed || machineKey === LOCAL_MACHINE_KEY) return;
+    for (const runtime of this.swarms.values()) {
+      if (runtime.meta.status === "closed") continue;
+      const affected = runtime.meta.members.filter(
+        (m) => m.state !== "retired" && m.role !== "coordinator" && swarmMemberMachineKey(m) === machineKey,
+      );
+      if (affected.length === 0) continue;
+
+      if (!online) {
+        let changed = false;
+        for (const m of affected) {
+          const rt = this.getMemberRuntime(m.memberId);
+          if (rt.warmParkTimer !== null) {
+            clearTimeout(rt.warmParkTimer);
+            rt.warmParkTimer = null;
+          }
+          if (rt.pendingWake !== null) {
+            if (rt.pendingWake.timer !== null) {
+              clearTimeout(rt.pendingWake.timer);
+              rt.pendingWake.timer = null;
+            }
+            if (rt.pendingWake.retryTimer !== null) {
+              clearTimeout(rt.pendingWake.retryTimer);
+              rt.pendingWake.retryTimer = null;
+            }
+          }
+          rt.wakingPromptSent = false;
+          if (m.state !== "paused") {
+            m.state = "paused";
+            m.pauseReason = HOST_UNREACHABLE_PAUSE_REASON;
+            m.lastActivityMs = this.now();
+            changed = true;
+          }
+        }
+        this.cancelQuiescenceTimer(runtime);
+        if (changed) {
+          runtime.activityGen++;
+          this.persistAndEmitMeta(runtime, runtime.meta.coordinatorTabId);
+          this.notifyStatusWaiters(runtime);
+        }
+        continue;
+      }
+
+      // Host rejoined: restore workers paused due to host unreachability and flush pending wakes.
+      const restored: SwarmMember[] = [];
+      for (const m of affected) {
+        if (m.state === "paused" && m.pauseReason === HOST_UNREACHABLE_PAUSE_REASON) {
+          this.clearMemberPause(m);
+          m.lastActivityMs = this.now();
+          restored.push(m);
+        }
+      }
+      if (restored.length === 0) continue;
+      runtime.activityGen++;
+      this.persistAndEmitMeta(runtime, runtime.meta.coordinatorTabId);
+      this.notifyStatusWaiters(runtime);
+
+      if (runtime.meta.status === "active" && this.deps.isEnabled()) {
+        const posts = this.ensurePostsLoaded(runtime);
+        for (const m of restored) {
+          const rt = this.getMemberRuntime(m.memberId);
+          // Ensure any unread mentions that arrived while offline are queued for wake.
+          let maxUnreadSeq = 0;
+          for (const p of posts) {
+            if (p.seq > m.deliveredSeq && p.seq > m.lastReadSeq && p.resolvedMemberIds.includes(m.memberId)) {
+              if (p.seq > maxUnreadSeq) maxUnreadSeq = p.seq;
+            }
+          }
+          if (rt.pendingWake !== null) {
+            if (maxUnreadSeq > rt.pendingWake.toSeq) rt.pendingWake.toSeq = maxUnreadSeq;
+            void this.flushWake(runtime, m);
+          } else if (maxUnreadSeq > 0) {
+            this.queueMentionWake(runtime, m.memberId, maxUnreadSeq, "mention");
+            void this.flushWake(runtime, m);
+          }
+        }
+        this.maybeArmQuiescence(runtime);
+      }
+    }
+  }
+
   private handleReadTool(
     runtime: SwarmRuntime,
     member: SwarmMember,
@@ -1383,9 +1647,19 @@ export class SwarmManager implements FrameObserver {
     if (runtime.meta.status !== "active") {
       return { ok: false, error: `Cannot add members while swarm is ${runtime.meta.status}.` };
     }
-    const handleRes = validateNewMemberHandle(args.handle);
-    if (!handleRes.ok) return { ok: false, error: handleRes.reason };
-    const handle = handleRes.handle;
+    const parsedAdd = parseSwarmAddMemberArgs(args);
+    if (!parsedAdd.ok) return { ok: false, error: parsedAdd.reason };
+    const {
+      handle,
+      group,
+      role,
+      brief: briefBody,
+      workspace,
+      model: requestedModel,
+      thinkingLevel: thinkingArg,
+      machine: requestedMachine,
+      requires: requestedRequires,
+    } = parsedAdd.args;
 
     // Idempotent on (swarmId, handle) for non-retired member
     const existing = runtime.meta.members.find(
@@ -1412,39 +1686,17 @@ export class SwarmManager implements FrameObserver {
       return { ok: false, error: spendCheck.reason };
     }
 
-    const role = args.role === "verifier" ? "verifier" : args.role === "worker" ? "worker" : null;
-    if (!role) return { ok: false, error: 'role must be "worker" or "verifier".' };
-
-    const validBrief = validateSwarmPostBody(args.brief);
-    if (!validBrief.ok) return { ok: false, error: `brief: ${validBrief.reason}` };
-
-    const postCap = checkSwarmPostCaps(runtime.meta, validBrief.body, this.limits);
+    const postCap = checkSwarmPostCaps(runtime.meta, briefBody, this.limits);
     if (!postCap.ok) {
       if (postCap.swarmWide) this.tripSwarmPause(runtime, postCap.reason);
       return { ok: false, error: postCap.reason };
     }
 
-    const workspace: SwarmWorkspace =
-      args.workspace === "worktree" || args.workspace === "shared"
-        ? args.workspace
-        : role === "worker"
-          ? "worktree"
-          : "shared";
-
-    const group = args.group !== undefined ? normalizeSwarmGroup(args.group) : null;
-    if (args.group !== undefined && args.group !== null && args.group !== "" && group === null) {
-      return { ok: false, error: "group must match ^[a-z][a-z0-9-]{0,31}$." };
-    }
-
     let resolvedModel: string | null = null;
     let resolvedThinking: string | null = null;
-    const thinkingArg =
-      typeof args.thinkingLevel === "string" && args.thinkingLevel.trim().length > 0
-        ? args.thinkingLevel.trim()
-        : null;
-    if (typeof args.model === "string" && args.model.trim().length > 0) {
+    if (requestedModel !== null) {
       const choice = await this.deps.resolveModelChoice(
-        args.model.trim(),
+        requestedModel,
         thinkingArg,
         runtime.meta.projectCwd,
       );
@@ -1473,10 +1725,46 @@ export class SwarmManager implements FrameObserver {
         resolvedThinking = choice.thinkingLevel;
       }
     }
-
     const memberId = `m-${randomUUID().slice(0, 12)}`;
     const baseCwd = runtime.meta.baseCwd ?? runtime.meta.projectCwd;
     const coordRecord = this.deps.getSession(runtime.meta.coordinatorTabId);
+
+    // Resolve optional cross-host placement (Phase 8).
+    const isExplicitLocal =
+      requestedMachine !== undefined &&
+      (requestedMachine.toLowerCase() === "this computer" ||
+        requestedMachine.toLowerCase() === LOCAL_MACHINE_KEY);
+    const wantsPlacement =
+      (requestedMachine !== undefined && !isExplicitLocal) ||
+      (requestedRequires !== undefined && requestedRequires.length > 0);
+    let targetMachineKey = LOCAL_MACHINE_KEY;
+    let targetMachineLabel: string | null = null;
+    let targetProjectCwd = runtime.meta.projectCwd;
+    let remoteSyncBaseRef: string | null = null;
+    if (wantsPlacement) {
+      if (!this.deps.resolveRemotePlacement) {
+        return { ok: false, error: "Cross-host swarm placement is unavailable." };
+      }
+      const placed = await this.deps.resolveRemotePlacement({
+        projectCwd: baseCwd,
+        ...(requestedMachine !== undefined ? { machine: requestedMachine } : {}),
+        ...(requestedRequires !== undefined ? { requires: requestedRequires } : {}),
+      });
+      if (!placed.ok) {
+        return { ok: false, error: placed.reason };
+      }
+      targetMachineKey = placed.machineKey;
+      if (targetMachineKey !== LOCAL_MACHINE_KEY) {
+        if (!this.deps.spawnRemoteWorker) {
+          return { ok: false, error: "Remote swarm worker spawning is unavailable." };
+        }
+        targetMachineLabel = placed.machineLabel;
+        targetProjectCwd = placed.projectCwd;
+        remoteSyncBaseRef = placed.syncBaseRef ?? null;
+      }
+    }
+    const isRemote = targetMachineKey !== LOCAL_MACHINE_KEY;
+
     let dirtyWarning = "";
     if (workspace === "worktree") {
       const dirtyState = await this.deps.checkCheckoutDirty(baseCwd);
@@ -1492,20 +1780,30 @@ export class SwarmManager implements FrameObserver {
     let spawnWorktree: NewRpcSpawnRequest["worktree"] = null;
     let branchName: string | null = null;
     if (workspace === "worktree") {
-      const head = await this.deps.getHeadRef(baseCwd);
       branchName = this.nextWorkerBranchName(runtime.meta, handle);
-      spawnWorktree = {
-        mint: {
-          branch: branchName,
-          baseRef: head.baseBranch ?? head.baseRef,
-          baseBranch: null,
-        },
-      };
-    } else if (coordRecord?.worktree != null) {
+      if (isRemote) {
+        spawnWorktree = {
+          mint: {
+            branch: branchName,
+            baseRef: remoteSyncBaseRef,
+            baseBranch: null,
+          },
+        };
+      } else {
+        const head = await this.deps.getHeadRef(baseCwd);
+        spawnWorktree = {
+          mint: {
+            branch: branchName,
+            baseRef: head.baseBranch ?? head.baseRef,
+            baseBranch: null,
+          },
+        };
+      }
+    } else if (!isRemote && coordRecord?.worktree != null) {
       spawnWorktree = { reuse: { ...coordRecord.worktree } };
     }
 
-    // Re-verify state and caps after async model resolution / git checks.
+    // Re-verify state and caps after async model resolution / placement / git checks.
     if (this.disposed || !this.deps.isEnabled()) {
       return { ok: false, error: "/swarm orchestration is currently disabled." };
     }
@@ -1523,7 +1821,7 @@ export class SwarmManager implements FrameObserver {
       this.tripSwarmPause(runtime, recheckSpend.reason);
       return { ok: false, error: recheckSpend.reason };
     }
-    const recheckPost = checkSwarmPostCaps(runtime.meta, validBrief.body, this.limits);
+    const recheckPost = checkSwarmPostCaps(runtime.meta, briefBody, this.limits);
     if (!recheckPost.ok) {
       if (recheckPost.swarmWide) this.tripSwarmPause(runtime, recheckPost.reason);
       return { ok: false, error: recheckPost.reason };
@@ -1553,12 +1851,24 @@ export class SwarmManager implements FrameObserver {
       wakeCount: 0,
       lastActivityMs: now,
       retiredAtMs: null,
+      ...(isRemote
+        ? {
+            machineKey: targetMachineKey,
+            machineLabel: targetMachineLabel,
+            projectCwd: targetProjectCwd,
+          }
+        : {}),
     };
+
+    const remoteInitialBrief = isRemote
+      ? formatSwarmMemberBriefPrompt(runtime.meta, newMember, briefBody)
+      : briefBody;
+    const coordinatorInstanceId = this.deps.localInstanceId?.() ?? LOCAL_MACHINE_KEY;
 
     const spawnRequest: NewRpcSpawnRequest = {
       origin: "new",
       mode: "rpc-ui",
-      projectCwd: runtime.meta.projectCwd,
+      projectCwd: targetProjectCwd,
       planMode: false,
       advisor: false,
       cols: 120,
@@ -1572,7 +1882,16 @@ export class SwarmManager implements FrameObserver {
         handle,
         group,
         coordinatorTabId: runtime.meta.coordinatorTabId,
-        initialBrief: validBrief.body,
+        initialBrief: remoteInitialBrief,
+        ...(isRemote
+          ? {
+              remoteCoordinator: {
+                instanceId: coordinatorInstanceId,
+                swarmId: runtime.meta.swarmId,
+                memberId,
+              },
+            }
+          : {}),
       },
     };
 
@@ -1588,7 +1907,7 @@ export class SwarmManager implements FrameObserver {
         to: [handle],
         resolvedMemberIds: [memberId],
         kind: "brief",
-        body: validBrief.body,
+        body: briefBody,
       });
       briefPost = post;
       if (coordinator.lastReadSeq === post.seq - 1) coordinator.lastReadSeq = post.seq;
@@ -1613,29 +1932,35 @@ export class SwarmManager implements FrameObserver {
     };
 
     // Spawn before appending to the board so a failed spawn never leaves an orphan brief post.
-    const spawned = await this.deps.spawnWorker({
-      request: spawnRequest,
-      onSpawnRegistered: (spawnedTabId, spawnedRecord) => {
-        registerSpawnedMember(spawnedTabId, spawnedRecord);
-      },
-      buildInitialCommands: (wt) => {
-        if (workspace === "worktree") {
-          newMember.worktreeBranch = wt?.branch ?? newMember.worktreeBranch ?? branchName;
-          newMember.worktreePath = wt?.path ?? newMember.worktreePath ?? null;
-        }
-        const briefPrompt = formatSwarmMemberBriefPrompt(runtime.meta, newMember, validBrief.body);
-        return [
-          {
-            id: `omp-ui-swarm-brief-${memberId}`,
-            type: "prompt",
-            message: briefPrompt,
+    const spawned = isRemote
+      ? await this.deps.spawnRemoteWorker!(targetMachineKey, spawnRequest, {
+          model: resolvedModel,
+          thinkingLevel: resolvedThinking,
+          approvalMode: runtime.meta.approvalMode,
+        })
+      : await this.deps.spawnWorker({
+          request: spawnRequest,
+          onSpawnRegistered: (spawnedTabId, spawnedRecord) => {
+            registerSpawnedMember(spawnedTabId, spawnedRecord);
           },
-        ];
-      },
-      model: resolvedModel,
-      thinkingLevel: resolvedThinking,
-      approvalMode: runtime.meta.approvalMode,
-    });
+          buildInitialCommands: (wt) => {
+            if (workspace === "worktree") {
+              newMember.worktreeBranch = wt?.branch ?? newMember.worktreeBranch ?? branchName;
+              newMember.worktreePath = wt?.path ?? newMember.worktreePath ?? null;
+            }
+            const briefPrompt = formatSwarmMemberBriefPrompt(runtime.meta, newMember, briefBody);
+            return [
+              {
+                id: `omp-ui-swarm-brief-${memberId}`,
+                type: "prompt",
+                message: briefPrompt,
+              },
+            ];
+          },
+          model: resolvedModel,
+          thinkingLevel: resolvedThinking,
+          approvalMode: runtime.meta.approvalMode,
+        });
 
     if (!registered) {
       registerSpawnedMember(spawned.tabId, this.deps.getSession(spawned.tabId));
@@ -1644,9 +1969,10 @@ export class SwarmManager implements FrameObserver {
     // Enforce live worker concurrency ceiling by parking oldest idle waiting worker
     void this.enforceLiveWorkerCap(runtime);
 
+    const hostNote = isRemote ? ` on ${targetMachineLabel ?? targetMachineKey}` : "";
     return {
       ok: true,
-      text: `Added @${handle} (${role}, ${workspace}${newMember.worktreeBranch ? ` branch ${newMember.worktreeBranch}` : ""}) with brief #${briefPost!.seq}.${dirtyWarning}`,
+      text: `Added @${handle} (${role}, ${workspace}${newMember.worktreeBranch ? ` branch ${newMember.worktreeBranch}` : ""}${hostNote}) with brief #${briefPost!.seq}.${dirtyWarning}`,
     };
   }
 
@@ -1911,7 +2237,7 @@ export class SwarmManager implements FrameObserver {
       );
     }
 
-    await this.deps.setSessionModel(member.tabId, choice.model, choice.thinkingLevel);
+    await this.setMemberSessionModel(member, choice.model, choice.thinkingLevel);
     member.model = choice.model;
     member.thinkingLevel = choice.thinkingLevel;
 
@@ -1949,7 +2275,17 @@ export class SwarmManager implements FrameObserver {
       );
     }
 
-    if (member.workspace === "worktree" && !opts.forceKeepWorktree) {
+    if (this.isRemoteMember(member)) {
+      if (member.workspace === "worktree" && !opts.forceKeepWorktree && this.deps.pullRemoteWorkerBranch) {
+        const pulled = await this.deps.pullRemoteWorkerBranch(member.tabId);
+        if (!pulled.ok) {
+          throw new Error(
+            `Refusing to remove remote @${member.handle}'s worktree: failed to pull branch (${pulled.reason})`,
+          );
+        }
+      }
+      await this.settleMemberSession(member);
+    } else if (member.workspace === "worktree" && !opts.forceKeepWorktree) {
       const landed = await this.deps.landedFinishWorktree(member.tabId, opts.landedOn);
       if (!landed.ok) {
         throw new Error(
@@ -1957,7 +2293,7 @@ export class SwarmManager implements FrameObserver {
         );
       }
     } else {
-      await this.deps.settleMember(member.tabId);
+      await this.settleMemberSession(member);
     }
 
     const rt = this.memberRuntime.get(member.memberId);
@@ -2030,38 +2366,57 @@ export class SwarmManager implements FrameObserver {
       try {
         if (m.state !== "retired") {
           if (this.deps.isLive(m.tabId) && this.deps.isTurnRunning(m.tabId)) {
-            this.deps.abortMember(m.tabId);
+            this.abortMemberSession(m);
           }
           this.deps.cancelPendingHumanGates?.(m.tabId);
         }
-        const rec =
-          m.workspace === "worktree" && m.worktreeBranch ? this.deps.getSession(m.tabId) : undefined;
-        if (m.workspace === "worktree" && m.worktreeBranch && rec?.worktree != null) {
-          const label = `@${m.handle} (${rec.worktree.branch})`;
-          if (closeReason === "completed" || closeReason === "stopped") {
-            let cleaned = false;
-            try {
-              const landed = await this.deps.landedFinishWorktree(m.tabId, opts?.landedOn);
-              cleaned = landed.ok;
-            } catch {
-              cleaned = false;
-            }
-            if (cleaned) {
-              cleanedWorktrees.push(label);
+        if (this.isRemoteMember(m)) {
+          if (
+            m.workspace === "worktree" &&
+            m.worktreeBranch &&
+            (closeReason === "completed" || closeReason === "stopped") &&
+            this.deps.pullRemoteWorkerBranch
+          ) {
+            const pulled = await this.deps.pullRemoteWorkerBranch(m.tabId).catch(() => ({
+              ok: false as const,
+              reason: "pull failed",
+            }));
+            const label = `@${m.handle} (${m.worktreeBranch})`;
+            if (!pulled.ok) unlandedWorktrees.push(label);
+          }
+          if (m.state !== "retired" && this.deps.isLive(m.tabId)) {
+            await this.settleMemberSession(m).catch(() => {});
+          }
+        } else {
+          const rec =
+            m.workspace === "worktree" && m.worktreeBranch ? this.deps.getSession(m.tabId) : undefined;
+          if (m.workspace === "worktree" && m.worktreeBranch && rec?.worktree != null) {
+            const label = `@${m.handle} (${rec.worktree.branch})`;
+            if (closeReason === "completed" || closeReason === "stopped") {
+              let cleaned = false;
+              try {
+                const landed = await this.deps.landedFinishWorktree(m.tabId, opts?.landedOn);
+                cleaned = landed.ok;
+              } catch {
+                cleaned = false;
+              }
+              if (cleaned) {
+                cleanedWorktrees.push(label);
+              } else {
+                if (this.deps.isLive(m.tabId)) {
+                  await this.settleMemberSession(m).catch(() => {});
+                }
+                unlandedWorktrees.push(label);
+              }
             } else {
               if (this.deps.isLive(m.tabId)) {
-                await this.deps.settleMember(m.tabId).catch(() => {});
+                await this.settleMemberSession(m).catch(() => {});
               }
               unlandedWorktrees.push(label);
             }
-          } else {
-            if (this.deps.isLive(m.tabId)) {
-              await this.deps.settleMember(m.tabId).catch(() => {});
-            }
-            unlandedWorktrees.push(label);
+          } else if (m.state !== "retired" && this.deps.isLive(m.tabId)) {
+            await this.settleMemberSession(m).catch(() => {});
           }
-        } else if (m.state !== "retired" && this.deps.isLive(m.tabId)) {
-          await this.deps.settleMember(m.tabId).catch(() => {});
         }
         if (m.state !== "retired") {
           m.state = "retired";
@@ -2415,10 +2770,10 @@ export class SwarmManager implements FrameObserver {
           ? { id: `omp-ui-swarm-steer-${post.seq}`, type: "steer", message }
           : { id: `omp-ui-swarm-steer-${post.seq}`, type: "prompt", message };
       if (this.deps.isLive(target.tabId)) {
-        this.deps.sendRpc(target.tabId, cmd);
+        this.sendRpcToMember(target, cmd);
       } else {
         resumeTargets.push(target);
-        resumePromises.push(this.deps.resumeWorker(target.tabId, [cmd]));
+        resumePromises.push(this.resumeMemberSession(target, [cmd]));
       }
     }
     if (resumePromises.length > 0) {
@@ -2491,7 +2846,7 @@ export class SwarmManager implements FrameObserver {
     this.clearMemberTimers(rt);
     rt.wakingPromptSent = false;
     if (this.deps.isLive(member.tabId)) {
-      this.deps.abortMember(member.tabId);
+      this.abortMemberSession(member);
     }
     this.deps.cancelPendingHumanGates?.(member.tabId);
     this.deps.broadcast();
@@ -2882,7 +3237,7 @@ export class SwarmManager implements FrameObserver {
       rt.pendingWake = null;
       rt.wakingPromptSent = true;
       this.persistAndEmitMeta(runtime, member.tabId);
-      this.deps.sendRpc(member.tabId, cmd);
+      this.sendRpcToMember(member, cmd);
       return;
     }
 
@@ -2891,7 +3246,7 @@ export class SwarmManager implements FrameObserver {
     try {
       member.state = "booting";
       this.persistAndEmitMeta(runtime, member.tabId);
-      await this.deps.resumeWorker(member.tabId, [cmd]);
+      await this.resumeMemberSession(member, [cmd]);
       member.wakeCount++;
       runtime.meta.totalWakes++;
       member.lastActivityMs = this.now();
@@ -3021,7 +3376,7 @@ export class SwarmManager implements FrameObserver {
     const rt = this.memberRuntime.get(member.memberId);
     if (rt?.pendingWake !== null && rt?.pendingWake !== undefined) return false;
     if (rt?.wakingPromptSent === true) return false;
-    return this.deps.parkWorker(member.tabId);
+    return this.parkMemberSession(member);
   }
 
   private async enforceLiveWorkerCap(runtime: SwarmRuntime): Promise<void> {
@@ -3056,6 +3411,7 @@ export class SwarmManager implements FrameObserver {
     for (const m of runtime.meta.members) {
       if (m.state === "retired") continue;
       if (m.state === "active" || m.state === "booting") return false;
+      if (m.state === "paused" && m.pauseReason === HOST_UNREACHABLE_PAUSE_REASON) return false;
       if (this.deps.isLive(m.tabId)) {
         if (this.deps.isTurnRunning(m.tabId)) return false;
         if (this.deps.isTurnAwaitingAsyncWork(m.tabId)) return false;
@@ -3145,6 +3501,12 @@ export class SwarmManager implements FrameObserver {
     const spendCheck = checkSwarmSpendCap(runtime.meta);
     if (!spendCheck.ok && runtime.meta.status === "active") {
       this.flushPendingSpend(runtime);
+      for (const m of runtime.meta.members) {
+        if (m.state === "retired") continue;
+        if (this.deps.isLive(m.tabId) && this.deps.isTurnRunning(m.tabId)) {
+          this.abortMemberSession(m);
+        }
+      }
       this.tripSwarmPause(runtime, spendCheck.reason);
     } else {
       if (runtime.spendFlushTimer === null) {
@@ -3235,6 +3597,14 @@ export class SwarmManager implements FrameObserver {
             typeof control.frame.statusText === "string" ? control.frame.statusText : undefined,
           );
           if (parsed !== null) rt.limits = parsed;
+        }
+        if (control.frame.statusKey === SESSION_SPEND_STATUS_KEY) {
+          const snap = parseSessionSpendSnapshot(
+            typeof control.frame.statusText === "string" ? control.frame.statusText : undefined,
+          );
+          if (snap?.available === true) {
+            this.onSpendChanged(tabId, snap.total.cost);
+          }
         }
         const ackedWakeId = fleetWakeAcknowledgedId(control);
         if (ackedWakeId !== null) {

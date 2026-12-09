@@ -1,5 +1,6 @@
 import {
   CH,
+  fleetRungAtLeast,
   redactFleetGrants,
   type BackendState,
   type ChannelTable,
@@ -8,6 +9,7 @@ import {
   type RegistrySettings,
   type RemoteBind,
   type RemoteState,
+  type RemoteTlsMode,
   type SessionSummary,
   type SpawnRequest,
 } from "@omp-ui/core";
@@ -81,9 +83,12 @@ type BroadcastSettings = Omit<
   | "themeAgentAccessDefaultOnSeeded"
   | "streamStallTenMinDefaultSeeded"
   | "transcriptStyleCleanDefaultSeeded"
+  | "fleetCeilingUnifiedSeeded"
   | "remoteEnabled"
   | "remoteBind"
   | "remotePort"
+  | "remoteTlsMode"
+  | "remoteAdvertiseLan"
   | "remoteToken"
   | "remotePasswordHash"
   | "remotePasswordSalt"
@@ -110,9 +115,12 @@ export function broadcastSettings(registry: Registry): BroadcastSettings {
     streamStallTenMinDefaultSeeded: _m6,
     swarmDefaultOnSeeded: _m7,
     transcriptStyleCleanDefaultSeeded: _m8,
+    fleetCeilingUnifiedSeeded: _m9,
     remoteEnabled: _e,
     remoteBind: _b,
     remotePort: _p,
+    remoteTlsMode: _tm,
+    remoteAdvertiseLan: _al,
     remoteToken: _t,
     remotePasswordHash: _ph,
     remotePasswordSalt: _ps,
@@ -126,6 +134,7 @@ export function broadcastSettings(registry: Registry): BroadcastSettings {
   } = snapshot;
   return {
     ...broadcast,
+    fleetExecEnabled: fleetRungAtLeast(broadcast.fleetExecCeiling, "full"),
     fleetGrants: redactFleetGrants(broadcast.fleetGrants),
     artifactLibraryEnabled: false,
     swarmEnabled: false,
@@ -284,6 +293,17 @@ export class LiteBackend implements RemoteHost {
         registry.setSetting("remotePort", port);
         await remote.apply();
       },
+      [CH.setRemoteTlsMode]: async (mode: RemoteTlsMode) => {
+        if (mode !== "off" && mode !== "self-signed" && mode !== "custom") {
+          throw new Error(`invalid remote TLS mode "${String(mode)}"`);
+        }
+        registry.setSetting("remoteTlsMode", mode);
+        await remote.apply();
+      },
+      [CH.setRemoteAdvertiseLan]: async (on: boolean) => {
+        registry.setSetting("remoteAdvertiseLan", on);
+        await remote.apply();
+      },
       [CH.regenerateRemoteToken]: async () => {
         registry.setSetting("remoteToken", mintRemoteToken());
         await remote.restart();
@@ -385,6 +405,8 @@ const NEVER_BROADCAST_KEYS: readonly string[] = [
   "remoteEnabled",
   "remoteBind",
   "remotePort",
+  "remoteTlsMode",
+  "remoteAdvertiseLan",
   "remoteToken",
   "remotePasswordHash",
   "remotePasswordSalt",

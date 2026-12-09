@@ -98,8 +98,10 @@ interface RegistrySettings {
   fleetAgentHostTools: boolean;
   fleetExecEnabled: boolean;
   fleetExecCeiling: FleetRung;
+  fleetCeilingUnifiedSeeded: boolean;
   fleetGrants: Record<string, FleetGrantRecord>;
   fleetProjectRoots: string[];
+  fleetMachineTags: string[];
 }
 
 interface RegistrySeed {
@@ -251,8 +253,10 @@ export function seedRegistry(file: string, patch: RegistrySeedPatch = {}): void 
     fleetAgentHostTools: false,
     fleetExecEnabled: false,
     fleetExecCeiling: "dispatch",
+    fleetCeilingUnifiedSeeded: true,
     fleetGrants: {},
     fleetProjectRoots: [],
+    fleetMachineTags: [],
     ...patch.settings,
   };
   settings.modelFavorites = [...settings.modelFavorites];

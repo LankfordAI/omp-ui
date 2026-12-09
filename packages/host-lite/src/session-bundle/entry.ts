@@ -122,6 +122,7 @@ import {
   type SubagentModelMap,
   type ProjectMcpPreference,
   type SwarmRoleModels,
+  type SwarmWorkerToolReplyPayload,
   type WatchdogWriteRequest,
   type WorkspacePolicy,
   type WorktreeReleaseOptions,
@@ -140,6 +141,7 @@ import {
   type SessionManagerDependencies,
 } from "../../../desktop/src/main/session-manager";
 import { SnoozeClock } from "../../../desktop/src/main/snooze-clock";
+import { RemoteSwarmWorkerRelay } from "../../../desktop/src/main/swarm-worker-relay";
 import type { LiteRoutinesControl, LiteSessions } from "../seams";
 import { createLocalRoutineDispatch } from "./local-routine-dispatch";
 
@@ -163,7 +165,7 @@ export interface LiteSessionBundle extends LiteSessions {
 // `routines`), so the composition root passes everything EXCEPT these four.
 export type LiteSessionBundleDependencies = Omit<
   SessionManagerDependencies,
-  "send" | "broadcast" | "routineLifecycle" | "routines"
+  "send" | "broadcast" | "routineLifecycle" | "routines" | "swarmWorkerRelay"
 > & {
   /** Member's stable instance id (<dataDir>/instance-id); defaults to registry instanceId. */
   instanceId?: string;
@@ -192,6 +194,7 @@ const NON_BROADCAST_SETTINGS: readonly string[] = [
   "streamStallTenMinDefaultSeeded",
   "swarmDefaultOnSeeded",
   "transcriptStyleCleanDefaultSeeded",
+  "fleetCeilingUnifiedSeeded",
   "remoteEnabled",
   "remoteBind",
   "remotePort",
@@ -365,6 +368,8 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     broadcast: () => void broadcast(),
   });
 
+  const swarmWorkerRelay = new RemoteSwarmWorkerRelay((channel, args) => emit(channel, ...args));
+
   // Windowless default where a desktop default would reach Electron: the
   // partition clearer's fallback dynamic-imports browser-pane-contents (the
   // bundle shims it anyway; this keeps a unit-tested desktop build honest).
@@ -372,6 +377,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     ...input,
     send: emit,
     broadcast,
+    swarmWorkerRelay,
     readModelCatalog: readChatModels,
     hasConfiguredModelsFileProvider,
     planFormatOverride: input.planFormatOverride ?? "md",
@@ -1285,6 +1291,12 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       }
       return read.text;
     },
+    [CH.swarmWorkerPark]: (tabId: string) => manager.parkSwarmWorker(tabId),
+    [CH.swarmWorkerResume]: (tabId: string, initialCommands: RpcFrame[]) =>
+      manager.resumeSwarmWorker(tabId, initialCommands),
+    [CH.swarmWorkerToolReply]: (reply: SwarmWorkerToolReplyPayload) => {
+      swarmWorkerRelay.deliverReply(reply);
+    },
   } satisfies Partial<SessionBundleRequestHandlers>;
   const notify = {
     [CH.ptyWrite]: (tabId: string, data: string) => manager.ptyWrite(tabId, data),
@@ -1322,6 +1334,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       await Promise.allSettled([...projectProbes]);
       await routines.disposeAsync();
       manager.killAll();
+      swarmWorkerRelay.dispose();
       sinks.clear();
     },
   };

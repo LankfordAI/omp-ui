@@ -7,15 +7,20 @@ import {
   RemoteInstanceStore,
   type ChannelTable,
   type KeyCipher,
+  type FleetReturnInviteOffer,
   type ProjectGroup,
   type RemoteInstanceSummary,
   type SpawnRequest,
 } from "@omp-ui/core";
 import {
+  generateSelfSignedCert,
   hashRemotePassword,
+  InstanceConnectError,
   mintRemoteToken,
   passwordSessionCredential,
   startRemoteServer,
+  type connectInstanceClient,
+  type redeemFleetPairingCode,
   type RemoteHost,
   type RemoteServerHandle,
 } from "@omp-ui/server";
@@ -191,7 +196,11 @@ const servers: RemoteServerHandle[] = [];
 
 async function serve(
   host: FakeHost,
-  opts: { port?: number; password?: { salt: string; hash: string } } = {},
+  opts: {
+    port?: number;
+    password?: { salt: string; hash: string };
+    tls?: { cert: string; key: string } | null;
+  } = {},
 ): Promise<RemoteServerHandle> {
   const handle = await startRemoteServer({
     host,
@@ -200,6 +209,7 @@ async function serve(
     port: opts.port ?? 0,
     webRoot: "/nonexistent-web-root",
     password: opts.password ?? null,
+    tls: opts.tls ?? null,
   });
   servers.push(handle);
   return handle;
@@ -234,7 +244,15 @@ let base = "";
 const managers: RemoteInstanceManager[] = [];
 
 function harness(
-  opts: { localInstanceId?: string; file?: string; onBroadcast?: () => Promise<void> } = {},
+  opts: {
+    localInstanceId?: string;
+    localLabel?: () => string;
+    file?: string;
+    onBroadcast?: () => Promise<void>;
+    connect?: typeof connectInstanceClient;
+    redeemPair?: typeof redeemFleetPairingCode;
+    createReturnInvite?: () => FleetReturnInviteOffer | null;
+  } = {},
 ): Harness {
   const file = opts.file ?? path.join(base, "remote-instances.json");
   const store = new RemoteInstanceStore(file, fakeCipher);
@@ -255,6 +273,10 @@ function harness(
   const manager = new RemoteInstanceManager({
     store,
     localInstanceId: () => opts.localInstanceId ?? "local-app-id",
+    ...(opts.localLabel ? { localLabel: opts.localLabel } : {}),
+    ...(opts.connect ? { connect: opts.connect } : {}),
+    ...(opts.redeemPair ? { redeemPair: opts.redeemPair } : {}),
+    ...(opts.createReturnInvite ? { createReturnInvite: opts.createReturnInvite } : {}),
     localVersion: "1.0.0",
     send: (channel, args) => {
       sent.push({ channel, args });
@@ -1338,5 +1360,188 @@ describe("remote swarm projection and event relay", () => {
     host.emit(CH.onStateChanged, [{ swarmEnabled: false }]);
     await h.until((s) => s[0]!.swarmEnabled === false);
     expect(h.sent).toHaveLength(beforeCount);
+  });
+});
+
+describe("one-time Fleet pairing redemption", () => {
+  it("redeems a ?pair= URL via redeemPair, stores the returned peerToken, and connects", async () => {
+    const host = fakeHost();
+    const server = await serve(host);
+    const redeemPair = vi.fn<typeof redeemFleetPairingCode>(async () => ({
+      peerToken: TOKEN,
+      peerId: "peerId1234567890123456",
+      memberInstanceId: REMOTE_INSTANCE_ID,
+      effectiveRung: "dispatch",
+      ceiling: "full",
+    }));
+    const h = harness({
+      localInstanceId: "local-dispatcher-id",
+      localLabel: () => "workstation-1",
+      redeemPair,
+    });
+
+    await h.manager.add({
+      url: `http://127.0.0.1:${server.port}/?pair=one-time-code-xyz`,
+      nickname: "paired-node",
+      secret: { kind: "token", value: "" },
+    });
+
+    expect(redeemPair).toHaveBeenCalledWith(`http://127.0.0.1:${server.port}`, {
+      pairingCode: "one-time-code-xyz",
+      instanceId: "local-dispatcher-id",
+      label: "workstation-1",
+      returnInvite: null,
+    });
+    const [summary] = await h.until(status("joined"));
+    expect(summary).toMatchObject({
+      nickname: "paired-node",
+      url: `http://127.0.0.1:${server.port}`,
+      status: "joined",
+    });
+    const raw = fs.readFileSync(h.file, "utf8");
+    const parsed = JSON.parse(raw) as { instances: Array<{ credential: string; url: string }> };
+    expect(Buffer.from(parsed.instances[0]!.credential, "base64").toString("utf8")).toBe(TOKEN);
+    expect(parsed.instances[0]!.url).toBe(`http://127.0.0.1:${server.port}`);
+  });
+
+  it("includes returnInvite when pairing with mutualJoin: true", async () => {
+    const host = fakeHost();
+    const server = await serve(host);
+    const offer: FleetReturnInviteOffer = {
+      url: "https://workstation.tail.ts.net/?pair=return-code-999",
+      label: "workstation-1",
+      instanceId: "local-dispatcher-id",
+    };
+    const createReturnInvite = vi.fn(() => offer);
+    const redeemPair = vi.fn<typeof redeemFleetPairingCode>(async () => ({
+      peerToken: TOKEN,
+      peerId: "peerId1234567890123456",
+      memberInstanceId: REMOTE_INSTANCE_ID,
+      effectiveRung: "dispatch",
+      ceiling: "dispatch",
+    }));
+    const h = harness({
+      localInstanceId: "local-dispatcher-id",
+      localLabel: () => "workstation-1",
+      redeemPair,
+      createReturnInvite,
+    });
+
+    await h.manager.add({
+      url: `http://127.0.0.1:${server.port}`,
+      nickname: "mutual-node",
+      secret: { kind: "pair", value: "explicit-code-123" },
+      mutualJoin: true,
+    });
+
+    expect(createReturnInvite).toHaveBeenCalledTimes(1);
+    expect(redeemPair).toHaveBeenCalledWith(`http://127.0.0.1:${server.port}`, {
+      pairingCode: "explicit-code-123",
+      instanceId: "local-dispatcher-id",
+      label: "workstation-1",
+      returnInvite: offer,
+    });
+    const [summary] = await h.until(status("joined"));
+    expect(summary?.status).toBe("joined");
+  });
+});
+
+describe("TLS SPKI fingerprint pinning and mismatch handling", () => {
+  it("parses ?fp= from URL, stores tlsFingerprint, passes it to connect, and joins HTTPS self-signed host", async () => {
+    const cert = generateSelfSignedCert();
+    const host = fakeHost();
+    const server = await serve(host, { tls: { cert: cert.certPem, key: cert.keyPem } });
+    const h = harness();
+
+    await h.manager.add({
+      url: `https://127.0.0.1:${server.port}/?t=${encodeURIComponent(TOKEN)}&fp=${encodeURIComponent(cert.fingerprint)}`,
+      nickname: "tls-node",
+      secret: { kind: "token", value: "" },
+    });
+
+    const [summary] = await h.until(status("joined"));
+    expect(summary).toMatchObject({
+      nickname: "tls-node",
+      url: `https://127.0.0.1:${server.port}`,
+      status: "joined",
+      tlsFingerprint: cert.fingerprint,
+    });
+    const stored = JSON.parse(fs.readFileSync(h.file, "utf8")) as {
+      instances: Array<{ url: string; tlsFingerprint?: string | null }>;
+    };
+    expect(stored.instances[0]?.url).toBe(`https://127.0.0.1:${server.port}`);
+    expect(stored.instances[0]?.tlsFingerprint).toBe(cert.fingerprint);
+  });
+
+  it("passes ?fp= from a pairing URL to redeemPair", async () => {
+    const cert = generateSelfSignedCert();
+    const host = fakeHost();
+    const server = await serve(host, { tls: { cert: cert.certPem, key: cert.keyPem } });
+    const redeemPair = vi.fn<typeof redeemFleetPairingCode>(async () => ({
+      peerToken: TOKEN,
+      peerId: "peerId1234567890123456",
+      memberInstanceId: REMOTE_INSTANCE_ID,
+      effectiveRung: "dispatch",
+      ceiling: "full",
+    }));
+    const h = harness({
+      localInstanceId: "local-dispatcher-id",
+      localLabel: () => "workstation-1",
+      redeemPair,
+    });
+
+    await h.manager.add({
+      url: `https://127.0.0.1:${server.port}/?pair=one-time-tls&fp=${encodeURIComponent(cert.fingerprint)}`,
+      nickname: "paired-tls-node",
+      secret: { kind: "token", value: "" },
+    });
+
+    expect(redeemPair).toHaveBeenCalledWith(
+      `https://127.0.0.1:${server.port}`,
+      {
+        pairingCode: "one-time-tls",
+        instanceId: "local-dispatcher-id",
+        label: "workstation-1",
+        returnInvite: null,
+      },
+      { tlsFingerprint: cert.fingerprint },
+    );
+    const [summary] = await h.until(status("joined"));
+    expect(summary?.tlsFingerprint).toBe(cert.fingerprint);
+  });
+
+  it("treats tls-mismatch as terminal needs-sign-in without scheduling retries", async () => {
+    const expectedFp = "sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    const actualFp = "sha256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+    const connect = vi.fn<typeof connectInstanceClient>(async () => {
+      throw new InstanceConnectError({
+        kind: "tls-mismatch",
+        message: "certificate fingerprint changed — re-verify in Edit",
+        expected: expectedFp,
+        actual: actualFp,
+      });
+    });
+    const h = harness({ connect });
+
+    await h.manager.add({
+      url: `https://127.0.0.1:4677/?t=${encodeURIComponent(TOKEN)}&fp=${encodeURIComponent(expectedFp)}`,
+      nickname: "mismatched-tls",
+      secret: { kind: "token", value: "" },
+    });
+
+    const [summary] = await h.until(status("needs-sign-in"));
+    expect(summary).toMatchObject({
+      nickname: "mismatched-tls",
+      status: "needs-sign-in",
+      error: "certificate fingerprint changed — re-verify in Edit",
+      tlsFingerprint: expectedFp,
+    });
+    expect(connect).toHaveBeenCalledWith(
+      "https://127.0.0.1:4677",
+      TOKEN,
+      { tlsFingerprint: expectedFp },
+    );
+    // Terminal status: no retry timer was scheduled.
+    expect(h.timers).toHaveLength(0);
   });
 });

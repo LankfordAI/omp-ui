@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import * as os from "node:os";
 import {
   assertNicknameUnique,
   defaultNickname,
@@ -11,8 +12,10 @@ import {
   parseSwarmRoleModels,
   REMOTE_PROXY_CHANNELS,
   REMOTE_TAB_EVENTS,
+  SWARM_WORKER_TOOL_CALL_EVENT,
   validateNickname,
   type BackendState,
+  type FleetReturnInviteOffer,
   type InstanceIdentity,
   type ProjectGroup,
   type RemoteInstanceInput,
@@ -22,10 +25,12 @@ import {
   type RemoteInstanceStore,
   type RemoteInstanceSummary,
   type SwarmRoleModels,
+  type SwarmWorkerToolCallPayload,
 } from "@omp-ui/core";
 import {
   connectInstanceClient,
   InstanceConnectError,
+  redeemFleetPairingCode,
   signInForCredential,
   type InstanceClient,
 } from "@omp-ui/server";
@@ -41,6 +46,8 @@ export interface RemoteInstanceManagerDeps {
   store: RemoteInstanceStore;
   /** This app's own identity; a remote answering with it is `self`. */
   localInstanceId: () => string;
+  /** Local label presented during one-time Fleet pairing redemption; defaults to os.hostname(). */
+  localLabel?: () => string;
   localVersion: string;
   /** Mirrors a remote tab event into local sinks unchanged (MainBackend.send). */
   send: (channel: string, args: unknown[]) => void;
@@ -51,9 +58,16 @@ export interface RemoteInstanceManagerDeps {
   broadcast: () => Promise<void>;
   /** A member's own fleet terminal event (issue #991); converted locally, never mirrored into sinks. */
   onMemberTerminalEvent?: (instanceId: string, channel: string, args: unknown[]) => void;
+  /** A remote swarm worker invoked a board tool (`swarm:workerToolCall`, Phase 8); routed directly to SwarmManager, never mirrored into sinks. */
+  onSwarmWorkerToolCall?: (instanceId: string, payload: SwarmWorkerToolCallPayload) => void;
+  /** Fired whenever a remote instance's connection status transitions (Phase 8). */
+  onInstanceStatusChanged?: (instanceId: string, status: RemoteInstanceStatus) => void;
+  /** Optional return invite factory used when pairing with `mutualJoin: true`. */
+  createReturnInvite?: () => FleetReturnInviteOffer | null;
   /** Test seams. */
   connect?: typeof connectInstanceClient;
   signIn?: typeof signInForCredential;
+  redeemPair?: typeof redeemFleetPairingCode;
   setTimer?: (fn: () => void, ms: number) => NodeJS.Timeout;
   clearTimer?: (timer: NodeJS.Timeout) => void;
 }
@@ -67,9 +81,9 @@ const REFRESH_STATE_TIMEOUT_MS = 5_000;
 
 const CREDENTIAL_UNREADABLE = "stored credential could not be read";
 const CREDENTIAL_REJECTED = "credential rejected — sign in again";
+const TLS_FINGERPRINT_CHANGED = "certificate fingerprint changed — re-verify in Edit";
 const CONNECTION_LOST = "connection lost";
 const REMOTE_TOO_OLD = "remote omp-ui is older than this app and cannot be joined";
-
 interface Entry {
   record: RemoteInstanceRecord;
   status: RemoteInstanceStatus;
@@ -111,12 +125,14 @@ export class RemoteInstanceManager {
 
   readonly #connect: typeof connectInstanceClient;
   readonly #signIn: typeof signInForCredential;
+  readonly #redeemPair: typeof redeemFleetPairingCode;
   readonly #setTimer: NonNullable<RemoteInstanceManagerDeps["setTimer"]>;
   readonly #clearTimer: NonNullable<RemoteInstanceManagerDeps["clearTimer"]>;
 
   constructor(private readonly deps: RemoteInstanceManagerDeps) {
     this.#connect = deps.connect ?? connectInstanceClient;
     this.#signIn = deps.signIn ?? signInForCredential;
+    this.#redeemPair = deps.redeemPair ?? redeemFleetPairingCode;
     this.#setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
     this.#clearTimer = deps.clearTimer ?? ((timer) => clearTimeout(timer));
     for (const record of deps.store.list()) this.#entries.set(record.id, this.#newEntry(record));
@@ -135,6 +151,7 @@ export class RemoteInstanceManager {
         nickname: e.record.nickname,
         url: e.record.url,
         status: e.status,
+        tlsFingerprint: e.record.tlsFingerprint ?? null,
         error: e.error,
         version: e.version,
         projects: e.projects,
@@ -167,16 +184,34 @@ export class RemoteInstanceManager {
 
   /** Validates, signs in or adopts the token, stores, connects. Nothing is stored on failure. */
   async add(input: RemoteInstanceInput): Promise<void> {
-    const { origin, token } = normalizeInstanceUrl(input.url);
+    const { origin, token, pairingCode, tlsFingerprint: urlFp } = normalizeInstanceUrl(input.url);
+    const tlsFingerprint = input.tlsFingerprint ?? urlFp ?? null;
     const nickname =
       input.nickname.trim() === "" ? defaultNickname(origin) : validateNickname(input.nickname);
     assertNicknameUnique(nickname, this.deps.store.list(), null);
-    const credential = await this.#credentialFor(origin, token, input.secret);
+    const explicitPair = input.secret.kind === "pair" ? input.secret.value.trim() : "";
+    const pairCode =
+      input.secret.kind === "pair"
+        ? explicitPair || pairingCode
+        : pairingCode;
+    let credential: string;
+    if (input.secret.kind === "pair" || pairCode !== null) {
+      if (!pairCode) throw new Error("pairing code is empty");
+      credential = await this.#redeemPairingCredential(
+        origin,
+        pairCode,
+        input.mutualJoin === true,
+        tlsFingerprint,
+      );
+    } else {
+      credential = await this.#credentialFor(origin, token, input.secret, tlsFingerprint);
+    }
     const record: RemoteInstanceRecord = {
       id: randomUUID(),
       nickname,
       url: origin,
       addedAt: new Date().toISOString(),
+      ...(tlsFingerprint !== null ? { tlsFingerprint } : {}),
     };
     this.deps.store.add(record, credential);
     const entry = this.#newEntry(record);
@@ -184,27 +219,50 @@ export class RemoteInstanceManager {
     await this.#dial(entry);
   }
 
-  /** A nickname change is a rename in place; a url or secret change stores and reconnects. */
+  /** A nickname change is a rename in place; a url, secret, or tlsFingerprint change stores and reconnects. */
   async update(id: string, patch: RemoteInstancePatch): Promise<void> {
     const entry = this.#entry(id);
     const nickname = patch.nickname === undefined ? undefined : validateNickname(patch.nickname);
     if (nickname !== undefined) assertNicknameUnique(nickname, this.deps.store.list(), id);
 
-    const reconnect = patch.url !== undefined || patch.secret !== undefined;
+    const reconnect =
+      patch.url !== undefined ||
+      patch.secret !== undefined ||
+      patch.tlsFingerprint !== undefined;
     let url: string | undefined;
     let credential: string | undefined;
+    let tlsFingerprint: string | null | undefined;
     if (reconnect) {
-      const { origin, token } = normalizeInstanceUrl(patch.url ?? entry.record.url);
+      const { origin, token, pairingCode, tlsFingerprint: urlFp } = normalizeInstanceUrl(
+        patch.url ?? entry.record.url,
+      );
       url = origin;
+      if (patch.tlsFingerprint !== undefined) {
+        tlsFingerprint = patch.tlsFingerprint;
+      } else if (urlFp !== null) {
+        tlsFingerprint = urlFp;
+      }
+      const effectiveFp =
+        tlsFingerprint !== undefined ? tlsFingerprint : (entry.record.tlsFingerprint ?? null);
       if (patch.secret !== undefined) {
-        credential = await this.#credentialFor(origin, token, patch.secret);
+        if (patch.secret.kind === "pair") {
+          const code = patch.secret.value.trim() || pairingCode;
+          if (!code) throw new Error("pairing code is empty");
+          credential = await this.#redeemPairingCredential(origin, code, false, effectiveFp);
+        } else if (pairingCode !== null) {
+          credential = await this.#redeemPairingCredential(origin, pairingCode, false, effectiveFp);
+        } else {
+          credential = await this.#credentialFor(origin, token, patch.secret, effectiveFp);
+        }
+      } else if (pairingCode !== null) {
+        credential = await this.#redeemPairingCredential(origin, pairingCode, false, effectiveFp);
       } else if (token !== null) {
         credential = token;
       }
     }
 
     // Every check above passed: one write, then the in-memory record follows the store.
-    this.deps.store.update(id, { nickname, url, credential });
+    this.deps.store.update(id, { nickname, url, credential, tlsFingerprint });
     const stored = this.deps.store.list().find((r) => r.id === id);
     if (stored) entry.record = stored;
     if (reconnect) {
@@ -220,10 +278,14 @@ export class RemoteInstanceManager {
     const entry = this.#entries.get(id);
     this.deps.store.remove(id);
     if (!entry) return;
+    const prevStatus = entry.status;
     this.#cancelTimer(entry);
     this.#detach(entry);
     this.#entries.delete(id);
     this.#forgetViewed(id);
+    if (prevStatus === "joined") {
+      this.deps.onInstanceStatusChanged?.(id, "unreachable");
+    }
     await this.deps.broadcast();
   }
 
@@ -400,17 +462,51 @@ export class RemoteInstanceManager {
    * The credential to store: the token itself, the `?t=` from a pasted token URL when the
    * secret field was left empty, or the session credential the remote's /login hands back.
    */
+  async #redeemPairingCredential(
+    origin: string,
+    pairingCode: string,
+    mutualJoin: boolean,
+    tlsFingerprint: string | null,
+  ): Promise<string> {
+    // Fail before consuming a single-use pairing code if local credential storage is unavailable.
+    if (!this.deps.store.canStore) {
+      throw new Error(
+        "omp-ui cannot store the credential: no OS credential store is available on this system.",
+      );
+    }
+    const returnInvite = mutualJoin ? (this.deps.createReturnInvite?.() ?? null) : null;
+    const req = {
+      pairingCode,
+      instanceId: this.deps.localInstanceId(),
+      label: this.deps.localLabel?.() ?? os.hostname(),
+      returnInvite,
+    };
+    const redeemed =
+      tlsFingerprint !== null
+        ? await this.#redeemPair(origin, req, { tlsFingerprint })
+        : await this.#redeemPair(origin, req);
+    return redeemed.peerToken;
+  }
+
   async #credentialFor(
     origin: string,
     urlToken: string | null,
     secret: RemoteInstanceInput["secret"],
+    tlsFingerprint: string | null,
   ): Promise<string> {
     const value = secret.value.trim();
+    if (secret.kind === "pair") {
+      if (value === "") throw new Error("pairing code is empty");
+      return this.#redeemPairingCredential(origin, value, false, tlsFingerprint);
+    }
     if (value === "") {
       if (urlToken !== null) return urlToken;
       throw new Error(secret.kind === "token" ? "access token is empty" : "password is empty");
     }
-    return secret.kind === "token" ? value : this.#signIn(origin, value);
+    if (secret.kind === "token") return value;
+    return tlsFingerprint !== null
+      ? this.#signIn(origin, value, { tlsFingerprint })
+      : this.#signIn(origin, value);
   }
 
   /** Every status change goes through here so the renderer never misses one. */
@@ -418,7 +514,11 @@ export class RemoteInstanceManager {
     entry: Entry,
     patch: Partial<Pick<Entry, "status" | "error" | "version">>,
   ): void {
+    const prevStatus = entry.status;
     Object.assign(entry, patch);
+    if (patch.status !== undefined && patch.status !== prevStatus) {
+      this.deps.onInstanceStatusChanged?.(entry.record.id, entry.status);
+    }
     void this.deps.broadcast().catch((err: unknown) => {
       console.warn(
         `[remote-instances] broadcast failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -469,11 +569,19 @@ export class RemoteInstanceManager {
 
     let client: InstanceClient;
     try {
-      client = await this.#connect(entry.record.url, credential);
+      const tlsFingerprint = entry.record.tlsFingerprint ?? null;
+      client =
+        tlsFingerprint !== null
+          ? await this.#connect(entry.record.url, credential, { tlsFingerprint })
+          : await this.#connect(entry.record.url, credential);
     } catch (err) {
       if (!this.#current(entry, generation)) return;
       if (err instanceof InstanceConnectError && err.failure.kind === "unauthorized") {
         this.#set(entry, { status: "needs-sign-in", error: CREDENTIAL_REJECTED });
+        return;
+      }
+      if (err instanceof InstanceConnectError && err.failure.kind === "tls-mismatch") {
+        this.#set(entry, { status: "needs-sign-in", error: TLS_FINGERPRINT_CHANGED });
         return;
       }
       this.#lost(entry, err instanceof Error ? err.message : String(err));
@@ -591,6 +699,13 @@ export class RemoteInstanceManager {
     // ids it opened; relaying them would loop on a mutual join.
     if (channel === FLEET_MEMBER_TERMINAL_DATA || channel === FLEET_MEMBER_TERMINAL_EXIT) {
       this.deps.onMemberTerminalEvent?.(entry.record.id, channel, args);
+      return;
+    }
+    if (channel === SWARM_WORKER_TOOL_CALL_EVENT) {
+      const payload = args[0];
+      if (isObject(payload)) {
+        this.deps.onSwarmWorkerToolCall?.(entry.record.id, payload as unknown as SwarmWorkerToolCallPayload);
+      }
       return;
     }
     if (channel === "swarm:event") {

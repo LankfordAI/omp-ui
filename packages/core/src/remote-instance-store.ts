@@ -36,7 +36,8 @@ function isStoredInstance(value: unknown): value is RemoteInstanceRecord & { cre
     typeof v.nickname === "string" &&
     typeof v.url === "string" &&
     typeof v.addedAt === "string" &&
-    typeof v.credential === "string"
+    typeof v.credential === "string" &&
+    (v.tlsFingerprint === undefined || v.tlsFingerprint === null || typeof v.tlsFingerprint === "string")
   );
 }
 
@@ -94,6 +95,11 @@ export class RemoteInstanceStore {
     return found;
   }
 
+  /** True when the underlying credential cipher can encrypt and store new records. */
+  get canStore(): boolean {
+    return this.cipher.available;
+  }
+
   /** Records in persisted order; credentials stay inside the store. */
   list(): RemoteInstanceRecord[] {
     return this.entries.map((e) => ({ ...e.record }));
@@ -113,7 +119,10 @@ export class RemoteInstanceStore {
     this.save();
   }
 
-  update(id: string, patch: { nickname?: string; url?: string; credential?: string }): void {
+  update(
+    id: string,
+    patch: { nickname?: string; url?: string; credential?: string; tlsFingerprint?: string | null },
+  ): void {
     const entry = this.entry(id);
     if (patch.credential !== undefined) {
       entry.blob = this.encrypt(patch.credential);
@@ -121,6 +130,9 @@ export class RemoteInstanceStore {
     }
     if (patch.nickname !== undefined) entry.record = { ...entry.record, nickname: patch.nickname };
     if (patch.url !== undefined) entry.record = { ...entry.record, url: patch.url };
+    if (patch.tlsFingerprint !== undefined) {
+      entry.record = { ...entry.record, tlsFingerprint: patch.tlsFingerprint };
+    }
     this.save();
   }
 

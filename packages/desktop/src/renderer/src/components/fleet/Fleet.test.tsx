@@ -10,7 +10,8 @@ import type {
   FleetProvenance,
   FleetUpdateAck,
 } from "@omp-ui/core/fleet";
-import type { ProjectGroup, ProviderKeysSnapshot, ProviderKeyStatus, SessionSummary } from "@omp-ui/core/types";
+import type { FleetPullBranchResult } from "@omp-ui/core/fleet-git-sync";
+import type { BranchDiff, ProjectGroup, ProviderKeysSnapshot, ProviderKeyStatus, SessionSummary } from "@omp-ui/core/types";
 import { backendState, remoteInstance } from "../../test/fixtures";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -20,6 +21,39 @@ const backendMock = {
   fleetAudit: vi.fn(async () => []),
   fleetDispatch: vi.fn(),
   fleetDismissPending: vi.fn(async () => {}),
+  getBranchDiff: vi.fn(
+    async (): Promise<BranchDiff> => ({
+      branch: "main",
+      repoRoot: "/p",
+      diff: "",
+      untracked: [],
+      mergeBase: null,
+      baseRef: null,
+    }),
+  ),
+  fleetSessionSummary: vi.fn(async () => "# Summary\n\n## Where it landed\n\nDone."),
+  remoteInstanceRequest: vi.fn(async (_instanceId: string, channel: string): Promise<unknown> => {
+    if (channel === "branch:diff") {
+      return { branch: "main", repoRoot: "/remote/p", diff: "", untracked: [], mergeBase: null, baseRef: null } satisfies BranchDiff;
+    }
+    if (channel === "fleet:sessionSummary") {
+      return "# Remote summary\n\n## Where it landed\n\nRemote done.";
+    }
+    return null;
+  }),
+  settleSession: vi.fn(async () => true),
+  spawnSession: vi.fn(async () => ({ tabId: "spawned" })),
+  fleetPullBranch: vi.fn(
+    async (): Promise<FleetPullBranchResult> => ({
+      ok: true,
+      localBranch: "fleet/box-a/feat-x",
+      localCheckout: "/p",
+      headSha: "1".repeat(40),
+      dirtyCount: 0,
+      hasSubmodules: false,
+      warning: null,
+    }),
+  ),
   readProviderKeys: vi.fn(
     async (): Promise<ProviderKeysSnapshot> => ({
       providers: [],
@@ -128,7 +162,7 @@ function session(tabId: string, title: string, fleet: FleetProvenance | null): S
   };
 }
 
-function group(sessions: SessionSummary[]): ProjectGroup {
+function group(sessions: SessionSummary[], repositoryKey: string | null = null): ProjectGroup {
   return {
     project: {
       path: "/p",
@@ -143,7 +177,7 @@ function group(sessions: SessionSummary[]): ProjectGroup {
       browserClock: false,
       councilRoster: null,
       knowledgeHome: null,
-      repositoryKey: null,
+      repositoryKey,
       icon: null,
     },
     sessions,
@@ -409,8 +443,8 @@ describe("Fleet view", () => {
       "mixed-solo", "mixed-remote-answer", "mixed-idle", "mixed-working",
     ]);
     const batch = document.body.querySelector('[data-batch-id="mixed-batch"]')!;
-    expect([...batch.firstElementChild!.children].map((span) => span.textContent)).toEqual([
-      "Remote answer needed", "1 answer needed", "1 live", "1 working",
+    expect([...batch.firstElementChild!.children].map((el) => el.textContent)).toEqual([
+      "Remote answer needed", "1 answer needed", "1 live", "1 working", "Compare batch",
     ]);
     expect(document.body.querySelector('[data-tab-id="mixed-remote-answer"]')!.textContent).toContain("box-a");
   });
@@ -444,17 +478,16 @@ describe("Fleet view", () => {
     render();
     const batch = () => document.body.querySelector('[data-batch-id="lifecycle-batch"]');
     const ids = () => [...document.body.querySelectorAll("[data-tab-id]")].map((row) => row.getAttribute("data-tab-id"));
-    const heading = () => [...batch()!.firstElementChild!.children].map((span) => span.textContent);
+    const heading = () => [...batch()!.firstElementChild!.children].map((el) => el.textContent);
     const dispatches = [...document.body.querySelectorAll("section")].find((section) => section.textContent!.includes("Dispatches"))!;
     expect(ids()).toEqual(["lifecycle-remote", "lifecycle-local"]);
-    expect(heading()).toEqual(["Remote work", "2 working"]);
+    expect(heading()).toEqual(["Remote work", "2 working", "Compare batch"]);
 
     // Canceled or failed Settle leaves the owner snapshot live.
     const stillLive = { ...initial, projects: [group([{ ...local }])] };
     act(() => useStore.setState({ state: stillLive }));
     expect(ids()).toEqual(["lifecycle-remote", "lifecycle-local"]);
-    expect(heading()).toEqual(["Remote work", "2 working"]);
-
+    expect(heading()).toEqual(["Remote work", "2 working", "Compare batch"]);
     const partial = { ...stillLive, projects: [group([{ ...local, live: "dormant" as const }])] };
     act(() => useStore.setState({ state: partial }));
     expect(ids()).toEqual(["lifecycle-remote"]);
@@ -894,5 +927,401 @@ describe("Fleet view", () => {
     expect(appSection.textContent).toContain("container");
     expect(appSection.textContent).toContain("immutable container image");
     expect(buttons(dialog, "Stage update")).toHaveLength(0);
+  });
+
+  it("renders GPU and user tag chips on MachineRow when capabilities are reported", () => {
+    seedWith([
+      machine({
+        key: "local",
+        report: report({
+          capabilities: {
+            platform: "linux",
+            arch: "x64",
+            gpus: [
+              { name: "NVIDIA GeForce RTX 4090", vramMb: 24576, vendor: "nvidia" },
+              { name: "NVIDIA GeForce RTX 4090", vramMb: 24576, vendor: "nvidia" },
+            ],
+            toolchains: ["docker", "cuda"],
+            tags: ["gpu-box", "build"],
+          },
+        }),
+      }),
+      machine({
+        key: "inst-1",
+        nickname: "studio-mac",
+        report: report({
+          capabilities: {
+            platform: "darwin",
+            arch: "arm64",
+            gpus: [{ name: "Apple M3 Max", vramMb: null, vendor: "apple" }],
+            toolchains: ["bun"],
+            tags: ["mac-ci"],
+          },
+        }),
+      }),
+    ]);
+    render();
+
+    const localRow = row("local");
+    const localGpu = localRow.querySelector("[data-machine-gpu]");
+    expect(localGpu?.textContent).toBe("NVIDIA GeForce RTX 4090 (24 GB) +1");
+    expect(localRow.querySelector('[data-machine-tag="gpu-box"]')?.textContent).toBe("#gpu-box");
+    expect(localRow.querySelector('[data-machine-tag="build"]')?.textContent).toBe("#build");
+
+    const macRow = row("inst-1");
+    expect(macRow.querySelector("[data-machine-gpu]")?.textContent).toBe("Apple M3 Max");
+    expect(macRow.querySelector('[data-machine-tag="mac-ci"]')?.textContent).toBe("#mac-ci");
+  });
+
+  it("shows Pull branch on remote dispatch rows matching a local repositoryKey and calls fleetPullBranch", async () => {
+    backendMock.fleetPullBranch.mockClear();
+    backendMock.fleetPullBranch.mockResolvedValueOnce({
+      ok: true,
+      localBranch: "fleet/box-a/feat-sync",
+      localCheckout: "/p",
+      headSha: "a".repeat(40),
+      dirtyCount: 0,
+      hasSubmodules: false,
+      warning: null,
+    });
+    const localDispatch: SessionSummary = {
+      ...session("pull-local", "Local task", provenance("d-local", null, "2026-10-20T00:00:01.000Z")),
+      live: "live",
+      worktree: { path: "/wt/local", branch: "omp/local", base: "main" },
+    };
+    const matchingRemote: SessionSummary = {
+      ...session("pull-remote-match", "Remote synced task", provenance("d-rm", null, "2026-10-20T00:00:03.000Z")),
+      live: "live",
+      worktree: { path: "/remote/wt/feat-sync", branch: "omp/feat-sync", base: "main" },
+    };
+    const unmatchedRemote: SessionSummary = {
+      ...session("pull-remote-other", "Remote other repo", provenance("d-ro", null, "2026-10-20T00:00:02.000Z")),
+      live: "live",
+      worktree: { path: "/remote/wt/other", branch: "omp/other", base: "main" },
+    };
+    useStore.setState({
+      fleet: { machines: [], audit: null, updateAll: null, loading: false, error: null },
+      fleetLastRequests: {},
+      rpc: {},
+      infoNotices: [],
+      errorNotices: [],
+      state: backendState({
+        projects: [group([localDispatch], "github.com/org/repo")],
+        remoteInstances: [
+          remoteInstance({
+            nickname: "box-a",
+            projects: [
+              group([matchingRemote], "github.com/org/repo"),
+              group([unmatchedRemote], "github.com/org/other"),
+            ],
+          }),
+        ],
+      }),
+    });
+    render();
+
+    const localRow = document.body.querySelector('[data-tab-id="pull-local"]')!;
+    const matchRow = document.body.querySelector('[data-tab-id="pull-remote-match"]')!;
+    const otherRow = document.body.querySelector('[data-tab-id="pull-remote-other"]')!;
+
+    expect(buttons(localRow, "Pull branch")).toHaveLength(0);
+    expect(buttons(otherRow, "Pull branch")).toHaveLength(0);
+    const pullButtons = buttons(matchRow, "Pull branch");
+    expect(pullButtons).toHaveLength(1);
+
+    await act(async () => {
+      pullButtons[0]!.click();
+      await Promise.resolve();
+    });
+
+    expect(backendMock.fleetPullBranch).toHaveBeenCalledTimes(1);
+    expect(backendMock.fleetPullBranch).toHaveBeenCalledWith("pull-remote-match", null, undefined);
+    expect(matchRow.querySelector("[data-pull-feedback]")?.textContent).toBe("Pulled fleet/box-a/feat-sync");
+  });
+
+  it("shows Compare batch only for multi-copy batches and lazily loads diff + summary on expand", async () => {
+    backendMock.getBranchDiff.mockClear();
+    backendMock.fleetSessionSummary.mockClear();
+    backendMock.remoteInstanceRequest.mockClear();
+    backendMock.fleetPullBranch.mockClear();
+
+    const localDiff: BranchDiff = {
+      branch: "omp/local-copy",
+      repoRoot: "/wt/local",
+      diff: [
+        "diff --git a/src/a.ts b/src/a.ts",
+        "--- a/src/a.ts",
+        "+++ b/src/a.ts",
+        "@@ -1,2 +1,3 @@",
+        " const a = 1;",
+        "-const b = 2;",
+        "+const b = 3;",
+        "+const c = 4;",
+      ].join("\n"),
+      untracked: [],
+      mergeBase: "abc1234",
+      baseRef: "main",
+    };
+    const remoteDiff: BranchDiff = {
+      branch: "omp/remote-copy",
+      repoRoot: "/remote/wt",
+      diff: [
+        "diff --git a/src/a.ts b/src/a.ts",
+        "--- a/src/a.ts",
+        "+++ b/src/a.ts",
+        "@@ -1,1 +1,2 @@",
+        " const a = 1;",
+        "+const d = 5;",
+      ].join("\n"),
+      untracked: [{ path: "src/new.ts", text: "export const x = 1;\nexport const y = 2;\n", binary: false }],
+      mergeBase: "abc1234",
+      baseRef: "main",
+    };
+    backendMock.getBranchDiff.mockResolvedValueOnce(localDiff);
+    backendMock.fleetSessionSummary.mockResolvedValueOnce(
+      "# Batch task · P · Native\n\n## Where it landed\n\nRefactored parser and added tests.",
+    );
+    backendMock.remoteInstanceRequest.mockImplementation(async (_id: string, channel: string) => {
+      if (channel === "branch:diff") return remoteDiff;
+      if (channel === "fleet:sessionSummary") {
+        return "# Batch task · P · Native\n\n## Where it landed\n\nKept existing parser and added helper.";
+      }
+      return null;
+    });
+
+    const spendTotals = (cost: number) => ({
+      cost,
+      input: 100,
+      output: 50,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 150,
+      premiumRequests: 0,
+      aiuNano: 0,
+      aiuUnknownCalls: 0,
+      requests: 1,
+    });
+
+    const localCopy: SessionSummary = {
+      ...session("cmp-local", "Batch task", provenance("d-cmp-1", "batch-cmp", "2026-10-20T00:00:00.000Z")),
+      live: "live",
+      model: "anthropic/claude-sonnet-4",
+      thinkingLevel: "high",
+      worktree: { path: "/wt/local", branch: "omp/local-copy", base: "main" },
+      cachedModified: "2026-10-20T00:02:14.000Z",
+      spend: spendTotals(0.425),
+    };
+    const remoteCopy: SessionSummary = {
+      ...session("cmp-remote", "Batch task", provenance("d-cmp-2", "batch-cmp", "2026-10-20T00:01:00.000Z")),
+      live: "live",
+      turnRunning: true,
+      model: "openai/gpt-5",
+      thinkingLevel: "medium",
+      worktree: { path: "/remote/wt", branch: "omp/remote-copy", base: "main" },
+      cachedModified: "2026-10-20T00:03:00.000Z",
+      spend: spendTotals(1.12),
+    };
+    const solo: SessionSummary = {
+      ...session("cmp-solo", "Solo task", provenance("d-cmp-solo", null, "2026-10-20T00:05:00.000Z")),
+      live: "live",
+    };
+
+    useStore.setState({
+      fleet: { machines: [], audit: null, updateAll: null, loading: false, error: null },
+      fleetLastRequests: {},
+      rpc: {},
+      infoNotices: [],
+      errorNotices: [],
+      state: backendState({
+        projects: [group([localCopy, solo], "github.com/org/repo")],
+        remoteInstances: [
+          remoteInstance({
+            id: "inst-cmp",
+            nickname: "box-a",
+            status: "joined",
+            projects: [group([remoteCopy], "github.com/org/repo")],
+          }),
+        ],
+      }),
+    });
+    render();
+
+    // Lone dispatch has no Compare batch toggle; multi-copy batch does.
+    const toggle = document.body.querySelector<HTMLButtonElement>('[data-compare-batch="batch-cmp"]')!;
+    expect(toggle).not.toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(document.body.querySelectorAll("[data-compare-batch]")).toHaveLength(1);
+    expect(document.body.querySelector("[data-batch-compare-grid]")).toBeNull();
+    // Lazy: nothing fetched while collapsed.
+    expect(backendMock.getBranchDiff).not.toHaveBeenCalled();
+    expect(backendMock.fleetSessionSummary).not.toHaveBeenCalled();
+    expect(backendMock.remoteInstanceRequest).not.toHaveBeenCalled();
+
+    await act(async () => {
+      toggle.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(backendMock.getBranchDiff).toHaveBeenCalledWith("/wt/local", "main");
+    expect(backendMock.fleetSessionSummary).toHaveBeenCalledWith("cmp-local");
+    expect(backendMock.remoteInstanceRequest).toHaveBeenCalledWith("inst-cmp", "branch:diff", ["/remote/wt", "main"]);
+    expect(backendMock.remoteInstanceRequest).toHaveBeenCalledWith("inst-cmp", "fleet:sessionSummary", ["cmp-remote"]);
+
+    const localCard = document.body.querySelector('[data-batch-card="cmp-local"]')!;
+    expect(localCard.textContent).toContain("This computer");
+    expect(localCard.querySelector("[data-batch-model]")?.textContent).toBe("claude-sonnet-4 · high");
+    expect(localCard.querySelector("[data-batch-spend]")?.textContent).toBe("$0.4250");
+    expect(localCard.querySelector("[data-batch-elapsed]")?.textContent).toBe("2m 14s");
+    expect(localCard.querySelector("[data-batch-diff]")?.textContent).toBe("1 file · +2 / -1");
+    expect(localCard.querySelector("[data-batch-summary]")?.textContent).toBe("Refactored parser and added tests.");
+    expect(buttons(localCard, "Pull branch locally")).toHaveLength(0);
+
+    const remoteCard = document.body.querySelector('[data-batch-card="cmp-remote"]')!;
+    expect(remoteCard.textContent).toContain("box-a");
+    expect(remoteCard.querySelector("[data-batch-model]")?.textContent).toBe("gpt-5 · medium");
+    expect(remoteCard.querySelector("[data-batch-spend]")?.textContent).toBe("$1.1200");
+    expect(remoteCard.querySelector("[data-batch-elapsed]")?.textContent).toBe("2m 00s");
+    expect(remoteCard.querySelector("[data-batch-diff]")?.textContent).toBe("2 files · +3 / -0");
+    expect(remoteCard.querySelector("[data-batch-summary]")?.textContent).toBe("Kept existing parser and added helper.");
+    expect(buttons(remoteCard, "Pull branch locally")).toHaveLength(1);
+  });
+
+  it("shows offline for disconnected batch members and Keep winner skips them with one notice, settles reachable siblings, and opens the winner", async () => {
+    backendMock.getBranchDiff.mockClear();
+    backendMock.fleetSessionSummary.mockClear();
+    backendMock.remoteInstanceRequest.mockClear();
+    backendMock.settleSession.mockClear();
+    backendMock.spawnSession.mockClear();
+
+    const winner: SessionSummary = {
+      ...session("win-local", "Batch race", provenance("d-w1", "batch-win", "2026-10-20T00:00:01.000Z")),
+      live: "live",
+    };
+    const reachableSibling: SessionSummary = {
+      ...session("win-online", "Batch race", provenance("d-w2", "batch-win", "2026-10-20T00:00:02.000Z")),
+      live: "live",
+    };
+    const offlineSibling: SessionSummary = {
+      ...session("win-offline", "Batch race", provenance("d-w3", "batch-win", "2026-10-20T00:00:03.000Z")),
+      live: "live",
+    };
+
+    useStore.setState({
+      fleet: { machines: [], audit: null, updateAll: null, loading: false, error: null },
+      fleetLastRequests: {},
+      lifecycleConfirmation: null,
+      tabs: [],
+      activeTabId: null,
+      rpc: {},
+      infoNotices: [],
+      errorNotices: [],
+      state: backendState({
+        projects: [group([winner], "github.com/org/repo")],
+        remoteInstances: [
+          remoteInstance({
+            id: "inst-online",
+            nickname: "box-online",
+            status: "joined",
+            projects: [group([reachableSibling], "github.com/org/repo")],
+          }),
+          remoteInstance({
+            id: "inst-offline",
+            nickname: "box-offline",
+            status: "unreachable",
+            projects: [group([offlineSibling], "github.com/org/repo")],
+          }),
+        ],
+      }),
+    });
+    render();
+
+    const toggle = document.body.querySelector<HTMLButtonElement>('[data-compare-batch="batch-win"]')!;
+    await act(async () => {
+      toggle.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Offline member renders offline without invoking remoteInstanceRequest for it.
+    const offlineCard = document.body.querySelector('[data-batch-card="win-offline"]')!;
+    expect(offlineCard.querySelector("[data-batch-diff]")?.textContent).toBe("offline");
+    expect(offlineCard.querySelector("[data-batch-summary]")?.textContent).toBe("offline");
+    expect(buttons(offlineCard, "Pull branch locally")).toHaveLength(0);
+    const calledInstances = backendMock.remoteInstanceRequest.mock.calls.map((c) => c[0]);
+    expect(calledInstances).toContain("inst-online");
+    expect(calledInstances).not.toContain("inst-offline");
+
+    // Keep winner on local card: reports skipped offline member in one notice, settles online sibling, opens winner.
+    const winnerCard = document.body.querySelector('[data-batch-card="win-local"]')!;
+    const [keepBtn] = buttons(winnerCard, "Keep winner & settle others");
+    expect(keepBtn).toBeDefined();
+
+    await act(async () => {
+      keepBtn!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(useStore.getState().infoNotices).toHaveLength(1);
+    expect(useStore.getState().infoNotices[0]!.message).toContain("box-offline");
+    expect(backendMock.settleSession).toHaveBeenCalledTimes(1);
+    expect(backendMock.settleSession).toHaveBeenCalledWith("win-online");
+    expect(backendMock.spawnSession).toHaveBeenCalledWith(
+      expect.objectContaining({ origin: "resume", resumeTabId: "win-local" }),
+    );
+    expect(useStore.getState().activeTabId).toBe("win-local");
+  });
+
+  it("stages the settle-running confirmation when Keep winner encounters a mid-turn sibling", async () => {
+    backendMock.settleSession.mockClear();
+    backendMock.spawnSession.mockClear();
+    const winner: SessionSummary = {
+      ...session("run-win", "Batch race", provenance("d-rw1", "batch-run", "2026-10-20T00:00:01.000Z")),
+      live: "live",
+    };
+    const busySibling: SessionSummary = {
+      ...session("run-busy", "Busy sibling", provenance("d-rw2", "batch-run", "2026-10-20T00:00:02.000Z")),
+      live: "live",
+      turnRunning: true,
+    };
+
+    useStore.setState({
+      fleet: { machines: [], audit: null, updateAll: null, loading: false, error: null },
+      fleetLastRequests: {},
+      lifecycleConfirmation: null,
+      tabs: [],
+      activeTabId: null,
+      rpc: {},
+      infoNotices: [],
+      errorNotices: [],
+      state: backendState({
+        projects: [group([winner, busySibling], "github.com/org/repo")],
+      }),
+    });
+    render();
+
+    const toggle = document.body.querySelector<HTMLButtonElement>('[data-compare-batch="batch-run"]')!;
+    await act(async () => {
+      toggle.click();
+      await Promise.resolve();
+    });
+
+    const winnerCard = document.body.querySelector('[data-batch-card="run-win"]')!;
+    const [keepBtn] = buttons(winnerCard, "Keep winner & settle others");
+    await act(async () => {
+      keepBtn!.click();
+      await Promise.resolve();
+    });
+
+    expect(useStore.getState().lifecycleConfirmation).toMatchObject({
+      kind: "settle-running",
+      tabIds: ["run-busy"],
+      runningTitles: ["Busy sibling"],
+    });
+    expect(backendMock.settleSession).not.toHaveBeenCalled();
+    expect(useStore.getState().activeTabId).toBe("run-win");
   });
 });

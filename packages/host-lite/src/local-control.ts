@@ -4,9 +4,16 @@ import * as fs from "node:fs";
 import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { RoutinesState } from "@omp-ui/core";
+import {
+  FLEET_RUNGS,
+  isUnsafeFleetId,
+  type FleetPairingInviteView,
+  type FleetPeerView,
+  type FleetRung,
+  type RoutinesState,
+} from "@omp-ui/core";
 import { ensureLiteHome } from "./config";
-import type { LiteRoutinesControl } from "./seams";
+import type { LiteAccessControl, LiteAccessStatus, LiteRoutinesControl } from "./seams";
 
 /**
  * OS-user-protected local control endpoint (issue #1368, ADR-0100).
@@ -115,6 +122,84 @@ function parseOptionalSpendPatch(raw: unknown): LocalControlSpendPatch {
   return patch;
 }
 
+function parseJsonObject(raw: unknown): Record<string, unknown> {
+  if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new LocalControlHttpError(400, "request body must be a JSON object");
+  }
+  return raw as Record<string, unknown>;
+}
+
+function parseCeilingBody(raw: unknown): FleetRung {
+  const obj = parseJsonObject(raw);
+  const ceiling = obj.ceiling;
+  if (typeof ceiling !== "string" || !(FLEET_RUNGS as readonly string[]).includes(ceiling)) {
+    throw new LocalControlHttpError(400, `ceiling must be one of ${FLEET_RUNGS.join(", ")}`);
+  }
+  return ceiling as FleetRung;
+}
+
+function parseRootsBody(raw: unknown): { action: "add" | "remove" | "set"; paths: string[] } {
+  const obj = parseJsonObject(raw);
+  const action = obj.action;
+  if (action !== "add" && action !== "remove" && action !== "set") {
+    throw new LocalControlHttpError(400, 'action must be "add", "remove", or "set"');
+  }
+  const paths = obj.paths;
+  if (!Array.isArray(paths) || !paths.every((p): p is string => typeof p === "string")) {
+    throw new LocalControlHttpError(400, "paths must be an array of strings");
+  }
+  return { action, paths };
+}
+
+function parseGrantBody(raw: unknown): { dispatcherId: string; rung: FleetRung | null } {
+  const obj = parseJsonObject(raw);
+  const dispatcherId = obj.dispatcherId;
+  if (typeof dispatcherId !== "string" || dispatcherId.trim() === "" || isUnsafeFleetId(dispatcherId)) {
+    throw new LocalControlHttpError(400, "dispatcherId must be a non-empty safe identifier");
+  }
+  const rung = obj.rung;
+  if (rung !== null && (typeof rung !== "string" || !(FLEET_RUNGS as readonly string[]).includes(rung))) {
+    throw new LocalControlHttpError(400, `rung must be null or one of ${FLEET_RUNGS.join(", ")}`);
+  }
+  return { dispatcherId, rung: rung as FleetRung | null };
+}
+
+function parsePairBody(raw: unknown): { rung?: FleetRung; ttlMs?: number } {
+  const obj = parseJsonObject(raw);
+  const opts: { rung?: FleetRung; ttlMs?: number } = {};
+  if (obj.rung !== undefined) {
+    if (typeof obj.rung !== "string" || !(FLEET_RUNGS as readonly string[]).includes(obj.rung)) {
+      throw new LocalControlHttpError(400, `rung must be one of ${FLEET_RUNGS.join(", ")}`);
+    }
+    opts.rung = obj.rung as FleetRung;
+  }
+  if (obj.ttlMs !== undefined) {
+    if (typeof obj.ttlMs !== "number" || !Number.isFinite(obj.ttlMs) || obj.ttlMs <= 0) {
+      throw new LocalControlHttpError(400, "ttlMs must be a positive finite number");
+    }
+    opts.ttlMs = obj.ttlMs;
+  }
+  return opts;
+}
+
+function parsePeerRevokeBody(raw: unknown): string {
+  const obj = parseJsonObject(raw);
+  const peerId = obj.peerId;
+  if (typeof peerId !== "string" || peerId.trim() === "") {
+    throw new LocalControlHttpError(400, "peerId must be a non-empty string");
+  }
+  return peerId.trim();
+}
+function parseTagsBody(raw: unknown): string[] {
+  const obj = parseJsonObject(raw);
+  const tags = obj.tags;
+  if (!Array.isArray(tags) || !tags.every((t): t is string => typeof t === "string")) {
+    throw new LocalControlHttpError(400, "tags must be an array of strings");
+  }
+  return tags;
+}
+
+
 function isDisabledError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return msg.toLowerCase().includes("disabled");
@@ -122,7 +207,18 @@ function isDisabledError(err: unknown): boolean {
 
 function isValidationError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
-  return msg.includes("warnUsd") || msg.includes("maxUsd") || msg.includes("routine spend defaults");
+  return (
+    msg.includes("warnUsd") ||
+    msg.includes("maxUsd") ||
+    msg.includes("routine spend defaults") ||
+    msg.includes("invalid project root") ||
+    msg.includes("dispatcher id") ||
+    msg.includes("dispatcherId") ||
+    msg.includes("pairing invite") ||
+    msg.includes("preset rung") ||
+    msg.includes("peerId") ||
+    msg.includes("invalid machine tag")
+  );
 }
 
 function verifySecret(header: string | undefined, expected: string): boolean {
@@ -140,6 +236,7 @@ function verifySecret(header: string | undefined, expected: string): boolean {
 export async function startLocalControlServer(opts: {
   dataDir: string;
   routinesControl?: LiteRoutinesControl;
+  accessControl?: LiteAccessControl;
   platform?: NodeJS.Platform;
 }): Promise<LocalControlServer> {
   const platform = opts.platform ?? process.platform;
@@ -152,41 +249,94 @@ export async function startLocalControlServer(opts: {
           sendJson(res, 401, { error: "unauthorized" });
           return;
         }
-        const control = opts.routinesControl;
         const method = req.method ?? "GET";
         const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
 
-        if (control === undefined) {
-          sendJson(res, 501, { error: "routines control is not available on this session seam" });
+        if (pathname.startsWith("/routines/")) {
+          const control = opts.routinesControl;
+          if (control === undefined) {
+            sendJson(res, 501, { error: "routines control is not available on this session seam" });
+            return;
+          }
+          if (method === "GET" && pathname === "/routines/status") {
+            sendJson(res, 200, control.state());
+            return;
+          }
+          if (method === "POST" && pathname === "/routines/enable") {
+            const patch = parseOptionalSpendPatch(await readJsonBody(req));
+            const state = await control.enable(patch);
+            sendJson(res, 200, state);
+            return;
+          }
+          if (method === "POST" && pathname === "/routines/disable") {
+            await readJsonBody(req);
+            const state = await control.disable();
+            sendJson(res, 200, state);
+            return;
+          }
+          if (method === "POST" && pathname === "/routines/spend") {
+            const patch = parseOptionalSpendPatch(await readJsonBody(req));
+            if (patch.warnUsd === undefined && patch.maxUsd === undefined) {
+              sendJson(res, 400, { error: "spend requires at least one of warnUsd or maxUsd" });
+              return;
+            }
+            const state = await control.setSpendDefaults(patch);
+            sendJson(res, 200, state);
+            return;
+          }
+          sendJson(res, 404, { error: `unknown control route ${method} ${pathname}` });
           return;
         }
 
-        if (method === "GET" && pathname === "/routines/status") {
-          sendJson(res, 200, control.state());
-          return;
-        }
-        if (method === "POST" && pathname === "/routines/enable") {
-          const patch = parseOptionalSpendPatch(await readJsonBody(req));
-          const state = await control.enable(patch);
-          sendJson(res, 200, state);
-          return;
-        }
-        if (method === "POST" && pathname === "/routines/disable") {
-          await readJsonBody(req);
-          const state = await control.disable();
-          sendJson(res, 200, state);
-          return;
-        }
-        if (method === "POST" && pathname === "/routines/spend") {
-          const patch = parseOptionalSpendPatch(await readJsonBody(req));
-          if (patch.warnUsd === undefined && patch.maxUsd === undefined) {
-            sendJson(res, 400, { error: "spend requires at least one of warnUsd or maxUsd" });
+        if (pathname.startsWith("/access/")) {
+          const access = opts.accessControl;
+          if (access === undefined) {
+            sendJson(res, 501, { error: "access control is not available on this server" });
             return;
           }
-          const state = await control.setSpendDefaults(patch);
-          sendJson(res, 200, state);
+          if (method === "GET" && pathname === "/access/status") {
+            sendJson(res, 200, access.status());
+            return;
+          }
+          if (method === "POST" && pathname === "/access/ceiling") {
+            const ceiling = parseCeilingBody(await readJsonBody(req));
+            sendJson(res, 200, await access.setCeiling(ceiling));
+            return;
+          }
+          if (method === "POST" && pathname === "/access/roots") {
+            const { action, paths } = parseRootsBody(await readJsonBody(req));
+            sendJson(res, 200, await access.updateRoots(action, paths));
+            return;
+          }
+          if (method === "POST" && pathname === "/access/grants") {
+            const { dispatcherId, rung } = parseGrantBody(await readJsonBody(req));
+            sendJson(res, 200, await access.setGrant(dispatcherId, rung));
+            return;
+          }
+          if (method === "POST" && pathname === "/access/tags") {
+            const tags = parseTagsBody(await readJsonBody(req));
+            sendJson(res, 200, await access.setTags(tags));
+            return;
+          }
+          if (method === "POST" && pathname === "/access/pair") {
+            const pairOpts = parsePairBody(await readJsonBody(req));
+            sendJson(res, 200, access.createPairingInvite(pairOpts));
+            return;
+          }
+          if (method === "GET" && pathname === "/access/peers") {
+            sendJson(res, 200, access.listPeers());
+            return;
+          }
+          if (method === "POST" && pathname === "/access/peers/revoke") {
+            const peerId = parsePeerRevokeBody(await readJsonBody(req));
+            const revoked = await access.revokePeer(peerId);
+            sendJson(res, 200, { revoked });
+            return;
+          }
+          sendJson(res, 404, { error: `unknown control route ${method} ${pathname}` });
           return;
         }
+
         sendJson(res, 404, { error: `unknown control route ${method} ${pathname}` });
       } catch (err) {
         if (err instanceof LocalControlHttpError) {
@@ -443,6 +593,110 @@ export function setLocalRoutineSpend(
     method: "POST",
     path: "/routines/spend",
     body: caps,
+    platform,
+  });
+}
+
+export function fetchLocalAccessStatus(dataDir: string, platform?: NodeJS.Platform): Promise<LiteAccessStatus> {
+  return requestLocalControl<LiteAccessStatus>({
+    dataDir,
+    method: "GET",
+    path: "/access/status",
+    platform,
+  });
+}
+
+export function setLocalAccessCeiling(
+  dataDir: string,
+  ceiling: FleetRung,
+  platform?: NodeJS.Platform,
+): Promise<LiteAccessStatus> {
+  return requestLocalControl<LiteAccessStatus>({
+    dataDir,
+    method: "POST",
+    path: "/access/ceiling",
+    body: { ceiling },
+    platform,
+  });
+}
+
+export function updateLocalAccessRoots(
+  dataDir: string,
+  action: "add" | "remove" | "set",
+  paths: string[],
+  platform?: NodeJS.Platform,
+): Promise<LiteAccessStatus> {
+  return requestLocalControl<LiteAccessStatus>({
+    dataDir,
+    method: "POST",
+    path: "/access/roots",
+    body: { action, paths },
+    platform,
+  });
+}
+
+export function setLocalAccessGrant(
+  dataDir: string,
+  dispatcherId: string,
+  rung: FleetRung | null,
+  platform?: NodeJS.Platform,
+): Promise<LiteAccessStatus> {
+  return requestLocalControl<LiteAccessStatus>({
+    dataDir,
+    method: "POST",
+    path: "/access/grants",
+    body: { dispatcherId, rung },
+    platform,
+  });
+}
+export function setLocalAccessTags(
+  dataDir: string,
+  tags: string[],
+  platform?: NodeJS.Platform,
+): Promise<LiteAccessStatus> {
+  return requestLocalControl<LiteAccessStatus>({
+    dataDir,
+    method: "POST",
+    path: "/access/tags",
+    body: { tags },
+    platform,
+  });
+}
+
+
+export function createLocalPairingInvite(
+  dataDir: string,
+  opts: { rung?: FleetRung; ttlMs?: number } = {},
+  platform?: NodeJS.Platform,
+): Promise<FleetPairingInviteView> {
+  return requestLocalControl<FleetPairingInviteView>({
+    dataDir,
+    method: "POST",
+    path: "/access/pair",
+    body: opts,
+    platform,
+  });
+}
+
+export function fetchLocalPeers(dataDir: string, platform?: NodeJS.Platform): Promise<FleetPeerView[]> {
+  return requestLocalControl<FleetPeerView[]>({
+    dataDir,
+    method: "GET",
+    path: "/access/peers",
+    platform,
+  });
+}
+
+export function revokeLocalPeer(
+  dataDir: string,
+  peerId: string,
+  platform?: NodeJS.Platform,
+): Promise<{ revoked: boolean }> {
+  return requestLocalControl<{ revoked: boolean }>({
+    dataDir,
+    method: "POST",
+    path: "/access/peers/revoke",
+    body: { peerId },
     platform,
   });
 }

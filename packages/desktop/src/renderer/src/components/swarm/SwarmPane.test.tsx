@@ -857,4 +857,29 @@ describe("SwarmPane", () => {
     expect(closedRun.container.textContent).not.toContain("unlanded worktree");
     expect(closedRun.container.textContent).not.toContain("Finish worktree…");
   });
+
+  it("displays a quiet machine nickname chip for remote swarm members and omits it for local members", () => {
+    const detail = makeDetail();
+    detail.meta.members = detail.meta.members.map((m) =>
+      m.handle === "parser"
+        ? { ...m, machineKey: "inst-gpu", machineLabel: "gpu-box" }
+        : m,
+    );
+    const { container } = seedSwarmStore("tab-coord", { detail });
+    const membersTab = [...container.querySelectorAll('[role="tab"]')].find((b) =>
+      b.textContent?.startsWith("Members"),
+    ) as HTMLButtonElement;
+    act(() => membersTab.click());
+
+    const parserRow = container.querySelector('[data-swarm-member-handle="parser"]')!;
+    const machineChip = parserRow.querySelector('[data-swarm-member-machine="inst-gpu"]');
+    expect(machineChip).not.toBeNull();
+    expect(machineChip!.textContent).toBe("gpu-box");
+
+    const verifierRow = container.querySelector('[data-swarm-member-handle="verifier"]')!;
+    expect(verifierRow.querySelector("[data-swarm-member-machine]")).toBeNull();
+
+    const coordRow = container.querySelector('[data-swarm-member-handle="coordinator"]')!;
+    expect(coordRow.querySelector("[data-swarm-member-machine]")).toBeNull();
+  });
 });

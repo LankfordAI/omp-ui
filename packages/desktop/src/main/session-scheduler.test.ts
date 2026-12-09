@@ -4,6 +4,7 @@ import {
   LOCAL_MACHINE_KEY,
   type FleetDispatchRequest,
   type FleetFinishRequest,
+  type FleetHostCapabilities,
   type FleetHostProject,
   type FleetHostReport,
   type FleetSendRequest,
@@ -931,5 +932,208 @@ describe("SessionScheduler capability-override inheritance (#1431)", () => {
     expect(spawns).toHaveLength(2);
     expect(spawns[0]!.capabilityOverrides).toEqual(overrides);
     expect(spawns[1]!.capabilityOverrides).toBeUndefined();
+  });
+});
+
+describe("SessionScheduler capability requires filtering (Phase 5)", () => {
+  function caps(patch: Partial<FleetHostCapabilities> = {}): FleetHostCapabilities {
+    return {
+      platform: "linux",
+      arch: "x64",
+      gpus: [],
+      toolchains: [],
+      tags: [],
+      ...patch,
+    };
+  }
+
+  it("selects only the matching machine in auto mode when requires is set", async () => {
+    const h = harness({
+      local: report([project()], {
+        cpuUtilization: 0.05,
+        capabilities: caps({ toolchains: ["docker"], gpus: [] }),
+      }),
+      remotes: {
+        gpuBox: {
+          report: async () =>
+            report([project({ path: "/srv/app" })], {
+              cpuUtilization: 0.4,
+              capabilities: caps({
+                gpus: [{ vendor: "nvidia", name: "RTX 4090", vramMb: 24576 }],
+                toolchains: ["docker", "cuda"],
+              }),
+            }),
+          spawn: async () => ({ tabId: "gpu-tab" }),
+        },
+        amdBox: {
+          report: async () =>
+            report([project({ path: "/srv/app" })], {
+              cpuUtilization: 0.05,
+              capabilities: caps({
+                gpus: [{ vendor: "amd", name: "RX 7900 XTX", vramMb: 24576 }],
+                toolchains: ["docker"],
+              }),
+            }),
+          spawn: async () => ({ tabId: "amd-tab" }),
+        },
+      },
+    });
+    const req: FleetDispatchRequest = {
+      targets: { kind: "auto", reference: { machineKey: LOCAL_MACHINE_KEY, projectCwd: "/work/app" }, count: 1 },
+      prompt: "Train the model",
+      title: null,
+      workspace: "worktree",
+      planMode: false,
+      requires: ["gpu:nvidia", "docker"],
+    };
+    const result = await h.scheduler.dispatch(req, { kind: "user" });
+
+    expect(result.outcomes.map((o) => [o.machineKey, o.projectCwd, o.status])).toEqual([
+      ["gpuBox", "/srv/app", "started"],
+    ]);
+    expect(h.spawnLocal).not.toHaveBeenCalled();
+    expect(spawnsTo(h, "amdBox")).toEqual([]);
+  });
+
+  it("excludes an older peer without capabilities when requires is non-empty, and still selects it when requires is omitted or empty", async () => {
+    const h = harness({
+      local: report([project()], {
+        cpuUtilization: 0.9,
+        capabilities: caps({ gpus: [{ vendor: "nvidia", name: "RTX 4090", vramMb: 24576 }], toolchains: ["docker"] }),
+      }),
+      remotes: {
+        legacy: {
+          report: async () => report([project({ path: "/srv/legacy-app" })], { cpuUtilization: 0.05 }),
+          spawn: async () => ({ tabId: "legacy-tab" }),
+        },
+      },
+    });
+    const reference = { machineKey: LOCAL_MACHINE_KEY, projectCwd: "/work/app" };
+
+    const withRequires = await h.scheduler.dispatch(
+      {
+        targets: { kind: "auto", reference, count: 1 },
+        prompt: "Run on GPU",
+        title: null,
+        workspace: "worktree",
+        planMode: false,
+        requires: ["gpu:nvidia"],
+      },
+      { kind: "user" },
+    );
+    expect(withRequires.outcomes.map((o) => [o.machineKey, o.status])).toEqual([[LOCAL_MACHINE_KEY, "started"]]);
+    expect(spawnsTo(h, "legacy")).toEqual([]);
+
+    const withoutRequires = await h.scheduler.dispatch(
+      {
+        targets: { kind: "auto", reference, count: 1 },
+        prompt: "Run anywhere",
+        title: null,
+        workspace: "worktree",
+        planMode: false,
+      },
+      { kind: "user" },
+    );
+    expect(withoutRequires.outcomes.map((o) => [o.machineKey, o.status])).toEqual([["legacy", "started"]]);
+
+    const emptyRequires = await h.scheduler.dispatch(
+      {
+        targets: { kind: "auto", reference, count: 1 },
+        prompt: "Run anywhere with empty requires",
+        title: null,
+        workspace: "worktree",
+        planMode: false,
+        requires: [],
+      },
+      { kind: "user" },
+    );
+    expect(emptyRequires.outcomes.map((o) => [o.machineKey, o.status])).toEqual([["legacy", "started"]]);
+  });
+
+  it("throws an actionable refusal naming each candidate and missed requirements when no machine matches requires", async () => {
+    const h = harness({
+      local: report([project()], {
+        capabilities: caps({ platform: "linux", toolchains: ["docker"] }),
+      }),
+      remotes: {
+        mini: {
+          report: async () =>
+            report([project({ path: "/srv/app" })], {
+              capabilities: caps({ platform: "darwin", arch: "arm64", toolchains: [] }),
+            }),
+        },
+      },
+    });
+    const req: FleetDispatchRequest = {
+      targets: { kind: "auto", reference: { machineKey: LOCAL_MACHINE_KEY, projectCwd: "/work/app" }, count: 1 },
+      prompt: "Run GPU build",
+      title: null,
+      workspace: "worktree",
+      planMode: false,
+      requires: ["linux", "gpu:nvidia"],
+    };
+
+    await expect(h.scheduler.dispatch(req, { kind: "user" })).rejects.toThrow(
+      "No fleet machines satisfy requires [linux, gpu:nvidia]: this computer (missing: gpu:nvidia), box-mini (missing: linux, gpu:nvidia)",
+    );
+  });
+
+  it("throws an actionable refusal naming excluded candidates when count exceeds matching machines", async () => {
+    const h = harness({
+      local: report([project()], {
+        capabilities: caps({ platform: "linux", gpus: [{ vendor: "nvidia", name: "RTX 4090", vramMb: 24576 }], toolchains: ["docker"] }),
+      }),
+      remotes: {
+        cpuOnly: {
+          report: async () =>
+            report([project({ path: "/srv/app" })], {
+              capabilities: caps({ platform: "linux", toolchains: ["docker"] }),
+            }),
+        },
+      },
+    });
+    const req: FleetDispatchRequest = {
+      targets: { kind: "auto", reference: { machineKey: LOCAL_MACHINE_KEY, projectCwd: "/work/app" }, count: 2 },
+      prompt: "Run two GPU jobs",
+      title: null,
+      workspace: "worktree",
+      planMode: false,
+      requires: ["gpu:nvidia"],
+    };
+
+    await expect(h.scheduler.dispatch(req, { kind: "user" })).rejects.toThrow(
+      "Only 1 fleet machines satisfy requires [gpu:nvidia]: box-cpuOnly (missing: gpu:nvidia)",
+    );
+  });
+
+  it("reports a clear failure naming missed requirements for an explicit target missing requires", async () => {
+    const h = harness({
+      local: report([project()], {
+        capabilities: caps({ platform: "linux", toolchains: [] }),
+      }),
+      remotes: {
+        r1: {
+          report: async () =>
+            report([project({ path: "/srv/app" })], {
+              capabilities: caps({ platform: "linux", toolchains: ["docker"] }),
+            }),
+          spawn: async () => ({ tabId: "r1-tab" }),
+        },
+      },
+    });
+    const req: FleetDispatchRequest = {
+      ...explicit([{ machineKey: "r1", projectCwd: "/srv/app" }]),
+      requires: ["gpu:nvidia", "docker", "tag:prod"],
+    };
+    const result = await h.scheduler.dispatch(req, { kind: "user" });
+
+    expect(result.outcomes).toEqual([
+      expect.objectContaining({
+        machineKey: "r1",
+        status: "failed",
+        message: "box-r1 is missing required capabilities: gpu:nvidia, tag:prod",
+      }),
+    ]);
+    expect(spawnsTo(h, "r1")).toEqual([]);
   });
 });

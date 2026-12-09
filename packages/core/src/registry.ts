@@ -28,8 +28,10 @@ import { isProjectIcon } from "./project-icon";
 import { parsePullRequestLinks } from "./pull-requests";
 import { parseKeybindingOverrides, type KeybindingOverrides } from "./keybindings";
 import {
+  fleetRungAtLeast,
   isFleetProvenance,
   parseFleetGrants,
+  parseFleetMachineTags,
   parseFleetPlacement,
   parseFleetProjectRoots,
   FLEET_RUNGS,
@@ -70,6 +72,7 @@ import type {
   SessionExperiment,
   ProjectRecord,
   RemoteBind,
+  RemoteTlsMode,
   SessionCapabilityOverrides,
   SessionMode,
   ServiceTier,
@@ -203,6 +206,9 @@ export interface RegistrySettings {
   /** One-time seed marker (#1564): legacy registries persisted the old detailed
    *  default; the first load on a new build flips transcriptStyle to clean once. */
   transcriptStyleCleanDefaultSeeded: boolean;
+  /** One-time migration marker: unified fleetExecCeiling clamps legacy
+   *  `fleetExecEnabled: false` + ceiling >= "full" down to "manage" once. */
+  fleetCeilingUnifiedSeeded: boolean;
   /**
    * App-wide Council roster for /council (ADR-0088): null = unset. Members
    * resolve project → global → empty, so with neither document set no
@@ -264,6 +270,10 @@ export interface RegistrySettings {
   /** "localhost" binds 127.0.0.1; "lan" binds 0.0.0.0 and is an explicit, warned choice. */
   remoteBind: RemoteBind;
   remotePort: number;
+  /** TLS listener mode: "self-signed" on fresh installs; legacy registries without it parse to "off". */
+  remoteTlsMode: RemoteTlsMode;
+  /** Advertise on LAN over mDNS when remoteEnabled && remoteBind === "lan". */
+  remoteAdvertiseLan: boolean;
   /** Bearer token; "" until first minted. */
   remoteToken: string;
   /** Salted scrypt hash (hex) of the remote sign-in password; "" = password auth off. */
@@ -287,6 +297,8 @@ export interface RegistrySettings {
   fleetGrants: Record<string, FleetGrantRecord>;
   /** Absolute directories rung-3 fleet verbs may write into (issue #901); default []. */
   fleetProjectRoots: string[];
+  /** User/admin capability tags advertised in this machine's fleet host report; default []. */
+  fleetMachineTags: string[];
   /** Accept webhooks master switch (issue #997, ADR-0075); default off. Host-local, never broadcast. */
   webhooksEnabled: boolean;
   /** Accept MCP clients master switch (issue #996, ADR-0080); default off. Host-local, never broadcast. */
@@ -582,6 +594,10 @@ export const SETTINGS: SettingDescriptors = {
     () => false,
     (value): value is boolean => typeof value === "boolean",
   ),
+  fleetCeilingUnifiedSeeded: validatedSetting(
+    () => false,
+    (value): value is boolean => typeof value === "boolean",
+  ),
   councilRoster: validatedSetting<CouncilDocument | null>(
     () => null,
     (value): value is CouncilDocument | null => value === null || isCouncilDocument(value),
@@ -702,6 +718,14 @@ export const SETTINGS: SettingDescriptors = {
     (value): value is number =>
       typeof value === "number" && Number.isInteger(value) && value >= 1024 && value <= 65535,
   ),
+  remoteTlsMode: validatedSetting<RemoteTlsMode>(
+    () => "off",
+    (value): value is RemoteTlsMode => value === "off" || value === "self-signed" || value === "custom",
+  ),
+  remoteAdvertiseLan: validatedSetting(
+    () => false,
+    (value): value is boolean => typeof value === "boolean",
+  ),
   remoteToken: validatedSetting(
     () => "",
     (value): value is string => typeof value === "string",
@@ -740,6 +764,7 @@ export const SETTINGS: SettingDescriptors = {
   // Fresh object every parse: setSetting no-ops on Object.is equality.
   fleetGrants: { fallback: () => ({}), parse: parseFleetGrants },
   fleetProjectRoots: { fallback: () => [], parse: parseFleetProjectRoots },
+  fleetMachineTags: { fallback: () => [], parse: parseFleetMachineTags },
   webhooksEnabled: validatedSetting(
     () => false,
     (value): value is boolean => typeof value === "boolean",
@@ -799,6 +824,19 @@ function parseSettings(raw: object | undefined): RegistrySettings {
   if (!("fleetAgentHostTools" in (values ?? {}))) {
     settings.fleetAgentHostTools = settings.fleetAgentDispatch;
   }
+  // One-time migration: `fleetExecCeiling` is now the sole member-side master
+  // gate for exec and terminal rungs. Legacy registries that had the old
+  // `fleetExecEnabled: false` master switch off while holding a ceiling of
+  // "full" or "terminal" clamp once to "manage" so upgrading never widens
+  // access silently.
+  if (
+    !settings.fleetCeilingUnifiedSeeded &&
+    values !== undefined &&
+    values["fleetExecEnabled"] === false &&
+    fleetRungAtLeast(settings.fleetExecCeiling, "full")
+  ) {
+    settings.fleetExecCeiling = "manage";
+  }
   return settings;
 }
 
@@ -809,6 +847,8 @@ function emptyRegistry(): RegistryData {
     schemaVersion: 1,
     settings: {
       ...buildSettings((key) => SETTINGS[key].fallback()),
+      remoteTlsMode: "self-signed",
+      remoteAdvertiseLan: true,
       autoThinkingDefaultSeeded: true,
       hibernateManualDefaultSeeded: true,
       experimentsFlagSplitSeeded: true,
@@ -818,6 +858,7 @@ function emptyRegistry(): RegistryData {
       streamStallTenMinDefaultSeeded: true,
       swarmDefaultOnSeeded: true,
       transcriptStyleCleanDefaultSeeded: true,
+      fleetCeilingUnifiedSeeded: true,
     },
     projects: [],
     sessions: [],
@@ -1357,6 +1398,19 @@ function seedTranscriptStyleCleanDefault(file: string, data: RegistryData): void
 }
 
 /**
+ * One-time migration: `fleetExecCeiling` is the sole member-side master gate
+ * for exec and terminal rungs. `parseSettings` already clamped any legacy
+ * `fleetExecEnabled: false` + ceiling >= "full" down to `"manage"`; persist
+ * the marker once so a later explicit raise to `"full"` or `"terminal"` is
+ * never re-clamped.
+ */
+function seedFleetCeilingUnified(file: string, data: RegistryData): void {
+  if (data.settings.fleetCeilingUnifiedSeeded) return;
+  data.settings.fleetCeilingUnifiedSeeded = true;
+  writeRegistry(file, data);
+}
+
+/**
  * omp-ui's own state (projects + owned sessions), persisted as JSON.
  * Records are per lineage (one per spawned process); `sessionId: null` is
  * valid at every layer — a session can live minutes or forever without a file.
@@ -1413,6 +1467,7 @@ export class Registry {
       seedStreamStallTenMinDefault(file, data);
       seedSwarmDefaultOn(file, data);
       seedTranscriptStyleCleanDefault(file, data);
+      seedFleetCeilingUnified(file, data);
       return registry;
     }
     // Corrupt (or unknown schemaVersion): quarantine and start empty.

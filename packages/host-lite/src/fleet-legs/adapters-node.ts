@@ -31,6 +31,8 @@ import {
   FLEET_EXEC_OUTPUT_MAX,
   FLEET_EXEC_TIMEOUT_MIN_MS,
   FLEET_EXEC_TIMEOUT_MS,
+  FleetGitBundleService,
+  createCachedCapabilitiesProbe,
   detectHostOs,
   detectPackageManagers,
   formatModelRole,
@@ -45,6 +47,7 @@ import type {
   AppPackageFormat,
   FleetAuditEntry,
   FleetExecOutcome,
+  FleetGitBundleServiceOptions,
   FleetHostProject,
   FleetProjectFilesOutcome,
   FleetProjectManageOutcome,
@@ -66,6 +69,7 @@ import type { appendMainLog } from "../../../desktop/src/main/main-log";
 import type {
   FleetExecCommandSpec,
   FleetExecLegs,
+  FleetGitBundleLegs,
   FleetHostReportLegs,
   FleetProjectLegs,
   FleetTerminalLegs,
@@ -233,6 +237,10 @@ export interface ProjectAdapterDeps {
   execGit?: (file: string, args: string[], opts: { cwd: string; timeout: number }) => Promise<{ stdout: Buffer }>;
 }
 
+function isRootDir(realPath: string): boolean {
+  return path.parse(realPath).root === realPath;
+}
+
 export function createProjectLegs(deps: ProjectAdapterDeps): FleetProjectLegs {
   const git = (args: string[], opts: { cwd: string; timeout: number }): Promise<{ stdout: Buffer }> => {
     if (deps.execGit !== undefined) return deps.execGit("git", args, opts);
@@ -267,6 +275,13 @@ export function createProjectLegs(deps: ProjectAdapterDeps): FleetProjectLegs {
       if (name === null) return { status: "refused", reason: "repositoryUrl has no usable repository name" };
       let dest: string | null = null;
       for (const root of roots) {
+        let realRoot: string;
+        try {
+          realRoot = fs.realpathSync(root);
+        } catch {
+          continue;
+        }
+        if (isRootDir(realRoot)) continue;
         const candidate = path.join(root, name);
         if (!fs.existsSync(candidate)) {
           dest = candidate;
@@ -312,6 +327,7 @@ export function createProjectLegs(deps: ProjectAdapterDeps): FleetProjectLegs {
         } catch {
           return false;
         }
+        if (isRootDir(realRoot)) return false;
         return real === realRoot || real.startsWith(realRoot + path.sep);
       });
       if (!underRoot) return { status: "refused", reason: `${real} is not under a declared project root` };
@@ -332,11 +348,14 @@ export function createProjectLegs(deps: ProjectAdapterDeps): FleetProjectLegs {
         return { status: "refused", reason: `${req.path} does not exist on this machine` };
       }
       const underRoot = roots.some((root) => {
+        let realRoot: string;
         try {
-          return real.startsWith(fs.realpathSync(root) + path.sep);
+          realRoot = fs.realpathSync(root);
         } catch {
           return false;
         }
+        if (isRootDir(realRoot)) return false;
+        return real.startsWith(realRoot + path.sep);
       });
       if (!underRoot) return { status: "refused", reason: `${real} is not under a declared project root` };
       if (!isRegisteredPath(real)) return { status: "refused", reason: `${real} is not a registered project` };
@@ -361,6 +380,91 @@ export function createProjectLegs(deps: ProjectAdapterDeps): FleetProjectLegs {
         }
       }
       return { status: "accepted", written, failed };
+    },
+  };
+}
+
+// ── git-bundle sync ─────────────────────────────────────────────────────────
+
+export interface GitBundleAdapterDeps {
+  /** Register a newly initialized project directory when `initRepoName` is set. */
+  addProject: (dir: string) => Promise<void>;
+  /** True when `cwd` is an authorized registered project directory on this host. */
+  isAllowedProjectPath: (cwd: string) => boolean;
+  /** True when `cwd` is an authorized worktree or project checkout for pull-back. */
+  isAllowedWorktreePath: (cwd: string) => boolean;
+  /** Declared `fleetProjectRoots` for on-demand `initRepoName` provisioning. */
+  getRoots: () => string[];
+  /** Optional overrides for testing `FleetGitBundleService`. */
+  serviceOptions?: FleetGitBundleServiceOptions;
+}
+
+export function createGitBundleLegs(deps: GitBundleAdapterDeps): FleetGitBundleLegs {
+  const service = new FleetGitBundleService(deps.serviceOptions);
+  const resolveAllowedProjectDir = (projectCwd: string): string | null => {
+    if (!deps.isAllowedProjectPath(projectCwd)) return null;
+    try {
+      return fs.realpathSync(projectCwd);
+    } catch {
+      return null;
+    }
+  };
+  const resolveAllowedWorktreeDir = (worktreePath: string): string | null => {
+    if (!deps.isAllowedWorktreePath(worktreePath)) return null;
+    try {
+      return fs.realpathSync(worktreePath);
+    } catch {
+      return null;
+    }
+  };
+
+  return {
+    async hasCommit(req) {
+      const resolved = resolveAllowedProjectDir(req.projectCwd);
+      if (resolved === null) {
+        return { status: "refused", reason: "project directory is not registered or accessible on this machine" };
+      }
+      const has = await service.hasCommit(resolved, req.sha);
+      return { status: "ok", has };
+    },
+    pushStart(req) {
+      if (!req.initRepoName) {
+        const resolved = resolveAllowedProjectDir(req.projectCwd);
+        if (resolved === null) {
+          return { status: "refused", reason: "project directory is not registered or accessible on this machine" };
+        }
+        return service.pushStart(req.requester.instanceId, { ...req, projectCwd: resolved });
+      }
+      if (deps.getRoots().length === 0) {
+        return { status: "refused", reason: "no project roots are declared on this machine" };
+      }
+      return service.pushStart(req.requester.instanceId, req);
+    },
+    pushChunk(req) {
+      return service.pushChunk(req.requester.instanceId, req);
+    },
+    async pushFinish(req) {
+      return service.pushFinish(req.requester.instanceId, req, {
+        resolveProjectDir: resolveAllowedProjectDir,
+        projectRoots: deps.getRoots(),
+        addProject: deps.addProject,
+      });
+    },
+    async pullStart(req) {
+      const resolved = resolveAllowedWorktreeDir(req.worktreePath);
+      if (resolved === null) {
+        return { status: "refused", reason: "worktree path is not registered or accessible on this machine" };
+      }
+      return service.pullStart(req.requester.instanceId, { ...req, worktreePath: resolved });
+    },
+    pullChunk(req) {
+      return service.pullChunk(req.requester.instanceId, req);
+    },
+    pullAbort(req) {
+      service.pullAbort(req.requester.instanceId, req);
+    },
+    dispose() {
+      service.dispose();
     },
   };
 }
@@ -395,6 +499,7 @@ export interface HostProbeDeps {
  */
 export function createHostReportLegs(deps: HostProbeDeps): FleetHostReportLegs {
   const env = deps.env ?? process.env;
+  const capabilitiesProbe = createCachedCapabilitiesProbe();
   return {
     resources: () => sampleHostResources(),
     os: () => detectHostOs(),
@@ -406,6 +511,8 @@ export function createHostReportLegs(deps: HostProbeDeps): FleetHostReportLegs {
     ompPath: () => resolveOmp(env),
     ompPinned: () => isLiteOmpPinned(env),
     packageFormat: deps.packageFormat ?? null,
+    capabilities: (tags) => capabilitiesProbe.read(tags),
+    dispose: () => capabilitiesProbe.dispose(),
     activity: deps.activity,
     async projects(): Promise<FleetHostProject[]> {
       const registry = deps.registry;

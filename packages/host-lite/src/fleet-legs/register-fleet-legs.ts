@@ -32,6 +32,19 @@ import type {
   FleetExecRequest,
   FleetFinishOutcome,
   FleetFinishRequest,
+  FleetGitBundlePullAbortRequest,
+  FleetGitBundlePullChunkOutcome,
+  FleetGitBundlePullChunkRequest,
+  FleetGitBundlePullStartOutcome,
+  FleetGitBundlePullStartRequest,
+  FleetGitBundlePushChunkOutcome,
+  FleetGitBundlePushChunkRequest,
+  FleetGitBundlePushFinishOutcome,
+  FleetGitBundlePushFinishRequest,
+  FleetGitBundlePushStartOutcome,
+  FleetGitBundlePushStartRequest,
+  FleetGitHasCommitOutcome,
+  FleetGitHasCommitRequest,
   FleetGrantRaiseOutcome,
   FleetGrantRaiseRequest,
   FleetGrantRecord,
@@ -56,7 +69,7 @@ import type {
   FleetUpdatePollRequest,
   RequestHandlers,
 } from "@omp-ui/core";
-import { credentialDigest, currentRemoteCredentialDigest, passwordSessionCredential, tokenMatches, verifyRemotePassword } from "@omp-ui/server";
+import { credentialDigest, currentRemoteAuth, currentRemoteCredentialDigest, passwordSessionCredential, tokenMatches, verifyRemotePassword } from "@omp-ui/server";
 import { realpathSync } from "node:fs";
 import * as os from "node:os";
 import type { FleetLegsDeps, FleetLegsHandle, FleetLegsRegistry } from "./types.js";
@@ -141,6 +154,25 @@ export function registerFleetLegs(deps: FleetLegsDeps): FleetLegsHandle {
     if (isUnsafeFleetId(requester.instanceId)) {
       return { ok: false, reason: "dispatcher id must not be a prototype key" };
     }
+    const ceiling = registry.getSetting("fleetExecCeiling");
+    const auth = currentRemoteAuth();
+    if (auth?.kind === "peer") {
+      if (requester.instanceId !== auth.instanceId) {
+        return { ok: false, reason: "peer identity mismatch" };
+      }
+      const peer = deps.peers?.get(auth.peerId) ?? null;
+      if (peer === null || peer.revokedAt !== null) {
+        return { ok: false, reason: "peer credential revoked" };
+      }
+      const rung = fleetEffectiveRung(
+        { label: peer.label, rung: peer.rung, updatedAt: peer.createdAt },
+        ceiling,
+      );
+      if (!fleetRungAtLeast(rung, need)) {
+        return { ok: false, reason: `${peer.label} holds fleet access "${rung}" on this machine; this call needs "${need}"` };
+      }
+      return { ok: true, rung };
+    }
     recordFirstSight(requester);
     const grant = fleetGrantOf(registry.getSetting("fleetGrants"), requester.instanceId);
     const connectionDigest = currentRemoteCredentialDigest();
@@ -154,20 +186,36 @@ export function registerFleetLegs(deps: FleetLegsDeps): FleetLegsHandle {
         reason: FLEET_BINDING_REFUSAL,
       };
     }
-    const ceiling = registry.getSetting("fleetExecCeiling");
     const rung = fleetEffectiveRung(grant, ceiling);
     if (!fleetRungAtLeast(rung, need)) {
       return { ok: false, reason: `${requester.label} holds fleet access "${rung}" on this machine; this call needs "${need}"` };
-    }
-    if (fleetRungAtLeast(need, "full") && !registry.getSetting("fleetExecEnabled")) {
-      return { ok: false, reason: "fleet exec is off on this machine (Settings → Remote instances → Fleet access)" };
     }
     return { ok: true, rung };
   };
 
   const enforceLadder = (): void => {
-    const holds = (id: string, need: FleetRung): boolean =>
-      fleetRungAtLeast(fleetEffectiveRung(fleetGrantOf(registry.getSetting("fleetGrants"), id), registry.getSetting("fleetExecCeiling")), need);
+    const ceiling = registry.getSetting("fleetExecCeiling");
+    const grants = registry.getSetting("fleetGrants");
+    const allPeers = deps.peers?.list({ includeRevoked: true }) ?? [];
+    const holds = (id: string, need: FleetRung): boolean => {
+      const peersForId = allPeers.filter((p) => p.instanceId === id);
+      const activePeers = peersForId.filter((p) => p.revokedAt === null);
+      if (
+        activePeers.some((p) =>
+          fleetRungAtLeast(
+            fleetEffectiveRung({ label: p.label, rung: p.rung, updatedAt: p.createdAt }, ceiling),
+            need,
+          ),
+        )
+      ) {
+        return true;
+      }
+      const grant = fleetGrantOf(grants, id);
+      if (peersForId.length > 0 && grant === undefined) {
+        return false;
+      }
+      return fleetRungAtLeast(fleetEffectiveRung(grant, ceiling), need);
+    };
     deps.exec?.revokeWhere((id) => holds(id, "full"));
     deps.terminals?.revokeWhere((id) => holds(id, "terminal"));
   };
@@ -179,11 +227,26 @@ export function registerFleetLegs(deps: FleetLegsDeps): FleetLegsHandle {
 
   // `fleet:grantRung`: the dispatcher's effective rung here (observe floor — never refused).
   request[CH.fleetGrantRung] = (requester: FleetRequester) => {
+    const ceiling = registry.getSetting("fleetExecCeiling");
+    const auth = currentRemoteAuth();
+    if (auth?.kind === "peer" && requester.instanceId === auth.instanceId) {
+      const peer = deps.peers?.get(auth.peerId) ?? null;
+      if (peer !== null && peer.revokedAt === null) {
+        return {
+          rung: fleetEffectiveRung(
+            { label: peer.label, rung: peer.rung, updatedAt: peer.createdAt },
+            ceiling,
+          ),
+          ceiling,
+          execEnabled: fleetRungAtLeast(ceiling, "full"),
+        };
+      }
+    }
     recordFirstSight(requester);
     return {
-      rung: fleetEffectiveRung(fleetGrantOf(registry.getSetting("fleetGrants"), requester.instanceId), registry.getSetting("fleetExecCeiling")),
-      ceiling: registry.getSetting("fleetExecCeiling"),
-      execEnabled: registry.getSetting("fleetExecEnabled"),
+      rung: fleetEffectiveRung(fleetGrantOf(registry.getSetting("fleetGrants"), requester.instanceId), ceiling),
+      ceiling,
+      execEnabled: fleetRungAtLeast(ceiling, "full"),
     };
   };
 
@@ -480,6 +543,139 @@ export function registerFleetLegs(deps: FleetLegsDeps): FleetLegsHandle {
     };
   }
 
+  // ── fleet:git* bundle sync legs ──
+
+  const gitBundles = deps.gitBundles;
+  if (gitBundles !== undefined) {
+    // Track which active push transfers requested `initRepoName` so `pushFinish`
+    // enforces the same `"manage"` rung gate even if the requester's grant drops
+    // between `pushStart` and `pushFinish`.
+    const initPushTransfers = new Set<string>();
+
+    request[CH.fleetGitHasCommit] = async (req: FleetGitHasCommitRequest): Promise<FleetGitHasCommitOutcome> => {
+      const gate = check(req.requester, "dispatch");
+      if (!gate.ok) {
+        audit("send", req.requester, "dispatch", false, `git hasCommit ${req.sha.slice(0, 12)}`, null);
+        return { status: "refused", reason: gate.reason };
+      }
+      const outcome = await gitBundles.hasCommit(req);
+      audit(
+        "send",
+        req.requester,
+        gate.rung,
+        outcome.status === "ok",
+        `git hasCommit ${req.sha.slice(0, 12)} ${outcome.status === "ok" ? String(outcome.has) : "refused"}`,
+        null,
+      );
+      return outcome;
+    };
+
+    request[CH.fleetGitBundlePushStart] = async (
+      req: FleetGitBundlePushStartRequest,
+    ): Promise<FleetGitBundlePushStartOutcome> => {
+      const isInit = typeof req.initRepoName === "string" && req.initRepoName.length > 0;
+      const need: FleetRung = isInit ? "manage" : "dispatch";
+      const action: FleetAuditEntry["action"] = isInit ? "manage" : "send";
+      const labelDetail = isInit ? `git bundle init ${req.initRepoName}` : `git bundle pushStart ${req.syncId}`;
+      const gate = check(req.requester, need);
+      if (!gate.ok) {
+        audit(action, req.requester, need, false, labelDetail, null);
+        return { status: "refused", reason: gate.reason };
+      }
+      const outcome = await gitBundles.pushStart(req);
+      if (outcome.status === "accepted" && isInit) {
+        initPushTransfers.add(outcome.transferId);
+      }
+      audit(action, req.requester, gate.rung, outcome.status === "accepted", labelDetail, null);
+      return outcome;
+    };
+
+    request[CH.fleetGitBundlePushChunk] = async (
+      req: FleetGitBundlePushChunkRequest,
+    ): Promise<FleetGitBundlePushChunkOutcome> => {
+      const gate = check(req.requester, "dispatch");
+      if (!gate.ok) {
+        audit("send", req.requester, "dispatch", false, `git bundle pushChunk ${req.transferId.slice(0, 8)}#${req.seq}`, null);
+        return { status: "refused", reason: gate.reason };
+      }
+      const outcome = await gitBundles.pushChunk(req);
+      if (outcome.status === "refused") {
+        audit("send", req.requester, gate.rung, false, `git bundle pushChunk ${req.transferId.slice(0, 8)}#${req.seq}`, null);
+      }
+      return outcome;
+    };
+
+    request[CH.fleetGitBundlePushFinish] = async (
+      req: FleetGitBundlePushFinishRequest,
+    ): Promise<FleetGitBundlePushFinishOutcome> => {
+      const isInit = initPushTransfers.has(req.transferId);
+      const need: FleetRung = isInit ? "manage" : "dispatch";
+      const action: FleetAuditEntry["action"] = isInit ? "manage" : "send";
+      const detailPrefix = isInit ? "git bundle initFinish" : "git bundle pushFinish";
+      const gate = check(req.requester, need);
+      if (!gate.ok) {
+        audit(action, req.requester, need, false, `${detailPrefix} ${req.transferId.slice(0, 8)}`, null);
+        return { status: "refused", reason: gate.reason };
+      }
+      initPushTransfers.delete(req.transferId);
+      const outcome = await gitBundles.pushFinish(req);
+      audit(
+        action,
+        req.requester,
+        gate.rung,
+        outcome.status === "accepted",
+        `${detailPrefix} ${outcome.status === "accepted" ? outcome.sha.slice(0, 12) : req.transferId.slice(0, 8)}`,
+        null,
+      );
+      return outcome;
+    };
+
+    request[CH.fleetGitBundlePullStart] = async (
+      req: FleetGitBundlePullStartRequest,
+    ): Promise<FleetGitBundlePullStartOutcome> => {
+      const gate = check(req.requester, "dispatch");
+      if (!gate.ok) {
+        audit("send", req.requester, "dispatch", false, `git bundle pullStart ${req.branch}`, null);
+        return { status: "refused", reason: gate.reason };
+      }
+      const outcome = await gitBundles.pullStart(req);
+      audit(
+        "send",
+        req.requester,
+        gate.rung,
+        outcome.status === "accepted",
+        `git bundle pullStart ${req.branch}${outcome.status === "accepted" ? ` ${outcome.headSha.slice(0, 12)}` : ""}`,
+        null,
+      );
+      return outcome;
+    };
+
+    request[CH.fleetGitBundlePullChunk] = async (
+      req: FleetGitBundlePullChunkRequest,
+    ): Promise<FleetGitBundlePullChunkOutcome> => {
+      const gate = check(req.requester, "dispatch");
+      if (!gate.ok) {
+        audit("send", req.requester, "dispatch", false, `git bundle pullChunk ${req.transferId.slice(0, 8)}`, null);
+        return { status: "refused", reason: gate.reason };
+      }
+      const outcome = await gitBundles.pullChunk(req);
+      if (outcome.status === "refused") {
+        audit("send", req.requester, gate.rung, false, `git bundle pullChunk ${req.transferId.slice(0, 8)}`, null);
+      }
+      return outcome;
+    };
+
+    request[CH.fleetGitBundlePullAbort] = (req: FleetGitBundlePullAbortRequest): void => {
+      const gate = check(req.requester, "dispatch");
+      if (!gate.ok) {
+        audit("send", req.requester, "dispatch", false, `git bundle pullAbort ${req.transferId.slice(0, 8)}`, null);
+        return;
+      }
+      gitBundles.pullAbort(req);
+      audit("send", req.requester, gate.rung, true, `git bundle pullAbort ${req.transferId.slice(0, 8)}`, null);
+    };
+  }
+
   // ── fleet:hostReport: always served (placement reads it before dispatch) ──
 
   const host = deps.host;
@@ -495,6 +691,7 @@ export function registerFleetLegs(deps: FleetLegsDeps): FleetLegsHandle {
       host.ompVersion === undefined ? Promise.resolve(null) : host.ompVersion().catch(() => null),
     ]);
     const activity = host.activity();
+    const tags = registry.getSetting("fleetMachineTags") ?? [];
     return {
       instanceId: registry.getSetting("instanceId"),
       label,
@@ -521,6 +718,7 @@ export function registerFleetLegs(deps: FleetLegsDeps): FleetLegsHandle {
       appLatestVersion: null,
       appUpdateStaged: false,
       modelFavorites: [...registry.getSetting("modelFavorites")],
+      capabilities: host.capabilities?.(tags) ?? null,
     };
   };
 
@@ -532,6 +730,8 @@ export function registerFleetLegs(deps: FleetLegsDeps): FleetLegsHandle {
     dispose(): void {
       deps.exec?.dispose();
       deps.terminals?.dispose();
+      deps.gitBundles?.dispose();
+      deps.host.dispose?.();
     },
   };
 }

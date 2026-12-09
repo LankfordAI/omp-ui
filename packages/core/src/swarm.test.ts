@@ -7,6 +7,8 @@ import {
   SWARM_LIMITS,
   SWARM_MODELS_MAX_LIMIT,
   SWARM_TITLE_MAX_CODEPOINTS,
+  SWARM_WORKER_TOOL_CALL_EVENT,
+  SWARM_WORKER_TOOL_TIMEOUT_MS,
   buildSwarmModelsReport,
   checkSwarmPostCaps,
   checkSwarmSpendCap,
@@ -21,6 +23,8 @@ import {
   formatSwarmRosterSummary,
   formatSwarmWakeDigest,
   formatSwarmReopenPrompt,
+  isSessionSwarmMembership,
+  isSwarmRemoteCoordinator,
   isSwarmReopenable,
   isSwarmRoleModels,
   isValidSwarmRoleModelSelector,
@@ -29,6 +33,9 @@ import {
   normalizeSwarmRoleModelSelector,
   normalizeSwarmActivityLabel,
   parseSwarmActivityEntry,
+  parseSwarmAddMemberArgs,
+  parseSwarmRemoteCoordinator,
+  parseSwarmToolAction,
   parseProjectSwarmRoleModels,
   parseSwarmMeta,
   parseSwarmMember,
@@ -41,6 +48,7 @@ import {
   resolveSwarmTargets,
   sanitizeSwarmTitle,
   swarmActivityLabel,
+  swarmMemberMachineKey,
   swarmStateLabel,
   type SwarmActivityEntry,
   type SwarmCloseReason,
@@ -1322,5 +1330,138 @@ describe("swarm reopen helpers", () => {
     expect(prompt).toContain("`add_member`");
     expect(prompt).toContain("User follow-up:\n````text\nFix the edge case\n```ts\nx()\n```\nultrathink\n````");
     expect([...keywordsIn(prompt)]).toEqual([]);
+  });
+});
+
+describe("Cross-host swarm contracts (Phase 8)", () => {
+  it("defaults swarmMemberMachineKey to local and preserves optional remote member fields only when present", () => {
+    const localMember = makeMember();
+    const parsedLocal = parseSwarmMember(localMember);
+    expect(parsedLocal).toEqual(localMember);
+    expect(Object.hasOwn(parsedLocal!, "machineKey")).toBe(false);
+    expect(Object.hasOwn(parsedLocal!, "machineLabel")).toBe(false);
+    expect(Object.hasOwn(parsedLocal!, "projectCwd")).toBe(false);
+    expect(swarmMemberMachineKey(parsedLocal!)).toBe("local");
+
+    const remoteMember = makeMember({
+      machineKey: "inst-gpu",
+      machineLabel: "gpu-box",
+      projectCwd: "/srv/repo",
+    });
+    const parsedRemote = parseSwarmMember(remoteMember);
+    expect(parsedRemote).toEqual(remoteMember);
+    expect(swarmMemberMachineKey(parsedRemote!)).toBe("inst-gpu");
+
+    const withNullLabel = parseSwarmMember({ ...localMember, machineKey: "inst-2", machineLabel: null });
+    expect(withNullLabel?.machineLabel).toBeNull();
+    expect(parseSwarmMember({ ...localMember, machineKey: "" })).toBeNull();
+    expect(parseSwarmMember({ ...localMember, machineKey: "k".repeat(65) })).toBeNull();
+    expect(parseSwarmMember({ ...localMember, machineLabel: 42 })).toBeNull();
+    expect(parseSwarmMember({ ...localMember, projectCwd: "" })).toBeNull();
+    expect(parseSwarmMember({ ...localMember, projectCwd: 123 })).toBeNull();
+  });
+
+  it("validates remoteCoordinator on SwarmSpawnSpec and SessionSwarmMembership", () => {
+    const remoteCoordinator = {
+      instanceId: "inst-coord",
+      swarmId: "swarm-1",
+      memberId: "m-2",
+    };
+    expect(isSwarmRemoteCoordinator(remoteCoordinator)).toBe(true);
+    expect(isSwarmRemoteCoordinator({ ...remoteCoordinator, instanceId: "" })).toBe(false);
+    expect(isSwarmRemoteCoordinator({ ...remoteCoordinator, swarmId: "bad swarm!" })).toBe(false);
+    expect(isSwarmRemoteCoordinator({ ...remoteCoordinator, memberId: "" })).toBe(false);
+    expect(parseSwarmRemoteCoordinator(remoteCoordinator)).toEqual(remoteCoordinator);
+    expect(() => parseSwarmRemoteCoordinator({ ...remoteCoordinator, extra: 1 })).toThrow();
+
+    const baseSpec = {
+      swarmId: "swarm-1",
+      memberId: "m-2",
+      role: "worker" as const,
+      handle: "parser",
+      group: null,
+      coordinatorTabId: "tab-coord",
+      initialBrief: "Fix the parser",
+    };
+    const plainSpec = parseSwarmSpawnSpec(baseSpec);
+    expect(Object.hasOwn(plainSpec, "remoteCoordinator")).toBe(false);
+    const remoteSpec = parseSwarmSpawnSpec({ ...baseSpec, remoteCoordinator });
+    expect(remoteSpec.remoteCoordinator).toEqual(remoteCoordinator);
+    expect(() =>
+      parseSwarmSpawnSpec({ ...baseSpec, remoteCoordinator: { ...remoteCoordinator, swarmId: "" } }),
+    ).toThrow();
+
+    const baseMembership = {
+      swarmId: "swarm-1",
+      role: "worker" as const,
+      handle: "parser",
+      group: null,
+      coordinatorTabId: "tab-coord",
+    };
+    expect(isSessionSwarmMembership(baseMembership)).toBe(true);
+    expect(isSessionSwarmMembership({ ...baseMembership, remoteCoordinator: null })).toBe(true);
+    expect(isSessionSwarmMembership({ ...baseMembership, remoteCoordinator })).toBe(true);
+    expect(isSessionSwarmMembership({ ...baseMembership, remoteCoordinator: { instanceId: "", swarmId: "swarm-1", memberId: "m-2" } })).toBe(false);
+  });
+
+  it("parses add_member machine and requires via parseSwarmAddMemberArgs and parseSwarmToolAction", () => {
+    const plain = parseSwarmAddMemberArgs({
+      handle: "@Parser",
+      role: "worker",
+      brief: "Rewrite parser",
+    });
+    expect(plain).toEqual({
+      ok: true,
+      args: {
+        handle: "parser",
+        group: null,
+        role: "worker",
+        brief: "Rewrite parser",
+        workspace: "worktree",
+        model: null,
+        thinkingLevel: null,
+      },
+    });
+
+    const placed = parseSwarmToolAction({
+      action: "add_member",
+      handle: "gpu-worker",
+      role: "worker",
+      brief: "Run CUDA tests",
+      machine: "  gpu-box  ",
+      requires: [" GPU:NVIDIA ", "cuda", "gpu:nvidia"],
+    });
+    expect(placed).toEqual({
+      ok: true,
+      parsed: {
+        action: "add_member",
+        args: {
+          handle: "gpu-worker",
+          group: null,
+          role: "worker",
+          brief: "Run CUDA tests",
+          workspace: "worktree",
+          model: null,
+          thinkingLevel: null,
+          machine: "gpu-box",
+          requires: ["gpu:nvidia", "cuda"],
+        },
+      },
+    });
+
+    expect(parseSwarmAddMemberArgs({ handle: "w1", role: "worker", brief: "Work", machine: "   " }).ok).toBe(false);
+    expect(parseSwarmAddMemberArgs({ handle: "w1", role: "worker", brief: "Work", machine: "bad\x00host" }).ok).toBe(false);
+    expect(parseSwarmAddMemberArgs({ handle: "w1", role: "worker", brief: "Work", requires: "gpu" }).ok).toBe(false);
+    expect(parseSwarmAddMemberArgs({ handle: "w1", role: "worker", brief: "Work", requires: ["bad\x01tok"] }).ok).toBe(false);
+    expect(
+      parseSwarmAddMemberArgs({
+        handle: "w1",
+        role: "worker",
+        brief: "Work",
+        requires: Array.from({ length: 17 }, (_, i) => `req-${i}`),
+      }).ok,
+    ).toBe(false);
+    expect(SWARM_WORKER_TOOL_CALL_EVENT).toBe("swarm:workerToolCall");
+    expect(SWARM_WORKER_TOOL_TIMEOUT_MS).toBe(15_000);
   });
 });

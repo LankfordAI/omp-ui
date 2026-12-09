@@ -172,16 +172,24 @@ describe("lite member remote settings channels (issue #1010)", () => {
     expect(instance.remote.state.status).toBe("listening");
     expect(instance.remote.state.port).toBe(port);
     // The new port answers the handshake; the old listener is gone.
-    const fresh = await connectInstanceClient(`http://127.0.0.1:${port}`, instance.registry.getSetting("remoteToken"));
+    const scheme = instance.remote.state.tlsFingerprint ? "https" : "http";
+    const tlsOpts = { tlsFingerprint: instance.remote.state.tlsFingerprint };
+    const fresh = await connectInstanceClient(
+      `${scheme}://127.0.0.1:${port}`,
+      instance.registry.getSetting("remoteToken"),
+      tlsOpts,
+    );
     clients.push(fresh);
     await fresh.request<BackendState>(CH.getState, []);
-    await expect(connectInstanceClient(`http://127.0.0.1:${oldPort}`, "x")).rejects.toBeDefined();
+    await expect(connectInstanceClient(`${scheme}://127.0.0.1:${oldPort}`, "x", tlsOpts)).rejects.toBeDefined();
   });
 
   it("regenerateRemoteToken restarts the listener and invalidates the old token over the wire", async () => {
     const instance = await bootMember();
     const oldToken = instance.registry.getSetting("remoteToken");
-    const client = await connectInstanceClient(`http://127.0.0.1:${instance.remote.state.port}`, oldToken);
+    const scheme = instance.remote.state.tlsFingerprint ? "https" : "http";
+    const tlsOpts = { tlsFingerprint: instance.remote.state.tlsFingerprint };
+    const client = await connectInstanceClient(`${scheme}://127.0.0.1:${instance.remote.state.port}`, oldToken, tlsOpts);
     clients.push(client);
     // Live before rotation.
     await client.request<BackendState>(CH.getState, []);
@@ -196,15 +204,16 @@ describe("lite member remote settings channels (issue #1010)", () => {
 
     // The old credential no longer dials.
     await expect(
-      connectInstanceClient(`http://127.0.0.1:${instance.remote.state.port}`, oldToken),
+      connectInstanceClient(`${scheme}://127.0.0.1:${instance.remote.state.port}`, oldToken, tlsOpts),
     ).rejects.toBeDefined();
     // restart() tore the listener down: the live socket got the graceful 1001
     // "going away" close (the transport's handle.close contract, not a revoke).
     expect(await closed).toBe(1001);
     // The fresh credential dials.
     const fresh = await connectInstanceClient(
-      `http://127.0.0.1:${instance.remote.state.port}`,
+      `${scheme}://127.0.0.1:${instance.remote.state.port}`,
       newToken,
+      tlsOpts,
     );
     clients.push(fresh);
     await fresh.request<BackendState>(CH.getState, []);
@@ -213,10 +222,12 @@ describe("lite member remote settings channels (issue #1010)", () => {
   it("setRemoteEnabled off stops the listener and persists; on brings it back", async () => {
     const instance = await bootMember();
     const port = instance.remote.state.port;
+    const scheme = instance.remote.state.tlsFingerprint ? "https" : "http";
+    const tlsOpts = { tlsFingerprint: instance.remote.state.tlsFingerprint };
     await instance.backend.handlers().request[CH.setRemoteEnabled]!(false);
     expect(instance.registry.getSetting("remoteEnabled")).toBe(false);
     expect(instance.remote.state.status).toBe("stopped");
-    await expect(connectInstanceClient(`http://127.0.0.1:${port}`, "x")).rejects.toBeDefined();
+    await expect(connectInstanceClient(`${scheme}://127.0.0.1:${port}`, "x", tlsOpts)).rejects.toBeDefined();
     await instance.backend.handlers().request[CH.setRemoteEnabled]!(true);
     expect(instance.remote.state.status).toBe("listening");
   });
@@ -240,7 +251,21 @@ describe("lite member remote settings channels (issue #1010)", () => {
     expect(stopped.status).toBe("stopped");
     // The full field set only — no hash/salt keys exist on RemoteState.
     expect(Object.keys(stopped).sort()).toEqual(
-      ["bind", "enabled", "error", "hasPassword", "port", "status", "token", "tokenUrls", "urls", "webBundleMissing"].sort(),
+      [
+        "advertiseLan",
+        "bind",
+        "enabled",
+        "error",
+        "hasPassword",
+        "port",
+        "status",
+        "tlsFingerprint",
+        "tlsMode",
+        "token",
+        "tokenUrls",
+        "urls",
+        "webBundleMissing",
+      ].sort(),
     );
   });
 
@@ -263,9 +288,11 @@ describe("lite member remote settings channels (issue #1010)", () => {
 
   it("defaults routinesEnabled false, reflects true when enabled, and keeps settings:setRoutines* off the LAN WS table (#1368)", async () => {
     const instance = await bootMember();
+    const scheme = instance.remote.state.tlsFingerprint ? "https" : "http";
     const client = await connectInstanceClient(
-      `http://127.0.0.1:${instance.remote.state.port}`,
+      `${scheme}://127.0.0.1:${instance.remote.state.port}`,
       instance.registry.getSetting("remoteToken"),
+      { tlsFingerprint: instance.remote.state.tlsFingerprint },
     );
     clients.push(client);
 

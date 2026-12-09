@@ -336,10 +336,17 @@ const VALID_ARGS = {
   setRemoteEnabled: [true],
   setRemotePassword: ["password"],
   setRemotePort: [8080],
+  setRemoteTlsMode: ["self-signed"],
+  setRemoteAdvertiseLan: [true],
+  remoteTailscaleInfo: [],
+  fleetDiscoverPeers: [],
   setSwarmDefaultSpendCapUsd: [12.5],
   pauseSwarm: ["tab-1"],
   abortSwarmMember: ["tab-1", "member-1"],
   unpauseSwarmMember: ["tab-1", "member-1"],
+  swarmWorkerPark: ["tab-1"],
+  swarmWorkerResume: ["tab-1", [{ type: "prompt", message: "wake" }]],
+  swarmWorkerToolReply: [{ callId: "call-1", result: { ok: true, text: "posted #3" } }],
   getWebhooksState: [],
   setWebhooksEnabled: [true],
   createWebhook: [
@@ -489,6 +496,7 @@ const VALID_ARGS = {
   fleetProjectManage: [
     { requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null }, verb: "clone", repositoryUrl: "https://github.com/owner/repo.git" },
   ],
+  fleetPickProjectRoot: [],
   fleetGrantRung: [{ instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null }],
   fleetGrantRaise: [
     {
@@ -499,6 +507,11 @@ const VALID_ARGS = {
   ],
   fleetGrantSet: ["dispatcher-1", "manage"],
   fleetGrantRequest: ["member-1", "manage", "secret"],
+  fleetPeerCreateInvite: ["manage", 600_000],
+  fleetPeerSetRung: ["peer-id-12345678901234", "full"],
+  fleetPeerRevoke: ["peer-id-12345678901234"],
+  fleetAcceptReturnInvite: ["return-invite-1"],
+  fleetDismissReturnInvite: ["return-invite-1"],
   fleetAudit: [],
   fleetExecDetach: [
     {
@@ -593,9 +606,61 @@ const VALID_ARGS = {
   fleetTerminalClose: ["term-1"],
   fleetTerminalInput: ["term-1", "ls\r"],
   fleetTerminalResize: ["term-1", 100, 30],
+  fleetGitHasCommit: [
+    {
+      requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null },
+      projectCwd: "/srv/app",
+      sha: "a".repeat(40),
+    },
+  ],
+  fleetGitBundlePushStart: [
+    {
+      requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null },
+      projectCwd: "/srv/app",
+      syncId: "sync-1",
+      totalBytes: 4096,
+    },
+  ],
+  fleetGitBundlePushChunk: [
+    {
+      requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null },
+      transferId: "transfer-1",
+      seq: 0,
+      data: "aGVsbG8=",
+    },
+  ],
+  fleetGitBundlePushFinish: [
+    {
+      requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null },
+      transferId: "transfer-1",
+    },
+  ],
+  fleetGitBundlePullStart: [
+    {
+      requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null },
+      worktreePath: "/srv/worktrees/app-1",
+      baseRef: "main",
+      branch: "feature/work",
+      includeDirty: false,
+    },
+  ],
+  fleetGitBundlePullChunk: [
+    {
+      requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null },
+      transferId: "transfer-1",
+    },
+  ],
+  fleetGitBundlePullAbort: [
+    {
+      requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null },
+      transferId: "transfer-1",
+    },
+  ],
+  fleetPullBranch: ["tab-1", "fleet/studio/feat", { includeDirty: true }],
   setFleetExecEnabled: [true],
   setFleetExecCeiling: ["manage"],
   setFleetProjectRoots: [["/srv/repos"]],
+  setFleetMachineTags: [["gpu-box", "build"]],
   setRoutinesEnabled: [true],
   setRoutineSpendDefaults: [{ warnUsd: 2, maxUsd: 5 }],
   getRoutinesState: [],
@@ -831,6 +896,10 @@ describe("transport dispatch", () => {
       "argument 1",
     ],
     [CH.setRemotePort, [Number.POSITIVE_INFINITY], "argument 0"],
+    [CH.setRemoteTlsMode, ["tls"], "argument 0"],
+    [CH.setRemoteAdvertiseLan, ["yes"], "argument 0"],
+    [CH.fleetDiscoverPeers, ["extra"], "expected at most 0"],
+    [CH.remoteTailscaleInfo, ["extra"], "expected at most 0"],
     [CH.setTelemetryThemesEnabled, ["true"], "argument 0"],
     [CH.getState, ["secret-extra"], "expected at most 0"],
     [
@@ -861,7 +930,12 @@ describe("transport dispatch", () => {
       ],
       "argument 0",
     ],
+    [CH.fleetDispatch, [{ targets: { kind: "explicit", picks: [{ machineKey: "local", projectCwd: "/p" }] }, prompt: "x", title: null, workspace: "worktree", planMode: false, requires: ["bad\x00tok"] }], "argument 0"],
     [CH.fleetDispatch, [{ targets: { kind: "explicit", picks: [] }, prompt: "x", title: null, workspace: "worktree", planMode: false }], "argument 0"],
+    [CH.fleetGitHasCommit, [{ requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null }, projectCwd: "/srv/app", sha: "not-a-sha" }], "argument 0"],
+    [CH.fleetGitBundlePushStart, [{ requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null }, projectCwd: "/srv/app", syncId: "../bad", totalBytes: 100 }], "argument 0"],
+    [CH.fleetGitBundlePullStart, [{ requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null }, worktreePath: "/srv/wt", baseRef: "--exec=bad", branch: "HEAD" }], "argument 0"],
+    [CH.fleetPullBranch, ["tab-1", null, { includeDirty: "yes" }], "argument 2"],
     [CH.setFleetPlacement, ["local", "always"], "argument 1"],
     [CH.setFleetPlacement, ["k".repeat(65), "prefer"], "argument 0"],
     [
@@ -892,6 +966,11 @@ describe("transport dispatch", () => {
     [CH.getSessionCouncilStatus, [null], "argument 0"],
     [CH.getSessionCouncilStatus, [42], "argument 0"],
     [CH.getSessionCouncilStatus, ["tab-1", "extra"], "expected at most 1"],
+    [CH.swarmWorkerPark, [42], "argument 0"],
+    [CH.swarmWorkerResume, ["tab-1", "not-an-array"], "argument 1"],
+    [CH.swarmWorkerToolReply, [{ callId: "", result: { ok: true, text: "ok" } }], "argument 0.callId"],
+    [CH.swarmWorkerToolReply, [{ callId: "call-1", result: { ok: true, error: "wrong" } }], "argument 0.result"],
+    [CH.swarmWorkerToolReply, [{ callId: "call-1", result: { ok: false, text: "wrong" } }], "argument 0.result"],
   ] as const)("rejects malformed request arguments before the handler", async (channel, args, path) => {
     const { table, calls } = recordingTable();
     await expect(dispatchRequest(table, channel, [...args])).rejects.toThrow(path);

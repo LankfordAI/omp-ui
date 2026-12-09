@@ -6,6 +6,7 @@
  */
 
 import { CONTROL_CHARS } from "./fleet";
+import { FLEET_PAIR_QUERY_PARAM } from "./fleet-peers";
 
 export const REMOTE_INSTANCE_NICKNAME_MAX = 32;
 
@@ -30,11 +31,17 @@ export function defaultNickname(url: string): string {
 }
 
 /**
- * Accepts `http(s)://host[:port][/][?t=token]`. Returns the origin and the
- * token found in `?t=`, if any. Rejects other schemes, credentials in the
- * authority, and unparsable input with a user-facing message.
+ * Accepts `http(s)://host[:port][/][?t=token][&pair=code][&fp=sha256:...]`. Returns the origin,
+ * the token found in `?t=`, the pairing code found in `?pair=`, and the TLS fingerprint found in
+ * `?fp=`, if any. Rejects other schemes, credentials in the authority, and unparsable input
+ * with a user-facing message.
  */
-export function normalizeInstanceUrl(raw: string): { origin: string; token: string | null } {
+export function normalizeInstanceUrl(raw: string): {
+  origin: string;
+  token: string | null;
+  pairingCode: string | null;
+  tlsFingerprint: string | null;
+} {
   const text = raw.trim();
   if (text === "") throw new Error("connection URL is empty");
   let url: URL;
@@ -51,7 +58,14 @@ export function normalizeInstanceUrl(raw: string): { origin: string; token: stri
   }
   if (url.hostname === "") throw new Error("connection URL must name a host");
   const token = url.searchParams.get("t");
-  return { origin: url.origin, token: token === null || token === "" ? null : token };
+  const pairingCode = url.searchParams.get(FLEET_PAIR_QUERY_PARAM);
+  const fp = url.searchParams.get("fp");
+  return {
+    origin: url.origin,
+    token: token === null || token === "" ? null : token,
+    pairingCode: pairingCode === null || pairingCode === "" ? null : pairingCode,
+    tlsFingerprint: fp === null || fp === "" ? null : fp,
+  };
 }
 
 /** Case-insensitive uniqueness among the given nicknames (excluding `exceptId`). */
@@ -74,6 +88,7 @@ export interface RemoteInstanceRecord {
   nickname: string;
   url: string;
   addedAt: string;
+  tlsFingerprint?: string | null;
 }
 
 /** Request channels whose first argument is the owning tabId; main routes them to that tab's instance. */
@@ -318,6 +333,16 @@ export const REMOTE_PROXY_CHANNELS: ReadonlySet<string> = new Set<string>([
   "fleet:terminalEnd",
   "fleet:terminalWrite",
   "fleet:terminalSize",
+  // Fleet git-bundle sync (Phase 6): the 7 member-side git bundle channels are
+  // proxied and owner-enforced; local orchestration (`fleet:pullBranch`) stays
+  // off this list.
+  "fleet:gitHasCommit",
+  "fleet:gitBundlePushStart",
+  "fleet:gitBundlePushChunk",
+  "fleet:gitBundlePushFinish",
+  "fleet:gitBundlePullStart",
+  "fleet:gitBundlePullChunk",
+  "fleet:gitBundlePullAbort",
   // Session migration (#888): the pack legs run on the source host, the
   // ingest legs on the target; every chunk frame is base64 under the socket's
   // MAX_PAYLOAD. Transcript bytes may ride the renderer (already visible
@@ -345,6 +370,12 @@ export const REMOTE_PROXY_CHANNELS: ReadonlySet<string> = new Set<string>([
   "routines:toolCatalog",
   // RoutineEditor model picker reads the owning host's chat model catalog.
   "models:readChat",
+  // Cross-host /swarm worker lifecycle and tool relay (Phase 8): proxied to the
+  // worker's owning host; worker tool calls ride swarm:workerToolCall directly
+  // to the coordinator's RemoteInstanceManager callback (never in REMOTE_TAB_EVENTS).
+  "swarm:workerPark",
+  "swarm:workerResume",
+  "swarm:workerToolReply",
 ]);
 
 /** Events a joined instance emits that are mirrored to local sinks unchanged. */

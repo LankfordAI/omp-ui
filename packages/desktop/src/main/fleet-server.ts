@@ -23,6 +23,7 @@ import {
   isUnsafeFleetId,
   maskCommandSecrets,
   FLEET_BINDING_REFUSAL,
+  FleetGitBundleService,
   type AppUpdateState,
   type FleetAuditEntry,
   type FleetDetachedExecRequest,
@@ -31,6 +32,20 @@ import {
   type FleetExecPollOutcome,
   type FleetExecPollRequest,
   type FleetExecRequest,
+  type FleetGitBundlePullAbortRequest,
+  type FleetGitBundlePullChunkOutcome,
+  type FleetGitBundlePullChunkRequest,
+  type FleetGitBundlePullStartOutcome,
+  type FleetGitBundlePullStartRequest,
+  type FleetGitBundlePushChunkOutcome,
+  type FleetGitBundlePushChunkRequest,
+  type FleetGitBundlePushFinishOutcome,
+  type FleetGitBundlePushFinishRequest,
+  type FleetGitBundlePushStartOutcome,
+  type FleetGitBundlePushStartRequest,
+  type FleetGitHasCommitOutcome,
+  type FleetGitHasCommitRequest,
+  type FleetGitBundleServiceOptions,
   type FleetGrantRaiseOutcome,
   type FleetGrantRaiseRequest,
   type FleetGrantRecord,
@@ -66,8 +81,16 @@ import {
   readInstalledOmpVersion,
   stampOmpManager,
   withoutProviderKeys,
+  type FleetPeerStore,
 } from "@omp-ui/core";
-import { credentialDigest, currentRemoteCredentialDigest, passwordSessionCredential, tokenMatches, verifyRemotePassword } from "@omp-ui/server";
+import {
+  credentialDigest,
+  currentRemoteAuth,
+  currentRemoteCredentialDigest,
+  passwordSessionCredential,
+  tokenMatches,
+  verifyRemotePassword,
+} from "@omp-ui/server";
 import { FleetDetachedExecs } from "./fleet-detached-exec";
 import { FleetMaintenance } from "./fleet-maintenance";
 import { FleetTerminals, type FleetTerminalsDeps } from "./fleet-terminals";
@@ -77,6 +100,9 @@ import { appendMainLog } from "./main-log";
 
 const AUDIT_RING_CAPACITY = 200;
 const AUDIT_DETAIL_LIMIT = 200;
+function isRootDir(realPath: string): boolean {
+  return path.parse(realPath).root === realPath;
+}
 
 /**
  * Run one bounded command: fresh child, no PTY, no stdin, byte-capped output,
@@ -135,6 +161,7 @@ export function runFleetCommand(spec: FleetCommandSpec, deps: FleetCommandDeps =
 
 export interface FleetServerDeps {
   registry: Registry;
+  peers?: FleetPeerStore;
   logDir: string;
   broadcast: () => void;
   /** The backend's shared registration path (project:add's body, issue #904); rejects with a user-facing reason. */
@@ -172,6 +199,7 @@ export interface FleetServerDeps {
   commandDeps?: FleetCommandDeps;
   terminalSpawn?: FleetTerminalsDeps["spawn"];
   execGit?: (file: string, args: string[], opts: { cwd: string; timeout: number }) => Promise<{ stdout: Buffer }>;
+  gitBundleOptions?: FleetGitBundleServiceOptions;
 }
 
 export class FleetServer {
@@ -183,6 +211,9 @@ export class FleetServer {
   /** jobId → the omp version an accepted stage was about to install; consumed
    *  by the registry's onFinish so onOmpApplied never fires for revoked work. */
   readonly #ompJobVersions = new Map<string, string>();
+  readonly #gitBundles: FleetGitBundleService;
+  /** transferId -> whether the push transfer requests on-demand repo initialization (requires "manage" rung). */
+  readonly #gitPushInitTransfers = new Set<string>();
 
   constructor(deps: FleetServerDeps) {
     this.#deps = deps;
@@ -209,11 +240,12 @@ export class FleetServer {
       onEnd: (rec, reason, exitCode) =>
         this.#audit("terminal", rec.requester, rec.rung, true, `${rec.terminalId.slice(0, 8)} ended (${reason})`, exitCode),
     });
+    this.#gitBundles = new FleetGitBundleService(deps.gitBundleOptions);
   }
 
   /**
-   * The ladder check: effective rung = min(grant ?? "dispatch", ceiling);
-   * Full control and above additionally require the host master switch.
+   * The ladder check: effective rung = min(grant ?? "dispatch", ceiling).
+   * The ceiling is the sole member-side master gate.
    * First sight of a dispatcher records it (label only) so the Fleet-access
    * UI can name it.
    */
@@ -221,8 +253,27 @@ export class FleetServer {
     if (isUnsafeFleetId(requester.instanceId)) {
       return { ok: false, reason: "dispatcher id must not be a prototype key" };
     }
-    this.#recordFirstSight(requester);
     const registry = this.#deps.registry;
+    const ceiling = registry.getSetting("fleetExecCeiling");
+    const auth = currentRemoteAuth();
+    if (auth?.kind === "peer") {
+      if (requester.instanceId !== auth.instanceId) {
+        return { ok: false, reason: "peer identity mismatch" };
+      }
+      const peer = this.#deps.peers?.get(auth.peerId) ?? null;
+      if (peer === null || peer.revokedAt !== null) {
+        return { ok: false, reason: "peer credential revoked" };
+      }
+      const rung = fleetEffectiveRung(
+        { label: peer.label, rung: peer.rung, updatedAt: peer.createdAt },
+        ceiling,
+      );
+      if (!fleetRungAtLeast(rung, need)) {
+        return { ok: false, reason: `${peer.label} holds fleet access "${rung}" on this machine; this call needs "${need}"` };
+      }
+      return { ok: true, rung };
+    }
+    this.#recordFirstSight(requester);
     const grant = fleetGrantOf(registry.getSetting("fleetGrants"), requester.instanceId);
     const connectionDigest = currentRemoteCredentialDigest();
     if (
@@ -235,25 +286,36 @@ export class FleetServer {
         reason: FLEET_BINDING_REFUSAL,
       };
     }
-    const ceiling = registry.getSetting("fleetExecCeiling");
     const rung = fleetEffectiveRung(grant, ceiling);
     if (!fleetRungAtLeast(rung, need)) {
       return { ok: false, reason: `${requester.label} holds fleet access "${rung}" on this machine; this call needs "${need}"` };
-    }
-    if (fleetRungAtLeast(need, "full") && !registry.getSetting("fleetExecEnabled")) {
-      return { ok: false, reason: "fleet exec is off on this machine (Settings → Remote instances → Fleet access)" };
     }
     return { ok: true, rung };
   }
 
   /** `fleet:grantRung`: the dispatcher's effective rung here (observe floor — never refused). */
   grantRung(requester: FleetRequester): { rung: FleetRung; ceiling: FleetRung; execEnabled: boolean } {
-    this.#recordFirstSight(requester);
     const registry = this.#deps.registry;
+    const ceiling = registry.getSetting("fleetExecCeiling");
+    const auth = currentRemoteAuth();
+    if (auth?.kind === "peer" && requester.instanceId === auth.instanceId) {
+      const peer = this.#deps.peers?.get(auth.peerId) ?? null;
+      if (peer !== null && peer.revokedAt === null) {
+        return {
+          rung: fleetEffectiveRung(
+            { label: peer.label, rung: peer.rung, updatedAt: peer.createdAt },
+            ceiling,
+          ),
+          ceiling,
+          execEnabled: fleetRungAtLeast(ceiling, "full"),
+        };
+      }
+    }
+    this.#recordFirstSight(requester);
     return {
-      rung: fleetEffectiveRung(fleetGrantOf(registry.getSetting("fleetGrants"), requester.instanceId), registry.getSetting("fleetExecCeiling")),
-      ceiling: registry.getSetting("fleetExecCeiling"),
-      execEnabled: registry.getSetting("fleetExecEnabled"),
+      rung: fleetEffectiveRung(fleetGrantOf(registry.getSetting("fleetGrants"), requester.instanceId), ceiling),
+      ceiling,
+      execEnabled: fleetRungAtLeast(ceiling, "full"),
     };
   }
 
@@ -606,9 +668,28 @@ export class FleetServer {
    */
   enforceLadder(): void {
     const registry = this.#deps.registry;
-    const holds = (id: string, need: FleetRung) =>
-      registry.getSetting("fleetExecEnabled") &&
-      fleetRungAtLeast(fleetEffectiveRung(fleetGrantOf(registry.getSetting("fleetGrants"), id), registry.getSetting("fleetExecCeiling")), need);
+    const ceiling = registry.getSetting("fleetExecCeiling");
+    const grants = registry.getSetting("fleetGrants");
+    const allPeers = this.#deps.peers?.list({ includeRevoked: true }) ?? [];
+    const holds = (id: string, need: FleetRung): boolean => {
+      const peersForId = allPeers.filter((p) => p.instanceId === id);
+      const activePeers = peersForId.filter((p) => p.revokedAt === null);
+      if (
+        activePeers.some((p) =>
+          fleetRungAtLeast(
+            fleetEffectiveRung({ label: p.label, rung: p.rung, updatedAt: p.createdAt }, ceiling),
+            need,
+          ),
+        )
+      ) {
+        return true;
+      }
+      const grant = fleetGrantOf(grants, id);
+      if (peersForId.length > 0 && grant === undefined) {
+        return false;
+      }
+      return fleetRungAtLeast(fleetEffectiveRung(grant, ceiling), need);
+    };
     this.#detached.revokeWhere((id) => holds(id, "full"));
     this.#maintenance.revokeWhere((id) => holds(id, "full"));
     this.#terminals.revokeWhere((id) => holds(id, "terminal"));
@@ -619,6 +700,8 @@ export class FleetServer {
     this.#detached.dispose();
     this.#maintenance.dispose();
     this.#terminals.dispose();
+    this.#gitBundles.dispose();
+    this.#gitPushInitTransfers.clear();
   }
 
   /** `fleet:projectManage`: rung 3 + declared roots; the fixed clone/register verbs. */
@@ -658,6 +741,13 @@ export class FleetServer {
     if (name === null) return { status: "refused", reason: "repositoryUrl has no usable repository name" };
     let dest: string | null = null;
     for (const root of roots) {
+      let realRoot: string;
+      try {
+        realRoot = fs.realpathSync(root);
+      } catch {
+        continue;
+      }
+      if (isRootDir(realRoot)) continue;
       const candidate = path.join(root, name);
       if (!fs.existsSync(candidate)) {
         dest = candidate;
@@ -704,6 +794,7 @@ export class FleetServer {
       } catch {
         return false;
       }
+      if (isRootDir(realRoot)) return false;
       return real === realRoot || real.startsWith(realRoot + path.sep);
     });
     if (!underRoot) return { status: "refused", reason: `${real} is not under a declared project root` };
@@ -742,11 +833,14 @@ export class FleetServer {
     }
     const roots = this.#deps.registry.getSetting("fleetProjectRoots");
     const underRoot = roots.some((root) => {
+      let realRoot: string;
       try {
-        return real.startsWith(fs.realpathSync(root) + path.sep);
+        realRoot = fs.realpathSync(root);
       } catch {
         return false;
       }
+      if (isRootDir(realRoot)) return false;
+      return real.startsWith(realRoot + path.sep);
     });
     if (!underRoot) return refuse(`${real} is not under a declared project root`);
     const registered = this.#deps.registry.projects.some((p) => {
@@ -786,6 +880,159 @@ export class FleetServer {
       null,
     );
     return { status: "accepted", written, failed };
+  }
+
+  /** Resolves `projectCwd` if it matches a registered project on this machine, else null. */
+  #resolveRegisteredProject(projectCwd: string): string | null {
+    let real: string;
+    try {
+      real = fs.realpathSync(projectCwd);
+    } catch {
+      return null;
+    }
+    for (const p of this.#deps.registry.projects) {
+      try {
+        if (fs.realpathSync(p.path) === real) return real;
+      } catch {
+        // Skip missing/unreadable project path.
+      }
+    }
+    return null;
+  }
+
+  /** Resolves `worktreePath` if it matches an owned session worktree or a registered project on this machine, else null. */
+  #resolveAuthorizedPullPath(worktreePath: string): string | null {
+    let real: string;
+    try {
+      real = fs.realpathSync(worktreePath);
+    } catch {
+      return null;
+    }
+    for (const s of this.#deps.registry.sessions) {
+      const candidate = s.worktree?.path ?? s.projectCwd;
+      try {
+        if (fs.realpathSync(candidate) === real) return real;
+      } catch {
+        // Skip missing/unreadable path.
+      }
+    }
+    return this.#resolveRegisteredProject(real);
+  }
+
+  /**
+   * `fleet:gitHasCommit`: rung `dispatch`, verifies `projectCwd` is registered, probes commit presence.
+   * Dispatch-level peers already have full read/write session access to registered projects and their
+   * worktrees (via `session:spawn`, `branch:diff`, `project:readFile`), so git-bundle sync and pull
+   * intentionally share the `dispatch` rung while isolating incoming commits under `refs/omp-ui/sync/*`.
+   */
+  async gitHasCommit(req: FleetGitHasCommitRequest): Promise<FleetGitHasCommitOutcome> {
+    const gate = this.check(req.requester, "dispatch");
+    if (!gate.ok) {
+      return { status: "refused", reason: gate.reason };
+    }
+    const resolved = this.#resolveRegisteredProject(req.projectCwd);
+    if (resolved === null) {
+      return { status: "refused", reason: `${req.projectCwd} is not a registered project on this machine` };
+    }
+    const has = await this.#gitBundles.hasCommit(resolved, req.sha);
+    return { status: "ok", has };
+  }
+
+  /** `fleet:gitBundlePushStart`: rung `manage` when `initRepoName` is set, else `dispatch`. */
+  gitBundlePushStart(req: FleetGitBundlePushStartRequest): FleetGitBundlePushStartOutcome {
+    const isInit = req.initRepoName !== undefined && req.initRepoName !== null;
+    const need: FleetRung = isInit ? "manage" : "dispatch";
+    const gate = this.check(req.requester, need);
+    if (!gate.ok) {
+      if (isInit) this.#audit("manage", req.requester, "manage", false, `git-init ${req.initRepoName}`, null);
+      return { status: "refused", reason: gate.reason };
+    }
+    let normalizedReq = req;
+    if (!isInit) {
+      const resolved = this.#resolveRegisteredProject(req.projectCwd);
+      if (resolved === null) {
+        return { status: "refused", reason: `${req.projectCwd} is not a registered project on this machine` };
+      }
+      normalizedReq = { ...req, projectCwd: resolved };
+    }
+    const outcome = this.#gitBundles.pushStart(req.requester.instanceId, normalizedReq);
+    if (outcome.status === "accepted" && isInit) {
+      this.#gitPushInitTransfers.add(outcome.transferId);
+    }
+    return outcome;
+  }
+
+  /** `fleet:gitBundlePushChunk`: rung `dispatch`, appends a chunk to an active push transfer. */
+  gitBundlePushChunk(req: FleetGitBundlePushChunkRequest): FleetGitBundlePushChunkOutcome {
+    const gate = this.check(req.requester, "dispatch");
+    if (!gate.ok) {
+      return { status: "refused", reason: gate.reason };
+    }
+    return this.#gitBundles.pushChunk(req.requester.instanceId, req);
+  }
+
+  /** `fleet:gitBundlePushFinish`: rung `manage` if init transfer else `dispatch`; unbundles and optionally initializes+registers repo. */
+  async gitBundlePushFinish(req: FleetGitBundlePushFinishRequest): Promise<FleetGitBundlePushFinishOutcome> {
+    const isInit = this.#gitPushInitTransfers.has(req.transferId);
+    const need: FleetRung = isInit ? "manage" : "dispatch";
+    const gate = this.check(req.requester, need);
+    if (!gate.ok) {
+      return { status: "refused", reason: gate.reason };
+    }
+    this.#gitPushInitTransfers.delete(req.transferId);
+    const roots = this.#deps.registry.getSetting("fleetProjectRoots");
+    const outcome = await this.#gitBundles.pushFinish(req.requester.instanceId, req, {
+      resolveProjectDir: (projectCwd) => this.#resolveRegisteredProject(projectCwd),
+      projectRoots: roots,
+      addProject: this.#deps.addProject,
+    });
+    if (isInit) {
+      this.#audit(
+        "manage",
+        req.requester,
+        gate.rung,
+        outcome.status === "accepted",
+        outcome.status === "accepted" ? `git-init ${outcome.projectCwd}` : `git-init failed`,
+        null,
+      );
+    }
+    return outcome;
+  }
+
+  /**
+   * `fleet:gitBundlePullStart`: rung `dispatch`, verifies `worktreePath` belongs to an owned session or
+   * registered project. Intentionally a Dispatch-level read capability matching `branch:diff` and
+   * `session:spawn` over registered projects on this member.
+   */
+  async gitBundlePullStart(req: FleetGitBundlePullStartRequest): Promise<FleetGitBundlePullStartOutcome> {
+    const gate = this.check(req.requester, "dispatch");
+    if (!gate.ok) {
+      return { status: "refused", reason: gate.reason };
+    }
+    const resolved = this.#resolveAuthorizedPullPath(req.worktreePath);
+    if (resolved === null) {
+      return {
+        status: "refused",
+        reason: `${req.worktreePath} is not an owned session worktree or registered project on this machine`,
+      };
+    }
+    return this.#gitBundles.pullStart(req.requester.instanceId, { ...req, worktreePath: resolved });
+  }
+
+  /** `fleet:gitBundlePullChunk`: rung `dispatch`, streams next chunk of an active pull transfer. */
+  gitBundlePullChunk(req: FleetGitBundlePullChunkRequest): FleetGitBundlePullChunkOutcome {
+    const gate = this.check(req.requester, "dispatch");
+    if (!gate.ok) {
+      return { status: "refused", reason: gate.reason };
+    }
+    return this.#gitBundles.pullChunk(req.requester.instanceId, req);
+  }
+
+  /** `fleet:gitBundlePullAbort`: rung `dispatch`, aborts an active pull transfer. */
+  gitBundlePullAbort(req: FleetGitBundlePullAbortRequest): void {
+    const gate = this.check(req.requester, "dispatch");
+    if (!gate.ok) return;
+    this.#gitBundles.pullAbort(req.requester.instanceId, req);
   }
 
   async #headCommit(dir: string): Promise<string | null> {

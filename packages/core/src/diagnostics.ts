@@ -532,6 +532,7 @@ function manifestBytes(
       "remote-instances.json (joined-instance credentials) is never read",
       "webhooks.json (webhook secrets) and webhook-deliveries.json are never read",
       "mcp-clients.json (MCP client token hashes) and mcp-calls.json are never read",
+      "fleet-peers.json (Fleet peer token hashes) is never read",
       "routines.json (routine instructions and policies) and routine-runs.json are never read",
       "remoteToken/remotePasswordHash/remotePasswordSalt replaced by hasRemoteToken/hasRemotePassword booleans",
       "<userData>/oauth-login/ is never walked",

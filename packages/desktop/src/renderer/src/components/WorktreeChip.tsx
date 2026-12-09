@@ -6,7 +6,7 @@ import { useDismissal } from "../lib/use-dismissal";
 import { cn } from "../lib/cn";
 import { shortBase } from "../lib/format";
 import { Chip, CopyButton, Menu, MenuItem, MenuSeparator, Panel, tipProps } from "./ui";
-import { useStore } from "../store";
+import { findInstance, findOwner, useStore } from "../store";
 
 /**
  * The Session HUD's worktree chip as an actionable popover (issue #260): the
@@ -38,6 +38,17 @@ export function WorktreeChip({
   const [vsCodeAvailable, setVsCodeAvailable] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const openFinishWorktree = useStore((s) => s.openFinishWorktree);
+  const pullFleetBranch = useStore((s) => s.pullFleetBranch);
+  const canPullLocally = useStore((s) => {
+    const owner = findOwner(s.state, tabId);
+    if (owner === undefined || owner.instanceId === null) return false;
+    const remoteGroup = findInstance(s.state, owner.instanceId)?.projects.find(
+      (g) => g.project.path === owner.record.projectCwd,
+    );
+    const repoKey = remoteGroup?.project.repositoryKey ?? null;
+    if (repoKey === null) return false;
+    return s.state?.projects.some((g) => g.project.repositoryKey === repoKey) ?? false;
+  });
   const displayedError = error;
 
   /** The trigger's wrapper; the portaled panel is tracked separately. */
@@ -143,6 +154,17 @@ export function WorktreeChip({
               >
                 Finish worktree…
               </MenuItem>
+              {canPullLocally && (
+                <MenuItem
+                  title="Pull this remote worktree branch into the matching local checkout"
+                  onSelect={() => {
+                    close();
+                    void pullFleetBranch(tabId);
+                  }}
+                >
+                  Pull branch locally
+                </MenuItem>
+              )}
               {hostLocalActions && (
                 <>
                   {vsCodeAvailable === true && <MenuItem onSelect={() => openIn("vscode")}>Open in VS Code</MenuItem>}

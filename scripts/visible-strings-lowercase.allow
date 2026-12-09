@@ -42,7 +42,9 @@ components/settings/ModelRolesSection.tsx: model[:level] — blank = unset
 components/settings/OmpPage.tsx: omp config
 components/settings/OmpPage.tsx: tui.editor.redo: ctrl+shift+z
 components/settings/OmpPage.tsx: keybindings.yml
-components/settings/RemoteInstancesPage.tsx: http://host:4677 or a pasted token link
+components/settings/RemoteInstancesPage.tsx: http://host:4677 or a pasted pairing / token link
+components/settings/RemoteInstancesPage.tsx: gpu-box
+components/settings/RemoteInstancesPage.tsx: requires
 components/settings/RemotePage.tsx: http://&lt;lan-ip&gt;
 components/settings/RemotePage.tsx: npm run build:web
 components/settings/ThemeSpecimen.tsx: bash

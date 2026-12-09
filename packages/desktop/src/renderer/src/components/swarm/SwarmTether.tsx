@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { LOCAL_MACHINE_KEY } from "@omp-ui/core/fleet";
 import { countSwarmWorkers, swarmMembersFor } from "./SwarmCardAdornments";
 import { deriveSidebarSessionState, findRecord, useStore } from "../../store";
 import { Chevron, Chip, Dot, type Tone } from "../ui";
@@ -116,6 +117,20 @@ export function SwarmTether({
           {displayedWorkers.map((w) => {
             const derived = deriveSidebarSessionState(w, rpcMap[w.tabId]);
             const cachedMember = cachedDetail?.meta.members.find((m) => m.tabId === w.tabId);
+            const remoteOwner = state?.remoteInstances.find((inst) =>
+              inst.projects.some((p) => p.sessions.some((s) => s.tabId === w.tabId)),
+            );
+            const remoteMachineKey =
+              cachedMember?.machineKey && cachedMember.machineKey !== LOCAL_MACHINE_KEY
+                ? cachedMember.machineKey
+                : (remoteOwner?.id ?? null);
+            const remoteMachineLabel =
+              remoteMachineKey !== null
+                ? (cachedMember?.machineLabel ??
+                  state?.remoteInstances.find((i) => i.id === remoteMachineKey)?.nickname ??
+                  remoteOwner?.nickname ??
+                  remoteMachineKey)
+                : null;
             const isPaused = cachedMember?.state === "paused";
             const isRetired = cachedMember?.state === "retired";
             const tone: Tone =
@@ -149,6 +164,11 @@ export function SwarmTether({
                 <Chip tone={w.swarm?.role === "verifier" ? "iris" : "neutral"} className="shrink-0 text-[10px]">
                   {w.swarm?.role ?? "worker"}
                 </Chip>
+                {remoteMachineKey !== null && remoteMachineLabel !== null && (
+                  <span data-swarm-tether-machine={remoteMachineKey} className="shrink-0">
+                    <Chip className="text-[10px]">{remoteMachineLabel}</Chip>
+                  </span>
+                )}
               </button>
             );
           })}

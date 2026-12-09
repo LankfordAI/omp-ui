@@ -24,6 +24,8 @@ import type {
   FleetUpdateAllRun,
   PlacementPreference,
 } from "@omp-ui/core/fleet";
+import type { FleetPullBranchOptions, FleetPullBranchResult } from "@omp-ui/core/fleet-git-sync";
+import type { FleetPairingInviteView } from "@omp-ui/core/fleet-peers";
 import type { MagicKeyword } from "@omp-ui/core/magic-keywords";
 import type { SessionCommand } from "@omp-ui/core/session-command";
 import type { ModelPickerRow } from "@omp-ui/core/host-controls";
@@ -74,6 +76,7 @@ import type {
   RemoteInstanceInput,
   RemoteInstancePatch,
   RemoteState,
+  RemoteTlsMode,
   SessionMode,
   SessionReference,
   SttModelSnapshot,
@@ -983,6 +986,8 @@ export interface SettingsSlice {
   setRemoteEnabled(on: boolean): Promise<void>;
   setRemoteBind(bind: RemoteBind): Promise<void>;
   setRemotePort(port: number): Promise<void>;
+  setRemoteTlsMode(mode: RemoteTlsMode): Promise<void>;
+  setRemoteAdvertiseLan(on: boolean): Promise<void>;
   regenerateRemoteToken(): Promise<void>;
   setRemotePassword(password: string): Promise<void>;
   clearRemotePassword(): Promise<void>;
@@ -1207,6 +1212,14 @@ export interface FleetRetryEntry {
   pick: FleetTargetPick;
 }
 
+/** One sibling session considered when keeping a batch winner and settling the rest. */
+export interface FleetBatchSibling {
+  tabId: string;
+  nickname: string | null;
+  online: boolean;
+  live: boolean;
+}
+
 export interface FleetSlice {
   fleet: FleetView | null;
   /**
@@ -1236,6 +1249,8 @@ export interface FleetSlice {
   setFleetExecCeiling(rung: FleetRung): Promise<void>;
   /** The declared clone/register roots (issue #901), whole-list set. */
   setFleetProjectRoots(roots: string[]): Promise<void>;
+  /** User-declared machine capability tags, whole-list set. */
+  setFleetMachineTags(tags: string[]): Promise<void>;
   /** Node-local grant edit; null resets the rung to the join default (issue #901). */
   setFleetGrant(dispatcherId: string, rung: FleetRung | null): Promise<void>;
   /** The member's re-presentation ceremony; the outcome renders in the panel (issue #901). */
@@ -1243,6 +1258,20 @@ export interface FleetSlice {
   /** Re-sends one unknown outcome to its one machine, reusing both ids (the owner dedupes). */
   retryFleetDispatch(pending: FleetPendingDispatch): Promise<void>;
   dismissFleetDispatch(dispatchId: string): Promise<void>;
+  /** Mint a one-time pairing invite on this machine; null on error (reported via reportError). */
+  createFleetPairingInvite(rung: FleetRung, ttlMs?: number | null): Promise<FleetPairingInviteView | null>;
+  /** Adjust one paired peer's rung on this machine. */
+  setFleetPeerRung(peerId: string, rung: FleetRung): Promise<void>;
+  /** Revoke one paired peer on this machine and close its active sockets. */
+  revokeFleetPeer(peerId: string): Promise<void>;
+  /** Accept a pending mutual-join return invite received during pairing. */
+  acceptFleetReturnInvite(inviteId: string): Promise<void>;
+  /** Dismiss a pending mutual-join return invite. */
+  dismissFleetReturnInvite(inviteId: string): Promise<void>;
+  /** Pulls a remote fleet session's branch into the matching local checkout; null on transport error. */
+  pullFleetBranch(tabId: string, localBranchName?: string | null, opts?: FleetPullBranchOptions): Promise<FleetPullBranchResult | null>;
+  /** Keeps the chosen batch winner open and settles reachable live siblings, reporting skipped offline members once. */
+  keepBatchWinner(winnerTabId: string, siblings: readonly FleetBatchSibling[]): Promise<void>;
 }
 
 /**

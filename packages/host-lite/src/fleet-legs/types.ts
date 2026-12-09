@@ -16,15 +16,30 @@ import type {
   AppPackageFormat,
   ChannelTable,
   FleetAuditEntry,
+  FleetPeerStore,
   FleetDetachedExecStartOutcome,
   FleetExecOutcome,
   FleetExecPollOutcome,
   FleetUpdateCheck,
   FleetFinishOutcome,
   FleetFinishRequest,
+  FleetGitBundlePullAbortRequest,
+  FleetGitBundlePullChunkOutcome,
+  FleetGitBundlePullChunkRequest,
+  FleetGitBundlePullStartOutcome,
+  FleetGitBundlePullStartRequest,
+  FleetGitBundlePushChunkOutcome,
+  FleetGitBundlePushChunkRequest,
+  FleetGitBundlePushFinishOutcome,
+  FleetGitBundlePushFinishRequest,
+  FleetGitBundlePushStartOutcome,
+  FleetGitBundlePushStartRequest,
+  FleetGitHasCommitOutcome,
+  FleetGitHasCommitRequest,
   FleetSessionRequest,
   FleetSettleOutcome,
   FleetStopOutcome,
+  FleetHostCapabilities,
   FleetHostOs,
   FleetHostProject,
   FleetPackageManager,
@@ -64,7 +79,8 @@ export type FleetLegsSettingKey =
   | "fleetExecEnabled"
   | "fleetExecCeiling"
   | "fleetGrants"
-  | "fleetProjectRoots";
+  | "fleetProjectRoots"
+  | "fleetMachineTags";
 
 export type FleetLegsSettings = Pick<RegistrySettings, FleetLegsSettingKey>;
 
@@ -170,6 +186,10 @@ export interface FleetHostReportLegs {
   ompPinned?(): boolean;
   /** Package format reported to fleet owners ("container" inside the official container image, null on bare metal). */
   packageFormat?: AppPackageFormat | null;
+  /** Cached host capabilities (platform, arch, GPUs, toolchains) merged with live machine tags. */
+  capabilities?(tags: readonly string[]): FleetHostCapabilities;
+  /** Optional lifecycle cleanup for cached probes. */
+  dispose?(): void;
 }
 
 /**
@@ -205,6 +225,22 @@ export interface FleetSessionLegs {
   deliverSettle(req: FleetSessionRequest): Promise<FleetSettleOutcome>;
 }
 
+/**
+ * Member-side git-bundle sync legs (`fleet:gitHasCommit`, `fleet:gitBundlePush*`,
+ * `fleet:gitBundlePull*`). Mirrors `FleetGitBundleService`'s member surface with
+ * path-authorization and project-registration bound by the adapter.
+ */
+export interface FleetGitBundleLegs {
+  hasCommit(req: FleetGitHasCommitRequest): Promise<FleetGitHasCommitOutcome>;
+  pushStart(req: FleetGitBundlePushStartRequest): FleetGitBundlePushStartOutcome | Promise<FleetGitBundlePushStartOutcome>;
+  pushChunk(req: FleetGitBundlePushChunkRequest): FleetGitBundlePushChunkOutcome | Promise<FleetGitBundlePushChunkOutcome>;
+  pushFinish(req: FleetGitBundlePushFinishRequest): Promise<FleetGitBundlePushFinishOutcome>;
+  pullStart(req: FleetGitBundlePullStartRequest): Promise<FleetGitBundlePullStartOutcome>;
+  pullChunk(req: FleetGitBundlePullChunkRequest): FleetGitBundlePullChunkOutcome | Promise<FleetGitBundlePullChunkOutcome>;
+  pullAbort(req: FleetGitBundlePullAbortRequest): void;
+  dispose(): void;
+}
+
 /** Everything `registerFleetLegs` consumes. Only `registry` and `host` are unconditional. */
 export interface FleetLegsDeps {
   registry: FleetLegsRegistry;
@@ -218,11 +254,14 @@ export interface FleetLegsDeps {
   sessions?: FleetSessionLegs;
   providerKeys?: FleetProviderKeyLegs;
   update?: FleetUpdateLegs;
+  gitBundles?: FleetGitBundleLegs;
   host: FleetHostReportLegs;
   /** One call per audit entry, ring order preserved by the wiring; adapters persist it. */
   auditSink?: (entry: FleetAuditEntry) => void;
   /** Fires after a grant write so the composition root can re-broadcast state. */
   stateChanged?: () => void;
+  /** Optional persisted per-peer identity store for per-peer auth checks and ladder enforcement. */
+  peers?: FleetPeerStore;
 }
 
 /** The registered member-leg table plus the lifecycle hooks the composition root owns. */

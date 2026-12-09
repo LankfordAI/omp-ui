@@ -9,10 +9,19 @@ there is no second join protocol, and this package has zero Electron imports.
 ## Run
 
 ```sh
+omp-ui-lite init [--ceiling <rung>] [--root <path> ...] [--port <n>] [--bind lan|localhost] [--routines]
+                                                      # idempotent setup; mints token and prints pairing URL
 omp-ui-lite serve                                     # start the member; first run mints a token
 omp-ui-lite status                                    # reachable/unreachable probe of the local listener
 omp-ui-lite token [--url]                             # print the persisted join token (or tokenized template URL)
 omp-ui-lite --version                                 # print the stamped omp-ui-lite version
+omp-ui-lite access [status]                           # show Fleet ceiling, project roots, grants, and bind/port
+omp-ui-lite access ceiling <observe|dispatch|manage|full|terminal>
+                                                      # set host-local Fleet execution ceiling
+omp-ui-lite access roots list|add <abs-path>|remove <abs-path>
+                                                      # inspect or update allowed Fleet project roots
+omp-ui-lite access grants list|set <dispatcherId> <rung|reset>
+                                                      # inspect or update per-dispatcher Fleet grants
 omp-ui-lite routines [status]                         # show host-local Routines gate, spend defaults, and run counts
 omp-ui-lite routines enable [--warn <usd>] [--max <usd>]  # opt into Routines on this host (atomic with optional caps)
 omp-ui-lite routines disable                          # pause Routines without reaping live runs
@@ -24,12 +33,19 @@ Container deployment: [`docker/README.md`](docker/README.md) and [`docker/compos
 System service: `packaging/omp-ui-lite.service` + `loginctl enable-linger "$(id -un)"`.
 Install script: `packaging/install.sh` (linux-x64 v1; checksum-verified release asset,
 `session-bundle.mjs`, `package.json`, and `node_modules` unpacked adjacent to the binary in `~/.local/lib/omp-ui-lite/`).
+Pass `--service` to install and enable the systemd user unit (with linger and live pairing URL output),
+and optional `--ceiling <rung>` / repeatable `--root <dir>` flags to write `~/.local/share/omp-ui-lite/service.env`.
+
 ## Configuration
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
 | `OMP_UI_LITE_HOME` | data root (registry, machine key, instance id, `lite.lock`, `control.sock`) | `<dataHome>/omp-ui-lite[-dev]`, mirroring the desktop root's parent |
 | `OMP_UI_LITE_KEY_FILE` | 32-byte key file for the credential cipher (must be mode 0600) | unset → protector chain below |
+| `OMP_UI_LITE_CEILING` | boot-time override for `fleetExecCeiling` (`observe`, `dispatch`, `manage`, `full`, or `terminal`; throws on invalid value) | unset → persisted registry value |
+| `OMP_UI_LITE_PROJECT_ROOTS` | boot-time override for `fleetProjectRoots` (`:`-separated on POSIX, `;`-separated on Windows; every entry must be a valid non-root absolute path) | unset → persisted registry value |
+| `OMP_UI_LITE_BIND` | boot-time override for `remoteBind` (`lan` or `localhost`) | unset → persisted registry value (`lan` on fresh installs) |
+| `OMP_UI_LITE_PORT` | boot-time override for `remotePort` (integer `1024..65535`) | unset → persisted registry value (`4677` on fresh installs) |
 | `OMP_UI_LITE_ROUTINES` | boot-time override for `routinesEnabled` (`1`/`true` or `0`/`false`; takes precedence on restart over prior CLI toggles when set in `service.env`) | unset → persisted registry value (`false` on fresh installs) |
 | `OMP_UI_LITE_OMP` | explicit path to the `omp` binary | unset → searches `PATH` via `resolveOmpBinary` |
 | `OMP_UI_LITE_BUNDLE` | explicit path to `session-bundle.mjs` | unset → `../lib/omp-ui-lite/session-bundle.mjs` (SEA), `./session-bundle.mjs`, or `../dist/session-bundle.mjs` |

@@ -163,6 +163,14 @@ export function createFleetSlice(set: SetState, get: GetState): FleetSlice {
       }
     },
 
+    async setFleetMachineTags(tags) {
+      try {
+        await backend.setFleetMachineTags(tags);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
     async setFleetGrant(dispatcherId, rung) {
       try {
         await backend.fleetGrantSet(dispatcherId, rung);
@@ -208,6 +216,88 @@ export function createFleetSlice(set: SetState, get: GetState): FleetSlice {
       } catch (err) {
         get().reportError(err);
       }
+    },
+
+    async createFleetPairingInvite(rung, ttlMs) {
+      try {
+        return await backend.fleetPeerCreateInvite(rung, ttlMs ?? null);
+      } catch (err) {
+        get().reportError(err);
+        return null;
+      }
+    },
+
+    async setFleetPeerRung(peerId, rung) {
+      try {
+        await backend.fleetPeerSetRung(peerId, rung);
+      } catch (err) {
+        get().reportError(err);
+      }
+      void refreshFleet();
+    },
+
+    async revokeFleetPeer(peerId) {
+      try {
+        await backend.fleetPeerRevoke(peerId);
+      } catch (err) {
+        get().reportError(err);
+      }
+      void refreshFleet();
+    },
+
+    async acceptFleetReturnInvite(inviteId) {
+      try {
+        await backend.fleetAcceptReturnInvite(inviteId);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async dismissFleetReturnInvite(inviteId) {
+      try {
+        await backend.fleetDismissReturnInvite(inviteId);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async pullFleetBranch(tabId, localBranchName, opts) {
+      try {
+        const result = await backend.fleetPullBranch(tabId, localBranchName ?? null, opts);
+        if (!result.ok) {
+          get().reportError(new Error(result.reason));
+          return result;
+        }
+        const summary = result.warning
+          ? `Pulled ${result.localBranch} (${result.warning})`
+          : `Pulled ${result.localBranch}`;
+        if (get().rpc[tabId] !== undefined) {
+          get().appendNotice(tabId, summary, result.warning ? "warn" : "info");
+        } else {
+          get().reportNotice(summary);
+        }
+        return result;
+      } catch (err) {
+        get().reportError(err);
+        return null;
+      }
+    },
+
+    async keepBatchWinner(winnerTabId, siblings) {
+      const skippedOffline = siblings.filter((s) => !s.online);
+      if (skippedOffline.length > 0) {
+        const machines = [...new Set(skippedOffline.map((s) => s.nickname ?? "This computer"))];
+        const count = skippedOffline.length;
+        const sessionWord = count === 1 ? "session" : "sessions";
+        get().reportNotice(
+          `Skipped ${count} unreachable ${sessionWord} on ${machines.join(", ")} (offline).`,
+        );
+      }
+      const reachableLiveIds = siblings.filter((s) => s.online && s.live).map((s) => s.tabId);
+      if (reachableLiveIds.length > 0) {
+        await get().settleSessions(reachableLiveIds);
+      }
+      await get().openSession(winnerTabId);
     },
   };
 }

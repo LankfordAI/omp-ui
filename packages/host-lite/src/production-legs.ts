@@ -1,9 +1,11 @@
-import { CH, resolveProjectPath, resolveRepositoryKey, type Registry } from "@omp-ui/core";
+import * as fs from "node:fs";
+import { CH, resolveProjectPath, resolveRepositoryKey, type FleetPeerStore, type Registry } from "@omp-ui/core";
 import { registerFleetLegs, type FleetLegsHandle } from "./fleet-legs";
 import {
   createAuditFileSink,
   createContainerUpdateLegs,
   createExecLegs,
+  createGitBundleLegs,
   createHostReportLegs,
   createProjectLegs,
   createTerminalLegs,
@@ -34,6 +36,8 @@ export interface ProductionFleetLegsDeps {
   /** Session-bundle artifact override (tests build one on demand); production uses the installed default. */
   bundlePath?: string;
   env?: NodeJS.ProcessEnv;
+  /** Optional persisted per-peer identity store. */
+  peers?: FleetPeerStore;
 }
 
 export async function buildProductionFleetLegs(deps: ProductionFleetLegsDeps): Promise<FleetLegsHandle> {
@@ -51,29 +55,49 @@ export async function buildProductionFleetLegs(deps: ProductionFleetLegsDeps): P
       ...(bundlePath !== undefined ? { bundlePath } : {}),
     }),
   ]);
+  const addProject = async (dir: string): Promise<void> => {
+    if (sessions.addProject !== undefined) {
+      await sessions.addProject(dir);
+      return;
+    }
+    const resolved = await resolveProjectPath(dir);
+    const record = registry.addProject(resolved);
+    const key = await resolveRepositoryKey(resolved).catch(() => null);
+    if (key !== null && key !== record.repositoryKey) {
+      registry.setProjectRepositoryKey(resolved, key);
+    }
+    const state = await backend.state();
+    backend.emit(CH.onStateChanged, [state]);
+  };
+  const sameRealPath = (candidate: string, allowed: string): boolean => {
+    if (candidate === allowed) return true;
+    try {
+      return fs.realpathSync(candidate) === fs.realpathSync(allowed);
+    } catch {
+      return false;
+    }
+  };
   return registerFleetLegs({
     registry,
     version,
+    ...(deps.peers !== undefined ? { peers: deps.peers } : {}),
     exec,
     terminals,
     // Route fleet clone/register through the bundle's unified registration path
     // (repositoryKey + head watcher + state:changed), with a fallback for bare
     // test fakes that do not expose sessions.addProject.
-    project: createProjectLegs({
-      addProject: async (dir) => {
-        if (sessions.addProject !== undefined) {
-          await sessions.addProject(dir);
-          return;
-        }
-        const resolved = await resolveProjectPath(dir);
-        const record = registry.addProject(resolved);
-        const key = await resolveRepositoryKey(resolved).catch(() => null);
-        if (key !== null && key !== record.repositoryKey) {
-          registry.setProjectRepositoryKey(resolved, key);
-        }
-        const state = await backend.state();
-        backend.emit(CH.onStateChanged, [state]);
-      },
+    project: createProjectLegs({ addProject }),
+    gitBundles: createGitBundleLegs({
+      addProject,
+      isAllowedProjectPath: (cwd) => registry.projects.some((p) => sameRealPath(cwd, p.path)),
+      isAllowedWorktreePath: (cwd) =>
+        registry.projects.some((p) => sameRealPath(cwd, p.path)) ||
+        registry.sessions.some(
+          (s) =>
+            (s.worktree !== null && sameRealPath(cwd, s.worktree.path)) ||
+            sameRealPath(cwd, s.projectCwd),
+        ),
+      getRoots: () => registry.getSetting("fleetProjectRoots"),
     }),
     ...(sessions.fleetSessions !== undefined ? { sessions: sessions.fleetSessions } : {}),
     ...(sessions.providerKeys !== undefined ? { providerKeys: sessions.providerKeys } : {}),

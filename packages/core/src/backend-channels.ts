@@ -69,6 +69,7 @@ import type {
   ProviderOAuthStatus,
   ProviderSignOutResult,
   RemoteBind,
+  RemoteTlsMode,
   RemoteInstanceInput,
   RemoteInstancePatch,
   RemoteState,
@@ -108,6 +109,8 @@ import type {
   SwarmStartOptions,
   SwarmResumeOptions,
   SwarmSummary,
+  SwarmWorkerToolCallPayload,
+  SwarmWorkerToolReplyPayload,
 } from "./types";
 import type { LiveAudioEntry, LiveAudioLoad, LiveHistoryEntry, LiveHistoryTurn } from "./live-voice";
 import type { SubagentModelMap } from "./subagent-model";
@@ -184,6 +187,25 @@ import type {
   ProjectCopyPreview,
   ProjectCopyResult,
 } from "./fleet";
+import type { FleetPairingInviteView } from "./fleet-peers";
+import type { DiscoveredPeer, TailscaleServeInfo } from "./fleet-discovery";
+import type {
+  FleetGitBundlePullAbortRequest,
+  FleetGitBundlePullChunkOutcome,
+  FleetGitBundlePullChunkRequest,
+  FleetGitBundlePullStartOutcome,
+  FleetGitBundlePullStartRequest,
+  FleetGitBundlePushChunkOutcome,
+  FleetGitBundlePushChunkRequest,
+  FleetGitBundlePushFinishOutcome,
+  FleetGitBundlePushFinishRequest,
+  FleetGitBundlePushStartOutcome,
+  FleetGitBundlePushStartRequest,
+  FleetGitHasCommitOutcome,
+  FleetGitHasCommitRequest,
+  FleetPullBranchOptions,
+  FleetPullBranchResult,
+} from "./fleet-git-sync";
 import type {
   ArtifactAcceptRevisionRequest, ArtifactApplyCaptureRequest, ArtifactDeleteRequest,
   ArtifactDescribeRequest, ArtifactDescription, ArtifactKeepRequest, ArtifactLibraryChanged,
@@ -234,6 +256,7 @@ import {
   projectOpenTargetCodec,
   projectIconRequestCodec,
   remoteBindCodec,
+  remoteTlsModeCodec,
   remoteInstanceInputCodec,
   remoteInstancePatchCodec,
   rpcFrameCodec,
@@ -275,6 +298,14 @@ import {
   fleetTerminalIdCodec,
   fleetTerminalOpenRequestCodec,
   fleetTerminalRenewRequestCodec,
+  fleetGitHasCommitRequestCodec,
+  fleetGitBundlePushStartRequestCodec,
+  fleetGitBundlePushChunkRequestCodec,
+  fleetGitBundlePushFinishRequestCodec,
+  fleetGitBundlePullStartRequestCodec,
+  fleetGitBundlePullChunkRequestCodec,
+  fleetGitBundlePullAbortRequestCodec,
+  fleetPullBranchOptionsCodec,
   machineKeyCodec,
   placementPreferenceCodec,
   type ArgCodec,
@@ -299,6 +330,7 @@ import {
   swarmResumeOptionsCodec,
   swarmRoleModelsCodec,
   swarmDefaultSpendCapUsdCodec,
+  swarmWorkerToolReplyCodec,
   projectMcpPreferenceCodec,
   customizationsSourcePrefsCodec,
   customizationsBrowseGithubMcpCodec,
@@ -989,6 +1021,11 @@ export const BACKEND_CHANNELS = {
   setFleetProjectRoots: {
     channel: "settings:setFleetProjectRoots",
     ...request<[roots: string[]], void>([arrayOf(str())]),
+  },
+  /** User/admin capability tags advertised in this machine's fleet host report, whole-list set. */
+  setFleetMachineTags: {
+    channel: "settings:setFleetMachineTags",
+    ...request<[tags: string[]], void>([arrayOf(str())]),
   },
   /** Clears the remembered omp-ui update dismissal so the offer can return. */
   clearDismissedAppUpdate: {
@@ -1818,6 +1855,8 @@ export const BACKEND_CHANNELS = {
     channel: "fleet:projectManage",
     ...request<[req: FleetProjectManageRequest], FleetProjectManageOutcome>([fleetProjectManageCodec]),
   },
+  /** Native folder picker for declaring a Fleet project root on this computer. Local only. */
+  fleetPickProjectRoot: { channel: "fleet:pickProjectRoot", ...request<[], string | null>([]) },
   /** Project copy (issue #992): writes a copy's gitignored files into the owner's new checkout (rung 3). Proxied, main-to-main. */
   fleetProjectFiles: {
     channel: "fleet:projectFiles",
@@ -1863,6 +1902,36 @@ export const BACKEND_CHANNELS = {
       str(),
     ]),
   },
+  /** Mint an in-memory one-time pairing invite on this machine. Local only. */
+  fleetPeerCreateInvite: {
+    channel: "fleet:peerCreateInvite",
+    ...request<[rung: FleetRung, ttlMs?: number | null], FleetPairingInviteView>([
+      fleetRungCodec,
+      trailingOptional(nullable(num())),
+    ]),
+  },
+  /** Adjust one paired peer's rung on this machine. Local only. */
+  fleetPeerSetRung: {
+    channel: "fleet:peerSetRung",
+    ...request<[peerId: string, rung: FleetRung], void>([str(), fleetRungCodec]),
+  },
+  /** Revoke one paired peer on this machine and close its active sockets. Local only. */
+  fleetPeerRevoke: {
+    channel: "fleet:peerRevoke",
+    ...request<[peerId: string], void>([str()]),
+  },
+  /** Accept a pending mutual-join return invite received during pairing. Local only. */
+  fleetAcceptReturnInvite: {
+    channel: "fleet:acceptReturnInvite",
+    ...request<[inviteId: string], void>([str()]),
+  },
+  /** Dismiss a pending mutual-join return invite. Local only. */
+  fleetDismissReturnInvite: {
+    channel: "fleet:dismissReturnInvite",
+    ...request<[inviteId: string], void>([str()]),
+  },
+  /** Discover LAN (mDNS) and overlay (Tailscale/NetBird) omp-ui peers. Local only. */
+  fleetDiscoverPeers: { channel: "fleet:discoverPeers", ...request<[], DiscoveredPeer[]>([]) },
   /** This machine's fleet audit ring, newest last. Local only. */
   fleetAudit: { channel: "fleet:audit", ...request<[], FleetAuditEntry[]>([]) },
   /**
@@ -1983,6 +2052,59 @@ export const BACKEND_CHANNELS = {
   fleetUpdatePoll: {
     channel: "fleet:updatePoll",
     ...request<[req: FleetUpdatePollRequest], FleetUpdatePollOutcome>([fleetUpdatePollRequestCodec]),
+  },
+  /** Checks whether the owner's project checkout holds a git commit SHA. Proxied. */
+  fleetGitHasCommit: {
+    channel: "fleet:gitHasCommit",
+    ...request<[req: FleetGitHasCommitRequest], FleetGitHasCommitOutcome>([fleetGitHasCommitRequestCodec]),
+  },
+  /** Starts a chunked git-bundle push onto the owner. Proxied. */
+  fleetGitBundlePushStart: {
+    channel: "fleet:gitBundlePushStart",
+    ...request<[req: FleetGitBundlePushStartRequest], FleetGitBundlePushStartOutcome>([
+      fleetGitBundlePushStartRequestCodec,
+    ]),
+  },
+  /** Sends one base64 chunk of an active git-bundle push. Proxied. */
+  fleetGitBundlePushChunk: {
+    channel: "fleet:gitBundlePushChunk",
+    ...request<[req: FleetGitBundlePushChunkRequest], FleetGitBundlePushChunkOutcome>([
+      fleetGitBundlePushChunkRequestCodec,
+    ]),
+  },
+  /** Finalizes a git-bundle push, unbundling into `refs/omp-ui/sync/<syncId>` (or initializing a new repo). Proxied. */
+  fleetGitBundlePushFinish: {
+    channel: "fleet:gitBundlePushFinish",
+    ...request<[req: FleetGitBundlePushFinishRequest], FleetGitBundlePushFinishOutcome>([
+      fleetGitBundlePushFinishRequestCodec,
+    ]),
+  },
+  /** Starts a chunked git-bundle pull from a remote session worktree. Proxied. */
+  fleetGitBundlePullStart: {
+    channel: "fleet:gitBundlePullStart",
+    ...request<[req: FleetGitBundlePullStartRequest], FleetGitBundlePullStartOutcome>([
+      fleetGitBundlePullStartRequestCodec,
+    ]),
+  },
+  /** Reads the next base64 chunk of an active git-bundle pull. Proxied. */
+  fleetGitBundlePullChunk: {
+    channel: "fleet:gitBundlePullChunk",
+    ...request<[req: FleetGitBundlePullChunkRequest], FleetGitBundlePullChunkOutcome>([
+      fleetGitBundlePullChunkRequestCodec,
+    ]),
+  },
+  /** Aborts an active git-bundle pull and deletes its temporary file. Proxied. */
+  fleetGitBundlePullAbort: {
+    channel: "fleet:gitBundlePullAbort",
+    ...request<[req: FleetGitBundlePullAbortRequest], void>([fleetGitBundlePullAbortRequestCodec]),
+  },
+  /** Pulls a remote fleet session's worktree branch into the matching local checkout. Local only. */
+  fleetPullBranch: {
+    channel: "fleet:pullBranch",
+    ...request<
+      [tabId: string, localBranchName?: string | null, opts?: FleetPullBranchOptions],
+      FleetPullBranchResult
+    >([str(), trailingOptional(nullable(str())), trailingOptional(fleetPullBranchOptionsCodec)]),
   },
   /**
    * Lists resolved, redacted MCP servers and per-file errors; null projectCwd
@@ -2626,6 +2748,21 @@ export const BACKEND_CHANNELS = {
   setRemoteBind: { channel: "remote:setBind", ...request<[bind: RemoteBind], void>([remoteBindCodec]) },
   /** Rejects when the port is not a whole number in 1024–65535. */
   setRemotePort: { channel: "remote:setPort", ...request<[port: number], void>([num()]) },
+  /** Switches the embedded remote-access server's TLS mode (off | self-signed | custom). Local only. */
+  setRemoteTlsMode: {
+    channel: "remote:setTlsMode",
+    ...request<[mode: RemoteTlsMode], void>([remoteTlsModeCodec]),
+  },
+  /** Toggles mDNS LAN advertisement for the embedded remote-access server. Local only. */
+  setRemoteAdvertiseLan: {
+    channel: "remote:setAdvertiseLan",
+    ...request<[on: boolean], void>([bool()]),
+  },
+  /** Returns Tailscale Serve hint (DNS name + copyable serve command), or null if unavailable. Local only. */
+  remoteTailscaleInfo: {
+    channel: "remote:tailscaleInfo",
+    ...request<[], TailscaleServeInfo | null>([]),
+  },
   /** Mints a fresh token and restarts the server, dropping every connected client. */
   regenerateRemoteToken: { channel: "remote:regenerateToken", ...request<[], void>([]) },
   /**
@@ -2770,6 +2907,22 @@ export const BACKEND_CHANNELS = {
   unpauseSwarmMember: {
     channel: "swarm:unpauseMember",
     ...request<[tabId: string, memberId: string], void>([str(), str()]),
+  },
+  swarmWorkerPark: {
+    channel: "swarm:workerPark",
+    ...request<[tabId: string], boolean>([str()]),
+  },
+  swarmWorkerResume: {
+    channel: "swarm:workerResume",
+    ...request<[tabId: string, initialCommands: RpcFrame[]], void>([str(), arrayOf(rpcFrameCodec)]),
+  },
+  swarmWorkerToolReply: {
+    channel: "swarm:workerToolReply",
+    ...request<[reply: SwarmWorkerToolReplyPayload], void>([swarmWorkerToolReplyCodec]),
+  },
+  onSwarmWorkerToolCall: {
+    channel: "swarm:workerToolCall",
+    ...event<[payload: SwarmWorkerToolCallPayload]>(),
   },
   onSwarmEvent: {
     channel: "swarm:event",

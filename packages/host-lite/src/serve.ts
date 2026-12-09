@@ -1,14 +1,37 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { randomUUID } from "node:crypto";
-import { CH, Registry, resolveRepositoryKey, type RemoteState } from "@omp-ui/core";
-import { mintRemoteToken } from "@omp-ui/server";
+import {
+  CH,
+  FLEET_MACHINE_TAG_PATTERN,
+  FLEET_PAIR_QUERY_PARAM,
+  FLEET_RUNGS,
+  FleetPairingInviteManager,
+  FleetPeerStore,
+  fleetEffectiveRung,
+  fleetGrantOf,
+  fleetRungAtLeast,
+  isUnsafeFleetId,
+  parseFleetMachineTags,
+  parseFleetProjectRoots,
+  redactFleetGrants,
+  Registry,
+  resolveRepositoryKey,
+  type FleetPairingInviteView,
+  type FleetRung,
+  type RemoteBind,
+  type RemoteState,
+  type RemoteTlsMode,
+} from "@omp-ui/core";
+import { mintRemoteToken, type FleetPeerAuth } from "@omp-ui/server";
 import { ensureInstanceId, ensureLiteHome, resolveLiteHome } from "./config";
 import { acquireDataDirLockAsync, type DataDirLock } from "./data-dir-lock";
 import { startLocalControlServer, type LocalControlServer } from "./local-control";
 import { LiteBackend, registryOnlySessions } from "./lite-backend";
 import { LiteRemoteServer } from "./remote-server";
 import type { FleetLegsHandle } from "./fleet-legs";
-import type { LiteKeyCipher, LiteSessions } from "./seams";
+import type { LiteAccessControl, LiteAccessStatus, LiteKeyCipher, LiteSessions } from "./seams";
 
 /**
  * The headless `lite` fleet member's boot (issue #1010): data dir → registry →
@@ -49,6 +72,7 @@ export interface LiteServeOptions {
     registry: Registry;
     dataDir: string;
     version: string;
+    peers: FleetPeerStore;
   }) => Promise<FleetLegsHandle>;
   /**
    * Production seam: build the session cluster AFTER serve has loaded the one
@@ -126,6 +150,111 @@ export function applyRoutinesEnvOverride(registry: Registry, env: NodeJS.Process
 }
 
 /**
+ * Boot-time overrides for Fleet access and listener settings via environment
+ * variables (`OMP_UI_LITE_CEILING`, `OMP_UI_LITE_PROJECT_ROOTS`,
+ * `OMP_UI_LITE_TAGS`, `OMP_UI_LITE_BIND`, `OMP_UI_LITE_PORT`,
+ * `OMP_UI_LITE_TLS`, `OMP_UI_LITE_ADVERTISE_LAN`). Unset or whitespace-only leaves the persisted
+ * setting untouched; any invalid value throws loudly so misconfigured
+ * containers/services fail fast at startup.
+ */
+export function applyFleetEnvOverrides(registry: Registry, env: NodeJS.ProcessEnv): void {
+  const rawCeiling = env.OMP_UI_LITE_CEILING;
+  if (rawCeiling !== undefined) {
+    const normalized = rawCeiling.trim().toLowerCase();
+    if (normalized !== "") {
+      if (!(FLEET_RUNGS as readonly string[]).includes(normalized)) {
+        throw new Error(`OMP_UI_LITE_CEILING must be one of ${FLEET_RUNGS.join(", ")} (got "${rawCeiling}")`);
+      }
+      const ceiling = normalized as FleetRung;
+      registry.setSettings({
+        fleetExecCeiling: ceiling,
+        fleetExecEnabled: fleetRungAtLeast(ceiling, "full"),
+      });
+    }
+  }
+
+  const rawRoots = env.OMP_UI_LITE_PROJECT_ROOTS;
+  if (rawRoots !== undefined && rawRoots.trim() !== "") {
+    const entries = rawRoots
+      .split(path.delimiter)
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== "");
+    for (const entry of entries) {
+      if (parseFleetProjectRoots([entry]).length === 0) {
+        throw new Error(`OMP_UI_LITE_PROJECT_ROOTS contains invalid root "${entry}"`);
+      }
+    }
+    registry.setSetting("fleetProjectRoots", parseFleetProjectRoots(entries));
+  }
+  const rawTags = env.OMP_UI_LITE_TAGS;
+  if (rawTags !== undefined && rawTags.trim() !== "") {
+    const entries = rawTags
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== "");
+    for (const entry of entries) {
+      const normalized = entry.toLowerCase();
+      if (!FLEET_MACHINE_TAG_PATTERN.test(normalized)) {
+        throw new Error(`OMP_UI_LITE_TAGS contains invalid machine tag "${entry}"`);
+      }
+    }
+    registry.setSetting("fleetMachineTags", parseFleetMachineTags(entries));
+  }
+
+
+  const rawBind = env.OMP_UI_LITE_BIND;
+  if (rawBind !== undefined) {
+    const normalized = rawBind.trim().toLowerCase();
+    if (normalized !== "") {
+      if (normalized !== "lan" && normalized !== "localhost") {
+        throw new Error(`OMP_UI_LITE_BIND must be "lan" or "localhost" (got "${rawBind}")`);
+      }
+      registry.setSetting("remoteBind", normalized as RemoteBind);
+    }
+  }
+
+  const rawPort = env.OMP_UI_LITE_PORT;
+  if (rawPort !== undefined) {
+    const normalized = rawPort.trim();
+    if (normalized !== "") {
+      if (!/^\d+$/.test(normalized)) {
+        throw new Error(`OMP_UI_LITE_PORT must be an integer between 1024 and 65535 (got "${rawPort}")`);
+      }
+      const port = Number(normalized);
+      if (!Number.isSafeInteger(port) || port < 1024 || port > 65535) {
+        throw new Error(`OMP_UI_LITE_PORT must be an integer between 1024 and 65535 (got "${rawPort}")`);
+      }
+      registry.setSetting("remotePort", port);
+    }
+  }
+
+  const rawTls = env.OMP_UI_LITE_TLS;
+  if (rawTls !== undefined) {
+    const normalized = rawTls.trim().toLowerCase();
+    if (normalized !== "") {
+      if (normalized !== "off" && normalized !== "self-signed" && normalized !== "custom") {
+        throw new Error(`OMP_UI_LITE_TLS must be "off", "self-signed", or "custom" (got "${rawTls}")`);
+      }
+      registry.setSetting("remoteTlsMode", normalized as RemoteTlsMode);
+    }
+  }
+
+  const rawAdvertiseLan = env.OMP_UI_LITE_ADVERTISE_LAN;
+  if (rawAdvertiseLan !== undefined) {
+    const normalized = rawAdvertiseLan.trim().toLowerCase();
+    if (normalized !== "") {
+      if (normalized === "1" || normalized === "true") {
+        registry.setSetting("remoteAdvertiseLan", true);
+      } else if (normalized === "0" || normalized === "false") {
+        registry.setSetting("remoteAdvertiseLan", false);
+      } else {
+        throw new Error(`OMP_UI_LITE_ADVERTISE_LAN must be 1, true, 0, or false (got "${rawAdvertiseLan}")`);
+      }
+    }
+  }
+}
+
+/**
  * Resolve `repositoryKey` for every project that still has null (issue #903,
  * #1374) so pre-existing registries learn their fleet repo keys without a
  * re-add. One shared callback when any key lands; a failed probe skips just
@@ -190,6 +319,7 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
       log(`omp-ui-lite: first boot — remote access on ${MEMBER_DEFAULTS.remoteBind}`);
     }
     applyRoutinesEnvOverride(registry, env);
+    applyFleetEnvOverrides(registry, env);
     // Mint at boot so `status` and pairing always have a credential, even before the listener first runs.
     if (registry.getSetting("remoteToken") === "") registry.setSetting("remoteToken", mintRemoteToken());
     const instanceId = ensureInstanceId(dataDir, randomUUID);
@@ -215,6 +345,42 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
     // unupgraded desktop gives): broken exec must not stop the box joining.
     // `liveFleet` is whichever handle became active; stop() disposes it.
     const loadedRegistry = registry;
+    const peerStore = new FleetPeerStore(path.join(dataDir, "fleet-peers.json"));
+    const inviteManager = new FleetPairingInviteManager();
+    const fleetPeers: FleetPeerAuth = {
+      verifyPeerToken(token) {
+        const peer = peerStore.match(token);
+        if (peer === null) return null;
+        return { peerId: peer.peerId, instanceId: peer.instanceId, label: peer.label };
+      },
+      redeemInvite(req) {
+        const ceiling = loadedRegistry.getSetting("fleetExecCeiling");
+        const redeemed = inviteManager.redeem(req.pairingCode, ceiling);
+        if (!redeemed.ok) {
+          return { status: redeemed.status, error: redeemed.reason };
+        }
+        const created = peerStore.createPeer({
+          instanceId: req.instanceId,
+          label: req.label,
+          rung: redeemed.rung,
+        });
+        const effectiveRung = fleetEffectiveRung(
+          { label: created.peer.label, rung: created.peer.rung, updatedAt: created.peer.createdAt },
+          ceiling,
+        );
+        void broadcastState().catch(() => {});
+        return {
+          status: 200,
+          body: {
+            peerToken: created.token,
+            peerId: created.peer.peerId,
+            memberInstanceId: instanceId,
+            effectiveRung,
+            ceiling,
+          },
+        };
+      },
+    };
     remote = new LiteRemoteServer({
       host: { handlers: () => backend.handlers(), addSink: (s) => backend.addSink(s) },
       // A member carries no browser bundle unless one is staged beside it; "" serves transport only.
@@ -226,6 +392,8 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
         token: loadedRegistry.getSetting("remoteToken"),
         passwordHash: loadedRegistry.getSetting("remotePasswordHash"),
         passwordSalt: loadedRegistry.getSetting("remotePasswordSalt"),
+        tlsMode: loadedRegistry.getSetting("remoteTlsMode"),
+        advertiseLan: loadedRegistry.getSetting("remoteAdvertiseLan"),
       }),
       setToken: (token) => loadedRegistry.setSetting("remoteToken", token),
       send: (state: RemoteState) => {
@@ -233,6 +401,11 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
         backend.emit(CH.onRemoteState, [state]);
       },
       version,
+      fleetPeers,
+      tlsDir: dataDir,
+      instanceId: () => instanceId,
+      label: () => os.hostname(),
+      log,
     });
     const backend = new LiteBackend({
       registry: loadedRegistry,
@@ -260,16 +433,155 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
     // emit); build-then-attach lands them in the table before any listener runs.
     if (opts.buildFleet !== undefined) {
       try {
-        liveFleet = await opts.buildFleet({ backend, sessions, registry: loadedRegistry, dataDir, version });
+        liveFleet = await opts.buildFleet({ backend, sessions, registry: loadedRegistry, dataDir, version, peers: peerStore });
         backend.attachFleet(liveFleet);
       } catch (err) {
         log(`omp-ui-lite: fleet legs unavailable (${err instanceof Error ? err.message : String(err)}); fleet channels stay absent`);
       }
     }
 
+    const readAccessStatus = (): LiteAccessStatus => ({
+      ceiling: loadedRegistry.getSetting("fleetExecCeiling"),
+      projectRoots: [...loadedRegistry.getSetting("fleetProjectRoots")],
+      grants: redactFleetGrants(loadedRegistry.getSetting("fleetGrants")),
+      remoteBind: loadedRegistry.getSetting("remoteBind"),
+      remotePort: loadedRegistry.getSetting("remotePort"),
+      tags: [...loadedRegistry.getSetting("fleetMachineTags")],
+    });
+    const broadcastState = async (): Promise<void> => {
+      if (stopped) return;
+      backend.emit(CH.onStateChanged, [await backend.state()]);
+    };
+    const accessControl: LiteAccessControl = {
+      status: readAccessStatus,
+      async setCeiling(ceiling) {
+        loadedRegistry.setSettings({
+          fleetExecCeiling: ceiling,
+          fleetExecEnabled: fleetRungAtLeast(ceiling, "full"),
+        });
+        liveFleet?.enforceLadder();
+        await broadcastState();
+        return readAccessStatus();
+      },
+      async updateRoots(action, paths) {
+        if (action === "add" || action === "set") {
+          for (const rawPath of paths) {
+            if (parseFleetProjectRoots([rawPath]).length === 0) {
+              throw new Error(`invalid project root: "${rawPath}"`);
+            }
+          }
+          const current = loadedRegistry.getSetting("fleetProjectRoots");
+          const next =
+            action === "add"
+              ? parseFleetProjectRoots([...current, ...paths])
+              : parseFleetProjectRoots(paths);
+          loadedRegistry.setSetting("fleetProjectRoots", next);
+        } else {
+          const current = loadedRegistry.getSetting("fleetProjectRoots");
+          const targets = new Set<string>(paths);
+          for (const normalized of parseFleetProjectRoots(paths)) {
+            targets.add(normalized);
+          }
+          const next = current.filter((root) => !targets.has(root));
+          loadedRegistry.setSetting("fleetProjectRoots", next);
+        }
+        await broadcastState();
+        return readAccessStatus();
+      },
+      async setGrant(dispatcherId, rung) {
+        if (dispatcherId.trim() === "" || isUnsafeFleetId(dispatcherId)) {
+          throw new Error("dispatcher id must be a non-empty safe identifier");
+        }
+        const grants = { ...loadedRegistry.getSetting("fleetGrants") };
+        const existing = fleetGrantOf(grants, dispatcherId);
+        if (rung === null) {
+          if (existing !== undefined) {
+            grants[dispatcherId] = {
+              label: existing.label,
+              updatedAt: new Date().toISOString(),
+            };
+            loadedRegistry.setSetting("fleetGrants", grants);
+          }
+        } else {
+          grants[dispatcherId] = {
+            label: existing?.label ?? dispatcherId,
+            rung,
+            updatedAt: new Date().toISOString(),
+            ...(existing?.credentialDigest === undefined ? {} : { credentialDigest: existing.credentialDigest }),
+          };
+          loadedRegistry.setSetting("fleetGrants", grants);
+        }
+        liveFleet?.enforceLadder();
+        await broadcastState();
+        return readAccessStatus();
+      },
+      async setTags(tags) {
+        for (const rawTag of tags) {
+          const normalized = rawTag.trim().toLowerCase();
+          if (!FLEET_MACHINE_TAG_PATTERN.test(normalized)) {
+            throw new Error(`invalid machine tag: "${rawTag}"`);
+          }
+        }
+        loadedRegistry.setSetting("fleetMachineTags", parseFleetMachineTags(tags));
+        await broadcastState();
+        return readAccessStatus();
+      },
+      createPairingInvite(inviteOpts): FleetPairingInviteView {
+        const ceiling = loadedRegistry.getSetting("fleetExecCeiling");
+        const created = inviteManager.create({
+          presetRung: inviteOpts?.rung ?? "dispatch",
+          ceiling,
+          ttlMs: inviteOpts?.ttlMs,
+        });
+        const liveState = remote!.state;
+        const scheme =
+          liveState.tlsFingerprint !== null && liveState.tlsFingerprint !== undefined
+            ? "https"
+            : (liveState.tlsMode ?? loadedRegistry.getSetting("remoteTlsMode")) !== "off"
+              ? "https"
+              : "http";
+        const baseUrls =
+          liveState.urls.length > 0
+            ? liveState.urls.map((u) => {
+                try {
+                  const parsed = new URL(u);
+                  return `${parsed.origin}/`;
+                } catch {
+                  return u;
+                }
+              })
+            : [`${scheme}://127.0.0.1:${liveState.port || loadedRegistry.getSetting("remotePort")}/`];
+        const fpSuffix =
+          liveState.tlsFingerprint !== null && liveState.tlsFingerprint !== undefined
+            ? `&fp=${encodeURIComponent(liveState.tlsFingerprint)}`
+            : "";
+        const urls = baseUrls.map(
+          (u) => `${u}?${FLEET_PAIR_QUERY_PARAM}=${encodeURIComponent(created.code)}${fpSuffix}`,
+        );
+        return {
+          presetRung: created.presetRung,
+          expiresAt: new Date(created.expiresAtMs).toISOString(),
+          code: created.code,
+          urls,
+        };
+      },
+      listPeers() {
+        return peerStore.list();
+      },
+      async revokePeer(peerId) {
+        const revoked = peerStore.revoke(peerId);
+        if (revoked === null) return false;
+        remote!.disconnectPeer(peerId);
+        liveFleet?.enforceLadder();
+        await broadcastState();
+        return true;
+      },
+    };
+
     localControl = await startLocalControlServer({
       dataDir,
       routinesControl: sessions.routinesControl,
+      accessControl,
     });
 
     if (opts.listen !== false) {

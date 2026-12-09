@@ -15,6 +15,7 @@ import type { CouncilDocument } from "./council-config";
 import type { SessionExperiment } from "./experiment-types";
 import type { VaultAction } from "./vault-shared";
 import type { FleetModelChoice, FleetPendingDispatch, FleetProvenance, FleetSpawnSpec, FleetTerminalRecord } from "./fleet";
+import type { FleetPeerView, FleetPendingReturnInvite } from "./fleet-peers";
 import type { APPROVAL_MODES } from "./approval";
 import type { HeldPrompt } from "./held-prompt";
 import type { ScheduledPrompt } from "./scheduled-prompt";
@@ -45,6 +46,9 @@ import type {
   SwarmResumeOptions,
   SwarmStatus,
   SwarmSummary,
+  SwarmRemoteCoordinator,
+  SwarmWorkerToolCallPayload,
+  SwarmWorkerToolReplyPayload,
   SwarmWorkspace,
 } from "./swarm";
 export type {
@@ -67,6 +71,9 @@ export type {
   SwarmResumeOptions,
   SwarmStatus,
   SwarmSummary,
+  SwarmRemoteCoordinator,
+  SwarmWorkerToolCallPayload,
+  SwarmWorkerToolReplyPayload,
   SwarmWorkspace,
 };
 export type {
@@ -1012,9 +1019,12 @@ type BackendBroadcastSettings = Omit<
   | "streamStallTenMinDefaultSeeded"
   | "swarmDefaultOnSeeded"
   | "transcriptStyleCleanDefaultSeeded"
+  | "fleetCeilingUnifiedSeeded"
   | "remoteEnabled"
   | "remoteBind"
   | "remotePort"
+  | "remoteTlsMode"
+  | "remoteAdvertiseLan"
   | "remoteToken"
   | "remotePasswordHash"
   | "remotePasswordSalt"
@@ -1044,6 +1054,10 @@ export interface BackendState extends BackendBroadcastSettings {
   fleetPending: FleetPendingDispatch[];
   /** Fleet terminals this app opened on members (issue #991): in memory only, never persisted. */
   fleetTerminals: FleetTerminalRecord[];
+  /** Per-peer Fleet identities registered on this host (token hashes stripped). Optional for older peers. */
+  fleetPeers?: FleetPeerView[];
+  /** Inbound mutual-join return invites awaiting user approval on this host. Optional for older peers. */
+  fleetPendingReturnInvites?: FleetPendingReturnInvite[];
   /** Active and recent swarms owned by this host (ADR-0103, #1492); compact summaries only. */
   swarms: SwarmSummary[];
 }
@@ -1717,6 +1731,9 @@ export interface VaultDetection {
 /** Which interface the embedded remote server binds to. */
 export type RemoteBind = "localhost" | "lan";
 
+/** TLS listener mode for the embedded remote-access server. */
+export type RemoteTlsMode = "off" | "self-signed" | "custom";
+
 
 export type RemoteStatus = "stopped" | "starting" | "listening" | "error";
 
@@ -1730,6 +1747,12 @@ export interface RemoteState {
   enabled: boolean;
   bind: RemoteBind;
   port: number;
+  /** TLS mode for the remote-access listener. Optional for older servers. */
+  tlsMode?: RemoteTlsMode;
+  /** SPKI SHA-256 fingerprint (`sha256:<base64url>`) when listening over TLS; null otherwise. */
+  tlsFingerprint?: string | null;
+  /** Whether mDNS LAN advertisement is enabled when bound to LAN. */
+  advertiseLan?: boolean;
   /** The bearer token in the clear — fallback credential; settings page reveals, copies, QRs it. */
   token: string;
   /** True once the user has set a sign-in password; primary pairing URLs then omit the token. */
@@ -1765,6 +1788,8 @@ export interface RemoteInstanceSummary {
   /** Normalized origin, e.g. `http://box-a.tailnet:4677`. */
   url: string;
   status: RemoteInstanceStatus;
+  /** Pinned TLS SPKI fingerprint (`sha256:<base64url>`) for TOFU verification, if any. */
+  tlsFingerprint?: string | null;
   /** Last connection or handshake failure; null while healthy. */
   error: string | null;
   /** The remote's omp-ui version from `instance:identity`; null until joined. */
@@ -1809,13 +1834,21 @@ export interface RemoteInstanceInput {
   url: string;
   /** "" → default nickname (URL host). */
   nickname: string;
-  secret: { kind: "password"; value: string } | { kind: "token"; value: string };
+  secret:
+    | { kind: "password"; value: string }
+    | { kind: "token"; value: string }
+    | { kind: "pair"; value: string };
+  /** When pairing via one-time code, optionally offer a return pairing invite for mutual join. */
+  mutualJoin?: boolean;
+  /** Optional TOFU TLS SPKI fingerprint (`sha256:<base64url>`) for self-signed HTTPS hosts. */
+  tlsFingerprint?: string | null;
 }
 
 export interface RemoteInstancePatch {
   nickname?: string;
   url?: string;
   secret?: RemoteInstanceInput["secret"];
+  tlsFingerprint?: string | null;
 }
 
 /**

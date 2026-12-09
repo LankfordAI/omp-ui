@@ -42,6 +42,23 @@ import {
   type FleetTerminalRenewRequest,
   type PlacementPreference,
 } from "./fleet";
+import {
+  parseFleetGitBundlePullAbortRequest,
+  parseFleetGitBundlePullChunkRequest,
+  parseFleetGitBundlePullStartRequest,
+  parseFleetGitBundlePushChunkRequest,
+  parseFleetGitBundlePushFinishRequest,
+  parseFleetGitBundlePushStartRequest,
+  parseFleetGitHasCommitRequest,
+  type FleetGitBundlePullAbortRequest,
+  type FleetGitBundlePullChunkRequest,
+  type FleetGitBundlePullStartRequest,
+  type FleetGitBundlePushChunkRequest,
+  type FleetGitBundlePushFinishRequest,
+  type FleetGitBundlePushStartRequest,
+  type FleetGitHasCommitRequest,
+  type FleetPullBranchOptions,
+} from "./fleet-git-sync";
 import type { RpcFrame } from "./rpc/codec";
 import type { BrowserPaneInputEvent, BrowserPaneNavigate } from "./browser-pane";
 import {
@@ -60,6 +77,7 @@ import {
   type SwarmResumeOptions,
   type SwarmRoleModels,
   type SwarmStartOptions,
+  type SwarmWorkerToolReplyPayload,
 } from "./swarm";
 import { parseScheduledPromptRequest, type ScheduledPromptRequest } from "./scheduled-prompt";
 import {
@@ -111,6 +129,7 @@ import type {
   ProjectOpenTarget,
   ProjectWorktreeSetup,
   RemoteBind,
+  RemoteTlsMode,
   RemoteInstanceInput,
   RemoteInstancePatch,
   SessionCapabilityOverrides,
@@ -485,6 +504,7 @@ export const consoleProgramCodec: ArgCodec<ConsoleProgram> = {
   },
 };
 export const remoteBindCodec: ArgCodec<RemoteBind> = oneOf("localhost", "lan");
+export const remoteTlsModeCodec: ArgCodec<RemoteTlsMode> = oneOf("off", "self-signed", "custom");
 /** The omp collab access levels (issue #686). */
 export const collabAccessCodec: ArgCodec<"full" | "view"> = oneOf("full", "view");
 export const updateTrainCodec: ArgCodec<UpdateTrain> = oneOf("stable", "nightly");
@@ -505,9 +525,9 @@ export const liveHistoryTurnCodec: ArgCodec<LiveHistoryTurn> = {
 };
 
 export const remoteInstanceSecretCodec: ArgCodec<RemoteInstanceInput["secret"]> = {
-  expected: "a { kind: password | token, value } secret",
+  expected: "a { kind: password | token | pair, value } secret",
   decode(value, path) {
-    return objectOf({ kind: oneOf("password", "token"), value: str() }).decode(value, path) as
+    return objectOf({ kind: oneOf("password", "token", "pair"), value: str() }).decode(value, path) as
       RemoteInstanceInput["secret"];
   },
 };
@@ -515,11 +535,14 @@ export const remoteInstanceInputCodec: ArgCodec<RemoteInstanceInput> = objectOf<
   url: str(),
   nickname: str(),
   secret: remoteInstanceSecretCodec,
+  mutualJoin: optional(bool()),
+  tlsFingerprint: optional(nullable(str())),
 });
 export const remoteInstancePatchCodec: ArgCodec<RemoteInstancePatch> = objectOf<RemoteInstancePatch>({
   nickname: optional(str()),
   url: optional(str()),
   secret: optional(remoteInstanceSecretCodec),
+  tlsFingerprint: optional(nullable(str())),
 });
 
 export const imageAttachmentCodec: ArgCodec<ImageAttachment> = objectOf<ImageAttachment>({
@@ -1363,6 +1386,97 @@ export const fleetUpdatePollRequestCodec: ArgCodec<FleetUpdatePollRequest> = {
   },
 };
 
+/** Fleet git-bundle sync (Phase 6): strict codecs via shared parsers. */
+export const fleetGitHasCommitRequestCodec: ArgCodec<FleetGitHasCommitRequest> = {
+  expected: "a valid fleet git hasCommit request",
+  decode(value, path) {
+    try {
+      return parseFleetGitHasCommitRequest(value);
+    } catch (error) {
+      return fail(path, `${this.expected} (${(error as Error).message})`);
+    }
+  },
+};
+
+export const fleetGitBundlePushStartRequestCodec: ArgCodec<FleetGitBundlePushStartRequest> = {
+  expected: "a valid fleet git bundle pushStart request",
+  decode(value, path) {
+    try {
+      return parseFleetGitBundlePushStartRequest(value);
+    } catch (error) {
+      return fail(path, `${this.expected} (${(error as Error).message})`);
+    }
+  },
+};
+
+export const fleetGitBundlePushChunkRequestCodec: ArgCodec<FleetGitBundlePushChunkRequest> = {
+  expected: "a valid fleet git bundle pushChunk request",
+  decode(value, path) {
+    try {
+      return parseFleetGitBundlePushChunkRequest(value);
+    } catch (error) {
+      return fail(path, `${this.expected} (${(error as Error).message})`);
+    }
+  },
+};
+
+export const fleetGitBundlePushFinishRequestCodec: ArgCodec<FleetGitBundlePushFinishRequest> = {
+  expected: "a valid fleet git bundle pushFinish request",
+  decode(value, path) {
+    try {
+      return parseFleetGitBundlePushFinishRequest(value);
+    } catch (error) {
+      return fail(path, `${this.expected} (${(error as Error).message})`);
+    }
+  },
+};
+
+export const fleetGitBundlePullStartRequestCodec: ArgCodec<FleetGitBundlePullStartRequest> = {
+  expected: "a valid fleet git bundle pullStart request",
+  decode(value, path) {
+    try {
+      return parseFleetGitBundlePullStartRequest(value);
+    } catch (error) {
+      return fail(path, `${this.expected} (${(error as Error).message})`);
+    }
+  },
+};
+
+export const fleetGitBundlePullChunkRequestCodec: ArgCodec<FleetGitBundlePullChunkRequest> = {
+  expected: "a valid fleet git bundle pullChunk request",
+  decode(value, path) {
+    try {
+      return parseFleetGitBundlePullChunkRequest(value);
+    } catch (error) {
+      return fail(path, `${this.expected} (${(error as Error).message})`);
+    }
+  },
+};
+
+export const fleetGitBundlePullAbortRequestCodec: ArgCodec<FleetGitBundlePullAbortRequest> = {
+  expected: "a valid fleet git bundle pullAbort request",
+  decode(value, path) {
+    try {
+      return parseFleetGitBundlePullAbortRequest(value);
+    } catch (error) {
+      return fail(path, `${this.expected} (${(error as Error).message})`);
+    }
+  },
+};
+
+export const fleetPullBranchOptionsCodec: ArgCodec<FleetPullBranchOptions> = {
+  expected: "fleet pull branch options",
+  decode(value, path) {
+    const fields = record().decode(value, path);
+    exactKeys(fields, ["includeDirty"], path);
+    return {
+      ...(fields["includeDirty"] === undefined
+        ? {}
+        : { includeDirty: bool().decode(fields["includeDirty"], `${path}.includeDirty`) }),
+    };
+  },
+};
+
 /** A fleet machine key: "local" or a remote instance id, 1–64 characters. */
 export const machineKeyCodec: ArgCodec<string> = codec(
   "a machine key of 1 to 64 characters",
@@ -1512,6 +1626,33 @@ export const swarmDefaultSpendCapUsdCodec: ArgCodec<number> = codec(
   "a finite USD amount > 0 and <= 1000",
   (value): value is number => typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 1000,
 );
+
+/** Remote swarm worker tool reply relayed from coordinator back to worker host. */
+export const swarmWorkerToolReplyCodec: ArgCodec<SwarmWorkerToolReplyPayload> = {
+  expected: "a valid swarm worker tool reply payload",
+  decode(value, path) {
+    const fields = record().decode(value, path);
+    exactKeys(fields, ["callId", "result"], path);
+    const callId = str().decode(fields["callId"], `${path}.callId`);
+    if (callId.length === 0 || callId.length > 128) {
+      fail(`${path}.callId`, "a non-empty callId of at most 128 characters");
+    }
+    const res = record().decode(fields["result"], `${path}.result`);
+    const ok = bool().decode(res["ok"], `${path}.result.ok`);
+    if (ok) {
+      exactKeys(res, ["ok", "text"], `${path}.result`);
+      return {
+        callId,
+        result: { ok: true, text: str().decode(res["text"], `${path}.result.text`) },
+      };
+    }
+    exactKeys(res, ["ok", "error"], `${path}.result`);
+    return {
+      callId,
+      result: { ok: false, error: str().decode(res["error"], `${path}.result.error`) },
+    };
+  },
+};
 
 /** Per-project MCP server preference override (`default` | `enabled` | `disabled`). */
 export const projectMcpPreferenceCodec = oneOf("default", "enabled", "disabled");

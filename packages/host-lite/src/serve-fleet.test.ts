@@ -73,12 +73,15 @@ async function boot(extra: Partial<LiteServeOptions> = {}): Promise<LiteInstance
 }
 
 function origin(instance: LiteInstance): string {
-  return `http://127.0.0.1:${instance.remote.state.port}`;
+  const scheme = instance.remote.state.tlsFingerprint ? "https" : "http";
+  return `${scheme}://127.0.0.1:${instance.remote.state.port}`;
 }
 
 async function join(instance: LiteInstance): Promise<InstanceClient> {
   // The minted join credential lives in the member's own registry.
-  const client = await connectInstanceClient(origin(instance), instance.registry.getSetting("remoteToken"));
+  const client = await connectInstanceClient(origin(instance), instance.registry.getSetting("remoteToken"), {
+    tlsFingerprint: instance.remote.state.tlsFingerprint,
+  });
   clients.push(client);
   return client;
 }

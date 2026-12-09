@@ -161,6 +161,8 @@ import {
   type FleetSendOutcome,
   type FleetToolFinishArgs,
   type FleetFinishRequest,
+  type FleetPullBranchOptions,
+  type FleetPullBranchResult,
   type FleetFinishOutcome,
   type FleetFinishWorkingBranch,
   type FleetRequester,
@@ -220,6 +222,8 @@ import {
   type SecretRequestPrompt,
   type SecretRequestDecision,
   type NewRpcSpawnRequest,
+  SWARM_POST_TOOL_NAME,
+  SWARM_READ_TOOL_NAME,
 } from "@omp-ui/core";
 import { CollabTracker } from "./collab-tracker";
 import type { Attention } from "./desktop-notifier";
@@ -245,6 +249,7 @@ import { IssueBridge } from "./issue-bridge";
 import type { ArtifactService } from "./artifact-service";
 import { HostToolController } from "./host-tool-controller";
 import type { SwarmManager } from "./swarm-manager";
+import type { RemoteSwarmWorkerRelay } from "./swarm-worker-relay";
 import { parseArtifactPromptReferences } from "@omp-ui/core/artifact-references";
 import { isPlanStatusFrame, PlanGateTracker, type PlanGate } from "./plan-gate-tracker";
 import { ProjectRequestGate } from "./project-request-gate";
@@ -327,6 +332,12 @@ export interface SessionSchedulerLike {
   stop(tabId: string, dispatchId: string): Promise<FleetStopOutcome>;
   /** omp-ui_session_settle (#1400): reap a child this tab dispatched. */
   settle(tabId: string, dispatchId: string): Promise<FleetSettleOutcome>;
+  /** omp-ui_session_pull (Phase 6): pull a remote session's worktree branch into the local checkout. */
+  pullBranchByDispatchId?(
+    dispatchId: string,
+    localBranchName?: string | null,
+    opts?: FleetPullBranchOptions,
+  ): Promise<FleetPullBranchResult>;
 }
 
 /**
@@ -538,6 +549,8 @@ export interface SessionManagerDependencies {
   routines?: HostBridgeDeps["routines"];
   /** Experimental /swarm orchestration manager (ADR-0103, #1492); lazy like `fleet`. */
   swarm?: () => SwarmManager | undefined;
+  /** Relay forwarding remote /swarm worker board tools back to the coordinator host (Phase 8). */
+  swarmWorkerRelay?: RemoteSwarmWorkerRelay;
   /** Forces the plan proposal format regardless of registry setting (Host Lite pins "md"). */
   planFormatOverride?: PlanFormat;
   /** Controls whether vault host tools may register (default true; Host Lite passes false). */
@@ -893,6 +906,34 @@ export class SessionManager {
       // the service after this manager, so its dep is a late-bound closure.
       routines: deps.routines,
       swarm: (tabId, sessionId, call, control) => {
+        const record = deps.registry.findSession(tabId);
+        const remoteCoord = record?.swarm?.remoteCoordinator ?? null;
+        if (remoteCoord !== null) {
+          if (
+            call.toolName !== SWARM_POST_TOOL_NAME &&
+            call.toolName !== SWARM_READ_TOOL_NAME
+          ) {
+            return Promise.resolve({
+              ok: false,
+              error: "Only @coordinator may invoke omp-ui_swarm.",
+            });
+          }
+          if (!deps.swarmWorkerRelay) {
+            return Promise.resolve({
+              ok: false,
+              error: "Swarm coordinator link is unavailable.",
+            });
+          }
+          return deps.swarmWorkerRelay.call({
+            coordinatorInstanceId: remoteCoord.instanceId,
+            swarmId: remoteCoord.swarmId,
+            memberId: remoteCoord.memberId,
+            tabId,
+            sessionId: sessionId ?? record?.sessionId ?? null,
+            tool: call.toolName,
+            args: isObject(call.args) ? call.args : {},
+          });
+        }
         const swarm = deps.swarm?.();
         if (!swarm) return Promise.resolve({ ok: false, error: "swarm tools are unavailable" });
         return swarm.handleHostToolCall(tabId, sessionId, call, control);
@@ -941,6 +982,13 @@ export class SessionManager {
               finish: (tabId, args) => sessionScheduler().finish(tabId, args),
               stop: (tabId, dispatchId) => sessionScheduler().stop(tabId, dispatchId),
               settle: (tabId, dispatchId) => sessionScheduler().settle(tabId, dispatchId),
+              pull: (dispatchId, localBranch, opts) => {
+                const scheduler = sessionScheduler();
+                if (scheduler.pullBranchByDispatchId === undefined) {
+                  return Promise.resolve({ ok: false, reason: "branch pull is not available in this session" });
+                }
+                return scheduler.pullBranchByDispatchId(dispatchId, localBranch, opts);
+              },
             },
           }),
       ...(fleetHosts === undefined && localProjectAdd === undefined
@@ -1713,20 +1761,20 @@ export class SessionManager {
           approvalMode: req.fleet?.routine
             ? "always-ask"
             : req.swarm
-              ? (this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)?.approvalMode ?? null)
+              ? (this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)?.approvalMode ?? req.swarm.approvalMode ?? null)
               : null,
           // (approvalMode set above)
           serviceTier: null,
           model: chat
             ? this.deps.registry.getSetting("chatLastModel")
-            : req.swarm && this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)?.model
-              ? this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)!.model
+            : req.swarm && (this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)?.model ?? req.swarm.model)
+              ? (this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)?.model ?? req.swarm.model ?? null)
               : fleetChoice !== null
                 ? fleetChoice.model
                 : (project?.defaultModel ?? project?.lastModel ?? null),
           thinkingLevel:
-            req.swarm && this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)?.model
-              ? this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)!.thinkingLevel
+            req.swarm && (this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)?.model ?? req.swarm.model)
+              ? (this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)?.thinkingLevel ?? req.swarm.thinkingLevel ?? null)
               : fleetChoice !== null
                 ? fleetChoice.thinkingLevel
                 : thinkingSeed,
@@ -1766,6 +1814,7 @@ export class SessionManager {
                 handle: req.swarm.handle,
                 group: req.swarm.group,
                 coordinatorTabId: req.swarm.coordinatorTabId,
+                remoteCoordinator: req.swarm.remoteCoordinator ?? null,
               }
             : null,
           settledAtMs: null,
@@ -1843,6 +1892,7 @@ export class SessionManager {
               warmHandoff,
               req.origin === "new" ? req.swarm?.memberId : undefined,
               fresh,
+              req.origin === "new" ? req.swarm?.initialBrief : undefined,
             )
           : await this.spawnPty(record, req, ompPath);
       // Launch optional post-create command asynchronously without blocking tab open.
@@ -2143,6 +2193,7 @@ export class SessionManager {
     warmHandoff: { slot: WarmSlot; planKey: string } | null = null,
     swarmMemberId?: string,
     fresh = false,
+    remoteSwarmInitialBrief?: string,
   ): Promise<{ tabId: string }> {
     const absLineageDir = path.join(this.deps.getSessionsRoot(), record.lineageDir);
     const councilEnabled = this.deps.registry.getSetting("councilEnabled");
@@ -2733,7 +2784,10 @@ export class SessionManager {
         // exclusion — a routine run, webhook, or MCP sender never mints routines.
         routines: this.deps.registry.getSetting("routinesEnabled") &&
           !isOutsideSenderKind(current.fleet?.requestedBy.kind),
-        swarmRole: this.deps.swarm?.()?.hostToolRoleForRecord(current) ?? "none",
+        swarmRole:
+          current.swarm?.remoteCoordinator != null
+            ? "member"
+            : (this.deps.swarm?.()?.hostToolRoleForRecord(current) ?? "none"),
         // Ephemeral session secrets (ADR-0105): interactive native sessions only.
         secrets: this.deps.registry.getSetting("secretAgentAccess") &&
           !isOutsideSenderKind(current.fleet?.requestedBy.kind) &&
@@ -2803,6 +2857,24 @@ export class SessionManager {
         const existing = this.#pendingResumeCommands.get(record.tabId) ?? [];
         this.#pendingResumeCommands.set(record.tabId, [...existing, ...cmds]);
       }
+    }
+    if (
+      record.swarm?.remoteCoordinator != null &&
+      record.sessionId === null &&
+      fresh &&
+      typeof remoteSwarmInitialBrief === "string" &&
+      remoteSwarmInitialBrief.trim().length > 0 &&
+      !(swarmMemberId && this.#pendingSwarmSpawnOpts.has(swarmMemberId))
+    ) {
+      const existing = this.#pendingResumeCommands.get(record.tabId) ?? [];
+      this.#pendingResumeCommands.set(record.tabId, [
+        ...existing,
+        {
+          id: `omp-ui-swarm-brief-${record.swarm.remoteCoordinator.memberId}`,
+          type: "prompt",
+          message: remoteSwarmInitialBrief,
+        },
+      ]);
     }
     this.watchModelNotFound(record, entry, rpc);
     this.watcherHub.start(record);
@@ -5323,6 +5395,16 @@ export class SessionManager {
       if (this.awaitingHumanAnswer(tabId)) return false;
       return this.hibernate(tabId, entry, "park");
     });
+  }
+
+  /** Alias for `resumeForSwarm`, exposed for cross-host `CH.swarmWorkerResume`. */
+  resumeSwarmWorker(tabId: string, initialCommands: RpcFrame[]): Promise<void> {
+    return this.resumeForSwarm(tabId, initialCommands);
+  }
+
+  /** Alias for `parkForSwarm`, exposed for cross-host `CH.swarmWorkerPark`. */
+  parkSwarmWorker(tabId: string): Promise<boolean> {
+    return this.parkForSwarm(tabId);
   }
 
   private async sendRpcCommandAndWait(

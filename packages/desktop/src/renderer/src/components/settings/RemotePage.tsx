@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { RemoteState } from "@omp-ui/core/types";
+import type { TailscaleServeInfo } from "@omp-ui/core/fleet-discovery";
+import type { RemoteState, RemoteTlsMode } from "@omp-ui/core/types";
+import { backend } from "../../backend";
 import { cn } from "../../lib/cn";
 import { useStore } from "../../store";
 import {
@@ -136,11 +138,33 @@ export function RemotePage() {
   const setRemoteEnabled = useStore((s) => s.setRemoteEnabled);
   const setRemoteBind = useStore((s) => s.setRemoteBind);
   const setRemotePort = useStore((s) => s.setRemotePort);
+  const setRemoteTlsMode = useStore((s) => s.setRemoteTlsMode);
+  const setRemoteAdvertiseLan = useStore((s) => s.setRemoteAdvertiseLan);
   const regenerateRemoteToken = useStore((s) => s.regenerateRemoteToken);
   const [revealed, setRevealed] = useState(false);
+  const [tailscaleInfo, setTailscaleInfo] = useState<TailscaleServeInfo | null>(null);
 
   const primaryUrl = remote.urls[0] ?? null;
+  const tlsMode: RemoteTlsMode = remote.tlsMode ?? "off";
+  const isPlainHttp = remote.tlsMode === "off" || remote.tlsMode === undefined;
+  const tlsFingerprint = remote.tlsFingerprint ?? null;
 
+  useEffect(() => {
+    let active = true;
+    const fn = backend.remoteTailscaleInfo;
+    if (typeof fn !== "function") return;
+    void fn().then(
+      (info) => {
+        if (active) setTailscaleInfo(info ?? null);
+      },
+      () => {
+        if (active) setTailscaleInfo(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
   return (
     <div className="space-y-3 px-4 py-3">
       <Panel className="px-4 py-3">
@@ -188,12 +212,80 @@ export function RemotePage() {
               optionClassName="tab-label px-2"
             />
           </Row>
-          {remote.bind === "lan" && (
+          {remote.bind === "lan" && isPlainHttp && (
             <p className="pb-2.5 text-sm leading-relaxed text-rose">
               Anyone on this network with your password or a token link can drive your agent. Plain HTTP, so the connection is not encrypted.
             </p>
           )}
+          {remote.bind === "lan" && !isPlainHttp && (
+            <p className="pb-2.5 text-sm leading-relaxed text-ink-faint">
+              Anyone on this network with your password or a token link can drive your agent. Peers verify this computer&apos;s certificate fingerprint automatically via pairing links.
+            </p>
+          )}
         </div>
+        <Row
+          title="Transport security (TLS)"
+          hint="Encrypts remote traffic. Self-signed certificates are verified by fingerprint through pairing links."
+        >
+          <ChoiceCapsule
+            label="Transport security (TLS)"
+            value={tlsMode}
+            options={[
+              { value: "off", label: "Off (HTTP)" },
+              { value: "self-signed", label: "Self-signed (HTTPS)" },
+              { value: "custom", label: "Custom cert" },
+            ] as const}
+            onChange={(value) => void setRemoteTlsMode(value)}
+            optionClassName="tab-label px-2"
+          />
+        </Row>
+        {tlsFingerprint !== null && (
+          <Row
+            title="TLS fingerprint"
+            hint="SPKI SHA-256 certificate pin embedded in pairing links."
+          >
+            <div className="flex items-center gap-1.5">
+              <span
+                data-selectable
+                className="max-w-56 truncate font-mono text-xs text-ink-mid"
+                title={tlsFingerprint}
+              >
+                {tlsFingerprint}
+              </span>
+              <CopyButton text={tlsFingerprint} />
+            </div>
+          </Row>
+        )}
+        {remote.bind === "lan" && (
+          <Row
+            title="Advertise on local network (mDNS)"
+            hint="Lets nearby omp-ui apps discover this host on your LAN without sharing secrets."
+          >
+            <Switch
+              on={remote.advertiseLan === true}
+              onChange={(next) => void setRemoteAdvertiseLan(next)}
+              label="Advertise on local network (mDNS)"
+            />
+          </Row>
+        )}
+        {tailscaleInfo !== null && (
+          <Row
+            title="Tailscale HTTPS"
+            hint={`Expose this server over trusted HTTPS at ${tailscaleInfo.dnsName} for browsers and Android:`}
+            stacked
+          >
+            <div className="flex items-center gap-1.5">
+              <span
+                data-selectable
+                className="min-w-0 flex-1 truncate font-mono text-xs text-ink-mid"
+                title={tailscaleInfo.serveCommand}
+              >
+                {tailscaleInfo.serveCommand}
+              </span>
+              <CopyButton text={tailscaleInfo.serveCommand} />
+            </div>
+          </Row>
+        )}
         <Row title="Port" hint="A whole number between 1024 and 65535.">
           <CommitField
             current={String(remote.port)}
@@ -205,7 +297,7 @@ export function RemotePage() {
           />
         </Row>
         <PasswordRow />
-        {remote.bind === "lan" && remote.status === "listening" && (
+        {remote.bind === "lan" && remote.status === "listening" && isPlainHttp && (
           <p className="text-sm leading-relaxed text-rose">
             Pairing URLs cross the LAN in plain HTTP. Anyone on the same network can read them. Prefer localhost and a password.
           </p>

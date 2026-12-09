@@ -4,12 +4,16 @@
  * argument parsing, dispatch request translation, and project list formatting.
  */
 import {
+  CONTROL_CHARS,
   FLEET_BATCH_MAX,
+  FLEET_REQUIRES_MAX,
   FLEET_SEND_MAX,
   FLEET_STATUS_WAIT_MAX_MS,
   LOCAL_MACHINE_KEY,
   fleetMachineName,
   isOutsideSenderKind,
+  matchesFleetRequirement,
+  parseFleetRequires,
   validateFleetModel,
   validateFleetPrompt,
   validateFleetThinkingLevel,
@@ -24,8 +28,13 @@ import {
   type FleetToolSettleArgs,
   type FleetToolStopArgs,
 } from "./fleet";
+import {
+  isFleetSyncBaseMode,
+  sanitizeLocalPullBranchName,
+  type FleetSyncBaseMode,
+} from "./fleet-git-sync";
 
-/** The six agent-facing session scheduling host tools, in registration order. */
+/** The seven agent-facing session scheduling host tools, in registration order. */
 export const SESSION_TOOLS = [
   "omp-ui_session_dispatch",
   "omp-ui_session_status",
@@ -33,6 +42,7 @@ export const SESSION_TOOLS = [
   "omp-ui_session_stop",
   "omp-ui_session_finish",
   "omp-ui_session_settle",
+  "omp-ui_session_pull",
 ] as const;
 export type SessionToolName = (typeof SESSION_TOOLS)[number];
 
@@ -122,6 +132,12 @@ export interface SessionToolDispatchArgs {
   model: string | null;
   /** #956; null = the owner decides. */
   thinkingLevel: string | null;
+  /** Optional capability tokens target machines must satisfy; null when omitted. */
+  requires?: string[] | null;
+  /** Optional local-branch sync mode before dispatching to a remote member; null when omitted. */
+  syncBase?: FleetSyncBaseMode | null;
+  /** Optional: allow on-demand provisioning of the project on a remote member when absent. */
+  autoProvision?: boolean;
 }
 
 export type SessionToolArguments =
@@ -131,6 +147,7 @@ export type SessionToolArguments =
   | { ok: true; tool: "stop"; args: FleetToolStopArgs }
   | { ok: true; tool: "finish"; args: FleetToolFinishArgs }
   | { ok: true; tool: "settle"; args: FleetToolSettleArgs }
+  | { ok: true; tool: "pull"; args: { dispatchId: string; localBranch: string | null; includeDirty: boolean } }
   | { ok: false; reason: string };
 
 export interface ProjectAddToolArgs {
@@ -214,8 +231,52 @@ export function parseSessionToolArguments(name: string, raw: unknown): SessionTo
     return { ok: true, tool: name === "omp-ui_session_stop" ? "stop" : "settle", args: { dispatchId: a.dispatchId.trim() } };
   }
 
+  if (name === "omp-ui_session_pull") {
+    const extra = unknownKey(["dispatchId", "localBranch", "includeDirty"]);
+    if (extra !== undefined) return refuse(`unknown argument "${extra}"`);
+    if (typeof a.dispatchId !== "string" || a.dispatchId.trim() === "") {
+      return refuse("dispatchId must be a non-empty string");
+    }
+    let localBranch: string | null = null;
+    if (a.localBranch !== undefined) {
+      if (typeof a.localBranch !== "string" || a.localBranch.trim() === "") {
+        return refuse("localBranch must be a non-empty branch name");
+      }
+      const sanitized = sanitizeLocalPullBranchName(a.localBranch);
+      if (sanitized === null) {
+        return refuse("localBranch must be a valid git branch name");
+      }
+      localBranch = sanitized;
+    }
+    if (a.includeDirty !== undefined && typeof a.includeDirty !== "boolean") {
+      return refuse("includeDirty must be true or false");
+    }
+    return {
+      ok: true,
+      tool: "pull",
+      args: {
+        dispatchId: a.dispatchId.trim(),
+        localBranch,
+        includeDirty: a.includeDirty === true,
+      },
+    };
+  }
+
   if (name !== "omp-ui_session_dispatch") return refuse(`unknown host tool "${name}"`);
-  const extra = unknownKey(["prompt", "title", "project", "machines", "count", "workspace", "planMode", "model", "thinkingLevel"]);
+  const extra = unknownKey([
+    "prompt",
+    "title",
+    "project",
+    "machines",
+    "count",
+    "workspace",
+    "planMode",
+    "model",
+    "thinkingLevel",
+    "requires",
+    "syncBase",
+    "autoProvision",
+  ]);
   if (extra !== undefined) return refuse(`unknown argument "${extra}"`);
   let prompt: string;
   let title: string | null = null;
@@ -253,6 +314,32 @@ export function parseSessionToolArguments(name: string, raw: unknown): SessionTo
     return refuse("workspace must be worktree or checkout");
   }
   if (a.planMode !== undefined && typeof a.planMode !== "boolean") return refuse("planMode must be true or false");
+  let requires: string[] | null = null;
+  if (a.requires !== undefined) {
+    if (!Array.isArray(a.requires) || a.requires.length > FLEET_REQUIRES_MAX) {
+      return refuse(`requires must list up to ${FLEET_REQUIRES_MAX} capability tokens`);
+    }
+    for (const rawReq of a.requires) {
+      if (typeof rawReq !== "string") return refuse("requires entries must be non-empty strings");
+      const trimmed = rawReq.trim();
+      if (trimmed === "" || trimmed.length > 64 || CONTROL_CHARS.test(trimmed)) {
+        return refuse("requires entries must be valid capability tokens");
+      }
+    }
+    const parsedReqs = parseFleetRequires(a.requires);
+    requires = parsedReqs.length > 0 ? parsedReqs : null;
+  }
+  let syncBase: FleetSyncBaseMode | null = null;
+  if (a.syncBase !== undefined) {
+    if (!isFleetSyncBaseMode(a.syncBase)) {
+      return refuse("syncBase must be none, commit, or commit-and-wip");
+    }
+    syncBase = a.syncBase;
+  }
+  if (a.autoProvision !== undefined && typeof a.autoProvision !== "boolean") {
+    return refuse("autoProvision must be true or false");
+  }
+  const autoProvision = a.autoProvision === true;
   return {
     ok: true,
     tool: "dispatch",
@@ -266,6 +353,9 @@ export function parseSessionToolArguments(name: string, raw: unknown): SessionTo
       planMode: a.planMode === true,
       model,
       thinkingLevel,
+      requires,
+      ...(syncBase === null ? {} : { syncBase }),
+      ...(autoProvision ? { autoProvision: true } : {}),
     },
   };
 }
@@ -345,17 +435,30 @@ export function sessionToolDispatchRequest(
     referenceProject = project;
     localProject = local?.report?.projects.find((p) => p.repositoryKey === repositoryKey && p.providerReady);
   }
+  const normalizedRequires = args.requires && args.requires.length > 0 ? parseFleetRequires(args.requires) : [];
   const common = {
     prompt: args.prompt,
     title: args.title,
     planMode: args.planMode,
     ...(args.model === null ? {} : { model: args.model }),
     ...(args.thinkingLevel === null ? {} : { thinkingLevel: args.thinkingLevel }),
+    ...(normalizedRequires.length === 0 ? {} : { requires: normalizedRequires }),
+    ...(args.syncBase === undefined || args.syncBase === null ? {} : { syncBase: args.syncBase }),
+    ...(args.autoProvision === true ? { autoProvision: true } : {}),
   } as const;
   const nonGitMultiCopyRefusal = `"${args.project}" is not a git repository, so it cannot run multiple copies in parallel worktrees`;
   if (args.machines === null) {
     const count = args.count ?? 1;
-    if (count === 1 && local !== undefined && local.preference !== "manual" && localProject?.providerReady === true) {
+    const localMatchesRequires =
+      normalizedRequires.length === 0 ||
+      normalizedRequires.every((token) => matchesFleetRequirement(local?.report?.capabilities, token));
+    if (
+      count === 1 &&
+      local !== undefined &&
+      local.preference !== "manual" &&
+      localProject?.providerReady === true &&
+      localMatchesRequires
+    ) {
       const workspace: "worktree" | "checkout" =
         args.workspace ?? (localProject.isGitRepo === false ? "checkout" : "worktree");
       return {
