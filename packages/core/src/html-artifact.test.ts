@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  ARTIFACTS_SPEC_RESOURCE_PATH,
+  ARTIFACTS_SPEC_URI,
+  artifactsSpecDocument,
   composeHtmlArtifactDocument,
   HTML_ARTIFACT_CSP,
   HTML_ARTIFACT_DEFAULT_HEIGHT,
@@ -268,5 +271,20 @@ describe("isHtmlArtifactRequestAllowed", () => {
     ["devtools://devtools/x", false],
   ])("%s → %s", (url, allowed) => {
     expect(isHtmlArtifactRequestAllowed(url)).toBe(allowed);
+  });
+});
+
+describe("artifactsSpecDocument", () => {
+  it("exposes stable URI constants and documents managed state, datasets, provenance, and limits", () => {
+    expect(ARTIFACTS_SPEC_URI).toBe("omp-ui://artifacts/spec");
+    expect(ARTIFACTS_SPEC_RESOURCE_PATH).toBe("artifacts/spec");
+    const doc = artifactsSpecDocument();
+    expect(doc).toContain("window.ompArtifact.load()");
+    expect(doc).toContain("saveState");
+    expect(doc).toContain("valueFile");
+    expect(doc).toContain("provenance");
+    expect(doc).toContain("1 MiB");
+    expect(doc).toContain("32 datasets");
+    expect(doc).toContain("depth 64");
   });
 });

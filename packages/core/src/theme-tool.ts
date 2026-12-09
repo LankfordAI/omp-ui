@@ -38,9 +38,10 @@ function colourSchema(keys: readonly string[]): Record<string, unknown> {
 export function themeTool(): RpcHostToolDefinition {
   return {
     name: THEME_TOOL_NAME,
-    loadMode: "essential",
+    loadMode: "discoverable",
     description:
-      "Save a custom omp-ui theme from a few seed colours; omp-ui derives the rest and refuses a theme whose text would be hard to read. canvas is the reading background and decides dark or light. accents.signal is the agent-activity colour and must be a green. Optional backdrop.path is a PNG, JPEG, WebP or SVG file (up to 4 MiB), or an MP4 or WebM video loop (up to 16 MiB), inside this session's working directory, shown behind the app, shown as-is with no dimming; blur (0-32) softens it. By default the theme is saved and not applied. When the user asked for the theme or its application, act directly. Only when you propose a theme yourself, call your question tool first and pass apply:true on their yes. Applying switches the user's theme (and the system pick matching its lightness) for every connected client. Pass id to replace a theme you saved earlier. A refusal lists each failing colour pair with its ratio so you can adjust and call again.",
+      "Save (and optionally apply) a custom omp-ui theme from seed colours and an optional backdrop. " +
+      "omp-ui derives the remaining tokens and refuses a theme whose text would be hard to read. canvas is the reading background and decides dark or light. accents.signal is the agent-activity colour and must be a green. Optional backdrop.path is a PNG, JPEG, WebP or SVG file (up to 4 MiB), or an MP4 or WebM video loop (up to 16 MiB), inside this session's working directory, shown behind the app, shown as-is with no dimming; blur (0-32) softens it. By default the theme is saved and not applied. When the user asked for the theme or its application, act directly. Only when you propose a theme yourself, call your question tool first and pass apply:true on their yes. Applying switches the user's theme (and the system pick matching its lightness) for every connected client. Pass id to replace a theme you saved earlier. A refusal lists each failing colour pair with its ratio so you can adjust and call again.",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -212,9 +213,10 @@ const SET_ID_MAX = 96;
 export function themeSetTool(): RpcHostToolDefinition {
   return {
     name: THEME_SET_TOOL_NAME,
-    loadMode: "essential",
+    loadMode: "discoverable",
     description:
-      "Activates an existing omp-ui theme by id (list them first with omp-ui_theme_list); refuses an unknown id by listing the valid ones instead of writing it. In fixed mode the theme becomes the app's one theme and needs no slot; in system mode pass slot \"light\" or \"dark\" to write that system pick, or leave slot at its default \"auto\" to write the pick matching the theme's canvas lightness. May also set mode (\"fixed\" or \"system\") and motion (the backdrop animation toggle) in the same call, applied atomically. Refuses slot while the effective mode is fixed. Answers name the slot written and the theme this host actually paints: in system mode a theme whose lightness mismatches the OS scheme is stored but not shown until the OS flips or you pass mode:\"fixed\". Act on the user's own request directly; call your question tool first only when you propose the change yourself.",
+      "Activate an existing omp-ui theme by id, change fixed/system mode, or toggle backdrop motion. " +
+      "List available ids first with omp-ui_theme_list; refuses an unknown id by listing the valid ones instead of writing it. In fixed mode the theme becomes the app's one theme and needs no slot; in system mode pass slot \"light\" or \"dark\" to write that system pick, or leave slot at its default \"auto\" to write the pick matching the theme's canvas lightness. May also set mode (\"fixed\" or \"system\") and motion (the backdrop animation toggle) in the same call, applied atomically. Refuses slot while the effective mode is fixed. Answers name the slot written and the theme this host actually paints: in system mode a theme whose lightness mismatches the OS scheme is stored but not shown until the OS flips or you pass mode:\"fixed\". Act on the user's own request directly; call your question tool first only when you propose the change yourself.",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -232,9 +234,10 @@ export function themeSetTool(): RpcHostToolDefinition {
 export function themeListTool(): RpcHostToolDefinition {
   return {
     name: THEME_LIST_TOOL_NAME,
-    loadMode: "essential",
+    loadMode: "discoverable",
     description:
-      "Lists the app's appearance: the theme mode, each slot's id and label, the theme now showing, backdrop motion, then every curated and stored theme as id — label (dark|light[, backdrop]). Read-only; call it before omp-ui_theme_set to learn which ids exist.",
+      "List current omp-ui appearance settings and every available curated or custom theme id. " +
+      "Shows theme mode, each slot's id and label, the theme now showing, backdrop motion, and every curated and stored theme as id — label (dark|light[, backdrop]). Read-only; call it before omp-ui_theme_set to learn which ids exist.",
     parameters: { type: "object", additionalProperties: false, properties: {} },
   };
 }

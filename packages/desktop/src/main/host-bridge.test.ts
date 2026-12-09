@@ -284,6 +284,44 @@ describe("HostBridge render_ui and omp-ui://openui/spec (issue #1584)", () => {
       error: "the omp-ui:// scheme is read-only",
     });
   });
+
+  it("serves omp-ui://artifacts/spec as read-only text/markdown even without artifacts dep, and keeps reference URIs routed to artifacts", async () => {
+    const f = fixture();
+    f.bridge.route("t1", uriRequestFrame("aspec-r", "omp-ui://artifacts/spec", "read"), f.send);
+    f.bridge.route("t1", uriRequestFrame("aspec-w", "omp-ui://artifacts/spec", "write"), f.send);
+    f.bridge.route("t1", uriRequestFrame("aref-none", "omp-ui://artifacts/reference/00000000-0000-4000-8000-000000000001/manifest", "read"), f.send);
+    await settled();
+    expect(f.sent).toHaveLength(3);
+    expect(f.sent[0]).toMatchObject({
+      type: "host_uri_result",
+      id: "aspec-r",
+      contentType: "text/markdown",
+    });
+    expect(f.sent[0]).not.toHaveProperty("isError");
+    expect(String((f.sent[0] as Record<string, unknown>).content)).toContain("window.ompArtifact.load()");
+    expect(f.sent[1]).toMatchObject({
+      type: "host_uri_result",
+      id: "aspec-w",
+      isError: true,
+      error: "the omp-ui:// scheme is read-only",
+    });
+    expect(f.sent[2]).toMatchObject({
+      type: "host_uri_result",
+      id: "aref-none",
+      isError: true,
+      error: "Artifact library is unavailable",
+    });
+
+    const af = artifactFixture();
+    af.bridge.route("t1", uriRequestFrame("aspec-with-service", "omp-ui://artifacts/spec", "read"), af.send);
+    await settled();
+    expect(af.sent[0]).toMatchObject({
+      type: "host_uri_result",
+      id: "aspec-with-service",
+      contentType: "text/markdown",
+    });
+    expect(String((af.sent[0] as Record<string, unknown>).content)).toContain("valueFile");
+  });
 });
 
 const artifactCleanups: (() => void)[] = [];
@@ -936,7 +974,7 @@ describe("HostBridge omp-ui://plan", () => {
     f.bridge.route("t1", uriRequestFrame("u3", "omp-ui://plan", "write"), f.send);
     await settled();
     expect(f.sent[0]).toMatchObject({ isError: true, error: 'omp-ui registers no scheme "local://"' });
-    expect(f.sent[1]).toMatchObject({ isError: true, error: 'unknown omp-ui resource "settings"; available: plan, sessions, openui/spec' });
+    expect(f.sent[1]).toMatchObject({ isError: true, error: 'unknown omp-ui resource "settings"; available: plan, sessions, openui/spec, artifacts/spec' });
     expect(f.sent[2]).toMatchObject({ isError: true, error: "the omp-ui:// scheme is read-only" });
   });
 

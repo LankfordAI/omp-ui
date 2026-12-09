@@ -1369,7 +1369,7 @@ describe("NoticeLine toolCommandMount delta pill (issue #1315)", () => {
       {
         kind: "notice",
         id: "n0",
-        text: "Tool commands: added omp-ui_notify",
+        text: "Tool commands: added my_ext_tool",
         level: "info",
         source: "toolCommands",
       },
@@ -1400,7 +1400,7 @@ describe("NoticeLine toolCommandMount delta pill (issue #1315)", () => {
       { kind: "marker", id: "mk1", label: "agent started" },
     ]);
     expect(wrappers(el)).toEqual(["n0", "d1", "mk1"]);
-    expect(el.textContent).toContain("Tool commands: added omp-ui_notify");
+    expect(el.textContent).toContain("Tool commands: added my_ext_tool");
     expect(el.textContent).toContain("201 MCP tools added to the agent's tools");
     expect(el.querySelectorAll("button").length).toBe(1);
     expect(el.querySelector("button")!.textContent).toBe("See which");

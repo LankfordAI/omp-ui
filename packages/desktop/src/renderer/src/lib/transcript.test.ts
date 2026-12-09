@@ -1836,13 +1836,30 @@ describe("reduceEvent markers, notice, irc, unknowns", () => {
     expect(items[0]).toMatchObject({ text: "", toolCommandMount: { added: 0, removed: 1 } });
   });
 
-  it("keeps a tool-commands notice without mcp__ names verbatim", () => {
+  it("suppresses pure omp-ui_* tool-commands mount notices", () => {
+    expect(
+      reduceEvent([], {
+        type: "notice",
+        source: "toolCommands",
+        message: "Tool commands: added omp-ui_notify",
+      }),
+    ).toEqual([]);
+    expect(
+      reduceEvent([], {
+        type: "notice",
+        source: "toolCommands",
+        message: "Tool commands: added omp-ui_routines_create, omp-ui_fleet_machines; removed omp-ui_theme_list",
+      }),
+    ).toEqual([]);
+  });
+
+  it("keeps a tool-commands notice with unknown non-host, non-mcp names verbatim", () => {
     const items = reduceEvent([], {
       type: "notice",
       source: "toolCommands",
-      message: "Tool commands: added omp-ui_notify",
+      message: "Tool commands: added my_ext_tool",
     });
-    expect(items[0]).toMatchObject({ text: "Tool commands: added omp-ui_notify" });
+    expect(items[0]).toMatchObject({ text: "Tool commands: added my_ext_tool" });
     expect(items[0]).not.toHaveProperty("toolCommandMount");
   });
 

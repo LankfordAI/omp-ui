@@ -20,7 +20,7 @@ import {
   hostUriSchemeDefinition,
   type RpcHostToolDefinition,
 } from "./host-bridge";
-import { HTML_ARTIFACT_TOOL_NAME } from "./html-artifact";
+import { ARTIFACTS_SPEC_URI, HTML_ARTIFACT_TOOL_NAME } from "./html-artifact";
 import { OPENUI_SPEC_URI, OPENUI_TITLE_MAX, OPENUI_TOOL_NAME } from "./openui-contract";
 import { ISSUE_DRAFT_TOOL_NAME, ISSUE_FILE_TOOL_NAME } from "./issue-tool";
 import { FLEET_REQUIRES_MAX } from "./fleet";
@@ -37,6 +37,7 @@ describe("host registration definitions", () => {
     expect(definition.description).toContain("omp-ui://plan");
     expect(definition.description).toContain("omp-ui://sessions");
     expect(definition.description).toContain(OPENUI_SPEC_URI);
+    expect(definition.description).toContain(ARTIFACTS_SPEC_URI);
   });
 
   it("registers notify, render_html, and render_ui as namespaced tools with object parameter schemas", () => {
@@ -82,7 +83,7 @@ describe("host registration definitions", () => {
   });
 
   it("publishes object-root host tools without provider-rejected root combinators", () => {
-    const tools = hostToolsDefinition({ vault: true, fleet: true, device: true, theme: false, issues: false, artifacts: true, routines: false });
+    const tools = hostToolsDefinition({ vault: true, fleet: true, device: true, theme: false, issues: false, artifacts: true, artifactCapture: true, routines: false });
     expect(tools.find(tool => tool.name === "omp-ui_artifact_capture")).toBeDefined();
     for (const tool of tools) {
       expect(tool.parameters.type, tool.name).toBe("object");
@@ -92,13 +93,20 @@ describe("host registration definitions", () => {
     }
   });
 
-  it("keeps legacy HTML schema unchanged off and exposes only staging authoring tools on", () => {
+  it("keeps legacy HTML schema unchanged off, omits artifact_capture until active, and gates capture on both artifacts and artifactCapture", () => {
     const off = hostToolsDefinition();
     const on = hostToolsDefinition({ vault: false, fleet: false, device: false, theme: false, issues: false, artifacts: true, routines: false });
+    const onCapture = hostToolsDefinition({ vault: false, fleet: false, device: false, theme: false, issues: false, artifacts: true, artifactCapture: true, routines: false });
+    const offCapture = hostToolsDefinition({ vault: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, artifactCapture: true, routines: false });
     expect((off.find(tool => tool.name === "omp-ui_render_html")!.parameters.properties as Record<string, unknown>).artifact).toBeUndefined();
     expect((on.find(tool => tool.name === "omp-ui_render_html")!.parameters.properties as Record<string, unknown>).artifact).toBeDefined();
-    const capture = on.find(tool => tool.name === "omp-ui_artifact_capture");
+    expect(on.find(tool => tool.name === "omp-ui_render_html")!.description).toContain(ARTIFACTS_SPEC_URI);
+    expect(on.find(tool => tool.name === "omp-ui_render_ui")!.description).toContain(ARTIFACTS_SPEC_URI);
+    expect(on.find(tool => tool.name === "omp-ui_artifact_capture")).toBeUndefined();
+    expect(offCapture.find(tool => tool.name === "omp-ui_artifact_capture")).toBeUndefined();
+    const capture = onCapture.find(tool => tool.name === "omp-ui_artifact_capture");
     expect(capture).toMatchObject({loadMode: "essential", parameters: {additionalProperties: false, required: ["refreshRequestId", "status"], properties: {status: {enum: ["captured", "failed"]}}}});
+    expect(capture!.description).toContain(ARTIFACTS_SPEC_URI);
   });
 
   it("allows exactly one inline value or file reference for render datasets", () => {
@@ -118,7 +126,7 @@ describe("host registration definitions", () => {
   });
 
   it("requires inline values and rejects file references for capture datasets", () => {
-    const tools = hostToolsDefinition({ vault: false, fleet: false, device: false, theme: false, issues: false, artifacts: true, routines: false });
+    const tools = hostToolsDefinition({ vault: false, fleet: false, device: false, theme: false, issues: false, artifacts: true, artifactCapture: true, routines: false });
     const capture = tools.find(tool => tool.name === "omp-ui_artifact_capture")!;
     const properties = capture.parameters.properties as Record<string, Record<string, unknown>>;
     const dataset = properties.datasets.items as Record<string, unknown>;
@@ -293,8 +301,8 @@ describe("host registration definitions", () => {
     expect(hostToolsDefinition({ vault: true, fleet: true, device: false, theme: false, issues: false, artifacts: false, routines: false }).map((t) => t.name)).not.toContain("omp-ui_device");
   });
 
-  it("registers the three theme tools after the device tool and before artifact capture when theme is on", () => {
-    const names = hostToolsDefinition({ vault: false, fleet: false, device: true, theme: true, issues: false, artifacts: true, routines: false }).map((t) => t.name);
+  it("registers the three discoverable theme tools after the device tool and before artifact capture when theme is on", () => {
+    const names = hostToolsDefinition({ vault: false, fleet: false, device: true, theme: true, issues: false, artifacts: true, artifactCapture: true, routines: false }).map((t) => t.name);
     expect(names).toEqual([
       "omp-ui_notify",
       "omp-ui_render_html",
@@ -307,7 +315,7 @@ describe("host registration definitions", () => {
     ]);
     const theme = hostToolsDefinition({ vault: false, fleet: false, device: false, theme: true, issues: false, artifacts: false, routines: false });
     for (const tool of theme.slice(3)) {
-      expect(tool.loadMode).toBe("essential");
+      expect(tool.loadMode).toBe("discoverable");
       expect(tool.parameters.type).toBe("object");
       for (const key of ["oneOf", "anyOf", "allOf"]) expect(tool.parameters, key).not.toHaveProperty(key);
     }
@@ -316,8 +324,8 @@ describe("host registration definitions", () => {
     expect(hostToolsDefinition().map((t) => t.name)).not.toContain(THEME_LIST_TOOL_NAME);
   });
 
-  it("registers the two issue tools after the theme tools and before artifact capture when issues is on, off by default", () => {
-    const names = hostToolsDefinition({ vault: false, fleet: false, device: false, theme: true, issues: true, artifacts: true, routines: false }).map((t) => t.name);
+  it("registers the two discoverable issue tools after the theme tools and before artifact capture when issues is on, off by default", () => {
+    const names = hostToolsDefinition({ vault: false, fleet: false, device: false, theme: true, issues: true, artifacts: true, artifactCapture: true, routines: false }).map((t) => t.name);
     expect(names).toEqual([
       "omp-ui_notify",
       "omp-ui_render_html",
@@ -330,7 +338,7 @@ describe("host registration definitions", () => {
       "omp-ui_artifact_capture",
     ]);
     for (const tool of hostToolsDefinition({ vault: false, fleet: false, device: false, theme: false, issues: true, artifacts: false, routines: false }).slice(3)) {
-      expect(tool.loadMode).toBe("essential");
+      expect(tool.loadMode).toBe("discoverable");
       expect(tool.parameters.type).toBe("object");
       expect(tool.parameters.additionalProperties).toBe(false);
       for (const key of ["oneOf", "anyOf", "allOf"]) expect(tool.parameters, key).not.toHaveProperty(key);
@@ -339,10 +347,14 @@ describe("host registration definitions", () => {
     expect(hostToolsDefinition().map((t) => t.name)).not.toContain(ISSUE_FILE_TOOL_NAME);
   });
 
-  it("advertises the session, project, and fleet tools as essential strict object schemas", () => {
+  it("advertises session_dispatch and project_list as essential and follow-up session, project_add, and fleet tools as discoverable strict object schemas", () => {
     const sessionAndProject = hostToolsDefinition({ vault: false, sessions: true, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false }).slice(3);
     for (const tool of sessionAndProject) {
-      expect(tool.loadMode).toBe("essential");
+      const expectedMode =
+        tool.name === "omp-ui_session_dispatch" || tool.name === "omp-ui_project_list"
+          ? "essential"
+          : "discoverable";
+      expect(tool.loadMode, tool.name).toBe(expectedMode);
       expect(tool.parameters.type).toBe("object");
       expect(tool.parameters.additionalProperties).toBe(false);
     }
@@ -369,7 +381,7 @@ describe("host registration definitions", () => {
 
     const fleet = hostToolsDefinition({ vault: false, sessions: false, fleet: true, device: false, theme: false, issues: false, artifacts: false, routines: false }).slice(3);
     for (const tool of fleet) {
-      expect(tool.loadMode).toBe("essential");
+      expect(tool.loadMode, tool.name).toBe("discoverable");
       expect(tool.parameters.type).toBe("object");
       expect(tool.parameters.additionalProperties).toBe(false);
     }
@@ -542,6 +554,80 @@ describe("host registration definitions", () => {
         expect(Object.hasOwn(tool.parameters, keyword), `${tool.name}.${keyword}`).toBe(false);
       }
     }
+  });
+
+  it("partitions the exact 26 discoverable tools with concise first sentences and keeps essential schema payload under 25K chars (#1654)", () => {
+    const all = hostToolsDefinition({
+      vault: true,
+      sessions: true,
+      fleet: true,
+      device: true,
+      theme: true,
+      issues: true,
+      artifacts: true,
+      artifactCapture: false,
+      routines: true,
+      swarmRole: "none",
+      secrets: true,
+    });
+    const expectedDiscoverable = [
+      "omp-ui_session_status",
+      "omp-ui_session_send",
+      "omp-ui_session_stop",
+      "omp-ui_session_finish",
+      "omp-ui_session_settle",
+      "omp-ui_session_pull",
+      "omp-ui_project_add",
+      "omp-ui_fleet_machines",
+      "omp-ui_fleet_exec",
+      "omp-ui_fleet_exec_poll",
+      "omp-ui_fleet_project",
+      "omp-ui_fleet_update",
+      "omp-ui_fleet_grant_raise",
+      THEME_TOOL_NAME,
+      THEME_SET_TOOL_NAME,
+      THEME_LIST_TOOL_NAME,
+      ISSUE_DRAFT_TOOL_NAME,
+      ISSUE_FILE_TOOL_NAME,
+      "omp-ui_routines_create",
+      "omp-ui_routines_update",
+      "omp-ui_routines_list",
+      "omp-ui_routines_remove",
+      "omp-ui_routines_run_now",
+      "omp-ui_routines_dry_run",
+      "omp-ui_routines_tool_catalog",
+      "omp-ui_routines_test_script",
+    ];
+    const discoverable = all.filter((t) => t.loadMode === "discoverable");
+    expect(discoverable.map((t) => t.name)).toEqual(expectedDiscoverable);
+    expect(discoverable).toHaveLength(26);
+    for (const tool of discoverable) {
+      const firstSentence = tool.description.split(/\.\s+/)[0] ?? "";
+      expect(firstSentence.length, `${tool.name} first sentence`).toBeGreaterThan(10);
+      expect(firstSentence.length, `${tool.name} first sentence`).toBeLessThanOrEqual(160);
+    }
+
+    const essential = all.filter((t) => t.loadMode === "essential");
+    expect(essential.map((t) => t.name)).toEqual([
+      HTML_ARTIFACT_TOOL_NAME,
+      OPENUI_TOOL_NAME,
+      "omp-ui_vault_search",
+      "omp-ui_vault_read",
+      "omp-ui_vault_list",
+      "omp-ui_vault_create",
+      "omp-ui_vault_append",
+      "omp-ui_vault_edit",
+      "omp-ui_vault_link",
+      "omp-ui_vault_rename",
+      "omp-ui_vault_delete",
+      "omp-ui_vault_refactor",
+      "omp-ui_session_dispatch",
+      "omp-ui_project_list",
+      "omp-ui_device",
+      "omp-ui_secret_exec",
+      "omp-ui_secret_http",
+    ]);
+    expect(JSON.stringify(essential).length).toBeLessThan(25_000);
   });
 });
 

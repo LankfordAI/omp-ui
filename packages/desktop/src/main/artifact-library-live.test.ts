@@ -9,8 +9,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   ArtifactError,
   ARTIFACT_CAPTURE_TOOL_NAME,
+  ARTIFACTS_SPEC_URI,
   HTML_ARTIFACT_TOOL_NAME,
   isObject,
+  OPENUI_TOOL_NAME,
   resolveOmpBinary,
   RpcClient,
   setHostUriSchemesCommand,
@@ -215,7 +217,7 @@ async function spawnScope(deferred = false): Promise<Scope> {
   const rail = (): object[] => {
     factoryCalls++;
     if (gate.reject) throw new ArtifactError("disabled", "Artifact admission changed before the ready rail");
-    return [setHostUriSchemesCommand(), controller.initial(entry, { vault: false, sessions: false, fleet: false, device: false, theme: false, issues: false, artifacts: gate.enabled, routines: false })];
+    return [setHostUriSchemesCommand(), controller.initial(entry, { vault: false, sessions: true, fleet: true, device: false, theme: true, issues: true, artifacts: gate.enabled, routines: true })];
   };
   const sinks: RpcSinks = {
     onInputFrame: (frame) => {
@@ -288,7 +290,7 @@ async function request(scope: Scope, command: RpcFrame): Promise<RpcFrame> {
   return response;
 }
 
-async function registration(scope: Scope, index: number, enabled: boolean): Promise<void> {
+async function registration(scope: Scope, index: number, enabled: boolean, capture = false): Promise<void> {
   const command = await waitFor(() => scope.wire.filter((frame) => frame.type === "set_host_tools")[index], "host-tools wire command");
   expect(Array.isArray(command.tools)).toBe(true);
   const tools = command.tools as Array<{ name: string; parameters: { properties: Record<string, unknown> } }>;
@@ -296,7 +298,7 @@ async function registration(scope: Scope, index: number, enabled: boolean): Prom
   expect(render).toBeDefined();
   expect(Object.hasOwn(render.parameters.properties, "artifact")).toBe(enabled);
   expect(Object.hasOwn(render.parameters.properties, "managed")).toBe(false);
-  expect(tools.some((tool) => tool.name === ARTIFACT_CAPTURE_TOOL_NAME)).toBe(enabled);
+  expect(tools.some((tool) => tool.name === ARTIFACT_CAPTURE_TOOL_NAME)).toBe(enabled && capture);
   const response = await waitFor(() => scope.frames.find((frame) => frame.type === "response" && frame.id === command.id), "correlated host-tools acknowledgement");
   expect(response).toMatchObject({ success: true, data: { toolNames: tools.map((tool) => tool.name) } });
   expect(scope.entry.artifactAuthoringError).toBeNull();
@@ -432,7 +434,9 @@ describe.skipIf(ompPath === null)("artifact library rails on the real runtime", 
 
   it("replaces managed render schema and capture membership through coalesced hot flips without a model", async () => {
     const scope = await spawnScope();
-    await registration(scope, 0, true);
+    await registration(scope, 0, true, false);
+    expect(await scope.controller.setArtifactCapture(scope.entry, true)).toBe(true);
+    await registration(scope, 1, true, true);
     scope.gate.enabled = false;
     const off = scope.controller.sync(false);
     scope.gate.enabled = true;
@@ -440,11 +444,11 @@ describe.skipIf(ompPath === null)("artifact library rails on the real runtime", 
     scope.gate.enabled = false;
     const final = scope.controller.sync(false);
     await Promise.all([off, on, final]);
-    await registration(scope, 1, false);
-    expect(scope.wire.filter((frame) => frame.type === "set_host_tools")).toHaveLength(2);
+    await registration(scope, 2, false, false);
+    expect(scope.wire.filter((frame) => frame.type === "set_host_tools")).toHaveLength(3);
     scope.gate.enabled = true;
     await scope.controller.sync(true);
-    await registration(scope, 2, true);
+    await registration(scope, 3, true, true);
     expect(scope.entry.artifactHostToolsEpoch).toBe(scope.controller.currentEpoch);
     expect(scope.errors).toEqual([]);
     expectNoModelTurn(scope);
@@ -465,14 +469,35 @@ describe.skipIf(ompPath === null)("artifact library rails on the real runtime", 
     expectNoModelTurn(scope);
   });
 
-  it("completes a greeting with artifact tools against a root-schema-rejecting provider", async () => {
+  it("completes a greeting with slimmed essential tools (omitting capture & discoverable tools) and serves omp-ui://artifacts/spec (#1654)", async () => {
     const scope = await spawnScope();
-    await registration(scope, 0, true);
+    await registration(scope, 0, true, false);
+    const specCalls: PlannedCall[] = [{ id: "read-artifacts-spec", name: "read", args: { path: ARTIFACTS_SPEC_URI } }];
+    scope.provider.respond = () => specCalls.shift() ?? null;
     await prompt(scope, "hi");
-    expect(scope.provider.requests.some((body) => Array.isArray(body.tools) && body.tools.some((tool: unknown) =>
-      isObject(tool) && isObject(tool.function) && tool.function.name === ARTIFACT_CAPTURE_TOOL_NAME,
-    ))).toBe(true);
-    const assistantEnd = scope.frames.find((frame) =>
+    const toolRequest = scope.provider.requests.find((body) => Array.isArray(body.tools) && body.tools.length > 0);
+    expect(toolRequest).toBeDefined();
+    const toolNames = ((toolRequest?.tools as Array<{ function?: { name?: string } }>) ?? [])
+      .map((tool) => tool.function?.name)
+      .filter((name): name is string => typeof name === "string");
+    expect(toolNames).toContain(HTML_ARTIFACT_TOOL_NAME);
+    expect(toolNames).toContain(OPENUI_TOOL_NAME);
+    expect(toolNames).not.toContain(ARTIFACT_CAPTURE_TOOL_NAME);
+    for (const discoverableName of [
+      "omp-ui_routines_create",
+      "omp-ui_fleet_machines",
+      "omp-ui_theme_list",
+      "omp-ui_issue_draft",
+      "omp-ui_session_status",
+      "omp-ui_project_add",
+    ]) {
+      expect(toolNames).not.toContain(discoverableName);
+    }
+    const specResult = scope.sent.find((frame) => frame.type === "host_uri_result");
+    expect(specResult).toMatchObject({ type: "host_uri_result", contentType: "text/markdown" });
+    expect(specResult).not.toHaveProperty("isError");
+    expect(String(specResult?.content)).toContain("window.ompArtifact.load()");
+    const assistantEnd = [...scope.frames].reverse().find((frame) =>
       frame.type === "message_end" && isObject(frame.message) && frame.message.role === "assistant",
     );
     expect(assistantEnd).toBeDefined();
@@ -581,16 +606,21 @@ describe.skipIf(ompPath === null)("artifact library rails on the real runtime", 
     }
     expect(JSON.parse(pages.map((page) => page.text).join(""))).toBe(value);
     const refresh = scope.artifacts.prepareRefresh({ ...selector, datasetIds: ["rows"] });
+    expect(await scope.controller.setArtifactCapture(scope.entry, true)).toBe(true);
     const refreshWire = withArtifactRefreshContext(withArtifactReferenceContext("Refresh the accepted rows.", [refresh.reference]), [{ version: 1 as const, refreshRequestId: refresh.request.refreshRequestId, artifactId: refresh.request.artifactId, title: "T", datasetIds: ["rows"] }]);
     scope.artifacts.admitPrompt({ tabId: TAB, text: refreshWire });
     await nestedRefusal(scope, ARTIFACT_CAPTURE_TOOL_NAME, {
       status: "captured", refreshRequestId: refresh.request.refreshRequestId, datasets: [{ ...dataset, value: "nested must not stage" }],
     }, "nested-capture-eval");
+    const reqBefore = scope.provider.requests.length;
     const captures: PlannedCall[] = [{ id: "native-capture-call", name: ARTIFACT_CAPTURE_TOOL_NAME, args: {
       status: "captured", refreshRequestId: refresh.request.refreshRequestId, datasets: [{ ...dataset, value: "fresh fixture data" }],
     } }];
     scope.provider.respond = () => captures.shift() ?? null;
     await prompt(scope, refreshWire);
+    expect(scope.provider.requests.slice(reqBefore).some((body) => Array.isArray(body.tools) && body.tools.some((tool: unknown) =>
+      isObject(tool) && isObject(tool.function) && tool.function.name === ARTIFACT_CAPTURE_TOOL_NAME,
+    ))).toBe(true);
     expectAssistantBeforeHost(scope, "native-capture-call", ARTIFACT_CAPTURE_TOOL_NAME);
     const captureDetails = toolDetails(scope, "native-capture-call");
     expect(captureDetails).toMatchObject({ artifactCapture: { version: 1, captureId: expect.any(String), refreshRequestId: refresh.request.refreshRequestId } });
@@ -639,6 +669,7 @@ describe.skipIf(ompPath === null)("artifact library rails on the real runtime", 
     expect(pending).toMatchObject({ autoApply: true, scheduledBy: "Scheduled fixture", bound: false });
     // Admission on the real runtime binds like a renderer-sent Refresh now.
     scope.artifacts.admitPrompt({ tabId: TAB, text: wirePrompt });
+    expect(await scope.controller.setArtifactCapture(scope.entry, true)).toBe(true);
     expect(scope.artifacts.describe({ artifactId: kept.artifactId }).refreshRequests[0]).toMatchObject({ bound: true });
 
     const captures: PlannedCall[] = [{ id: "native-scheduled-capture", name: ARTIFACT_CAPTURE_TOOL_NAME, args: {
