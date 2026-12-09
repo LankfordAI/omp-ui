@@ -73,8 +73,11 @@ describe("parseThemeSetArgs (issue #1175)", () => {
     expect(tool.parameters.additionalProperties).toBe(false);
   });
 
-  it("theme_list takes no parameters at all", () => {
+  it("theme_list takes no parameters at all and all three theme tools are discoverable", () => {
     const tool = themeListTool();
     expect(tool.parameters).toEqual({ type: "object", additionalProperties: false, properties: {} });
+    for (const t of [themeTool(), themeSetTool(), themeListTool()]) {
+      expect(t.loadMode).toBe("discoverable");
+    }
   });
 });

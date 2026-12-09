@@ -55,9 +55,8 @@ function parsedArgs(raw: Record<string, unknown>): IssueToolArgs {
 
 describe("issue tool schemas", () => {
   for (const tool of [issueDraftTool(), issueFileTool()]) {
-    it(`${tool.name} is an essential strict object schema without root combinators`, () => {
-      expect(tool.loadMode).toBe("essential");
-      expect(tool.parameters.type).toBe("object");
+    it(`${tool.name} is a discoverable strict object schema without root combinators`, () => {
+      expect(tool.loadMode).toBe("discoverable");
       expect(tool.parameters.additionalProperties).toBe(false);
       for (const key of ["oneOf", "anyOf", "allOf"]) expect(tool.parameters, key).not.toHaveProperty(key);
       expect(tool.parameters.required).toEqual(["kind", "title", "description"]);

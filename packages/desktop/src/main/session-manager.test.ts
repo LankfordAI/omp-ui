@@ -10667,6 +10667,84 @@ describe("fleet dispatch on the owning side (issue #899, ADR-0061)", () => {
       expect(hasPreparedRefreshFor).not.toHaveBeenCalled();
       expect(promptsFor(commandsOf())).toEqual([{ type: "prompt", id: Core.fleetPromptCommandId(DISPATCH), message: PROMPT }]);
     });
+
+    it("omits omp-ui_artifact_capture on ordinary sessions, enables it on bound routines/prepared refreshes/enableArtifactCaptureHostTool/rpcSend fallback (#1654)", async () => {
+      const preparedTabs = new Set<string>();
+      const artifacts = {
+        admitPrompt: vi.fn(),
+        hasPreparedRefreshFor: (tabId: string) => preparedTabs.has(tabId),
+        prepareRoutineRefresh: vi.fn((request: { tabId: string; promptText: string }) => {
+          preparedTabs.add(request.tabId);
+          return { wirePrompt: `<artifact refresh>\nscheduled for ${request.tabId}\n</artifact refresh>\n\n${request.promptText}` };
+        }),
+      } as unknown as NonNullable<Parameters<typeof setup>[0]>["artifacts"];
+      const { manager, registry, sessionsRoot } = setup({ mode: "rpc-ui", artifacts });
+      const toolNamesOf = (cmds: Cmd[]): string[] => {
+        const reg = cmds.find((c) => c.type === "set_host_tools");
+        return Array.isArray(reg?.tools) ? (reg.tools as Array<{ name: string }>).map((t) => t.name) : [];
+      };
+
+      // 1. Ordinary fresh session omits omp-ui_artifact_capture.
+      const { tabId: plainTab } = await manager.spawn({
+        origin: "new", worktree: null, projectCwd: PROJECT, mode: "rpc-ui", advisor: false, cols: 80, rows: 24,
+      });
+      expect(toolNamesOf(commandsOf())).not.toContain(Core.ARTIFACT_CAPTURE_TOOL_NAME);
+
+      // 2. Interactive enableArtifactCaptureHostTool registers omp-ui_artifact_capture on the live session.
+      const plainRpc = rpcInstances.at(-1)!;
+      const initialReg = commandsOf().find((c) => c.type === "set_host_tools")!;
+      plainRpc.frame({ type: "ready" });
+      plainRpc.frame({ type: "response", id: initialReg.id, command: "set_host_tools", success: true });
+      const enablePromise = manager.enableArtifactCaptureHostTool(plainTab);
+      await settle();
+      const sentEnable = plainRpc.send.mock.calls.map((c) => c[0] as Cmd).find((c) => c.type === "set_host_tools")!;
+      expect(toolNamesOf([sentEnable])).toContain(Core.ARTIFACT_CAPTURE_TOOL_NAME);
+      plainRpc.frame({ type: "response", id: sentEnable.id, command: "set_host_tools", success: true });
+      expect(await enablePromise).toBe(true);
+
+      // 3. Defense-in-depth: rpcSend carrying <artifact refresh> on a session without artifactCapture upgrades before forwarding.
+      const { tabId: fallbackTab } = await manager.spawn({
+        origin: "new", worktree: null, projectCwd: PROJECT, mode: "rpc-ui", advisor: false, cols: 80, rows: 24,
+      });
+      expect(toolNamesOf(commandsOf())).not.toContain(Core.ARTIFACT_CAPTURE_TOOL_NAME);
+      const fallbackRpc = rpcInstances.at(-1)!;
+      const fallbackReg = commandsOf().find((c) => c.type === "set_host_tools")!;
+      fallbackRpc.frame({ type: "ready" });
+      fallbackRpc.frame({ type: "response", id: fallbackReg.id, command: "set_host_tools", success: true });
+      const refreshMsg = Core.withArtifactRefreshContext("Refresh now", [{
+        version: 1,
+        refreshRequestId: "11111111-1111-4111-8111-111111111111",
+        artifactId: "22222222-2222-4222-8222-222222222222",
+        title: "Chart",
+        datasetIds: ["rows"],
+      }]);
+      manager.rpcSend(fallbackTab, { type: "prompt", id: "p-ref", message: refreshMsg });
+      await settle();
+      const sentCalls = fallbackRpc.send.mock.calls.map((c) => c[0] as Cmd);
+      expect(sentCalls.some((c) => c.type === "prompt" && c.id === "p-ref")).toBe(false);
+      const upgradeCmd = sentCalls.find((c) => c.type === "set_host_tools")!;
+      expect(toolNamesOf([upgradeCmd])).toContain(Core.ARTIFACT_CAPTURE_TOOL_NAME);
+      fallbackRpc.frame({ type: "response", id: upgradeCmd.id, command: "set_host_tools", success: true });
+      await settle();
+      expect(fallbackRpc.send.mock.calls.map((c) => c[0] as Cmd).some((c) => c.type === "prompt" && c.id === "p-ref")).toBe(true);
+
+      // 4. Resuming a tab with hasPreparedRefreshFor(tabId) === true boots with omp-ui_artifact_capture.
+      const plainRecord = recordOf(registry, plainTab);
+      preparedTabs.add(plainTab);
+      plainRpc.exit(0);
+      await settle();
+      fs.writeFileSync(
+        path.join(path.join(sessionsRoot, plainRecord.lineageDir), "2026-10-20T00-00-00-000Z_plain-sid.jsonl"),
+        `${JSON.stringify({ type: "session", id: "plain-sid", cwd: plainRecord.projectCwd })}\n`,
+      );
+      registry.updateSession(plainTab, { sessionId: "plain-sid" });
+      await manager.spawn({ origin: "resume", resumeTabId: plainTab, cols: 80, rows: 24 });
+      expect(toolNamesOf(commandsOf())).toContain(Core.ARTIFACT_CAPTURE_TOOL_NAME);
+
+      // 5. Artifact-bound routine boots with omp-ui_artifact_capture.
+      await fleetSpawn(manager, { kind: "routine", routine: ROUTINE });
+      expect(toolNamesOf(commandsOf())).toContain(Core.ARTIFACT_CAPTURE_TOOL_NAME);
+    });
   });
 });
 

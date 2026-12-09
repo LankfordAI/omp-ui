@@ -93,6 +93,7 @@ describe("HostToolController", () => {
       theme: false,
       issues: false,
       artifacts: false,
+      artifactCapture: false,
       routines: false,
       swarmRole: "none",
     });
@@ -118,42 +119,56 @@ describe("HostToolController", () => {
     expect(f.entry.artifactAuthoringError).toBeNull();
   });
 
-  it("serializes concurrent artifact toggle and coordinator role upgrade without clobbering either option", async () => {
+  it("serializes concurrent artifact toggle, artifactCapture, and coordinator role upgrade without clobbering any option", async () => {
     const f = fixture();
     f.controller.ready(f.entry);
     f.ack(f.initial);
+    expect((f.initial.tools as Array<{ name: string }>).map((t) => t.name)).not.toContain("omp-ui_artifact_capture");
 
-    // Concurrent artifact flip + swarmRole upgrade in the same turn
+    // Enable artifactCapture mid-session while artifacts are on.
+    const captureOn = f.controller.setArtifactCapture(f.entry, true);
+    await Promise.resolve();
+    expect(f.sent).toHaveLength(1);
+    expect((f.sent[0]!.tools as Array<{ name: string }>).map((t) => t.name)).toContain("omp-ui_artifact_capture");
+    f.ack(f.sent[0]!);
+    expect(await captureOn).toBe(true);
+    // Idempotent when already acknowledged.
+    expect(await f.controller.setArtifactCapture(f.entry, true)).toBe(true);
+    expect(f.sent).toHaveLength(1);
+
+    // Concurrent artifact flip off + swarmRole upgrade in the same turn strips capture while keeping desiredArtifactCapture.
     const artifactDone = f.enable(false);
     const swarmDone = f.controller.setSwarmRole(f.entry, "coordinator");
     await Promise.resolve();
 
-    expect(f.sent).toHaveLength(1);
-    const tools = (f.sent[0]!.tools as Array<{ name: string }>).map((t) => t.name);
+    expect(f.sent).toHaveLength(2);
+    const tools = (f.sent[1]!.tools as Array<{ name: string }>).map((t) => t.name);
     expect(tools).toContain("omp-ui_swarm");
     expect(tools).toContain("omp-ui_swarm_post");
     expect(tools).toContain("omp-ui_swarm_read");
     expect(tools).not.toContain("omp-ui_artifact_capture");
 
-    f.ack(f.sent[0]!);
+    f.ack(f.sent[1]!);
     expect(await swarmDone).toBe(true);
     await artifactDone;
     expect(f.entry.hostToolOptions).toMatchObject({
       artifacts: false,
+      artifactCapture: true,
       swarmRole: "coordinator",
     });
 
-    // Subsequent artifact toggle preserves swarmRole === "coordinator"
+    // Subsequent artifact toggle preserves swarmRole === "coordinator" and restores omp-ui_artifact_capture.
     const reEnable = f.enable(true);
     await Promise.resolve();
-    expect(f.sent).toHaveLength(2);
-    const tools2 = (f.sent[1]!.tools as Array<{ name: string }>).map((t) => t.name);
+    expect(f.sent).toHaveLength(3);
+    const tools2 = (f.sent[2]!.tools as Array<{ name: string }>).map((t) => t.name);
     expect(tools2).toContain("omp-ui_swarm");
     expect(tools2).toContain("omp-ui_artifact_capture");
-    f.ack(f.sent[1]!);
+    f.ack(f.sent[2]!);
     await reEnable;
     expect(f.entry.hostToolOptions).toMatchObject({
       artifacts: true,
+      artifactCapture: true,
       swarmRole: "coordinator",
     });
   });
@@ -275,5 +290,69 @@ describe("HostToolController", () => {
       success: true,
     });
     expect(await swarmDone).toBe(true);
+  });
+
+  it("queues setArtifactCapture called before initial() and settles cleanly on ack, rejection, timeout, and forget", async () => {
+    vi.useFakeTimers();
+    const sent: Array<Record<string, unknown>> = [];
+    const entry = {
+      kind: "rpc-ui",
+      record: { tabId: "tab-cap" },
+      rpc: { send: (cmd: object) => sent.push(cmd as Record<string, unknown>) },
+      hostToolsReady: false,
+      hostToolOptions: null,
+      artifactHostToolsEpoch: -1,
+      artifactAuthoringError: null,
+    } as unknown as RpcLiveEntry;
+    let current: RpcLiveEntry | null = entry;
+    const controller = new HostToolController({
+      enabled: () => true,
+      current: (id) => (id === "tab-cap" ? current : null),
+      error: () => {},
+    });
+    controllers.push(controller);
+
+    const preCapture = controller.setArtifactCapture(entry, true);
+    const initialCmd = controller.initial(entry, {
+      vault: false,
+      fleet: false,
+      device: false,
+      theme: false,
+      issues: false,
+      artifacts: true,
+      artifactCapture: false,
+      routines: false,
+      swarmRole: "none",
+    }) as Record<string, unknown>;
+
+    expect((initialCmd.tools as Array<{ name: string }>).map((t) => t.name)).toContain("omp-ui_artifact_capture");
+    controller.ready(entry);
+    controller.observe(entry, {
+      type: "response",
+      id: initialCmd.id,
+      command: "set_host_tools",
+      success: true,
+    });
+    expect(await preCapture).toBe(true);
+
+    // Rejection -> false
+    const rejected = controller.setArtifactCapture(entry, false);
+    await Promise.resolve();
+    expect(sent).toHaveLength(1);
+    controller.observe(entry, { type: "response", id: sent[0]!.id, command: "set_host_tools", success: false, error: "no" });
+    expect(await rejected).toBe(false);
+
+    // Timeout -> false
+    const timedOut = controller.setArtifactCapture(entry, false);
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await timedOut).toBe(false);
+
+    // Forget -> false
+    const forgotten = controller.setArtifactCapture(entry, false);
+    await Promise.resolve();
+    current = null;
+    controller.forget(entry);
+    expect(await forgotten).toBe(false);
   });
 });

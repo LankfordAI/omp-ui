@@ -130,9 +130,10 @@ function issueToolParameters(): Record<string, unknown> {
 export function issueDraftTool(): RpcHostToolDefinition {
   return {
     name: ISSUE_DRAFT_TOOL_NAME,
-    loadMode: "essential",
+    loadMode: "discoverable",
     description:
-      "Recommend a GitHub issue for omp-ui without filing it: validates the fields against the repo's issue templates, refuses a title or body carrying secret shapes before anything is shown, renders the exact markdown body the web form would produce (with the host's own omp-ui / omp / OS facts for bugs), and searches existing issues for duplicates. Files nothing. " +
+      "Validate and preview a GitHub issue draft for omp-ui and check for duplicates without filing it. " +
+      "Validates the fields against the repo's issue templates, refuses a title or body carrying secret shapes before anything is shown, renders the exact markdown body the web form would produce (with the host's own omp-ui / omp / OS facts for bugs), and searches existing issues for duplicates. Files nothing. " +
       "A duplicate means report it and stop — commenting on an existing issue is the user's own path, not this tool's. Set the field values exactly as you would file them:" +
       DRAFT_CONSENT +
       "This tool exists only in native-transcript (rpc-ui) sessions; terminal tabs have no host tools.",
@@ -143,9 +144,10 @@ export function issueDraftTool(): RpcHostToolDefinition {
 export function issueFileTool(): RpcHostToolDefinition {
   return {
     name: ISSUE_FILE_TOOL_NAME,
-    loadMode: "essential",
+    loadMode: "discoverable",
     description:
-      "File a GitHub issue with the user's own gh CLI — the only write verb. Call it ONLY after the user explicitly asked for this filing in this session; never file on your own. Refused unless these arguments re-render byte-for-byte the body of the last omp-ui_issue_draft this session produced: change anything and you must draft again so what the user approved is exactly what gets filed. " +
+      "File the last omp-ui_issue_draft on GitHub via the user's gh CLI after the user's explicit request in this session. " +
+      "This is the only write verb — never file on your own. Refused unless these arguments re-render byte-for-byte the body of the last omp-ui_issue_draft this session produced: change anything and you must draft again so what the user approved is exactly what gets filed. " +
       "A duplicate found at file time is reported in the answer; filing proceeds only because the user asked. At most three filings per tab per app run. " +
       "A failed answer does not prove nothing was created: gh can finish after the host's answer window closed — check for the issue before ever retrying." +
       DRAFT_CONSENT.slice(1),

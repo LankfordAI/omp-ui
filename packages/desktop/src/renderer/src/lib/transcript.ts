@@ -545,9 +545,9 @@ export function mcpMountCount(text: string): { count: number } | null {
  * with zero `mcp__` names still permits a collapse when the other segment has
  * one, mirroring #848's rule that any ≥1 `mcp__` name collapses the whole list.
  */
-export function toolCommandMountCounts(
+function parseToolCommandMountLists(
   text: string,
-): { added: number; removed?: number } | null {
+): { segs: Array<"added" | "removed">; all: string[]; mcp: Record<"added" | "removed", string[]> } | null {
   const m = /^Tool commands: (added|removed) (.+?)(?:; (added|removed) (.+))?$/.exec(text);
   if (m === null) return null;
   // The emitter always words the segments "added …" first, then "removed …";
@@ -555,17 +555,38 @@ export function toolCommandMountCounts(
   const segs: Array<"added" | "removed"> = [m[1] as "added" | "removed"];
   if (m[3] !== undefined) segs.push(m[3] as "added" | "removed");
   if (new Set(segs).size !== segs.length) return null;
-  const lists: Record<"added" | "removed", string[]> = { added: [], removed: [] };
+  const all: string[] = [];
+  const mcp: Record<"added" | "removed", string[]> = { added: [], removed: [] };
   for (const [i, kind] of segs.entries()) {
     const body = (i === 0 ? m[2] : m[4])!;
     const names = body.split(", ").map((s) => s.trim());
     if (names.some((n) => n.length === 0)) return null;
-    lists[kind] = names.filter((n) => n.startsWith("mcp__"));
+    all.push(...names);
+    mcp[kind] = names.filter((n) => n.startsWith("mcp__"));
   }
-  const added = lists.added.length;
-  const removed = segs.includes("removed") ? lists.removed.length : undefined;
+  return { segs, all, mcp };
+}
+
+export function toolCommandMountCounts(
+  text: string,
+): { added: number; removed?: number } | null {
+  const parsed = parseToolCommandMountLists(text);
+  if (parsed === null) return null;
+  const added = parsed.mcp.added.length;
+  const removed = parsed.segs.includes("removed") ? parsed.mcp.removed.length : undefined;
   if (added === 0 && (removed ?? 0) === 0) return null;
   return removed === undefined || removed === 0 ? { added } : { added, removed };
+}
+
+/**
+ * True when a `toolCommands` mount notice lists exclusively app-owned `omp-ui_*`
+ * discoverable host tools (zero `mcp__` names and zero third-party tool names).
+ * Those are part of the session baseline and inspectable in Capabilities → Tools,
+ * so emitting an ambient notice wall on startup or `set_host_tools` updates is noise.
+ */
+export function isHostToolCommandMountOnly(text: string): boolean {
+  const parsed = parseToolCommandMountLists(text);
+  return parsed !== null && parsed.all.length > 0 && parsed.all.every((n) => n.startsWith("omp-ui_"));
 }
 
 export function markerItem(label: string, tone?: MarkerItem["tone"], timestamp = Date.now()): MarkerItem {
@@ -2242,11 +2263,12 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
       // cumulative `xd://: mounted …` collapses to a count pill (fold + hoist);
       // the ≥19.1 delta "Tool commands: added …; removed …" collapses to an
       // inline count pill. Text is empty by design on either hit.
+      const source = str(event.source);
+      if (source === "toolCommands" && isHostToolCommandMountOnly(text)) return items;
       const mcpMount = mcpMountCount(text);
       const toolCommandMount = mcpMount === null ? toolCommandMountCounts(text) : null;
       const collapsed = mcpMount !== null || toolCommandMount !== null;
       const level = NOTICE_LEVELS[str(event.level) ?? ""];
-      const source = str(event.source);
       return [
         ...items,
         {

@@ -250,7 +250,7 @@ import type { ArtifactService } from "./artifact-service";
 import { HostToolController } from "./host-tool-controller";
 import type { SwarmManager } from "./swarm-manager";
 import type { RemoteSwarmWorkerRelay } from "./swarm-worker-relay";
-import { parseArtifactPromptReferences } from "@omp-ui/core/artifact-references";
+import { parseArtifactPromptReferences, splitArtifactRefreshContext } from "@omp-ui/core/artifact-references";
 import { isPlanStatusFrame, PlanGateTracker, type PlanGate } from "./plan-gate-tracker";
 import { ProjectRequestGate } from "./project-request-gate";
 import { CardRequestGate } from "./card-request-gate";
@@ -1237,6 +1237,12 @@ export class SessionManager {
     const entry = this.live.get(tabId);
     if (entry?.kind !== "rpc-ui") return Promise.resolve(false);
     return this.hostToolController.setSwarmRole(entry, role);
+  }
+
+  enableArtifactCaptureHostTool(tabId: string): Promise<boolean> {
+    const entry = this.live.get(tabId);
+    if (entry?.kind !== "rpc-ui") return Promise.resolve(true);
+    return this.hostToolController.setArtifactCapture(entry, true);
   }
 
   private admitArtifactPrompt(tabId: string, text: string, bindRefresh = true): void {
@@ -2764,6 +2770,32 @@ export class SessionManager {
       const scopeArm = bridgeLoaded.projectScope ? this.projectScopeArm(current, entry.sessionToolAccess) : null;
       const openUiArm = bridgeLoaded.openUiGuidance ? this.openUiGuidanceArm(current) : null;
       const commands = [...initialCommands];
+      const held = this.heldPrompts.initialCommand(current, entry.modelHold !== null);
+      if (held !== null) commands.push(held);
+      commands.push(...this.scheduledPrompts.initialCommands(current, entry.modelHold !== null, planMode && bridgeLoaded.plan));
+      const queuedAfterReap = this.#pendingResumeCommands.get(record.tabId);
+      if (queuedAfterReap !== undefined) {
+        this.#pendingResumeCommands.delete(record.tabId);
+        if (entry.modelHold === null) {
+          commands.push(...queuedAfterReap);
+        } else {
+          for (const deferred of queuedAfterReap) this.holdModelCommand(record.tabId, entry, deferred);
+        }
+      }
+      const artifactsOn =
+        this.deps.artifacts !== undefined && this.deps.registry.getSetting("artifactLibraryEnabled");
+      const hasQueuedRefresh = commands.some(
+        (c) =>
+          isObject(c) &&
+          MODEL_HOLD_COMMANDS.has(String(c.type)) &&
+          typeof c.message === "string" &&
+          splitArtifactRefreshContext(c.message).refreshes.length > 0,
+      );
+      const artifactCapture =
+        artifactsOn &&
+        (current.routine?.artifact != null ||
+          hasQueuedRefresh ||
+          (current.routine == null && this.deps.artifacts!.hasPreparedRefreshFor(record.tabId)));
       const tools = this.hostToolController.initial(entry, {
         vault: this.deps.vaultsEnabled !== false && this.deps.registry.getSetting("vaultRegistry").vaults.length > 0,
         sessions: sessionToolsRegistered(entry.sessionToolAccess),
@@ -2778,7 +2810,8 @@ export class SessionManager {
         // routine sender must not make this app file issues against the user's GitHub (ADR-0095).
         issues: this.deps.registry.getSetting("issueAgentAccess") &&
           !isOutsideSenderKind(current.fleet?.requestedBy.kind),
-        artifacts: this.deps.artifacts !== undefined && this.deps.registry.getSetting("artifactLibraryEnabled"),
+        artifacts: artifactsOn,
+        artifactCapture,
         // Agent-authored routines land disabled (ADR-0100 amendment): an agent
         // may author a draft, only the user arms it. Same outside-sender
         // exclusion — a routine run, webhook, or MCP sender never mints routines.
@@ -2798,18 +2831,6 @@ export class SessionManager {
       // Ahead of set_event_filter, the tool registration, and the fleet prompt.
       const preRegArms = [scopeArm, openUiArm].filter((arm): arm is object => arm !== null);
       if (preRegArms.length > 0) commands.splice(registrationIndex, 0, ...preRegArms);
-      const held = this.heldPrompts.initialCommand(current, entry.modelHold !== null);
-      if (held !== null) commands.push(held);
-      commands.push(...this.scheduledPrompts.initialCommands(current, entry.modelHold !== null, planMode && bridgeLoaded.plan));
-      const queuedAfterReap = this.#pendingResumeCommands.get(record.tabId);
-      if (queuedAfterReap !== undefined) {
-        this.#pendingResumeCommands.delete(record.tabId);
-        if (entry.modelHold === null) {
-          commands.push(...queuedAfterReap);
-        } else {
-          for (const deferred of queuedAfterReap) this.holdModelCommand(record.tabId, entry, deferred);
-        }
-      }
       for (const command of commands) {
         if (isObject(command) && MODEL_HOLD_COMMANDS.has(String(command.type)) && typeof command.message === "string")
           this.admitArtifactPrompt(record.tabId, command.message);
@@ -4830,6 +4851,10 @@ export class SessionManager {
           MODEL_HOLD_COMMANDS.has(String(cmd.type)) &&
           typeof cmd.message === "string" &&
           cmd.message.startsWith(FLEET_WAKE_COMMAND_PREFIX);
+        const hasRefreshPayload =
+          MODEL_HOLD_COMMANDS.has(String(cmd.type)) &&
+          typeof cmd.message === "string" &&
+          splitArtifactRefreshContext(cmd.message).refreshes.length > 0;
         if (MODEL_HOLD_COMMANDS.has(String(cmd.type)) && typeof cmd.message === "string") {
           try { this.admitArtifactPrompt(tabId, cmd.message); }
           catch (error) { this.refuseArtifactPrompt(tabId, cmd, error); return; }
@@ -4862,6 +4887,17 @@ export class SessionManager {
               this.refuseArtifactPrompt(tabId, cmd, err);
             },
           );
+          return;
+        }
+        if (hasRefreshPayload && entry.hostToolOptions?.artifactCapture !== true) {
+          void this.hostToolController.setArtifactCapture(entry, true).then((ok) => {
+            if (this.live.get(tabId) !== entry || entry.rpc === null || entry.rpc.dead) return;
+            if (!ok) {
+              this.refuseArtifactPrompt(tabId, cmd, new Error("Artifact capture host tool registration failed"));
+              return;
+            }
+            entry.rpc.send(cmd);
+          });
           return;
         }
         entry.rpc.send(cmd);

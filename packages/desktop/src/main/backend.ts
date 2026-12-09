@@ -2011,7 +2011,11 @@ export class MainBackend {
             return this.customizations.installMcp(req);
           },
         } : {}),
-        ...registerArtifactHandlers(this.artifacts),
+        ...registerArtifactHandlers(this.artifacts, {
+          onRefreshPrepared: async (tabId) => {
+            await this.sessions.enableArtifactCaptureHostTool(tabId);
+          },
+        }),
         // Human-only save exports: the stored bytes go straight to a chosen path at 0600; large payloads never ride renderer strings. Cancel reports null.
         [CH.artifactSavePart]: async (request: ArtifactSavePartRequest): Promise<string | null> => {
           const name = sanitizeExportName(this.artifacts.datasetName(request));

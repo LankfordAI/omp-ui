@@ -22,6 +22,9 @@ import {
   type ThemeWriteSlot,
   HOST_NOTIFY_TOOL_NAME,
   ARTIFACT_CAPTURE_TOOL_NAME,
+  ARTIFACTS_SPEC_RESOURCE_PATH,
+  ARTIFACTS_SPEC_URI,
+  artifactsSpecDocument,
   type HostToolCall,
   HTML_ARTIFACT_TOOL_NAME,
   htmlArtifactResultText,
@@ -1662,6 +1665,10 @@ export class HostBridge {
       );
       return;
     }
+    if (request.url === ARTIFACTS_SPEC_URI) {
+      this.answer(request.id, hostUriReadResult(request.id, artifactsSpecDocument(), "text/markdown"), send);
+      return;
+    }
     if (request.url.startsWith("omp-ui://artifacts/")) {
       try {
         if (this.deps.artifacts === undefined) throw new Error("Artifact library is unavailable");
@@ -1693,6 +1700,10 @@ export class HostBridge {
       this.answer(request.id, hostUriReadResult(request.id, openUiSpecDocument(), "text/markdown"), send);
       return;
     }
+    if (resourcePath === ARTIFACTS_SPEC_RESOURCE_PATH) {
+      this.answer(request.id, hostUriReadResult(request.id, artifactsSpecDocument(), "text/markdown"), send);
+      return;
+    }
     if (parseRoutineFocusUri(request.url) !== null) {
       this.answer(
         request.id,
@@ -1706,7 +1717,7 @@ export class HostBridge {
         request.id,
         hostUriErrorResult(
           request.id,
-          `unknown ${HOST_URI_SCHEME} resource "${parsed.resource}"; available: plan, sessions, openui/spec`,
+          `unknown ${HOST_URI_SCHEME} resource "${parsed.resource}"; available: plan, sessions, openui/spec, artifacts/spec`,
         ),
         send,
       );

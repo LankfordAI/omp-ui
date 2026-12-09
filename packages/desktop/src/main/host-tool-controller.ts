@@ -12,11 +12,12 @@ interface PendingCommand {
   epoch: number;
   rev: number;
   enabled: boolean;
+  artifactCapture: boolean;
   swarmRole: SwarmHostToolRole;
   timer: NodeJS.Timeout;
 }
 
-interface SwarmWaiter {
+interface RevWaiter {
   targetRev: number;
   resolve: (ok: boolean) => void;
 }
@@ -25,6 +26,7 @@ interface Registration {
   entry: RpcLiveEntry;
   desiredEpoch: number;
   desiredEnabled: boolean;
+  desiredArtifactCapture: boolean;
   desiredSwarmRole: SwarmHostToolRole;
   desiredRev: number;
   ackedRev: number;
@@ -32,7 +34,7 @@ interface Registration {
   ackedOk: boolean;
   pending: PendingCommand | null;
   waiters: Array<() => void>;
-  swarmWaiters: SwarmWaiter[];
+  revWaiters: RevWaiter[];
   queued: boolean;
 }
 
@@ -49,6 +51,10 @@ export class HostToolController {
     RpcLiveEntry,
     { role: SwarmHostToolRole; waiters: Array<(ok: boolean) => void> }
   >();
+  private readonly preInitialCapture = new Map<
+    RpcLiveEntry,
+    { enabled: boolean; waiters: Array<(ok: boolean) => void> }
+  >();
 
   constructor(
     private readonly deps: {
@@ -63,22 +69,29 @@ export class HostToolController {
   }
 
   initial(entry: RpcLiveEntry, options: HostToolOptions): object {
-    const pre = this.preInitialSwarm.get(entry);
+    const preSwarm = this.preInitialSwarm.get(entry);
     this.preInitialSwarm.delete(entry);
+    const preCapture = this.preInitialCapture.get(entry);
+    this.preInitialCapture.delete(entry);
     this.forget(entry);
-    const swarmRole: SwarmHostToolRole = pre?.role ?? options.swarmRole ?? "none";
-    entry.hostToolOptions = { ...options, swarmRole };
+    const swarmRole: SwarmHostToolRole = preSwarm?.role ?? options.swarmRole ?? "none";
+    const artifactCapture = preCapture?.enabled ?? (options.artifactCapture === true);
+    entry.hostToolOptions = { ...options, swarmRole, artifactCapture };
     const registration: Registration = {
       entry,
       desiredEpoch: this.epoch,
       desiredEnabled: options.artifacts,
+      desiredArtifactCapture: artifactCapture,
       desiredSwarmRole: swarmRole,
       desiredRev: 1,
       ackedRev: 0,
       ackedOk: false,
       pending: null,
       waiters: [],
-      swarmWaiters: (pre?.waiters ?? []).map((resolve) => ({ targetRev: 1, resolve })),
+      revWaiters: [
+        ...(preSwarm?.waiters ?? []),
+        ...(preCapture?.waiters ?? []),
+      ].map((resolve) => ({ targetRev: 1, resolve })),
       queued: false,
     };
     this.entries.set(entry, registration);
@@ -146,7 +159,46 @@ export class HostToolController {
     registration.desiredRev++;
     const targetRev = registration.desiredRev;
     const { promise, resolve } = Promise.withResolvers<boolean>();
-    registration.swarmWaiters.push({ targetRev, resolve });
+    registration.revWaiters.push({ targetRev, resolve });
+    this.schedule(registration);
+    return promise;
+  }
+
+  /**
+   * Enable or disable `omp-ui_artifact_capture` for one live session.
+   * Resolves `true` only once OMP acknowledges `set_host_tools` with `success: true`
+   * for this or a newer revision; resolves `false` on refusal, timeout, send error,
+   * or if the entry is no longer current.
+   */
+  setArtifactCapture(entry: RpcLiveEntry, enabled: boolean): Promise<boolean> {
+    if (this.deps.current(entry.record.tabId) !== entry) {
+      return Promise.resolve(false);
+    }
+    const registration = this.entries.get(entry);
+    if (registration === undefined) {
+      const { promise, resolve } = Promise.withResolvers<boolean>();
+      const pre = this.preInitialCapture.get(entry);
+      if (pre !== undefined) {
+        pre.enabled = enabled;
+        pre.waiters.push(resolve);
+      } else {
+        this.preInitialCapture.set(entry, { enabled, waiters: [resolve] });
+      }
+      return promise;
+    }
+    if (
+      registration.desiredArtifactCapture === enabled &&
+      registration.ackedRev === registration.desiredRev &&
+      registration.ackedOk &&
+      registration.pending === null
+    ) {
+      return Promise.resolve(true);
+    }
+    registration.desiredArtifactCapture = enabled;
+    registration.desiredRev++;
+    const targetRev = registration.desiredRev;
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    registration.revWaiters.push({ targetRev, resolve });
     this.schedule(registration);
     return promise;
   }
@@ -182,7 +234,7 @@ export class HostToolController {
         typeof control.error === "string" ? control.error : "OMP rejected host tool registration";
       this.deps.error(entry.record.tabId, msg);
     }
-    this.settleSwarmWaiters(registration, pending.rev, ok);
+    this.settleRevWaiters(registration, pending.rev, ok);
     if (
       entry.artifactHostToolsEpoch === registration.desiredEpoch &&
       registration.ackedRev === registration.desiredRev
@@ -197,6 +249,7 @@ export class HostToolController {
     const options: HostToolOptions = {
       ...entry.hostToolOptions!,
       artifacts: registration.desiredEnabled,
+      artifactCapture: registration.desiredArtifactCapture,
       swarmRole: registration.desiredSwarmRole,
     };
     entry.hostToolOptions = options;
@@ -209,6 +262,7 @@ export class HostToolController {
       epoch: registration.desiredEpoch,
       rev: registration.desiredRev,
       enabled: options.artifacts,
+      artifactCapture: registration.desiredArtifactCapture,
       swarmRole: registration.desiredSwarmRole,
       timer: setTimeout(() => {
         if (registration.pending !== pending) return;
@@ -231,7 +285,7 @@ export class HostToolController {
             "OMP host tool registration timed out after 30 seconds",
           );
         }
-        this.settleSwarmWaiters(registration, pending.rev, false);
+        this.settleRevWaiters(registration, pending.rev, false);
         this.schedule(registration);
       }, 30_000),
     };
@@ -254,7 +308,7 @@ export class HostToolController {
       registration.ackedRev === registration.desiredRev
     ) {
       this.settleArtifactWaiters(registration);
-      this.settleSwarmWaiters(registration, registration.ackedRev, registration.ackedOk);
+      this.settleRevWaiters(registration, registration.ackedRev, registration.ackedOk);
       return;
     }
     registration.queued = true;
@@ -277,7 +331,7 @@ export class HostToolController {
         entry.artifactAuthoringError = String(error);
         this.deps.error(entry.record.tabId, entry.artifactAuthoringError);
         this.settleArtifactWaiters(registration);
-        this.settleSwarmWaiters(registration, registration.desiredRev, false);
+        this.settleRevWaiters(registration, registration.desiredRev, false);
       }
     });
   }
@@ -291,34 +345,40 @@ export class HostToolController {
     for (const resolve of registration.waiters.splice(0)) resolve();
   }
 
-  private settleSwarmWaiters(registration: Registration, upToRev: number, ok: boolean): void {
-    const remaining: SwarmWaiter[] = [];
-    for (const waiter of registration.swarmWaiters) {
+  private settleRevWaiters(registration: Registration, upToRev: number, ok: boolean): void {
+    const remaining: RevWaiter[] = [];
+    for (const waiter of registration.revWaiters) {
       if (waiter.targetRev <= upToRev) {
         waiter.resolve(ok);
       } else {
         remaining.push(waiter);
       }
     }
-    registration.swarmWaiters = remaining;
+    registration.revWaiters = remaining;
   }
 
   forget(entry: RpcLiveEntry): void {
-    const pre = this.preInitialSwarm.get(entry);
-    if (pre !== undefined) {
+    const preSwarm = this.preInitialSwarm.get(entry);
+    if (preSwarm !== undefined) {
       this.preInitialSwarm.delete(entry);
-      for (const resolve of pre.waiters) resolve(false);
+      for (const resolve of preSwarm.waiters) resolve(false);
+    }
+    const preCapture = this.preInitialCapture.get(entry);
+    if (preCapture !== undefined) {
+      this.preInitialCapture.delete(entry);
+      for (const resolve of preCapture.waiters) resolve(false);
     }
     const registration = this.entries.get(entry);
     if (registration === undefined) return;
     if (registration.pending !== null) clearTimeout(registration.pending.timer);
     this.entries.delete(entry);
     this.settleArtifactWaiters(registration);
-    for (const waiter of registration.swarmWaiters.splice(0)) waiter.resolve(false);
+    for (const waiter of registration.revWaiters.splice(0)) waiter.resolve(false);
   }
 
   close(): void {
     for (const entry of [...this.preInitialSwarm.keys()]) this.forget(entry);
+    for (const entry of [...this.preInitialCapture.keys()]) this.forget(entry);
     for (const entry of [...this.entries.keys()]) this.forget(entry);
   }
 }
