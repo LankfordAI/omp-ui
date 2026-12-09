@@ -489,7 +489,7 @@ describe("FleetGitBundleService and local helpers (real git repos)", () => {
       expect(finish.projectCwd).toBeDefined();
       expect(path.dirname(finish.projectCwd!)).toBe(path.resolve(wsRoot));
       expect(FLEET_WORKSPACE_DIR_RE.test(path.basename(finish.projectCwd!))).toBe(true);
-      expect(fs.readFileSync(path.join(finish.projectCwd!, "app.txt"), "utf8")).toBe("hello\n");
+      expect(fs.readFileSync(path.join(finish.projectCwd!, "app.txt"), "utf8").replace(/\r\n/g, "\n")).toBe("hello\n");
       expect(addProject).not.toHaveBeenCalled();
     } finally {
       bundle.cleanup();
