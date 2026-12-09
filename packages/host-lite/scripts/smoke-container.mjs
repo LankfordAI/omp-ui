@@ -221,6 +221,8 @@ try {
     "OMP_UI_LITE_ROUTINES=1",
     "-e",
     "OMP_UI_LITE_CEILING=full",
+    "-e",
+    "OMP_UI_LITE_TLS=off",
     "-v",
     `${dataVol}:/data`,
     imageRef,
@@ -396,6 +398,11 @@ try {
   ]);
   const keyStatus = await waitForStatus(keyName);
   assert(keyStatus.includes("reachable"), `unseeded fresh-volume container failed healthcheck: ${keyStatus}`);
+  const keyTokenUrl = docker(["exec", keyName, "omp-ui-lite", "token", "--url"]);
+  assert(
+    keyTokenUrl.includes("https://") && keyTokenUrl.includes("&fp=sha256%3A"),
+    `expected fresh-install self-signed TLS URL with SPKI fingerprint, got: ${keyTokenUrl}`,
+  );
   const keyLogs = docker(["logs", keyName]);
   assert(
     keyLogs.includes("first boot — remote access on lan"),
