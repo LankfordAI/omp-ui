@@ -211,15 +211,20 @@ async function createLiveHarness(opts?: {
   const prevHome = process.env.HOME;
   const prevXdgConfig = process.env.XDG_CONFIG_HOME;
   const prevXdgData = process.env.XDG_DATA_HOME;
+  const prevXdgCache = process.env.XDG_CACHE_HOME;
+  const prevXdgState = process.env.XDG_STATE_HOME;
   const prevPiDir = process.env.PI_CODING_AGENT_DIR;
   process.env.HOME = home;
   process.env.XDG_CONFIG_HOME = path.join(home, ".config");
   process.env.XDG_DATA_HOME = path.join(home, ".local", "share");
+  process.env.XDG_CACHE_HOME = path.join(home, ".cache");
+  process.env.XDG_STATE_HOME = path.join(home, ".local", "state");
   delete process.env.PI_CODING_AGENT_DIR;
 
   const registry = Registry.load(registryFile);
   registry.setSetting("swarmEnabled", true);
   registry.addProject(project);
+  registry.setProjectDefaultModel(project, "swarmprobe/inert");
   const readyTabs = new Set<string>();
 
   let currentSwarms!: SwarmManager;
@@ -240,7 +245,7 @@ async function createLiveHarness(opts?: {
       }
     },
     broadcast: async () => {},
-    providerKeys: { rolloutValue: () => undefined, hasModelProvider: () => true } as never,
+    providerKeys: { rolloutValue: () => null, hasModelProvider: () => true } as never,
     swarm: () => currentSwarms,
   });
 
@@ -300,6 +305,10 @@ async function createLiveHarness(opts?: {
     else process.env.XDG_CONFIG_HOME = prevXdgConfig;
     if (prevXdgData === undefined) delete process.env.XDG_DATA_HOME;
     else process.env.XDG_DATA_HOME = prevXdgData;
+    if (prevXdgCache === undefined) delete process.env.XDG_CACHE_HOME;
+    else process.env.XDG_CACHE_HOME = prevXdgCache;
+    if (prevXdgState === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = prevXdgState;
     if (prevPiDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = prevPiDir;
     fs.rmSync(base, { recursive: true, force: true });
