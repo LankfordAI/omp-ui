@@ -1,6 +1,6 @@
 import type { BackendState, SessionSummary, SwarmSummary } from "@omp-ui/core/types";
 import type { UnreadMark } from "../store/slices/unread";
-import { projectFaceFor, projectIconUrl, type ProjectFace } from "./repository-members";
+import { ephemeralProjectFace, projectFaceFor, projectIconUrl, type ProjectFace } from "./repository-members";
 import { NO_HANDOFF, resolveSessionHandoffs, type SessionHandoff } from "./session-handoffs";
 import { NO_DISPATCH, resolveDispatchLinks, type SessionDispatch } from "./dispatched-sessions";
 
@@ -93,6 +93,7 @@ export function sidebarListsSignature(
     for (const s of group.sessions) visit(s);
   }
   for (const s of state.chats) visit(s);
+  for (const s of state.ephemeralSessions ?? []) visit(s);
   // Swarm status flips move the coordinator's attention placement without any
   // per-session summary changing (ADR-0103), so the summaries ride the signature.
   for (const sw of state.swarms) parts.push(`sw\u0000${sw.swarmId}\u0000${sw.status}`);
@@ -107,6 +108,7 @@ export function sidebarListsSignature(
       );
       for (const s of group.sessions) visit(s);
     }
+    for (const s of instance.ephemeralSessions ?? []) visit(s);
   }
   return parts.join("\u0002");
 }
@@ -202,6 +204,7 @@ export function buildSidebarLists(
   const local: SessionSummary[] = [];
   for (const group of state.projects) local.push(...group.sessions);
   local.push(...state.chats);
+  local.push(...(state.ephemeralSessions ?? []));
   const localHandoffs = resolveSessionHandoffs(local);
   for (const group of state.projects) {
     for (const session of group.sessions) {
@@ -229,10 +232,25 @@ export function buildSidebarLists(
       dispatch: dispatch.get(session.tabId) ?? NO_DISPATCH,
     });
   }
+  for (const session of state.ephemeralSessions ?? []) {
+    if (isRoutineRun(session) || isSwarmWorker(session)) continue;
+    entries.push({
+      session,
+      instanceId: null,
+      nickname: null,
+      project: session.ephemeralWorkspace ? ephemeralProjectFace(state, null, session.ephemeralWorkspace) : null,
+      reachable: true,
+      handoff: localHandoffs.get(session.tabId) ?? NO_HANDOFF,
+      dispatch: dispatch.get(session.tabId) ?? NO_DISPATCH,
+    });
+  }
 
   for (const instance of state.remoteInstances) {
     if (instance.status === "self") continue;
-    const handoffs = resolveSessionHandoffs(instance.projects.flatMap((group) => group.sessions));
+    const handoffs = resolveSessionHandoffs([
+      ...instance.projects.flatMap((group) => group.sessions),
+      ...(instance.ephemeralSessions ?? []),
+    ]);
     const reachable = instance.status === "joined";
     for (const group of instance.projects) {
       for (const session of group.sessions) {
@@ -248,8 +266,19 @@ export function buildSidebarLists(
         });
       }
     }
+    for (const session of instance.ephemeralSessions ?? []) {
+      if (isRoutineRun(session) || isSwarmWorker(session)) continue;
+      entries.push({
+        session,
+        instanceId: instance.id,
+        nickname: instance.nickname,
+        project: session.ephemeralWorkspace ? ephemeralProjectFace(state, instance.id, session.ephemeralWorkspace) : null,
+        reachable,
+        handoff: handoffs.get(session.tabId) ?? NO_HANDOFF,
+        dispatch: dispatch.get(session.tabId) ?? NO_DISPATCH,
+      });
+    }
   }
-
   const q = query.trim().toLowerCase();
   const kept = q.length === 0 ? entries : entries.filter((entry) => matches(entry, q));
 
@@ -431,30 +460,38 @@ export function buildAttentionEntries(
     for (const session of group.sessions) visit(session, projectFaceFor(state, null, group.project), null, null);
   }
   for (const session of state.chats) visit(session, null, null, null);
+  for (const session of state.ephemeralSessions ?? []) {
+    visit(
+      session,
+      session.ephemeralWorkspace ? ephemeralProjectFace(state, null, session.ephemeralWorkspace) : null,
+      null,
+      null,
+    );
+  }
   for (const instance of state.remoteInstances) {
     if (instance.status !== "joined") continue;
-    for (const group of instance.projects) {
-      for (const session of group.sessions) {
-        if (isRoutineRun(session) || isSwarmWorker(session)) {
-          if (session.live !== "live") continue;
-        } else {
-          const reminderDue =
-            !isSessionSettled(session) &&
-            session.snoozed !== true &&
-            typeof session.reminderAtMs === "number";
-          // An active joined-remote swarm coordinator waiting on the user
-          // joins `visit` too (ADR-0103); its awaiting-answer check is inside.
-          const swarmAwaiting =
-            session.live === "live" && isActiveSwarmSession(state, session);
-          if (!reminderDue && !swarmAwaiting) continue;
-        }
-        visit(
-          session,
-          projectFaceFor(state, instance.id, group.project),
-          instance.id,
-          instance.nickname,
-        );
+    const visitRemote = (session: SessionSummary, project: ProjectFace | null): void => {
+      if (isRoutineRun(session) || isSwarmWorker(session)) {
+        if (session.live !== "live") return;
+      } else {
+        const reminderDue =
+          !isSessionSettled(session) &&
+          session.snoozed !== true &&
+          typeof session.reminderAtMs === "number";
+        const swarmAwaiting = session.live === "live" && isActiveSwarmSession(state, session);
+        if (!reminderDue && !swarmAwaiting) return;
       }
+      visit(session, project, instance.id, instance.nickname);
+    };
+    for (const group of instance.projects) {
+      const face = projectFaceFor(state, instance.id, group.project);
+      for (const session of group.sessions) visitRemote(session, face);
+    }
+    for (const session of instance.ephemeralSessions ?? []) {
+      const face = session.ephemeralWorkspace
+        ? ephemeralProjectFace(state, instance.id, session.ephemeralWorkspace)
+        : null;
+      visitRemote(session, face);
     }
   }
   out.sort((a, b) => b.mark.atMs - a.mark.atMs);

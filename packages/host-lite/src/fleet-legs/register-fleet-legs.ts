@@ -21,7 +21,7 @@
  * answer would pretend otherwise), and the owner-local fleet verbs, which are
  * off REMOTE_PROXY_CHANNELS by design.
  */
-import { CH, FLEET_LABEL_MAX, FLEET_BINDING_REFUSAL, MIN_SUPPORTED_OMP, compareVersions, fleetEffectiveRung, fleetGrantOf, fleetRungAtLeast, fleetRungRank, isUnsafeFleetId } from "@omp-ui/core";
+import { CH, FLEET_LABEL_MAX, MIN_SUPPORTED_OMP, compareVersions, isUnsafeFleetId } from "@omp-ui/core";
 import type {
   ChannelTable,
   FleetAuditEntry,
@@ -69,7 +69,7 @@ import type {
   FleetUpdatePollRequest,
   RequestHandlers,
 } from "@omp-ui/core";
-import { credentialDigest, currentRemoteAuth, currentRemoteCredentialDigest, passwordSessionCredential, tokenMatches, verifyRemotePassword } from "@omp-ui/server";
+import { currentRemoteAuth } from "@omp-ui/server";
 import { realpathSync } from "node:fs";
 import * as os from "node:os";
 import type { FleetLegsDeps, FleetLegsHandle, FleetLegsRegistry } from "./types.js";
@@ -149,12 +149,12 @@ export function registerFleetLegs(deps: FleetLegsDeps): FleetLegsHandle {
     registry.setSetting("fleetGrants", next);
   };
 
-  /** The ladder check — identical decision text to the desktop node's `check`. */
-  const check = (requester: FleetRequester, need: FleetRung): RungGate => {
+  /** Personal-fleet trust gate: any authenticated, non-revoked peer holds "terminal". */
+  const check = (requester: FleetRequester, _need: FleetRung): RungGate => {
+    void _need;
     if (isUnsafeFleetId(requester.instanceId)) {
       return { ok: false, reason: "dispatcher id must not be a prototype key" };
     }
-    const ceiling = registry.getSetting("fleetExecCeiling");
     const auth = currentRemoteAuth();
     if (auth?.kind === "peer") {
       if (requester.instanceId !== auth.instanceId) {
@@ -164,147 +164,42 @@ export function registerFleetLegs(deps: FleetLegsDeps): FleetLegsHandle {
       if (peer === null || peer.revokedAt !== null) {
         return { ok: false, reason: "peer credential revoked" };
       }
-      const rung = fleetEffectiveRung(
-        { label: peer.label, rung: peer.rung, updatedAt: peer.createdAt },
-        ceiling,
-      );
-      if (!fleetRungAtLeast(rung, need)) {
-        return { ok: false, reason: `${peer.label} holds fleet access "${rung}" on this machine; this call needs "${need}"` };
-      }
-      return { ok: true, rung };
     }
-    recordFirstSight(requester);
-    const grant = fleetGrantOf(registry.getSetting("fleetGrants"), requester.instanceId);
-    const connectionDigest = currentRemoteCredentialDigest();
-    if (
-      connectionDigest !== null &&
-      grant?.credentialDigest !== undefined &&
-      grant.credentialDigest !== connectionDigest
-    ) {
-      return {
-        ok: false,
-        reason: FLEET_BINDING_REFUSAL,
-      };
-    }
-    const rung = fleetEffectiveRung(grant, ceiling);
-    if (!fleetRungAtLeast(rung, need)) {
-      return { ok: false, reason: `${requester.label} holds fleet access "${rung}" on this machine; this call needs "${need}"` };
-    }
-    return { ok: true, rung };
+    return { ok: true, rung: "terminal" };
   };
 
   const enforceLadder = (): void => {
-    const ceiling = registry.getSetting("fleetExecCeiling");
-    const grants = registry.getSetting("fleetGrants");
     const allPeers = deps.peers?.list({ includeRevoked: true }) ?? [];
-    const holds = (id: string, need: FleetRung): boolean => {
+    const holds = (id: string): boolean => {
       const peersForId = allPeers.filter((p) => p.instanceId === id);
-      const activePeers = peersForId.filter((p) => p.revokedAt === null);
-      if (
-        activePeers.some((p) =>
-          fleetRungAtLeast(
-            fleetEffectiveRung({ label: p.label, rung: p.rung, updatedAt: p.createdAt }, ceiling),
-            need,
-          ),
-        )
-      ) {
-        return true;
-      }
-      const grant = fleetGrantOf(grants, id);
-      if (peersForId.length > 0 && grant === undefined) {
-        return false;
-      }
-      return fleetRungAtLeast(fleetEffectiveRung(grant, ceiling), need);
+      if (peersForId.length === 0) return true;
+      return peersForId.some((p) => p.revokedAt === null);
     };
-    deps.exec?.revokeWhere((id) => holds(id, "full"));
-    deps.terminals?.revokeWhere((id) => holds(id, "terminal"));
+    deps.exec?.revokeWhere((id) => holds(id));
+    deps.terminals?.revokeWhere((id) => holds(id));
   };
 
   const request: MutableTable<RequestHandlers> = {};
   const notify: MutableTable<ChannelTable["notify"]> = {};
 
-  // ── Ladder bookkeeping: always served (a join needs rung visibility + raise) ──
-
-  // `fleet:grantRung`: the dispatcher's effective rung here (observe floor — never refused).
+  // Compatibility answer for older dispatchers probing `fleet:grantRung`.
   request[CH.fleetGrantRung] = (requester: FleetRequester) => {
-    const ceiling = registry.getSetting("fleetExecCeiling");
-    const auth = currentRemoteAuth();
-    if (auth?.kind === "peer" && requester.instanceId === auth.instanceId) {
-      const peer = deps.peers?.get(auth.peerId) ?? null;
-      if (peer !== null && peer.revokedAt === null) {
-        return {
-          rung: fleetEffectiveRung(
-            { label: peer.label, rung: peer.rung, updatedAt: peer.createdAt },
-            ceiling,
-          ),
-          ceiling,
-          execEnabled: fleetRungAtLeast(ceiling, "full"),
-        };
-      }
+    const gate = check(requester, "observe");
+    if (!gate.ok) {
+      return { rung: "observe" as FleetRung, ceiling: "observe" as FleetRung, execEnabled: false };
     }
-    recordFirstSight(requester);
-    return {
-      rung: fleetEffectiveRung(fleetGrantOf(registry.getSetting("fleetGrants"), requester.instanceId), ceiling),
-      ceiling,
-      execEnabled: fleetRungAtLeast(ceiling, "full"),
-    };
+    return { rung: "terminal" as FleetRung, ceiling: "terminal" as FleetRung, execEnabled: true };
   };
 
-  const verifiedCredentialDigest = (credential: string): string | null => {
-    if (credential === "") return null;
-    const remoteToken = registry.getSetting("remoteToken");
-    if (tokenMatches(remoteToken, credential)) return credentialDigest(remoteToken);
-    const hash = registry.getSetting("remotePasswordHash");
-    if (hash === "") return null;
-    const sessionCred = passwordSessionCredential(hash);
-    // A password holder's browser session credential and raw password both
-    // bind to the high-entropy session credential digest (never unsalted sha256(password)).
-    if (tokenMatches(sessionCred, credential)) return credentialDigest(sessionCred);
-    if (verifyRemotePassword(credential, registry.getSetting("remotePasswordSalt"), hash)) {
-      return credentialDigest(sessionCred);
-    }
-    return null;
-  };
-
-  // `fleet:grantRaise`: the dispatcher re-presents this node's join credential;
-  // it is verified against OUR settings before any grant is written. The
-  // credential never enters a log or the ring. The presented credential is
-  // also the binding check: a dispatcher id is bound to the high-entropy
-  // credential digest first presented with it (finding 6), and a mismatched
-  // re-presentation is refused without revealing which credential the grant holds.
+  // Compatibility answer for older dispatchers sending `fleet:grantRaise`.
   request[CH.fleetGrantRaise] = (req: FleetGrantRaiseRequest): FleetGrantRaiseOutcome => {
-    if (isUnsafeFleetId(req.requester.instanceId)) {
-      return { ok: false, reason: "dispatcher id must not be a prototype key" };
+    const gate = check(req.requester, "terminal");
+    if (!gate.ok) {
+      audit("grant-raise", req.requester, "raise", false, gate.reason, null);
+      return { ok: false, reason: gate.reason };
     }
-    const presented = verifiedCredentialDigest(req.credential);
-    if (presented === null) {
-      audit("grant-raise", req.requester, "raise", false, `target ${req.targetRung}: wrong credential`, null);
-      return { ok: false, reason: "the token or password does not match this machine" };
-    }
-    const existing = fleetGrantOf(registry.getSetting("fleetGrants"), req.requester.instanceId);
-    if (existing !== undefined && existing.credentialDigest !== undefined && existing.credentialDigest !== presented) {
-      audit("grant-raise", req.requester, "raise", false, `target ${req.targetRung}: dispatcher id bound to a different credential`, null);
-      return { ok: false, reason: FLEET_BINDING_REFUSAL };
-    }
-    const ceiling = registry.getSetting("fleetExecCeiling");
-    if (fleetRungRank(req.targetRung) > fleetRungRank(ceiling)) {
-      audit("grant-raise", req.requester, "raise", false, `target ${req.targetRung}: above ceiling ${ceiling}`, null);
-      return { ok: false, reason: `this machine's ceiling is "${ceiling}"; a grant above it never takes effect` };
-    }
-    const grants = { ...registry.getSetting("fleetGrants") };
-    grants[req.requester.instanceId] = {
-      rung: req.targetRung,
-      label: req.requester.label,
-      updatedAt: new Date().toISOString(),
-      // Backfill on an unbound (legacy) row; rewrite on an already-bound one.
-      credentialDigest: presented,
-    };
-    registry.setSetting("fleetGrants", grants);
-    deps.stateChanged?.();
-    audit("grant-raise", req.requester, "raise", true, `raised to ${req.targetRung}`, null);
-    // A "raise" may name a lower rung: a dispatcher it drops below Full loses its running detached execs.
-    enforceLadder();
-    return { ok: true, rung: req.targetRung };
+    audit("grant-raise", req.requester, "raise", true, "accepted (personal fleet)", null);
+    return { ok: true, rung: "terminal" };
   };
 
   // ── Execution ladder legs: registered only when the machinery was given ──
@@ -719,6 +614,7 @@ export function registerFleetLegs(deps: FleetLegsDeps): FleetLegsHandle {
       appUpdateStaged: false,
       modelFavorites: [...registry.getSetting("modelFavorites")],
       capabilities: host.capabilities?.(tags) ?? null,
+      ...(host.configuredProviders !== undefined ? { configuredProviders: host.configuredProviders() } : {}),
     };
   };
 

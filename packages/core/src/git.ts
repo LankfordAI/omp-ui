@@ -1,9 +1,7 @@
 import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { withoutAppImageRuntime } from "./appimage-env";
 import { withoutProviderKeys } from "./provider-catalog";
 
-const execFileP = promisify(execFile);
 
 /**
  * A branch or ref name accepted from a renderer or remote client: never a git
@@ -20,6 +18,8 @@ export interface GitOptions {
   env?: NodeJS.ProcessEnv;
   /** Exit codes that are answers, not failures: their stdout resolves instead of rejecting. */
   allowExit?: number[];
+  /** Optional UTF-8 stdin payload (used by `git commit-tree` for verbatim messages). */
+  input?: string;
 }
 
 interface GitFailure extends Error {
@@ -36,7 +36,7 @@ export async function git(
   options: GitOptions = {},
 ): Promise<string> {
   try {
-    const { stdout } = await execFileP("git", args, {
+    const child = execFile("git", args, {
       cwd,
       // Provider keys never ride a git child (finding 9): a repo's hook or
       // credential helper runs with this env.
@@ -45,6 +45,36 @@ export async function git(
       maxBuffer: 32 * 1024 * 1024,
       encoding: "utf8",
     });
+    if (options.input !== undefined && child.stdin !== null) {
+      child.stdin.end(options.input, "utf8");
+    } else if (child.stdin !== null) {
+      child.stdin.end();
+    }
+    let out = "";
+    let err = "";
+    child.stdout?.on("data", (chunk: string) => {
+      out += chunk;
+    });
+    child.stderr?.on("data", (chunk: string) => {
+      err += chunk;
+    });
+    const promise = new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+      child.on("error", (error) => {
+        reject(Object.assign(error, { stdout: out, stderr: err }));
+      });
+      child.on("close", (code, signal) => {
+        if (code === 0) {
+          resolve({ stdout: out, stderr: err });
+        } else {
+          const error = Object.assign(
+            new Error(err.trim() || `git ${args[0]} exited with ${code ?? signal}`),
+            { code, signal, killed: signal !== null && child.killed, stdout: out, stderr: err },
+          );
+          reject(error);
+        }
+      });
+    });
+    const { stdout } = await promise;
     return stdout;
   } catch (error) {
     const failure = error as GitFailure;

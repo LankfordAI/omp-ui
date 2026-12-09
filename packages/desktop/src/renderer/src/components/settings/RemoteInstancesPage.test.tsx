@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DiscoveredPeer } from "@omp-ui/core/fleet-discovery";
 import type { RemoteInstanceInput } from "@omp-ui/core/types";
 import type { FleetPairingInviteView, FleetPeerView, FleetPendingReturnInvite } from "@omp-ui/core/fleet-peers";
-import type { FleetRung } from "@omp-ui/core/fleet";
 import { backendState, remoteInstance } from "../../test/fixtures";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -23,21 +22,19 @@ const backendMock = {
   removeRemoteInstance: vi.fn(async () => {}),
   reconnectRemoteInstance: vi.fn(async () => {}),
   refreshRemoteInstanceState: vi.fn(async () => {}),
-  fleetGrantRequest: vi.fn(async (): Promise<{ ok: true; rung: "manage" }> => ({ ok: true, rung: "manage" })),
   setFleetAgentDispatch: vi.fn(async () => {}),
   setFleetAgentHostTools: vi.fn(async () => {}),
   setFleetProjectRoots: vi.fn(async () => {}),
   setFleetMachineTags: vi.fn(async () => {}),
   fleetPickProjectRoot: vi.fn<() => Promise<string | null>>(async () => null),
-  fleetPeerCreateInvite: vi.fn<(rung: FleetRung, ttlMs?: number | null) => Promise<FleetPairingInviteView>>(
-    async (rung) => ({
-      presetRung: rung,
+  fleetPeerCreateInvite: vi.fn<(ttlMs?: number | null) => Promise<FleetPairingInviteView>>(
+    async () => ({
+      presetRung: "terminal",
       expiresAt: "2026-12-09T12:10:00.000Z",
       code: "PAIRCODE123",
       urls: ["http://192.168.1.50:4677/?pair=PAIRCODE123"],
     }),
   ),
-  fleetPeerSetRung: vi.fn<(peerId: string, rung: FleetRung) => Promise<void>>(async () => {}),
   fleetPeerRevoke: vi.fn<(peerId: string) => Promise<void>>(async () => {}),
   fleetAcceptReturnInvite: vi.fn<(inviteId: string) => Promise<void>>(async () => {}),
   fleetDismissReturnInvite: vi.fn<(inviteId: string) => Promise<void>>(async () => {}),
@@ -92,14 +89,12 @@ beforeEach(() => {
   backendMock.fleetPickProjectRoot.mockReset();
   backendMock.fleetPickProjectRoot.mockResolvedValue(null);
   backendMock.fleetPeerCreateInvite.mockReset();
-  backendMock.fleetPeerCreateInvite.mockImplementation(async (rung) => ({
-    presetRung: rung,
+  backendMock.fleetPeerCreateInvite.mockImplementation(async () => ({
+    presetRung: "terminal",
     expiresAt: "2026-12-09T12:10:00.000Z",
     code: "PAIRCODE123",
     urls: ["http://192.168.1.50:4677/?pair=PAIRCODE123"],
   }));
-  backendMock.fleetPeerSetRung.mockReset();
-  backendMock.fleetPeerSetRung.mockResolvedValue(undefined);
   backendMock.fleetPeerRevoke.mockReset();
   backendMock.fleetPeerRevoke.mockResolvedValue(undefined);
   backendMock.fleetAcceptReturnInvite.mockReset();
@@ -252,194 +247,17 @@ describe("RemoteInstancesPage (issue #416)", () => {
     expect(backendMock.refreshRemoteInstanceState).toHaveBeenCalledExactlyOnceWith("inst-a");
   });
 
-  it("names both grant directions and replaces the old full-control footer claim (#1398)", () => {
+  it("describes the personal fleet trust model in the fleet settings page", () => {
     useStore.setState({
       state: backendState({
         remoteInstances: [remoteInstance({ id: "inst-a", nickname: "box-a", status: "joined" })],
       }),
     });
     render();
-    expect(document.body.textContent).toContain("Machines you connect to");
-    expect(document.body.textContent).toContain("granted by that machine");
+    expect(document.body.textContent).toContain("Machines in your personal fleet");
     expect(document.body.textContent).toContain("This computer as a member");
   });
 
-  it("shows the member's reported access line on a joined panel when the Fleet snapshot is loaded (#1398)", () => {
-    useStore.setState({
-      state: backendState({
-        remoteInstances: [remoteInstance({ id: "inst-a", nickname: "box-a", status: "joined" })],
-      }),
-      fleet: {
-        machines: [
-          {
-            key: "inst-a",
-            nickname: "box-a",
-            status: "ready",
-            error: null,
-            preference: "normal",
-            report: null,
-            receivedAt: 0,
-            grantRung: "dispatch",
-            grantCeiling: "manage",
-            memberExecEnabled: true,
-            address: null,
-            sshReachable: null,
-            maintenance: null,
-          },
-        ],
-        audit: [],
-        updateAll: null,
-        loading: false,
-        error: null,
-      },
-    });
-    render();
-    const line = document.body.querySelector("[data-access-line]");
-    expect(line?.textContent).toContain("Dispatch here");
-    expect(line?.textContent).toContain("that machine's ceiling Manage projects");
-  });
-
-  it("never claims Dispatch for a member whose owner lowered this app to Observe (#1398)", () => {
-    useStore.setState({
-      state: backendState({
-        remoteInstances: [remoteInstance({ id: "inst-a", nickname: "box-a", status: "joined" })],
-      }),
-      fleet: {
-        machines: [
-          {
-            key: "inst-a",
-            nickname: "box-a",
-            status: "ready",
-            error: null,
-            preference: "normal",
-            report: null,
-            receivedAt: 0,
-            grantRung: "observe",
-            grantCeiling: "full",
-            memberExecEnabled: true,
-            address: null,
-            sshReachable: null,
-            maintenance: null,
-          },
-        ],
-        audit: [],
-        updateAll: null,
-        loading: false,
-        error: null,
-      },
-    });
-    render();
-    const line = document.body.querySelector("[data-access-line]");
-    expect(line?.textContent).toContain("Observe only");
-    expect(line?.textContent).not.toContain("Dispatch here");
-  });
-
-  it("hides Request access on a row already granted everything its ceiling allows (#1398)", () => {
-    useStore.setState({
-      state: backendState({
-        remoteInstances: [remoteInstance({ id: "inst-a", nickname: "box-a", status: "joined" })],
-      }),
-      fleet: {
-        machines: [
-          {
-            key: "inst-a",
-            nickname: "box-a",
-            status: "ready",
-            error: null,
-            preference: "normal",
-            report: null,
-            receivedAt: 0,
-            grantRung: "terminal",
-            grantCeiling: "terminal",
-            memberExecEnabled: true,
-            address: null,
-            sshReachable: null,
-            maintenance: null,
-          },
-        ],
-        audit: [],
-        updateAll: null,
-        loading: false,
-        error: null,
-      },
-    });
-    render();
-    expect(button("Refresh state").textContent).toBe("Refresh state");
-    expect([...document.body.querySelectorAll("button")].some((b) => b.textContent === "Request access…")).toBe(false);
-  });
-
-  it("pre-fills the ceremony with a rung its ceiling allows, never a disabled one (#1398)", async () => {
-    useStore.setState({
-      state: backendState({
-        remoteInstances: [remoteInstance({ id: "inst-a", nickname: "box-a", status: "joined" })],
-      }),
-      fleet: {
-        machines: [
-          {
-            key: "inst-a",
-            nickname: "box-a",
-            status: "ready",
-            error: null,
-            preference: "normal",
-            report: null,
-            receivedAt: 0,
-            grantRung: "observe",
-            grantCeiling: "manage",
-            memberExecEnabled: true,
-            address: null,
-            sshReachable: null,
-            maintenance: null,
-          },
-        ],
-        audit: [],
-        updateAll: null,
-        loading: false,
-        error: null,
-      },
-    });
-    render();
-    await act(async () => button("Request access…").click());
-    // Ceiling manage: terminal disabled, manage preselected — not "full".
-    expect(useStore.getState().grantCeremony).toMatchObject({ instanceId: "inst-a", neededRung: "manage" });
-  });
-
-  it("opens the shared ceremony pre-filled with the first rung the row lacks (#1398)", async () => {
-    useStore.setState({
-      state: backendState({
-        remoteInstances: [remoteInstance({ id: "inst-a", nickname: "box-a", status: "joined" })],
-      }),
-      fleet: {
-        machines: [
-          {
-            key: "inst-a",
-            nickname: "box-a",
-            status: "ready",
-            error: null,
-            preference: "normal",
-            report: null,
-            receivedAt: 0,
-            grantRung: "dispatch",
-            grantCeiling: "full",
-            memberExecEnabled: true,
-            address: null,
-            sshReachable: null,
-            maintenance: null,
-          },
-        ],
-        audit: [],
-        updateAll: null,
-        loading: false,
-        error: null,
-      },
-    });
-    render();
-    await act(async () => button("Request access…").click());
-    const ceremony = useStore.getState().grantCeremony;
-    expect(ceremony).toMatchObject({ instanceId: "inst-a", machineName: "box-a", neededRung: "manage" });
-    // The shared modal renders at the app root, not inside this page component;
-    // assert the store contract the dialog consumes.
-    expect(ceremony?.neededRung).toBe("manage");
-  });
 
   it("renders and toggles both agent session dispatch and remote fleet host switches (#1629)", async () => {
     useStore.setState({
@@ -518,18 +336,10 @@ describe("RemoteInstancesPage (issue #416)", () => {
     }
   });
 
-  it("creates a pairing link, renders its URL and QR, and caps rung choices to the ceiling", async () => {
-    useStore.setState({
-      state: backendState({ fleetExecCeiling: "manage" }),
-    });
+  it("creates a pairing link and renders its URL and QR without rung caps", async () => {
     render();
 
-    const group = document.body.querySelector<HTMLElement>('[role="group"][aria-label="Pairing link rung"]');
-    expect(group).not.toBeNull();
-    const optionLabels = [...group!.querySelectorAll("button")].map((b) => b.textContent);
-    expect(optionLabels).toEqual(["Observe", "Dispatch", "Manage projects"]);
-    expect(optionLabels).not.toContain("Full control");
-    expect(optionLabels).not.toContain("Terminal");
+    expect(document.body.querySelector('[role="group"][aria-label="Pairing link rung"]')).toBeNull();
 
     await act(async () => button("Create pairing link").click());
     // Flush QRCode.toString promise inside PairingQr.
@@ -539,7 +349,7 @@ describe("RemoteInstancesPage (issue #416)", () => {
       await promise;
     });
 
-    expect(backendMock.fleetPeerCreateInvite).toHaveBeenCalledWith("manage", null);
+    expect(backendMock.fleetPeerCreateInvite).toHaveBeenCalledWith(null);
     expect(document.body.textContent).toContain("http://192.168.1.50:4677/?pair=PAIRCODE123");
     expect(document.body.textContent).toContain("Single-use · expires at");
     expect(document.body.textContent).toContain("Scan to pair");
@@ -547,6 +357,51 @@ describe("RemoteInstancesPage (issue #416)", () => {
 
     await act(async () => button("Dismiss").click());
     expect(document.body.textContent).not.toContain("http://192.168.1.50:4677/?pair=PAIRCODE123");
+  });
+
+  it("shows a pairing preflight banner when remote access is off or bound to localhost", () => {
+    render();
+    expect(document.body.textContent).toContain("Remote access is off on this computer");
+    expect(button("Enable LAN access")).toBeDefined();
+
+    act(() => {
+      useStore.setState({
+        remote: {
+          status: "listening",
+          enabled: true,
+          bind: "localhost",
+          port: 4677,
+          token: "tok",
+          hasPassword: false,
+          urls: ["http://127.0.0.1:4677/?t=tok"],
+          tokenUrls: ["http://127.0.0.1:4677/?t=tok"],
+          webBundleMissing: false,
+          error: null,
+        },
+      });
+    });
+    expect(document.body.textContent).toContain("localhost only");
+  });
+
+  it("shows a multi-URL address selector when the pairing invite returns multiple URLs", async () => {
+    backendMock.fleetPeerCreateInvite.mockResolvedValueOnce({
+      presetRung: "terminal",
+      expiresAt: "2026-12-09T12:10:00.000Z",
+      code: "PAIRCODE123",
+      urls: [
+        "https://studio.tailnet.ts.net:4677/?pair=PAIRCODE123",
+        "http://192.168.1.50:4677/?pair=PAIRCODE123",
+      ],
+    });
+    render();
+
+    await act(async () => button("Create pairing link").click());
+    const selector = document.body.querySelector<HTMLSelectElement>('select[aria-label="Pairing link address"]');
+    expect(selector).not.toBeNull();
+    expect([...selector!.options].map((o) => o.textContent)).toEqual([
+      "https://studio.tailnet.ts.net:4677",
+      "http://192.168.1.50:4677",
+    ]);
   });
 
   it("takes the pairing code from a pasted ?pair= link, hides the secret field, and submits kind 'pair'", async () => {
@@ -584,13 +439,9 @@ describe("RemoteInstancesPage (issue #416)", () => {
     await typeInto(input("Connection URL"), "http://box-m:4677/?pair=MUTUAL1");
     const checkbox = document.body.querySelector<HTMLInputElement>('input[type="checkbox"]');
     expect(checkbox).not.toBeNull();
-    expect(checkbox!.checked).toBe(false);
+    expect(checkbox!.checked).toBe(true);
     expect(document.body.textContent).toContain("Also offer this computer back to box-m:4677");
 
-    await act(async () => {
-      checkbox!.click();
-    });
-    expect(checkbox!.checked).toBe(true);
     await act(async () => button("Join").click());
     expect(backendMock.addRemoteInstance).toHaveBeenCalledWith({
       url: "http://box-m:4677/?pair=MUTUAL1",
@@ -600,26 +451,19 @@ describe("RemoteInstancesPage (issue #416)", () => {
     });
   });
 
-  it("renders per-peer rows and calls fleetPeerSetRung and fleetPeerRevoke", async () => {
+  it("renders per-peer rows and calls fleetPeerRevoke", async () => {
     const peer: FleetPeerView = {
       peerId: "peer_aaaaaaaaaaaaaaaaaa",
       instanceId: "inst-peer-1",
       label: "Laptop",
-      rung: "dispatch",
+      rung: "terminal",
       createdAt: "2026-12-09T10:00:00.000Z",
       lastSeenAt: null,
       revokedAt: null,
     };
     useStore.setState({
       state: backendState({
-        fleetExecCeiling: "full",
         fleetPeers: [peer],
-        fleetGrants: {
-          // Matching active peer should be superseded by PeerRow.
-          "inst-peer-1": { label: "Laptop", rung: "dispatch", updatedAt: "2026-12-09T10:00:00.000Z" },
-          // Legacy dispatcher without an active peer stays visible.
-          "inst-legacy": { label: "Legacy Host", rung: "observe", updatedAt: "2026-12-09T09:00:00.000Z" },
-        },
       }),
     });
     render();
@@ -627,17 +471,7 @@ describe("RemoteInstancesPage (issue #416)", () => {
     const peerRow = document.body.querySelector<HTMLElement>('[data-peer-id="peer_aaaaaaaaaaaaaaaaaa"]');
     expect(peerRow).not.toBeNull();
     expect(peerRow!.textContent).toContain("Laptop");
-    expect(peerRow!.textContent).toContain("Granted Dispatch");
     expect(peerRow!.textContent).toContain("Never seen");
-    expect(document.body.querySelector('[data-dispatcher-id="inst-peer-1"]')).toBeNull();
-    expect(document.body.querySelector('[data-dispatcher-id="inst-legacy"]')).not.toBeNull();
-
-    const manageBtn = [...peerRow!.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent === "Manage projects",
-    );
-    expect(manageBtn).not.toBeUndefined();
-    await act(async () => manageBtn!.click());
-    expect(backendMock.fleetPeerSetRung).toHaveBeenCalledWith("peer_aaaaaaaaaaaaaaaaaa", "manage");
 
     const revokeBtn = [...peerRow!.querySelectorAll<HTMLButtonElement>("button")].find(
       (b) => b.textContent === "Revoke",

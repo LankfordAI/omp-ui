@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as path from "node:path";
 import { CH, resolveProjectPath, resolveRepositoryKey, type FleetPeerStore, type Registry } from "@omp-ui/core";
 import { registerFleetLegs, type FleetLegsHandle } from "./fleet-legs";
 import {
@@ -95,9 +96,11 @@ export async function buildProductionFleetLegs(deps: ProductionFleetLegsDeps): P
         registry.sessions.some(
           (s) =>
             (s.worktree !== null && sameRealPath(cwd, s.worktree.path)) ||
+            (s.ephemeralWorkspace != null && sameRealPath(cwd, s.ephemeralWorkspace.workspacePath)) ||
             sameRealPath(cwd, s.projectCwd),
         ),
       getRoots: () => registry.getSetting("fleetProjectRoots"),
+      fleetWorkspacesRoot: path.join(dataDir, "fleet-workspaces"),
     }),
     ...(sessions.fleetSessions !== undefined ? { sessions: sessions.fleetSessions } : {}),
     ...(sessions.providerKeys !== undefined ? { providerKeys: sessions.providerKeys } : {}),
@@ -108,6 +111,7 @@ export async function buildProductionFleetLegs(deps: ProductionFleetLegsDeps): P
       // the owner's dispatch to a machine that cannot run it. No sessions seam
       // (bare registry member) therefore reports not-ready for every project.
       providerReady: (cwd) => sessions.providerReady?.(cwd) ?? false,
+      ...(sessions.configuredProviders !== undefined ? { configuredProviders: sessions.configuredProviders } : {}),
       env,
       packageFormat: containerized ? "container" : null,
     }),

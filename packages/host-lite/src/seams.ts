@@ -68,6 +68,8 @@ export interface LiteSessions {
    */
   providerReady?(cwd: string): boolean;
   /** Live-session/turn counts for `fleet:hostReport` activity; absent = zeros. */
+  /** Non-secret list of configured provider IDs on this host (env/stored/OAuth/models.yml). */
+  configuredProviders?(): string[];
   activity?(): { liveSessions: number; runningTurns: number };
   /**
    * Host-local Routines operator control surface (issue #1368, ADR-0100).

@@ -24,6 +24,7 @@ import {
   type RemoteInstanceStatus,
   type RemoteInstanceStore,
   type RemoteInstanceSummary,
+  type SessionSummary,
   type SwarmRoleModels,
   type SwarmWorkerToolCallPayload,
 } from "@omp-ui/core";
@@ -93,6 +94,8 @@ interface Entry {
   client: InstanceClient | null;
   /** The remote's own registry groups, kept dimmed across a loss so tabs stay mounted. */
   projects: ProjectGroup[];
+  /** Ephemeral fleet sessions on the remote host (never merged into `projects`). */
+  ephemeralSessions: SessionSummary[];
   /** The remote's own favorite model list (issue #440), kept across a loss like projects. */
   modelFavorites: string[];
   /** Whether Settings → Routines is enabled on the remote host (issue #1306). */
@@ -155,6 +158,7 @@ export class RemoteInstanceManager {
         error: e.error,
         version: e.version,
         projects: e.projects,
+        ephemeralSessions: e.ephemeralSessions,
         modelFavorites: e.modelFavorites,
         routinesEnabled: e.routinesEnabled,
         swarmEnabled: e.swarmEnabled,
@@ -335,7 +339,7 @@ export class RemoteInstanceManager {
     // whichever generation owns the entry now answers for it.
     if (entry.generation !== generation || entry.client !== client) return;
     if (raced.state !== null) {
-      this.#adopt(entry, raced.state.projects);
+      this.#adopt(entry, raced.state.projects, raced.state.ephemeralSessions);
       entry.modelFavorites = this.#favorites(raced.state.modelFavorites);
       entry.routinesEnabled = raced.state.routinesEnabled === true;
       entry.swarmEnabled = raced.state.swarmEnabled === true;
@@ -438,6 +442,7 @@ export class RemoteInstanceManager {
       version: null,
       client: null,
       projects: [],
+      ephemeralSessions: [],
       modelFavorites: [],
       routinesEnabled: false,
       swarmEnabled: false,
@@ -638,7 +643,7 @@ export class RemoteInstanceManager {
     // app-scoped field (settings, providers) never do, so a mutual join (A↔B)
     // is two directed edges and never a loop.
     entry.provisionalTabIds.clear();
-    this.#adopt(entry, state.projects);
+    this.#adopt(entry, state.projects, state.ephemeralSessions);
     entry.modelFavorites = this.#favorites(state.modelFavorites);
     entry.routinesEnabled = state.routinesEnabled === true;
     entry.swarmEnabled = state.swarmEnabled === true;
@@ -657,22 +662,30 @@ export class RemoteInstanceManager {
       // the last good value; an event carrying neither is ignored.
       const partial = args[0] as Partial<BackendState> | undefined;
       const projects = partial?.projects;
+      const ephemeralSessions = partial?.ephemeralSessions;
       const favorites = partial?.modelFavorites;
       const hasProjects = Array.isArray(projects);
+      const hasEphemeral = Array.isArray(ephemeralSessions);
       const hasFavorites = Array.isArray(favorites);
       const hasRoutinesEnabled = typeof partial?.routinesEnabled === "boolean";
       const hasSwarmEnabled = typeof partial?.swarmEnabled === "boolean";
       const hasSwarmModels = partial?.swarmModels !== undefined && isObject(partial.swarmModels);
       const hasMcpDisabled = Array.isArray(partial?.mcpDisabled);
       const hasSwarms = Array.isArray(partial?.swarms);
-      if (hasProjects) this.#adopt(entry, projects as ProjectGroup[]);
+      if (hasProjects || hasEphemeral) {
+        this.#adopt(
+          entry,
+          hasProjects ? (projects as ProjectGroup[]) : entry.projects,
+          hasEphemeral ? (ephemeralSessions as SessionSummary[]) : entry.ephemeralSessions,
+        );
+      }
       if (hasFavorites) entry.modelFavorites = this.#favorites(favorites);
       if (hasRoutinesEnabled) entry.routinesEnabled = partial.routinesEnabled === true;
       if (hasSwarmEnabled) entry.swarmEnabled = partial.swarmEnabled === true;
       if (hasSwarmModels) entry.swarmModels = parseSwarmRoleModels(partial.swarmModels);
       if (hasMcpDisabled) entry.mcpDisabled = parseGlobalMcpDisabled(partial.mcpDisabled);
       if (hasSwarms) entry.swarms = partial.swarms as BackendState["swarms"];
-      if (hasProjects || hasFavorites || hasRoutinesEnabled || hasSwarmEnabled || hasSwarmModels || hasMcpDisabled || hasSwarms) this.#set(entry, {});
+      if (hasProjects || hasEphemeral || hasFavorites || hasRoutinesEnabled || hasSwarmEnabled || hasSwarmModels || hasMcpDisabled || hasSwarms) this.#set(entry, {});
       return;
     }
     // #498: a host branch:changed is host-scoped (instanceId null). Re-stamp it
@@ -728,10 +741,12 @@ export class RemoteInstanceManager {
     return Array.isArray(raw) ? raw.filter((key): key is string => typeof key === "string") : [];
   }
 
-  #adopt(entry: Entry, projects: ProjectGroup[]): void {
+  #adopt(entry: Entry, projects: ProjectGroup[], ephemeralSessions: SessionSummary[] = []): void {
     entry.projects = projects;
+    entry.ephemeralSessions = Array.isArray(ephemeralSessions) ? ephemeralSessions : [];
     const tabIds = new Set<string>();
     for (const group of projects) for (const session of group.sessions) tabIds.add(session.tabId);
+    for (const session of entry.ephemeralSessions) tabIds.add(session.tabId);
     entry.tabIds = tabIds;
     for (const tabId of tabIds) entry.provisionalTabIds.delete(tabId);
     for (const tabId of tabIds) {

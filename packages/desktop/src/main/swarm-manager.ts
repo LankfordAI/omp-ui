@@ -51,6 +51,7 @@ import {
   usageResetMs,
   validateSwarmPostBody,
   type ApprovalMode,
+  type FleetEphemeralWorkspace,
   type HostToolCall,
   type LimitsView,
   type ModelCatalogSnapshot,
@@ -177,6 +178,7 @@ export interface SwarmManagerDeps {
     projectCwd: string;
     machine?: string;
     requires?: string[];
+    branch?: string;
   }) => Promise<
     | {
         ok: true;
@@ -184,6 +186,7 @@ export interface SwarmManagerDeps {
         machineLabel: string;
         projectCwd: string;
         syncBaseRef?: string | null;
+        ephemeralWorkspace?: FleetEphemeralWorkspace | null;
       }
     | { ok: false; reason: string }
   >;
@@ -1741,6 +1744,8 @@ export class SwarmManager implements FrameObserver {
     let targetMachineLabel: string | null = null;
     let targetProjectCwd = runtime.meta.projectCwd;
     let remoteSyncBaseRef: string | null = null;
+    let remoteEphemeralWorkspace: FleetEphemeralWorkspace | null = null;
+    let branchName: string | null = workspace === "worktree" ? this.nextWorkerBranchName(runtime.meta, handle) : null;
     if (wantsPlacement) {
       if (!this.deps.resolveRemotePlacement) {
         return { ok: false, error: "Cross-host swarm placement is unavailable." };
@@ -1749,6 +1754,7 @@ export class SwarmManager implements FrameObserver {
         projectCwd: baseCwd,
         ...(requestedMachine !== undefined ? { machine: requestedMachine } : {}),
         ...(requestedRequires !== undefined ? { requires: requestedRequires } : {}),
+        ...(branchName !== null ? { branch: branchName } : {}),
       });
       if (!placed.ok) {
         return { ok: false, error: placed.reason };
@@ -1761,6 +1767,10 @@ export class SwarmManager implements FrameObserver {
         targetMachineLabel = placed.machineLabel;
         targetProjectCwd = placed.projectCwd;
         remoteSyncBaseRef = placed.syncBaseRef ?? null;
+        remoteEphemeralWorkspace = placed.ephemeralWorkspace ?? null;
+        if (remoteEphemeralWorkspace !== null) {
+          branchName = remoteEphemeralWorkspace.branch;
+        }
       }
     }
     const isRemote = targetMachineKey !== LOCAL_MACHINE_KEY;
@@ -1778,9 +1788,11 @@ export class SwarmManager implements FrameObserver {
     }
 
     let spawnWorktree: NewRpcSpawnRequest["worktree"] = null;
-    let branchName: string | null = null;
-    if (workspace === "worktree") {
-      branchName = this.nextWorkerBranchName(runtime.meta, handle);
+    if (remoteEphemeralWorkspace !== null) {
+      // Ephemeral workspace directory is already the worker's isolated branch checkout.
+      spawnWorktree = null;
+    } else if (workspace === "worktree") {
+      branchName ??= this.nextWorkerBranchName(runtime.meta, handle);
       if (isRemote) {
         spawnWorktree = {
           mint: {
@@ -1802,7 +1814,6 @@ export class SwarmManager implements FrameObserver {
     } else if (!isRemote && coordRecord?.worktree != null) {
       spawnWorktree = { reuse: { ...coordRecord.worktree } };
     }
-
     // Re-verify state and caps after async model resolution / placement / git checks.
     if (this.disposed || !this.deps.isEnabled()) {
       return { ok: false, error: "/swarm orchestration is currently disabled." };
@@ -1892,6 +1903,7 @@ export class SwarmManager implements FrameObserver {
               },
             }
           : {}),
+        ...(remoteEphemeralWorkspace !== null ? { ephemeralWorkspace: remoteEphemeralWorkspace } : {}),
       },
     };
 
@@ -2278,7 +2290,7 @@ export class SwarmManager implements FrameObserver {
     if (this.isRemoteMember(member)) {
       if (member.workspace === "worktree" && !opts.forceKeepWorktree && this.deps.pullRemoteWorkerBranch) {
         const pulled = await this.deps.pullRemoteWorkerBranch(member.tabId);
-        if (!pulled.ok) {
+        if (!pulled.ok && !pulled.reason.includes("no new commits")) {
           throw new Error(
             `Refusing to remove remote @${member.handle}'s worktree: failed to pull branch (${pulled.reason})`,
           );
@@ -2382,7 +2394,7 @@ export class SwarmManager implements FrameObserver {
               reason: "pull failed",
             }));
             const label = `@${m.handle} (${m.worktreeBranch})`;
-            if (!pulled.ok) unlandedWorktrees.push(label);
+            if (!pulled.ok && !pulled.reason.includes("no new commits")) unlandedWorktrees.push(label);
           }
           if (m.state !== "retired" && this.deps.isLive(m.tabId)) {
             await this.settleMemberSession(m).catch(() => {});

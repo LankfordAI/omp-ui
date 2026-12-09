@@ -1,3 +1,4 @@
+import { parseFleetEphemeralWorkspace, type FleetEphemeralWorkspace } from "./fleet-workspace-types";
 import { isApprovalMode } from "./approval";
 import type { ApprovalMode, ModelCatalogSnapshot } from "./types";
 import type { RpcFrame } from "./rpc/codec";
@@ -145,6 +146,8 @@ export interface SwarmSpawnSpec {
   thinkingLevel?: string | null;
   /** Optional approval-mode override applied atomically at spawn before the initial brief runs. */
   approvalMode?: ApprovalMode | null;
+  /** Zero-setup ephemeral workspace staged on a remote host lacking the repo. */
+  ephemeralWorkspace?: FleetEphemeralWorkspace | null;
 }
 
 export interface SwarmMember {
@@ -844,6 +847,7 @@ export function parseSwarmSpawnSpec(value: unknown): SwarmSpawnSpec {
     model: true,
     thinkingLevel: true,
     approvalMode: true,
+    ephemeralWorkspace: true,
   };
   for (const key of Object.keys(value)) {
     if (!Object.hasOwn(allowed, key)) {
@@ -900,6 +904,13 @@ export function parseSwarmSpawnSpec(value: unknown): SwarmSpawnSpec {
     }
     approvalMode = value.approvalMode;
   }
+  let ephemeralWorkspace: FleetEphemeralWorkspace | null | undefined;
+  if (value.ephemeralWorkspace !== undefined) {
+    ephemeralWorkspace =
+      value.ephemeralWorkspace === null
+        ? null
+        : parseFleetEphemeralWorkspace(value.ephemeralWorkspace, "spawn request.swarm.ephemeralWorkspace");
+  }
   return {
     swarmId,
     memberId,
@@ -912,6 +923,7 @@ export function parseSwarmSpawnSpec(value: unknown): SwarmSpawnSpec {
     ...(model !== undefined ? { model } : {}),
     ...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
     ...(approvalMode !== undefined ? { approvalMode } : {}),
+    ...(ephemeralWorkspace !== undefined ? { ephemeralWorkspace } : {}),
   };
 }
 

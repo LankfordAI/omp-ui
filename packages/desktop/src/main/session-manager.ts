@@ -50,6 +50,10 @@ import {
   CHAT_VAULT_PROJECT_NAME,
   createChatDir,
   removeChatDir,
+  isCanonicalFleetWorkspaceDir,
+  removeFleetWorkspaceDir,
+  PROVIDER_KEY_SPECS,
+  type FleetEphemeralWorkspace,
   eventFilterEchoIsDelta,
   EVENT_FILTER_COMMAND_ID,
   serializeRpcCommand,
@@ -219,9 +223,6 @@ import {
   type ProjectWorktreeSetup,
   type WorktreeSetupState,
   type ThemeToolArgs,
-  GRANT_RAISES_PER_RUN,
-  type FleetGrantRaisePrompt,
-  type FleetGrantRaiseDecision,
   SECRET_REQUESTS_PER_RUN,
   type SecretRequestPrompt,
   type SecretRequestDecision,
@@ -258,7 +259,6 @@ import { parseArtifactPromptReferences, splitArtifactRefreshContext } from "@omp
 import { isPlanStatusFrame, PlanGateTracker, type PlanGate } from "./plan-gate-tracker";
 import { ProjectRequestGate } from "./project-request-gate";
 import { CardRequestGate } from "./card-request-gate";
-import type { FleetGrantRaiseRequests } from "./fleet-grant-raise";
 import type { SecretRequestService } from "./secret-requests";
 import { SessionSecretStore } from "./session-secret-store";
 import { PlanPreflightController } from "./plan-preflight";
@@ -453,7 +453,7 @@ export interface SessionManagerDependencies {
    */
   readModelSelectorError?: (selector: string, cwd: string) => Promise<string | null>;
   /** The owner's `omp models` chat catalog for fleet model choice (#956); absent = unreadable. */
-  readModelCatalog?: () => Promise<ModelCatalogSnapshot>;
+  readModelCatalog?: (extraEnv?: NodeJS.ProcessEnv) => Promise<ModelCatalogSnapshot>;
   getOmpPath: () => string | null;
   /**
    * The provider ids whose sign-in must run in a terminal (issue #1197); the
@@ -466,6 +466,8 @@ export interface SessionManagerDependencies {
   getWorktreesRoot: () => string;
   /** Where chat scratch dirs live (ADR-0059). */
   getChatsRoot: () => string;
+  /** Where disposable ephemeral fleet workspaces live (`<dataDir>/fleet-workspaces`). */
+  getFleetWorkspacesRoot?: () => string;
   send: (channel: string, ...args: unknown[]) => void;
   broadcast: () => Promise<void>;
   attention?: Attention;
@@ -538,7 +540,6 @@ export interface SessionManagerDependencies {
   /** True when at least one non-self remote instance is configured; defaults to `() => false` (Host Lite). */
   hasRemoteInstances?: () => boolean;
   /** Card-gated grant raise answerer (#1393); lazy like `fleet` — the backend constructs it after this manager. */
-  grantRaiseRequests?: () => FleetGrantRaiseRequests | undefined;
   /** Card-gated ephemeral session secrets (ADR-0105); lazy like `grantRaiseRequests`. */
   secretRequests?: () => SecretRequestService | undefined;
   /** The fleet-wake ledger (ADR-0069); lazy like `fleet`. */
@@ -656,12 +657,12 @@ export class SessionManager {
   private readonly routineLifecycle: RoutineLifecycleObserver | null;
   /** Agent project requests waiting on the user's card (#1228, ADR-0099); in memory only. */
   readonly projectRequests: ProjectRequestGate;
-  /** Agent grant raises waiting on the user's card (#1393); in memory only. */
-  readonly grantRaises: CardRequestGate<FleetGrantRaisePrompt, FleetGrantRaiseDecision>;
   /** Agent session-secret requests waiting on the user's card (ADR-0105); in memory only. */
   readonly secretRequests: CardRequestGate<SecretRequestPrompt, SecretRequestDecision>;
   /** RAM-only per-tab held session secrets (ADR-0105); wiped on settle, delete, revoke, and exit. */
   readonly secretStore = new SessionSecretStore();
+  /** RAM-only per-tab forwarded provider API keys; never persisted, never logged, cleared on settle/delete/rollback/exit. */
+  readonly #ephemeralProviderEnv = new Map<string, Record<string, string>>();
   /** The omp collab local-registry watcher for terminal tabs (issue #686). */
   private readonly collab: CollabTracker;
   private readonly gate: SpawnGate;
@@ -781,18 +782,6 @@ export class SessionManager {
         if (!this.awaitingHumanAnswer(tabId)) this.stallWatchdog.humanAnswered(tabId);
       },
     });
-    this.grantRaises = new CardRequestGate<FleetGrantRaisePrompt, FleetGrantRaiseDecision>(
-      {
-        broadcast: () => this.deps.broadcast(),
-        onSettled: (tabId) => {
-          if (!this.awaitingHumanAnswer(tabId)) this.stallWatchdog.humanAnswered(tabId);
-        },
-        onRaised: (tabId) => deps.attention?.grantRaiseRequested(tabId),
-        onSettleAttention: (tabId) => deps.attention?.grantRaiseSettled(tabId),
-        perRun: GRANT_RAISES_PER_RUN,
-      },
-      "grant raise",
-    );
     this.secretRequests = new CardRequestGate<SecretRequestPrompt, SecretRequestDecision>(
       {
         broadcast: () => this.deps.broadcast(),
@@ -1029,12 +1018,6 @@ export class SessionManager {
               projectManage: (tabId, args) => fleetHosts().remoteProjectManage(tabId, args),
               // Fleet remote version update: the manager answers polls for jobs it started; refusals ride the answer.
               update: (tabId, args) => fleetHosts().update(tabId, args),
-              grantRaise: (tabId, args, control) => {
-                const requests = deps.grantRaiseRequests?.();
-                return requests === undefined
-                  ? Promise.resolve({ ok: false, reason: "grant raises are unavailable in this session" })
-                  : requests.request(tabId, args, control);
-              },
             },
           }),
       ...(deps.secretRequests === undefined
@@ -1151,7 +1134,6 @@ export class SessionManager {
       this.autoresearch,
       this.sessionSpends,
       this.projectRequests,
-      this.grantRaises,
       this.secretRequests,
       this.dialogGates,
       ...(this.routineLifecycle === null ? [] : [this.routineLifecycle]),
@@ -1301,6 +1283,7 @@ export class SessionManager {
     this.sessionSpends.disposeAll();
     this.planPreflight.clearAll();
     this.secretStore.disposeAll();
+    this.#ephemeralProviderEnv.clear();
     this.#pendingResumeCommands.clear();
   }
 
@@ -1333,6 +1316,7 @@ export class SessionManager {
       this.turns.clear(tabId);
       // A successor process gets its own first-title chance (issue #1090).
       this.firstTitleShots.delete(tabId);
+      this.#ephemeralProviderEnv.delete(tabId);
       for (const obs of this.frameObservers) obs.onExit(tabId, { exitCode, intentional: entry.suppressExit === true });
       this.collab.noteLiveChange();
       this.deps.attention?.sessionExit(tabId);
@@ -1651,8 +1635,17 @@ export class SessionManager {
     }
   }
 
-  /** The fresh-spawn provider gate for one project path: an API key, a provider sign-in, or a models.yml provider. */
-  modelProviderReady(projectCwd: string): boolean {
+  /** The fresh-spawn provider gate for one project path: an API key, a provider sign-in, a models.yml provider, or forwarded ephemeral provider env. */
+  modelProviderReady(projectCwd: string, extraEnv?: Record<string, string>): boolean {
+    if (extraEnv !== undefined) {
+      for (const spec of PROVIDER_KEY_SPECS) {
+        if (spec.group !== "models") continue;
+        const names = [spec.env, ...(spec.alsoRead ?? [])];
+        if (names.some((name) => typeof extraEnv[name] === "string" && extraEnv[name]!.length > 0)) {
+          return true;
+        }
+      }
+    }
     return (
       this.deps.providerKeys.hasModelProvider(projectCwd) ||
       (this.deps.hasOAuthProvider?.() ?? false) ||
@@ -1666,7 +1659,9 @@ export class SessionManager {
     ask: { source: AskSource; title: string; text: string } | null = null,
   ): Promise<{ tabId: string }> {
     const ompPath = this.requireOmpPath();
-    if (req.origin === "new" && !this.modelProviderReady(req.projectCwd)) {
+    const extraProviderEnv =
+      req.origin === "new" && req.mode === "rpc-ui" ? req.ephemeralProviderEnv : undefined;
+    if (req.origin === "new" && !this.modelProviderReady(req.projectCwd, extraProviderEnv)) {
       throw new Error(
         "No model provider is configured. Add an API key or sign in to a provider under Settings → Providers before starting a session.",
       );
@@ -1681,7 +1676,6 @@ export class SessionManager {
           "A session owned by another instance must be started from that instance.",
       );
     }
-
     const fresh = req.origin === "new";
     let freshTabId: string | undefined;
     let projectCwd: string | undefined;
@@ -1694,6 +1688,14 @@ export class SessionManager {
         if (this.live.has(req.resumeTabId)) return { tabId: req.resumeTabId };
         const existing = this.deps.registry.sessions.find((s) => s.tabId === req.resumeTabId);
         if (!existing) throw new Error(`unknown session tab ${req.resumeTabId}`);
+        if (
+          existing.ephemeralWorkspace != null &&
+          (existing.ephemeralWorkspace.cleanedAt != null || !fs.existsSync(existing.ephemeralWorkspace.workspacePath))
+        ) {
+          throw new Error(
+            "This ephemeral fleet workspace was cleaned up when the session settled; start a new dispatch from the orchestrating machine.",
+          );
+        }
         // A chat whose scratch dir the user deleted gets it back before omp
         // boots in it; a non-canonical path (hand-edited registry) throws.
         if (existing.chat && !fs.existsSync(existing.projectCwd)) {
@@ -1719,12 +1721,29 @@ export class SessionManager {
           : chat
             ? this.deps.registry.getSetting("chatLastThinkingLevel")
             : (project?.lastThinkingLevel ?? null);
+        const ephemeralWorkspace: FleetEphemeralWorkspace | null =
+          req.mode === "rpc-ui"
+            ? (req.fleet?.ephemeralWorkspace ?? req.swarm?.ephemeralWorkspace ?? null)
+            : null;
+        if (ephemeralWorkspace !== null) {
+          const root = this.deps.getFleetWorkspacesRoot?.();
+          if (!root || !isCanonicalFleetWorkspaceDir(root, ephemeralWorkspace.workspacePath)) {
+            throw new Error(`invalid ephemeral fleet workspace path: ${ephemeralWorkspace.workspacePath}`);
+          }
+          if (path.resolve(ephemeralWorkspace.workspacePath) !== path.resolve(req.projectCwd)) {
+            throw new Error("ephemeralWorkspace.workspacePath must match projectCwd");
+          }
+          if (req.worktree !== null) {
+            throw new Error("ephemeral fleet workspace sessions cannot also request a git worktree");
+          }
+        }
         // #956: resolve before anything is minted, so a refusal leaves no worktree
         // or record behind (the catch rethrows when neither exists).
-        const fleetChoice = req.fleet === undefined ? null : await this.#fleetModelChoice(req.fleet, project, thinkingSeed);
+        const fleetChoice =
+          req.fleet === undefined
+            ? null
+            : await this.#fleetModelChoice(req.fleet, project, thinkingSeed, extraProviderEnv);
         const minted = req.worktree;
-        // A fresh mint acquires the new checkout under the checkout-scoped
-        // mutex (change 6), keyed by the path about to be created, so no
         // reclaim pass ever races the creation. Existing checkouts go through
         // the spawn() wrapper above; "reuse" also references an existing path.
         const preparedWorktree =
@@ -1757,6 +1776,8 @@ export class SessionManager {
           req.fleet == null &&
           // A swarm worker always boots cold with its own initial brief and host tools (ADR-0103).
           req.swarm == null &&
+          ephemeralWorkspace === null &&
+          extraProviderEnv === undefined &&
           gateSelector(this.gate) === null &&
           this.gate.advisorModel === null &&
           // The plan key includes projectCwd, and a chat cwd is never reused.
@@ -1866,6 +1887,7 @@ export class SessionManager {
                 remoteCoordinator: req.swarm.remoteCoordinator ?? null,
               }
             : null,
+          ...(ephemeralWorkspace === null ? {} : { ephemeralWorkspace }),
           settledAtMs: null,
           heldPrompt: null,
           scheduledPrompt: null,
@@ -1886,6 +1908,9 @@ export class SessionManager {
         if (ask) stageAskContext(path.join(this.deps.getSessionsRoot(), record.lineageDir), ask.text);
         // The dispatch prompt waits on disk until omp acknowledges it (ADR-0061).
         if (req.fleet) stageFleetPrompt(path.join(this.deps.getSessionsRoot(), record.lineageDir), req.fleet.prompt);
+        if (extraProviderEnv !== undefined && Object.keys(extraProviderEnv).length > 0) {
+          this.#ephemeralProviderEnv.set(record.tabId, { ...extraProviderEnv });
+        }
       }
 
       const mode = req.origin === "resume" ? (req.mode ?? record.mode) : req.mode;
@@ -1963,7 +1988,7 @@ export class SessionManager {
       }
       // A fleet spawn never consumed a slot (ADR-0061), so it has nothing to
       // refill, and its #956 model choice must not template the pool.
-      if (fresh && mode === "rpc-ui" && !record.chat && (req.origin !== "new" || req.fleet === undefined)) {
+      if (fresh && mode === "rpc-ui" && !record.chat && record.ephemeralWorkspace == null && (req.origin !== "new" || (req.fleet === undefined && (req.mode !== "rpc-ui" || req.ephemeralProviderEnv === undefined)))) {
         this.warmPool.scheduleRefill({
           planKey: warmPlanKey({
             ompPath,
@@ -1986,6 +2011,7 @@ export class SessionManager {
     } catch (cause) {
       if (warmHandoff !== null) this.warmPool.release(warmHandoff.slot);
       const rollbackTabId = record?.tabId ?? freshTabId ?? (req.origin === "resume" ? req.resumeTabId : undefined);
+      if (rollbackTabId) this.#ephemeralProviderEnv.delete(rollbackTabId);
       if (!rollbackTabId || projectCwd === undefined || (!record && !mintedWorktree)) throw cause;
       return this.rollbackSpawn(rollbackTabId, projectCwd, fresh, mintedWorktree, cause);
     }
@@ -2057,6 +2083,16 @@ export class SessionManager {
                 await removeChatDir(this.deps.getChatsRoot(), freshRecord.projectCwd);
               } catch (error) {
                 fail("remove spawned chat dir", error);
+              }
+            }
+            if (freshRecord.ephemeralWorkspace != null && this.deps.getFleetWorkspacesRoot) {
+              try {
+                await removeFleetWorkspaceDir(
+                  this.deps.getFleetWorkspacesRoot(),
+                  freshRecord.ephemeralWorkspace.workspacePath,
+                );
+              } catch (error) {
+                fail("remove spawned ephemeral fleet workspace", error);
               }
             }
             }
@@ -2905,7 +2941,10 @@ export class SessionManager {
             childEnv: privateChildEnv(record.private),
             // omp children get provider credentials through this overlay
             // only — the sanitized base env strips them (finding 9).
-            providerEnv: providerKeyEnv((envName) => this.deps.providerKeys.rolloutValue(envName)),
+            providerEnv: {
+              ...providerKeyEnv((envName) => this.deps.providerKeys.rolloutValue(envName)),
+              ...(this.#ephemeralProviderEnv.get(record.tabId) ?? {}),
+            },
             extensions,
             initialCommands: commandsAtReady,
             onInputFrame: sinks.onInputFrame,
@@ -2955,9 +2994,12 @@ export class SessionManager {
     return { tabId: record.tabId };
   }
 
-  #readCatalog(): Promise<ModelCatalogSnapshot> {
+  #readCatalog(extraEnv?: Record<string, string>): Promise<ModelCatalogSnapshot> {
     const read = this.deps.readModelCatalog;
     if (read === undefined) return Promise.resolve({ models: [], discovered: false, error: "model catalog unavailable" });
+    if (extraEnv !== undefined && Object.keys(extraEnv).length > 0) {
+      return read(extraEnv);
+    }
     this.#catalogRead ??= read().finally(() => {
       this.#catalogRead = null;
     });
@@ -2969,6 +3011,7 @@ export class SessionManager {
     spec: FleetSpawnSpec,
     project: ProjectRecord | undefined,
     seedLevel: string | null,
+    extraEnv?: Record<string, string>,
   ): Promise<FleetModelChoice> {
     const projectModel = project?.defaultModel ?? project?.lastModel ?? null;
     const requestedModel = spec.model ?? null;
@@ -2985,7 +3028,7 @@ export class SessionManager {
       favoritesFirst,
       projectModel,
       seedLevel,
-      catalog: await this.#readCatalog(),
+      catalog: await this.#readCatalog(extraEnv),
       favorites: this.deps.registry.getFavorites(),
       reachable: async (model) => {
         const resolve = this.deps.resolveModelHold;
@@ -3331,8 +3374,6 @@ export class SessionManager {
       return refused(`no session on this machine carries dispatch ${req.dispatchId}`);
     const by = record.fleet.requestedBy;
     if (!fleetRequesterOwns(by, req.requester)) return refused(fleetOwnerRefusal(by, "finish"));
-    const wt = record.worktree;
-    if (wt === null) return refused("the dispatched session does not run in a worktree; there is nothing to finish");
     const tabId = record.tabId;
     const busy = (): string | null => {
       if (this.pendingOp(tabId)) return "another operation on the session is still running";
@@ -3340,6 +3381,24 @@ export class SessionManager {
       if (this.awaitingHumanAnswer(tabId)) return "the session is waiting for the user's answer; only the user can answer it";
       return null;
     };
+    if (record.ephemeralWorkspace != null) {
+      const beforeEphemeral = busy();
+      if (beforeEphemeral !== null) return refused(beforeEphemeral);
+      if (!(await this.settleSession(tabId, { reclaimWorktree: false }))) {
+        return refused("the session's process did not stop, so nothing was removed");
+      }
+      return {
+        status: "finished",
+        destination: req.landedOn ?? "orchestrator",
+        worktreePath: record.ephemeralWorkspace.workspacePath,
+        checkoutKept: null,
+        branch: record.ephemeralWorkspace.branch,
+        branchOutcome: "removed",
+        workingBranches: [],
+      };
+    }
+    const wt = record.worktree;
+    if (wt === null) return refused("the dispatched session does not run in a worktree; there is nothing to finish");
     const before = busy();
     if (before !== null) return refused(before);
     const first = await this.worktreeOps.landedFinish(record.projectCwd, wt, req.landedOn);
@@ -4334,7 +4393,6 @@ export class SessionManager {
       this.planGates.pending(tabId) ||
       this.dialogGates.hasOpen(tabId) ||
       this.projectRequests.pending(tabId) ||
-      this.grantRaises.pending(tabId) ||
       this.secretRequests.pending(tabId)
     );
   }
@@ -4354,32 +4412,6 @@ export class SessionManager {
     return this.projectRequests.answer(tabId, promptId, decision === "allow" ? { kind: "allow", parent } : { kind: "deny" });
   }
 
-  /**
-   * Settles a grant raise card (#1393). The secret rides only into the gate
-   * answer, then once to the member through the dispatcher — never into a
-   * log, a broadcast, or a refusal reason.
-   */
-  answerGrantRaise(
-    tabId: string,
-    promptId: string,
-    decision: "allow" | "deny",
-    secret: string | null,
-  ): { ok: true } | { ok: false; reason: string } {
-    // The gate's staleness answer wins over the secret rule: a stale or
-    // duplicate promptId must never surface as a secret complaint.
-    if (decision === "allow" && (secret ?? "").trim() === "") {
-      const pending = this.grantRaises.prompt(tabId);
-      if (pending === null || pending.promptId !== promptId) {
-        return { ok: false, reason: "this request is no longer pending" };
-      }
-      return { ok: false, reason: "type the member's password or access token to grant" };
-    }
-    return this.grantRaises.answer(
-      tabId,
-      promptId,
-      decision === "allow" ? { kind: "allow", secret: (secret ?? "").trim() } : { kind: "deny" },
-    );
-  }
 
   /**
    * Answers a first-entry session secret card on the owning desktop app (ADR-0105).
@@ -4505,27 +4537,11 @@ export class SessionManager {
     return null;
   }
 
-  /**
-   * Why this tab may not raise a grant raise, or null when it may (#1393, #1629):
-   * a live native session with the remote fleet host tools registered (which
-   * requires session access granted, at least one remote instance, and either
-   * Chat or `fleetAgentHostTools`), not private, not in Plan mode.
-   */
-  grantRaiseEligibility(tabId: string): string | null {
-    const entry = this.live.get(tabId);
-    const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
-    if (entry?.kind !== "rpc-ui" || record === undefined) return "this session is not a live native session";
-    if (!entry.fleetHostToolsRegistered) return "this session cannot raise fleet access";
-    if (record.private) return "private sessions do not raise fleet access";
-    if (record.agentMode === "plan") return "Plan mode: a grant raise is a state change; propose it in your plan instead";
-    return null;
-  }
 
   private awaitingHumanAnswer(tabId: string): boolean {
     if (this.planGates.pending(tabId)) return true;
     if (this.planPreflight.isHeld(tabId)) return true;
     if (this.projectRequests.pending(tabId)) return true;
-    if (this.grantRaises.pending(tabId)) return true;
     if (this.secretRequests.pending(tabId)) return true;
     return this.dialogGates.hasOpen(tabId);
   }
@@ -4671,6 +4687,7 @@ export class SessionManager {
       }
       if (!settled) return false;
       const clearedSecrets = this.secretStore.clearTab(tabId);
+      this.#ephemeralProviderEnv.delete(tabId);
       this.releaseCheckoutClaim(tabId);
       this.cancelWorktreeSetup(tabId);
       const rec = this.deps.registry.sessions.find((s) => s.tabId === tabId);
@@ -4686,6 +4703,17 @@ export class SessionManager {
           });
           if (clearedSnooze) this.deps.onSnoozeCleared?.(tabId);
           changed = true;
+        }
+        if (rec.ephemeralWorkspace != null && !rec.ephemeralWorkspace.cleanedAt && this.deps.getFleetWorkspacesRoot) {
+          try {
+            await removeFleetWorkspaceDir(this.deps.getFleetWorkspacesRoot(), rec.ephemeralWorkspace.workspacePath);
+            this.deps.registry.updateSession(tabId, {
+              ephemeralWorkspace: { ...rec.ephemeralWorkspace, cleanedAt: new Date().toISOString() },
+            });
+            changed = true;
+          } catch (err) {
+            console.warn("[sessions] ephemeral workspace cleanup failed; the boot sweep retries:", err);
+          }
         }
         // Silently reclaim an unshared clean worktree that is empty (0 ahead) or
         // whose linked pull requests are all merged (issue #1408). Skipped when
@@ -5207,6 +5235,7 @@ export class SessionManager {
     this.toolControl.dispose(tabId);
     this.planPreflight.dispose(tabId);
     this.secretStore.clearTab(tabId);
+    this.#ephemeralProviderEnv.delete(tabId);
     this.secretRequests.dispose(tabId);
     this.heldPrompts.dispose(tabId);
     this.scheduledPrompts.dispose(tabId);
@@ -5229,6 +5258,12 @@ export class SessionManager {
       // A branch shares the scratch dir; only the last record takes it along.
       await removeChatDir(this.deps.getChatsRoot(), record.projectCwd).catch((err: unknown) =>
         console.warn("[sessions] chat dir cleanup failed; the boot sweep retries:", err),
+      );
+    }
+    if (record.ephemeralWorkspace != null && this.deps.getFleetWorkspacesRoot) {
+      await removeFleetWorkspaceDir(this.deps.getFleetWorkspacesRoot(), record.ephemeralWorkspace.workspacePath).catch(
+        (err: unknown) =>
+          console.warn("[sessions] ephemeral workspace cleanup failed; the boot sweep retries:", err),
       );
     }
     await this.deps.broadcast();

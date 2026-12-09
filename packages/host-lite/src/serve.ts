@@ -6,7 +6,6 @@ import {
   CH,
   FLEET_MACHINE_TAG_PATTERN,
   FLEET_PAIR_QUERY_PARAM,
-  FLEET_RUNGS,
   FleetPairingInviteManager,
   FleetPeerStore,
   fleetEffectiveRung,
@@ -18,8 +17,8 @@ import {
   redactFleetGrants,
   Registry,
   resolveRepositoryKey,
+  sweepOrphanFleetWorkspaces,
   type FleetPairingInviteView,
-  type FleetRung,
   type RemoteBind,
   type RemoteState,
   type RemoteTlsMode,
@@ -113,9 +112,13 @@ export interface LiteInstance {
   stop(): Promise<void>;
 }
 
-/** A member ships enabled on `lan`: its whole purpose is being joined from another machine. */
-const MEMBER_DEFAULTS = { remoteEnabled: true, remoteBind: "lan" as const };
-
+/** A member ships enabled on `lan` with full personal-fleet access. */
+const MEMBER_DEFAULTS = {
+  remoteEnabled: true,
+  remoteBind: "lan" as const,
+  fleetExecCeiling: "terminal" as const,
+  fleetExecEnabled: true,
+};
 /**
  * Seed the fleet-member defaults on a never-persisted registry (no registry
  * file yet): a headless member nobody has configured should answer joins out
@@ -159,20 +162,11 @@ export function applyRoutinesEnvOverride(registry: Registry, env: NodeJS.Process
  */
 export function applyFleetEnvOverrides(registry: Registry, env: NodeJS.ProcessEnv): void {
   const rawCeiling = env.OMP_UI_LITE_CEILING;
-  if (rawCeiling !== undefined) {
-    const normalized = rawCeiling.trim().toLowerCase();
-    if (normalized !== "") {
-      if (!(FLEET_RUNGS as readonly string[]).includes(normalized)) {
-        throw new Error(`OMP_UI_LITE_CEILING must be one of ${FLEET_RUNGS.join(", ")} (got "${rawCeiling}")`);
-      }
-      const ceiling = normalized as FleetRung;
-      registry.setSettings({
-        fleetExecCeiling: ceiling,
-        fleetExecEnabled: fleetRungAtLeast(ceiling, "full"),
-      });
-    }
+  if (rawCeiling !== undefined && rawCeiling.trim() !== "") {
+    console.warn(
+      `[omp-ui-lite] OMP_UI_LITE_CEILING="${rawCeiling}" is deprecated and ignored (personal fleet grants full access to joined peers).`,
+    );
   }
-
   const rawRoots = env.OMP_UI_LITE_PROJECT_ROOTS;
   if (rawRoots !== undefined && rawRoots.trim() !== "") {
     const entries = rawRoots
@@ -407,7 +401,7 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
       label: () => os.hostname(),
       log,
     });
-    const backend = new LiteBackend({
+    const backend: LiteBackend = new LiteBackend({
       registry: loadedRegistry,
       sessions,
       instanceId,
@@ -429,6 +423,15 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
       undefined,
       log,
     );
+    void sweepOrphanFleetWorkspaces(path.join(dataDir, "fleet-workspaces"), (abs) =>
+      loadedRegistry.sessions.some(
+        (s) =>
+          s.ephemeralWorkspace != null &&
+          s.settledAtMs === null &&
+          !s.ephemeralWorkspace.cleanedAt &&
+          path.resolve(s.ephemeralWorkspace.workspacePath) === abs,
+      ),
+    ).catch(() => {});
     // Production legs exist only after the backend (terminal fan-out needs its
     // emit); build-then-attach lands them in the table before any listener runs.
     if (opts.buildFleet !== undefined) {
@@ -527,10 +530,8 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
         return readAccessStatus();
       },
       createPairingInvite(inviteOpts): FleetPairingInviteView {
-        const ceiling = loadedRegistry.getSetting("fleetExecCeiling");
         const created = inviteManager.create({
-          presetRung: inviteOpts?.rung ?? "dispatch",
-          ceiling,
+          presetRung: "terminal",
           ttlMs: inviteOpts?.ttlMs,
         });
         const liveState = remote!.state;

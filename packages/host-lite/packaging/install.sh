@@ -17,8 +17,6 @@ Usage: install.sh [options]
 
 Options:
   --service            Install and start the systemd user unit (~/.config/systemd/user/${BIN_NAME}.service).
-  --ceiling <rung>     Set OMP_UI_LITE_CEILING in ~/.local/share/${BIN_NAME}/service.env
-                       (one of: observe, dispatch, manage, full, terminal).
   --root <dir>         Add an allowed project root to OMP_UI_LITE_PROJECT_ROOTS in service.env
                        (repeatable; must be an absolute path other than /).
   -h, --help           Show this help and exit.
@@ -67,13 +65,13 @@ while [ "$#" -gt 0 ]; do
     --ceiling)
       [ "$#" -ge 2 ] || fail "--ceiling requires a value"
       validate_ceiling "$2"
-      CEILING="$2"
+      echo "omp-ui-lite install: warning: --ceiling is deprecated and ignored (personal fleet grants full access to joined peers)" >&2
       shift 2
       ;;
     --ceiling=*)
       val="${1#--ceiling=}"
       validate_ceiling "${val}"
-      CEILING="${val}"
+      echo "omp-ui-lite install: warning: --ceiling is deprecated and ignored (personal fleet grants full access to joined peers)" >&2
       shift
       ;;
     --root)

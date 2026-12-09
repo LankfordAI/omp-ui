@@ -188,6 +188,8 @@ export interface FleetHostReportLegs {
   packageFormat?: AppPackageFormat | null;
   /** Cached host capabilities (platform, arch, GPUs, toolchains) merged with live machine tags. */
   capabilities?(tags: readonly string[]): FleetHostCapabilities;
+  /** Non-secret list of configured provider IDs on this host (env/stored/OAuth/models.yml). */
+  configuredProviders?(): string[];
   /** Optional lifecycle cleanup for cached probes. */
   dispose?(): void;
 }

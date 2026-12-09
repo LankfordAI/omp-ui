@@ -350,6 +350,14 @@ function coversRegistrySessions(registry: Registry, candidate: unknown): candida
       }
     }
   }
+  const ephemeral = (candidate as Partial<BackendState>).ephemeralSessions;
+  if (Array.isArray(ephemeral)) {
+    for (const session of ephemeral) {
+      if (session !== null && typeof session === "object" && typeof session.tabId === "string") {
+        present.add(session.tabId);
+      }
+    }
+  }
   for (const record of registry.sessions) {
     if (!record.chat && !present.has(record.tabId)) return false;
   }
@@ -372,11 +380,19 @@ export function mergeRegistryState(registry: Registry, base: BackendState): Back
   for (const group of base.projects) {
     for (const session of group.sessions) rows.set(session.tabId, session);
   }
+  for (const session of base.ephemeralSessions ?? []) {
+    rows.set(session.tabId, session);
+  }
   const byProject = new Map<string, SessionSummary[]>();
+  const ephemeralSessions: SessionSummary[] = [];
   for (const record of registry.sessions) {
     if (record.chat) continue;
     const row = rows.get(record.tabId);
     if (row === undefined) continue;
+    if (record.ephemeralWorkspace != null) {
+      ephemeralSessions.push(row);
+      continue;
+    }
     const bucket = byProject.get(record.projectCwd);
     if (bucket) bucket.push(row);
     else byProject.set(record.projectCwd, [row]);
@@ -394,6 +410,7 @@ export function mergeRegistryState(registry: Registry, base: BackendState): Back
     ...broadcastSettings(registry),
     telemetryThemesEnabled: false,
     projects,
+    ephemeralSessions,
     modelFavorites: registry.getFavorites(),
     // A lite member is joined; it never joins anyone (the fleet is one level deep).
     remoteInstances: [],

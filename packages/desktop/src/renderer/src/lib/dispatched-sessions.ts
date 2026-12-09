@@ -1,6 +1,5 @@
 import type { BackendState, SessionSummary } from "@omp-ui/core/types";
-import { projectFaceFor, type ProjectFace } from "./repository-members";
-
+import { ephemeralProjectFace, projectFaceFor, type ProjectFace } from "./repository-members";
 /** One end of a dispatch link (#1226, ADR-0098), shaped like a sidebar entry. */
 export interface DispatchLink {
   session: SessionSummary;
@@ -58,6 +57,10 @@ export function resolveDispatchLinks(state: BackendState): ReadonlyMap<string, S
   for (const session of state.chats) {
     universe.push({ session, instanceId: null, nickname: null, project: null, reachable: true });
   }
+  for (const session of state.ephemeralSessions ?? []) {
+    const project = session.ephemeralWorkspace ? ephemeralProjectFace(state, null, session.ephemeralWorkspace) : null;
+    universe.push({ session, instanceId: null, nickname: null, project, reachable: true });
+  }
   for (const instance of state.remoteInstances) {
     if (instance.status === "self") continue;
     const reachable = instance.status === "joined";
@@ -66,6 +69,10 @@ export function resolveDispatchLinks(state: BackendState): ReadonlyMap<string, S
       for (const session of group.sessions) {
         universe.push({ session, instanceId: instance.id, nickname: instance.nickname, project, reachable });
       }
+    }
+    for (const session of instance.ephemeralSessions ?? []) {
+      const project = session.ephemeralWorkspace ? ephemeralProjectFace(state, instance.id, session.ephemeralWorkspace) : null;
+      universe.push({ session, instanceId: instance.id, nickname: instance.nickname, project, reachable });
     }
   }
 

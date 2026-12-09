@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
   CH,
-  fleetRungAtLeast,
   importVsCodeThemeFiles,
   isValidMcpServerName,
   normalizeKeybindingOverrides,
@@ -14,7 +13,6 @@ import {
   type KeybindingOverrides,
   type PlanFormat,
   type PlacementPreference,
-  type FleetRung,
   type Registry,
   type RequestHandlers,
   type RegistrySettings,
@@ -112,8 +110,6 @@ type SettingsHandlerChannels =
   | typeof CH.setFleetPlacement
   | typeof CH.setFleetAgentDispatch
   | typeof CH.setFleetAgentHostTools
-  | typeof CH.setFleetExecEnabled
-  | typeof CH.setFleetExecCeiling
   | typeof CH.setGlobalMcpServerEnabled
   | typeof CH.setFleetProjectRoots
   | typeof CH.setFleetMachineTags;
@@ -123,8 +119,6 @@ interface SettingsHandlerDependencies {
   broadcast: () => Promise<void>;
   supportedCompactionMethods: () => Promise<string[]>;
   onAppUpdateTrainChanged: () => Promise<void>;
-  /** Exec switch or ceiling moved: revoke detached execs that lost Full control (issue #905). */
-  onFleetLadderChanged: () => void;
   /** Sharing preference changed: synchronously cancel revoked delivery before broadcasting. */
   onTelemetryChanged: () => void;
   /** Revoke synchronously; roster reconciliation must not delay authoritative state. */
@@ -293,24 +287,6 @@ export function registerSettingsHandlers(
     },
     [CH.setFleetAgentDispatch]: (value: boolean) => commit("fleetAgentDispatch", value),
     [CH.setFleetAgentHostTools]: (value: boolean) => commit("fleetAgentHostTools", value),
-    // The ceiling is the sole member-side master gate; setFleetExecEnabled stays
-    // as a compat shim that lowers a full/terminal ceiling to "manage" when false.
-    // Running detached execs and terminals are re-checked before the broadcast so
-    // a slow or failing state build cannot leave a revoked one running (issue #905).
-    [CH.setFleetExecEnabled]: async (value: boolean) => {
-      if (!value && fleetRungAtLeast(deps.registry.getSetting("fleetExecCeiling"), "full")) {
-        deps.registry.setSetting("fleetExecCeiling", "manage");
-      }
-      deps.registry.setSetting("fleetExecEnabled", value);
-      deps.onFleetLadderChanged();
-      await deps.broadcast();
-    },
-    [CH.setFleetExecCeiling]: async (value: FleetRung) => {
-      deps.registry.setSetting("fleetExecCeiling", value);
-      deps.registry.setSetting("fleetExecEnabled", fleetRungAtLeast(value, "full"));
-      deps.onFleetLadderChanged();
-      await deps.broadcast();
-    },
     // The parser is the sanitizer: non-absolute or control-char rows drop.
     [CH.setFleetProjectRoots]: (roots: string[]) => commit("fleetProjectRoots", parseFleetProjectRoots(roots)),
     [CH.setFleetMachineTags]: (tags: string[]) => commit("fleetMachineTags", parseFleetMachineTags(tags)),

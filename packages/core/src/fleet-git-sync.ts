@@ -5,7 +5,7 @@
  */
 import { CONTROL_CHARS, parseFleetRequester, type FleetRequester } from "./fleet";
 
-export const FLEET_GIT_BUNDLE_MAX_BYTES = 32 * 1024 * 1024; // 32 MiB
+export const FLEET_GIT_BUNDLE_MAX_BYTES = 64 * 1024 * 1024; // 64 MiB
 export const FLEET_GIT_BUNDLE_CHUNK_BYTES = 1024 * 1024; // 1 MiB
 export const FLEET_GIT_SYNC_REF_PREFIX = "refs/omp-ui/sync/";
 export const FLEET_GIT_SHA_PATTERN = /^[0-9a-f]{40,64}$/i;
@@ -23,6 +23,21 @@ export type FleetGitHasCommitOutcome =
   | { status: "ok"; has: boolean }
   | { status: "refused"; reason: string };
 
+export interface FleetEphemeralPushSpec {
+  /** Display name / basename of the project on the orchestrator (1..128 safe chars). */
+  projectName: string;
+  /** Working branch name checked out inside the ephemeral workspace. */
+  branch: string;
+  /** Normalized `host/owner/repo` or null for local-only repos. */
+  originRepositoryKey: string | null;
+  /** Orchestrator local checkout path. */
+  originProjectCwd: string;
+  /** Orchestrator instanceId. */
+  originInstanceId: string;
+  /** Orchestrator HEAD or WIP snapshot commit SHA. */
+  originBaseSha: string;
+}
+
 export interface FleetGitBundlePushStartRequest {
   requester: FleetRequester;
   projectCwd: string;
@@ -31,6 +46,8 @@ export interface FleetGitBundlePushStartRequest {
   totalBytes: number;
   /** Optional: initialize a new repo under the first declared project root if projectCwd is omitted (on-demand local-only bundle provisioning). */
   initRepoName?: string | null;
+  /** Optional: stage a zero-setup ephemeral workspace under `<fleetWorkspacesRoot>/ws-<uuid>` without registering a project. */
+  ephemeral?: FleetEphemeralPushSpec | null;
 }
 export type FleetGitBundlePushStartOutcome =
   | { status: "accepted"; transferId: string }
@@ -269,10 +286,64 @@ export function parseFleetGitHasCommitRequest(value: unknown): FleetGitHasCommit
   return { requester, projectCwd, sha: req.sha };
 }
 
+function parseFleetEphemeralPushSpec(value: unknown, label: string): FleetEphemeralPushSpec {
+  const spec = objectValue(value, label);
+  rejectUnknownKeys(
+    spec,
+    ["projectName", "branch", "originRepositoryKey", "originProjectCwd", "originInstanceId", "originBaseSha"],
+    label,
+  );
+  if (
+    typeof spec.projectName !== "string" ||
+    spec.projectName.trim() === "" ||
+    spec.projectName.length > 128 ||
+    CONTROL_CHARS.test(spec.projectName)
+  ) {
+    throw new Error(`${label}.projectName must be 1..128 safe characters`);
+  }
+  const branch = typeof spec.branch === "string" ? sanitizeLocalPullBranchName(spec.branch) : null;
+  if (branch === null) {
+    throw new Error(`${label}.branch must be a valid git branch name`);
+  }
+  let originRepositoryKey: string | null;
+  if (spec.originRepositoryKey === null) {
+    originRepositoryKey = null;
+  } else if (
+    typeof spec.originRepositoryKey === "string" &&
+    spec.originRepositoryKey.trim() !== "" &&
+    spec.originRepositoryKey.length <= 256 &&
+    !CONTROL_CHARS.test(spec.originRepositoryKey)
+  ) {
+    originRepositoryKey = spec.originRepositoryKey;
+  } else {
+    throw new Error(`${label}.originRepositoryKey must be a non-empty string or null`);
+  }
+  const originProjectCwd = nonEmptyPath(spec.originProjectCwd, `${label}.originProjectCwd`);
+  if (
+    typeof spec.originInstanceId !== "string" ||
+    spec.originInstanceId.trim() === "" ||
+    spec.originInstanceId.length > 128 ||
+    CONTROL_CHARS.test(spec.originInstanceId)
+  ) {
+    throw new Error(`${label}.originInstanceId must be a non-empty id`);
+  }
+  if (typeof spec.originBaseSha !== "string" || !isValidGitSha(spec.originBaseSha)) {
+    throw new Error(`${label}.originBaseSha must be a 40-64 character hex git commit SHA`);
+  }
+  return {
+    projectName: spec.projectName.trim(),
+    branch,
+    originRepositoryKey,
+    originProjectCwd,
+    originInstanceId: spec.originInstanceId,
+    originBaseSha: spec.originBaseSha.toLowerCase(),
+  };
+}
+
 export function parseFleetGitBundlePushStartRequest(value: unknown): FleetGitBundlePushStartRequest {
   const label = "fleet git bundle pushStart request";
   const req = objectValue(value, label);
-  rejectUnknownKeys(req, ["requester", "projectCwd", "syncId", "totalBytes", "initRepoName"], label);
+  rejectUnknownKeys(req, ["requester", "projectCwd", "syncId", "totalBytes", "initRepoName", "ephemeral"], label);
   const requester = parseFleetRequester(req.requester, `${label}.requester`);
   let initRepoName: string | null | undefined;
   if (req.initRepoName !== undefined) {
@@ -284,8 +355,15 @@ export function parseFleetGitBundlePushStartRequest(value: unknown): FleetGitBun
       throw new Error(`${label}.initRepoName must be a safe repository name or null`);
     }
   }
+  let ephemeral: FleetEphemeralPushSpec | null | undefined;
+  if (req.ephemeral !== undefined) {
+    ephemeral = req.ephemeral === null ? null : parseFleetEphemeralPushSpec(req.ephemeral, `${label}.ephemeral`);
+  }
+  if (ephemeral && initRepoName) {
+    throw new Error(`${label}.ephemeral cannot be combined with initRepoName`);
+  }
   let projectCwd: string;
-  if (initRepoName && req.projectCwd === "") {
+  if ((initRepoName || ephemeral) && req.projectCwd === "") {
     projectCwd = "";
   } else {
     projectCwd = nonEmptyPath(req.projectCwd, `${label}.projectCwd`);
@@ -302,6 +380,7 @@ export function parseFleetGitBundlePushStartRequest(value: unknown): FleetGitBun
     syncId: req.syncId,
     totalBytes: req.totalBytes,
     ...(initRepoName === undefined ? {} : { initRepoName }),
+    ...(ephemeral === undefined ? {} : { ephemeral }),
   };
 }
 

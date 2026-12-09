@@ -3496,87 +3496,6 @@ describe("human-answer published state (issue #436)", () => {
     expect(manager.pendingDialogs(TAB)).toEqual([]);
   });
 
-  it("holds a grant raise through the card and settles it on the answer (#1393)", async () => {
-    const { manager, registry } = setup({ mode: "rpc-ui", hasRemoteInstances: () => true });
-    registry.setSetting("fleetAgentDispatch", true);
-    await manager.spawn({ origin: "new", chat: true, mode: "rpc-ui", advisor: false, cols: 80, rows: 24 });
-    const tabId = registry.sessions.at(-1)!.tabId;
-    expect(manager.grantRaiseEligibility(tabId)).toBeNull();
-
-    const prompt: Core.FleetGrantRaisePrompt = {
-      promptId: "g1",
-      machine: "studio",
-      rung: "manage",
-      currentRung: "dispatch",
-      requestedAt: "2026-11-27T00:00:00.000Z",
-    };
-    const held = manager.grantRaises.request(tabId, prompt, new AbortController().signal);
-    expect(manager.pendingAnswer(tabId)).toBe(true);
-    expect(manager.grantRaises.prompt(tabId)?.promptId).toBe("g1");
-
-    expect(manager.answerGrantRaise(tabId, "g1", "allow", "  s3cret  ")).toEqual({ ok: true });
-    expect(await held).toEqual({ kind: "allow", secret: "s3cret" });
-    expect(manager.pendingAnswer(tabId)).toBe(false);
-    expect(manager.answerGrantRaise(tabId, "g1", "allow", null)).toEqual({
-      ok: false,
-      reason: "this request is no longer pending",
-    });
-  });
-
-  it("refuses grantRaiseEligibility on a session-only tab (no fleet host tools) (#1629)", async () => {
-    // 0 remotes: chat has session/project tools only, not fleet host tools.
-    const noRemotes = setup({ mode: "rpc-ui", hasRemoteInstances: () => false });
-    await noRemotes.manager.spawn({ origin: "new", chat: true, mode: "rpc-ui", advisor: false, cols: 80, rows: 24 });
-    const chatTab = noRemotes.registry.sessions.at(-1)!.tabId;
-    expect(noRemotes.manager.projectRequestEligibility(chatTab)).toBeNull();
-    expect(noRemotes.manager.grantRaiseEligibility(chatTab)).toBe("this session cannot raise fleet access");
-
-    // Remotes exist, dispatch on, host tools off: ordinary project tab is session-only.
-    const sessionOnly = setup({ mode: "rpc-ui", hasRemoteInstances: () => true });
-    sessionOnly.registry.setSetting("fleetAgentDispatch", true);
-    sessionOnly.registry.setSetting("fleetAgentHostTools", false);
-    await resume(sessionOnly.manager);
-    expect(sessionOnly.manager.projectRequestEligibility(TAB)).toBeNull();
-    expect(sessionOnly.manager.grantRaiseEligibility(TAB)).toBe("this session cannot raise fleet access");
-  });
-
-  it("refuses an allow without a secret, and a plan-mode tab entirely (#1393)", async () => {
-    const { manager, registry } = setup({ mode: "rpc-ui", hasRemoteInstances: () => true });
-    registry.setSetting("fleetAgentDispatch", true);
-    await manager.spawn({ origin: "new", chat: true, mode: "rpc-ui", advisor: false, cols: 80, rows: 24 });
-    const tabId = registry.sessions.at(-1)!.tabId;
-    const prompt: Core.FleetGrantRaisePrompt = {
-      promptId: "g2",
-      machine: "studio",
-      rung: "full",
-      currentRung: null,
-      requestedAt: "2026-11-27T00:00:00.000Z",
-    };
-
-    expect(manager.answerGrantRaise(tabId, "missing", "allow", null)).toEqual({
-      ok: false,
-      reason: "this request is no longer pending",
-    });
-    expect(manager.answerGrantRaise(tabId, "missing", "allow", "   ")).toEqual({
-      ok: false,
-      reason: "this request is no longer pending",
-    });
-
-    const held = manager.grantRaises.request(tabId, prompt, new AbortController().signal);
-    expect(manager.answerGrantRaise(tabId, "g2", "allow", "   ")).toEqual({
-      ok: false,
-      reason: "type the member's password or access token to grant",
-    });
-    expect(manager.pendingAnswer(tabId)).toBe(true);
-    expect(manager.answerGrantRaise(tabId, "g2", "deny", null)).toEqual({ ok: true });
-    await held;
-
-    registry.updateSession(tabId, { agentMode: "plan" });
-    expect(manager.grantRaiseEligibility(tabId)).toBe(
-      "Plan mode: a grant raise is a state change; propose it in your plan instead",
-    );
-  });
-
   it("enforces secret request eligibility, exact secret preservation, and settle/delete/revoke/killAll lifecycle wipes (ADR-0105)", async () => {
     const { manager, registry } = setup({ mode: "rpc-ui" });
     await manager.spawn({ origin: "new", chat: true, mode: "rpc-ui", advisor: false, cols: 80, rows: 24 });
@@ -4125,8 +4044,6 @@ describe("OS attention hooks (issue #271)", () => {
       planSettled: vi.fn(),
       projectRequested: vi.fn(),
       projectRequestSettled: vi.fn(),
-      grantRaiseRequested: vi.fn(),
-      grantRaiseSettled: vi.fn(),
       secretRequested: vi.fn(),
       secretRequestSettled: vi.fn(),
       viewedChanged: vi.fn(),
@@ -10453,9 +10370,6 @@ describe("fleet dispatch on the owning side (issue #899, ADR-0061)", () => {
             error: null,
             preference: "normal",
             receivedAt: Date.now(),
-            grantRung: null,
-            grantCeiling: null,
-            memberExecEnabled: null,
             address: null,
             sshReachable: null,
             maintenance: null,
@@ -10560,9 +10474,6 @@ describe("fleet dispatch on the owning side (issue #899, ADR-0061)", () => {
         error: null,
         preference: "normal",
         receivedAt: Date.now(),
-        grantRung: null,
-        grantCeiling: null,
-        memberExecEnabled: null,
         address: null,
         sshReachable: null,
         maintenance: null,

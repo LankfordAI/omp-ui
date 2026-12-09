@@ -18,6 +18,7 @@ import {
   isSafeSyncId,
   isValidGitSha,
   sanitizeLocalPullBranchName,
+  type FleetEphemeralPushSpec,
   type FleetGitBundlePullAbortRequest,
   type FleetGitBundlePullChunkOutcome,
   type FleetGitBundlePullChunkRequest,
@@ -30,8 +31,8 @@ import {
   type FleetGitBundlePushStartOutcome,
   type FleetGitBundlePushStartRequest,
 } from "./fleet-git-sync";
+import { fleetWorkspaceDirPath } from "./fleet-workspace";
 import { git, refArg, type GitOptions } from "./git";
-
 const GIT_BUNDLE_TIMEOUT_MS = 60_000;
 const GIT_PROBE_TIMEOUT_MS = 10_000;
 const BASE64_STRICT_RE = /^[A-Za-z0-9+/]*={0,2}$/;
@@ -58,6 +59,8 @@ export interface FleetGitPushFinishContext {
   projectRoots?: readonly string[];
   /** Register a newly initialized project directory when `initRepoName` is set. */
   addProject?: (projectCwd: string) => Promise<void> | void;
+  /** Root directory for disposable ephemeral fleet workspaces (`<dataDir>/fleet-workspaces`). */
+  fleetWorkspacesRoot?: string;
 }
 
 interface PushTransfer {
@@ -65,6 +68,7 @@ interface PushTransfer {
   projectCwd: string;
   syncId: string;
   initRepoName: string | null;
+  ephemeral: FleetEphemeralPushSpec | null;
   expectedBytes: number;
   receivedBytes: number;
   nextSeq: number;
@@ -364,6 +368,7 @@ export class FleetGitBundleService {
       projectCwd: req.projectCwd,
       syncId: req.syncId,
       initRepoName: req.initRepoName ?? null,
+      ephemeral: req.ephemeral ?? null,
       expectedBytes: req.totalBytes,
       receivedBytes: 0,
       nextSeq: 0,
@@ -448,6 +453,45 @@ export class FleetGitBundleService {
       }
 
       const syncRef = `${FLEET_GIT_SYNC_REF_PREFIX}${transfer.syncId}`;
+
+      if (transfer.ephemeral !== null) {
+        const root = ctx.fleetWorkspacesRoot?.trim() ?? "";
+        if (root === "") {
+          return { status: "refused", reason: "ephemeral fleet workspaces root is not configured on this machine" };
+        }
+        fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+        const dest = fleetWorkspaceDirPath(root);
+        let createdDest = false;
+        try {
+          fs.mkdirSync(dest, { recursive: false, mode: 0o700 });
+          createdDest = true;
+          await this.#runGit(dest, ["init"], { timeoutMs: GIT_PROBE_TIMEOUT_MS });
+          const unbundleOut = await this.#runGit(dest, ["bundle", "unbundle", transfer.bundlePath], {
+            timeoutMs: GIT_BUNDLE_TIMEOUT_MS,
+          });
+          const parsed = parseUnbundleOutput(unbundleOut);
+          if (parsed === null) {
+            throw new Error("git bundle contained no commits");
+          }
+          await this.#runGit(dest, ["update-ref", refArg(syncRef), parsed.sha], {
+            timeoutMs: GIT_PROBE_TIMEOUT_MS,
+          });
+          const branchName = sanitizeLocalPullBranchName(transfer.ephemeral.branch) ?? "main";
+          await this.#runGit(dest, ["checkout", "-B", refArg(branchName), parsed.sha], {
+            timeoutMs: GIT_BUNDLE_TIMEOUT_MS,
+          });
+          return {
+            status: "accepted",
+            ref: syncRef,
+            sha: parsed.sha,
+            projectCwd: dest,
+            hasSubmodules: hasSubmodulesFile(dest),
+          };
+        } catch (err) {
+          if (createdDest) safeCleanupDir(dest);
+          return { status: "refused", reason: `failed to stage ephemeral workspace: ${errorMessage(err)}` };
+        }
+      }
 
       if (transfer.initRepoName !== null) {
         const picked = pickFreeInitDestination(ctx.projectRoots ?? [], transfer.initRepoName);
@@ -862,4 +906,225 @@ export async function unbundlePulledBranch(
     });
   }
   return { headSha: parsed.sha };
+}
+
+const EPHEMERAL_BASE_ENV: NodeJS.ProcessEnv = {
+  GIT_AUTHOR_NAME: "omp-ui",
+  GIT_AUTHOR_EMAIL: "omp-ui@local",
+  GIT_AUTHOR_DATE: "1970-01-01T00:00:00Z",
+  GIT_COMMITTER_NAME: "omp-ui",
+  GIT_COMMITTER_EMAIL: "omp-ui@local",
+  GIT_COMMITTER_DATE: "1970-01-01T00:00:00Z",
+};
+
+/**
+ * Creates a deterministic parentless root commit over `originBaseSha^{tree}` with
+ * fixed author/committer metadata. Running this in any repo holding `originBaseSha`
+ * always yields the exact same commit SHA, so a single-tree bundle transfers zero
+ * git history and pull-back can deterministically replay commits onto `originBaseSha`.
+ */
+export async function createDeterministicEphemeralBaseCommit(
+  cwd: string,
+  originBaseSha: string,
+  runGit: FleetGitRunner = git,
+): Promise<string> {
+  if (!isValidGitSha(originBaseSha)) {
+    throw new Error(`invalid originBaseSha: ${originBaseSha}`);
+  }
+  const normalizedBase = originBaseSha.toLowerCase();
+  const treeSha = (
+    await runGit(cwd, ["rev-parse", "--verify", "--quiet", `${refArg(normalizedBase)}^{tree}`], {
+      timeoutMs: GIT_PROBE_TIMEOUT_MS,
+    })
+  ).trim();
+  if (!isValidGitSha(treeSha)) {
+    throw new Error(`failed to resolve tree for commit ${normalizedBase}`);
+  }
+  const commitSha = (
+    await runGit(
+      cwd,
+      ["commit-tree", treeSha, "-m", `omp-ui ephemeral base ${normalizedBase}`],
+      { timeoutMs: GIT_PROBE_TIMEOUT_MS, env: EPHEMERAL_BASE_ENV },
+    )
+  ).trim();
+  if (!isValidGitSha(commitSha)) {
+    throw new Error("failed to create deterministic ephemeral base commit");
+  }
+  return commitSha.toLowerCase();
+}
+
+export class NoNewCommitsError extends Error {
+  constructor(message = "Remote session has no new commits to pull") {
+    super(message);
+    this.name = "NoNewCommitsError";
+  }
+}
+
+interface ParsedRawCommit {
+  tree: string;
+  parents: string[];
+  authorName: string;
+  authorEmail: string;
+  authorDate: string;
+  committerName: string;
+  committerEmail: string;
+  committerDate: string;
+  message: string;
+}
+
+function parseIdentityLine(line: string, role: string): { name: string; email: string; date: string } {
+  const match = /^(.+) <([^>]*)> (\d+ [+-]\d{4})$/.exec(line);
+  if (!match) {
+    throw new Error(`malformed ${role} line in commit object`);
+  }
+  return { name: match[1]!, email: match[2]!, date: match[3]! };
+}
+
+function parseRawCommitObject(raw: string): ParsedRawCommit {
+  const splitIdx = raw.indexOf("\n\n");
+  const headerBlock = splitIdx === -1 ? raw : raw.slice(0, splitIdx);
+  const message = splitIdx === -1 ? "" : raw.slice(splitIdx + 2);
+  let tree = "";
+  const parents: string[] = [];
+  let authorLine = "";
+  let committerLine = "";
+  for (const line of headerBlock.split("\n")) {
+    if (line.startsWith("tree ")) tree = line.slice(5).trim();
+    else if (line.startsWith("parent ")) parents.push(line.slice(7).trim().toLowerCase());
+    else if (line.startsWith("author ")) authorLine = line.slice(7);
+    else if (line.startsWith("committer ")) committerLine = line.slice(10);
+  }
+  if (!isValidGitSha(tree)) throw new Error("commit object missing valid tree SHA");
+  const author = parseIdentityLine(authorLine, "author");
+  const committer = parseIdentityLine(committerLine, "committer");
+  return {
+    tree,
+    parents,
+    authorName: author.name,
+    authorEmail: author.email,
+    authorDate: author.date,
+    committerName: committer.name,
+    committerEmail: committer.email,
+    committerDate: committer.date,
+    message,
+  };
+}
+
+export interface UnbundleRebaseEphemeralOptions {
+  originBaseSha: string;
+  ephemeralBaseSha: string;
+  runGit?: FleetGitRunner;
+}
+
+/**
+ * Unbundles a delta bundle (`ephemeralBaseSha..remoteHead`) from an ephemeral
+ * workspace into `localCheckout`, deterministically replays every commit onto
+ * `originBaseSha` preserving exact trees, parents (including merges), authors,
+ * committers, timestamps, and commit messages, and fast-forwards `refs/heads/<localBranch>`.
+ */
+export async function unbundleAndRebaseEphemeralBranch(
+  localCheckout: string,
+  bundlePath: string,
+  localBranch: string,
+  opts: UnbundleRebaseEphemeralOptions,
+): Promise<{ headSha: string }> {
+  const runGit = opts.runGit ?? git;
+  const safeBranch = sanitizeLocalPullBranchName(localBranch);
+  if (safeBranch === null) {
+    throw new Error(`invalid local branch name: "${localBranch}"`);
+  }
+  const originBaseSha = opts.originBaseSha.toLowerCase();
+  const ephemeralBaseSha = opts.ephemeralBaseSha.toLowerCase();
+  if (!isValidGitSha(originBaseSha) || !isValidGitSha(ephemeralBaseSha)) {
+    throw new Error("invalid ephemeral base commit SHAs");
+  }
+
+  // Re-derive S locally so the prerequisite exists in localCheckout's object store
+  // before `git bundle unbundle` runs, and assert tree identity matches.
+  const derivedBaseSha = await createDeterministicEphemeralBaseCommit(localCheckout, originBaseSha, runGit);
+  if (derivedBaseSha !== ephemeralBaseSha) {
+    throw new Error(
+      `ephemeral workspace base mismatch (expected ${ephemeralBaseSha.slice(0, 12)}, got ${derivedBaseSha.slice(0, 12)})`,
+    );
+  }
+
+  const unbundleOut = await runGit(localCheckout, ["bundle", "unbundle", bundlePath], {
+    timeoutMs: GIT_BUNDLE_TIMEOUT_MS,
+  });
+  const parsed = parseUnbundleOutput(unbundleOut);
+  if (parsed === null) {
+    throw new Error("pulled git bundle contained no commits");
+  }
+  const pulledSha = parsed.sha.toLowerCase();
+  if (pulledSha === ephemeralBaseSha) {
+    throw new NoNewCommitsError();
+  }
+
+  const revListOut = await runGit(
+    localCheckout,
+    ["rev-list", "--reverse", "--topo-order", `${ephemeralBaseSha}..${pulledSha}`],
+    { timeoutMs: GIT_BUNDLE_TIMEOUT_MS },
+  );
+  const commits = revListOut
+    .split(/\r?\n/)
+    .map((line) => line.trim().toLowerCase())
+    .filter((line) => line.length > 0);
+  if (commits.length === 0) {
+    throw new NoNewCommitsError();
+  }
+
+  const mapped = new Map<string, string>();
+  mapped.set(ephemeralBaseSha, originBaseSha);
+
+  for (const commitSha of commits) {
+    const rawCommit = await runGit(localCheckout, ["cat-file", "commit", commitSha], {
+      timeoutMs: GIT_PROBE_TIMEOUT_MS,
+    });
+    const info = parseRawCommitObject(rawCommit);
+    const args = ["commit-tree", info.tree];
+    for (const parent of info.parents) {
+      const remapped = mapped.get(parent) ?? parent;
+      args.push("-p", remapped);
+    }
+    const replayedSha = (
+      await runGit(localCheckout, args, {
+        timeoutMs: GIT_PROBE_TIMEOUT_MS,
+        env: {
+          GIT_AUTHOR_NAME: info.authorName,
+          GIT_AUTHOR_EMAIL: info.authorEmail,
+          GIT_AUTHOR_DATE: info.authorDate,
+          GIT_COMMITTER_NAME: info.committerName,
+          GIT_COMMITTER_EMAIL: info.committerEmail,
+          GIT_COMMITTER_DATE: info.committerDate,
+        },
+        input: info.message,
+      })
+    ).trim().toLowerCase();
+    if (!isValidGitSha(replayedSha)) {
+      throw new Error(`failed to replay commit ${commitSha.slice(0, 12)}`);
+    }
+    mapped.set(commitSha, replayedSha);
+  }
+
+  const finalHeadSha = mapped.get(pulledSha);
+  if (finalHeadSha === undefined) {
+    throw new Error(`replayed head missing for ${pulledSha.slice(0, 12)}`);
+  }
+
+  const fullRef = `refs/heads/${safeBranch}`;
+  const existingSha = await resolveCommitSha(localCheckout, fullRef, runGit);
+  if (existingSha !== null && existingSha !== finalHeadSha) {
+    const canFastForward = await isAncestorCommit(localCheckout, existingSha, finalHeadSha, runGit);
+    if (!canFastForward) {
+      throw new Error(
+        `local branch "${safeBranch}" already exists and has diverged (${existingSha.slice(0, 8)} vs ${finalHeadSha.slice(0, 8)}); choose a different branch name`,
+      );
+    }
+  }
+  if (existingSha !== finalHeadSha) {
+    await runGit(localCheckout, ["update-ref", refArg(fullRef), finalHeadSha], {
+      timeoutMs: GIT_PROBE_TIMEOUT_MS,
+    });
+  }
+  return { headSha: finalHeadSha };
 }

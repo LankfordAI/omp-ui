@@ -4,7 +4,6 @@ import {
   FLEET_PROMPT_MAX,
   FLEET_REQUIRES_MAX,
   FLEET_TITLE_MAX,
-  fleetRungAtLeast,
   LOCAL_MACHINE_KEY,
   matchesFleetRequirement,
   parseFleetRequires,
@@ -50,8 +49,9 @@ interface ProjectOption {
   id: string;
   machine: FleetMachine;
   project: FleetHostProject;
+  /** True when the remote machine lacks a matching checkout and will use an ephemeral workspace. */
+  ephemeral?: boolean;
 }
-
 /** One registry project on the "here" face: this app's own or a joined instance's. */
 interface HereOption {
   /** `machineKey` NUL `path` — same encoding as the fleet face, never shown. */
@@ -201,21 +201,49 @@ export function NewSessionDialog() {
   const reference =
     options.find((o) => o.id === pickedId) ?? options.find((o) => o.id === focusedId) ?? options[0] ?? null;
 
-  /** Machines that can run the reference's repository: first matching project per machine. */
+  const localMachine = useMemo(
+    () => (machines ?? []).find((m) => m.key === LOCAL_MACHINE_KEY) ?? null,
+    [machines],
+  );
+  /** Machines that can run the reference's repository: persistent checkouts first, then ready remote peers via ephemeral fallback. */
   const candidates = useMemo(() => {
     if (reference === null) return [];
     const key = reference.project.repositoryKey;
-    if (key === null) return [reference];
+    const localSource =
+      reference.machine.key === LOCAL_MACHINE_KEY
+        ? reference.project
+        : key !== null
+          ? (localMachine?.report?.projects.find((p) => p.repositoryKey === key) ?? null)
+          : null;
+    const canEphemeral = localSource !== null && localSource.isGitRepo !== false;
     const out: ProjectOption[] = [];
-    for (const option of options) {
-      if (option.project.repositoryKey !== key) continue;
-      if (out.some((o) => o.machine.key === option.machine.key)) continue;
-      // The reference machine always runs the reference project itself.
-      out.push(option.machine.key === reference.machine.key ? reference : option);
+    const seen = new Set<string>();
+    if (key === null) {
+      out.push(reference);
+      seen.add(reference.machine.key);
+    } else {
+      for (const option of options) {
+        if (option.project.repositoryKey !== key) continue;
+        if (seen.has(option.machine.key)) continue;
+        seen.add(option.machine.key);
+        out.push(option.machine.key === reference.machine.key ? reference : option);
+      }
+    }
+    if (canEphemeral && localSource !== null) {
+      for (const machine of machines ?? []) {
+        if (machine.key === LOCAL_MACHINE_KEY || seen.has(machine.key)) continue;
+        if (machine.status !== "ready" || machine.report === null) continue;
+        seen.add(machine.key);
+        out.push({
+          id: `${machine.key}\u0000${localSource.path}`,
+          machine,
+          project: localSource,
+          ephemeral: true,
+        });
+      }
     }
     return out;
-  }, [options, reference]);
-
+  }, [options, reference, machines, localMachine]);
   /** Capability/tag requirement tokens selectable on the Fleet face. */
   const [requires, setRequires] = useState<string[]>([]);
   const [draftRequire, setDraftRequire] = useState("");
@@ -306,7 +334,6 @@ export function NewSessionDialog() {
   };
   const [planMode, setPlanMode] = useState(false);
   const [syncBase, setSyncBase] = useState<FleetSyncBaseMode>("commit");
-  const [autoProvision, setAutoProvision] = useState(false);
   const [title, setTitle] = useState("");
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
@@ -431,23 +458,7 @@ export function NewSessionDialog() {
   const effectiveWorkspace = face === "fleet" ? (checkoutDisabled ? "worktree" : workspace) : notGit ? "checkout" : workspace;
   const targets = runOn === "auto" ? candidates : chosen;
   const commitsDiffer =
-    new Set(targets.map((c) => c.project.headCommit).filter((commit) => commit !== null)).size > 1;
-  const canAutoProvision = useMemo(() => {
-    if (reference === null) return false;
-    const key = reference.project.repositoryKey;
-    if (key === null) return false;
-    const eligibleHostLacksRepo = readyMachines.some(
-      (m) =>
-        m.key !== LOCAL_MACHINE_KEY &&
-        m.grantRung !== null &&
-        fleetRungAtLeast(m.grantRung, "manage") &&
-        m.report !== null &&
-        m.report.projectRoots !== null &&
-        m.report.projectRoots.length > 0 &&
-        !m.report.projects.some((p) => p.repositoryKey === key),
-    );
-    return runOn === "auto" || eligibleHostLacksRepo;
-  }, [readyMachines, reference, runOn]);
+    new Set(targets.filter((c) => !c.ephemeral).map((c) => c.project.headCommit).filter((commit) => commit !== null)).size > 1;
   const hasRemoteTarget = useMemo(() => {
     if (runOn === "auto") {
       return readyMachines.some((m) => m.key !== LOCAL_MACHINE_KEY);
@@ -535,7 +546,6 @@ export function NewSessionDialog() {
         planMode,
         ...(requires.length > 0 ? { requires } : {}),
         ...(showSyncBase ? { syncBase } : {}),
-        ...(canAutoProvision && autoProvision ? { autoProvision: true } : {}),
       };
       setBusy(true);
       const result = await dispatchFleet(req);
@@ -976,14 +986,18 @@ export function NewSessionDialog() {
                   </label>
                 )}
               </div>
-              {runOn === "choose" && reference.project.repositoryKey === null && (
-                <p className={HINT}>This project has no repository key, so only its own machine can run it.</p>
+              {runOn === "choose" && reference.project.repositoryKey === null && candidates.length <= 1 && (
+                <p className={HINT}>This project has no repository key and cannot be sent as an ephemeral workspace.</p>
               )}
               {runOn === "choose" && (
                 <ul className="mt-2 space-y-1">
                   {candidates.map((c) => {
                     const count = byMachine[c.machine.key] ?? 0;
                     const name = nameOf(c.machine);
+                    const usesForwardedKeys =
+                      c.machine.key !== LOCAL_MACHINE_KEY &&
+                      (c.machine.report?.configuredProviders?.length ?? 0) === 0 &&
+                      !(c.ephemeral ? false : c.project.providerReady);
                     return (
                       <li
                         key={c.machine.key}
@@ -998,7 +1012,14 @@ export function NewSessionDialog() {
                             className="size-3.5 accent-current"
                           />
                           <span className="truncate">{name}</span>
-                          <span className="min-w-0 truncate font-mono text-xs text-ink-faint">{c.project.path}</span>
+                          <span className="min-w-0 truncate font-mono text-xs text-ink-faint">
+                            {c.ephemeral ? "Ephemeral workspace" : c.project.path}
+                          </span>
+                          {usesForwardedKeys && (
+                            <span className="shrink-0 text-xs text-copper" title="This host has no local model credentials; API keys from this computer will be forwarded in RAM for the session.">
+                              Uses this computer's API keys
+                            </span>
+                          )}
                         </label>
                         {count > 0 && (
                           <span className="flex shrink-0 items-center gap-1" aria-label={`Copies on ${name}`}>
@@ -1147,19 +1168,6 @@ export function NewSessionDialog() {
                   />
                 </div>
               </div>
-            )}
-
-            {canAutoProvision && (
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-ink-mid">
-                <input
-                  type="checkbox"
-                  checked={autoProvision}
-                  disabled={busy}
-                  onChange={(event) => setAutoProvision(event.target.checked)}
-                  className="size-3.5 accent-current"
-                />
-                <span>Clone / provision missing hosts on demand</span>
-              </label>
             )}
 
             {commitsDiffer && <p className="text-xs leading-relaxed text-copper">Machines are on different commits; each worktree starts from its own checkout.</p>}

@@ -1,13 +1,17 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  createDeterministicEphemeralBaseCommit,
   createLocalGitBundle,
   FleetGitBundleService,
+  NoNewCommitsError,
   snapshotLocalWipCommit,
+  unbundleAndRebaseEphemeralBranch,
   unbundlePulledBranch,
 } from "./fleet-git-bundle";
+import { FLEET_WORKSPACE_DIR_RE } from "./fleet-workspace";
 import {
   defaultPullBranchName,
   FLEET_GIT_BUNDLE_CHUNK_BYTES,
@@ -411,6 +415,183 @@ describe("FleetGitBundleService and local helpers (real git repos)", () => {
       }
     } finally {
       cappedService.dispose();
+    }
+  });
+
+  it("createDeterministicEphemeralBaseCommit is deterministic across runs and has zero parents", async () => {
+    const repo = makeTempDir("fleet-ephem-base-");
+    await initRepo(repo);
+    const c1 = await commitFile(repo, "a.txt", "one\n", "first");
+    const c2 = await commitFile(repo, "b.txt", "two\n", "second");
+
+    const s1 = await createDeterministicEphemeralBaseCommit(repo, c2);
+    const s2 = await createDeterministicEphemeralBaseCommit(repo, c2.toUpperCase());
+    expect(s1).toBe(s2);
+    expect(s1).not.toBe(c1);
+    expect(s1).not.toBe(c2);
+
+    const parents = (await git(repo, ["show", "-s", "--format=%P", s1])).trim();
+    expect(parents).toBe("");
+    const origTree = (await git(repo, ["rev-parse", `${c2}^{tree}`])).trim();
+    const ephemTree = (await git(repo, ["rev-parse", `${s1}^{tree}`])).trim();
+    expect(ephemTree).toBe(origTree);
+  });
+
+  it("pushFinish ephemeral staging creates ws-<uuid> and never calls addProject", async () => {
+    const origin = makeTempDir("fleet-ephem-origin-");
+    const wsRoot = makeTempDir("fleet-ephem-wsroot-");
+    await initRepo(origin);
+    const originBaseSha = await commitFile(origin, "app.txt", "hello\n", "init");
+    const ephemeralBaseSha = await createDeterministicEphemeralBaseCommit(origin, originBaseSha);
+
+    const bundle = await createLocalGitBundle(origin, ephemeralBaseSha, null);
+    const service = new FleetGitBundleService({ tmpDir: makeTempDir("fleet-ephem-tmp-") });
+    const addProject = vi.fn();
+    try {
+      const start = service.pushStart(REQUESTER.instanceId, {
+        requester: REQUESTER,
+        projectCwd: "",
+        syncId: "sync-ephem-1",
+        totalBytes: bundle.totalBytes,
+        ephemeral: {
+          projectName: "demo",
+          branch: "main",
+          originRepositoryKey: null,
+          originProjectCwd: origin,
+          originInstanceId: REQUESTER.instanceId,
+          originBaseSha,
+        },
+      });
+      expect(start.status).toBe("accepted");
+      if (start.status !== "accepted") throw new Error("expected accepted");
+
+      const chunks = readFileChunks(bundle.bundlePath);
+      for (let seq = 0; seq < chunks.length; seq += 1) {
+        expect(
+          service.pushChunk(REQUESTER.instanceId, {
+            requester: REQUESTER,
+            transferId: start.transferId,
+            seq,
+            data: chunks[seq]!,
+          }),
+        ).toEqual({ status: "accepted" });
+      }
+
+      const finish = await service.pushFinish(
+        REQUESTER.instanceId,
+        { requester: REQUESTER, transferId: start.transferId },
+        { fleetWorkspacesRoot: wsRoot, addProject },
+      );
+      expect(finish.status).toBe("accepted");
+      if (finish.status !== "accepted") throw new Error("expected accepted");
+
+      expect(finish.sha).toBe(ephemeralBaseSha);
+      expect(finish.projectCwd).toBeDefined();
+      expect(path.dirname(finish.projectCwd!)).toBe(path.resolve(wsRoot));
+      expect(FLEET_WORKSPACE_DIR_RE.test(path.basename(finish.projectCwd!))).toBe(true);
+      expect(fs.readFileSync(path.join(finish.projectCwd!, "app.txt"), "utf8")).toBe("hello\n");
+      expect(addProject).not.toHaveBeenCalled();
+    } finally {
+      bundle.cleanup();
+      service.dispose();
+    }
+  });
+
+  it("unbundleAndRebaseEphemeralBranch replays linear commits, fast-forwards repeat pulls, and throws NoNewCommitsError when HEAD === ephemeralBaseSha", async () => {
+    const origin = makeTempDir("fleet-ephem-rebase-origin-");
+    const wsRoot = makeTempDir("fleet-ephem-rebase-wsroot-");
+    await initRepo(origin);
+    const originBaseSha = await commitFile(origin, "base.txt", "base\n", "base commit");
+    const ephemeralBaseSha = await createDeterministicEphemeralBaseCommit(origin, originBaseSha);
+
+    // Stage ephemeral workspace via pushStart/pushChunk/pushFinish.
+    const pushBundle = await createLocalGitBundle(origin, ephemeralBaseSha, null);
+    const service = new FleetGitBundleService({ tmpDir: makeTempDir("fleet-ephem-rebase-tmp-") });
+    let remoteWs: string;
+    try {
+      const start = service.pushStart(REQUESTER.instanceId, {
+        requester: REQUESTER,
+        projectCwd: "",
+        syncId: "sync-ephem-2",
+        totalBytes: pushBundle.totalBytes,
+        ephemeral: {
+          projectName: "demo",
+          branch: "main",
+          originRepositoryKey: null,
+          originProjectCwd: origin,
+          originInstanceId: REQUESTER.instanceId,
+          originBaseSha,
+        },
+      });
+      if (start.status !== "accepted") throw new Error("expected accepted");
+      const chunks = readFileChunks(pushBundle.bundlePath);
+      for (let seq = 0; seq < chunks.length; seq += 1) {
+        service.pushChunk(REQUESTER.instanceId, {
+          requester: REQUESTER,
+          transferId: start.transferId,
+          seq,
+          data: chunks[seq]!,
+        });
+      }
+      const finish = await service.pushFinish(
+        REQUESTER.instanceId,
+        { requester: REQUESTER, transferId: start.transferId },
+        { fleetWorkspacesRoot: wsRoot },
+      );
+      if (finish.status !== "accepted" || !finish.projectCwd) throw new Error("expected accepted ephemeral workspace");
+      remoteWs = finish.projectCwd;
+    } finally {
+      pushBundle.cleanup();
+    }
+
+    try {
+      // Case 1: No new commits (HEAD === ephemeralBaseSha) -> NoNewCommitsError.
+      const emptyBundle = await createLocalGitBundle(remoteWs, ephemeralBaseSha, null);
+      try {
+        await expect(
+          unbundleAndRebaseEphemeralBranch(origin, emptyBundle.bundlePath, "fleet/ephem-pull", {
+            originBaseSha,
+            ephemeralBaseSha,
+          }),
+        ).rejects.toBeInstanceOf(NoNewCommitsError);
+      } finally {
+        emptyBundle.cleanup();
+      }
+
+      // Case 2: Linear commits on remote ephemeral workspace -> rebased onto originBaseSha.
+      await commitFile(remoteWs, "feat1.txt", "f1\n", "feat 1");
+      const feat2Sha = await commitFile(remoteWs, "feat2.txt", "f2\n", "feat 2");
+      const delta1 = await createLocalGitBundle(remoteWs, feat2Sha, ephemeralBaseSha);
+      let head1: string;
+      try {
+        const res1 = await unbundleAndRebaseEphemeralBranch(origin, delta1.bundlePath, "fleet/ephem-pull", {
+          originBaseSha,
+          ephemeralBaseSha,
+        });
+        head1 = res1.headSha;
+        const log = (await git(origin, ["log", "--format=%s", `${originBaseSha}..${head1}`])).trim().split("\n");
+        expect(log).toEqual(["feat 2", "feat 1"]);
+        const parentOfFirst = (await git(origin, ["rev-parse", `${head1}~2`])).trim();
+        expect(parentOfFirst).toBe(originBaseSha);
+      } finally {
+        delta1.cleanup();
+      }
+
+      // Case 3: Repeat pull with an additional commit fast-forwards idempotently.
+      const feat3Sha = await commitFile(remoteWs, "feat3.txt", "f3\n", "feat 3");
+      const delta2 = await createLocalGitBundle(remoteWs, feat3Sha, ephemeralBaseSha);
+      try {
+        const res2 = await unbundleAndRebaseEphemeralBranch(origin, delta2.bundlePath, "fleet/ephem-pull", {
+          originBaseSha,
+          ephemeralBaseSha,
+        });
+        expect((await git(origin, ["rev-parse", `${res2.headSha}~1`])).trim()).toBe(head1);
+        expect((await git(origin, ["rev-parse", "refs/heads/fleet/ephem-pull"])).trim()).toBe(res2.headSha);
+      } finally {
+        delta2.cleanup();
+      }
+    } finally {
+      service.dispose();
     }
   });
 });

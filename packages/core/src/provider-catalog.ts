@@ -164,6 +164,29 @@ export function providerSpecById(id: string): ProviderKeySpec | undefined {
 }
 
 /**
+ * Returns the provider env variable names required for a `provider/model` selector
+ * (primary + alternates) plus all search-group env names. Returns only search-group
+ * env names when `selector` is null or has no matching API-key provider spec.
+ */
+export function providerEnvNamesForModel(selector: string | null): string[] {
+  const names: string[] = [];
+  if (selector !== null) {
+    const slash = selector.indexOf("/");
+    const providerId = slash > 0 ? selector.slice(0, slash).trim().toLowerCase() : selector.trim().toLowerCase();
+    const spec = PROVIDER_KEY_SPECS.find((s) => s.id === providerId && s.group === "models");
+    if (spec !== undefined) {
+      names.push(spec.env, ...(spec.alsoRead ?? []));
+    }
+  }
+  for (const spec of PROVIDER_KEY_SPECS) {
+    if (spec.group === "search") {
+      names.push(spec.env, ...(spec.alsoRead ?? []));
+    }
+  }
+  return names;
+}
+
+/**
  * omp appends this suffix to a login roster entry whose auth rule declares
  * `login-warning` (upstream `packages/ai/src/registry/oauth/index.ts`, since
  * v18.18.7). Such a login answers an account-risk prompt before any auth URL

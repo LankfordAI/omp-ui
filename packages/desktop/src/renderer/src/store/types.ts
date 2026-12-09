@@ -16,10 +16,8 @@ import type {
   FleetAuditEntry,
   FleetDispatchRequest,
   FleetDispatchResult,
-  FleetGrantRaiseOutcome,
   FleetMachine,
   FleetPendingDispatch,
-  FleetRung,
   FleetTargetPick,
   FleetUpdateAllRun,
   PlacementPreference,
@@ -1243,25 +1241,15 @@ export interface FleetSlice {
   setFleetPlacement(machineKey: string, pref: PlacementPreference): Promise<void>;
   setFleetAgentDispatch(on: boolean): Promise<void>;
   setFleetAgentHostTools(on: boolean): Promise<void>;
-  /** The exec master switch (issue #901). */
-  setFleetExecEnabled(on: boolean): Promise<void>;
-  /** What any dispatcher may at most hold on this machine (issue #901). */
-  setFleetExecCeiling(rung: FleetRung): Promise<void>;
   /** The declared clone/register roots (issue #901), whole-list set. */
   setFleetProjectRoots(roots: string[]): Promise<void>;
   /** User-declared machine capability tags, whole-list set. */
   setFleetMachineTags(tags: string[]): Promise<void>;
-  /** Node-local grant edit; null resets the rung to the join default (issue #901). */
-  setFleetGrant(dispatcherId: string, rung: FleetRung | null): Promise<void>;
-  /** The member's re-presentation ceremony; the outcome renders in the panel (issue #901). */
-  requestFleetGrant(machineKey: string, rung: FleetRung, secret: string): Promise<FleetGrantRaiseOutcome>;
   /** Re-sends one unknown outcome to its one machine, reusing both ids (the owner dedupes). */
   retryFleetDispatch(pending: FleetPendingDispatch): Promise<void>;
   dismissFleetDispatch(dispatchId: string): Promise<void>;
   /** Mint a one-time pairing invite on this machine; null on error (reported via reportError). */
-  createFleetPairingInvite(rung: FleetRung, ttlMs?: number | null): Promise<FleetPairingInviteView | null>;
-  /** Adjust one paired peer's rung on this machine. */
-  setFleetPeerRung(peerId: string, rung: FleetRung): Promise<void>;
+  createFleetPairingInvite(ttlMs?: number | null): Promise<FleetPairingInviteView | null>;
   /** Revoke one paired peer on this machine and close its active sockets. */
   revokeFleetPeer(peerId: string): Promise<void>;
   /** Accept a pending mutual-join return invite received during pairing. */
@@ -1448,15 +1436,6 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   copyProjectDialog: { projectCwd: string; name: string } | null;
   openCopyProjectDialog(projectCwd: string, name: string): void;
   closeCopyProjectDialog(): void;
-  /**
-   * The shared grant-raise ceremony (issue #1398), opened from every rung
-   * refusal site. `machineName` is a display snapshot; requests resolve by
-   * `instanceId`, so a rename mid-entry cannot send the secret elsewhere.
-   * null = closed.
-   */
-  grantCeremony: { instanceId: string; machineName: string; neededRung: FleetRung } | null;
-  openGrantCeremony(instanceId: string, machineName: string, neededRung: FleetRung): void;
-  closeGrantCeremony(): void;
   /** The tab whose Finish worktree dialog is open (issues #385–#389); null = closed. */
   finishWorktreeTab: string | null;
   /** The session tree navigator (issue #680, Phase 2): the pinned live tab
@@ -2111,17 +2090,6 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
     promptId: string,
     decision: "allow" | "deny",
     parent: string | null,
-  ): Promise<{ ok: true } | { ok: false; reason: string }>;
-  /**
-   * Answers the tab's grant raise card (#1393). Main owns the held host call;
-   * the secret rides once to the member through the dispatcher and is never
-   * stored. Resolves main's verdict: `{ ok: false }` carries the reason.
-   */
-  answerGrantRaise(
-    tabId: string,
-    promptId: string,
-    decision: "allow" | "deny",
-    secret: string | null,
   ): Promise<{ ok: true } | { ok: false; reason: string }>;
   /** Answers a first-entry session secret card on the owning desktop app (ADR-0105). */
   answerSecretRequestNew(

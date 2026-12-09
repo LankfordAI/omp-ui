@@ -327,7 +327,7 @@ describe("applyFleetEnvOverrides", () => {
     expect(registry.getSetting("remoteAdvertiseLan")).toBe(true);
   });
 
-  it("applies valid ceiling, project roots, bind, and port overrides", () => {
+  it("applies valid project roots, tags, bind, and port overrides and ignores deprecated ceiling env", () => {
     const dir = tempDir();
     const registry = Registry.load(path.join(dir, "registry.json"));
 
@@ -343,7 +343,7 @@ describe("applyFleetEnvOverrides", () => {
       OMP_UI_LITE_ADVERTISE_LAN: " false ",
     });
 
-    expect(registry.getSetting("fleetExecCeiling")).toBe("full");
+    expect(registry.getSetting("fleetExecCeiling")).toBe("terminal");
     expect(registry.getSetting("fleetExecEnabled")).toBe(true);
     expect(registry.getSetting("fleetProjectRoots")).toEqual([rootA, rootB]);
     expect(registry.getSetting("fleetMachineTags")).toEqual(["gpu-box", "cuda"]);
@@ -358,8 +358,8 @@ describe("applyFleetEnvOverrides", () => {
       OMP_UI_LITE_TLS: "custom",
       OMP_UI_LITE_ADVERTISE_LAN: "1",
     });
-    expect(registry.getSetting("fleetExecCeiling")).toBe("observe");
-    expect(registry.getSetting("fleetExecEnabled")).toBe(false);
+    expect(registry.getSetting("fleetExecCeiling")).toBe("terminal");
+    expect(registry.getSetting("fleetExecEnabled")).toBe(true);
     expect(registry.getSetting("remoteBind")).toBe("lan");
     expect(registry.getSetting("remoteTlsMode")).toBe("custom");
     expect(registry.getSetting("remoteAdvertiseLan")).toBe(true);
@@ -369,9 +369,6 @@ describe("applyFleetEnvOverrides", () => {
     const dir = tempDir();
     const registry = Registry.load(path.join(dir, "registry.json"));
 
-    expect(() => applyFleetEnvOverrides(registry, { OMP_UI_LITE_CEILING: "root" })).toThrow(
-      /OMP_UI_LITE_CEILING/,
-    );
     expect(() => applyFleetEnvOverrides(registry, { OMP_UI_LITE_PROJECT_ROOTS: "/" })).toThrow(
       /OMP_UI_LITE_PROJECT_ROOTS/,
     );

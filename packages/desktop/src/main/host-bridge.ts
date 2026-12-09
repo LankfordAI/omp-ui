@@ -98,8 +98,6 @@ import {
   type ProjectAddToolArgs,
   type FleetToolSendArgs,
   type FleetToolFinishArgs,
-  type FleetToolGrantRaiseArgs,
-  type FleetGrantRaiseOutcome,
   type FleetToolUpdateArgs,
   type FleetMachine,
   type ObsidianListEntry,
@@ -231,8 +229,6 @@ export interface FleetBridgeDeps {
   projectManage(tabId: string, args: FleetToolProjectArgs): Promise<FleetProjectManageOutcome>;
   /** Fleet maintenance on a member (fleet remote version update); refusals ride the answer. */
   update(tabId: string, args: FleetToolUpdateArgs): Promise<FleetAgentUpdateAnswer>;
-  /** Card-gated grant raise on a joined member (#1393); the control suspends the watchdog while the card waits. */
-  grantRaise(tabId: string, args: FleetToolGrantRaiseArgs, control: HostCallControl): Promise<FleetGrantRaiseOutcome>;
 }
 
 /** Card-gated ephemeral session secret answerers (ADR-0105). */
@@ -1446,24 +1442,6 @@ export class HostBridge {
           return;
         }
         reply(hostToolTextResult(call.id, `${parsed.args.verb} accepted: ${outcome.path}${outcome.headCommit === null ? "" : ` (HEAD ${outcome.headCommit})`}`));
-        return;
-      }
-      if (parsed.tool === "grantRaise") {
-        const outcome = await deps.grantRaise(tabId, parsed.args, this.callControl(call.id, send));
-        // Machine, rung, and answer kind only — the secret never reaches the
-        // log (the bridge never has it), and refusal reasons ride the answer.
-        this.deps.log(
-          `omp-ui_fleet_grant_raise from ${tabId}: ${parsed.args.machine} ${parsed.args.rung} ` +
-            (outcome.ok ? `granted ${outcome.rung}` : `refused (${outcome.reason})`),
-        );
-        reply(
-          hostToolTextResult(
-            call.id,
-            outcome.ok
-              ? `Granted ${outcome.rung} on ${parsed.args.machine}. The rung took effect at once — re-run the call that was refused.`
-              : `refused — ${outcome.reason}`,
-          ),
-        );
         return;
       }
       const answer = await deps.update(tabId, parsed.args);

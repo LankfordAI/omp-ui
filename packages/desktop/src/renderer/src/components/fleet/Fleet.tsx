@@ -3,7 +3,6 @@ import type { SessionSummary } from "@omp-ui/core/types";
 import {
   fleetAppUpdateAvailable,
   fleetOsLabel,
-  fleetRungAtLeast,
   LOCAL_MACHINE_KEY,
   PLACEMENT_PREFERENCES,
   type FleetAuditEntry,
@@ -13,7 +12,6 @@ import {
   type FleetMaintenanceRecord,
   type FleetPackageManager,
   type FleetPendingDispatch,
-  type FleetRung,
   type FleetUpdateAllMember,
   type FleetUpdateAllRun,
   type FleetUpdateAllStep,
@@ -29,6 +27,7 @@ import { SESSION_FACE } from "../SessionRow";
 import { Button, ChoiceCapsule, Chip, Dot, IconButton, IconClose, IconRefresh, Label, type Tone } from "../ui";
 import { FleetUpdateDialog, type FleetUpdateConfirmRequest } from "./FleetUpdateDialog";
 import { ProviderKeyRolloutDialog } from "./ProviderKeyRolloutDialog";
+import { AddMachineDialog } from "./AddMachineDialog";
 
 /**
  * The Fleet view (CONTEXT.md "Fleet", issue #899): this app and every joined
@@ -53,17 +52,6 @@ const PREFERENCE_LABEL: Record<PlacementPreference, string> = {
   less: "Less often",
   manual: "Manual only",
 };
-
-const RUNG_LABEL: Record<FleetRung, string> = {
-  observe: "Observe",
-  dispatch: "Dispatch",
-  manage: "Manage projects",
-  full: "Full control",
-  terminal: "Terminal",
-};
-
-/** Full control or above: the rung the member-side maintenance verbs need (#905, ADR-0066). */
-const holdsFull = (machine: FleetMachine): boolean => machine.grantRung !== null && fleetRungAtLeast(machine.grantRung, "full");
 
 /** Columns and rows a fleet terminal opens at before its view fits itself (issue #991). */
 const TERMINAL_OPEN_COLS = 120;
@@ -189,8 +177,6 @@ function MachineRow({
 }) {
   const setFleetPlacement = useStore((s) => s.setFleetPlacement);
   const openFleetTerminal = useStore((s) => s.openFleetTerminal);
-  const openGrantCeremony = useStore((s) => s.openGrantCeremony);
-  const holdsTerminal = machine.grantRung !== null && fleetRungAtLeast(machine.grantRung, "terminal");
   const name = machine.nickname ?? "This computer";
   const face = STATUS_FACE[machine.status];
   const report = machine.report;
@@ -234,28 +220,6 @@ function MachineRow({
             )
           ))}
         {maintenance !== null && <MaintenanceChip record={maintenance} />}
-        {/* #901: what this member will accept from us; null for this computer and older peers. */}
-        {machine.grantRung !== null && (
-          <Chip tone={holdsFull(machine) ? "copper" : "neutral"}>
-            {`Access ${RUNG_LABEL[machine.grantRung]}`}
-          </Chip>
-        )}
-        {/* #1398: the rung-gated buttons stay disabled, but the chip carries
-            its way in — one ghost button opens the shared ceremony for the
-            rung those actions need (Terminal needs terminal, the rest full).
-            A null rung (probe timed out, older peer) and a Full-without-Terminal
-            row both leave a gate closed, so the affordance shows there too; it
-            hides only when nothing is left to ask for. */}
-        {machine.key !== LOCAL_MACHINE_KEY && machine.status === "ready" && (machine.grantRung === null || !fleetRungAtLeast(machine.grantRung, "terminal")) && (
-          <Button
-            size="xs"
-            variant="ghost"
-            data-request-access={machine.key}
-            onClick={() => openGrantCeremony(machine.key, name, "full")}
-          >
-            Request access
-          </Button>
-        )}
         {/* #904: where an agent's own ssh reaches this member, and whether port 22 answered. */}
         {machine.address !== null && (
           <span data-ssh-reachable={String(machine.sshReachable)} className="min-w-0">
@@ -318,37 +282,29 @@ function MachineRow({
       </span>
       {machine.key !== LOCAL_MACHINE_KEY && machine.status === "ready" && (
         <>
-          {/* #991: an interactive login shell on the member; it refuses anything below the Terminal rung. */}
           <Button
             size="xs"
             variant="ghost"
-            disabled={!holdsTerminal}
-            title={holdsTerminal ? `Open a login shell on ${name}; closing the terminal ends it` : "Needs the Terminal rung on that machine — use Request access"}
+            title={`Open a login shell on ${name}; closing the terminal ends it`}
             onClick={() => void openFleetTerminal(machine.key, TERMINAL_OPEN_COLS, TERMINAL_OPEN_ROWS)}
           >
             Terminal
           </Button>
-          {/* #905: Provider key rollout; the member refuses anything below Full control. */}
           <Button
             size="xs"
             variant="ghost"
-            disabled={!holdsFull(machine)}
-            title={!holdsFull(machine) ? "Needs Full control on that machine — use Request access" : undefined}
             onClick={() => onRollout(machine)}
           >
             Roll out keys
           </Button>
-          {/* ADR-0066: remote version maintenance rides the same Full-control gate. */}
           <Button
             size="xs"
             variant="ghost"
-            disabled={!holdsFull(machine) || report?.packageFormat === "container"}
+            disabled={report?.packageFormat === "container"}
             title={
               report?.packageFormat === "container"
                 ? "Containerized member — pull and redeploy the container image to update omp-ui or omp"
-                : !holdsFull(machine)
-                  ? "Needs Full control on that machine — use Request access"
-                  : undefined
+                : undefined
             }
             onClick={() => onUpdate(machine)}
           >
@@ -472,8 +428,8 @@ function MachinesSection() {
   };
   if (view === null) return null;
   const members = (view.machines ?? []).filter((m) => m.key !== LOCAL_MACHINE_KEY);
-  // Who Update all asks: ready members this app holds Full control on (the dispatcher skips the rest).
-  const eligible = members.filter((m) => m.status === "ready" && holdsFull(m) && m.report?.packageFormat !== "container").length;
+  // Ready non-container members Update all targets (this computer updates from Settings → Updates).
+  const eligible = members.filter((m) => m.status === "ready" && m.report?.packageFormat !== "container").length;
   const runActive = view.updateAll !== null && view.updateAll.finishedAt === null;
   return (
     <Section
@@ -489,8 +445,8 @@ function MachinesSection() {
               runActive
                 ? "An Update all run is in progress"
                 : eligible === 0
-                  ? "No member gives this app Full control"
-                  : "Update omp and omp-ui on every member this app holds Full control on; this computer updates from Settings → Updates"
+                  ? "No ready non-container member can update"
+                  : "Update omp and omp-ui on every ready member; this computer updates from Settings → Updates"
             }
             onClick={() =>
               stageLifecycleConfirmation({ kind: "fleet-update-all", eligible, skipped: members.length - eligible })
@@ -575,19 +531,31 @@ function DispatchRow({ row, state }: { row: FleetRow; state: SidebarSessionState
   const openSession = useStore((s) => s.openSession);
   const settleSessions = useStore((s) => s.settleSessions);
   const pullFleetBranch = useStore((s) => s.pullFleetBranch);
-  const hasMatchingLocalProject = useStore(
-    (s) =>
-      row.nickname !== null &&
+  const ew = row.summary.ephemeralWorkspace ?? null;
+  const hasMatchingLocalProject = useStore((s) => {
+    if (row.nickname === null) return false;
+    if (ew !== null) {
+      return (
+        s.state?.projects.some(
+          (p) =>
+            p.project.path === ew.originProjectCwd ||
+            (ew.originRepositoryKey !== null && p.project.repositoryKey === ew.originRepositoryKey),
+        ) ?? false
+      );
+    }
+    return (
       row.repositoryKey !== null &&
-      (s.state?.projects.some((p) => p.project.repositoryKey === row.repositoryKey) ?? false),
-  );
+      (s.state?.projects.some((p) => p.project.repositoryKey === row.repositoryKey) ?? false)
+    );
+  });
   const [pulling, setPulling] = useState(false);
   const [pullFeedback, setPullFeedback] = useState<{ tone: "ok" | "warn" | "error"; text: string } | null>(null);
   const { summary } = row;
-  const canPull = hasMatchingLocalProject && row.instanceOnline && (summary.worktree != null || summary.projectCwd !== "");
+  const canPull =
+    hasMatchingLocalProject && row.instanceOnline && (ew !== null || summary.worktree != null || summary.projectCwd !== "");
   const face = SESSION_FACE[state];
   const requestedBy = summary.fleet.requestedBy;
-  const handlePull = async (): Promise<void> => {
+  const handlePull = async (settleAfter: boolean): Promise<void> => {
     if (pulling) return;
     setPulling(true);
     setPullFeedback(null);
@@ -595,12 +563,19 @@ function DispatchRow({ row, state }: { row: FleetRow; state: SidebarSessionState
       const result = await pullFleetBranch(summary.tabId);
       if (result === null) {
         setPullFeedback({ tone: "error", text: "Pull failed" });
-      } else if (!result.ok) {
+        return;
+      }
+      if (!result.ok) {
         setPullFeedback({ tone: "error", text: result.reason });
-      } else if (result.warning) {
+        return;
+      }
+      if (result.warning) {
         setPullFeedback({ tone: "warn", text: `Pulled ${result.localBranch} · ${result.warning}` });
       } else {
         setPullFeedback({ tone: "ok", text: `Pulled ${result.localBranch}` });
+      }
+      if (settleAfter && summary.live === "live") {
+        await settleSessions([summary.tabId]);
       }
     } finally {
       setPulling(false);
@@ -611,7 +586,17 @@ function DispatchRow({ row, state }: { row: FleetRow; state: SidebarSessionState
       <Dot tone={face.tone} pulse={face.pulse} title={face.title} />
       <span className="w-28 shrink-0 truncate text-ink-mid">{row.nickname ?? "This computer"}</span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-xs text-ink">{summary.title}</span>
+        <span className="flex items-center gap-1.5 min-w-0">
+          <span className="truncate text-xs text-ink">{summary.title}</span>
+          {ew !== null && (
+            <Chip
+              tone="copper"
+              title={`Disposable workspace for ${ew.projectName} — pull commits back before settling.`}
+            >
+              Ephemeral
+            </Chip>
+          )}
+        </span>
         <span className="block truncate text-ink-faint">
           {`from ${requestedBy.label}`}
           {requestedBy.kind === "agent" && ` · ${"agent"}`}
@@ -642,16 +627,33 @@ function DispatchRow({ row, state }: { row: FleetRow; state: SidebarSessionState
           size="xs"
           disabled={pulling}
           title="Pull this remote session's branch into the matching local checkout"
-          onClick={() => void handlePull()}
+          onClick={() => void handlePull(false)}
         >
           {pulling ? "Pulling…" : "Pull branch"}
+        </Button>
+      )}
+      {canPull && ew !== null && summary.live === "live" && (
+        <Button
+          variant="ghost"
+          size="xs"
+          tone="signal"
+          disabled={pulling}
+          title="Pull commits back into the local checkout, then settle and remove this disposable workspace"
+          onClick={() => void handlePull(true)}
+        >
+          {pulling ? "Pulling…" : "Pull & settle"}
         </Button>
       )}
       <Button variant="ghost" size="xs" onClick={() => void openSession(summary.tabId)}>
         Open
       </Button>
       {summary.live === "live" && (
-        <Button variant="ghost" size="xs" onClick={() => void settleSessions([summary.tabId])}>
+        <Button
+          variant="ghost"
+          size="xs"
+          title={ew !== null ? "Settle and delete the disposable ephemeral workspace" : undefined}
+          onClick={() => void settleSessions([summary.tabId])}
+        >
           Settle
         </Button>
       )}
@@ -716,12 +718,14 @@ function BatchCompareCard({
   metrics,
   allRows,
   localRepoKeys,
+  localProjectPaths,
 }: {
   row: FleetRow;
   state: SidebarSessionState;
   metrics: BatchMemberMetrics;
   allRows: readonly FleetRow[];
   localRepoKeys: ReadonlySet<string>;
+  localProjectPaths: ReadonlySet<string>;
 }) {
   const openSession = useStore((s) => s.openSession);
   const pullFleetBranch = useStore((s) => s.pullFleetBranch);
@@ -729,15 +733,19 @@ function BatchCompareCard({
   const [pulling, setPulling] = useState(false);
   const [settling, setSettling] = useState(false);
   const { summary } = row;
+  const ew = summary.ephemeralWorkspace ?? null;
   const face = SESSION_FACE[state];
   const modelLabel = modelChipLabel(summary);
+  const hasLocalMatch =
+    ew !== null
+      ? localProjectPaths.has(ew.originProjectCwd) ||
+        (ew.originRepositoryKey !== null && localRepoKeys.has(ew.originRepositoryKey))
+      : row.repositoryKey !== null && localRepoKeys.has(row.repositoryKey);
   const canPull =
     row.nickname !== null &&
     row.instanceOnline &&
-    row.repositoryKey !== null &&
-    localRepoKeys.has(row.repositoryKey) &&
-    (summary.worktree != null || summary.projectCwd !== "");
-
+    hasLocalMatch &&
+    (ew !== null || summary.worktree != null || summary.projectCwd !== "");
   const handlePull = async (): Promise<void> => {
     if (pulling) return;
     setPulling(true);
@@ -795,6 +803,7 @@ function BatchCompareCard({
         <Dot tone={face.tone} pulse={face.pulse} title={face.title} />
         <span className="font-medium text-ink">{row.nickname ?? "This computer"}</span>
         <span className={face.textClass}>{face.label}</span>
+        {ew !== null && <Chip tone="copper">Ephemeral</Chip>}
         {!row.instanceOnline && <Chip tone="rose">Offline</Chip>}
         {modelLabel !== null && <span data-batch-model><Chip>{modelLabel}</Chip></span>}
       </div>
@@ -844,16 +853,17 @@ function BatchCompareGrid({
   rows,
   states,
   localRepoKeys,
+  localProjectPaths,
 }: {
   rows: FleetRow[];
   states: SidebarSessionState[];
   localRepoKeys: ReadonlySet<string>;
+  localProjectPaths: ReadonlySet<string>;
 }) {
   const [metricsByTab, setMetricsByTab] = useState<Record<string, BatchMemberMetrics>>({});
   const loadKey = rows
-    .map((r) => `${r.summary.tabId}:${r.instanceId ?? "local"}:${r.instanceOnline ? "1" : "0"}:${r.summary.worktree?.path ?? r.summary.projectCwd}:${r.summary.worktree?.base ?? ""}`)
+    .map((r) => `${r.summary.tabId}:${r.instanceId ?? "local"}:${r.instanceOnline ? "1" : "0"}:${r.summary.ephemeralWorkspace?.workspacePath ?? r.summary.worktree?.path ?? r.summary.projectCwd}:${r.summary.ephemeralWorkspace?.ephemeralBaseSha ?? r.summary.worktree?.base ?? ""}`)
     .join("|");
-
   useEffect(() => {
     let cancelled = false;
     const initial: Record<string, BatchMemberMetrics> = {};
@@ -867,8 +877,8 @@ function BatchCompareGrid({
     for (const row of rows) {
       if (!row.instanceOnline) continue;
       const { tabId } = row.summary;
-      const diffCwd = row.summary.worktree?.path ?? row.summary.projectCwd;
-      const diffBase = row.summary.worktree?.base ?? null;
+      const diffCwd = row.summary.ephemeralWorkspace?.workspacePath ?? row.summary.worktree?.path ?? row.summary.projectCwd;
+      const diffBase = row.summary.ephemeralWorkspace?.ephemeralBaseSha ?? row.summary.worktree?.base ?? null;
       const targetBackend = backendFor(row.instanceId);
 
       void targetBackend
@@ -950,6 +960,7 @@ function BatchCompareGrid({
             metrics={metricsByTab[row.summary.tabId] ?? fallback}
             allRows={rows}
             localRepoKeys={localRepoKeys}
+            localProjectPaths={localProjectPaths}
           />
         );
       })}
@@ -962,10 +973,12 @@ function DispatchGroup({
   batchId,
   rows,
   localRepoKeys,
+  localProjectPaths,
 }: {
   batchId: string | null;
   rows: FleetRow[];
   localRepoKeys: ReadonlySet<string>;
+  localProjectPaths: ReadonlySet<string>;
 }) {
   const [comparing, setComparing] = useState(false);
   // A joined string, not an array: the selector must compare stably or every
@@ -1007,7 +1020,7 @@ function DispatchGroup({
         ))}
       </ul>
       {canCompare && comparing && (
-        <BatchCompareGrid rows={rows} states={states} localRepoKeys={localRepoKeys} />
+        <BatchCompareGrid rows={rows} states={states} localRepoKeys={localRepoKeys} localProjectPaths={localProjectPaths} />
       )}
     </div>
   );
@@ -1015,12 +1028,14 @@ function DispatchGroup({
 
 function DispatchesSection() {
   const state = useStore((s) => s.state);
-  const localRepoKeys = useMemo(() => {
+  const { localRepoKeys, localProjectPaths } = useMemo(() => {
     const keys = new Set<string>();
+    const paths = new Set<string>();
     for (const group of state?.projects ?? []) {
+      paths.add(group.project.path);
       if (group.project.repositoryKey !== null) keys.add(group.project.repositoryKey);
     }
-    return keys;
+    return { localRepoKeys: keys, localProjectPaths: paths };
   }, [state]);
   const groups = useMemo(() => {
     const rows: FleetRow[] = [];
@@ -1038,7 +1053,7 @@ function DispatchesSection() {
             nickname,
             instanceId,
             instanceOnline,
-            repositoryKey,
+            repositoryKey: summary.ephemeralWorkspace?.originRepositoryKey ?? repositoryKey,
           });
         }
       }
@@ -1046,11 +1061,13 @@ function DispatchesSection() {
     for (const group of state?.projects ?? []) {
       collect(group.sessions, null, null, true, group.project.repositoryKey);
     }
+    collect(state?.ephemeralSessions ?? [], null, null, true, null);
     for (const instance of state?.remoteInstances ?? []) {
       const online = instance.status === "joined";
       for (const group of instance.projects) {
         collect(group.sessions, instance.nickname, instance.id, online, group.project.repositoryKey);
       }
+      collect(instance.ephemeralSessions ?? [], instance.nickname, instance.id, online, null);
     }
     rows.sort((a, b) => b.summary.fleet.dispatchedAt.localeCompare(a.summary.fleet.dispatchedAt));
     // Insertion order follows the newest member, so groups stay newest first.
@@ -1070,7 +1087,13 @@ function DispatchesSection() {
         <p className="text-xs text-ink-faint">No unsettled dispatches.</p>
       ) : (
         groups.map(([key, group]) => (
-          <DispatchGroup key={key} batchId={group.batchId} rows={group.rows} localRepoKeys={localRepoKeys} />
+          <DispatchGroup
+            key={key}
+            batchId={group.batchId}
+            rows={group.rows}
+            localRepoKeys={localRepoKeys}
+            localProjectPaths={localProjectPaths}
+          />
         ))
       )}
     </Section>
@@ -1157,6 +1180,7 @@ export function Fleet() {
   const refreshFleet = useStore((s) => s.refreshFleet);
   const closeFleet = useStore((s) => s.closeFleet);
   const openNewSessionDialog = useStore((s) => s.openNewSessionDialog);
+  const [addOpen, setAddOpen] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -1172,6 +1196,9 @@ export function Fleet() {
         <IconButton label="Refresh machines" disabled={loading} onClick={() => void refreshFleet()}>
           <IconRefresh />
         </IconButton>
+        <Button variant="ghost" size="xs" onClick={() => setAddOpen(true)}>
+          Add machine
+        </Button>
         <Button tone="signal" variant="solid" size="xs" onClick={() => openNewSessionDialog({ where: "fleet" })}>
           Dispatch
         </Button>
@@ -1184,6 +1211,7 @@ export function Fleet() {
       <UnresolvedSection />
       <DispatchesSection />
       <AuditSection />
+      {addOpen && <AddMachineDialog onClose={() => setAddOpen(false)} />}
     </div>
   );
 }

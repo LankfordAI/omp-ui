@@ -494,13 +494,24 @@ export function sessionToolDispatchRequest(
       pickedProjects.push(referenceProject);
       continue;
     }
+    const project =
+      repositoryKey !== null
+        ? machine.report.projects.find((p) => p.repositoryKey === repositoryKey)
+        : undefined;
+    if (project !== undefined) {
+      picks.push({ machineKey: machine.key, projectCwd: project.path });
+      pickedProjects.push(project);
+      continue;
+    }
+    if (machine.key !== LOCAL_MACHINE_KEY && localProject !== undefined && localProject.isGitRepo !== false) {
+      picks.push({ machineKey: machine.key, projectCwd: localProject.path });
+      pickedProjects.push(localProject);
+      continue;
+    }
     if (repositoryKey === null) {
       return refuse(`"${args.project}" has no repository key, so only this computer can run it`);
     }
-    const project = machine.report.projects.find((p) => p.repositoryKey === repositoryKey);
-    if (project === undefined) return refuse(`${fleetMachineName(machine)} has no project for ${repositoryKey}`);
-    picks.push({ machineKey: machine.key, projectCwd: project.path });
-    pickedProjects.push(project);
+    return refuse(`${fleetMachineName(machine)} has no project for ${repositoryKey}`);
   }
   const seen = new Set<string>();
   let hasDuplicatePick = false;

@@ -20,6 +20,7 @@ const backendMock = {
   fleetMachines: vi.fn(async (): Promise<FleetMachine[]> => []),
   fleetAudit: vi.fn(async () => []),
   fleetDispatch: vi.fn(),
+  fleetDiscoverPeers: vi.fn(async () => []),
   fleetDismissPending: vi.fn(async () => {}),
   getBranchDiff: vi.fn(
     async (): Promise<BranchDiff> => ({
@@ -237,9 +238,6 @@ function machine(patch: Partial<FleetMachine> & { key: string }): FleetMachine {
     preference: "normal",
     report: report(),
     receivedAt: 0,
-    grantRung: null,
-    grantCeiling: null,
-    memberExecEnabled: null,
     address: null,
     sshReachable: null,
     maintenance: null,
@@ -277,20 +275,14 @@ const MACHINES: FleetMachine[] = [
   machine({
     key: "inst-full",
     nickname: "studio",
-    grantRung: "full",
-    grantCeiling: null,
-    memberExecEnabled: null,
     report: report({ os: { name: "macOS", version: "15.1" }, packageManagers: [] }),
   }),
   // Predates #905: no os, no package managers, no version facts.
-  machine({ key: "inst-dispatch", nickname: "box-a", grantRung: "dispatch" }),
+  machine({ key: "inst-dispatch", nickname: "box-a" }),
   // ADR-0066: omp below the harness floor, and an omp-ui release it could take.
   machine({
     key: "inst-below",
     nickname: "old-box",
-    grantRung: "manage",
-    grantCeiling: null,
-    memberExecEnabled: null,
     report: report({
       version: "1.0.0",
       ompVersion: "18.9.0",
@@ -303,9 +295,6 @@ const MACHINES: FleetMachine[] = [
   machine({
     key: "inst-staged",
     nickname: "stage-box",
-    grantRung: "full",
-    grantCeiling: null,
-    memberExecEnabled: null,
     report: report({
       version: "1.0.0",
       ompVersion: "18.13.1",
@@ -536,83 +525,22 @@ describe("Fleet view", () => {
     expect(row("inst-dispatch").querySelector("[data-machine-os]")).toBeNull();
   });
 
-  it("offers Request access beside the access chip on a ready member below Full control (#1398)", () => {
-    seedMachines();
-    render();
-
-    // A member below Full control gets the affordance; a Full row keeps it too
-    // (its Terminal button may still need Terminal); this computer does not.
-    const dispatchRow = row("inst-dispatch");
-    const [request] = buttons(dispatchRow, "Request access");
-    expect(request).toBeDefined();
-    expect(buttons(row("inst-full"), "Request access")).toHaveLength(1);
-    expect(buttons(row("local"), "Request access")).toHaveLength(0);
-
-    // Opening it stages the shared ceremony pre-filled for the rung those actions need.
-    act(() => request!.click());
-    expect(useStore.getState().grantCeremony).toEqual({
-      instanceId: "inst-dispatch",
-      machineName: "box-a",
-      neededRung: "full",
-    });
-  });
-
-  it("offers Request access even when a ready member's rung is unknown (#1398)", () => {
-    seedWith([
-      machine({ key: "local" }),
-      // Probe timed out / older peer: every gate is closed and unknown.
-      machine({ key: "inst-unknown", nickname: "mystery", grantRung: null }),
-    ]);
-    render();
-
-    const mysteryRow = row("inst-unknown");
-    expect(buttons(mysteryRow, "Terminal")).toHaveLength(1);
-    const [request] = buttons(mysteryRow, "Request access");
-    expect(request).toBeDefined();
-    act(() => request!.click());
-    expect(useStore.getState().grantCeremony).toMatchObject({
-      instanceId: "inst-unknown",
-      machineName: "mystery",
-      neededRung: "full",
-    });
-  });
-
-  it("keeps Request access on a Full-control row without Terminal, whose disabled Terminal tooltip points at it (#1398)", () => {
-    seedWith([
-      machine({ key: "local" }),
-      machine({ key: "inst-full", nickname: "studio", grantRung: "full" }),
-    ]);
-    render();
-
-    const fullRow = row("inst-full");
-    const [terminal] = buttons(fullRow, "Terminal");
-    expect(terminal!.disabled).toBe(true);
-    expect(terminal!.dataset.tip).toContain("use Request access");
-    expect(buttons(fullRow, "Request access")).toHaveLength(1);
-  });
-
-  it("hides Request access only when Terminal is already held (#1398)", () => {
-    seedWith([
-      machine({ key: "local" }),
-      machine({ key: "inst-term", nickname: "shelly", grantRung: "terminal" }),
-    ]);
-    render();
-
-    expect(buttons(row("inst-term"), "Request access")).toHaveLength(0);
-    const [terminal] = buttons(row("inst-term"), "Terminal");
-    expect(terminal!.disabled).toBe(false);
-  });
-
-  it("offers Roll out keys on joined members only, enabled at Full control", () => {
+  it("enables Terminal, Roll out keys, and Update versions… for all ready remote members without rung gates", () => {
     seedMachines();
     render();
 
     expect(buttons(row("local"), "Roll out keys")).toHaveLength(0);
-    const [full] = buttons(row("inst-full"), "Roll out keys");
-    expect(full!.disabled).toBe(false);
-    const [dispatch] = buttons(row("inst-dispatch"), "Roll out keys");
-    expect(dispatch!.disabled).toBe(true);
-    expect(dispatch!.dataset.tip).toBe("Needs Full control on that machine — use Request access");
+    expect(buttons(row("local"), "Update versions…")).toHaveLength(0);
+    expect(buttons(row("inst-down"), "Update versions…")).toHaveLength(0);
+
+    for (const key of ["inst-full", "inst-dispatch", "inst-below"]) {
+      const [terminal] = buttons(row(key), "Terminal");
+      expect(terminal!.disabled).toBe(false);
+      const [rollout] = buttons(row(key), "Roll out keys");
+      expect(rollout!.disabled).toBe(false);
+      const [update] = buttons(row(key), "Update versions…");
+      expect(update!.disabled).toBe(false);
+    }
   });
 
   it("stages the rollout confirmation with only the checked, injectable env names", async () => {
@@ -683,27 +611,12 @@ describe("Fleet view", () => {
     expect(old).not.toContain("Update staged");
   });
 
-  it("hides Update versions… on this computer and members that are not ready, and gates it on Full control", () => {
-    seedMachines();
-    render();
-
-    expect(buttons(row("local"), "Update versions…")).toHaveLength(0);
-    expect(buttons(row("inst-down"), "Update versions…")).toHaveLength(0);
-    const [full] = buttons(row("inst-full"), "Update versions…");
-    expect(full!.disabled).toBe(false);
-    const [manage] = buttons(row("inst-below"), "Update versions…");
-    expect(manage!.disabled).toBe(true);
-    expect(manage!.dataset.tip).toBe("Needs Full control on that machine — use Request access");
-  });
 
   it("shows the last maintenance we started as a status chip", () => {
     seedWith([
       machine({
         key: "inst-run",
         nickname: "runner",
-        grantRung: "full",
-        grantCeiling: null,
-        memberExecEnabled: null,
         maintenance: maintenance({ state: "running", progress: 42 }),
       }),
       machine({
@@ -778,15 +691,15 @@ describe("Fleet view", () => {
     expect(dialog.querySelector('[data-update-section="app"]')!.textContent).toContain("1.0.0 → 1.1.0");
   });
 
-  it("stages the Update all gate with the eligible count, and disables it with no Full-control member (#990)", () => {
+  it("stages the Update all gate with the eligible count, and disables it with no ready remote member (#990)", () => {
     seedMachines();
     render();
-    // inst-full and inst-staged are ready with Full control; three other members are not.
+    // inst-full, inst-dispatch, inst-below, and inst-staged are ready remote members; inst-down is unreachable.
     act(() => buttons(document.body, "Update all")[0]!.click());
-    expect(useStore.getState().lifecycleConfirmation).toMatchObject({ kind: "fleet-update-all", eligible: 2, skipped: 3 });
+    expect(useStore.getState().lifecycleConfirmation).toMatchObject({ kind: "fleet-update-all", eligible: 4, skipped: 1 });
 
     act(() => useStore.setState({ lifecycleConfirmation: null }));
-    act(() => seedWith([machine({ key: "local" }), machine({ key: "inst-dispatch", nickname: "box-a", grantRung: "dispatch" })]));
+    act(() => seedWith([machine({ key: "local" }), machine({ key: "inst-down", nickname: "dark", status: "unreachable", report: null })]));
     expect(buttons(document.body, "Update all")[0]!.disabled).toBe(true);
   });
 
@@ -855,9 +768,6 @@ describe("Fleet view", () => {
       machine({
         key: "inst-container",
         nickname: "docker-lite",
-        grantRung: "full",
-        grantCeiling: null,
-        memberExecEnabled: null,
         report: report({ version: "0.40.0", packageFormat: "container", ompVersion: "19.2.1", ompPinned: true }),
       }),
     ]);
@@ -902,9 +812,6 @@ describe("Fleet view", () => {
     const containerMachine = machine({
       key: "inst-container",
       nickname: "docker-lite",
-      grantRung: "full",
-      grantCeiling: null,
-      memberExecEnabled: null,
       report: report({ version: "0.40.0", packageFormat: "container", ompVersion: "19.2.1", ompPinned: true }),
     });
     const host = document.createElement("div");
@@ -1323,5 +1230,51 @@ describe("Fleet view", () => {
     });
     expect(backendMock.settleSession).not.toHaveBeenCalled();
     expect(useStore.getState().activeTabId).toBe("run-win");
+  });
+
+  it("opens AddMachineDialog when clicking Add machine", async () => {
+    seedMachines();
+    render();
+    const [addBtn] = buttons(document.body, "Add machine");
+    expect(addBtn).toBeDefined();
+    await act(async () => {
+      addBtn!.click();
+    });
+    expect(document.body.querySelector('[role="alertdialog"]')).not.toBeNull();
+    expect(document.body.textContent).toContain("Add machine");
+  });
+
+  it("renders Ephemeral chip and Pull & settle button on ephemeral dispatches", () => {
+    const ephemeralSession: SessionSummary = {
+      ...session("ephem-1", "Ephemeral task", provenance("disp-ephem", null, "2026-12-09T10:00:00.000Z")),
+      live: "live",
+      ephemeralWorkspace: {
+        workspacePath: "/tmp/fleet-workspaces/ws-00000000-0000-0000-0000-000000000001",
+        projectName: "app",
+        originRepositoryKey: "github.com/org/repo",
+        originProjectCwd: "/work/app",
+        originInstanceId: "inst-local",
+        originBaseSha: "a".repeat(40),
+        ephemeralBaseSha: "b".repeat(40),
+        branch: "fleet/ephem-1",
+      },
+    };
+    useStore.setState({
+      state: backendState({
+        projects: [group([], "github.com/org/repo")],
+        remoteInstances: [
+          remoteInstance({
+            id: "inst-remote",
+            nickname: "box-a",
+            status: "joined",
+            projects: [group([ephemeralSession], "github.com/org/repo")],
+          }),
+        ],
+      }),
+    });
+    render();
+
+    expect(document.body.textContent).toContain("Ephemeral");
+    expect(buttons(document.body, "Pull & settle")).toHaveLength(1);
   });
 });

@@ -291,4 +291,78 @@ describe("parseSpawnRequest", () => {
       });
     });
   });
+
+  describe("ephemeralProviderEnv validation", () => {
+    it("accepts valid PROVIDER_ENV_NAMES on rpc-ui requests", () => {
+      const parsed = parseSpawnRequest({
+        ...newRpcRequest,
+        ephemeralProviderEnv: {
+          ANTHROPIC_API_KEY: "sk-ant-valid-123",
+          OPENROUTER_API_KEY: "sk-or-valid-456",
+        },
+      });
+      expect(parsed).toMatchObject({
+        ephemeralProviderEnv: {
+          ANTHROPIC_API_KEY: "sk-ant-valid-123",
+          OPENROUTER_API_KEY: "sk-or-valid-456",
+        },
+      });
+    });
+
+    it("omits ephemeralProviderEnv when passed an empty object", () => {
+      const parsed = parseSpawnRequest({ ...newRpcRequest, ephemeralProviderEnv: {} });
+      expect("ephemeralProviderEnv" in parsed).toBe(false);
+    });
+
+    it("rejects ephemeralProviderEnv on pty requests", () => {
+      expect(() =>
+        parseSpawnRequest({
+          ...newPtyRequest,
+          ephemeralProviderEnv: { ANTHROPIC_API_KEY: "sk-ant-secret" },
+        }),
+      ).toThrow(/requires rpc-ui/);
+    });
+
+    it("rejects unknown env keys and never echoes secret values", () => {
+      const secret = "super-secret-value-never-leak";
+      expect(() =>
+        parseSpawnRequest({
+          ...newRpcRequest,
+          ephemeralProviderEnv: { PATH: secret },
+        }),
+      ).toThrow(/not a known provider env variable/);
+      try {
+        parseSpawnRequest({ ...newRpcRequest, ephemeralProviderEnv: { PATH: secret } });
+      } catch (err) {
+        expect((err as Error).message).not.toContain(secret);
+      }
+    });
+
+    it("rejects empty, whitespace, NUL, and >8192-byte values without echoing secret values", () => {
+      const cases: Array<[string, string, RegExp]> = [
+        ["empty", "", /non-empty string/],
+        ["whitespace", "sk-secret with-space", /whitespace or NUL/],
+        ["newline", "sk-secret\nnext-line", /whitespace or NUL/],
+        ["NUL", "sk-secret\0tail", /whitespace or NUL/],
+        ["oversized", "s".repeat(8193), /exceeds 8192 bytes/],
+      ];
+      for (const [label, badValue, pattern] of cases) {
+        let thrown: Error | null = null;
+        try {
+          parseSpawnRequest({
+            ...newRpcRequest,
+            ephemeralProviderEnv: { ANTHROPIC_API_KEY: badValue },
+          });
+        } catch (err) {
+          thrown = err as Error;
+        }
+        expect(thrown, label).not.toBeNull();
+        expect(thrown!.message, label).toMatch(pattern);
+        if (badValue.length > 0) {
+          expect(thrown!.message, label).not.toContain(badValue);
+          expect(thrown!.message, label).not.toContain("sk-secret");
+        }
+      }
+    });
+  });
 });

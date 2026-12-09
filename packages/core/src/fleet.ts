@@ -12,6 +12,7 @@ import { parseModelRole } from "./model-role";
 import type { CatalogModelOption, ModelCatalogSnapshot, SessionSummary, WorktreeBranchRemoval, WorktreeReleaseResult } from "./types";
 import { isSessionRoutine, type SessionRoutine } from "./routine";
 import type { FleetSyncBaseMode } from "./fleet-git-sync";
+import { parseFleetEphemeralWorkspace, type FleetEphemeralWorkspace } from "./fleet-workspace-types";
 
 export const LOCAL_MACHINE_KEY = "local";
 export type PlacementPreference = "prefer" | "normal" | "less" | "manual";
@@ -85,14 +86,13 @@ export const FLEET_MEMBER_TERMINAL_EXIT = "fleet:memberTerminalExit";
 // eslint-disable-next-line no-control-regex
 export const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 
-/** The six remote-host fleet tools (§6, issues #901, #905, #1400, #1629), in registration order. */
+/** The five remote-host fleet tools (§6, issues #901, #905, #1400, #1629), in registration order. */
 export const FLEET_TOOLS = [
   "omp-ui_fleet_machines",
   "omp-ui_fleet_exec",
   "omp-ui_fleet_exec_poll",
   "omp-ui_fleet_project",
   "omp-ui_fleet_update",
-  "omp-ui_fleet_grant_raise",
 ] as const;
 export type FleetToolName = (typeof FLEET_TOOLS)[number];
 
@@ -136,10 +136,11 @@ export function fleetRungAtLeast(held: FleetRung, need: FleetRung): boolean {
   return fleetRungRank(held) >= fleetRungRank(need);
 }
 
-/** min(grant ?? "dispatch", ceiling) — the amendment's cumulative default. */
-export function fleetEffectiveRung(grant: FleetGrantRecord | undefined, ceiling: FleetRung): FleetRung {
-  const held = grant?.rung ?? "dispatch";
-  return fleetRungRank(held) <= fleetRungRank(ceiling) ? held : ceiling;
+/** Personal-fleet trust model: any authenticated peer resolves to "terminal". */
+export function fleetEffectiveRung(_grant?: FleetGrantRecord | undefined, _ceiling: FleetRung = "terminal"): FleetRung {
+  void _grant;
+  void _ceiling;
+  return "terminal";
 }
 
 /**
@@ -263,6 +264,8 @@ export interface FleetSpawnSpec {
   /** #956: the main thinking level the dispatcher asked for; absent = the owner decides. */
   thinkingLevel?: string;
   routine?: SessionRoutine;
+  /** Zero-setup ephemeral workspace staged via git-bundle snapshot on a host lacking the repo. */
+  ephemeralWorkspace?: FleetEphemeralWorkspace | null;
 }
 
 /** Persisted on OwnedSessionRecord.fleet (no prompt: it is staged on disk). */
@@ -366,6 +369,8 @@ export interface FleetHostReport {
   modelFavorites: string[] | null;
   /** Optional hardware, toolchain, and user-tag capabilities; null/omitted for older peers. */
   capabilities?: FleetHostCapabilities | null;
+  /** Non-secret list of provider IDs configured on this host (env/stored/OAuth/models.yml). Omitted by older peers. */
+  configuredProviders?: string[];
 }
 
 const FLEET_OS_NAME_MAX = 128;
@@ -599,20 +604,6 @@ export interface FleetMachine {
   report: FleetHostReport | null;
   /** Dispatcher clock when the report arrived. */
   receivedAt: number | null;
-  /**
-   * This dispatcher's effective rung on that member (issue #901); null when
-   * the probe failed or the peer predates the grant channel. Never set for
-   * LOCAL_MACHINE_KEY: this computer needs no grants.
-   */
-  grantRung: FleetRung | null;
-  /**
-   * That member's reported fleet-exec ceiling (issue #1398): the highest rung
-   * any grant there can take effect. Null whenever `grantRung` is null (probe
-   * failed, older peer, LOCAL_MACHINE_KEY).
-   */
-  grantCeiling: FleetRung | null;
-  /** The member's reported fleet-exec master switch (issue #1398); null under the same contract as `grantCeiling`. */
-  memberExecEnabled: boolean | null;
   /**
    * The host this app reaches the member at: its join URL's hostname, IPv6
    * brackets stripped (issue #904). Null for LOCAL_MACHINE_KEY.
@@ -884,7 +875,11 @@ export function parseFleetRequester(value: unknown, label = "requester"): FleetR
 export function parseFleetSpawnSpec(value: unknown): FleetSpawnSpec {
   const label = "spawn request.fleet";
   const spec = objectValue(value, label);
-  rejectUnknownKeys(spec, ["dispatchId", "batchId", "title", "prompt", "requestedBy", "model", "preferredModel", "thinkingLevel", "routine"], label);
+  rejectUnknownKeys(
+    spec,
+    ["dispatchId", "batchId", "title", "prompt", "requestedBy", "model", "preferredModel", "thinkingLevel", "routine", "ephemeralWorkspace"],
+    label,
+  );
   const requestedBy = parseFleetRequester(spec.requestedBy, `${label}.requestedBy`);
   let routine: SessionRoutine | undefined;
   if (spec.routine !== undefined) {
@@ -903,6 +898,13 @@ export function parseFleetSpawnSpec(value: unknown): FleetSpawnSpec {
       maxCostUsd: spec.routine.maxCostUsd,
     };
   }
+  let ephemeralWorkspace: FleetEphemeralWorkspace | null | undefined;
+  if (spec.ephemeralWorkspace !== undefined) {
+    ephemeralWorkspace =
+      spec.ephemeralWorkspace === null
+        ? null
+        : parseFleetEphemeralWorkspace(spec.ephemeralWorkspace, `${label}.ephemeralWorkspace`);
+  }
   return {
     dispatchId: idString(spec.dispatchId, `${label}.dispatchId`),
     batchId: nullableId(spec.batchId, `${label}.batchId`),
@@ -917,6 +919,7 @@ export function parseFleetSpawnSpec(value: unknown): FleetSpawnSpec {
       ? {}
       : { thinkingLevel: validateFleetThinkingLevel(spec.thinkingLevel, `${label}.thinkingLevel`) }),
     ...(routine === undefined ? {} : { routine }),
+    ...(ephemeralWorkspace === undefined ? {} : { ephemeralWorkspace }),
   };
 }
 
@@ -2141,10 +2144,6 @@ export interface FleetToolProjectArgs {
   path: string | null;
 }
 
-export interface FleetToolGrantRaiseArgs {
-  machine: string;
-  rung: FleetRaiseRung;
-}
 
 export interface FleetToolUpdateArgs {
   machine: string;
@@ -2160,7 +2159,6 @@ export type FleetToolArguments =
   | { ok: true; tool: "project"; args: FleetToolProjectArgs }
   | { ok: true; tool: "execPoll"; args: FleetToolExecPollArgs }
   | { ok: true; tool: "update"; args: FleetToolUpdateArgs }
-  | { ok: true; tool: "grantRaise"; args: FleetToolGrantRaiseArgs }
   | { ok: false; reason: string };
 
 function refuse(reason: string): { ok: false; reason: string } {
@@ -2238,15 +2236,6 @@ export function parseFleetToolArguments(name: string, raw: unknown): FleetToolAr
     if (!hasPath) return refuse("register needs path");
     if (typeof a.path !== "string" || a.path === "") return refuse("path must be a non-empty string");
     return { ok: true, tool: "project", args: { machine: a.machine.trim(), verb: "register", repositoryUrl: null, path: a.path } };
-  }
-  if (name === "omp-ui_fleet_grant_raise") {
-    const extra = unknownKey(["machine", "rung"]);
-    if (extra !== undefined) return refuse(`unknown argument "${extra}"`);
-    if (typeof a.machine !== "string" || a.machine.trim() === "") return refuse("machine must be a non-empty string");
-    if (typeof a.rung !== "string" || !(FLEET_RAISE_RUNGS as readonly string[]).includes(a.rung)) {
-      return refuse(`rung must be one of: ${FLEET_RAISE_RUNGS.join(", ")}`);
-    }
-    return { ok: true, tool: "grantRaise", args: { machine: a.machine.trim(), rung: a.rung as FleetRaiseRung } };
   }
   if (name === "omp-ui_fleet_update") {
     const extra = unknownKey(["machine", "target", "action", "version"]);
@@ -2420,11 +2409,8 @@ export function formatFleetMachines(machines: readonly FleetMachine[]): string {
       report.totalMemoryBytes > 0
         ? `${Math.round((report.availableMemoryBytes / report.totalMemoryBytes) * 100)}% memory free`
         : "memory unknown";
-    // The rung this dispatcher holds on that member (issue #901); never for
-    // this computer, which carries no grants.
-    const access = m.key !== LOCAL_MACHINE_KEY && m.grantRung !== null ? `; access ${m.grantRung}` : "";
     lines.push(
-      `- ${name}: ready; ${cpu}; ${memory}; ${report.liveSessions} live sessions, ${report.runningTurns} running turns; preference ${m.preference}${access}`,
+      `- ${name}: ready; ${cpu}; ${memory}; ${report.liveSessions} live sessions, ${report.runningTurns} running turns; preference ${m.preference}`,
     );
     // What the member runs and can be updated to (fleet remote version update):
     // every ready machine, this computer included.

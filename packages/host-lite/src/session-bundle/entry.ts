@@ -35,6 +35,8 @@ import {
   getWatchdogRoster,
   hydrateSessionFile,
   isInChatsRoot,
+  isCanonicalFleetWorkspaceDir,
+  isInFleetWorkspacesRoot,
   isSafeAgentName,
   isSafeSelector,
   isValidMcpServerName,
@@ -245,6 +247,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
   const archiveRoot = input.getArchiveRoot();
   const worktreesRoot = input.getWorktreesRoot();
   const chatsRoot = input.getChatsRoot();
+  const fleetWorkspacesRoot = input.getFleetWorkspacesRoot?.() ?? path.join(path.dirname(input.registryFile), "fleet-workspaces");
 
   const projectProbes = new Set<Promise<unknown>>();
   const trackProbe = <T>(probe: Promise<T>): Promise<T> => {
@@ -285,6 +288,16 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     if (
       isWithin(chatsRoot, cwd) &&
       input.registry.sessions.some((session) => session.chat && session.projectCwd === cwd)
+    ) {
+      return cwd;
+    }
+    if (
+      isCanonicalFleetWorkspaceDir(fleetWorkspacesRoot, cwd) &&
+      input.registry.sessions.some(
+        (session) =>
+          session.ephemeralWorkspace != null &&
+          path.resolve(session.ephemeralWorkspace.workspacePath) === path.resolve(cwd),
+      )
     ) {
       return cwd;
     }
@@ -349,7 +362,11 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
   const readChatModels =
     input.readModelCatalog ??
     input.readChatModels ??
-    (() => readModelCatalog({ ompPath: input.getOmpPath(), env: providerProbeEnv() }));
+    ((extraEnv?: NodeJS.ProcessEnv) =>
+      readModelCatalog({
+        ompPath: input.getOmpPath(),
+        env: extraEnv ? { ...providerProbeEnv(), ...extraEnv } : providerProbeEnv(),
+      }));
   const hasConfiguredModelsFileProvider =
     input.hasConfiguredModelsFileProvider ?? (() => readModelsFileModelProviders().length > 0);
 
@@ -379,6 +396,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     broadcast,
     swarmWorkerRelay,
     readModelCatalog: readChatModels,
+    getFleetWorkspacesRoot: () => fleetWorkspacesRoot,
     hasConfiguredModelsFileProvider,
     planFormatOverride: input.planFormatOverride ?? "md",
     vaultsEnabled: false,
@@ -657,11 +675,16 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
   async function buildState(): Promise<BackendState> {
     const byProject = new Map<string, OwnedSessionRecord[]>();
     const chatRecords: OwnedSessionRecord[] = [];
+    const ephemeralRecords: OwnedSessionRecord[] = [];
     const tabByLineage = new Map<string, string>();
     for (const record of input.registry.sessions) {
       if (!tabByLineage.has(record.lineageDir)) tabByLineage.set(record.lineageDir, record.tabId);
       if (record.chat) {
         chatRecords.push(record);
+        continue;
+      }
+      if (record.ephemeralWorkspace != null) {
+        ephemeralRecords.push(record);
         continue;
       }
       const group = byProject.get(record.projectCwd);
@@ -677,12 +700,15 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       groups.push({ project, sessions });
     }
     const chats = await Promise.all(chatRecords.map((record) => summarize(record, tabByLineage, seenSpendFiles)));
+    const ephemeralSessions = await Promise.all(
+      ephemeralRecords.map((record) => summarize(record, tabByLineage, seenSpendFiles)),
+    );
     spendCache.prune(seenSpendFiles);
     const settings: Record<string, unknown> = { ...input.registry.settingsSnapshot() };
     for (const key of NON_BROADCAST_SETTINGS) delete settings[key];
     const broadcastSettings = settings as unknown as Omit<
       BackendState,
-      "projects" | "chats" | "spawnGate" | "remoteInstances" | "fleetPending" | "fleetTerminals" | "swarms" | "telemetryThemesEnabled"
+      "projects" | "chats" | "ephemeralSessions" | "spawnGate" | "remoteInstances" | "fleetPending" | "fleetTerminals" | "swarms" | "telemetryThemesEnabled"
     >;
     return {
       ...broadcastSettings,
@@ -691,6 +717,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       telemetryThemesEnabled: false,
       projects: groups,
       chats,
+      ephemeralSessions,
       spawnGate: spawnGateState,
       // A join-only member never owns the owner-side rosters (#1010): it is
       // seen by owners, and its own joins live in the index slice's store.
@@ -704,6 +731,9 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
   const addProjectPath = async (resolved: string): Promise<ProjectRecord> => {
     if (isInChatsRoot(chatsRoot, resolved)) {
       throw new Error("omp-ui's chats folder can't be registered as a project");
+    }
+    if (isInFleetWorkspacesRoot(fleetWorkspacesRoot, resolved)) {
+      throw new Error("omp-ui's ephemeral fleet workspaces folder can't be registered as a project");
     }
     const record = input.registry.addProject(resolved);
     void headWatchers.start(resolved);

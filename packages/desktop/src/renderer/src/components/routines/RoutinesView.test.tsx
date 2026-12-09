@@ -2444,7 +2444,6 @@ describe("Routines live Cancel control, duration/spend observability, and passiv
                 pendingDialogs: [],
                 projectRequest: null,
                 cloneProgress: null,
-                grantRaiseRequest: null,
                 modelHold: null,
               },
             ],

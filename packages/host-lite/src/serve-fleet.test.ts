@@ -189,7 +189,7 @@ describe("serve fleet-legs wiring (issue #1010)", () => {
     expect(changedCalls).toBe(1);
   });
 
-  it("enforces the rung-2 dispatch gate on fleet-provenanced session:spawn from foreign dispatchers (#1374)", async () => {
+  it("allows fleet-provenanced session:spawn under personal fleet trust (#1374)", async () => {
     let spawned = 0;
     const sessionsWithSpawn: LiteSessions = {
       ...noSessions,
@@ -201,10 +201,6 @@ describe("serve fleet-legs wiring (issue #1010)", () => {
       },
     };
     const dir = await memberDir();
-    const seeded = Registry.load(path.join(dir, "registry.json"));
-    seeded.setSettings({
-      fleetGrants: { "foreign-owner": { rung: "observe", label: "Observer", updatedAt: "seed" } },
-    });
     const instance = await startLiteFleetMember({
       dataDir: dir,
       version: "0.0.0",
@@ -239,18 +235,7 @@ describe("serve fleet-legs wiring (issue #1010)", () => {
       },
     };
     const handler = instance.backend.handlers().request[CH.spawnSession]!;
-    expect(() => handler(spawnReq)).toThrow(/fleet access refused/i);
-    expect(spawned).toBe(0);
-
-    // Own-instance dispatch skips the foreign ladder check.
-    const localReq: SpawnRequest = {
-      ...spawnReq,
-      fleet: {
-        ...spawnReq.fleet!,
-        requestedBy: { instanceId: instance.instanceId, label: "Self", kind: "user" as const, sourceTabId: null },
-      },
-    };
-    expect(await handler(localReq)).toEqual({ tabId: "tab-new" });
+    expect(await handler(spawnReq)).toEqual({ tabId: "tab-new" });
     expect(spawned).toBe(1);
   });
 });

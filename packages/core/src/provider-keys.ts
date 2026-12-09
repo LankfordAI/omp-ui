@@ -364,6 +364,13 @@ export class ProviderKeys {
     return this.statuses(projectCwd).some((s) => s.group === "models" && s.source !== "none");
   }
 
+  /** Non-secret list of provider IDs currently configured on this host (stored, env, login-shell, or dotenv). */
+  configuredProviderIds(projectCwd: string | null = null): string[] {
+    return this.statuses(projectCwd)
+      .filter((s) => s.source !== "none")
+      .map((s) => s.id);
+  }
+
   /**
    * One row per catalogued provider for the settings page. Key material is
    * masked here, at the process boundary — the renderer never sees a full

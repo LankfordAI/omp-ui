@@ -5,7 +5,6 @@ import type {
   SessionSummary,
   SessionWorktree,
 } from "@omp-ui/core/types";
-import type { FleetRung } from "@omp-ui/core/fleet";
 import type { ProjectSettingsSectionId } from "../../components/ProjectSettings";
 import { resolveProjectSettingsRoute } from "../../components/settings/catalog";
 import type { CapabilitySectionId } from "@omp-ui/core/capabilities";
@@ -21,7 +20,7 @@ import {
   shouldRestoreDesktopView,
   type DesktopViewStateV1,
 } from "../../lib/desktop-view-state";
-import { projectFaces, type ProjectFace } from "../../lib/repository-members";
+import { ephemeralProjectFace, projectFaces, type ProjectFace } from "../../lib/repository-members";
 import { projectKey } from "../../lib/project-key";
 import { IS_ELECTRON } from "../../lib/platform";
 import { androidViewStorage, isAndroidShell } from "../../lib/android-shell";
@@ -86,8 +85,6 @@ export interface ViewSlice {
   migrateDialog: { tabId: string } | null;
   /** This computer's project whose Copy project dialog is open (issue #992); null = closed. */
   copyProjectDialog: UiStore["copyProjectDialog"];
-  /** The shared grant-raise ceremony modal (issue #1398); null = closed. */
-  grantCeremony: UiStore["grantCeremony"];
   /** App-global successes awaiting acknowledgment, oldest first (issue #888). */
   infoNotices: UiStore["infoNotices"];
   reportNotice(message: string): void;
@@ -161,8 +158,6 @@ export interface ViewSlice {
   closeMigrateDialog(): void;
   openCopyProjectDialog(projectCwd: string, name: string): void;
   closeCopyProjectDialog(): void;
-  openGrantCeremony(instanceId: string, machineName: string, neededRung: FleetRung): void;
-  closeGrantCeremony(): void;
   openFinishWorktree(tabId: string): void;
   closeFinishWorktree(): void;
   /** Opens the tree navigator for a live tab and arms its bridge (issue #680). */
@@ -515,7 +510,6 @@ export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, g
   sessionTreeView: null,
   migrateDialog: null,
   copyProjectDialog: null,
-  grantCeremony: null,
   capabilitiesViewer: null,
 	projectSettings: null,
   ptyRedrawRevision: {},
@@ -643,12 +637,6 @@ export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, g
   closeCopyProjectDialog() {
     set({ copyProjectDialog: null });
   },
-  openGrantCeremony(instanceId, machineName, neededRung) {
-    set({ grantCeremony: { instanceId, machineName, neededRung } });
-  },
-  closeGrantCeremony() {
-    set({ grantCeremony: null });
-  },
   openFinishWorktree(tabId) {
     set({ finishWorktreeTab: tabId });
   },
@@ -774,12 +762,20 @@ function ownerIndex(state: BackendState): ReadonlyMap<string, SessionOwner> {
   for (const record of state.chats) {
     if (!index.has(record.tabId)) index.set(record.tabId, { instanceId: null, record });
   }
+  for (const record of state.ephemeralSessions ?? []) {
+    if (!index.has(record.tabId)) index.set(record.tabId, { instanceId: null, record });
+  }
   for (const instance of state.remoteInstances) {
     for (const project of instance.projects) {
       for (const record of project.sessions) {
         if (!index.has(record.tabId)) {
           index.set(record.tabId, { instanceId: instance.id, record });
         }
+      }
+    }
+    for (const record of instance.ephemeralSessions ?? []) {
+      if (!index.has(record.tabId)) {
+        index.set(record.tabId, { instanceId: instance.id, record });
       }
     }
   }
@@ -841,6 +837,9 @@ export function sessionProjectFace(state: BackendState | null, tabId: string): P
   if (state === null) return null;
   const owner = findOwner(state, tabId);
   if (owner === undefined || owner.record.chat) return null;
+  if (owner.record.ephemeralWorkspace != null) {
+    return ephemeralProjectFace(state, owner.instanceId, owner.record.ephemeralWorkspace);
+  }
   return projectFaces(state).get(projectKey(owner.instanceId, owner.record.projectCwd)) ?? null;
 }
 
@@ -876,8 +875,15 @@ export function worktreeSharers(
 
 /** One host's full session set: local projects plus chats, or a remote instance's projects. */
 function hostSessions(state: BackendState, instanceId: string | null): SessionSummary[] {
-  if (instanceId === null) return [...state.projects.flatMap((g) => g.sessions), ...state.chats];
-  return findInstance(state, instanceId)?.projects.flatMap((g) => g.sessions) ?? [];
+  if (instanceId === null) {
+    return [
+      ...state.projects.flatMap((g) => g.sessions),
+      ...state.chats,
+      ...(state.ephemeralSessions ?? []),
+    ];
+  }
+  const inst = findInstance(state, instanceId);
+  return [...(inst?.projects.flatMap((g) => g.sessions) ?? []), ...(inst?.ephemeralSessions ?? [])];
 }
 
 /** The session `tabId` was forked from (CONTEXT.md **Fork**), on the same host; null when not a fork or unresolved. */

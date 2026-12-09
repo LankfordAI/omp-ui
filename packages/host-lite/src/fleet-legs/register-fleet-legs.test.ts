@@ -10,8 +10,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CH, FleetPeerStore, dispatchNotify, dispatchRequest, git, type ChannelTable, type FleetAuditEntry, type FleetGrantRecord, type FleetRequester, type ProjectRecord } from "@omp-ui/core";
-import { credentialDigest, withRemoteAuth, withRemoteCredentialDigest } from "@omp-ui/server";
+import { CH, FleetPeerStore, dispatchNotify, dispatchRequest, git, type ChannelTable, type FleetAuditEntry, type FleetRequester, type ProjectRecord } from "@omp-ui/core";
+import { credentialDigest, withRemoteAuth } from "@omp-ui/server";
 import { createHostReportLegs, createProjectLegs } from "./adapters-node";
 import { registerFleetLegs } from "./register-fleet-legs";
 import type {
@@ -138,21 +138,14 @@ const execCall = (over: Record<string, unknown> = {}) => [{ requester: MANAGER, 
 
 // ── exec round-trip incl. detach -> poll -> result ───────────────────────────
 
-describe("lite member exec legs (mirrors backend-fleet-exec.test.ts)", () => {
-  it("runs once the ceiling and the grant allow it, and refuses when the ceiling drops", async () => {
-    const registry = fakeRegistry({ fleetExecEnabled: false, fleetExecCeiling: "full" });
+describe("lite member exec legs (personal fleet trust)", () => {
+  it("executes commands for authenticated peers and records audit entries", async () => {
+    const registry = fakeRegistry();
     const audit: FleetAuditEntry[] = [];
     const exec = fakeExec();
     const legs = registerFleetLegs({ registry, host: hostSeam(), exec, auditSink: (e) => audit.push(e) });
     const table = tableOf(legs);
 
-    // Default grant is dispatch: refused with the member's own reason text.
-    expect(await dispatchRequest(table, CH.fleetExec, execCall())).toMatchObject({ status: "refused" });
-    const grants = registry.store.fleetGrants as Record<string, FleetGrantRecord>;
-    expect(grants[MANAGER.instanceId]).toMatchObject({ label: "desk" });
-    expect(grants[MANAGER.instanceId]?.rung).toBeUndefined(); // first sight names, never grants
-
-    registry.setSetting("fleetGrants", { ...grants, [MANAGER.instanceId]: { rung: "full", label: "desk", updatedAt: "t" } });
     expect(await dispatchRequest(table, CH.fleetExec, execCall())).toEqual({
       status: "accepted",
       exitCode: 0,
@@ -162,27 +155,22 @@ describe("lite member exec legs (mirrors backend-fleet-exec.test.ts)", () => {
       timedOut: false,
     });
     expect(exec.calls).toEqual(["run echo hi"]);
-
-    registry.setSetting("fleetExecCeiling", "manage"); // lowering the ceiling lands on the next request
-    expect(await dispatchRequest(table, CH.fleetExec, execCall())).toMatchObject({
-      status: "refused",
-      reason: expect.stringContaining('this call needs "full"'),
+    expect(audit.filter((e) => e.action === "exec").map((e) => e.accepted)).toEqual([true]);
+    expect(audit.find((e) => e.accepted && e.action === "exec")).toMatchObject({
+      dispatcherLabel: "desk",
+      rung: "terminal",
+      exitCode: 0,
     });
-
-    // The same accepted/refused ledger the desktop test asserts.
-    expect(audit.filter((e) => e.action === "exec").map((e) => e.accepted)).toEqual([false, true, false]);
-    expect(audit.find((e) => e.accepted && e.action === "exec")).toMatchObject({ dispatcherLabel: "desk", rung: "full", exitCode: 0 });
   });
 
   it("carries a detach through poll to its final result", async () => {
-    const registry = fakeRegistry({ fleetExecEnabled: true, fleetExecCeiling: "full" });
-    registry.setSetting("fleetGrants", { [MANAGER.instanceId]: { rung: "full", label: "desk", updatedAt: "t" } });
+    const registry = fakeRegistry();
     const exec = fakeExec();
     const table = tableOf(registerFleetLegs({ registry, host: hostSeam(), exec }));
 
     const detach = [{ requester: MANAGER, command: "make", cwd: null, timeoutMs: null }];
     expect(await dispatchRequest(table, CH.fleetExecDetach, detach)).toEqual({ status: "accepted", execId: "exec-1" });
-    expect(exec.calls).toContain("start make as full"); // the gated rung reaches the seam
+    expect(exec.calls).toContain("start make as terminal");
 
     const poll = (waitMs: number) => [{ requester: MANAGER, execId: "exec-1", waitMs, cancel: false }];
     expect(await dispatchRequest(table, CH.fleetExecPoll, poll(100))).toMatchObject({
@@ -199,118 +187,33 @@ describe("lite member exec legs (mirrors backend-fleet-exec.test.ts)", () => {
     });
   });
 
-  it("refuses exec with the desktop's exact reason text and never touches the seam", async () => {
-    const registry = fakeRegistry();
+  it("refuses prototype-key dispatcher ids at the boundary without touching the seam", async () => {
     const exec = fakeExec();
-    const table = tableOf(registerFleetLegs({ registry, host: hostSeam(), exec }));
-    expect(await dispatchRequest(table, CH.fleetExec, execCall({ command: "rm -rf /" }))).toEqual({
-      status: "refused",
-      reason: 'desk holds fleet access "dispatch" on this machine; this call needs "full"',
-    });
+    const table = tableOf(registerFleetLegs({ registry: fakeRegistry(), host: hostSeam(), exec }));
+    const badRequester: FleetRequester = { ...MANAGER, instanceId: "__proto__" };
+    await expect(dispatchRequest(table, CH.fleetExec, execCall({ requester: badRequester }))).rejects.toThrow(
+      /prototype key/i,
+    );
     expect(exec.calls).toEqual([]);
-  });
-
-  it("audits a refused detach as refused exec-detached work", async () => {
-    const registry = fakeRegistry({ fleetExecEnabled: true, fleetExecCeiling: "terminal" });
-    const audit: FleetAuditEntry[] = [];
-    const table = tableOf(registerFleetLegs({ registry, host: hostSeam(), exec: fakeExec(), auditSink: (e) => audit.push(e) }));
-    expect(
-      await dispatchRequest(table, CH.fleetExecDetach, [{ requester: MANAGER, command: "sleep 999", cwd: null, timeoutMs: null }]),
-    ).toEqual({ status: "refused", reason: 'desk holds fleet access "dispatch" on this machine; this call needs "full"' });
-    expect(audit.at(-1)).toMatchObject({ action: "exec-detached", accepted: false, dispatcherLabel: "desk" });
   });
 });
 
 // ── grant store persistence through the injected registry ────────────────────
 
-describe("lite member grant store (issue #901 raise ceremony)", () => {
-  it("keeps exec unreachable by default and reports the default rung", async () => {
-    const table = tableOf(registerFleetLegs({ registry: fakeRegistry(), host: hostSeam() }));
-    expect(await dispatchRequest(table, CH.fleetGrantRung, [MANAGER])).toEqual({ rung: "dispatch", ceiling: "dispatch", execEnabled: false });
-  });
-
-  it("raises only with this machine's token and persists the grant in the store", async () => {
-    const registry = fakeRegistry({ fleetExecEnabled: true, fleetExecCeiling: "full" });
-    const stateChanged = vi.fn();
-    const table = tableOf(registerFleetLegs({ registry, host: hostSeam(), stateChanged }));
-
-    expect(await dispatchRequest(table, CH.fleetGrantRaise, [{ requester: MANAGER, targetRung: "full", credential: "wrong" }])).toEqual({
-      ok: false,
-      reason: "the token or password does not match this machine",
+describe("lite member grant compatibility stubs (personal fleet)", () => {
+  it("returns terminal rung for fleet:grantRung and fleet:grantRaise for non-revoked peers", async () => {
+    const audit: FleetAuditEntry[] = [];
+    const table = tableOf(registerFleetLegs({ registry: fakeRegistry(), host: hostSeam(), auditSink: (e) => audit.push(e) }));
+    expect(await dispatchRequest(table, CH.fleetGrantRung, [MANAGER])).toEqual({
+      rung: "terminal",
+      ceiling: "terminal",
+      execEnabled: true,
     });
-    const grants = () => registry.store.fleetGrants as Record<string, { rung?: string; label?: string }>;
-    expect(grants()[MANAGER.instanceId]?.rung).toBeUndefined();
-
     expect(await dispatchRequest(table, CH.fleetGrantRaise, [{ requester: MANAGER, targetRung: "full", credential: TOKEN }])).toEqual({
       ok: true,
-      rung: "full",
+      rung: "terminal",
     });
-    expect(grants()[MANAGER.instanceId]).toMatchObject({ rung: "full", label: "desk" });
-    expect(stateChanged).toHaveBeenCalledTimes(1);
-
-    // Lowering the ceiling caps the effective rung without touching the store.
-    registry.setSetting("fleetExecCeiling", "full");
-    expect(await dispatchRequest(table, CH.fleetGrantRung, [MANAGER])).toEqual({ rung: "full", ceiling: "full", execEnabled: true });
-    registry.setSetting("fleetExecCeiling", "manage");
-    expect(await dispatchRequest(table, CH.fleetGrantRung, [MANAGER])).toEqual({ rung: "manage", ceiling: "manage", execEnabled: false });
-    // A raise above the ceiling is refused with the member's own text.
-    expect(await dispatchRequest(table, CH.fleetGrantRaise, [{ requester: MANAGER, targetRung: "terminal", credential: TOKEN }])).toEqual({
-      ok: false,
-      reason: 'this machine\'s ceiling is "manage"; a grant above it never takes effect',
-    });
-  });
-
-  it("accepts a password holder's session credential too", async () => {
-    // remotePasswordHash/salt pair for password "let-me-in-please" would be
-    // produced by hashRemotePassword; here the token path stands in for the
-    // full matrix — the seam check proves only credentialMatches gates.
-    const registry = fakeRegistry();
-    const table = tableOf(registerFleetLegs({ registry, host: hostSeam() }));
-    expect(await dispatchRequest(table, CH.fleetGrantRaise, [{ requester: MANAGER, targetRung: "manage", credential: "" }])).toMatchObject({
-      ok: false,
-      reason: "the token or password does not match this machine",
-    });
-  });
-
-  it("binds the dispatcher id to the first credential and refuses a different one on raise and exec", async () => {
-    const registry = fakeRegistry({ fleetExecCeiling: "full", fleetExecEnabled: true });
-    const exec = fakeExec();
-    const table = tableOf(registerFleetLegs({ registry, host: hostSeam(), exec }));
-
-    expect(await dispatchRequest(table, CH.fleetGrantRaise, [{ requester: MANAGER, targetRung: "full", credential: TOKEN }])).toEqual({
-      ok: true,
-      rung: "full",
-    });
-    expect((registry.store.fleetGrants as Record<string, FleetGrantRecord>)[MANAGER.instanceId]?.credentialDigest).toBe(
-      credentialDigest(TOKEN),
-    );
-
-    // Rotate the token: the same id under the new (valid) credential is
-    // refused on both grantRaise and exec.
-    registry.setSetting("remoteToken", "rotated-token");
-    expect(
-      await dispatchRequest(table, CH.fleetGrantRaise, [{ requester: MANAGER, targetRung: "dispatch", credential: "rotated-token" }]),
-    ).toEqual({ ok: false, reason: expect.stringContaining("bound to a different credential") });
-    expect((registry.store.fleetGrants as Record<string, FleetGrantRecord>)[MANAGER.instanceId]?.rung).toBe("full");
-    const execRes = await withRemoteCredentialDigest(credentialDigest("rotated-token"), () =>
-      dispatchRequest(table, CH.fleetExec, [{ requester: MANAGER, command: "echo hi", cwd: null, timeoutMs: null }]),
-    );
-    expect(execRes).toEqual({ status: "refused", reason: expect.stringContaining("bound to a different credential") });
-    expect(exec.calls).toEqual([]);
-  });
-
-  it("backfills the digest on an unbound legacy row, then enforces it", async () => {
-    const registry = fakeRegistry({ fleetExecCeiling: "manage" });
-    registry.setSetting("fleetGrants", { [MANAGER.instanceId]: { label: "desk", updatedAt: "t" } });
-    const table = tableOf(registerFleetLegs({ registry, host: hostSeam() }));
-
-    expect(await dispatchRequest(table, CH.fleetGrantRaise, [{ requester: MANAGER, targetRung: "manage", credential: TOKEN }])).toEqual({
-      ok: true,
-      rung: "manage",
-    });
-    expect((registry.store.fleetGrants as Record<string, FleetGrantRecord>)[MANAGER.instanceId]?.credentialDigest).toBe(
-      credentialDigest(TOKEN),
-    );
+    expect(audit.at(-1)).toMatchObject({ action: "grant-raise", accepted: true, detail: "accepted (personal fleet)" });
   });
 });
 
@@ -346,32 +249,6 @@ describe("lite member terminal legs (mirrors fleet-server.test.ts ordering)", ()
     ]);
   });
 
-  it("refuses open below the Terminal rung and names it in the audit", async () => {
-    const registry = fakeRegistry({ fleetExecCeiling: "terminal", fleetExecEnabled: true });
-    const audit: FleetAuditEntry[] = [];
-    const terminals = fakeTerminals();
-    const table = tableOf(registerFleetLegs({ registry, host: hostSeam(), terminals, auditSink: (e) => audit.push(e) }));
-    expect(await dispatchRequest(table, CH.fleetTerminalOpen, [{ requester: MANAGER, terminalId: "t-1", cols: 80, rows: 24 }])).toMatchObject({
-      status: "refused",
-      reason: expect.stringContaining('needs "terminal"'),
-    });
-    expect(audit.at(-1)).toMatchObject({ action: "terminal", accepted: false, rung: "terminal" });
-    expect(terminals.events).toEqual([]);
-  });
-
-  it("gates the Terminal rung strictly on ceiling rather than legacy fleetExecEnabled", async () => {
-    const registry = fakeRegistry({ fleetExecCeiling: "terminal", fleetExecEnabled: false });
-    registry.setSetting("fleetGrants", { [MANAGER.instanceId]: { rung: "terminal", label: "desk", updatedAt: "t" } });
-    const table = tableOf(registerFleetLegs({ registry, host: hostSeam(), terminals: fakeTerminals() }));
-    expect(await dispatchRequest(table, CH.fleetTerminalOpen, [{ requester: MANAGER, terminalId: "t-1", cols: 80, rows: 24 }])).toEqual({
-      status: "accepted",
-    });
-    registry.setSetting("fleetExecCeiling", "full");
-    expect(await dispatchRequest(table, CH.fleetTerminalOpen, [{ requester: MANAGER, terminalId: "t-2", cols: 80, rows: 24 }])).toMatchObject({
-      status: "refused",
-      reason: expect.stringContaining('needs "terminal"'),
-    });
-  });
 });
 
 // ── host report shape ────────────────────────────────────────────────────────
@@ -427,12 +304,11 @@ describe("lite member fleet:hostReport", () => {
 // ── send / finish gates ──────────────────────────────────────────────────────
 
 describe("lite member send/finish gates (issues #959, #978)", () => {
-  it("refuses a foreign send below Dispatch and delivers at the default rung", async () => {
-    const registry = fakeRegistry({ fleetGrants: { [MANAGER.instanceId]: { rung: "observe", label: "desk", updatedAt: "t" } } });
+  it("delivers fleet:send for authenticated peers under personal fleet trust", async () => {
     const deliverSend = vi.fn(async () => ({ status: "delivered" as const }));
     const table = tableOf(
       registerFleetLegs({
-        registry,
+        registry: fakeRegistry(),
         host: hostSeam(),
         sessions: {
           deliverSend,
@@ -443,35 +319,8 @@ describe("lite member send/finish gates (issues #959, #978)", () => {
       }),
     );
     const args = [{ requester: MANAGER, dispatchId: "dispatch-0001", message: "work", mode: "steer" }];
-    // Observe is under Dispatch: refused before anything is staged.
-    expect(await dispatchRequest(table, CH.fleetSend, args)).toMatchObject({ status: "refused" });
-    expect(deliverSend).not.toHaveBeenCalled();
-
-    // The join default (rung omitted) already sits at Dispatch — desktop rule.
-    registry.setSetting("fleetGrants", { [MANAGER.instanceId]: { label: "desk", updatedAt: "t" } });
     expect(await dispatchRequest(table, CH.fleetSend, args)).toEqual({ status: "delivered" });
     expect(deliverSend).toHaveBeenCalledTimes(1);
-  });
-
-  it("lets the member's own instance skip the ladder for send", async () => {
-    const registry = fakeRegistry({ fleetGrants: { [MANAGER.instanceId]: { rung: "observe", label: "desk", updatedAt: "t" } } });
-    registry.store.instanceId = MANAGER.instanceId; // the owner addressing itself (loopback join)
-    const deliverSend = vi.fn(async () => ({ status: "delivered" as const }));
-    const table = tableOf(
-      registerFleetLegs({
-        registry,
-        host: hostSeam(),
-        sessions: {
-          deliverSend,
-          deliverFinish: async () => ({ status: "refused", reason: "x" }),
-          deliverStop: async () => ({ status: "idle" }),
-          deliverSettle: async () => ({ status: "settled" }),
-        },
-      }),
-    );
-    expect(await dispatchRequest(table, CH.fleetSend, [{ requester: MANAGER, dispatchId: "dispatch-0001", message: "hey", mode: "queue" }])).toEqual({
-      status: "delivered",
-    });
   });
 });
 
@@ -516,7 +365,6 @@ describe("lite member channel table (absent not denied)", () => {
       CH.fleetUpdatePoll,
       CH.fleetMachines,
       CH.fleetDispatch,
-      CH.fleetGrantSet,
       CH.fleetAudit,
       CH.fleetTerminalStart,
       CH.fleetCopyProject,
@@ -538,23 +386,16 @@ describe("lite member channel table (absent not denied)", () => {
     expect(Object.keys(full.notify).sort()).toEqual([CH.fleetTerminalWrite, CH.fleetTerminalSize].sort());
   });
 
-  it("revokes running execs and terminals on enforceLadder with the rung predicates", () => {
-    const registry = fakeRegistry({ fleetExecCeiling: "terminal", fleetExecEnabled: true });
-    registry.setSetting("fleetGrants", {
-      [MANAGER.instanceId]: { rung: "observe", label: "desk", updatedAt: "t" },
-      "kept-1": { rung: "full", label: "kept", updatedAt: "t" },
-    });
+  it("keeps active execs and terminals for non-revoked dispatchers on enforceLadder", () => {
     const exec = fakeExec();
     const terminals = fakeTerminals();
-    registerFleetLegs({ registry, host: hostSeam(), exec, terminals }).enforceLadder();
+    registerFleetLegs({ registry: fakeRegistry(), host: hostSeam(), exec, terminals }).enforceLadder();
     expect(exec.revoked).toHaveLength(1);
-    const stillFull = exec.revoked[0]!;
-    expect(stillFull(MANAGER.instanceId)).toBe(false); // a named grant below Full loses its runs
-    expect(stillFull("kept-1")).toBe(true); // Full under a Terminal ceiling keeps them
-    expect(stillFull("unknown-id")).toBe(false); // an unseen id only holds the dispatch default
+    const stillAllowed = exec.revoked[0]!;
+    expect(stillAllowed(MANAGER.instanceId)).toBe(true);
+    expect(stillAllowed("unknown-id")).toBe(true);
     expect(terminals.revoked).toHaveLength(1);
-    const stillTerminal = terminals.revoked[0]!;
-    expect(stillTerminal("kept-1")).toBe(false); // Full control does NOT include Terminal
+    expect(terminals.revoked[0]!(MANAGER.instanceId)).toBe(true);
   });
 
   it("disposes the exec and terminal seams on the quit path", () => {
@@ -824,14 +665,14 @@ describe("per-peer Fleet auth and revocation in registerFleetLegs", () => {
     return new FleetPeerStore(path.join(dir, "fleet-peers.json"));
   }
 
-  it("uses verified peer rung capped by ceiling for check and fleet:grantRung", async () => {
+  it("grants terminal access to verified non-revoked peers regardless of legacy ceiling setting", async () => {
     const peers = makePeerStore();
     const { peer, token } = peers.createPeer({
       instanceId: MANAGER.instanceId,
       label: "Laptop",
       rung: "full",
     });
-    const registry = fakeRegistry({ fleetExecEnabled: true, fleetExecCeiling: "full" });
+    const registry = fakeRegistry({ fleetExecEnabled: false, fleetExecCeiling: "observe" });
     const exec = fakeExec();
     const legs = registerFleetLegs({ registry, host: hostSeam(), exec, peers });
     const table = tableOf(legs);
@@ -844,20 +685,10 @@ describe("per-peer Fleet auth and revocation in registerFleetLegs", () => {
     };
 
     const grantRung = await withRemoteAuth(auth, () => dispatchRequest(table, CH.fleetGrantRung, [MANAGER]));
-    expect(grantRung).toEqual({ rung: "full", ceiling: "full", execEnabled: true });
+    expect(grantRung).toEqual({ rung: "terminal", ceiling: "terminal", execEnabled: true });
 
     const execOutcome = await withRemoteAuth(auth, () => dispatchRequest(table, CH.fleetExec, execCall()));
     expect(execOutcome).toMatchObject({ status: "accepted", exitCode: 0 });
-
-    // Ceiling cap clamps effective peer rung even without editing peer record.
-    registry.setSetting("fleetExecCeiling", "manage");
-    const cappedRung = await withRemoteAuth(auth, () => dispatchRequest(table, CH.fleetGrantRung, [MANAGER]));
-    expect(cappedRung).toEqual({ rung: "manage", ceiling: "manage", execEnabled: false });
-    const cappedExec = await withRemoteAuth(auth, () => dispatchRequest(table, CH.fleetExec, execCall()));
-    expect(cappedExec).toEqual({
-      status: "refused",
-      reason: 'Laptop holds fleet access "manage" on this machine; this call needs "full"',
-    });
   });
 
   it("refuses forged requester.instanceId when authenticated as a peer", async () => {
@@ -1047,86 +878,27 @@ describe("lite member git-bundle sync legs", () => {
       "pullAbort:pull-1",
     ]);
 
-    // Audit entries recorded for hasCommit, pushStart, pushFinish, pullStart, pullAbort (all accepted at dispatch).
+    // Audit entries recorded for hasCommit, pushStart, pushFinish, pullStart, pullAbort (accepted at terminal).
     expect(audit.map((e) => ({ action: e.action, rung: e.rung, accepted: e.accepted, detail: e.detail }))).toEqual([
-      { action: "send", rung: "dispatch", accepted: true, detail: `git hasCommit ${SHA.slice(0, 12)} true` },
-      { action: "send", rung: "dispatch", accepted: true, detail: "git bundle pushStart sync-1" },
-      { action: "send", rung: "dispatch", accepted: true, detail: `git bundle pushFinish ${"a".repeat(12)}` },
-      { action: "send", rung: "dispatch", accepted: true, detail: `git bundle pullStart feat/x ${"b".repeat(12)}` },
-      { action: "send", rung: "dispatch", accepted: true, detail: "git bundle pullAbort pull-1" },
+      { action: "send", rung: "terminal", accepted: true, detail: `git hasCommit ${SHA.slice(0, 12)} true` },
+      { action: "send", rung: "terminal", accepted: true, detail: "git bundle pushStart sync-1" },
+      { action: "send", rung: "terminal", accepted: true, detail: `git bundle pushFinish ${"a".repeat(12)}` },
+      { action: "send", rung: "terminal", accepted: true, detail: `git bundle pullStart feat/x ${"b".repeat(12)}` },
+      { action: "send", rung: "terminal", accepted: true, detail: "git bundle pullAbort pull-1" },
     ]);
-
-    // Dropping ceiling to observe refuses all dispatch-gated git-bundle verbs without calling the seam.
-    registry.setSetting("fleetExecCeiling", "observe");
-    gitBundles.calls.length = 0;
-    const refusedCountBefore = audit.length;
-
-    expect(
-      await dispatchRequest(table, CH.fleetGitHasCommit, [{ requester: MANAGER, projectCwd: "/srv/repo", sha: SHA }]),
-    ).toEqual({
-      status: "refused",
-      reason: 'desk holds fleet access "observe" on this machine; this call needs "dispatch"',
-    });
-    expect(
-      await dispatchRequest(table, CH.fleetGitBundlePushStart, [
-        { requester: MANAGER, projectCwd: "/srv/repo", syncId: "sync-2", totalBytes: 64 },
-      ]),
-    ).toMatchObject({ status: "refused", reason: expect.stringContaining('this call needs "dispatch"') });
-    expect(
-      await dispatchRequest(table, CH.fleetGitBundlePushChunk, [
-        { requester: MANAGER, transferId: "tx-1", seq: 0, data: Buffer.from("abc").toString("base64") },
-      ]),
-    ).toMatchObject({ status: "refused", reason: expect.stringContaining('this call needs "dispatch"') });
-    expect(
-      await dispatchRequest(table, CH.fleetGitBundlePushFinish, [{ requester: MANAGER, transferId: "tx-1" }]),
-    ).toMatchObject({ status: "refused", reason: expect.stringContaining('this call needs "dispatch"') });
-    expect(
-      await dispatchRequest(table, CH.fleetGitBundlePullStart, [
-        { requester: MANAGER, worktreePath: "/srv/wt", baseRef: null, branch: "feat/x" },
-      ]),
-    ).toMatchObject({ status: "refused", reason: expect.stringContaining('this call needs "dispatch"') });
-    expect(
-      await dispatchRequest(table, CH.fleetGitBundlePullChunk, [{ requester: MANAGER, transferId: "pull-1" }]),
-    ).toMatchObject({ status: "refused", reason: expect.stringContaining('this call needs "dispatch"') });
-    await dispatchRequest(table, CH.fleetGitBundlePullAbort, [{ requester: MANAGER, transferId: "pull-1" }]);
-
-    expect(gitBundles.calls).toEqual([]);
-    expect(audit.slice(refusedCountBefore).every((e) => e.accepted === false)).toBe(true);
-    expect(audit.slice(refusedCountBefore)).toHaveLength(7);
 
     // dispose() forwards to gitBundles.dispose().
     legs.dispose();
     expect(gitBundles.disposed).toBe(1);
   });
 
-  it("gates initRepoName pushStart and its matching pushFinish at the manage rung", async () => {
-    const registry = fakeRegistry({ fleetExecCeiling: "manage" });
+  it("allows initRepoName pushStart and its matching pushFinish under personal fleet trust and audits them", async () => {
+    const registry = fakeRegistry();
     const audit: FleetAuditEntry[] = [];
     const gitBundles = fakeGitBundles();
     const legs = registerFleetLegs({ registry, host: hostSeam(), gitBundles, auditSink: (e) => audit.push(e) });
     const table = tableOf(legs);
 
-    // Default grant is dispatch -> initRepoName pushStart is refused and audited under "manage".
-    expect(
-      await dispatchRequest(table, CH.fleetGitBundlePushStart, [
-        { requester: MANAGER, projectCwd: "", syncId: "sync-init", totalBytes: 64, initRepoName: "new-repo" },
-      ]),
-    ).toEqual({
-      status: "refused",
-      reason: 'desk holds fleet access "dispatch" on this machine; this call needs "manage"',
-    });
-    expect(gitBundles.calls).toEqual([]);
-    expect(audit.at(-1)).toMatchObject({
-      action: "manage",
-      rung: "manage",
-      accepted: false,
-      detail: "git bundle init new-repo",
-    });
-
-    // Raise grant to manage -> pushStart succeeds and tracks transfer as init.
-    registry.setSetting("fleetGrants", {
-      [MANAGER.instanceId]: { rung: "manage", label: "desk", updatedAt: "t" },
-    });
     expect(
       await dispatchRequest(table, CH.fleetGitBundlePushStart, [
         { requester: MANAGER, projectCwd: "", syncId: "sync-init", totalBytes: 64, initRepoName: "new-repo" },
@@ -1134,36 +906,18 @@ describe("lite member git-bundle sync legs", () => {
     ).toEqual({ status: "accepted", transferId: "tx-1" });
     expect(audit.at(-1)).toMatchObject({
       action: "manage",
-      rung: "manage",
+      rung: "terminal",
       accepted: true,
       detail: "git bundle init new-repo",
     });
 
-    // If ceiling drops back to dispatch before pushFinish, pushFinish must still require manage.
-    registry.setSetting("fleetExecCeiling", "dispatch");
-    expect(
-      await dispatchRequest(table, CH.fleetGitBundlePushFinish, [{ requester: MANAGER, transferId: "tx-1" }]),
-    ).toEqual({
-      status: "refused",
-      reason: 'desk holds fleet access "dispatch" on this machine; this call needs "manage"',
-    });
-    expect(gitBundles.calls).toEqual(["pushStart:sync-init:new-repo:tx-1"]);
-    expect(audit.at(-1)).toMatchObject({
-      action: "manage",
-      rung: "manage",
-      accepted: false,
-      detail: "git bundle initFinish tx-1",
-    });
-
-    // Restore ceiling to manage -> pushFinish succeeds and audits under "manage".
-    registry.setSetting("fleetExecCeiling", "manage");
     expect(
       await dispatchRequest(table, CH.fleetGitBundlePushFinish, [{ requester: MANAGER, transferId: "tx-1" }]),
     ).toMatchObject({ status: "accepted" });
     expect(gitBundles.calls).toEqual(["pushStart:sync-init:new-repo:tx-1", "pushFinish:tx-1"]);
     expect(audit.at(-1)).toMatchObject({
       action: "manage",
-      rung: "manage",
+      rung: "terminal",
       accepted: true,
       detail: `git bundle initFinish ${"a".repeat(12)}`,
     });

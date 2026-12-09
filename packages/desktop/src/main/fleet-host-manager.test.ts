@@ -159,19 +159,12 @@ describe("FleetHostManager fleet ladder (issue #901)", () => {
     return { manager, request, sent };
   }
 
-  it("reports each ready member's rung and null for this computer and silent members", async () => {
-    const answering = ladder(async (channel) => (channel === CH.fleetGrantRung ? { rung: "full", ceiling: "manage", execEnabled: false } : null));
+  it("builds ready remote machines without probing fleet:grantRung", async () => {
+    const answering = ladder(async () => null);
     const machines = await answering.manager.machines();
-    expect(machines.find((m) => m.key === LOCAL_MACHINE_KEY)?.grantRung).toBeNull();
-    expect(machines.find((m) => m.key === "r1")).toMatchObject({ status: "ready", grantRung: "full", grantCeiling: "manage", memberExecEnabled: false });
-    expect(answering.sent(CH.fleetGrantRung)).toEqual([
-      { id: "r1", args: [{ instanceId: "dispatcher", label: "desk", kind: "user", sourceTabId: null }] },
-    ]);
-
-    const older = ladder(async () => {
-      throw new Error("unknown channel fleet:grantRung");
-    });
-    expect((await older.manager.machines()).find((m) => m.key === "r1")).toMatchObject({ status: "ready", grantRung: null, grantCeiling: null, memberExecEnabled: null });
+    expect(machines.find((m) => m.key === LOCAL_MACHINE_KEY)).toMatchObject({ status: "ready" });
+    expect(machines.find((m) => m.key === "r1")).toMatchObject({ status: "ready" });
+    expect(answering.sent(CH.fleetGrantRung)).toEqual([]);
   });
 
   it("refuses exec on this computer without contacting anyone", async () => {
@@ -244,32 +237,6 @@ describe("FleetHostManager fleet ladder (issue #901)", () => {
     expect(h.sent(CH.fleetProjectManage)).toEqual([
       { id: "r1", args: [expect.objectContaining({ verb: "clone", repositoryUrl: "https://github.com/acme/app" })] },
     ]);
-  });
-
-  it("sends the freshly typed secret in one grant raise, and nothing for an unknown member", async () => {
-    const h = ladder(async (channel) => (channel === CH.fleetGrantRaise ? { ok: true, rung: "manage" } : null));
-    expect(await h.manager.requestGrant("ghost", "manage", "s3cret")).toEqual({ ok: false, reason: expect.any(String) });
-    expect(h.sent(CH.fleetGrantRaise)).toEqual([]);
-    expect(await h.manager.requestGrant("r1", "manage", "s3cret")).toEqual({ ok: true, rung: "manage" });
-    expect(h.sent(CH.fleetGrantRaise)).toEqual([
-      { id: "r1", args: [{ requester: { instanceId: "dispatcher", label: "desk", kind: "user", sourceTabId: null }, targetRung: "manage", credential: "s3cret" }] },
-    ]);
-  });
-
-  it("prefixes the member's grant-raise refusal with the machine name (#1398)", async () => {
-    const h = ladder(async (channel) =>
-      channel === CH.fleetGrantRaise ? { ok: false, reason: "the token or password does not match this machine" } : null,
-    );
-    expect(await h.manager.requestGrant("r1", "manage", "nope")).toEqual({
-      ok: false,
-      reason: "On box-r1: the token or password does not match this machine",
-    });
-  });
-
-  it("refuses a grant request to a member that is not joined", async () => {
-    const h = ladder(async () => ({ ok: true, rung: "manage" }), [remote("r1", { status: "unreachable" })]);
-    expect(await h.manager.requestGrant("r1", "manage", "s3cret")).toEqual({ ok: false, reason: expect.stringContaining("not joined") });
-    expect(h.sent(CH.fleetGrantRaise)).toEqual([]);
   });
 
   const execArgs = { machine: "box-r1", command: "dnf -y install ripgrep", cwd: null, timeoutMs: null, detach: true };
@@ -778,7 +745,6 @@ describe("FleetHostManager Update all (issue #990)", () => {
     const request = vi.fn(async (id: string, channel: string, args: unknown[]): Promise<unknown> => {
       const m = members[id]!;
       if (channel === CH.fleetHostReport) return { ...report([project()]), ...(m.packageFormat !== undefined ? { packageFormat: m.packageFormat } : {}) };
-      if (channel === CH.fleetGrantRung) return { rung: m.rung, ceiling: "full", execEnabled: true };
       const req = args[0] as { target: "omp" | "app"; action: string; allowLiveSessions?: boolean; jobId?: string };
       if (channel === CH.fleetUpdatePoll) {
         if (hold) await gatePoll;
@@ -829,7 +795,7 @@ describe("FleetHostManager Update all (issue #990)", () => {
   const stale = { installedVersion: "18.12.0", latestVersion: "18.14.0", updateAvailable: true };
   const current = { installedVersion: "18.14.0", latestVersion: "18.14.0", updateAvailable: false };
 
-  it("updates omp before staging and arming omp-ui, and skips members without Full control or with the switch off", async () => {
+  it("updates omp before staging and arming omp-ui, and skips members that refuse at the gate", async () => {
     const h = fleet({
       full: {
         rung: "full",
@@ -838,10 +804,9 @@ describe("FleetHostManager Update all (issue #990)", () => {
         app: { currentVersion: "1.4.0", latestVersion: null, staged: false },
         appJob: { state: "succeeded", detail: "app staged 1.5.0" },
       },
-      dispatchOnly: { rung: "dispatch", omp: stale, app: { currentVersion: "1.4.0", latestVersion: null, staged: false } },
       switchOff: {
         rung: "full",
-        gate: "fleet exec is off on this machine (Settings → Remote instances → Fleet access)",
+        gate: "peer credential revoked",
         omp: stale,
         app: { currentVersion: "1.4.0", latestVersion: null, staged: false },
       },
@@ -849,7 +814,6 @@ describe("FleetHostManager Update all (issue #990)", () => {
     expect(await h.manager.updateAll()).toMatchObject({ status: "accepted", run: { runId: "run-1", finishedAt: null } });
     const run = await h.settled();
     expect(h.updates("full")).toEqual(["omp/check", "omp/stage", "app/check", "app/stage", "app/apply+live"]);
-    expect(h.updates("dispatchOnly")).toEqual([]);
     expect(h.updates("switchOff")).toEqual(["omp/check"]);
     expect(run.members).toEqual([
       {
@@ -863,18 +827,11 @@ describe("FleetHostManager Update all (issue #990)", () => {
         reason: null,
       },
       expect.objectContaining({
-        machineKey: "dispatchOnly",
-        state: "skipped",
-        omp: null,
-        app: null,
-        reason: 'this app holds fleet access "dispatch" there; Update all needs Full control',
-      }),
-      expect.objectContaining({
         machineKey: "switchOff",
         state: "skipped",
         omp: null,
         app: null,
-        reason: "On box-switchOff: fleet exec is off on this machine (Settings → Remote instances → Fleet access)",
+        reason: "On box-switchOff: peer credential revoked",
       }),
     ]);
   });

@@ -3,11 +3,6 @@ import type { RemoteInstanceInput, RemoteInstanceSummary } from "@omp-ui/core/ty
 import {
   FLEET_MACHINE_TAG_PATTERN,
   FLEET_MACHINE_TAGS_MAX,
-  FLEET_RUNGS,
-  fleetRungAtLeast,
-  fleetRungRank,
-  type FleetGrantRecord,
-  type FleetRung,
 } from "@omp-ui/core/fleet";
 import type { DiscoveredPeer } from "@omp-ui/core/fleet-discovery";
 import type { FleetPairingInviteView, FleetPeerView, FleetPendingReturnInvite } from "@omp-ui/core/fleet-peers";
@@ -197,15 +192,7 @@ function InstancePanel({ instance }: { instance: RemoteInstanceSummary }) {
   const reconnectRemoteInstance = useStore((s) => s.reconnectRemoteInstance);
   const refreshRemoteInstanceState = useStore((s) => s.refreshRemoteInstanceState);
   const confirmRemoveRemoteInstance = useStore((s) => s.confirmRemoveRemoteInstance);
-  const openGrantCeremony = useStore((s) => s.openGrantCeremony);
-  const fleetMachines = useStore((s) => s.fleet?.machines ?? null);
   const [editing, setEditing] = useState(false);
-
-  // The member's reported gates for the access line (issue #1398), read from
-  // the Fleet view's snapshot when one is loaded — Settings stays independent
-  // of the Fleet view and never probes main for it.
-  const machine = fleetMachines?.find((m) => m.key === instance.id) ?? null;
-  const accessLine = accessLineOf(machine);
 
   return (
     <Panel className="px-4 py-3">
@@ -240,11 +227,6 @@ function InstancePanel({ instance }: { instance: RemoteInstanceSummary }) {
           >
             {instance.url}
           </p>
-          {accessLine !== null && (
-            <p className="mt-0.5 text-xs leading-relaxed text-ink-faint" data-access-line>
-              {accessLine}
-            </p>
-          )}
           {instance.error !== null && (
             <p className="mt-1 text-sm leading-relaxed text-rose">{instance.error}</p>
           )}
@@ -254,26 +236,9 @@ function InstancePanel({ instance }: { instance: RemoteInstanceSummary }) {
             Reconnect
           </Button>
           {instance.status === "joined" && (
-            <>
-              {/* Re-reads the member's session list (#658); this panel is its
-                  only home since the sidebar's instance group header went. */}
-              <Button size="xs" variant="ghost" onClick={() => void refreshRemoteInstanceState(instance.id)}>
-                Refresh state
-              </Button>
-              {/* Opens the shared ceremony pre-filled with the first rung this
-                  row does not effectively hold (issue #1398). A row already at
-                  the top of its ceiling has nothing to ask for: the button
-                  hides instead of collecting a secret for a no-op raise. */}
-              {(machine === null || needsAnythingOf(machine)) && (
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => openGrantCeremony(instance.id, instance.nickname, neededRungOf(machine))}
-                >
-                  Request access…
-                </Button>
-              )}
-            </>
+            <Button size="xs" variant="ghost" onClick={() => void refreshRemoteInstanceState(instance.id)}>
+              Refresh state
+            </Button>
           )}
           <Button size="xs" variant="ghost" onClick={() => setEditing((v) => !v)}>
             {editing ? "Cancel" : "Edit"}
@@ -293,97 +258,6 @@ function InstancePanel({ instance }: { instance: RemoteInstanceSummary }) {
   );
 }
 
-/** The rungs a raise can meaningfully add, ladder order. */
-const RAISE_RUNGS = ["manage", "full", "terminal"] as const satisfies readonly FleetRung[];
-
-/**
- * The first RAISE_RUNG the row does not effectively hold and its ceiling
- * allows; "manage" when the row reports nothing. Never a rung the dialog
- * would disable — a disabled preselect re-creates the doomed secret entry.
- */
-function neededRungOf(machine: { grantRung: FleetRung | null; grantCeiling: FleetRung | null } | null): FleetRung {
-  const held = machine?.grantRung ?? null;
-  const ceiling = machine?.grantCeiling ?? null;
-  if (held === null) return "manage";
-  for (const r of RAISE_RUNGS) {
-    if (!fleetRungAtLeast(held, r) && (ceiling === null || fleetRungRank(r) <= fleetRungRank(ceiling))) return r;
-  }
-  return "terminal";
-}
-
-/** True when some raise rung is neither held nor above the row's ceiling; false when the row is fully granted. */
-function needsAnythingOf(machine: { grantRung: FleetRung | null; grantCeiling: FleetRung | null }): boolean {
-  const held = machine.grantRung ?? null;
-  if (held === null) return true;
-  const ceiling = machine.grantCeiling;
-  return RAISE_RUNGS.some((r) => !fleetRungAtLeast(held, r) && (ceiling === null || fleetRungRank(r) <= fleetRungRank(ceiling)));
-}
-
-/** One line for what this app may do on that member, from its reported gates; null when none are known. */
-function accessLineOf(machine: { status: string; grantRung: FleetRung | null; grantCeiling: FleetRung | null; memberExecEnabled: boolean | null } | null): string | null {
-  if (machine === null || machine.status !== "ready" || machine.grantRung === null) return null;
-  // grantRung is the member's already-capped effective rung (min(grant, ceiling)),
-  // so every claim here leads from what this app actually holds.
-  const held = RUNG_LABEL[machine.grantRung];
-  const ceiling = machine.grantCeiling;
-  const ceilingNote = ceiling !== null ? ` · that machine's ceiling ${RUNG_LABEL[ceiling]}` : "";
-  if (machine.memberExecEnabled === false && fleetRungAtLeast(machine.grantRung, "full")) {
-    return `Granted ${held}, but that machine has fleet exec off`;
-  }
-  if (machine.grantRung === "observe") return `Observe only — that machine grants nothing above reading its report${ceilingNote}`;
-  if (fleetRungAtLeast(machine.grantRung, "dispatch")) return `Dispatch here${machine.grantRung === "dispatch" ? "" : `; ${held}`}${ceilingNote}`;
-  return `Granted ${held}${ceilingNote}`;
-}
-
-/** The five ladder rungs, ladder order; labels ride the Fleet view's keys. */
-export const RUNG_LABEL: Record<FleetRung, string> = {
-  observe: "Observe",
-  dispatch: "Dispatch",
-  manage: "Manage projects",
-  full: "Full control",
-  terminal: "Terminal",
-};
-
-/**
- * One dispatcher this machine has heard from (node side, issue #901): its
- * stored rung or the join default, editable here without a secret — the owner
- * at this machine is the authority. Reset drops the record back to Dispatch.
- */
-function DispatcherGrantRow({ dispatcherId, record }: { dispatcherId: string; record: FleetGrantRecord }) {
-  const ceiling = useStore((s) => s.state?.fleetExecCeiling ?? "dispatch");
-  const setFleetGrant = useStore((s) => s.setFleetGrant);
-  const name = record.label === "" ? dispatcherId : record.label;
-  const held: FleetRung = record.rung ?? "dispatch";
-  const effective = FLEET_RUNGS[Math.min(FLEET_RUNGS.indexOf(held), FLEET_RUNGS.indexOf(ceiling))]!;
-
-  return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2" data-dispatcher-id={dispatcherId}>
-      <div className="min-w-0 flex-1 basis-40">
-        <p className="truncate text-xs text-ink" title={dispatcherId}>
-          {name}
-        </p>
-        <p className="mt-0.5 text-sm leading-relaxed text-ink-faint">
-          {record.rung === undefined
-            ? `Join default: ${RUNG_LABEL[held]}`
-            : effective === held
-              ? `Granted ${RUNG_LABEL[held]}`
-              : `Granted ${RUNG_LABEL[held]}; the ceiling holds it at ${RUNG_LABEL[effective]}`}
-        </p>
-      </div>
-      <ChoiceCapsule
-        label={`Access for ${name}`}
-        value={held}
-        options={FLEET_RUNGS.map((rung) => ({ value: rung, label: RUNG_LABEL[rung] }))}
-        onChange={(rung) => void setFleetGrant(dispatcherId, rung)}
-        optionClassName="tab-label px-2"
-      />
-      <Button size="xs" variant="ghost" disabled={record.rung === undefined} onClick={() => void setFleetGrant(dispatcherId, null)}>
-        Reset
-      </Button>
-    </div>
-  );
-}
-
 /** Formats an ISO timestamp into a concise local time string; falls back to the raw value if invalid. */
 function formatLocalTime(iso: string): string {
   const date = new Date(iso);
@@ -400,20 +274,12 @@ function formatLastSeen(lastSeenAt: string | null): string {
 }
 
 /**
- * One paired dispatcher on this computer: per-peer token identity with its own
- * rung and immediate revocation (without rotating the host password or token).
+ * One paired peer on this computer: per-peer token identity with one-click
+ * revocation (without rotating the host password or token).
  */
 function PeerRow({ peer }: { peer: FleetPeerView }) {
-  const ceiling = useStore((s) => s.state?.fleetExecCeiling ?? "dispatch");
-  const setFleetPeerRung = useStore((s) => s.setFleetPeerRung);
   const revokeFleetPeer = useStore((s) => s.revokeFleetPeer);
   const name = peer.label === "" ? peer.instanceId : peer.label;
-  const held: FleetRung = peer.rung;
-  const effective = FLEET_RUNGS[Math.min(FLEET_RUNGS.indexOf(held), FLEET_RUNGS.indexOf(ceiling))]!;
-  const rungStatus =
-    effective === held
-      ? `Granted ${RUNG_LABEL[held]}`
-      : `Granted ${RUNG_LABEL[held]}; the ceiling holds it at ${RUNG_LABEL[effective]}`;
 
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2" data-peer-id={peer.peerId}>
@@ -422,16 +288,9 @@ function PeerRow({ peer }: { peer: FleetPeerView }) {
           {name}
         </p>
         <p className="mt-0.5 text-sm leading-relaxed text-ink-faint">
-          {`${rungStatus} · ${formatLastSeen(peer.lastSeenAt)}`}
+          {`Paired peer · ${formatLastSeen(peer.lastSeenAt)}`}
         </p>
       </div>
-      <ChoiceCapsule
-        label={`Access for ${name}`}
-        value={held}
-        options={FLEET_RUNGS.map((rung) => ({ value: rung, label: RUNG_LABEL[rung] }))}
-        onChange={(rung) => void setFleetPeerRung(peer.peerId, rung)}
-        optionClassName="tab-label px-2"
-      />
       <Button size="xs" variant="ghost" tone="rose" onClick={() => void revokeFleetPeer(peer.peerId)}>
         Revoke
       </Button>
@@ -440,39 +299,46 @@ function PeerRow({ peer }: { peer: FleetPeerView }) {
 }
 
 /**
- * Fleet access (issue #901), this machine as a member: the ceiling every grant
- * bows to, the declared clone/register roots, and one row per dispatcher that
- * has reached this machine.
+ * Fleet access (this machine as a member): pairing link creation with
+ * reachability preflight, multi-URL selector, optional project roots and tags,
+ * and paired peer revocation.
  */
 const EMPTY_STRINGS: readonly string[] = [];
 const EMPTY_PEERS: readonly FleetPeerView[] = [];
 const EMPTY_RETURN_INVITES: readonly FleetPendingReturnInvite[] = [];
+
+function isLoopbackUrl(raw: string): boolean {
+  try {
+    const host = new URL(raw).hostname.toLowerCase();
+    return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
 function FleetAccessSection() {
-  const ceiling = useStore((s) => s.state?.fleetExecCeiling ?? "dispatch");
+  const remote = useStore((s) => s.remote);
   const roots = useStore((s) => s.state?.fleetProjectRoots) ?? EMPTY_STRINGS;
   const machineTags = useStore((s) => s.state?.fleetMachineTags) ?? EMPTY_STRINGS;
-  const grants = useStore((s) => s.state?.fleetGrants ?? null);
   const peers = useStore((s) => s.state?.fleetPeers) ?? EMPTY_PEERS;
-  const setFleetExecCeiling = useStore((s) => s.setFleetExecCeiling);
   const setFleetProjectRoots = useStore((s) => s.setFleetProjectRoots);
   const setFleetMachineTags = useStore((s) => s.setFleetMachineTags);
+  const setRemoteEnabled = useStore((s) => s.setRemoteEnabled);
+  const setRemoteBind = useStore((s) => s.setRemoteBind);
   const createFleetPairingInvite = useStore((s) => s.createFleetPairingInvite);
   const [draftRoot, setDraftRoot] = useState("");
   const [draftTag, setDraftTag] = useState("");
-  const [pairRung, setPairRung] = useState<FleetRung | null>(null);
   const [pairingBusy, setPairingBusy] = useState(false);
+  const [enablingRemote, setEnablingRemote] = useState(false);
   const [activeInvite, setActiveInvite] = useState<FleetPairingInviteView | null>(null);
-
-  const allowedPairRungs = FLEET_RUNGS.filter((r) => fleetRungRank(r) <= fleetRungRank(ceiling));
-  const selectedPairRung: FleetRung =
-    pairRung !== null && fleetRungRank(pairRung) <= fleetRungRank(ceiling) ? pairRung : ceiling;
+  const [selectedUrlIndex, setSelectedUrlIndex] = useState(0);
 
   const activePeers = peers.filter((p) => p.revokedAt === null);
-  const activePeerInstanceIds = new Set(activePeers.map((p) => p.instanceId));
-  const legacyGrants =
-    grants === null
-      ? []
-      : Object.entries(grants).filter(([dispatcherId]) => !activePeerInstanceIds.has(dispatcherId));
+  const remoteNotListening = remote.status !== "listening";
+  const remoteLoopbackOnly =
+    remote.status === "listening" &&
+    remote.bind === "localhost" &&
+    (remote.urls.length === 0 || remote.urls.every(isLoopbackUrl));
 
   const addRoot = (): void => {
     const value = draftRoot.trim();
@@ -501,48 +367,55 @@ function FleetAccessSection() {
     });
   };
 
+  const enableLanRemote = async (): Promise<void> => {
+    if (enablingRemote) return;
+    setEnablingRemote(true);
+    try {
+      if (remote.bind !== "lan") await setRemoteBind("lan");
+      if (!remote.enabled) await setRemoteEnabled(true);
+    } finally {
+      setEnablingRemote(false);
+    }
+  };
+
   const createInvite = (): void => {
     if (pairingBusy) return;
     setPairingBusy(true);
-    void createFleetPairingInvite(selectedPairRung)
+    void createFleetPairingInvite()
       .then((invite) => {
-        if (invite !== null) setActiveInvite(invite);
+        if (invite !== null) {
+          setActiveInvite(invite);
+          setSelectedUrlIndex(0);
+        }
       })
       .finally(() => setPairingBusy(false));
   };
 
-  const inviteUrl = activeInvite?.urls[0] ?? null;
+  const inviteUrls = activeInvite?.urls ?? [];
+  const safeUrlIndex = selectedUrlIndex < inviteUrls.length ? selectedUrlIndex : 0;
+  const inviteUrl = inviteUrls[safeUrlIndex] ?? null;
 
   return (
     <div className="space-y-1">
-      <Row
-        title="Fleet exec ceiling"
-        hint="The highest rung any dispatcher can hold here, whatever its grant says. Full control enables bounded commands; Terminal enables interactive shells."
-      >
-        <ChoiceCapsule
-          label="Fleet exec ceiling"
-          value={ceiling}
-          options={FLEET_RUNGS.map((rung) => ({ value: rung, label: RUNG_LABEL[rung] }))}
-          onChange={(rung) => void setFleetExecCeiling(rung)}
-          optionClassName="tab-label px-2"
-        />
-      </Row>
+      {(remoteNotListening || remoteLoopbackOnly) && (
+        <Panel className="flex flex-wrap items-center justify-between gap-2 px-3 py-2" data-pairing-preflight>
+          <p className="min-w-0 flex-1 text-xs leading-relaxed text-ink-mid">
+            {remoteNotListening
+              ? "Remote access is off on this computer. Turn it on over LAN so other machines can reach pairing links."
+              : "Remote access is bound to localhost only, so other machines cannot reach this pairing link."}
+          </p>
+          <Button size="xs" variant="solid" disabled={enablingRemote} onClick={() => void enableLanRemote()}>
+            {enablingRemote ? "Enabling…" : "Enable LAN access"}
+          </Button>
+        </Panel>
+      )}
       <Row
         title="Pairing link"
-        hint="Create a single-use link to pair another omp-ui machine with its own revocable credential."
+        hint="Create a single-use link to pair another of your machines with its own revocable credential."
       >
-        <div className="flex flex-wrap items-center gap-1.5">
-          <ChoiceCapsule
-            label="Pairing link rung"
-            value={selectedPairRung}
-            options={allowedPairRungs.map((rung) => ({ value: rung, label: RUNG_LABEL[rung] }))}
-            onChange={setPairRung}
-            optionClassName="tab-label px-2"
-          />
-          <Button size="xs" variant="solid" disabled={pairingBusy} onClick={createInvite}>
-            {pairingBusy ? "Creating…" : "Create pairing link"}
-          </Button>
-        </div>
+        <Button size="xs" variant="solid" disabled={pairingBusy} onClick={createInvite}>
+          {pairingBusy ? "Creating…" : "Create pairing link"}
+        </Button>
       </Row>
       {activeInvite !== null && inviteUrl !== null && (
         <Panel className="space-y-2 px-3 py-2.5">
@@ -557,6 +430,34 @@ function FleetAccessSection() {
               Dismiss
             </Button>
           </div>
+          {inviteUrls.length > 1 && (
+            <div className="flex items-center gap-2">
+              <label htmlFor="pairing-url-select" className="shrink-0 text-xs text-ink-faint">
+                Address
+              </label>
+              <select
+                id="pairing-url-select"
+                aria-label="Pairing link address"
+                value={safeUrlIndex}
+                onChange={(e) => setSelectedUrlIndex(Number(e.target.value))}
+                className={cn(FIELD, "min-w-0 flex-1 font-mono")}
+              >
+                {inviteUrls.map((u, idx) => {
+                  let hostLabel = u;
+                  try {
+                    hostLabel = new URL(u).origin;
+                  } catch {
+                    // Keep full string.
+                  }
+                  return (
+                    <option key={u} value={idx}>
+                      {hostLabel}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          )}
           <div className="flex items-center gap-1.5">
             <code
               data-selectable
@@ -570,15 +471,15 @@ function FleetAccessSection() {
           <PairingQr
             url={inviteUrl}
             title="Scan to pair"
-            caption={`Grants ${RUNG_LABEL[activeInvite.presetRung]} access on this computer.`}
+            caption="Grants full personal-fleet access on this computer; revocable anytime."
           />
         </Panel>
       )}
       <div className="py-2">
         <Label>Fleet project roots</Label>
-        <p className="mb-1.5 text-sm leading-relaxed text-ink-faint">Absolute folders the fleet may clone into or register checkouts from. With none declared, project management is refused.</p>
+        <p className="mb-1.5 text-sm leading-relaxed text-ink-faint">Optional folders for persistent clones or registered checkouts. Dispatched sessions without a checkout here use a disposable ephemeral workspace automatically.</p>
         {roots.length === 0 && (
-          <p className="text-xs text-ink-dim">No roots declared — clone and register are refused.</p>
+          <p className="text-xs text-ink-dim">No persistent roots declared — ephemeral workspaces still work automatically.</p>
         )}
         <ul className="space-y-1">
           {roots.map((root) => (
@@ -670,24 +571,20 @@ function FleetAccessSection() {
           </Button>
         </div>
       </div>
-      <Label>Dispatchers on this computer</Label>
-      {activePeers.length === 0 && grants !== null && legacyGrants.length === 0 && (
-        <p className="py-2 text-xs text-ink-dim">No fleet dispatcher has reached this computer yet.</p>
+      <Label>Paired peers on this computer</Label>
+      {activePeers.length === 0 && (
+        <p className="py-2 text-xs text-ink-dim">No paired peer has connected to this computer yet.</p>
       )}
-      {(activePeers.length > 0 || legacyGrants.length > 0) && (
+      {activePeers.length > 0 && (
         <div className="divide-y divide-line-soft">
           {activePeers.map((peer) => (
             <PeerRow key={peer.peerId} peer={peer} />
-          ))}
-          {legacyGrants.map(([dispatcherId, record]) => (
-            <DispatcherGrantRow key={dispatcherId} dispatcherId={dispatcherId} record={record} />
           ))}
         </div>
       )}
     </div>
   );
 }
-
 function AddForm() {
   const addRemoteInstance = useStore((s) => s.addRemoteInstance);
   const remote = useStore((s) => s.remote);
@@ -696,7 +593,10 @@ function AddForm() {
   const [tlsFingerprint, setTlsFingerprint] = useState<string | null>(null);
   const [secretKind, setSecretKind] = useState<SecretKind>("password");
   const [secret, setSecret] = useState("");
-  const [mutualJoin, setMutualJoin] = useState(false);
+  const canOfferMutualJoinBase =
+    remote.status === "listening" &&
+    (remote.bind === "lan" || remote.urls.some((u) => u.startsWith("https://")));
+  const [mutualJoin, setMutualJoin] = useState(canOfferMutualJoinBase);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [discoverOpen, setDiscoverOpen] = useState(false);
@@ -709,10 +609,7 @@ function AddForm() {
   const carriedToken = parsed?.token ?? null;
   const effectiveTlsFingerprint = parsed?.tlsFingerprint ?? tlsFingerprint;
   const host = defaultNickname(parsed?.origin ?? "");
-  const canOfferMutualJoin =
-    carriedPair !== null &&
-    remote.status === "listening" &&
-    (remote.bind === "lan" || remote.urls.some((u) => u.startsWith("https://")));
+  const canOfferMutualJoin = carriedPair !== null && canOfferMutualJoinBase;
   const canSubmit =
     !busy &&
     url.trim() !== "" &&
@@ -979,8 +876,7 @@ export function RemoteInstancesPage() {
       {instances !== null && instances.length > 0 && (
         <div className="space-y-2">
           <p className="text-sm leading-relaxed text-ink-faint">
-            Machines you connect to — what this app may do on them is granted <em>by that machine</em>,
-            via its own settings.
+            Machines in your personal fleet — paired peers have full access until revoked.
           </p>
           {instances.map((instance) => (
             <InstancePanel key={instance.id} instance={instance} />
@@ -999,7 +895,7 @@ export function RemoteInstancesPage() {
       </Row>
       <Row
         title="Let agents manage remote fleet hosts"
-        hint="Adds omp-ui_fleet_* tools (host inventory, remote shell exec, remote project provisioning, remote updates, and grant raises) to project sessions when remote instances are joined and session dispatch is enabled. Chats already carry them whenever remote instances are joined; member grant ladders still gate every remote call."
+        hint="Adds omp-ui_fleet_* tools (host inventory, remote shell exec, remote project provisioning, and remote updates) to project sessions when remote instances are joined and session dispatch is enabled. Chats already carry them whenever remote instances are joined."
       >
         <Switch
           on={fleetAgentHostTools}
@@ -1017,8 +913,7 @@ export function RemoteInstancesPage() {
       <div>
         <Label>Fleet access</Label>
         <p className="mb-1 text-sm leading-relaxed text-ink-faint">
-          This computer as a member — controls what other machines may do <em>here</em>. The rung a
-          dispatcher holds on this machine is set in this section.
+          This computer as a member — create one-time pairing links and revoke paired peers at any time.
         </p>
         <FleetAccessSection />
       </div>
@@ -1033,9 +928,7 @@ export function RemoteInstancesPage() {
 export function RemoteInstancesFooter() {
   return (
     <p>
-      A joined instance appears in the sidebar and its projects in the quick-open; what this app may do
-      on that host is that host's decision (its access ladder, above). Credentials are stored encrypted
-      by the OS credential store.
+      Joined machines belong to your personal fleet: every authenticated peer can dispatch sessions, run commands, and open terminals until revoked above. Credentials are stored encrypted by the OS credential store.
     </p>
   );
 }
