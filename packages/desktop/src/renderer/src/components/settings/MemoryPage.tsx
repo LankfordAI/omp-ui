@@ -4,11 +4,12 @@ import type {
   OmpSettingEntry,
   OmpSettingValue,
 } from "@omp-ui/core/types";
-import { MEMORY_SETTING_GROUP } from "@omp-ui/core/omp-settings-keys";
+import { HINDSIGHT_CONVERSATION_TAGS_KEY, HINDSIGHT_CONVERSATION_TAGS_SETTING_GROUP, MEMORY_SETTING_GROUP } from "@omp-ui/core/omp-settings-keys";
 import { backend } from "../../backend";
 import { useStore } from "../../store";
 import { Button, Chip, Empty, Label, Panel } from "../ui";
 import { Row, SettingControl, layerBadge } from "./rows";
+import { StringListSettingSection } from "./StringListSettingSection";
 import { useLoad, type Load as AsyncLoad } from "../../lib/load";
 import { OMP_MISSING, type FooterContext, type Load } from "./types";
 
@@ -249,6 +250,24 @@ export function MemoryPage({
           </div>
         </section>
       )}
+
+      {/* omp 19.4.10's Hindsight conversation tags (issue #1666): array-valued,
+          so the generic row above would show it as a read-only JSON span —
+          this section owns the editable rows with whole-array replace writes,
+          like the omp page's 19.4.3 rosters. */}
+      <StringListSettingSection
+        title={HINDSIGHT_CONVERSATION_TAGS_SETTING_GROUP.title}
+        description="Labels synced onto Hindsight conversations (omp 19.4.10+); they change neither manual memory writes nor recall. Edits write the global layer."
+        rows={[
+          {
+            entry: byKey.get(HINDSIGHT_CONVERSATION_TAGS_KEY),
+            label: HINDSIGHT_CONVERSATION_TAGS_KEY,
+            placeholder: "work",
+          },
+        ]}
+        pendingKey={pendingKey}
+        commit={commit}
+      />
     </div>
   );
 }

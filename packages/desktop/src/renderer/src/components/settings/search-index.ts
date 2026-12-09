@@ -9,6 +9,7 @@ import {
   APPROVAL_SETTING_KEY,
   AUTH_ENCRYPT_KEY,
   COMPOSER_PREDICTION_ALTERNATIVES_KEY,
+  COMPOSER_PREDICTION_TIMEOUT_MS_KEY,
   COMPOSER_PREDICTIONS_KEY,
   CONTEXT_FILES_EXTRA_KEY,
   LIVE_VOICE_SETTING_KEY,
@@ -248,6 +249,12 @@ const CUSTOM_OMP_KEY_ROUTE: Record<
     subTab: "display",
     title: "Composer prediction alternatives (composer.predictionAlternatives)",
     keywords: ["composer", "predictions", "alternatives"],
+  },
+  [COMPOSER_PREDICTION_TIMEOUT_MS_KEY]: {
+    domain: "appearance",
+    subTab: "display",
+    title: "Composer prediction timeout (composer.predictionTimeoutMs)",
+    keywords: ["composer", "predictions", "timeout", "slow", "provider"],
   },
   [OMP_TELEMETRY_EXPORT_KEY]: {
     domain: "system",

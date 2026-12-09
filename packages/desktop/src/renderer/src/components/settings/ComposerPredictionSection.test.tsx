@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OmpSettingEntry, OmpSettingValue } from "@omp-ui/core/types";
 import {
   COMPOSER_PREDICTION_ALTERNATIVES_KEY,
+  COMPOSER_PREDICTION_TIMEOUT_MS_KEY,
   COMPOSER_PREDICTIONS_KEY,
 } from "@omp-ui/core/omp-settings-keys";
 import { backendState } from "../../test/fixtures";
@@ -22,10 +23,11 @@ function predictionEntry(
   value: OmpSettingValue,
   globalValue: OmpSettingValue = value,
   layer: OmpSettingEntry["layer"] = "global",
+  type: OmpSettingEntry["type"] = "boolean",
 ): OmpSettingEntry {
   return {
     key,
-    type: "boolean",
+    type,
     description: "",
     value,
     globalValue,
@@ -41,6 +43,7 @@ function mount(
   alternativesEntry: OmpSettingEntry | undefined,
   commit = vi.fn(),
   pendingKey: string | null = null,
+  timeoutEntry: OmpSettingEntry | undefined = undefined,
 ): HTMLDivElement {
   const host = document.createElement("div");
   document.body.append(host);
@@ -50,6 +53,7 @@ function mount(
       <ComposerPredictionSection
         masterEntry={masterEntry}
         alternativesEntry={alternativesEntry}
+        timeoutEntry={timeoutEntry}
         pendingKey={pendingKey}
         commit={commit}
       />,
@@ -95,6 +99,7 @@ describe("ComposerPredictionSection (#1030)", () => {
           <ComposerPredictionSection
             masterEntry={undefined}
             alternativesEntry={alternativesEntry}
+            timeoutEntry={undefined}
             pendingKey={null}
             commit={vi.fn()}
           />,
@@ -154,5 +159,42 @@ describe("ComposerPredictionSection (#1030)", () => {
     await click(altSwitch!);
     expect(commit).toHaveBeenLastCalledWith(COMPOSER_PREDICTION_ALTERNATIVES_KEY, false);
     expect(commit).toHaveBeenCalledTimes(2);
+  });
+
+  it("lists the timeout row while the master reads on and edits it (#1666)", () => {
+    const timeout = predictionEntry(COMPOSER_PREDICTION_TIMEOUT_MS_KEY, 30000, 30000, "global", "number");
+    mount(
+      predictionEntry(COMPOSER_PREDICTIONS_KEY, true),
+      predictionEntry(COMPOSER_PREDICTION_ALTERNATIVES_KEY, false),
+      vi.fn(),
+      null,
+      timeout,
+    );
+    // The number row renders its commit field; the value is editable.
+    const field = document.body.querySelector<HTMLInputElement>(
+      `input[aria-label="${COMPOSER_PREDICTION_TIMEOUT_MS_KEY}"]`,
+    );
+    expect(field).not.toBeNull();
+    expect(field?.value).toBe("30000");
+  });
+
+  it("hides the timeout row while the master reads off, mirroring upstream's condition (#1666)", () => {
+    mount(
+      predictionEntry(COMPOSER_PREDICTIONS_KEY, false),
+      undefined,
+      vi.fn(),
+      null,
+      predictionEntry(COMPOSER_PREDICTION_TIMEOUT_MS_KEY, 15000, 15000, "global", "number"),
+    );
+    expect(
+      document.body.querySelector(`input[aria-label="${COMPOSER_PREDICTION_TIMEOUT_MS_KEY}"]`),
+    ).toBeNull();
+  });
+
+  it("hides the timeout row when the binary predates it (pre-19.4.10) (#1666)", () => {
+    mount(predictionEntry(COMPOSER_PREDICTIONS_KEY, true), undefined);
+    expect(
+      document.body.querySelector(`input[aria-label="${COMPOSER_PREDICTION_TIMEOUT_MS_KEY}"]`),
+    ).toBeNull();
   });
 });
