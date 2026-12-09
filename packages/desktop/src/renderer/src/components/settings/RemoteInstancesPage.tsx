@@ -7,6 +7,7 @@ import {
   type FleetGrantRecord,
   type FleetRung,
 } from "@omp-ui/core/fleet";
+import type { DiscoveredPeer } from "@omp-ui/core/fleet-discovery";
 import type { FleetPairingInviteView, FleetPeerView, FleetPendingReturnInvite } from "@omp-ui/core/fleet-peers";
 import { defaultNickname, normalizeInstanceUrl } from "@omp-ui/core/remote-instances";
 import { backend, displayMessage } from "../../backend";
@@ -30,7 +31,12 @@ import { CommitField, FIELD, Row, SecretField } from "./rows";
 type SecretKind = Exclude<RemoteInstanceInput["secret"]["kind"], "pair">;
 
 /** The URL field's parse, or null while the text is not yet a URL. */
-function parseUrl(raw: string): { origin: string; token: string | null; pairingCode: string | null } | null {
+function parseUrl(raw: string): {
+  origin: string;
+  token: string | null;
+  pairingCode: string | null;
+  tlsFingerprint: string | null;
+} | null {
   try {
     return normalizeInstanceUrl(raw);
   } catch {
@@ -38,6 +44,11 @@ function parseUrl(raw: string): { origin: string; token: string | null; pairingC
   }
 }
 
+function peerSourceLabel(source: DiscoveredPeer["source"]): string {
+  if (source === "tailscale") return "Tailscale";
+  if (source === "netbird") return "NetBird";
+  return "LAN";
+}
 function SecretKindCapsule({
   value,
   onChange,
@@ -71,7 +82,12 @@ function InstanceEditor({ instance }: { instance: RemoteInstanceSummary }) {
   const [urlError, setUrlError] = useState<string | null>(null);
 
   const commitUrl = (raw: string): void => {
-    let parsed: { origin: string; token: string | null; pairingCode: string | null };
+    let parsed: {
+      origin: string;
+      token: string | null;
+      pairingCode: string | null;
+      tlsFingerprint: string | null;
+    };
     try {
       parsed = normalizeInstanceUrl(raw);
     } catch (err) {
@@ -79,16 +95,21 @@ function InstanceEditor({ instance }: { instance: RemoteInstanceSummary }) {
       return;
     }
     setUrlError(null);
-    // A pasted token link carries its own credential; a bare origin keeps the
-    // stored one (main re-signs with it against the new address).
-    void updateRemoteInstance(
-      instance.id,
-      parsed.token === null
-        ? { url: parsed.origin }
-        : { url: parsed.origin, secret: { kind: "token", value: parsed.token } },
-    );
+    // A pasted token link carries its own credential; a pasted ?fp= overrides
+    // the stored TLS pin so re-verifying after a mismatch takes one paste.
+    void updateRemoteInstance(instance.id, {
+      url: parsed.origin,
+      ...(parsed.token !== null ? { secret: { kind: "token", value: parsed.token } } : {}),
+      ...(parsed.tlsFingerprint !== null ? { tlsFingerprint: parsed.tlsFingerprint } : {}),
+    });
   };
 
+  const commitTlsFingerprint = (raw: string): void => {
+    const trimmed = raw.trim();
+    void updateRemoteInstance(instance.id, {
+      tlsFingerprint: trimmed === "" ? null : trimmed,
+    });
+  };
   const saveSecret = (): void => {
     const value = secret.trim();
     if (value === "") return;
@@ -117,6 +138,31 @@ function InstanceEditor({ instance }: { instance: RemoteInstanceSummary }) {
           className="w-64"
           onCommit={commitUrl}
         />
+      </Row>
+      <Row
+        title="TLS fingerprint"
+        hint="Optional SPKI SHA-256 certificate pin (sha256:...). Clear to re-trust on next connect."
+      >
+        <div className="flex items-center gap-1.5">
+          <CommitField
+            current={instance.tlsFingerprint ?? ""}
+            kind="text"
+            label="TLS fingerprint"
+            placeholder="Not pinned"
+            disabled={false}
+            className="w-56 font-mono"
+            onCommit={commitTlsFingerprint}
+          />
+          {instance.tlsFingerprint != null && instance.tlsFingerprint !== "" && (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => void updateRemoteInstance(instance.id, { tlsFingerprint: null })}
+            >
+              Clear pin
+            </Button>
+          )}
+        </div>
       </Row>
       <Row
         title={secretKind === "token" ? "Access token" : "Password"}
@@ -582,15 +628,21 @@ function AddForm() {
   const remote = useStore((s) => s.remote);
   const [url, setUrl] = useState("");
   const [nickname, setNickname] = useState("");
+  const [tlsFingerprint, setTlsFingerprint] = useState<string | null>(null);
   const [secretKind, setSecretKind] = useState<SecretKind>("password");
   const [secret, setSecret] = useState("");
   const [mutualJoin, setMutualJoin] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [discoverOpen, setDiscoverOpen] = useState(false);
+  const [discovering, setDiscovering] = useState(false);
+  const [discoveredPeers, setDiscoveredPeers] = useState<DiscoveredPeer[]>([]);
+  const [discoverError, setDiscoverError] = useState<string | null>(null);
 
   const parsed = parseUrl(url);
   const carriedPair = parsed?.pairingCode ?? null;
   const carriedToken = parsed?.token ?? null;
+  const effectiveTlsFingerprint = parsed?.tlsFingerprint ?? tlsFingerprint;
   const host = defaultNickname(parsed?.origin ?? "");
   const canOfferMutualJoin =
     carriedPair !== null &&
@@ -600,6 +652,34 @@ function AddForm() {
     !busy &&
     url.trim() !== "" &&
     (carriedPair !== null || carriedToken !== null || secret.trim() !== "");
+
+  const runDiscovery = (): void => {
+    setDiscovering(true);
+    setDiscoverError(null);
+    void backend
+      .fleetDiscoverPeers()
+      .then(
+        (peers) => setDiscoveredPeers(peers),
+        (err: unknown) => {
+          setDiscoveredPeers([]);
+          setDiscoverError(displayMessage(err));
+        },
+      )
+      .finally(() => setDiscovering(false));
+  };
+
+  const toggleDiscover = (): void => {
+    const next = !discoverOpen;
+    setDiscoverOpen(next);
+    if (next) runDiscovery();
+  };
+
+  const fillPeer = (peer: DiscoveredPeer): void => {
+    setUrl(peer.url);
+    setNickname(peer.name);
+    setTlsFingerprint(peer.tlsFingerprint);
+    setError(null);
+  };
 
   const submit = (): void => {
     if (!canSubmit) return;
@@ -615,12 +695,14 @@ function AddForm() {
             ? { kind: "token", value: carriedToken }
             : { kind: secretKind, value: secret.trim() },
       ...(canOfferMutualJoin && mutualJoin ? { mutualJoin: true } : {}),
+      ...(effectiveTlsFingerprint !== null ? { tlsFingerprint: effectiveTlsFingerprint } : {}),
     };
     addRemoteInstance(input)
       .then(
         () => {
           setUrl("");
           setNickname("");
+          setTlsFingerprint(null);
           setSecret("");
           setSecretKind("password");
           setMutualJoin(false);
@@ -642,10 +724,72 @@ function AddForm() {
       ? "The pasted pairing link carries a single-use pairing code; no password is needed."
       : carriedToken !== null
         ? "The pasted link carries an access token; no password is needed."
-        : undefined;
+        : effectiveTlsFingerprint !== null
+          ? `TLS certificate fingerprint pinned (${effectiveTlsFingerprint.slice(0, 20)}…).`
+          : undefined;
 
   return (
     <div className="divide-y divide-line-soft">
+      <div className="py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            aria-expanded={discoverOpen}
+            onClick={toggleDiscover}
+            className="text-xs font-medium text-ink hover:text-ink-bright"
+          >
+            {discoverOpen ? "▾ Nearby & Tailnet" : "▸ Nearby & Tailnet"}
+          </button>
+          <Button size="xs" variant="ghost" disabled={discovering} onClick={() => {
+            if (!discoverOpen) setDiscoverOpen(true);
+            runDiscovery();
+          }}>
+            {discovering ? "Scanning…" : "Scan nearby & Tailnet"}
+          </Button>
+        </div>
+        {discoverOpen && (
+          <div className="mt-2 space-y-1.5" data-nearby-peers>
+            {discovering && (
+              <p className="text-xs text-ink-faint">Scanning local network and Tailnet…</p>
+            )}
+            {!discovering && discoverError !== null && (
+              <p role="alert" className="text-xs text-rose">{discoverError}</p>
+            )}
+            {!discovering && discoverError === null && discoveredPeers.length === 0 && (
+              <p className="text-xs text-ink-faint">No nearby omp-ui hosts found</p>
+            )}
+            {!discovering && discoveredPeers.length > 0 && (
+              <div className="space-y-1">
+                {discoveredPeers.map((peer) => (
+                  <div
+                    key={peer.id}
+                    data-discovered-peer={peer.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line-soft bg-raised/50 px-2.5 py-1.5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-xs font-medium text-ink">{peer.name}</span>
+                        <Chip tone={peer.source === "mdns" ? "neutral" : "signal"}>
+                          {peerSourceLabel(peer.source)}
+                        </Chip>
+                        <Chip mono tone={peer.proto === "https" ? "signal" : "copper"}>
+                          {peer.proto}
+                        </Chip>
+                      </div>
+                      <p className="truncate font-mono text-[11px] text-ink-faint" title={peer.url}>
+                        {peer.url}
+                      </p>
+                    </div>
+                    <Button size="xs" onClick={() => fillPeer(peer)}>
+                      Fill
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
       <Row title="Connection URL" hint={urlHint} stacked>
         <input
           type="text"
@@ -655,7 +799,10 @@ function AddForm() {
           spellCheck={false}
           autoComplete="off"
           disabled={busy}
-          onChange={(e) => setUrl(e.target.value)}
+          onChange={(e) => {
+            setUrl(e.target.value);
+            setTlsFingerprint(null);
+          }}
           onKeyDown={onEnter}
           className={cn(FIELD, "w-full font-mono")}
         />

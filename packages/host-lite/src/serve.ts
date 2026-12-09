@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import {
@@ -19,6 +20,7 @@ import {
   type FleetRung,
   type RemoteBind,
   type RemoteState,
+  type RemoteTlsMode,
 } from "@omp-ui/core";
 import { mintRemoteToken, type FleetPeerAuth } from "@omp-ui/server";
 import { ensureInstanceId, ensureLiteHome, resolveLiteHome } from "./config";
@@ -148,8 +150,9 @@ export function applyRoutinesEnvOverride(registry: Registry, env: NodeJS.Process
 /**
  * Boot-time overrides for Fleet access and listener settings via environment
  * variables (`OMP_UI_LITE_CEILING`, `OMP_UI_LITE_PROJECT_ROOTS`,
- * `OMP_UI_LITE_BIND`, `OMP_UI_LITE_PORT`). Unset or whitespace-only leaves the
- * persisted setting untouched; any invalid value throws loudly so misconfigured
+ * `OMP_UI_LITE_BIND`, `OMP_UI_LITE_PORT`, `OMP_UI_LITE_TLS`,
+ * `OMP_UI_LITE_ADVERTISE_LAN`). Unset or whitespace-only leaves the persisted
+ * setting untouched; any invalid value throws loudly so misconfigured
  * containers/services fail fast at startup.
  */
 export function applyFleetEnvOverrides(registry: Registry, env: NodeJS.ProcessEnv): void {
@@ -205,6 +208,31 @@ export function applyFleetEnvOverrides(registry: Registry, env: NodeJS.ProcessEn
         throw new Error(`OMP_UI_LITE_PORT must be an integer between 1024 and 65535 (got "${rawPort}")`);
       }
       registry.setSetting("remotePort", port);
+    }
+  }
+
+  const rawTls = env.OMP_UI_LITE_TLS;
+  if (rawTls !== undefined) {
+    const normalized = rawTls.trim().toLowerCase();
+    if (normalized !== "") {
+      if (normalized !== "off" && normalized !== "self-signed" && normalized !== "custom") {
+        throw new Error(`OMP_UI_LITE_TLS must be "off", "self-signed", or "custom" (got "${rawTls}")`);
+      }
+      registry.setSetting("remoteTlsMode", normalized as RemoteTlsMode);
+    }
+  }
+
+  const rawAdvertiseLan = env.OMP_UI_LITE_ADVERTISE_LAN;
+  if (rawAdvertiseLan !== undefined) {
+    const normalized = rawAdvertiseLan.trim().toLowerCase();
+    if (normalized !== "") {
+      if (normalized === "1" || normalized === "true") {
+        registry.setSetting("remoteAdvertiseLan", true);
+      } else if (normalized === "0" || normalized === "false") {
+        registry.setSetting("remoteAdvertiseLan", false);
+      } else {
+        throw new Error(`OMP_UI_LITE_ADVERTISE_LAN must be 1, true, 0, or false (got "${rawAdvertiseLan}")`);
+      }
     }
   }
 }
@@ -347,6 +375,8 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
         token: loadedRegistry.getSetting("remoteToken"),
         passwordHash: loadedRegistry.getSetting("remotePasswordHash"),
         passwordSalt: loadedRegistry.getSetting("remotePasswordSalt"),
+        tlsMode: loadedRegistry.getSetting("remoteTlsMode"),
+        advertiseLan: loadedRegistry.getSetting("remoteAdvertiseLan"),
       }),
       setToken: (token) => loadedRegistry.setSetting("remoteToken", token),
       send: (state: RemoteState) => {
@@ -355,6 +385,10 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
       },
       version,
       fleetPeers,
+      tlsDir: dataDir,
+      instanceId: () => instanceId,
+      label: () => os.hostname(),
+      log,
     });
     const backend = new LiteBackend({
       registry: loadedRegistry,
@@ -471,6 +505,12 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
           ttlMs: inviteOpts?.ttlMs,
         });
         const liveState = remote!.state;
+        const scheme =
+          liveState.tlsFingerprint !== null && liveState.tlsFingerprint !== undefined
+            ? "https"
+            : (liveState.tlsMode ?? loadedRegistry.getSetting("remoteTlsMode")) !== "off"
+              ? "https"
+              : "http";
         const baseUrls =
           liveState.urls.length > 0
             ? liveState.urls.map((u) => {
@@ -481,8 +521,14 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
                   return u;
                 }
               })
-            : [`http://127.0.0.1:${liveState.port || loadedRegistry.getSetting("remotePort")}/`];
-        const urls = baseUrls.map((u) => `${u}?${FLEET_PAIR_QUERY_PARAM}=${encodeURIComponent(created.code)}`);
+            : [`${scheme}://127.0.0.1:${liveState.port || loadedRegistry.getSetting("remotePort")}/`];
+        const fpSuffix =
+          liveState.tlsFingerprint !== null && liveState.tlsFingerprint !== undefined
+            ? `&fp=${encodeURIComponent(liveState.tlsFingerprint)}`
+            : "";
+        const urls = baseUrls.map(
+          (u) => `${u}?${FLEET_PAIR_QUERY_PARAM}=${encodeURIComponent(created.code)}${fpSuffix}`,
+        );
         return {
           presetRung: created.presetRung,
           expiresAt: new Date(created.expiresAtMs).toISOString(),

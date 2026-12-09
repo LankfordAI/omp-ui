@@ -26,8 +26,8 @@ vi.mock("electron", () => ({
 
 const { MainBackend } = await import("./backend");
 const { CH } = await import("@omp-ui/core");
+const { isValidTlsFingerprint, pinnedHttpsRequest } = await import("@omp-ui/server");
 const { REMOTE_WS_PATH } = await import("@omp-ui/server/protocol");
-
 const sent: Array<{ channel: string; args: unknown[] }> = [];
 const win = {
   isDestroyed: () => false,
@@ -130,8 +130,11 @@ beforeEach(async () => {
   // covered by packages/server's own suite.
   backend = new MainBackend(win as never, registryFile);
   backend.registerIpc();
+  // Existing tests in this file exercise plain HTTP/WS transport directly; fresh registries
+  // default to self-signed TLS (covered by the dedicated TLS tests below).
+  await invoke(CH.setRemoteTlsMode, "off");
+  sent.length = 0;
 });
-
 afterEach(async () => {
   for (const ws of openSockets.splice(0)) ws.close();
   // killAll settles the gitdir and repository-key probes addProject fired without awaiting (#498,
@@ -347,6 +350,7 @@ describe("remote server lifecycle", () => {
     const ourHandlers = new Map(handlers);
     sent.length = 0;
     other.registerIpc();
+    await invoke(CH.setRemoteTlsMode, "off");
     await invoke(CH.setRemotePort, port);
     await invoke(CH.setRemoteEnabled, true);
     otherState.push(lastPush());
@@ -525,5 +529,44 @@ describe("remote password sign-in", () => {
         })
       ).status,
     ).toBe(200);
+  });
+});
+
+describe("remote TLS lifecycle", () => {
+  it("defaults a fresh registry to self-signed TLS and serves HTTPS with a valid SPKI fingerprint", async () => {
+    const freshFile = path.join(base, "fresh-tls", "registry.json");
+    const freshBackend = new MainBackend(win as never, freshFile);
+    const ourHandlers = new Map(handlers);
+    sent.length = 0;
+    freshBackend.registerIpc();
+    try {
+      const initial = (await invoke(CH.getRemoteState)) as RemoteState;
+      expect(initial.tlsMode).toBe("self-signed");
+      expect(initial.advertiseLan).toBe(true);
+      expect(initial.tlsFingerprint).toBeNull();
+
+      const tlsPort = await availablePort();
+      await invoke(CH.setRemotePort, tlsPort);
+      await invoke(CH.setRemoteEnabled, true);
+
+      const state = lastPush();
+      expect(state.status).toBe("listening");
+      expect(state.tlsMode).toBe("self-signed");
+      expect(typeof state.tlsFingerprint).toBe("string");
+      expect(isValidTlsFingerprint(state.tlsFingerprint!)).toBe(true);
+      expect(state.urls[0]).toMatch(new RegExp(`^https://127\\.0\\.0\\.1:${tlsPort}/`));
+      expect(state.urls[0]).toContain(`fp=${encodeURIComponent(state.tlsFingerprint!)}`);
+
+      const res = await pinnedHttpsRequest(
+        `https://127.0.0.1:${tlsPort}/healthz`,
+        state.tlsFingerprint!,
+        { headers: { authorization: `Bearer ${state.token}` } },
+      );
+      expect(res.status).toBe(200);
+    } finally {
+      await freshBackend.killAll();
+      await invoke(CH.setRemoteEnabled, false);
+      for (const [ch, fn] of ourHandlers) handlers.set(ch, fn);
+    }
   });
 });

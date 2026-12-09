@@ -71,6 +71,7 @@ import type {
   SessionExperiment,
   ProjectRecord,
   RemoteBind,
+  RemoteTlsMode,
   SessionCapabilityOverrides,
   SessionMode,
   ServiceTier,
@@ -268,6 +269,10 @@ export interface RegistrySettings {
   /** "localhost" binds 127.0.0.1; "lan" binds 0.0.0.0 and is an explicit, warned choice. */
   remoteBind: RemoteBind;
   remotePort: number;
+  /** TLS listener mode: "self-signed" on fresh installs; legacy registries without it parse to "off". */
+  remoteTlsMode: RemoteTlsMode;
+  /** Advertise on LAN over mDNS when remoteEnabled && remoteBind === "lan". */
+  remoteAdvertiseLan: boolean;
   /** Bearer token; "" until first minted. */
   remoteToken: string;
   /** Salted scrypt hash (hex) of the remote sign-in password; "" = password auth off. */
@@ -710,6 +715,14 @@ export const SETTINGS: SettingDescriptors = {
     (value): value is number =>
       typeof value === "number" && Number.isInteger(value) && value >= 1024 && value <= 65535,
   ),
+  remoteTlsMode: validatedSetting<RemoteTlsMode>(
+    () => "off",
+    (value): value is RemoteTlsMode => value === "off" || value === "self-signed" || value === "custom",
+  ),
+  remoteAdvertiseLan: validatedSetting(
+    () => false,
+    (value): value is boolean => typeof value === "boolean",
+  ),
   remoteToken: validatedSetting(
     () => "",
     (value): value is string => typeof value === "string",
@@ -830,6 +843,8 @@ function emptyRegistry(): RegistryData {
     schemaVersion: 1,
     settings: {
       ...buildSettings((key) => SETTINGS[key].fallback()),
+      remoteTlsMode: "self-signed",
+      remoteAdvertiseLan: true,
       autoThinkingDefaultSeeded: true,
       hibernateManualDefaultSeeded: true,
       experimentsFlagSplitSeeded: true,

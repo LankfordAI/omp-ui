@@ -167,7 +167,8 @@ async function boot(sessions: LiteSessions): Promise<LiteInstance> {
 }
 
 function origin(instance: LiteInstance): string {
-  return `http://127.0.0.1:${instance.remote.state.port}`;
+  const scheme = instance.remote.state.tlsFingerprint ? "https" : "http";
+  return `${scheme}://127.0.0.1:${instance.remote.state.port}`;
 }
 
 function token(instance: LiteInstance): string {
@@ -175,7 +176,9 @@ function token(instance: LiteInstance): string {
 }
 
 async function join(instance: LiteInstance, credential = token(instance)): Promise<InstanceClient> {
-  const client = await connectInstanceClient(origin(instance), credential);
+  const client = await connectInstanceClient(origin(instance), credential, {
+    tlsFingerprint: instance.remote.state.tlsFingerprint,
+  });
   clients.push(client);
   return client;
 }
@@ -256,6 +259,8 @@ describe("lite member owner handshake (issue #1010)", () => {
     expect(state).not.toHaveProperty("remotePasswordSalt");
     expect(state).not.toHaveProperty("instanceId");
     expect(state).not.toHaveProperty("remoteEnabled");
+    expect(state).not.toHaveProperty("remoteTlsMode");
+    expect(state).not.toHaveProperty("remoteAdvertiseLan");
   });
 
   it("fans a seam state:changed event out as the merged full BackendState", async () => {
@@ -360,7 +365,9 @@ describe("lite member owner handshake (issue #1010)", () => {
   it("refuses a bad token and closes a live socket on rotation, like the desktop listener", async () => {
     const instance = await boot(fakeSessions(emptyState()));
     await expect(
-      connectInstanceClient(origin(instance), "wrong-token"),
+      connectInstanceClient(origin(instance), "wrong-token", {
+        tlsFingerprint: instance.remote.state.tlsFingerprint,
+      }),
     ).rejects.toBeInstanceOf(InstanceConnectError);
   });
 

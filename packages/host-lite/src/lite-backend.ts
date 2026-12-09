@@ -9,6 +9,7 @@ import {
   type RegistrySettings,
   type RemoteBind,
   type RemoteState,
+  type RemoteTlsMode,
   type SessionSummary,
   type SpawnRequest,
 } from "@omp-ui/core";
@@ -86,6 +87,8 @@ type BroadcastSettings = Omit<
   | "remoteEnabled"
   | "remoteBind"
   | "remotePort"
+  | "remoteTlsMode"
+  | "remoteAdvertiseLan"
   | "remoteToken"
   | "remotePasswordHash"
   | "remotePasswordSalt"
@@ -116,6 +119,8 @@ export function broadcastSettings(registry: Registry): BroadcastSettings {
     remoteEnabled: _e,
     remoteBind: _b,
     remotePort: _p,
+    remoteTlsMode: _tm,
+    remoteAdvertiseLan: _al,
     remoteToken: _t,
     remotePasswordHash: _ph,
     remotePasswordSalt: _ps,
@@ -288,6 +293,17 @@ export class LiteBackend implements RemoteHost {
         registry.setSetting("remotePort", port);
         await remote.apply();
       },
+      [CH.setRemoteTlsMode]: async (mode: RemoteTlsMode) => {
+        if (mode !== "off" && mode !== "self-signed" && mode !== "custom") {
+          throw new Error(`invalid remote TLS mode "${String(mode)}"`);
+        }
+        registry.setSetting("remoteTlsMode", mode);
+        await remote.apply();
+      },
+      [CH.setRemoteAdvertiseLan]: async (on: boolean) => {
+        registry.setSetting("remoteAdvertiseLan", on);
+        await remote.apply();
+      },
       [CH.regenerateRemoteToken]: async () => {
         registry.setSetting("remoteToken", mintRemoteToken());
         await remote.restart();
@@ -389,6 +405,8 @@ const NEVER_BROADCAST_KEYS: readonly string[] = [
   "remoteEnabled",
   "remoteBind",
   "remotePort",
+  "remoteTlsMode",
+  "remoteAdvertiseLan",
   "remoteToken",
   "remotePasswordHash",
   "remotePasswordSalt",

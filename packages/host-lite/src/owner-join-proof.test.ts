@@ -173,9 +173,10 @@ describe("owner-side join of a production-composed member (issue #1010)", () => 
     // status "joined". No wait primitive is needed — the awaited call IS the
     // join; reading summaries() right after observes the settled state.
     await manager.add({
-      url: `http://127.0.0.1:${instance.remote.state.port}`,
+      url: `https://127.0.0.1:${instance.remote.state.port}`,
       nickname: "",
       secret: { kind: "token", value: instance.registry.getSetting("remoteToken") },
+      tlsFingerprint: instance.remote.state.tlsFingerprint,
     });
 
     const row = manager.summaries()[0];
@@ -336,9 +337,10 @@ rl.on("line", (line) => {
     managers.push(manager);
 
     await manager.add({
-      url: `http://127.0.0.1:${instance.remote.state.port}`,
+      url: `https://127.0.0.1:${instance.remote.state.port}`,
       nickname: "homelab-lite",
       secret: { kind: "token", value: instance.registry.getSetting("remoteToken") },
+      tlsFingerprint: instance.remote.state.tlsFingerprint,
     });
 
     const row = manager.summaries()[0];
@@ -389,8 +391,9 @@ rl.on("line", (line) => {
     // Both the joiner proxy AND a direct authenticated WS client reject setRoutinesEnabled.
     await expect(manager.request(id, CH.setRoutinesEnabled, [false])).rejects.toThrow();
     const direct = await connectInstanceClient(
-      `http://127.0.0.1:${instance.remote.state.port}`,
+      `https://127.0.0.1:${instance.remote.state.port}`,
       instance.registry.getSetting("remoteToken"),
+      { tlsFingerprint: instance.remote.state.tlsFingerprint },
     );
     try {
       await expect(direct.request(CH.setRoutinesEnabled, [false])).rejects.toThrow(/unknown channel/);
@@ -550,9 +553,10 @@ rl.on("line", (line) => {
     managers.push(manager);
 
     await manager.add({
-      url: `http://127.0.0.1:${instance.remote.state.port}`,
+      url: `https://127.0.0.1:${instance.remote.state.port}`,
       nickname: "parity-lite",
       secret: { kind: "token", value: instance.registry.getSetting("remoteToken") },
+      tlsFingerprint: instance.remote.state.tlsFingerprint,
     });
     checkSummaries();
 

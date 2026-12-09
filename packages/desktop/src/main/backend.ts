@@ -262,6 +262,7 @@ import {
   type ThemeToolArgs,
   type ThemeWriteSlot,
   type RemoteState,
+  type RemoteTlsMode,
   resolveAllSwarmRoleModels,
   resolveSwarmModelChoice,
   type SwarmRoleModels,
@@ -274,6 +275,7 @@ import { HeadWatcherHub } from "./git-head-watchers";
 import { OmpUpdater } from "./omp-update";
 import { AppUpdater, isAutoUpdateFormat } from "./app-update";
 import { RemoteServerManager } from "./remote-server";
+import { detectTailscaleServeInfo, discoverFleetPeers } from "./fleet-discovery";
 import { RemoteInstanceManager } from "./remote-instance-manager";
 import { routeByTab } from "./remote-route";
 import { SessionManager } from "./session-manager";
@@ -1052,6 +1054,9 @@ export class MainBackend {
       mcp: this.mcp,
       version: this.appVersion,
       fleetPeers: fleetPeerAuth,
+      tlsDir: path.dirname(registryFile),
+      instanceId: () => this.registry.getSetting("instanceId"),
+      label: () => os.hostname(),
       host: { handlers: () => this.handlers("remote"), addSink: (s) => this.addSink(s) },
       webRoot: opts.webRoot ?? "",
       getSettings: () => ({
@@ -1061,6 +1066,8 @@ export class MainBackend {
         token: this.registry.getSetting("remoteToken"),
         passwordHash: this.registry.getSetting("remotePasswordHash"),
         passwordSalt: this.registry.getSetting("remotePasswordSalt"),
+        tlsMode: this.registry.getSetting("remoteTlsMode"),
+        advertiseLan: this.registry.getSetting("remoteAdvertiseLan"),
       }),
       setToken: (token) => this.registry.setSetting("remoteToken", token),
       send: (state) => {
@@ -1121,8 +1128,11 @@ export class MainBackend {
         }
         const ceiling = this.registry.getSetting("fleetExecCeiling");
         const invite = this.fleetInvites.create({ presetRung: "dispatch", ceiling });
+        const fpSuffix = remoteState.tlsFingerprint
+          ? `&fp=${encodeURIComponent(remoteState.tlsFingerprint)}`
+          : "";
         return {
-          url: `${baseUrl}?${FLEET_PAIR_QUERY_PARAM}=${encodeURIComponent(invite.code)}`,
+          url: `${baseUrl}?${FLEET_PAIR_QUERY_PARAM}=${encodeURIComponent(invite.code)}${fpSuffix}`,
           label: os.hostname(),
           instanceId: this.registry.getSetting("instanceId"),
         };
@@ -2511,6 +2521,21 @@ export class MainBackend {
           restart: () => this.remote.restart(),
           breadcrumbs: this.breadcrumbs,
         }),
+        [CH.setRemoteTlsMode]: async (mode: RemoteTlsMode) => {
+          this.registry.setSetting("remoteTlsMode", mode);
+          await this.remote.apply();
+        },
+        [CH.setRemoteAdvertiseLan]: async (on: boolean) => {
+          this.registry.setSetting("remoteAdvertiseLan", on);
+          await this.remote.apply();
+        },
+        [CH.remoteTailscaleInfo]: () =>
+          detectTailscaleServeInfo(
+            this.registry.getSetting("remotePort"),
+            this.registry.getSetting("remoteTlsMode") !== "off",
+          ),
+        [CH.fleetDiscoverPeers]: () =>
+          discoverFleetPeers({ localInstanceId: this.registry.getSetting("instanceId") }),
         // Webhooks (issue #997, ADR-0075): host-local like remote:*; the state never carries a secret.
         [CH.getWebhooksState]: () => this.webhooks.state(),
         [CH.setWebhooksEnabled]: (on: boolean) => {
@@ -2664,7 +2689,12 @@ export class MainBackend {
           const rawBases =
             this.remote.state.urls.length > 0
               ? this.remote.state.urls
-              : [`http://127.0.0.1:${this.registry.getSetting("remotePort")}/`];
+              : [
+                  `${this.registry.getSetting("remoteTlsMode") !== "off" ? "https" : "http"}://127.0.0.1:${this.registry.getSetting("remotePort")}/`,
+                ];
+          const fpSuffix = this.remote.state.tlsFingerprint
+            ? `&fp=${encodeURIComponent(this.remote.state.tlsFingerprint)}`
+            : "";
           const urls: string[] = [];
           const seen = new Set<string>();
           for (const raw of rawBases) {
@@ -2676,7 +2706,9 @@ export class MainBackend {
             }
             if (seen.has(originSlash)) continue;
             seen.add(originSlash);
-            urls.push(`${originSlash}?${FLEET_PAIR_QUERY_PARAM}=${encodeURIComponent(created.code)}`);
+            urls.push(
+              `${originSlash}?${FLEET_PAIR_QUERY_PARAM}=${encodeURIComponent(created.code)}${fpSuffix}`,
+            );
           }
           return {
             presetRung: created.presetRung,
@@ -2837,6 +2869,18 @@ export class MainBackend {
           },
           [CH.fleetDismissReturnInvite]: () => {
             throw new Error("Dismissing Fleet return invites is only available in the desktop app.");
+          },
+          [CH.setRemoteTlsMode]: () => {
+            throw new Error("Changing remote TLS mode is only available in the desktop app.");
+          },
+          [CH.setRemoteAdvertiseLan]: () => {
+            throw new Error("Changing LAN discovery advertisement is only available in the desktop app.");
+          },
+          [CH.remoteTailscaleInfo]: () => {
+            throw new Error("Tailscale Serve info is only available in the desktop app.");
+          },
+          [CH.fleetDiscoverPeers]: () => {
+            throw new Error("Fleet peer discovery is only available in the desktop app.");
           },
         } : {}),
       },

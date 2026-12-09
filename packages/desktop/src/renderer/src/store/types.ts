@@ -75,6 +75,7 @@ import type {
   RemoteInstanceInput,
   RemoteInstancePatch,
   RemoteState,
+  RemoteTlsMode,
   SessionMode,
   SessionReference,
   SttModelSnapshot,
@@ -984,6 +985,8 @@ export interface SettingsSlice {
   setRemoteEnabled(on: boolean): Promise<void>;
   setRemoteBind(bind: RemoteBind): Promise<void>;
   setRemotePort(port: number): Promise<void>;
+  setRemoteTlsMode(mode: RemoteTlsMode): Promise<void>;
+  setRemoteAdvertiseLan(on: boolean): Promise<void>;
   regenerateRemoteToken(): Promise<void>;
   setRemotePassword(password: string): Promise<void>;
   clearRemotePassword(): Promise<void>;

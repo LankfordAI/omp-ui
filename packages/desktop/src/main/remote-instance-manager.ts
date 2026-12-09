@@ -75,9 +75,9 @@ const REFRESH_STATE_TIMEOUT_MS = 5_000;
 
 const CREDENTIAL_UNREADABLE = "stored credential could not be read";
 const CREDENTIAL_REJECTED = "credential rejected — sign in again";
+const TLS_FINGERPRINT_CHANGED = "certificate fingerprint changed — re-verify in Edit";
 const CONNECTION_LOST = "connection lost";
 const REMOTE_TOO_OLD = "remote omp-ui is older than this app and cannot be joined";
-
 interface Entry {
   record: RemoteInstanceRecord;
   status: RemoteInstanceStatus;
@@ -145,6 +145,7 @@ export class RemoteInstanceManager {
         nickname: e.record.nickname,
         url: e.record.url,
         status: e.status,
+        tlsFingerprint: e.record.tlsFingerprint ?? null,
         error: e.error,
         version: e.version,
         projects: e.projects,
@@ -177,7 +178,8 @@ export class RemoteInstanceManager {
 
   /** Validates, signs in or adopts the token, stores, connects. Nothing is stored on failure. */
   async add(input: RemoteInstanceInput): Promise<void> {
-    const { origin, token, pairingCode } = normalizeInstanceUrl(input.url);
+    const { origin, token, pairingCode, tlsFingerprint: urlFp } = normalizeInstanceUrl(input.url);
+    const tlsFingerprint = input.tlsFingerprint ?? urlFp ?? null;
     const nickname =
       input.nickname.trim() === "" ? defaultNickname(origin) : validateNickname(input.nickname);
     assertNicknameUnique(nickname, this.deps.store.list(), null);
@@ -189,15 +191,21 @@ export class RemoteInstanceManager {
     let credential: string;
     if (input.secret.kind === "pair" || pairCode !== null) {
       if (!pairCode) throw new Error("pairing code is empty");
-      credential = await this.#redeemPairingCredential(origin, pairCode, input.mutualJoin === true);
+      credential = await this.#redeemPairingCredential(
+        origin,
+        pairCode,
+        input.mutualJoin === true,
+        tlsFingerprint,
+      );
     } else {
-      credential = await this.#credentialFor(origin, token, input.secret);
+      credential = await this.#credentialFor(origin, token, input.secret, tlsFingerprint);
     }
     const record: RemoteInstanceRecord = {
       id: randomUUID(),
       nickname,
       url: origin,
       addedAt: new Date().toISOString(),
+      ...(tlsFingerprint !== null ? { tlsFingerprint } : {}),
     };
     this.deps.store.add(record, credential);
     const entry = this.#newEntry(record);
@@ -205,37 +213,50 @@ export class RemoteInstanceManager {
     await this.#dial(entry);
   }
 
-  /** A nickname change is a rename in place; a url or secret change stores and reconnects. */
+  /** A nickname change is a rename in place; a url, secret, or tlsFingerprint change stores and reconnects. */
   async update(id: string, patch: RemoteInstancePatch): Promise<void> {
     const entry = this.#entry(id);
     const nickname = patch.nickname === undefined ? undefined : validateNickname(patch.nickname);
     if (nickname !== undefined) assertNicknameUnique(nickname, this.deps.store.list(), id);
 
-    const reconnect = patch.url !== undefined || patch.secret !== undefined;
+    const reconnect =
+      patch.url !== undefined ||
+      patch.secret !== undefined ||
+      patch.tlsFingerprint !== undefined;
     let url: string | undefined;
     let credential: string | undefined;
+    let tlsFingerprint: string | null | undefined;
     if (reconnect) {
-      const { origin, token, pairingCode } = normalizeInstanceUrl(patch.url ?? entry.record.url);
+      const { origin, token, pairingCode, tlsFingerprint: urlFp } = normalizeInstanceUrl(
+        patch.url ?? entry.record.url,
+      );
       url = origin;
+      if (patch.tlsFingerprint !== undefined) {
+        tlsFingerprint = patch.tlsFingerprint;
+      } else if (urlFp !== null) {
+        tlsFingerprint = urlFp;
+      }
+      const effectiveFp =
+        tlsFingerprint !== undefined ? tlsFingerprint : (entry.record.tlsFingerprint ?? null);
       if (patch.secret !== undefined) {
         if (patch.secret.kind === "pair") {
           const code = patch.secret.value.trim() || pairingCode;
           if (!code) throw new Error("pairing code is empty");
-          credential = await this.#redeemPairingCredential(origin, code, false);
+          credential = await this.#redeemPairingCredential(origin, code, false, effectiveFp);
         } else if (pairingCode !== null) {
-          credential = await this.#redeemPairingCredential(origin, pairingCode, false);
+          credential = await this.#redeemPairingCredential(origin, pairingCode, false, effectiveFp);
         } else {
-          credential = await this.#credentialFor(origin, token, patch.secret);
+          credential = await this.#credentialFor(origin, token, patch.secret, effectiveFp);
         }
       } else if (pairingCode !== null) {
-        credential = await this.#redeemPairingCredential(origin, pairingCode, false);
+        credential = await this.#redeemPairingCredential(origin, pairingCode, false, effectiveFp);
       } else if (token !== null) {
         credential = token;
       }
     }
 
     // Every check above passed: one write, then the in-memory record follows the store.
-    this.deps.store.update(id, { nickname, url, credential });
+    this.deps.store.update(id, { nickname, url, credential, tlsFingerprint });
     const stored = this.deps.store.list().find((r) => r.id === id);
     if (stored) entry.record = stored;
     if (reconnect) {
@@ -435,14 +456,19 @@ export class RemoteInstanceManager {
     origin: string,
     pairingCode: string,
     mutualJoin: boolean,
+    tlsFingerprint: string | null,
   ): Promise<string> {
     const returnInvite = mutualJoin ? (this.deps.createReturnInvite?.() ?? null) : null;
-    const redeemed = await this.#redeemPair(origin, {
+    const req = {
       pairingCode,
       instanceId: this.deps.localInstanceId(),
       label: this.deps.localLabel?.() ?? os.hostname(),
       returnInvite,
-    });
+    };
+    const redeemed =
+      tlsFingerprint !== null
+        ? await this.#redeemPair(origin, req, { tlsFingerprint })
+        : await this.#redeemPair(origin, req);
     return redeemed.peerToken;
   }
 
@@ -450,17 +476,21 @@ export class RemoteInstanceManager {
     origin: string,
     urlToken: string | null,
     secret: RemoteInstanceInput["secret"],
+    tlsFingerprint: string | null,
   ): Promise<string> {
     const value = secret.value.trim();
     if (secret.kind === "pair") {
       if (value === "") throw new Error("pairing code is empty");
-      return this.#redeemPairingCredential(origin, value, false);
+      return this.#redeemPairingCredential(origin, value, false, tlsFingerprint);
     }
     if (value === "") {
       if (urlToken !== null) return urlToken;
       throw new Error(secret.kind === "token" ? "access token is empty" : "password is empty");
     }
-    return secret.kind === "token" ? value : this.#signIn(origin, value);
+    if (secret.kind === "token") return value;
+    return tlsFingerprint !== null
+      ? this.#signIn(origin, value, { tlsFingerprint })
+      : this.#signIn(origin, value);
   }
 
   /** Every status change goes through here so the renderer never misses one. */
@@ -519,11 +549,19 @@ export class RemoteInstanceManager {
 
     let client: InstanceClient;
     try {
-      client = await this.#connect(entry.record.url, credential);
+      const tlsFingerprint = entry.record.tlsFingerprint ?? null;
+      client =
+        tlsFingerprint !== null
+          ? await this.#connect(entry.record.url, credential, { tlsFingerprint })
+          : await this.#connect(entry.record.url, credential);
     } catch (err) {
       if (!this.#current(entry, generation)) return;
       if (err instanceof InstanceConnectError && err.failure.kind === "unauthorized") {
         this.#set(entry, { status: "needs-sign-in", error: CREDENTIAL_REJECTED });
+        return;
+      }
+      if (err instanceof InstanceConnectError && err.failure.kind === "tls-mismatch") {
+        this.#set(entry, { status: "needs-sign-in", error: TLS_FINGERPRINT_CHANGED });
         return;
       }
       this.#lost(entry, err instanceof Error ? err.message : String(err));

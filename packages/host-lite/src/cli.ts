@@ -25,8 +25,14 @@ import {
   type FleetPeerView,
   type FleetRung,
   type RemoteBind,
+  type RemoteTlsMode,
 } from "@omp-ui/core";
-import { connectInstanceClient, mintRemoteToken, type InstanceClient } from "@omp-ui/server";
+import {
+  computeSpkiFingerprint,
+  connectInstanceClient,
+  mintRemoteToken,
+  type InstanceClient,
+} from "@omp-ui/server";
 import { pathToFileURL } from "node:url";
 import { ensureInstanceId, ensureLiteHome, resolveLiteHome } from "./config";
 import { acquireDataDirLockAsync, DataDirLockedError } from "./data-dir-lock";
@@ -72,6 +78,8 @@ export interface LiteCliDeps {
   signals?: NodeJS.EventEmitter;
   /** Where the data dir comes from; default env-derived like serve. */
   resolveDataDir?: (env: NodeJS.ProcessEnv) => string;
+  /** Injectable network interfaces seam for URL host discovery; default `os.networkInterfaces`. */
+  networkInterfaces?: () => NodeJS.Dict<os.NetworkInterfaceInfo[]>;
 }
 
 export const LITE_EXIT = { OK: 0, OPERATIONAL: 1, USAGE: 2 } as const;
@@ -85,11 +93,11 @@ const ROUTINES_DISABLED_MESSAGE = "Routines is disabled in Settings → Routines
 const HELP = `Usage: omp-ui-lite <command>
 
 Commands:
-  init [--ceiling <rung>] [--root <path> ...] [--port <n>] [--bind lan|localhost] [--routines]
+  init [--ceiling <rung>] [--root <path> ...] [--port <n>] [--bind lan|localhost] [--tls off|self-signed|custom] [--routines]
                                              Initialize the data dir, mint a join token, apply options, and print the pairing URL.
   serve                                      Run the headless fleet member in the foreground (never daemonizes).
   status                                     Print the local listener's bind/port/url and whether it answers state:get.
-  token [--url]                              Print the persisted remote join token (or tokenized template URL with --url).
+  token [--url]                              Print the persisted remote join token (or tokenized LAN/loopback URL(s) with --url).
   pair [--rung <rung>] [--ttl <duration>]    Create a single-use Fleet pairing invite URL (requires a live daemon; default TTL 10m).
   version, --version, -v                     Print the omp-ui-lite version.
   access [status]                            Print Fleet access ceiling, project roots, grants, and bind/port.
@@ -112,6 +120,8 @@ Environment:
   OMP_UI_LITE_PROJECT_ROOTS  Boot override for Fleet project roots (path-delimiter separated).
   OMP_UI_LITE_BIND           Boot override for remote bind (lan|localhost).
   OMP_UI_LITE_PORT           Boot override for remote port (1024-65535).
+  OMP_UI_LITE_TLS            Boot override for remote TLS mode (off|self-signed|custom).
+  OMP_UI_LITE_ADVERTISE_LAN  Boot override for mDNS LAN advertisement (1/true or 0/false).
   OMP_UI_LITE_ROUTINES       Boot override for routinesEnabled (1/true or 0/false).
   OMP_UI_LITE_CONTAINER      Set to 1/true in container images for immutable-image Fleet upkeep behavior.
 `;
@@ -167,6 +177,61 @@ async function runServe(deps: LiteCliDeps): Promise<LiteExitCode> {
   }
 }
 
+function readPersistedTlsFingerprint(dataDir: string): string | null {
+  const certPath = path.join(dataDir, "tls-cert.pem");
+  if (!fs.existsSync(certPath)) return null;
+  try {
+    return computeSpkiFingerprint(fs.readFileSync(certPath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function candidateHosts(
+  bind: RemoteBind,
+  getIfaces: () => NodeJS.Dict<os.NetworkInterfaceInfo[]> = os.networkInterfaces,
+): string[] {
+  if (bind === "localhost") return ["127.0.0.1"];
+  const hosts: string[] = [];
+  const seen = new Set<string>();
+  for (const addrs of Object.values(getIfaces())) {
+    for (const a of addrs ?? []) {
+      if (a.family !== "IPv4" || a.internal) continue;
+      if (seen.has(a.address)) continue;
+      seen.add(a.address);
+      hosts.push(a.address);
+    }
+  }
+  if (hosts.length === 0) hosts.push("127.0.0.1");
+  return hosts;
+}
+
+function formatCandidateUrls(opts: {
+  bind: RemoteBind;
+  port: number;
+  tlsMode: RemoteTlsMode;
+  dataDir: string;
+  queryParam: string;
+  queryValue: string;
+  getIfaces?: () => NodeJS.Dict<os.NetworkInterfaceInfo[]>;
+}): string[] {
+  const scheme = opts.tlsMode !== "off" ? "https" : "http";
+  const fp = opts.tlsMode !== "off" ? readPersistedTlsFingerprint(opts.dataDir) : null;
+  const fpSuffix = fp !== null ? `&fp=${encodeURIComponent(fp)}` : "";
+  const hosts = candidateHosts(opts.bind, opts.getIfaces);
+  return hosts.map(
+    (host) => `${scheme}://${host}:${opts.port}/?${opts.queryParam}=${encodeURIComponent(opts.queryValue)}${fpSuffix}`,
+  );
+}
+
+function parseTlsModeArg(raw: string): RemoteTlsMode | null {
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "off" || normalized === "self-signed" || normalized === "custom") {
+    return normalized;
+  }
+  return null;
+}
+
 async function runStatus(deps: LiteCliDeps): Promise<LiteExitCode> {
   const dataDir = (deps.resolveDataDir ?? resolveLiteHome)(deps.io.env);
   // `status` reads the persisted settings, never loads processes: an absent
@@ -175,9 +240,12 @@ async function runStatus(deps: LiteCliDeps): Promise<LiteExitCode> {
   const enabled = registry.getSetting("remoteEnabled");
   const bind = registry.getSetting("remoteBind");
   const port = registry.getSetting("remotePort");
+  const tlsMode = registry.getSetting("remoteTlsMode");
   const token = registry.getSetting("remoteToken");
+  const scheme = tlsMode !== "off" ? "https" : "http";
+  const tlsFingerprint = tlsMode !== "off" ? readPersistedTlsFingerprint(dataDir) : null;
   // No trailing slash: connectInstanceClient appends the WS path to the origin verbatim.
-  const url = `http://127.0.0.1:${port}`;
+  const url = `${scheme}://127.0.0.1:${port}`;
   if (!enabled) {
     deps.io.stdout(`remote access off (bind ${bind}, port ${port})`);
     return LITE_EXIT.OPERATIONAL;
@@ -187,7 +255,7 @@ async function runStatus(deps: LiteCliDeps): Promise<LiteExitCode> {
     deps.io.stdout("unreachable: no token has been minted yet");
     return LITE_EXIT.OPERATIONAL;
   }
-  const verdict = await probeLocal(url, token, deps.connect);
+  const verdict = await probeLocal(url, token, deps.connect, tlsFingerprint);
   if (verdict === null) {
     // The refresh pattern's proof of life: an authenticated state:get answers.
     deps.io.stdout("reachable — joined-owner handshake (state:get) answered");
@@ -233,9 +301,23 @@ function runToken(args: readonly string[], deps: LiteCliDeps): LiteExitCode {
     settings !== null && typeof settings.remotePort === "number" && Number.isInteger(settings.remotePort) && settings.remotePort > 0
       ? settings.remotePort
       : 4677;
+  const bind: RemoteBind = settings !== null && settings.remoteBind === "lan" ? "lan" : "localhost";
+  const rawTlsMode = settings !== null && typeof settings.remoteTlsMode === "string" ? settings.remoteTlsMode : null;
+  const tlsMode: RemoteTlsMode =
+    rawTlsMode === "off" || rawTlsMode === "self-signed" || rawTlsMode === "custom" ? rawTlsMode : "off";
   if (asUrl) {
-    const host = os.hostname() || "<host>";
-    deps.io.stdout(`http://${host}:${port}/?t=${token}`);
+    const urls = formatCandidateUrls({
+      bind,
+      port,
+      tlsMode,
+      dataDir,
+      queryParam: "t",
+      queryValue: token,
+      getIfaces: deps.networkInterfaces,
+    });
+    for (const url of urls) {
+      deps.io.stdout(url);
+    }
   } else {
     deps.io.stdout(token);
   }
@@ -1118,9 +1200,25 @@ async function runPair(args: readonly string[], deps: LiteCliDeps): Promise<Lite
       ...(parsed.flags.rung !== undefined ? { rung: parsed.flags.rung } : {}),
       ttlMs: parsed.flags.ttlMs,
     });
-    const primaryUrl =
-      invite.urls[0] ?? `http://${os.hostname() || "<host>"}:4677/?${FLEET_PAIR_QUERY_PARAM}=${encodeURIComponent(invite.code)}`;
-    deps.io.stdout(primaryUrl);
+    if (invite.urls.length > 0) {
+      for (const url of invite.urls) {
+        deps.io.stdout(url);
+      }
+    } else {
+      const registry = Registry.load(path.join(dataDir, "registry.json"));
+      const fallbackUrls = formatCandidateUrls({
+        bind: registry.getSetting("remoteBind"),
+        port: registry.getSetting("remotePort"),
+        tlsMode: registry.getSetting("remoteTlsMode"),
+        dataDir,
+        queryParam: FLEET_PAIR_QUERY_PARAM,
+        queryValue: invite.code,
+        getIfaces: deps.networkInterfaces,
+      });
+      for (const url of fallbackUrls) {
+        deps.io.stdout(url);
+      }
+    }
     deps.io.stdout(`rung: ${invite.presetRung}, expires: ${invite.expiresAt}`);
     return LITE_EXIT.OK;
   } catch (err) {
@@ -1142,6 +1240,7 @@ interface ParsedInitFlags {
   roots: string[];
   port?: number;
   bind?: RemoteBind;
+  tls?: RemoteTlsMode;
   routines: boolean;
 }
 
@@ -1153,9 +1252,9 @@ function parseInitFlags(args: readonly string[]): { ok: true; flags: ParsedInitF
       flags.routines = true;
       continue;
     }
-    let flag: "--ceiling" | "--root" | "--port" | "--bind";
+    let flag: "--ceiling" | "--root" | "--port" | "--bind" | "--tls";
     let rawValue: string | undefined;
-    if (arg === "--ceiling" || arg === "--root" || arg === "--port" || arg === "--bind") {
+    if (arg === "--ceiling" || arg === "--root" || arg === "--port" || arg === "--bind" || arg === "--tls") {
       flag = arg;
       rawValue = args[++i];
     } else if (arg.startsWith("--ceiling=")) {
@@ -1170,6 +1269,9 @@ function parseInitFlags(args: readonly string[]): { ok: true; flags: ParsedInitF
     } else if (arg.startsWith("--bind=")) {
       flag = "--bind";
       rawValue = arg.slice("--bind=".length);
+    } else if (arg.startsWith("--tls=")) {
+      flag = "--tls";
+      rawValue = arg.slice("--tls=".length);
     } else {
       return { ok: false, message: `unknown option "${arg}"` };
     }
@@ -1197,12 +1299,18 @@ function parseInitFlags(args: readonly string[]): { ok: true; flags: ParsedInitF
         return { ok: false, message: `--port must be an integer between 1024 and 65535 (got "${rawValue}")` };
       }
       flags.port = port;
-    } else {
+    } else if (flag === "--bind") {
       const bind = parseBindArg(rawValue);
       if (bind === null) {
         return { ok: false, message: `--bind must be "lan" or "localhost" (got "${rawValue}")` };
       }
       flags.bind = bind;
+    } else {
+      const tlsMode = parseTlsModeArg(rawValue);
+      if (tlsMode === null) {
+        return { ok: false, message: `--tls must be "off", "self-signed", or "custom" (got "${rawValue}")` };
+      }
+      flags.tls = tlsMode;
     }
   }
   return { ok: true, flags };
@@ -1239,7 +1347,7 @@ async function runInit(args: readonly string[], deps: LiteCliDeps): Promise<Lite
     if (registry.getSetting("instanceId") !== instanceId) {
       registry.setSetting("instanceId", instanceId);
     }
-    const { ceiling, roots, port, bind, routines } = parsed.flags;
+    const { ceiling, roots, port, bind, tls, routines } = parsed.flags;
     if (ceiling !== undefined) {
       registry.setSettings({
         fleetExecCeiling: ceiling,
@@ -1256,13 +1364,28 @@ async function runInit(args: readonly string[], deps: LiteCliDeps): Promise<Lite
     if (bind !== undefined) {
       registry.setSetting("remoteBind", bind);
     }
+    if (tls !== undefined) {
+      registry.setSetting("remoteTlsMode", tls);
+    }
     if (routines) {
       registry.setSetting("routinesEnabled", true);
     }
     registry.flush();
     const effectivePort = registry.getSetting("remotePort");
-    const host = os.hostname() || "<host>";
-    deps.io.stdout(`http://${host}:${effectivePort}/?t=${token}`);
+    const effectiveBind = registry.getSetting("remoteBind");
+    const effectiveTls = registry.getSetting("remoteTlsMode");
+    const urls = formatCandidateUrls({
+      bind: effectiveBind,
+      port: effectivePort,
+      tlsMode: effectiveTls,
+      dataDir,
+      queryParam: "t",
+      queryValue: token,
+      getIfaces: deps.networkInterfaces,
+    });
+    for (const url of urls) {
+      deps.io.stdout(url);
+    }
     return LITE_EXIT.OK;
   } finally {
     await (lock.releaseAsync ? lock.releaseAsync() : Promise.resolve(lock.release()));
@@ -1274,10 +1397,16 @@ async function probeLocal(
   url: string,
   token: string,
   connect: typeof connectInstanceClient,
+  tlsFingerprint: string | null = null,
 ): Promise<string | null> {
   let client: InstanceClient | null = null;
   try {
-    client = await withTimeout(connect(url, token), PROBE_TIMEOUT_MS, "connect timed out");
+    const connectOpts = tlsFingerprint !== null ? { tlsFingerprint } : undefined;
+    client = await withTimeout(
+      connectOpts ? connect(url, token, connectOpts) : connect(url, token),
+      PROBE_TIMEOUT_MS,
+      "connect timed out",
+    );
     await withTimeout(client.request("state:get", []), PROBE_TIMEOUT_MS, "state:get timed out");
     return null;
   } catch (err) {

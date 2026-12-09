@@ -1,5 +1,9 @@
-import type { RemoteBind, RemoteState } from "@omp-ui/core/types";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import type { RemoteBind, RemoteState, RemoteTlsMode } from "@omp-ui/core/types";
 import {
+  ensureSelfSignedTlsCert,
   mintRemoteToken,
   startRemoteServer,
   type FleetPeerAuth,
@@ -8,6 +12,7 @@ import {
   type McpIntake,
   type RemoteServerHandle,
 } from "@omp-ui/server";
+import { MdnsAdvertiser } from "./fleet-discovery";
 
 // Main-process lifecycle for the embedded remote-access server (issue #37), mirroring
 // app-update.ts/omp-update.ts: packages/server owns the transport, this class owns the state
@@ -26,6 +31,10 @@ export interface RemoteSettings {
   passwordHash: string;
   /** Hex salt for passwordHash; "" = password auth off. */
   passwordSalt: string;
+  /** TLS listener mode; defaults to "off" when omitted. */
+  tlsMode?: RemoteTlsMode;
+  /** Whether mDNS LAN advertisement is enabled when bound to LAN; defaults to false. */
+  advertiseLan?: boolean;
 }
 
 export interface RemoteServerManagerDeps {
@@ -35,6 +44,12 @@ export interface RemoteServerManagerDeps {
   getSettings: () => RemoteSettings;
   setToken: (token: string) => void;
   send: (state: RemoteState) => void;
+  /** Directory storing `tls-cert.pem` and `tls-key.pem` for self-signed/custom TLS modes. */
+  tlsDir?: string;
+  /** This host's instance ID; its 8-char prefix is surfaced via `/healthz?discover=1` and mDNS TXT. */
+  instanceId?: () => string;
+  /** Human-readable host label for mDNS announcements; defaults to os.hostname(). */
+  label?: () => string;
   /** Webhook intake (issue #997); it reads its own switch per request, so toggling never restarts the server. */
   webhooks?: WebhookIntake;
   /** MCP endpoint intake (issue #996); it reads its own switch per request, so toggling never restarts the server. */
@@ -45,6 +60,14 @@ export interface RemoteServerManagerDeps {
   fleetPeers?: FleetPeerAuth;
 }
 
+function effectiveTlsMode(s: RemoteSettings): RemoteTlsMode {
+  return s.tlsMode ?? "off";
+}
+
+function effectiveAdvertiseLan(s: RemoteSettings): boolean {
+  return s.advertiseLan ?? false;
+}
+
 /** True when both tuples name the same listener. */
 function sameTarget(a: RemoteSettings, b: RemoteSettings): boolean {
   return (
@@ -53,13 +76,16 @@ function sameTarget(a: RemoteSettings, b: RemoteSettings): boolean {
     a.port === b.port &&
     a.token === b.token &&
     a.passwordHash === b.passwordHash &&
-    a.passwordSalt === b.passwordSalt
+    a.passwordSalt === b.passwordSalt &&
+    effectiveTlsMode(a) === effectiveTlsMode(b) &&
+    effectiveAdvertiseLan(a) === effectiveAdvertiseLan(b)
   );
 }
 
 export class RemoteServerManager {
   #state: RemoteState;
   #handle: RemoteServerHandle | null = null;
+  readonly #advertiser = new MdnsAdvertiser();
   /** The tuple `#handle` was started for; null whenever no server runs. */
   #running: RemoteSettings | null = null;
   /**
@@ -75,6 +101,9 @@ export class RemoteServerManager {
       enabled: s.enabled,
       bind: s.bind,
       port: s.port,
+      tlsMode: effectiveTlsMode(s),
+      tlsFingerprint: null,
+      advertiseLan: effectiveAdvertiseLan(s),
       token: s.token,
       hasPassword: s.passwordHash !== "",
       urls: [],
@@ -83,7 +112,6 @@ export class RemoteServerManager {
       error: null,
     };
   }
-
   get state(): RemoteState {
     return this.#state;
   }
@@ -113,6 +141,9 @@ export class RemoteServerManager {
         enabled: s.enabled,
         bind: s.bind,
         port: s.port,
+        tlsMode: effectiveTlsMode(s),
+        tlsFingerprint: null,
+        advertiseLan: effectiveAdvertiseLan(s),
         token: s.token,
         hasPassword: s.passwordHash !== "",
         urls: [],
@@ -122,7 +153,6 @@ export class RemoteServerManager {
       });
     });
   }
-
   /** Immediately closes every remote WebSocket authenticated by `peerId`. */
   disconnectPeer(peerId: string): void {
     this.#handle?.disconnectPeer(peerId);
@@ -141,16 +171,40 @@ export class RemoteServerManager {
   }
 
   async #closeRunning(): Promise<void> {
+    this.#advertiser.stop();
     const handle = this.#handle;
     this.#handle = null;
     this.#running = null;
     if (handle) await handle.close();
   }
 
+  #loadTls(mode: RemoteTlsMode): { cert: string; key: string } | null {
+    if (mode === "off") return null;
+    const tlsDir = this.deps.tlsDir;
+    if (tlsDir === undefined) {
+      throw new Error(`TLS mode "${mode}" requires a configured tlsDir`);
+    }
+    if (mode === "self-signed") {
+      const generated = ensureSelfSignedTlsCert(tlsDir);
+      return { cert: generated.certPem, key: generated.keyPem };
+    }
+    const certPath = path.join(tlsDir, "tls-cert.pem");
+    const keyPath = path.join(tlsDir, "tls-key.pem");
+    if (!fs.existsSync(certPath) || !fs.existsSync(keyPath)) {
+      throw new Error(`custom TLS files not found in ${tlsDir} (expected tls-cert.pem and tls-key.pem)`);
+    }
+    return {
+      cert: fs.readFileSync(certPath, "utf8"),
+      key: fs.readFileSync(keyPath, "utf8"),
+    };
+  }
+
   async #reconcile(force: boolean): Promise<void> {
     // A token is minted lazily but eagerly enough that the settings page always has one to show.
     if (this.deps.getSettings().token === "") this.deps.setToken(mintRemoteToken());
     const desired = this.deps.getSettings();
+    const tlsMode = effectiveTlsMode(desired);
+    const advertiseLan = effectiveAdvertiseLan(desired);
 
     if (!force && this.#running !== null && sameTarget(this.#running, desired)) return;
 
@@ -162,6 +216,9 @@ export class RemoteServerManager {
         enabled: desired.enabled,
         bind: desired.bind,
         port: desired.port,
+        tlsMode,
+        tlsFingerprint: null,
+        advertiseLan,
         token: desired.token,
         hasPassword: desired.passwordHash !== "",
         urls: [],
@@ -177,6 +234,9 @@ export class RemoteServerManager {
       enabled: desired.enabled,
       bind: desired.bind,
       port: desired.port,
+      tlsMode,
+      tlsFingerprint: null,
+      advertiseLan,
       token: desired.token,
       hasPassword: desired.passwordHash !== "",
       urls: [],
@@ -191,6 +251,8 @@ export class RemoteServerManager {
         desired.passwordHash !== "" && desired.passwordSalt !== ""
           ? { salt: desired.passwordSalt, hash: desired.passwordHash }
           : null;
+      const tls = this.#loadTls(tlsMode);
+      const instanceId = this.deps.instanceId?.();
       const handle = await startRemoteServer({
         host: this.deps.host,
         token: desired.token,
@@ -202,14 +264,31 @@ export class RemoteServerManager {
         mcp: this.deps.mcp ?? null,
         version: this.deps.version,
         fleetPeers: this.deps.fleetPeers ?? null,
+        tls,
+        instanceId,
       });
       this.#handle = handle;
       this.#running = desired;
+      if (desired.bind === "lan" && advertiseLan) {
+        this.#advertiser.start({
+          instanceId: instanceId ?? "",
+          label: this.deps.label?.() || os.hostname(),
+          port: handle.port,
+          tls: handle.tlsFingerprint !== null,
+          tlsFingerprint: handle.tlsFingerprint,
+          lite: false,
+        });
+      } else {
+        this.#advertiser.stop();
+      }
       this.#publish({
         status: "listening",
         enabled: desired.enabled,
         bind: desired.bind,
         port: desired.port,
+        tlsMode,
+        tlsFingerprint: handle.tlsFingerprint,
+        advertiseLan,
         token: desired.token,
         hasPassword: desired.passwordHash !== "",
         // Primary URLs are bare once a password exists; the token fallback then
@@ -224,6 +303,7 @@ export class RemoteServerManager {
         error: null,
       });
     } catch (err) {
+      this.#advertiser.stop();
       // No server is left running on this path — #closeRunning already ran and the failed
       // startRemoteServer never handed one back.
       this.#publish({
@@ -231,6 +311,9 @@ export class RemoteServerManager {
         enabled: desired.enabled,
         bind: desired.bind,
         port: desired.port,
+        tlsMode,
+        tlsFingerprint: null,
+        advertiseLan,
         token: desired.token,
         hasPassword: desired.passwordHash !== "",
         urls: [],

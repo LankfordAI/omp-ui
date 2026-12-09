@@ -294,6 +294,9 @@ describe("Registry.load", () => {
     expect(reg.getSetting("defaultAdvisor")).toBe(false);
     // Issue #1036: Remote-SSH opens are on by default (amends ADR-0083).
     expect(reg.getSetting("remoteVsCodeEnabled")).toBe(true);
+    // Fresh installs default TLS to self-signed and LAN advertisement on.
+    expect(reg.getSetting("remoteTlsMode")).toBe("self-signed");
+    expect(reg.getSetting("remoteAdvertiseLan")).toBe(true);
   });
 
   it("loads a legacy snoozedSectionEnabled key cleanly and drops it on next save (issue #1323)", () => {
@@ -399,6 +402,8 @@ describe("Registry.load", () => {
     expect(reg.getSetting("remoteToken")).toBe("");
     expect(reg.getSetting("remotePasswordHash")).toBe("");
     expect(reg.getSetting("remotePasswordSalt")).toBe("");
+    expect(reg.getSetting("remoteTlsMode")).toBe("off");
+    expect(reg.getSetting("remoteAdvertiseLan")).toBe(false);
     expect(fs.existsSync(file)).toBe(true); // absent remote* keys are legal, not corrupt
   });
 
@@ -449,6 +454,8 @@ describe("Registry.load", () => {
           remoteToken: 123,
           remotePasswordHash: 123,
           remotePasswordSalt: 456,
+          remoteTlsMode: "tls13",
+          remoteAdvertiseLan: "yes",
           instanceId: 7,
           fleetPlacement: ["prefer"],
           fleetAgentDispatch: "yes",
@@ -484,6 +491,8 @@ describe("Registry.load", () => {
     expect(reg.getSetting("remoteToken")).toBe("");
     expect(reg.getSetting("remotePasswordHash")).toBe("");
     expect(reg.getSetting("remotePasswordSalt")).toBe("");
+    expect(reg.getSetting("remoteTlsMode")).toBe("off");
+    expect(reg.getSetting("remoteAdvertiseLan")).toBe(false);
     expect(reg.getSetting("instanceId")).toBe("");
     expect(reg.getSetting("fleetPlacement")).toEqual({});
     expect(reg.getSetting("fleetAgentDispatch")).toBe(false);

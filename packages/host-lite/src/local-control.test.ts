@@ -277,12 +277,16 @@ describe("applyFleetEnvOverrides", () => {
       OMP_UI_LITE_PROJECT_ROOTS: "\t ",
       OMP_UI_LITE_BIND: "",
       OMP_UI_LITE_PORT: "  ",
+      OMP_UI_LITE_TLS: " ",
+      OMP_UI_LITE_ADVERTISE_LAN: "\t",
     });
 
     expect(registry.getSetting("fleetExecCeiling")).toBe("manage");
     expect(registry.getSetting("fleetProjectRoots")).toEqual(["/srv/keep"]);
     expect(registry.getSetting("remoteBind")).toBe("localhost");
     expect(registry.getSetting("remotePort")).toBe(6000);
+    expect(registry.getSetting("remoteTlsMode")).toBe("self-signed");
+    expect(registry.getSetting("remoteAdvertiseLan")).toBe(true);
   });
 
   it("applies valid ceiling, project roots, bind, and port overrides", () => {
@@ -296,6 +300,8 @@ describe("applyFleetEnvOverrides", () => {
       OMP_UI_LITE_PROJECT_ROOTS: ` ${rootA}${path.delimiter}${rootB}${path.delimiter}${rootA} `,
       OMP_UI_LITE_BIND: " Localhost ",
       OMP_UI_LITE_PORT: " 7443 ",
+      OMP_UI_LITE_TLS: " OFF ",
+      OMP_UI_LITE_ADVERTISE_LAN: " false ",
     });
 
     expect(registry.getSetting("fleetExecCeiling")).toBe("full");
@@ -303,14 +309,20 @@ describe("applyFleetEnvOverrides", () => {
     expect(registry.getSetting("fleetProjectRoots")).toEqual([rootA, rootB]);
     expect(registry.getSetting("remoteBind")).toBe("localhost");
     expect(registry.getSetting("remotePort")).toBe(7443);
+    expect(registry.getSetting("remoteTlsMode")).toBe("off");
+    expect(registry.getSetting("remoteAdvertiseLan")).toBe(false);
 
     applyFleetEnvOverrides(registry, {
       OMP_UI_LITE_CEILING: "observe",
       OMP_UI_LITE_BIND: "LAN",
+      OMP_UI_LITE_TLS: "custom",
+      OMP_UI_LITE_ADVERTISE_LAN: "1",
     });
     expect(registry.getSetting("fleetExecCeiling")).toBe("observe");
     expect(registry.getSetting("fleetExecEnabled")).toBe(false);
     expect(registry.getSetting("remoteBind")).toBe("lan");
+    expect(registry.getSetting("remoteTlsMode")).toBe("custom");
+    expect(registry.getSetting("remoteAdvertiseLan")).toBe(true);
   });
 
   it("throws loudly on invalid env override values", () => {
@@ -332,5 +344,9 @@ describe("applyFleetEnvOverrides", () => {
     expect(() => applyFleetEnvOverrides(registry, { OMP_UI_LITE_PORT: "80" })).toThrow(/OMP_UI_LITE_PORT/);
     expect(() => applyFleetEnvOverrides(registry, { OMP_UI_LITE_PORT: "70000" })).toThrow(/OMP_UI_LITE_PORT/);
     expect(() => applyFleetEnvOverrides(registry, { OMP_UI_LITE_PORT: "5173abc" })).toThrow(/OMP_UI_LITE_PORT/);
+    expect(() => applyFleetEnvOverrides(registry, { OMP_UI_LITE_TLS: "tls13" })).toThrow(/OMP_UI_LITE_TLS/);
+    expect(() => applyFleetEnvOverrides(registry, { OMP_UI_LITE_ADVERTISE_LAN: "yes" })).toThrow(
+      /OMP_UI_LITE_ADVERTISE_LAN/,
+    );
   });
 });

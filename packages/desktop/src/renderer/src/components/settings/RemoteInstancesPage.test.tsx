@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DiscoveredPeer } from "@omp-ui/core/fleet-discovery";
 import type { RemoteInstanceInput } from "@omp-ui/core/types";
 import type { FleetPairingInviteView, FleetPeerView, FleetPendingReturnInvite } from "@omp-ui/core/fleet-peers";
 import type { FleetRung } from "@omp-ui/core/fleet";
@@ -39,6 +40,10 @@ const backendMock = {
   fleetPeerRevoke: vi.fn<(peerId: string) => Promise<void>>(async () => {}),
   fleetAcceptReturnInvite: vi.fn<(inviteId: string) => Promise<void>>(async () => {}),
   fleetDismissReturnInvite: vi.fn<(inviteId: string) => Promise<void>>(async () => {}),
+  fleetDiscoverPeers: vi.fn<() => Promise<DiscoveredPeer[]>>(async () => []),
+  remoteTailscaleInfo: vi.fn(async () => null),
+  setRemoteTlsMode: vi.fn(async () => {}),
+  setRemoteAdvertiseLan: vi.fn(async () => {}),
 };
 Object.assign(window, { ompBackend: backendMock });
 
@@ -98,6 +103,14 @@ beforeEach(() => {
   backendMock.fleetAcceptReturnInvite.mockResolvedValue(undefined);
   backendMock.fleetDismissReturnInvite.mockReset();
   backendMock.fleetDismissReturnInvite.mockResolvedValue(undefined);
+  backendMock.fleetDiscoverPeers.mockReset();
+  backendMock.fleetDiscoverPeers.mockResolvedValue([]);
+  backendMock.remoteTailscaleInfo.mockReset();
+  backendMock.remoteTailscaleInfo.mockResolvedValue(null);
+  backendMock.setRemoteTlsMode.mockReset();
+  backendMock.setRemoteTlsMode.mockResolvedValue(undefined);
+  backendMock.setRemoteAdvertiseLan.mockReset();
+  backendMock.setRemoteAdvertiseLan.mockResolvedValue(undefined);
   useStore.setState({
     remote: {
       status: "stopped",
@@ -651,5 +664,51 @@ describe("RemoteInstancesPage (issue #416)", () => {
     expect(backendMock.fleetAcceptReturnInvite).toHaveBeenCalledWith("ret-1");
     await act(async () => button("Dismiss").click());
     expect(backendMock.fleetDismissReturnInvite).toHaveBeenCalledWith("ret-1");
+  });
+
+  it("scans Nearby & Tailnet, lists discovered peers, and fills URL, nickname, and tlsFingerprint on submit", async () => {
+    const peer: DiscoveredPeer = {
+      id: "mdns:studio-mac",
+      source: "mdns",
+      name: "Studio Mac",
+      url: "https://192.168.1.42:4677",
+      proto: "https",
+      instanceIdPrefix: "inst1234",
+      tlsFingerprint: "sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      tlsFingerprintPrefix: "sha256:AAAAAAAA",
+      lite: false,
+      version: "0.9.0",
+    };
+    backendMock.fleetDiscoverPeers.mockResolvedValue([peer]);
+    render();
+
+    const toggle = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Nearby & Tailnet"),
+    );
+    expect(toggle).not.toBeUndefined();
+    await act(async () => toggle!.click());
+
+    expect(backendMock.fleetDiscoverPeers).toHaveBeenCalledTimes(1);
+    const row = document.body.querySelector<HTMLElement>('[data-discovered-peer="mdns:studio-mac"]');
+    expect(row).not.toBeNull();
+    expect(row!.textContent).toContain("Studio Mac");
+    expect(row!.textContent).toContain("LAN");
+    expect(row!.textContent).toContain("https");
+
+    const fillBtn = [...row!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Fill");
+    expect(fillBtn).not.toBeUndefined();
+    await act(async () => fillBtn!.click());
+
+    expect(input("Connection URL").value).toBe("https://192.168.1.42:4677");
+    expect(input("Nickname").value).toBe("Studio Mac");
+
+    await typeInto(input("Password"), "secret-pass");
+    await act(async () => button("Join").click());
+    expect(backendMock.addRemoteInstance).toHaveBeenCalledWith({
+      url: "https://192.168.1.42:4677",
+      nickname: "Studio Mac",
+      secret: { kind: "password", value: "secret-pass" },
+      tlsFingerprint: "sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    });
   });
 });

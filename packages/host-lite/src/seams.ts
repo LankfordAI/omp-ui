@@ -5,6 +5,7 @@ import type {
   FleetPairingInviteView,
   FleetPeerView,
   FleetRung,
+  ProjectRecord,
   RemoteBind,
   RequestHandlers,
   RoutinesState,

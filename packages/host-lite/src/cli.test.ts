@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it } from "vitest";
 import { FleetPeerStore, Registry, type BackendState, type RoutinesState } from "@omp-ui/core";
-import { connectInstanceClient, redeemFleetPairingCode, type InstanceClient } from "@omp-ui/server";
+import { connectInstanceClient, ensureSelfSignedTlsCert, redeemFleetPairingCode, type InstanceClient } from "@omp-ui/server";
 import { LITE_EXIT, runLiteCli, type LiteCliIo } from "./cli";
 import { acquireDataDirLockAsync, dataDirFlockPath, dataDirLockPath, DataDirLockedError } from "./data-dir-lock";
 import { controlSocketPath } from "./local-control";
@@ -76,6 +76,8 @@ describe("omp-ui-lite status (issue #1010)", () => {
     const instance = await startLiteFleetMember({ dataDir: dir, version: "0.0.0", sessions: noSessions, log: () => {} });
     instances.push(instance);
     expect(instance.remote.state.status).toBe("listening");
+    expect(instance.remote.state.tlsMode).toBe("self-signed");
+    expect(instance.remote.state.tlsFingerprint).toMatch(/^sha256:[A-Za-z0-9_-]{43}$/);
     const board = io();
     const code = await runLiteCli(["status"], {
       io: board,
@@ -87,6 +89,7 @@ describe("omp-ui-lite status (issue #1010)", () => {
     });
     expect(code).toBe(LITE_EXIT.OK);
     expect(board.out.join("\n")).toContain(`port ${instance.remote.state.port}`);
+    expect(board.out.join("\n")).toContain(`url https://127.0.0.1:${instance.remote.state.port}`);
     expect(board.out.join("\n")).toContain("reachable");
   });
 
@@ -527,7 +530,81 @@ describe("omp-ui-lite version, token, and kernel data-dir lock (#1372)", () => {
         resolveDataDir: () => dir,
       }),
     ).toBe(LITE_EXIT.OK);
-    expect(tUrl.out[0]).toMatch(/^http:\/\/.+:5123\/\?t=tok-secret-123$/);
+    expect(tUrl.out).toEqual(["https://127.0.0.1:5123/?t=tok-secret-123"]);
+  });
+
+  it("token --url prefers non-loopback LAN/Tailscale IPv4s, appends &fp= when TLS cert exists, and falls back to 127.0.0.1", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-lite-tok-lan-"));
+    dirs.push(dir);
+    const reg = Registry.load(path.join(dir, "registry.json"));
+    reg.setSettings({
+      remoteToken: "tok-lan-456",
+      remotePort: 5443,
+      remoteBind: "lan",
+      remoteTlsMode: "self-signed",
+    });
+    reg.flush();
+    const { fingerprint } = ensureSelfSignedTlsCert(dir);
+
+    const fakeIfaces = (): NodeJS.Dict<os.NetworkInterfaceInfo[]> => ({
+      lo: [{ address: "127.0.0.1", netmask: "255.0.0.0", family: "IPv4", mac: "00:00:00:00:00:00", internal: true, cidr: "127.0.0.1/8" }],
+      eth0: [
+        { address: "192.168.1.42", netmask: "255.255.255.0", family: "IPv4", mac: "aa:bb:cc:dd:ee:ff", internal: false, cidr: "192.168.1.42/24" },
+        { address: "fe80::1", netmask: "ffff:ffff:ffff:ffff::", family: "IPv6", mac: "aa:bb:cc:dd:ee:ff", internal: false, scopeid: 2, cidr: "fe80::1/64" },
+      ],
+      tailscale0: [
+        { address: "100.64.0.9", netmask: "255.192.0.0", family: "IPv4", mac: "00:00:00:00:00:00", internal: false, cidr: "100.64.0.9/10" },
+      ],
+    });
+
+    const lanBoard = io();
+    expect(
+      await runLiteCli(["token", "--url"], {
+        io: lanBoard,
+        serve: async () => ({ stop: async () => {} }),
+        connect: connectInstanceClient,
+        resolveDataDir: () => dir,
+        networkInterfaces: fakeIfaces,
+      }),
+    ).toBe(LITE_EXIT.OK);
+    const encodedFp = encodeURIComponent(fingerprint);
+    expect(lanBoard.out).toEqual([
+      `https://192.168.1.42:5443/?t=tok-lan-456&fp=${encodedFp}`,
+      `https://100.64.0.9:5443/?t=tok-lan-456&fp=${encodedFp}`,
+    ]);
+
+    // No non-loopback IPv4 interfaces → falls back to 127.0.0.1.
+    const loopbackOnlyBoard = io();
+    expect(
+      await runLiteCli(["token", "--url"], {
+        io: loopbackOnlyBoard,
+        serve: async () => ({ stop: async () => {} }),
+        connect: connectInstanceClient,
+        resolveDataDir: () => dir,
+        networkInterfaces: () => ({
+          lo: [{ address: "127.0.0.1", netmask: "255.0.0.0", family: "IPv4", mac: "00:00:00:00:00:00", internal: true, cidr: "127.0.0.1/8" }],
+        }),
+      }),
+    ).toBe(LITE_EXIT.OK);
+    expect(loopbackOnlyBoard.out).toEqual([`https://127.0.0.1:5443/?t=tok-lan-456&fp=${encodedFp}`]);
+
+    // TLS off omits &fp= and uses http://.
+    reg.setSetting("remoteTlsMode", "off");
+    reg.flush();
+    const httpBoard = io();
+    expect(
+      await runLiteCli(["token", "--url"], {
+        io: httpBoard,
+        serve: async () => ({ stop: async () => {} }),
+        connect: connectInstanceClient,
+        resolveDataDir: () => dir,
+        networkInterfaces: fakeIfaces,
+      }),
+    ).toBe(LITE_EXIT.OK);
+    expect(httpBoard.out).toEqual([
+      "http://192.168.1.42:5443/?t=tok-lan-456",
+      "http://100.64.0.9:5443/?t=tok-lan-456",
+    ]);
   });
 
   it("acquires kernel flock on Linux, blocks concurrent callers, and recovers from leftover kernelLock metadata", async () => {
@@ -607,7 +684,7 @@ describe("omp-ui-lite init and access CLI", () => {
     ]);
     expect(first.code).toBe(LITE_EXIT.OK);
     expect(first.board.out).toHaveLength(1);
-    expect(first.board.out[0]).toMatch(/^http:\/\/.+:4888\/\?t=.+$/);
+    expect(first.board.out[0]).toMatch(/^https:\/\/127\.0\.0\.1:4888\/\?t=.+$/);
     if (process.platform !== "win32") {
       expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
     }
@@ -624,6 +701,7 @@ describe("omp-ui-lite init and access CLI", () => {
     expect(reg1.getSetting("fleetProjectRoots")).toEqual(["/srv/repos"]);
     expect(reg1.getSetting("remotePort")).toBe(4888);
     expect(reg1.getSetting("remoteBind")).toBe("localhost");
+    expect(reg1.getSetting("remoteTlsMode")).toBe("self-signed");
     expect(reg1.getSetting("routinesEnabled")).toBe(true);
 
     // Second run preserves existing token, instanceId, bind, port, routines, and merges roots.
@@ -641,12 +719,19 @@ describe("omp-ui-lite init and access CLI", () => {
     expect(reg2.getSetting("remoteBind")).toBe("localhost");
     expect(reg2.getSetting("routinesEnabled")).toBe(true);
 
+    // Optional --tls flag updates remoteTlsMode and switches scheme.
+    const tlsOff = await runCli(["init", "--tls", "off"]);
+    expect(tlsOff.code).toBe(LITE_EXIT.OK);
+    expect(tlsOff.board.out[0]).toMatch(/^http:\/\/127\.0\.0\.1:4888\/\?t=.+$/);
+    expect(Registry.load(path.join(dir, "registry.json")).getSetting("remoteTlsMode")).toBe("off");
+
     // Bad init flags exit USAGE (2).
     expect((await runCli(["init", "--ceiling", "admin"])).code).toBe(LITE_EXIT.USAGE);
     expect((await runCli(["init", "--root", "/"])).code).toBe(LITE_EXIT.USAGE);
     expect((await runCli(["init", "--root", "relative/path"])).code).toBe(LITE_EXIT.USAGE);
     expect((await runCli(["init", "--port", "80"])).code).toBe(LITE_EXIT.USAGE);
     expect((await runCli(["init", "--bind", "all"])).code).toBe(LITE_EXIT.USAGE);
+    expect((await runCli(["init", "--tls", "invalid"])).code).toBe(LITE_EXIT.USAGE);
     expect((await runCli(["init", "--bogus"])).code).toBe(LITE_EXIT.USAGE);
   });
 
@@ -850,26 +935,34 @@ describe("omp-ui-lite pair and access peers CLI", () => {
       }).then((code) => ({ code, board }));
     };
 
-    // Live `pair` creates an invite URL with ?pair=<code> and prints expiry.
+    // Live `pair` creates an invite URL with ?pair=<code>&fp=<fp> and prints expiry.
     const pairRes = await runCli(["pair", "--rung", "full", "--ttl", "5m"]);
     expect(pairRes.code).toBe(LITE_EXIT.OK);
     const pairUrl = pairRes.board.out[0]!;
-    expect(pairUrl).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${port}/\\?pair=.+$`));
+    const parsedPair = new URL(pairUrl);
+    expect(parsedPair.origin).toBe(`https://127.0.0.1:${port}`);
+    expect(parsedPair.searchParams.get("pair")).toBeTruthy();
+    expect(parsedPair.searchParams.get("fp")).toBe(instance.remote.state.tlsFingerprint);
     expect(pairRes.board.out[1]).toContain("rung: full");
     expect(pairRes.board.out[1]).toContain("expires:");
 
-    // Redeem the code over the live HTTP endpoint to create a persisted peer.
-    const pairingCode = new URL(pairUrl).searchParams.get("pair")!;
-    const redeemed = await redeemFleetPairingCode(`http://127.0.0.1:${port}`, {
-      pairingCode,
-      instanceId: "peer-disp-1",
-      label: "Workstation",
-    });
+    // Redeem the code over the live HTTPS endpoint using the pinned fingerprint to create a persisted peer.
+    const pairingCode = parsedPair.searchParams.get("pair")!;
+    const tlsFingerprint = parsedPair.searchParams.get("fp");
+    const redeemed = await redeemFleetPairingCode(
+      parsedPair.origin,
+      {
+        pairingCode,
+        instanceId: "peer-disp-1",
+        label: "Workstation",
+      },
+      { tlsFingerprint },
+    );
     expect(redeemed.peerToken.startsWith("ompui_peer_")).toBe(true);
     expect(redeemed.effectiveRung).toBe("full");
 
-    // Connect over WS using the minted peer token.
-    const client = await connectInstanceClient(`http://127.0.0.1:${port}`, redeemed.peerToken);
+    // Connect over WSS using the minted peer token and pinned fingerprint.
+    const client = await connectInstanceClient(parsedPair.origin, redeemed.peerToken, { tlsFingerprint });
     clients.push(client);
     await expect(client.request("state:get", [])).resolves.toBeTruthy();
 
@@ -891,7 +984,7 @@ describe("omp-ui-lite pair and access peers CLI", () => {
     expect(listAfter.board.out).toEqual(["(none)"]);
 
     // Revoked peer token can no longer reconnect.
-    await expect(connectInstanceClient(`http://127.0.0.1:${port}`, redeemed.peerToken)).rejects.toThrow();
+    await expect(connectInstanceClient(parsedPair.origin, redeemed.peerToken, { tlsFingerprint })).rejects.toThrow();
 
     // Revoking an unknown peer fails cleanly with operational exit code.
     const revokeUnknown = await runCli(["access", "peers", "revoke", "nonexistent-peer-id"]);

@@ -31,15 +31,16 @@ export function defaultNickname(url: string): string {
 }
 
 /**
- * Accepts `http(s)://host[:port][/][?t=token][&pair=code]`. Returns the origin,
- * the token found in `?t=`, and the pairing code found in `?pair=`, if any.
- * Rejects other schemes, credentials in the authority, and unparsable input
+ * Accepts `http(s)://host[:port][/][?t=token][&pair=code][&fp=sha256:...]`. Returns the origin,
+ * the token found in `?t=`, the pairing code found in `?pair=`, and the TLS fingerprint found in
+ * `?fp=`, if any. Rejects other schemes, credentials in the authority, and unparsable input
  * with a user-facing message.
  */
 export function normalizeInstanceUrl(raw: string): {
   origin: string;
   token: string | null;
   pairingCode: string | null;
+  tlsFingerprint: string | null;
 } {
   const text = raw.trim();
   if (text === "") throw new Error("connection URL is empty");
@@ -58,10 +59,12 @@ export function normalizeInstanceUrl(raw: string): {
   if (url.hostname === "") throw new Error("connection URL must name a host");
   const token = url.searchParams.get("t");
   const pairingCode = url.searchParams.get(FLEET_PAIR_QUERY_PARAM);
+  const fp = url.searchParams.get("fp");
   return {
     origin: url.origin,
     token: token === null || token === "" ? null : token,
     pairingCode: pairingCode === null || pairingCode === "" ? null : pairingCode,
+    tlsFingerprint: fp === null || fp === "" ? null : fp,
   };
 }
 
@@ -85,6 +88,7 @@ export interface RemoteInstanceRecord {
   nickname: string;
   url: string;
   addedAt: string;
+  tlsFingerprint?: string | null;
 }
 
 /** Request channels whose first argument is the owning tabId; main routes them to that tab's instance. */

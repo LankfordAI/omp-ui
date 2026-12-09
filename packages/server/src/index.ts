@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
+import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { networkInterfaces } from "node:os";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -55,6 +56,7 @@ import {
   type FleetPairRedeemRequest,
   type FleetPairRedeemResponse,
 } from "@omp-ui/core/fleet-peers";
+import { computeSpkiFingerprint } from "./tls";
 
 /** What the transport needs from MainBackend — nothing about sessions, Electron, or the registry. */
 export interface RemoteHost {
@@ -96,6 +98,10 @@ export interface RemoteServerOptions {
    * Absent means `/fleet/pair/redeem` is not mounted and peer tokens are not accepted.
    */
   fleetPeers?: FleetPeerAuth | null;
+  /** When present, serves HTTPS/WSS with this PEM cert & key instead of plain HTTP. */
+  tls?: { cert: string; key: string } | null;
+  /** Host instance identifier; only its 8-char prefix is exposed via `/healthz?discover=1`. */
+  instanceId?: string;
 }
 
 /** What the route learns about one webhook id; null for an unknown id. */
@@ -156,6 +162,8 @@ export interface RemoteServerHandle {
   readonly webBundleMissing: boolean;
   /** The bound port — meaningful when `port: 0` asked the OS to pick one. */
   readonly port: number;
+  /** SPKI SHA-256 fingerprint (`sha256:...`) when TLS is enabled, else null. */
+  readonly tlsFingerprint: string | null;
   close(): Promise<void>;
   /** Immediately closes every WS authenticated by `peerId` with REMOTE_CLOSE_REVOKED (4001). */
   disconnectPeer(peerId: string): void;
@@ -226,13 +234,11 @@ function cookieToken(header: string | undefined): string | null {
 type TokenSource = "header" | "query" | "cookie" | null;
 
 /** One shared Set-Cookie builder so the TLS-earned `Secure` attribute exists exactly once
- *  (security review, finding 1, incremental): this listener is plain HTTP, so TLS is visible
- *  only as `X-Forwarded-Proto: https` from a reverse proxy — the one deployment shape where
- *  this server ever sees TLS. A spoofed header on plain HTTP just adds an attribute the
- *  browser ignores over http, and the credential gate sits ahead of any state change. */
-function cookieAttributes(sessionCred: string, req: IncomingMessage): string {
+ *  (security review, finding 1, incremental): emits `Secure` whenever the listener speaks TLS
+ *  directly or behind a reverse proxy advertising `X-Forwarded-Proto: https`. */
+function cookieAttributes(sessionCred: string, req: IncomingMessage, tlsEnabled: boolean): string {
   const forwardedProto = singleHeader(req, "x-forwarded-proto");
-  const secure = forwardedProto === "https" ? "; Secure" : "";
+  const secure = tlsEnabled || forwardedProto === "https" ? "; Secure" : "";
   return `${REMOTE_COOKIE}=${encodeURIComponent(sessionCred)}; Path=/; HttpOnly; SameSite=Strict${secure}; Max-Age=${COOKIE_MAX_AGE}`;
 }
 
@@ -294,20 +300,21 @@ function manifest(token: string | null): string {
 }
 
 /** Bare (token-free) URLs, LAN first, loopback last. */
-function lanHosts(port: number): string[] {
+function lanHosts(port: number, scheme: "http" | "https"): string[] {
   const out: string[] = [];
   for (const addrs of Object.values(networkInterfaces())) {
     for (const a of addrs ?? []) {
       if (a.family !== "IPv4" || a.internal) continue;
-      out.push(`http://${a.address}:${port}/`);
+      out.push(`${scheme}://${a.address}:${port}/`);
     }
   }
-  out.push(`http://127.0.0.1:${port}/`);
+  out.push(`${scheme}://127.0.0.1:${port}/`);
   return out;
 }
 
-function withToken(urls: string[], token: string): string[] {
-  return urls.map((u) => `${u}?${REMOTE_TOKEN_PARAM}=${encodeURIComponent(token)}`);
+function withToken(urls: string[], token: string, tlsFingerprint: string | null): string[] {
+  const fpSuffix = tlsFingerprint === null ? "" : `&fp=${encodeURIComponent(tlsFingerprint)}`;
+  return urls.map((u) => `${u}?${REMOTE_TOKEN_PARAM}=${encodeURIComponent(token)}${fpSuffix}`);
 }
 
 /** null rather than a throw: a missing path is a routing decision here, not an error. */
@@ -321,6 +328,10 @@ async function statOrNull(file: string): Promise<fs.Stats | null> {
 
 export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServerHandle> {
   const { host, token, bind, port, webRoot } = opts;
+  const tlsOpts = opts.tls ?? null;
+  const tlsEnabled = tlsOpts !== null;
+  const tlsFingerprint = tlsOpts !== null ? computeSpkiFingerprint(tlsOpts.cert) : null;
+  const scheme: "http" | "https" = tlsEnabled ? "https" : "http";
   const password = opts.password ?? null;
   // The session credential is derived from the stored hash, never from the password: a logged-in
   // browser can present it indefinitely, and it rotates the moment the hash changes.
@@ -328,7 +339,6 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
   const root = path.resolve(webRoot);
   const indexFile = path.join(root, "index.html");
   const webBundleMissing = !fs.existsSync(indexFile);
-
   const send = (res: ServerResponse, code: number, body: string, type = "text/plain; charset=utf-8"): void => {
     res.writeHead(code, { "Content-Type": type, "Content-Length": Buffer.byteLength(body) });
     res.end(body);
@@ -488,7 +498,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       }
       loginThrottle.clear(ip);
       res.writeHead(302, {
-        "Set-Cookie": cookieAttributes(sessionCred!, req),
+        "Set-Cookie": cookieAttributes(sessionCred!, req, tlsEnabled),
         Location: "/",
       });
       res.end();
@@ -659,12 +669,27 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     });
   };
 
-  const server: Server = createServer((req, res) => {
+  const requestHandler = (req: IncomingMessage, res: ServerResponse): void => {
     let url: URL;
     try {
       url = requestUrl(req);
     } catch {
       send(res, 400, "bad request");
+      return;
+    }
+    if (
+      url.pathname === "/healthz" &&
+      req.method === "GET" &&
+      (url.searchParams.get("discover") === "1" || singleHeader(req, "x-omp-discover") === "1")
+    ) {
+      const payload = JSON.stringify({
+        app: "omp-ui",
+        version: opts.version ?? "0.0.0",
+        tls: tlsEnabled,
+        instanceIdPrefix: (opts.instanceId ?? "").slice(0, 8),
+        tlsFingerprint,
+      });
+      send(res, 200, payload, "application/json; charset=utf-8");
       return;
     }
     if (webhooks !== null && webhooks.enabled() && url.pathname.startsWith(WEBHOOK_PATH_PREFIX)) {
@@ -692,7 +717,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       if (from === "query" && value !== null) {
         // A query hit re-sets the cookie to the exact credential presented, so a pairing link
         // (token) and the login page (session credential) both work for the WS upgrade.
-        res.setHeader("Set-Cookie", cookieAttributes(value, req));
+        res.setHeader("Set-Cookie", cookieAttributes(value, req, tlsEnabled));
       }
       if (url.pathname === "/healthz") {
         send(res, 200, "ok");
@@ -740,7 +765,11 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     }
 
     send(res, 401, "unauthorized");
-  });
+  };
+
+  const server: HttpServer | HttpsServer = tlsOpts !== null
+    ? createHttpsServer({ cert: tlsOpts.cert, key: tlsOpts.key }, requestHandler)
+    : createServer(requestHandler);
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD });
   const frameWss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
@@ -1049,12 +1078,13 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       server.removeListener("error", onEarlyError);
       const address = server.address();
       const bound = typeof address === "object" && address !== null ? address.port : port;
-      const bare = bind === "lan" ? lanHosts(bound) : [`http://127.0.0.1:${bound}/`];
+      const bare = bind === "lan" ? lanHosts(bound, scheme) : [`${scheme}://127.0.0.1:${bound}/`];
       resolve({
         urls: bare,
-        tokenUrls: withToken(bare, token),
+        tokenUrls: withToken(bare, token, tlsFingerprint),
         webBundleMissing,
         port: bound,
+        tlsFingerprint,
         disconnectPeer: (peerId: string) => {
           const set = peerSockets.get(peerId);
           if (set === undefined) return;
@@ -1151,6 +1181,20 @@ export {
 } from "./client";
 export { mintWebhookId, mintWebhookSecret, verifyWebhookRequest, webhookSignature } from "./webhook-auth";
 export { mintMcpClientId, mintMcpToken, type McpCaller, type McpIntake, type McpRequestMeta, type McpToolResult } from "./mcp";
+export {
+  computeSpkiFingerprint,
+  createPinnedHttpsAgent,
+  createPinnedTlsSocket,
+  ensureSelfSignedTlsCert,
+  generateSelfSignedCert,
+  isValidTlsFingerprint,
+  pinnedHttpsRequest,
+  TlsFingerprintMismatchError,
+  verifySpkiFingerprint,
+  type GeneratedTlsCert,
+  type PinnedHttpResponse,
+  type SelfSignedCertOptions,
+} from "./tls";
 
 /**
  * Resolves once every client socket has left OPEN/CLOSING, or after `ms` — whichever first. A

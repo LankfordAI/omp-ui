@@ -80,9 +80,11 @@ try {
   // (that is what RemoteInstanceManager does to a joined member).
   const ids = [];
   for (const host of [a, b]) {
+    const scheme = host.remote.state.tlsFingerprint ? "https" : "http";
     const client = await connectInstanceClient(
-      `http://127.0.0.1:${host.remote.state.port}`,
+      `${scheme}://127.0.0.1:${host.remote.state.port}`,
       host.registry.getSetting("remoteToken"),
+      { tlsFingerprint: host.remote.state.tlsFingerprint },
     );
     try {
       const identity = await client.request("instance:identity", []);
@@ -101,8 +103,11 @@ try {
   // owner would classify its own member as `self` and refuse the join.
   assert.notEqual(ids[0], ids[1]);
   // Wrong credential refused: member auth is real transport auth, not ceremony.
+  const aScheme = a.remote.state.tlsFingerprint ? "https" : "http";
   await assert.rejects(
-    connectInstanceClient(`http://127.0.0.1:${a.remote.state.port}`, "wrong-token"),
+    connectInstanceClient(`${aScheme}://127.0.0.1:${a.remote.state.port}`, "wrong-token", {
+      tlsFingerprint: a.remote.state.tlsFingerprint,
+    }),
   );
   console.log("join proof OK: mutual handshake, state shape, distinct ids, token rejection");
 } catch (err) {

@@ -181,34 +181,64 @@ describe("fleet channels (issue #899)", () => {
       expect(REMOTE_PROXY_CHANNELS.has(channel), channel).toBe(false);
     }
   });
+  it("never proxies TLS, LAN advertise, discovery, or Tailscale info channels", () => {
+    for (const channel of [
+      "remote:setTlsMode",
+      "remote:setAdvertiseLan",
+      "fleet:discoverPeers",
+      "remote:tailscaleInfo",
+    ]) {
+      expect(REMOTE_PROXY_CHANNELS.has(channel), channel).toBe(false);
+    }
+  });
 });
 
 describe("normalizeInstanceUrl", () => {
-  it("extracts ?t= tokens and ?pair= pairing codes independently and together", () => {
+  it("extracts ?t= tokens, ?pair= pairing codes, and ?fp= TLS fingerprints independently and together", () => {
     expect(normalizeInstanceUrl("http://192.168.1.10:4242")).toEqual({
       origin: "http://192.168.1.10:4242",
       token: null,
       pairingCode: null,
+      tlsFingerprint: null,
     });
     expect(normalizeInstanceUrl("https://host.local:4242/?t=tok123")).toEqual({
       origin: "https://host.local:4242",
       token: "tok123",
       pairingCode: null,
+      tlsFingerprint: null,
     });
     expect(normalizeInstanceUrl("https://host.local:4242/?pair=code_abc")).toEqual({
       origin: "https://host.local:4242",
       token: null,
       pairingCode: "code_abc",
+      tlsFingerprint: null,
     });
     expect(normalizeInstanceUrl("http://host.local:4242/?t=tok123&pair=code_abc")).toEqual({
       origin: "http://host.local:4242",
       token: "tok123",
       pairingCode: "code_abc",
+      tlsFingerprint: null,
     });
-    expect(normalizeInstanceUrl("http://host.local:4242/?t=&pair=")).toEqual({
+    const fp = "sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    expect(normalizeInstanceUrl(`https://host.local:4242/?fp=${encodeURIComponent(fp)}`)).toEqual({
+      origin: "https://host.local:4242",
+      token: null,
+      pairingCode: null,
+      tlsFingerprint: fp,
+    });
+    expect(
+      normalizeInstanceUrl(`https://host.local:4242/?t=tok123&pair=code_abc&fp=${encodeURIComponent(fp)}`),
+    ).toEqual({
+      origin: "https://host.local:4242",
+      token: "tok123",
+      pairingCode: "code_abc",
+      tlsFingerprint: fp,
+    });
+    expect(normalizeInstanceUrl("http://host.local:4242/?t=&pair=&fp=")).toEqual({
       origin: "http://host.local:4242",
       token: null,
       pairingCode: null,
+      tlsFingerprint: null,
     });
   });
 });

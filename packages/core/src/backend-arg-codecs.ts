@@ -111,6 +111,7 @@ import type {
   ProjectOpenTarget,
   ProjectWorktreeSetup,
   RemoteBind,
+  RemoteTlsMode,
   RemoteInstanceInput,
   RemoteInstancePatch,
   SessionCapabilityOverrides,
@@ -485,6 +486,7 @@ export const consoleProgramCodec: ArgCodec<ConsoleProgram> = {
   },
 };
 export const remoteBindCodec: ArgCodec<RemoteBind> = oneOf("localhost", "lan");
+export const remoteTlsModeCodec: ArgCodec<RemoteTlsMode> = oneOf("off", "self-signed", "custom");
 /** The omp collab access levels (issue #686). */
 export const collabAccessCodec: ArgCodec<"full" | "view"> = oneOf("full", "view");
 export const updateTrainCodec: ArgCodec<UpdateTrain> = oneOf("stable", "nightly");
@@ -516,11 +518,13 @@ export const remoteInstanceInputCodec: ArgCodec<RemoteInstanceInput> = objectOf<
   nickname: str(),
   secret: remoteInstanceSecretCodec,
   mutualJoin: optional(bool()),
+  tlsFingerprint: optional(nullable(str())),
 });
 export const remoteInstancePatchCodec: ArgCodec<RemoteInstancePatch> = objectOf<RemoteInstancePatch>({
   nickname: optional(str()),
   url: optional(str()),
   secret: optional(remoteInstanceSecretCodec),
+  tlsFingerprint: optional(nullable(str())),
 });
 
 export const imageAttachmentCodec: ArgCodec<ImageAttachment> = objectOf<ImageAttachment>({

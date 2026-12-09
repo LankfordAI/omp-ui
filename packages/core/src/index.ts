@@ -127,6 +127,7 @@ export * from "./session-dispatch";
 export * from "./fleet-host";
 export * from "./remote-vscode";
 export * from "./fleet-wake";
+export * from "./fleet-discovery";
 export * from "./swarm";
 export { SwarmStore, swarmsRootDir, type SwarmPostsQuery } from "./swarm-store";
 export * from "./run-end";

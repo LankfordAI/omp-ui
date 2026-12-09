@@ -69,6 +69,7 @@ import type {
   ProviderOAuthStatus,
   ProviderSignOutResult,
   RemoteBind,
+  RemoteTlsMode,
   RemoteInstanceInput,
   RemoteInstancePatch,
   RemoteState,
@@ -185,6 +186,7 @@ import type {
   ProjectCopyResult,
 } from "./fleet";
 import type { FleetPairingInviteView } from "./fleet-peers";
+import type { DiscoveredPeer, TailscaleServeInfo } from "./fleet-discovery";
 import type {
   ArtifactAcceptRevisionRequest, ArtifactApplyCaptureRequest, ArtifactDeleteRequest,
   ArtifactDescribeRequest, ArtifactDescription, ArtifactKeepRequest, ArtifactLibraryChanged,
@@ -235,6 +237,7 @@ import {
   projectOpenTargetCodec,
   projectIconRequestCodec,
   remoteBindCodec,
+  remoteTlsModeCodec,
   remoteInstanceInputCodec,
   remoteInstancePatchCodec,
   rpcFrameCodec,
@@ -1894,6 +1897,8 @@ export const BACKEND_CHANNELS = {
     channel: "fleet:dismissReturnInvite",
     ...request<[inviteId: string], void>([str()]),
   },
+  /** Discover LAN (mDNS) and overlay (Tailscale/NetBird) omp-ui peers. Local only. */
+  fleetDiscoverPeers: { channel: "fleet:discoverPeers", ...request<[], DiscoveredPeer[]>([]) },
   /** This machine's fleet audit ring, newest last. Local only. */
   fleetAudit: { channel: "fleet:audit", ...request<[], FleetAuditEntry[]>([]) },
   /**
@@ -2657,6 +2662,21 @@ export const BACKEND_CHANNELS = {
   setRemoteBind: { channel: "remote:setBind", ...request<[bind: RemoteBind], void>([remoteBindCodec]) },
   /** Rejects when the port is not a whole number in 1024–65535. */
   setRemotePort: { channel: "remote:setPort", ...request<[port: number], void>([num()]) },
+  /** Switches the embedded remote-access server's TLS mode (off | self-signed | custom). Local only. */
+  setRemoteTlsMode: {
+    channel: "remote:setTlsMode",
+    ...request<[mode: RemoteTlsMode], void>([remoteTlsModeCodec]),
+  },
+  /** Toggles mDNS LAN advertisement for the embedded remote-access server. Local only. */
+  setRemoteAdvertiseLan: {
+    channel: "remote:setAdvertiseLan",
+    ...request<[on: boolean], void>([bool()]),
+  },
+  /** Returns Tailscale Serve hint (DNS name + copyable serve command), or null if unavailable. Local only. */
+  remoteTailscaleInfo: {
+    channel: "remote:tailscaleInfo",
+    ...request<[], TailscaleServeInfo | null>([]),
+  },
   /** Mints a fresh token and restarts the server, dropping every connected client. */
   regenerateRemoteToken: { channel: "remote:regenerateToken", ...request<[], void>([]) },
   /**

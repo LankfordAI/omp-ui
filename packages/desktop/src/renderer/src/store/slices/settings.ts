@@ -858,6 +858,22 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
       }
     },
 
+    async setRemoteTlsMode(mode) {
+      try {
+        await backend.setRemoteTlsMode(mode);
+      } catch (err) {
+        reportRemoteError(err);
+      }
+    },
+
+    async setRemoteAdvertiseLan(on) {
+      try {
+        await backend.setRemoteAdvertiseLan(on);
+      } catch (err) {
+        reportRemoteError(err);
+      }
+    },
+
     async regenerateRemoteToken() {
       try {
         await backend.regenerateRemoteToken();

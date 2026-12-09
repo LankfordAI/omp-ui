@@ -1017,6 +1017,8 @@ type BackendBroadcastSettings = Omit<
   | "remoteEnabled"
   | "remoteBind"
   | "remotePort"
+  | "remoteTlsMode"
+  | "remoteAdvertiseLan"
   | "remoteToken"
   | "remotePasswordHash"
   | "remotePasswordSalt"
@@ -1723,6 +1725,9 @@ export interface VaultDetection {
 /** Which interface the embedded remote server binds to. */
 export type RemoteBind = "localhost" | "lan";
 
+/** TLS listener mode for the embedded remote-access server. */
+export type RemoteTlsMode = "off" | "self-signed" | "custom";
+
 
 export type RemoteStatus = "stopped" | "starting" | "listening" | "error";
 
@@ -1736,6 +1741,12 @@ export interface RemoteState {
   enabled: boolean;
   bind: RemoteBind;
   port: number;
+  /** TLS mode for the remote-access listener. Optional for older servers. */
+  tlsMode?: RemoteTlsMode;
+  /** SPKI SHA-256 fingerprint (`sha256:<base64url>`) when listening over TLS; null otherwise. */
+  tlsFingerprint?: string | null;
+  /** Whether mDNS LAN advertisement is enabled when bound to LAN. */
+  advertiseLan?: boolean;
   /** The bearer token in the clear — fallback credential; settings page reveals, copies, QRs it. */
   token: string;
   /** True once the user has set a sign-in password; primary pairing URLs then omit the token. */
@@ -1771,6 +1782,8 @@ export interface RemoteInstanceSummary {
   /** Normalized origin, e.g. `http://box-a.tailnet:4677`. */
   url: string;
   status: RemoteInstanceStatus;
+  /** Pinned TLS SPKI fingerprint (`sha256:<base64url>`) for TOFU verification, if any. */
+  tlsFingerprint?: string | null;
   /** Last connection or handshake failure; null while healthy. */
   error: string | null;
   /** The remote's omp-ui version from `instance:identity`; null until joined. */
@@ -1821,12 +1834,15 @@ export interface RemoteInstanceInput {
     | { kind: "pair"; value: string };
   /** When pairing via one-time code, optionally offer a return pairing invite for mutual join. */
   mutualJoin?: boolean;
+  /** Optional TOFU TLS SPKI fingerprint (`sha256:<base64url>`) for self-signed HTTPS hosts. */
+  tlsFingerprint?: string | null;
 }
 
 export interface RemoteInstancePatch {
   nickname?: string;
   url?: string;
   secret?: RemoteInstanceInput["secret"];
+  tlsFingerprint?: string | null;
 }
 
 /**
