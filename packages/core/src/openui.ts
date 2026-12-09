@@ -11,7 +11,11 @@ import {
   type ValidationError,
 } from "@openuidev/lang-core";
 import openUiSpecRaw from "./openui-spec.generated.json";
-import { OPENUI_SPEC_URI } from "./openui-contract";
+import {
+  OPENUI_SPEC_URI,
+  openUiSpecSectionUri,
+  type OpenUiSpecSection,
+} from "./openui-contract";
 
 export * from "./openui-contract";
 
@@ -19,6 +23,8 @@ interface OpenUiGeneratedSpec {
   root: string;
   schema: LibraryJSONSchema;
   prompt: string;
+  sections: Record<OpenUiSpecSection, string>;
+  componentSections: Record<string, OpenUiSpecSection>;
 }
 
 const openUiSpec = openUiSpecRaw as unknown as OpenUiGeneratedSpec;
@@ -46,9 +52,19 @@ function defaultParser(): Parser {
   return cachedParser;
 }
 
-/** Returns the generated hardened OpenUI Lang 1.0 component spec & prompt guide. */
+/** Returns the core OpenUI Lang 1.0 component spec & on-demand section index. */
 export function openUiSpecDocument(): string {
   return openUiSpec.prompt;
+}
+
+/** Returns an on-demand OpenUI spec section document (cards, forms, functions, artifacts, examples). */
+export function openUiSpecSectionDocument(section: OpenUiSpecSection): string {
+  return openUiSpec.sections[section];
+}
+
+/** Returns the on-demand section owning a component, or `null` when it belongs to the core spec. */
+export function openUiComponentSection(component: string): OpenUiSpecSection | null {
+  return openUiSpec.componentSections[component] ?? null;
 }
 
 function toOpenUiError(error: ValidationError): OpenUIError {
@@ -70,7 +86,38 @@ function formatOpenUiError(error: OpenUIError): string {
 }
 
 const MAX_FORMATTED_ERRORS = 10;
-const SPEC_GUIDANCE = `Read ${OPENUI_SPEC_URI} for exact component signatures and positional argument order.`;
+const CORE_SPEC_GUIDANCE = `Read ${OPENUI_SPEC_URI} for exact component signatures and positional argument order.`;
+
+function specUriForError(error: OpenUIError): string | null {
+  if (error.code === "unknown-function") {
+    return openUiSpecSectionUri("functions");
+  }
+  if (error.component) {
+    const section = openUiSpec.componentSections[error.component];
+    if (section !== undefined) {
+      return openUiSpecSectionUri(section);
+    }
+  }
+  return null;
+}
+
+function specGuidanceForErrors(errors: readonly OpenUIError[]): string {
+  const sectionUris = new Set<string>();
+  let needsCore = false;
+  for (const error of errors) {
+    const sectionUri = specUriForError(error);
+    if (sectionUri !== null) {
+      sectionUris.add(sectionUri);
+    } else {
+      needsCore = true;
+    }
+  }
+  if (sectionUris.size === 0) {
+    return CORE_SPEC_GUIDANCE;
+  }
+  const uris = needsCore ? [...sectionUris, OPENUI_SPEC_URI] : [...sectionUris];
+  return `Read ${uris.join(" and ")} for exact signatures and positional argument order.`;
+}
 
 /** Validates an OpenUI Lang 1.0 program using an explicit parser instance. */
 export function validateOpenUiProgramWithParser(
@@ -91,7 +138,7 @@ export function validateOpenUiProgramWithParser(
     return {
       ok: false,
       errors: [synthetic],
-      reason: `Invalid OpenUI Lang program: ${formatOpenUiError(synthetic)}. ${SPEC_GUIDANCE}`,
+      reason: `Invalid OpenUI Lang program: ${formatOpenUiError(synthetic)}. ${CORE_SPEC_GUIDANCE}`,
     };
   }
 
@@ -106,12 +153,13 @@ export function validateOpenUiProgramWithParser(
       });
 
   if (disallowedQueries.length > 0 || parsed.mutationStatements.length > 0) {
+    const artifactsSpecUri = openUiSpecSectionUri("artifacts");
     const reason =
       allowedQueries === null
-        ? "Query() and Mutation() live tool calls are not supported in omp-ui_render_ui; inline your data directly in OpenUI Lang statements, or supply managed artifact.datasets and query them via Query(\"<datasetId>\", {}, default)."
+        ? `Query() and Mutation() live tool calls are not supported in omp-ui_render_ui; inline your data directly in OpenUI Lang statements, or supply managed artifact.datasets and query them via Query("<datasetId>", {}, default). Read ${artifactsSpecUri} for managed OpenUI artifact dataset syntax.`
         : parsed.mutationStatements.length > 0
           ? "Mutation() live tool calls are not supported in omp-ui_render_ui; use local $state variables for interactive state."
-          : `Query() may only reference declared artifact.datasets (${[...allowedQueries].join(", ") || "none"}); unknown dataset tool(s): ${disallowedQueries.map((q) => queryToolName(q) ?? "<dynamic>").join(", ")}.`;
+          : `Query() may only reference declared artifact.datasets (${[...allowedQueries].join(", ") || "none"}); unknown dataset tool(s): ${disallowedQueries.map((q) => queryToolName(q) ?? "<dynamic>").join(", ")}. Read ${artifactsSpecUri} for managed OpenUI artifact dataset syntax.`;
     const errors: OpenUIError[] = [
       ...disallowedQueries.map((q) => ({
         source: "query" as const,
@@ -153,7 +201,7 @@ export function validateOpenUiProgramWithParser(
       fatalErrors.length > MAX_FORMATTED_ERRORS
         ? ` (+${fatalErrors.length - MAX_FORMATTED_ERRORS} more)`
         : "";
-    const reason = `Invalid OpenUI Lang program: ${lines.join("; ")}${extra}. ${SPEC_GUIDANCE}`;
+    const reason = `Invalid OpenUI Lang program: ${lines.join("; ")}${extra}. ${specGuidanceForErrors(fatalErrors)}`;
     return { ok: false, errors: fatalErrors, reason };
   }
 

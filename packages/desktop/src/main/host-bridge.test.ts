@@ -286,6 +286,70 @@ describe("HostBridge render_ui and omp-ui://openui/spec (issue #1584)", () => {
     });
   });
 
+  it("serves all 5 omp-ui://openui/spec/<section> URIs (including query strings), rejects writes and invalid slugs", async () => {
+    const f = fixture();
+    const cases = [
+      { id: "s-cards", url: "omp-ui://openui/spec/cards?v=1", expected: "SnippetCardBlock" },
+      { id: "s-forms", url: "omp-ui://openui/spec/forms", expected: "FormControl" },
+      { id: "s-functions", url: "omp-ui://openui/spec/functions", expected: "@Count" },
+      { id: "s-artifacts", url: "omp-ui://openui/spec/artifacts", expected: "Managed OpenUI Artifacts" },
+      { id: "s-examples", url: "omp-ui://openui/spec/examples", expected: "Example 1 —" },
+    ];
+    for (const c of cases) {
+      f.bridge.route("t1", uriRequestFrame(c.id, c.url, "read"), f.send);
+    }
+    f.bridge.route("t1", uriRequestFrame("s-write", "omp-ui://openui/spec/cards", "write"), f.send);
+    f.bridge.route("t1", uriRequestFrame("s-empty", "omp-ui://openui/spec/", "read"), f.send);
+    f.bridge.route("t1", uriRequestFrame("s-unknown", "omp-ui://openui/spec/unknown", "read"), f.send);
+    f.bridge.route("t1", uriRequestFrame("s-nested", "omp-ui://openui/spec/cards/extra", "read"), f.send);
+    await settled();
+
+    for (let i = 0; i < cases.length; i += 1) {
+      const c = cases[i]!;
+      expect(f.sent[i]).toMatchObject({
+        type: "host_uri_result",
+        id: c.id,
+        contentType: "text/markdown",
+      });
+      expect(f.sent[i]).not.toHaveProperty("isError");
+      expect(String((f.sent[i] as Record<string, unknown>).content)).toContain(c.expected);
+    }
+    expect(f.sent[5]).toMatchObject({
+      id: "s-write",
+      isError: true,
+      error: "the omp-ui:// scheme is read-only",
+    });
+    expect(f.sent[6]).toMatchObject({
+      id: "s-empty",
+      isError: true,
+      error: 'unknown openui/spec section ""; available: cards, forms, functions, artifacts, examples',
+    });
+    expect(f.sent[7]).toMatchObject({
+      id: "s-unknown",
+      isError: true,
+      error: 'unknown openui/spec section "unknown"; available: cards, forms, functions, artifacts, examples',
+    });
+    expect(f.sent[8]).toMatchObject({
+      id: "s-nested",
+      isError: true,
+      error: 'unknown openui/spec section "cards/extra"; available: cards, forms, functions, artifacts, examples',
+    });
+  });
+
+  it("points invalid Form program errors to omp-ui://openui/spec/forms", async () => {
+    const f = fixture();
+    f.bridge.route("t1", assistantToolFrame("tc-u1", "omp-ui_render_ui"), f.send);
+    f.bridge.route(
+      "t1",
+      toolCallFrame("u1", "omp-ui_render_ui", { ui: 'root = Card([f])\nf = Form("x")' }),
+      f.send,
+    );
+    await settled();
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0]).toMatchObject({ type: "host_tool_result", id: "u1", isError: true });
+    expect(resultText(f.sent[0])).toContain("omp-ui://openui/spec/forms");
+  });
+
   it("serves omp-ui://artifacts/spec as read-only text/markdown even without artifacts dep, and keeps reference URIs routed to artifacts", async () => {
     const f = fixture();
     f.bridge.route("t1", uriRequestFrame("aspec-r", "omp-ui://artifacts/spec", "read"), f.send);
@@ -975,7 +1039,7 @@ describe("HostBridge omp-ui://plan", () => {
     f.bridge.route("t1", uriRequestFrame("u3", "omp-ui://plan", "write"), f.send);
     await settled();
     expect(f.sent[0]).toMatchObject({ isError: true, error: 'omp-ui registers no scheme "local://"' });
-    expect(f.sent[1]).toMatchObject({ isError: true, error: 'unknown omp-ui resource "settings"; available: plan, sessions, guide/dispatch, guide/vault, guide/browser-pane, openui/spec, artifacts/spec' });
+    expect(f.sent[1]).toMatchObject({ isError: true, error: 'unknown omp-ui resource "settings"; available: plan, sessions, guide/dispatch, guide/vault, guide/browser-pane, openui/spec, openui/spec/cards, openui/spec/forms, openui/spec/functions, openui/spec/artifacts, openui/spec/examples, artifacts/spec' });
     expect(f.sent[2]).toMatchObject({ isError: true, error: "the omp-ui:// scheme is read-only" });
   });
 

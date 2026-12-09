@@ -43,9 +43,11 @@ import {
   HTML_ARTIFACT_TOOL_NAME,
 } from "./html-artifact";
 import {
+  OPENUI_SPEC_SECTIONS,
   OPENUI_SPEC_URI,
   OPENUI_TITLE_MAX,
   OPENUI_TOOL_NAME,
+  openUiSpecSectionUri,
 } from "./openui-contract";
 import {
   SWARM_COORDINATOR_TOOL_NAME,
@@ -113,7 +115,7 @@ export interface RpcHostToolDefinition {
 export function hostUriSchemeDefinition(): RpcHostUriSchemeDefinition {
   return {
     scheme: HOST_URI_SCHEME,
-    description: `omp-ui app-owned virtual files: the session's current plan (omp-ui://plan), the day's session index (omp-ui://sessions), on-demand session guides (${DISPATCH_GUIDE_URI}, ${VAULT_GUIDE_URI}, ${BROWSER_PANE_GUIDE_URI}), the OpenUI component spec (${OPENUI_SPEC_URI}), and the Artifacts authoring spec (${ARTIFACTS_SPEC_URI})`,
+    description: `omp-ui app-owned virtual files: the session's current plan (omp-ui://plan), the day's session index (omp-ui://sessions), on-demand session guides (${DISPATCH_GUIDE_URI}, ${VAULT_GUIDE_URI}, ${BROWSER_PANE_GUIDE_URI}), the OpenUI component spec (${OPENUI_SPEC_URI} and sections ${OPENUI_SPEC_SECTIONS.map(openUiSpecSectionUri).join(", ")}), and the Artifacts authoring spec (${ARTIFACTS_SPEC_URI})`,
     writable: false,
     immutable: true,
   };

@@ -29,11 +29,14 @@ import {
   HTML_ARTIFACT_TOOL_NAME,
   htmlArtifactResultText,
   parseHtmlArtifactArgs,
-  OPENUI_SPEC_RESOURCE_PATH,
+  OPENUI_SPEC_SECTIONS,
   OPENUI_TOOL_NAME,
   openUiResultText,
   openUiSpecDocument,
+  openUiSpecSectionDocument,
+  openUiSpecSectionResourcePath,
   parseOpenUiArgs,
+  parseOpenUiSpecResourcePath,
   validateOpenUiProgram,
   GUIDE_SLUGS,
   parseGuideResourcePath,
@@ -1705,8 +1708,28 @@ export class HostBridge {
       await this.answerSessions(request.id, resourcePath, query, send);
       return;
     }
-    if (resourcePath === OPENUI_SPEC_RESOURCE_PATH) {
-      this.answer(request.id, hostUriReadResult(request.id, openUiSpecDocument(), "text/markdown"), send);
+    const openUiSpecMatch = parseOpenUiSpecResourcePath(resourcePath);
+    if (openUiSpecMatch !== null) {
+      if (openUiSpecMatch.kind === "core") {
+        this.answer(request.id, hostUriReadResult(request.id, openUiSpecDocument(), "text/markdown"), send);
+        return;
+      }
+      if (openUiSpecMatch.known === null) {
+        this.answer(
+          request.id,
+          hostUriErrorResult(
+            request.id,
+            `unknown openui/spec section "${openUiSpecMatch.slug}"; available: ${OPENUI_SPEC_SECTIONS.join(", ")}`,
+          ),
+          send,
+        );
+        return;
+      }
+      this.answer(
+        request.id,
+        hostUriReadResult(request.id, openUiSpecSectionDocument(openUiSpecMatch.known), "text/markdown"),
+        send,
+      );
       return;
     }
     if (resourcePath === ARTIFACTS_SPEC_RESOURCE_PATH) {
@@ -1773,7 +1796,7 @@ export class HostBridge {
         request.id,
         hostUriErrorResult(
           request.id,
-          `unknown ${HOST_URI_SCHEME} resource "${parsed.resource}"; available: plan, sessions, guide/dispatch, guide/vault, guide/browser-pane, openui/spec, artifacts/spec`,
+          `unknown ${HOST_URI_SCHEME} resource "${parsed.resource}"; available: plan, sessions, guide/dispatch, guide/vault, guide/browser-pane, openui/spec, ${OPENUI_SPEC_SECTIONS.map(openUiSpecSectionResourcePath).join(", ")}, artifacts/spec`,
         ),
         send,
       );

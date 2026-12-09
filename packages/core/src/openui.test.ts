@@ -3,22 +3,66 @@ import {
   extractStreamingOpenUi,
   OPENUI_MAX_BYTES,
   OPENUI_SPEC_RESOURCE_PATH,
+  OPENUI_SPEC_SECTION_PREFIX,
+  OPENUI_SPEC_SECTIONS,
   OPENUI_SPEC_URI,
   OPENUI_TITLE_MAX,
   OPENUI_TOOL_NAME,
+  openUiComponentSection,
   openUiResultText,
   openUiSpecDocument,
+  openUiSpecSectionDocument,
+  openUiSpecSectionResourcePath,
+  openUiSpecSectionUri,
   parseOpenUiArgs,
+  parseOpenUiSpecResourcePath,
   validateOpenUiProgram,
 } from "./openui";
 
 describe("openui-contract constants & parseOpenUiArgs", () => {
-  it("exposes stable contract constants", () => {
+  it("exposes stable contract constants and section path helpers", () => {
     expect(OPENUI_TOOL_NAME).toBe("omp-ui_render_ui");
     expect(OPENUI_SPEC_URI).toBe("omp-ui://openui/spec");
     expect(OPENUI_SPEC_RESOURCE_PATH).toBe("openui/spec");
+    expect(OPENUI_SPEC_SECTION_PREFIX).toBe("openui/spec/");
+    expect(OPENUI_SPEC_SECTIONS).toEqual(["cards", "forms", "functions", "artifacts", "examples"]);
     expect(OPENUI_MAX_BYTES).toBe(128 * 1024);
     expect(OPENUI_TITLE_MAX).toBe(200);
+
+    for (const slug of OPENUI_SPEC_SECTIONS) {
+      expect(openUiSpecSectionUri(slug)).toBe(`omp-ui://openui/spec/${slug}`);
+      expect(openUiSpecSectionResourcePath(slug)).toBe(`openui/spec/${slug}`);
+      expect(parseOpenUiSpecResourcePath(`openui/spec/${slug}`)).toEqual({
+        kind: "section",
+        slug,
+        known: slug,
+      });
+    }
+
+    expect(parseOpenUiSpecResourcePath("openui/spec")).toEqual({ kind: "core" });
+    expect(parseOpenUiSpecResourcePath("openui/spec/")).toEqual({
+      kind: "section",
+      slug: "",
+      known: null,
+    });
+    expect(parseOpenUiSpecResourcePath("openui/spec/unknown")).toEqual({
+      kind: "section",
+      slug: "unknown",
+      known: null,
+    });
+    expect(parseOpenUiSpecResourcePath("openui/spec/cards/")).toEqual({
+      kind: "section",
+      slug: "cards/",
+      known: null,
+    });
+    expect(parseOpenUiSpecResourcePath("openui/spec/cards/extra")).toEqual({
+      kind: "section",
+      slug: "cards/extra",
+      known: null,
+    });
+    expect(parseOpenUiSpecResourcePath("openui/other")).toBeNull();
+    expect(parseOpenUiSpecResourcePath("openui")).toBeNull();
+    expect(parseOpenUiSpecResourcePath("plan")).toBeNull();
   });
 
   it("accepts valid args with and without title and trims title", () => {
@@ -246,26 +290,102 @@ describe("validateOpenUiProgram", () => {
       expect(result.reason).toContain(OPENUI_SPEC_URI);
     }
   });
+
+  it("points section-owned component and function errors directly to the relevant section URI", () => {
+    const formMissing = validateOpenUiProgram('root = Card([f])\nf = Form("x")');
+    expect(formMissing.ok).toBe(false);
+    if (!formMissing.ok) {
+      expect(formMissing.reason).toContain("omp-ui://openui/spec/forms");
+      expect(formMissing.reason).not.toContain("omp-ui://openui/spec ");
+    }
+
+    const cardMissing = validateOpenUiProgram(
+      'root = Card([b])\nb = SnippetCardBlock([SnippetCardItem("id")])',
+    );
+    expect(cardMissing.ok).toBe(false);
+    if (!cardMissing.ok) {
+      expect(cardMissing.reason).toContain("omp-ui://openui/spec/cards");
+      expect(cardMissing.reason).not.toContain("omp-ui://openui/spec ");
+    }
+
+    const unknownFn = validateOpenUiProgram(
+      'root = Card([h])\nh = CardHeader("Hi", @Bogus([1]))',
+    );
+    expect(unknownFn.ok).toBe(false);
+    if (!unknownFn.ok) {
+      expect(unknownFn.errors.some((e) => e.code === "unknown-function")).toBe(true);
+      expect(unknownFn.reason).toContain("omp-ui://openui/spec/functions");
+      expect(unknownFn.reason).not.toContain("omp-ui://openui/spec ");
+    }
+
+    const mixed = validateOpenUiProgram(
+      'root = Card([f, b])\nf = Form("x")\nb = SnippetCardBlock([SnippetCardItem("id")])',
+    );
+    expect(mixed.ok).toBe(false);
+    if (!mixed.ok) {
+      expect(mixed.reason).toContain("omp-ui://openui/spec/forms");
+      expect(mixed.reason).toContain("omp-ui://openui/spec/cards");
+      expect(mixed.reason).not.toContain("omp-ui://openui/spec ");
+    }
+
+    expect(openUiComponentSection("Form")).toBe("forms");
+    expect(openUiComponentSection("SnippetCardItem")).toBe("cards");
+    expect(openUiComponentSection("BarChart")).toBeNull();
+    expect(openUiComponentSection("NonExistent")).toBeNull();
+  });
 });
 
-describe("openUiSpecDocument", () => {
-  it("returns non-empty markdown mentioning Card, documenting managed Query() while excluding Mutation(), and aligned with image egress policy", () => {
+describe("openUiSpecDocument and sections", () => {
+  const EGRESS_CONTRADICTION_RE =
+    /picsum\.photos|Use real, publicly accessible image URLs|src must be a real image URL|bgImageSrc must be a real URL/i;
+
+  it("serves a slim core spec omitting extracted sections and indexing all 5 section URIs", () => {
     const doc = openUiSpecDocument();
     expect(doc.length).toBeGreaterThan(200);
+    expect(doc.length).toBeLessThan(28_000);
     expect(doc).toContain("Card");
-    expect(doc).toContain("Managed OpenUI Artifacts");
+    expect(doc).not.toContain("### Cards\n");
+    expect(doc).not.toContain("### Forms\n");
+    expect(doc).not.toContain("## Built-in Functions\n");
+    expect(doc).not.toContain("## Managed OpenUI Artifacts");
     expect(doc).not.toContain("Mutation(");
-    expect(doc).not.toMatch(/picsum\.photos|Use real, publicly accessible image URLs|src must be a real image URL|bgImageSrc must be a real URL/i);
+    expect(doc).not.toMatch(EGRESS_CONTRADICTION_RE);
+    for (const slug of OPENUI_SPEC_SECTIONS) {
+      expect(doc).toContain(openUiSpecSectionUri(slug));
+    }
   });
 
-  it("ships prompt examples that all validate cleanly against validateOpenUiProgram", () => {
-    const doc = openUiSpecDocument();
-    const blocks = doc.split(/\nExample \d+ —[^\n]*\n\n/).slice(1);
-    expect(blocks.length).toBeGreaterThanOrEqual(5);
-    for (const raw of blocks) {
-      const program = raw.split(/\n\n(?=[A-Z#])/)[0]!.trim();
-      const result = validateOpenUiProgram(program);
-      expect(result.ok, result.ok ? undefined : result.reason).toBe(true);
+  it("serves non-empty, egress-clean markdown for every on-demand section", () => {
+    for (const slug of OPENUI_SPEC_SECTIONS) {
+      const section = openUiSpecSectionDocument(slug);
+      expect(section.length, slug).toBeGreaterThan(200);
+      expect(section, slug).not.toContain("Mutation(");
+      expect(section, slug).not.toMatch(EGRESS_CONTRADICTION_RE);
     }
+    expect(openUiSpecSectionDocument("cards")).toContain("SnippetCardBlock");
+    expect(openUiSpecSectionDocument("cards")).toContain("Example 4 —");
+    expect(openUiSpecSectionDocument("forms")).toContain("FormControl");
+    expect(openUiSpecSectionDocument("forms")).toContain("Example 3 —");
+    expect(openUiSpecSectionDocument("functions")).toContain("@Count");
+    expect(openUiSpecSectionDocument("functions")).toContain("@Each");
+    expect(openUiSpecSectionDocument("artifacts")).toContain("Managed OpenUI Artifacts");
+    expect(openUiSpecSectionDocument("artifacts")).toContain("Query(");
+    expect(openUiSpecSectionDocument("examples")).toContain("Example 1 —");
+    expect(openUiSpecSectionDocument("examples")).toContain("Example 2 —");
+  });
+
+  it("ships 5 prompt examples across core and sections that all validate cleanly against validateOpenUiProgram", () => {
+    const docs = [openUiSpecDocument(), ...OPENUI_SPEC_SECTIONS.map(openUiSpecSectionDocument)];
+    let validated = 0;
+    for (const doc of docs) {
+      const blocks = doc.split(/\nExample \d+ —[^\n]*\n\n/).slice(1);
+      for (const raw of blocks) {
+        const program = raw.split(/\n\n(?=[A-Z#])/)[0]!.trim();
+        const result = validateOpenUiProgram(program);
+        expect(result.ok, result.ok ? undefined : result.reason).toBe(true);
+        validated += 1;
+      }
+    }
+    expect(validated).toBe(5);
   });
 });
