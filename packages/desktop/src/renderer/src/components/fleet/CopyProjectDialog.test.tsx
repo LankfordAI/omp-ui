@@ -69,9 +69,6 @@ function machine(patch: Partial<FleetMachine> & { key: string }): FleetMachine {
     preference: "normal",
     report: report(),
     receivedAt: 0,
-    grantRung: null,
-    grantCeiling: null,
-    memberExecEnabled: null,
     address: null,
     sshReachable: null,
     maintenance: null,
@@ -90,13 +87,6 @@ function render(): void {
   );
 }
 
-function button(text: string): HTMLButtonElement {
-  const found = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-    (candidate) => candidate.textContent === text,
-  );
-  if (found === undefined) throw new Error(`button not found: ${text}`);
-  return found;
-}
 
 afterEach(() => {
   act(() => root?.unmount());
@@ -105,61 +95,34 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("CopyProjectDialog rung refusal affordance (issue #1398)", () => {
-  it("shows Request access… on a member that holds a rung below Manage, and opens the shared ceremony without closing the dialog", async () => {
+describe("CopyProjectDialog member eligibility", () => {
+  it("marks ready members with project roots as eligible without any rung gate", async () => {
     backendMock.fleetMachines.mockResolvedValue([
-      machine({ key: "inst-a", nickname: "box-a", grantRung: "dispatch", grantCeiling: "full", memberExecEnabled: true }),
+      machine({ key: "inst-a", nickname: "box-a", report: report({ projectRoots: ["/srv/repos"] }) }),
     ]);
     useStore.setState({ state: backendState(), copyProjectDialog: { projectCwd: "/work/app", name: "App" } });
     render();
     await act(async () => {});
-    const row = document.body.querySelector('[data-machine="inst-a"]')!.closest("li")!;
-    expect(row.textContent).toContain("Needs the Manage projects rung on that machine");
-
-    await act(async () => button("Request access…").click());
-    expect(useStore.getState().grantCeremony).toEqual({
-      instanceId: "inst-a",
-      machineName: "box-a",
-      neededRung: "manage",
-    });
-    // The picker stays open behind the ceremony.
-    expect(useStore.getState().copyProjectDialog).toEqual({ projectCwd: "/work/app", name: "App" });
-  });
-
-  it("reloads the member list when the ceremony closes after a grant", async () => {
-    backendMock.fleetMachines
-      .mockResolvedValueOnce([
-        machine({ key: "inst-a", nickname: "box-a", grantRung: "dispatch", grantCeiling: "full", memberExecEnabled: true }),
-      ])
-      .mockResolvedValue([
-        machine({ key: "inst-a", nickname: "box-a", grantRung: "manage", grantCeiling: "full", memberExecEnabled: true, report: report({ projectRoots: ["/srv/repos"] }) }),
-      ]);
-    useStore.setState({ state: backendState(), copyProjectDialog: { projectCwd: "/work/app", name: "App" } });
-    render();
-    await act(async () => {
-      useStore.setState({
-        grantCeremony: { instanceId: "inst-a", machineName: "box-a", neededRung: "manage" },
-      });
-    });
-    await act(async () => {
-      useStore.setState({ grantCeremony: null });
-    });
-    // Two loads: the dialog's first read plus the reload after the ceremony closed.
-    expect(backendMock.fleetMachines).toHaveBeenCalledTimes(2);
-    const row = document.body.querySelector('[data-machine="inst-a"]')!.closest("li")!;
+    const radio = document.body.querySelector<HTMLInputElement>('[data-machine="inst-a"]')!;
+    const row = radio.closest("li")!;
+    expect(radio.disabled).toBe(false);
     expect(row.textContent).toContain("Into /srv/repos");
   });
 
-  it("reads a null-rung member as access unknown, not as a rung refusal", async () => {
+  it("blocks members that declare no fleet project roots or are not connected", async () => {
     backendMock.fleetMachines.mockResolvedValue([
-      machine({ key: "inst-a", nickname: "box-a", grantRung: null, grantCeiling: null, memberExecEnabled: null }),
+      machine({ key: "inst-empty", nickname: "empty-box", report: report({ projectRoots: [] }) }),
+      machine({ key: "inst-off", nickname: "off-box", status: "unreachable", report: null }),
     ]);
     useStore.setState({ state: backendState(), copyProjectDialog: { projectCwd: "/work/app", name: "App" } });
     render();
     await act(async () => {});
-    const row = document.body.querySelector('[data-machine="inst-a"]')!.closest("li")!;
-    expect(row.textContent).toContain("Access unknown");
-    expect(row.textContent).not.toContain("Needs the Manage projects rung");
-    expect(row.querySelector("[data-request-access]")).toBeNull();
+    const emptyRadio = document.body.querySelector<HTMLInputElement>('[data-machine="inst-empty"]')!;
+    expect(emptyRadio.disabled).toBe(true);
+    expect(emptyRadio.closest("li")!.textContent).toContain("Declares no fleet project roots");
+
+    const offRadio = document.body.querySelector<HTMLInputElement>('[data-machine="inst-off"]')!;
+    expect(offRadio.disabled).toBe(true);
+    expect(offRadio.closest("li")!.textContent).toContain("Not connected");
   });
 });

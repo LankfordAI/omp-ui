@@ -96,20 +96,16 @@ const ROUTINES_DISABLED_MESSAGE = "Routines is disabled in Settings → Routines
 const HELP = `Usage: omp-ui-lite <command>
 
 Commands:
-  init [--ceiling <rung>] [--root <path> ...] [--port <n>] [--bind lan|localhost] [--tls off|self-signed|custom] [--routines]
+  init [--root <path> ...] [--port <n>] [--bind lan|localhost] [--tls off|self-signed|custom] [--routines]
                                              Initialize the data dir, mint a join token, apply options, and print the pairing URL.
   serve                                      Run the headless fleet member in the foreground (never daemonizes).
   status                                     Print the local listener's bind/port/url and whether it answers state:get.
   token [--url]                              Print the persisted remote join token (or tokenized LAN/loopback URL(s) with --url).
-  pair [--rung <rung>] [--ttl <duration>]    Create a single-use Fleet pairing invite URL (requires a live daemon; default TTL 10m).
+  pair [--ttl <duration>]                    Create a single-use Fleet pairing invite URL (requires a live daemon; default TTL 10m).
   version, --version, -v                     Print the omp-ui-lite version.
-  access [status]                            Print Fleet access ceiling, project roots, grants, and bind/port.
-  access ceiling <observe|dispatch|manage|full|terminal>
-                                             Set this host's Fleet access ceiling.
+  access [status]                            Print Fleet project roots, tags, and bind/port.
   access roots list|add <abs-path>|remove <abs-path>
                                              List, add, or remove Fleet project roots.
-  access grants list|set <dispatcherId> <rung|reset>
-                                             List or update per-dispatcher Fleet grants.
   access tags list|set <t1,t2,...|clear>     List or set this host's Fleet machine tags.
   access peers list|revoke <peerId>          List paired Fleet peers or revoke one peer credential.
   routines [status]                          Print host-local Routines gate status, spend defaults, and run counts.
@@ -120,7 +116,6 @@ Commands:
 
 Environment:
   OMP_UI_LITE_HOME           Data dir override (default: <appData>/omp-ui-lite[-dev]).
-  OMP_UI_LITE_CEILING        Boot override for Fleet access ceiling (observe|dispatch|manage|full|terminal).
   OMP_UI_LITE_PROJECT_ROOTS  Boot override for Fleet project roots (path-delimiter separated).
   OMP_UI_LITE_TAGS           Boot override for Fleet machine tags (comma-separated).
   OMP_UI_LITE_BIND           Boot override for remote bind (lan|localhost).
@@ -1301,10 +1296,12 @@ async function runPair(args: readonly string[], deps: LiteCliDeps): Promise<Lite
     deps.io.stderr(`omp-ui-lite pair: ${parsed.message}`);
     return LITE_EXIT.USAGE;
   }
+  if (parsed.flags.rung !== undefined) {
+    deps.io.stderr("omp-ui-lite pair: --rung is deprecated and ignored (pairing invites grant full personal-fleet access)");
+  }
   const dataDir = (deps.resolveDataDir ?? resolveLiteHome)(deps.io.env);
   try {
     const invite = await createLocalPairingInvite(dataDir, {
-      ...(parsed.flags.rung !== undefined ? { rung: parsed.flags.rung } : {}),
       ttlMs: parsed.flags.ttlMs,
     });
     if (invite.urls.length > 0) {
@@ -1326,7 +1323,7 @@ async function runPair(args: readonly string[], deps: LiteCliDeps): Promise<Lite
         deps.io.stdout(url);
       }
     }
-    deps.io.stdout(`rung: ${invite.presetRung}, expires: ${invite.expiresAt}`);
+    deps.io.stdout(`expires: ${invite.expiresAt}`);
     return LITE_EXIT.OK;
   } catch (err) {
     if (err instanceof LocalControlUnavailableError) {
@@ -1456,10 +1453,7 @@ async function runInit(args: readonly string[], deps: LiteCliDeps): Promise<Lite
     }
     const { ceiling, roots, port, bind, tls, routines } = parsed.flags;
     if (ceiling !== undefined) {
-      registry.setSettings({
-        fleetExecCeiling: ceiling,
-        fleetExecEnabled: fleetRungAtLeast(ceiling, "full"),
-      });
+      deps.io.stderr("omp-ui-lite init: --ceiling is deprecated and ignored (personal fleet grants full access to joined peers)");
     }
     if (roots.length > 0) {
       const merged = parseFleetProjectRoots([...registry.getSetting("fleetProjectRoots"), ...roots]);

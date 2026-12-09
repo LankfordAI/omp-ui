@@ -1,12 +1,17 @@
-import { describe, expect, it, vi } from "vitest";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CH,
   LOCAL_MACHINE_KEY,
+  git,
   type FleetDispatchRequest,
   type FleetFinishRequest,
   type FleetHostCapabilities,
   type FleetHostProject,
   type FleetHostReport,
+  type FleetMachine,
   type FleetSendRequest,
   type FleetSessionRequest,
   type NewRpcSpawnRequest,
@@ -16,7 +21,6 @@ import {
 } from "@omp-ui/core";
 import { FleetHostManager } from "./fleet-host-manager";
 import { SessionScheduler, type SessionSchedulerDeps } from "./session-scheduler";
-
 const NOW = 1_000_000;
 
 function project(patch: Partial<FleetHostProject> = {}): FleetHostProject {
@@ -403,7 +407,7 @@ describe("SessionScheduler", () => {
         local: report([project()], { cpuUtilization: 0.9 }),
         remotes: {
           old: { report: async () => older as FleetHostReport, spawn: async () => ({ tabId: "old-tab" }) },
-          good: { report: async () => report([project({ path: "/srv/app-clone" })]), spawn: async () => ({ tabId: "good-tab" }) },
+          good: { report: async () => report([project({ path: "/srv/app-clone" })], { configuredProviders: ["openrouter"] }), spawn: async () => ({ tabId: "good-tab" }) },
         },
       });
       const req: FleetDispatchRequest = {
@@ -1135,5 +1139,273 @@ describe("SessionScheduler capability requires filtering (Phase 5)", () => {
       }),
     ]);
     expect(spawnsTo(h, "r1")).toEqual([]);
+  });
+});
+
+describe("SessionScheduler.resolveEphemeralProviderEnv (Phase 3)", () => {
+  function makeMachine(patch: Partial<FleetHostReport> = {}): FleetMachine {
+    return {
+      key: "r1",
+      nickname: "box-r1",
+      status: "ready",
+      error: null,
+      preference: "normal",
+      receivedAt: NOW,
+      address: "10.0.0.5",
+      sshReachable: null,
+      maintenance: null,
+      report: report([project({ path: "/srv/app" })], patch),
+    };
+  }
+
+  it("forwards nothing when the worker already configures the target model's provider", () => {
+    const providerKeyValue = vi.fn(() => "sk-openrouter-local");
+    const h = harness({
+      local: report([project()]),
+      deps: { providerKeyValue },
+    });
+    const plan = h.scheduler.resolveEphemeralProviderEnv(
+      makeMachine({ configuredProviders: ["openrouter"] }),
+      "openrouter/openai/gpt-5.6-luna",
+      null,
+    );
+    expect(plan).toEqual({ ok: true });
+    expect(providerKeyValue).not.toHaveBeenCalled();
+  });
+
+  it("forwards the missing API key when the worker lacks the target model's provider", () => {
+    const keys: Record<string, string> = {
+      OPENROUTER_API_KEY: "sk-or-v1-test-key",
+      ANTHROPIC_API_KEY: "sk-ant-unrelated",
+    };
+    const h = harness({
+      local: report([project()]),
+      deps: { providerKeyValue: (name) => keys[name] ?? null },
+    });
+    const plan = h.scheduler.resolveEphemeralProviderEnv(
+      makeMachine({ configuredProviders: [] }),
+      "openrouter/openai/gpt-5.6-luna",
+      null,
+    );
+    expect(plan).toEqual({
+      ok: true,
+      env: { OPENROUTER_API_KEY: "sk-or-v1-test-key" },
+    });
+  });
+
+  it("fails pre-spawn with an actionable error for an OAuth-only provider and never forwards OAuth tokens", () => {
+    const providerKeyValue = vi.fn((name: string) =>
+      name.includes("OAUTH") || name.includes("CODEX") ? "oauth-refresh-token" : null,
+    );
+    const h = harness({
+      local: report([project()]),
+      deps: { providerKeyValue },
+    });
+    const plan = h.scheduler.resolveEphemeralProviderEnv(
+      makeMachine({ configuredProviders: [] }),
+      "openai-codex/gpt-5.3-codex",
+      null,
+    );
+    expect(plan).toEqual({
+      ok: false,
+      reason: "box-r1 has no credential for provider openai-codex; sign in on box-r1 or choose a model backed by an API key.",
+    });
+    const queriedNames = providerKeyValue.mock.calls.map(([name]) => name);
+    expect(queriedNames.some((n) => /OAUTH|CODEX/i.test(n))).toBe(false);
+  });
+
+  it("ignores search-only configuredProviders on worker and forwards local model API keys without OAuth env tokens", () => {
+    const h = harness({
+      local: report([project()]),
+      deps: {
+        providerKeyValue: (name) =>
+          name === "OPENROUTER_API_KEY" ? "sk-or-local" : name === "ANTHROPIC_OAUTH_TOKEN" ? "oauth-secret" : null,
+      },
+    });
+    const machine: FleetMachine = {
+      key: "r1",
+      nickname: "box-r1",
+      status: "ready",
+      preference: "normal",
+      report: report([], { configuredProviders: ["exa", "brave"] }),
+      receivedAt: 1000,
+      address: "10.0.0.2",
+      sshReachable: null,
+      maintenance: null,
+      error: null,
+    };
+    const plan = h.scheduler.resolveEphemeralProviderEnv(machine, null, null);
+    expect(plan).toEqual({
+      ok: true,
+      env: { OPENROUTER_API_KEY: "sk-or-local" },
+    });
+  });
+});
+
+describe("SessionScheduler automatic ephemeral workspace fallback (Phase 2)", () => {
+  const tempDirs: string[] = [];
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  async function makeLocalGitRepo(): Promise<{ dir: string; sha: string }> {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-sched-ephemeral-"));
+    tempDirs.push(dir);
+    await git(dir, ["init", "-b", "main"]);
+    await git(dir, ["config", "user.name", "Test"]);
+    await git(dir, ["config", "user.email", "test@example.com"]);
+    fs.writeFileSync(path.join(dir, "README.md"), "hello\n", "utf8");
+    await git(dir, ["add", "README.md"]);
+    await git(dir, ["commit", "-m", "initial"]);
+    const sha = (await git(dir, ["rev-parse", "HEAD"])).trim().toLowerCase();
+    return { dir, sha };
+  }
+
+  it("stages an ephemeral workspace and sends ephemeralWorkspace on spawn when the remote lacks a checkout", async () => {
+    const { dir: localRepo, sha: localSha } = await makeLocalGitRepo();
+    const remoteWorkspacePath = "/remote/fleet-workspaces/ws-1";
+    const bundleChannels: string[] = [];
+    const spawnedReqs: NewRpcSpawnRequest[] = [];
+
+    const h = harness({
+      local: report([project({ path: localRepo, headCommit: localSha, isGitRepo: true })]),
+      remotes: {
+        r1: {
+          report: async () => report([], { configuredProviders: ["openrouter"] }),
+          spawn: async (req) => {
+            spawnedReqs.push(req);
+            return { tabId: "ephemeral-tab-1" };
+          },
+        },
+      },
+      deps: {
+        request: vi.fn(async (id: string, channel: string, args: unknown[]) => {
+          if (channel === CH.fleetHostReport) {
+            return report([], { configuredProviders: ["openrouter"] });
+          }
+          if (channel === CH.fleetGitBundlePushStart) {
+            bundleChannels.push(channel);
+            return { status: "accepted", transferId: "tx-1" };
+          }
+          if (channel === CH.fleetGitBundlePushChunk) {
+            bundleChannels.push(channel);
+            return { status: "accepted" };
+          }
+          if (channel === CH.fleetGitBundlePushFinish) {
+            bundleChannels.push(channel);
+            return { status: "accepted", projectCwd: remoteWorkspacePath, sha: "e".repeat(40) };
+          }
+          if (channel === CH.spawnSession) {
+            const req = args[0] as NewRpcSpawnRequest;
+            spawnedReqs.push(req);
+            return { tabId: "ephemeral-tab-1" };
+          }
+          throw new Error(`unexpected ${id}:${channel}`);
+        }),
+      },
+    });
+
+    const req: FleetDispatchRequest = {
+      targets: { kind: "explicit", picks: [{ machineKey: "r1", projectCwd: localRepo }] },
+      prompt: "Run tests on worker",
+      title: null,
+      workspace: "worktree",
+      planMode: false,
+      model: "openrouter/openai/gpt-5.6-luna",
+    };
+    const result = await h.scheduler.dispatch(req, { kind: "user" });
+
+    expect(result.outcomes).toEqual([
+      expect.objectContaining({
+        machineKey: "r1",
+        projectCwd: remoteWorkspacePath,
+        status: "started",
+        tabId: "ephemeral-tab-1",
+      }),
+    ]);
+    expect(bundleChannels).toEqual([
+      CH.fleetGitBundlePushStart,
+      CH.fleetGitBundlePushChunk,
+      CH.fleetGitBundlePushFinish,
+    ]);
+    expect(spawnedReqs).toHaveLength(1);
+    expect(spawnedReqs[0]!.projectCwd).toBe(remoteWorkspacePath);
+    expect(spawnedReqs[0]!.worktree).toBeNull();
+    expect(spawnedReqs[0]!.fleet?.ephemeralWorkspace).toMatchObject({
+      workspacePath: remoteWorkspacePath,
+      projectName: "app",
+      originRepositoryKey: "github.com/acme/app",
+      originProjectCwd: localRepo,
+      originBaseSha: localSha,
+      ephemeralBaseSha: "e".repeat(40),
+    });
+  });
+
+  it("translates older-peer unknown field ephemeralWorkspace and ephemeralProviderEnv errors into upgrade messages", async () => {
+    const { dir: localRepo, sha: localSha } = await makeLocalGitRepo();
+
+    const hWorkspace = harness({
+      local: report([project({ path: localRepo, headCommit: localSha, isGitRepo: true })]),
+      remotes: {
+        r1: {
+          report: async () => report([], { configuredProviders: ["openrouter"] }),
+        },
+      },
+      deps: {
+        request: vi.fn(async (_id: string, channel: string) => {
+          if (channel === CH.fleetHostReport) return report([], { configuredProviders: ["openrouter"] });
+          if (channel === CH.fleetGitBundlePushStart) return { status: "accepted", transferId: "tx-1" };
+          if (channel === CH.fleetGitBundlePushChunk) return { status: "accepted" };
+          if (channel === CH.fleetGitBundlePushFinish) return { status: "accepted", projectCwd: "/remote/ws", sha: "f".repeat(40) };
+          if (channel === CH.spawnSession) throw new Error("unknown field ephemeralWorkspace");
+          throw new Error(`unexpected ${channel}`);
+        }),
+      },
+    });
+
+    const wsRes = await hWorkspace.scheduler.dispatch(
+      {
+        targets: { kind: "explicit", picks: [{ machineKey: "r1", projectCwd: localRepo }] },
+        prompt: "Run tests",
+        title: null,
+        workspace: "worktree",
+        planMode: false,
+        model: "openrouter/openai/gpt-5.6-luna",
+      },
+      { kind: "user" },
+    );
+    expect(wsRes.outcomes[0]).toMatchObject({
+      status: "failed",
+      message: "box-r1 runs an older omp-ui without ephemeral workspaces — update omp-ui there.",
+    });
+
+    const hProvider = harness({
+      local: report([project()]),
+      remotes: {
+        r1: {
+          report: async () => report([project({ path: "/srv/app" })], { configuredProviders: [] }),
+          spawn: async () => {
+            throw new Error("unknown field ephemeralProviderEnv");
+          },
+        },
+      },
+      deps: {
+        providerKeyValue: (name) => (name === "OPENROUTER_API_KEY" ? "sk-or-test" : null),
+      },
+    });
+
+    const provRes = await hProvider.scheduler.dispatch(
+      {
+        ...explicit([{ machineKey: "r1", projectCwd: "/srv/app" }]),
+        model: "openrouter/openai/gpt-5.6-luna",
+      },
+      { kind: "user" },
+    );
+    expect(provRes.outcomes[0]).toMatchObject({
+      status: "failed",
+      message: "box-r1 runs an older omp-ui without ephemeral key forwarding — update omp-ui there.",
+    });
   });
 });

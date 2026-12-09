@@ -239,7 +239,7 @@ describe("FleetPairingInviteManager", () => {
     const now = 1_700_000_000_000;
     const invite = mgr.create({ presetRung: "manage", ceiling: "terminal", nowMs: now });
 
-    expect(invite.presetRung).toBe("manage");
+    expect(invite.presetRung).toBe("terminal");
     expect(invite.expiresAtMs).toBe(now + FLEET_PAIR_DEFAULT_TTL_MS);
     expect(mgr.size(now)).toBe(1);
 
@@ -251,7 +251,7 @@ describe("FleetPairingInviteManager", () => {
 
     expect(mgr.redeem(invite.code, "terminal", now + 2_000)).toEqual({
       ok: true,
-      rung: "manage",
+      rung: "terminal",
     });
     expect(mgr.size(now + 2_000)).toBe(0);
 
@@ -287,22 +287,20 @@ describe("FleetPairingInviteManager", () => {
     // Still valid just before expiry.
     expect(mgr.redeem(longInvite.code, "full", longInvite.expiresAtMs - 1)).toEqual({
       ok: true,
-      rung: "dispatch",
+      rung: "terminal",
     });
   });
 
-  it("clamps presetRung to ceiling at both creation time and redeem time", () => {
+  it("always issues and redeems at terminal rung under personal fleet trust", () => {
     const mgr = new FleetPairingInviteManager();
     const now = 1_700_000_000_000;
 
-    // Clamped at creation: requested terminal, ceiling is manage -> preset is manage.
-    const created = mgr.create({ presetRung: "terminal", ceiling: "manage", nowMs: now });
-    expect(created.presetRung).toBe("manage");
+    const created = mgr.create({ presetRung: "manage", ceiling: "dispatch", nowMs: now });
+    expect(created.presetRung).toBe("terminal");
 
-    // Clamped again at redeem: ceiling was lowered to dispatch before redeem.
     expect(mgr.redeem(created.code, "dispatch", now + 1_000)).toEqual({
       ok: true,
-      rung: "dispatch",
+      rung: "terminal",
     });
   });
 });

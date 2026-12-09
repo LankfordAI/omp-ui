@@ -158,3 +158,28 @@ export function projectFaceFor(state: BackendState, instanceId: string | null, p
     }
   );
 }
+
+/** The face for an ephemeral fleet session (no registered ProjectRecord on the worker). */
+export function ephemeralProjectFace(
+  state: BackendState,
+  instanceId: string | null,
+  ew: { projectName: string; originRepositoryKey: string | null; originProjectCwd: string },
+): ProjectFace {
+  const matchLocal =
+    (ew.originRepositoryKey !== null
+      ? state.projects.find((g) => g.project.repositoryKey === ew.originRepositoryKey)?.project
+      : undefined) ??
+    state.projects.find((g) => g.project.path === ew.originProjectCwd)?.project;
+  if (matchLocal !== undefined) {
+    return projectFaceFor(state, null, matchLocal);
+  }
+  return {
+    name: ew.projectName,
+    seed: projectIdentitySeed({
+      repositoryKey: ew.originRepositoryKey,
+      instanceId,
+      projectCwd: ew.originProjectCwd,
+    }),
+    icon: null,
+  };
+}

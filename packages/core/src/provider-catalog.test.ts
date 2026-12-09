@@ -11,6 +11,7 @@ import {
   terminalLoginExplanation,
   PROVIDER_ENV_NAMES,
   PROVIDER_KEY_SPECS,
+  providerEnvNamesForModel,
   providerSpecById,
   withoutProviderKeys,
   type LoginProvider,
@@ -161,5 +162,34 @@ describe("login-risk providers (issue #1197)", () => {
     ).toBe(true);
     expect(isOmpRpcLoginBlockedError("Unknown OAuth provider: nope")).toBe(false);
     expect(isOmpRpcLoginBlockedError("sign-in failed")).toBe(false);
+  });
+});
+
+describe("providerEnvNamesForModel", () => {
+  const searchEnvs = PROVIDER_KEY_SPECS.filter((s) => s.group === "search").flatMap((s) => [
+    s.env,
+    ...(s.alsoRead ?? []),
+  ]);
+
+  it("returns forwardable primary + alternate API key env names for a provider/model selector plus search envs, excluding OAuth tokens", () => {
+    const names = providerEnvNamesForModel("anthropic/claude-sonnet-4-5");
+    expect(names).toContain("ANTHROPIC_API_KEY");
+    expect(names).not.toContain("ANTHROPIC_OAUTH_TOKEN");
+    expect(names).toContain("ANTHROPIC_AUTH_TOKEN");
+    for (const env of searchEnvs) {
+      expect(names).toContain(env);
+    }
+    expect(names).not.toContain("OPENAI_API_KEY");
+  });
+
+  it("matches case-insensitively and handles bare provider ids", () => {
+    const names = providerEnvNamesForModel("  OpenRouter/anthropic/claude-opus-4 ");
+    expect(names).toContain("OPENROUTER_API_KEY");
+    expect(providerEnvNamesForModel("openai")).toContain("OPENAI_API_KEY");
+  });
+
+  it("returns only search-group env names for null or unknown provider selectors", () => {
+    expect(providerEnvNamesForModel(null)).toEqual(searchEnvs);
+    expect(providerEnvNamesForModel("unknown-provider/foo")).toEqual(searchEnvs);
   });
 });

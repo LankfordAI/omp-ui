@@ -22,8 +22,7 @@ services:
       TZ: UTC
       # Uncomment to enable host-local Routines at boot (off by default).
       # OMP_UI_LITE_ROUTINES: "1"
-      # Optional Fleet access and listener boot overrides:
-      # OMP_UI_LITE_CEILING: "dispatch"
+      # Optional Fleet listener and persistent project root overrides:
       # OMP_UI_LITE_PROJECT_ROOTS: "/projects"
       # OMP_UI_LITE_BIND: "lan"
       # OMP_UI_LITE_PORT: "4677"

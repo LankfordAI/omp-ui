@@ -395,6 +395,8 @@ export interface GitBundleAdapterDeps {
   isAllowedWorktreePath: (cwd: string) => boolean;
   /** Declared `fleetProjectRoots` for on-demand `initRepoName` provisioning. */
   getRoots: () => string[];
+  /** Root directory for disposable ephemeral fleet workspaces (`<dataDir>/fleet-workspaces`). */
+  fleetWorkspacesRoot?: string;
   /** Optional overrides for testing `FleetGitBundleService`. */
   serviceOptions?: FleetGitBundleServiceOptions;
 }
@@ -428,14 +430,16 @@ export function createGitBundleLegs(deps: GitBundleAdapterDeps): FleetGitBundleL
       return { status: "ok", has };
     },
     pushStart(req) {
-      if (!req.initRepoName) {
+      const isInit = req.initRepoName !== undefined && req.initRepoName !== null;
+      const isEphemeral = req.ephemeral !== undefined && req.ephemeral !== null;
+      if (!isInit && !isEphemeral) {
         const resolved = resolveAllowedProjectDir(req.projectCwd);
         if (resolved === null) {
           return { status: "refused", reason: "project directory is not registered or accessible on this machine" };
         }
         return service.pushStart(req.requester.instanceId, { ...req, projectCwd: resolved });
       }
-      if (deps.getRoots().length === 0) {
+      if (isInit && deps.getRoots().length === 0) {
         return { status: "refused", reason: "no project roots are declared on this machine" };
       }
       return service.pushStart(req.requester.instanceId, req);
@@ -448,6 +452,7 @@ export function createGitBundleLegs(deps: GitBundleAdapterDeps): FleetGitBundleL
         resolveProjectDir: resolveAllowedProjectDir,
         projectRoots: deps.getRoots(),
         addProject: deps.addProject,
+        ...(deps.fleetWorkspacesRoot !== undefined ? { fleetWorkspacesRoot: deps.fleetWorkspacesRoot } : {}),
       });
     },
     async pullStart(req) {
@@ -490,6 +495,8 @@ export interface HostProbeDeps {
   env?: NodeJS.ProcessEnv;
   /** Package format reported on fleet:hostReport ("container" inside container images, null otherwise). */
   packageFormat?: AppPackageFormat | null;
+  /** Non-secret list of configured provider IDs on this host. */
+  configuredProviders?: () => string[];
 }
 
 /**
@@ -512,6 +519,7 @@ export function createHostReportLegs(deps: HostProbeDeps): FleetHostReportLegs {
     ompPinned: () => isLiteOmpPinned(env),
     packageFormat: deps.packageFormat ?? null,
     capabilities: (tags) => capabilitiesProbe.read(tags),
+    ...(deps.configuredProviders !== undefined ? { configuredProviders: deps.configuredProviders } : {}),
     dispose: () => capabilitiesProbe.dispose(),
     activity: deps.activity,
     async projects(): Promise<FleetHostProject[]> {

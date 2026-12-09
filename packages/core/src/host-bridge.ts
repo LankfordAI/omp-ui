@@ -1087,14 +1087,14 @@ function projectTools(): RpcHostToolDefinition[] {
  * is configured, and either the session is a chat or fleetAgentHostTools is on.
  */
 function fleetTools(): RpcHostToolDefinition[] {
-  const [machines, exec, execPoll, project, update, grantRaise] = FLEET_TOOLS;
+  const [machines, exec, execPoll, project, update] = FLEET_TOOLS;
   return [
     {
       name: machines,
       loadMode: "discoverable",
       description:
         "List this computer and every joined omp-ui fleet machine with status, resources, SSH info, toolchains, and projects. " +
-        "Shows CPU and free memory, live sessions and running turns, placement preference, and your access rung on each member. Each member also gets an ssh line (user@address where omp-ui holds no SSH keys; whether port 22 answered; platform; accepted project roots), a system line (OS and detected package managers, with off-PATH managers listed by absolute path), and a favorites line (fallback models when the dispatching session's model cannot run there), plus each ready machine's projects and repository keys. Use the names and keys with omp-ui_session_dispatch or omp-ui_fleet_* tools.",
+        "Shows CPU and free memory, live sessions and running turns, and placement preference on each member. Each member also gets an ssh line (user@address where omp-ui holds no SSH keys; whether port 22 answered; platform; accepted project roots), a system line (OS and detected package managers, with off-PATH managers listed by absolute path), and a favorites line (fallback models when the dispatching session's model cannot run there), plus each ready machine's projects and repository keys. Use the names and keys with omp-ui_session_dispatch or omp-ui_fleet_* tools.",
       parameters: { type: "object", properties: {}, additionalProperties: false },
     },
     {
@@ -1102,7 +1102,7 @@ function fleetTools(): RpcHostToolDefinition[] {
       loadMode: "discoverable",
       description:
         "Run a non-interactive shell command on a joined remote fleet machine (inline up to 30 s, or detached up to 30 min). " +
-        "The owning machine decides: each member grants you an access rung, and anything above it comes back refused with the reason; omp-ui_fleet_machines shows your rung, OS, and package managers per member. By default the call waits up to 30 s and answers with the exit code and output. Set detach true for anything longer (package installs, toolchain or virtualenv setup): the member starts it detached under a 30 min cap and answers with an execId to poll with omp-ui_fleet_exec_poll. There is no stdin, so nothing may prompt. Use non-interactive flags (dnf -y, apt-get -y, zypper -n, pacman --noconfirm, brew with NONINTERACTIVE=1, winget --accept-source-agreements --accept-package-agreements --disable-interactivity, choco -y) and sudo -n where root is needed. sudo -n fails at once unless the member allows passwordless sudo; remote fleet exec never handles passwords. Linux and macOS members run /bin/sh -c; Windows members run PowerShell. Output is byte-capped per stream; this computer is refused (use your own tools there). Raise access through the member's Settings → Remote instances → Fleet access, never here.",
+        "By default the call waits up to 30 s and answers with the exit code and output. Set detach true for anything longer (package installs, toolchain or virtualenv setup): the member starts it detached under a 30 min cap and answers with an execId to poll with omp-ui_fleet_exec_poll. There is no stdin, so nothing may prompt. Use non-interactive flags (dnf -y, apt-get -y, zypper -n, pacman --noconfirm, brew with NONINTERACTIVE=1, winget --accept-source-agreements --accept-package-agreements --disable-interactivity, choco -y) and sudo -n where root is needed. sudo -n fails at once unless the member allows passwordless sudo; remote fleet exec never handles passwords. Linux and macOS members run /bin/sh -c; Windows members run PowerShell. Output is byte-capped per stream; this computer is refused (use your own tools there).",
       parameters: {
         type: "object",
         properties: {
@@ -1132,7 +1132,7 @@ function fleetTools(): RpcHostToolDefinition[] {
       loadMode: "discoverable",
       description:
         "Poll or cancel a detached remote shell command started with omp-ui_fleet_exec. " +
-        "Waits up to waitMs for it to finish, then answers with its state (running, exited, timed out, cancelled, revoked), exit code, and output: the last 4 KiB per stream while running, up to 64 KiB once finished. While it runs, poll again; never start the same command twice. revoked means the member's owner withdrew your access and the process was killed.",
+        "Waits up to waitMs for it to finish, then answers with its state (running, exited, timed out, cancelled, revoked), exit code, and output: the last 4 KiB per stream while running, up to 64 KiB once finished. While it runs, poll again; never start the same command twice. revoked means the member's owner revoked your peer access and the process was killed.",
       parameters: {
         type: "object",
         properties: {
@@ -1155,7 +1155,7 @@ function fleetTools(): RpcHostToolDefinition[] {
       loadMode: "discoverable",
       description:
         "Clone an HTTPS repo or register an existing folder under a remote fleet machine's declared project roots. " +
-        'Verb clone clones an https repository URL into a root; verb register adds an existing folder (git repo or plain directory) under one. Needs the manage rung on that member; refuses "this computer" (use omp-ui_project_add for this computer). Refusals come back as text with the reason. To provision a member with a repository https clone cannot reach (private, SSH-only remote) or that needs setup: ssh -o BatchMode=yes to the user@address omp-ui_fleet_machines lists, git clone into one of its project roots, run the repository\'s own setup inside the clone (npm install, python -m venv, ...; a Windows member\'s ssh shell is cmd or PowerShell), then call register with that folder\'s absolute path exactly as the root is listed.',
+        'Verb clone clones an https repository URL into a root; verb register adds an existing folder (git repo or plain directory) under one. Refuses "this computer" (use omp-ui_project_add for this computer). Refusals come back as text with the reason. To provision a member with a repository https clone cannot reach (private, SSH-only remote) or that needs setup: ssh -o BatchMode=yes to the user@address omp-ui_fleet_machines lists, git clone into one of its project roots, run the repository\'s own setup inside the clone (npm install, python -m venv, ...; a Windows member\'s ssh shell is cmd or PowerShell), then call register with that folder\'s absolute path exactly as the root is listed.',
       parameters: {
         type: "object",
         properties: {
@@ -1173,7 +1173,7 @@ function fleetTools(): RpcHostToolDefinition[] {
       loadMode: "discoverable",
       description:
         "Check, stage, or arm updates for a remote fleet machine's omp binary or omp-ui install. " +
-        "Needs Full control on that member; refuses this computer, which updates itself from Settings → Updates. The member does all machine work on itself from its own network: nothing is shipped across the fleet socket. action check answers what the member runs now and what it could move to; action update installs the newest (or `version`) omp binary into the member's managed path — it takes effect for sessions started afterwards, never running ones — or stages an omp-ui update on that machine; action apply arms a staged omp-ui update so it applies at that machine's next natural quit, never by restarting it out from under its work. A refused call answers why as text. An accepted update starts a maintenance job: poll with this same tool (same arguments) — it answers the job's state, progress, and outcome. Do not start the same update twice.",
+        "Refuses this computer, which updates itself from Settings → Updates. The member does all machine work on itself from its own network: nothing is shipped across the fleet socket. action check answers what the member runs now and what it could move to; action update installs the newest (or `version`) omp binary into the member's managed path — it takes effect for sessions started afterwards, never running ones — or stages an omp-ui update on that machine; action apply arms a staged omp-ui update so it applies at that machine's next natural quit, never by restarting it out from under its work. A refused call answers why as text. An accepted update starts a maintenance job: poll with this same tool (same arguments) — it answers the job's state, progress, and outcome. Do not start the same update twice.",
       parameters: {
         type: "object",
         properties: {
@@ -1186,29 +1186,6 @@ function fleetTools(): RpcHostToolDefinition[] {
           },
         },
         required: ["machine", "target", "action"],
-        additionalProperties: false,
-      },
-    },
-    {
-      name: grantRaise,
-      loadMode: "discoverable",
-      description:
-        "Request a higher fleet access rung (manage, full, terminal) on a remote machine via a user confirmation card. " +
-        "The user types that member's password or access token into the card; the secret rides once to the member and is never stored or shown to you — never supply or repeat it. Rungs: manage (clone and register within its declared project roots), full (one bounded command, detached exec, member updates), terminal (interactive shell). The member checks the credential and its own ceiling; a refusal comes back as text. Use it when a fleet call was refused for the rung, or before a call you know needs more access. The rung takes effect at once; re-run the refused call after a grant.",
-      parameters: {
-        type: "object",
-        properties: {
-          machine: {
-            type: "string",
-            description: 'Machine nickname from omp-ui_fleet_machines; "this computer" is refused.',
-          },
-          rung: {
-            type: "string",
-            enum: ["manage", "full", "terminal"],
-            description: "The rung to ask the member for.",
-          },
-        },
-        required: ["machine", "rung"],
         additionalProperties: false,
       },
     },

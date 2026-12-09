@@ -139,22 +139,6 @@ export function createFleetSlice(set: SetState, get: GetState): FleetSlice {
       }
     },
 
-    async setFleetExecEnabled(on) {
-      try {
-        await backend.setFleetExecEnabled(on);
-      } catch (err) {
-        get().reportError(err);
-      }
-    },
-
-    async setFleetExecCeiling(rung) {
-      try {
-        await backend.setFleetExecCeiling(rung);
-      } catch (err) {
-        get().reportError(err);
-      }
-    },
-
     async setFleetProjectRoots(roots) {
       try {
         await backend.setFleetProjectRoots(roots);
@@ -168,30 +152,6 @@ export function createFleetSlice(set: SetState, get: GetState): FleetSlice {
         await backend.setFleetMachineTags(tags);
       } catch (err) {
         get().reportError(err);
-      }
-    },
-
-    async setFleetGrant(dispatcherId, rung) {
-      try {
-        await backend.fleetGrantSet(dispatcherId, rung);
-      } catch (err) {
-        get().reportError(err);
-      }
-      // The rung rides the machine list: re-read so the chip settles.
-      void refreshFleet();
-    },
-
-    // The ceremony's outcome renders in the dialog, so it returns instead of
-    // raising: a wrong secret is an explanation, not an error notice. On a
-    // grant the machine list carries the new rung, so re-read it (issue #1398)
-    // and let callers re-read their own loads.
-    async requestFleetGrant(machineKey, rung, secret) {
-      try {
-        const outcome = await backend.fleetGrantRequest(machineKey, rung, secret);
-        if (outcome.ok) void refreshFleet();
-        return outcome;
-      } catch (err) {
-        return { ok: false, reason: displayMessage(err) };
       }
     },
 
@@ -218,24 +178,14 @@ export function createFleetSlice(set: SetState, get: GetState): FleetSlice {
       }
     },
 
-    async createFleetPairingInvite(rung, ttlMs) {
+    async createFleetPairingInvite(ttlMs) {
       try {
-        return await backend.fleetPeerCreateInvite(rung, ttlMs ?? null);
+        return await backend.fleetPeerCreateInvite(ttlMs ?? null);
       } catch (err) {
         get().reportError(err);
         return null;
       }
     },
-
-    async setFleetPeerRung(peerId, rung) {
-      try {
-        await backend.fleetPeerSetRung(peerId, rung);
-      } catch (err) {
-        get().reportError(err);
-      }
-      void refreshFleet();
-    },
-
     async revokeFleetPeer(peerId) {
       try {
         await backend.fleetPeerRevoke(peerId);

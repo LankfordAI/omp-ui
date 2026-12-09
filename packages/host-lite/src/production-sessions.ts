@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   ompPinActive,
+  readModelsFileModelProviders,
   ProviderKeys,
   ProviderOAuth,
   resolveOmpBinary,
@@ -108,7 +109,8 @@ export function isLiteContainerized(env: NodeJS.ProcessEnv = process.env): boole
 export function withPlacementGates(
   base: LiteSessions & { sessions: SessionsView },
   registry: Pick<Registry, "sessions">,
-  providerKeys?: Pick<ProviderKeys, "setKey">,
+  providerKeys?: Pick<ProviderKeys, "setKey" | "configuredProviderIds">,
+  configuredOAuthProviders?: () => string[],
 ): LiteSessions {
   const manager = base.sessions;
   const fleetSessions =
@@ -130,6 +132,13 @@ export function withPlacementGates(
       runningTurns: registry.sessions.filter((s) => manager.isTurnRunning(s.tabId)).length,
     }),
     providerReady: (cwd: string) => manager.modelProviderReady(cwd),
+    configuredProviders: () => [
+      ...new Set([
+        ...(providerKeys?.configuredProviderIds?.(null) ?? []),
+        ...(configuredOAuthProviders?.() ?? []),
+        ...readModelsFileModelProviders(),
+      ]),
+    ],
     ...(fleetSessions !== undefined ? { fleetSessions } : {}),
     ...(providerKeys !== undefined
       ? {
@@ -172,6 +181,7 @@ export async function createProductionSessions(deps: ProductionSessionsDeps): Pr
     getArchiveRoot: () => path.join(deps.dataDir, "archive"),
     getWorktreesRoot: () => path.join(deps.dataDir, "worktrees"),
     getChatsRoot: () => path.join(deps.dataDir, "chats"),
+    getFleetWorkspacesRoot: () => path.join(deps.dataDir, "fleet-workspaces"),
     appVersion: deps.version,
     // Device panes stream to a renderer and JPEG-encode through nativeImage;
     // lite ships no pane channels (absent, not denied), so these picks only
@@ -184,7 +194,7 @@ export async function createProductionSessions(deps: ProductionSessionsDeps): Pr
       stateDir: () => path.join(deps.dataDir, "agent-device"),
     },
   });
-  const gated = withPlacementGates(created, deps.registry, providerKeys);
+  const gated = withPlacementGates(created, deps.registry, providerKeys, () => providerOAuth.configuredProviderIds());
   return {
     ...gated,
     dispose: async () => {

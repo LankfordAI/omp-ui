@@ -696,7 +696,7 @@ describe("omp-ui-lite init and access CLI", () => {
     expect(instanceId1).not.toBe("");
     expect(first.board.out[0]).toContain(`/?t=${token1}`);
     expect(reg1.getSetting("remoteEnabled")).toBe(true);
-    expect(reg1.getSetting("fleetExecCeiling")).toBe("full");
+    expect(reg1.getSetting("fleetExecCeiling")).toBe("terminal");
     expect(reg1.getSetting("fleetExecEnabled")).toBe(true);
     expect(reg1.getSetting("fleetProjectRoots")).toEqual(["/srv/repos"]);
     expect(reg1.getSetting("remotePort")).toBe(4888);
@@ -712,8 +712,8 @@ describe("omp-ui-lite init and access CLI", () => {
     const reg2 = Registry.load(path.join(dir, "registry.json"));
     expect(reg2.getSetting("remoteToken")).toBe(token1);
     expect(reg2.getSetting("instanceId")).toBe(instanceId1);
-    expect(reg2.getSetting("fleetExecCeiling")).toBe("manage");
-    expect(reg2.getSetting("fleetExecEnabled")).toBe(false);
+    expect(reg2.getSetting("fleetExecCeiling")).toBe("terminal");
+    expect(reg2.getSetting("fleetExecEnabled")).toBe(true);
     expect(reg2.getSetting("fleetProjectRoots")).toEqual(["/srv/repos", "/srv/extra"]);
     expect(reg2.getSetting("remotePort")).toBe(4888);
     expect(reg2.getSetting("remoteBind")).toBe("localhost");
@@ -859,7 +859,7 @@ describe("omp-ui-lite init and access CLI", () => {
 
     const st0 = await runCli(["access", "status"]);
     expect(st0.code).toBe(LITE_EXIT.OK);
-    expect(st0.board.out.join("\n")).toContain("ceiling: dispatch");
+    expect(st0.board.out.join("\n")).toContain("ceiling: terminal");
     expect(st0.board.out.join("\n")).not.toContain("daemon offline");
 
     const c1 = await runCli(["access", "ceiling", "terminal"]);
@@ -1010,7 +1010,6 @@ describe("omp-ui-lite pair and access peers CLI", () => {
     expect(parsedPair.origin).toBe(`https://127.0.0.1:${port}`);
     expect(parsedPair.searchParams.get("pair")).toBeTruthy();
     expect(parsedPair.searchParams.get("fp")).toBe(instance.remote.state.tlsFingerprint);
-    expect(pairRes.board.out[1]).toContain("rung: full");
     expect(pairRes.board.out[1]).toContain("expires:");
 
     // Redeem the code over the live HTTPS endpoint using the pinned fingerprint to create a persisted peer.
@@ -1026,7 +1025,7 @@ describe("omp-ui-lite pair and access peers CLI", () => {
       { tlsFingerprint },
     );
     expect(redeemed.peerToken.startsWith("ompui_peer_")).toBe(true);
-    expect(redeemed.effectiveRung).toBe("full");
+    expect(redeemed.effectiveRung).toBe("terminal");
 
     // Connect over WSS using the minted peer token and pinned fingerprint.
     const client = await connectInstanceClient(parsedPair.origin, redeemed.peerToken, { tlsFingerprint });
@@ -1038,7 +1037,7 @@ describe("omp-ui-lite pair and access peers CLI", () => {
     expect(listRes.code).toBe(LITE_EXIT.OK);
     expect(listRes.board.out.join("\n")).toContain(redeemed.peerId);
     expect(listRes.board.out.join("\n")).toContain("Workstation");
-    expect(listRes.board.out.join("\n")).toContain("full");
+    expect(listRes.board.out.join("\n")).toContain("terminal");
     expect(listRes.board.out.join("\n")).not.toContain(redeemed.peerToken);
 
     // `access peers revoke <peerId>` revokes the peer and drops it from active peers.

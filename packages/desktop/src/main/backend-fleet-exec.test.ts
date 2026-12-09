@@ -3,7 +3,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CH, type BackendState, type FleetAuditEntry, type FleetRequester } from "@omp-ui/core";
+import { CH, FleetPeerStore, type BackendState, type FleetAuditEntry, type FleetRequester } from "@omp-ui/core";
+import { credentialDigest, withRemoteAuth } from "@omp-ui/server";
 import { MainBackend } from "./backend";
 import { seedRegistry } from "./test/fixtures";
 
@@ -68,65 +69,72 @@ afterEach(() => {
 
 // The proxied fleet channels land on these handlers on the owning instance;
 // every decision below is the member's own.
-describe.skipIf(process.platform === "win32")("fleet exec ladder wiring (issue #901)", () => {
-  it("keeps exec unreachable by default and reports the default rung", async () => {
+describe.skipIf(process.platform === "win32")("personal fleet exec wiring (issue #901)", () => {
+  it("defaults to full personal-fleet access and runs exec directly for authenticated peers", async () => {
     boot();
-    expect(await invoke(CH.fleetGrantRung, MANAGER)).toEqual({ rung: "dispatch", ceiling: "dispatch", execEnabled: false });
-    expect(await exec("echo hi")).toMatchObject({ status: "refused" });
-    const state = await invoke<BackendState>(CH.getState);
-    expect(state).toMatchObject({ fleetExecEnabled: false, fleetExecCeiling: "dispatch", fleetProjectRoots: [] });
-    // First sight names the dispatcher without granting anything.
-    expect(state.fleetGrants[MANAGER.instanceId]).toMatchObject({ label: "desk" });
-    expect(state.fleetGrants[MANAGER.instanceId]?.rung).toBeUndefined();
-  });
-
-  it("runs once the ceiling and grant allow it, and derives fleetExecEnabled from the ceiling", async () => {
-    boot();
-    await invoke(CH.setFleetExecCeiling, "full");
-    expect(await invoke<BackendState>(CH.getState)).toMatchObject({ fleetExecEnabled: true, fleetExecCeiling: "full" });
-    expect(await invoke(CH.fleetGrantRung, MANAGER)).toEqual({ rung: "dispatch", ceiling: "full", execEnabled: true });
-    expect(await exec("echo hi")).toMatchObject({ status: "refused" }); // default grant is dispatch
-    await invoke(CH.fleetGrantSet, MANAGER.instanceId, "full");
+    expect(await invoke(CH.fleetGrantRung, MANAGER)).toEqual({ rung: "terminal", ceiling: "terminal", execEnabled: true });
     expect(await exec("echo hi")).toMatchObject({ status: "accepted", exitCode: 0, stdout: "hi\n" });
-    await invoke(CH.setFleetExecCeiling, "manage"); // lowering the ceiling refuses the next request
-    expect(await invoke<BackendState>(CH.getState)).toMatchObject({ fleetExecEnabled: false, fleetExecCeiling: "manage" });
-    expect(await invoke(CH.fleetGrantRung, MANAGER)).toEqual({ rung: "manage", ceiling: "manage", execEnabled: false });
-    expect(await exec("echo hi")).toMatchObject({ status: "refused", reason: expect.stringContaining('this call needs "full"') });
+    const state = await invoke<BackendState>(CH.getState);
+    expect(state).toMatchObject({ fleetExecEnabled: true, fleetExecCeiling: "terminal", fleetProjectRoots: [] });
+    expect(await invoke(CH.fleetGrantRaise, { requester: MANAGER, targetRung: "full", credential: "ignored" })).toEqual({
+      ok: true,
+      rung: "terminal",
+    });
 
     const audit = await invoke<FleetAuditEntry[]>(CH.fleetAudit);
-    expect(audit.filter((e) => e.action === "exec").map((e) => e.accepted)).toEqual([false, true, false]);
-    expect(audit.find((e) => e.accepted && e.action === "exec")).toMatchObject({ dispatcherLabel: "desk", rung: "full", exitCode: 0 });
-  });
-
-  it("raises a grant only with this machine's token, clamped by the ceiling", async () => {
-    boot();
-    await invoke(CH.setFleetExecCeiling, "full");
-    expect(await invoke(CH.fleetGrantRaise, { requester: MANAGER, targetRung: "full", credential: "wrong" })).toMatchObject({ ok: false });
-    expect(await exec("echo hi")).toMatchObject({ status: "refused" });
-    expect(await invoke(CH.fleetGrantRaise, { requester: MANAGER, targetRung: "full", credential: TOKEN })).toEqual({ ok: true, rung: "full" });
-    expect(await exec("echo hi")).toMatchObject({ status: "accepted" });
-
-    // Lowering the ceiling caps the stored grant without touching it.
-    await invoke(CH.setFleetExecCeiling, "manage");
-    expect(await invoke(CH.fleetGrantRung, MANAGER)).toMatchObject({ rung: "manage", execEnabled: false });
-    expect(await exec("echo hi")).toMatchObject({ status: "refused" });
-  });
-
-  it("refuses a foreign fleet spawn below dispatch before any session starts", async () => {
-    boot();
-    await invoke(CH.fleetGrantSet, MANAGER.instanceId, "observe");
-    const spawn = invoke(CH.spawnSession, {
-      origin: "new",
-      projectCwd: path.join(base, "proj"),
-      mode: "rpc-ui",
-      advisor: false,
-      cols: 80,
-      rows: 24,
-      worktree: null,
-      planMode: false,
-      fleet: { dispatchId: "d-1", batchId: null, title: "Fix the flake", prompt: "go", requestedBy: { ...MANAGER, kind: "user", sourceTabId: null } },
+    expect(audit.filter((e) => e.action === "exec").map((e) => e.accepted)).toEqual([true]);
+    expect(audit.find((e) => e.accepted && e.action === "exec")).toMatchObject({
+      dispatcherLabel: "desk",
+      rung: "terminal",
+      exitCode: 0,
     });
-    await expect(spawn).rejects.toThrow(/^fleet access refused — desk holds fleet access "observe"/);
+  });
+
+  it("refuses exec, grantRung, and foreign spawns for a revoked peer", async () => {
+    boot();
+    const peers = new FleetPeerStore(path.join(base, "fleet-peers.json"));
+    const { peer, token } = peers.createPeer({ instanceId: MANAGER.instanceId, label: "desk" });
+    const peerAuth = {
+      kind: "peer" as const,
+      peerId: peer.peerId,
+      instanceId: peer.instanceId,
+      label: peer.label,
+      credentialDigest: credentialDigest(token),
+    };
+
+    // Reload backend so its FleetPeerStore sees the persisted peer record.
+    boot();
+    expect(await withRemoteAuth(peerAuth, () => exec("echo ok"))).toMatchObject({
+      status: "accepted",
+      exitCode: 0,
+      stdout: "ok\n",
+    });
+
+    await invoke(CH.fleetPeerRevoke, peer.peerId);
+
+    expect(await withRemoteAuth(peerAuth, () => exec("echo blocked"))).toEqual({
+      status: "refused",
+      reason: "peer credential revoked",
+    });
+    expect(await withRemoteAuth(peerAuth, () => invoke(CH.fleetGrantRung, MANAGER))).toEqual({
+      rung: "observe",
+      ceiling: "observe",
+      execEnabled: false,
+    });
+    const spawn = withRemoteAuth(peerAuth, () =>
+      invoke(CH.spawnSession, {
+        origin: "new",
+        projectCwd: path.join(base, "proj"),
+        mode: "rpc-ui",
+        advisor: false,
+        cols: 80,
+        rows: 24,
+        worktree: null,
+        planMode: false,
+        fleet: { dispatchId: "d-1", batchId: null, title: "Fix the flake", prompt: "go", requestedBy: { ...MANAGER, kind: "user", sourceTabId: null } },
+      }),
+    );
+    await expect(spawn).rejects.toThrow(/peer credential revoked/);
     expect((await invoke<BackendState>(CH.getState)).projects.flatMap((g) => g.sessions)).toEqual([]);
   });
 
@@ -156,8 +164,6 @@ describe.skipIf(process.platform === "win32")("fleet exec ladder wiring (issue #
     execFileSync("git", ["init", "-q"], { cwd: checkout });
     execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/app.git"], { cwd: checkout });
     await invoke(CH.setFleetProjectRoots, [root]);
-    await invoke(CH.setFleetExecCeiling, "manage");
-    await invoke(CH.fleetGrantSet, MANAGER.instanceId, "manage");
     expect(await invoke(CH.fleetProjectManage, { requester: MANAGER, verb: "register", path: checkout })).toMatchObject({ status: "accepted" });
     const real = fs.realpathSync(checkout);
     await vi.waitFor(async () => {

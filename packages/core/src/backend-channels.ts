@@ -293,7 +293,6 @@ import {
   fleetUpdateRequestCodec,
   fleetGrantRaiseCodec,
   fleetRequesterCodec,
-  fleetRungCodec,
   fleetTerminalEndRequestCodec,
   fleetTerminalIdCodec,
   fleetTerminalOpenRequestCodec,
@@ -1007,16 +1006,6 @@ export const BACKEND_CHANNELS = {
     channel: "settings:setFleetAgentHostTools",
     ...request<[on: boolean], void>([bool()]),
   },
-  /** Host master switch for fleet exec, rung 4 (issue #901, ADR-0062); default off. */
-  setFleetExecEnabled: {
-    channel: "settings:setFleetExecEnabled",
-    ...request<[on: boolean], void>([bool()]),
-  },
-  /** What any dispatcher may at most hold on this machine (issue #901). */
-  setFleetExecCeiling: {
-    channel: "settings:setFleetExecCeiling",
-    ...request<[rung: FleetRung], void>([fleetRungCodec]),
-  },
   /** The absolute roots fleet clone/register may touch (issue #901), whole-list set. */
   setFleetProjectRoots: {
     channel: "settings:setFleetProjectRoots",
@@ -1598,20 +1587,6 @@ export const BACKEND_CHANNELS = {
     >([str(), str(), oneOf("allow", "deny"), nullable(str())]),
   },
   /**
-   * Answers the grant raise card on this machine (#1393). Local only — the
-   * secret must never cross the proxy. Main is the only answerer of the held
-   * host call: the renderer sends a decision plus the member's credential, and
-   * the credential rides once to the member through the dispatcher's own
-   * proxied fleet:grantRaise call, exactly like the Settings ceremony.
-   */
-  answerGrantRaise: {
-    channel: "grant-raise:answer",
-    ...request<
-      [tabId: string, promptId: string, decision: "allow" | "deny", secret: string | null],
-      { ok: true } | { ok: false; reason: string }
-    >([str(), str(), oneOf("allow", "deny"), nullable(str())]),
-  },
-  /**
    * Answers a first-entry session secret card on the owning desktop app (ADR-0105).
    * Desktop-owner-local ONLY: excluded from TAB_ROUTED_REQUESTS and refused by
    * remote-access handlers so plaintext secrets never cross a remote transport.
@@ -1888,32 +1863,12 @@ export const BACKEND_CHANNELS = {
     channel: "fleet:grantRaise",
     ...request<[req: FleetGrantRaiseRequest], FleetGrantRaiseOutcome>([fleetGrantRaiseCodec]),
   },
-  /** Node-local grant edit on this machine's ladder (Fleet-access UI). Local only; null resets the rung to the join default and keeps the named row. */
-  fleetGrantSet: {
-    channel: "fleet:grantSet",
-    ...request<[dispatcherId: string, rung: FleetRung | null], void>([str(), nullable(fleetRungCodec)]),
-  },
-  /** Manager-side ceremony against member `machineKey` (its own remote-instance id). Local only. */
-  fleetGrantRequest: {
-    channel: "fleet:grantRequest",
-    ...request<[machineKey: string, rung: FleetRung, secret: string], FleetGrantRaiseOutcome>([
-      str(),
-      fleetRungCodec,
-      str(),
-    ]),
-  },
   /** Mint an in-memory one-time pairing invite on this machine. Local only. */
   fleetPeerCreateInvite: {
     channel: "fleet:peerCreateInvite",
-    ...request<[rung: FleetRung, ttlMs?: number | null], FleetPairingInviteView>([
-      fleetRungCodec,
+    ...request<[ttlMs?: number | null], FleetPairingInviteView>([
       trailingOptional(nullable(num())),
     ]),
-  },
-  /** Adjust one paired peer's rung on this machine. Local only. */
-  fleetPeerSetRung: {
-    channel: "fleet:peerSetRung",
-    ...request<[peerId: string, rung: FleetRung], void>([str(), fleetRungCodec]),
   },
   /** Revoke one paired peer on this machine and close its active sockets. Local only. */
   fleetPeerRevoke: {

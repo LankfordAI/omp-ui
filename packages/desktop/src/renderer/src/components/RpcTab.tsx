@@ -13,7 +13,6 @@ import { ExtensionDialogHost } from "./ExtensionDialogHost";
 import { ApprovalCard } from "./ApprovalCard";
 import { CloneProgressBanner } from "./CloneProgressBanner";
 import { ProjectRequestCard } from "./ProjectRequestCard";
-import { GrantRaiseCard } from "./GrantRaiseCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { FindBar } from "./FindBar";
 import { InspectorRail } from "./InspectorRail";
@@ -612,7 +611,6 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                   {active && <ApprovalCard tabId={tabId} />}
                   {active && <CloneProgressBanner tabId={tabId} />}
                   {active && <ProjectRequestCard tabId={tabId} />}
-                  {active && <GrantRaiseCard tabId={tabId} />}
                   {active && <SecretRequestCard tabId={tabId} />}
                   {/* No composer here (issue #421): the card keeps its own
                       free-text field for editor/input frames. */}
@@ -714,7 +712,6 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                     <ApprovalCard tabId={tabId} />
                     {active && <CloneProgressBanner tabId={tabId} />}
                     {active && <ProjectRequestCard tabId={tabId} />}
-                    {active && <GrantRaiseCard tabId={tabId} />}
                     {active && <SecretRequestCard tabId={tabId} />}
                     <ExtensionDialogHost
                       tabId={tabId}

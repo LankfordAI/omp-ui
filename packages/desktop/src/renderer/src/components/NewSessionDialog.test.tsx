@@ -28,9 +28,6 @@ function machine(key: string, nickname: string | null, projects: FleetHostProjec
     error: null,
     preference: "normal",
     receivedAt: 1,
-    grantRung: "dispatch",
-    grantCeiling: null,
-    memberExecEnabled: null,
     address: key === "local" ? null : "10.0.0.5",
     sshReachable: null,
     maintenance: null,
@@ -691,6 +688,22 @@ describe("NewSessionDialog unified project view (issue #903)", () => {
       expect.objectContaining({ projectCwd: "/p" }),
     );
     expect(backendMock.remoteInstanceRequest).not.toHaveBeenCalled();
+  });
+
+  it("shows a ready remote machine without the repo as Ephemeral workspace with an API-key hint when it has no configuredProviders", async () => {
+    const remoteNoRepo = machine("inst-1", "box-a", []);
+    remoteNoRepo.report = { ...remoteNoRepo.report!, configuredProviders: [] };
+    machines = [machine("local", "This computer", [project("/p", "aaa")]), remoteNoRepo];
+    useStore.setState({
+      state: { ...localProjectState(), remoteInstances: [remoteInstance({ projects: [] })] },
+    });
+    await render();
+
+    await click(button("Multiple machines"));
+    await click(button("Choose machines"));
+
+    expect(document.body.textContent).toContain("Ephemeral workspace");
+    expect(document.body.textContent).toContain("Uses this computer's API keys");
   });
 });
 

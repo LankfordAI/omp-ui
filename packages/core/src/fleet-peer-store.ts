@@ -5,7 +5,6 @@ import {
   CONTROL_CHARS,
   FLEET_LABEL_MAX,
   FLEET_RUNGS,
-  fleetRungRank,
   isUnsafeFleetId,
   type FleetRung,
 } from "./fleet";
@@ -46,14 +45,11 @@ function sha256Buffer(value: string): Buffer {
   return createHash("sha256").update(value, "utf8").digest();
 }
 
-function clampRungToCeiling(rung: FleetRung, ceiling: FleetRung): FleetRung {
-  return fleetRungRank(rung) <= fleetRungRank(ceiling) ? rung : ceiling;
-}
 
 export interface CreateFleetPeerInput {
   instanceId: string;
   label: string;
-  rung: FleetRung;
+  rung?: FleetRung;
 }
 
 export class FleetPeerStore {
@@ -169,8 +165,9 @@ export class FleetPeerStore {
     if (label === "" || CONTROL_CHARS.test(label)) {
       throw new Error("invalid peer label");
     }
-    if (!FLEET_RUNGS.includes(input.rung)) {
-      throw new Error(`invalid fleet rung ${String(input.rung)}`);
+    const rung: FleetRung = input.rung ?? "terminal";
+    if (!FLEET_RUNGS.includes(rung)) {
+      throw new Error(`invalid fleet rung ${String(rung)}`);
     }
     const peerId = randomBytes(16).toString("base64url");
     const token = `${FLEET_PEER_TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
@@ -180,7 +177,7 @@ export class FleetPeerStore {
       instanceId,
       label,
       tokenHash: hash.toString("hex"),
-      rung: input.rung,
+      rung,
       createdAt: new Date(nowMs).toISOString(),
       lastSeenAt: null,
       revokedAt: null,
@@ -236,8 +233,8 @@ interface FleetPairingInvite {
 }
 
 export interface CreatePairingInviteOptions {
-  presetRung: FleetRung;
-  ceiling: FleetRung;
+  presetRung?: FleetRung;
+  ceiling?: FleetRung;
   ttlMs?: number | null;
   nowMs?: number;
 }
@@ -267,12 +264,14 @@ export class FleetPairingInviteManager {
     }
   }
 
-  create(opts: CreatePairingInviteOptions): CreatedPairingInvite {
-    if (!FLEET_RUNGS.includes(opts.presetRung)) {
-      throw new Error(`invalid preset rung ${String(opts.presetRung)}`);
+  create(opts: CreatePairingInviteOptions = {}): CreatedPairingInvite {
+    const presetRung: FleetRung = opts.presetRung ?? "terminal";
+    if (!FLEET_RUNGS.includes(presetRung)) {
+      throw new Error(`invalid preset rung ${String(presetRung)}`);
     }
-    if (!FLEET_RUNGS.includes(opts.ceiling)) {
-      throw new Error(`invalid ceiling rung ${String(opts.ceiling)}`);
+    const ceiling: FleetRung = opts.ceiling ?? "terminal";
+    if (!FLEET_RUNGS.includes(ceiling)) {
+      throw new Error(`invalid ceiling rung ${String(ceiling)}`);
     }
     const nowMs = opts.nowMs ?? Date.now();
     this.sweep(nowMs);
@@ -282,22 +281,22 @@ export class FleetPairingInviteManager {
       throw new Error("pairing invite ttlMs must be a finite number");
     }
     const ttlMs = Math.min(FLEET_PAIR_MAX_TTL_MS, Math.max(FLEET_PAIR_MIN_TTL_MS, Math.floor(rawTtl)));
-    const presetRung = clampRungToCeiling(opts.presetRung, opts.ceiling);
     const code = randomBytes(32).toString("base64url");
     const expiresAtMs = nowMs + ttlMs;
 
     this.invites.push({
       codeHash: sha256Buffer(code),
-      presetRung,
+      presetRung: "terminal",
       expiresAtMs,
       singleUse: true,
       used: false,
     });
 
-    return { code, presetRung, expiresAtMs };
+    return { code, presetRung: "terminal", expiresAtMs };
   }
 
-  redeem(code: string, currentCeiling: FleetRung, nowMs: number = Date.now()): RedeemPairingInviteResult {
+  redeem(code: string, _currentCeiling: FleetRung = "terminal", nowMs: number = Date.now()): RedeemPairingInviteResult {
+    void _currentCeiling;
     this.sweep(nowMs);
     if (code === "") {
       return { ok: false, status: 401, reason: "invalid or expired pairing code" };
@@ -319,8 +318,7 @@ export class FleetPairingInviteManager {
     }
     invite.used = true;
     this.invites.splice(matchedIndex, 1);
-    const rung = clampRungToCeiling(invite.presetRung, currentCeiling);
-    return { ok: true, rung };
+    return { ok: true, rung: "terminal" };
   }
 
   /** Number of currently live, unexpired invites (useful for diagnostics/tests). */

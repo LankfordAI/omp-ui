@@ -13,12 +13,10 @@ import {
   EXEC_LOCAL_REFUSAL,
   FLEET_APP_NO_RELEASE_DETAIL,
   FLEET_EXEC_POLL_WAIT_MAX_MS,
-  FLEET_RUNGS,
   LOCAL_MACHINE_KEY,
   PROJECT_LOCAL_REFUSAL,
   fleetMachineName,
   fleetMemberAddress,
-  fleetRungAtLeast,
   fleetToolExecPollRequest,
   fleetToolExecRequest,
   fleetToolMachineKey,
@@ -35,8 +33,6 @@ import {
   type FleetExecPollOutcome,
   type FleetExecPollRequest,
   type FleetExecRequest,
-  type FleetGrantRaiseOutcome,
-  type FleetGrantRaiseRequest,
   type FleetHostReport,
   type FleetMachine,
   type FleetMaintenanceRecord,
@@ -48,7 +44,6 @@ import {
   type FleetProviderKeysOutcome,
   type FleetProviderKeysRequest,
   type FleetRequester,
-  type FleetRung,
   type FleetToolExecArgs,
   type FleetToolExecPollArgs,
   type FleetToolProjectArgs,
@@ -78,8 +73,6 @@ import {
 
 /** A joined member's report must arrive inside this window, or the member reads as an error. */
 const HOST_REPORT_TIMEOUT_MS = 4_000;
-/** The rung probe races this window; an older or slow peer reads grantRung null. */
-const GRANT_PROBE_TIMEOUT_MS = 4_000;
 /** One maintenance poll races this bound beside the slower host-report wait, so a wedged member never stretches machines() past report time + 40 s. */
 const MAINTENANCE_POLL_DEADLINE_MS = 40_000;
 /** One TCP probe per host per window (issue #904): the Fleet view polls every 5 s and every tool call reads machines(). */
@@ -133,11 +126,6 @@ function agentAnswerOf(ack: FleetUpdateAck): FleetAgentUpdateAnswer {
 /** Why Update all leaves a member out before asking it anything (issue #990); null to ask. */
 function updateAllSkipReason(machine: FleetMachine): string | null {
   if (machine.status !== "ready") return machine.error ?? machine.status;
-  if (machine.grantRung === null || !fleetRungAtLeast(machine.grantRung, "full")) {
-    return machine.grantRung === null
-      ? "this app's fleet access there is unknown; Update all needs Full control"
-      : `this app holds fleet access "${machine.grantRung}" there; Update all needs Full control`;
-  }
   if (machine.report?.packageFormat === "container") {
     return "runs in a container image; pull and redeploy the image to update it";
   }
@@ -182,9 +170,6 @@ export class FleetHostManager {
         preference,
         report,
         receivedAt: this.#now(),
-        grantRung: null,
-        grantCeiling: null,
-        memberExecEnabled: null,
         address: null,
         sshReachable: null,
         maintenance: null,
@@ -197,9 +182,6 @@ export class FleetHostManager {
         preference,
         report: null,
         receivedAt: null,
-        grantRung: null,
-        grantCeiling: null,
-        memberExecEnabled: null,
         address: null,
         sshReachable: null,
         maintenance: null,
@@ -242,9 +224,6 @@ export class FleetHostManager {
       preference,
       report: null,
       receivedAt: null,
-      grantRung: null,
-      grantCeiling: null,
-      memberExecEnabled: null,
       address: fleetMemberAddress(remote.url),
       sshReachable: null,
       maintenance: null,
@@ -270,8 +249,7 @@ export class FleetHostManager {
           maintenance: await maintenance,
         };
       }
-      const [grant, sshReachable, maintenanceRecord] = await Promise.all([
-        this.#probeGrantRung(remote.id),
+      const [sshReachable, maintenanceRecord] = await Promise.all([
         ssh,
         maintenance,
       ]);
@@ -292,6 +270,13 @@ export class FleetHostManager {
         ...parseFleetUpdateFacts(report),
         modelFavorites: parseFleetModelFavorites(report.modelFavorites),
         capabilities: parseFleetHostCapabilities(report.capabilities),
+        ...(Array.isArray(report.configuredProviders)
+          ? {
+              configuredProviders: report.configuredProviders.filter(
+                (p): p is string => typeof p === "string" && p.trim() !== "",
+              ),
+            }
+          : {}),
       };
       return {
         ...machine,
@@ -299,9 +284,6 @@ export class FleetHostManager {
         error: null,
         report: normalized,
         receivedAt: this.#now(),
-        grantRung: grant?.rung ?? null,
-        grantCeiling: grant?.ceiling ?? null,
-        memberExecEnabled: grant?.execEnabled ?? null,
         sshReachable,
         maintenance: maintenanceRecord,
       };
@@ -333,24 +315,6 @@ export class FleetHostManager {
     return { ...this.#deps.requesterBase(), kind, sourceTabId };
   }
 
-  /** This manager's rung on a member (issue #901), with that member's ceiling and exec switch (issue #1398); null for older/silent peers. */
-  async #probeGrantRung(machineKey: string): Promise<{ rung: FleetRung; ceiling: FleetRung; execEnabled: boolean } | null> {
-    try {
-      const answer = await within(
-        this.#deps.request(machineKey, CH.fleetGrantRung, [this.requester("user", null)]),
-        GRANT_PROBE_TIMEOUT_MS,
-      );
-      if (answer === TIMED_OUT || answer === null || typeof answer !== "object") return null;
-      const { rung, ceiling, execEnabled } = answer as Record<string, unknown>;
-      const rungs = FLEET_RUNGS as readonly string[];
-      if (typeof rung !== "string" || !rungs.includes(rung)) return null;
-      if (typeof ceiling !== "string" || !rungs.includes(ceiling)) return null;
-      if (typeof execEnabled !== "boolean") return null;
-      return { rung: rung as FleetRung, ceiling: ceiling as FleetRung, execEnabled };
-    } catch {
-      return null;
-    }
-  }
 
   /**
    * `omp-ui_fleet_exec` (issue #901): one bounded command on a member. This
@@ -430,25 +394,6 @@ export class FleetHostManager {
     return callFleetMember(this.#deps.request, resolved.machineKey, CH.fleetProjectManage, [req], name);
   }
 
-  /**
-   * The grant-raise ceremony (issue #901) against member `machineKey`: the
-   * freshly typed secret only — the stored encrypted credential is never read.
-   */
-  async requestGrant(machineKey: string, rung: FleetRung, secret: string): Promise<FleetGrantRaiseOutcome> {
-    const remote = this.#deps.remotes().find((r) => r.id === machineKey && r.status !== "self");
-    if (remote === undefined) return { ok: false, reason: "no joined fleet instance has that id" };
-    if (remote.status !== "joined") return { ok: false, reason: `${fleetMachineName(remote)} is not joined` };
-    const name = fleetMachineName(remote);
-    const req: FleetGrantRaiseRequest = { requester: this.requester("user", null), targetRung: rung, credential: secret };
-    try {
-      const answer = await within(this.#deps.request(machineKey, CH.fleetGrantRaise, [req]), MEMBER_CALL_DEADLINE_MS);
-      if (answer === TIMED_OUT) return { ok: false, reason: onMember(name, `no answer within ${MEMBER_CALL_DEADLINE_MS / 1000} s`) };
-      const outcome = answer as FleetGrantRaiseOutcome;
-      return outcome.ok ? outcome : { ok: false, reason: onMember(name, outcome.reason) };
-    } catch (err) {
-      return { ok: false, reason: onMember(name, messageOf(err)) };
-    }
-  }
 
   /**
    * Provider key rollout (issue #905) to member `machineKey`, user-initiated

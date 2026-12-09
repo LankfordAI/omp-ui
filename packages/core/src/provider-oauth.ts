@@ -122,6 +122,15 @@ export class ProviderOAuth {
     return false;
   }
 
+  /** Non-secret list of provider IDs with at least one authenticated OAuth account. */
+  configuredProviderIds(): string[] {
+    const ids: string[] = [];
+    for (const [providerId, accounts] of this.#accounts.entries()) {
+      if (accounts.length > 0) ids.push(providerId);
+    }
+    return ids;
+  }
+
   /** Discover available sign-ins and atomically refresh their OAuth identities. */
   async refresh(): Promise<ProviderOAuthStatus[]> {
     this.#assertUsable();

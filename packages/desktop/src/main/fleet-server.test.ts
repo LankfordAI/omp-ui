@@ -21,10 +21,7 @@ import {
 } from "@omp-ui/core";
 import {
   credentialDigest,
-  hashRemotePassword,
-  passwordSessionCredential,
   withRemoteAuth,
-  withRemoteCredentialDigest,
 } from "@omp-ui/server";
 
 // Fleet update verbs reach core's omp machinery only inside maintenance jobs;
@@ -58,7 +55,6 @@ const A: FleetRequester = { instanceId: "inst-a", label: "studio", kind: "agent"
 
 let base: string;
 let registry: Registry;
-let broadcasts: number;
 let installProviderKey: (envName: string, value: string) => void;
 let live: FleetServer[];
 let clientEvents: Array<{ channel: string; args: unknown[] }>;
@@ -143,14 +139,11 @@ function server(
     registry,
     ...(peers === undefined ? {} : { peers }),
     logDir: path.join(base, "logs"),
-    broadcast: () => {
-      broadcasts += 1;
-    },
+    broadcast: () => {},
     addProject:
       addProject ??
       (async (dir) => {
         registry.addProject(dir);
-        broadcasts += 1;
       }),
     installProviderKey: (envName, value) => installProviderKey(envName, value),
     ompInstallPath: () => ompInstallPath,
@@ -180,7 +173,6 @@ function grant(instanceId: string, rung: FleetRung): void {
 beforeEach(() => {
   base = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-server-"));
   registry = Registry.load(path.join(base, "registry.json"));
-  broadcasts = 0;
   installProviderKey = () => {};
   live = [];
   clientEvents = [];
@@ -214,49 +206,17 @@ afterEach(() => {
   fs.rmSync(base, { recursive: true, force: true });
 });
 
-describe("FleetServer ladder (issue #901)", () => {
-  it("defaults an unknown dispatcher to dispatch and names it without granting anything", () => {
+describe("FleetServer personal-fleet trust model (issue #901)", () => {
+  it("grants full terminal capability to authenticated peers and returns compat grantRung", () => {
     const s = server();
-    expect(s.grantRung(A)).toEqual({ rung: "dispatch", ceiling: "dispatch", execEnabled: false });
-    expect(registry.getSetting("fleetGrants")["inst-a"]).toMatchObject({ label: "studio" });
-    expect(registry.getSetting("fleetGrants")["inst-a"]?.rung).toBeUndefined();
-    expect(s.check(A, "dispatch")).toEqual({ ok: true, rung: "dispatch" });
-    expect(s.check(A, "manage").ok).toBe(false);
-  });
-
-  // Every grant × ceiling: the effective rung never exceeds the ceiling, and
-  // the ceiling is the sole member-side master gate.
-  it.each(FLEET_RUNGS.flatMap((g) => FLEET_RUNGS.map((c) => [g, c] as const)))(
-    "grant %s under ceiling %s",
-    (granted, ceiling) => {
-      registry.setSetting("fleetExecCeiling", ceiling);
-      grant(A.instanceId, granted);
-      const s = server();
-      const rank = (r: FleetRung): number => FLEET_RUNGS.indexOf(r);
-      const effective = FLEET_RUNGS[Math.min(rank(granted), rank(ceiling))]!;
-      expect(s.grantRung(A)).toEqual({
-        rung: effective,
-        ceiling,
-        execEnabled: rank(ceiling) >= rank("full"),
-      });
-      for (const need of FLEET_RUNGS) {
-        expect(s.check(A, need).ok).toBe(rank(effective) >= rank(need));
-      }
-    },
-  );
-
-  it("allows exec and terminal from ceiling alone without a separate fleetExecEnabled toggle", () => {
-    registry.setSetting("fleetExecEnabled", false);
-    registry.setSetting("fleetExecCeiling", "terminal");
-    grant(A.instanceId, "terminal");
-    const s = server();
-    expect(s.check(A, "full")).toEqual({ ok: true, rung: "terminal" });
-    expect(s.check(A, "terminal")).toEqual({ ok: true, rung: "terminal" });
     expect(s.grantRung(A)).toEqual({ rung: "terminal", ceiling: "terminal", execEnabled: true });
-
-    registry.setSetting("fleetExecCeiling", "manage");
-    expect(s.check(A, "full")).toEqual({ ok: false, reason: expect.stringContaining('this call needs "full"') });
-    expect(s.grantRung(A)).toEqual({ rung: "manage", ceiling: "manage", execEnabled: false });
+    for (const need of FLEET_RUNGS) {
+      expect(s.check(A, need)).toEqual({ ok: true, rung: "terminal" });
+    }
+    expect(s.check({ ...A, instanceId: "__proto__" }, "observe")).toEqual({
+      ok: false,
+      reason: "dispatcher id must not be a prototype key",
+    });
   });
 });
 
@@ -264,26 +224,27 @@ posix("FleetServer fleet terminal (issue #991)", () => {
   const B: FleetRequester = { instanceId: "inst-b", label: "laptop", kind: "user", sourceTabId: null };
   const open = (s: FleetServer, who: FleetRequester, terminalId: string) =>
     s.terminalOpen({ requester: who, terminalId, cols: 80, rows: 24 });
-  const openLadder = () => {
-    registry.setSetting("fleetExecCeiling", "terminal");
-  };
+  const openLadder = () => {};
 
-  it("refuses Full control: a login shell needs the Terminal rung above it", () => {
-    openLadder();
-    grant(A.instanceId, "full");
-    const s = server();
-    expect(open(s, A, "t-1")).toEqual({ status: "refused", reason: expect.stringContaining('needs "terminal"') });
+  it("refuses a revoked peer without spawning and audits the refusal", () => {
+    const peers = new FleetPeerStore(path.join(base, "fleet-peers.json"));
+    const { peer, token } = peers.createPeer({ instanceId: A.instanceId, label: "studio" });
+    peers.revoke(peer.peerId);
+    const peerAuth = {
+      kind: "peer" as const,
+      peerId: peer.peerId,
+      instanceId: peer.instanceId,
+      label: peer.label,
+      credentialDigest: credentialDigest(token),
+    };
+    const s = server(undefined, undefined, undefined, peers);
+    expect(withRemoteAuth(peerAuth, () => open(s, A, "t-1"))).toEqual({
+      status: "refused",
+      reason: "peer credential revoked",
+    });
     expect(spawned).toEqual([]);
     expect(s.auditEntries()).toEqual([expect.objectContaining({ action: "terminal", accepted: false, rung: "terminal" })]);
   });
-
-  it("is unreachable at the default ceiling even with a Terminal grant", () => {
-    registry.setSetting("fleetExecCeiling", "dispatch");
-    grant(A.instanceId, "terminal");
-    expect(open(server(), A, "t-1").status).toBe("refused");
-    expect(spawned).toEqual([]);
-  });
-
   it("streams to clients, takes only its dispatcher's input, and ends on the owner's end", () => {
     openLadder();
     grant(A.instanceId, "terminal");
@@ -306,29 +267,6 @@ posix("FleetServer fleet terminal (issue #991)", () => {
     expect(clientEvents.at(-1)).toEqual({ channel: "fleet:memberTerminalExit", args: ["t-1", 0] });
     expect(s.auditEntries().at(-1)).toMatchObject({ action: "terminal", detail: "t-1 ended (closed)", exitCode: 0 });
     expect(s.terminalRenew({ requester: A, terminalIds: ["t-1"] })).toEqual({ alive: [] });
-  });
-
-  it("ends the shell when its dispatcher drops below the Terminal rung", () => {
-    openLadder();
-    grant(A.instanceId, "terminal");
-    const s = server();
-    open(s, A, "t-1");
-    s.setGrant(A.instanceId, "full");
-    expect(spawned[0]!.killed).toBe(true);
-    spawned[0]!.exit(129);
-    expect(s.auditEntries().at(-1)).toMatchObject({ action: "terminal", detail: "t-1 ended (revoked)" });
-  });
-
-  it("ends the shell when lowering the ceiling drops the dispatcher below Terminal", () => {
-    openLadder();
-    grant(A.instanceId, "terminal");
-    const s = server();
-    open(s, A, "t-1");
-    registry.setSetting("fleetExecCeiling", "manage");
-    s.enforceLadder();
-    expect(spawned[0]!.killed).toBe(true);
-    spawned[0]!.exit(129);
-    expect(s.auditEntries().at(-1)).toMatchObject({ action: "terminal", detail: "t-1 ended (revoked)" });
   });
 
   it("ends a shell whose lease lapses unrenewed and keeps a renewed one", () => {
@@ -375,25 +313,32 @@ posix("FleetServer fleet terminal (issue #991)", () => {
 });
 
 posix("FleetServer.exec", () => {
-  it("refuses below the ladder without spawning and audits the refusal", async () => {
+  it("refuses a revoked peer without spawning and audits the refusal", async () => {
+    const peers = new FleetPeerStore(path.join(base, "fleet-peers.json"));
+    const { peer, token } = peers.createPeer({ instanceId: A.instanceId, label: "studio" });
+    peers.revoke(peer.peerId);
+    const peerAuth = {
+      kind: "peer" as const,
+      peerId: peer.peerId,
+      instanceId: peer.instanceId,
+      label: peer.label,
+      credentialDigest: credentialDigest(token),
+    };
     const spawnFn = vi.fn();
-    const s = server(undefined, undefined, { spawnFn });
-    const outcome = await s.exec({ requester: A, command: "echo hi", cwd: null, timeoutMs: null });
-    expect(outcome.status).toBe("refused");
+    const s = server(undefined, undefined, { spawnFn }, peers);
+    const outcome = await withRemoteAuth(peerAuth, () => s.exec({ requester: A, command: "echo hi", cwd: null, timeoutMs: null }));
+    expect(outcome).toEqual({ status: "refused", reason: "peer credential revoked" });
     expect(spawnFn).not.toHaveBeenCalled();
     expect(s.auditEntries()).toEqual([
       expect.objectContaining({ action: "exec", rung: "full", accepted: false, detail: "echo hi", dispatcherId: "inst-a" }),
     ]);
   });
 
-  it("runs once every gate is open and records the rung used", async () => {
-    registry.setSetting("fleetExecEnabled", true);
-    registry.setSetting("fleetExecCeiling", "full");
-    grant(A.instanceId, "full");
+  it("runs for an authenticated peer and records the terminal rung", async () => {
     const s = server();
     const outcome = await s.exec({ requester: A, command: "echo hi; exit 3", cwd: base, timeoutMs: null });
     expect(outcome).toMatchObject({ status: "accepted", exitCode: 3, stdout: "hi\n", truncated: false, timedOut: false });
-    expect(s.auditEntries().at(-1)).toMatchObject({ action: "exec", rung: "full", accepted: true, exitCode: 3 });
+    expect(s.auditEntries().at(-1)).toMatchObject({ action: "exec", rung: "terminal", accepted: true, exitCode: 3 });
     const log = fs.readFileSync(path.join(base, "logs", "fleet-audit.log"), "utf8");
     expect(log).toContain('"action":"exec"');
   });
@@ -453,146 +398,30 @@ posix("runFleetCommand", () => {
   });
 });
 
-describe("FleetServer.grantRaise", () => {
-  const TOKEN = "node-join-token-abcdef";
+describe("FleetServer.grantRaise compat stub", () => {
+  it("returns terminal for an authenticated non-revoked peer and refuses a revoked peer", () => {
+    const peers = new FleetPeerStore(path.join(base, "fleet-peers.json"));
+    const { peer, token } = peers.createPeer({ instanceId: A.instanceId, label: "studio" });
+    const peerAuth = {
+      kind: "peer" as const,
+      peerId: peer.peerId,
+      instanceId: peer.instanceId,
+      label: peer.label,
+      credentialDigest: credentialDigest(token),
+    };
+    const s = server(undefined, undefined, undefined, peers);
+    expect(withRemoteAuth(peerAuth, () => s.grantRaise({ requester: A, targetRung: "manage", credential: "" }))).toEqual({
+      ok: true,
+      rung: "terminal",
+    });
+    expect(s.auditEntries().at(-1)).toMatchObject({ action: "grant-raise", accepted: true });
 
-  beforeEach(() => {
-    registry.setSetting("remoteToken", TOKEN);
-    registry.setSetting("fleetExecCeiling", "manage");
-  });
-
-  it("refuses a wrong credential without writing a grant", () => {
-    const s = server();
-    expect(s.grantRaise({ requester: A, targetRung: "manage", credential: "guess" })).toEqual({ ok: false, reason: expect.any(String) });
-    expect(registry.getSetting("fleetGrants")["inst-a"]).toBeUndefined();
-    expect(s.auditEntries().at(-1)).toMatchObject({ action: "grant-raise", accepted: false });
-    expect(JSON.stringify(s.auditEntries())).not.toContain("guess");
-  });
-
-  it("refuses an empty credential even when no token is configured", () => {
-    registry.setSetting("remoteToken", "");
-    expect(server().grantRaise({ requester: A, targetRung: "observe", credential: "" }).ok).toBe(false);
-  });
-
-  it("grants with the node's token", () => {
-    const s = server();
-    expect(s.grantRaise({ requester: A, targetRung: "manage", credential: TOKEN })).toEqual({ ok: true, rung: "manage" });
-    expect(registry.getSetting("fleetGrants")["inst-a"]).toMatchObject({ rung: "manage", label: "studio" });
-    expect(s.check(A, "manage")).toEqual({ ok: true, rung: "manage" });
-    expect(broadcasts).toBe(1);
-  });
-
-  it("refuses a target above the ceiling even with the right credential", () => {
-    const s = server();
-    const outcome = s.grantRaise({ requester: A, targetRung: "full", credential: TOKEN });
-    expect(outcome).toEqual({ ok: false, reason: expect.stringContaining('"manage"') });
-    expect(registry.getSetting("fleetGrants")["inst-a"]?.rung).toBeUndefined();
-  });
-
-  it("accepts the password and its session credential", () => {
-    registry.setSetting("remoteToken", "");
-    const { salt, hash } = hashRemotePassword("correct horse");
-    registry.setSetting("remotePasswordSalt", salt);
-    registry.setSetting("remotePasswordHash", hash);
-    expect(server().grantRaise({ requester: A, targetRung: "manage", credential: "correct horse" }).ok).toBe(true);
-    const B: FleetRequester = { ...A, instanceId: "inst-b" };
-    expect(server().grantRaise({ requester: B, targetRung: "observe", credential: passwordSessionCredential(hash) }).ok).toBe(true);
-    expect(server().grantRaise({ requester: B, targetRung: "manage", credential: "wrong horse" }).ok).toBe(false);
-  });
-
-  it("binds the dispatcher id to the high-entropy credential digest, refuses a different credential on raise and check(), and never hashes raw passwords with SHA-256", () => {
-    registry.setSetting("remoteToken", TOKEN);
-    const { salt, hash } = hashRemotePassword("correct horse");
-    registry.setSetting("remotePasswordSalt", salt);
-    registry.setSetting("remotePasswordHash", hash);
-    registry.setSetting("fleetExecEnabled", true);
-    registry.setSetting("fleetExecCeiling", "full");
-    const s = server();
-    expect(s.grantRaise({ requester: A, targetRung: "full", credential: "correct horse" }).ok).toBe(true);
-    const storedDigest = registry.getSetting("fleetGrants")["inst-a"]?.credentialDigest;
-    // Must bind to the session-credential digest, NEVER unsalted sha256(rawPassword).
-    expect(storedDigest).toBe(credentialDigest(passwordSessionCredential(hash)));
-    expect(storedDigest).not.toBe(credentialDigest("correct horse"));
-    // The password's session credential represents the same password-backed identity.
-    expect(
-      s.grantRaise({ requester: A, targetRung: "full", credential: passwordSessionCredential(hash) }).ok,
-    ).toBe(true);
-    // A different valid credential (the bearer token) claiming inst-a is refused on BOTH grantRaise and check().
-    expect(
-      s.grantRaise({ requester: A, targetRung: "observe", credential: TOKEN }),
-    ).toEqual({ ok: false, reason: expect.stringContaining("bound to a different credential") });
-    expect(registry.getSetting("fleetGrants")["inst-a"]).toMatchObject({ rung: "full" });
-    expect(withRemoteCredentialDigest(credentialDigest(TOKEN), () => s.check(A, "full"))).toEqual({
+    peers.revoke(peer.peerId);
+    expect(withRemoteAuth(peerAuth, () => s.grantRaise({ requester: A, targetRung: "manage", credential: "" }))).toEqual({
       ok: false,
-      reason: expect.stringContaining("bound to a different credential"),
+      reason: "peer credential revoked",
     });
-    // The bound session credential passes check().
-    expect(
-      withRemoteCredentialDigest(credentialDigest(passwordSessionCredential(hash)), () => s.check(A, "full")),
-    ).toEqual({ ok: true, rung: "full" });
-    // The earlier mismatch was audited as refused.
-    expect(
-      s.auditEntries().some((e) => e.action === "grant-raise" && !e.accepted && e.detail.includes("different credential")),
-    ).toBe(true);
-  });
-
-  it("backfills the digest on an unbound legacy row and then enforces it", () => {
-    registry.setSetting("remoteToken", TOKEN);
-    const s = server();
-    // Pre-existing first-sight row from an older build: no credentialDigest.
-    registry.setSetting("fleetGrants", { "inst-a": { label: "studio", updatedAt: "t" } });
-    expect(s.grantRaise({ requester: A, targetRung: "manage", credential: TOKEN }).ok).toBe(true);
-    expect(registry.getSetting("fleetGrants")["inst-a"]?.credentialDigest).toBe(credentialDigest(TOKEN));
-    // A second dispatcher token now claiming inst-a is refused.
-    const B: FleetRequester = { ...A, instanceId: "inst-a" };
-    registry.setSetting("remoteToken", "rotated-token");
-    expect(s.grantRaise({ requester: B, targetRung: "observe", credential: "rotated-token" }).ok).toBe(false);
-    expect(registry.getSetting("fleetGrants")["inst-a"]?.rung).toBe("manage");
-  });
-});
-
-describe("FleetServer.setGrant", () => {
-  it("sets, keeps the first-sight label and credentialDigest, and null resets to the default while keeping the named row", () => {
-    const s = server();
-    s.grantRung(A); // first sight records the label
-    s.setGrant("inst-a", "observe");
-    expect(registry.getSetting("fleetGrants")["inst-a"]).toMatchObject({ rung: "observe", label: "studio" });
-    expect(s.check(A, "dispatch").ok).toBe(false);
-    s.setGrant("inst-a", null);
-    expect(registry.getSetting("fleetGrants")["inst-a"]).toEqual({ label: "studio", updatedAt: expect.any(String) });
-    expect(s.check(A, "dispatch").ok).toBe(true);
-    s.setGrant("inst-a", null); // already at the default: no write, no audit line
-    expect(s.auditEntries().map((e) => e.detail)).toEqual(["set observe", "reset to default"]);
-    // Preserves credentialDigest across local rung edits and refuses prototype keys.
-    const token = "set-grant-token";
-    registry.setSetting("remoteToken", token);
-    registry.setSetting("fleetExecCeiling", "full");
-    expect(s.grantRaise({ requester: A, targetRung: "manage", credential: token }).ok).toBe(true);
-    s.setGrant("inst-a", "full");
-    expect(registry.getSetting("fleetGrants")["inst-a"]?.credentialDigest).toBe(credentialDigest(token));
-    expect(() => s.setGrant("toString", "full")).toThrow(/prototype key/);
-  });
-
-  it("reset to default unbinds the credential, re-opening the raise path after a rotation", () => {
-    registry.setSetting("remoteToken", "rotate-me");
-    registry.setSetting("fleetExecCeiling", "full");
-    const s = server();
-    expect(s.grantRaise({ requester: A, targetRung: "manage", credential: "rotate-me" }).ok).toBe(true);
-    // The owner rotates the token: the old binding refuses the new credential…
-    registry.setSetting("remoteToken", "rotated");
-    expect(
-      s.grantRaise({ requester: A, targetRung: "observe", credential: "rotated" }),
-    ).toEqual({ ok: false, reason: expect.stringContaining("bound to a different credential") });
-    // …and the owner-local reset is the documented way out: it drops the
-    // binding while keeping the named row.
-    s.setGrant("inst-a", null);
-    expect(registry.getSetting("fleetGrants")["inst-a"]).toEqual({
-      label: "studio",
-      updatedAt: expect.any(String),
-    });
-    // Re-granting under the rotated credential now binds it fresh.
-    expect(s.grantRaise({ requester: A, targetRung: "manage", credential: "rotated" }).ok).toBe(true);
-    expect(registry.getSetting("fleetGrants")["inst-a"]?.credentialDigest).toBe(credentialDigest("rotated"));
+    expect(s.auditEntries().at(-1)).toMatchObject({ action: "grant-raise", accepted: false });
   });
 });
 
@@ -751,10 +580,25 @@ posix("FleetServer.projectFiles (Project copy, issue #992)", () => {
     registry.addProject(checkout);
   });
 
-  it("refuses below Manage projects without writing", async () => {
-    grant(A.instanceId, "dispatch");
-    const outcome = await server().projectFiles({ requester: A, path: checkout, files: [{ path: ".env", data: b64("A=1"), executable: false }] });
-    expect(outcome.status).toBe("refused");
+  it("refuses a revoked peer without writing", async () => {
+    const peers = new FleetPeerStore(path.join(base, "fleet-peers.json"));
+    const { peer, token } = peers.createPeer({ instanceId: A.instanceId, label: "studio" });
+    peers.revoke(peer.peerId);
+    const peerAuth = {
+      kind: "peer" as const,
+      peerId: peer.peerId,
+      instanceId: peer.instanceId,
+      label: peer.label,
+      credentialDigest: credentialDigest(token),
+    };
+    const outcome = await withRemoteAuth(peerAuth, () =>
+      server(undefined, undefined, undefined, peers).projectFiles({
+        requester: A,
+        path: checkout,
+        files: [{ path: ".env", data: b64("A=1"), executable: false }],
+      }),
+    );
+    expect(outcome).toEqual({ status: "refused", reason: "peer credential revoked" });
     expect(fs.existsSync(path.join(checkout, ".env"))).toBe(false);
   });
 
@@ -823,23 +667,24 @@ function openFull(instanceId: string): void {
 }
 
 posix("FleetServer detached exec (issue #905)", () => {
-  it("follows the ladder: refused below Full control and when the ceiling drops below Full", () => {
-    registry.setSetting("fleetExecCeiling", "full");
-    grant(A.instanceId, "manage");
-    const s = server();
-    expect(s.execDetach({ requester: A, command: "sleep 1", cwd: null, timeoutMs: null })).toEqual({
+  it("refuses a revoked peer without starting detached exec", () => {
+    const peers = new FleetPeerStore(path.join(base, "fleet-peers.json"));
+    const { peer, token } = peers.createPeer({ instanceId: A.instanceId, label: "studio" });
+    peers.revoke(peer.peerId);
+    const peerAuth = {
+      kind: "peer" as const,
+      peerId: peer.peerId,
+      instanceId: peer.instanceId,
+      label: peer.label,
+      credentialDigest: credentialDigest(token),
+    };
+    const s = server(undefined, undefined, undefined, peers);
+    expect(withRemoteAuth(peerAuth, () => s.execDetach({ requester: A, command: "sleep 1", cwd: null, timeoutMs: null }))).toEqual({
       status: "refused",
-      reason: expect.stringContaining('this call needs "full"'),
-    });
-    grant(A.instanceId, "full");
-    registry.setSetting("fleetExecCeiling", "manage");
-    expect(s.execDetach({ requester: A, command: "sleep 2", cwd: null, timeoutMs: null })).toEqual({
-      status: "refused",
-      reason: expect.stringContaining('this call needs "full"'),
+      reason: "peer credential revoked",
     });
     expect(s.auditEntries()).toEqual([
       expect.objectContaining({ action: "exec-detached", rung: "full", accepted: false, detail: "sleep 1" }),
-      expect.objectContaining({ action: "exec-detached", rung: "full", accepted: false, detail: "sleep 2" }),
     ]);
   });
 
@@ -850,7 +695,7 @@ posix("FleetServer detached exec (issue #905)", () => {
     if (start.status !== "accepted") throw new Error(start.reason);
     const id8 = start.execId.slice(0, 8);
     expect(s.auditEntries()).toEqual([
-      expect.objectContaining({ action: "exec-detached", rung: "full", accepted: true, detail: `${id8} echo hi; exit 2`, exitCode: null }),
+      expect.objectContaining({ action: "exec-detached", rung: "terminal", accepted: true, detail: `${id8} echo hi; exit 2`, exitCode: null }),
     ]);
     const outcome = await s.execPoll({ requester: A, execId: start.execId, waitMs: 5_000, cancel: false });
     expect(outcome).toMatchObject({ status: "accepted", state: "exited", exitCode: 2, stdout: "hi\n" });
@@ -863,33 +708,6 @@ posix("FleetServer detached exec (issue #905)", () => {
     expect(log).toContain('"action":"exec-detached"');
   });
 
-  it("revokes a running exec when setGrant lowers its starter below Full control", async () => {
-    openFull(A.instanceId);
-    const s = server();
-    const start = s.execDetach({ requester: A, command: "sleep 30", cwd: null, timeoutMs: null });
-    if (start.status !== "accepted") throw new Error(start.reason);
-    s.setGrant(A.instanceId, "manage");
-    expect(await s.execPoll({ requester: A, execId: start.execId, waitMs: 5_000, cancel: false })).toMatchObject({
-      status: "accepted",
-      state: "revoked",
-      exitCode: null,
-    });
-    expect(s.auditEntries().at(-1)).toMatchObject({ action: "exec-detached", accepted: true, detail: `${start.execId.slice(0, 8)} revoked` });
-  });
-
-  it("revokes a running exec when lowering the ceiling drops it below Full control", async () => {
-    openFull(A.instanceId);
-    const s = server();
-    const start = s.execDetach({ requester: A, command: "sleep 30", cwd: null, timeoutMs: null });
-    if (start.status !== "accepted") throw new Error(start.reason);
-    registry.setSetting("fleetExecCeiling", "manage");
-    s.enforceLadder();
-    expect(await s.execPoll({ requester: A, execId: start.execId, waitMs: 5_000, cancel: false })).toMatchObject({
-      status: "accepted",
-      state: "revoked",
-      exitCode: null,
-    });
-  });
 });
 
 describe("FleetServer.providerKeys (issue #905)", () => {
@@ -908,14 +726,24 @@ describe("FleetServer.providerKeys (issue #905)", () => {
     }
   }
 
-  it("refuses below Full control without installing and audits names only", () => {
-    registry.setSetting("fleetExecEnabled", true);
-    registry.setSetting("fleetExecCeiling", "full");
-    grant(A.instanceId, "manage");
+  it("refuses a revoked peer without installing and audits names only", () => {
+    const peers = new FleetPeerStore(path.join(base, "fleet-peers.json"));
+    const { peer, token } = peers.createPeer({ instanceId: A.instanceId, label: "studio" });
+    peers.revoke(peer.peerId);
+    const peerAuth = {
+      kind: "peer" as const,
+      peerId: peer.peerId,
+      instanceId: peer.instanceId,
+      label: peer.label,
+      credentialDigest: credentialDigest(token),
+    };
     const install = vi.fn();
     installProviderKey = install;
-    const s = server();
-    expect(s.providerKeys({ requester: A, keys })).toEqual({ status: "refused", reason: expect.stringContaining('this call needs "full"') });
+    const s = server(undefined, undefined, undefined, peers);
+    expect(withRemoteAuth(peerAuth, () => s.providerKeys({ requester: A, keys }))).toEqual({
+      status: "refused",
+      reason: "peer credential revoked",
+    });
     expect(install).not.toHaveBeenCalled();
     expect(s.auditEntries()).toEqual([
       expect.objectContaining({ action: "keys", rung: "full", accepted: false, detail: "OPENAI_API_KEY, ANTHROPIC_API_KEY" }),
@@ -939,7 +767,7 @@ describe("FleetServer.providerKeys (issue #905)", () => {
     expect(stored.get("OPENAI_API_KEY")).toBe(OPENAI);
     expect(s.auditEntries().at(-1)).toMatchObject({
       action: "keys",
-      rung: "full",
+      rung: "terminal",
       accepted: false,
       detail: "installed OPENAI_API_KEY; failed ANTHROPIC_API_KEY",
     });
@@ -959,37 +787,26 @@ function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void } {
 }
 
 describe("FleetServer.updateMember (fleet remote version update)", () => {
-  it("refuses below Full control with the exact ladder string and audits the verb", async () => {
-    registry.setSetting("fleetExecCeiling", "full");
-    registry.setSetting("fleetExecEnabled", true);
-    grant(A.instanceId, "manage");
-    const s = server();
-    expect(await s.updateMember(updateReq())).toEqual({
+  it("refuses a revoked peer and audits the verb", async () => {
+    const peers = new FleetPeerStore(path.join(base, "fleet-peers.json"));
+    const { peer, token } = peers.createPeer({ instanceId: A.instanceId, label: "studio" });
+    peers.revoke(peer.peerId);
+    const peerAuth = {
+      kind: "peer" as const,
+      peerId: peer.peerId,
+      instanceId: peer.instanceId,
+      label: peer.label,
+      credentialDigest: credentialDigest(token),
+    };
+    const s = server(undefined, undefined, undefined, peers);
+    expect(await withRemoteAuth(peerAuth, () => s.updateMember(updateReq()))).toEqual({
       status: "refused",
-      reason: 'studio holds fleet access "manage" on this machine; this call needs "full"',
+      reason: "peer credential revoked",
     });
     expect(s.auditEntries()).toEqual([
       expect.objectContaining({ action: "update", dispatcherId: "inst-a", rung: "full", accepted: false, detail: "omp check" }),
     ]);
     expect(updateStubs.checkOmpUpdate).not.toHaveBeenCalled();
-  });
-
-  it("refuses when the ceiling drops to manage even at a full grant", async () => {
-    openFull(A.instanceId);
-    registry.setSetting("fleetExecCeiling", "manage");
-    const s = server();
-    expect(await s.updateMember(updateReq({ target: "app", action: "stage" }))).toEqual({
-      status: "refused",
-      reason: 'studio holds fleet access "manage" on this machine; this call needs "full"',
-    });
-    expect(await s.updateMember(updateReq({ target: "app", action: "apply" }))).toEqual({
-      status: "refused",
-      reason: 'studio holds fleet access "manage" on this machine; this call needs "full"',
-    });
-    expect(s.auditEntries().map((e) => [e.action, e.accepted, e.detail])).toEqual([
-      ["update", false, "app stage"],
-      ["update", false, "app apply"],
-    ]);
   });
 
   it("answers omp/check from this machine's install facts and audits versions only", async () => {
@@ -1065,7 +882,7 @@ describe("FleetServer.updateMember (fleet remote version update)", () => {
     if (ack.status !== "accepted" || !("jobId" in ack)) throw new Error(JSON.stringify(ack));
     expect(s.auditEntries().at(-1)).toMatchObject({
       action: "update",
-      rung: "full",
+      rung: "terminal",
       accepted: true,
       detail: `omp → 18.13.1 (job ${ack.jobId.slice(0, 8)})`,
     });
@@ -1310,14 +1127,23 @@ describe("FleetServer.updateMember (fleet remote version update)", () => {
     expect(s.auditEntries().length).toBe(before);
   });
 
-  it("revokes a running maintenance job when the ladder drops, and never applies late", async () => {
-    openFull(A.instanceId);
+  it("revokes a running maintenance job when the peer is revoked, and never applies late", async () => {
+    const peers = new FleetPeerStore(path.join(base, "fleet-peers.json"));
+    const { peer, token } = peers.createPeer({ instanceId: A.instanceId, label: "studio" });
+    const peerAuth = {
+      kind: "peer" as const,
+      peerId: peer.peerId,
+      instanceId: peer.instanceId,
+      label: peer.label,
+      credentialDigest: credentialDigest(token),
+    };
     const dl = deferred<void>();
     updateStubs.downloadOmp.mockReturnValue(dl.promise);
-    const s = server();
-    const ack = await s.updateMember(updateReq({ action: "stage", version: "18.13.1" }));
+    const s = server(undefined, undefined, undefined, peers);
+    const ack = await withRemoteAuth(peerAuth, () => s.updateMember(updateReq({ action: "stage", version: "18.13.1" })));
     if (ack.status !== "accepted" || !("jobId" in ack)) throw new Error(JSON.stringify(ack));
-    s.setGrant(A.instanceId, "manage");
+    peers.revoke(peer.peerId);
+    s.enforceLadder();
     expect(await s.updatePoll({ requester: A, jobId: ack.jobId, waitMs: 0 })).toMatchObject({ state: "revoked" });
     dl.resolve();
     await Promise.resolve();
@@ -1352,23 +1178,35 @@ describe("FleetServer.send (issue #959)", () => {
     mode: "queue",
   });
 
-  it("refuses a foreign instance below Dispatch, audits it, and never delivers", async () => {
-    grant(A.instanceId, "observe");
-    const s = server();
-    expect(await s.send(sendReq(A))).toEqual({ status: "refused", reason: expect.stringContaining('"dispatch"') });
+  it("refuses a revoked peer, audits it, and never delivers", async () => {
+    const peers = new FleetPeerStore(path.join(base, "fleet-peers.json"));
+    const { peer, token } = peers.createPeer({ instanceId: A.instanceId, label: "studio" });
+    peers.revoke(peer.peerId);
+    const peerAuth = {
+      kind: "peer" as const,
+      peerId: peer.peerId,
+      instanceId: peer.instanceId,
+      label: peer.label,
+      credentialDigest: credentialDigest(token),
+    };
+    const s = server(undefined, undefined, undefined, peers);
+    expect(await withRemoteAuth(peerAuth, () => s.send(sendReq(A)))).toEqual({
+      status: "refused",
+      reason: "peer credential revoked",
+    });
     expect(deliverSend).not.toHaveBeenCalled();
     expect(s.auditEntries()).toEqual([
       expect.objectContaining({ action: "send", rung: "dispatch", accepted: false, detail: "d1234567", dispatcherId: "inst-a" }),
     ]);
   });
 
-  it("delivers a foreign instance at Dispatch and audits without the message text", async () => {
+  it("delivers for an authenticated peer and audits without the message text", async () => {
     const s = server();
     const req = sendReq(A);
     expect(await s.send(req)).toEqual({ status: "delivered" });
     expect(deliverSend).toHaveBeenCalledWith(req);
     expect(s.auditEntries()).toEqual([
-      expect.objectContaining({ action: "send", rung: "dispatch", accepted: true, detail: "d1234567 delivered" }),
+      expect.objectContaining({ action: "send", rung: "terminal", accepted: true, detail: "d1234567 delivered" }),
     ]);
     const log = fs.readFileSync(path.join(base, "logs", "fleet-audit.log"), "utf8");
     for (const text of [log, JSON.stringify(s.auditEntries())]) expect(text).not.toContain(SECRET);
@@ -1390,34 +1228,45 @@ describe("FleetServer.send (issue #959)", () => {
 
 describe("FleetServer.stop / settle (issues #1164, #1165)", () => {
   it.each(["stop", "settle"] as const)(
-    "%s refuses a foreign instance below Dispatch, audits it, and never delivers; delivers at Dispatch",
+    "%s refuses a revoked peer and delivers for an authenticated peer",
     async (verb) => {
+      const peers = new FleetPeerStore(path.join(base, "fleet-peers.json"));
+      const { peer, token } = peers.createPeer({ instanceId: A.instanceId, label: "studio" });
+      const peerAuth = {
+        kind: "peer" as const,
+        peerId: peer.peerId,
+        instanceId: peer.instanceId,
+        label: peer.label,
+        credentialDigest: credentialDigest(token),
+      };
       const deliver = verb === "stop" ? deliverStop : deliverSettle;
       const req: FleetSessionRequest = { requester: A, dispatchId: "d1234567-89ab-cdef" };
-      grant(A.instanceId, "observe");
-      const s = server();
-      expect(await s[verb](req)).toEqual({ status: "refused", reason: expect.stringContaining('"dispatch"') });
-      expect(deliver).not.toHaveBeenCalled();
-      grant(A.instanceId, "dispatch");
-      expect(await s[verb](req)).toEqual({ status: verb === "stop" ? "stopped" : "settled" });
+      const s = server(undefined, undefined, undefined, peers);
+      expect(await withRemoteAuth(peerAuth, () => s[verb](req))).toEqual({ status: verb === "stop" ? "stopped" : "settled" });
       expect(deliver).toHaveBeenCalledWith(req);
+
+      peers.revoke(peer.peerId);
+      deliver.mockClear();
+      expect(await withRemoteAuth(peerAuth, () => s[verb](req))).toEqual({
+        status: "refused",
+        reason: "peer credential revoked",
+      });
+      expect(deliver).not.toHaveBeenCalled();
       expect(s.auditEntries()).toEqual([
+        expect.objectContaining({ action: verb, rung: "terminal", accepted: true, detail: `d1234567 ${verb === "stop" ? "stopped" : "settled"}` }),
         expect.objectContaining({ action: verb, rung: "dispatch", accepted: false, detail: "d1234567" }),
-        expect.objectContaining({ action: verb, rung: "dispatch", accepted: true, detail: `d1234567 ${verb === "stop" ? "stopped" : "settled"}` }),
       ]);
     },
   );
 });
 
 describe("FleetServer per-peer auth (FleetPeerStore)", () => {
-  it("authorizes check() and grantRung() from the peer record clamped by ceiling and refuses mismatched requester.instanceId", () => {
+  it("authorizes an active peer at terminal, returns compat grantRung, and refuses mismatched requester.instanceId", () => {
     const peers = new FleetPeerStore(path.join(base, "fleet-peers.json"));
     const { peer, token } = peers.createPeer({
       instanceId: A.instanceId,
       label: "studio-peer",
-      rung: "full",
     });
-    registry.setSetting("fleetExecCeiling", "manage");
     const s = server(undefined, undefined, undefined, peers);
     const peerAuth = {
       kind: "peer" as const,
@@ -1427,26 +1276,14 @@ describe("FleetServer per-peer auth (FleetPeerStore)", () => {
       credentialDigest: credentialDigest(token),
     };
 
-    // Effective rung is min(peer.rung="full", ceiling="manage") = "manage".
     expect(withRemoteAuth(peerAuth, () => s.grantRung(A))).toEqual({
-      rung: "manage",
-      ceiling: "manage",
-      execEnabled: false,
-    });
-    expect(withRemoteAuth(peerAuth, () => s.check(A, "manage"))).toEqual({ ok: true, rung: "manage" });
-    expect(withRemoteAuth(peerAuth, () => s.check(A, "full"))).toEqual({
-      ok: false,
-      reason: expect.stringContaining('"manage"'),
-    });
-
-    // Raising ceiling allows peer's granted "full" rung without touching fleetGrants.
-    registry.setSetting("fleetExecCeiling", "full");
-    expect(withRemoteAuth(peerAuth, () => s.grantRung(A))).toEqual({
-      rung: "full",
-      ceiling: "full",
+      rung: "terminal",
+      ceiling: "terminal",
       execEnabled: true,
     });
-    expect(withRemoteAuth(peerAuth, () => s.check(A, "full"))).toEqual({ ok: true, rung: "full" });
+    expect(withRemoteAuth(peerAuth, () => s.check(A, "manage"))).toEqual({ ok: true, rung: "terminal" });
+    expect(withRemoteAuth(peerAuth, () => s.check(A, "full"))).toEqual({ ok: true, rung: "terminal" });
+    expect(withRemoteAuth(peerAuth, () => s.check(A, "terminal"))).toEqual({ ok: true, rung: "terminal" });
 
     // Forged requester.instanceId is refused with "peer identity mismatch".
     const forged: FleetRequester = { ...A, instanceId: "inst-forged" };

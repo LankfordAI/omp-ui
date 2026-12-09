@@ -246,7 +246,6 @@ describe("host registration definitions", () => {
         "omp-ui_fleet_exec_poll",
         "omp-ui_fleet_project",
         "omp-ui_fleet_update",
-        "omp-ui_fleet_grant_raise",
       ],
     ],
     [
@@ -297,7 +296,6 @@ describe("host registration definitions", () => {
         "omp-ui_fleet_exec_poll",
         "omp-ui_fleet_project",
         "omp-ui_fleet_update",
-        "omp-ui_fleet_grant_raise",
       ],
     ],
   ])("registers %j as exactly these tools in order", (opts, names) => {
@@ -398,14 +396,13 @@ describe("host registration definitions", () => {
       expect(tool.parameters.type).toBe("object");
       expect(tool.parameters.additionalProperties).toBe(false);
     }
-    expect(fleet).toHaveLength(6);
+    expect(fleet).toHaveLength(5);
     expect(fleet.map((tool) => tool.parameters.required ?? [])).toEqual([
       [],
       ["machine", "command"],
       ["machine", "execId"],
       ["machine", "verb"],
       ["machine", "target", "action"],
-      ["machine", "rung"],
     ]);
     const exec = fleet[1]!.parameters.properties as Record<string, Record<string, unknown>>;
     expect(exec.detach).toMatchObject({ type: "boolean" });
@@ -596,7 +593,6 @@ describe("host registration definitions", () => {
       "omp-ui_fleet_exec_poll",
       "omp-ui_fleet_project",
       "omp-ui_fleet_update",
-      "omp-ui_fleet_grant_raise",
       THEME_TOOL_NAME,
       THEME_SET_TOOL_NAME,
       THEME_LIST_TOOL_NAME,
@@ -613,7 +609,7 @@ describe("host registration definitions", () => {
     ];
     const discoverable = all.filter((t) => t.loadMode === "discoverable");
     expect(discoverable.map((t) => t.name)).toEqual(expectedDiscoverable);
-    expect(discoverable).toHaveLength(26);
+    expect(discoverable).toHaveLength(25);
     for (const tool of discoverable) {
       const firstSentence = tool.description.split(/\.\s+/)[0] ?? "";
       expect(firstSentence.length, `${tool.name} first sentence`).toBeGreaterThan(10);

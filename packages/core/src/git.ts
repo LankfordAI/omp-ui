@@ -3,8 +3,7 @@ import { promisify } from "node:util";
 import { withoutAppImageRuntime } from "./appimage-env";
 import { withoutProviderKeys } from "./provider-catalog";
 
-const execFileP = promisify(execFile);
-
+const execFileAsync = promisify(execFile);
 /**
  * A branch or ref name accepted from a renderer or remote client: never a git
  * option. `git branch` has no `--` end-of-options marker, so a leading dash is
@@ -20,6 +19,8 @@ export interface GitOptions {
   env?: NodeJS.ProcessEnv;
   /** Exit codes that are answers, not failures: their stdout resolves instead of rejecting. */
   allowExit?: number[];
+  /** Optional UTF-8 stdin payload (used by `git commit-tree` for verbatim messages). */
+  input?: string;
 }
 
 interface GitFailure extends Error {
@@ -36,14 +37,33 @@ export async function git(
   options: GitOptions = {},
 ): Promise<string> {
   try {
-    const { stdout } = await execFileP("git", args, {
+    const execOpts = {
       cwd,
       // Provider keys never ride a git child (finding 9): a repo's hook or
       // credential helper runs with this env.
       env: Object.assign(withoutProviderKeys(withoutAppImageRuntime()), options.env),
       timeout: options.timeoutMs,
       maxBuffer: 32 * 1024 * 1024,
-      encoding: "utf8",
+      encoding: "utf8" as const,
+    };
+    if (options.input === undefined) {
+      const { stdout } = await execFileAsync("git", args, execOpts);
+      return stdout;
+    }
+    const { stdout } = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+      const child = execFile("git", args, execOpts, (error, out, err) => {
+        if (error) {
+          reject(Object.assign(error, { stdout: out, stderr: err }));
+        } else {
+          resolve({ stdout: out, stderr: err });
+        }
+      });
+      if (child.stdin !== null) {
+        child.stdin.on("error", () => {
+          // Ignore EPIPE when git exits before consuming all stdin.
+        });
+        child.stdin.end(options.input, "utf8");
+      }
     });
     return stdout;
   } catch (error) {

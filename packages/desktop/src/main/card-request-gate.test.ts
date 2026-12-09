@@ -1,9 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
-import type { FleetGrantRaisePrompt } from "@omp-ui/core";
 import { CardRequestGate } from "./card-request-gate";
 
+interface TestGrantRaisePrompt {
+  promptId: string;
+  machine: string;
+  rung: string;
+  currentRung: string | null;
+  requestedAt: string;
+}
+
 const TAB = "tab-1";
-const prompt = (promptId: string): FleetGrantRaisePrompt => ({
+const prompt = (promptId: string): TestGrantRaisePrompt => ({
   promptId,
   machine: "studio",
   rung: "manage",
@@ -16,7 +23,7 @@ function gate() {
   const onSettled = vi.fn<(tabId: string) => void>();
   const onRaised = vi.fn<(tabId: string) => void>();
   const onSettleAttention = vi.fn<(tabId: string) => void>();
-  const g = new CardRequestGate<FleetGrantRaisePrompt, Decision>(
+  const g = new CardRequestGate<TestGrantRaisePrompt, Decision>(
     { broadcast: async () => {}, onSettled, onRaised, onSettleAttention, perRun: 2 },
     "grant raise",
   );

@@ -9,6 +9,7 @@ import type {
 import { parseFleetSpawnSpec, type FleetSpawnSpec } from "./fleet";
 import { CARRYOVER_CONTEXT_CHAR_MAX } from "./carryover-context";
 import { parseSwarmSpawnSpec, type SwarmSpawnSpec } from "./swarm";
+import { PROVIDER_ENV_NAMES, isForwardableProviderEnv } from "./provider-catalog";
 
 type ObjectValue = Record<string, unknown>;
 function hasOwn(value: ObjectValue, key: string): boolean {
@@ -201,6 +202,7 @@ const NEW_KEYS = [
   "capabilityOverrides",
   "fleet",
   "swarm",
+  "ephemeralProviderEnv",
 ] as const;
 
 const CHAT_KEYS = ["origin", "chat", "mode", "advisor", "advisorModel", "cols", "rows", "private", "askSource"] as const;
@@ -336,6 +338,35 @@ export function parseSpawnRequest(raw: unknown): SpawnRequest {
     }
     if (hasOwn(value, "experiment")) throw new Error("spawn request.swarm cannot carry experiment");
   }
+  let ephemeralProviderEnv: Record<string, string> | undefined;
+  if (hasOwn(value, "ephemeralProviderEnv")) {
+    if (mode !== "rpc-ui") {
+      throw new Error("spawn request.ephemeralProviderEnv requires rpc-ui");
+    }
+    const rawEnv = objectValue(value.ephemeralProviderEnv, "spawn request.ephemeralProviderEnv");
+    const parsedEnv: Record<string, string> = {};
+    for (const [key, val] of Object.entries(rawEnv)) {
+      if (!PROVIDER_ENV_NAMES.includes(key)) {
+        throw new Error(`spawn request.ephemeralProviderEnv.${key} is not a known provider env variable`);
+      }
+      if (!isForwardableProviderEnv(key)) {
+        throw new Error(`spawn request.ephemeralProviderEnv.${key} cannot be forwarded`);
+      }
+      if (typeof val !== "string" || val.length === 0) {
+        throw new Error(`spawn request.ephemeralProviderEnv.${key} must be a non-empty string`);
+      }
+      if (val.includes("\0") || /\s/.test(val)) {
+        throw new Error(`spawn request.ephemeralProviderEnv.${key} must not contain whitespace or NUL bytes`);
+      }
+      if (Buffer.byteLength(val, "utf8") > 8192) {
+        throw new Error(`spawn request.ephemeralProviderEnv.${key} exceeds 8192 bytes`);
+      }
+      parsedEnv[key] = val;
+    }
+    if (Object.keys(parsedEnv).length > 0) {
+      ephemeralProviderEnv = parsedEnv;
+    }
+  }
   const common = {
     origin: "new" as const,
     projectCwd: requiredString(value, "projectCwd"),
@@ -357,5 +388,6 @@ export function parseSpawnRequest(raw: unknown): SpawnRequest {
         ...(planMode === undefined ? {} : { planMode }),
         ...(fleet === undefined ? {} : { fleet }),
         ...(swarm === undefined ? {} : { swarm }),
+        ...(ephemeralProviderEnv === undefined ? {} : { ephemeralProviderEnv }),
       };
 }

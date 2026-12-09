@@ -15,7 +15,11 @@ import {
   FLEET_STATUS_WAIT_MAX_MS,
   LOCAL_MACHINE_KEY,
   PLACEMENT_WEIGHT,
+  PROVIDER_ENV_NAMES,
+  PROVIDER_KEY_SPECS,
+  NoNewCommitsError,
   choosePlacement,
+  createDeterministicEphemeralBaseCommit,
   createLocalGitBundle,
   defaultPullBranchName,
   deriveFleetTitle,
@@ -23,15 +27,16 @@ import {
   fleetChildBusy,
   fleetChoiceText,
   fleetMachineName,
-  fleetRungAtLeast,
   fleetSessionState,
   git,
+  isForwardableProviderEnv,
   mintBranchName,
   parseFleetDispatchRequest,
   parseFleetModelChoice,
+  providerEnvNamesForModel,
   sanitizeLocalPullBranchName,
-  slugifyProjectName,
   snapshotLocalWipCommit,
+  unbundleAndRebaseEphemeralBranch,
   unbundlePulledBranch,
   unmetFleetRequirements,
   validateFleetTitle,
@@ -39,6 +44,7 @@ import {
   type FleetDispatchOutcome,
   type FleetDispatchRequest,
   type FleetDispatchResult,
+  type FleetEphemeralWorkspace,
   type FleetFinishOutcome,
   type FleetFinishRequest,
   type FleetGitBundlePullAbortRequest,
@@ -57,8 +63,6 @@ import {
   type FleetHostProject,
   type FleetMachine,
   type FleetPendingDispatch,
-  type FleetProjectManageOutcome,
-  type FleetProjectManageRequest,
   type FleetPullBranchOptions,
   type FleetPullBranchResult,
   type FleetRequester,
@@ -117,6 +121,10 @@ export interface SessionSchedulerDeps {
   stopLocal(req: FleetSessionRequest): Promise<FleetStopOutcome>;
   settleLocal(req: FleetSessionRequest): Promise<FleetSettleOutcome>;
   sessionCapabilityOverrides(tabId: string): SessionCapabilityOverrides | null;
+  /** Optional: reads local provider API key value (stored/env/shell) for RAM-only forwarding to remote workers. */
+  providerKeyValue?: (envName: string) => string | null;
+  /** Optional: returns local favorite model selectors (star order) for fallback model selection when forwarding keys. */
+  localModelFavorites?: () => string[];
   now?: () => number;
   uuid?: () => string;
 }
@@ -128,10 +136,14 @@ interface ResolvedTarget {
   projectCwd: string;
   project: FleetHostProject | null;
   failure: string | null;
-  /** True when the remote machine lacks the repo and must be provisioned before spawning. */
-  needsProvision?: boolean;
-  /** Local source checkout used for commit sync or on-demand provisioning, when available. */
+  /** True when the remote machine lacks a matching checkout and will receive a disposable ephemeral workspace. */
+  ephemeralFallback?: boolean;
+  /** Local source checkout used for commit sync or ephemeral workspace staging, when available. */
   localSourceCwd?: string | null;
+  /** Normalized repositoryKey of the local source project, if any. */
+  localRepositoryKey?: string | null;
+  /** Display name of the local source project, if any. */
+  localProjectName?: string | null;
 }
 
 /** True when `cwd` exists on disk as a git checkout (`.git` dir or file). */
@@ -144,17 +156,14 @@ function hasLocalGitCheckout(cwd: string | null | undefined): cwd is string {
   }
 }
 
-/** Reads `origin`'s https:// URL from a local repo (excluding embedded credentials), or null. */
-async function readHttpsOriginUrl(cwd: string): Promise<string | null> {
-  try {
-    const raw = (await git(cwd, ["remote", "get-url", "origin"], { timeoutMs: 5_000 })).trim();
-    if (!raw.toLowerCase().startsWith("https://")) return null;
-    const parsed = new URL(raw);
-    if (parsed.protocol !== "https:" || parsed.username !== "" || parsed.password !== "") return null;
-    return parsed.toString();
-  } catch {
-    return null;
-  }
+const EPHEMERAL_BASE_REF_PREFIX = "refs/omp-ui/ephemeral-base/";
+
+function modelProviderPrefix(selector: string | null | undefined): string | null {
+  if (!selector) return null;
+  const trimmed = selector.trim();
+  const slash = trimmed.indexOf("/");
+  if (slash <= 0) return null;
+  return trimmed.slice(0, slash).toLowerCase();
 }
 
 /** Streams a local bundle file to a remote member via pushStart/pushChunk/pushFinish. */
@@ -269,7 +278,7 @@ export class SessionScheduler {
       targets.map(async (target): Promise<FleetDispatchOutcome> => {
         const dispatchId = req.retryOf?.dispatchId ?? this.#uuid();
         let projectCwd = target.projectCwd;
-        if (target.failure !== null || (target.project === null && !target.needsProvision)) {
+        if (target.failure !== null || (target.project === null && !target.ephemeralFallback)) {
           return { dispatchId, machineKey: target.machineKey, projectCwd, status: "failed", message: target.failure ?? "no project" };
         }
         const local = target.machineKey === LOCAL_MACHINE_KEY;
@@ -284,38 +293,56 @@ export class SessionScheduler {
         const deadlineMs = opts.deadlineMs ?? USER_FLEET_DEADLINE_MS;
         const machineName = target.machine ? fleetMachineName(target.machine) : target.machineKey;
         let baseRef: string | null = null;
-        let memberHeadSha: string | null = target.project?.headCommit ?? null;
-        let alreadySynced = false;
+        const memberHeadSha: string | null = target.project?.headCommit ?? null;
+        let ephemeralWorkspace: FleetEphemeralWorkspace | null = null;
+        let pinnedWipRef: { localCwd: string; ref: string } | null = null;
 
-        // Phase 6: On-demand repo provisioning when target lacks the repo and autoProvision is enabled.
-        if (!local && target.needsProvision) {
-          const provisioned = await this.#provisionTargetRepo({
-            target,
-            dispatchId,
-            requester: requestedBy,
-            machineName,
-            deadlineMs,
-          });
-          if (!provisioned.ok) {
-            return { dispatchId, machineKey: target.machineKey, projectCwd, status: "failed", message: provisioned.reason };
+        // Resolve RAM-only provider key forwarding before staging anything on the worker.
+        let ephemeralProviderEnv: Record<string, string> | undefined;
+        let effectivePreferredModel = req.preferredModel;
+        if (!local && target.machine !== null) {
+          const keyPlan = this.resolveEphemeralProviderEnv(
+            target.machine,
+            req.model ?? null,
+            req.preferredModel ?? null,
+          );
+          if (!keyPlan.ok) {
+            return { dispatchId, machineKey: target.machineKey, projectCwd, status: "failed", message: keyPlan.reason };
           }
-          projectCwd = provisioned.projectCwd;
-          memberHeadSha = provisioned.headCommit;
-          if (provisioned.syncedRef !== null) {
-            baseRef = provisioned.syncedRef;
-            alreadySynced = true;
+          ephemeralProviderEnv = keyPlan.env;
+          if (keyPlan.preferredModel !== undefined && effectivePreferredModel === undefined && req.model === undefined) {
+            effectivePreferredModel = keyPlan.preferredModel;
           }
         }
 
-        // Phase 6: Exact-commit dispatch sync from a local git repo to a remote worktree target.
         const syncMode = req.syncBase ?? "commit";
-        if (
+        // Fallback zero-setup ephemeral workspace when the remote host lacks the repo.
+        if (!local && target.ephemeralFallback) {
+          const staged = await this.#stageEphemeralWorkspace({
+            localCwd: target.localSourceCwd ?? "",
+            projectName: target.localProjectName ?? path.basename(target.localSourceCwd ?? projectCwd),
+            repositoryKey: target.localRepositoryKey ?? null,
+            machineKey: target.machineKey,
+            machineName,
+            dispatchId,
+            syncMode: syncMode === "none" ? "commit" : syncMode,
+            explicitBaseCommit: req.baseCommit ?? null,
+            requester: requestedBy,
+            deadlineMs,
+          });
+          if (!staged.ok) {
+            return { dispatchId, machineKey: target.machineKey, projectCwd, status: "failed", message: staged.reason };
+          }
+          projectCwd = staged.ephemeralWorkspace.workspacePath;
+          ephemeralWorkspace = staged.ephemeralWorkspace;
+          pinnedWipRef = staged.pinnedWipRef;
+        } else if (
           !local &&
-          !alreadySynced &&
           syncMode !== "none" &&
           req.workspace === "worktree" &&
           hasLocalGitCheckout(target.localSourceCwd)
         ) {
+          // Persistent path: exact-commit dispatch sync from a local git repo to a remote worktree target.
           const synced = await this.#syncBaseCommitToMember({
             localCwd: target.localSourceCwd,
             machineKey: target.machineKey,
@@ -352,16 +379,19 @@ export class SessionScheduler {
                   skills: { ...inheritedOverrides.skills },
                 },
               }),
+          ...(ephemeralProviderEnv !== undefined ? { ephemeralProviderEnv } : {}),
           worktree:
-            req.workspace === "worktree"
-              ? {
-                  mint: {
-                    branch: mintBranchName(worktreeBranchPrefix(projectCwd)),
-                    baseRef,
-                    baseBranch: null,
-                  },
-                }
-              : null,
+            ephemeralWorkspace !== null
+              ? null
+              : req.workspace === "worktree"
+                ? {
+                    mint: {
+                      branch: mintBranchName(worktreeBranchPrefix(projectCwd)),
+                      baseRef,
+                      baseBranch: null,
+                    },
+                  }
+                : null,
           fleet: {
             dispatchId,
             batchId,
@@ -369,9 +399,10 @@ export class SessionScheduler {
             prompt: req.prompt,
             requestedBy,
             ...(req.model === undefined ? {} : { model: req.model }),
-            ...(req.preferredModel === undefined ? {} : { preferredModel: req.preferredModel }),
+            ...(effectivePreferredModel === undefined ? {} : { preferredModel: effectivePreferredModel }),
             ...(req.thinkingLevel === undefined ? {} : { thinkingLevel: req.thinkingLevel }),
             ...(who.kind === "routine" ? { routine: who.routine } : {}),
+            ...(ephemeralWorkspace === null ? {} : { ephemeralWorkspace }),
           },
         };
         const sendSpawn = (s: NewRpcSpawnRequest): Promise<SpawnAnswer> =>
@@ -384,10 +415,16 @@ export class SessionScheduler {
           try {
             answer = await within(sendSpawn(spawn), deadlineMs);
           } catch (err) {
+            const msg = messageOf(err);
+            if (!local && msg.includes("unknown field ephemeralProviderEnv")) {
+              throw new Error(`${machineName} runs an older omp-ui without ephemeral key forwarding — update omp-ui there.`, { cause: err });
+            }
+            if (!local && msg.includes("unknown field ephemeralWorkspace")) {
+              throw new Error(`${machineName} runs an older omp-ui without ephemeral workspaces — update omp-ui there.`, { cause: err });
+            }
             // #1329: an older remote owner predating `preferredModel` rejects
             // the unknown key before minting anything. Retry once without the
             // soft preference so the remote falls back to its own favorites/project chain.
-            const msg = messageOf(err);
             if (!local && spawn.fleet?.preferredModel !== undefined && msg.includes("unknown field preferredModel")) {
               const { preferredModel: _dropped, ...compatFleet } = spawn.fleet;
               answer = await within(sendSpawn({ ...spawn, fleet: compatFleet }), deadlineMs);
@@ -416,6 +453,9 @@ export class SessionScheduler {
           }
           unknown = `no answer within ${Math.round(deadlineMs / 1000)} s; the session may still start`;
         } catch (err) {
+          if (pinnedWipRef !== null) {
+            await git(pinnedWipRef.localCwd, ["update-ref", "-d", pinnedWipRef.ref], { timeoutMs: 5_000 }).catch(() => {});
+          }
           const message = messageOf(err);
           if (local || !message.includes("remote connection lost")) {
             return { dispatchId, machineKey: target.machineKey, projectCwd, status: "failed", message };
@@ -450,6 +490,158 @@ export class SessionScheduler {
     return { batchId, outcomes };
   }
 
+  /** True when the orchestrator has at least one forwardable model-group API key. */
+  hasForwardableModelKey(): boolean {
+    const read = this.#deps.providerKeyValue;
+    if (!read) return false;
+    for (const spec of PROVIDER_KEY_SPECS) {
+      if (spec.group !== "models") continue;
+      const names = [spec.env, ...(spec.alsoRead ?? [])].filter(isForwardableProviderEnv);
+      for (const name of names) {
+        try {
+          const val = read(name);
+          if (val !== null && val.trim() !== "") return true;
+        } catch {
+          // Skip invalid/unreadable env name.
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Computes the RAM-only `ephemeralProviderEnv` overlay for a remote spawn.
+   * Forwards nothing when the worker already configures the target model's provider;
+   * forwards only missing API keys when available locally; returns an actionable
+   * error if an OAuth-only or absent provider is required.
+   */
+  resolveEphemeralProviderEnv(
+    machine: FleetMachine,
+    requestedModel: string | null,
+    preferredModel: string | null,
+  ): { ok: true; env?: Record<string, string>; preferredModel?: string } | { ok: false; reason: string } {
+    const read = this.#deps.providerKeyValue;
+    const isSearchProvider = (id: string): boolean =>
+      PROVIDER_KEY_SPECS.some((s) => s.group === "search" && s.id === id);
+    const workerProviders = new Set(
+      (machine.report?.configuredProviders ?? [])
+        .map((p) => p.toLowerCase())
+        .filter((p) => !isSearchProvider(p)),
+    );
+    const workerHasAnyProvider =
+      workerProviders.size > 0 || (machine.report?.projects.some((p) => p.providerReady) ?? false);
+    const machineName = fleetMachineName(machine);
+    const favorites = this.#deps.localModelFavorites?.() ?? [];
+    const selector = requestedModel ?? preferredModel ?? favorites[0] ?? null;
+    const targetProvider = modelProviderPrefix(selector);
+
+    const collect = (envNames: readonly string[]): Record<string, string> => {
+      const out: Record<string, string> = {};
+      if (!read) return out;
+      for (const name of envNames) {
+        if (!isForwardableProviderEnv(name)) continue;
+        try {
+          const val = read(name);
+          if (val !== null && val.trim() !== "" && !/\s/.test(val) && !val.includes("\0")) {
+            out[name] = val;
+          }
+        } catch {
+          // Ignore unreadable key.
+        }
+      }
+      return out;
+    };
+
+    if (targetProvider !== null && workerProviders.has(targetProvider)) {
+      return { ok: true };
+    }
+
+    if (requestedModel === null && workerHasAnyProvider && (targetProvider === null || !read)) {
+      return { ok: true };
+    }
+
+    if (selector === null && !workerHasAnyProvider) {
+      const all = collect(PROVIDER_ENV_NAMES);
+      const hasModelKey = PROVIDER_KEY_SPECS.some(
+        (s) =>
+          s.group === "models" &&
+          [s.env, ...(s.alsoRead ?? [])].some((n) => isForwardableProviderEnv(n) && all[n] !== undefined),
+      );
+      if (!hasModelKey) {
+        return {
+          ok: false,
+          reason: `${machineName} has no model provider configured and this computer has no API keys to forward.`,
+        };
+      }
+      return {
+        ok: true,
+        env: all,
+        ...(favorites[0] !== undefined ? { preferredModel: favorites[0] } : {}),
+      };
+    }
+
+    if (targetProvider !== null) {
+      const needed = providerEnvNamesForModel(selector);
+      const forwarded = collect(needed);
+      const spec = PROVIDER_KEY_SPECS.find((s) => s.id === targetProvider && s.group === "models");
+      const hasTargetKey =
+        spec !== undefined &&
+        [spec.env, ...(spec.alsoRead ?? [])].some((n) => isForwardableProviderEnv(n) && forwarded[n] !== undefined);
+      if (hasTargetKey) {
+        return {
+          ok: true,
+          env: forwarded,
+          ...(requestedModel === null && preferredModel === null && selector !== null ? { preferredModel: selector } : {}),
+        };
+      }
+      if (requestedModel !== null) {
+        return {
+          ok: false,
+          reason: `${machineName} has no credential for provider ${targetProvider}; sign in on ${machineName} or choose a model backed by an API key.`,
+        };
+      }
+      if (workerHasAnyProvider) {
+        return { ok: true };
+      }
+      const all = collect(PROVIDER_ENV_NAMES);
+      const hasAnyModelKey = PROVIDER_KEY_SPECS.some(
+        (s) =>
+          s.group === "models" &&
+          [s.env, ...(s.alsoRead ?? [])].some((n) => isForwardableProviderEnv(n) && all[n] !== undefined),
+      );
+      if (hasAnyModelKey) {
+        const fallbackFav = favorites.find((fav) => {
+          const p = modelProviderPrefix(fav);
+          const s = p ? PROVIDER_KEY_SPECS.find((x) => x.id === p && x.group === "models") : undefined;
+          return (
+            s !== undefined &&
+            [s.env, ...(s.alsoRead ?? [])].some((n) => isForwardableProviderEnv(n) && all[n] !== undefined)
+          );
+        });
+        return {
+          ok: true,
+          env: all,
+          ...(fallbackFav !== undefined ? { preferredModel: fallbackFav } : {}),
+        };
+      }
+      return {
+        ok: false,
+        reason: `${machineName} has no credential for provider ${targetProvider}; sign in on ${machineName} or choose a model backed by an API key.`,
+      };
+    }
+
+    return { ok: true };
+  }
+
+  #machineProviderEligible(machine: FleetMachine, project: FleetHostProject | null): boolean {
+    if (machine.key === LOCAL_MACHINE_KEY) return project?.providerReady === true;
+    if (project?.providerReady === true) return true;
+    const hasModelProvider = (machine.report?.configuredProviders ?? []).some(
+      (p) => !PROVIDER_KEY_SPECS.some((s) => s.group === "search" && s.id === p.toLowerCase()),
+    );
+    if (hasModelProvider) return true;
+    return this.hasForwardableModelKey();
+  }
   #resolveTargets(req: FleetDispatchRequest, machines: FleetMachine[]): ResolvedTarget[] {
     const byKey = new Map(machines.map((m) => [m.key, m]));
     const localMachine = byKey.get(LOCAL_MACHINE_KEY);
@@ -458,17 +650,7 @@ export class SessionScheduler {
       repositoryKey === null ? undefined : localProjects.find((p) => p.repositoryKey === repositoryKey);
     const wantsChoice = req.model !== undefined || req.thinkingLevel !== undefined;
     const requires = req.requires ?? [];
-    const autoProvision = req.autoProvision === true;
     const SKEW = (name: string) => `${name} runs an omp-ui without dispatch model selection; update omp-ui there`;
-    const canProvisionMachine = (machine: FleetMachine): boolean =>
-      machine.key !== LOCAL_MACHINE_KEY &&
-      machine.status === "ready" &&
-      machine.report !== null &&
-      machine.grantRung !== null &&
-      fleetRungAtLeast(machine.grantRung, "manage") &&
-      Array.isArray(machine.report.projectRoots) &&
-      machine.report.projectRoots.length > 0 &&
-      (!wantsChoice || machine.report.modelFavorites !== null);
 
     if (req.targets.kind === "explicit") {
       return req.targets.picks.map((pick): ResolvedTarget => {
@@ -485,31 +667,44 @@ export class SessionScheduler {
             return { ...target, failure: `${name} is missing required capabilities: ${missing.join(", ")}` };
           }
         }
-        const project = machine.report.projects.find((p) => p.path === pick.projectCwd);
+        const localSource =
+          localProjects.find((p) => p.path === pick.projectCwd) ??
+          localProjects.find((p) => p.repositoryKey !== null && p.repositoryKey === pick.projectCwd);
+        const project =
+          machine.report.projects.find((p) => p.path === pick.projectCwd) ??
+          (localSource?.repositoryKey != null
+            ? machine.report.projects.find((p) => p.repositoryKey === localSource.repositoryKey)
+            : undefined);
         if (project === undefined) {
-          if (autoProvision && canProvisionMachine(machine)) {
-            // Allow provisioning when pick.projectCwd names a local project checkout or repository key.
-            const localSource =
-              localProjects.find((p) => p.path === pick.projectCwd) ??
-              localProjects.find((p) => p.repositoryKey !== null && p.repositoryKey === pick.projectCwd);
-            if (localSource !== undefined) {
+          if (machine.key !== LOCAL_MACHINE_KEY && localSource !== undefined) {
+            if (localSource.isGitRepo === false || !hasLocalGitCheckout(localSource.path)) {
               return {
                 ...target,
-                needsProvision: true,
-                localSourceCwd: localSource.path,
+                failure: `${name} does not have a checkout of ${localSource.name}, and ephemeral workspaces require a git repository.`,
               };
             }
+            if (!this.#machineProviderEligible(machine, null)) {
+              return { ...target, failure: `no model provider on ${name}` };
+            }
+            if (wantsChoice && machine.report.modelFavorites === null) return { ...target, failure: SKEW(name) };
+            return {
+              ...target,
+              ephemeralFallback: true,
+              localSourceCwd: localSource.path,
+              localRepositoryKey: localSource.repositoryKey,
+              localProjectName: localSource.name,
+            };
           }
           return { ...target, failure: `${name} has no project ${pick.projectCwd}` };
         }
-        if (!project.providerReady) return { ...target, failure: `no model provider on ${name}` };
+        if (!this.#machineProviderEligible(machine, project)) return { ...target, failure: `no model provider on ${name}` };
         if (wantsChoice && machine.report.modelFavorites === null) return { ...target, failure: SKEW(name) };
         const localMatch =
           machine.key === LOCAL_MACHINE_KEY
             ? project
             : (findLocalByRepoKey(project.repositoryKey) ??
                 localProjects.find((p) => p.path === pick.projectCwd));
-        return { ...target, project, localSourceCwd: localMatch?.path ?? null };
+        return { ...target, projectCwd: project.path, project, localSourceCwd: localMatch?.path ?? null };
       });
     }
     const { reference, count } = req.targets;
@@ -519,32 +714,28 @@ export class SessionScheduler {
       throw new Error(`${reference.projectCwd} is not a ready project on that fleet machine`);
     }
     const key = refProject.repositoryKey;
-    const localSourceCwd =
-      refMachine.key === LOCAL_MACHINE_KEY
-        ? refProject.path
-        : (findLocalByRepoKey(key)?.path ?? null);
-    const holders: Array<{ machine: FleetMachine; project: FleetHostProject | null; needsProvision: boolean }> = [];
-    if (key === null && !autoProvision) {
-      holders.push({ machine: refMachine, project: refProject, needsProvision: false });
-    } else {
-      for (const machine of machines) {
-        if (machine.status !== "ready" || machine.report === null) continue;
-        const project =
-          machine === refMachine
-            ? refProject
-            : key === null
-              ? undefined
-              : machine.report.projects.find((p) => p.repositoryKey === key && p.providerReady);
-        if (project !== undefined) {
-          holders.push({ machine, project, needsProvision: false });
-        } else if (autoProvision && localSourceCwd !== null && canProvisionMachine(machine)) {
-          holders.push({ machine, project: null, needsProvision: true });
-        }
+    const localSource =
+      refMachine.key === LOCAL_MACHINE_KEY ? refProject : (findLocalByRepoKey(key) ?? null);
+    const localSourceCwd = localSource?.path ?? null;
+    const canEphemeralFallback = localSource !== null && localSource.isGitRepo !== false && hasLocalGitCheckout(localSourceCwd);
+    const holders: Array<{ machine: FleetMachine; project: FleetHostProject | null; ephemeralFallback: boolean }> = [];
+    for (const machine of machines) {
+      if (machine.status !== "ready" || machine.report === null) continue;
+      const project =
+        machine === refMachine
+          ? refProject
+          : key === null
+            ? undefined
+            : machine.report.projects.find((p) => p.repositoryKey === key);
+      if (project !== undefined) {
+        holders.push({ machine, project, ephemeralFallback: false });
+      } else if (machine.key !== LOCAL_MACHINE_KEY && canEphemeralFallback) {
+        holders.push({ machine, project: null, ephemeralFallback: true });
       }
     }
     const baseHolders = holders.filter(
       (h) =>
-        (h.needsProvision || h.project!.providerReady) &&
+        this.#machineProviderEligible(h.machine, h.project) &&
         (!wantsChoice || h.machine.report!.modelFavorites !== null),
     );
     const excludedForRequires: Array<{ name: string; missing: string[] }> = [];
@@ -577,7 +768,7 @@ export class SessionScheduler {
         throw new Error(`Only ${available} fleet machines satisfy requires [${reqList}]: ${details}`);
       }
       throw new Error(
-        `Only ${available} fleet machines can take this work now (needs: same repository, a ready model provider${wantsChoice ? ", an omp-ui that supports model selection" : ""}${requires.length > 0 ? `, requires [${requires.join(", ")}]` : ""}, CPU under 95%, more than 5% memory free). Choose machines manually.`,
+        `Only ${available} fleet machines can take this work now (needs: same repository or local git checkout, a ready model provider${wantsChoice ? ", an omp-ui that supports model selection" : ""}${requires.length > 0 ? `, requires [${requires.join(", ")}]` : ""}, CPU under 95%, more than 5% memory free). Choose machines manually.`,
       );
     }
     return picked.map((c) => {
@@ -588,85 +779,175 @@ export class SessionScheduler {
         projectCwd: c.projectCwd,
         project: holder.project,
         failure: null,
-        needsProvision: holder.needsProvision,
+        ephemeralFallback: holder.ephemeralFallback,
         localSourceCwd,
+        localRepositoryKey: localSource?.repositoryKey ?? null,
+        localProjectName: localSource?.name ?? null,
       };
     });
   }
 
-  /** Provisions a missing repo on a remote member via https clone or initial git bundle push. */
-  async #provisionTargetRepo(params: {
-    target: ResolvedTarget;
-    dispatchId: string;
-    requester: FleetRequester;
+  /**
+   * Stages a zero-setup disposable ephemeral workspace on `machineKey` from a
+   * single-tree deterministic root snapshot commit (zero git history transferred).
+   */
+  async #stageEphemeralWorkspace(params: {
+    localCwd: string;
+    projectName: string;
+    repositoryKey: string | null;
+    machineKey: string;
     machineName: string;
+    dispatchId: string;
+    syncMode: "commit" | "commit-and-wip";
+    explicitBaseCommit: string | null;
+    branch?: string;
+    requester: FleetRequester;
     deadlineMs: number;
   }): Promise<
-    | { ok: true; projectCwd: string; headCommit: string | null; syncedRef: string | null }
+    | { ok: true; ephemeralWorkspace: FleetEphemeralWorkspace; pinnedWipRef: { localCwd: string; ref: string } | null }
     | { ok: false; reason: string }
   > {
-    const { target, dispatchId, requester, machineName, deadlineMs } = params;
-    const localCwd = target.localSourceCwd ?? null;
+    const {
+      localCwd,
+      projectName,
+      repositoryKey,
+      machineKey,
+      machineName,
+      dispatchId,
+      syncMode,
+      explicitBaseCommit,
+      requester,
+      deadlineMs,
+    } = params;
     if (!hasLocalGitCheckout(localCwd)) {
-      return { ok: false, reason: `cannot auto-provision ${machineName}: no local git checkout found` };
-    }
-    const httpsUrl = await readHttpsOriginUrl(localCwd);
-    if (httpsUrl !== null) {
-      const cloneReq: FleetProjectManageRequest = {
-        requester,
-        verb: "clone",
-        repositoryUrl: httpsUrl,
+      return {
+        ok: false,
+        reason: `${machineName} does not have a checkout of ${projectName}, and ephemeral workspaces require a git repository.`,
       };
-      const cloned = await callFleetMember<FleetProjectManageOutcome>(
-        this.#deps.request,
-        target.machineKey,
-        CH.fleetProjectManage,
-        [cloneReq],
-        machineName,
-        deadlineMs,
-      );
-      if (cloned.status === "accepted") {
-        return { ok: true, projectCwd: cloned.path, headCommit: cloned.headCommit, syncedRef: null };
-      }
-      // If https clone failed (e.g. private repo without credentials on member), fall through to full bundle init.
     }
+    let originBaseSha: string;
     let headSha: string;
     try {
-      headSha = (await git(localCwd, ["rev-parse", "HEAD"], { timeoutMs: 10_000 })).trim();
+      headSha = (await git(localCwd, ["rev-parse", "HEAD"], { timeoutMs: 10_000 })).trim().toLowerCase();
+      if (explicitBaseCommit !== null) {
+        originBaseSha = explicitBaseCommit.toLowerCase();
+      } else if (syncMode === "commit-and-wip") {
+        originBaseSha = await snapshotLocalWipCommit(localCwd);
+      } else {
+        originBaseSha = headSha;
+      }
     } catch (err) {
-      return { ok: false, reason: `failed to read local HEAD for auto-provision: ${messageOf(err)}` };
+      return { ok: false, reason: `failed to resolve local base commit for ephemeral workspace: ${messageOf(err)}` };
+    }
+    let pinnedWipRef: { localCwd: string; ref: string } | null = null;
+    if (originBaseSha !== headSha) {
+      const ref = `${EPHEMERAL_BASE_REF_PREFIX}${dispatchId}`;
+      try {
+        await git(localCwd, ["update-ref", ref, originBaseSha], { timeoutMs: 5_000 });
+        pinnedWipRef = { localCwd, ref };
+      } catch {
+        // Non-fatal; commit still exists in local object DB.
+      }
+    }
+    let ephemeralBaseSha: string;
+    try {
+      ephemeralBaseSha = await createDeterministicEphemeralBaseCommit(localCwd, originBaseSha);
+    } catch (err) {
+      if (pinnedWipRef !== null) {
+        await git(pinnedWipRef.localCwd, ["update-ref", "-d", pinnedWipRef.ref], { timeoutMs: 5_000 }).catch(() => {});
+      }
+      return { ok: false, reason: `failed to create ephemeral snapshot commit: ${messageOf(err)}` };
     }
     let bundle: { bundlePath: string; totalBytes: number; cleanup: () => void };
     try {
-      bundle = await createLocalGitBundle(localCwd, headSha, null);
+      bundle = await createLocalGitBundle(localCwd, ephemeralBaseSha, null);
     } catch (err) {
+      if (pinnedWipRef !== null) {
+        await git(pinnedWipRef.localCwd, ["update-ref", "-d", pinnedWipRef.ref], { timeoutMs: 5_000 }).catch(() => {});
+      }
       return { ok: false, reason: messageOf(err) };
     }
+    const branch = params.branch ?? mintBranchName(worktreeBranchPrefix(localCwd));
     try {
-      const initRepoName = slugifyProjectName(path.basename(localCwd));
       const pushed = await pushBundleToMember(
         this.#deps.request,
-        target.machineKey,
+        machineKey,
         machineName,
         {
           requester,
           projectCwd: "",
           syncId: dispatchId,
           totalBytes: bundle.totalBytes,
-          initRepoName,
+          ephemeral: {
+            projectName,
+            branch,
+            originRepositoryKey: repositoryKey,
+            originProjectCwd: localCwd,
+            originInstanceId: requester.instanceId,
+            originBaseSha,
+          },
         },
         bundle.bundlePath,
         deadlineMs,
       );
       if (pushed.status !== "accepted") {
-        return { ok: false, reason: pushed.reason };
+        if (pinnedWipRef !== null) {
+          await git(pinnedWipRef.localCwd, ["update-ref", "-d", pinnedWipRef.ref], { timeoutMs: 5_000 }).catch(() => {});
+        }
+        const reason =
+          pushed.reason.includes("unknown field") || pushed.reason.includes("unknown channel")
+            ? `${machineName} runs an older omp-ui without ephemeral workspaces — update omp-ui there.`
+            : pushed.reason;
+        return { ok: false, reason };
       }
-      return { ok: true, projectCwd: pushed.projectCwd, headCommit: pushed.sha, syncedRef: pushed.ref };
+      return {
+        ok: true,
+        ephemeralWorkspace: {
+          workspacePath: pushed.projectCwd,
+          projectName,
+          originRepositoryKey: repositoryKey,
+          originProjectCwd: localCwd,
+          originInstanceId: requester.instanceId,
+          originBaseSha,
+          ephemeralBaseSha: pushed.sha,
+          branch,
+        },
+        pinnedWipRef,
+      };
     } finally {
       bundle.cleanup();
     }
   }
 
+  /** Public helper for /swarm remote worker ephemeral workspace staging. */
+  async stageEphemeralWorkspaceForRemote(params: {
+    localCwd: string;
+    projectName: string;
+    repositoryKey: string | null;
+    machineKey: string;
+    machineName: string;
+    branch: string;
+    syncId?: string;
+    deadlineMs?: number;
+  }): Promise<
+    | { ok: true; ephemeralWorkspace: FleetEphemeralWorkspace }
+    | { ok: false; reason: string }
+  > {
+    const res = await this.#stageEphemeralWorkspace({
+      localCwd: params.localCwd,
+      projectName: params.projectName,
+      repositoryKey: params.repositoryKey,
+      machineKey: params.machineKey,
+      machineName: params.machineName,
+      dispatchId: params.syncId ?? this.#uuid(),
+      syncMode: "commit",
+      explicitBaseCommit: null,
+      branch: params.branch,
+      requester: this.#deps.hosts.requester("user", null),
+      deadlineMs: params.deadlineMs ?? USER_FLEET_DEADLINE_MS,
+    });
+    return res.ok ? { ok: true, ephemeralWorkspace: res.ephemeralWorkspace } : res;
+  }
   /** Ensures the remote member has the local target commit (or WIP snapshot) and returns `baseRef`. */
   async #syncBaseCommitToMember(params: {
     localCwd: string;
@@ -1002,25 +1283,35 @@ export class SessionScheduler {
     const localMachine = machines.find((m) => m.key === LOCAL_MACHINE_KEY) ??
       (this.#deps.hosts.localMachine ? await this.#deps.hosts.localMachine() : undefined);
     const remoteMachine = machines.find((m) => m.key === row.machineKey);
-    const remoteProject = remoteMachine?.report?.projects.find((p) => p.path === row.summary.projectCwd);
+    const ew = row.summary.ephemeralWorkspace ?? null;
+    const remoteProject =
+      ew === null ? remoteMachine?.report?.projects.find((p) => p.path === row.summary.projectCwd) : undefined;
     const localProjects = localMachine?.report?.projects ?? [];
     const localProject =
-      (remoteProject?.repositoryKey != null
-        ? localProjects.find((p) => p.repositoryKey === remoteProject.repositoryKey)
-        : undefined) ??
-      localProjects.find((p) => p.path === row.summary.projectCwd);
+      ew !== null
+        ? (localProjects.find((p) => p.path === ew.originProjectCwd) ??
+            (ew.originRepositoryKey !== null
+              ? localProjects.find((p) => p.repositoryKey === ew.originRepositoryKey)
+              : undefined))
+        : ((remoteProject?.repositoryKey != null
+            ? localProjects.find((p) => p.repositoryKey === remoteProject.repositoryKey)
+            : undefined) ??
+            localProjects.find((p) => p.path === row.summary.projectCwd));
     if (localProject === undefined) {
       return {
         ok: false,
-        reason: remoteProject?.repositoryKey
-          ? `no local checkout matches repository ${remoteProject.repositoryKey}`
-          : `no matching local checkout found for ${row.summary.projectCwd}`,
+        reason:
+          ew !== null
+            ? `no matching local checkout found for ephemeral workspace (${ew.originRepositoryKey ?? ew.originProjectCwd})`
+            : remoteProject?.repositoryKey
+              ? `no local checkout matches repository ${remoteProject.repositoryKey}`
+              : `no matching local checkout found for ${row.summary.projectCwd}`,
       };
     }
     const localCheckout = localProject.path;
-    const remoteWorktreePath = row.summary.worktree?.path ?? row.summary.projectCwd;
-    const remoteBranch = row.summary.worktree?.branch ?? "HEAD";
-    const baseRef = row.summary.worktree?.base ?? null;
+    const remoteWorktreePath = ew !== null ? ew.workspacePath : (row.summary.worktree?.path ?? row.summary.projectCwd);
+    const remoteBranch = ew !== null ? ew.branch : (row.summary.worktree?.branch ?? "HEAD");
+    const baseRef = ew !== null ? ew.ephemeralBaseSha : (row.summary.worktree?.base ?? null);
     const nickname = row.nickname ?? remoteMachine?.nickname ?? row.machineKey;
     const machineName = fleetMachineName({ nickname });
     const requester = this.#deps.hosts.requester("user", null);
@@ -1048,6 +1339,11 @@ export class SessionScheduler {
     );
     if (started.status !== "accepted") {
       return { ok: false, reason: started.reason };
+    }
+    if (ew !== null && started.headSha.toLowerCase() === ew.ephemeralBaseSha.toLowerCase()) {
+      const abortReq: FleetGitBundlePullAbortRequest = { requester, transferId: started.transferId };
+      await this.#deps.request(row.machineKey, CH.fleetGitBundlePullAbort, [abortReq]).catch(() => {});
+      return { ok: false, reason: "Remote session has no new commits to pull" };
     }
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-fleet-pull-"));
@@ -1090,7 +1386,18 @@ export class SessionScheduler {
         localBranchName !== null && localBranchName.trim() !== ""
           ? requestedBranch
           : defaultPullBranchName(nickname, started.branch);
-      const { headSha } = await unbundlePulledBranch(localCheckout, tmpBundle, finalBranch);
+      const { headSha } =
+        ew !== null
+          ? await unbundleAndRebaseEphemeralBranch(localCheckout, tmpBundle, finalBranch, {
+              originBaseSha: ew.originBaseSha,
+              ephemeralBaseSha: ew.ephemeralBaseSha,
+            })
+          : await unbundlePulledBranch(localCheckout, tmpBundle, finalBranch);
+
+      if (ew !== null && row.summary.fleet?.dispatchId) {
+        const pinRef = `${EPHEMERAL_BASE_REF_PREFIX}${row.summary.fleet.dispatchId}`;
+        await git(localCheckout, ["update-ref", "-d", pinRef], { timeoutMs: 5_000 }).catch(() => {});
+      }
 
       const warnings: string[] = [];
       if (started.dirtyCount > 0 && opts?.includeDirty !== true) {
@@ -1112,6 +1419,9 @@ export class SessionScheduler {
       };
     } catch (err) {
       await abortRemote();
+      if (err instanceof NoNewCommitsError) {
+        return { ok: false, reason: err.message };
+      }
       return { ok: false, reason: messageOf(err) };
     } finally {
       if (fd !== null) {

@@ -378,14 +378,13 @@ describe("parseFleetDispatchRequest", () => {
 describe("fleet exec ladder contracts (issue #901)", () => {
   const requester = { instanceId: "inst-a", label: "studio", kind: "agent", sourceTabId: "tab-1" } as const;
 
-  it("exposes the six remote fleet tools in registration order", () => {
+  it("exposes the five remote fleet tools in registration order", () => {
     expect(FLEET_TOOLS).toEqual([
       "omp-ui_fleet_machines",
       "omp-ui_fleet_exec",
       "omp-ui_fleet_exec_poll",
       "omp-ui_fleet_project",
       "omp-ui_fleet_update",
-      "omp-ui_fleet_grant_raise",
     ]);
   });
 
@@ -492,27 +491,23 @@ describe("fleet exec ladder contracts (issue #901)", () => {
     });
   });
 
-  it("reports a member's rung in the machines answer, never this computer's", () => {
-    const machine = (key: string, nickname: string | null, grantRung: FleetMachine["grantRung"]): FleetMachine => ({
+  it("formats ready machines without rung access suffixes under personal fleet trust", () => {
+    const machine = (key: string, nickname: string | null): FleetMachine => ({
       key,
       nickname,
       status: "ready",
       error: null,
       preference: "normal",
       receivedAt: NOW,
-      grantRung,
-      grantCeiling: null,
-      memberExecEnabled: null,
       report: report(),
       address: key === LOCAL_MACHINE_KEY ? null : "10.0.0.5",
       sshReachable: null,
       maintenance: null,
     });
-    const text = formatFleetMachines([machine(LOCAL_MACHINE_KEY, null, "full"), machine("r1", "studio", "manage"), machine("r2", "old", null)]);
-    const [local, studio, old] = text.split("\n").filter((line) => line.startsWith("- "));
+    const text = formatFleetMachines([machine(LOCAL_MACHINE_KEY, null), machine("r1", "studio")]);
+    const [local, studio] = text.split("\n").filter((line) => line.startsWith("- "));
     expect(local).not.toContain("access");
-    expect(studio).toMatch(/; access manage$/);
-    expect(old).not.toContain("access");
+    expect(studio).not.toContain("access");
   });
 });
 
@@ -530,9 +525,6 @@ describe("member address and ssh line (issue #904)", () => {
     error: null,
     preference: "normal",
     receivedAt: NOW,
-    grantRung: null,
-    grantCeiling: null,
-    memberExecEnabled: null,
     report: report({
       projects: [{ path: "/srv/repos/app", name: "app", repositoryKey: null, headCommit: null, providerReady: true, advisor: false, advisorModel: null }],
       ...reportPatch,
@@ -763,9 +755,6 @@ describe("detached exec and Provider key rollout contracts (issue #905)", () => 
         error: null,
         preference: "normal",
         receivedAt: NOW,
-        grantRung: "full",
-        grantCeiling: null,
-        memberExecEnabled: null,
         report: report(),
         address: "10.0.0.5",
         sshReachable: true,
@@ -1009,9 +998,6 @@ describe("omp-ui_fleet_update tool arguments", () => {
         error: null,
         preference: "normal",
         receivedAt: NOW,
-        grantRung: null,
-        grantCeiling: null,
-        memberExecEnabled: null,
         report: report(),
         address: null,
         sshReachable: null,
@@ -1024,9 +1010,6 @@ describe("omp-ui_fleet_update tool arguments", () => {
         error: null,
         preference: "normal",
         receivedAt: NOW,
-        grantRung: "full",
-        grantCeiling: null,
-        memberExecEnabled: null,
         report: report(),
         address: "10.0.0.5",
         sshReachable: true,
@@ -1184,46 +1167,6 @@ describe("omp-ui_session_stop / omp-ui_session_settle arguments (#1400)", () => 
   });
 });
 
-describe("omp-ui_fleet_grant_raise arguments (#1393)", () => {
-  it("parses a valid call with trimmed machine", () => {
-    expect(parseFleetToolArguments("omp-ui_fleet_grant_raise", { machine: " box-b ", rung: "manage" })).toEqual({
-      ok: true,
-      tool: "grantRaise",
-      args: { machine: "box-b", rung: "manage" },
-    });
-    for (const rung of ["manage", "full", "terminal"]) {
-      expect(parseFleetToolArguments("omp-ui_fleet_grant_raise", { machine: "box-b", rung })).toEqual({
-        ok: true,
-        tool: "grantRaise",
-        args: { machine: "box-b", rung },
-      });
-    }
-  });
-
-  it("refuses an unknown key, a rung outside the raise set, and an empty machine", () => {
-    expect(parseFleetToolArguments("omp-ui_fleet_grant_raise", { machine: "box-b", rung: "manage", secret: "x" })).toEqual({
-      ok: false,
-      reason: 'unknown argument "secret"',
-    });
-    expect(parseFleetToolArguments("omp-ui_fleet_grant_raise", { machine: "box-b", rung: "dispatch" })).toEqual({
-      ok: false,
-      reason: "rung must be one of: manage, full, terminal",
-    });
-    expect(parseFleetToolArguments("omp-ui_fleet_grant_raise", { machine: "box-b", rung: "observe" })).toEqual({
-      ok: false,
-      reason: "rung must be one of: manage, full, terminal",
-    });
-    expect(parseFleetToolArguments("omp-ui_fleet_grant_raise", { machine: "  ", rung: "manage" })).toEqual({
-      ok: false,
-      reason: "machine must be a non-empty string",
-    });
-    expect(parseFleetToolArguments("omp-ui_fleet_grant_raise", { machine: "box-b" })).toEqual({
-      ok: false,
-      reason: "rung must be one of: manage, full, terminal",
-    });
-  });
-});
-
 describe("dispatch tool planMode (#942)", () => {
   const local: FleetMachine = {
     key: LOCAL_MACHINE_KEY,
@@ -1232,9 +1175,6 @@ describe("dispatch tool planMode (#942)", () => {
     error: null,
     preference: "normal",
     receivedAt: NOW,
-    grantRung: null,
-    grantCeiling: null,
-    memberExecEnabled: null,
     report: report({
       projects: [
         {
@@ -1301,9 +1241,6 @@ describe("dispatch tool defaults to this computer (#943)", () => {
     error: null,
     preference: "normal",
     receivedAt: NOW,
-    grantRung: key === LOCAL_MACHINE_KEY ? null : "dispatch",
-    grantCeiling: null,
-    memberExecEnabled: null,
     report: report({ projects }),
     address: key === LOCAL_MACHINE_KEY ? null : "10.0.0.5",
     sshReachable: null,
@@ -1392,9 +1329,6 @@ describe("non-git projects in fleet dispatch and machines listing (#1581)", () =
     error: null,
     preference: "normal",
     receivedAt: NOW,
-    grantRung: null,
-    grantCeiling: null,
-    memberExecEnabled: null,
     report: report({ projects }),
     address: null,
     sshReachable: null,
@@ -1724,9 +1658,6 @@ describe("dispatch model choice (#956)", () => {
       error: null,
       preference: "normal",
       receivedAt: NOW,
-      grantRung: null,
-      grantCeiling: null,
-      memberExecEnabled: null,
       report: report({
         projects: [{ path: "/work/app", name: "app", repositoryKey: null, headCommit: null, providerReady: true, advisor: false, advisorModel: null }],
       }),
@@ -1961,9 +1892,6 @@ describe("fleet host capabilities, tags, and requirements (Phase 5)", () => {
       error: null,
       preference: "normal",
       receivedAt: NOW,
-      grantRung: null,
-      grantCeiling: null,
-      memberExecEnabled: null,
       report: report({ projects: [proj], capabilities: macArm }),
       address: null,
       sshReachable: null,
@@ -1973,7 +1901,6 @@ describe("fleet host capabilities, tags, and requirements (Phase 5)", () => {
       ...localMac,
       key: "r1",
       nickname: "rig",
-      grantRung: "dispatch",
       report: report({ projects: [{ ...proj, path: "/srv/app" }], capabilities: linuxGpu }),
       address: "10.0.0.5",
     };

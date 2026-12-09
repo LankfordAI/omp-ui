@@ -4058,7 +4058,12 @@ describe("SwarmManager cross-host remote workers (Phase 8)", () => {
 
     expect(addRes.ok).toBe(true);
     expect(placements).toEqual([
-      { projectCwd: "/repo", machine: "gpu-box", requires: ["gpu:nvidia"] },
+      {
+        projectCwd: "/repo",
+        machine: "gpu-box",
+        requires: ["gpu:nvidia"],
+        branch: expect.stringMatching(/^swarm\/.*-gpu-worker$/),
+      },
     ]);
     expect(remoteSpawns).toHaveLength(1);
     expect(remoteSpawns[0]!.machineKey).toBe("inst-gpu-1");

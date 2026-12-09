@@ -437,7 +437,7 @@ describe("Fleet git-bundle sync integration (FleetServer + SessionScheduler)", (
     expect(await git(localRepo, ["show", "fleet/mac-studio/remote-fix:app.txt"])).toBe("v2 from studio\n");
   });
 
-  it("refuses git bundles larger than 32 MiB cleanly", () => {
+  it("refuses git bundles larger than the fleet sync cap cleanly", () => {
     const root = makeTempDir("omp-fleet-git-cap-");
     const remoteRepo = path.join(root, "remote-app");
     fs.mkdirSync(remoteRepo, { recursive: true });
@@ -455,7 +455,7 @@ describe("Fleet git-bundle sync integration (FleetServer + SessionScheduler)", (
 
     expect(outcome.status).toBe("refused");
     if (outcome.status === "refused") {
-      expect(outcome.reason).toContain("32 MiB");
+      expect(outcome.reason).toContain("64 MiB");
     }
   });
 });

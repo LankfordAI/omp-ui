@@ -113,7 +113,6 @@ export * from "./ask-context";
 export * from "./project-scope";
 export * from "./openui-guidance";
 export * from "./project-request";
-export * from "./grant-raise-request";
 export * from "./secret-request";
 export * from "./fleet";
 export * from "./fleet-peers";
@@ -132,6 +131,7 @@ export * from "./fleet-wake";
 export * from "./fleet-discovery";
 export * from "./fleet-git-sync";
 export * from "./fleet-git-bundle";
+export * from "./fleet-workspace";
 export * from "./swarm";
 export { SwarmStore, swarmsRootDir, type SwarmPostsQuery } from "./swarm-store";
 export * from "./run-end";
@@ -678,6 +678,8 @@ export {
   withoutProviderKeys,
   terminalLoginExplanation,
   providerSpecById,
+  providerEnvNamesForModel,
+  isForwardableProviderEnv,
   type LoginProvider,
   type OAuthProviderSpec,
   type ProviderKeyGroup,

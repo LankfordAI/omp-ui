@@ -15,13 +15,13 @@ import type { CouncilDocument } from "./council-config";
 import type { SessionExperiment } from "./experiment-types";
 import type { VaultAction } from "./vault-shared";
 import type { FleetModelChoice, FleetPendingDispatch, FleetProvenance, FleetSpawnSpec, FleetTerminalRecord } from "./fleet";
+import type { FleetEphemeralWorkspace } from "./fleet-workspace-types";
 import type { FleetPeerView, FleetPendingReturnInvite } from "./fleet-peers";
 import type { APPROVAL_MODES } from "./approval";
 import type { HeldPrompt } from "./held-prompt";
 import type { ScheduledPrompt } from "./scheduled-prompt";
 import type { SessionRoutine } from "./routine";
 import type { ProjectRequestPrompt } from "./project-request";
-import type { FleetGrantRaisePrompt } from "./grant-raise-request";
 import type { HeldSecretSummary, SecretRequestPrompt } from "./secret-request";
 import type { SpendTotals } from "./session-spend";
 import type { ProjectMcpOverrides } from "./mcp-preferences";
@@ -100,7 +100,6 @@ export type {
 } from "./update-types";
 export type { SkillOrigin } from "./omp-capability-keys";
 export type { ProjectRequestPrompt } from "./project-request";
-export type { FleetGrantRaisePrompt, FleetGrantRaiseDecision } from "./grant-raise-request";
 export type { HeldSecretSummary, SecretRequestPrompt, SecretRequestDecision } from "./secret-request";
 export type SessionStatus =
   | "complete"
@@ -705,6 +704,8 @@ export interface OwnedSessionRecord {
    *  Forking or branching a session always writes swarm: null. Post-dates schema-1:
    *  absent or malformed normalizes to null at parse time. */
   swarm?: SessionSwarmMembership | null;
+  /** Disposable ephemeral fleet workspace staged on a host lacking the repo; null for persistent sessions. */
+  ephemeralWorkspace?: FleetEphemeralWorkspace | null;
   /** Pull requests whose head is this session's worktree branch, newest
    *  first, as the owning host's poll last saw them on the forge (issue
    *  #985). Post-dates schema-1: absent or malformed normalizes to []. */
@@ -927,13 +928,6 @@ export interface SessionSummary extends OwnedSessionRecord {
    */
   cloneProgress?: string | null;
   /**
-   * The agent's grant raise this session is held on (#1393): a rung raise on
-   * a joined fleet member waiting for the user's card answer. Ephemeral like
-   * `projectRequest`: main holds it in memory and it dies with the host call.
-   * Absent from an older host's summary, which a client reads as none.
-   */
-  grantRaiseRequest?: FleetGrantRaisePrompt | null;
-  /**
    * The agent's session-secret request this session is held on (ADR-0105):
    * either a first-time secret entry card or a 1-click held-secret reuse card.
    * Ephemeral, never persisted, and carries zero secret bytes.
@@ -1045,6 +1039,8 @@ export interface BackendState extends BackendBroadcastSettings {
    *  first). Never part of `projects`, never in RemoteInstanceSummary: chats
    *  are host-local. */
   chats: SessionSummary[];
+  /** Ephemeral fleet sessions staged on this host without registering a Project. */
+  ephemeralSessions?: SessionSummary[];
   /** This instance's dev/test spawn selectors; not persisted, not a pin. */
   spawnGate: SpawnGateState;
   /** Joined remote instances and their registries (issue #416); never persisted here, never carries a credential. */
@@ -1240,6 +1236,8 @@ export interface NewRpcSpawnRequest extends NewSpawnRequestBase {
   fleet?: FleetSpawnSpec;
   /** Internal /swarm worker spawn spec (ADR-0103, #1492); rejected on pty, chat, resume, or fleet requests. */
   swarm?: SwarmSpawnSpec;
+  /** RAM-only per-session provider env vars forwarded from orchestrator; never persisted or logged. */
+  ephemeralProviderEnv?: Record<string, string>;
 }
 
 interface ResumeSpawnRequestBase {
@@ -1795,6 +1793,8 @@ export interface RemoteInstanceSummary {
   /** The remote's omp-ui version from `instance:identity`; null until joined. */
   version: string | null;
   projects: ProjectGroup[];
+  /** Ephemeral fleet sessions running on the remote instance without polluting `projects`. */
+  ephemeralSessions?: SessionSummary[];
   /** The remote's own favorite model list (issue #440); [] until adopted. */
   modelFavorites: string[];
   /** Whether Settings → Routines is enabled on this host (omitted by older servers). */

@@ -54,6 +54,7 @@ function sessionRecord(patch: Partial<OwnedSessionRecord> = {}): OwnedSessionRec
     chat: false,
     askSource: null,
     fleet: null,
+    ephemeralWorkspace: null,
     cachedTitle: null,
     cachedModified: null,
     agentMode: "build",
@@ -564,8 +565,8 @@ describe("Registry.load", () => {
       }),
     );
     const broken = Registry.load(file);
-    expect(broken.getSetting("fleetExecEnabled")).toBe(false);
-    expect(broken.getSetting("fleetExecCeiling")).toBe("dispatch");
+    expect(broken.getSetting("fleetExecEnabled")).toBe(true);
+    expect(broken.getSetting("fleetExecCeiling")).toBe("terminal");
     expect(broken.getSetting("fleetGrants")).toEqual({});
     expect(broken.getSetting("fleetProjectRoots")).toEqual([]);
     expect(broken.getSetting("fleetMachineTags")).toEqual([]);

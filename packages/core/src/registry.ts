@@ -39,6 +39,7 @@ import {
   type FleetRung,
   type PlacementPreference,
 } from "./fleet";
+import { isFleetEphemeralWorkspace } from "./fleet-workspace-types";
 import {
   DEFAULT_CUSTOMIZATIONS_SOURCES,
   type CustomizationsSourcePrefs,
@@ -754,11 +755,11 @@ export const SETTINGS: SettingDescriptors = {
     (value): value is boolean => typeof value === "boolean",
   ),
   fleetExecEnabled: validatedSetting(
-    () => false,
+    () => true,
     (value): value is boolean => typeof value === "boolean",
   ),
   fleetExecCeiling: validatedSetting(
-    () => "dispatch" as FleetRung,
+    () => "terminal" as FleetRung,
     (value): value is FleetRung => typeof value === "string" && (FLEET_RUNGS as readonly string[]).includes(value),
   ),
   // Fresh object every parse: setSetting no-ops on Object.is equality.
@@ -1205,6 +1206,7 @@ function parseRegistryData(raw: unknown): RegistryData | null {
         routine: isSessionRoutine(s.routine) ? s.routine : null,
         // Same rule (ADR-0103, #1492): malformed swarm membership drops, never the session.
         swarm: isSessionSwarmMembership(s.swarm) ? s.swarm : null,
+        ephemeralWorkspace: isFleetEphemeralWorkspace(s.ephemeralWorkspace) ? s.ephemeralWorkspace : null,
         // Never a validity gate: a malformed link drops only itself (issue #985).
         pullRequests: parsePullRequestLinks(s.pullRequests),
         autoSettleOnMerge: s.autoSettleOnMerge ?? null,

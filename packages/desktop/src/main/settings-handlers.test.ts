@@ -38,7 +38,6 @@ function setup(seedCouncilRoster: () => Promise<void>) {
     broadcast: async () => {},
     supportedCompactionMethods: async () => [],
     onAppUpdateTrainChanged: async () => {},
-    onFleetLadderChanged: () => {},
     onTelemetryChanged: () => {},
     seedCouncilRoster: async () => {
       order.push("seed");
@@ -84,7 +83,6 @@ describe("setCouncilEnabled", () => {
         broadcast: async () => {},
         supportedCompactionMethods: async () => [],
         onAppUpdateTrainChanged: async () => {},
-        onFleetLadderChanged: () => {},
         onTelemetryChanged: () => {},
         seedCouncilRoster: seedCouncilRoster,
         themes: themes(registry, dir),
@@ -110,7 +108,6 @@ describe("model usage telemetry consent", () => {
         broadcast: async () => { order.push("broadcast"); },
         supportedCompactionMethods: async () => [],
         onAppUpdateTrainChanged: async () => {},
-        onFleetLadderChanged: () => {},
         onTelemetryChanged: () => { order.push(`consent:${registry.getSetting("telemetryModelsEnabled")}`); },
         seedCouncilRoster: async () => {},
         themes: themes(registry, dir),
@@ -141,7 +138,6 @@ describe("theme telemetry consent", () => {
         broadcast: async () => { order.push("broadcast"); },
         supportedCompactionMethods: async () => [],
         onAppUpdateTrainChanged: async () => {},
-        onFleetLadderChanged: () => {},
         onTelemetryChanged: () => { order.push(Registry.load(file).getSetting("telemetryThemesConsentId")); },
         seedCouncilRoster: async () => {},
         themes: themes(registry, dir),
@@ -179,7 +175,7 @@ describe("artifact library gate ordering", () => {
         broadcast: async () => { observed.push(admitted); },
         supportedCompactionMethods: async () => [],
         onAppUpdateTrainChanged: async () => {},
-        onFleetLadderChanged: () => {}, onTelemetryChanged: () => {}, seedCouncilRoster: async () => {},
+        onTelemetryChanged: () => {}, seedCouncilRoster: async () => {},
         themes: themes(registry, dir),
         themeRepositories: repositories(registry, dir),
         onArtifactLibraryChanged: () => {
@@ -205,7 +201,7 @@ describe("theme backdrop reads (issue #1168)", () => {
         broadcast: async () => {},
         supportedCompactionMethods: async () => [],
         onAppUpdateTrainChanged: async () => {},
-        onFleetLadderChanged: () => {}, onTelemetryChanged: () => {}, seedCouncilRoster: async () => {},
+        onTelemetryChanged: () => {}, seedCouncilRoster: async () => {},
         themes: deps,
         themeRepositories: new ThemeRepositoryService({ registry, broadcast: async () => {}, themes: deps }),
       });

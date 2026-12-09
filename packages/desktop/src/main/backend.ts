@@ -7,6 +7,13 @@ import { createGunzip } from "node:zlib";
 import { app, dialog, ipcMain, MessageChannelMain, nativeImage, nativeTheme, screen, shell, type BrowserWindow, type MessagePortMain } from "electron";
 import {
   CH,
+  isCanonicalFleetWorkspaceDir,
+  isInFleetWorkspacesRoot,
+  sweepOrphanFleetWorkspaces,
+  mintBranchName,
+  worktreeBranchPrefix,
+  PROVIDER_KEY_SPECS,
+  type FleetEphemeralWorkspace,
   browseDirectories,
   effectiveThemeId,
   checkoutBranch,
@@ -175,7 +182,6 @@ import {
   type FleetProjectFilesRequest,
   type FleetProjectManageRequest,
   type FleetRequester,
-  type FleetRung,
   type FleetTerminalEndRequest,
   type FleetTerminalOpenRequest,
   type FleetTerminalRenewRequest,
@@ -302,7 +308,6 @@ import { FleetHostManager } from "./fleet-host-manager";
 import { SessionScheduler } from "./session-scheduler";
 import { FleetServer } from "./fleet-server";
 import { LocalProjectRequests } from "./local-project-request";
-import { FleetGrantRaiseRequests } from "./fleet-grant-raise";
 import { SecretRequestService } from "./secret-requests";
 import { FleetTerminalClient } from "./fleet-terminal-client";
 import { FleetWakeCoordinator } from "./fleet-wake";
@@ -463,8 +468,6 @@ export class MainBackend {
   /** TabId → latest git clone progress line, ephemeral while a local card clone runs (#1395). */
   readonly #cloneProgress = new Map<string, string>();
   readonly #cloneProgressSentAt = new Map<string, number>();
-  /** Card-gated grant raises against joined members (#1393). */
-  private readonly grantRaiseRequests: FleetGrantRaiseRequests;
   /** Card-gated ephemeral session secrets (ADR-0105). */
   private readonly secretRequests: SecretRequestService;
   /** Fleet terminals this app opened on members (issue #991, ADR-0084). */
@@ -529,6 +532,8 @@ export class MainBackend {
   private readonly worktreesRoot: string;
   /** Where chat scratch dirs live (ADR-0059); defaults beside the registry. */
   private readonly chatsRoot: string;
+  /** Where disposable ephemeral fleet workspaces live; defaults beside the registry. */
+  private readonly fleetWorkspacesRoot: string;
   /** Where artifact library files live; defaults beside the registry. */
   private readonly artifactsRoot: string;
   /** Backdrop asset bytes by hash (issue #1168); a sibling folder of the registry. */
@@ -658,6 +663,7 @@ export class MainBackend {
     this.worktreesRoot =
       opts.worktreesRoot ?? path.join(path.dirname(registryFile), "worktrees");
     this.chatsRoot = opts.chatsRoot ?? path.join(path.dirname(registryFile), "chats");
+    this.fleetWorkspacesRoot = path.join(path.dirname(registryFile), "fleet-workspaces");
     this.artifactsRoot = opts.artifactsRoot ?? path.join(path.dirname(registryFile), "artifacts");
     this.themeBackdrops = new ThemeBackdropStore(path.join(path.dirname(registryFile), "theme-backdrops"));
     this.storedThemeDeps = {
@@ -778,13 +784,18 @@ export class MainBackend {
                 selector,
                 providerEnv: this.providerKeyOverlay(),
               }),
-        readModelCatalog: () => readModelCatalog({ ompPath: this.ompPath, env: this.providerProbeEnv() }),
+        readModelCatalog: (extraEnv) =>
+          readModelCatalog({
+            ompPath: this.ompPath,
+            env: extraEnv ? { ...this.providerProbeEnv(), ...extraEnv } : this.providerProbeEnv(),
+          }),
         getOmpPath: () => this.ompPath,
         listTerminalLoginProviderIds: () => this.providerOAuth.terminalLoginProviderIds(),
         getSessionsRoot: () => this.sessionsRoot,
         getArchiveRoot: () => this.archiveRoot,
         getWorktreesRoot: () => this.worktreesRoot,
         getChatsRoot: () => this.chatsRoot,
+        getFleetWorkspacesRoot: () => this.fleetWorkspacesRoot,
         send: (channel, ...args) => this.send(channel, ...args),
         broadcast: () => this.broadcast(),
         onLineageVanished: (tabId) => this.invalidateDiskMemo(tabId),
@@ -830,8 +841,6 @@ export class MainBackend {
         fleetHosts: () => this.fleetHosts,
         localProjectAdd: () => (tabId, args, control) => this.localProjectRequests.request(tabId, args, control),
         hasRemoteInstances: () => this.remoteInstances.summaries().some((r) => r.status !== "self"),
-        // Lazy like `fleetHosts`: constructed just before the host manager, below.
-        grantRaiseRequests: () => this.grantRaiseRequests,
         // Lazy like `grantRaiseRequests`: constructed right after sessions.
         secretRequests: () => this.secretRequests,
         // Lazy for the same reason: the wake coordinator follows the fleet server.
@@ -1152,8 +1161,7 @@ export class MainBackend {
         } catch {
           return null;
         }
-        const ceiling = this.registry.getSetting("fleetExecCeiling");
-        const invite = this.fleetInvites.create({ presetRung: "dispatch", ceiling });
+        const invite = this.fleetInvites.create({ presetRung: "terminal" });
         const fpSuffix = remoteState.tlsFingerprint
           ? `&fp=${encodeURIComponent(remoteState.tlsFingerprint)}`
           : "";
@@ -1212,12 +1220,6 @@ export class MainBackend {
       addProject: (dir) => this.addProjectPath(dir),
       reportCloneProgress: (tabId, line) => this.reportCloneProgress(tabId, line),
     });
-    this.grantRaiseRequests = new FleetGrantRaiseRequests({
-      eligibility: (tabId) => this.sessions.grantRaiseEligibility(tabId),
-      machines: () => this.fleetHosts.machines(),
-      requestGrant: (machineKey, rung, secret) => this.fleetHosts.requestGrant(machineKey, rung, secret),
-      ask: (tabId, prompt, signal) => this.sessions.grantRaises.request(tabId, prompt, signal),
-    });
     this.secretRequests = new SecretRequestService({
       eligibility: (tabId) => this.sessions.secretRequestEligibility(tabId),
       sessionCwd: (tabId) => this.sessions.sessionCwdForTab(tabId),
@@ -1246,6 +1248,7 @@ export class MainBackend {
           for (const group of remote.projects) {
             for (const s of group.sessions) if (s.fleet != null) ids.add(s.fleet.dispatchId);
           }
+          for (const s of remote.ephemeralSessions ?? []) if (s.fleet != null) ids.add(s.fleet.dispatchId);
         }
         return ids;
       },
@@ -1260,6 +1263,8 @@ export class MainBackend {
       settleLocal: (req) => this.fleetServer.settle(req),
       sessionCapabilityOverrides: (tabId) =>
         this.registry.findSession(tabId)?.capabilityOverrides ?? null,
+      providerKeyValue: (envName) => this.providerKeys.rolloutValue(envName),
+      localModelFavorites: () => this.registry.getFavorites(),
     });
     this.routines = new RoutineService({
       store: new RoutineStore(opts.routinesFile ?? path.join(path.dirname(registryFile), "routines.json")),
@@ -1393,9 +1398,24 @@ export class MainBackend {
       spawnRemoteWorker: async (machineKey, req: NewRpcSpawnRequest, spawnOpts) => {
         // Carry model, thinkingLevel, and approvalMode directly in req.swarm so the remote host
         // applies them atomically at spawn before the initial brief runs (no post-spawn race).
+        const machines = await this.fleetHosts.machines();
+        const targetMachine = machines.find((m) => m.key === machineKey);
+        let ephemeralProviderEnv: Record<string, string> | undefined;
+        if (targetMachine !== undefined) {
+          const keyPlan = this.sessionScheduler.resolveEphemeralProviderEnv(
+            targetMachine,
+            spawnOpts.model,
+            null,
+          );
+          if (!keyPlan.ok) {
+            throw new Error(keyPlan.reason);
+          }
+          ephemeralProviderEnv = keyPlan.env;
+        }
         const enrichedReq: NewRpcSpawnRequest = req.swarm
           ? {
               ...req,
+              ...(ephemeralProviderEnv !== undefined ? { ephemeralProviderEnv } : {}),
               swarm: {
                 ...req.swarm,
                 ...(spawnOpts.model !== null ? { model: spawnOpts.model } : {}),
@@ -1403,7 +1423,10 @@ export class MainBackend {
                 ...(spawnOpts.approvalMode !== null ? { approvalMode: spawnOpts.approvalMode } : {}),
               },
             }
-          : req;
+          : {
+              ...req,
+              ...(ephemeralProviderEnv !== undefined ? { ephemeralProviderEnv } : {}),
+            };
         return (await this.remoteInstances.request(machineKey, CH.spawnSession, [enrichedReq])) as { tabId: string };
       },
       resumeRemoteWorker: async (machineKey, tabId, initialCommands) => {
@@ -1448,6 +1471,7 @@ export class MainBackend {
       registry: this.registry,
       peers: this.fleetPeers,
       logDir: this.logDir,
+      fleetWorkspacesRoot: this.fleetWorkspacesRoot,
       broadcast: () => void this.broadcast(),
       addProject: async (dir) => {
         await this.addProjectPath(dir);
@@ -1548,6 +1572,19 @@ export class MainBackend {
         if (removed.length > 0) console.log(`[backend] swept ${removed.length} orphan chat dir(s)`);
       })
       .catch((err) => console.warn("[backend] chat sweep failed:", err));
+    void sweepOrphanFleetWorkspaces(this.fleetWorkspacesRoot, (abs) =>
+      this.registry.sessions.some(
+        (s) =>
+          s.ephemeralWorkspace != null &&
+          s.settledAtMs === null &&
+          !s.ephemeralWorkspace.cleanedAt &&
+          path.resolve(s.ephemeralWorkspace.workspacePath) === abs,
+      ),
+    )
+      .then((removed) => {
+        if (removed.length > 0) console.log(`[backend] swept ${removed.length} orphan fleet workspace(s)`);
+      })
+      .catch((err) => console.warn("[backend] fleet workspace sweep failed:", err));
     // Timed snooze (#979): a deadline that passed while the app was closed
     // wakes here, after every collaborator the broadcast reads exists.
     this.snoozeClock.sync();
@@ -1972,7 +2009,6 @@ export class MainBackend {
             (await readOmpCompactionMethods({ ompPath: this.ompPath, projectCwd: null }))
               .supported,
           onAppUpdateTrainChanged: () => this.appUpdater.onTrainChanged(),
-          onFleetLadderChanged: () => this.fleetServer.enforceLadder(),
           seedCouncilRoster: () => this.seedCouncilRosterIfUnset(),
           onTelemetryChanged: () => this.usageTelemetry.syncConsent(),
           onArtifactLibraryChanged: (enabled) => {
@@ -2224,8 +2260,6 @@ export class MainBackend {
         ) => this.sessions.answerPlanReview(tabId, frameId, verdict, sourceHash),
         [CH.answerProjectRequest]: (tabId: string, promptId: string, decision: "allow" | "deny", parent: string | null) =>
           this.sessions.answerProjectRequest(tabId, promptId, decision, parent),
-        [CH.answerGrantRaise]: (tabId: string, promptId: string, decision: "allow" | "deny", secret: string | null) =>
-          this.sessions.answerGrantRaise(tabId, promptId, decision, secret),
         [CH.answerSecretRequestNew]: (
           tabId: string,
           promptId: string,
@@ -2810,18 +2844,11 @@ export class MainBackend {
         [CH.fleetUpdateAll]: () => this.fleetHosts.updateAll(),
         [CH.fleetUpdateAllStatus]: () => this.fleetHosts.updateAllStatus(),
         [CH.fleetAudit]: () => this.fleetServer.auditEntries(),
-        [CH.fleetGrantSet]: async (dispatcherId: string, rung: FleetRung | null) => {
-          this.fleetServer.setGrant(dispatcherId, rung);
-          await this.broadcast();
-        },
         [CH.fleetPeerCreateInvite]: async (
-          rung: FleetRung,
           ttlMs?: number | null,
         ): Promise<FleetPairingInviteView> => {
-          const ceiling = this.registry.getSetting("fleetExecCeiling");
           const created = this.fleetInvites.create({
-            presetRung: rung,
-            ceiling,
+            presetRung: "terminal",
             ttlMs: ttlMs ?? undefined,
           });
           const rawBases =
@@ -2833,7 +2860,7 @@ export class MainBackend {
           const fpSuffix = this.remote.state.tlsFingerprint
             ? `&fp=${encodeURIComponent(this.remote.state.tlsFingerprint)}`
             : "";
-          const urls: string[] = [];
+          const rawEntries: string[] = [];
           const seen = new Set<string>();
           for (const raw of rawBases) {
             let originSlash: string;
@@ -2844,21 +2871,28 @@ export class MainBackend {
             }
             if (seen.has(originSlash)) continue;
             seen.add(originSlash);
-            urls.push(
-              `${originSlash}?${FLEET_PAIR_QUERY_PARAM}=${encodeURIComponent(created.code)}${fpSuffix}`,
-            );
+            rawEntries.push(originSlash);
           }
+          // Prefer routable addresses (Tailnet / LAN / https) over loopback when multiple URLs exist.
+          const isLoopback = (u: string): boolean => {
+            try {
+              const host = new URL(u).hostname.toLowerCase();
+              return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+            } catch {
+              return false;
+            }
+          };
+          rawEntries.sort((a, b) => Number(isLoopback(a)) - Number(isLoopback(b)));
+          const urls = rawEntries.map(
+            (originSlash) =>
+              `${originSlash}?${FLEET_PAIR_QUERY_PARAM}=${encodeURIComponent(created.code)}${fpSuffix}`,
+          );
           return {
             presetRung: created.presetRung,
             expiresAt: new Date(created.expiresAtMs).toISOString(),
             code: created.code,
             urls,
           };
-        },
-        [CH.fleetPeerSetRung]: async (peerId: string, rung: FleetRung) => {
-          this.fleetPeers.setRung(peerId, rung);
-          this.fleetServer.enforceLadder();
-          await this.broadcast();
         },
         [CH.fleetPeerRevoke]: async (peerId: string) => {
           this.fleetPeers.revoke(peerId);
@@ -2893,10 +2927,6 @@ export class MainBackend {
           });
           return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0]!;
         },
-        // The manager-side ceremony (issue #901): proxies the freshly typed
-        // secret to the member's own fleet:grantRaise; never reads the stored one.
-        [CH.fleetGrantRequest]: (machineKey: string, rung: FleetRung, secret: string) =>
-          this.fleetHosts.requestGrant(machineKey, rung, secret),
         [CH.fleetDismissPending]: async (dispatchId: string) => {
           this.sessionScheduler.dismissPending(dispatchId);
           await this.broadcast();
@@ -2996,9 +3026,6 @@ export class MainBackend {
           },
           [CH.fleetPeerCreateInvite]: () => {
             throw new Error("Creating Fleet pairing invites is only available in the desktop app.");
-          },
-          [CH.fleetPeerSetRung]: () => {
-            throw new Error("Changing Fleet peer access is only available in the desktop app.");
           },
           [CH.fleetPeerRevoke]: () => {
             throw new Error("Revoking Fleet peers is only available in the desktop app.");
@@ -3354,6 +3381,16 @@ export class MainBackend {
     if (
       isWithin(this.chatsRoot, cwd) &&
       this.registry.sessions.some((session) => session.chat && session.projectCwd === cwd)
+    ) {
+      return cwd;
+    }
+    if (
+      isCanonicalFleetWorkspaceDir(this.fleetWorkspacesRoot, cwd) &&
+      this.registry.sessions.some(
+        (session) =>
+          session.ephemeralWorkspace != null &&
+          path.resolve(session.ephemeralWorkspace.workspacePath) === path.resolve(cwd),
+      )
     ) {
       return cwd;
     }
@@ -4190,6 +4227,13 @@ export class MainBackend {
       appUpdateStaged: this.appUpdater.state.status === "downloaded",
       modelFavorites: this.registry.getFavorites(),
       capabilities: this.capabilitiesProbe.read(this.registry.getSetting("fleetMachineTags")),
+      configuredProviders: [
+        ...new Set([
+          ...this.providerKeys.configuredProviderIds(null),
+          ...this.providerOAuth.configuredProviderIds(),
+          ...readModelsFileModelProviders(),
+        ]),
+      ],
     };
   }
 
@@ -4201,6 +4245,9 @@ export class MainBackend {
   private async addProjectPath(resolved: string): Promise<ProjectRecord> {
     if (isInChatsRoot(this.chatsRoot, resolved)) {
       throw new Error("omp-ui's chats folder can't be registered as a project");
+    }
+    if (isInFleetWorkspacesRoot(this.fleetWorkspacesRoot, resolved)) {
+      throw new Error("omp-ui's ephemeral fleet workspaces folder can't be registered as a project");
     }
     const record = this.registry.addProject(resolved);
     void this.headWatchers.start(resolved);
@@ -4235,12 +4282,21 @@ export class MainBackend {
 
   /** Project sessions on this computer and every joined instance; read by fleet status and the MCP endpoint. */
   private async fleetSessionRows(): Promise<FleetSessionRow[]> {
-    const local = (await this.buildState()).projects.flatMap((g) =>
-      g.sessions.map((summary) => ({ machineKey: LOCAL_MACHINE_KEY, nickname: null, summary })),
-    );
-    const remote = this.remoteInstances.summaries().flatMap((r) =>
-      r.projects.flatMap((g) => g.sessions.map((summary) => ({ machineKey: r.id, nickname: r.nickname, summary }))),
-    );
+    const localState = await this.buildState();
+    const local = [
+      ...localState.projects.flatMap((g) =>
+        g.sessions.map((summary) => ({ machineKey: LOCAL_MACHINE_KEY, nickname: null, summary })),
+      ),
+      ...(localState.ephemeralSessions ?? []).map((summary) => ({
+        machineKey: LOCAL_MACHINE_KEY,
+        nickname: null,
+        summary,
+      })),
+    ];
+    const remote = this.remoteInstances.summaries().flatMap((r) => [
+      ...r.projects.flatMap((g) => g.sessions.map((summary) => ({ machineKey: r.id, nickname: r.nickname, summary }))),
+      ...(r.ephemeralSessions ?? []).map((summary) => ({ machineKey: r.id, nickname: r.nickname, summary })),
+    ]);
     return [...local, ...remote];
   }
 
@@ -4251,15 +4307,18 @@ export class MainBackend {
         const found = group.sessions.find((s) => s.tabId === tabId);
         if (found !== undefined) return found;
       }
+      const ephemeral = (remote.ephemeralSessions ?? []).find((s) => s.tabId === tabId);
+      if (ephemeral !== undefined) return ephemeral;
     }
     return undefined;
   }
 
-  /** Resolves cross-host placement for a /swarm worker (`machine` / `requires`) and syncs HEAD commit. */
+  /** Resolves cross-host placement for a /swarm worker (`machine` / `requires`) and syncs HEAD or stages an ephemeral workspace. */
   private async resolveRemoteSwarmPlacement(opts: {
     projectCwd: string;
     machine?: string;
     requires?: string[];
+    branch?: string;
   }): Promise<
     | {
         ok: true;
@@ -4267,6 +4326,7 @@ export class MainBackend {
         machineLabel: string;
         projectCwd: string;
         syncBaseRef?: string | null;
+        ephemeralWorkspace?: FleetEphemeralWorkspace | null;
       }
     | { ok: false; reason: string }
   > {
@@ -4276,6 +4336,8 @@ export class MainBackend {
     const localProject = localProjects.find((p) => p.path === opts.projectCwd);
     const repoKey = localProject?.repositoryKey ?? null;
     const requires = opts.requires ?? [];
+    const localIsGit = localProject?.isGitRepo !== false && fs.existsSync(path.join(opts.projectCwd, ".git"));
+    const canForwardKeys = this.sessionScheduler.hasForwardableModelKey();
 
     const findProjectOn = (machine: FleetMachine): FleetHostProject | undefined => {
       const projects = machine.report?.projects ?? [];
@@ -4286,6 +4348,15 @@ export class MainBackend {
       return projects.find((p) => p.path === opts.projectCwd);
     };
 
+    const providerEligibleOn = (machine: FleetMachine, project: FleetHostProject | undefined): boolean => {
+      if (machine.key === LOCAL_MACHINE_KEY) return project?.providerReady === true;
+      if (project?.providerReady === true) return true;
+      const hasModelProvider = (machine.report?.configuredProviders ?? []).some(
+        (p) => !PROVIDER_KEY_SPECS.some((s) => s.group === "search" && s.id === p.toLowerCase()),
+      );
+      if (hasModelProvider) return true;
+      return canForwardKeys;
+    };
     let chosen: FleetMachine | undefined;
     let chosenProject: FleetHostProject | undefined;
 
@@ -4314,22 +4385,29 @@ export class MainBackend {
         }
       }
       chosenProject = findProjectOn(chosen);
-      if (chosenProject === undefined) {
-        return { ok: false, reason: `${name} does not have a matching checkout for ${opts.projectCwd}.` };
+      if (chosenProject === undefined && (chosen.key === LOCAL_MACHINE_KEY || !localIsGit)) {
+        return {
+          ok: false,
+          reason:
+            chosen.key === LOCAL_MACHINE_KEY
+              ? `${name} does not have a matching checkout for ${opts.projectCwd}.`
+              : `${name} does not have a checkout of ${localProject?.name ?? path.basename(opts.projectCwd)}, and ephemeral workspaces require a git repository.`,
+        };
       }
-      if (!chosenProject.providerReady) {
-        return { ok: false, reason: `${name} has no ready model provider for ${chosenProject.path}.` };
+      if (!providerEligibleOn(chosen, chosenProject)) {
+        return { ok: false, reason: `${name} has no ready model provider.` };
       }
     } else {
       const eligible: Array<{
         machine: FleetMachine;
-        project: FleetHostProject;
+        project: FleetHostProject | undefined;
       }> = [];
       const missingNotes: string[] = [];
       for (const machine of machines) {
         if (machine.status !== "ready" || machine.report === null) continue;
         const project = findProjectOn(machine);
-        if (project === undefined || !project.providerReady) continue;
+        if (project === undefined && (machine.key === LOCAL_MACHINE_KEY || !localIsGit)) continue;
+        if (!providerEligibleOn(machine, project)) continue;
         if (requires.length > 0) {
           const missing = unmetFleetRequirements(machine.report.capabilities, requires);
           if (missing.length > 0) {
@@ -4341,7 +4419,7 @@ export class MainBackend {
       }
       const candidates: PlacementCandidate[] = eligible.map(({ machine, project }) => ({
         machineKey: machine.key,
-        projectCwd: project.path,
+        projectCwd: project?.path ?? opts.projectCwd,
         weight: PLACEMENT_WEIGHT[machine.preference],
         report: machine.report,
         receivedAt: machine.receivedAt,
@@ -4369,8 +4447,31 @@ export class MainBackend {
         ok: true,
         machineKey: LOCAL_MACHINE_KEY,
         machineLabel,
-        projectCwd: chosenProject.path,
+        projectCwd: chosenProject!.path,
         syncBaseRef: null,
+      };
+    }
+
+    if (chosenProject === undefined) {
+      const branch = opts.branch ?? mintBranchName(worktreeBranchPrefix(opts.projectCwd));
+      const staged = await this.sessionScheduler.stageEphemeralWorkspaceForRemote({
+        localCwd: opts.projectCwd,
+        projectName: localProject?.name ?? path.basename(opts.projectCwd),
+        repositoryKey: repoKey,
+        machineKey: chosen.key,
+        machineName: machineLabel,
+        branch,
+      });
+      if (!staged.ok) {
+        return { ok: false, reason: `Failed to stage ephemeral workspace on ${machineLabel}: ${staged.reason}` };
+      }
+      return {
+        ok: true,
+        machineKey: chosen.key,
+        machineLabel,
+        projectCwd: staged.ephemeralWorkspace.workspacePath,
+        syncBaseRef: null,
+        ephemeralWorkspace: staged.ephemeralWorkspace,
       };
     }
 
@@ -4547,11 +4648,16 @@ export class MainBackend {
     // O(projects × sessions).
     const byProject = new Map<string, OwnedSessionRecord[]>();
     const chatRecords: OwnedSessionRecord[] = [];
+    const ephemeralRecords: OwnedSessionRecord[] = [];
     const liveTabIds = new Set<string>();
     for (const record of allSessions) {
       liveTabIds.add(record.tabId);
       if (record.chat) {
         chatRecords.push(record);
+        continue;
+      }
+      if (record.ephemeralWorkspace != null) {
+        ephemeralRecords.push(record);
         continue;
       }
       const group = byProject.get(record.projectCwd);
@@ -4575,6 +4681,9 @@ export class MainBackend {
     const chats = await Promise.all(
       chatRecords.map((record) => this.summarize(record, historyTitlesPromise, tabByLineage, seenSpendFiles)),
     );
+    const ephemeralSessions = await Promise.all(
+      ephemeralRecords.map((record) => this.summarize(record, historyTitlesPromise, tabByLineage, seenSpendFiles)),
+    );
     await historyTitlesPromise;
     for (const tabId of this.diskMemo.keys()) {
       if (!liveTabIds.has(tabId)) this.diskMemo.delete(tabId);
@@ -4583,6 +4692,7 @@ export class MainBackend {
     return {
       projects: groups,
       chats,
+      ephemeralSessions,
       defaultMode: this.registry.getSetting("defaultMode"),
       planFormat: this.registry.getSetting("planFormat"),
       hibernateIdleMinutes: this.registry.getSetting("hibernateIdleMinutes"),
@@ -4852,7 +4962,6 @@ export class MainBackend {
       pendingDialogs: this.sessions.pendingDialogs(record.tabId),
       projectRequest: this.sessions.projectRequests.prompt(record.tabId),
       cloneProgress: this.#cloneProgress.get(record.tabId) ?? null,
-      grantRaiseRequest: this.sessions.grantRaises.prompt(record.tabId),
       secretRequest: this.sessions.secretRequests.prompt(record.tabId),
       ...(this.sessions.secretStore.summaries(record.tabId).length > 0
         ? { heldSecrets: this.sessions.secretStore.summaries(record.tabId) }
