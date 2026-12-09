@@ -24,6 +24,7 @@ import type {
   FleetUpdateAllRun,
   PlacementPreference,
 } from "@omp-ui/core/fleet";
+import type { FleetPairingInviteView } from "@omp-ui/core/fleet-peers";
 import type { MagicKeyword } from "@omp-ui/core/magic-keywords";
 import type { SessionCommand } from "@omp-ui/core/session-command";
 import type { ModelPickerRow } from "@omp-ui/core/host-controls";
@@ -1243,6 +1244,16 @@ export interface FleetSlice {
   /** Re-sends one unknown outcome to its one machine, reusing both ids (the owner dedupes). */
   retryFleetDispatch(pending: FleetPendingDispatch): Promise<void>;
   dismissFleetDispatch(dispatchId: string): Promise<void>;
+  /** Mint a one-time pairing invite on this machine; null on error (reported via reportError). */
+  createFleetPairingInvite(rung: FleetRung, ttlMs?: number | null): Promise<FleetPairingInviteView | null>;
+  /** Adjust one paired peer's rung on this machine. */
+  setFleetPeerRung(peerId: string, rung: FleetRung): Promise<void>;
+  /** Revoke one paired peer on this machine and close its active sockets. */
+  revokeFleetPeer(peerId: string): Promise<void>;
+  /** Accept a pending mutual-join return invite received during pairing. */
+  acceptFleetReturnInvite(inviteId: string): Promise<void>;
+  /** Dismiss a pending mutual-join return invite. */
+  dismissFleetReturnInvite(inviteId: string): Promise<void>;
 }
 
 /**

@@ -56,7 +56,7 @@ import type {
   FleetUpdatePollRequest,
   RequestHandlers,
 } from "@omp-ui/core";
-import { credentialDigest, currentRemoteCredentialDigest, passwordSessionCredential, tokenMatches, verifyRemotePassword } from "@omp-ui/server";
+import { credentialDigest, currentRemoteAuth, currentRemoteCredentialDigest, passwordSessionCredential, tokenMatches, verifyRemotePassword } from "@omp-ui/server";
 import { realpathSync } from "node:fs";
 import * as os from "node:os";
 import type { FleetLegsDeps, FleetLegsHandle, FleetLegsRegistry } from "./types.js";
@@ -141,6 +141,25 @@ export function registerFleetLegs(deps: FleetLegsDeps): FleetLegsHandle {
     if (isUnsafeFleetId(requester.instanceId)) {
       return { ok: false, reason: "dispatcher id must not be a prototype key" };
     }
+    const ceiling = registry.getSetting("fleetExecCeiling");
+    const auth = currentRemoteAuth();
+    if (auth?.kind === "peer") {
+      if (requester.instanceId !== auth.instanceId) {
+        return { ok: false, reason: "peer identity mismatch" };
+      }
+      const peer = deps.peers?.get(auth.peerId) ?? null;
+      if (peer === null || peer.revokedAt !== null) {
+        return { ok: false, reason: "peer credential revoked" };
+      }
+      const rung = fleetEffectiveRung(
+        { label: peer.label, rung: peer.rung, updatedAt: peer.createdAt },
+        ceiling,
+      );
+      if (!fleetRungAtLeast(rung, need)) {
+        return { ok: false, reason: `${peer.label} holds fleet access "${rung}" on this machine; this call needs "${need}"` };
+      }
+      return { ok: true, rung };
+    }
     recordFirstSight(requester);
     const grant = fleetGrantOf(registry.getSetting("fleetGrants"), requester.instanceId);
     const connectionDigest = currentRemoteCredentialDigest();
@@ -154,7 +173,6 @@ export function registerFleetLegs(deps: FleetLegsDeps): FleetLegsHandle {
         reason: FLEET_BINDING_REFUSAL,
       };
     }
-    const ceiling = registry.getSetting("fleetExecCeiling");
     const rung = fleetEffectiveRung(grant, ceiling);
     if (!fleetRungAtLeast(rung, need)) {
       return { ok: false, reason: `${requester.label} holds fleet access "${rung}" on this machine; this call needs "${need}"` };
@@ -163,8 +181,28 @@ export function registerFleetLegs(deps: FleetLegsDeps): FleetLegsHandle {
   };
 
   const enforceLadder = (): void => {
-    const holds = (id: string, need: FleetRung): boolean =>
-      fleetRungAtLeast(fleetEffectiveRung(fleetGrantOf(registry.getSetting("fleetGrants"), id), registry.getSetting("fleetExecCeiling")), need);
+    const ceiling = registry.getSetting("fleetExecCeiling");
+    const grants = registry.getSetting("fleetGrants");
+    const allPeers = deps.peers?.list({ includeRevoked: true }) ?? [];
+    const holds = (id: string, need: FleetRung): boolean => {
+      const peersForId = allPeers.filter((p) => p.instanceId === id);
+      const activePeers = peersForId.filter((p) => p.revokedAt === null);
+      if (
+        activePeers.some((p) =>
+          fleetRungAtLeast(
+            fleetEffectiveRung({ label: p.label, rung: p.rung, updatedAt: p.createdAt }, ceiling),
+            need,
+          ),
+        )
+      ) {
+        return true;
+      }
+      const grant = fleetGrantOf(grants, id);
+      if (peersForId.length > 0 && grant === undefined) {
+        return false;
+      }
+      return fleetRungAtLeast(fleetEffectiveRung(grant, ceiling), need);
+    };
     deps.exec?.revokeWhere((id) => holds(id, "full"));
     deps.terminals?.revokeWhere((id) => holds(id, "terminal"));
   };
@@ -176,8 +214,22 @@ export function registerFleetLegs(deps: FleetLegsDeps): FleetLegsHandle {
 
   // `fleet:grantRung`: the dispatcher's effective rung here (observe floor — never refused).
   request[CH.fleetGrantRung] = (requester: FleetRequester) => {
-    recordFirstSight(requester);
     const ceiling = registry.getSetting("fleetExecCeiling");
+    const auth = currentRemoteAuth();
+    if (auth?.kind === "peer" && requester.instanceId === auth.instanceId) {
+      const peer = deps.peers?.get(auth.peerId) ?? null;
+      if (peer !== null && peer.revokedAt === null) {
+        return {
+          rung: fleetEffectiveRung(
+            { label: peer.label, rung: peer.rung, updatedAt: peer.createdAt },
+            ceiling,
+          ),
+          ceiling,
+          execEnabled: fleetRungAtLeast(ceiling, "full"),
+        };
+      }
+    }
+    recordFirstSight(requester);
     return {
       rung: fleetEffectiveRung(fleetGrantOf(registry.getSetting("fleetGrants"), requester.instanceId), ceiling),
       ceiling,

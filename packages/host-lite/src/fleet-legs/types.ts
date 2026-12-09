@@ -16,6 +16,7 @@ import type {
   AppPackageFormat,
   ChannelTable,
   FleetAuditEntry,
+  FleetPeerStore,
   FleetDetachedExecStartOutcome,
   FleetExecOutcome,
   FleetExecPollOutcome,
@@ -223,6 +224,8 @@ export interface FleetLegsDeps {
   auditSink?: (entry: FleetAuditEntry) => void;
   /** Fires after a grant write so the composition root can re-broadcast state. */
   stateChanged?: () => void;
+  /** Optional persisted per-peer identity store for per-peer auth checks and ladder enforcement. */
+  peers?: FleetPeerStore;
 }
 
 /** The registered member-leg table plus the lifecycle hooks the composition root owns. */

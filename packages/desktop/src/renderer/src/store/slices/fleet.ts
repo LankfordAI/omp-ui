@@ -209,5 +209,48 @@ export function createFleetSlice(set: SetState, get: GetState): FleetSlice {
         get().reportError(err);
       }
     },
+
+    async createFleetPairingInvite(rung, ttlMs) {
+      try {
+        return await backend.fleetPeerCreateInvite(rung, ttlMs ?? null);
+      } catch (err) {
+        get().reportError(err);
+        return null;
+      }
+    },
+
+    async setFleetPeerRung(peerId, rung) {
+      try {
+        await backend.fleetPeerSetRung(peerId, rung);
+      } catch (err) {
+        get().reportError(err);
+      }
+      void refreshFleet();
+    },
+
+    async revokeFleetPeer(peerId) {
+      try {
+        await backend.fleetPeerRevoke(peerId);
+      } catch (err) {
+        get().reportError(err);
+      }
+      void refreshFleet();
+    },
+
+    async acceptFleetReturnInvite(inviteId) {
+      try {
+        await backend.fleetAcceptReturnInvite(inviteId);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async dismissFleetReturnInvite(inviteId) {
+      try {
+        await backend.fleetDismissReturnInvite(inviteId);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
   };
 }

@@ -7,6 +7,7 @@ import {
   RemoteInstanceStore,
   type ChannelTable,
   type KeyCipher,
+  type FleetReturnInviteOffer,
   type ProjectGroup,
   type RemoteInstanceSummary,
   type SpawnRequest,
@@ -16,6 +17,7 @@ import {
   mintRemoteToken,
   passwordSessionCredential,
   startRemoteServer,
+  type redeemFleetPairingCode,
   type RemoteHost,
   type RemoteServerHandle,
 } from "@omp-ui/server";
@@ -234,7 +236,14 @@ let base = "";
 const managers: RemoteInstanceManager[] = [];
 
 function harness(
-  opts: { localInstanceId?: string; file?: string; onBroadcast?: () => Promise<void> } = {},
+  opts: {
+    localInstanceId?: string;
+    localLabel?: () => string;
+    file?: string;
+    onBroadcast?: () => Promise<void>;
+    redeemPair?: typeof redeemFleetPairingCode;
+    createReturnInvite?: () => FleetReturnInviteOffer | null;
+  } = {},
 ): Harness {
   const file = opts.file ?? path.join(base, "remote-instances.json");
   const store = new RemoteInstanceStore(file, fakeCipher);
@@ -255,6 +264,9 @@ function harness(
   const manager = new RemoteInstanceManager({
     store,
     localInstanceId: () => opts.localInstanceId ?? "local-app-id",
+    ...(opts.localLabel ? { localLabel: opts.localLabel } : {}),
+    ...(opts.redeemPair ? { redeemPair: opts.redeemPair } : {}),
+    ...(opts.createReturnInvite ? { createReturnInvite: opts.createReturnInvite } : {}),
     localVersion: "1.0.0",
     send: (channel, args) => {
       sent.push({ channel, args });
@@ -1338,5 +1350,88 @@ describe("remote swarm projection and event relay", () => {
     host.emit(CH.onStateChanged, [{ swarmEnabled: false }]);
     await h.until((s) => s[0]!.swarmEnabled === false);
     expect(h.sent).toHaveLength(beforeCount);
+  });
+});
+
+describe("one-time Fleet pairing redemption", () => {
+  it("redeems a ?pair= URL via redeemPair, stores the returned peerToken, and connects", async () => {
+    const host = fakeHost();
+    const server = await serve(host);
+    const redeemPair = vi.fn<typeof redeemFleetPairingCode>(async () => ({
+      peerToken: TOKEN,
+      peerId: "peerId1234567890123456",
+      memberInstanceId: REMOTE_INSTANCE_ID,
+      effectiveRung: "dispatch",
+      ceiling: "full",
+    }));
+    const h = harness({
+      localInstanceId: "local-dispatcher-id",
+      localLabel: () => "workstation-1",
+      redeemPair,
+    });
+
+    await h.manager.add({
+      url: `http://127.0.0.1:${server.port}/?pair=one-time-code-xyz`,
+      nickname: "paired-node",
+      secret: { kind: "token", value: "" },
+    });
+
+    expect(redeemPair).toHaveBeenCalledWith(`http://127.0.0.1:${server.port}`, {
+      pairingCode: "one-time-code-xyz",
+      instanceId: "local-dispatcher-id",
+      label: "workstation-1",
+      returnInvite: null,
+    });
+    const [summary] = await h.until(status("joined"));
+    expect(summary).toMatchObject({
+      nickname: "paired-node",
+      url: `http://127.0.0.1:${server.port}`,
+      status: "joined",
+    });
+    const raw = fs.readFileSync(h.file, "utf8");
+    const parsed = JSON.parse(raw) as { instances: Array<{ credential: string; url: string }> };
+    expect(Buffer.from(parsed.instances[0]!.credential, "base64").toString("utf8")).toBe(TOKEN);
+    expect(parsed.instances[0]!.url).toBe(`http://127.0.0.1:${server.port}`);
+  });
+
+  it("includes returnInvite when pairing with mutualJoin: true", async () => {
+    const host = fakeHost();
+    const server = await serve(host);
+    const offer: FleetReturnInviteOffer = {
+      url: "https://workstation.tail.ts.net/?pair=return-code-999",
+      label: "workstation-1",
+      instanceId: "local-dispatcher-id",
+    };
+    const createReturnInvite = vi.fn(() => offer);
+    const redeemPair = vi.fn<typeof redeemFleetPairingCode>(async () => ({
+      peerToken: TOKEN,
+      peerId: "peerId1234567890123456",
+      memberInstanceId: REMOTE_INSTANCE_ID,
+      effectiveRung: "dispatch",
+      ceiling: "dispatch",
+    }));
+    const h = harness({
+      localInstanceId: "local-dispatcher-id",
+      localLabel: () => "workstation-1",
+      redeemPair,
+      createReturnInvite,
+    });
+
+    await h.manager.add({
+      url: `http://127.0.0.1:${server.port}`,
+      nickname: "mutual-node",
+      secret: { kind: "pair", value: "explicit-code-123" },
+      mutualJoin: true,
+    });
+
+    expect(createReturnInvite).toHaveBeenCalledTimes(1);
+    expect(redeemPair).toHaveBeenCalledWith(`http://127.0.0.1:${server.port}`, {
+      pairingCode: "explicit-code-123",
+      instanceId: "local-dispatcher-id",
+      label: "workstation-1",
+      returnInvite: offer,
+    });
+    const [summary] = await h.until(status("joined"));
+    expect(summary?.status).toBe("joined");
   });
 });

@@ -2,6 +2,7 @@ import type { RemoteBind, RemoteState } from "@omp-ui/core";
 import {
   mintRemoteToken,
   startRemoteServer,
+  type FleetPeerAuth,
   type RemoteHost,
   type RemoteServerHandle,
 } from "@omp-ui/server";
@@ -35,6 +36,8 @@ export interface LiteRemoteServerDeps {
   send: (state: RemoteState) => void;
   /** The member version the transport reports. */
   version?: string;
+  /** Per-peer Fleet auth + one-time pairing invite redemption. */
+  fleetPeers?: FleetPeerAuth;
 }
 
 /** True when both tuples name the same listener. */
@@ -81,6 +84,11 @@ export class LiteRemoteServer {
       await this.#closeRunning();
       this.#publish(this.#snapshot(this.deps.getSettings(), "stopped", [], [], false, null));
     });
+  }
+
+  /** Immediately closes every WS authenticated by `peerId` with REMOTE_CLOSE_REVOKED (4001). */
+  disconnectPeer(peerId: string): void {
+    this.#handle?.disconnectPeer(peerId);
   }
 
   #queue(force: boolean): Promise<void> {
@@ -133,6 +141,7 @@ export class LiteRemoteServer {
         webRoot: this.deps.webRoot,
         password,
         version: this.deps.version,
+        fleetPeers: this.deps.fleetPeers,
       });
       this.#handle = handle;
       this.#running = desired;

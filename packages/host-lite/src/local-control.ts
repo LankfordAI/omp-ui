@@ -4,7 +4,14 @@ import * as fs from "node:fs";
 import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
-import { FLEET_RUNGS, isUnsafeFleetId, type FleetRung, type RoutinesState } from "@omp-ui/core";
+import {
+  FLEET_RUNGS,
+  isUnsafeFleetId,
+  type FleetPairingInviteView,
+  type FleetPeerView,
+  type FleetRung,
+  type RoutinesState,
+} from "@omp-ui/core";
 import { ensureLiteHome } from "./config";
 import type { LiteAccessControl, LiteAccessStatus, LiteRoutinesControl } from "./seams";
 
@@ -157,6 +164,33 @@ function parseGrantBody(raw: unknown): { dispatcherId: string; rung: FleetRung |
   return { dispatcherId, rung: rung as FleetRung | null };
 }
 
+function parsePairBody(raw: unknown): { rung?: FleetRung; ttlMs?: number } {
+  const obj = parseJsonObject(raw);
+  const opts: { rung?: FleetRung; ttlMs?: number } = {};
+  if (obj.rung !== undefined) {
+    if (typeof obj.rung !== "string" || !(FLEET_RUNGS as readonly string[]).includes(obj.rung)) {
+      throw new LocalControlHttpError(400, `rung must be one of ${FLEET_RUNGS.join(", ")}`);
+    }
+    opts.rung = obj.rung as FleetRung;
+  }
+  if (obj.ttlMs !== undefined) {
+    if (typeof obj.ttlMs !== "number" || !Number.isFinite(obj.ttlMs) || obj.ttlMs <= 0) {
+      throw new LocalControlHttpError(400, "ttlMs must be a positive finite number");
+    }
+    opts.ttlMs = obj.ttlMs;
+  }
+  return opts;
+}
+
+function parsePeerRevokeBody(raw: unknown): string {
+  const obj = parseJsonObject(raw);
+  const peerId = obj.peerId;
+  if (typeof peerId !== "string" || peerId.trim() === "") {
+    throw new LocalControlHttpError(400, "peerId must be a non-empty string");
+  }
+  return peerId.trim();
+}
+
 function isDisabledError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return msg.toLowerCase().includes("disabled");
@@ -170,7 +204,10 @@ function isValidationError(err: unknown): boolean {
     msg.includes("routine spend defaults") ||
     msg.includes("invalid project root") ||
     msg.includes("dispatcher id") ||
-    msg.includes("dispatcherId")
+    msg.includes("dispatcherId") ||
+    msg.includes("pairing invite") ||
+    msg.includes("preset rung") ||
+    msg.includes("peerId")
   );
 }
 
@@ -264,6 +301,21 @@ export async function startLocalControlServer(opts: {
           if (method === "POST" && pathname === "/access/grants") {
             const { dispatcherId, rung } = parseGrantBody(await readJsonBody(req));
             sendJson(res, 200, await access.setGrant(dispatcherId, rung));
+            return;
+          }
+          if (method === "POST" && pathname === "/access/pair") {
+            const pairOpts = parsePairBody(await readJsonBody(req));
+            sendJson(res, 200, access.createPairingInvite(pairOpts));
+            return;
+          }
+          if (method === "GET" && pathname === "/access/peers") {
+            sendJson(res, 200, access.listPeers());
+            return;
+          }
+          if (method === "POST" && pathname === "/access/peers/revoke") {
+            const peerId = parsePeerRevokeBody(await readJsonBody(req));
+            const revoked = await access.revokePeer(peerId);
+            sendJson(res, 200, { revoked });
             return;
           }
           sendJson(res, 404, { error: `unknown control route ${method} ${pathname}` });
@@ -579,6 +631,43 @@ export function setLocalAccessGrant(
     method: "POST",
     path: "/access/grants",
     body: { dispatcherId, rung },
+    platform,
+  });
+}
+
+export function createLocalPairingInvite(
+  dataDir: string,
+  opts: { rung?: FleetRung; ttlMs?: number } = {},
+  platform?: NodeJS.Platform,
+): Promise<FleetPairingInviteView> {
+  return requestLocalControl<FleetPairingInviteView>({
+    dataDir,
+    method: "POST",
+    path: "/access/pair",
+    body: opts,
+    platform,
+  });
+}
+
+export function fetchLocalPeers(dataDir: string, platform?: NodeJS.Platform): Promise<FleetPeerView[]> {
+  return requestLocalControl<FleetPeerView[]>({
+    dataDir,
+    method: "GET",
+    path: "/access/peers",
+    platform,
+  });
+}
+
+export function revokeLocalPeer(
+  dataDir: string,
+  peerId: string,
+  platform?: NodeJS.Platform,
+): Promise<{ revoked: boolean }> {
+  return requestLocalControl<{ revoked: boolean }>({
+    dataDir,
+    method: "POST",
+    path: "/access/peers/revoke",
+    body: { peerId },
     platform,
   });
 }

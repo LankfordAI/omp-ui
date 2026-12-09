@@ -25,6 +25,7 @@ import {
   makeServerResponseOk,
   parseClientFrame,
   parseFrameAck,
+  REMOTE_CLOSE_REVOKED,
   REMOTE_COOKIE,
   REMOTE_FRAME_KEY_PARAM,
   REMOTE_FRAME_WS_PATH,
@@ -47,6 +48,13 @@ import {
 import { verifyWebhookRequest } from "./webhook-auth";
 import { MCP_PATH } from "@omp-ui/core/mcp-endpoint";
 import { handleMcpRequest, type McpIntake } from "./mcp";
+import {
+  FLEET_PAIR_PATH,
+  FLEET_PEER_TOKEN_PREFIX,
+  parseFleetPairRedeemRequest,
+  type FleetPairRedeemRequest,
+  type FleetPairRedeemResponse,
+} from "@omp-ui/core/fleet-peers";
 
 /** What the transport needs from MainBackend — nothing about sessions, Electron, or the registry. */
 export interface RemoteHost {
@@ -83,6 +91,11 @@ export interface RemoteServerOptions {
   mcp?: McpIntake | null;
   /** The app version `initialize` reports as serverInfo.version. */
   version?: string;
+  /**
+   * Per-peer Fleet authentication and one-time pairing invite redemption.
+   * Absent means `/fleet/pair/redeem` is not mounted and peer tokens are not accepted.
+   */
+  fleetPeers?: FleetPeerAuth | null;
 }
 
 /** What the route learns about one webhook id; null for an unknown id. */
@@ -121,6 +134,19 @@ export interface WebhookIntake {
   accept(id: string, meta: WebhookRequestMeta, body: string): WebhookAnswer;
 }
 
+/** Identity carried across async WS request/notify dispatch. */
+export type RemoteAuthContext =
+  | { kind: "shared"; credentialDigest: string }
+  | { kind: "peer"; peerId: string; instanceId: string; label: string; credentialDigest: string };
+
+/** Host-side callbacks for per-peer tokens and one-time Fleet pairing redemption. */
+export interface FleetPeerAuth {
+  verifyPeerToken(token: string): { peerId: string; instanceId: string; label: string } | null;
+  redeemInvite(
+    req: FleetPairRedeemRequest,
+  ): { status: 200; body: FleetPairRedeemResponse } | { status: 400 | 401 | 403; error: string };
+}
+
 export interface RemoteServerHandle {
   /** Primary pairing URLs: bare when a password is set, otherwise see tokenUrls. */
   readonly urls: string[];
@@ -131,6 +157,8 @@ export interface RemoteServerHandle {
   /** The bound port — meaningful when `port: 0` asked the OS to pick one. */
   readonly port: number;
   close(): Promise<void>;
+  /** Immediately closes every WS authenticated by `peerId` with REMOTE_CLOSE_REVOKED (4001). */
+  disconnectPeer(peerId: string): void;
 }
 
 /** Matches core/rpc's maximum reassembled logical frame. */
@@ -316,6 +344,25 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     if (value === null) return null;
     if (tokenMatches(token, value)) return credentialDigest(token);
     if (sessionCred !== null && tokenMatches(sessionCred, value)) return credentialDigest(sessionCred);
+    return null;
+  };
+  const fleetPeers = opts.fleetPeers ?? null;
+  /** Resolves a presented WS credential to a shared or per-peer auth context. */
+  const resolveWsAuth = (value: string | null): RemoteAuthContext | null => {
+    const shared = acceptedCredentialDigest(value);
+    if (shared !== null) return { kind: "shared", credentialDigest: shared };
+    if (fleetPeers !== null && value !== null && value.startsWith(FLEET_PEER_TOKEN_PREFIX)) {
+      const peer = fleetPeers.verifyPeerToken(value);
+      if (peer !== null) {
+        return {
+          kind: "peer",
+          peerId: peer.peerId,
+          instanceId: peer.instanceId,
+          label: peer.label,
+          credentialDigest: credentialDigest(value),
+        };
+      }
+    }
     return null;
   };
   // One throttle per server: a restart (config change) resetting the lockout is the
@@ -540,6 +587,78 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     });
   };
 
+  // --- Fleet pairing redemption ---
+  // Matched before the normal credential gate so a joiner holding only a one-time pairing code
+  // can exchange it for a scoped peer token. Rate-limited per IP by the same throttle as /login.
+  const handleFleetPairRedeem = (req: IncomingMessage, res: ServerResponse): void => {
+    const auth = fleetPeers!;
+    const json = (code: number, body: unknown, extra: Record<string, string> = {}): void => {
+      const text = JSON.stringify(body);
+      res.writeHead(code, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Length": Buffer.byteLength(text),
+        ...extra,
+      });
+      res.end(text);
+    };
+    if (req.method !== "POST") {
+      json(405, { error: "method not allowed" }, { Allow: "POST" });
+      return;
+    }
+    const ip = req.socket.remoteAddress ?? "?";
+    const retryAfter = loginThrottle.retryAfter(ip);
+    if (retryAfter > 0) {
+      json(429, { error: `Too many attempts. Try again in ${retryAfter}s.` }, { "Retry-After": String(retryAfter) });
+      return;
+    }
+    const declared = Number(req.headers["content-length"] ?? "0");
+    if (Number.isFinite(declared) && declared > MAX_LOGIN_BODY) {
+      res.once("finish", () => req.destroy());
+      json(413, { error: `body exceeds ${MAX_LOGIN_BODY} bytes` }, { Connection: "close" });
+      return;
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let aborted = false;
+    req.on("data", (chunk: Buffer) => {
+      if (aborted) return;
+      size += chunk.length;
+      if (size > MAX_LOGIN_BODY) {
+        aborted = true;
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (aborted) return;
+      let rawBody: unknown;
+      try {
+        rawBody = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      } catch {
+        json(400, { error: "invalid JSON body" });
+        return;
+      }
+      let parsed: FleetPairRedeemRequest;
+      try {
+        parsed = parseFleetPairRedeemRequest(rawBody);
+      } catch (err) {
+        json(400, { error: err instanceof Error ? err.message : "invalid pairing request" });
+        return;
+      }
+      const outcome = auth.redeemInvite(parsed);
+      if (outcome.status === 200) {
+        loginThrottle.clear(ip);
+        json(200, outcome.body);
+        return;
+      }
+      if (outcome.status === 401 || outcome.status === 403) {
+        loginThrottle.recordFailure(ip);
+      }
+      json(outcome.status, { error: outcome.error });
+    });
+  };
+
   const server: Server = createServer((req, res) => {
     let url: URL;
     try {
@@ -559,6 +678,10 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     // consulting it, exactly like webhooks — a client token never opens the app.
     if (opts.mcp != null && opts.mcp.enabled() && url.pathname === MCP_PATH) {
       handleMcpRequest(req, res, opts.mcp, opts.version ?? "0.0.0");
+      return;
+    }
+    if (fleetPeers !== null && url.pathname === FLEET_PAIR_PATH) {
+      handleFleetPairRedeem(req, res);
       return;
     }
     // The query token authenticates only the pairing landing page; every other
@@ -621,8 +744,10 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD });
   const frameWss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
-  /** Authenticated WS connection credential digest, recorded at upgrade, read in `connection`. */
-  const wsCredentialDigest = new WeakMap<WebSocket, string>();
+  /** Authenticated WS connection identity, recorded at upgrade, read in `connection`. */
+  const wsAuthContext = new WeakMap<WebSocket, RemoteAuthContext>();
+  /** Live reliable sockets per authenticated peerId, for immediate revocation disconnect. */
+  const peerSockets = new Map<string, Set<WebSocket>>();
   const pairs = new Map<string, FramePair>();
   let nextFrameId = 0;
   let closing = false;
@@ -720,9 +845,9 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     // very next step after the landing page; the frame socket additionally
     // requires a valid pair key below.
     const { value } = presentedToken(req, url, true);
-    const authDigest = acceptedCredentialDigest(value);
+    const authContext = resolveWsAuth(value);
     if (
-      closing || authDigest === null ||
+      closing || authContext === null ||
       (url.pathname !== REMOTE_WS_PATH && url.pathname !== REMOTE_FRAME_WS_PATH)
     ) {
       socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
@@ -746,13 +871,21 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
-      wsCredentialDigest.set(ws, authDigest);
+      wsAuthContext.set(ws, authContext);
       wss.emit("connection", ws, req);
     });
   });
 
   wss.on("connection", (ws: WebSocket) => {
-    const connectionDigest = wsCredentialDigest.get(ws) ?? null;
+    const authContext = wsAuthContext.get(ws) ?? null;
+    if (authContext?.kind === "peer") {
+      let set = peerSockets.get(authContext.peerId);
+      if (set === undefined) {
+        set = new Set();
+        peerSockets.set(authContext.peerId, set);
+      }
+      set.add(ws);
+    }
     markAlive(ws);
     const key = randomBytes(32).toString("hex");
     const pair: FramePair = {
@@ -796,8 +929,12 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       ) as unknown as ChannelTable["notify"],
     };
     ws.on("close", () => {
+      if (authContext?.kind === "peer") {
+        const set = peerSockets.get(authContext.peerId);
+        set?.delete(ws);
+        if (set?.size === 0) peerSockets.delete(authContext.peerId);
+      }
       pairs.delete(key);
-      // End capture upstream for the departed viewers unless another live pair holds the same tuple.
       for (const [subKey, viewers] of pair.subscriptions) {
         const pane = PANE_FRAME_CHANNELS.find((row) => subKey.startsWith(`${row.frame}\u0000`))!;
         const tabId = subKey.slice(pane.frame.length + 1);
@@ -845,8 +982,8 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
             reply(ws, makeServerResponseErr(id, err instanceof Error ? err.message : String(err)));
           });
       };
-      if (connectionDigest !== null) {
-        remoteAuthStore.run(connectionDigest, run);
+      if (authContext !== null) {
+        remoteAuthStore.run(authContext, run);
       } else {
         run();
       }
@@ -918,6 +1055,16 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         tokenUrls: withToken(bare, token),
         webBundleMissing,
         port: bound,
+        disconnectPeer: (peerId: string) => {
+          const set = peerSockets.get(peerId);
+          if (set === undefined) return;
+          peerSockets.delete(peerId);
+          for (const ws of [...set]) {
+            if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+              ws.close(REMOTE_CLOSE_REVOKED, "peer revoked");
+            }
+          }
+        },
         close: async () => {
           closing = true;
           clearInterval(keepAliveTimer);
@@ -933,6 +1080,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
           wss.close();
           frameWss.close();
           pairs.clear();
+          peerSockets.clear();
           await new Promise<void>((done) => {
             server.close(() => done());
             // Upgraded sockets are never "idle" to the HTTP server, so a client that ignored
@@ -951,21 +1099,31 @@ function reply(ws: WebSocket, frame: ServerFrame): void {
 }
 
 /**
- * Carries the authenticated remote WebSocket connection's credential digest
- * across async handler dispatch (finding 6) so FleetServer/registerFleetLegs
- * can enforce `fleetGrants[id].credentialDigest` on every rung-gated call
- * without changing channel signatures. Null outside a remote WS request.
+ * Carries the authenticated remote WebSocket connection's identity across async
+ * handler dispatch (finding 6) so FleetServer/registerFleetLegs can identify
+ * per-peer callers or enforce `fleetGrants[id].credentialDigest` on every
+ * rung-gated call without changing channel signatures. Null outside a remote WS request.
  */
-const remoteAuthStore = new AsyncLocalStorage<string>();
+const remoteAuthStore = new AsyncLocalStorage<RemoteAuthContext>();
+
+/** Auth context of the active remote WS connection, or null for local/direct calls. */
+export function currentRemoteAuth(): RemoteAuthContext | null {
+  return remoteAuthStore.getStore() ?? null;
+}
+
+/** Test helper: run `fn` as if dispatched over a remote WS with `auth`. */
+export function withRemoteAuth<T>(auth: RemoteAuthContext, fn: () => T): T {
+  return remoteAuthStore.run(auth, fn);
+}
 
 /** Digest of the active remote WS connection's credential, or null for local/direct calls. */
 export function currentRemoteCredentialDigest(): string | null {
-  return remoteAuthStore.getStore() ?? null;
+  return remoteAuthStore.getStore()?.credentialDigest ?? null;
 }
 
 /** Test helper: run `fn` as if dispatched over a remote WS authenticated with `digest`. */
 export function withRemoteCredentialDigest<T>(digest: string, fn: () => T): T {
-  return remoteAuthStore.run(digest, fn);
+  return remoteAuthStore.run({ kind: "shared", credentialDigest: digest }, fn);
 }
 
 export { REMOTE_CLOSE_REVOKED, REMOTE_COOKIE, REMOTE_TOKEN_PARAM, REMOTE_WS_PATH } from "./protocol";
@@ -986,6 +1144,7 @@ export type { ClientFrame, ServerFrame } from "./protocol";
 export {
   connectInstanceClient,
   InstanceConnectError,
+  redeemFleetPairingCode,
   signInForCredential,
   type InstanceClient,
   type InstanceConnectFailure,

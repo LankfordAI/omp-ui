@@ -5,12 +5,31 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { CH, type ChannelTable } from "@omp-ui/core";
-import { startRemoteServer, type RemoteServerHandle, type RemoteHost } from "./index";
+import {
+  FLEET_PAIR_PATH,
+  FLEET_PEER_TOKEN_PREFIX,
+  type FleetPairRedeemRequest,
+  type FleetPairRedeemResponse,
+} from "@omp-ui/core/fleet-peers";
+import {
+  credentialDigest,
+  currentRemoteAuth,
+  currentRemoteCredentialDigest,
+  redeemFleetPairingCode,
+  startRemoteServer,
+  withRemoteAuth,
+  withRemoteCredentialDigest,
+  type FleetPeerAuth,
+  type RemoteAuthContext,
+  type RemoteHost,
+  type RemoteServerHandle,
+} from "./index";
 import {
   decodeBinaryEvent,
   decodeFrameDelivery,
   makeFrameAck,
   parseServerFrame,
+  REMOTE_CLOSE_REVOKED,
   REMOTE_FRAME_KEY_PARAM,
   REMOTE_FRAME_WS_PATH,
   REMOTE_WS_PATH,
@@ -1329,6 +1348,256 @@ describe("startRemoteServer static bundle", () => {
     const { handle } = await serve({ webRoot: root });
     const res = await rawGet(handle.port, `/../outside.txt?t=${TOKEN}`);
     expect(res.body).not.toContain("secret");
+  });
+});
+
+describe("startRemoteServer fleet peer auth & pairing", () => {
+  interface PeerEntry {
+    peerId: string;
+    instanceId: string;
+    label: string;
+    token: string;
+  }
+
+  function makePeerAuth(opts: {
+    codes?: Set<string>;
+    peers?: PeerEntry[];
+    memberInstanceId?: string;
+  } = {}): { auth: FleetPeerAuth; peers: PeerEntry[]; codes: Set<string>; redeemed: FleetPairRedeemRequest[] } {
+    const codes = opts.codes ?? new Set(["pair-code-once"]);
+    const peers = opts.peers ?? [];
+    const redeemed: FleetPairRedeemRequest[] = [];
+    const memberInstanceId = opts.memberInstanceId ?? "member-inst-1";
+    let seq = 0;
+    const auth: FleetPeerAuth = {
+      verifyPeerToken(token) {
+        const hit = peers.find((p) => p.token === token);
+        return hit ? { peerId: hit.peerId, instanceId: hit.instanceId, label: hit.label } : null;
+      },
+      redeemInvite(req) {
+        if (!codes.has(req.pairingCode)) {
+          return { status: 401, error: "Pairing code invalid or expired." };
+        }
+        codes.delete(req.pairingCode);
+        redeemed.push(req);
+        seq += 1;
+        const peerId = `peer-id-${String(seq).padStart(14, "0")}`;
+        const peerToken = `${FLEET_PEER_TOKEN_PREFIX}secret-token-${seq}`;
+        peers.push({ peerId, instanceId: req.instanceId, label: req.label, token: peerToken });
+        const body: FleetPairRedeemResponse = {
+          peerToken,
+          peerId,
+          memberInstanceId,
+          effectiveRung: "dispatch",
+          ceiling: "full",
+        };
+        return { status: 200, body };
+      },
+    };
+    return { auth, peers, codes, redeemed };
+  }
+
+  it("redeems a pairing code once, rejects replays with 401, and rate-limits repeated invalid attempts", async () => {
+    const { auth, redeemed } = makePeerAuth({ codes: new Set(["one-time-code"]) });
+    const { base } = await serve({ fleetPeers: auth });
+
+    const first = await redeemFleetPairingCode(base, {
+      pairingCode: "one-time-code",
+      instanceId: "dispatcher-1",
+      label: "laptop",
+    });
+    expect(first).toMatchObject({
+      memberInstanceId: "member-inst-1",
+      effectiveRung: "dispatch",
+      ceiling: "full",
+    });
+    expect(first.peerToken.startsWith(FLEET_PEER_TOKEN_PREFIX)).toBe(true);
+    expect(redeemed).toHaveLength(1);
+
+    // Replay of the already-redeemed code returns 401.
+    const replay = await fetch(`${base}${FLEET_PAIR_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ pairingCode: "one-time-code", instanceId: "dispatcher-1", label: "laptop" }),
+    });
+    expect(replay.status).toBe(401);
+    await expect(
+      redeemFleetPairingCode(base, {
+        pairingCode: "one-time-code",
+        instanceId: "dispatcher-1",
+        label: "laptop",
+      }),
+    ).rejects.toThrow("Pairing code invalid or expired.");
+
+    // 3 more invalid attempts reach the 5-failure lockout threshold; the 6th is 429.
+    for (let i = 0; i < 3; i++) {
+      const bad = await fetch(`${base}${FLEET_PAIR_PATH}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pairingCode: `bad-${i}`, instanceId: "dispatcher-1", label: "laptop" }),
+      });
+      expect(bad.status).toBe(401);
+    }
+    const throttled = await fetch(`${base}${FLEET_PAIR_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ pairingCode: "bad-after-lock", instanceId: "dispatcher-1", label: "laptop" }),
+    });
+    expect(throttled.status).toBe(429);
+    expect(Number(throttled.headers.get("retry-after"))).toBeGreaterThan(0);
+    await expect(
+      redeemFleetPairingCode(base, {
+        pairingCode: "bad-after-lock",
+        instanceId: "dispatcher-1",
+        label: "laptop",
+      }),
+    ).rejects.toThrow(/Too many attempts\. Try again in \d+s\./);
+  });
+
+  it("does not expose /fleet/pair/redeem when fleetPeers is absent", async () => {
+    const { base } = await serve();
+    const res = await fetch(`${base}${FLEET_PAIR_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ pairingCode: "anything", instanceId: "dispatcher-1", label: "laptop" }),
+    });
+    expect(res.status).toBe(401);
+    await expect(
+      redeemFleetPairingCode(base, {
+        pairingCode: "anything",
+        instanceId: "dispatcher-1",
+        label: "laptop",
+      }),
+    ).rejects.toThrow(/does not support one-time Fleet pairing codes/);
+  });
+
+  it("authenticates a peer token over WS and exposes RemoteAuthContext inside handlers", async () => {
+    const peerToken = `${FLEET_PEER_TOKEN_PREFIX}peer-alpha-token`;
+    const { auth } = makePeerAuth({
+      peers: [{ peerId: "peerAlpha0000000000001", instanceId: "inst-alpha", label: "Alpha", token: peerToken }],
+    });
+    let seenAuth: RemoteAuthContext | null = null;
+    let seenDigest: string | null = null;
+    const baseHost = fakeHost();
+    const baseTable = baseHost.handlers();
+    const host: FakeHost = {
+      ...baseHost,
+      handlers: () => ({
+        ...baseTable,
+        request: {
+          ...baseTable.request,
+          [CH.getState]: () => {
+            seenAuth = currentRemoteAuth();
+            seenDigest = currentRemoteCredentialDigest();
+            return { ok: 1 };
+          },
+        },
+      }) as unknown as ChannelTable,
+    };
+    const { base } = await serve({ host, fleetPeers: auth });
+
+    // Peer token does NOT open HTTP web routes.
+    const httpRes = await fetch(`${base}/healthz`, {
+      headers: { authorization: `Bearer ${peerToken}` },
+    });
+    expect(httpRes.status).toBe(401);
+
+    // Peer token connects over WS and populates currentRemoteAuth().
+    const peerWs = await connect(base, null, { authorization: `Bearer ${peerToken}` });
+    const peerReply = nextJson(peerWs);
+    peerWs.send(JSON.stringify({ t: "req", id: 1, ch: CH.getState, args: [] }));
+    expect(await peerReply).toEqual({ t: "res", id: 1, ok: true, value: { ok: 1 } });
+    expect(seenAuth).toEqual({
+      kind: "peer",
+      peerId: "peerAlpha0000000000001",
+      instanceId: "inst-alpha",
+      label: "Alpha",
+      credentialDigest: credentialDigest(peerToken),
+    });
+    expect(seenDigest).toBe(credentialDigest(peerToken));
+
+    // Shared token still reports kind: "shared".
+    const sharedWs = await connect(base, TOKEN);
+    const sharedReply = nextJson(sharedWs);
+    sharedWs.send(JSON.stringify({ t: "req", id: 2, ch: CH.getState, args: [] }));
+    expect(await sharedReply).toEqual({ t: "res", id: 2, ok: true, value: { ok: 1 } });
+    expect(seenAuth).toEqual({
+      kind: "shared",
+      credentialDigest: credentialDigest(TOKEN),
+    });
+    expect(seenDigest).toBe(credentialDigest(TOKEN));
+
+    // Test helpers preserve backward compatibility.
+    expect(withRemoteCredentialDigest("abc", () => currentRemoteAuth())).toEqual({
+      kind: "shared",
+      credentialDigest: "abc",
+    });
+    expect(
+      withRemoteAuth(
+        { kind: "peer", peerId: "p", instanceId: "i", label: "l", credentialDigest: "d" },
+        () => currentRemoteCredentialDigest(),
+      ),
+    ).toBe("d");
+  });
+
+  it("disconnectPeer closes only the target peer's sockets with REMOTE_CLOSE_REVOKED (4001)", async () => {
+    const tokenA = `${FLEET_PEER_TOKEN_PREFIX}peer-a-secret`;
+    const tokenB = `${FLEET_PEER_TOKEN_PREFIX}peer-b-secret`;
+    const { auth } = makePeerAuth({
+      peers: [
+        { peerId: "peerA00000000000000001", instanceId: "inst-a", label: "Host A", token: tokenA },
+        { peerId: "peerB00000000000000002", instanceId: "inst-b", label: "Host B", token: tokenB },
+      ],
+    });
+    const { handle, base } = await serve({ fleetPeers: auth });
+
+    const wsA = await connect(base, null, { authorization: `Bearer ${tokenA}` });
+    const framesA = await connectFrames(base, frameKeys.get(wsA)!, null, { authorization: `Bearer ${tokenA}` });
+    const wsB = await connect(base, null, { authorization: `Bearer ${tokenB}` });
+    const wsShared = await connect(base, TOKEN);
+
+    const closedA = new Promise<{ code: number; reason: string }>((resolve) => {
+      wsA.once("close", (code, reason) => resolve({ code, reason: reason.toString("utf8") }));
+    });
+    const framesAClosed = new Promise<number>((resolve) => {
+      framesA.ws.once("close", (code) => resolve(code));
+    });
+
+    handle.disconnectPeer("peerA00000000000000001");
+
+    expect(await closedA).toEqual({ code: REMOTE_CLOSE_REVOKED, reason: "peer revoked" });
+    expect(await framesAClosed).toBe(1001);
+
+    // Peer B and the shared-token client remain healthy and responsive.
+    await reliableBarrier(wsB);
+    await reliableBarrier(wsShared);
+    expect(wsB.readyState).toBe(WebSocket.OPEN);
+    expect(wsShared.readyState).toBe(WebSocket.OPEN);
+  });
+
+  it("keeps a valid peer token working across shared remoteToken and password rotation", async () => {
+    const peerToken = `${FLEET_PEER_TOKEN_PREFIX}survives-rotation`;
+    const { auth } = makePeerAuth({
+      peers: [{ peerId: "peerRot000000000000001", instanceId: "inst-rot", label: "Rot", token: peerToken }],
+    });
+
+    // First server with TOKEN + PW_HASH.
+    const first = await serve({ token: TOKEN, password: PW_HASH, fleetPeers: auth });
+    const ws1 = await connect(first.base, null, { authorization: `Bearer ${peerToken}` });
+    await reliableBarrier(ws1);
+    ws1.close();
+    await first.handle.close();
+
+    // Rotated server with a brand-new shared token and password, same peer store.
+    const rotatedToken = mintRemoteToken();
+    const rotatedPwHash = hashRemotePassword("rotated-horse-battery");
+    const second = await serve({ token: rotatedToken, password: rotatedPwHash, fleetPeers: auth });
+
+    // Old shared token is rejected.
+    await expect(connect(second.base, TOKEN)).rejects.toThrow("closed before open");
+    // Peer token still connects and dispatches requests.
+    const ws2 = await connect(second.base, null, { authorization: `Bearer ${peerToken}` });
+    await reliableBarrier(ws2);
   });
 });
 

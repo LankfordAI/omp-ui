@@ -6,6 +6,7 @@
  */
 
 import { CONTROL_CHARS } from "./fleet";
+import { FLEET_PAIR_QUERY_PARAM } from "./fleet-peers";
 
 export const REMOTE_INSTANCE_NICKNAME_MAX = 32;
 
@@ -30,11 +31,16 @@ export function defaultNickname(url: string): string {
 }
 
 /**
- * Accepts `http(s)://host[:port][/][?t=token]`. Returns the origin and the
- * token found in `?t=`, if any. Rejects other schemes, credentials in the
- * authority, and unparsable input with a user-facing message.
+ * Accepts `http(s)://host[:port][/][?t=token][&pair=code]`. Returns the origin,
+ * the token found in `?t=`, and the pairing code found in `?pair=`, if any.
+ * Rejects other schemes, credentials in the authority, and unparsable input
+ * with a user-facing message.
  */
-export function normalizeInstanceUrl(raw: string): { origin: string; token: string | null } {
+export function normalizeInstanceUrl(raw: string): {
+  origin: string;
+  token: string | null;
+  pairingCode: string | null;
+} {
   const text = raw.trim();
   if (text === "") throw new Error("connection URL is empty");
   let url: URL;
@@ -51,7 +57,12 @@ export function normalizeInstanceUrl(raw: string): { origin: string; token: stri
   }
   if (url.hostname === "") throw new Error("connection URL must name a host");
   const token = url.searchParams.get("t");
-  return { origin: url.origin, token: token === null || token === "" ? null : token };
+  const pairingCode = url.searchParams.get(FLEET_PAIR_QUERY_PARAM);
+  return {
+    origin: url.origin,
+    token: token === null || token === "" ? null : token,
+    pairingCode: pairingCode === null || pairingCode === "" ? null : pairingCode,
+  };
 }
 
 /** Case-insensitive uniqueness among the given nicknames (excluding `exceptId`). */

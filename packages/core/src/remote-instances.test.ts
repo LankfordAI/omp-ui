@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import type { BrowserPaneEnsureResult } from "./browser-pane";
 import {
+  normalizeInstanceUrl,
   REMOTE_PROXY_CHANNELS,
   REMOTE_TAB_EVENTS,
   TAB_ROUTED_NOTIFIES,
@@ -167,6 +168,48 @@ describe("fleet channels (issue #899)", () => {
 
   it("proxies fleet send to the owner (#959)", () => {
     expect(REMOTE_PROXY_CHANNELS.has("fleet:send")).toBe(true);
+  });
+
+  it("never proxies per-peer invite, rung, revoke, or return-invite channels", () => {
+    for (const channel of [
+      "fleet:peerCreateInvite",
+      "fleet:peerSetRung",
+      "fleet:peerRevoke",
+      "fleet:acceptReturnInvite",
+      "fleet:dismissReturnInvite",
+    ]) {
+      expect(REMOTE_PROXY_CHANNELS.has(channel), channel).toBe(false);
+    }
+  });
+});
+
+describe("normalizeInstanceUrl", () => {
+  it("extracts ?t= tokens and ?pair= pairing codes independently and together", () => {
+    expect(normalizeInstanceUrl("http://192.168.1.10:4242")).toEqual({
+      origin: "http://192.168.1.10:4242",
+      token: null,
+      pairingCode: null,
+    });
+    expect(normalizeInstanceUrl("https://host.local:4242/?t=tok123")).toEqual({
+      origin: "https://host.local:4242",
+      token: "tok123",
+      pairingCode: null,
+    });
+    expect(normalizeInstanceUrl("https://host.local:4242/?pair=code_abc")).toEqual({
+      origin: "https://host.local:4242",
+      token: null,
+      pairingCode: "code_abc",
+    });
+    expect(normalizeInstanceUrl("http://host.local:4242/?t=tok123&pair=code_abc")).toEqual({
+      origin: "http://host.local:4242",
+      token: "tok123",
+      pairingCode: "code_abc",
+    });
+    expect(normalizeInstanceUrl("http://host.local:4242/?t=&pair=")).toEqual({
+      origin: "http://host.local:4242",
+      token: null,
+      pairingCode: null,
+    });
   });
 });
 

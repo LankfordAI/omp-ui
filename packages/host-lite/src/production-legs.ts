@@ -1,4 +1,4 @@
-import { CH, resolveProjectPath, resolveRepositoryKey, type Registry } from "@omp-ui/core";
+import { CH, resolveProjectPath, resolveRepositoryKey, type FleetPeerStore, type Registry } from "@omp-ui/core";
 import { registerFleetLegs, type FleetLegsHandle } from "./fleet-legs";
 import {
   createAuditFileSink,
@@ -34,6 +34,8 @@ export interface ProductionFleetLegsDeps {
   /** Session-bundle artifact override (tests build one on demand); production uses the installed default. */
   bundlePath?: string;
   env?: NodeJS.ProcessEnv;
+  /** Optional persisted per-peer identity store. */
+  peers?: FleetPeerStore;
 }
 
 export async function buildProductionFleetLegs(deps: ProductionFleetLegsDeps): Promise<FleetLegsHandle> {
@@ -54,6 +56,7 @@ export async function buildProductionFleetLegs(deps: ProductionFleetLegsDeps): P
   return registerFleetLegs({
     registry,
     version,
+    ...(deps.peers !== undefined ? { peers: deps.peers } : {}),
     exec,
     terminals,
     // Route fleet clone/register through the bundle's unified registration path

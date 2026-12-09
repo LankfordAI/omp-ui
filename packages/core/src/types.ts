@@ -15,6 +15,7 @@ import type { CouncilDocument } from "./council-config";
 import type { SessionExperiment } from "./experiment-types";
 import type { VaultAction } from "./vault-shared";
 import type { FleetModelChoice, FleetPendingDispatch, FleetProvenance, FleetSpawnSpec, FleetTerminalRecord } from "./fleet";
+import type { FleetPeerView, FleetPendingReturnInvite } from "./fleet-peers";
 import type { APPROVAL_MODES } from "./approval";
 import type { HeldPrompt } from "./held-prompt";
 import type { ScheduledPrompt } from "./scheduled-prompt";
@@ -1045,6 +1046,10 @@ export interface BackendState extends BackendBroadcastSettings {
   fleetPending: FleetPendingDispatch[];
   /** Fleet terminals this app opened on members (issue #991): in memory only, never persisted. */
   fleetTerminals: FleetTerminalRecord[];
+  /** Per-peer Fleet identities registered on this host (token hashes stripped). Optional for older peers. */
+  fleetPeers?: FleetPeerView[];
+  /** Inbound mutual-join return invites awaiting user approval on this host. Optional for older peers. */
+  fleetPendingReturnInvites?: FleetPendingReturnInvite[];
   /** Active and recent swarms owned by this host (ADR-0103, #1492); compact summaries only. */
   swarms: SwarmSummary[];
 }
@@ -1810,7 +1815,12 @@ export interface RemoteInstanceInput {
   url: string;
   /** "" → default nickname (URL host). */
   nickname: string;
-  secret: { kind: "password"; value: string } | { kind: "token"; value: string };
+  secret:
+    | { kind: "password"; value: string }
+    | { kind: "token"; value: string }
+    | { kind: "pair"; value: string };
+  /** When pairing via one-time code, optionally offer a return pairing invite for mutual join. */
+  mutualJoin?: boolean;
 }
 
 export interface RemoteInstancePatch {

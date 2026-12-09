@@ -4,7 +4,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
   CONTROL_CHARS,
+  FLEET_PAIR_DEFAULT_TTL_MS,
+  FLEET_PAIR_MAX_TTL_MS,
+  FLEET_PAIR_MIN_TTL_MS,
+  FLEET_PAIR_QUERY_PARAM,
   FLEET_RUNGS,
+  FleetPeerStore,
   ROUTINE_DEFAULT_MAX_COST_USD,
   ROUTINE_DEFAULT_WARN_COST_USD,
   Registry,
@@ -17,6 +22,7 @@ import {
   redactFleetGrants,
   routineActiveRunTabIds,
   type FleetGrantRecord,
+  type FleetPeerView,
   type FleetRung,
   type RemoteBind,
 } from "@omp-ui/core";
@@ -27,10 +33,13 @@ import { acquireDataDirLockAsync, DataDirLockedError } from "./data-dir-lock";
 import {
   LocalControlHttpError,
   LocalControlUnavailableError,
+  createLocalPairingInvite,
   disableLocalRoutines,
   enableLocalRoutines,
   fetchLocalAccessStatus,
+  fetchLocalPeers,
   fetchLocalRoutinesStatus,
+  revokeLocalPeer,
   setLocalAccessCeiling,
   setLocalAccessGrant,
   setLocalRoutineSpend,
@@ -81,6 +90,7 @@ Commands:
   serve                                      Run the headless fleet member in the foreground (never daemonizes).
   status                                     Print the local listener's bind/port/url and whether it answers state:get.
   token [--url]                              Print the persisted remote join token (or tokenized template URL with --url).
+  pair [--rung <rung>] [--ttl <duration>]    Create a single-use Fleet pairing invite URL (requires a live daemon; default TTL 10m).
   version, --version, -v                     Print the omp-ui-lite version.
   access [status]                            Print Fleet access ceiling, project roots, grants, and bind/port.
   access ceiling <observe|dispatch|manage|full|terminal>
@@ -89,6 +99,7 @@ Commands:
                                              List, add, or remove Fleet project roots.
   access grants list|set <dispatcherId> <rung|reset>
                                              List or update per-dispatcher Fleet grants.
+  access peers list|revoke <peerId>          List paired Fleet peers or revoke one peer credential.
   routines [status]                          Print host-local Routines gate status, spend defaults, and run counts.
   routines enable [--warn <usd>] [--max <usd>]   Enable Routines on this host (optionally setting spend defaults).
   routines disable                           Disable Routines on this host without reaping live runs.
@@ -123,6 +134,7 @@ export async function runLiteCli(argv: readonly string[], deps: LiteCliDeps): Pr
   if (command === "serve") return runServe(deps);
   if (command === "status") return runStatus(deps);
   if (command === "token") return runToken(argv.slice(1), deps);
+  if (command === "pair") return runPair(argv.slice(1), deps);
   if (command === "access") return runAccess(argv.slice(1), deps);
   if (command === "routines") return runRoutines(argv.slice(1), deps);
   deps.io.stderr(`omp-ui-lite: unknown command "${command}"`);
@@ -926,9 +938,203 @@ async function runAccess(args: readonly string[], deps: LiteCliDeps): Promise<Li
     return LITE_EXIT.USAGE;
   }
 
+  if (sub === "peers") {
+    const action = rest[0] ?? "list";
+    const actionRest = rest.slice(1);
+
+    if (action === "list") {
+      if (actionRest.length > 0) {
+        deps.io.stderr(`omp-ui-lite access peers list: unexpected argument "${actionRest[0]}"`);
+        return LITE_EXIT.USAGE;
+      }
+      let peers: FleetPeerView[];
+      let offline = false;
+      try {
+        peers = await fetchLocalPeers(dataDir);
+      } catch (err) {
+        if (err instanceof LocalControlHttpError) {
+          deps.io.stderr(`omp-ui-lite access peers list: ${err.message}`);
+          return LITE_EXIT.OPERATIONAL;
+        }
+        if (!(err instanceof LocalControlUnavailableError)) {
+          deps.io.stderr(`omp-ui-lite access peers list: ${err instanceof Error ? err.message : String(err)}`);
+          return LITE_EXIT.OPERATIONAL;
+        }
+        peers = readOfflinePeers(dataDir);
+        offline = true;
+      }
+      if (peers.length === 0) {
+        deps.io.stdout(offline ? "(none) — daemon offline" : "(none)");
+      } else {
+        for (const line of formatPeerEntries(peers)) {
+          deps.io.stdout(line);
+        }
+      }
+      return LITE_EXIT.OK;
+    }
+
+    if (action === "revoke") {
+      if (actionRest.length !== 1 || actionRest[0]!.trim() === "") {
+        deps.io.stderr("omp-ui-lite access peers revoke: expected <peerId>");
+        return LITE_EXIT.USAGE;
+      }
+      const peerId = actionRest[0]!.trim();
+      try {
+        const { revoked } = await revokeLocalPeer(dataDir, peerId);
+        if (!revoked) {
+          deps.io.stderr(`omp-ui-lite access peers revoke: unknown peer "${peerId}"`);
+          return LITE_EXIT.OPERATIONAL;
+        }
+        deps.io.stdout(`revoked peer ${peerId}`);
+        return LITE_EXIT.OK;
+      } catch (err) {
+        if (err instanceof LocalControlHttpError) {
+          deps.io.stderr(`omp-ui-lite access peers revoke: ${err.message}`);
+          return LITE_EXIT.OPERATIONAL;
+        }
+        if (!(err instanceof LocalControlUnavailableError)) {
+          deps.io.stderr(`omp-ui-lite access peers revoke: ${err instanceof Error ? err.message : String(err)}`);
+          return LITE_EXIT.OPERATIONAL;
+        }
+      }
+      let lock;
+      try {
+        lock = await acquireDataDirLockAsync(dataDir);
+      } catch (err) {
+        deps.io.stderr(
+          `omp-ui-lite access peers revoke: ${err instanceof DataDirLockedError ? err.message : err instanceof Error ? err.message : String(err)}`,
+        );
+        return LITE_EXIT.OPERATIONAL;
+      }
+      try {
+        const peersFile = path.join(dataDir, "fleet-peers.json");
+        if (!fs.existsSync(peersFile)) {
+          deps.io.stderr(`omp-ui-lite access peers revoke: unknown peer "${peerId}"`);
+          return LITE_EXIT.OPERATIONAL;
+        }
+        const store = new FleetPeerStore(peersFile);
+        const revoked = store.revoke(peerId);
+        if (revoked === null) {
+          deps.io.stderr(`omp-ui-lite access peers revoke: unknown peer "${peerId}"`);
+          return LITE_EXIT.OPERATIONAL;
+        }
+        deps.io.stdout(`revoked peer ${peerId} — daemon offline`);
+        return LITE_EXIT.OK;
+      } finally {
+        await (lock.releaseAsync ? lock.releaseAsync() : Promise.resolve(lock.release()));
+      }
+    }
+
+    deps.io.stderr(`omp-ui-lite access peers: unknown subcommand "${action}"`);
+    deps.io.stdout(HELP);
+    return LITE_EXIT.USAGE;
+  }
+
   deps.io.stderr(`omp-ui-lite access: unknown subcommand "${sub}"`);
   deps.io.stdout(HELP);
   return LITE_EXIT.USAGE;
+}
+
+function readOfflinePeers(dataDir: string): FleetPeerView[] {
+  const peersFile = path.join(dataDir, "fleet-peers.json");
+  if (!fs.existsSync(peersFile)) return [];
+  return new FleetPeerStore(peersFile).list();
+}
+
+function formatPeerEntries(peers: readonly FleetPeerView[]): string[] {
+  return peers.map((peer) => {
+    const seen = peer.lastSeenAt !== null ? `, last seen ${peer.lastSeenAt}` : "";
+    return `${peer.peerId} (${peer.label}, instance ${peer.instanceId}): ${peer.rung}${seen}`;
+  });
+}
+
+function parsePairDurationMs(raw: string): number | null {
+  const match = /^(\d+)(s|m|h)$/i.exec(raw.trim());
+  if (match === null) return null;
+  const amount = Number(match[1]);
+  if (!Number.isSafeInteger(amount) || amount <= 0) return null;
+  const unit = match[2]!.toLowerCase();
+  const multiplier = unit === "s" ? 1_000 : unit === "m" ? 60_000 : 3_600_000;
+  const ms = amount * multiplier;
+  if (ms < FLEET_PAIR_MIN_TTL_MS || ms > FLEET_PAIR_MAX_TTL_MS) return null;
+  return ms;
+}
+
+interface ParsedPairFlags {
+  rung?: FleetRung;
+  ttlMs: number;
+}
+
+function parsePairFlags(args: readonly string[]): { ok: true; flags: ParsedPairFlags } | { ok: false; message: string } {
+  const flags: ParsedPairFlags = { ttlMs: FLEET_PAIR_DEFAULT_TTL_MS };
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    let flag: "--rung" | "--ttl";
+    let rawValue: string | undefined;
+    if (arg === "--rung" || arg === "--ttl") {
+      flag = arg;
+      rawValue = args[++i];
+    } else if (arg.startsWith("--rung=")) {
+      flag = "--rung";
+      rawValue = arg.slice("--rung=".length);
+    } else if (arg.startsWith("--ttl=")) {
+      flag = "--ttl";
+      rawValue = arg.slice("--ttl=".length);
+    } else {
+      return { ok: false, message: `unknown option "${arg}"` };
+    }
+    if (rawValue === undefined || rawValue.trim() === "") {
+      return { ok: false, message: `${flag} requires a value` };
+    }
+    if (flag === "--rung") {
+      const rung = parseFleetRungArg(rawValue);
+      if (rung === null) {
+        return { ok: false, message: `--rung must be one of ${FLEET_RUNGS.join("|")} (got "${rawValue}")` };
+      }
+      flags.rung = rung;
+    } else {
+      const ttlMs = parsePairDurationMs(rawValue);
+      if (ttlMs === null) {
+        return {
+          ok: false,
+          message: `--ttl must be a duration like 30s, 10m, or 1h between ${FLEET_PAIR_MIN_TTL_MS / 1000}s and ${FLEET_PAIR_MAX_TTL_MS / 3_600_000}h (got "${rawValue}")`,
+        };
+      }
+      flags.ttlMs = ttlMs;
+    }
+  }
+  return { ok: true, flags };
+}
+
+async function runPair(args: readonly string[], deps: LiteCliDeps): Promise<LiteExitCode> {
+  const parsed = parsePairFlags(args);
+  if (!parsed.ok) {
+    deps.io.stderr(`omp-ui-lite pair: ${parsed.message}`);
+    return LITE_EXIT.USAGE;
+  }
+  const dataDir = (deps.resolveDataDir ?? resolveLiteHome)(deps.io.env);
+  try {
+    const invite = await createLocalPairingInvite(dataDir, {
+      ...(parsed.flags.rung !== undefined ? { rung: parsed.flags.rung } : {}),
+      ttlMs: parsed.flags.ttlMs,
+    });
+    const primaryUrl =
+      invite.urls[0] ?? `http://${os.hostname() || "<host>"}:4677/?${FLEET_PAIR_QUERY_PARAM}=${encodeURIComponent(invite.code)}`;
+    deps.io.stdout(primaryUrl);
+    deps.io.stdout(`rung: ${invite.presetRung}, expires: ${invite.expiresAt}`);
+    return LITE_EXIT.OK;
+  } catch (err) {
+    if (err instanceof LocalControlUnavailableError) {
+      deps.io.stderr("omp-ui-lite pair: daemon is not running; start `omp-ui-lite serve` first (pairing invites live in memory only)");
+      return LITE_EXIT.OPERATIONAL;
+    }
+    if (err instanceof LocalControlHttpError) {
+      deps.io.stderr(`omp-ui-lite pair: ${err.message}`);
+      return LITE_EXIT.OPERATIONAL;
+    }
+    deps.io.stderr(`omp-ui-lite pair: ${err instanceof Error ? err.message : String(err)}`);
+    return LITE_EXIT.OPERATIONAL;
+  }
 }
 
 interface ParsedInitFlags {

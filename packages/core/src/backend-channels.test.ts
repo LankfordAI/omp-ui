@@ -500,6 +500,11 @@ const VALID_ARGS = {
   ],
   fleetGrantSet: ["dispatcher-1", "manage"],
   fleetGrantRequest: ["member-1", "manage", "secret"],
+  fleetPeerCreateInvite: ["manage", 600_000],
+  fleetPeerSetRung: ["peer-id-12345678901234", "full"],
+  fleetPeerRevoke: ["peer-id-12345678901234"],
+  fleetAcceptReturnInvite: ["return-invite-1"],
+  fleetDismissReturnInvite: ["return-invite-1"],
   fleetAudit: [],
   fleetExecDetach: [
     {

@@ -184,6 +184,7 @@ import type {
   ProjectCopyPreview,
   ProjectCopyResult,
 } from "./fleet";
+import type { FleetPairingInviteView } from "./fleet-peers";
 import type {
   ArtifactAcceptRevisionRequest, ArtifactApplyCaptureRequest, ArtifactDeleteRequest,
   ArtifactDescribeRequest, ArtifactDescription, ArtifactKeepRequest, ArtifactLibraryChanged,
@@ -1864,6 +1865,34 @@ export const BACKEND_CHANNELS = {
       fleetRungCodec,
       str(),
     ]),
+  },
+  /** Mint an in-memory one-time pairing invite on this machine. Local only. */
+  fleetPeerCreateInvite: {
+    channel: "fleet:peerCreateInvite",
+    ...request<[rung: FleetRung, ttlMs?: number | null], FleetPairingInviteView>([
+      fleetRungCodec,
+      trailingOptional(nullable(num())),
+    ]),
+  },
+  /** Adjust one paired peer's rung on this machine. Local only. */
+  fleetPeerSetRung: {
+    channel: "fleet:peerSetRung",
+    ...request<[peerId: string, rung: FleetRung], void>([str(), fleetRungCodec]),
+  },
+  /** Revoke one paired peer on this machine and close its active sockets. Local only. */
+  fleetPeerRevoke: {
+    channel: "fleet:peerRevoke",
+    ...request<[peerId: string], void>([str()]),
+  },
+  /** Accept a pending mutual-join return invite received during pairing. Local only. */
+  fleetAcceptReturnInvite: {
+    channel: "fleet:acceptReturnInvite",
+    ...request<[inviteId: string], void>([str()]),
+  },
+  /** Dismiss a pending mutual-join return invite. Local only. */
+  fleetDismissReturnInvite: {
+    channel: "fleet:dismissReturnInvite",
+    ...request<[inviteId: string], void>([str()]),
   },
   /** This machine's fleet audit ring, newest last. Local only. */
   fleetAudit: { channel: "fleet:audit", ...request<[], FleetAuditEntry[]>([]) },

@@ -10,8 +10,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CH, dispatchNotify, dispatchRequest, git, type ChannelTable, type FleetAuditEntry, type FleetGrantRecord, type FleetRequester, type ProjectRecord } from "@omp-ui/core";
-import { credentialDigest, withRemoteCredentialDigest } from "@omp-ui/server";
+import { CH, FleetPeerStore, dispatchNotify, dispatchRequest, git, type ChannelTable, type FleetAuditEntry, type FleetGrantRecord, type FleetRequester, type ProjectRecord } from "@omp-ui/core";
+import { credentialDigest, withRemoteAuth, withRemoteCredentialDigest } from "@omp-ui/server";
 import { createHostReportLegs, createProjectLegs } from "./adapters-node";
 import { registerFleetLegs } from "./register-fleet-legs";
 import type {
@@ -752,5 +752,118 @@ describe("host-lite node adapters for non-git projects (#1581)", () => {
     expect(plainRow).toMatchObject({ path: plain, isGitRepo: false, headCommit: null });
     expect(repoRow).toMatchObject({ path: repo, isGitRepo: true });
     expect(repoRow?.headCommit).toMatch(/^[0-9a-f]{40,64}$/i);
+  });
+});
+
+describe("per-peer Fleet auth and revocation in registerFleetLegs", () => {
+  const peerDirs: string[] = [];
+  afterEach(() => {
+    for (const dir of peerDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  function makePeerStore(): FleetPeerStore {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "host-lite-peers-"));
+    peerDirs.push(dir);
+    return new FleetPeerStore(path.join(dir, "fleet-peers.json"));
+  }
+
+  it("uses verified peer rung capped by ceiling for check and fleet:grantRung", async () => {
+    const peers = makePeerStore();
+    const { peer, token } = peers.createPeer({
+      instanceId: MANAGER.instanceId,
+      label: "Laptop",
+      rung: "full",
+    });
+    const registry = fakeRegistry({ fleetExecEnabled: true, fleetExecCeiling: "full" });
+    const exec = fakeExec();
+    const legs = registerFleetLegs({ registry, host: hostSeam(), exec, peers });
+    const table = tableOf(legs);
+    const auth = {
+      kind: "peer" as const,
+      peerId: peer.peerId,
+      instanceId: peer.instanceId,
+      label: peer.label,
+      credentialDigest: credentialDigest(token),
+    };
+
+    const grantRung = await withRemoteAuth(auth, () => dispatchRequest(table, CH.fleetGrantRung, [MANAGER]));
+    expect(grantRung).toEqual({ rung: "full", ceiling: "full", execEnabled: true });
+
+    const execOutcome = await withRemoteAuth(auth, () => dispatchRequest(table, CH.fleetExec, execCall()));
+    expect(execOutcome).toMatchObject({ status: "accepted", exitCode: 0 });
+
+    // Ceiling cap clamps effective peer rung even without editing peer record.
+    registry.setSetting("fleetExecCeiling", "manage");
+    const cappedRung = await withRemoteAuth(auth, () => dispatchRequest(table, CH.fleetGrantRung, [MANAGER]));
+    expect(cappedRung).toEqual({ rung: "manage", ceiling: "manage", execEnabled: false });
+    const cappedExec = await withRemoteAuth(auth, () => dispatchRequest(table, CH.fleetExec, execCall()));
+    expect(cappedExec).toEqual({
+      status: "refused",
+      reason: 'Laptop holds fleet access "manage" on this machine; this call needs "full"',
+    });
+  });
+
+  it("refuses forged requester.instanceId when authenticated as a peer", async () => {
+    const peers = makePeerStore();
+    const { peer, token } = peers.createPeer({
+      instanceId: "real-peer-instance",
+      label: "Laptop",
+      rung: "full",
+    });
+    const registry = fakeRegistry({ fleetExecEnabled: true, fleetExecCeiling: "full" });
+    const exec = fakeExec();
+    const table = tableOf(registerFleetLegs({ registry, host: hostSeam(), exec, peers }));
+    const auth = {
+      kind: "peer" as const,
+      peerId: peer.peerId,
+      instanceId: peer.instanceId,
+      label: peer.label,
+      credentialDigest: credentialDigest(token),
+    };
+
+    const forgedRequester: FleetRequester = { ...MANAGER, instanceId: "other-instance" };
+    const outcome = await withRemoteAuth(auth, () =>
+      dispatchRequest(table, CH.fleetExec, [{ requester: forgedRequester, command: "echo hi", cwd: null, timeoutMs: 2_000 }]),
+    );
+    expect(outcome).toEqual({ status: "refused", reason: "peer identity mismatch" });
+    expect(exec.calls).toEqual([]);
+  });
+
+  it("refuses revoked peer credentials and revokes active execs/terminals on enforceLadder", async () => {
+    const peers = makePeerStore();
+    const { peer, token } = peers.createPeer({
+      instanceId: MANAGER.instanceId,
+      label: "Laptop",
+      rung: "terminal",
+    });
+    const registry = fakeRegistry({ fleetExecEnabled: true, fleetExecCeiling: "terminal" });
+    const exec = fakeExec();
+    const terminals = fakeTerminals();
+    const legs = registerFleetLegs({ registry, host: hostSeam(), exec, terminals, peers });
+    const table = tableOf(legs);
+    const auth = {
+      kind: "peer" as const,
+      peerId: peer.peerId,
+      instanceId: peer.instanceId,
+      label: peer.label,
+      credentialDigest: credentialDigest(token),
+    };
+
+    // Active peer is allowed on exec + terminal and survives enforceLadder().
+    expect(await withRemoteAuth(auth, () => dispatchRequest(table, CH.fleetExec, execCall()))).toMatchObject({
+      status: "accepted",
+    });
+    legs.enforceLadder();
+    expect(exec.revoked.at(-1)!(MANAGER.instanceId)).toBe(true);
+    expect(terminals.revoked.at(-1)!(MANAGER.instanceId)).toBe(true);
+
+    // After revocation, new calls are refused and enforceLadder drops active execs/terminals.
+    peers.revoke(peer.peerId);
+    const afterRevoke = await withRemoteAuth(auth, () => dispatchRequest(table, CH.fleetExec, execCall()));
+    expect(afterRevoke).toEqual({ status: "refused", reason: "peer credential revoked" });
+
+    legs.enforceLadder();
+    expect(exec.revoked.at(-1)!(MANAGER.instanceId)).toBe(false);
+    expect(terminals.revoked.at(-1)!(MANAGER.instanceId)).toBe(false);
   });
 });

@@ -1,16 +1,18 @@
 export type { LiteKeyCipher, LiteRoutinesControl, LiteSessions } from "./seams";
 export { resolveLiteHome, electronAppDataDir, ensureLiteHome, ensureInstanceId } from "./config";
 export { acquireDataDirLock, acquireDataDirLockAsync, dataDirFlockPath, dataDirLockPath, DataDirLockedError } from "./data-dir-lock";
-export type { AcquireDataDirLockOptions, DataDirLock } from "./data-dir-lock";
 export {
   controlMetadataPath,
   controlSocketPath,
+  createLocalPairingInvite,
   disableLocalRoutines,
   enableLocalRoutines,
+  fetchLocalPeers,
   fetchLocalRoutinesStatus,
   LocalControlHttpError,
   LocalControlUnavailableError,
   requestLocalControl,
+  revokeLocalPeer,
   setLocalRoutineSpend,
   startLocalControlServer,
 } from "./local-control";

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import * as os from "node:os";
 import {
   assertNicknameUnique,
   defaultNickname,
@@ -13,6 +14,7 @@ import {
   REMOTE_TAB_EVENTS,
   validateNickname,
   type BackendState,
+  type FleetReturnInviteOffer,
   type InstanceIdentity,
   type ProjectGroup,
   type RemoteInstanceInput,
@@ -26,6 +28,7 @@ import {
 import {
   connectInstanceClient,
   InstanceConnectError,
+  redeemFleetPairingCode,
   signInForCredential,
   type InstanceClient,
 } from "@omp-ui/server";
@@ -41,6 +44,8 @@ export interface RemoteInstanceManagerDeps {
   store: RemoteInstanceStore;
   /** This app's own identity; a remote answering with it is `self`. */
   localInstanceId: () => string;
+  /** Local label presented during one-time Fleet pairing redemption; defaults to os.hostname(). */
+  localLabel?: () => string;
   localVersion: string;
   /** Mirrors a remote tab event into local sinks unchanged (MainBackend.send). */
   send: (channel: string, args: unknown[]) => void;
@@ -51,9 +56,12 @@ export interface RemoteInstanceManagerDeps {
   broadcast: () => Promise<void>;
   /** A member's own fleet terminal event (issue #991); converted locally, never mirrored into sinks. */
   onMemberTerminalEvent?: (instanceId: string, channel: string, args: unknown[]) => void;
+  /** Optional return invite factory used when pairing with `mutualJoin: true`. */
+  createReturnInvite?: () => FleetReturnInviteOffer | null;
   /** Test seams. */
   connect?: typeof connectInstanceClient;
   signIn?: typeof signInForCredential;
+  redeemPair?: typeof redeemFleetPairingCode;
   setTimer?: (fn: () => void, ms: number) => NodeJS.Timeout;
   clearTimer?: (timer: NodeJS.Timeout) => void;
 }
@@ -111,12 +119,14 @@ export class RemoteInstanceManager {
 
   readonly #connect: typeof connectInstanceClient;
   readonly #signIn: typeof signInForCredential;
+  readonly #redeemPair: typeof redeemFleetPairingCode;
   readonly #setTimer: NonNullable<RemoteInstanceManagerDeps["setTimer"]>;
   readonly #clearTimer: NonNullable<RemoteInstanceManagerDeps["clearTimer"]>;
 
   constructor(private readonly deps: RemoteInstanceManagerDeps) {
     this.#connect = deps.connect ?? connectInstanceClient;
     this.#signIn = deps.signIn ?? signInForCredential;
+    this.#redeemPair = deps.redeemPair ?? redeemFleetPairingCode;
     this.#setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
     this.#clearTimer = deps.clearTimer ?? ((timer) => clearTimeout(timer));
     for (const record of deps.store.list()) this.#entries.set(record.id, this.#newEntry(record));
@@ -167,11 +177,22 @@ export class RemoteInstanceManager {
 
   /** Validates, signs in or adopts the token, stores, connects. Nothing is stored on failure. */
   async add(input: RemoteInstanceInput): Promise<void> {
-    const { origin, token } = normalizeInstanceUrl(input.url);
+    const { origin, token, pairingCode } = normalizeInstanceUrl(input.url);
     const nickname =
       input.nickname.trim() === "" ? defaultNickname(origin) : validateNickname(input.nickname);
     assertNicknameUnique(nickname, this.deps.store.list(), null);
-    const credential = await this.#credentialFor(origin, token, input.secret);
+    const explicitPair = input.secret.kind === "pair" ? input.secret.value.trim() : "";
+    const pairCode =
+      input.secret.kind === "pair"
+        ? explicitPair || pairingCode
+        : pairingCode;
+    let credential: string;
+    if (input.secret.kind === "pair" || pairCode !== null) {
+      if (!pairCode) throw new Error("pairing code is empty");
+      credential = await this.#redeemPairingCredential(origin, pairCode, input.mutualJoin === true);
+    } else {
+      credential = await this.#credentialFor(origin, token, input.secret);
+    }
     const record: RemoteInstanceRecord = {
       id: randomUUID(),
       nickname,
@@ -194,10 +215,20 @@ export class RemoteInstanceManager {
     let url: string | undefined;
     let credential: string | undefined;
     if (reconnect) {
-      const { origin, token } = normalizeInstanceUrl(patch.url ?? entry.record.url);
+      const { origin, token, pairingCode } = normalizeInstanceUrl(patch.url ?? entry.record.url);
       url = origin;
       if (patch.secret !== undefined) {
-        credential = await this.#credentialFor(origin, token, patch.secret);
+        if (patch.secret.kind === "pair") {
+          const code = patch.secret.value.trim() || pairingCode;
+          if (!code) throw new Error("pairing code is empty");
+          credential = await this.#redeemPairingCredential(origin, code, false);
+        } else if (pairingCode !== null) {
+          credential = await this.#redeemPairingCredential(origin, pairingCode, false);
+        } else {
+          credential = await this.#credentialFor(origin, token, patch.secret);
+        }
+      } else if (pairingCode !== null) {
+        credential = await this.#redeemPairingCredential(origin, pairingCode, false);
       } else if (token !== null) {
         credential = token;
       }
@@ -400,12 +431,31 @@ export class RemoteInstanceManager {
    * The credential to store: the token itself, the `?t=` from a pasted token URL when the
    * secret field was left empty, or the session credential the remote's /login hands back.
    */
+  async #redeemPairingCredential(
+    origin: string,
+    pairingCode: string,
+    mutualJoin: boolean,
+  ): Promise<string> {
+    const returnInvite = mutualJoin ? (this.deps.createReturnInvite?.() ?? null) : null;
+    const redeemed = await this.#redeemPair(origin, {
+      pairingCode,
+      instanceId: this.deps.localInstanceId(),
+      label: this.deps.localLabel?.() ?? os.hostname(),
+      returnInvite,
+    });
+    return redeemed.peerToken;
+  }
+
   async #credentialFor(
     origin: string,
     urlToken: string | null,
     secret: RemoteInstanceInput["secret"],
   ): Promise<string> {
     const value = secret.value.trim();
+    if (secret.kind === "pair") {
+      if (value === "") throw new Error("pairing code is empty");
+      return this.#redeemPairingCredential(origin, value, false);
+    }
     if (value === "") {
       if (urlToken !== null) return urlToken;
       throw new Error(secret.kind === "token" ? "access token is empty" : "password is empty");

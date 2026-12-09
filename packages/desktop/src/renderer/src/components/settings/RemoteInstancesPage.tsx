@@ -7,13 +7,15 @@ import {
   type FleetGrantRecord,
   type FleetRung,
 } from "@omp-ui/core/fleet";
+import type { FleetPairingInviteView, FleetPeerView, FleetPendingReturnInvite } from "@omp-ui/core/fleet-peers";
 import { defaultNickname, normalizeInstanceUrl } from "@omp-ui/core/remote-instances";
 import { backend, displayMessage } from "../../backend";
 import { cn } from "../../lib/cn";
 import { IS_ELECTRON } from "../../lib/platform";
 import { remoteInstanceStatusLabel, remoteInstanceStatusTone } from "../../lib/remote-instance-status";
 import { useStore } from "../../store";
-import { Button, Chip, ChoiceCapsule, Dot, Empty, Label, Panel, Switch } from "../ui";
+import { Button, Chip, ChoiceCapsule, CopyButton, Dot, Empty, Label, Panel, Switch } from "../ui";
+import { PairingQr } from "../PairingQr";
 import { CommitField, FIELD, Row, SecretField } from "./rows";
 
 /**
@@ -25,10 +27,10 @@ import { CommitField, FIELD, Row, SecretField } from "./rows";
  * per-instance actions report through the store's error notices instead.
  */
 
-type SecretKind = RemoteInstanceInput["secret"]["kind"];
+type SecretKind = Exclude<RemoteInstanceInput["secret"]["kind"], "pair">;
 
 /** The URL field's parse, or null while the text is not yet a URL. */
-function parseUrl(raw: string): { origin: string; token: string | null } | null {
+function parseUrl(raw: string): { origin: string; token: string | null; pairingCode: string | null } | null {
   try {
     return normalizeInstanceUrl(raw);
   } catch {
@@ -69,7 +71,7 @@ function InstanceEditor({ instance }: { instance: RemoteInstanceSummary }) {
   const [urlError, setUrlError] = useState<string | null>(null);
 
   const commitUrl = (raw: string): void => {
-    let parsed: { origin: string; token: string | null };
+    let parsed: { origin: string; token: string | null; pairingCode: string | null };
     try {
       parsed = normalizeInstanceUrl(raw);
     } catch (err) {
@@ -334,18 +336,92 @@ function DispatcherGrantRow({ dispatcherId, record }: { dispatcherId: string; re
   );
 }
 
+/** Formats an ISO timestamp into a concise local time string; falls back to the raw value if invalid. */
+function formatLocalTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+/** Formats a peer's last-seen timestamp as a short local date/time or "Never seen". */
+function formatLastSeen(lastSeenAt: string | null): string {
+  if (lastSeenAt === null) return "Never seen";
+  const date = new Date(lastSeenAt);
+  if (Number.isNaN(date.getTime())) return `Last seen ${lastSeenAt}`;
+  return `Last seen ${date.toLocaleString([], { dateStyle: "short", timeStyle: "short" })}`;
+}
+
+/**
+ * One paired dispatcher on this computer: per-peer token identity with its own
+ * rung and immediate revocation (without rotating the host password or token).
+ */
+function PeerRow({ peer }: { peer: FleetPeerView }) {
+  const ceiling = useStore((s) => s.state?.fleetExecCeiling ?? "dispatch");
+  const setFleetPeerRung = useStore((s) => s.setFleetPeerRung);
+  const revokeFleetPeer = useStore((s) => s.revokeFleetPeer);
+  const name = peer.label === "" ? peer.instanceId : peer.label;
+  const held: FleetRung = peer.rung;
+  const effective = FLEET_RUNGS[Math.min(FLEET_RUNGS.indexOf(held), FLEET_RUNGS.indexOf(ceiling))]!;
+  const rungStatus =
+    effective === held
+      ? `Granted ${RUNG_LABEL[held]}`
+      : `Granted ${RUNG_LABEL[held]}; the ceiling holds it at ${RUNG_LABEL[effective]}`;
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2" data-peer-id={peer.peerId}>
+      <div className="min-w-0 flex-1 basis-40">
+        <p className="truncate text-xs text-ink" title={peer.instanceId}>
+          {name}
+        </p>
+        <p className="mt-0.5 text-sm leading-relaxed text-ink-faint">
+          {`${rungStatus} · ${formatLastSeen(peer.lastSeenAt)}`}
+        </p>
+      </div>
+      <ChoiceCapsule
+        label={`Access for ${name}`}
+        value={held}
+        options={FLEET_RUNGS.map((rung) => ({ value: rung, label: RUNG_LABEL[rung] }))}
+        onChange={(rung) => void setFleetPeerRung(peer.peerId, rung)}
+        optionClassName="tab-label px-2"
+      />
+      <Button size="xs" variant="ghost" tone="rose" onClick={() => void revokeFleetPeer(peer.peerId)}>
+        Revoke
+      </Button>
+    </div>
+  );
+}
+
 /**
  * Fleet access (issue #901), this machine as a member: the ceiling every grant
  * bows to, the declared clone/register roots, and one row per dispatcher that
  * has reached this machine.
  */
+const EMPTY_STRINGS: readonly string[] = [];
+const EMPTY_PEERS: readonly FleetPeerView[] = [];
+const EMPTY_RETURN_INVITES: readonly FleetPendingReturnInvite[] = [];
 function FleetAccessSection() {
   const ceiling = useStore((s) => s.state?.fleetExecCeiling ?? "dispatch");
-  const roots = useStore((s) => s.state?.fleetProjectRoots ?? []);
+  const roots = useStore((s) => s.state?.fleetProjectRoots) ?? EMPTY_STRINGS;
   const grants = useStore((s) => s.state?.fleetGrants ?? null);
+  const peers = useStore((s) => s.state?.fleetPeers) ?? EMPTY_PEERS;
   const setFleetExecCeiling = useStore((s) => s.setFleetExecCeiling);
   const setFleetProjectRoots = useStore((s) => s.setFleetProjectRoots);
+  const createFleetPairingInvite = useStore((s) => s.createFleetPairingInvite);
   const [draftRoot, setDraftRoot] = useState("");
+  const [pairRung, setPairRung] = useState<FleetRung | null>(null);
+  const [pairingBusy, setPairingBusy] = useState(false);
+  const [activeInvite, setActiveInvite] = useState<FleetPairingInviteView | null>(null);
+
+  const allowedPairRungs = FLEET_RUNGS.filter((r) => fleetRungRank(r) <= fleetRungRank(ceiling));
+  const selectedPairRung: FleetRung =
+    pairRung !== null && fleetRungRank(pairRung) <= fleetRungRank(ceiling) ? pairRung : ceiling;
+
+  const activePeers = peers.filter((p) => p.revokedAt === null);
+  const activePeerInstanceIds = new Set(activePeers.map((p) => p.instanceId));
+  const legacyGrants =
+    grants === null
+      ? []
+      : Object.entries(grants).filter(([dispatcherId]) => !activePeerInstanceIds.has(dispatcherId));
 
   const addRoot = (): void => {
     const value = draftRoot.trim();
@@ -361,6 +437,18 @@ function FleetAccessSection() {
     });
   };
 
+  const createInvite = (): void => {
+    if (pairingBusy) return;
+    setPairingBusy(true);
+    void createFleetPairingInvite(selectedPairRung)
+      .then((invite) => {
+        if (invite !== null) setActiveInvite(invite);
+      })
+      .finally(() => setPairingBusy(false));
+  };
+
+  const inviteUrl = activeInvite?.urls[0] ?? null;
+
   return (
     <div className="space-y-1">
       <Row
@@ -375,6 +463,53 @@ function FleetAccessSection() {
           optionClassName="tab-label px-2"
         />
       </Row>
+      <Row
+        title="Pairing link"
+        hint="Create a single-use link to pair another omp-ui machine with its own revocable credential."
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <ChoiceCapsule
+            label="Pairing link rung"
+            value={selectedPairRung}
+            options={allowedPairRungs.map((rung) => ({ value: rung, label: RUNG_LABEL[rung] }))}
+            onChange={setPairRung}
+            optionClassName="tab-label px-2"
+          />
+          <Button size="xs" variant="solid" disabled={pairingBusy} onClick={createInvite}>
+            {pairingBusy ? "Creating…" : "Create pairing link"}
+          </Button>
+        </div>
+      </Row>
+      {activeInvite !== null && inviteUrl !== null && (
+        <Panel className="space-y-2 px-3 py-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <Label>One-time pairing link</Label>
+              <p className="mt-0.5 text-xs text-ink-faint">
+                {`Single-use · expires at ${formatLocalTime(activeInvite.expiresAt)}`}
+              </p>
+            </div>
+            <Button size="xs" variant="ghost" onClick={() => setActiveInvite(null)}>
+              Dismiss
+            </Button>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <code
+              data-selectable
+              className="min-w-0 flex-1 truncate font-mono text-xs text-ink-mid"
+              title={inviteUrl}
+            >
+              {inviteUrl}
+            </code>
+            <CopyButton text={inviteUrl} />
+          </div>
+          <PairingQr
+            url={inviteUrl}
+            title="Scan to pair"
+            caption={`Grants ${RUNG_LABEL[activeInvite.presetRung]} access on this computer.`}
+          />
+        </Panel>
+      )}
       <div className="py-2">
         <Label>Fleet project roots</Label>
         <p className="mb-1.5 text-sm leading-relaxed text-ink-faint">Absolute folders the fleet may clone into or register checkouts from. With none declared, project management is refused.</p>
@@ -425,12 +560,15 @@ function FleetAccessSection() {
         </div>
       </div>
       <Label>Dispatchers on this computer</Label>
-      {grants !== null && Object.keys(grants).length === 0 && (
+      {activePeers.length === 0 && grants !== null && legacyGrants.length === 0 && (
         <p className="py-2 text-xs text-ink-dim">No fleet dispatcher has reached this computer yet.</p>
       )}
-      {grants !== null && Object.keys(grants).length > 0 && (
+      {(activePeers.length > 0 || legacyGrants.length > 0) && (
         <div className="divide-y divide-line-soft">
-          {Object.entries(grants).map(([dispatcherId, record]) => (
+          {activePeers.map((peer) => (
+            <PeerRow key={peer.peerId} peer={peer} />
+          ))}
+          {legacyGrants.map(([dispatcherId, record]) => (
             <DispatcherGrantRow key={dispatcherId} dispatcherId={dispatcherId} record={record} />
           ))}
         </div>
@@ -441,18 +579,27 @@ function FleetAccessSection() {
 
 function AddForm() {
   const addRemoteInstance = useStore((s) => s.addRemoteInstance);
+  const remote = useStore((s) => s.remote);
   const [url, setUrl] = useState("");
   const [nickname, setNickname] = useState("");
   const [secretKind, setSecretKind] = useState<SecretKind>("password");
   const [secret, setSecret] = useState("");
+  const [mutualJoin, setMutualJoin] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const parsed = parseUrl(url);
+  const carriedPair = parsed?.pairingCode ?? null;
   const carriedToken = parsed?.token ?? null;
   const host = defaultNickname(parsed?.origin ?? "");
+  const canOfferMutualJoin =
+    carriedPair !== null &&
+    remote.status === "listening" &&
+    (remote.bind === "lan" || remote.urls.some((u) => u.startsWith("https://")));
   const canSubmit =
-    !busy && url.trim() !== "" && (carriedToken !== null || secret.trim() !== "");
+    !busy &&
+    url.trim() !== "" &&
+    (carriedPair !== null || carriedToken !== null || secret.trim() !== "");
 
   const submit = (): void => {
     if (!canSubmit) return;
@@ -462,9 +609,12 @@ function AddForm() {
       url: url.trim(),
       nickname: nickname.trim(),
       secret:
-        carriedToken !== null
-          ? { kind: "token", value: carriedToken }
-          : { kind: secretKind, value: secret.trim() },
+        carriedPair !== null
+          ? { kind: "pair", value: carriedPair }
+          : carriedToken !== null
+            ? { kind: "token", value: carriedToken }
+            : { kind: secretKind, value: secret.trim() },
+      ...(canOfferMutualJoin && mutualJoin ? { mutualJoin: true } : {}),
     };
     addRemoteInstance(input)
       .then(
@@ -473,6 +623,7 @@ function AddForm() {
           setNickname("");
           setSecret("");
           setSecretKind("password");
+          setMutualJoin(false);
         },
         (err: unknown) => setError(displayMessage(err)),
       )
@@ -486,14 +637,21 @@ function AddForm() {
     }
   };
 
+  const urlHint =
+    carriedPair !== null
+      ? "The pasted pairing link carries a single-use pairing code; no password is needed."
+      : carriedToken !== null
+        ? "The pasted link carries an access token; no password is needed."
+        : undefined;
+
   return (
     <div className="divide-y divide-line-soft">
-      <Row title="Connection URL" hint={carriedToken !== null ? "The pasted link carries an access token; no password is needed." : undefined} stacked>
+      <Row title="Connection URL" hint={urlHint} stacked>
         <input
           type="text"
           value={url}
           aria-label="Connection URL"
-          placeholder="http://host:4677 or a pasted token link"
+          placeholder="http://host:4677 or a pasted pairing / token link"
           spellCheck={false}
           autoComplete="off"
           disabled={busy}
@@ -519,7 +677,7 @@ function AddForm() {
           className={cn(FIELD, "w-48")}
         />
       </Row>
-      {carriedToken === null && (
+      {carriedPair === null && carriedToken === null && (
         <Row
           title={secretKind === "token" ? "Access token" : "Password"}
           stacked
@@ -541,6 +699,20 @@ function AddForm() {
           </div>
         </Row>
       )}
+      {canOfferMutualJoin && (
+        <div className="py-2">
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-ink">
+            <input
+              type="checkbox"
+              checked={mutualJoin}
+              disabled={busy}
+              onChange={(e) => setMutualJoin(e.target.checked)}
+              className="accent-accent"
+            />
+            <span>{`Also offer this computer back to ${nickname.trim() || host || "this machine"}`}</span>
+          </label>
+        </div>
+      )}
       <div className="flex items-center gap-3 py-2.5">
         {error !== null && (
           <p role="alert" className="min-w-0 flex-1 text-sm leading-relaxed text-rose">
@@ -557,6 +729,9 @@ function AddForm() {
 
 export function RemoteInstancesPage() {
   const instances = useStore((s) => s.state?.remoteInstances ?? null);
+  const pendingReturnInvites = useStore((s) => s.state?.fleetPendingReturnInvites) ?? EMPTY_RETURN_INVITES;
+  const acceptFleetReturnInvite = useStore((s) => s.acceptFleetReturnInvite);
+  const dismissFleetReturnInvite = useStore((s) => s.dismissFleetReturnInvite);
   const fleetAgentDispatch = useStore((s) => s.state?.fleetAgentDispatch === true);
   const setFleetAgentDispatch = useStore((s) => s.setFleetAgentDispatch);
   const fleetAgentHostTools = useStore((s) => s.state?.fleetAgentHostTools === true);
@@ -566,6 +741,25 @@ export function RemoteInstancesPage() {
 
   return (
     <div className="space-y-3 px-4 py-3">
+      {pendingReturnInvites.length > 0 && (
+        <div className="space-y-1.5">
+          {pendingReturnInvites.map((inv) => (
+            <Panel key={inv.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+              <p className="min-w-0 flex-1 text-xs text-ink">
+                {`${inv.label} invited you to join back`}
+              </p>
+              <div className="flex items-center gap-1.5">
+                <Button size="xs" variant="solid" onClick={() => void acceptFleetReturnInvite(inv.id)}>
+                  Accept
+                </Button>
+                <Button size="xs" variant="ghost" onClick={() => void dismissFleetReturnInvite(inv.id)}>
+                  Dismiss
+                </Button>
+              </div>
+            </Panel>
+          ))}
+        </div>
+      )}
       <p className="text-sm leading-relaxed text-ink-faint">Join other omp-ui apps that have Remote access enabled. Their projects and sessions appear in the sidebar under the nickname you choose.</p>
       {instances !== null && instances.length === 0 && (
         <Empty title="No remote instances joined" hint="Paste the connection URL of another omp-ui app below to see its projects here." />

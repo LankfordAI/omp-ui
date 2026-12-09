@@ -79,6 +79,14 @@ describe("local control /access/* routes", () => {
       setCeiling: async () => accessStub.status(),
       updateRoots: async () => accessStub.status(),
       setGrant: async () => accessStub.status(),
+      createPairingInvite: () => ({
+        presetRung: "dispatch",
+        expiresAt: "2026-12-09T00:10:00.000Z",
+        code: "test-code",
+        urls: ["http://127.0.0.1:5173/?pair=test-code"],
+      }),
+      listPeers: () => [],
+      revokePeer: async () => false,
     };
     const srv = await startLocalControlServer({ dataDir: dir, accessControl: accessStub });
     servers.push(srv);

@@ -20,6 +20,13 @@ import {
   isCredentialClose,
   nextFrameRetryDelay,
 } from "./transport-core";
+import {
+  FLEET_PAIR_PATH,
+  FLEET_PEER_TOKEN_PREFIX,
+  type FleetPairRedeemRequest,
+  type FleetPairRedeemResponse,
+} from "@omp-ui/core/fleet-peers";
+import { FLEET_RUNGS, type FleetRung } from "@omp-ui/core/fleet";
 
 /**
  * The dial-out half of the remote transport (issue #416): one omp-ui's main
@@ -321,4 +328,103 @@ export async function signInForCredential(origin: string, password: string): Pro
     return decodeURIComponent(end === -1 ? raw : raw.slice(0, end));
   }
   throw new Error("sign-in succeeded but the remote set no credential cookie");
+}
+
+function isFleetRung(value: unknown): value is FleetRung {
+  return typeof value === "string" && (FLEET_RUNGS as readonly string[]).includes(value);
+}
+
+function parseRedeemResponse(body: unknown): FleetPairRedeemResponse | null {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return null;
+  const r = body as Record<string, unknown>;
+  if (
+    typeof r.peerToken !== "string" ||
+    !r.peerToken.startsWith(FLEET_PEER_TOKEN_PREFIX) ||
+    r.peerToken.length <= FLEET_PEER_TOKEN_PREFIX.length
+  ) {
+    return null;
+  }
+  if (typeof r.peerId !== "string" || r.peerId === "") return null;
+  if (typeof r.memberInstanceId !== "string" || r.memberInstanceId === "") return null;
+  if (!isFleetRung(r.effectiveRung) || !isFleetRung(r.ceiling)) return null;
+  return {
+    peerToken: r.peerToken,
+    peerId: r.peerId,
+    memberInstanceId: r.memberInstanceId,
+    effectiveRung: r.effectiveRung,
+    ceiling: r.ceiling,
+  };
+}
+
+async function readErrorField(response: Response): Promise<string | null> {
+  try {
+    const parsed: unknown = await response.json();
+    if (parsed !== null && typeof parsed === "object" && "error" in parsed && typeof parsed.error === "string") {
+      const msg = parsed.error.trim();
+      return msg === "" ? null : msg;
+    }
+  } catch {
+    // Non-JSON error body (e.g., older remote returning plain text 401/404).
+  }
+  return null;
+}
+
+/**
+ * Exchanges a one-time Fleet pairing code for a per-peer token via
+ * `POST /fleet/pair/redeem`. Maps HTTP and network errors into clear messages.
+ */
+export async function redeemFleetPairingCode(
+  origin: string,
+  req: FleetPairRedeemRequest,
+): Promise<FleetPairRedeemResponse> {
+  let response: Response;
+  try {
+    response = await fetch(`${origin}${FLEET_PAIR_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(req),
+    });
+  } catch (err) {
+    throw new Error(
+      `could not reach ${origin}: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err },
+    );
+  }
+  if (response.status === 429) {
+    const retryAfter = response.headers.get("retry-after") ?? "?";
+    throw new Error(`Too many attempts. Try again in ${retryAfter}s.`);
+  }
+  if (response.status === 404) {
+    throw new Error("this remote does not support one-time Fleet pairing codes — upgrade it or join with a token/password");
+  }
+  if (response.status === 401) {
+    const ct = response.headers.get("content-type") ?? "";
+    if (!ct.includes("application/json")) {
+      // An older peer without /fleet/pair/redeem falls through to the unauthenticated plain-text 401.
+      throw new Error("this remote does not support one-time Fleet pairing codes — upgrade it or join with a token/password");
+    }
+    const reason = await readErrorField(response);
+    throw new Error(reason ?? "Pairing code invalid or expired.");
+  }
+  if (response.status === 403) {
+    const reason = await readErrorField(response);
+    throw new Error(reason ?? "Pairing was refused by the remote.");
+  }
+  if (response.status !== 200) {
+    const reason = await readErrorField(response);
+    throw new Error(
+      reason ?? `pairing failed: HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}`,
+    );
+  }
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    throw new Error("pairing failed: remote returned a malformed JSON response");
+  }
+  const parsed = parseRedeemResponse(body);
+  if (parsed === null) {
+    throw new Error("pairing failed: remote returned an unexpected pairing payload");
+  }
+  return parsed;
 }

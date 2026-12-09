@@ -4,8 +4,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it } from "vitest";
-import { Registry, type BackendState, type RoutinesState } from "@omp-ui/core";
-import { connectInstanceClient, type InstanceClient } from "@omp-ui/server";
+import { FleetPeerStore, Registry, type BackendState, type RoutinesState } from "@omp-ui/core";
+import { connectInstanceClient, redeemFleetPairingCode, type InstanceClient } from "@omp-ui/server";
 import { LITE_EXIT, runLiteCli, type LiteCliIo } from "./cli";
 import { acquireDataDirLockAsync, dataDirFlockPath, dataDirLockPath, DataDirLockedError } from "./data-dir-lock";
 import { controlSocketPath } from "./local-control";
@@ -813,5 +813,133 @@ describe("omp-ui-lite init and access CLI", () => {
     expect(st1.code).toBe(LITE_EXIT.OK);
     expect(st1.board.out.join("\n")).toContain("ceiling: terminal");
     expect(st1.board.out.join("\n")).toContain("mgr-42 (mgr-42): dispatch (default)");
+  });
+});
+
+describe("omp-ui-lite pair and access peers CLI", () => {
+  it("creates a single-use pairing invite on a live daemon, redeems it, lists peers, and revokes the peer", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-lite-pair-cli-"));
+    dirs.push(dir);
+    const port = await freePort();
+    const reg = Registry.load(path.join(dir, "registry.json"));
+    reg.setSettings({
+      remoteEnabled: true,
+      remoteBind: "localhost",
+      remotePort: port,
+      fleetExecCeiling: "full",
+      fleetExecEnabled: true,
+    });
+    reg.flush();
+
+    const instance = await startLiteFleetMember({
+      dataDir: dir,
+      version: "0.0.0",
+      sessions: noSessions,
+      log: () => {},
+    });
+    instances.push(instance);
+    expect(instance.remote.state.status).toBe("listening");
+
+    const runCli = (args: string[]) => {
+      const board = io();
+      return runLiteCli(args, {
+        io: board,
+        serve: async () => ({ stop: async () => {} }),
+        connect: connectInstanceClient,
+        resolveDataDir: () => dir,
+      }).then((code) => ({ code, board }));
+    };
+
+    // Live `pair` creates an invite URL with ?pair=<code> and prints expiry.
+    const pairRes = await runCli(["pair", "--rung", "full", "--ttl", "5m"]);
+    expect(pairRes.code).toBe(LITE_EXIT.OK);
+    const pairUrl = pairRes.board.out[0]!;
+    expect(pairUrl).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${port}/\\?pair=.+$`));
+    expect(pairRes.board.out[1]).toContain("rung: full");
+    expect(pairRes.board.out[1]).toContain("expires:");
+
+    // Redeem the code over the live HTTP endpoint to create a persisted peer.
+    const pairingCode = new URL(pairUrl).searchParams.get("pair")!;
+    const redeemed = await redeemFleetPairingCode(`http://127.0.0.1:${port}`, {
+      pairingCode,
+      instanceId: "peer-disp-1",
+      label: "Workstation",
+    });
+    expect(redeemed.peerToken.startsWith("ompui_peer_")).toBe(true);
+    expect(redeemed.effectiveRung).toBe("full");
+
+    // Connect over WS using the minted peer token.
+    const client = await connectInstanceClient(`http://127.0.0.1:${port}`, redeemed.peerToken);
+    clients.push(client);
+    await expect(client.request("state:get", [])).resolves.toBeTruthy();
+
+    // `access peers list` shows the newly paired peer (and never leaks tokenHash or peerToken).
+    const listRes = await runCli(["access", "peers", "list"]);
+    expect(listRes.code).toBe(LITE_EXIT.OK);
+    expect(listRes.board.out.join("\n")).toContain(redeemed.peerId);
+    expect(listRes.board.out.join("\n")).toContain("Workstation");
+    expect(listRes.board.out.join("\n")).toContain("full");
+    expect(listRes.board.out.join("\n")).not.toContain(redeemed.peerToken);
+
+    // `access peers revoke <peerId>` revokes the peer and drops it from active peers.
+    const revokeRes = await runCli(["access", "peers", "revoke", redeemed.peerId]);
+    expect(revokeRes.code).toBe(LITE_EXIT.OK);
+    expect(revokeRes.board.out.join("\n")).toContain(`revoked peer ${redeemed.peerId}`);
+
+    const listAfter = await runCli(["access", "peers", "list"]);
+    expect(listAfter.code).toBe(LITE_EXIT.OK);
+    expect(listAfter.board.out).toEqual(["(none)"]);
+
+    // Revoked peer token can no longer reconnect.
+    await expect(connectInstanceClient(`http://127.0.0.1:${port}`, redeemed.peerToken)).rejects.toThrow();
+
+    // Revoking an unknown peer fails cleanly with operational exit code.
+    const revokeUnknown = await runCli(["access", "peers", "revoke", "nonexistent-peer-id"]);
+    expect(revokeUnknown.code).toBe(LITE_EXIT.OPERATIONAL);
+
+    // Usage errors for `pair` and `access peers`.
+    expect((await runCli(["pair", "--rung", "admin"])).code).toBe(LITE_EXIT.USAGE);
+    expect((await runCli(["pair", "--ttl", "5s"])).code).toBe(LITE_EXIT.USAGE);
+    expect((await runCli(["pair", "--ttl", "bogus"])).code).toBe(LITE_EXIT.USAGE);
+    expect((await runCli(["pair", "--bogus"])).code).toBe(LITE_EXIT.USAGE);
+    expect((await runCli(["access", "peers", "revoke"])).code).toBe(LITE_EXIT.USAGE);
+    expect((await runCli(["access", "peers", "bogus"])).code).toBe(LITE_EXIT.USAGE);
+  });
+
+  it("refuses `pair` when offline and supports offline `access peers list` / `revoke`", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-lite-pair-off-"));
+    dirs.push(dir);
+
+    const runCli = (args: string[]) => {
+      const board = io();
+      return runLiteCli(args, {
+        io: board,
+        serve: async () => ({ stop: async () => {} }),
+        connect: connectInstanceClient,
+        resolveDataDir: () => dir,
+      }).then((code) => ({ code, board }));
+    };
+
+    // `pair` requires a live daemon because invites are in-memory only.
+    const pairOffline = await runCli(["pair"]);
+    expect(pairOffline.code).toBe(LITE_EXIT.OPERATIONAL);
+    expect(pairOffline.board.err.join("\n")).toContain("daemon is not running");
+
+    // Offline `access peers list` and `revoke` operate against fleet-peers.json under data-dir lock.
+    const store = new FleetPeerStore(path.join(dir, "fleet-peers.json"));
+    const { peer } = store.createPeer({ instanceId: "off-disp", label: "OfflineHost", rung: "manage" });
+
+    const listOffline = await runCli(["access", "peers", "list"]);
+    expect(listOffline.code).toBe(LITE_EXIT.OK);
+    expect(listOffline.board.out.join("\n")).toContain(peer.peerId);
+    expect(listOffline.board.out.join("\n")).toContain("OfflineHost");
+
+    const revokeOffline = await runCli(["access", "peers", "revoke", peer.peerId]);
+    expect(revokeOffline.code).toBe(LITE_EXIT.OK);
+    expect(revokeOffline.board.out.join("\n")).toContain("daemon offline");
+
+    const listAfter = await runCli(["access", "peers", "list"]);
+    expect(listAfter.code).toBe(LITE_EXIT.OK);
+    expect(listAfter.board.out).toEqual(["(none) — daemon offline"]);
   });
 });

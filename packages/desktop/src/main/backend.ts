@@ -91,6 +91,13 @@ import {
   providerKeyEnv,
   redactFleetGrants,
   fleetRungAtLeast,
+  FLEET_PAIR_QUERY_PARAM,
+  FleetPairingInviteManager,
+  FleetPeerStore,
+  normalizeInstanceUrl,
+  type FleetPairingInviteView,
+  type FleetPendingReturnInvite,
+  type FleetReturnInviteOffer,
   withoutProviderKeys,
   Registry,
   RemoteInstanceStore,
@@ -261,7 +268,7 @@ import {
 } from "@omp-ui/core";
 import type { ThemePreference } from "@omp-ui/core/theme";
 import { CURATED_THEME_SOURCES } from "@omp-ui/core/theme-sources";
-import { mintRemoteToken } from "@omp-ui/server";
+import { mintRemoteToken, type FleetPeerAuth } from "@omp-ui/server";
 import { normalizeProjectIconRaster } from "./project-icon-raster";
 import { HeadWatcherHub } from "./git-head-watchers";
 import { OmpUpdater } from "./omp-update";
@@ -421,6 +428,12 @@ export class MainBackend {
   private readonly sessionScheduler: SessionScheduler;
   /** Fleet exec ladder, node side (issue #901, ADR-0062): this machine's ceiling. */
   private readonly fleetServer: FleetServer;
+  /** Persisted per-peer Fleet identities (token hashes + rungs). */
+  private readonly fleetPeers: FleetPeerStore;
+  /** In-memory single-use pairing invite codes. */
+  private readonly fleetInvites = new FleetPairingInviteManager();
+  /** Pending mutual-join return invites offered by peers during pairing redemption. */
+  private readonly pendingReturnInvites = new Map<string, FleetPendingReturnInvite>();
   /** Card-gated project requests on this computer (#1228, ADR-0099). */
   private readonly localProjectRequests: LocalProjectRequests;
   /** TabId → latest git clone progress line, ephemeral while a local card clone runs (#1395). */
@@ -984,10 +997,61 @@ export class MainBackend {
       nextBroadcast: (timeoutMs) => this.#nextBroadcast(timeoutMs),
       publish: (state) => this.send(CH.onMcpEndpointState, state),
     });
+    this.fleetPeers = new FleetPeerStore(path.join(path.dirname(registryFile), "fleet-peers.json"));
+    const fleetPeerAuth: FleetPeerAuth = {
+      verifyPeerToken: (token) => {
+        const peer = this.fleetPeers.match(token);
+        if (peer === null) return null;
+        return { peerId: peer.peerId, instanceId: peer.instanceId, label: peer.label };
+      },
+      redeemInvite: (req) => {
+        const ceiling = this.registry.getSetting("fleetExecCeiling");
+        const res = this.fleetInvites.redeem(req.pairingCode, ceiling);
+        if (!res.ok) return { status: res.status, error: res.reason };
+        const { peer, token } = this.fleetPeers.createPeer({
+          instanceId: req.instanceId,
+          label: req.label,
+          rung: res.rung,
+        });
+        if (req.returnInvite) {
+          try {
+            const parsed = normalizeInstanceUrl(req.returnInvite.url);
+            if (parsed.pairingCode !== null) {
+              if (this.pendingReturnInvites.size >= 10) {
+                const oldest = this.pendingReturnInvites.keys().next().value;
+                if (oldest !== undefined) this.pendingReturnInvites.delete(oldest);
+              }
+              const id = randomUUID();
+              this.pendingReturnInvites.set(id, {
+                id,
+                url: req.returnInvite.url,
+                label: req.returnInvite.label,
+                instanceId: req.returnInvite.instanceId,
+                receivedAt: new Date().toISOString(),
+              });
+            }
+          } catch {
+            // Ignore malformed return invite offers.
+          }
+        }
+        void this.broadcast();
+        return {
+          status: 200,
+          body: {
+            peerToken: token,
+            peerId: peer.peerId,
+            memberInstanceId: this.registry.getSetting("instanceId"),
+            effectiveRung: res.rung,
+            ceiling,
+          },
+        };
+      },
+    };
     this.remote = new RemoteServerManager({
       webhooks: this.webhooks,
       mcp: this.mcp,
       version: this.appVersion,
+      fleetPeers: fleetPeerAuth,
       host: { handlers: () => this.handlers("remote"), addSink: (s) => this.addSink(s) },
       webRoot: opts.webRoot ?? "",
       getSettings: () => ({
@@ -1037,6 +1101,32 @@ export class MainBackend {
         electronKeyCipher(),
       ),
       localInstanceId: () => this.registry.getSetting("instanceId"),
+      localLabel: () => os.hostname(),
+      createReturnInvite: (): FleetReturnInviteOffer | null => {
+        const remoteState = this.remote.state;
+        if (
+          remoteState.status !== "listening" ||
+          !(remoteState.bind === "lan" || remoteState.urls.some((u) => u.startsWith("https://")))
+        ) {
+          return null;
+        }
+        const rawBase = remoteState.urls.find((u) => u.startsWith("https://")) ?? remoteState.urls[0];
+        if (!rawBase) return null;
+        let baseUrl: string;
+        try {
+          const parsed = new URL(rawBase);
+          baseUrl = `${parsed.origin}/`;
+        } catch {
+          return null;
+        }
+        const ceiling = this.registry.getSetting("fleetExecCeiling");
+        const invite = this.fleetInvites.create({ presetRung: "dispatch", ceiling });
+        return {
+          url: `${baseUrl}?${FLEET_PAIR_QUERY_PARAM}=${encodeURIComponent(invite.code)}`,
+          label: os.hostname(),
+          instanceId: this.registry.getSetting("instanceId"),
+        };
+      },
       localVersion: this.appVersion,
       send: (ch, args) => this.send(ch, ...args),
       sendToRenderers: (ch, args) => this.sendToRenderers(ch, args),
@@ -1237,6 +1327,7 @@ export class MainBackend {
     // its own machine, so it shares the registry and log dir with everything else.
     this.fleetServer = new FleetServer({
       registry: this.registry,
+      peers: this.fleetPeers,
       logDir: this.logDir,
       broadcast: () => void this.broadcast(),
       addProject: async (dir) => {
@@ -2560,6 +2651,71 @@ export class MainBackend {
           this.fleetServer.setGrant(dispatcherId, rung);
           await this.broadcast();
         },
+        [CH.fleetPeerCreateInvite]: async (
+          rung: FleetRung,
+          ttlMs?: number | null,
+        ): Promise<FleetPairingInviteView> => {
+          const ceiling = this.registry.getSetting("fleetExecCeiling");
+          const created = this.fleetInvites.create({
+            presetRung: rung,
+            ceiling,
+            ttlMs: ttlMs ?? undefined,
+          });
+          const rawBases =
+            this.remote.state.urls.length > 0
+              ? this.remote.state.urls
+              : [`http://127.0.0.1:${this.registry.getSetting("remotePort")}/`];
+          const urls: string[] = [];
+          const seen = new Set<string>();
+          for (const raw of rawBases) {
+            let originSlash: string;
+            try {
+              originSlash = `${new URL(raw).origin}/`;
+            } catch {
+              continue;
+            }
+            if (seen.has(originSlash)) continue;
+            seen.add(originSlash);
+            urls.push(`${originSlash}?${FLEET_PAIR_QUERY_PARAM}=${encodeURIComponent(created.code)}`);
+          }
+          return {
+            presetRung: created.presetRung,
+            expiresAt: new Date(created.expiresAtMs).toISOString(),
+            code: created.code,
+            urls,
+          };
+        },
+        [CH.fleetPeerSetRung]: async (peerId: string, rung: FleetRung) => {
+          this.fleetPeers.setRung(peerId, rung);
+          this.fleetServer.enforceLadder();
+          await this.broadcast();
+        },
+        [CH.fleetPeerRevoke]: async (peerId: string) => {
+          this.fleetPeers.revoke(peerId);
+          this.remote.disconnectPeer(peerId);
+          this.fleetServer.enforceLadder();
+          await this.broadcast();
+        },
+        [CH.fleetAcceptReturnInvite]: async (inviteId: string) => {
+          const invite = this.pendingReturnInvites.get(inviteId);
+          if (!invite) throw new Error(`unknown return invite ${inviteId}`);
+          this.pendingReturnInvites.delete(inviteId);
+          const { pairingCode } = normalizeInstanceUrl(invite.url);
+          if (!pairingCode) {
+            await this.broadcast();
+            throw new Error("return invite URL is missing a pairing code");
+          }
+          await this.remoteInstances.add({
+            url: invite.url,
+            nickname: invite.label,
+            secret: { kind: "pair", value: pairingCode },
+          });
+          await this.broadcast();
+        },
+        [CH.fleetDismissReturnInvite]: async (inviteId: string) => {
+          this.pendingReturnInvites.delete(inviteId);
+          await this.broadcast();
+        },
         [CH.fleetPickProjectRoot]: async () => {
           const result = await dialog.showOpenDialog(this.win, {
             properties: ["openDirectory", "createDirectory"],
@@ -2666,6 +2822,21 @@ export class MainBackend {
           },
           [CH.answerSecretRequestNew]: () => {
             throw new Error("Entering a new session secret is only available in the desktop app hosting this session.");
+          },
+          [CH.fleetPeerCreateInvite]: () => {
+            throw new Error("Creating Fleet pairing invites is only available in the desktop app.");
+          },
+          [CH.fleetPeerSetRung]: () => {
+            throw new Error("Changing Fleet peer access is only available in the desktop app.");
+          },
+          [CH.fleetPeerRevoke]: () => {
+            throw new Error("Revoking Fleet peers is only available in the desktop app.");
+          },
+          [CH.fleetAcceptReturnInvite]: () => {
+            throw new Error("Accepting Fleet return invites is only available in the desktop app.");
+          },
+          [CH.fleetDismissReturnInvite]: () => {
+            throw new Error("Dismissing Fleet return invites is only available in the desktop app.");
           },
         } : {}),
       },
@@ -4147,6 +4318,8 @@ export class MainBackend {
       fleetExecEnabled: fleetRungAtLeast(this.registry.getSetting("fleetExecCeiling"), "full"),
       fleetExecCeiling: this.registry.getSetting("fleetExecCeiling"),
       fleetGrants: redactFleetGrants(this.registry.getSetting("fleetGrants")),
+      fleetPeers: this.fleetPeers.list(),
+      fleetPendingReturnInvites: [...this.pendingReturnInvites.values()],
       fleetProjectRoots: this.registry.getSetting("fleetProjectRoots"),
       fleetPending: this.sessionScheduler.pending(),
       fleetTerminals: this.fleetTerminals.list(),

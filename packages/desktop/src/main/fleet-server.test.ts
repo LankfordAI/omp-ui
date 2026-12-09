@@ -6,6 +6,7 @@ import {
   FLEET_EXEC_OUTPUT_MAX,
   FLEET_RUNGS,
   FLEET_TERMINAL_LEASE_MS,
+  FleetPeerStore,
   Registry,
   type AppUpdateState,
   type FleetRequester,
@@ -18,7 +19,13 @@ import {
   type FleetUpdateMemberRequest,
   type PtyHandle,
 } from "@omp-ui/core";
-import { credentialDigest, hashRemotePassword, passwordSessionCredential, withRemoteCredentialDigest } from "@omp-ui/server";
+import {
+  credentialDigest,
+  hashRemotePassword,
+  passwordSessionCredential,
+  withRemoteAuth,
+  withRemoteCredentialDigest,
+} from "@omp-ui/server";
 
 // Fleet update verbs reach core's omp machinery only inside maintenance jobs;
 // stub the network/install layer (precedent: diagnostics.test.ts) so no test
@@ -130,9 +137,11 @@ function server(
   execGit?: ConstructorParameters<typeof FleetServer>[0]["execGit"],
   addProject?: ConstructorParameters<typeof FleetServer>[0]["addProject"],
   commandDeps?: ConstructorParameters<typeof FleetServer>[0]["commandDeps"],
+  peers?: FleetPeerStore,
 ): FleetServer {
   const s = new FleetServer({
     registry,
+    ...(peers === undefined ? {} : { peers }),
     logDir: path.join(base, "logs"),
     broadcast: () => {
       broadcasts += 1;
@@ -1398,4 +1407,103 @@ describe("FleetServer.stop / settle (issues #1164, #1165)", () => {
       ]);
     },
   );
+});
+
+describe("FleetServer per-peer auth (FleetPeerStore)", () => {
+  it("authorizes check() and grantRung() from the peer record clamped by ceiling and refuses mismatched requester.instanceId", () => {
+    const peers = new FleetPeerStore(path.join(base, "fleet-peers.json"));
+    const { peer, token } = peers.createPeer({
+      instanceId: A.instanceId,
+      label: "studio-peer",
+      rung: "full",
+    });
+    registry.setSetting("fleetExecCeiling", "manage");
+    const s = server(undefined, undefined, undefined, peers);
+    const peerAuth = {
+      kind: "peer" as const,
+      peerId: peer.peerId,
+      instanceId: peer.instanceId,
+      label: peer.label,
+      credentialDigest: credentialDigest(token),
+    };
+
+    // Effective rung is min(peer.rung="full", ceiling="manage") = "manage".
+    expect(withRemoteAuth(peerAuth, () => s.grantRung(A))).toEqual({
+      rung: "manage",
+      ceiling: "manage",
+      execEnabled: false,
+    });
+    expect(withRemoteAuth(peerAuth, () => s.check(A, "manage"))).toEqual({ ok: true, rung: "manage" });
+    expect(withRemoteAuth(peerAuth, () => s.check(A, "full"))).toEqual({
+      ok: false,
+      reason: expect.stringContaining('"manage"'),
+    });
+
+    // Raising ceiling allows peer's granted "full" rung without touching fleetGrants.
+    registry.setSetting("fleetExecCeiling", "full");
+    expect(withRemoteAuth(peerAuth, () => s.grantRung(A))).toEqual({
+      rung: "full",
+      ceiling: "full",
+      execEnabled: true,
+    });
+    expect(withRemoteAuth(peerAuth, () => s.check(A, "full"))).toEqual({ ok: true, rung: "full" });
+
+    // Forged requester.instanceId is refused with "peer identity mismatch".
+    const forged: FleetRequester = { ...A, instanceId: "inst-forged" };
+    expect(withRemoteAuth(peerAuth, () => s.check(forged, "observe"))).toEqual({
+      ok: false,
+      reason: "peer identity mismatch",
+    });
+  });
+
+  it("refuses a revoked peer on check() and kills its detached execs and terminals on enforceLadder()", async () => {
+    const peers = new FleetPeerStore(path.join(base, "fleet-peers.json"));
+    const { peer, token } = peers.createPeer({
+      instanceId: A.instanceId,
+      label: "studio-peer",
+      rung: "terminal",
+    });
+    registry.setSetting("fleetExecCeiling", "terminal");
+    const s = server(undefined, undefined, undefined, peers);
+    const peerAuth = {
+      kind: "peer" as const,
+      peerId: peer.peerId,
+      instanceId: peer.instanceId,
+      label: peer.label,
+      credentialDigest: credentialDigest(token),
+    };
+
+    const termOutcome = withRemoteAuth(peerAuth, () =>
+      s.terminalOpen({ requester: A, terminalId: "term-peer-1", cols: 80, rows: 24 }),
+    );
+    expect(termOutcome.status).toBe("accepted");
+    expect(spawned).toHaveLength(1);
+    expect(spawned[0]!.killed).toBe(false);
+
+    let execId: string | null = null;
+    if (process.platform !== "win32") {
+      const start = withRemoteAuth(peerAuth, () =>
+        s.execDetach({ requester: A, command: "sleep 30", cwd: null, timeoutMs: null }),
+      );
+      if (start.status !== "accepted") throw new Error(start.reason);
+      execId = start.execId;
+    }
+
+    peers.revoke(peer.peerId);
+    expect(withRemoteAuth(peerAuth, () => s.check(A, "observe"))).toEqual({
+      ok: false,
+      reason: "peer credential revoked",
+    });
+
+    s.enforceLadder();
+    expect(spawned[0]!.killed).toBe(true);
+
+    if (execId !== null) {
+      expect(await s.execPoll({ requester: A, execId, waitMs: 5_000, cancel: false })).toMatchObject({
+        status: "accepted",
+        state: "revoked",
+        exitCode: null,
+      });
+    }
+  });
 });

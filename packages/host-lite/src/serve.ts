@@ -3,7 +3,11 @@ import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   CH,
+  FLEET_PAIR_QUERY_PARAM,
   FLEET_RUNGS,
+  FleetPairingInviteManager,
+  FleetPeerStore,
+  fleetEffectiveRung,
   fleetGrantOf,
   fleetRungAtLeast,
   isUnsafeFleetId,
@@ -11,11 +15,12 @@ import {
   redactFleetGrants,
   Registry,
   resolveRepositoryKey,
+  type FleetPairingInviteView,
   type FleetRung,
   type RemoteBind,
   type RemoteState,
 } from "@omp-ui/core";
-import { mintRemoteToken } from "@omp-ui/server";
+import { mintRemoteToken, type FleetPeerAuth } from "@omp-ui/server";
 import { ensureInstanceId, ensureLiteHome, resolveLiteHome } from "./config";
 import { acquireDataDirLockAsync, type DataDirLock } from "./data-dir-lock";
 import { startLocalControlServer, type LocalControlServer } from "./local-control";
@@ -63,6 +68,7 @@ export interface LiteServeOptions {
     registry: Registry;
     dataDir: string;
     version: string;
+    peers: FleetPeerStore;
   }) => Promise<FleetLegsHandle>;
   /**
    * Production seam: build the session cluster AFTER serve has loaded the one
@@ -294,6 +300,42 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
     // unupgraded desktop gives): broken exec must not stop the box joining.
     // `liveFleet` is whichever handle became active; stop() disposes it.
     const loadedRegistry = registry;
+    const peerStore = new FleetPeerStore(path.join(dataDir, "fleet-peers.json"));
+    const inviteManager = new FleetPairingInviteManager();
+    const fleetPeers: FleetPeerAuth = {
+      verifyPeerToken(token) {
+        const peer = peerStore.match(token);
+        if (peer === null) return null;
+        return { peerId: peer.peerId, instanceId: peer.instanceId, label: peer.label };
+      },
+      redeemInvite(req) {
+        const ceiling = loadedRegistry.getSetting("fleetExecCeiling");
+        const redeemed = inviteManager.redeem(req.pairingCode, ceiling);
+        if (!redeemed.ok) {
+          return { status: redeemed.status, error: redeemed.reason };
+        }
+        const created = peerStore.createPeer({
+          instanceId: req.instanceId,
+          label: req.label,
+          rung: redeemed.rung,
+        });
+        const effectiveRung = fleetEffectiveRung(
+          { label: created.peer.label, rung: created.peer.rung, updatedAt: created.peer.createdAt },
+          ceiling,
+        );
+        void broadcastState().catch(() => {});
+        return {
+          status: 200,
+          body: {
+            peerToken: created.token,
+            peerId: created.peer.peerId,
+            memberInstanceId: instanceId,
+            effectiveRung,
+            ceiling,
+          },
+        };
+      },
+    };
     remote = new LiteRemoteServer({
       host: { handlers: () => backend.handlers(), addSink: (s) => backend.addSink(s) },
       // A member carries no browser bundle unless one is staged beside it; "" serves transport only.
@@ -312,6 +354,7 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
         backend.emit(CH.onRemoteState, [state]);
       },
       version,
+      fleetPeers,
     });
     const backend = new LiteBackend({
       registry: loadedRegistry,
@@ -339,7 +382,7 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
     // emit); build-then-attach lands them in the table before any listener runs.
     if (opts.buildFleet !== undefined) {
       try {
-        liveFleet = await opts.buildFleet({ backend, sessions, registry: loadedRegistry, dataDir, version });
+        liveFleet = await opts.buildFleet({ backend, sessions, registry: loadedRegistry, dataDir, version, peers: peerStore });
         backend.attachFleet(liveFleet);
       } catch (err) {
         log(`omp-ui-lite: fleet legs unavailable (${err instanceof Error ? err.message : String(err)}); fleet channels stay absent`);
@@ -419,6 +462,44 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
         liveFleet?.enforceLadder();
         await broadcastState();
         return readAccessStatus();
+      },
+      createPairingInvite(inviteOpts): FleetPairingInviteView {
+        const ceiling = loadedRegistry.getSetting("fleetExecCeiling");
+        const created = inviteManager.create({
+          presetRung: inviteOpts?.rung ?? "dispatch",
+          ceiling,
+          ttlMs: inviteOpts?.ttlMs,
+        });
+        const liveState = remote!.state;
+        const baseUrls =
+          liveState.urls.length > 0
+            ? liveState.urls.map((u) => {
+                try {
+                  const parsed = new URL(u);
+                  return `${parsed.origin}/`;
+                } catch {
+                  return u;
+                }
+              })
+            : [`http://127.0.0.1:${liveState.port || loadedRegistry.getSetting("remotePort")}/`];
+        const urls = baseUrls.map((u) => `${u}?${FLEET_PAIR_QUERY_PARAM}=${encodeURIComponent(created.code)}`);
+        return {
+          presetRung: created.presetRung,
+          expiresAt: new Date(created.expiresAtMs).toISOString(),
+          code: created.code,
+          urls,
+        };
+      },
+      listPeers() {
+        return peerStore.list();
+      },
+      async revokePeer(peerId) {
+        const revoked = peerStore.revoke(peerId);
+        if (revoked === null) return false;
+        remote!.disconnectPeer(peerId);
+        liveFleet?.enforceLadder();
+        await broadcastState();
+        return true;
       },
     };
 

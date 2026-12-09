@@ -2,6 +2,7 @@ import type { RemoteBind, RemoteState } from "@omp-ui/core/types";
 import {
   mintRemoteToken,
   startRemoteServer,
+  type FleetPeerAuth,
   type RemoteHost,
   type WebhookIntake,
   type McpIntake,
@@ -40,6 +41,8 @@ export interface RemoteServerManagerDeps {
   mcp?: McpIntake;
   /** The app version the MCP endpoint reports. */
   version?: string;
+  /** Per-peer Fleet authentication and one-time pairing invite redemption. */
+  fleetPeers?: FleetPeerAuth;
 }
 
 /** True when both tuples name the same listener. */
@@ -120,6 +123,11 @@ export class RemoteServerManager {
     });
   }
 
+  /** Immediately closes every remote WebSocket authenticated by `peerId`. */
+  disconnectPeer(peerId: string): void {
+    this.#handle?.disconnectPeer(peerId);
+  }
+
   #queue(force: boolean): Promise<void> {
     return this.#enqueue(() => this.#reconcile(force));
   }
@@ -193,6 +201,7 @@ export class RemoteServerManager {
         webhooks: this.deps.webhooks ?? null,
         mcp: this.deps.mcp ?? null,
         version: this.deps.version,
+        fleetPeers: this.deps.fleetPeers ?? null,
       });
       this.#handle = handle;
       this.#running = desired;

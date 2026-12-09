@@ -505,9 +505,9 @@ export const liveHistoryTurnCodec: ArgCodec<LiveHistoryTurn> = {
 };
 
 export const remoteInstanceSecretCodec: ArgCodec<RemoteInstanceInput["secret"]> = {
-  expected: "a { kind: password | token, value } secret",
+  expected: "a { kind: password | token | pair, value } secret",
   decode(value, path) {
-    return objectOf({ kind: oneOf("password", "token"), value: str() }).decode(value, path) as
+    return objectOf({ kind: oneOf("password", "token", "pair"), value: str() }).decode(value, path) as
       RemoteInstanceInput["secret"];
   },
 };
@@ -515,6 +515,7 @@ export const remoteInstanceInputCodec: ArgCodec<RemoteInstanceInput> = objectOf<
   url: str(),
   nickname: str(),
   secret: remoteInstanceSecretCodec,
+  mutualJoin: optional(bool()),
 });
 export const remoteInstancePatchCodec: ArgCodec<RemoteInstancePatch> = objectOf<RemoteInstancePatch>({
   nickname: optional(str()),

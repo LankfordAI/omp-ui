@@ -2,8 +2,9 @@ import type {
   BackendState,
   ChannelTable,
   FleetGrantRecord,
+  FleetPairingInviteView,
+  FleetPeerView,
   FleetRung,
-  ProjectRecord,
   RemoteBind,
   RequestHandlers,
   RoutinesState,
@@ -113,4 +114,7 @@ export interface LiteAccessControl {
   setCeiling(ceiling: FleetRung): Promise<LiteAccessStatus>;
   updateRoots(action: "add" | "remove" | "set", paths: string[]): Promise<LiteAccessStatus>;
   setGrant(dispatcherId: string, rung: FleetRung | null): Promise<LiteAccessStatus>;
+  createPairingInvite(opts?: { rung?: FleetRung; ttlMs?: number }): FleetPairingInviteView;
+  listPeers(): FleetPeerView[];
+  revokePeer(peerId: string): Promise<boolean>;
 }
