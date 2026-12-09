@@ -1,5 +1,5 @@
 // Detail & install slide-over drawer for Customizations Store (#1641).
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   buildRedactedMcpPreview,
   deriveDefaultServerKey,
@@ -7,10 +7,14 @@ import {
   type CustomizationScope,
   type CustomizationsStatus,
   type GitHubMcpTransportOption,
+  type SkillsShFileContent,
   type SkillsShInstallPreview,
+  type SkillsShInstallPreviewFile,
 } from "@omp-ui/core/customizations-types";
 import { backend, displayMessage } from "../../backend";
-import { Button, Chip, IconButton, IconClose, Panel } from "../ui";
+import { cn } from "../../lib/cn";
+import { Markdown, OpenExternalLink } from "../Markdown";
+import { Button, Chip, CopyButton, IconButton, IconClose, Panel } from "../ui";
 import type { SelectedCustomization } from "./DiscoverShelves";
 import {
   deriveMcpOwner,
@@ -21,7 +25,41 @@ import {
   shortProjectName,
   SkillSparkline,
   StarCount,
+  summarizeWeeklyTrend,
 } from "./shared";
+
+const SKILL_DESCRIPTION_CLAMP_CHARS = 320;
+const SAFE_SKILLS_SH_SEGMENT = /^[A-Za-z0-9._-]+$/;
+
+function formatByteSize(bytes: number): string {
+  if (bytes >= 1024) {
+    return `${(bytes / 1024).toFixed(1)} KiB`;
+  }
+  return `${bytes.toLocaleString("en-US")} B`;
+}
+
+function encodeRepoPath(relPath: string): string {
+  return relPath.split("/").map(encodeURIComponent).join("/");
+}
+
+function formatInstalledDate(iso: string): string {
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) return iso;
+  return new Date(parsed).toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+function isSafeSkillsShUrlParts(source: string, skillId: string): boolean {
+  const parts = source.split("/");
+  return (
+    parts.length === 2 &&
+    parts.every((p) => SAFE_SKILLS_SH_SEGMENT.test(p)) &&
+    SAFE_SKILLS_SH_SEGMENT.test(skillId)
+  );
+}
 function sortTransports(
   transports: readonly GitHubMcpTransportOption[],
 ): GitHubMcpTransportOption[] {
@@ -77,10 +115,18 @@ export function CustomizationDrawer({
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
   const [overwriteMcp, setOverwriteMcp] = useState(false);
 
-  // skills.sh preview state
+  // skills.sh preview & inspection state
   const [skillPreview, setSkillPreview] = useState<SkillsShInstallPreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [overwriteSkill, setOverwriteSkill] = useState(false);
+  const [descExpanded, setDescExpanded] = useState(false);
+  const [skillDocOpen, setSkillDocOpen] = useState(true);
+  const [skillDocMode, setSkillDocMode] = useState<"rendered" | "raw">("rendered");
+  const [inspectedFile, setInspectedFile] = useState<SkillsShInstallPreviewFile | null>(null);
+  const [inspectedContent, setInspectedContent] = useState<SkillsShFileContent | null>(null);
+  const [inspectLoading, setInspectLoading] = useState(false);
+  const [inspectError, setInspectError] = useState<string | null>(null);
+  const inspectReqIdRef = useRef(0);
 
   // skillshare allowScripts confirmation
   const [needsAllowScripts, setNeedsAllowScripts] = useState(false);
@@ -92,6 +138,14 @@ export function CustomizationDrawer({
     setOutput(null);
     setOverwriteMcp(false);
     setOverwriteSkill(false);
+    setDescExpanded(false);
+    setSkillDocOpen(true);
+    setSkillDocMode("rendered");
+    inspectReqIdRef.current += 1;
+    setInspectedFile(null);
+    setInspectedContent(null);
+    setInspectLoading(false);
+    setInspectError(null);
     setNeedsAllowScripts(false);
     setAllowScriptsConfirmed(false);
     if (selection.kind === "mcp") {
@@ -103,6 +157,11 @@ export function CustomizationDrawer({
   }, [selection, scope]);
 
   useEffect(() => {
+    inspectReqIdRef.current += 1;
+    setInspectedFile(null);
+    setInspectedContent(null);
+    setInspectLoading(false);
+    setInspectError(null);
     if (selection.kind !== "skill" || !selection.item.installableViaGithub) {
       setSkillPreview(null);
       return;
@@ -129,7 +188,6 @@ export function CustomizationDrawer({
       cancelled = true;
     };
   }, [selection, targetScope]);
-
   const activeTransport =
     sortedTransports.find((t) => t.id === transportId) ?? sortedTransports[0] ?? null;
 
@@ -245,6 +303,10 @@ export function CustomizationDrawer({
     if (selection.kind !== "skill" || !skillPreview) return;
     setBusy(true);
     setError(null);
+    const isUpdate =
+      skillPreview.ownedByOmpUi &&
+      skillPreview.installedOrigin !== null &&
+      skillPreview.installedOrigin.commit !== skillPreview.commit;
     try {
       await backend.customizationsInstallSkillsSh({
         repo: selection.item.source,
@@ -256,7 +318,7 @@ export function CustomizationDrawer({
       onMutated({
         kind: "skill",
         needsRestart: true,
-        summary: `Installed skill ${selection.item.name}`,
+        summary: `${isUpdate ? "Updated" : "Installed"} skill ${selection.item.name}`,
       });
       onClose();
     } catch (err) {
@@ -266,6 +328,64 @@ export function CustomizationDrawer({
     }
   };
 
+  const removeSkillsSh = async () => {
+    if (selection.kind !== "skill") return;
+    setBusy(true);
+    setError(null);
+    try {
+      await backend.customizationsRemoveLocalSkill({
+        skillId: selection.item.skillId,
+        scope: targetScope,
+      });
+      onMutated({
+        kind: "skill",
+        needsRestart: true,
+        summary: `Removed skill ${selection.item.name}`,
+      });
+      onClose();
+    } catch (err) {
+      setError(displayMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const inspectSkillFile = (file: SkillsShInstallPreviewFile) => {
+    if (selection.kind !== "skill" || !skillPreview) return;
+    if (inspectedFile?.relPath === file.relPath && !inspectError) {
+      inspectReqIdRef.current += 1;
+      setInspectedFile(null);
+      setInspectedContent(null);
+      setInspectLoading(false);
+      setInspectError(null);
+      return;
+    }
+    const reqId = inspectReqIdRef.current + 1;
+    inspectReqIdRef.current = reqId;
+    setInspectedFile(file);
+    setInspectedContent(null);
+    setInspectError(null);
+    setInspectLoading(true);
+    void backend
+      .customizationsReadSkillsShFile({
+        repo: skillPreview.repo,
+        commit: skillPreview.commit,
+        rootPath: skillPreview.rootPath,
+        relPath: file.relPath,
+        expectedSha: file.sha,
+      })
+      .then((content) => {
+        if (inspectReqIdRef.current !== reqId) return;
+        setInspectedContent(content);
+      })
+      .catch((err) => {
+        if (inspectReqIdRef.current !== reqId) return;
+        setInspectError(displayMessage(err));
+      })
+      .finally(() => {
+        if (inspectReqIdRef.current === reqId) setInspectLoading(false);
+      });
+  };
   const runSkillshare = async (action: "install" | "update" | "uninstall") => {
     if (selection.kind !== "skillshare") return;
     setBusy(true);
@@ -332,7 +452,12 @@ export function CustomizationDrawer({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex h-full w-full max-w-lg flex-col border-l border-line bg-surface shadow-2xl">
+      <div
+        className={cn(
+          "flex h-full w-full flex-col border-l border-line bg-surface shadow-2xl",
+          selection.kind === "skill" ? "max-w-xl" : "max-w-lg",
+        )}
+      >
         <header className="flex items-start justify-between gap-3 border-b border-line bg-void px-4 py-3.5">
           <div className="flex min-w-0 items-start gap-3">
             <PublisherMonogram label={title} seed={monogramSeed} size="md" className="mt-0.5" />
@@ -392,9 +517,20 @@ export function CustomizationDrawer({
                   </>
                 )}
                 {selection.kind === "skill" && (
-                  <span className="font-mono text-xs tabular-nums text-ink-mid">
-                    {`${formatCompactCount(selection.item.installs)} installs`}
-                  </span>
+                  <>
+                    <span className="font-mono text-xs tabular-nums text-ink-mid">
+                      {`${formatCompactCount(selection.item.installs)} installs`}
+                    </span>
+                    {skillPreview?.ownedByOmpUi && skillPreview.installedOrigin ? (
+                      skillPreview.installedOrigin.commit === skillPreview.commit ? (
+                        <Chip tone="signal">Installed</Chip>
+                      ) : (
+                        <Chip tone="copper">Update available</Chip>
+                      )
+                    ) : skillPreview?.alreadyExists ? (
+                      <Chip tone="neutral">Local directory</Chip>
+                    ) : null}
+                  </>
                 )}
               </div>
             </div>
@@ -411,30 +547,32 @@ export function CustomizationDrawer({
             </Panel>
           )}
 
-          <div className="flex items-center justify-between gap-2">
-            <label htmlFor="drawer-scope-select" className="text-xs font-medium text-ink-mid">
-              Install scope
-            </label>
-            <select
-              id="drawer-scope-select"
-              title={targetScope.kind === "project" ? targetScope.projectCwd : "Global (user)"}
-              value={targetScope.kind === "user" ? "__user__" : targetScope.projectCwd}
-              onChange={(e) => {
-                const v = e.target.value;
-                setTargetScope(
-                  v === "__user__" ? { kind: "user" } : { kind: "project", projectCwd: v },
-                );
-              }}
-              className="h-7 max-w-56 rounded-md border border-line bg-raised px-2 text-xs text-ink focus:border-line-strong focus:outline-none"
-            >
-              <option value="__user__">Global (user)</option>
-              {projects.map((p) => (
-                <option key={p} value={p} title={p}>
-                  {shortProjectName(p)}
-                </option>
-              ))}
-            </select>
-          </div>
+          {selection.kind !== "skill" && (
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="drawer-scope-select" className="text-xs font-medium text-ink-mid">
+                Install scope
+              </label>
+              <select
+                id="drawer-scope-select"
+                title={targetScope.kind === "project" ? targetScope.projectCwd : "Global (user)"}
+                value={targetScope.kind === "user" ? "__user__" : targetScope.projectCwd}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setTargetScope(
+                    v === "__user__" ? { kind: "user" } : { kind: "project", projectCwd: v },
+                  );
+                }}
+                className="h-7 max-w-56 rounded-md border border-line bg-raised px-2 text-xs text-ink focus:border-line-strong focus:outline-none"
+              >
+                <option value="__user__">Global (user)</option>
+                {projects.map((p) => (
+                  <option key={p} value={p} title={p}>
+                    {shortProjectName(p)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           {selection.kind === "mcp" && (
             <>
               <p className="text-xs leading-relaxed text-ink-dim">{selection.item.description}</p>
@@ -626,97 +764,447 @@ export function CustomizationDrawer({
             </>
           )}
 
-          {selection.kind === "skill" && (
-            <>
-              {selection.item.weeklyInstalls.length >= 2 && (
-                <Panel className="flex items-center justify-between gap-3 p-3">
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-ink">8-week install trend</p>
-                    <p className="font-mono text-xs tabular-nums text-ink-dim">
-                      {`${selection.item.installs.toLocaleString("en-US")} total installs`}
-                    </p>
-                  </div>
-                  <SkillSparkline values={selection.item.weeklyInstalls} width={92} height={24} />
-                </Panel>
-              )}
-              {!selection.item.installableViaGithub ? (
-                <Panel className="p-3 text-xs text-ink-dim">
-                  This entry is hosted outside GitHub and cannot be installed directly from here.
-                </Panel>
-              ) : previewLoading ? (
-                <Panel className="p-3 text-xs text-ink-dim">Loading skill preview…</Panel>
-              ) : skillPreview ? (
-                <>
-                  <Panel className="flex flex-col gap-1.5 p-3 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-ink-dim">Resolved commit</span>
-                      <span className="font-mono text-ink">
-                        {skillPreview.commit.slice(0, 12)}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-ink-dim">Total size</span>
-                      <span className="font-mono text-ink">
-                        {`${skillPreview.totalBytes.toLocaleString()} bytes`}
-                      </span>
-                    </div>
-                  </Panel>
+          {selection.kind === "skill" && (() => {
+            const item = selection.item;
+            const fm = skillPreview?.frontmatter ?? null;
+            const description = fm?.description ?? "";
+            const descriptionLong = description.length > SKILL_DESCRIPTION_CLAMP_CHARS;
+            const shownDescription =
+              descriptionLong && !descExpanded
+                ? `${description.slice(0, SKILL_DESCRIPTION_CLAMP_CHARS).trimEnd()}…`
+                : description;
+            const githubUrl = skillPreview
+              ? `https://github.com/${skillPreview.repo}/tree/${skillPreview.commit}/${encodeRepoPath(skillPreview.rootPath)}`
+              : item.installableViaGithub
+                ? `https://github.com/${item.source}`
+                : null;
+            const skillsShUrl = isSafeSkillsShUrlParts(item.source, item.skillId)
+              ? `https://skills.sh/${item.source}/${item.skillId}`
+              : null;
+            const trend = summarizeWeeklyTrend(item.weeklyInstalls);
+            const origin = skillPreview?.ownedByOmpUi ? skillPreview.installedOrigin : null;
+            const isUpToDate = origin !== null && origin.commit === skillPreview?.commit;
+            const hasUpdate = origin !== null && origin.commit !== skillPreview?.commit;
+            const differentRepoInstalled =
+              origin !== null &&
+              skillPreview !== null &&
+              origin.repo.toLowerCase() !== skillPreview.repo.toLowerCase();
+            const hasMetaChips = Boolean(
+              fm && (fm.license || fm.version || fm.author || fm.compatibility),
+            );
 
-                  {skillPreview.hasScripts && (
-                    <Panel className="border-copper/40 bg-copper-wash/20 p-3 text-xs text-copper">
-                      This skill includes executable script files. Review the file list before installing.
-                    </Panel>
-                  )}
-
-                  <div className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-ink-mid">
-                      {`Files (${skillPreview.files.length})`}
-                    </span>
-                    <Panel className="max-h-44 divide-y divide-line overflow-y-auto">
-                      {skillPreview.files.map((f) => (
-                        <div
-                          key={f.relPath}
-                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 font-mono text-xs"
+            return (
+              <>
+                {/* 1. Description & Frontmatter Metadata */}
+                {description.length > 0 && (
+                  <div className="flex flex-col gap-1.5">
+                    <p className="text-xs leading-relaxed text-ink-dim">{shownDescription}</p>
+                    {descriptionLong && (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setDescExpanded((prev) => !prev)}
+                          className="text-xs font-medium text-ink-mid underline decoration-line-strong underline-offset-2 hover:text-ink"
                         >
-                          <span className="truncate text-ink">{f.relPath}</span>
-                          <span className="shrink-0 text-ink-faint">
-                            {f.isScript ? "script" : `${f.size} B`}
-                          </span>
-                        </div>
+                          {descExpanded ? "Show less" : "Show more"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {skillPreview?.skillMarkdownError && (
+                  <Panel className="p-2.5 text-xs text-ink-dim">
+                    {`SKILL.md preview unavailable: ${skillPreview.skillMarkdownError}`}
+                  </Panel>
+                )}
+
+                {hasMetaChips && fm && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {fm.license && <Chip tone="neutral">{fm.license}</Chip>}
+                    {fm.version && (
+                      <Chip tone="neutral" mono>
+                        {fm.version.startsWith("v") ? fm.version : `v${fm.version}`}
+                      </Chip>
+                    )}
+                    {fm.author && <Chip tone="neutral">{fm.author}</Chip>}
+                    {fm.compatibility && <Chip tone="neutral">{fm.compatibility}</Chip>}
+                  </div>
+                )}
+
+                {fm && fm.allowedTools.length > 0 && (
+                  <div className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-ink-mid">Allowed tools</span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {fm.allowedTools.map((tool) => (
+                        <Chip key={tool} tone="neutral" mono>
+                          {tool}
+                        </Chip>
                       ))}
-                    </Panel>
+                    </div>
                   </div>
+                )}
 
-                  {skillPreview.alreadyExists && !skillPreview.ownedByOmpUi && (
-                    <label className="flex items-center gap-2 rounded-md border border-copper/40 bg-copper-wash/20 p-2.5 text-xs text-ink">
-                      <input
-                        type="checkbox"
-                        checked={overwriteSkill}
-                        onChange={(e) => setOverwriteSkill(e.target.checked)}
-                      />
-                      <span>Overwrite existing local skill directory</span>
-                    </label>
+                {/* 2. External links & Install scope */}
+                <div className="flex flex-col gap-2.5">
+                  {(githubUrl || skillsShUrl) && (
+                    <div className="flex flex-wrap items-center gap-3 text-xs">
+                      {githubUrl && (
+                        <OpenExternalLink href={githubUrl}>View on GitHub</OpenExternalLink>
+                      )}
+                      {skillsShUrl && (
+                        <OpenExternalLink href={skillsShUrl}>View on skills.sh</OpenExternalLink>
+                      )}
+                    </div>
                   )}
-
-                  <div>
-                    <Button
-                      variant="solid"
-                      tone="signal"
-                      disabled={
-                        busy ||
-                        (skillPreview.alreadyExists &&
-                          !skillPreview.ownedByOmpUi &&
-                          !overwriteSkill)
-                      }
-                      onClick={() => void installSkillsSh()}
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="drawer-scope-select"
+                      className="text-xs font-medium text-ink-mid"
                     >
-                      Install skill
-                    </Button>
+                      Install scope
+                    </label>
+                    <select
+                      id="drawer-scope-select"
+                      title={
+                        targetScope.kind === "project" ? targetScope.projectCwd : "Global (user)"
+                      }
+                      value={targetScope.kind === "user" ? "__user__" : targetScope.projectCwd}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setTargetScope(
+                          v === "__user__"
+                            ? { kind: "user" }
+                            : { kind: "project", projectCwd: v },
+                        );
+                      }}
+                      className="h-7 max-w-56 rounded-md border border-line bg-raised px-2 text-xs text-ink focus:border-line-strong focus:outline-none"
+                    >
+                      <option value="__user__">Global (user)</option>
+                      {projects.map((p) => (
+                        <option key={p} value={p} title={p}>
+                          {shortProjectName(p)}
+                        </option>
+                      ))}
+                    </select>
                   </div>
-                </>
-              ) : null}
-            </>
-          )}
+                </div>
+
+                {/* 3. 8-week install trend */}
+                {trend && (
+                  <Panel className="flex items-center justify-between gap-3 p-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-ink">8-week install trend</p>
+                      <div className="mt-0.5 flex flex-wrap items-baseline gap-2 font-mono text-xs tabular-nums">
+                        <span className="text-ink">
+                          {`${formatCompactCount(trend.latestWeek)} / wk`}
+                        </span>
+                        {trend.deltaPct !== null && (
+                          <span
+                            className={
+                              trend.deltaPct > 0 ? "text-signal" : "text-ink-faint"
+                            }
+                          >
+                            {`${trend.deltaPct > 0 ? "+" : ""}${trend.deltaPct}%`}
+                          </span>
+                        )}
+                        <span className="text-ink-dim">
+                          {`${item.installs.toLocaleString("en-US")} total`}
+                        </span>
+                      </div>
+                    </div>
+                    <SkillSparkline
+                      values={item.weeklyInstalls}
+                      width={92}
+                      height={24}
+                      showTooltip
+                    />
+                  </Panel>
+                )}
+
+                {!item.installableViaGithub ? (
+                  <Panel className="p-3 text-xs text-ink-dim">
+                    This entry is hosted outside GitHub and cannot be installed directly from here.
+                  </Panel>
+                ) : previewLoading ? (
+                  <Panel className="p-3 text-xs text-ink-dim">Loading skill preview…</Panel>
+                ) : skillPreview ? (
+                  <>
+                    {/* 4. Overview / SKILL.md */}
+                    {skillPreview.skillMarkdown !== null && skillPreview.skillMarkdown.length > 0 && (
+                      <Panel className="flex shrink-0 flex-col overflow-hidden">
+                        <div className="flex items-center justify-between gap-2 border-b border-line bg-void/60 px-3 py-2">
+                          <span className="font-mono text-xs font-medium text-ink">SKILL.md</span>
+                          <div className="flex items-center gap-1.5">
+                            {skillDocOpen && (
+                              <div className="inline-flex overflow-hidden rounded border border-line bg-raised text-[11px]">
+                                <button
+                                  type="button"
+                                  aria-pressed={skillDocMode === "rendered"}
+                                  onClick={() => setSkillDocMode("rendered")}
+                                  className={cn(
+                                    "px-2 py-0.5 transition-colors",
+                                    skillDocMode === "rendered"
+                                      ? "bg-overlay font-medium text-ink"
+                                      : "text-ink-dim hover:text-ink",
+                                  )}
+                                >
+                                  Rendered
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-pressed={skillDocMode === "raw"}
+                                  onClick={() => setSkillDocMode("raw")}
+                                  className={cn(
+                                    "border-l border-line px-2 py-0.5 transition-colors",
+                                    skillDocMode === "raw"
+                                      ? "bg-overlay font-medium text-ink"
+                                      : "text-ink-dim hover:text-ink",
+                                  )}
+                                >
+                                  Raw
+                                </button>
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              aria-expanded={skillDocOpen}
+                              onClick={() => setSkillDocOpen((open) => !open)}
+                              className="rounded border border-line bg-raised px-2 py-0.5 text-[11px] font-medium text-ink-mid hover:border-line-strong hover:text-ink"
+                            >
+                              {skillDocOpen ? "Collapse" : "Expand"}
+                            </button>
+                          </div>
+                        </div>
+                        {skillDocOpen && (
+                          <div className="max-h-72 overflow-y-auto p-3">
+                            {skillDocMode === "rendered" ? (
+                              <Markdown
+                                text={skillPreview.skillMarkdown}
+                                allowHtmlPlan={false}
+                                compact
+                              />
+                            ) : (
+                              <pre className="whitespace-pre-wrap break-words font-mono text-xs text-ink-dim">
+                                {skillPreview.skillMarkdown}
+                              </pre>
+                            )}
+                            {skillPreview.skillMarkdownTruncated && (
+                              <p className="mt-2 border-t border-line pt-2 text-xs text-ink-dim">
+                                Truncated for preview.{" "}
+                                <OpenExternalLink
+                                  href={`https://github.com/${skillPreview.repo}/blob/${skillPreview.commit}/${encodeRepoPath(`${skillPreview.rootPath}/SKILL.md`)}`}
+                                >
+                                  View full SKILL.md on GitHub
+                                </OpenExternalLink>
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </Panel>
+                    )}
+
+                    {/* 5. Repository & Install State */}
+                    <Panel className="flex flex-col gap-1.5 p-3 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-ink-dim">Resolved commit</span>
+                        <OpenExternalLink
+                          href={`https://github.com/${skillPreview.repo}/commit/${skillPreview.commit}`}
+                        >
+                          <span className="font-mono">{skillPreview.commit.slice(0, 12)}</span>
+                        </OpenExternalLink>
+                      </div>
+                      {origin && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-ink-dim">Installed commit</span>
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            <span className="font-mono text-ink">
+                              {origin.commit.slice(0, 12)}
+                            </span>
+                            {isUpToDate ? (
+                              <Chip tone="signal">Up to date</Chip>
+                            ) : (
+                              <Chip tone="copper">Update available</Chip>
+                            )}
+                            <span className="text-ink-faint">
+                              {formatInstalledDate(origin.installedAt)}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-ink-dim">Path</span>
+                        <span
+                          className="truncate font-mono text-ink"
+                          title={skillPreview.rootPath}
+                        >
+                          {skillPreview.rootPath}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-ink-dim">Total size</span>
+                        <span className="font-mono text-ink">
+                          {formatByteSize(skillPreview.totalBytes)}
+                        </span>
+                      </div>
+                    </Panel>
+
+                    {differentRepoInstalled && origin && (
+                      <Panel className="border-copper/40 bg-copper-wash/20 p-3 text-xs text-copper">
+                        {`Installed from ${origin.repo}; installing will replace it.`}
+                      </Panel>
+                    )}
+
+                    {/* 6. Script warning & Interactive Files (N) */}
+                    {skillPreview.hasScripts && (
+                      <Panel className="border-copper/40 bg-copper-wash/20 p-3 text-xs text-copper">
+                        {"This skill includes executable script files. Click any file below to inspect it before installing."}
+                      </Panel>
+                    )}
+
+                    <div className="flex flex-col gap-1.5">
+                      <span className="text-xs font-medium text-ink-mid">
+                        {`Files (${skillPreview.files.length})`}
+                      </span>
+                      <Panel className="max-h-44 divide-y divide-line overflow-y-auto">
+                        {skillPreview.files.map((f) => {
+                          const selected = inspectedFile?.relPath === f.relPath;
+                          return (
+                            <button
+                              key={f.relPath}
+                              type="button"
+                              aria-pressed={selected}
+                              onClick={() => inspectSkillFile(f)}
+                              className={cn(
+                                "flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left font-mono text-xs transition-colors",
+                                selected
+                                  ? "bg-overlay text-ink"
+                                  : "text-ink hover:bg-hover",
+                              )}
+                            >
+                              <span className="truncate">{f.relPath}</span>
+                              <span className="flex shrink-0 items-center gap-1.5 text-ink-faint">
+                                {f.isScript && <Chip tone="copper">Script</Chip>}
+                                <span className="tabular-nums">{formatByteSize(f.size)}</span>
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </Panel>
+
+                      {inspectedFile && (
+                        <Panel className="flex shrink-0 flex-col overflow-hidden">
+                          <div className="flex items-center justify-between gap-2 border-b border-line bg-void/60 px-2.5 py-1.5">
+                            <div className="flex min-w-0 items-center gap-2 font-mono text-xs">
+                              <span className="truncate font-medium text-ink">
+                                {inspectedFile.relPath}
+                              </span>
+                              <span className="shrink-0 text-ink-faint">
+                                {formatByteSize(inspectedFile.size)}
+                              </span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              {inspectedContent &&
+                                !inspectedContent.isBinary &&
+                                inspectedContent.text !== null && (
+                                  <CopyButton text={inspectedContent.text} />
+                                )}
+                              <IconButton
+                                label="Close file preview"
+                                onClick={() => {
+                                  inspectReqIdRef.current += 1;
+                                  setInspectedFile(null);
+                                  setInspectedContent(null);
+                                  setInspectLoading(false);
+                                  setInspectError(null);
+                                }}
+                              >
+                                <IconClose />
+                              </IconButton>
+                            </div>
+                          </div>
+                          <div className="max-h-64 overflow-auto p-2.5">
+                            {inspectLoading ? (
+                              <p className="text-xs text-ink-dim">Loading file…</p>
+                            ) : inspectError ? (
+                              <p className="text-xs text-rose">{inspectError}</p>
+                            ) : inspectedContent?.isBinary ? (
+                              <p className="text-xs text-ink-dim">
+                                Binary file — cannot preview inline.{" "}
+                                <OpenExternalLink
+                                  href={`https://github.com/${skillPreview.repo}/blob/${skillPreview.commit}/${encodeRepoPath(`${skillPreview.rootPath}/${inspectedFile.relPath}`)}`}
+                                >
+                                  View on GitHub
+                                </OpenExternalLink>
+                              </p>
+                            ) : inspectedContent?.text !== null &&
+                              inspectedContent !== null ? (
+                              <>
+                                <pre className="whitespace-pre font-mono text-xs text-ink-dim">
+                                  {inspectedContent.text}
+                                </pre>
+                                {inspectedContent.truncated && (
+                                  <p className="mt-2 border-t border-line pt-2 text-xs text-ink-dim">
+                                    Truncated for preview.{" "}
+                                    <OpenExternalLink
+                                      href={`https://github.com/${skillPreview.repo}/blob/${skillPreview.commit}/${encodeRepoPath(`${skillPreview.rootPath}/${inspectedFile.relPath}`)}`}
+                                    >
+                                      View full file on GitHub
+                                    </OpenExternalLink>
+                                  </p>
+                                )}
+                              </>
+                            ) : null}
+                          </div>
+                        </Panel>
+                      )}
+                    </div>
+
+                    {skillPreview.alreadyExists && !skillPreview.ownedByOmpUi && (
+                      <label className="flex items-center gap-2 rounded-md border border-copper/40 bg-copper-wash/20 p-2.5 text-xs text-ink">
+                        <input
+                          type="checkbox"
+                          checked={overwriteSkill}
+                          onChange={(e) => setOverwriteSkill(e.target.checked)}
+                        />
+                        <span>Overwrite existing local skill directory</span>
+                      </label>
+                    )}
+
+                    {/* 7. Primary Action Button */}
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <Button
+                        variant={isUpToDate && !differentRepoInstalled ? "outline" : "solid"}
+                        tone="signal"
+                        disabled={
+                          busy ||
+                          (skillPreview.alreadyExists &&
+                            !skillPreview.ownedByOmpUi &&
+                            !overwriteSkill)
+                        }
+                        onClick={() => void installSkillsSh()}
+                      >
+                        {hasUpdate
+                          ? "Update skill"
+                          : isUpToDate && !differentRepoInstalled
+                            ? "Reinstall skill"
+                            : "Install skill"}
+                      </Button>
+                      {skillPreview.ownedByOmpUi && (
+                        <Button
+                          tone="rose"
+                          disabled={busy}
+                          onClick={() => void removeSkillsSh()}
+                        >
+                          Remove
+                        </Button>
+                      )}
+                    </div>
+                  </>
+                ) : null}
+              </>
+            );
+          })()}
 
           {selection.kind === "skillshare" && (
             <>

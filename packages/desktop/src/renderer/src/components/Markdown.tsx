@@ -71,6 +71,15 @@ const HEADING_CLASS: Record<number, string> = {
   6: "text-sm mt-3 first:mt-0",
 };
 
+const COMPACT_HEADING_CLASS: Record<number, string> = {
+  1: "text-sm font-semibold mt-3 first:mt-0",
+  2: "text-xs font-semibold mt-2.5 first:mt-0",
+  3: "text-xs font-medium mt-2 first:mt-0",
+  4: "text-xs font-medium mt-2 first:mt-0",
+  5: "text-xs font-medium mt-2 first:mt-0",
+  6: "text-xs font-medium mt-2 first:mt-0",
+};
+
 const HEADING_TAG = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
 
 /**
@@ -563,16 +572,20 @@ function ListBlock({
   streaming = false,
   keepStream = false,
   fresh = false,
+  compact = false,
+  allowHtmlPlan = true,
 }: {
   list: MdList;
   trailing?: ReactNode;
   streaming?: boolean;
   keepStream?: boolean;
   fresh?: boolean;
+  compact?: boolean;
+  allowHtmlPlan?: boolean;
 }) {
   const [initialItemCount] = useState(() => (fresh ? 0 : list.items.length));
   return (
-    <ul className={cn("space-y-1", MEASURE)}>
+    <ul className={cn("space-y-1", !compact && MEASURE)}>
       {list.items.map((item, i) => {
         const last = i === list.items.length - 1;
         const hasChildren = item.children.length > 0;
@@ -589,7 +602,7 @@ function ListBlock({
             >
               {list.ordered ? `${i + 1}.` : "•"}
             </span>
-            <div className="min-w-0 flex-1 leading-[1.7]">
+            <div className={cn("min-w-0 flex-1", compact ? "leading-relaxed" : "leading-[1.7]")}>
               {item.blocks.map((block, k) => {
                 const lastBlock = !hasChildren && last && k === item.blocks.length - 1;
                 return (
@@ -600,6 +613,8 @@ function ListBlock({
                     streaming={activeItem && lastBlock}
                     keepStream={keepStream}
                     fresh={freshItem}
+                    compact={compact}
+                    allowHtmlPlan={allowHtmlPlan}
                   />
                 );
               })}
@@ -615,6 +630,8 @@ function ListBlock({
                         streaming={activeItem && lastChild}
                         keepStream={keepStream}
                         fresh={freshItem}
+                        compact={compact}
+                        allowHtmlPlan={allowHtmlPlan}
                       />
                     );
                   })}
@@ -940,6 +957,8 @@ const Block = memo(function Block({
   streaming = false,
   keepStream = false,
   fresh = false,
+  compact = false,
+  allowHtmlPlan = true,
 }: {
   block: MdBlock;
   trailing?: ReactNode;
@@ -949,12 +968,17 @@ const Block = memo(function Block({
   keepStream?: boolean;
   /** True when this block itself first appeared during an active stream. */
   fresh?: boolean;
+  /** Compact drawer/card typography scale (smaller headings and tighter vertical rhythm). */
+  compact?: boolean;
+  /** When false, never promotes an HTML fence into an HtmlPlanBlock iframe. */
+  allowHtmlPlan?: boolean;
 }) {
   switch (block.kind) {
     case "code":
       // A settled html fence holding a whole plan document renders as the plan;
       // streaming keeps the code block so the half-written document never flashes.
-      return !streaming &&
+      return allowHtmlPlan &&
+        !streaming &&
         trailing === undefined &&
         block.lang?.toLowerCase() === "html" &&
         isHtmlPlanDocument(block.text) ? (
@@ -969,7 +993,6 @@ const Block = memo(function Block({
           fresh={fresh}
         />
       );
-
     case "math":
       // Display math earns its column width (like tables): the wrapper is the
       // local horizontal scroll region, so a wide formula scrolls inside the
@@ -989,13 +1012,21 @@ const Block = memo(function Block({
       return (
         <Tag
           className={cn(
-            // The display face is display type: it starts at h3. h4-h6 stay
-            // 14px and read as bold body (round-2 judge, Typography 4).
-            block.level <= 3 ? "font-display" : "text-sm",
-            "font-semibold text-ink",
-            MEASURE,
-            HEADING_CLASS[block.level] ?? "text-sm",
-            block.level >= 4 && "text-ink-mid",
+            compact
+              ? [
+                  "text-ink",
+                  COMPACT_HEADING_CLASS[block.level] ?? "text-xs font-medium mt-2 first:mt-0",
+                  block.level >= 4 && "text-ink-mid",
+                ]
+              : [
+                  // The display face is display type: it starts at h3. h4-h6 stay
+                  // 14px and read as bold body (round-2 judge, Typography 4).
+                  block.level <= 3 ? "font-display" : "text-sm",
+                  "font-semibold text-ink",
+                  MEASURE,
+                  HEADING_CLASS[block.level] ?? "text-sm",
+                  block.level >= 4 && "text-ink-mid",
+                ],
           )}
         >
           <Spans spans={block.spans} streaming={streaming} keepStream={keepStream} animateInitial={fresh} />
@@ -1012,6 +1043,8 @@ const Block = memo(function Block({
           streaming={streaming}
           keepStream={keepStream}
           fresh={fresh}
+          compact={compact}
+          allowHtmlPlan={allowHtmlPlan}
         />
       );
 
@@ -1020,9 +1053,9 @@ const Block = memo(function Block({
       // the caret never enters table markup.
       const prose = block.spans.length > 0 || trailing !== undefined || !block.table;
       return (
-        <blockquote className={cn("border-l-2 border-line-strong pl-3 text-ink", MEASURE)}>
+        <blockquote className={cn("border-l-2 border-line-strong pl-3 text-ink", !compact && MEASURE)}>
           {prose ? (
-            <p className="whitespace-pre-wrap break-words leading-[1.7]">
+            <p className={cn("whitespace-pre-wrap break-words", compact ? "leading-relaxed" : "leading-[1.7]")}>
               <Spans spans={block.spans} streaming={streaming} keepStream={keepStream} animateInitial={fresh} />
               {trailing}
             </p>
@@ -1053,7 +1086,7 @@ const Block = memo(function Block({
 
     default:
       return (
-        <p className={cn("whitespace-pre-wrap break-words leading-[1.7]", MEASURE)}>
+        <p className={cn("whitespace-pre-wrap break-words", compact ? "leading-relaxed" : "leading-[1.7]", !compact && MEASURE)}>
           <Spans spans={block.spans} streaming={streaming} keepStream={keepStream} animateInitial={fresh} />
           {trailing}
         </p>
@@ -1068,6 +1101,8 @@ export const Markdown = memo(function Markdown({
   className,
   trailing,
   streaming,
+  allowHtmlPlan = true,
+  compact = false,
 }: {
   text: string;
   className?: string;
@@ -1075,6 +1110,10 @@ export const Markdown = memo(function Markdown({
   trailing?: ReactNode;
   /** Explicitly mark prose as actively streaming (defaults to `trailing !== undefined`). */
   streaming?: boolean;
+  /** When false, disables HTML plan iframe rendering (for untrusted remote Markdown). */
+  allowHtmlPlan?: boolean;
+  /** Compact typography scale for narrow surfaces such as drawers and cards. */
+  compact?: boolean;
 }) {
   const isStreaming = streaming ?? trailing !== undefined;
   const waveCursorRef = useRef(0);
@@ -1082,9 +1121,7 @@ export const Markdown = memo(function Markdown({
   if (isStreaming && !everStreamed) setEverStreamed(true);
   // A whole message that is one HTML plan document renders as the plan once
   // settled; streaming deltas short-circuit before the end-anchored scan.
-  const planDocument = !isStreaming && isHtmlPlanDocument(text);
-  // Streaming re-renders this on every delta, and the parse is the cost:
-  // the cached parser re-parses only the block the delta touched (#858).
+  const planDocument = allowHtmlPlan && !isStreaming && isHtmlPlanDocument(text);
   const blocks = useMemo(() => (planDocument ? [] : parseMarkdownCached(text)), [planDocument, text]);
   // A freshly started streaming reply (short opening batch) fades its opening
   // words in via the same left-to-right wave; switching back to an already-long
@@ -1116,7 +1153,7 @@ export const Markdown = memo(function Markdown({
   if (blocks.length === 0) return trailing ? <div className={className}>{trailing}</div> : null;
   return (
     <StreamWaveContext.Provider value={everStreamed ? waveCursorRef : null}>
-      <div className={cn("space-y-3 text-base", className)} data-selectable>
+      <div className={cn(compact ? "space-y-2 text-xs leading-relaxed" : "space-y-3 text-base", className)} data-selectable>
         {blocks.map((block, i) => {
           const isLast = i === blocks.length - 1;
           return (
@@ -1127,6 +1164,8 @@ export const Markdown = memo(function Markdown({
               streaming={isStreaming && isLast}
               keepStream={everStreamed}
               fresh={isStreaming && i >= initialBlockCount}
+              compact={compact}
+              allowHtmlPlan={allowHtmlPlan}
             />
           );
         })}

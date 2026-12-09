@@ -625,6 +625,15 @@ const VALID_ARGS = {
   customizationsBrowseGithubMcp: [{ search: "context7", limit: 24 }],
   customizationsBrowseSkillsSh: [{ feed: "all-time", page: 0 }],
   customizationsPreviewSkillsSh: [{ repo: "acme/skills", skillId: "demo", scope: { kind: "user" } }],
+  customizationsReadSkillsShFile: [
+    {
+      repo: "acme/skills",
+      commit: "a".repeat(40),
+      rootPath: "skills/demo",
+      relPath: "run.sh",
+      expectedSha: "b".repeat(40),
+    },
+  ],
   customizationsBrowseSkillshare: [{ query: "demo" }],
   customizationsDiscoverPlugins: [{ marketplace: "claude-plugins-official" }],
   customizationsManageMarketplace: [{ action: "add", target: "anthropics/claude-plugins-official" }],
