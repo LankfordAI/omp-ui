@@ -140,11 +140,28 @@ function mapPackageTransport(
   return { option: null, unsupportedType: registryType };
 }
 
+function extractGitHubRepoOwner(repoUrl: string | null): string | null {
+  if (!repoUrl) return null;
+  const match = repoUrl.match(/github\.com\/([^/\s#?]+)\/[^/\s#?]+/i);
+  return match?.[1] ? match[1].trim() : null;
+}
+
 function parseServerEntry(entry: unknown): GitHubMcpServerItem | null {
   if (!isObject(entry)) return null;
   // v0.1 entries may wrap `{ server: {...}, _meta: {...} }` or be flat.
   const server = isObject(entry.server) ? entry.server : entry;
-  const meta = isObject(entry._meta) ? entry._meta : isObject(server._meta) ? server._meta : null;
+  const serverMeta = isObject(server._meta) ? server._meta : null;
+  const entryMeta = isObject(entry._meta) ? entry._meta : null;
+  const meta = entryMeta ?? serverMeta;
+  const publisherProvided =
+    (serverMeta && isObject(serverMeta["io.modelcontextprotocol.registry/publisher-provided"])
+      ? serverMeta["io.modelcontextprotocol.registry/publisher-provided"]
+      : null) ??
+    (entryMeta && isObject(entryMeta["io.modelcontextprotocol.registry/publisher-provided"])
+      ? entryMeta["io.modelcontextprotocol.registry/publisher-provided"]
+      : null);
+  const pubGh =
+    publisherProvided && isObject(publisherProvided.github) ? publisherProvided.github : null;
   const ghMeta = meta && isObject(meta["io.modelcontextprotocol.registry/official"])
     ? meta["io.modelcontextprotocol.registry/official"]
     : meta && isObject(meta["com.github.mcp/repository"])
@@ -154,17 +171,22 @@ function parseServerEntry(entry: unknown): GitHubMcpServerItem | null {
   const id = str(server.name) ?? str(server.id);
   if (!id) return null;
 
-  const title = str(server.title) ?? deriveDefaultServerKey(id);
+  const title = str(server.title) ?? str(pubGh?.displayName) ?? deriveDefaultServerKey(id);
   const description = str(server.description) ?? "";
   const version = str(server.version);
   const repoObj = isObject(server.repository) ? server.repository : null;
   const repo = str(repoObj?.url) ?? str(server.repositoryUrl);
   const homepage = str(server.websiteUrl) ?? str(server.homepage) ?? repo;
 
-  const stars = num(ghMeta?.stars ?? server.stars, 0);
-  const isOrg = ghMeta?.isOrg === true || server.isOrg === true;
-  const license = str(ghMeta?.license) ?? str(server.license);
-
+  const stars = num(pubGh?.stargazerCount ?? ghMeta?.stars ?? server.stars, 0);
+  const isOrg =
+    pubGh?.isInOrganization === true || ghMeta?.isOrg === true || server.isOrg === true;
+  const license = str(pubGh?.license) ?? str(ghMeta?.license) ?? str(server.license);
+  const nameWithOwner = str(pubGh?.nameWithOwner);
+  const owner =
+    (nameWithOwner && nameWithOwner.includes("/") ? str(nameWithOwner.split("/")[0]) : null) ??
+    extractGitHubRepoOwner(repo);
+  const language = str(pubGh?.primaryLanguage);
   const remoteOptions: GitHubMcpTransportOption[] = [];
   if (Array.isArray(server.remotes)) {
     server.remotes.forEach((rawRemote, idx) => {
@@ -201,6 +223,8 @@ function parseServerEntry(entry: unknown): GitHubMcpServerItem | null {
     stars,
     isOrg,
     license,
+    owner,
+    language,
     transports: [...remoteOptions, ...stdioOptions],
     unsupportedPackageNote,
   };

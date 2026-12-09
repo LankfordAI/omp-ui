@@ -311,4 +311,90 @@ describe("CustomizationsView", () => {
     expect(container.textContent).toContain("Restart live sessions to apply this change.");
     expect(container.textContent).not.toContain("Reload live sessions");
   });
+
+  it("deduplicates Spotlight MCPs from the first shelf when more than 6 servers load", async () => {
+    const manyServers: GitHubMcpPage = {
+      servers: Array.from({ length: 10 }, (_, idx) => ({
+        id: `io.github.org${idx}/server-${idx}`,
+        serverKey: `server-${idx}`,
+        title: `Server ${idx}`,
+        description: `Description for server ${idx}`,
+        version: "1.0.0",
+        repo: `https://github.com/org${idx}/server-${idx}`,
+        homepage: null,
+        stars: 10000 - idx * 500,
+        isOrg: true,
+        license: "MIT",
+        owner: `org${idx}`,
+        language: "TypeScript",
+        transports: [
+          {
+            id: "http",
+            label: "Hosted HTTP",
+            badge: "HTTP",
+            transport: "http",
+            url: `https://mcp.example.com/${idx}`,
+            fields: [],
+          },
+        ],
+        unsupportedPackageNote: null,
+      })),
+      nextCursor: null,
+      total: 10,
+    };
+    mockBackend.customizationsBrowseGithubMcp.mockResolvedValueOnce(manyServers);
+
+    await act(async () => {
+      root.render(<CustomizationsView />);
+    });
+
+    // Hero displays lead Server 0 and side pick Server 1 (when no plugins are loaded).
+    const hero = container.querySelector('section[aria-label="Featured customizations"]');
+    expect(hero).not.toBeNull();
+    expect(hero!.textContent).toContain("Server 0");
+    expect(hero!.textContent).toContain("Server 1");
+
+    // GitHub MCP shelf excludes hero MCPs (0, 1, 2, 3) and starts at Server 4.
+    const mcpHeading = [...container.querySelectorAll("h3")].find(
+      (h) => h.textContent?.trim() === "GitHub MCP servers",
+    );
+    expect(mcpHeading).toBeDefined();
+    const mcpSection = mcpHeading!.closest("section");
+    expect(mcpSection).not.toBeNull();
+    expect(mcpSection!.textContent).not.toContain("Server 0");
+    expect(mcpSection!.textContent).not.toContain("Server 1");
+    expect(mcpSection!.textContent).toContain("Server 4");
+    expect(mcpSection!.textContent).toContain("Server 9");
+  });
+
+  it("shows Installed badges on Discover and header count badge for active scope", async () => {
+    await act(async () => {
+      root.render(<CustomizationsView />);
+    });
+
+    // SAMPLE_STATUS has 1 MCP (context7) + 1 plugin + 2 skills = 4 installed in user scope.
+    const header = container.querySelector("header");
+    expect(header?.textContent).toContain("Installed");
+    expect(header?.textContent).toContain("4");
+
+    // Context7 is installed in SAMPLE_STATUS and should display an Installed chip on Discover.
+    const hero = container.querySelector('section[aria-label="Featured customizations"]');
+    expect(hero?.textContent).toContain("Context7");
+    expect(hero?.textContent).toContain("Installed");
+    expect(hero?.textContent).toContain("Configure");
+  });
+
+  it("wires the header close button to closeCustomizations", async () => {
+    await act(async () => {
+      root.render(<CustomizationsView />);
+    });
+
+    expect(useStore.getState().customizationsOpen).toBe(true);
+    const closeBtn = container.querySelector('button[aria-label="Close customizations"]');
+    expect(closeBtn).not.toBeNull();
+    await act(async () => {
+      (closeBtn as HTMLButtonElement).click();
+    });
+    expect(useStore.getState().customizationsOpen).toBe(false);
+  });
 });

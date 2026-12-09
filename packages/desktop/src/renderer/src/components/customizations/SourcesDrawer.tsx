@@ -64,16 +64,16 @@ export function SourcesDrawer({
       role="dialog"
       aria-modal="true"
       aria-label="Customization sources"
-      className="fixed inset-0 z-50 flex justify-end bg-void/50"
+      className="fixed inset-0 z-50 flex justify-end bg-void/60"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div className="flex h-full w-full max-w-md flex-col border-l border-line bg-surface shadow-2xl">
-        <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
+        <header className="flex items-center justify-between gap-2 border-b border-line bg-void px-4 py-3">
           <div>
             <p className="chrome-label text-ink-faint">Customizations</p>
-            <h2 className="text-sm font-semibold text-ink">Sources</h2>
+            <h2 className="font-display text-sm font-semibold tracking-tight text-ink">Sources</h2>
           </div>
           <IconButton label="Close sources" onClick={onClose}>
             <IconClose />
@@ -145,7 +145,7 @@ export function SourcesDrawer({
                 onChange={(e) => setRepoInput(e.target.value)}
                 placeholder="Owner/repo or URL"
                 aria-label="Marketplace repository"
-                className="h-8 min-w-0 flex-1 rounded-md border border-line bg-panel px-2.5 text-xs text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none"
+                className="h-8 min-w-0 flex-1 rounded-md border border-line bg-raised px-2.5 text-xs text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none"
               />
               <Button
                 type="submit"

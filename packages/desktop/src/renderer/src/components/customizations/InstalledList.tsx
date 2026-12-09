@@ -8,7 +8,7 @@ import type {
 } from "@omp-ui/core/customizations-types";
 import { backend, displayMessage } from "../../backend";
 import { Button, Chip, Empty, Panel } from "../ui";
-
+import { PublisherMonogram } from "./shared";
 const PLUGIN_ACTION_PAST_TENSE: Record<
   "enable" | "disable" | "upgrade" | "uninstall",
   string
@@ -114,9 +114,9 @@ export function InstalledList({
   const total = mcpServers.length + plugins.length + skills.length;
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
       {actionError && (
-        <Panel className="border-rose/40 bg-rose-wash/20 p-3 text-xs text-rose">
+        <Panel className="border-rose/40 bg-rose-wash/25 p-3 text-xs text-rose">
           {actionError}
         </Panel>
       )}
@@ -129,25 +129,33 @@ export function InstalledList({
       ) : (
         <>
           <section>
-            <h3 className="mb-2 text-sm font-semibold text-ink">
+            <h3 className="mb-2.5 font-display text-sm font-semibold tracking-tight text-ink">
               {`MCP servers (${mcpServers.length})`}
             </h3>
             {mcpServers.length === 0 ? (
-              <Panel className="p-3 text-xs text-ink-dim">No MCP servers in this scope.</Panel>
+              <Panel className="p-3.5 text-xs text-ink-dim">No MCP servers in this scope.</Panel>
             ) : (
-              <div className="flex flex-col divide-y divide-line rounded-lg border border-line bg-panel">
+              <div className="flex flex-col divide-y divide-line-soft overflow-hidden rounded-xl border border-line bg-raised">
                 {mcpServers.map((srv) => {
                   const key = `mcp:${srv.name}`;
                   const removable = srv.source === "native";
                   return (
-                    <div key={srv.name} className="flex items-center justify-between gap-3 px-3 py-2.5">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-sm font-medium text-ink">{srv.name}</span>
-                          <Chip tone="neutral">{srv.transport}</Chip>
-                          {!removable && <Chip tone="neutral">Read-only</Chip>}
+                    <div
+                      key={`${srv.name}:${srv.source}:${srv.sourcePath}`}
+                      className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <PublisherMonogram label={srv.name} seed={`mcp:${srv.name}`} size="sm" />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-sm font-medium text-ink">
+                              {srv.name}
+                            </span>
+                            <Chip tone="neutral">{srv.transport}</Chip>
+                            {!removable && <Chip tone="neutral">Read-only</Chip>}
+                          </div>
+                          <p className="truncate font-mono text-xs text-ink-dim">{srv.endpoint}</p>
                         </div>
-                        <p className="truncate font-mono text-xs text-ink-dim">{srv.endpoint}</p>
                       </div>
                       {removable && (
                         <Button
@@ -167,26 +175,40 @@ export function InstalledList({
           </section>
 
           <section>
-            <h3 className="mb-2 text-sm font-semibold text-ink">
+            <h3 className="mb-2.5 font-display text-sm font-semibold tracking-tight text-ink">
               {`Plugins (${plugins.length})`}
             </h3>
             {plugins.length === 0 ? (
-              <Panel className="p-3 text-xs text-ink-dim">No plugins in this scope.</Panel>
+              <Panel className="p-3.5 text-xs text-ink-dim">No plugins in this scope.</Panel>
             ) : (
-              <div className="flex flex-col divide-y divide-line rounded-lg border border-line bg-panel">
+              <div className="flex flex-col divide-y divide-line-soft overflow-hidden rounded-xl border border-line bg-raised">
                 {plugins.map((plugin) => (
-                  <div key={plugin.id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate text-sm font-medium text-ink">{plugin.name}</span>
-                        <Chip tone={plugin.enabled ? "signal" : "neutral"}>
-                          {plugin.enabled ? "Enabled" : "Disabled"}
-                        </Chip>
-                        {plugin.version && (
-                          <span className="font-mono text-xs text-ink-faint">{plugin.version}</span>
-                        )}
+                  <div
+                    key={plugin.id}
+                    className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <PublisherMonogram
+                        label={plugin.name}
+                        seed={`${plugin.marketplace}:${plugin.name}`}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-sm font-medium text-ink">
+                            {plugin.name}
+                          </span>
+                          <Chip tone={plugin.enabled ? "signal" : "neutral"}>
+                            {plugin.enabled ? "Enabled" : "Disabled"}
+                          </Chip>
+                          {plugin.version && (
+                            <span className="font-mono text-xs text-ink-faint">
+                              {plugin.version}
+                            </span>
+                          )}
+                        </div>
+                        <p className="truncate text-xs text-ink-dim">{plugin.marketplace}</p>
                       </div>
-                      <p className="truncate text-xs text-ink-dim">{plugin.marketplace}</p>
                     </div>
                     <div className="flex items-center gap-1.5">
                       {plugin.updateAvailable && (
@@ -224,30 +246,42 @@ export function InstalledList({
           </section>
 
           <section>
-            <h3 className="mb-2 text-sm font-semibold text-ink">
+            <h3 className="mb-2.5 font-display text-sm font-semibold tracking-tight text-ink">
               {`Local skills (${skills.length})`}
             </h3>
             {skills.length === 0 ? (
-              <Panel className="p-3 text-xs text-ink-dim">No local skills in this scope.</Panel>
+              <Panel className="p-3.5 text-xs text-ink-dim">No local skills in this scope.</Panel>
             ) : (
-              <div className="flex flex-col divide-y divide-line rounded-lg border border-line bg-panel">
+              <div className="flex flex-col divide-y divide-line-soft overflow-hidden rounded-xl border border-line bg-raised">
                 {skills.map((skill) => {
                   const key = `skill:${skill.skillId}`;
                   const managed = skill.origin !== null;
                   return (
-                    <div key={`${skill.scope}:${skill.skillId}`} className="flex items-center justify-between gap-3 px-3 py-2.5">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-sm font-medium text-ink">{skill.name}</span>
-                          {managed ? (
-                            <Chip tone="signal">Managed</Chip>
-                          ) : (
-                            <Chip tone="neutral">Read-only</Chip>
-                          )}
+                    <div
+                      key={`${skill.scope}:${skill.skillId}`}
+                      className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <PublisherMonogram
+                          label={skill.name}
+                          seed={skill.origin?.repo ?? skill.skillId}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-sm font-medium text-ink">
+                              {skill.name}
+                            </span>
+                            {managed ? (
+                              <Chip tone="signal">Managed</Chip>
+                            ) : (
+                              <Chip tone="neutral">Read-only</Chip>
+                            )}
+                          </div>
+                          <p className="truncate text-xs text-ink-dim">
+                            {skill.description || skill.dirPath}
+                          </p>
                         </div>
-                        <p className="truncate text-xs text-ink-dim">
-                          {skill.description || skill.dirPath}
-                        </p>
                       </div>
                       {managed && (
                         <Button

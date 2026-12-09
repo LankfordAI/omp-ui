@@ -1,4 +1,4 @@
-// Section drill-down view for Customizations Store (#1641).
+// Section drill-down view for Customizations Store (#1645).
 import { useEffect, useMemo, useState } from "react";
 import {
   groupPluginsByCategory,
@@ -12,54 +12,25 @@ import {
 import { backend, displayMessage } from "../../backend";
 import { fuzzyBest } from "../../lib/fuzzy";
 import type { CustomizationsSection } from "../../store";
-import { Button, Chip, ChoiceCapsule, Empty, Panel } from "../ui";
+import { Button, ChoiceCapsule, Empty, IconSearch, Panel } from "../ui";
 import type { SelectedCustomization } from "./DiscoverShelves";
+import {
+  formatCompactCount,
+  McpServerCard,
+  PluginCard,
+  PublisherMonogram,
+  SkillLeaderboardRow,
+  type InstalledCustomizationsIndex,
+} from "./shared";
 
 type McpFilter = "all" | "remote" | "stdio";
 type SkillsSourceTab = "all-time" | "trending" | "skillshare";
 type CategorySort = "bundled" | "az";
 
-function Sparkline({ values }: { values: readonly number[] }) {
-  if (values.length < 2) return null;
-  const max = Math.max(...values, 1);
-  const w = 56;
-  const h = 16;
-  const pts = values
-    .map((v, i) => {
-      const x = (i / (values.length - 1)) * w;
-      const y = h - (v / max) * (h - 2) - 1;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(" ");
-  return (
-    <svg
-      width={w}
-      height={h}
-      viewBox={`0 0 ${w} ${h}`}
-      aria-hidden
-      className="shrink-0 text-signal"
-    >
-      <polyline
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        points={pts}
-      />
-    </svg>
-  );
-}
-
-function formatCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
-  return String(n);
-}
-
 export function CategoryDrillDown({
   section,
   projectCwd,
+  installed,
   mcpServers,
   mcpNextCursor,
   mcpLoadingMore,
@@ -78,6 +49,7 @@ export function CategoryDrillDown({
 }: {
   section: CustomizationsSection;
   projectCwd: string | null;
+  installed: InstalledCustomizationsIndex;
   mcpServers: readonly GitHubMcpServerItem[];
   mcpNextCursor: string | null;
   mcpLoadingMore: boolean;
@@ -156,7 +128,8 @@ export function CategoryDrillDown({
       return (
         item.title.toLowerCase().includes(q) ||
         item.description.toLowerCase().includes(q) ||
-        item.serverKey.toLowerCase().includes(q)
+        item.serverKey.toLowerCase().includes(q) ||
+        (item.owner?.toLowerCase().includes(q) ?? false)
       );
     });
   }, [mcpServers, mcpFilter, query]);
@@ -209,23 +182,28 @@ export function CategoryDrillDown({
   }, [section, plugins, anthropicOnly, query, catSort]);
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface/95 py-2 backdrop-blur-sm">
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
+      <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface/95 py-2.5 backdrop-blur-sm">
         <div className="flex items-center gap-2">
           <Button variant="ghost" size="xs" onClick={onBack}>
             ← Back to Discover
           </Button>
           <span className="text-ink-faint">/</span>
-          <h2 className="text-sm font-semibold text-ink">{sectionTitle}</h2>
+          <h2 className="font-display text-sm font-semibold tracking-tight text-ink">
+            {sectionTitle}
+          </h2>
         </div>
-        <input
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={`Filter ${sectionTitle}…`}
-          aria-label={`Filter ${sectionTitle}`}
-          className="h-7 w-56 rounded-md border border-line bg-panel px-2.5 text-xs text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none"
-        />
+        <div className="relative">
+          <IconSearch className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={`Filter ${sectionTitle}…`}
+            aria-label={`Filter ${sectionTitle}`}
+            className="h-7 w-60 rounded-md border border-line bg-raised pl-7.5 pr-2.5 text-xs text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none"
+          />
+        </div>
       </div>
 
       {section === "github-mcp" && (
@@ -246,31 +224,15 @@ export function CategoryDrillDown({
           {filteredMcp.length === 0 ? (
             <Empty title="No matching MCP servers" />
           ) : (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {filteredMcp.map((item) => (
-                <button
+                <McpServerCard
                   key={item.id}
-                  type="button"
+                  item={item}
+                  installed={installed.mcpKeys.has(item.serverKey)}
+                  maxTransports={3}
                   onClick={() => onSelect({ kind: "mcp", item })}
-                  className="flex flex-col justify-between gap-1.5 rounded-lg border border-line bg-panel p-3 text-left transition-colors hover:border-line-strong hover:bg-hover"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="truncate text-sm font-medium text-ink">{item.title}</span>
-                    {item.stars > 0 && (
-                      <Chip tone="neutral" className="shrink-0 font-mono">
-                        ★ {formatCount(item.stars)}
-                      </Chip>
-                    )}
-                  </div>
-                  <p className="line-clamp-2 text-xs text-ink-dim">{item.description}</p>
-                  <div className="flex flex-wrap gap-1">
-                    {item.transports.slice(0, 3).map((t) => (
-                      <Chip key={t.id} tone="neutral">
-                        {t.badge}
-                      </Chip>
-                    ))}
-                  </div>
-                </button>
+                />
               ))}
             </div>
           )}
@@ -331,22 +293,29 @@ export function CategoryDrillDown({
                 hint="No community skills matched this query on skills.omp.sh yet."
               />
             ) : (
-              <div className="flex flex-col divide-y divide-line rounded-lg border border-line bg-panel">
+              <div className="flex flex-col divide-y divide-line-soft overflow-hidden rounded-xl border border-line bg-raised">
                 {skillshareItems.map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => onSelect({ kind: "skillshare", item })}
-                    className="flex items-center justify-between gap-3 px-3 py-2.5 text-left hover:bg-hover"
+                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-overlay"
                   >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-ink">{item.name}</p>
-                      <p className="truncate text-xs text-ink-dim">{item.description}</p>
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <PublisherMonogram
+                        label={item.name}
+                        seed={item.author ?? item.id}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-ink">{item.name}</p>
+                        <p className="truncate text-xs text-ink-dim">{item.description}</p>
+                      </div>
                     </div>
                     {item.downloads !== null && (
-                      <Chip tone="neutral" className="shrink-0 font-mono">
-                        {formatCount(item.downloads)}
-                      </Chip>
+                      <span className="shrink-0 font-mono text-xs tabular-nums text-ink-mid">
+                        {formatCompactCount(item.downloads)}
+                      </span>
                     )}
                   </button>
                 ))}
@@ -356,33 +325,15 @@ export function CategoryDrillDown({
             <Empty title="No matching skills" />
           ) : (
             <>
-              <div className="flex flex-col divide-y divide-line rounded-lg border border-line bg-panel">
+              <div className="flex flex-col divide-y divide-line-soft overflow-hidden rounded-xl border border-line bg-raised">
                 {filteredSkills.map((item, idx) => (
-                  <button
+                  <SkillLeaderboardRow
                     key={item.id}
-                    type="button"
+                    item={item}
+                    rank={idx + 1}
+                    installed={installed.skillIds.has(item.skillId)}
                     onClick={() => onSelect({ kind: "skill", item })}
-                    className="flex items-center justify-between gap-3 px-3 py-2.5 text-left hover:bg-hover"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span className="w-6 shrink-0 text-right font-mono text-xs text-ink-faint">
-                        {idx + 1}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate text-sm font-medium text-ink">{item.name}</span>
-                          {item.isOfficial && <Chip tone="iris">Official</Chip>}
-                        </div>
-                        <p className="truncate font-mono text-xs text-ink-dim">{item.source}</p>
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-3">
-                      <Sparkline values={item.weeklyInstalls} />
-                      <Chip tone="signal" className="font-mono">
-                        {formatCount(item.installs)}
-                      </Chip>
-                    </div>
-                  </button>
+                  />
                 ))}
               </div>
               {skillsError && (
@@ -428,26 +379,14 @@ export function CategoryDrillDown({
             <Empty title="No matching plugins in this category" />
           ) : (
             <>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {categoryPlugins.slice(0, catLimit).map((item) => (
-                  <button
+                  <PluginCard
                     key={item.id}
-                    type="button"
+                    item={item}
+                    installed={installed.pluginIds.has(item.id)}
                     onClick={() => onSelect({ kind: "plugin", item })}
-                    className="flex flex-col justify-between gap-1.5 rounded-lg border border-line bg-panel p-3 text-left transition-colors hover:border-line-strong hover:bg-hover"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="truncate text-sm font-medium text-ink">{item.displayName}</span>
-                      {item.bundledKind !== null && (
-                        <Chip tone="signal" className="shrink-0">
-                          Bundled
-                        </Chip>
-                      )}
-                    </div>
-                    <p className="line-clamp-2 text-xs text-ink-dim">
-                      {item.description || item.marketplace}
-                    </p>
-                  </button>
+                  />
                 ))}
               </div>
               {categoryPlugins.length > catLimit && (

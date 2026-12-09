@@ -54,6 +54,8 @@ export interface GitHubMcpServerItem {
   stars: number;
   isOrg: boolean;
   license: string | null;
+  owner?: string | null;
+  language?: string | null;
   transports: GitHubMcpTransportOption[];
   unsupportedPackageNote: string | null;
 }
