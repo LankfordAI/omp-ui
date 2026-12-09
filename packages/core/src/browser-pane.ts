@@ -1,9 +1,9 @@
 import { BROWSER_PANE_GUIDE_URI } from "./guides";
 
-// The browser pane wire contract (issue #519, ADR-0029, ADR-0108). Pure — zero
-// imports — because renderer, desktop main, and the server all share it: the
-// renderer imports it via the @omp-ui/core/browser-pane subpath exactly like
-// capabilities.ts.
+// The browser pane wire contract (issue #519, ADR-0029, ADR-0108, #1656). Pure —
+// zero Node or Electron imports — because renderer, desktop main, and the server
+// all share it: the renderer imports it via the @omp-ui/core/browser-pane subpath
+// exactly like capabilities.ts.
 
 /** The one app-wide partition every pane page lives in (#531). */
 export const BROWSER_PANE_PARTITION = "persist:browser-pane";

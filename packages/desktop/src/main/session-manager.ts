@@ -1596,6 +1596,9 @@ export class SessionManager {
     }
     if (slug === "vault") {
       const vaults = this.deps.registry.getSetting("vaultRegistry");
+      // `entry.knowledgeVaultWrite` is intentionally resolved once at spawn (alongside
+      // vault tool registration) so guide reads never re-run git; a vault registered
+      // mid-session takes effect on relaunch, while voice changes apply live.
       if (record.private || vaults.vaults.length === 0) {
         return { ok: false, error: "no Obsidian vault guide is available in this session" };
       }
