@@ -1213,6 +1213,33 @@ describe("SessionScheduler.resolveEphemeralProviderEnv (Phase 3)", () => {
     const queriedNames = providerKeyValue.mock.calls.map(([name]) => name);
     expect(queriedNames.some((n) => /OAUTH|CODEX/i.test(n))).toBe(false);
   });
+
+  it("ignores search-only configuredProviders on worker and forwards local model API keys without OAuth env tokens", () => {
+    const h = harness({
+      local: report([project()]),
+      deps: {
+        providerKeyValue: (name) =>
+          name === "OPENROUTER_API_KEY" ? "sk-or-local" : name === "ANTHROPIC_OAUTH_TOKEN" ? "oauth-secret" : null,
+      },
+    });
+    const machine: FleetMachine = {
+      key: "r1",
+      nickname: "box-r1",
+      status: "ready",
+      preference: "normal",
+      report: report([], { configuredProviders: ["exa", "brave"] }),
+      receivedAt: 1000,
+      address: "10.0.0.2",
+      sshReachable: null,
+      maintenance: null,
+      error: null,
+    };
+    const plan = h.scheduler.resolveEphemeralProviderEnv(machine, null, null);
+    expect(plan).toEqual({
+      ok: true,
+      env: { OPENROUTER_API_KEY: "sk-or-local" },
+    });
+  });
 });
 
 describe("SessionScheduler automatic ephemeral workspace fallback (Phase 2)", () => {

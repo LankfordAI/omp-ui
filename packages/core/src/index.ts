@@ -679,6 +679,7 @@ export {
   terminalLoginExplanation,
   providerSpecById,
   providerEnvNamesForModel,
+  isForwardableProviderEnv,
   type LoginProvider,
   type OAuthProviderSpec,
   type ProviderKeyGroup,

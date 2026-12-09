@@ -268,11 +268,10 @@ try {
     }
     assert(setRoutinesRejected, "settings:setRoutinesEnabled must reject as unknown channel");
 
-    // Raise smoke requester to Full control so fleet:updateMember reaches the immutable-container handler.
+    // Verify fleet:grantRaise compatibility stub returns personal-fleet terminal access and fleet:updateMember reaches the immutable-container handler.
     const requester = { instanceId: "smoke-owner", label: "smoke-owner", kind: "user", sourceTabId: null };
     const raiseRes = await client.request("fleet:grantRaise", [{ requester, targetRung: "full", credential: token }]);
-    assert(raiseRes.ok === true && raiseRes.rung === "full", `fleet:grantRaise failed: ${JSON.stringify(raiseRes)}`);
-
+    assert(raiseRes.ok === true && raiseRes.rung === "terminal", `fleet:grantRaise failed: ${JSON.stringify(raiseRes)}`);
     const appCheck = await client.request("fleet:updateMember", [
       { requester, target: "app", action: "check", version: null, allowLiveSessions: false },
     ]);

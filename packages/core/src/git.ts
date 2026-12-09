@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { withoutAppImageRuntime } from "./appimage-env";
 import { withoutProviderKeys } from "./provider-catalog";
 
-
+const execFileAsync = promisify(execFile);
 /**
  * A branch or ref name accepted from a renderer or remote client: never a git
  * option. `git branch` has no `--` end-of-options marker, so a leading dash is
@@ -36,45 +37,34 @@ export async function git(
   options: GitOptions = {},
 ): Promise<string> {
   try {
-    const child = execFile("git", args, {
+    const execOpts = {
       cwd,
       // Provider keys never ride a git child (finding 9): a repo's hook or
       // credential helper runs with this env.
       env: Object.assign(withoutProviderKeys(withoutAppImageRuntime()), options.env),
       timeout: options.timeoutMs,
       maxBuffer: 32 * 1024 * 1024,
-      encoding: "utf8",
-    });
-    if (options.input !== undefined && child.stdin !== null) {
-      child.stdin.end(options.input, "utf8");
-    } else if (child.stdin !== null) {
-      child.stdin.end();
+      encoding: "utf8" as const,
+    };
+    if (options.input === undefined) {
+      const { stdout } = await execFileAsync("git", args, execOpts);
+      return stdout;
     }
-    let out = "";
-    let err = "";
-    child.stdout?.on("data", (chunk: string) => {
-      out += chunk;
-    });
-    child.stderr?.on("data", (chunk: string) => {
-      err += chunk;
-    });
-    const promise = new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
-      child.on("error", (error) => {
-        reject(Object.assign(error, { stdout: out, stderr: err }));
-      });
-      child.on("close", (code, signal) => {
-        if (code === 0) {
-          resolve({ stdout: out, stderr: err });
+    const { stdout } = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+      const child = execFile("git", args, execOpts, (error, out, err) => {
+        if (error) {
+          reject(Object.assign(error, { stdout: out, stderr: err }));
         } else {
-          const error = Object.assign(
-            new Error(err.trim() || `git ${args[0]} exited with ${code ?? signal}`),
-            { code, signal, killed: signal !== null && child.killed, stdout: out, stderr: err },
-          );
-          reject(error);
+          resolve({ stdout: out, stderr: err });
         }
       });
+      if (child.stdin !== null) {
+        child.stdin.on("error", () => {
+          // Ignore EPIPE when git exits before consuming all stdin.
+        });
+        child.stdin.end(options.input, "utf8");
+      }
     });
-    const { stdout } = await promise;
     return stdout;
   } catch (error) {
     const failure = error as GitFailure;

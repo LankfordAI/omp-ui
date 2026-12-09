@@ -9,7 +9,7 @@ import type {
 import { parseFleetSpawnSpec, type FleetSpawnSpec } from "./fleet";
 import { CARRYOVER_CONTEXT_CHAR_MAX } from "./carryover-context";
 import { parseSwarmSpawnSpec, type SwarmSpawnSpec } from "./swarm";
-import { PROVIDER_ENV_NAMES } from "./provider-catalog";
+import { PROVIDER_ENV_NAMES, isForwardableProviderEnv } from "./provider-catalog";
 
 type ObjectValue = Record<string, unknown>;
 function hasOwn(value: ObjectValue, key: string): boolean {
@@ -348,6 +348,9 @@ export function parseSpawnRequest(raw: unknown): SpawnRequest {
     for (const [key, val] of Object.entries(rawEnv)) {
       if (!PROVIDER_ENV_NAMES.includes(key)) {
         throw new Error(`spawn request.ephemeralProviderEnv.${key} is not a known provider env variable`);
+      }
+      if (!isForwardableProviderEnv(key)) {
+        throw new Error(`spawn request.ephemeralProviderEnv.${key} cannot be forwarded`);
       }
       if (typeof val !== "string" || val.length === 0) {
         throw new Error(`spawn request.ephemeralProviderEnv.${key} must be a non-empty string`);

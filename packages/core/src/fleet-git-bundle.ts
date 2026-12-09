@@ -480,6 +480,22 @@ export class FleetGitBundleService {
           await this.#runGit(dest, ["checkout", "-B", refArg(branchName), parsed.sha], {
             timeoutMs: GIT_BUNDLE_TIMEOUT_MS,
           });
+          // Ensure commits inside an ephemeral workspace succeed even on fresh/headless workers
+          // without global git user.name / user.email configured.
+          const existingName = await this.#runGit(dest, ["config", "--get", "user.name"], {
+            timeoutMs: GIT_PROBE_TIMEOUT_MS,
+            allowExit: [1],
+          }).catch(() => "");
+          if (existingName.trim() === "") {
+            await this.#runGit(dest, ["config", "user.name", "omp-ui"], { timeoutMs: GIT_PROBE_TIMEOUT_MS });
+          }
+          const existingEmail = await this.#runGit(dest, ["config", "--get", "user.email"], {
+            timeoutMs: GIT_PROBE_TIMEOUT_MS,
+            allowExit: [1],
+          }).catch(() => "");
+          if (existingEmail.trim() === "") {
+            await this.#runGit(dest, ["config", "user.email", "omp-ui@local"], { timeoutMs: GIT_PROBE_TIMEOUT_MS });
+          }
           return {
             status: "accepted",
             ref: syncRef,

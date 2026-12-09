@@ -171,10 +171,10 @@ describe("providerEnvNamesForModel", () => {
     ...(s.alsoRead ?? []),
   ]);
 
-  it("returns primary + alternate env names for a provider/model selector plus search envs", () => {
+  it("returns forwardable primary + alternate API key env names for a provider/model selector plus search envs, excluding OAuth tokens", () => {
     const names = providerEnvNamesForModel("anthropic/claude-sonnet-4-5");
     expect(names).toContain("ANTHROPIC_API_KEY");
-    expect(names).toContain("ANTHROPIC_OAUTH_TOKEN");
+    expect(names).not.toContain("ANTHROPIC_OAUTH_TOKEN");
     expect(names).toContain("ANTHROPIC_AUTH_TOKEN");
     for (const env of searchEnvs) {
       expect(names).toContain(env);

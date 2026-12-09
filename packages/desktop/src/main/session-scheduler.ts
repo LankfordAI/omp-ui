@@ -29,6 +29,7 @@ import {
   fleetMachineName,
   fleetSessionState,
   git,
+  isForwardableProviderEnv,
   mintBranchName,
   parseFleetDispatchRequest,
   parseFleetModelChoice,
@@ -495,7 +496,7 @@ export class SessionScheduler {
     if (!read) return false;
     for (const spec of PROVIDER_KEY_SPECS) {
       if (spec.group !== "models") continue;
-      const names = [spec.env, ...(spec.alsoRead ?? [])];
+      const names = [spec.env, ...(spec.alsoRead ?? [])].filter(isForwardableProviderEnv);
       for (const name of names) {
         try {
           const val = read(name);
@@ -520,7 +521,13 @@ export class SessionScheduler {
     preferredModel: string | null,
   ): { ok: true; env?: Record<string, string>; preferredModel?: string } | { ok: false; reason: string } {
     const read = this.#deps.providerKeyValue;
-    const workerProviders = new Set((machine.report?.configuredProviders ?? []).map((p) => p.toLowerCase()));
+    const isSearchProvider = (id: string): boolean =>
+      PROVIDER_KEY_SPECS.some((s) => s.group === "search" && s.id === id);
+    const workerProviders = new Set(
+      (machine.report?.configuredProviders ?? [])
+        .map((p) => p.toLowerCase())
+        .filter((p) => !isSearchProvider(p)),
+    );
     const workerHasAnyProvider =
       workerProviders.size > 0 || (machine.report?.projects.some((p) => p.providerReady) ?? false);
     const machineName = fleetMachineName(machine);
@@ -532,6 +539,7 @@ export class SessionScheduler {
       const out: Record<string, string> = {};
       if (!read) return out;
       for (const name of envNames) {
+        if (!isForwardableProviderEnv(name)) continue;
         try {
           const val = read(name);
           if (val !== null && val.trim() !== "" && !/\s/.test(val) && !val.includes("\0")) {
@@ -555,7 +563,9 @@ export class SessionScheduler {
     if (selector === null && !workerHasAnyProvider) {
       const all = collect(PROVIDER_ENV_NAMES);
       const hasModelKey = PROVIDER_KEY_SPECS.some(
-        (s) => s.group === "models" && [s.env, ...(s.alsoRead ?? [])].some((n) => all[n] !== undefined),
+        (s) =>
+          s.group === "models" &&
+          [s.env, ...(s.alsoRead ?? [])].some((n) => isForwardableProviderEnv(n) && all[n] !== undefined),
       );
       if (!hasModelKey) {
         return {
@@ -575,7 +585,8 @@ export class SessionScheduler {
       const forwarded = collect(needed);
       const spec = PROVIDER_KEY_SPECS.find((s) => s.id === targetProvider && s.group === "models");
       const hasTargetKey =
-        spec !== undefined && [spec.env, ...(spec.alsoRead ?? [])].some((n) => forwarded[n] !== undefined);
+        spec !== undefined &&
+        [spec.env, ...(spec.alsoRead ?? [])].some((n) => isForwardableProviderEnv(n) && forwarded[n] !== undefined);
       if (hasTargetKey) {
         return {
           ok: true,
@@ -594,13 +605,18 @@ export class SessionScheduler {
       }
       const all = collect(PROVIDER_ENV_NAMES);
       const hasAnyModelKey = PROVIDER_KEY_SPECS.some(
-        (s) => s.group === "models" && [s.env, ...(s.alsoRead ?? [])].some((n) => all[n] !== undefined),
+        (s) =>
+          s.group === "models" &&
+          [s.env, ...(s.alsoRead ?? [])].some((n) => isForwardableProviderEnv(n) && all[n] !== undefined),
       );
       if (hasAnyModelKey) {
         const fallbackFav = favorites.find((fav) => {
           const p = modelProviderPrefix(fav);
           const s = p ? PROVIDER_KEY_SPECS.find((x) => x.id === p && x.group === "models") : undefined;
-          return s !== undefined && [s.env, ...(s.alsoRead ?? [])].some((n) => all[n] !== undefined);
+          return (
+            s !== undefined &&
+            [s.env, ...(s.alsoRead ?? [])].some((n) => isForwardableProviderEnv(n) && all[n] !== undefined)
+          );
         });
         return {
           ok: true,
@@ -620,10 +636,12 @@ export class SessionScheduler {
   #machineProviderEligible(machine: FleetMachine, project: FleetHostProject | null): boolean {
     if (machine.key === LOCAL_MACHINE_KEY) return project?.providerReady === true;
     if (project?.providerReady === true) return true;
-    if ((machine.report?.configuredProviders?.length ?? 0) > 0) return true;
+    const hasModelProvider = (machine.report?.configuredProviders ?? []).some(
+      (p) => !PROVIDER_KEY_SPECS.some((s) => s.group === "search" && s.id === p.toLowerCase()),
+    );
+    if (hasModelProvider) return true;
     return this.hasForwardableModelKey();
   }
-
   #resolveTargets(req: FleetDispatchRequest, machines: FleetMachine[]): ResolvedTarget[] {
     const byKey = new Map(machines.map((m) => [m.key, m]));
     const localMachine = byKey.get(LOCAL_MACHINE_KEY);

@@ -337,6 +337,21 @@ describe("parseSpawnRequest", () => {
         expect((err as Error).message).not.toContain(secret);
       }
     });
+    it("rejects non-forwardable OAuth env variables without echoing values", () => {
+      const secret = "oauth-session-token-secret";
+      let thrown: Error | null = null;
+      try {
+        parseSpawnRequest({
+          ...newRpcRequest,
+          ephemeralProviderEnv: { ANTHROPIC_OAUTH_TOKEN: secret },
+        });
+      } catch (err) {
+        thrown = err as Error;
+      }
+      expect(thrown).not.toBeNull();
+      expect(thrown!.message).toMatch(/cannot be forwarded/);
+      expect(thrown!.message).not.toContain(secret);
+    });
 
     it("rejects empty, whitespace, NUL, and >8192-byte values without echoing secret values", () => {
       const cases: Array<[string, string, RegExp]> = [

@@ -164,9 +164,23 @@ export function providerSpecById(id: string): ProviderKeySpec | undefined {
 }
 
 /**
- * Returns the provider env variable names required for a `provider/model` selector
- * (primary + alternates) plus all search-group env names. Returns only search-group
- * env names when `selector` is null or has no matching API-key provider spec.
+ * OAuth/session-token environment variables that must never be forwarded across
+ * machines in RAM (`ephemeralProviderEnv`).
+ */
+const NON_FORWARDABLE_OAUTH_ENVS: Record<string, true> = {
+  ANTHROPIC_OAUTH_TOKEN: true,
+};
+
+/** True when `envName` is an API-key env variable permitted for ephemeral forwarding. */
+export function isForwardableProviderEnv(envName: string): boolean {
+  return NON_FORWARDABLE_OAUTH_ENVS[envName] !== true;
+}
+
+/**
+ * Returns the forwardable API-key env variable names required for a `provider/model`
+ * selector (excluding OAuth session tokens) plus all search-group env names.
+ * Returns only search-group env names when `selector` is null or has no matching
+ * API-key provider spec.
  */
 export function providerEnvNamesForModel(selector: string | null): string[] {
   const names: string[] = [];
@@ -175,17 +189,20 @@ export function providerEnvNamesForModel(selector: string | null): string[] {
     const providerId = slash > 0 ? selector.slice(0, slash).trim().toLowerCase() : selector.trim().toLowerCase();
     const spec = PROVIDER_KEY_SPECS.find((s) => s.id === providerId && s.group === "models");
     if (spec !== undefined) {
-      names.push(spec.env, ...(spec.alsoRead ?? []));
+      for (const name of [spec.env, ...(spec.alsoRead ?? [])]) {
+        if (isForwardableProviderEnv(name)) names.push(name);
+      }
     }
   }
   for (const spec of PROVIDER_KEY_SPECS) {
     if (spec.group === "search") {
-      names.push(spec.env, ...(spec.alsoRead ?? []));
+      for (const name of [spec.env, ...(spec.alsoRead ?? [])]) {
+        if (isForwardableProviderEnv(name)) names.push(name);
+      }
     }
   }
   return names;
 }
-
 /**
  * omp appends this suffix to a login roster entry whose auth rule declares
  * `login-warning` (upstream `packages/ai/src/registry/oauth/index.ts`, since
