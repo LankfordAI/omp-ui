@@ -2924,6 +2924,92 @@ describe("exchange receipts (issue #933)", () => {
     expect(line!.textContent).toContain("−2");
     act(() => root.unmount());
   });
+
+  // Spawned-agent edits (#1653): a child's streamed edit cards (the Agents
+  // pane buffer) fold into the exchange that spawned it, and the card names
+  // their source.
+  it("folds spawned agents' buffered edits into the receipt and labels the source", () => {
+    const taskHost: RenderItem = {
+      kind: "tool",
+      id: "task1",
+      toolCallId: "task1-call",
+      name: "task",
+      args: {},
+      status: "done",
+      taskSpawns: [{ index: 0, id: "A" }],
+    };
+    const childEdit: RenderItem = {
+      kind: "tool",
+      id: "child-edit",
+      toolCallId: "child-edit-call",
+      name: "edit",
+      args: {},
+      status: "done",
+      path: "src/child.ts",
+      diff: [{ kind: "add", lineNum: 1, text: "const c = 3;" }],
+    };
+    useStore.setState({
+      rpc: { [TAB]: rpcTabState({ status: "ready", subagentItems: { A: [childEdit] } }) },
+    });
+    const items = [userMsg("u1"), editCard("t1", "src/a.ts"), taskHost, assistant("a1", "delegated")];
+    const { el, root } = render(items, TAB);
+    const card = el.querySelector('[data-item-id="a1:receipt"]');
+    expect(card).not.toBeNull();
+    // Main + child: 2 files, the card's +2 −1 plus the child's +1.
+    expect(card!.textContent).toContain("2 files changed");
+    expect(card!.textContent).toContain("+3");
+    expect(card!.textContent).toContain("−1");
+    expect(card!.textContent).toContain("child.ts");
+    expect(card!.textContent).toContain("incl. 1 spawned agent");
+    act(() => root.unmount());
+  });
+
+  it("labels each distinct spawned child once and stays quiet without spawns", () => {
+    const host: RenderItem = {
+      kind: "tool",
+      id: "task1",
+      toolCallId: "task1-call",
+      name: "task",
+      args: {},
+      status: "done",
+      taskSpawns: [
+        { index: 0, id: "A" },
+        { index: 1, id: "B" },
+      ],
+    };
+    const child = (id: string, path: string): RenderItem => ({
+      kind: "tool",
+      id: `${id}-edit`,
+      toolCallId: `${id}-edit-call`,
+      name: "edit",
+      args: {},
+      status: "done",
+      path,
+      diff: [{ kind: "add", lineNum: 1, text: "x" }],
+    });
+    useStore.setState({
+      rpc: {
+        [TAB]: rpcTabState({
+          status: "ready",
+          subagentItems: { A: [child("A", "src/a-child.ts")], B: [child("B", "src/b-child.ts")] },
+        }),
+      },
+    });
+    const items = [userMsg("u1"), host, assistant("a1", "delegated")];
+    const { el, root } = render(items, TAB);
+    const card = el.querySelector('[data-item-id="a1:receipt"]');
+    expect(card).not.toBeNull();
+    expect([...card!.textContent!.matchAll(/incl\. 2 spawned agents/g)]).toHaveLength(1);
+    act(() => root.unmount());
+
+    // No spawn ids on any card: no source line at all.
+    useStore.setState({ rpc: { [TAB]: rpcTabState({ status: "ready" }) } });
+    const plain = render([userMsg("u1"), editCard("t1", "src/a.ts"), assistant("a1", "solo")], TAB);
+    const plainCard = plain.el.querySelector('[data-item-id="a1:receipt"]');
+    expect(plainCard).not.toBeNull();
+    expect(plainCard!.textContent).not.toContain("spawned");
+    act(() => plain.root.unmount());
+  });
 });
 
 describe("shell truncation provenance", () => {

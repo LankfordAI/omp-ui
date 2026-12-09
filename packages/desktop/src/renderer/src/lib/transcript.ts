@@ -190,6 +190,14 @@ export interface RecordedTaskFile {
   path: string;
   sha256?: string;
 }
+/** One spawn row from task `details.results[]`/`progress[]` (omp 19.4.9): the
+ *  subagent key `get_subagent_messages` and the Agents pane open by. */
+export interface TaskSpawnRow {
+  /** The item's position in `tasks[]`; 0 for the flat single-spawn shape. */
+  index: number;
+  /** omp's subagent id — the transcript file name beside the session file. */
+  id: string;
+}
 /** One spawn's resolved model identity from task result/progress details (issue #1513). */
 export interface TaskModelRow {
   /** The item's position in `tasks[]`; 0 for the flat single-spawn shape. */
@@ -213,6 +221,16 @@ export interface ToolItem {
    *  on, and whether a retry fallback served it. Absent on older omp; the subagent card
    *  shows a model chip per spawn (issue #1513). */
   taskModels?: TaskModelRow[];
+  /** Spawned agents this card started, from `details.results[]`/`progress[].id`
+   *  (omp 19.4.9): the key `get_subagent_messages` reads a child transcript by,
+   *  so the end-of-exchange receipt can fold each child's edits into the turn
+   *  that asked for them (issue #1653). */
+  taskSpawns?: TaskSpawnRow[];
+  /** `details.async.state === "running"` (omp 19.4.9): this card settled while
+   *  its spawns were dispatched as background jobs, so their transcripts finish
+   *  after the turn — a child read waits for the jobs snapshot to show the job
+   *  no longer running (issue #1653). */
+  taskAsync?: boolean;
   /** omp 19.1 (`parentToolCallId` on the call's start/end events): the invocation
    *  that made this call when a JS/Python eval cell or a kernel-defined tool calls
    *  a session tool — NOT the id of the eval that defined the tool. Direct calls
@@ -1287,6 +1305,45 @@ function taskModelsField(details: unknown): Pick<ToolItem, "taskModels"> {
   return taskModels.length > 0 ? { taskModels } : {};
 }
 
+/**
+ * task `details.results[]`/`details.progress[]` rows carrying the spawn's `id`
+ * (omp 19.4.9): the subagent key `get_subagent_messages` and the Agents pane
+ * take. Mirrors {@link recordedTaskFiles}: progress first, results win for the
+ * same index; ids dedupe across both lists. Rows without an id are skipped, so
+ * an older omp yields nothing rather than unreadable spawns. Un-gated by tool
+ * name like {@link taskModelsField}: the readers only treat it as spawns on an
+ * agent-kind card.
+ */
+function taskSpawnRows(details: unknown): TaskSpawnRow[] {
+  const byIndex = new Map<number, TaskSpawnRow>();
+  for (const key of ["progress", "results"] as const) {
+    const entries = field(details, key);
+    if (!Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      const id = strField(entry, "id");
+      if (id === undefined || id.trim().length === 0) continue;
+      const index = numField(entry, "index") ?? 0;
+      byIndex.set(index, { index, id });
+    }
+  }
+  return [...byIndex.values()].sort((a, b) => a.index - b.index);
+}
+
+function taskSpawnsField(
+  details: unknown,
+): Pick<ToolItem, "taskSpawns" | "taskAsync"> {
+  const taskSpawns = taskSpawnRows(details);
+  if (taskSpawns.length === 0) return {};
+  // `details.async.state` (verified omp 19.4.9): "running" = the spawns went to
+  // the background job manager and the settle carried `results: []`. Any other
+  // value (or none) is a synchronous spawn set, done at card settle.
+  const asyncState = strField(field(details, "async"), "state");
+  return {
+    taskSpawns,
+    ...(asyncState === "running" ? { taskAsync: true } : {}),
+  };
+}
+
 /** edit details.perFileResults: one {path, op, rows} per touched file; undefined
  *  when the result has no usable per-file entry (details.path covers the
  *  single-file case). */
@@ -2012,6 +2069,7 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
         ...(cwd !== undefined ? { cwd } : {}),
         ...taskFilesField(partial?.details),
         ...taskModelsField(partial?.details),
+        ...taskSpawnsField(partial?.details),
         ...replies,
         ...minimizedField(partial?.details),
         ...spillField(partial?.details),
@@ -2047,6 +2105,7 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
         ...imagesField(result ? result.content : undefined, details),
         ...taskFilesField(details),
         ...taskModelsField(details),
+        ...taskSpawnsField(details),
         ...repliesField(details),
         ...minimizedField(details),
         toolTruncation: toolTruncationField(details).toolTruncation,
@@ -2364,6 +2423,7 @@ export function historyToItems(messages: unknown[]): RenderItem[] {
         ...imagesField(raw.content, details),
         ...taskFilesField(details),
         ...taskModelsField(details),
+        ...taskSpawnsField(details),
         ...repliesField(details),
         ...minimizedField(details),
         ...toolTruncationField(details),

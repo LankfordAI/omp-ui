@@ -9,6 +9,7 @@ import {
   type ExchangeChangeEntry,
 } from "../../lib/exchange-changes";
 import { shortBase } from "../../lib/format";
+import { collectSpawnChanges } from "../../lib/subagent-changes";
 import {
   diffCounts,
   formatDiffCommentAnnotation,
@@ -217,8 +218,14 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
     return () => observer.disconnect();
   }, [posture]);
 
-  // Turn scope data: exchanges with diff-bearing tool cards.
-  const exchangesMap = useMemo(() => summarizeExchanges(items), [items]);
+  // Turn scope data: exchanges with diff-bearing tool cards — including each
+  // spawned agent's own edits (#1653), so the file list, per-file counts, and
+  // Review payload match the transcript receipt exactly.
+  const subagentItems = useStore((s) => s.rpc[tabId]?.subagentItems);
+  const exchangesMap = useMemo(
+    () => summarizeExchanges(items, collectSpawnChanges(items, (id) => subagentItems?.[id], tabId)),
+    [items, subagentItems],
+  );
   const exchangesList = useMemo(() => [...exchangesMap.values()], [exchangesMap]);
   const activeExchangeIdx = useMemo(() => {
     if (exchangesList.length === 0) return -1;

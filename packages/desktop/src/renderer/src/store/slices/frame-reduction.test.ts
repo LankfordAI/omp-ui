@@ -41,7 +41,9 @@ import {
 } from "@omp-ui/core/autoresearch";
 import { queueChipCount } from "../../lib/queue-chip";
 import { emptySessionRuntime } from "../../lib/rpc-types";
-import { commandItem, type NoticeItem } from "../../lib/transcript";
+import { commandItem, type NoticeItem, type RenderItem, type ToolItem } from "../../lib/transcript";
+import { ASYNC_JOBS_STATUS_KEY, ASYNC_JOBS_SNAPSHOT_VERSION } from "@omp-ui/core/async-jobs";
+import { resetSpawnChangesForTests } from "../../lib/subagent-changes";
 import {
   backendState as makeBackendState,
   rpcTabState,
@@ -7737,5 +7739,155 @@ describe("live retry and requestStartedAt lifecycle (issue #1625)", () => {
     h.useStore.getState().handleRpcFrame(h.TAB, { type: "agent_end" });
     expect(h.useStore.getState().rpc[h.TAB]!.requestStartedAt).toBeUndefined();
     expect(h.useStore.getState().rpc[h.TAB]!.liveRetry).toBeUndefined();
+  });
+});
+
+// Exchange-receipt spawn reads (issue #1653): the receipts grow to include
+// spawned agents' edits once their transcripts are whole — never while a
+// child still runs, and never twice.
+describe("exchange receipt spawn reads (issue #1653)", () => {
+  const SPAWN_TAB = `${h.TAB}-spawns-1653`;
+
+  const taskHost = (opts: { async?: boolean; ids?: string[] } = {}): RenderItem => ({
+    kind: "tool",
+    id: "task-host",
+    toolCallId: "task-host-call",
+    name: "task",
+    args: {},
+    status: "done",
+    taskSpawns: (opts.ids ?? ["spawn-A"]).map((id, index) => ({ index, id })),
+    ...(opts.async === true ? { taskAsync: true } : {}),
+  });
+
+  const spawnReads = () =>
+    h.sent.filter(({ cmd }) => cmd.type === "get_subagent_messages" && cmd.subagentId !== undefined);
+
+  // A settled child run: an edit with a real diff. An empty transcript is
+  // deliberately NOT a settle answer (the flush-race retry rule, #1653).
+  const CHILD_MESSAGES = {
+    messages: [
+      { role: "assistant", content: [{ type: "toolCall", id: "e1", name: "edit", arguments: {} }] },
+      {
+        role: "toolResult",
+        toolCallId: "e1",
+        content: [],
+        isError: false,
+        details: { path: "src/child.ts", op: "update", diff: "+1|x\n-2|y" },
+      },
+    ],
+  };
+
+  function publishJobs(
+    revision: number,
+    running: object[],
+    recent: object[],
+  ): void {
+    h.useStore.getState().handleRpcFrame(SPAWN_TAB, {
+      type: "extension_ui_request",
+      id: `jobs-1653-${revision}`,
+      method: "setStatus",
+      statusKey: ASYNC_JOBS_STATUS_KEY,
+      statusText: JSON.stringify({
+        version: ASYNC_JOBS_SNAPSHOT_VERSION,
+        processKey: "omp-ui-proc-1653",
+        revision,
+        available: true,
+        unavailable: null,
+        canInspect: true,
+        canCancel: true,
+        canCancelNested: false,
+        running,
+        recent,
+        rootId: null,
+        agents: [],
+        result: null,
+      }),
+    });
+  }
+
+  const taskJob = (status: string, agentId: string): object => ({
+    id: agentId,
+    type: "task",
+    status,
+    label: "l",
+    command: null,
+    cwd: null,
+    startTime: 0,
+    endTime: null,
+    agentId,
+    ownerId: null,
+    pids: [],
+    exitCode: null,
+    outputTail: "",
+    outputTruncated: false,
+    widget: null,
+    completionPercent: null,
+    stage: null,
+    intent: null,
+    caption: null,
+    outputFile: null,
+  });
+
+  const setTab = (items: RenderItem[]): void => {
+    h.useStore.setState({ rpc: { [SPAWN_TAB]: rpcTabState({ items }) } });
+  };
+
+  beforeEach(() => {
+    resetSpawnChangesForTests();
+  });
+
+  it("a settled sync task end reads one transcript per spawn id", async () => {
+    setTab([]);
+    h.useStore.getState().handleRpcFrame(SPAWN_TAB, {
+      type: "tool_execution_end",
+      toolCallId: "task-host-call",
+      toolName: "task",
+      isError: false,
+      result: { content: [], details: { progress: [{ index: 0, id: "spawn-A" }, { index: 1, id: "spawn-B" }] } },
+    });
+    await h.flushMicrotasks();
+    expect(spawnReads().map(({ cmd }) => cmd.subagentId).sort()).toEqual(["spawn-A", "spawn-B"]);
+    for (const { cmd } of spawnReads()) h.respond(SPAWN_TAB, cmd, CHILD_MESSAGES);
+    await h.flushMicrotasks();
+    // Cached ids never re-read; the host card keeps its spawns after the touch.
+    h.sent.splice(0);
+    h.useStore.getState().handleRpcFrame(SPAWN_TAB, { type: "agent_end" });
+    await h.flushMicrotasks();
+    expect(spawnReads()).toEqual([]);
+    const items = h.useStore.getState().rpc[SPAWN_TAB]!.items;
+    const host = items.find((i) => i.kind === "tool" && i.name === "task") as ToolItem;
+    expect(host.taskSpawns?.map((s) => s.id)).toEqual(["spawn-A", "spawn-B"]);
+  });
+
+  it("an errored task end reads nothing", async () => {
+    setTab([]);
+    h.useStore.getState().handleRpcFrame(SPAWN_TAB, {
+      type: "tool_execution_end",
+      toolCallId: "task-host-call",
+      toolName: "task",
+      isError: true,
+      result: { content: [], details: { progress: [{ index: 0, id: "spawn-A" }] } },
+    });
+    await h.flushMicrotasks();
+    expect(spawnReads()).toEqual([]);
+  });
+
+  it("a jobs snapshot with a completed task job reads each async spawn; running-only reads none", async () => {
+    setTab([taskHost({ async: true, ids: ["spawn-A", "spawn-B"] })]);
+    // Running children: their transcripts are partial, so nothing reads.
+    publishJobs(1, [taskJob("running", "spawn-A"), taskJob("running", "spawn-B")], []);
+    await h.flushMicrotasks();
+    expect(spawnReads()).toEqual([]);
+    // Terminal jobs: the children are whole, one quiet read per id.
+    publishJobs(2, [], [taskJob("completed", "spawn-A"), taskJob("cancelled", "spawn-B")]);
+    await h.flushMicrotasks();
+    expect(spawnReads().map(({ cmd }) => cmd.subagentId).sort()).toEqual(["spawn-A", "spawn-B"]);
+    for (const { cmd } of spawnReads()) h.respond(SPAWN_TAB, cmd, CHILD_MESSAGES);
+    await h.flushMicrotasks();
+    // A later snapshot re-triggers the read pass; cached ids send nothing new.
+    h.sent.splice(0);
+    publishJobs(3, [], [taskJob("completed", "spawn-A"), taskJob("cancelled", "spawn-B")]);
+    await h.flushMicrotasks();
+    expect(spawnReads()).toEqual([]);
   });
 });

@@ -9,6 +9,7 @@ import { modelStreamCheckpointLabel } from "@omp-ui/core/stream-activity";
 import { OMP_ERROR_FLAG_USAGE_LIMIT } from "@omp-ui/core/held-prompt";
 import { feedAsyncNotices } from "../../lib/async-notices";
 import { formatDuration } from "../../lib/duration";
+import { isAgentSpawnTool } from "../../lib/subagent-changes";
 import { arrField, boolField, field, numField, strField } from "../../lib/fields";
 import { DEFERRED_TITLE_MIN_WORDS, titleContextWords } from "../../lib/session-title";
 import { noticeItem, textFromContent, type NoticeItem } from "../../lib/transcript";
@@ -64,6 +65,7 @@ type AfterCommitEffect =
     }
   | { phase: "after-commit"; type: "refresh-usage"; settleQueue: boolean }
   | { phase: "after-commit"; type: "refresh-branch-diff" }
+  | { phase: "after-commit"; type: "collect-spawn-changes" }
   | { phase: "after-commit"; type: "settle-browser-pane-close" }
   | { phase: "after-commit"; type: "rename-session" }
   | { phase: "after-commit"; type: "dispatch-early-title" }
@@ -567,6 +569,10 @@ export function reduceAgentEvent(
       // A turn that committed mid-flight must not erase the pane's view of the
       // session's work (issue #711): re-read the repo's diff at turn end.
       effects.push({ phase: "after-commit", type: "refresh-branch-diff" });
+      // Turn-end re-check for spawned-agent edits (#1653): an async child that
+      // finished without a later jobs snapshot landing after it still lands
+      // here. Reads are idempotent, so this costs one map lookup per turn.
+      effects.push({ phase: "after-commit", type: "collect-spawn-changes" });
       // A symmetric close deferred by a mid-turn detach settles here: the case
       // re-checks open + agent custody + detached, so this push is a no-op for
       // every tab whose agent never held the pane.
@@ -629,6 +635,20 @@ export function reduceAgentEvent(
     const details = field(field(frame, "result"), "details");
     if (strField(details, "op") === "init" && Array.isArray(field(details, "phases")))
       effects.push({ phase: "after-commit", type: "refresh-auto-title" });
+  }
+
+  // A settled agent-kind card (issue #1653): its synchronous spawns are done,
+  // so their transcripts can be read once for the exchange receipt. An async
+  // dispatch lands here too and costs only a gated no-op until its jobs
+  // snapshot turns terminal; an errored spawn is skipped (a partially-edited
+  // child still counts through its own card's edits, matching an interrupted
+  // main agent).
+  if (
+    type === "tool_execution_end" &&
+    isAgentSpawnTool(strField(frame, "toolName") ?? "") &&
+    boolField(frame, "isError") !== true
+  ) {
+    effects.push({ phase: "after-commit", type: "collect-spawn-changes" });
   }
 
   return {
