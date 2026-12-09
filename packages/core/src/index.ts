@@ -106,10 +106,11 @@ export * from "./theme-origin";
 export * from "./theme-repository-format";
 export * from "./theme-repository";
 export * from "./issue-tool";
-export * from "./knowledge-vault-extension";
+export * from "./standing-guidance-extension";
+export * from "./knowledge-vault-guidance";
 export * from "./ask-context";
-export * from "./project-scope-extension";
-export * from "./openui-guidance-extension";
+export * from "./project-scope";
+export * from "./openui-guidance";
 export * from "./project-request";
 export * from "./grant-raise-request";
 export * from "./secret-request";
@@ -331,7 +332,6 @@ export { SessionSpendDiskCache, readSessionSpendFromDisk } from "./session-spend
 export { mcpStatusExtensionPath, writeMcpStatusExtension } from "./mcp-status-extension";
 export { capabilitiesExtensionPath, writeCapabilitiesExtension } from "./capabilities-extension";
 export { vibeExtensionPath, writeVibeExtension } from "./vibe-extension";
-export { browserPaneExtensionPath, writeBrowserPaneExtension } from "./browser-pane-extension";
 export { treeExtensionPath, writeTreeExtension } from "./tree-extension";
 export { sideCommandsExtensionPath, writeSideCommandsExtension } from "./side-commands-extension";
 export {

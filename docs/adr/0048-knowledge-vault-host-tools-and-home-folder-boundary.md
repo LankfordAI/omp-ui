@@ -1,6 +1,6 @@
 # Knowledge vault: omp-ui host tools write stamped notes inside a vault's home folder
 
-Resolves issue #748 through map #749 (#750-#762). Verified against omp 18.6.1. Corrects ADR-0043's timeout claim.
+Resolves issue #748 through map #749 (#750-#762). Verified against omp 18.6.1. Corrects ADR-0043's timeout claim. Amended by [ADR-0108](0108-standing-guidance-via-before-agent-start.md) (#1655, 2026-12-09): vault guidance now rides the consolidated `before_agent_start` standing-guidance bridge instead of a hidden custom message.
 
 ## Findings
 
@@ -85,3 +85,7 @@ Link rewriting reuses the project-identity amendment's full-path wikilink pass: 
 - A vault added or a Knowledge home changed mid-session reaches the next spawn.
 - Synced-folder conflict copies are ordinary notes; there is no dedup (#751, #761 M8/M16).
 - Main logs one line per write (vault basename, action, vault-relative path); reads log nothing; bodies never enter logs or diagnostic bundles, and the diagnostic bundle reduces vault paths to basenames (#758).
+
+## Standing-guidance delivery amendment (#1655, ADR-0108)
+
+[ADR-0108](0108-standing-guidance-via-before-agent-start.md) retires the dedicated `omp-ui-knowledge-vault.ts` hidden-message extension. `knowledgeVaultGuidance` (moved to `packages/core/src/knowledge-vault-guidance.ts`) now delivers as the `knowledgeVault` section of the consolidated `omp-ui-standing-guidance.ts` bridge via `before_agent_start`, eliminating transcript clutter and resume stacking.

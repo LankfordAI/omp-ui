@@ -519,3 +519,11 @@ read has to agree with the binary the extension ends up inside (pins via
 
 At the omp 18.22.0 floor, the preamble always sends `app: "<cdp url>"`.
 The old object form and the generated `VERSION` probe are gone.
+
+## Amended by #1655 (ADR-0108): standing guidance via `before_agent_start`
+
+[ADR-0108](0108-standing-guidance-via-before-agent-start.md) retires the
+dedicated `omp-ui-browser-pane.ts` hidden-message extension. `SessionManager`
+now delivers `browserPaneInstruction(cdpUrl)` as the `browserPane` section of
+the consolidated `omp-ui-standing-guidance.ts` bridge via `before_agent_start`
+and drops the obsolete "supersedes any earlier endpoint" sentence.

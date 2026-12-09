@@ -103,21 +103,31 @@ const rpcInstances: {
 }[] = [];
 /**
  * The arm/prompt messages among a spawn's initial commands: host registration commands (#688) carry no message, and tests that assert the arm order filter them out.
- * The project scope arm (#1227) and OpenUI guidance arm (#1597) every interactive native session carries are dropped too; their own describes pin them.
+ * The consolidated standing guidance arm (#1655) every native session carries is dropped too; its own describes pin it.
  */
 function armMessages(initialCommands: unknown): unknown[] {
   const commands = initialCommands as Array<{ message?: unknown }> | undefined;
-  const scope = `/${Core.PROJECT_SCOPE_COMMAND} `;
-  const openUi = `/${Core.OPENUI_GUIDANCE_COMMAND} `;
+  const standing = `/${Core.STANDING_GUIDANCE_COMMAND} `;
   return commands !== undefined
     ? commands
         .map((command) => command.message)
         .filter(
           (message) =>
             message !== undefined &&
-            !(typeof message === "string" && (message.startsWith(scope) || message.startsWith(openUi))),
+            !(typeof message === "string" && message.startsWith(standing)),
         )
     : [];
+}
+function standingGuidanceArms(commands: Array<Record<string, unknown>> | undefined): Array<Record<string, unknown>> {
+  return (commands ?? []).filter(
+    (command) => typeof command.id === "string" && command.id.startsWith("omp-ui-initial-standing-guidance-"),
+  );
+}
+function parseStandingGuidanceArm(arm: Record<string, unknown>): Core.StandingGuidanceSections {
+  const message = String(arm.message);
+  const prefix = `/${Core.STANDING_GUIDANCE_COMMAND} set `;
+  expect(message.startsWith(prefix)).toBe(true);
+  return JSON.parse(message.slice(prefix.length)) as Core.StandingGuidanceSections;
 }
 const watcherDisposes: Mock[] = [];
 /** Browser pane seams (#519): one fake page per creation, one fake bridge listener per mint. */
@@ -795,7 +805,6 @@ describe("MCP runtime status bridge", () => {
       Core.vibeArmMessage(),
       Core.planMessage(false, "html"),
       Core.capabilitiesMessage(),
-      Core.browserPaneSetMessage(fakePaneListeners.at(-1)!.url),
       Core.sessionSpendArmMessage(),
     ]);
   });
@@ -862,7 +871,6 @@ describe("MCP runtime status bridge", () => {
       Core.vibeArmMessage(),
       Core.planMessage(true, "html"),
       Core.capabilitiesMessage(),
-      Core.browserPaneSetMessage(fakePaneListeners.at(-1)!.url),
       Core.sessionSpendArmMessage(),
     ]);
   });
@@ -893,7 +901,6 @@ describe("MCP runtime status bridge", () => {
       Core.vibeArmMessage(),
       Core.planMessage(true, "html"),
       Core.capabilitiesMessage(),
-      Core.browserPaneSetMessage(fakePaneListeners.at(-1)!.url),
       Core.sessionSpendArmMessage(),
     ]);
     expect(RpcClientMock).toHaveBeenCalledTimes(1);
@@ -988,7 +995,6 @@ describe("session capabilities bridge (issue #374)", () => {
       Core.vibeArmMessage(),
       Core.planMessage(false, "html"),
       Core.capabilitiesMessage(),
-      Core.browserPaneSetMessage(fakePaneListeners.at(-1)!.url),
       Core.sessionSpendArmMessage(),
     ]);
 
@@ -1039,7 +1045,6 @@ describe("session capabilities bridge (issue #374)", () => {
       Core.mcpRuntimeStatusMessage(),
       Core.vibeArmMessage(),
       Core.planMessage(false, "html"),
-      Core.browserPaneSetMessage(fakePaneListeners.at(-1)!.url),
       Core.sessionSpendArmMessage(),
     ]);
     await expect(manager.getSessionCapabilities(TAB)).resolves.toEqual({
@@ -8628,11 +8633,10 @@ describe("browser pane lifecycle (#519, U1)", () => {
     const { url } = fakePaneListeners[0]!;
     expect(url).toMatch(new RegExp(Core.BROWSER_PANE_ENDPOINT_PATTERN));
     const options = RpcClientMock.mock.calls.at(-1)?.[0];
-    expect(options?.extensions).toContainEqual(expect.stringMatching(/omp-ui-browser-pane\.ts$/));
-    const messages = (options?.initialCommands as Array<{ message?: unknown }> | undefined)?.map(
-      (command) => command.message,
-    );
-    expect(messages).toContain(Core.browserPaneSetMessage(url));
+    expect(options?.extensions).toContainEqual(expect.stringMatching(/omp-ui-standing-guidance\.ts$/));
+    const arms = standingGuidanceArms(options?.initialCommands as Array<Record<string, unknown>> | undefined);
+    expect(arms).toHaveLength(1);
+    expect(parseStandingGuidanceArm(arms[0]!).browserPane).toBe(Core.browserPaneInstruction(url));
     // No page until the user opens the pane or the agent connects.
     expect(fakeBrowserPanes).toHaveLength(0);
   });
@@ -8664,10 +8668,11 @@ describe("browser pane lifecycle (#519, U1)", () => {
     await resumeRpc(manager);
     expect(fakePaneListeners).toHaveLength(1);
     const options = RpcClientMock.mock.calls.at(-1)?.[0];
-    const messages = (options?.initialCommands as Array<{ message?: unknown }> | undefined)?.map(
-      (command) => command.message,
+    const arms = standingGuidanceArms(options?.initialCommands as Array<Record<string, unknown>> | undefined);
+    expect(arms).toHaveLength(1);
+    expect(parseStandingGuidanceArm(arms[0]!).browserPane).toBe(
+      Core.browserPaneInstruction(fakePaneListeners[0]!.url),
     );
-    expect(messages).toContain(Core.browserPaneSetMessage(fakePaneListeners[0]!.url));
     expect(fakeBrowserPanes).toHaveLength(1);
   });
 
@@ -8929,11 +8934,9 @@ describe("host tools and host URIs (issue #688, ADR-0043)", () => {
       expect(messages).toContain(Core.privateGuardArmMessage());
       // The proactive lesson-note guidance is what tells the agent to write;
       // a private session never hears it, even with a vault registered.
-      expect(
-        (options.initialCommands ?? []).filter(
-          (command) => typeof command.id === "string" && command.id.startsWith("omp-ui-initial-knowledge-vault-"),
-        ),
-      ).toEqual([]);
+      const arms = standingGuidanceArms(options.initialCommands);
+      expect(arms).toHaveLength(1);
+      expect(parseStandingGuidanceArm(arms[0]!).knowledgeVault).toBeUndefined();
     });
 
     it("arms nothing and pins nothing for an ordinary session", async () => {
@@ -9011,33 +9014,27 @@ describe("host tools and host URIs (issue #688, ADR-0043)", () => {
     });
   });
 
-  describe("knowledge vault guidance arm (issue #766)", () => {
+  describe("knowledge vault guidance arm (issue #766, #1655)", () => {
     const NOTES = { name: "Notes", path: "/notes", homeFolder: "omp-ui/", allowWritesOutsideHome: false };
-    const knowledgeArms = (commands: Array<Record<string, unknown>> | undefined): Array<Record<string, unknown>> =>
-      (commands ?? []).filter(
-        (command) => typeof command.id === "string" && command.id.startsWith("omp-ui-initial-knowledge-vault-"),
-      );
 
-    it.each(["vault", "both"] as const)("arms the %s home's guidance after the browser-pane arm and before set_event_filter", async (home) => {
+    it.each(["vault", "both"] as const)("arms the %s home's guidance in standing guidance before set_event_filter", async (home) => {
       const { manager, registry } = setup({ mode: "rpc-ui", knowledgeHome: { home } });
       registry.setSetting("vaultRegistry", { vaults: [NOTES], defaultWriteVault: "Notes" });
       await resume(manager);
       const options = RpcClientMock.mock.calls.at(-1)?.[0];
-      expect(options?.extensions).toContainEqual(expect.stringMatching(/omp-ui-knowledge-vault\.ts$/));
+      expect(options?.extensions).toContainEqual(expect.stringMatching(/omp-ui-standing-guidance\.ts$/));
       const commands = options?.initialCommands as Array<Record<string, unknown>> | undefined;
-      const arms = knowledgeArms(commands);
+      const arms = standingGuidanceArms(commands);
       expect(arms).toHaveLength(1);
       expect(arms[0]).toMatchObject({
         type: "prompt",
-        id: expect.stringMatching(/^omp-ui-initial-knowledge-vault-/),
+        id: expect.stringMatching(/^omp-ui-initial-standing-guidance-/),
       });
+      const sections = parseStandingGuidanceArm(arms[0]!);
+      expect(sections.knowledgeVault).toContain('Obsidian vault "Notes"');
+      expect(sections.browserPane).toBe(Core.browserPaneInstruction(fakePaneListeners.at(-1)!.url));
       const armAt = commands!.indexOf(arms[0]!);
-      const paneAt = commands!.findIndex(
-        (command) => typeof command.id === "string" && command.id.startsWith("omp-ui-initial-browser-pane-"),
-      );
       const filterAt = commands!.findIndex((command) => command.type === "set_event_filter");
-      expect(paneAt).toBeGreaterThanOrEqual(0);
-      expect(armAt).toBe(paneAt + 1);
       expect(filterAt).toBeGreaterThan(armAt);
     });
 
@@ -9049,12 +9046,12 @@ describe("host tools and host URIs (issue #688, ADR-0043)", () => {
       registry.setSetting("vaultRegistry", { vaults: [NOTES], defaultWriteVault: "Notes" });
       await resume(manager);
       const options = RpcClientMock.mock.calls.at(-1)?.[0];
-      expect(options?.extensions).toContainEqual(expect.stringMatching(/omp-ui-knowledge-vault\.ts$/));
-      const arms = knowledgeArms(options?.initialCommands as Array<Record<string, unknown>> | undefined);
+      expect(options?.extensions).toContainEqual(expect.stringMatching(/omp-ui-standing-guidance\.ts$/));
+      const arms = standingGuidanceArms(options?.initialCommands as Array<Record<string, unknown>> | undefined);
       expect(arms).toHaveLength(1);
-      expect(arms[0]).toMatchObject({
-        type: "prompt",
-      });
+      const sections = parseStandingGuidanceArm(arms[0]!);
+      expect(sections.knowledgeVault).toContain("omp-ui://sessions");
+      expect(sections.knowledgeVault).not.toContain('Obsidian vault "Notes"');
     });
 
     it.each(["user", "assistant"] as const)("arms the %s-voice sentence from the setting", async (voice) => {
@@ -9063,9 +9060,9 @@ describe("host tools and host URIs (issue #688, ADR-0043)", () => {
       registry.setSetting("vaultNoteVoice", voice);
       await resume(manager);
       const options = RpcClientMock.mock.calls.at(-1)?.[0];
-      const arms = knowledgeArms(options?.initialCommands as Array<Record<string, unknown>> | undefined);
+      const arms = standingGuidanceArms(options?.initialCommands as Array<Record<string, unknown>> | undefined);
       expect(arms).toHaveLength(1);
-      const message = String(arms[0]!["message"]);
+      const message = parseStandingGuidanceArm(arms[0]!).knowledgeVault ?? "";
       expect(message).toContain(
         voice === "user" ? "the user's own voice" : "your own voice as the user's assistant",
       );
@@ -9074,13 +9071,15 @@ describe("host tools and host URIs (issue #688, ADR-0043)", () => {
       );
     });
 
-    it("sends no guidance for an empty vault registry", async () => {
+    it("sends no knowledgeVault section for an empty vault registry", async () => {
       const { manager, registry } = setup({ mode: "rpc-ui", knowledgeHome: { home: "vault" } });
       registry.setSetting("vaultRegistry", { vaults: [], defaultWriteVault: null });
       await resume(manager);
       const options = RpcClientMock.mock.calls.at(-1)?.[0];
-      expect(options?.extensions).toContainEqual(expect.stringMatching(/omp-ui-knowledge-vault\.ts$/));
-      expect(knowledgeArms(options?.initialCommands as Array<Record<string, unknown>> | undefined)).toEqual([]);
+      expect(options?.extensions).toContainEqual(expect.stringMatching(/omp-ui-standing-guidance\.ts$/));
+      const arms = standingGuidanceArms(options?.initialCommands as Array<Record<string, unknown>> | undefined);
+      expect(arms).toHaveLength(1);
+      expect(parseStandingGuidanceArm(arms[0]!).knowledgeVault).toBeUndefined();
     });
   });
 
@@ -10296,11 +10295,12 @@ describe("fleet dispatch on the owning side (issue #899, ADR-0061)", () => {
       expect(names).not.toContain(Core.THEME_TOOL_NAME);
       expect(names.some((n) => n.startsWith("omp-ui_vault_"))).toBe(true);
 
-      // Project scope arm receives "no-dispatch" role for routine runs.
-      const scopeCmd = commands.find(
-        (c) => c.type === "prompt" && typeof c.message === "string" && c.message.startsWith("/omp-ui-project-scope "),
+      // Standing guidance carries projectScope with "no-dispatch" role for routine runs.
+      const standingArms = standingGuidanceArms(commands);
+      expect(standingArms).toHaveLength(1);
+      expect(parseStandingGuidanceArm(standingArms[0]!).projectScope).toContain(
+        "This session cannot dispatch work to other sessions.",
       );
-      expect(scopeCmd?.message).toContain("This session cannot dispatch work to other sessions.");
     } finally {
       fs.rmSync(vaultRoot, { recursive: true, force: true });
     }
@@ -11600,13 +11600,11 @@ describe("project scope guidance arm (#1226, #1227)", () => {
   type Command = Record<string, unknown>;
   const lastCommands = (): Command[] =>
     (RpcClientMock.mock.calls.at(-1)?.[0]?.initialCommands ?? []) as Command[];
-  const scopeArms = (commands: Command[]): Command[] =>
-    commands.filter((c) => typeof c.id === "string" && c.id.startsWith("omp-ui-initial-project-scope-"));
+  const scopeArms = (commands: Command[]): Command[] => standingGuidanceArms(commands);
   const scopeText = (arm: Command): string => {
-    const message = String(arm.message);
-    const prefix = `/${Core.PROJECT_SCOPE_COMMAND} set `;
-    expect(message.startsWith(prefix)).toBe(true);
-    return (JSON.parse(message.slice(prefix.length)) as { text: string }).text;
+    const text = parseStandingGuidanceArm(arm).projectScope;
+    expect(typeof text).toBe("string");
+    return text!;
   };
   const sessionTools = (commands: Command[]): boolean => {
     const registration = commands.find((c) => c.type === "set_host_tools");
@@ -11744,17 +11742,11 @@ describe("OpenUI guidance arm (#1597)", () => {
   type Command = Record<string, unknown>;
   const lastCommands = (): Command[] =>
     (RpcClientMock.mock.calls.at(-1)?.[0]?.initialCommands ?? []) as Command[];
-  const openUiArms = (commands: Command[]): Command[] =>
-    commands.filter((c) => typeof c.id === "string" && c.id.startsWith("omp-ui-initial-openui-guidance-"));
-  const openUiText = (arm: Command): string => {
-    const message = String(arm.message);
-    const prefix = `/${Core.OPENUI_GUIDANCE_COMMAND} set `;
-    expect(message.startsWith(prefix)).toBe(true);
-    const parsed: unknown = JSON.parse(message.slice(prefix.length));
-    if (!Core.isObject(parsed) || typeof parsed.text !== "string") {
-      throw new Error(`unexpected OpenUI guidance payload: ${message}`);
-    }
-    return parsed.text;
+  const openUiSection = (commands: Command[]): { arm: Command; text: string } | null => {
+    const arms = standingGuidanceArms(commands);
+    expect(arms).toHaveLength(1);
+    const text = parseStandingGuidanceArm(arms[0]!).openUi;
+    return text !== undefined ? { arm: arms[0]!, text } : null;
   };
   const dispatchedBy = (kind: "user" | "agent" | "mcp" | "webhook" | "routine"): Partial<Core.OwnedSessionRecord> => ({
     fleet: {
@@ -11769,12 +11761,11 @@ describe("OpenUI guidance arm (#1597)", () => {
     const { manager } = setup({ mode: "rpc-ui" });
     await resume(manager);
     const commands = lastCommands();
-    const arms = openUiArms(commands);
-    expect(arms).toHaveLength(1);
-    const text = openUiText(arms[0]!);
-    expect(text).toContain("Reach for omp-ui_render_ui proactively");
-    expect(text).toContain("omp-ui://openui/spec");
-    const at = commands.indexOf(arms[0]!);
+    const found = openUiSection(commands);
+    expect(found).not.toBeNull();
+    expect(found!.text).toContain("Reach for omp-ui_render_ui proactively");
+    expect(found!.text).toContain("omp-ui://openui/spec");
+    const at = commands.indexOf(found!.arm);
     expect(at).toBeLessThan(commands.findIndex((c) => c.type === "set_event_filter"));
     expect(at).toBeLessThan(commands.findIndex((c) => c.type === "set_host_tools"));
   });
@@ -11785,18 +11776,18 @@ describe("OpenUI guidance arm (#1597)", () => {
       ownedSessionRecord({ tabId: "chat-openui", lineageDir: "omp-ui--chat--openui", projectCwd: Core.chatDirPath(path.join(base, "chats")), chat: true }),
     );
     await manager.spawn({ origin: "resume", resumeTabId: "chat-openui", cols: 80, rows: 24 });
-    const arms = openUiArms(lastCommands());
-    expect(arms).toHaveLength(1);
-    expect(openUiText(arms[0]!)).toContain("Prefer omp-ui_render_ui by default");
+    const found = openUiSection(lastCommands());
+    expect(found).not.toBeNull();
+    expect(found!.text).toContain("Prefer omp-ui_render_ui by default");
   });
 
   it("arms on a user-initiated fleet dispatch", async () => {
     const { manager, registry } = setup({ mode: "rpc-ui" });
     registry.updateSession(TAB, dispatchedBy("user"));
     await resume(manager);
-    const arms = openUiArms(lastCommands());
-    expect(arms).toHaveLength(1);
-    expect(openUiText(arms[0]!)).toContain("Reach for omp-ui_render_ui proactively");
+    const found = openUiSection(lastCommands());
+    expect(found).not.toBeNull();
+    expect(found!.text).toContain("Reach for omp-ui_render_ui proactively");
   });
 
   it("arms on a swarm coordinator", async () => {
@@ -11805,14 +11796,14 @@ describe("OpenUI guidance arm (#1597)", () => {
       swarm: { swarmId: "sw-1597", handle: "coord", role: "coordinator", group: null, coordinatorTabId: TAB },
     });
     await resume(manager);
-    expect(openUiArms(lastCommands())).toHaveLength(1);
+    expect(openUiSection(lastCommands())).not.toBeNull();
   });
 
   it.each(["agent", "mcp", "webhook", "routine"] as const)("skips arming on %s-dispatched sessions", async (kind) => {
     const { manager, registry } = setup({ mode: "rpc-ui" });
     registry.updateSession(TAB, dispatchedBy(kind));
     await resume(manager);
-    expect(openUiArms(lastCommands())).toHaveLength(0);
+    expect(openUiSection(lastCommands())).toBeNull();
   });
 
   it("skips arming on routine sessions even without fleet metadata", async () => {
@@ -11828,7 +11819,7 @@ describe("OpenUI guidance arm (#1597)", () => {
       },
     });
     await resume(manager);
-    expect(openUiArms(lastCommands())).toHaveLength(0);
+    expect(openUiSection(lastCommands())).toBeNull();
   });
 
   it("skips arming on non-coordinator swarm workers", async () => {
@@ -11837,7 +11828,7 @@ describe("OpenUI guidance arm (#1597)", () => {
       swarm: { swarmId: "sw-1597", handle: "worker-1", role: "worker", group: null, coordinatorTabId: "coord-1" },
     });
     await resume(manager);
-    expect(openUiArms(lastCommands())).toHaveLength(0);
+    expect(openUiSection(lastCommands())).toBeNull();
   });
 });
 

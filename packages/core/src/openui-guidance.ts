@@ -1,51 +1,18 @@
-import * as path from "node:path";
 import { isOutsideSenderKind, type FleetRequester } from "./fleet";
-import { writeLineageArtifact } from "./lineage-artifact";
-import { hiddenContextArmMessage, hiddenContextExtensionSource } from "./hidden-context-extension";
 
 /**
- * Proactive OpenUI guidance (#1597, ADR-0106): one hidden custom message
- * (ADR-0060) telling human-facing interactive native sessions when to reach for
- * `omp-ui_render_ui` proactively instead of Markdown tables or long prose walls,
- * calibrated to Chat vs. Project posture.
+ * Proactive OpenUI guidance (#1597, ADR-0106, ADR-0108): pure eligibility and
+ * text composition for the `openUi` section of the standing guidance bridge.
+ * Tells human-facing interactive native sessions when to reach for
+ * `omp-ui_render_ui` proactively instead of Markdown tables or long prose
+ * walls, calibrated to Chat vs. Project posture.
  *
- * Armed via initialCommands on every interactive native spawn; skipped on
- * unattended or machine-consumed sessions (agent fleet children, routines,
- * webhooks, MCP senders, non-coordinator swarm workers). Deduplicated by
- * content so resumes with unchanged copy stay quiet while copy or posture
- * changes re-pin cleanly.
+ * Armed on every interactive native spawn; skipped on unattended or
+ * machine-consumed sessions (agent fleet children, routines, webhooks, MCP
+ * senders, non-coordinator swarm workers).
  */
 
-export const OPENUI_GUIDANCE_COMMAND = "omp-ui-openui-guidance";
-export const OPENUI_GUIDANCE_CUSTOM_TYPE = "omp-ui:openui-guidance";
 export const OPENUI_GUIDANCE_TEXT_MAX = 2_000;
-/** The extension file lives beside the transcript so it dies with the lineage. */
-const EXTENSION = "omp-ui-openui-guidance.ts";
-
-export function openUiGuidanceExtensionPath(lineageDir: string): string {
-  return path.join(lineageDir, EXTENSION);
-}
-
-/** Rewritten on every rpc spawn, like every generated bridge. */
-export function writeOpenUiGuidanceExtension(lineageDir: string): string {
-  return writeLineageArtifact(
-    lineageDir,
-    openUiGuidanceExtensionPath(lineageDir),
-    hiddenContextExtensionSource({
-      command: OPENUI_GUIDANCE_COMMAND,
-      customType: OPENUI_GUIDANCE_CUSTOM_TYPE,
-      textMax: OPENUI_GUIDANCE_TEXT_MAX,
-      label: "omp-ui OpenUI guidance",
-      resendOn: ["session_compact", "session_branch", "session_switch"],
-      dedupe: "content",
-    }),
-  );
-}
-
-/** The hidden slash command the spawner pushes ahead of the readiness commands. */
-export function openUiGuidanceArmMessage(text: string): string {
-  return hiddenContextArmMessage(OPENUI_GUIDANCE_COMMAND, text);
-}
 
 export type OpenUiGuidanceKind = "chat" | "project";
 
@@ -61,9 +28,9 @@ export interface OpenUiGuidanceEligibility {
 
 /**
  * Pure predicate deciding whether a native session receives proactive OpenUI
- * hidden-context guidance. Unattended / machine-consumed sessions skip it so
- * they do not emit transcript cards nobody views (the tool itself stays
- * registered for explicit prompts).
+ * standing guidance. Unattended / machine-consumed sessions skip it so they do
+ * not emit transcript cards nobody views (the tool itself stays registered for
+ * explicit prompts).
  */
 export function shouldArmOpenUiGuidance(input: OpenUiGuidanceEligibility): boolean {
   if (input.chat) return true;
@@ -74,8 +41,7 @@ export function shouldArmOpenUiGuidance(input: OpenUiGuidanceEligibility): boole
   return true;
 }
 
-const OPENING =
-  "omp-ui OpenUI guidance. This replaces any earlier omp-ui OpenUI guidance message.";
+const OPENING = "omp-ui OpenUI guidance.";
 
 const SHARED_RULES =
   "Before your first omp-ui_render_ui call in a session, read omp-ui://openui/spec once for component signatures and syntax. " +
@@ -97,7 +63,7 @@ const PROJECT_POSTURE =
 
 /**
  * Model-facing guidance calibrated to Chat vs. Project sessions. Always stays
- * well within OPENUI_GUIDANCE_TEXT_MAX (the bridge drops anything larger).
+ * well within OPENUI_GUIDANCE_TEXT_MAX.
  */
 export function openUiGuidance(kind: OpenUiGuidanceKind): string {
   const posture = kind === "chat" ? CHAT_POSTURE : PROJECT_POSTURE;

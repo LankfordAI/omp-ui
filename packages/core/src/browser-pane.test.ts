@@ -1,16 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
-  BROWSER_PANE_COMMAND,
+  BROWSER_PANE_ENDPOINT_PATTERN,
   BROWSER_PANE_FRAME_HEADER_BYTES,
   browserPaneCssSize,
   browserPaneInstruction,
-  browserPaneSetMessage,
   decodeBrowserPaneFrame,
   encodeBrowserPaneFrameHeader,
   isAllowedBrowserPaneSubframeUrl,
   isAllowedBrowserPaneTopLevelUrl,
   isLoopbackHost,
-  parseBrowserPaneSetArgs,
   type BrowserPaneFrameHeader,
 } from "./browser-pane";
 
@@ -55,34 +53,22 @@ describe("frame header codec", () => {
   });
 });
 
-describe("set payload parsing", () => {
-  it("accepts exactly { cdpUrl } naming a loopback port with a 43-char base64url token path", () => {
-    expect(parseBrowserPaneSetArgs(JSON.stringify({ cdpUrl: ENDPOINT }))).toEqual({ cdpUrl: ENDPOINT });
+describe("endpoint pattern", () => {
+  const re = new RegExp(BROWSER_PANE_ENDPOINT_PATTERN);
+  it("accepts a loopback port with a 43-char base64url token path", () => {
+    expect(re.test(ENDPOINT)).toBe(true);
     const mixed = `http://127.0.0.1:65535/${"aZ09-_".repeat(7)}a`;
-    expect(parseBrowserPaneSetArgs(JSON.stringify({ cdpUrl: mixed }))).toEqual({ cdpUrl: mixed });
+    expect(re.test(mixed)).toBe(true);
   });
 
   it.each([
-    ["an extra key", JSON.stringify({ cdpUrl: ENDPOINT, extra: 1 })],
-    ["a non-loopback host", JSON.stringify({ cdpUrl: `http://192.168.1.4:4242/${TOKEN}` })],
-    ["localhost by name", JSON.stringify({ cdpUrl: `http://localhost:4242/${TOKEN}` })],
-    ["https", JSON.stringify({ cdpUrl: `https://127.0.0.1:4242/${TOKEN}` })],
-    ["a short token", JSON.stringify({ cdpUrl: `http://127.0.0.1:4242/${"A".repeat(42)}` })],
-    ["a trailing path", JSON.stringify({ cdpUrl: `${ENDPOINT}/` })],
-    ["a non-string cdpUrl", JSON.stringify({ cdpUrl: 42 })],
-    ["an array", JSON.stringify([ENDPOINT])],
-    ["a bare string", JSON.stringify(ENDPOINT)],
-    ["null", "null"],
-    ["bad JSON", "{cdpUrl:"],
-  ])("rejects %s", (_label, args) => {
-    expect(parseBrowserPaneSetArgs(args)).toBeNull();
-  });
-
-  it("round-trips the spawner's set message through the parser", () => {
-    const message = browserPaneSetMessage(ENDPOINT);
-    const prefix = `/${BROWSER_PANE_COMMAND} set `;
-    expect(message.startsWith(prefix)).toBe(true);
-    expect(parseBrowserPaneSetArgs(message.slice(prefix.length))).toEqual({ cdpUrl: ENDPOINT });
+    ["a non-loopback host", `http://192.168.1.4:4242/${TOKEN}`],
+    ["localhost by name", `http://localhost:4242/${TOKEN}`],
+    ["https", `https://127.0.0.1:4242/${TOKEN}`],
+    ["a short token", `http://127.0.0.1:4242/${"A".repeat(42)}`],
+    ["a trailing path", `${ENDPOINT}/`],
+  ])("rejects %s", (_label, url) => {
+    expect(re.test(url)).toBe(false);
   });
 });
 
@@ -148,12 +134,13 @@ describe("loopback host predicate (#1023)", () => {
   });
 });
 
-describe("hidden instruction", () => {
-  it("names the endpoint exactly once, as a string app", () => {
+describe("standing instruction", () => {
+  it("names the endpoint exactly once, as a string app, without the retired supersede sentence", () => {
     const text = browserPaneInstruction(ENDPOINT);
     expect(text.split(ENDPOINT)).toHaveLength(2);
     expect(text).toContain(`app: "${ENDPOINT}" });`);
     expect(text).not.toContain("cdp_url");
+    expect(text).not.toContain("supersedes any earlier");
   });
 
   it("carries the direct-tools-first routing policy (#561)", () => {

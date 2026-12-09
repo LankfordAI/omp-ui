@@ -9,5 +9,7 @@
  *
  * CI proves only the pinned current harness (.github/workflows/check.yml);
  * bump this floor in the same change that adopts a newer omp's features.
+ * 19.4.9 requires 19.4's `toolCommandPromptDelivery` in `agent-session.ts`
+ * so `before_agent_start` system-prompt appending preserves the tool-command catalog.
  */
-export const MIN_SUPPORTED_OMP = "19.2.1";
+export const MIN_SUPPORTED_OMP = "19.4.9";
