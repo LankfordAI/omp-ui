@@ -603,6 +603,57 @@ const VALID_ARGS = {
   fleetTerminalClose: ["term-1"],
   fleetTerminalInput: ["term-1", "ls\r"],
   fleetTerminalResize: ["term-1", 100, 30],
+  fleetGitHasCommit: [
+    {
+      requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null },
+      projectCwd: "/srv/app",
+      sha: "a".repeat(40),
+    },
+  ],
+  fleetGitBundlePushStart: [
+    {
+      requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null },
+      projectCwd: "/srv/app",
+      syncId: "sync-1",
+      totalBytes: 4096,
+    },
+  ],
+  fleetGitBundlePushChunk: [
+    {
+      requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null },
+      transferId: "transfer-1",
+      seq: 0,
+      data: "aGVsbG8=",
+    },
+  ],
+  fleetGitBundlePushFinish: [
+    {
+      requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null },
+      transferId: "transfer-1",
+    },
+  ],
+  fleetGitBundlePullStart: [
+    {
+      requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null },
+      worktreePath: "/srv/worktrees/app-1",
+      baseRef: "main",
+      branch: "feature/work",
+      includeDirty: false,
+    },
+  ],
+  fleetGitBundlePullChunk: [
+    {
+      requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null },
+      transferId: "transfer-1",
+    },
+  ],
+  fleetGitBundlePullAbort: [
+    {
+      requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null },
+      transferId: "transfer-1",
+    },
+  ],
+  fleetPullBranch: ["tab-1", "fleet/studio/feat", { includeDirty: true }],
   setFleetExecEnabled: [true],
   setFleetExecCeiling: ["manage"],
   setFleetProjectRoots: [["/srv/repos"]],
@@ -878,6 +929,10 @@ describe("transport dispatch", () => {
     ],
     [CH.fleetDispatch, [{ targets: { kind: "explicit", picks: [{ machineKey: "local", projectCwd: "/p" }] }, prompt: "x", title: null, workspace: "worktree", planMode: false, requires: ["bad\x00tok"] }], "argument 0"],
     [CH.fleetDispatch, [{ targets: { kind: "explicit", picks: [] }, prompt: "x", title: null, workspace: "worktree", planMode: false }], "argument 0"],
+    [CH.fleetGitHasCommit, [{ requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null }, projectCwd: "/srv/app", sha: "not-a-sha" }], "argument 0"],
+    [CH.fleetGitBundlePushStart, [{ requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null }, projectCwd: "/srv/app", syncId: "../bad", totalBytes: 100 }], "argument 0"],
+    [CH.fleetGitBundlePullStart, [{ requester: { instanceId: "instance-1", label: "workstation", kind: "user", sourceTabId: null }, worktreePath: "/srv/wt", baseRef: "--exec=bad", branch: "HEAD" }], "argument 0"],
+    [CH.fleetPullBranch, ["tab-1", null, { includeDirty: "yes" }], "argument 2"],
     [CH.setFleetPlacement, ["local", "always"], "argument 1"],
     [CH.setFleetPlacement, ["k".repeat(65), "prefer"], "argument 0"],
     [

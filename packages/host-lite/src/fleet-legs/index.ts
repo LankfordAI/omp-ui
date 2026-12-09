@@ -9,6 +9,7 @@ export { registerFleetLegs } from "./register-fleet-legs.js";
 export type {
   FleetExecCommandSpec,
   FleetExecLegs,
+  FleetGitBundleLegs,
   FleetHostReportLegs,
   FleetLegsDeps,
   FleetLegsHandle,

@@ -1,0 +1,416 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  createLocalGitBundle,
+  FleetGitBundleService,
+  snapshotLocalWipCommit,
+  unbundlePulledBranch,
+} from "./fleet-git-bundle";
+import {
+  defaultPullBranchName,
+  FLEET_GIT_BUNDLE_CHUNK_BYTES,
+  FLEET_GIT_BUNDLE_MAX_BYTES,
+  FLEET_GIT_SYNC_REF_PREFIX,
+  isSafeSyncId,
+  isValidGitSha,
+  sanitizeLocalPullBranchName,
+} from "./fleet-git-sync";
+import type { FleetRequester } from "./fleet";
+import { git } from "./git";
+
+const REQUESTER: FleetRequester = {
+  instanceId: "dispatcher-1",
+  label: "workstation",
+  kind: "user",
+  sourceTabId: null,
+};
+
+const tempRoots: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempRoots.push(dir);
+  return dir;
+}
+
+async function initRepo(dir: string): Promise<void> {
+  fs.mkdirSync(dir, { recursive: true });
+  await git(dir, ["init", "-b", "main"]);
+  await git(dir, ["config", "user.name", "Test User"]);
+  await git(dir, ["config", "user.email", "test@example.com"]);
+}
+
+async function commitFile(dir: string, relPath: string, content: string, message: string): Promise<string> {
+  const fullPath = path.join(dir, relPath);
+  fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+  fs.writeFileSync(fullPath, content, "utf8");
+  await git(dir, ["add", relPath]);
+  await git(dir, ["commit", "-m", message]);
+  return (await git(dir, ["rev-parse", "HEAD"])).trim();
+}
+
+async function cloneRepo(src: string, dest: string): Promise<void> {
+  await git(path.dirname(dest), ["clone", src, dest]);
+  await git(dest, ["config", "user.name", "Test User"]);
+  await git(dest, ["config", "user.email", "test@example.com"]);
+}
+
+function readFileChunks(filePath: string, chunkBytes = 16 * 1024): string[] {
+  const buf = fs.readFileSync(filePath);
+  const chunks: string[] = [];
+  for (let offset = 0; offset < buf.length; offset += chunkBytes) {
+    chunks.push(buf.subarray(offset, Math.min(buf.length, offset + chunkBytes)).toString("base64"));
+  }
+  return chunks;
+}
+
+afterEach(() => {
+  while (tempRoots.length > 0) {
+    const dir = tempRoots.pop()!;
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Best-effort test cleanup.
+    }
+  }
+});
+
+describe("fleet-git-sync pure validators and branch helpers", () => {
+  it("validates syncIds, git SHAs, and local pull branch names", () => {
+    expect(isSafeSyncId("dispatch-123_abc.1")).toBe(true);
+    expect(isSafeSyncId("../escape")).toBe(false);
+    expect(isSafeSyncId("bad..id")).toBe(false);
+    expect(isSafeSyncId("bad.lock")).toBe(false);
+    expect(isSafeSyncId("-leading-dash")).toBe(false);
+
+    expect(isValidGitSha("a".repeat(40))).toBe(true);
+    expect(isValidGitSha("0123456789abcdef".repeat(4))).toBe(true);
+    expect(isValidGitSha("deadbeef")).toBe(false);
+    expect(isValidGitSha("g".repeat(40))).toBe(false);
+
+    expect(sanitizeLocalPullBranchName("  fleet/studio/feat-1  ")).toBe("fleet/studio/feat-1");
+    expect(sanitizeLocalPullBranchName("refs/heads/fleet/studio/feat-1")).toBe("fleet/studio/feat-1");
+    expect(sanitizeLocalPullBranchName("-bad")).toBeNull();
+    expect(sanitizeLocalPullBranchName("bad..ref")).toBeNull();
+    expect(sanitizeLocalPullBranchName("bad@{1}")).toBeNull();
+    expect(sanitizeLocalPullBranchName("bad.lock")).toBeNull();
+    expect(sanitizeLocalPullBranchName("bad space")).toBeNull();
+  });
+
+  it("derives default pull branch names as fleet/<slug(nickname)>/<short-branch>", () => {
+    expect(defaultPullBranchName("Mac Studio", "feature/my-work")).toBe("fleet/mac-studio/my-work");
+    expect(defaultPullBranchName("GPU Box #1", "app/main/a1b2c3d4")).toBe("fleet/gpu-box-1/main-a1b2c3d4");
+  });
+});
+
+describe("FleetGitBundleService and local helpers (real git repos)", () => {
+  it("reports hasCommit accurately for present, absent, and invalid SHAs", async () => {
+    const root = makeTempDir("omp-git-has-");
+    const repo = path.join(root, "repo");
+    await initRepo(repo);
+    const commit1 = await commitFile(repo, "README.md", "hello\n", "initial");
+
+    const service = new FleetGitBundleService({ tmpDir: path.join(root, "tmp") });
+    try {
+      expect(await service.hasCommit(repo, commit1)).toBe(true);
+      expect(await service.hasCommit(repo, "f".repeat(40))).toBe(false);
+      expect(await service.hasCommit(repo, "not-a-sha")).toBe(false);
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it("pushes a delta bundle and unbundles into refs/omp-ui/sync/<id> without touching target HEAD or branches", async () => {
+    const root = makeTempDir("omp-git-push-");
+    const localRepo = path.join(root, "local");
+    const memberRepo = path.join(root, "member");
+    await initRepo(localRepo);
+    const baseSha = await commitFile(localRepo, "file.txt", "base\n", "base commit");
+    await cloneRepo(localRepo, memberRepo);
+
+    // Local advances ahead of member.
+    const localCommit2 = await commitFile(localRepo, "file.txt", "updated\n", "local change");
+    const memberHeadBefore = (await git(memberRepo, ["rev-parse", "HEAD"])).trim();
+    const memberMainBefore = (await git(memberRepo, ["rev-parse", "refs/heads/main"])).trim();
+    expect(memberHeadBefore).toBe(baseSha);
+
+    const bundle = await createLocalGitBundle(localRepo, localCommit2, memberHeadBefore, {
+      tmpDir: path.join(root, "local-tmp"),
+    });
+
+    const service = new FleetGitBundleService({ tmpDir: path.join(root, "member-tmp") });
+    try {
+      expect(await service.hasCommit(memberRepo, localCommit2)).toBe(false);
+
+      const start = service.pushStart(REQUESTER.instanceId, {
+        requester: REQUESTER,
+        projectCwd: memberRepo,
+        syncId: "dispatch-42",
+        totalBytes: bundle.totalBytes,
+      });
+      expect(start.status).toBe("accepted");
+      if (start.status !== "accepted") throw new Error("expected accepted");
+
+      const chunks = readFileChunks(bundle.bundlePath, 4096);
+      for (let seq = 0; seq < chunks.length; seq += 1) {
+        const res = service.pushChunk(REQUESTER.instanceId, {
+          requester: REQUESTER,
+          transferId: start.transferId,
+          seq,
+          data: chunks[seq]!,
+        });
+        expect(res).toEqual({ status: "accepted" });
+      }
+
+      const finish = await service.pushFinish(REQUESTER.instanceId, {
+        requester: REQUESTER,
+        transferId: start.transferId,
+      });
+      expect(finish).toEqual({
+        status: "accepted",
+        ref: `${FLEET_GIT_SYNC_REF_PREFIX}dispatch-42`,
+        sha: localCommit2,
+        projectCwd: memberRepo,
+        hasSubmodules: false,
+      });
+
+      // Verify sync ref resolves to localCommit2 while member's HEAD and main branch stayed untouched.
+      expect((await git(memberRepo, ["rev-parse", `${FLEET_GIT_SYNC_REF_PREFIX}dispatch-42`])).trim()).toBe(localCommit2);
+      expect((await git(memberRepo, ["rev-parse", "HEAD"])).trim()).toBe(memberHeadBefore);
+      expect((await git(memberRepo, ["rev-parse", "refs/heads/main"])).trim()).toBe(memberMainBefore);
+      expect(await service.hasCommit(memberRepo, localCommit2)).toBe(true);
+    } finally {
+      bundle.cleanup();
+      service.dispose();
+    }
+  });
+
+  it("initializes a new repo under the first free declared project root when initRepoName is set", async () => {
+    const root = makeTempDir("omp-git-init-");
+    const localRepo = path.join(root, "local");
+    const projectRoot = path.join(root, "projects");
+    fs.mkdirSync(projectRoot, { recursive: true });
+    await initRepo(localRepo);
+    const headSha = await commitFile(localRepo, "hello.txt", "world\n", "init");
+
+    const bundle = await createLocalGitBundle(localRepo, headSha, null, {
+      tmpDir: path.join(root, "local-tmp"),
+    });
+
+    const registered: string[] = [];
+    const service = new FleetGitBundleService({ tmpDir: path.join(root, "member-tmp") });
+    try {
+      const start = service.pushStart(REQUESTER.instanceId, {
+        requester: REQUESTER,
+        projectCwd: "",
+        syncId: "provision-1",
+        totalBytes: bundle.totalBytes,
+        initRepoName: "my-new-app",
+      });
+      if (start.status !== "accepted") throw new Error("expected accepted");
+
+      const chunks = readFileChunks(bundle.bundlePath, 4096);
+      for (let seq = 0; seq < chunks.length; seq += 1) {
+        expect(
+          service.pushChunk(REQUESTER.instanceId, {
+            requester: REQUESTER,
+            transferId: start.transferId,
+            seq,
+            data: chunks[seq]!,
+          }),
+        ).toEqual({ status: "accepted" });
+      }
+
+      const finish = await service.pushFinish(
+        REQUESTER.instanceId,
+        { requester: REQUESTER, transferId: start.transferId },
+        {
+          projectRoots: [projectRoot],
+          addProject: (dir) => {
+            registered.push(dir);
+          },
+        },
+      );
+      expect(finish.status).toBe("accepted");
+      if (finish.status !== "accepted") throw new Error("expected accepted");
+      expect(finish.sha).toBe(headSha);
+      expect(finish.projectCwd).toBe(path.join(fs.realpathSync(projectRoot), "my-new-app"));
+      expect(registered).toEqual([finish.projectCwd]);
+      expect(fs.readFileSync(path.join(finish.projectCwd, "hello.txt"), "utf8")).toBe("world\n");
+    } finally {
+      bundle.cleanup();
+      service.dispose();
+    }
+  });
+
+  it("snapshots uncommitted tracked and untracked edits without mutating the working tree", async () => {
+    const root = makeTempDir("omp-git-wip-");
+    const repo = path.join(root, "repo");
+    await initRepo(repo);
+    const headSha = await commitFile(repo, "a.txt", "original\n", "initial");
+
+    // Clean tree returns HEAD verbatim.
+    expect(await snapshotLocalWipCommit(repo)).toBe(headSha);
+
+    // Modify tracked file and add an untracked file.
+    fs.writeFileSync(path.join(repo, "a.txt"), "modified\n", "utf8");
+    fs.writeFileSync(path.join(repo, "untracked.txt"), "brand new\n", "utf8");
+    const statusBefore = await git(repo, ["status", "--porcelain"]);
+
+    const wipSha = await snapshotLocalWipCommit(repo);
+    expect(wipSha).not.toBe(headSha);
+    expect(isValidGitSha(wipSha)).toBe(true);
+
+    // Working tree, index, and HEAD must remain untouched.
+    expect((await git(repo, ["rev-parse", "HEAD"])).trim()).toBe(headSha);
+    expect(await git(repo, ["status", "--porcelain"])).toBe(statusBefore);
+
+    // Snapshot commit contains both edits.
+    expect(await git(repo, ["show", `${wipSha}:a.txt`])).toBe("modified\n");
+    expect(await git(repo, ["show", `${wipSha}:untracked.txt`])).toBe("brand new\n");
+  });
+
+  it("pulls a remote branch back, detects dirty count and .gitmodules, and refuses non-FF divergent overwrite", async () => {
+    const root = makeTempDir("omp-git-pull-");
+    const localRepo = path.join(root, "local");
+    const memberRepo = path.join(root, "member");
+    await initRepo(localRepo);
+    const baseSha = await commitFile(localRepo, "app.txt", "v1\n", "base");
+    await cloneRepo(localRepo, memberRepo);
+
+    // Member works on a feature branch, adds .gitmodules, and leaves one dirty file.
+    await git(memberRepo, ["checkout", "-b", "feature/remote-work"]);
+    await commitFile(memberRepo, ".gitmodules", "[submodule \"sub\"]\n\tpath = sub\n\turl = https://example.com/sub.git\n", "add gitmodules");
+    const remoteHead = await commitFile(memberRepo, "app.txt", "v2 from member\n", "remote work");
+    fs.writeFileSync(path.join(memberRepo, "dirty.txt"), "uncommitted\n", "utf8");
+
+    const service = new FleetGitBundleService({
+      tmpDir: path.join(root, "member-tmp"),
+      chunkBytes: 1024,
+    });
+    const pullBundlePath = path.join(root, "pulled.bundle");
+
+    try {
+      const start = await service.pullStart(REQUESTER.instanceId, {
+        requester: REQUESTER,
+        worktreePath: memberRepo,
+        baseRef: baseSha,
+        branch: "feature/remote-work",
+        includeDirty: false,
+      });
+      expect(start.status).toBe("accepted");
+      if (start.status !== "accepted") throw new Error("expected accepted");
+      expect(start.headSha).toBe(remoteHead);
+      expect(start.dirtyCount).toBe(1);
+      expect(start.hasSubmodules).toBe(true);
+
+      const received: Buffer[] = [];
+      let expectedSeq = 0;
+      for (;;) {
+        const chunk = service.pullChunk(REQUESTER.instanceId, {
+          requester: REQUESTER,
+          transferId: start.transferId,
+        });
+        expect(chunk.status).toBe("chunk");
+        if (chunk.status !== "chunk") throw new Error("expected chunk");
+        expect(chunk.seq).toBe(expectedSeq);
+        expectedSeq += 1;
+        if (chunk.data.length > 0) received.push(Buffer.from(chunk.data, "base64"));
+        if (chunk.done) break;
+      }
+      fs.writeFileSync(pullBundlePath, Buffer.concat(received));
+
+      const localBranch = defaultPullBranchName("studio", "feature/remote-work");
+      expect(localBranch).toBe("fleet/studio/remote-work");
+      const unbundled = await unbundlePulledBranch(localRepo, pullBundlePath, localBranch);
+      expect(unbundled.headSha).toBe(remoteHead);
+      expect((await git(localRepo, ["rev-parse", `refs/heads/${localBranch}`])).trim()).toBe(remoteHead);
+      expect(await git(localRepo, ["show", `${localBranch}:app.txt`])).toBe("v2 from member\n");
+
+      // Create a divergent commit on the same local branch, then verify non-FF overwrite is refused.
+      await git(localRepo, ["checkout", localBranch]);
+      await commitFile(localRepo, "divergent.txt", "local only\n", "divergent local commit");
+      await git(localRepo, ["checkout", "main"]);
+
+      await expect(unbundlePulledBranch(localRepo, pullBundlePath, localBranch)).rejects.toThrow(/diverged/i);
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it("refuses bundles exceeding the max-bytes cap on pushStart, pushChunk, and pullStart", async () => {
+    const root = makeTempDir("omp-git-cap-");
+    const repo = path.join(root, "repo");
+    await initRepo(repo);
+    await commitFile(repo, "big.bin", "x".repeat(4096), "initial");
+
+    // 1. Default 32 MiB cap refusal on pushStart.
+    const defaultService = new FleetGitBundleService({ tmpDir: path.join(root, "tmp-default") });
+    try {
+      const startRefused = defaultService.pushStart(REQUESTER.instanceId, {
+        requester: REQUESTER,
+        projectCwd: repo,
+        syncId: "too-big",
+        totalBytes: FLEET_GIT_BUNDLE_MAX_BYTES + 1,
+      });
+      expect(startRefused.status).toBe("refused");
+      if (startRefused.status === "refused") {
+        expect(startRefused.reason).toContain("git remote");
+      }
+    } finally {
+      defaultService.dispose();
+    }
+
+    // 2. Running byte cap enforcement on pushChunk & pullStart via configurable maxBytes test seam.
+    const cappedService = new FleetGitBundleService({
+      tmpDir: path.join(root, "tmp-capped"),
+      maxBytes: 128,
+      chunkBytes: FLEET_GIT_BUNDLE_CHUNK_BYTES,
+    });
+    try {
+      const start = cappedService.pushStart(REQUESTER.instanceId, {
+        requester: REQUESTER,
+        projectCwd: repo,
+        syncId: "chunk-overflow",
+        totalBytes: 100,
+      });
+      expect(start.status).toBe("accepted");
+      if (start.status !== "accepted") throw new Error("expected accepted");
+
+      const chunk0 = cappedService.pushChunk(REQUESTER.instanceId, {
+        requester: REQUESTER,
+        transferId: start.transferId,
+        seq: 0,
+        data: Buffer.alloc(80, 0x41).toString("base64"),
+      });
+      expect(chunk0).toEqual({ status: "accepted" });
+
+      const chunk1 = cappedService.pushChunk(REQUESTER.instanceId, {
+        requester: REQUESTER,
+        transferId: start.transferId,
+        seq: 1,
+        data: Buffer.alloc(80, 0x42).toString("base64"),
+      });
+      expect(chunk1.status).toBe("refused");
+      if (chunk1.status === "refused") {
+        expect(chunk1.reason).toContain("git remote");
+      }
+
+      // pullStart refuses when generated bundle exceeds maxBytes.
+      const pullRefused = await cappedService.pullStart(REQUESTER.instanceId, {
+        requester: REQUESTER,
+        worktreePath: repo,
+        baseRef: null,
+        branch: "HEAD",
+      });
+      expect(pullRefused.status).toBe("refused");
+      if (pullRefused.status === "refused") {
+        expect(pullRefused.reason).toContain("git remote");
+      }
+    } finally {
+      cappedService.dispose();
+    }
+  });
+});

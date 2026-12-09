@@ -161,6 +161,8 @@ import {
   type FleetSendOutcome,
   type FleetToolFinishArgs,
   type FleetFinishRequest,
+  type FleetPullBranchOptions,
+  type FleetPullBranchResult,
   type FleetFinishOutcome,
   type FleetFinishWorkingBranch,
   type FleetRequester,
@@ -327,6 +329,12 @@ export interface SessionSchedulerLike {
   stop(tabId: string, dispatchId: string): Promise<FleetStopOutcome>;
   /** omp-ui_session_settle (#1400): reap a child this tab dispatched. */
   settle(tabId: string, dispatchId: string): Promise<FleetSettleOutcome>;
+  /** omp-ui_session_pull (Phase 6): pull a remote session's worktree branch into the local checkout. */
+  pullBranchByDispatchId?(
+    dispatchId: string,
+    localBranchName?: string | null,
+    opts?: FleetPullBranchOptions,
+  ): Promise<FleetPullBranchResult>;
 }
 
 /**
@@ -941,6 +949,13 @@ export class SessionManager {
               finish: (tabId, args) => sessionScheduler().finish(tabId, args),
               stop: (tabId, dispatchId) => sessionScheduler().stop(tabId, dispatchId),
               settle: (tabId, dispatchId) => sessionScheduler().settle(tabId, dispatchId),
+              pull: (dispatchId, localBranch, opts) => {
+                const scheduler = sessionScheduler();
+                if (scheduler.pullBranchByDispatchId === undefined) {
+                  return Promise.resolve({ ok: false, reason: "branch pull is not available in this session" });
+                }
+                return scheduler.pullBranchByDispatchId(dispatchId, localBranch, opts);
+              },
             },
           }),
       ...(fleetHosts === undefined && localProjectAdd === undefined

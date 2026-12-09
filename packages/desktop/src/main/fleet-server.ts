@@ -23,6 +23,7 @@ import {
   isUnsafeFleetId,
   maskCommandSecrets,
   FLEET_BINDING_REFUSAL,
+  FleetGitBundleService,
   type AppUpdateState,
   type FleetAuditEntry,
   type FleetDetachedExecRequest,
@@ -31,6 +32,20 @@ import {
   type FleetExecPollOutcome,
   type FleetExecPollRequest,
   type FleetExecRequest,
+  type FleetGitBundlePullAbortRequest,
+  type FleetGitBundlePullChunkOutcome,
+  type FleetGitBundlePullChunkRequest,
+  type FleetGitBundlePullStartOutcome,
+  type FleetGitBundlePullStartRequest,
+  type FleetGitBundlePushChunkOutcome,
+  type FleetGitBundlePushChunkRequest,
+  type FleetGitBundlePushFinishOutcome,
+  type FleetGitBundlePushFinishRequest,
+  type FleetGitBundlePushStartOutcome,
+  type FleetGitBundlePushStartRequest,
+  type FleetGitHasCommitOutcome,
+  type FleetGitHasCommitRequest,
+  type FleetGitBundleServiceOptions,
   type FleetGrantRaiseOutcome,
   type FleetGrantRaiseRequest,
   type FleetGrantRecord,
@@ -184,6 +199,7 @@ export interface FleetServerDeps {
   commandDeps?: FleetCommandDeps;
   terminalSpawn?: FleetTerminalsDeps["spawn"];
   execGit?: (file: string, args: string[], opts: { cwd: string; timeout: number }) => Promise<{ stdout: Buffer }>;
+  gitBundleOptions?: FleetGitBundleServiceOptions;
 }
 
 export class FleetServer {
@@ -195,6 +211,9 @@ export class FleetServer {
   /** jobId → the omp version an accepted stage was about to install; consumed
    *  by the registry's onFinish so onOmpApplied never fires for revoked work. */
   readonly #ompJobVersions = new Map<string, string>();
+  readonly #gitBundles: FleetGitBundleService;
+  /** transferId -> whether the push transfer requests on-demand repo initialization (requires "manage" rung). */
+  readonly #gitPushInitTransfers = new Set<string>();
 
   constructor(deps: FleetServerDeps) {
     this.#deps = deps;
@@ -221,6 +240,7 @@ export class FleetServer {
       onEnd: (rec, reason, exitCode) =>
         this.#audit("terminal", rec.requester, rec.rung, true, `${rec.terminalId.slice(0, 8)} ended (${reason})`, exitCode),
     });
+    this.#gitBundles = new FleetGitBundleService(deps.gitBundleOptions);
   }
 
   /**
@@ -680,6 +700,8 @@ export class FleetServer {
     this.#detached.dispose();
     this.#maintenance.dispose();
     this.#terminals.dispose();
+    this.#gitBundles.dispose();
+    this.#gitPushInitTransfers.clear();
   }
 
   /** `fleet:projectManage`: rung 3 + declared roots; the fixed clone/register verbs. */
@@ -858,6 +880,150 @@ export class FleetServer {
       null,
     );
     return { status: "accepted", written, failed };
+  }
+
+  /** Resolves `projectCwd` if it matches a registered project on this machine, else null. */
+  #resolveRegisteredProject(projectCwd: string): string | null {
+    let real: string;
+    try {
+      real = fs.realpathSync(projectCwd);
+    } catch {
+      return null;
+    }
+    for (const p of this.#deps.registry.projects) {
+      try {
+        if (fs.realpathSync(p.path) === real) return real;
+      } catch {
+        // Skip missing/unreadable project path.
+      }
+    }
+    return null;
+  }
+
+  /** Resolves `worktreePath` if it matches an owned session worktree or a registered project on this machine, else null. */
+  #resolveAuthorizedPullPath(worktreePath: string): string | null {
+    let real: string;
+    try {
+      real = fs.realpathSync(worktreePath);
+    } catch {
+      return null;
+    }
+    for (const s of this.#deps.registry.sessions) {
+      const candidate = s.worktree?.path ?? s.projectCwd;
+      try {
+        if (fs.realpathSync(candidate) === real) return real;
+      } catch {
+        // Skip missing/unreadable path.
+      }
+    }
+    return this.#resolveRegisteredProject(real);
+  }
+
+  /** `fleet:gitHasCommit`: rung `dispatch`, verifies `projectCwd` is registered, probes commit presence. */
+  async gitHasCommit(req: FleetGitHasCommitRequest): Promise<FleetGitHasCommitOutcome> {
+    const gate = this.check(req.requester, "dispatch");
+    if (!gate.ok) {
+      return { status: "refused", reason: gate.reason };
+    }
+    const resolved = this.#resolveRegisteredProject(req.projectCwd);
+    if (resolved === null) {
+      return { status: "refused", reason: `${req.projectCwd} is not a registered project on this machine` };
+    }
+    const has = await this.#gitBundles.hasCommit(resolved, req.sha);
+    return { status: "ok", has };
+  }
+
+  /** `fleet:gitBundlePushStart`: rung `manage` when `initRepoName` is set, else `dispatch`. */
+  gitBundlePushStart(req: FleetGitBundlePushStartRequest): FleetGitBundlePushStartOutcome {
+    const isInit = req.initRepoName !== undefined && req.initRepoName !== null;
+    const need: FleetRung = isInit ? "manage" : "dispatch";
+    const gate = this.check(req.requester, need);
+    if (!gate.ok) {
+      if (isInit) this.#audit("manage", req.requester, "manage", false, `git-init ${req.initRepoName}`, null);
+      return { status: "refused", reason: gate.reason };
+    }
+    let normalizedReq = req;
+    if (!isInit) {
+      const resolved = this.#resolveRegisteredProject(req.projectCwd);
+      if (resolved === null) {
+        return { status: "refused", reason: `${req.projectCwd} is not a registered project on this machine` };
+      }
+      normalizedReq = { ...req, projectCwd: resolved };
+    }
+    const outcome = this.#gitBundles.pushStart(req.requester.instanceId, normalizedReq);
+    if (outcome.status === "accepted" && isInit) {
+      this.#gitPushInitTransfers.add(outcome.transferId);
+    }
+    return outcome;
+  }
+
+  /** `fleet:gitBundlePushChunk`: rung `dispatch`, appends a chunk to an active push transfer. */
+  gitBundlePushChunk(req: FleetGitBundlePushChunkRequest): FleetGitBundlePushChunkOutcome {
+    const gate = this.check(req.requester, "dispatch");
+    if (!gate.ok) {
+      return { status: "refused", reason: gate.reason };
+    }
+    return this.#gitBundles.pushChunk(req.requester.instanceId, req);
+  }
+
+  /** `fleet:gitBundlePushFinish`: rung `manage` if init transfer else `dispatch`; unbundles and optionally initializes+registers repo. */
+  async gitBundlePushFinish(req: FleetGitBundlePushFinishRequest): Promise<FleetGitBundlePushFinishOutcome> {
+    const isInit = this.#gitPushInitTransfers.has(req.transferId);
+    const need: FleetRung = isInit ? "manage" : "dispatch";
+    const gate = this.check(req.requester, need);
+    if (!gate.ok) {
+      return { status: "refused", reason: gate.reason };
+    }
+    this.#gitPushInitTransfers.delete(req.transferId);
+    const roots = this.#deps.registry.getSetting("fleetProjectRoots");
+    const outcome = await this.#gitBundles.pushFinish(req.requester.instanceId, req, {
+      resolveProjectDir: (projectCwd) => this.#resolveRegisteredProject(projectCwd),
+      projectRoots: roots,
+      addProject: this.#deps.addProject,
+    });
+    if (isInit) {
+      this.#audit(
+        "manage",
+        req.requester,
+        gate.rung,
+        outcome.status === "accepted",
+        outcome.status === "accepted" ? `git-init ${outcome.projectCwd}` : `git-init failed`,
+        null,
+      );
+    }
+    return outcome;
+  }
+
+  /** `fleet:gitBundlePullStart`: rung `dispatch`, verifies `worktreePath` belongs to an owned session or registered project. */
+  async gitBundlePullStart(req: FleetGitBundlePullStartRequest): Promise<FleetGitBundlePullStartOutcome> {
+    const gate = this.check(req.requester, "dispatch");
+    if (!gate.ok) {
+      return { status: "refused", reason: gate.reason };
+    }
+    const resolved = this.#resolveAuthorizedPullPath(req.worktreePath);
+    if (resolved === null) {
+      return {
+        status: "refused",
+        reason: `${req.worktreePath} is not an owned session worktree or registered project on this machine`,
+      };
+    }
+    return this.#gitBundles.pullStart(req.requester.instanceId, { ...req, worktreePath: resolved });
+  }
+
+  /** `fleet:gitBundlePullChunk`: rung `dispatch`, streams next chunk of an active pull transfer. */
+  gitBundlePullChunk(req: FleetGitBundlePullChunkRequest): FleetGitBundlePullChunkOutcome {
+    const gate = this.check(req.requester, "dispatch");
+    if (!gate.ok) {
+      return { status: "refused", reason: gate.reason };
+    }
+    return this.#gitBundles.pullChunk(req.requester.instanceId, req);
+  }
+
+  /** `fleet:gitBundlePullAbort`: rung `dispatch`, aborts an active pull transfer. */
+  gitBundlePullAbort(req: FleetGitBundlePullAbortRequest): void {
+    const gate = this.check(req.requester, "dispatch");
+    if (!gate.ok) return;
+    this.#gitBundles.pullAbort(req.requester.instanceId, req);
   }
 
   async #headCommit(dir: string): Promise<string | null> {

@@ -192,6 +192,20 @@ describe("fleet channels (issue #899)", () => {
       expect(REMOTE_PROXY_CHANNELS.has(channel), channel).toBe(false);
     }
   });
+  it("proxies the seven fleet git-bundle channels and keeps fleet:pullBranch local-only", () => {
+    for (const channel of [
+      "fleet:gitHasCommit",
+      "fleet:gitBundlePushStart",
+      "fleet:gitBundlePushChunk",
+      "fleet:gitBundlePushFinish",
+      "fleet:gitBundlePullStart",
+      "fleet:gitBundlePullChunk",
+      "fleet:gitBundlePullAbort",
+    ]) {
+      expect(REMOTE_PROXY_CHANNELS.has(channel), channel).toBe(true);
+    }
+    expect(REMOTE_PROXY_CHANNELS.has("fleet:pullBranch")).toBe(false);
+  });
 });
 
 describe("normalizeInstanceUrl", () => {

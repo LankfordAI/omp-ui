@@ -128,6 +128,8 @@ export * from "./fleet-host";
 export * from "./remote-vscode";
 export * from "./fleet-wake";
 export * from "./fleet-discovery";
+export * from "./fleet-git-sync";
+export * from "./fleet-git-bundle";
 export * from "./swarm";
 export { SwarmStore, swarmsRootDir, type SwarmPostsQuery } from "./swarm-store";
 export * from "./run-end";

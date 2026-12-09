@@ -188,6 +188,23 @@ import type {
 import type { FleetPairingInviteView } from "./fleet-peers";
 import type { DiscoveredPeer, TailscaleServeInfo } from "./fleet-discovery";
 import type {
+  FleetGitBundlePullAbortRequest,
+  FleetGitBundlePullChunkOutcome,
+  FleetGitBundlePullChunkRequest,
+  FleetGitBundlePullStartOutcome,
+  FleetGitBundlePullStartRequest,
+  FleetGitBundlePushChunkOutcome,
+  FleetGitBundlePushChunkRequest,
+  FleetGitBundlePushFinishOutcome,
+  FleetGitBundlePushFinishRequest,
+  FleetGitBundlePushStartOutcome,
+  FleetGitBundlePushStartRequest,
+  FleetGitHasCommitOutcome,
+  FleetGitHasCommitRequest,
+  FleetPullBranchOptions,
+  FleetPullBranchResult,
+} from "./fleet-git-sync";
+import type {
   ArtifactAcceptRevisionRequest, ArtifactApplyCaptureRequest, ArtifactDeleteRequest,
   ArtifactDescribeRequest, ArtifactDescription, ArtifactKeepRequest, ArtifactLibraryChanged,
   ArtifactListRequest, ArtifactListResult, ArtifactPartResult, ArtifactPinRequest, ArtifactPrepareRefreshRequest,
@@ -279,6 +296,14 @@ import {
   fleetTerminalIdCodec,
   fleetTerminalOpenRequestCodec,
   fleetTerminalRenewRequestCodec,
+  fleetGitHasCommitRequestCodec,
+  fleetGitBundlePushStartRequestCodec,
+  fleetGitBundlePushChunkRequestCodec,
+  fleetGitBundlePushFinishRequestCodec,
+  fleetGitBundlePullStartRequestCodec,
+  fleetGitBundlePullChunkRequestCodec,
+  fleetGitBundlePullAbortRequestCodec,
+  fleetPullBranchOptionsCodec,
   machineKeyCodec,
   placementPreferenceCodec,
   type ArgCodec,
@@ -2024,6 +2049,59 @@ export const BACKEND_CHANNELS = {
   fleetUpdatePoll: {
     channel: "fleet:updatePoll",
     ...request<[req: FleetUpdatePollRequest], FleetUpdatePollOutcome>([fleetUpdatePollRequestCodec]),
+  },
+  /** Checks whether the owner's project checkout holds a git commit SHA. Proxied. */
+  fleetGitHasCommit: {
+    channel: "fleet:gitHasCommit",
+    ...request<[req: FleetGitHasCommitRequest], FleetGitHasCommitOutcome>([fleetGitHasCommitRequestCodec]),
+  },
+  /** Starts a chunked git-bundle push onto the owner. Proxied. */
+  fleetGitBundlePushStart: {
+    channel: "fleet:gitBundlePushStart",
+    ...request<[req: FleetGitBundlePushStartRequest], FleetGitBundlePushStartOutcome>([
+      fleetGitBundlePushStartRequestCodec,
+    ]),
+  },
+  /** Sends one base64 chunk of an active git-bundle push. Proxied. */
+  fleetGitBundlePushChunk: {
+    channel: "fleet:gitBundlePushChunk",
+    ...request<[req: FleetGitBundlePushChunkRequest], FleetGitBundlePushChunkOutcome>([
+      fleetGitBundlePushChunkRequestCodec,
+    ]),
+  },
+  /** Finalizes a git-bundle push, unbundling into `refs/omp-ui/sync/<syncId>` (or initializing a new repo). Proxied. */
+  fleetGitBundlePushFinish: {
+    channel: "fleet:gitBundlePushFinish",
+    ...request<[req: FleetGitBundlePushFinishRequest], FleetGitBundlePushFinishOutcome>([
+      fleetGitBundlePushFinishRequestCodec,
+    ]),
+  },
+  /** Starts a chunked git-bundle pull from a remote session worktree. Proxied. */
+  fleetGitBundlePullStart: {
+    channel: "fleet:gitBundlePullStart",
+    ...request<[req: FleetGitBundlePullStartRequest], FleetGitBundlePullStartOutcome>([
+      fleetGitBundlePullStartRequestCodec,
+    ]),
+  },
+  /** Reads the next base64 chunk of an active git-bundle pull. Proxied. */
+  fleetGitBundlePullChunk: {
+    channel: "fleet:gitBundlePullChunk",
+    ...request<[req: FleetGitBundlePullChunkRequest], FleetGitBundlePullChunkOutcome>([
+      fleetGitBundlePullChunkRequestCodec,
+    ]),
+  },
+  /** Aborts an active git-bundle pull and deletes its temporary file. Proxied. */
+  fleetGitBundlePullAbort: {
+    channel: "fleet:gitBundlePullAbort",
+    ...request<[req: FleetGitBundlePullAbortRequest], void>([fleetGitBundlePullAbortRequestCodec]),
+  },
+  /** Pulls a remote fleet session's worktree branch into the matching local checkout. Local only. */
+  fleetPullBranch: {
+    channel: "fleet:pullBranch",
+    ...request<
+      [tabId: string, localBranchName?: string | null, opts?: FleetPullBranchOptions],
+      FleetPullBranchResult
+    >([str(), trailingOptional(nullable(str())), trailingOptional(fleetPullBranchOptionsCodec)]),
   },
   /**
    * Lists resolved, redacted MCP servers and per-file errors; null projectCwd

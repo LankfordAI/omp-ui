@@ -260,5 +260,27 @@ export function createFleetSlice(set: SetState, get: GetState): FleetSlice {
         get().reportError(err);
       }
     },
+
+    async pullFleetBranch(tabId, localBranchName, opts) {
+      try {
+        const result = await backend.fleetPullBranch(tabId, localBranchName ?? null, opts);
+        if (!result.ok) {
+          get().reportError(new Error(result.reason));
+          return result;
+        }
+        const summary = result.warning
+          ? `Pulled ${result.localBranch} (${result.warning})`
+          : `Pulled ${result.localBranch}`;
+        if (get().rpc[tabId] !== undefined) {
+          get().appendNotice(tabId, summary, result.warning ? "warn" : "info");
+        } else {
+          get().reportNotice(summary);
+        }
+        return result;
+      } catch (err) {
+        get().reportError(err);
+        return null;
+      }
+    },
   };
 }

@@ -11,6 +11,7 @@ import { PROVIDER_ENV_NAMES } from "./provider-catalog";
 import { parseModelRole } from "./model-role";
 import type { CatalogModelOption, ModelCatalogSnapshot, SessionSummary, WorktreeBranchRemoval, WorktreeReleaseResult } from "./types";
 import { isSessionRoutine, type SessionRoutine } from "./routine";
+import type { FleetSyncBaseMode } from "./fleet-git-sync";
 
 export const LOCAL_MACHINE_KEY = "local";
 export type PlacementPreference = "prefer" | "normal" | "less" | "manual";
@@ -661,6 +662,12 @@ export interface FleetDispatchRequest {
   thinkingLevel?: string;
   /** Optional capability tokens every target machine must satisfy (platform, arch, gpu, toolchains, tags). */
   requires?: string[];
+  /** Optional local-branch sync mode before dispatching to a remote member. */
+  syncBase?: FleetSyncBaseMode;
+  /** Optional commit SHA to base the remote worktree on (or synced ref). */
+  baseCommit?: string;
+  /** Optional: allow on-demand provisioning of the project on the target member when absent. */
+  autoProvision?: boolean;
 }
 
 /** The main model and level a dispatched session's record started with (#956); model null = omp's own default. */
@@ -956,7 +963,21 @@ export function parseFleetDispatchRequest(value: unknown): FleetDispatchRequest 
   const req = objectValue(value, "dispatch request");
   rejectUnknownKeys(
     req,
-    ["targets", "prompt", "title", "workspace", "planMode", "retryOf", "model", "preferredModel", "thinkingLevel", "requires"],
+    [
+      "targets",
+      "prompt",
+      "title",
+      "workspace",
+      "planMode",
+      "retryOf",
+      "model",
+      "preferredModel",
+      "thinkingLevel",
+      "requires",
+      "syncBase",
+      "baseCommit",
+      "autoProvision",
+    ],
     "dispatch request",
   );
   const t = objectValue(req.targets, "dispatch request.targets");
@@ -1039,6 +1060,27 @@ export function parseFleetDispatchRequest(value: unknown): FleetDispatchRequest 
     const parsed = parseFleetRequires(req.requires);
     if (parsed.length > 0) requires = parsed;
   }
+  let syncBase: FleetSyncBaseMode | undefined;
+  if (req.syncBase !== undefined) {
+    if (req.syncBase !== "none" && req.syncBase !== "commit" && req.syncBase !== "commit-and-wip") {
+      throw new Error("dispatch request.syncBase must be none, commit, or commit-and-wip");
+    }
+    syncBase = req.syncBase;
+  }
+  let baseCommit: string | undefined;
+  if (req.baseCommit !== undefined) {
+    if (typeof req.baseCommit !== "string" || !/^[0-9a-f]{40,64}$/i.test(req.baseCommit)) {
+      throw new Error("dispatch request.baseCommit must be a 40-64 character hex git commit SHA");
+    }
+    baseCommit = req.baseCommit.toLowerCase();
+  }
+  let autoProvision: boolean | undefined;
+  if (req.autoProvision !== undefined) {
+    if (typeof req.autoProvision !== "boolean") {
+      throw new Error("dispatch request.autoProvision must be a boolean");
+    }
+    autoProvision = req.autoProvision;
+  }
   return {
     targets,
     prompt,
@@ -1050,6 +1092,9 @@ export function parseFleetDispatchRequest(value: unknown): FleetDispatchRequest 
     ...(preferredModel === undefined ? {} : { preferredModel }),
     ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
     ...(requires === undefined ? {} : { requires }),
+    ...(syncBase === undefined ? {} : { syncBase }),
+    ...(baseCommit === undefined ? {} : { baseCommit }),
+    ...(autoProvision === undefined ? {} : { autoProvision }),
   };
 }
 

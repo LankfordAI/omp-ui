@@ -1,10 +1,12 @@
 import {
+  FLEET_GIT_SYNC_REF_PREFIX,
   addWorktree,
   addWorktreeForBranch,
   applyDiscardedChange,
   addWorktreeFromNewBase,
   checkoutBranch,
   finalizeMintBranch,
+  git,
   landedInDestination,
   mintWorktreePath,
   readMergeBackStatus,
@@ -72,6 +74,9 @@ export class WorktreeOps {
             baseBranch,
             mintBaseRef,
           );
+    if (mintBaseRef !== null && mintBaseRef.startsWith(FLEET_GIT_SYNC_REF_PREFIX)) {
+      await git(projectCwd, ["update-ref", "-d", mintBaseRef]).catch(() => {});
+    }
     const worktree = { path: worktreePath, branch: mintBranch, base };
     return { worktree, minted: worktree };
   }

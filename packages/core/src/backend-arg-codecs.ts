@@ -42,6 +42,23 @@ import {
   type FleetTerminalRenewRequest,
   type PlacementPreference,
 } from "./fleet";
+import {
+  parseFleetGitBundlePullAbortRequest,
+  parseFleetGitBundlePullChunkRequest,
+  parseFleetGitBundlePullStartRequest,
+  parseFleetGitBundlePushChunkRequest,
+  parseFleetGitBundlePushFinishRequest,
+  parseFleetGitBundlePushStartRequest,
+  parseFleetGitHasCommitRequest,
+  type FleetGitBundlePullAbortRequest,
+  type FleetGitBundlePullChunkRequest,
+  type FleetGitBundlePullStartRequest,
+  type FleetGitBundlePushChunkRequest,
+  type FleetGitBundlePushFinishRequest,
+  type FleetGitBundlePushStartRequest,
+  type FleetGitHasCommitRequest,
+  type FleetPullBranchOptions,
+} from "./fleet-git-sync";
 import type { RpcFrame } from "./rpc/codec";
 import type { BrowserPaneInputEvent, BrowserPaneNavigate } from "./browser-pane";
 import {
@@ -1365,6 +1382,97 @@ export const fleetUpdatePollRequestCodec: ArgCodec<FleetUpdatePollRequest> = {
     } catch (error) {
       return fail(path, `${this.expected} (${(error as Error).message})`);
     }
+  },
+};
+
+/** Fleet git-bundle sync (Phase 6): strict codecs via shared parsers. */
+export const fleetGitHasCommitRequestCodec: ArgCodec<FleetGitHasCommitRequest> = {
+  expected: "a valid fleet git hasCommit request",
+  decode(value, path) {
+    try {
+      return parseFleetGitHasCommitRequest(value);
+    } catch (error) {
+      return fail(path, `${this.expected} (${(error as Error).message})`);
+    }
+  },
+};
+
+export const fleetGitBundlePushStartRequestCodec: ArgCodec<FleetGitBundlePushStartRequest> = {
+  expected: "a valid fleet git bundle pushStart request",
+  decode(value, path) {
+    try {
+      return parseFleetGitBundlePushStartRequest(value);
+    } catch (error) {
+      return fail(path, `${this.expected} (${(error as Error).message})`);
+    }
+  },
+};
+
+export const fleetGitBundlePushChunkRequestCodec: ArgCodec<FleetGitBundlePushChunkRequest> = {
+  expected: "a valid fleet git bundle pushChunk request",
+  decode(value, path) {
+    try {
+      return parseFleetGitBundlePushChunkRequest(value);
+    } catch (error) {
+      return fail(path, `${this.expected} (${(error as Error).message})`);
+    }
+  },
+};
+
+export const fleetGitBundlePushFinishRequestCodec: ArgCodec<FleetGitBundlePushFinishRequest> = {
+  expected: "a valid fleet git bundle pushFinish request",
+  decode(value, path) {
+    try {
+      return parseFleetGitBundlePushFinishRequest(value);
+    } catch (error) {
+      return fail(path, `${this.expected} (${(error as Error).message})`);
+    }
+  },
+};
+
+export const fleetGitBundlePullStartRequestCodec: ArgCodec<FleetGitBundlePullStartRequest> = {
+  expected: "a valid fleet git bundle pullStart request",
+  decode(value, path) {
+    try {
+      return parseFleetGitBundlePullStartRequest(value);
+    } catch (error) {
+      return fail(path, `${this.expected} (${(error as Error).message})`);
+    }
+  },
+};
+
+export const fleetGitBundlePullChunkRequestCodec: ArgCodec<FleetGitBundlePullChunkRequest> = {
+  expected: "a valid fleet git bundle pullChunk request",
+  decode(value, path) {
+    try {
+      return parseFleetGitBundlePullChunkRequest(value);
+    } catch (error) {
+      return fail(path, `${this.expected} (${(error as Error).message})`);
+    }
+  },
+};
+
+export const fleetGitBundlePullAbortRequestCodec: ArgCodec<FleetGitBundlePullAbortRequest> = {
+  expected: "a valid fleet git bundle pullAbort request",
+  decode(value, path) {
+    try {
+      return parseFleetGitBundlePullAbortRequest(value);
+    } catch (error) {
+      return fail(path, `${this.expected} (${(error as Error).message})`);
+    }
+  },
+};
+
+export const fleetPullBranchOptionsCodec: ArgCodec<FleetPullBranchOptions> = {
+  expected: "fleet pull branch options",
+  decode(value, path) {
+    const fields = record().decode(value, path);
+    exactKeys(fields, ["includeDirty"], path);
+    return {
+      ...(fields["includeDirty"] === undefined
+        ? {}
+        : { includeDirty: bool().decode(fields["includeDirty"], `${path}.includeDirty`) }),
+    };
   },
 };
 

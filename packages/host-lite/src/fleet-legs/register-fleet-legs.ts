@@ -32,6 +32,19 @@ import type {
   FleetExecRequest,
   FleetFinishOutcome,
   FleetFinishRequest,
+  FleetGitBundlePullAbortRequest,
+  FleetGitBundlePullChunkOutcome,
+  FleetGitBundlePullChunkRequest,
+  FleetGitBundlePullStartOutcome,
+  FleetGitBundlePullStartRequest,
+  FleetGitBundlePushChunkOutcome,
+  FleetGitBundlePushChunkRequest,
+  FleetGitBundlePushFinishOutcome,
+  FleetGitBundlePushFinishRequest,
+  FleetGitBundlePushStartOutcome,
+  FleetGitBundlePushStartRequest,
+  FleetGitHasCommitOutcome,
+  FleetGitHasCommitRequest,
   FleetGrantRaiseOutcome,
   FleetGrantRaiseRequest,
   FleetGrantRecord,
@@ -530,6 +543,139 @@ export function registerFleetLegs(deps: FleetLegsDeps): FleetLegsHandle {
     };
   }
 
+  // ── fleet:git* bundle sync legs ──
+
+  const gitBundles = deps.gitBundles;
+  if (gitBundles !== undefined) {
+    // Track which active push transfers requested `initRepoName` so `pushFinish`
+    // enforces the same `"manage"` rung gate even if the requester's grant drops
+    // between `pushStart` and `pushFinish`.
+    const initPushTransfers = new Set<string>();
+
+    request[CH.fleetGitHasCommit] = async (req: FleetGitHasCommitRequest): Promise<FleetGitHasCommitOutcome> => {
+      const gate = check(req.requester, "dispatch");
+      if (!gate.ok) {
+        audit("send", req.requester, "dispatch", false, `git hasCommit ${req.sha.slice(0, 12)}`, null);
+        return { status: "refused", reason: gate.reason };
+      }
+      const outcome = await gitBundles.hasCommit(req);
+      audit(
+        "send",
+        req.requester,
+        gate.rung,
+        outcome.status === "ok",
+        `git hasCommit ${req.sha.slice(0, 12)} ${outcome.status === "ok" ? String(outcome.has) : "refused"}`,
+        null,
+      );
+      return outcome;
+    };
+
+    request[CH.fleetGitBundlePushStart] = async (
+      req: FleetGitBundlePushStartRequest,
+    ): Promise<FleetGitBundlePushStartOutcome> => {
+      const isInit = typeof req.initRepoName === "string" && req.initRepoName.length > 0;
+      const need: FleetRung = isInit ? "manage" : "dispatch";
+      const action: FleetAuditEntry["action"] = isInit ? "manage" : "send";
+      const labelDetail = isInit ? `git bundle init ${req.initRepoName}` : `git bundle pushStart ${req.syncId}`;
+      const gate = check(req.requester, need);
+      if (!gate.ok) {
+        audit(action, req.requester, need, false, labelDetail, null);
+        return { status: "refused", reason: gate.reason };
+      }
+      const outcome = await gitBundles.pushStart(req);
+      if (outcome.status === "accepted" && isInit) {
+        initPushTransfers.add(outcome.transferId);
+      }
+      audit(action, req.requester, gate.rung, outcome.status === "accepted", labelDetail, null);
+      return outcome;
+    };
+
+    request[CH.fleetGitBundlePushChunk] = async (
+      req: FleetGitBundlePushChunkRequest,
+    ): Promise<FleetGitBundlePushChunkOutcome> => {
+      const gate = check(req.requester, "dispatch");
+      if (!gate.ok) {
+        audit("send", req.requester, "dispatch", false, `git bundle pushChunk ${req.transferId.slice(0, 8)}#${req.seq}`, null);
+        return { status: "refused", reason: gate.reason };
+      }
+      const outcome = await gitBundles.pushChunk(req);
+      if (outcome.status === "refused") {
+        audit("send", req.requester, gate.rung, false, `git bundle pushChunk ${req.transferId.slice(0, 8)}#${req.seq}`, null);
+      }
+      return outcome;
+    };
+
+    request[CH.fleetGitBundlePushFinish] = async (
+      req: FleetGitBundlePushFinishRequest,
+    ): Promise<FleetGitBundlePushFinishOutcome> => {
+      const isInit = initPushTransfers.has(req.transferId);
+      const need: FleetRung = isInit ? "manage" : "dispatch";
+      const action: FleetAuditEntry["action"] = isInit ? "manage" : "send";
+      const detailPrefix = isInit ? "git bundle initFinish" : "git bundle pushFinish";
+      const gate = check(req.requester, need);
+      if (!gate.ok) {
+        audit(action, req.requester, need, false, `${detailPrefix} ${req.transferId.slice(0, 8)}`, null);
+        return { status: "refused", reason: gate.reason };
+      }
+      initPushTransfers.delete(req.transferId);
+      const outcome = await gitBundles.pushFinish(req);
+      audit(
+        action,
+        req.requester,
+        gate.rung,
+        outcome.status === "accepted",
+        `${detailPrefix} ${outcome.status === "accepted" ? outcome.sha.slice(0, 12) : req.transferId.slice(0, 8)}`,
+        null,
+      );
+      return outcome;
+    };
+
+    request[CH.fleetGitBundlePullStart] = async (
+      req: FleetGitBundlePullStartRequest,
+    ): Promise<FleetGitBundlePullStartOutcome> => {
+      const gate = check(req.requester, "dispatch");
+      if (!gate.ok) {
+        audit("send", req.requester, "dispatch", false, `git bundle pullStart ${req.branch}`, null);
+        return { status: "refused", reason: gate.reason };
+      }
+      const outcome = await gitBundles.pullStart(req);
+      audit(
+        "send",
+        req.requester,
+        gate.rung,
+        outcome.status === "accepted",
+        `git bundle pullStart ${req.branch}${outcome.status === "accepted" ? ` ${outcome.headSha.slice(0, 12)}` : ""}`,
+        null,
+      );
+      return outcome;
+    };
+
+    request[CH.fleetGitBundlePullChunk] = async (
+      req: FleetGitBundlePullChunkRequest,
+    ): Promise<FleetGitBundlePullChunkOutcome> => {
+      const gate = check(req.requester, "dispatch");
+      if (!gate.ok) {
+        audit("send", req.requester, "dispatch", false, `git bundle pullChunk ${req.transferId.slice(0, 8)}`, null);
+        return { status: "refused", reason: gate.reason };
+      }
+      const outcome = await gitBundles.pullChunk(req);
+      if (outcome.status === "refused") {
+        audit("send", req.requester, gate.rung, false, `git bundle pullChunk ${req.transferId.slice(0, 8)}`, null);
+      }
+      return outcome;
+    };
+
+    request[CH.fleetGitBundlePullAbort] = (req: FleetGitBundlePullAbortRequest): void => {
+      const gate = check(req.requester, "dispatch");
+      if (!gate.ok) {
+        audit("send", req.requester, "dispatch", false, `git bundle pullAbort ${req.transferId.slice(0, 8)}`, null);
+        return;
+      }
+      gitBundles.pullAbort(req);
+      audit("send", req.requester, gate.rung, true, `git bundle pullAbort ${req.transferId.slice(0, 8)}`, null);
+    };
+  }
+
   // ── fleet:hostReport: always served (placement reads it before dispatch) ──
 
   const host = deps.host;
@@ -584,6 +730,7 @@ export function registerFleetLegs(deps: FleetLegsDeps): FleetLegsHandle {
     dispose(): void {
       deps.exec?.dispose();
       deps.terminals?.dispose();
+      deps.gitBundles?.dispose();
       deps.host.dispose?.();
     },
   };

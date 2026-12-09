@@ -23,6 +23,19 @@ import type {
   FleetUpdateCheck,
   FleetFinishOutcome,
   FleetFinishRequest,
+  FleetGitBundlePullAbortRequest,
+  FleetGitBundlePullChunkOutcome,
+  FleetGitBundlePullChunkRequest,
+  FleetGitBundlePullStartOutcome,
+  FleetGitBundlePullStartRequest,
+  FleetGitBundlePushChunkOutcome,
+  FleetGitBundlePushChunkRequest,
+  FleetGitBundlePushFinishOutcome,
+  FleetGitBundlePushFinishRequest,
+  FleetGitBundlePushStartOutcome,
+  FleetGitBundlePushStartRequest,
+  FleetGitHasCommitOutcome,
+  FleetGitHasCommitRequest,
   FleetSessionRequest,
   FleetSettleOutcome,
   FleetStopOutcome,
@@ -212,6 +225,22 @@ export interface FleetSessionLegs {
   deliverSettle(req: FleetSessionRequest): Promise<FleetSettleOutcome>;
 }
 
+/**
+ * Member-side git-bundle sync legs (`fleet:gitHasCommit`, `fleet:gitBundlePush*`,
+ * `fleet:gitBundlePull*`). Mirrors `FleetGitBundleService`'s member surface with
+ * path-authorization and project-registration bound by the adapter.
+ */
+export interface FleetGitBundleLegs {
+  hasCommit(req: FleetGitHasCommitRequest): Promise<FleetGitHasCommitOutcome>;
+  pushStart(req: FleetGitBundlePushStartRequest): FleetGitBundlePushStartOutcome | Promise<FleetGitBundlePushStartOutcome>;
+  pushChunk(req: FleetGitBundlePushChunkRequest): FleetGitBundlePushChunkOutcome | Promise<FleetGitBundlePushChunkOutcome>;
+  pushFinish(req: FleetGitBundlePushFinishRequest): Promise<FleetGitBundlePushFinishOutcome>;
+  pullStart(req: FleetGitBundlePullStartRequest): Promise<FleetGitBundlePullStartOutcome>;
+  pullChunk(req: FleetGitBundlePullChunkRequest): FleetGitBundlePullChunkOutcome | Promise<FleetGitBundlePullChunkOutcome>;
+  pullAbort(req: FleetGitBundlePullAbortRequest): void;
+  dispose(): void;
+}
+
 /** Everything `registerFleetLegs` consumes. Only `registry` and `host` are unconditional. */
 export interface FleetLegsDeps {
   registry: FleetLegsRegistry;
@@ -225,6 +254,7 @@ export interface FleetLegsDeps {
   sessions?: FleetSessionLegs;
   providerKeys?: FleetProviderKeyLegs;
   update?: FleetUpdateLegs;
+  gitBundles?: FleetGitBundleLegs;
   host: FleetHostReportLegs;
   /** One call per audit entry, ring order preserved by the wiring; adapters persist it. */
   auditSink?: (entry: FleetAuditEntry) => void;

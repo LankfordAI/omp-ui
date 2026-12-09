@@ -89,6 +89,7 @@
     "./session-dispatch": "./src/session-dispatch.ts",
     "./fleet-wake": "./src/fleet-wake.ts",
     "./fleet-discovery": "./src/fleet-discovery.ts",
+    "./fleet-git-sync": "./src/fleet-git-sync.ts",
     "./webhook": "./src/webhook.ts",
     "./keybindings": "./src/keybindings.ts",
     "./theme": "./src/theme.ts",

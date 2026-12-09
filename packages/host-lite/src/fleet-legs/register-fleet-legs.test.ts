@@ -16,6 +16,7 @@ import { createHostReportLegs, createProjectLegs } from "./adapters-node";
 import { registerFleetLegs } from "./register-fleet-legs";
 import type {
   FleetExecLegs,
+  FleetGitBundleLegs,
   FleetHostReportLegs,
   FleetLegsRegistry,
   FleetLegsSettingKey,
@@ -921,5 +922,250 @@ describe("per-peer Fleet auth and revocation in registerFleetLegs", () => {
     legs.enforceLadder();
     expect(exec.revoked.at(-1)!(MANAGER.instanceId)).toBe(false);
     expect(terminals.revoked.at(-1)!(MANAGER.instanceId)).toBe(false);
+  });
+});
+
+// ── git-bundle sync legs (Phase 6) ──────────────────────────────────────────
+
+function fakeGitBundles(): FleetGitBundleLegs & { calls: string[]; disposed: number } {
+  const calls: string[] = [];
+  let disposed = 0;
+  let nextTransfer = 0;
+  return {
+    calls,
+    get disposed() {
+      return disposed;
+    },
+    hasCommit: async (req) => {
+      calls.push(`hasCommit:${req.projectCwd}:${req.sha}`);
+      return { status: "ok", has: true };
+    },
+    pushStart: (req) => {
+      nextTransfer += 1;
+      const transferId = `tx-${nextTransfer}`;
+      calls.push(`pushStart:${req.syncId}:${req.initRepoName ?? ""}:${transferId}`);
+      return { status: "accepted", transferId };
+    },
+    pushChunk: (req) => {
+      calls.push(`pushChunk:${req.transferId}:${req.seq}`);
+      return { status: "accepted" };
+    },
+    pushFinish: async (req) => {
+      calls.push(`pushFinish:${req.transferId}`);
+      return {
+        status: "accepted",
+        ref: "refs/omp-ui/sync/sync-1",
+        sha: "a".repeat(40),
+        projectCwd: "/srv/repo",
+        hasSubmodules: false,
+      };
+    },
+    pullStart: async (req) => {
+      calls.push(`pullStart:${req.worktreePath}:${req.branch}`);
+      return {
+        status: "accepted",
+        transferId: "pull-1",
+        totalBytes: 128,
+        headSha: "b".repeat(40),
+        branch: req.branch,
+        dirtyCount: 0,
+        hasSubmodules: false,
+      };
+    },
+    pullChunk: (req) => {
+      calls.push(`pullChunk:${req.transferId}`);
+      return { status: "chunk", seq: 0, data: Buffer.from("bundle").toString("base64"), done: true };
+    },
+    pullAbort: (req) => {
+      calls.push(`pullAbort:${req.transferId}`);
+    },
+    dispose: () => {
+      disposed += 1;
+    },
+  };
+}
+
+describe("lite member git-bundle sync legs", () => {
+  const SHA = "0123456789abcdef0123456789abcdef01234567";
+
+  it("keeps all 7 git-bundle channels absent when gitBundles seam is not provided", () => {
+    const legs = registerFleetLegs({ registry: fakeRegistry(), host: hostSeam() });
+    expect(legs.request[CH.fleetGitHasCommit]).toBeUndefined();
+    expect(legs.request[CH.fleetGitBundlePushStart]).toBeUndefined();
+    expect(legs.request[CH.fleetGitBundlePushChunk]).toBeUndefined();
+    expect(legs.request[CH.fleetGitBundlePushFinish]).toBeUndefined();
+    expect(legs.request[CH.fleetGitBundlePullStart]).toBeUndefined();
+    expect(legs.request[CH.fleetGitBundlePullChunk]).toBeUndefined();
+    expect(legs.request[CH.fleetGitBundlePullAbort]).toBeUndefined();
+  });
+
+  it("gates hasCommit, regular push, and pull verbs at dispatch rung, audits them, and forwards dispose()", async () => {
+    const registry = fakeRegistry({ fleetExecCeiling: "dispatch" });
+    const audit: FleetAuditEntry[] = [];
+    const gitBundles = fakeGitBundles();
+    const legs = registerFleetLegs({ registry, host: hostSeam(), gitBundles, auditSink: (e) => audit.push(e) });
+    const table = tableOf(legs);
+
+    expect(
+      await dispatchRequest(table, CH.fleetGitHasCommit, [{ requester: MANAGER, projectCwd: "/srv/repo", sha: SHA }]),
+    ).toEqual({ status: "ok", has: true });
+
+    const pushStart = await dispatchRequest(table, CH.fleetGitBundlePushStart, [
+      { requester: MANAGER, projectCwd: "/srv/repo", syncId: "sync-1", totalBytes: 64 },
+    ]);
+    expect(pushStart).toEqual({ status: "accepted", transferId: "tx-1" });
+
+    expect(
+      await dispatchRequest(table, CH.fleetGitBundlePushChunk, [
+        { requester: MANAGER, transferId: "tx-1", seq: 0, data: Buffer.from("abc").toString("base64") },
+      ]),
+    ).toEqual({ status: "accepted" });
+
+    expect(
+      await dispatchRequest(table, CH.fleetGitBundlePushFinish, [{ requester: MANAGER, transferId: "tx-1" }]),
+    ).toMatchObject({ status: "accepted", sha: "a".repeat(40) });
+
+    expect(
+      await dispatchRequest(table, CH.fleetGitBundlePullStart, [
+        { requester: MANAGER, worktreePath: "/srv/wt", baseRef: null, branch: "feat/x" },
+      ]),
+    ).toMatchObject({ status: "accepted", transferId: "pull-1" });
+
+    expect(
+      await dispatchRequest(table, CH.fleetGitBundlePullChunk, [{ requester: MANAGER, transferId: "pull-1" }]),
+    ).toMatchObject({ status: "chunk", seq: 0, done: true });
+
+    await dispatchRequest(table, CH.fleetGitBundlePullAbort, [{ requester: MANAGER, transferId: "pull-1" }]);
+
+    expect(gitBundles.calls).toEqual([
+      `hasCommit:/srv/repo:${SHA}`,
+      "pushStart:sync-1::tx-1",
+      "pushChunk:tx-1:0",
+      "pushFinish:tx-1",
+      "pullStart:/srv/wt:feat/x",
+      "pullChunk:pull-1",
+      "pullAbort:pull-1",
+    ]);
+
+    // Audit entries recorded for hasCommit, pushStart, pushFinish, pullStart, pullAbort (all accepted at dispatch).
+    expect(audit.map((e) => ({ action: e.action, rung: e.rung, accepted: e.accepted, detail: e.detail }))).toEqual([
+      { action: "send", rung: "dispatch", accepted: true, detail: `git hasCommit ${SHA.slice(0, 12)} true` },
+      { action: "send", rung: "dispatch", accepted: true, detail: "git bundle pushStart sync-1" },
+      { action: "send", rung: "dispatch", accepted: true, detail: `git bundle pushFinish ${"a".repeat(12)}` },
+      { action: "send", rung: "dispatch", accepted: true, detail: `git bundle pullStart feat/x ${"b".repeat(12)}` },
+      { action: "send", rung: "dispatch", accepted: true, detail: "git bundle pullAbort pull-1" },
+    ]);
+
+    // Dropping ceiling to observe refuses all dispatch-gated git-bundle verbs without calling the seam.
+    registry.setSetting("fleetExecCeiling", "observe");
+    gitBundles.calls.length = 0;
+    const refusedCountBefore = audit.length;
+
+    expect(
+      await dispatchRequest(table, CH.fleetGitHasCommit, [{ requester: MANAGER, projectCwd: "/srv/repo", sha: SHA }]),
+    ).toEqual({
+      status: "refused",
+      reason: 'desk holds fleet access "observe" on this machine; this call needs "dispatch"',
+    });
+    expect(
+      await dispatchRequest(table, CH.fleetGitBundlePushStart, [
+        { requester: MANAGER, projectCwd: "/srv/repo", syncId: "sync-2", totalBytes: 64 },
+      ]),
+    ).toMatchObject({ status: "refused", reason: expect.stringContaining('this call needs "dispatch"') });
+    expect(
+      await dispatchRequest(table, CH.fleetGitBundlePushChunk, [
+        { requester: MANAGER, transferId: "tx-1", seq: 0, data: Buffer.from("abc").toString("base64") },
+      ]),
+    ).toMatchObject({ status: "refused", reason: expect.stringContaining('this call needs "dispatch"') });
+    expect(
+      await dispatchRequest(table, CH.fleetGitBundlePushFinish, [{ requester: MANAGER, transferId: "tx-1" }]),
+    ).toMatchObject({ status: "refused", reason: expect.stringContaining('this call needs "dispatch"') });
+    expect(
+      await dispatchRequest(table, CH.fleetGitBundlePullStart, [
+        { requester: MANAGER, worktreePath: "/srv/wt", baseRef: null, branch: "feat/x" },
+      ]),
+    ).toMatchObject({ status: "refused", reason: expect.stringContaining('this call needs "dispatch"') });
+    expect(
+      await dispatchRequest(table, CH.fleetGitBundlePullChunk, [{ requester: MANAGER, transferId: "pull-1" }]),
+    ).toMatchObject({ status: "refused", reason: expect.stringContaining('this call needs "dispatch"') });
+    await dispatchRequest(table, CH.fleetGitBundlePullAbort, [{ requester: MANAGER, transferId: "pull-1" }]);
+
+    expect(gitBundles.calls).toEqual([]);
+    expect(audit.slice(refusedCountBefore).every((e) => e.accepted === false)).toBe(true);
+    expect(audit.slice(refusedCountBefore)).toHaveLength(7);
+
+    // dispose() forwards to gitBundles.dispose().
+    legs.dispose();
+    expect(gitBundles.disposed).toBe(1);
+  });
+
+  it("gates initRepoName pushStart and its matching pushFinish at the manage rung", async () => {
+    const registry = fakeRegistry({ fleetExecCeiling: "manage" });
+    const audit: FleetAuditEntry[] = [];
+    const gitBundles = fakeGitBundles();
+    const legs = registerFleetLegs({ registry, host: hostSeam(), gitBundles, auditSink: (e) => audit.push(e) });
+    const table = tableOf(legs);
+
+    // Default grant is dispatch -> initRepoName pushStart is refused and audited under "manage".
+    expect(
+      await dispatchRequest(table, CH.fleetGitBundlePushStart, [
+        { requester: MANAGER, projectCwd: "", syncId: "sync-init", totalBytes: 64, initRepoName: "new-repo" },
+      ]),
+    ).toEqual({
+      status: "refused",
+      reason: 'desk holds fleet access "dispatch" on this machine; this call needs "manage"',
+    });
+    expect(gitBundles.calls).toEqual([]);
+    expect(audit.at(-1)).toMatchObject({
+      action: "manage",
+      rung: "manage",
+      accepted: false,
+      detail: "git bundle init new-repo",
+    });
+
+    // Raise grant to manage -> pushStart succeeds and tracks transfer as init.
+    registry.setSetting("fleetGrants", {
+      [MANAGER.instanceId]: { rung: "manage", label: "desk", updatedAt: "t" },
+    });
+    expect(
+      await dispatchRequest(table, CH.fleetGitBundlePushStart, [
+        { requester: MANAGER, projectCwd: "", syncId: "sync-init", totalBytes: 64, initRepoName: "new-repo" },
+      ]),
+    ).toEqual({ status: "accepted", transferId: "tx-1" });
+    expect(audit.at(-1)).toMatchObject({
+      action: "manage",
+      rung: "manage",
+      accepted: true,
+      detail: "git bundle init new-repo",
+    });
+
+    // If ceiling drops back to dispatch before pushFinish, pushFinish must still require manage.
+    registry.setSetting("fleetExecCeiling", "dispatch");
+    expect(
+      await dispatchRequest(table, CH.fleetGitBundlePushFinish, [{ requester: MANAGER, transferId: "tx-1" }]),
+    ).toEqual({
+      status: "refused",
+      reason: 'desk holds fleet access "dispatch" on this machine; this call needs "manage"',
+    });
+    expect(gitBundles.calls).toEqual(["pushStart:sync-init:new-repo:tx-1"]);
+    expect(audit.at(-1)).toMatchObject({
+      action: "manage",
+      rung: "manage",
+      accepted: false,
+      detail: "git bundle initFinish tx-1",
+    });
+
+    // Restore ceiling to manage -> pushFinish succeeds and audits under "manage".
+    registry.setSetting("fleetExecCeiling", "manage");
+    expect(
+      await dispatchRequest(table, CH.fleetGitBundlePushFinish, [{ requester: MANAGER, transferId: "tx-1" }]),
+    ).toMatchObject({ status: "accepted" });
+    expect(gitBundles.calls).toEqual(["pushStart:sync-init:new-repo:tx-1", "pushFinish:tx-1"]);
+    expect(audit.at(-1)).toMatchObject({
+      action: "manage",
+      rung: "manage",
+      accepted: true,
+      detail: `git bundle initFinish ${"a".repeat(12)}`,
+    });
   });
 });

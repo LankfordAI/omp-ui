@@ -4,6 +4,7 @@ import {
   FLEET_PROMPT_MAX,
   FLEET_REQUIRES_MAX,
   FLEET_TITLE_MAX,
+  fleetRungAtLeast,
   LOCAL_MACHINE_KEY,
   matchesFleetRequirement,
   parseFleetRequires,
@@ -13,6 +14,7 @@ import {
   type FleetMachine,
   type FleetTargetPick,
 } from "@omp-ui/core/fleet";
+import type { FleetSyncBaseMode } from "@omp-ui/core/fleet-git-sync";
 import type { ApprovalMode } from "@omp-ui/core/types";
 import { mintBranchName, nextMintedWorktreeBranch, worktreeBranchPrefix } from "@omp-ui/core/worktree-branch";
 import { backend } from "../backend";
@@ -303,6 +305,8 @@ export function NewSessionDialog() {
     setWorkspace(next);
   };
   const [planMode, setPlanMode] = useState(false);
+  const [syncBase, setSyncBase] = useState<FleetSyncBaseMode>("commit");
+  const [autoProvision, setAutoProvision] = useState(false);
   const [title, setTitle] = useState("");
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
@@ -428,6 +432,29 @@ export function NewSessionDialog() {
   const targets = runOn === "auto" ? candidates : chosen;
   const commitsDiffer =
     new Set(targets.map((c) => c.project.headCommit).filter((commit) => commit !== null)).size > 1;
+  const canAutoProvision = useMemo(() => {
+    if (reference === null) return false;
+    const key = reference.project.repositoryKey;
+    if (key === null) return false;
+    const eligibleHostLacksRepo = readyMachines.some(
+      (m) =>
+        m.key !== LOCAL_MACHINE_KEY &&
+        m.grantRung !== null &&
+        fleetRungAtLeast(m.grantRung, "manage") &&
+        m.report !== null &&
+        m.report.projectRoots !== null &&
+        m.report.projectRoots.length > 0 &&
+        !m.report.projects.some((p) => p.repositoryKey === key),
+    );
+    return runOn === "auto" || eligibleHostLacksRepo;
+  }, [readyMachines, reference, runOn]);
+  const hasRemoteTarget = useMemo(() => {
+    if (runOn === "auto") {
+      return readyMachines.some((m) => m.key !== LOCAL_MACHINE_KEY);
+    }
+    return chosen.some((c) => c.machine.key !== LOCAL_MACHINE_KEY);
+  }, [runOn, readyMachines, chosen]);
+  const showSyncBase = effectiveWorkspace === "worktree" && hasRemoteTarget;
   // The machine's display name, not the Where segment label: the fleet face
   // names the local machine "This computer" in copy steppers and outcomes.
   const nameOf = (machine: Pick<FleetMachine, "nickname">): string =>
@@ -507,6 +534,8 @@ export function NewSessionDialog() {
         workspace: effectiveWorkspace,
         planMode,
         ...(requires.length > 0 ? { requires } : {}),
+        ...(showSyncBase ? { syncBase } : {}),
+        ...(canAutoProvision && autoProvision ? { autoProvision: true } : {}),
       };
       setBusy(true);
       const result = await dispatchFleet(req);
@@ -1101,6 +1130,37 @@ export function NewSessionDialog() {
                 </div>
               </div>
             </div>
+
+            {showSyncBase && (
+              <div>
+                <p className={LABEL}>Sync base commit</p>
+                <div className="mt-1.5">
+                  <ChoiceCapsule
+                    label="Sync base commit"
+                    value={syncBase}
+                    options={[
+                      { value: "commit", label: "HEAD" },
+                      { value: "commit-and-wip", label: "HEAD + WIP" },
+                      { value: "none", label: "Remote default" },
+                    ]}
+                    onChange={setSyncBase}
+                  />
+                </div>
+              </div>
+            )}
+
+            {canAutoProvision && (
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-ink-mid">
+                <input
+                  type="checkbox"
+                  checked={autoProvision}
+                  disabled={busy}
+                  onChange={(event) => setAutoProvision(event.target.checked)}
+                  className="size-3.5 accent-current"
+                />
+                <span>Clone / provision missing hosts on demand</span>
+              </label>
+            )}
 
             {commitsDiffer && <p className="text-xs leading-relaxed text-copper">Machines are on different commits; each worktree starts from its own checkout.</p>}
 

@@ -6,21 +6,33 @@
  * (`statusText`, `send`, `finish`, `stop`, `settle`).
  */
 import { randomUUID } from "node:crypto";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import {
   CH,
+  FLEET_GIT_BUNDLE_CHUNK_BYTES,
   FLEET_STATUS_WAIT_MAX_MS,
   LOCAL_MACHINE_KEY,
   PLACEMENT_WEIGHT,
   choosePlacement,
+  createLocalGitBundle,
+  defaultPullBranchName,
   deriveFleetTitle,
   eligibleMachineCount,
   fleetChildBusy,
   fleetChoiceText,
   fleetMachineName,
+  fleetRungAtLeast,
   fleetSessionState,
+  git,
   mintBranchName,
   parseFleetDispatchRequest,
   parseFleetModelChoice,
+  sanitizeLocalPullBranchName,
+  slugifyProjectName,
+  snapshotLocalWipCommit,
+  unbundlePulledBranch,
   unmetFleetRequirements,
   validateFleetTitle,
   worktreeBranchPrefix,
@@ -29,9 +41,26 @@ import {
   type FleetDispatchResult,
   type FleetFinishOutcome,
   type FleetFinishRequest,
+  type FleetGitBundlePullAbortRequest,
+  type FleetGitBundlePullChunkOutcome,
+  type FleetGitBundlePullChunkRequest,
+  type FleetGitBundlePullStartOutcome,
+  type FleetGitBundlePullStartRequest,
+  type FleetGitBundlePushChunkOutcome,
+  type FleetGitBundlePushChunkRequest,
+  type FleetGitBundlePushFinishOutcome,
+  type FleetGitBundlePushFinishRequest,
+  type FleetGitBundlePushStartOutcome,
+  type FleetGitBundlePushStartRequest,
+  type FleetGitHasCommitOutcome,
+  type FleetGitHasCommitRequest,
   type FleetHostProject,
   type FleetMachine,
   type FleetPendingDispatch,
+  type FleetProjectManageOutcome,
+  type FleetProjectManageRequest,
+  type FleetPullBranchOptions,
+  type FleetPullBranchResult,
   type FleetRequester,
   type FleetSendOutcome,
   type FleetSendRequest,
@@ -72,7 +101,9 @@ export type DispatchOrigin =
   | { kind: "routine"; routine: SessionRoutine };
 
 export interface SessionSchedulerDeps {
-  hosts: Pick<FleetHostManager, "machines" | "requester">;
+  hosts: Pick<FleetHostManager, "machines" | "requester"> & {
+    localMachine?: FleetHostManager["localMachine"];
+  };
   spawnLocal(req: NewRpcSpawnRequest): Promise<SpawnAnswer>;
   request(id: string, channel: string, args: unknown[]): Promise<unknown>;
   knownDispatchIds(): Set<string>;
@@ -97,6 +128,101 @@ interface ResolvedTarget {
   projectCwd: string;
   project: FleetHostProject | null;
   failure: string | null;
+  /** True when the remote machine lacks the repo and must be provisioned before spawning. */
+  needsProvision?: boolean;
+  /** Local source checkout used for commit sync or on-demand provisioning, when available. */
+  localSourceCwd?: string | null;
+}
+
+/** True when `cwd` exists on disk as a git checkout (`.git` dir or file). */
+function hasLocalGitCheckout(cwd: string | null | undefined): cwd is string {
+  if (!cwd) return false;
+  try {
+    return fs.existsSync(path.join(cwd, ".git"));
+  } catch {
+    return false;
+  }
+}
+
+/** Reads `origin`'s https:// URL from a local repo (excluding embedded credentials), or null. */
+async function readHttpsOriginUrl(cwd: string): Promise<string | null> {
+  try {
+    const raw = (await git(cwd, ["remote", "get-url", "origin"], { timeoutMs: 5_000 })).trim();
+    if (!raw.toLowerCase().startsWith("https://")) return null;
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:" || parsed.username !== "" || parsed.password !== "") return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+/** Streams a local bundle file to a remote member via pushStart/pushChunk/pushFinish. */
+async function pushBundleToMember(
+  request: SessionSchedulerDeps["request"],
+  machineKey: string,
+  machineName: string,
+  startReq: FleetGitBundlePushStartRequest,
+  bundlePath: string,
+  deadlineMs: number,
+): Promise<FleetGitBundlePushFinishOutcome> {
+  const started = await callFleetMember<FleetGitBundlePushStartOutcome>(
+    request,
+    machineKey,
+    CH.fleetGitBundlePushStart,
+    [startReq],
+    machineName,
+    deadlineMs,
+  );
+  if (started.status !== "accepted") {
+    return { status: "refused", reason: started.reason };
+  }
+  const transferId = started.transferId;
+  const fd = fs.openSync(bundlePath, "r");
+  try {
+    const buf = Buffer.allocUnsafe(FLEET_GIT_BUNDLE_CHUNK_BYTES);
+    let seq = 0;
+    for (;;) {
+      const bytesRead = fs.readSync(fd, buf, 0, buf.length, null);
+      if (bytesRead <= 0) break;
+      const chunkReq: FleetGitBundlePushChunkRequest = {
+        requester: startReq.requester,
+        transferId,
+        seq,
+        data: buf.subarray(0, bytesRead).toString("base64"),
+      };
+      const chunkOutcome = await callFleetMember<FleetGitBundlePushChunkOutcome>(
+        request,
+        machineKey,
+        CH.fleetGitBundlePushChunk,
+        [chunkReq],
+        machineName,
+        deadlineMs,
+      );
+      if (chunkOutcome.status !== "accepted") {
+        return { status: "refused", reason: chunkOutcome.reason };
+      }
+      seq += 1;
+    }
+  } finally {
+    try {
+      fs.closeSync(fd);
+    } catch {
+      // Best-effort close.
+    }
+  }
+  const finishReq: FleetGitBundlePushFinishRequest = {
+    requester: startReq.requester,
+    transferId,
+  };
+  return callFleetMember<FleetGitBundlePushFinishOutcome>(
+    request,
+    machineKey,
+    CH.fleetGitBundlePushFinish,
+    [finishReq],
+    machineName,
+    deadlineMs,
+  );
 }
 
 export class SessionScheduler {
@@ -142,22 +268,80 @@ export class SessionScheduler {
     const outcomes = await Promise.all(
       targets.map(async (target): Promise<FleetDispatchOutcome> => {
         const dispatchId = req.retryOf?.dispatchId ?? this.#uuid();
-        const base = { dispatchId, machineKey: target.machineKey, projectCwd: target.projectCwd };
-        if (target.failure !== null || target.project === null) {
-          return { ...base, status: "failed", message: target.failure ?? "no project" };
+        let projectCwd = target.projectCwd;
+        if (target.failure !== null || (target.project === null && !target.needsProvision)) {
+          return { dispatchId, machineKey: target.machineKey, projectCwd, status: "failed", message: target.failure ?? "no project" };
         }
         const local = target.machineKey === LOCAL_MACHINE_KEY;
         if (who.kind === "routine" && !local) {
-          return { ...base, status: "failed", message: "routines only target local projects" };
+          return { dispatchId, machineKey: target.machineKey, projectCwd, status: "failed", message: "routines only target local projects" };
         }
+        // Every dispatch is bounded (issue #907): the caller's deadline wins,
+        // the user path defaults to USER_FLEET_DEADLINE_MS. A wedged answer
+        // settles as "unknown" below instead of hanging the New session
+        // dialog; a local spawn rides the same bound, but its worst legit
+        // case (~65 s on the git ceiling) stays under the default.
+        const deadlineMs = opts.deadlineMs ?? USER_FLEET_DEADLINE_MS;
+        const machineName = target.machine ? fleetMachineName(target.machine) : target.machineKey;
+        let baseRef: string | null = null;
+        let memberHeadSha: string | null = target.project?.headCommit ?? null;
+        let alreadySynced = false;
+
+        // Phase 6: On-demand repo provisioning when target lacks the repo and autoProvision is enabled.
+        if (!local && target.needsProvision) {
+          const provisioned = await this.#provisionTargetRepo({
+            target,
+            dispatchId,
+            requester: requestedBy,
+            machineName,
+            deadlineMs,
+          });
+          if (!provisioned.ok) {
+            return { dispatchId, machineKey: target.machineKey, projectCwd, status: "failed", message: provisioned.reason };
+          }
+          projectCwd = provisioned.projectCwd;
+          memberHeadSha = provisioned.headCommit;
+          if (provisioned.syncedRef !== null) {
+            baseRef = provisioned.syncedRef;
+            alreadySynced = true;
+          }
+        }
+
+        // Phase 6: Exact-commit dispatch sync from a local git repo to a remote worktree target.
+        const syncMode = req.syncBase ?? "commit";
+        if (
+          !local &&
+          !alreadySynced &&
+          syncMode !== "none" &&
+          req.workspace === "worktree" &&
+          hasLocalGitCheckout(target.localSourceCwd)
+        ) {
+          const synced = await this.#syncBaseCommitToMember({
+            localCwd: target.localSourceCwd,
+            machineKey: target.machineKey,
+            machineName,
+            projectCwd,
+            memberHeadSha,
+            dispatchId,
+            syncMode,
+            explicitBaseCommit: req.baseCommit ?? null,
+            requester: requestedBy,
+            deadlineMs,
+          });
+          if (!synced.ok) {
+            return { dispatchId, machineKey: target.machineKey, projectCwd, status: "failed", message: synced.reason };
+          }
+          baseRef = synced.baseRef;
+        }
+
         const spawn: NewRpcSpawnRequest = {
           origin: "new",
           mode: "rpc-ui",
-          projectCwd: target.projectCwd,
+          projectCwd,
           cols: 80,
           rows: 24,
-          advisor: target.project.advisor,
-          advisorModel: target.project.advisorModel,
+          advisor: target.project?.advisor ?? false,
+          advisorModel: target.project?.advisorModel ?? null,
           planMode: req.planMode,
           ...(who.kind === "routine" ? { private: true } : {}),
           ...(inheritedOverrides === null
@@ -172,8 +356,8 @@ export class SessionScheduler {
             req.workspace === "worktree"
               ? {
                   mint: {
-                    branch: mintBranchName(worktreeBranchPrefix(target.projectCwd)),
-                    baseRef: null,
+                    branch: mintBranchName(worktreeBranchPrefix(projectCwd)),
+                    baseRef,
                     baseBranch: null,
                   },
                 }
@@ -194,12 +378,6 @@ export class SessionScheduler {
           local
             ? this.#deps.spawnLocal(s)
             : (this.#deps.request(target.machineKey, CH.spawnSession, [s]) as Promise<SpawnAnswer>);
-        // Every dispatch is bounded (issue #907): the caller's deadline wins,
-        // the user path defaults to USER_FLEET_DEADLINE_MS. A wedged answer
-        // settles as "unknown" below instead of hanging the New session
-        // dialog; a local spawn rides the same bound, but its worst legit
-        // case (~65 s on the git ceiling) stays under the default.
-        const deadlineMs = opts.deadlineMs ?? USER_FLEET_DEADLINE_MS;
         let unknown: string;
         try {
           let answer: SpawnAnswer | typeof TIMED_OUT;
@@ -227,12 +405,21 @@ export class SessionScheduler {
           }
           if (answer !== TIMED_OUT) {
             this.#pending.delete(dispatchId);
-            return { ...base, status: "started", tabId: answer.tabId, choice: parseFleetModelChoice(answer.choice) };
+            return {
+              dispatchId,
+              machineKey: target.machineKey,
+              projectCwd,
+              status: "started",
+              tabId: answer.tabId,
+              choice: parseFleetModelChoice(answer.choice),
+            };
           }
           unknown = `no answer within ${Math.round(deadlineMs / 1000)} s; the session may still start`;
         } catch (err) {
           const message = messageOf(err);
-          if (local || !message.includes("remote connection lost")) return { ...base, status: "failed", message };
+          if (local || !message.includes("remote connection lost")) {
+            return { dispatchId, machineKey: target.machineKey, projectCwd, status: "failed", message };
+          }
           unknown = `${message}; the session may have started`;
         }
         this.#pending.set(dispatchId, {
@@ -240,13 +427,13 @@ export class SessionScheduler {
           batchId,
           machineKey: target.machineKey,
           nickname: target.machine?.nickname ?? null,
-          projectCwd: target.projectCwd,
+          projectCwd,
           title,
           since: new Date(this.#now()).toISOString(),
           message: unknown,
         });
         pendingAdded = true;
-        return { ...base, status: "unknown", message: unknown };
+        return { dispatchId, machineKey: target.machineKey, projectCwd, status: "unknown", message: unknown };
       }),
     );
     if (who.kind === "agent") {
@@ -265,9 +452,24 @@ export class SessionScheduler {
 
   #resolveTargets(req: FleetDispatchRequest, machines: FleetMachine[]): ResolvedTarget[] {
     const byKey = new Map(machines.map((m) => [m.key, m]));
+    const localMachine = byKey.get(LOCAL_MACHINE_KEY);
+    const localProjects = localMachine?.report?.projects ?? [];
+    const findLocalByRepoKey = (repositoryKey: string | null): FleetHostProject | undefined =>
+      repositoryKey === null ? undefined : localProjects.find((p) => p.repositoryKey === repositoryKey);
     const wantsChoice = req.model !== undefined || req.thinkingLevel !== undefined;
     const requires = req.requires ?? [];
+    const autoProvision = req.autoProvision === true;
     const SKEW = (name: string) => `${name} runs an omp-ui without dispatch model selection; update omp-ui there`;
+    const canProvisionMachine = (machine: FleetMachine): boolean =>
+      machine.key !== LOCAL_MACHINE_KEY &&
+      machine.status === "ready" &&
+      machine.report !== null &&
+      machine.grantRung !== null &&
+      fleetRungAtLeast(machine.grantRung, "manage") &&
+      Array.isArray(machine.report.projectRoots) &&
+      machine.report.projectRoots.length > 0 &&
+      (!wantsChoice || machine.report.modelFavorites !== null);
+
     if (req.targets.kind === "explicit") {
       return req.targets.picks.map((pick): ResolvedTarget => {
         const machine = byKey.get(pick.machineKey) ?? null;
@@ -277,17 +479,37 @@ export class SessionScheduler {
         if (machine.status !== "ready" || machine.report === null) {
           return { ...target, failure: `${name} is not ready (${machine.status}${machine.error ? `: ${machine.error}` : ""})` };
         }
-        const project = machine.report.projects.find((p) => p.path === pick.projectCwd);
-        if (project === undefined) return { ...target, failure: `${name} has no project ${pick.projectCwd}` };
-        if (!project.providerReady) return { ...target, failure: `no model provider on ${name}` };
-        if (wantsChoice && machine.report.modelFavorites === null) return { ...target, failure: SKEW(name) };
         if (requires.length > 0) {
           const missing = unmetFleetRequirements(machine.report.capabilities, requires);
           if (missing.length > 0) {
             return { ...target, failure: `${name} is missing required capabilities: ${missing.join(", ")}` };
           }
         }
-        return { ...target, project };
+        const project = machine.report.projects.find((p) => p.path === pick.projectCwd);
+        if (project === undefined) {
+          if (autoProvision && canProvisionMachine(machine)) {
+            // Allow provisioning when pick.projectCwd names a local project checkout or repository key.
+            const localSource =
+              localProjects.find((p) => p.path === pick.projectCwd) ??
+              localProjects.find((p) => p.repositoryKey !== null && p.repositoryKey === pick.projectCwd);
+            if (localSource !== undefined) {
+              return {
+                ...target,
+                needsProvision: true,
+                localSourceCwd: localSource.path,
+              };
+            }
+          }
+          return { ...target, failure: `${name} has no project ${pick.projectCwd}` };
+        }
+        if (!project.providerReady) return { ...target, failure: `no model provider on ${name}` };
+        if (wantsChoice && machine.report.modelFavorites === null) return { ...target, failure: SKEW(name) };
+        const localMatch =
+          machine.key === LOCAL_MACHINE_KEY
+            ? project
+            : (findLocalByRepoKey(project.repositoryKey) ??
+                localProjects.find((p) => p.path === pick.projectCwd));
+        return { ...target, project, localSourceCwd: localMatch?.path ?? null };
       });
     }
     const { reference, count } = req.targets;
@@ -297,19 +519,33 @@ export class SessionScheduler {
       throw new Error(`${reference.projectCwd} is not a ready project on that fleet machine`);
     }
     const key = refProject.repositoryKey;
-    const holders: Array<{ machine: FleetMachine; project: FleetHostProject }> = [];
-    if (key === null) {
-      holders.push({ machine: refMachine, project: refProject });
+    const localSourceCwd =
+      refMachine.key === LOCAL_MACHINE_KEY
+        ? refProject.path
+        : (findLocalByRepoKey(key)?.path ?? null);
+    const holders: Array<{ machine: FleetMachine; project: FleetHostProject | null; needsProvision: boolean }> = [];
+    if (key === null && !autoProvision) {
+      holders.push({ machine: refMachine, project: refProject, needsProvision: false });
     } else {
       for (const machine of machines) {
         if (machine.status !== "ready" || machine.report === null) continue;
         const project =
-          machine === refMachine ? refProject : machine.report.projects.find((p) => p.repositoryKey === key && p.providerReady);
-        if (project !== undefined) holders.push({ machine, project });
+          machine === refMachine
+            ? refProject
+            : key === null
+              ? undefined
+              : machine.report.projects.find((p) => p.repositoryKey === key && p.providerReady);
+        if (project !== undefined) {
+          holders.push({ machine, project, needsProvision: false });
+        } else if (autoProvision && localSourceCwd !== null && canProvisionMachine(machine)) {
+          holders.push({ machine, project: null, needsProvision: true });
+        }
       }
     }
     const baseHolders = holders.filter(
-      (h) => h.project.providerReady && (!wantsChoice || h.machine.report!.modelFavorites !== null),
+      (h) =>
+        (h.needsProvision || h.project!.providerReady) &&
+        (!wantsChoice || h.machine.report!.modelFavorites !== null),
     );
     const excludedForRequires: Array<{ name: string; missing: string[] }> = [];
     const eligibleHolders = baseHolders.filter((h) => {
@@ -323,7 +559,7 @@ export class SessionScheduler {
     });
     const candidates: PlacementCandidate[] = eligibleHolders.map((h) => ({
       machineKey: h.machine.key,
-      projectCwd: h.project.path,
+      projectCwd: h.project?.path ?? localSourceCwd ?? reference.projectCwd,
       weight: PLACEMENT_WEIGHT[h.machine.preference],
       report: h.machine.report,
       receivedAt: h.machine.receivedAt,
@@ -346,8 +582,180 @@ export class SessionScheduler {
     }
     return picked.map((c) => {
       const holder = holders.find((h) => h.machine.key === c.machineKey)!;
-      return { machine: holder.machine, machineKey: c.machineKey, projectCwd: c.projectCwd, project: holder.project, failure: null };
+      return {
+        machine: holder.machine,
+        machineKey: c.machineKey,
+        projectCwd: c.projectCwd,
+        project: holder.project,
+        failure: null,
+        needsProvision: holder.needsProvision,
+        localSourceCwd,
+      };
     });
+  }
+
+  /** Provisions a missing repo on a remote member via https clone or initial git bundle push. */
+  async #provisionTargetRepo(params: {
+    target: ResolvedTarget;
+    dispatchId: string;
+    requester: FleetRequester;
+    machineName: string;
+    deadlineMs: number;
+  }): Promise<
+    | { ok: true; projectCwd: string; headCommit: string | null; syncedRef: string | null }
+    | { ok: false; reason: string }
+  > {
+    const { target, dispatchId, requester, machineName, deadlineMs } = params;
+    const localCwd = target.localSourceCwd ?? null;
+    if (!hasLocalGitCheckout(localCwd)) {
+      return { ok: false, reason: `cannot auto-provision ${machineName}: no local git checkout found` };
+    }
+    const httpsUrl = await readHttpsOriginUrl(localCwd);
+    if (httpsUrl !== null) {
+      const cloneReq: FleetProjectManageRequest = {
+        requester,
+        verb: "clone",
+        repositoryUrl: httpsUrl,
+      };
+      const cloned = await callFleetMember<FleetProjectManageOutcome>(
+        this.#deps.request,
+        target.machineKey,
+        CH.fleetProjectManage,
+        [cloneReq],
+        machineName,
+        deadlineMs,
+      );
+      if (cloned.status === "accepted") {
+        return { ok: true, projectCwd: cloned.path, headCommit: cloned.headCommit, syncedRef: null };
+      }
+      // If https clone failed (e.g. private repo without credentials on member), fall through to full bundle init.
+    }
+    let headSha: string;
+    try {
+      headSha = (await git(localCwd, ["rev-parse", "HEAD"], { timeoutMs: 10_000 })).trim();
+    } catch (err) {
+      return { ok: false, reason: `failed to read local HEAD for auto-provision: ${messageOf(err)}` };
+    }
+    let bundle: { bundlePath: string; totalBytes: number; cleanup: () => void };
+    try {
+      bundle = await createLocalGitBundle(localCwd, headSha, null);
+    } catch (err) {
+      return { ok: false, reason: messageOf(err) };
+    }
+    try {
+      const initRepoName = slugifyProjectName(path.basename(localCwd));
+      const pushed = await pushBundleToMember(
+        this.#deps.request,
+        target.machineKey,
+        machineName,
+        {
+          requester,
+          projectCwd: "",
+          syncId: dispatchId,
+          totalBytes: bundle.totalBytes,
+          initRepoName,
+        },
+        bundle.bundlePath,
+        deadlineMs,
+      );
+      if (pushed.status !== "accepted") {
+        return { ok: false, reason: pushed.reason };
+      }
+      return { ok: true, projectCwd: pushed.projectCwd, headCommit: pushed.sha, syncedRef: pushed.ref };
+    } finally {
+      bundle.cleanup();
+    }
+  }
+
+  /** Ensures the remote member has the local target commit (or WIP snapshot) and returns `baseRef`. */
+  async #syncBaseCommitToMember(params: {
+    localCwd: string;
+    machineKey: string;
+    machineName: string;
+    projectCwd: string;
+    memberHeadSha: string | null;
+    dispatchId: string;
+    syncMode: "commit" | "commit-and-wip";
+    explicitBaseCommit: string | null;
+    requester: FleetRequester;
+    deadlineMs: number;
+  }): Promise<{ ok: true; baseRef: string | null } | { ok: false; reason: string }> {
+    const {
+      localCwd,
+      machineKey,
+      machineName,
+      projectCwd,
+      memberHeadSha,
+      dispatchId,
+      syncMode,
+      explicitBaseCommit,
+      requester,
+      deadlineMs,
+    } = params;
+    let targetSha: string;
+    try {
+      if (explicitBaseCommit !== null) {
+        targetSha = explicitBaseCommit;
+      } else if (syncMode === "commit-and-wip") {
+        targetSha = await snapshotLocalWipCommit(localCwd);
+      } else {
+        targetSha = (await git(localCwd, ["rev-parse", "HEAD"], { timeoutMs: 10_000 })).trim();
+      }
+    } catch (err) {
+      return { ok: false, reason: `failed to resolve local base commit: ${messageOf(err)}` };
+    }
+    if (!targetSha) return { ok: true, baseRef: null };
+
+    const hasReq: FleetGitHasCommitRequest = { requester, projectCwd, sha: targetSha };
+    const hasOutcome = await callFleetMember<FleetGitHasCommitOutcome>(
+      this.#deps.request,
+      machineKey,
+      CH.fleetGitHasCommit,
+      [hasReq],
+      machineName,
+      deadlineMs,
+    );
+    if (hasOutcome.status === "refused") {
+      // Older peers without Phase 6 git-sync channels answer "unknown channel": degrade gracefully.
+      if (hasOutcome.reason.includes("unknown channel")) {
+        return { ok: true, baseRef: null };
+      }
+      return { ok: false, reason: hasOutcome.reason };
+    }
+    if (hasOutcome.has) {
+      return { ok: true, baseRef: targetSha };
+    }
+
+    let bundle: { bundlePath: string; totalBytes: number; cleanup: () => void };
+    try {
+      bundle = await createLocalGitBundle(localCwd, targetSha, memberHeadSha);
+    } catch (err) {
+      return { ok: false, reason: messageOf(err) };
+    }
+    try {
+      const pushed = await pushBundleToMember(
+        this.#deps.request,
+        machineKey,
+        machineName,
+        {
+          requester,
+          projectCwd,
+          syncId: dispatchId,
+          totalBytes: bundle.totalBytes,
+        },
+        bundle.bundlePath,
+        deadlineMs,
+      );
+      if (pushed.status !== "accepted") {
+        if (pushed.reason.includes("unknown channel")) {
+          return { ok: true, baseRef: null };
+        }
+        return { ok: false, reason: pushed.reason };
+      }
+      return { ok: true, baseRef: pushed.ref };
+    } finally {
+      bundle.cleanup();
+    }
   }
 
   /** Unknown outcomes still unresolved; an entry drops once a session carries its dispatchId. */
@@ -517,5 +925,177 @@ export class SessionScheduler {
     if (!owned.ok) return { status: "refused", reason: owned.reason };
     const req: FleetSessionRequest = { requester: owned.requester, dispatchId };
     return this.#toOwner(owned.row, CH.fleetSettle, req, () => this.#deps.settleLocal(req));
+  }
+
+  /** Pulls a remote fleet session's branch into the matching local checkout by tabId. */
+  async pullBranch(
+    tabId: string,
+    localBranchName?: string | null,
+    opts?: FleetPullBranchOptions,
+  ): Promise<FleetPullBranchResult> {
+    const rows = await this.#deps.fleetSessions();
+    const row = rows.find((r) => r.summary.tabId === tabId);
+    if (row === undefined) {
+      return { ok: false, reason: `no fleet session found for tab ${tabId}` };
+    }
+    return this.#pullFromSessionRow(row, localBranchName ?? null, opts);
+  }
+
+  /** Pulls a remote fleet session's branch into the matching local checkout by dispatchId. */
+  async pullBranchByDispatchId(
+    dispatchId: string,
+    localBranchName?: string | null,
+    opts?: FleetPullBranchOptions,
+  ): Promise<FleetPullBranchResult> {
+    const rows = await this.#deps.fleetSessions();
+    const row = rows.find((r) => r.summary.fleet?.dispatchId === dispatchId);
+    if (row === undefined) {
+      return {
+        ok: false,
+        reason: this.pending().some((p) => p.dispatchId === dispatchId)
+          ? "that dispatch's outcome is still unknown"
+          : `no dispatched session has dispatch ${dispatchId}`,
+      };
+    }
+    return this.#pullFromSessionRow(row, localBranchName ?? null, opts);
+  }
+
+  async #pullFromSessionRow(
+    row: { machineKey: string; nickname: string | null; summary: SessionSummary },
+    localBranchName: string | null,
+    opts?: FleetPullBranchOptions,
+  ): Promise<FleetPullBranchResult> {
+    if (row.machineKey === LOCAL_MACHINE_KEY) {
+      return { ok: false, reason: "that session already runs on this computer" };
+    }
+    const machines = await this.#deps.hosts.machines();
+    const localMachine = machines.find((m) => m.key === LOCAL_MACHINE_KEY) ??
+      (this.#deps.hosts.localMachine ? await this.#deps.hosts.localMachine() : undefined);
+    const remoteMachine = machines.find((m) => m.key === row.machineKey);
+    const remoteProject = remoteMachine?.report?.projects.find((p) => p.path === row.summary.projectCwd);
+    const localProjects = localMachine?.report?.projects ?? [];
+    const localProject =
+      (remoteProject?.repositoryKey != null
+        ? localProjects.find((p) => p.repositoryKey === remoteProject.repositoryKey)
+        : undefined) ??
+      localProjects.find((p) => p.path === row.summary.projectCwd);
+    if (localProject === undefined) {
+      return {
+        ok: false,
+        reason: remoteProject?.repositoryKey
+          ? `no local checkout matches repository ${remoteProject.repositoryKey}`
+          : `no matching local checkout found for ${row.summary.projectCwd}`,
+      };
+    }
+    const localCheckout = localProject.path;
+    const remoteWorktreePath = row.summary.worktree?.path ?? row.summary.projectCwd;
+    const remoteBranch = row.summary.worktree?.branch ?? "HEAD";
+    const baseRef = row.summary.worktree?.base ?? null;
+    const nickname = row.nickname ?? remoteMachine?.nickname ?? row.machineKey;
+    const machineName = fleetMachineName({ nickname });
+    const requester = this.#deps.hosts.requester("user", null);
+
+    const requestedBranch = localBranchName !== null && localBranchName.trim() !== ""
+      ? sanitizeLocalPullBranchName(localBranchName)
+      : defaultPullBranchName(nickname, remoteBranch);
+    if (requestedBranch === null) {
+      return { ok: false, reason: `invalid local branch name "${localBranchName}"` };
+    }
+
+    const startReq: FleetGitBundlePullStartRequest = {
+      requester,
+      worktreePath: remoteWorktreePath,
+      baseRef,
+      branch: remoteBranch,
+      ...(opts?.includeDirty === true ? { includeDirty: true } : {}),
+    };
+    const started = await callFleetMember<FleetGitBundlePullStartOutcome>(
+      this.#deps.request,
+      row.machineKey,
+      CH.fleetGitBundlePullStart,
+      [startReq],
+      machineName,
+    );
+    if (started.status !== "accepted") {
+      return { ok: false, reason: started.reason };
+    }
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-fleet-pull-"));
+    const tmpBundle = path.join(tmpDir, "pulled.bundle");
+    const abortRemote = async (): Promise<void> => {
+      const abortReq: FleetGitBundlePullAbortRequest = { requester, transferId: started.transferId };
+      await this.#deps.request(row.machineKey, CH.fleetGitBundlePullAbort, [abortReq]).catch(() => {});
+    };
+    let fd: number | null = null;
+    try {
+      fd = fs.openSync(tmpBundle, "wx", 0o600);
+      let expectedSeq = 0;
+      for (;;) {
+        const chunkReq: FleetGitBundlePullChunkRequest = { requester, transferId: started.transferId };
+        const chunk = await callFleetMember<FleetGitBundlePullChunkOutcome>(
+          this.#deps.request,
+          row.machineKey,
+          CH.fleetGitBundlePullChunk,
+          [chunkReq],
+          machineName,
+        );
+        if (chunk.status !== "chunk") {
+          await abortRemote();
+          return { ok: false, reason: chunk.reason };
+        }
+        if (chunk.seq !== expectedSeq) {
+          await abortRemote();
+          return { ok: false, reason: `out-of-order git bundle chunk ${chunk.seq} (expected ${expectedSeq})` };
+        }
+        expectedSeq += 1;
+        if (chunk.data.length > 0) {
+          fs.writeSync(fd, Buffer.from(chunk.data, "base64"));
+        }
+        if (chunk.done) break;
+      }
+      fs.closeSync(fd);
+      fd = null;
+
+      const finalBranch =
+        localBranchName !== null && localBranchName.trim() !== ""
+          ? requestedBranch
+          : defaultPullBranchName(nickname, started.branch);
+      const { headSha } = await unbundlePulledBranch(localCheckout, tmpBundle, finalBranch);
+
+      const warnings: string[] = [];
+      if (started.dirtyCount > 0 && opts?.includeDirty !== true) {
+        warnings.push(
+          `Remote worktree has ${started.dirtyCount} uncommitted change(s) not included in the pulled commits`,
+        );
+      }
+      if (started.hasSubmodules) {
+        warnings.push("Repository contains .gitmodules; submodules resolve from their git remotes locally");
+      }
+      return {
+        ok: true,
+        localBranch: finalBranch,
+        localCheckout,
+        headSha,
+        dirtyCount: started.dirtyCount,
+        hasSubmodules: started.hasSubmodules,
+        warning: warnings.length > 0 ? warnings.join("; ") : null,
+      };
+    } catch (err) {
+      await abortRemote();
+      return { ok: false, reason: messageOf(err) };
+    } finally {
+      if (fd !== null) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // Best-effort close.
+        }
+      }
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {
+        // Best-effort temp cleanup.
+      }
+    }
   }
 }

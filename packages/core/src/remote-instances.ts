@@ -333,6 +333,16 @@ export const REMOTE_PROXY_CHANNELS: ReadonlySet<string> = new Set<string>([
   "fleet:terminalEnd",
   "fleet:terminalWrite",
   "fleet:terminalSize",
+  // Fleet git-bundle sync (Phase 6): the 7 member-side git bundle channels are
+  // proxied and owner-enforced; local orchestration (`fleet:pullBranch`) stays
+  // off this list.
+  "fleet:gitHasCommit",
+  "fleet:gitBundlePushStart",
+  "fleet:gitBundlePushChunk",
+  "fleet:gitBundlePushFinish",
+  "fleet:gitBundlePullStart",
+  "fleet:gitBundlePullChunk",
+  "fleet:gitBundlePullAbort",
   // Session migration (#888): the pack legs run on the source host, the
   // ingest legs on the target; every chunk frame is base64 under the socket's
   // MAX_PAYLOAD. Transcript bytes may ride the renderer (already visible

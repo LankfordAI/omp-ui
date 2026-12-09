@@ -30,6 +30,7 @@ import {
   FLEET_TOOLS,
 } from "./fleet";
 import { PROJECT_TOOLS, SESSION_TOOLS } from "./session-dispatch";
+import { FLEET_SYNC_BASE_MODES } from "./fleet-git-sync";
 import {
   ARTIFACT_CAPTURE_TOOL_NAME,
   HTML_ARTIFACT_DEFAULT_HEIGHT,
@@ -145,7 +146,7 @@ export const ROUTINE_TOOL_CATALOG_TOOL_NAME = "omp-ui_routines_tool_catalog";
 /** Run one hook command on demand behind `routines:testScript`; nothing persisted. (#1311) */
 export const ROUTINE_TEST_SCRIPT_TOOL_NAME = "omp-ui_routines_test_script";
 
-/** Notify, render_html, and render_ui are always present; registered vaults enable the ten vault tools; the session gate enables the six session tools and two project tools; the fleet host gate enables the six remote fleet tools; a session-bound device pane enables omp-ui_device; the theme agent-access setting enables omp-ui_theme_save, omp-ui_theme_set and omp-ui_theme_list after it; the issue agent-access setting enables omp-ui_issue_draft and omp-ui_issue_file after that; managed artifacts enable omp-ui_artifact_capture; the Routines gate enables the routines tools; the session-secrets gate enables omp-ui_secret_exec and omp-ui_secret_http. */
+/** Notify, render_html, and render_ui are always present; registered vaults enable the ten vault tools; the session gate enables the seven session tools and two project tools; the fleet host gate enables the six remote fleet tools; a session-bound device pane enables omp-ui_device; the theme agent-access setting enables omp-ui_theme_save, omp-ui_theme_set and omp-ui_theme_list after it; the issue agent-access setting enables omp-ui_issue_draft and omp-ui_issue_file after that; managed artifacts enable omp-ui_artifact_capture; the Routines gate enables the routines tools; the session-secrets gate enables omp-ui_secret_exec and omp-ui_secret_http. */
 export function hostToolsDefinition(
   opts: HostToolOptions = { vault: false, sessions: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false, secrets: false },
 ): RpcHostToolDefinition[] {
@@ -846,7 +847,7 @@ function vaultTools(): RpcHostToolDefinition[] {
  * agent dispatch and the session was not itself agent-dispatched.
  */
 function sessionTools(): RpcHostToolDefinition[] {
-  const [dispatch, status, send, stop, finish, settle] = SESSION_TOOLS;
+  const [dispatch, status, send, stop, finish, settle, pull] = SESSION_TOOLS;
   return [
     {
       name: dispatch,
@@ -898,6 +899,17 @@ function sessionTools(): RpcHostToolDefinition[] {
             maxItems: FLEET_REQUIRES_MAX,
             description:
               'Optional capability requirements every target machine must satisfy: platform (linux, macos, windows), arch (x64, arm64), GPU (gpu, gpu:nvidia, gpu:apple, gpu:amd), detected toolchains (docker, podman, cuda, rocm, xcode, android-sdk, rust, go, python, node, bun), or machine tags (tag:<name> or bare tag).',
+          },
+          syncBase: {
+            type: "string",
+            enum: [...FLEET_SYNC_BASE_MODES],
+            description:
+              'Optional local git sync before remote dispatch: "none" (default, use the target machine\'s checkout as-is), "commit" (bundle local HEAD commits onto the target machine before creating its worktree), or "commit-and-wip" (bundle local HEAD plus uncommitted working-tree changes as a snapshot commit without mutating the local checkout).',
+          },
+          autoProvision: {
+            type: "boolean",
+            description:
+              "When true and the target fleet machine does not yet have the project checkout, allow cloning or bundling it under the target machine's declared project roots before dispatching.",
           },
         },
         required: ["prompt", "project"],
@@ -982,6 +994,30 @@ function sessionTools(): RpcHostToolDefinition[] {
         type: "object",
         properties: {
           dispatchId: { type: "string", description: "The dispatchId omp-ui_session_dispatch reported." },
+        },
+        required: ["dispatchId"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: pull,
+      loadMode: "essential",
+      description:
+        "Pull a remote dispatched session's worktree branch back into the matching local repository checkout via git bundle, creating or fast-forwarding a local branch (default fleet/<machine>/<branch>). Refuses to overwrite an existing divergent local branch and reports dirty file counts or submodule warnings.",
+      parameters: {
+        type: "object",
+        properties: {
+          dispatchId: { type: "string", description: "The dispatchId omp-ui_session_dispatch reported." },
+          localBranch: {
+            type: "string",
+            description:
+              "Optional local branch name to create or fast-forward (defaults to fleet/<machine>/<branch>).",
+          },
+          includeDirty: {
+            type: "boolean",
+            description:
+              "When true, include the remote worktree's uncommitted changes via a temporary snapshot commit without touching the remote working tree; default false.",
+          },
         },
         required: ["dispatchId"],
         additionalProperties: false,

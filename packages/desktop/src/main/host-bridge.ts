@@ -80,6 +80,8 @@ import {
   type FleetFinishOutcome,
   type FleetSettleOutcome,
   type FleetStopOutcome,
+  type FleetPullBranchOptions,
+  type FleetPullBranchResult,
   fleetFinishText,
   type FleetToolExecArgs,
   type FleetToolExecPollArgs,
@@ -187,6 +189,12 @@ export interface SessionDispatchBridgeDeps {
   stop(tabId: string, dispatchId: string): Promise<FleetStopOutcome>;
   /** Reaps a session this tab dispatched (issue #1400); refusals ride the outcome. */
   settle(tabId: string, dispatchId: string): Promise<FleetSettleOutcome>;
+  /** Pulls a remote fleet session's worktree branch into the matching local checkout (Phase 6). */
+  pull?: (
+    dispatchId: string,
+    localBranch?: string | null,
+    opts?: FleetPullBranchOptions,
+  ) => Promise<FleetPullBranchResult>;
 }
 
 /** Local project host-tool answerers (`omp-ui_project_*`, issues #1228, #1629; ADR-0099, ADR-0107). */
@@ -1219,6 +1227,26 @@ export class HostBridge {
         const outcome = await deps.settle(tabId, parsed.args.dispatchId);
         this.deps.log(`omp-ui_session_settle from ${tabId}: ${parsed.args.dispatchId} ${outcome.status}`);
         reply(hostToolTextResult(call.id, outcome.status === "refused" ? `refused — ${outcome.reason}` : `settled`));
+        return;
+      }
+      if (parsed.tool === "pull") {
+        if (deps.pull === undefined) {
+          reply(hostToolErrorResult(call.id, "branch pull is not available in this session"));
+          return;
+        }
+        const outcome = await deps.pull(parsed.args.dispatchId, parsed.args.localBranch, {
+          includeDirty: parsed.args.includeDirty,
+        });
+        this.deps.log(`omp-ui_session_pull from ${tabId}: ${parsed.args.dispatchId} ${outcome.ok ? "ok" : "refused"}`);
+        if (!outcome.ok) {
+          reply(hostToolTextResult(call.id, `refused — ${outcome.reason}`));
+          return;
+        }
+        const lines = [
+          `Pulled branch ${outcome.localBranch} (${outcome.headSha.slice(0, 12)}) into ${outcome.localCheckout}.`,
+        ];
+        if (outcome.warning !== null) lines.push(`Warning: ${outcome.warning}`);
+        reply(hostToolTextResult(call.id, lines.join("\n")));
         return;
       }
       const machines = await deps.machines();

@@ -1106,6 +1106,18 @@ function TitleMenu({
   });
   const setSessionAutoSettleOnMerge = useStore((s) => s.setSessionAutoSettleOnMerge);
   const refreshPullRequests = useStore((s) => s.refreshPullRequests);
+  const pullFleetBranch = useStore((s) => s.pullFleetBranch);
+  const canPullLocally = useStore((s) => {
+    if (instanceId === null || !hasWorktree) return false;
+    const rec = findRecord(s.state, tabId);
+    if (rec === undefined) return false;
+    const remoteGroup = findInstance(s.state, instanceId)?.projects.find(
+      (g) => g.project.path === rec.projectCwd,
+    );
+    const repoKey = remoteGroup?.project.repositoryKey ?? null;
+    if (repoKey === null) return false;
+    return s.state?.projects.some((g) => g.project.repositoryKey === repoKey) ?? false;
+  });
   const openScheduleDialog = useStore((s) => s.openScheduleDialog);
   const scheduleable = useStore((s) => findRecord(s.state, tabId)?.mode === "rpc-ui");
   const hasSchedule = useStore((s) => findRecord(s.state, tabId)?.scheduledPrompt != null);
@@ -1292,6 +1304,14 @@ function TitleMenu({
                         >
                           Check pull requests now
                         </MenuItem>
+                        {canPullLocally && (
+                          <MenuItem
+                            title="Pull this remote worktree branch into the matching local checkout"
+                            onSelect={act(() => void pullFleetBranch(tabId))}
+                          >
+                            Pull branch locally
+                          </MenuItem>
+                        )}
                       </>
                     )}
                   </MenuGroup>

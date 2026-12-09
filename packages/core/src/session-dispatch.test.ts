@@ -91,7 +91,7 @@ function machine(
 }
 
 describe("SESSION_TOOLS & PROJECT_TOOLS (#1629)", () => {
-  it("lists the six session tools and two project tools in registration order", () => {
+  it("lists the seven session tools and two project tools in registration order", () => {
     expect(SESSION_TOOLS).toEqual([
       "omp-ui_session_dispatch",
       "omp-ui_session_status",
@@ -99,6 +99,7 @@ describe("SESSION_TOOLS & PROJECT_TOOLS (#1629)", () => {
       "omp-ui_session_stop",
       "omp-ui_session_finish",
       "omp-ui_session_settle",
+      "omp-ui_session_pull",
     ]);
     expect(PROJECT_TOOLS).toEqual([
       "omp-ui_project_list",
@@ -243,6 +244,76 @@ describe("parseSessionToolArguments (#1629)", () => {
       ok: false,
       reason: 'unknown host tool "omp-ui_fleet_dispatch"',
     });
+  });
+
+  it("parses omp-ui_session_pull and dispatch syncBase/autoProvision arguments", () => {
+    expect(parseSessionToolArguments("omp-ui_session_pull", { dispatchId: " d-1 " })).toEqual({
+      ok: true,
+      tool: "pull",
+      args: { dispatchId: "d-1", localBranch: null, includeDirty: false },
+    });
+    expect(
+      parseSessionToolArguments("omp-ui_session_pull", {
+        dispatchId: "d-1",
+        localBranch: " fleet/studio/fix-1 ",
+        includeDirty: true,
+      }),
+    ).toEqual({
+      ok: true,
+      tool: "pull",
+      args: { dispatchId: "d-1", localBranch: "fleet/studio/fix-1", includeDirty: true },
+    });
+    expect(
+      parseSessionToolArguments("omp-ui_session_pull", {
+        dispatchId: "d-1",
+        localBranch: "-bad-branch",
+      }),
+    ).toEqual({ ok: false, reason: "localBranch must be a valid git branch name" });
+    expect(
+      parseSessionToolArguments("omp-ui_session_pull", {
+        dispatchId: "d-1",
+        includeDirty: "yes",
+      }),
+    ).toEqual({ ok: false, reason: "includeDirty must be true or false" });
+    expect(
+      parseSessionToolArguments("omp-ui_session_dispatch", {
+        prompt: "run tests",
+        project: "/work/app",
+        syncBase: "commit-and-wip",
+        autoProvision: true,
+      }),
+    ).toEqual({
+      ok: true,
+      tool: "dispatch",
+      args: {
+        prompt: "run tests",
+        title: null,
+        project: "/work/app",
+        machines: null,
+        count: null,
+        workspace: null,
+        planMode: false,
+        model: null,
+        thinkingLevel: null,
+        requires: null,
+        syncBase: "commit-and-wip",
+        autoProvision: true,
+      },
+    });
+    expect(
+      parseSessionToolArguments("omp-ui_session_dispatch", {
+        prompt: "run tests",
+        project: "/work/app",
+        syncBase: "invalid",
+      }),
+    ).toEqual({ ok: false, reason: "syncBase must be none, commit, or commit-and-wip" });
+    expect(
+      parseSessionToolArguments("omp-ui_session_dispatch", {
+        prompt: "run tests",
+        project: "/work/app",
+        autoProvision: "yes",
+      }),
+    ).toEqual({ ok: false, reason: "autoProvision must be true or false" });
   });
 });
 

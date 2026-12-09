@@ -179,6 +179,14 @@ import {
   type FleetUpdateRequest,
   type FleetUpdateMemberRequest,
   type FleetUpdatePollRequest,
+  type FleetGitHasCommitRequest,
+  type FleetGitBundlePushStartRequest,
+  type FleetGitBundlePushChunkRequest,
+  type FleetGitBundlePushFinishRequest,
+  type FleetGitBundlePullStartRequest,
+  type FleetGitBundlePullChunkRequest,
+  type FleetGitBundlePullAbortRequest,
+  type FleetPullBranchOptions,
   type FleetHostOs,
   type FleetPackageManager,
   type HostResources,
@@ -2661,6 +2669,23 @@ export class MainBackend {
         // the local-machine request orchestrates in this main like dispatch.
         [CH.fleetUpdateMember]: (req: FleetUpdateMemberRequest) => this.fleetServer.updateMember(req),
         [CH.fleetUpdatePoll]: (req: FleetUpdatePollRequest) => this.fleetServer.updatePoll(req),
+        // Fleet git-bundle sync (Phase 6): proxied to the member's FleetServer;
+        // branch pull-back orchestrates locally in SessionScheduler.
+        [CH.fleetGitHasCommit]: (req: FleetGitHasCommitRequest) => this.fleetServer.gitHasCommit(req),
+        [CH.fleetGitBundlePushStart]: (req: FleetGitBundlePushStartRequest) =>
+          this.fleetServer.gitBundlePushStart(req),
+        [CH.fleetGitBundlePushChunk]: (req: FleetGitBundlePushChunkRequest) =>
+          this.fleetServer.gitBundlePushChunk(req),
+        [CH.fleetGitBundlePushFinish]: (req: FleetGitBundlePushFinishRequest) =>
+          this.fleetServer.gitBundlePushFinish(req),
+        [CH.fleetGitBundlePullStart]: (req: FleetGitBundlePullStartRequest) =>
+          this.fleetServer.gitBundlePullStart(req),
+        [CH.fleetGitBundlePullChunk]: (req: FleetGitBundlePullChunkRequest) =>
+          this.fleetServer.gitBundlePullChunk(req),
+        [CH.fleetGitBundlePullAbort]: (req: FleetGitBundlePullAbortRequest) =>
+          this.fleetServer.gitBundlePullAbort(req),
+        [CH.fleetPullBranch]: (tabId: string, localBranchName?: string | null, opts?: FleetPullBranchOptions) =>
+          this.sessionScheduler.pullBranch(tabId, localBranchName ?? null, opts),
         // Fleet terminal (issue #991, ADR-0084): the member legs arrive through
         // the proxy and every rung decision lands in FleetServer; start/close
         // orchestrate in this main for the terminals this app opened.
@@ -2884,6 +2909,9 @@ export class MainBackend {
           },
           [CH.fleetDiscoverPeers]: () => {
             throw new Error("Fleet peer discovery is only available in the desktop app.");
+          },
+          [CH.fleetPullBranch]: () => {
+            throw new Error("Pulling a remote fleet branch is only available in the desktop app.");
           },
         } : {}),
       },

@@ -10,6 +10,7 @@ import type {
   FleetProvenance,
   FleetUpdateAck,
 } from "@omp-ui/core/fleet";
+import type { FleetPullBranchResult } from "@omp-ui/core/fleet-git-sync";
 import type { ProjectGroup, ProviderKeysSnapshot, ProviderKeyStatus, SessionSummary } from "@omp-ui/core/types";
 import { backendState, remoteInstance } from "../../test/fixtures";
 
@@ -20,6 +21,17 @@ const backendMock = {
   fleetAudit: vi.fn(async () => []),
   fleetDispatch: vi.fn(),
   fleetDismissPending: vi.fn(async () => {}),
+  fleetPullBranch: vi.fn(
+    async (): Promise<FleetPullBranchResult> => ({
+      ok: true,
+      localBranch: "fleet/box-a/feat-x",
+      localCheckout: "/p",
+      headSha: "1".repeat(40),
+      dirtyCount: 0,
+      hasSubmodules: false,
+      warning: null,
+    }),
+  ),
   readProviderKeys: vi.fn(
     async (): Promise<ProviderKeysSnapshot> => ({
       providers: [],
@@ -128,7 +140,7 @@ function session(tabId: string, title: string, fleet: FleetProvenance | null): S
   };
 }
 
-function group(sessions: SessionSummary[]): ProjectGroup {
+function group(sessions: SessionSummary[], repositoryKey: string | null = null): ProjectGroup {
   return {
     project: {
       path: "/p",
@@ -143,7 +155,7 @@ function group(sessions: SessionSummary[]): ProjectGroup {
       browserClock: false,
       councilRoster: null,
       knowledgeHome: null,
-      repositoryKey: null,
+      repositoryKey,
       icon: null,
     },
     sessions,
@@ -938,5 +950,71 @@ describe("Fleet view", () => {
     const macRow = row("inst-1");
     expect(macRow.querySelector("[data-machine-gpu]")?.textContent).toBe("Apple M3 Max");
     expect(macRow.querySelector('[data-machine-tag="mac-ci"]')?.textContent).toBe("#mac-ci");
+  });
+
+  it("shows Pull branch on remote dispatch rows matching a local repositoryKey and calls fleetPullBranch", async () => {
+    backendMock.fleetPullBranch.mockClear();
+    backendMock.fleetPullBranch.mockResolvedValueOnce({
+      ok: true,
+      localBranch: "fleet/box-a/feat-sync",
+      localCheckout: "/p",
+      headSha: "a".repeat(40),
+      dirtyCount: 0,
+      hasSubmodules: false,
+      warning: null,
+    });
+    const localDispatch: SessionSummary = {
+      ...session("pull-local", "Local task", provenance("d-local", null, "2026-10-20T00:00:01.000Z")),
+      live: "live",
+      worktree: { path: "/wt/local", branch: "omp/local", base: "main" },
+    };
+    const matchingRemote: SessionSummary = {
+      ...session("pull-remote-match", "Remote synced task", provenance("d-rm", null, "2026-10-20T00:00:03.000Z")),
+      live: "live",
+      worktree: { path: "/remote/wt/feat-sync", branch: "omp/feat-sync", base: "main" },
+    };
+    const unmatchedRemote: SessionSummary = {
+      ...session("pull-remote-other", "Remote other repo", provenance("d-ro", null, "2026-10-20T00:00:02.000Z")),
+      live: "live",
+      worktree: { path: "/remote/wt/other", branch: "omp/other", base: "main" },
+    };
+    useStore.setState({
+      fleet: { machines: [], audit: null, updateAll: null, loading: false, error: null },
+      fleetLastRequests: {},
+      rpc: {},
+      infoNotices: [],
+      errorNotices: [],
+      state: backendState({
+        projects: [group([localDispatch], "github.com/org/repo")],
+        remoteInstances: [
+          remoteInstance({
+            nickname: "box-a",
+            projects: [
+              group([matchingRemote], "github.com/org/repo"),
+              group([unmatchedRemote], "github.com/org/other"),
+            ],
+          }),
+        ],
+      }),
+    });
+    render();
+
+    const localRow = document.body.querySelector('[data-tab-id="pull-local"]')!;
+    const matchRow = document.body.querySelector('[data-tab-id="pull-remote-match"]')!;
+    const otherRow = document.body.querySelector('[data-tab-id="pull-remote-other"]')!;
+
+    expect(buttons(localRow, "Pull branch")).toHaveLength(0);
+    expect(buttons(otherRow, "Pull branch")).toHaveLength(0);
+    const pullButtons = buttons(matchRow, "Pull branch");
+    expect(pullButtons).toHaveLength(1);
+
+    await act(async () => {
+      pullButtons[0]!.click();
+      await Promise.resolve();
+    });
+
+    expect(backendMock.fleetPullBranch).toHaveBeenCalledTimes(1);
+    expect(backendMock.fleetPullBranch).toHaveBeenCalledWith("pull-remote-match", null, undefined);
+    expect(matchRow.querySelector("[data-pull-feedback]")?.textContent).toBe("Pulled fleet/box-a/feat-sync");
   });
 });

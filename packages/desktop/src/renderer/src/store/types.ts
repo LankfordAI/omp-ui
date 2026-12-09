@@ -24,6 +24,7 @@ import type {
   FleetUpdateAllRun,
   PlacementPreference,
 } from "@omp-ui/core/fleet";
+import type { FleetPullBranchOptions, FleetPullBranchResult } from "@omp-ui/core/fleet-git-sync";
 import type { FleetPairingInviteView } from "@omp-ui/core/fleet-peers";
 import type { MagicKeyword } from "@omp-ui/core/magic-keywords";
 import type { SessionCommand } from "@omp-ui/core/session-command";
@@ -1259,6 +1260,8 @@ export interface FleetSlice {
   acceptFleetReturnInvite(inviteId: string): Promise<void>;
   /** Dismiss a pending mutual-join return invite. */
   dismissFleetReturnInvite(inviteId: string): Promise<void>;
+  /** Pulls a remote fleet session's branch into the matching local checkout; null on transport error. */
+  pullFleetBranch(tabId: string, localBranchName?: string | null, opts?: FleetPullBranchOptions): Promise<FleetPullBranchResult | null>;
 }
 
 /**

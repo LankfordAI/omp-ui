@@ -85,6 +85,8 @@ interface FleetRow {
   summary: SessionSummary & { fleet: NonNullable<SessionSummary["fleet"]> };
   /** Null for this app. */
   nickname: string | null;
+  /** Repository key of the project group containing this session; null when unknown. */
+  repositoryKey: string | null;
 }
 
 function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
@@ -564,9 +566,38 @@ function UnresolvedSection() {
 function DispatchRow({ row, state }: { row: FleetRow; state: SidebarSessionState }) {
   const openSession = useStore((s) => s.openSession);
   const settleSessions = useStore((s) => s.settleSessions);
+  const pullFleetBranch = useStore((s) => s.pullFleetBranch);
+  const hasMatchingLocalProject = useStore(
+    (s) =>
+      row.nickname !== null &&
+      row.repositoryKey !== null &&
+      (s.state?.projects.some((p) => p.project.repositoryKey === row.repositoryKey) ?? false),
+  );
+  const [pulling, setPulling] = useState(false);
+  const [pullFeedback, setPullFeedback] = useState<{ tone: "ok" | "warn" | "error"; text: string } | null>(null);
   const { summary } = row;
+  const canPull = hasMatchingLocalProject && (summary.worktree != null || summary.projectCwd !== "");
   const face = SESSION_FACE[state];
   const requestedBy = summary.fleet.requestedBy;
+  const handlePull = async (): Promise<void> => {
+    if (pulling) return;
+    setPulling(true);
+    setPullFeedback(null);
+    try {
+      const result = await pullFleetBranch(summary.tabId);
+      if (result === null) {
+        setPullFeedback({ tone: "error", text: "Pull failed" });
+      } else if (!result.ok) {
+        setPullFeedback({ tone: "error", text: result.reason });
+      } else if (result.warning) {
+        setPullFeedback({ tone: "warn", text: `Pulled ${result.localBranch} · ${result.warning}` });
+      } else {
+        setPullFeedback({ tone: "ok", text: `Pulled ${result.localBranch}` });
+      }
+    } finally {
+      setPulling(false);
+    }
+  };
   return (
     <li className="flex items-center gap-3 py-1 text-xs" data-tab-id={summary.tabId}>
       <Dot tone={face.tone} pulse={face.pulse} title={face.title} />
@@ -580,8 +611,34 @@ function DispatchRow({ row, state }: { row: FleetRow; state: SidebarSessionState
           {requestedBy.kind === "mcp" && ` · ${"MCP client"}`}
           {requestedBy.kind === "routine" && ` · ${"routine"}`}
         </span>
+        {pullFeedback !== null && (
+          <span
+            data-pull-feedback
+            className={
+              pullFeedback.tone === "error"
+                ? "block truncate text-rose"
+                : pullFeedback.tone === "warn"
+                  ? "block truncate text-copper"
+                  : "block truncate text-signal"
+            }
+            title={pullFeedback.text}
+          >
+            {pullFeedback.text}
+          </span>
+        )}
       </span>
       <span className={`shrink-0 ${face.textClass}`}>{face.label}</span>
+      {canPull && (
+        <Button
+          variant="ghost"
+          size="xs"
+          disabled={pulling}
+          title="Pull this remote session's branch into the matching local checkout"
+          onClick={() => void handlePull()}
+        >
+          {pulling ? "Pulling…" : "Pull branch"}
+        </Button>
+      )}
       <Button variant="ghost" size="xs" onClick={() => void openSession(summary.tabId)}>
         Open
       </Button>
@@ -630,16 +687,16 @@ function DispatchesSection() {
   const state = useStore((s) => s.state);
   const groups = useMemo(() => {
     const rows: FleetRow[] = [];
-    const collect = (sessions: SessionSummary[], nickname: string | null): void => {
+    const collect = (sessions: SessionSummary[], nickname: string | null, repositoryKey: string | null): void => {
       for (const summary of sessions) {
         if (summary.fleet != null && summary.live === "live") {
-          rows.push({ summary: summary as FleetRow["summary"], nickname });
+          rows.push({ summary: summary as FleetRow["summary"], nickname, repositoryKey });
         }
       }
     };
-    for (const group of state?.projects ?? []) collect(group.sessions, null);
+    for (const group of state?.projects ?? []) collect(group.sessions, null, group.project.repositoryKey);
     for (const instance of state?.remoteInstances ?? []) {
-      for (const group of instance.projects) collect(group.sessions, instance.nickname);
+      for (const group of instance.projects) collect(group.sessions, instance.nickname, group.project.repositoryKey);
     }
     rows.sort((a, b) => b.summary.fleet.dispatchedAt.localeCompare(a.summary.fleet.dispatchedAt));
     // Insertion order follows the newest member, so groups stay newest first.

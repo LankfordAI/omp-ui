@@ -208,6 +208,7 @@ describe("host registration definitions", () => {
         "omp-ui_session_stop",
         "omp-ui_session_finish",
         "omp-ui_session_settle",
+        "omp-ui_session_pull",
         "omp-ui_project_list",
         "omp-ui_project_add",
       ],
@@ -266,6 +267,7 @@ describe("host registration definitions", () => {
         "omp-ui_session_stop",
         "omp-ui_session_finish",
         "omp-ui_session_settle",
+        "omp-ui_session_pull",
         "omp-ui_project_list",
         "omp-ui_project_add",
         "omp-ui_fleet_machines",
@@ -343,11 +345,12 @@ describe("host registration definitions", () => {
       expect(tool.parameters.type).toBe("object");
       expect(tool.parameters.additionalProperties).toBe(false);
     }
-    expect(sessionAndProject).toHaveLength(8);
+    expect(sessionAndProject).toHaveLength(9);
     expect(sessionAndProject.map((tool) => tool.parameters.required ?? [])).toEqual([
       ["prompt", "project"],
       [],
       ["dispatchId", "message"],
+      ["dispatchId"],
       ["dispatchId"],
       ["dispatchId"],
       ["dispatchId"],
@@ -360,7 +363,7 @@ describe("host registration definitions", () => {
     expect(send).toMatchObject({ dispatchId: { type: "string" }, message: { type: "string" }, mode: { type: "string", enum: ["queue", "steer"] } });
     const finish = sessionAndProject[4]!.parameters.properties as Record<string, Record<string, unknown>>;
     expect(finish).toMatchObject({ dispatchId: { type: "string" }, landedOn: { type: "string" } });
-    const projectAdd = sessionAndProject[7]!.parameters.properties as Record<string, Record<string, unknown>>;
+    const projectAdd = sessionAndProject[8]!.parameters.properties as Record<string, Record<string, unknown>>;
     expect(projectAdd).not.toHaveProperty("machine");
 
     const fleet = hostToolsDefinition({ vault: false, sessions: false, fleet: true, device: false, theme: false, issues: false, artifacts: false, routines: false }).slice(3);
