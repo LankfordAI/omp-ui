@@ -95,6 +95,11 @@ export class RemoteInstanceStore {
     return found;
   }
 
+  /** True when the underlying credential cipher can encrypt and store new records. */
+  get canStore(): boolean {
+    return this.cipher.available;
+  }
+
   /** Records in persisted order; credentials stay inside the store. */
   list(): RemoteInstanceRecord[] {
     return this.entries.map((e) => ({ ...e.record }));

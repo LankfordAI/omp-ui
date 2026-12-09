@@ -4338,4 +4338,53 @@ describe("SwarmManager cross-host remote workers (Phase 8)", () => {
     expect(h.aborted).toContain(localWorker.tabId);
     expect(remoteAborts).toEqual([{ machineKey: "inst-gpu-1", tabId: remoteWorker.tabId }]);
   });
+
+  it("refuses to retire a remote worktree member when branch pull fails unless forceKeepWorktree is set", async () => {
+    const settledRemote: string[] = [];
+    const h = createHarness({
+      localInstanceId: () => "inst-coord-1",
+      resolveRemotePlacement: async () => ({
+        ok: true,
+        machineKey: "inst-gpu-1",
+        machineLabel: "gpu-box",
+        projectCwd: "/srv/repo",
+        syncBaseRef: null,
+      }),
+      spawnRemoteWorker: async () => {
+        h.liveTabs.add("tab-remote-wt");
+        return { tabId: "tab-remote-wt" };
+      },
+      settleRemoteMember: async (_machineKey, tabId) => {
+        settledRemote.push(tabId);
+        return true;
+      },
+      pullRemoteWorkerBranch: async () => ({ ok: false, reason: "diverged branch" }),
+    });
+
+    await h.mgr.start("tab-coord", "Remote pull guard");
+    await h.mgr.handleHostToolCall("tab-coord", "sess-coord", {
+      id: "c1",
+      toolCallId: "t1",
+      toolName: SWARM_COORDINATOR_TOOL_NAME,
+      args: {
+        action: "add_member",
+        handle: "gpu-wt",
+        role: "worker",
+        workspace: "worktree",
+        machine: "gpu-box",
+        brief: "Work in remote worktree",
+      },
+    });
+    const worker = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "gpu-wt")!;
+
+    await expect(h.mgr.removeMemberFromUi("tab-coord", worker.memberId, false)).rejects.toThrow(
+      /Refusing to remove remote @gpu-wt's worktree: failed to pull branch \(diverged branch\)/,
+    );
+    expect(settledRemote).toEqual([]);
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "gpu-wt")!.state).not.toBe("retired");
+
+    await h.mgr.removeMemberFromUi("tab-coord", worker.memberId, true);
+    expect(settledRemote).toEqual(["tab-remote-wt"]);
+    expect(h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "gpu-wt")!.state).toBe("retired");
+  });
 });

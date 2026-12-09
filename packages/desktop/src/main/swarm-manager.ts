@@ -2277,7 +2277,12 @@ export class SwarmManager implements FrameObserver {
 
     if (this.isRemoteMember(member)) {
       if (member.workspace === "worktree" && !opts.forceKeepWorktree && this.deps.pullRemoteWorkerBranch) {
-        await this.deps.pullRemoteWorkerBranch(member.tabId).catch(() => undefined);
+        const pulled = await this.deps.pullRemoteWorkerBranch(member.tabId);
+        if (!pulled.ok) {
+          throw new Error(
+            `Refusing to remove remote @${member.handle}'s worktree: failed to pull branch (${pulled.reason})`,
+          );
+        }
       }
       await this.settleMemberSession(member);
     } else if (member.workspace === "worktree" && !opts.forceKeepWorktree) {

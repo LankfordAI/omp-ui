@@ -197,6 +197,12 @@ export class RemoteInstanceManager {
     let credential: string;
     if (input.secret.kind === "pair" || pairCode !== null) {
       if (!pairCode) throw new Error("pairing code is empty");
+      // Fail before redeeming a single-use pairing code if local credential storage is unavailable.
+      if (!this.deps.store.canStore) {
+        throw new Error(
+          "omp-ui cannot store the credential: no OS credential store is available on this system.",
+        );
+      }
       credential = await this.#redeemPairingCredential(
         origin,
         pairCode,

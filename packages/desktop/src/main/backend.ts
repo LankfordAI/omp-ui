@@ -1392,15 +1392,25 @@ export class MainBackend {
       resolveRemotePlacement: (opts) => this.resolveRemoteSwarmPlacement(opts),
       spawnRemoteWorker: async (machineKey, req: NewRpcSpawnRequest, spawnOpts) => {
         const res = (await this.remoteInstances.request(machineKey, CH.spawnSession, [req])) as { tabId: string };
-        if (spawnOpts.model) {
+        try {
+          if (spawnOpts.model) {
+            await this.remoteInstances.request(machineKey, CH.setSessionModel, [
+              res.tabId,
+              spawnOpts.model,
+              spawnOpts.thinkingLevel,
+            ]);
+          }
+          if (spawnOpts.approvalMode !== null) {
+            await this.remoteInstances.request(machineKey, CH.setSessionApprovalMode, [
+              res.tabId,
+              spawnOpts.approvalMode,
+            ]);
+          }
+        } catch (err) {
           await this.remoteInstances
-            .request(machineKey, CH.setSessionModel, [res.tabId, spawnOpts.model, spawnOpts.thinkingLevel])
+            .request(machineKey, CH.settleSession, [res.tabId])
             .catch(() => undefined);
-        }
-        if (spawnOpts.approvalMode !== null) {
-          await this.remoteInstances
-            .request(machineKey, CH.setSessionApprovalMode, [res.tabId, spawnOpts.approvalMode])
-            .catch(() => undefined);
+          throw err;
         }
         return res;
       },

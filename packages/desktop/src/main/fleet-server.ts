@@ -919,7 +919,12 @@ export class FleetServer {
     return this.#resolveRegisteredProject(real);
   }
 
-  /** `fleet:gitHasCommit`: rung `dispatch`, verifies `projectCwd` is registered, probes commit presence. */
+  /**
+   * `fleet:gitHasCommit`: rung `dispatch`, verifies `projectCwd` is registered, probes commit presence.
+   * Dispatch-level peers already have full read/write session access to registered projects and their
+   * worktrees (via `session:spawn`, `branch:diff`, `project:readFile`), so git-bundle sync and pull
+   * intentionally share the `dispatch` rung while isolating incoming commits under `refs/omp-ui/sync/*`.
+   */
   async gitHasCommit(req: FleetGitHasCommitRequest): Promise<FleetGitHasCommitOutcome> {
     const gate = this.check(req.requester, "dispatch");
     if (!gate.ok) {
@@ -994,7 +999,11 @@ export class FleetServer {
     return outcome;
   }
 
-  /** `fleet:gitBundlePullStart`: rung `dispatch`, verifies `worktreePath` belongs to an owned session or registered project. */
+  /**
+   * `fleet:gitBundlePullStart`: rung `dispatch`, verifies `worktreePath` belongs to an owned session or
+   * registered project. Intentionally a Dispatch-level read capability matching `branch:diff` and
+   * `session:spawn` over registered projects on this member.
+   */
   async gitBundlePullStart(req: FleetGitBundlePullStartRequest): Promise<FleetGitBundlePullStartOutcome> {
     const gate = this.check(req.requester, "dispatch");
     if (!gate.ok) {
