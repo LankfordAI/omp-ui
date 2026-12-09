@@ -4,12 +4,7 @@ This guide explains what users receive from a release and how maintainers publis
 
 ## Unreleased
 
-- **Personal Fleet rework**: authenticated peer membership and one-click revocation replace the five-rung access ladder and grant-raise ceremonies, with per-peer revocable credentials, one-step pairing links, optional mutual join, self-signed TLS with TOFU pinning, LAN/Tailnet peer discovery, capability-aware host reports, machine tags, and turn-aware placement (#1652, #1672).
-- **Fallback ephemeral fleet workspaces and RAM-only key forwarding**: a remote session whose project is missing on the target machine runs in an automatically created ephemeral workspace with lossless git pull-back via **Pull & settle**, and its provider keys can be forwarded per-session in RAM only, never written to disk (#1672).
-- **Customizations Store**: a new storefront for MCP servers, omp plugins, and Agent Skills with the GitHub MCP Registry catalog, skills.sh leaderboards, and blob-SHA-verified installs (#1641); an editorial redesign with publisher monograms and unified cards plus parsed GitHub MCP metadata (#1645); plugin and skill CLI wrappers aligned with omp 19.4 (#1643); and a skills.sh detail drawer with SKILL.md preview, metadata chips, and file inspection (#1650).
-- **Slimmer context on every request**: 26 rarely-used host tools became discoverable so their schemas no longer ride every request (#1654); standing omp-ui guidance now arrives through `before_agent_start` as one byte-stable block instead of hidden messages (#1655), with the long guides loaded on demand through `omp-ui://guide/*` (#1656) and `omp-ui://openui/spec` split into a slim core plus on-demand sections (#1660). The guidance channel also becomes omp-ui's required omp version, raising the harness floor to 19.4.9.
-- **Live Voice long turns**: long spoken coding turns are captured buffered while the mic is muted and local playback paused, with a Shift+R talk-lock that survives window blur, Escape to cancel, and premature turn-split detection ([ADR-0109](adr/0109-live-voice-turn-control.md), #1671).
-- **Fixes**: the exchange receipt now counts edits made by spawned task agents (#1653), and cold fresh remote plan-execution sessions no longer drop their tab or reorder host-lite broadcasts at startup (#1647).
+Nothing since [v0.43.1](https://github.com/LankfordAI/omp-ui/releases/tag/v0.43.1). Add one bullet per shipped change here, citing its issue as `#N`; the release tag lifts these into Highlights.
 
 ## Choose a download
 
