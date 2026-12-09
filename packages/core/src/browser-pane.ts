@@ -1,3 +1,5 @@
+import { BROWSER_PANE_GUIDE_URI } from "./guides";
+
 // The browser pane wire contract (issue #519, ADR-0029, ADR-0108). Pure — zero
 // imports — because renderer, desktop main, and the server all share it: the
 // renderer imports it via the @omp-ui/core/browser-pane subpath exactly like
@@ -222,24 +224,48 @@ export const BROWSER_PANE_ENDPOINT_PATTERN = "^http://127\\.0\\.0\\.1:\\d{1,5}/[
 export const BROWSER_PANE_APP_URL_FORM: readonly [string, string] = ['app: "', '" });'];
 
 /**
- * The standing instruction text the agent receives (#530, plus the
- * direct-tools-first routing policy of #561, delivered via ADR-0108).
- * Issue #1031 retired the old "tab.click hangs against this endpoint; click
- * with tab.run(…)" workaround sentence and the version gate that dropped it:
- * re-proven obsolete on a live pane endpoint with omp 18.17 — `tab.click(sel)`
- * fires the plain click, `{ button: "right" }` fires contextmenu, and
- * `{ count: 2 }` fires dblclick (upstream `#17778`/`#17767`, shipped at omp
- * 18.16.0). The supported floor is above 18.16, so no harness omp-ui
- * supports needs the sentence.
+ * Compact standing guidance pointer for the browser pane (#530, #561, #1656).
+ * Keeps the direct-tools-first routing rule inline and points to
+ * `omp-ui://guide/browser-pane` for the session's live CDP endpoint and
+ * `browser.open` snippet.
  */
-export const BROWSER_PANE_INSTRUCTION_PARTS: readonly [string, string] = [
-  '[omp-ui browser pane] This session has a browser pane the user sees live beside the transcript. It is available when the task requires browser interaction. Prefer the most direct interface: use read/search for repository files and static web content, and use installed CLIs or APIs with existing credentials for structured service work. Do not open a service console or begin interactive sign-in when an authenticated local CLI or API can complete the task. Use the browser pane for rendered UI, client-side JavaScript, browser state, browser-only authentication, or when the user explicitly asks to see or interact with a page. If a preferred CLI or API reports that browser authentication is required, use the pane for that authentication and then return to the CLI or API. To drive it from the eval kernel:\n  const tab = await browser.open({ name: "pane", url: "<http or https URL>", ',
-  '\nThe endpoint has exactly one page: every name you open shares it and its `url` navigates it. The user can click and type in the same page at any time, so observe before you act. tab.close only disconnects; the page stays open for the user; a pane you opened collapses on its own once you disconnect. Only http and https URLs load.',
-];
+export function browserPaneStandingGuidance(): string {
+  return (
+    "[omp-ui browser pane] This session has a browser pane the user sees live beside the transcript. " +
+    "Prefer direct interfaces first (read/search for files and static web content, installed CLIs or APIs with existing credentials for structured service work) — " +
+    "do not open a service console when a local CLI/API can complete the task. " +
+    `Before opening or driving the browser pane in eval, read ${BROWSER_PANE_GUIDE_URI} for the session's live CDP endpoint and interaction rules.`
+  );
+}
 
-/** The standing guidance body with the CDP endpoint as a string `app` argument. */
-export function browserPaneInstruction(cdpUrl: string): string {
-  return BROWSER_PANE_INSTRUCTION_PARTS[0] + BROWSER_PANE_APP_URL_FORM[0] + cdpUrl + BROWSER_PANE_APP_URL_FORM[1] + BROWSER_PANE_INSTRUCTION_PARTS[1];
+/**
+ * Full session-aware Markdown guide served on demand at `omp-ui://guide/browser-pane` (#1656),
+ * carrying the live CDP endpoint as a string `app` argument (#1188).
+ */
+export function browserPaneGuide(cdpUrl: string): string {
+  const openLine = `const tab = await browser.open({ name: "pane", url: "<http or https URL>", ${BROWSER_PANE_APP_URL_FORM[0]}${cdpUrl}${BROWSER_PANE_APP_URL_FORM[1]}`;
+  return [
+    "# omp-ui Browser Pane Guide",
+    "",
+    "This session has a browser pane the user sees live beside the transcript.",
+    "",
+    "## When to use the browser pane",
+    "- Prefer the most direct interface: use `read`/search for repository files and static web content, and installed CLIs or APIs with existing credentials for structured service work.",
+    "- Do not open a service console or begin interactive sign-in when an authenticated local CLI or API can complete the task.",
+    "- Use the browser pane for rendered UI, client-side JavaScript, browser state, browser-only authentication, or when the user explicitly asks to see or interact with a page.",
+    "- If a preferred CLI or API reports that browser authentication is required, use the pane for that authentication and then return to the CLI or API.",
+    "",
+    "## Driving the pane from `eval`",
+    "```js",
+    openLine,
+    "```",
+    "",
+    "## Page & lifecycle rules",
+    "- The endpoint has exactly one page: every name you open shares it and its `url` navigates it.",
+    "- The user can click and type in the same page at any time, so observe before you act.",
+    "- `tab.close` only disconnects; the page stays open for the user. A pane you opened collapses on its own once you disconnect.",
+    "- Only `http` and `https` URLs load.",
+  ].join("\n");
 }
 
 /** Encoded formats a clock stamp accepts and returns (CDP's three screenshot formats). */

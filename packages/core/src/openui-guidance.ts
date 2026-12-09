@@ -44,22 +44,16 @@ export function shouldArmOpenUiGuidance(input: OpenUiGuidanceEligibility): boole
 const OPENING = "omp-ui OpenUI guidance.";
 
 const SHARED_RULES =
-  "Before your first omp-ui_render_ui call in a session, read omp-ui://openui/spec once for component signatures and syntax. " +
-  "Do not repeat a card's contents in surrounding prose: add at most a brief lead-in or takeaway outside the card. " +
-  "Reserve omp-ui_render_html for explicit Artifact requests or custom HTML/Canvas/SVG visuals that OpenUI components cannot express. " +
-  "If the user explicitly asks for a plan document, follow the session's plan-file instructions instead of rendering the plan as an OpenUI card.";
+  "Read omp-ui://openui/spec before your first call; do not repeat card contents in prose; " +
+  "reserve omp-ui_render_html for explicit Artifacts or custom HTML/Canvas/SVG; follow plan-file rules for plans.";
 
 const CHAT_POSTURE =
-  "Prefer omp-ui_render_ui by default whenever an answer benefits from visual or interactive structure — " +
-  "comparisons, summaries of multiple options or items, KPIs and metrics, charts and trends, structured tables, " +
-  "step-by-step guides, itineraries, forms, or clickable @ToAssistant follow-ups — instead of Markdown tables or long prose lists. " +
-  "Use plain text only for quick one-line answers, casual back-and-forth, or pure prose.";
+  "Prefer omp-ui_render_ui by default for comparisons, option summaries, KPIs, charts, tables, itineraries, forms, or clickable @ToAssistant follow-ups instead of Markdown tables or long prose lists; " +
+  "use plain text only for quick replies or pure prose.";
 
 const PROJECT_POSTURE =
-  "Reach for omp-ui_render_ui proactively whenever your answer presents metrics, benchmarks, charts, multi-option tradeoff comparisons, " +
-  "audit/status dashboards, structured tables (3+ rows or multiple attributes), checklists, or interactive next-step choices — " +
-  "instead of Markdown tables or dense text summaries. " +
-  "Stay in plain text for short replies, code edits, diffs, file-and-line answers, and terminal diagnostics.";
+  "Reach for omp-ui_render_ui proactively for metrics, benchmarks, charts, multi-option comparisons, status dashboards, structured tables (3+ rows), checklists, or interactive next steps instead of Markdown tables or dense prose; " +
+  "stay in plain text for short replies, code edits, diffs, file-and-line answers, and diagnostics.";
 
 /**
  * Model-facing guidance calibrated to Chat vs. Project sessions. Always stays

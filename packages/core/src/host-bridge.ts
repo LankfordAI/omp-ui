@@ -8,6 +8,7 @@
 // malformed, and a URI scheme must match `^[a-z][a-z0-9+.-]*$`.
 
 import { deviceTool } from "./device-tool";
+import { BROWSER_PANE_GUIDE_URI, DISPATCH_GUIDE_URI, VAULT_GUIDE_URI } from "./guides";
 import {
   ROUTINE_COST_MAX_USD,
   ROUTINE_DEFAULT_TIMEOUT_MINUTES,
@@ -112,7 +113,7 @@ export interface RpcHostToolDefinition {
 export function hostUriSchemeDefinition(): RpcHostUriSchemeDefinition {
   return {
     scheme: HOST_URI_SCHEME,
-    description: `omp-ui app-owned virtual files: the session's current plan (omp-ui://plan), the day's session index (omp-ui://sessions), the OpenUI component spec (${OPENUI_SPEC_URI}), and the Artifacts authoring spec (${ARTIFACTS_SPEC_URI})`,
+    description: `omp-ui app-owned virtual files: the session's current plan (omp-ui://plan), the day's session index (omp-ui://sessions), on-demand session guides (${DISPATCH_GUIDE_URI}, ${VAULT_GUIDE_URI}, ${BROWSER_PANE_GUIDE_URI}), the OpenUI component spec (${OPENUI_SPEC_URI}), and the Artifacts authoring spec (${ARTIFACTS_SPEC_URI})`,
     writable: false,
     immutable: true,
   };
@@ -720,7 +721,7 @@ function vaultTools(): RpcHostToolDefinition[] {
       name: "omp-ui_vault_create",
       loadMode: "essential",
       description:
-        "Create a note in the omp-ui home folder. omp-ui files it under this project's folder, writes the provenance frontmatter, and links it from the project's index note. Give a Title Case title with no folders and a markdown body with no frontmatter and no repeated title heading. Returns a ready-to-use Markdown Reply link for the exact note and a Wikilink to use inside vault notes.",
+        `Create a note in the omp-ui home folder. omp-ui files it under this project's folder, writes the provenance frontmatter, and links it from the project's index note. Give a Title Case title with no folders and a markdown body with no frontmatter and no repeated title heading. Returns a ready-to-use Markdown Reply link for the exact note and a Wikilink to use inside vault notes. Read ${VAULT_GUIDE_URI} for note voice, linking, and cleanup rules.`,
       parameters: {
         type: "object",
         additionalProperties: false,
@@ -865,7 +866,7 @@ function sessionTools(): RpcHostToolDefinition[] {
       name: dispatch,
       loadMode: "essential",
       description:
-        "Start new omp sessions on this computer or joined fleet machines, each running the given prompt unattended on the target machine, in a fresh worktree by default for git projects (or directly in the project directory for a single-copy non-git project when workspace is omitted). Sessions start in Build mode; set planMode true to start them in read-only Plan mode, where a prompt that asks for a plan ends at a plan review the user answers (omp-ui_session_status then reports awaiting answer). A read-only planning session does not need its own worktree: workspace checkout is enough. Without machines, one session starts on this computer when this computer has the project with a ready model provider; leave machines out unless the user names a machine. Otherwise, and whenever count asks for more than one copy, omp-ui places the work automatically on the least-loaded machines with the same repository. Each session starts on model and thinkingLevel when given; without model it defaults to this session's active model when the target machine can run it, otherwise that machine's first runnable favorite, else its project default. The owning machine refuses an explicit model or level it cannot run. Returns a batch id and one line per session, naming the model and thinking level it started on. Dispatching is not idempotent: poll progress with omp-ui_session_status instead of dispatching again. When a session you dispatched finishes its first run, omp-ui posts a Fleet result into this session and starts a turn, so you can end your turn instead of polling; a session that needs the user's answer posts a Fleet notice.",
+        `Start new omp sessions on this computer or joined fleet machines, each running the given prompt unattended on the target machine, in a fresh worktree by default for git projects (or directly in the project directory for a single-copy non-git project when workspace is omitted). Sessions start in Build mode; set planMode true to start them in read-only Plan mode, where a prompt that asks for a plan ends at a plan review the user answers (omp-ui_session_status then reports awaiting answer). A read-only planning session does not need its own worktree: workspace checkout is enough. Without machines, one session starts on this computer when this computer has the project with a ready model provider; leave machines out unless the user names a machine. Otherwise, and whenever count asks for more than one copy, omp-ui places the work automatically on the least-loaded machines with the same repository. Each session starts on model and thinkingLevel when given; without model it defaults to this session's active model when the target machine can run it, otherwise that machine's first runnable favorite, else its project default. The owning machine refuses an explicit model or level it cannot run. Returns a batch id and one line per session, naming the model and thinking level it started on. Dispatching is not idempotent: poll progress with omp-ui_session_status instead of dispatching again. When a session you dispatched finishes its first run, omp-ui posts a Fleet result into this session and starts a turn, so you can end your turn instead of polling; a session that needs the user's answer posts a Fleet notice. Read ${DISPATCH_GUIDE_URI} for cross-repo and Plan-mode rules.`,
       parameters: {
         type: "object",
         properties: {

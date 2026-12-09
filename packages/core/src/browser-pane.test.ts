@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { BROWSER_PANE_GUIDE_URI } from "./guides";
 import {
   BROWSER_PANE_ENDPOINT_PATTERN,
   BROWSER_PANE_FRAME_HEADER_BYTES,
   browserPaneCssSize,
-  browserPaneInstruction,
+  browserPaneGuide,
+  browserPaneStandingGuidance,
   decodeBrowserPaneFrame,
   encodeBrowserPaneFrameHeader,
   isAllowedBrowserPaneSubframeUrl,
@@ -134,29 +136,30 @@ describe("loopback host predicate (#1023)", () => {
   });
 });
 
-describe("standing instruction", () => {
-  it("names the endpoint exactly once, as a string app, without the retired supersede sentence", () => {
-    const text = browserPaneInstruction(ENDPOINT);
+describe("standing guidance & guide (#530, #561, #1656)", () => {
+  it("standing pointer is compact, keeps direct-tools-first routing, and points to omp-ui://guide/browser-pane", () => {
+    const text = browserPaneStandingGuidance();
+    expect(text.length).toBeLessThan(500);
+    expect(text).toContain("[omp-ui browser pane]");
+    expect(text).toContain("installed CLIs or APIs with existing credentials");
+    expect(text).toContain("do not open a service console when a local CLI/API can complete the task");
+    expect(text).toContain(BROWSER_PANE_GUIDE_URI);
+    expect(text).not.toContain("127.0.0.1");
+  });
+
+  it("full guide names the endpoint exactly once as a string app and carries the routing + lifecycle rules", () => {
+    const text = browserPaneGuide(ENDPOINT);
     expect(text.split(ENDPOINT)).toHaveLength(2);
     expect(text).toContain(`app: "${ENDPOINT}" });`);
     expect(text).not.toContain("cdp_url");
     expect(text).not.toContain("supersedes any earlier");
-  });
-
-  it("carries the direct-tools-first routing policy (#561)", () => {
-    const text = browserPaneInstruction(ENDPOINT);
-    // Direct interfaces with existing credentials win for structured service work…
     expect(text).toContain("installed CLIs or APIs with existing credentials");
-    // …and a service console or interactive sign-in is never the first choice then.
     expect(text).toContain(
       "Do not open a service console or begin interactive sign-in when an authenticated local CLI or API can complete the task",
     );
-    // The affirmative pane cases survive: rendered interaction, browser state,
-    // browser-only auth, and an explicit user request.
     expect(text).toContain(
       "Use the browser pane for rendered UI, client-side JavaScript, browser state, browser-only authentication, or when the user explicitly asks to see or interact with a page",
     );
-    // A CLI/API that demands browser authentication falls back to the pane.
     expect(text).toContain(
       "use the pane for that authentication and then return to the CLI or API",
     );

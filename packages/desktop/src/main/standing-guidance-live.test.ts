@@ -6,7 +6,7 @@ import { createServer, type ServerResponse } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   RpcClient,
-  browserPaneInstruction,
+  browserPaneStandingGuidance,
   formatStandingGuidanceBlock,
   knowledgeVaultGuidance,
   openUiGuidance,
@@ -60,8 +60,6 @@ const CONFIG_YML = `startup:
 retry:
   enabled: false
 `;
-
-const ENDPOINT = `http://127.0.0.1:4242/${"A".repeat(43)}`;
 
 interface Frame {
   type: string;
@@ -272,7 +270,7 @@ function sampleSections(projectDir: string): StandingGuidanceSections {
       dayWriteUp: true,
       voice: "user",
     })!,
-    browserPane: browserPaneInstruction(ENDPOINT),
+    browserPane: browserPaneStandingGuidance(),
     openUi: openUiGuidance("project"),
   };
 }
@@ -401,6 +399,8 @@ describe.skipIf(ompPath === null)("standing guidance via before_agent_start on t
       expect(idxPane).toBeGreaterThan(idxVault);
       expect(idxOpenUi).toBeGreaterThan(idxPane);
 
+      // Compact standing block (#1656): all four pointers fit comfortably under 2.2 KB (down from ~8 KB).
+      expect(expectedBlock.length).toBeLessThan(2_200);
       // Prompt cache stability: byte-identical system prompt across turns.
       expect(sys2).toBe(sys1);
 

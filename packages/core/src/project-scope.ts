@@ -1,3 +1,5 @@
+import { DISPATCH_GUIDE_URI } from "./guides";
+
 /**
  * Project scope guidance (#1226, #1227, ADR-0098, ADR-0108): pure text
  * composition for the `projectScope` section of the standing guidance bridge.
@@ -38,8 +40,20 @@ export interface ProjectScopeInput {
   fences: ProjectScopeFences;
 }
 
+export interface ProjectScopeGuideInput extends ProjectScopeInput {
+  /** Live Plan-mode state at guide read time (#1656). */
+  planMode: boolean;
+}
+
 const LOCATION_FALLBACK =
   "This session belongs to one omp-ui project; its working directory is that project's checkout.";
+
+const STANDING_ROLE_POINTER: Record<ProjectScopeRole, string> = {
+  dispatch: `When work needs changes in another repository, do not edit it directly — dispatch via omp-ui_session_dispatch (or register/clone via omp-ui_project_add). Before changing another repository, adding a project, or editing files outside your checkout, read ${DISPATCH_GUIDE_URI} first.`,
+  "report-to-parent": `Another session dispatched this one to change this project only: do not edit other repositories or dispatch sessions. Before reporting cross-repository needs or editing files outside your checkout, read ${DISPATCH_GUIDE_URI} first.`,
+  "report-to-user": `This is a private session: do not edit other repositories, dispatch sessions, or add projects; tell the user what another repository needs instead. Before editing files outside your checkout, read ${DISPATCH_GUIDE_URI} first.`,
+  "no-dispatch": `This session cannot dispatch work to other sessions: do not edit other repositories; tell the user what another repository needs instead. Before editing files outside your checkout, read ${DISPATCH_GUIDE_URI} first.`,
+};
 
 const ROLE_TEXT: Record<ProjectScopeRole, string> = {
   dispatch: [
@@ -58,12 +72,11 @@ const ROLE_TEXT: Record<ProjectScopeRole, string> = {
 };
 
 function opening(location: string): string {
-  return `omp-ui project scope. ${location} Make repository changes only inside that checkout. Reading other repositories for context is fine, and this rule does not limit session artifacts (local://) or the omp-ui vault tools, which follow their own rules.`;
+  return `omp-ui project scope. ${location} Make repository changes only inside that checkout (reading other repositories, local:// artifacts, and omp-ui vault tools are allowed).`;
 }
 
 const CHAT_OPENING =
-  "omp-ui project scope. This session is a chat: it belongs to no project, and its working directory is a scratch folder. Do not edit any repository from this chat. Reading repositories for context is fine, and this rule does not limit session artifacts (local://) or the omp-ui vault tools, which follow their own rules.";
-
+  "omp-ui project scope. This session is a chat: it belongs to no project, and its working directory is a scratch folder. Do not edit any repository from this chat (reading repositories, local:// artifacts, and omp-ui vault tools are allowed).";
 interface FenceNames {
   agent: string;
   data: string;
@@ -106,17 +119,20 @@ function outsideFiles(names: FenceNames, child: boolean): string {
   ].join(" ");
 }
 
+function standingHardFence(names: FenceNames, child: boolean): string {
+  return `Never edit ${names.data}, ${names.sessions}, or omp's auth/history databases; ${child ? "do not change" : "ask before changing"} ${names.agent}.`;
+}
+
 /**
- * Model-facing guidance. Never exceeds PROJECT_SCOPE_TEXT_MAX. Three tiers,
- * first that fits wins: full location + named fences, LOCATION_FALLBACK +
- * named fences, LOCATION_FALLBACK + generic fences. Role paragraphs are always
- * intact.
+ * Compact standing guidance pointer (#1656). Never exceeds PROJECT_SCOPE_TEXT_MAX.
+ * Three tiers, first that fits wins: full location + named fences,
+ * LOCATION_FALLBACK + named fences, LOCATION_FALLBACK + generic fences.
  */
 export function projectScopeGuidance(input: ProjectScopeInput): string {
-  const role = ROLE_TEXT[input.role];
+  const role = STANDING_ROLE_POINTER[input.role];
   const child = input.role === "report-to-parent";
   const compose = (head: string, names: FenceNames): string =>
-    `${head}\n\n${role}\n\n${outsideFiles(names, child)}`;
+    `${head}\n${role}\n${standingHardFence(names, child)}`;
   const named = namedFences(input.fences);
   let fullHead: string;
   let fallbackHead: string;
@@ -131,4 +147,34 @@ export function projectScopeGuidance(input: ProjectScopeInput): string {
     if (candidate.length <= PROJECT_SCOPE_TEXT_MAX) return candidate;
   }
   return compose(fallbackHead, GENERIC_FENCES);
+}
+
+/**
+ * Full session-aware Markdown guide served on demand at `omp-ui://guide/dispatch` (#1656).
+ */
+export function projectScopeGuide(input: ProjectScopeGuideInput): string {
+  const child = input.role === "report-to-parent";
+  const locationLine =
+    input.kind === "chat"
+      ? `- **Session:** Chat (no project; working directory is a scratch folder)`
+      : input.checkoutPath === input.projectCwd
+        ? `- **Project:** "${input.projectName}" at \`${input.projectCwd}\``
+        : `- **Project:** "${input.projectName}" at \`${input.projectCwd}\` (checkout: \`${input.checkoutPath}\`)`;
+  const modeLine = `- **Current mode:** ${input.planMode ? "Plan mode" : "Build mode"}`;
+  const roleLine = `- **Role:** \`${input.role}\``;
+  return [
+    "# omp-ui Cross-Repository & Outside-Checkout Guide",
+    "",
+    locationLine,
+    roleLine,
+    modeLine,
+    "",
+    "## Other repositories",
+    "",
+    ROLE_TEXT[input.role],
+    "",
+    "## Files outside your checkout",
+    "",
+    outsideFiles(namedFences(input.fences), child),
+  ].join("\n");
 }

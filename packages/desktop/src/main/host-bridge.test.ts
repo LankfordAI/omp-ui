@@ -47,7 +47,7 @@ interface Fixture {
   setCapabilitySession: (sessionId: string | null) => void;
 }
 
-function fixture(): Fixture {
+function fixture(overrides: Partial<HostBridgeDeps> = {}): Fixture {
   const sent: RpcFrame[] = [];
   const notices: { tabId: string; title: string | null; message: string }[] = [];
   const reads: { root: string; absPath: string }[] = [];
@@ -68,6 +68,7 @@ function fixture(): Fixture {
     },
     capabilitySessionId: () => capabilitySessionId,
     log: () => {},
+    ...overrides,
   };
   return {
     bridge: new HostBridge(deps),
@@ -974,7 +975,7 @@ describe("HostBridge omp-ui://plan", () => {
     f.bridge.route("t1", uriRequestFrame("u3", "omp-ui://plan", "write"), f.send);
     await settled();
     expect(f.sent[0]).toMatchObject({ isError: true, error: 'omp-ui registers no scheme "local://"' });
-    expect(f.sent[1]).toMatchObject({ isError: true, error: 'unknown omp-ui resource "settings"; available: plan, sessions, openui/spec, artifacts/spec' });
+    expect(f.sent[1]).toMatchObject({ isError: true, error: 'unknown omp-ui resource "settings"; available: plan, sessions, guide/dispatch, guide/vault, guide/browser-pane, openui/spec, artifacts/spec' });
     expect(f.sent[2]).toMatchObject({ isError: true, error: "the omp-ui:// scheme is read-only" });
   });
 
@@ -988,6 +989,111 @@ describe("HostBridge omp-ui://plan", () => {
     // A different id: the plan belonged to the predecessor.
     f.bridge.noteFrame("t1", { type: "session_info_update", sessionId: "session-b" });
     expect(f.bridge.planPath("t1")).toBeNull();
+  });
+});
+
+describe("HostBridge omp-ui://guide/* (#1656)", () => {
+  it("serves session-aware Markdown guides for dispatch, vault, and browser-pane", async () => {
+    const calls: Array<{ tabId: string; slug: string }> = [];
+    const f = fixture({
+      guide: (tabId, slug) => {
+        calls.push({ tabId, slug });
+        return { ok: true, content: `# Guide ${slug} for ${tabId}` };
+      },
+    });
+    f.bridge.route("t1", uriRequestFrame("g1", "omp-ui://guide/dispatch"), f.send);
+    f.bridge.route("t1", uriRequestFrame("g2", "omp-ui://guide/vault?v=1"), f.send);
+    f.bridge.route("t2", uriRequestFrame("g3", "omp-ui://guide/browser-pane"), f.send);
+    await settled();
+    expect(calls).toEqual([
+      { tabId: "t1", slug: "dispatch" },
+      { tabId: "t1", slug: "vault" },
+      { tabId: "t2", slug: "browser-pane" },
+    ]);
+    expect(f.sent[0]).toMatchObject({
+      type: "host_uri_result",
+      id: "g1",
+      content: "# Guide dispatch for t1",
+      contentType: "text/markdown",
+    });
+    expect(f.sent[1]).toMatchObject({
+      id: "g2",
+      content: "# Guide vault for t1",
+      contentType: "text/markdown",
+    });
+    expect(f.sent[2]).toMatchObject({
+      id: "g3",
+      content: "# Guide browser-pane for t2",
+      contentType: "text/markdown",
+    });
+  });
+
+  it("rejects unknown, bare, trailing-slash, and nested guide slugs", async () => {
+    const f = fixture({
+      guide: () => ({ ok: true, content: "unused" }),
+    });
+    f.bridge.route("t1", uriRequestFrame("g1", "omp-ui://guide/unknown"), f.send);
+    f.bridge.route("t1", uriRequestFrame("g2", "omp-ui://guide"), f.send);
+    f.bridge.route("t1", uriRequestFrame("g3", "omp-ui://guide/dispatch/extra"), f.send);
+    await settled();
+    expect(f.sent[0]).toMatchObject({
+      isError: true,
+      error: 'unknown guide "unknown"; available: dispatch, vault, browser-pane',
+    });
+    expect(f.sent[1]).toMatchObject({
+      isError: true,
+      error: 'unknown guide ""; available: dispatch, vault, browser-pane',
+    });
+    expect(f.sent[2]).toMatchObject({
+      isError: true,
+      error: 'unknown guide "dispatch/extra"; available: dispatch, vault, browser-pane',
+    });
+  });
+
+  it("answers cleanly when guide dep is absent, refuses, throws, or is cancelled", async () => {
+    const absent = fixture();
+    absent.bridge.route("t1", uriRequestFrame("g1", "omp-ui://guide/dispatch"), absent.send);
+    await settled();
+    expect(absent.sent[0]).toMatchObject({
+      isError: true,
+      error: 'guide "dispatch" is not available in this session',
+    });
+
+    const refusing = fixture({
+      guide: (_tabId, slug) =>
+        slug === "vault"
+          ? { ok: false, error: "no Obsidian vault guide is available in this session" }
+          : (() => {
+              throw new Error("boom");
+            })(),
+    });
+    refusing.bridge.route("t1", uriRequestFrame("g2", "omp-ui://guide/vault"), refusing.send);
+    refusing.bridge.route("t1", uriRequestFrame("g3", "omp-ui://guide/dispatch"), refusing.send);
+    refusing.bridge.route("t1", uriRequestFrame("g4", "omp-ui://guide/dispatch", "write"), refusing.send);
+    await settled();
+    expect(refusing.sent).toContainEqual(
+      expect.objectContaining({
+        id: "g2",
+        isError: true,
+        error: "no Obsidian vault guide is available in this session",
+      }),
+    );
+    expect(refusing.sent).toContainEqual(expect.objectContaining({ id: "g3", isError: true, error: "boom" }));
+    expect(refusing.sent).toContainEqual(
+      expect.objectContaining({ id: "g4", isError: true, error: "the omp-ui:// scheme is read-only" }),
+    );
+
+    let resolvePending!: (value: { ok: true; content: string }) => void;
+    const cancelling = fixture({
+      guide: () => new Promise((resolve) => {
+        resolvePending = resolve;
+      }),
+    });
+    cancelling.bridge.route("t1", uriRequestFrame("g5", "omp-ui://guide/dispatch"), cancelling.send);
+    cancelling.bridge.route("t1", { type: "host_uri_cancel", id: "c-g5", targetId: "g5" }, cancelling.send);
+    resolvePending({ ok: true, content: "late" });
+    await settled();
+    expect(cancelling.sent).toHaveLength(0);
   });
 });
 

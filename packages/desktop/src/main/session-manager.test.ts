@@ -8636,7 +8636,7 @@ describe("browser pane lifecycle (#519, U1)", () => {
     expect(options?.extensions).toContainEqual(expect.stringMatching(/omp-ui-standing-guidance\.ts$/));
     const arms = standingGuidanceArms(options?.initialCommands as Array<Record<string, unknown>> | undefined);
     expect(arms).toHaveLength(1);
-    expect(parseStandingGuidanceArm(arms[0]!).browserPane).toBe(Core.browserPaneInstruction(url));
+    expect(parseStandingGuidanceArm(arms[0]!).browserPane).toBe(Core.browserPaneStandingGuidance());
     // No page until the user opens the pane or the agent connects.
     expect(fakeBrowserPanes).toHaveLength(0);
   });
@@ -8670,9 +8670,7 @@ describe("browser pane lifecycle (#519, U1)", () => {
     const options = RpcClientMock.mock.calls.at(-1)?.[0];
     const arms = standingGuidanceArms(options?.initialCommands as Array<Record<string, unknown>> | undefined);
     expect(arms).toHaveLength(1);
-    expect(parseStandingGuidanceArm(arms[0]!).browserPane).toBe(
-      Core.browserPaneInstruction(fakePaneListeners[0]!.url),
-    );
+    expect(parseStandingGuidanceArm(arms[0]!).browserPane).toBe(Core.browserPaneStandingGuidance());
     expect(fakeBrowserPanes).toHaveLength(1);
   });
 
@@ -9032,7 +9030,7 @@ describe("host tools and host URIs (issue #688, ADR-0043)", () => {
       });
       const sections = parseStandingGuidanceArm(arms[0]!);
       expect(sections.knowledgeVault).toContain('Obsidian vault "Notes"');
-      expect(sections.browserPane).toBe(Core.browserPaneInstruction(fakePaneListeners.at(-1)!.url));
+      expect(sections.browserPane).toBe(Core.browserPaneStandingGuidance());
       const armAt = commands!.indexOf(arms[0]!);
       const filterAt = commands!.findIndex((command) => command.type === "set_event_filter");
       expect(filterAt).toBeGreaterThan(armAt);
@@ -9050,23 +9048,35 @@ describe("host tools and host URIs (issue #688, ADR-0043)", () => {
       const arms = standingGuidanceArms(options?.initialCommands as Array<Record<string, unknown>> | undefined);
       expect(arms).toHaveLength(1);
       const sections = parseStandingGuidanceArm(arms[0]!);
-      expect(sections.knowledgeVault).toContain("omp-ui://sessions");
+      expect(sections.knowledgeVault).toContain("omp-ui://guide/vault");
+      expect(sections.knowledgeVault).toContain("Day write-ups");
       expect(sections.knowledgeVault).not.toContain('Obsidian vault "Notes"');
     });
 
-    it.each(["user", "assistant"] as const)("arms the %s-voice sentence from the setting", async (voice) => {
+    it.each(["user", "assistant"] as const)("serves the %s-voice sentence from omp-ui://guide/vault", async (voice) => {
       const { manager, registry } = setup({ mode: "rpc-ui", knowledgeHome: { home: "vault" } });
       registry.setSetting("vaultRegistry", { vaults: [NOTES], defaultWriteVault: "Notes" });
       registry.setSetting("vaultNoteVoice", voice);
       await resume(manager);
-      const options = RpcClientMock.mock.calls.at(-1)?.[0];
-      const arms = standingGuidanceArms(options?.initialCommands as Array<Record<string, unknown>> | undefined);
-      expect(arms).toHaveLength(1);
-      const message = parseStandingGuidanceArm(arms[0]!).knowledgeVault ?? "";
-      expect(message).toContain(
+      const rpc = rpcInstances[0]!;
+      rpc.inputFrame({
+        type: "host_uri_request",
+        id: `vault-guide-${voice}`,
+        operation: "read",
+        url: "omp-ui://guide/vault",
+      });
+      await waitSent(rpc, `vault-guide-${voice}`);
+      const reply = rpc.send.mock.calls.find(([frame]) => (frame as { id?: string }).id === `vault-guide-${voice}`)?.[0] as {
+        isError?: boolean;
+        content?: string;
+        contentType?: string;
+      };
+      expect(reply.isError).toBeUndefined();
+      expect(reply.contentType).toBe("text/markdown");
+      expect(reply.content).toContain(
         voice === "user" ? "the user's own voice" : "your own voice as the user's assistant",
       );
-      expect(message).not.toContain(
+      expect(reply.content).not.toContain(
         voice === "user" ? "your own voice as the user's assistant" : "the user's own voice",
       );
     });
@@ -9080,6 +9090,69 @@ describe("host tools and host URIs (issue #688, ADR-0043)", () => {
       const arms = standingGuidanceArms(options?.initialCommands as Array<Record<string, unknown>> | undefined);
       expect(arms).toHaveLength(1);
       expect(parseStandingGuidanceArm(arms[0]!).knowledgeVault).toBeUndefined();
+    });
+  });
+
+  describe("on-demand omp-ui://guide/* resolution (#1656)", () => {
+    it("serves session-aware dispatch, vault, and browser-pane guides", async () => {
+      const { manager, registry } = setup({ mode: "rpc-ui", knowledgeHome: { home: "vault" } });
+      registry.setSetting("vaultRegistry", {
+        vaults: [{ name: "Notes", path: "/vault", homeFolder: "omp-ui/", allowWritesOutsideHome: false }],
+        defaultWriteVault: "Notes",
+      });
+      await resume(manager);
+      const rpc = rpcInstances[0]!;
+      const cdpUrl = fakePaneListeners.at(-1)!.url;
+
+      for (const [id, url] of [
+        ["g-dispatch", "omp-ui://guide/dispatch"],
+        ["g-vault", "omp-ui://guide/vault"],
+        ["g-pane", "omp-ui://guide/browser-pane"],
+      ] as const) {
+        rpc.inputFrame({ type: "host_uri_request", id, operation: "read", url });
+        await waitSent(rpc, id);
+      }
+
+      const byId = (id: string) =>
+        rpc.send.mock.calls.find(([frame]) => (frame as { id?: string }).id === id)?.[0] as {
+          isError?: boolean;
+          content?: string;
+          contentType?: string;
+        };
+
+      expect(byId("g-dispatch").isError).toBeUndefined();
+      expect(byId("g-dispatch").content).toContain("# omp-ui Cross-Repository & Outside-Checkout Guide");
+      expect(byId("g-dispatch").content).toContain("- **Current mode:** Build mode");
+
+      expect(byId("g-vault").isError).toBeUndefined();
+      expect(byId("g-vault").content).toContain("# omp-ui Knowledge Vault Guide");
+      expect(byId("g-vault").content).toContain('Obsidian vault "Notes"');
+      expect(byId("g-vault").content).toContain("omp-ui://sessions");
+
+      expect(byId("g-pane").isError).toBeUndefined();
+      expect(byId("g-pane").content).toContain("# omp-ui Browser Pane Guide");
+      expect(byId("g-pane").content).toContain(`app: "${cdpUrl}" });`);
+    });
+
+    it("refuses omp-ui://guide/vault when no vaults are registered", async () => {
+      const { manager, registry } = setup({ mode: "rpc-ui" });
+      registry.setSetting("vaultRegistry", { vaults: [], defaultWriteVault: null });
+      await resume(manager);
+      const rpc = rpcInstances[0]!;
+      rpc.inputFrame({
+        type: "host_uri_request",
+        id: "g-vault-empty",
+        operation: "read",
+        url: "omp-ui://guide/vault",
+      });
+      await waitSent(rpc, "g-vault-empty");
+      expect(rpc.send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "g-vault-empty",
+          isError: true,
+          error: "no Obsidian vault guide is available in this session",
+        }),
+      );
     });
   });
 
@@ -10299,7 +10372,7 @@ describe("fleet dispatch on the owning side (issue #899, ADR-0061)", () => {
       const standingArms = standingGuidanceArms(commands);
       expect(standingArms).toHaveLength(1);
       expect(parseStandingGuidanceArm(standingArms[0]!).projectScope).toContain(
-        "This session cannot dispatch work to other sessions.",
+        "This session cannot dispatch work to other sessions",
       );
     } finally {
       fs.rmSync(vaultRoot, { recursive: true, force: true });
@@ -11643,9 +11716,9 @@ describe("project scope guidance arm (#1226, #1227)", () => {
     const arms = scopeArms(lastCommands());
     expect(arms).toHaveLength(1);
     const text = scopeText(arms[0]!);
-    expect(text).toContain("This session cannot dispatch work to other sessions.");
+    expect(text).toContain("This session cannot dispatch work to other sessions");
     expect(text).not.toContain("omp-ui_session_dispatch");
-    expect(text).toContain("Files outside your checkout");
+    expect(text).toContain("omp-ui://guide/dispatch");
   });
 
   it("arms the chat opening with the dispatch text in a chat, which carries the session and project tools", async () => {
@@ -11702,7 +11775,7 @@ describe("project scope guidance arm (#1226, #1227)", () => {
     const arms = scopeArms(lastCommands());
     expect(arms).toHaveLength(1);
     const text = scopeText(arms[0]!);
-    expect(text).toContain("This session cannot dispatch work to other sessions.");
+    expect(text).toContain("This session cannot dispatch work to other sessions");
     expect(text).not.toContain("omp-ui_session_dispatch");
   });
 

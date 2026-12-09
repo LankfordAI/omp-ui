@@ -6,16 +6,17 @@ import {
   type OpenUiGuidanceEligibility,
 } from "./openui-guidance";
 
-describe("openUiGuidance (#1597, #1655)", () => {
-  it.each(["chat", "project"] as const)("stays well within OPENUI_GUIDANCE_TEXT_MAX and includes shared rules: %s", (kind) => {
+describe("openUiGuidance (#1597, #1655, #1656)", () => {
+  it.each(["chat", "project"] as const)("stays compact (< 600 chars) and includes shared rules: %s", (kind) => {
     const text = openUiGuidance(kind);
     expect(text.length).toBeLessThanOrEqual(OPENUI_GUIDANCE_TEXT_MAX);
+    expect(text.length).toBeLessThan(600);
     expect(text).toMatch(/^omp-ui OpenUI guidance\. /);
     expect(text).not.toContain("replaces any earlier");
     expect(text).toContain("omp-ui://openui/spec");
-    expect(text).toContain("Do not repeat a card's contents in surrounding prose");
+    expect(text).toContain("do not repeat card contents in prose");
     expect(text).toContain("omp-ui_render_html");
-    expect(text).toContain("plan-file instructions");
+    expect(text).toContain("plan-file rules");
   });
 
   it("calibrates Chat vs. Project posture distinctly", () => {
@@ -24,7 +25,7 @@ describe("openUiGuidance (#1597, #1655)", () => {
     expect(chat).toContain("Prefer omp-ui_render_ui by default");
     expect(chat).toContain("@ToAssistant");
     expect(project).toContain("Reach for omp-ui_render_ui proactively");
-    expect(project).toContain("code edits, diffs, file-and-line answers, and terminal diagnostics");
+    expect(project).toContain("code edits, diffs, file-and-line answers, and diagnostics");
     expect(chat).not.toBe(project);
   });
 });
