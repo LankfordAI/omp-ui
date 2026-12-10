@@ -86,7 +86,7 @@ export function MachineChip({
         <Menu
           label="Machine"
           className={cn(
-            "animate-rise edge-lit z-20 flex flex-col rounded-md border border-line-strong bg-overlay p-1",
+            "animate-rise edge-lit z-20 flex min-w-0 flex-col rounded-md border border-line-strong bg-overlay p-1",
             placement === "flow" ? "mt-1 w-full basis-full" : "absolute bottom-full left-0 mb-1 w-60",
           )}
         >
@@ -112,7 +112,7 @@ export function MachineChip({
                   setOpen(false);
                   if (!current) onPick(host);
                 }}
-                className={cn("flex-col items-start", current && "text-iris")}
+                className={cn(current && "text-iris")}
               >
                 <span className="block truncate font-mono text-xs">{host.label}</span>
                 {showSublabel && (
