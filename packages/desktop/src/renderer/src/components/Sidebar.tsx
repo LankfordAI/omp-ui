@@ -14,7 +14,7 @@ import {
   resolveDesktopPanelWidths,
   resolveDockedSidebarWidth,
 } from "../lib/panel-layout";
-import { buildAttentionEntries, buildSidebarLists, isActiveSwarmSession, isRoutineRun, isSessionSettled, isSwarmWorker, sidebarListsSignature, type AttentionEntry, type SidebarEntry, type SidebarLists } from "../lib/sidebar-sessions";
+import { buildAttentionEntries, buildSidebarLists, isActiveSwarmSession, isLinkedPlanBuilder, isRoutineRun, isSessionSettled, isSwarmWorker, sidebarListsSignature, type AttentionEntry, type SidebarEntry, type SidebarLists } from "../lib/sidebar-sessions";
 import { useSidebarRowFlip } from "../lib/sidebar-flip";
 import type { UnreadMark } from "../store/slices/unread";
 import { setSettledOpen, useSettledOpen } from "../lib/sidebar-settled";
@@ -726,7 +726,7 @@ export function Sidebar() {
     const parts: string[] = [];
     const visit = (s: SessionSummary, instanceId: string | null): void => {
       if (s.snoozed === true) return;
-      if (isRoutineRun(s) || isSwarmWorker(s)) {
+      if (isRoutineRun(s) || isSwarmWorker(s) || isLinkedPlanBuilder(s)) {
         if (s.live !== "live") return;
         if (deriveSidebarSessionState(s, st.rpc[s.tabId]) !== "awaiting-answer") return;
         parts.push(`${instanceId ?? "local"}:${s.tabId}|awaiting-answer|`);
@@ -745,7 +745,7 @@ export function Sidebar() {
       );
     };
     const visitRemote = (s: SessionSummary, instanceId: string): void => {
-      if (isRoutineRun(s) || isSwarmWorker(s)) {
+      if (isRoutineRun(s) || isSwarmWorker(s) || isLinkedPlanBuilder(s)) {
         if (s.live === "live") visit(s, instanceId);
         return;
       }

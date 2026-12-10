@@ -47,6 +47,7 @@ function sessionRecord(patch: Partial<OwnedSessionRecord> = {}): OwnedSessionRec
     scheduledPrompt: null,
     routine: null,
     swarm: null,
+    planReview: null,
     pullRequests: [],
     capabilityOverrides: null,
     autoSettleOnMerge: null,
@@ -3330,5 +3331,70 @@ describe("fleetExecCeiling unified master-gate migration", () => {
     const reloaded = Registry.load(file);
     expect(reloaded.getSetting("fleetExecCeiling")).toBe("full");
     expect(reloaded.getSetting("fleetCeilingUnifiedSeeded")).toBe(true);
+  });
+});
+
+describe("planReviewLoop settings & record membership (issue #1690)", () => {
+  it("defaults planReviewLoopMode to off and planReviewLoopMaxExchanges to 5 and persists valid updates", () => {
+    const file = tmpFile();
+    const reg = Registry.load(file);
+    expect(reg.getSetting("planReviewLoopMode")).toBe("off");
+    expect(reg.getSetting("planReviewLoopMaxExchanges")).toBe(5);
+
+    reg.setSetting("planReviewLoopMode", "manual");
+    reg.setSetting("planReviewLoopMaxExchanges", 12);
+    const reloaded = Registry.load(file);
+    expect(reloaded.getSetting("planReviewLoopMode")).toBe("manual");
+    expect(reloaded.getSetting("planReviewLoopMaxExchanges")).toBe(12);
+  });
+
+  it("normalizes malformed planReviewLoop settings and malformed session planReview to safe defaults", () => {
+    const file = tmpFile();
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        schemaVersion: 1,
+        settings: {
+          planReviewLoopMode: "bogus",
+          planReviewLoopMaxExchanges: 99,
+        },
+        projects: [],
+        sessions: [
+          {
+            tabId: "t-valid",
+            sessionId: null,
+            lineageDir: "d-1",
+            projectCwd: "/p",
+            launchedAt: "2026-01-01T00:00:00.000Z",
+            mode: "rpc-ui",
+            advisor: false,
+            cachedTitle: null,
+            cachedModified: null,
+            planReview: { linkId: "link-1", role: "planner", partnerTabId: "t-builder" },
+          },
+          {
+            tabId: "t-bad",
+            sessionId: null,
+            lineageDir: "d-2",
+            projectCwd: "/p",
+            launchedAt: "2026-01-01T00:00:00.000Z",
+            mode: "rpc-ui",
+            advisor: false,
+            cachedTitle: null,
+            cachedModified: null,
+            planReview: { linkId: "bad id!", role: "planner", partnerTabId: "t-x" },
+          },
+        ],
+      }),
+    );
+    const reg = Registry.load(file);
+    expect(reg.getSetting("planReviewLoopMode")).toBe("off");
+    expect(reg.getSetting("planReviewLoopMaxExchanges")).toBe(5);
+    expect(reg.findSession("t-valid")?.planReview).toEqual({
+      linkId: "link-1",
+      role: "planner",
+      partnerTabId: "t-builder",
+    });
+    expect(reg.findSession("t-bad")?.planReview).toBeNull();
   });
 });

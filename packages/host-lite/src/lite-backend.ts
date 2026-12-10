@@ -138,6 +138,8 @@ export function broadcastSettings(registry: Registry): BroadcastSettings {
     fleetGrants: redactFleetGrants(broadcast.fleetGrants),
     artifactLibraryEnabled: false,
     swarmEnabled: false,
+    planReviewLoopMode: "off",
+    planReviewLoopMaxExchanges: 5,
   };
 }
 
@@ -454,6 +456,7 @@ export function registryOnlySessions(registry: Registry): LiteSessions {
       fleetPending: [],
       fleetTerminals: [],
       swarms: [],
+      planReviews: [],
     }),
     on: () => () => {},
     dispose: async () => {},

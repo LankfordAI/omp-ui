@@ -18,6 +18,7 @@ import type { SessionDispatch } from "../lib/dispatched-sessions";
 import { releaseDispatchHover, setDispatchHover, useDispatchHover } from "../lib/dispatch-hover";
 import { DispatchTether } from "./DispatchTether";
 import { SwarmTether } from "./swarm/SwarmTether";
+import { PlanReviewTether } from "./PlanReviewTether";
 import { countSwarmWorkers, SwarmBeeTrail, SwarmHexCluster, SwarmPill } from "./swarm/SwarmCardAdornments";
 import type { ProjectFace } from "../lib/repository-members";
 import { SessionProjectLine } from "./SessionProjectLine";
@@ -977,6 +978,13 @@ export const SessionRow = memo(function SessionRow({
         <SwarmTether
           coordinatorTabId={s.tabId}
           swarmId={s.swarm.swarmId}
+          parentTitle={s.title}
+          onActivate={onActivate}
+        />
+      )}
+      {!slim && s.planReview?.role === "planner" && (
+        <PlanReviewTether
+          plannerTabId={s.tabId}
           parentTitle={s.title}
           onActivate={onActivate}
         />

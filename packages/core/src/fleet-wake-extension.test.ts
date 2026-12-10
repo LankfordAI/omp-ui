@@ -10,6 +10,8 @@ import {
   type FleetWakeCard,
   type FleetWakeMessage,
 } from "./fleet-wake";
+import { PLAN_REVIEW_WAKE_CUSTOM_TYPE, type PlanReviewWakeCard } from "./plan-review";
+import { planReviewWakeArmMessage } from "./fleet-wake";
 import { fleetWakeExtensionPath, writeFleetWakeExtension } from "./fleet-wake-extension";
 import { transpileGeneratedExtension, typecheckGeneratedExtension } from "./generated-extension-test-utils";
 
@@ -167,5 +169,44 @@ describe("fleet wake bridge", () => {
     expect(h.notices).toEqual(
       Array.from({ length: 3 }, () => ({ message: "omp-ui fleet wake: malformed message", level: "warning" })),
     );
+  });
+});
+
+describe("plan-review wake custom type support", () => {
+  const prCard: PlanReviewWakeCard = {
+    wakeId: "link-1.rev0.abcd1234",
+    linkId: "link-1",
+    kind: "build-finished",
+    partnerTabId: "tab-builder",
+    planTitle: "Plan A",
+    exchange: 0,
+    maxExchanges: 5,
+  };
+  const prArgs = planReviewWakeArmMessage("Review ready", prCard).slice(`/${FLEET_WAKE_COMMAND} `.length);
+
+  it("delivers PLAN_REVIEW_WAKE_CUSTOM_TYPE and deduplicates across the branch", async () => {
+    const h = harness();
+    await h.root();
+    await h.invoke(prArgs);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].msg).toMatchObject({
+      customType: PLAN_REVIEW_WAKE_CUSTOM_TYPE,
+      content: "Review ready",
+      display: true,
+    });
+
+    // A new process seeing the wake on the branch acknowledges over setStatus instead of duplicating.
+    const h2 = harness();
+    await h2.root();
+    h2.branch.push({
+      type: "custom_message",
+      customType: PLAN_REVIEW_WAKE_CUSTOM_TYPE,
+      details: prCard,
+    });
+    await h2.invoke(prArgs);
+    expect(h2.sent).toHaveLength(0);
+    expect(h2.statuses).toEqual([
+      { key: FLEET_WAKE_STATUS_KEY, text: JSON.stringify({ wakeId: prCard.wakeId }) },
+    ]);
   });
 });

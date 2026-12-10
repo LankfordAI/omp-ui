@@ -2118,6 +2118,10 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   const cwd = useStore((s) => sessionCwd(findRecord(s.state, tabId))) ?? null;
   const openProjectSettingsForRoster = useStore((s) => s.openProjectSettings);
   const worktree = useStore(useShallow((s) => findRecord(s.state, tabId)?.worktree ?? null));
+  const planReviewMembership = useStore((s) => findRecord(s.state, tabId)?.planReview ?? null);
+  const linkedPlannerTabId =
+    planReviewMembership?.role === "builder" ? planReviewMembership.partnerTabId : null;
+  const openSession = useStore((s) => s.openSession);
   const ephemeralWorkspace = useStore(useShallow((s) => findRecord(s.state, tabId)?.ephemeralWorkspace ?? null));
   const pullRequestsKey = useStore((s) => {
     const prs = findRecord(s.state, tabId)?.pullRequests;
@@ -2145,6 +2149,16 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
     return rec?.live === "live" && rec.mode === "rpc-ui";
   });
   const compact = useCompactShell();
+  const linkedPlannerChip = linkedPlannerTabId !== null && (
+    <button
+      type="button"
+      onClick={() => void openSession(linkedPlannerTabId)}
+      title="Open linked planning session"
+      className={compact ? "shrink-0 rounded-full" : "shrink-0 rounded-full [app-region:no-drag]"}
+    >
+      <Chip tone="signal">↩ Linked to planner</Chip>
+    </button>
+  );
   const surface = useStore((s) => s.compactSurface);
   const showCompactSurface = useStore((s) => s.showCompactSurface);
   const closeCompactSurface = useStore((s) => s.closeCompactSurface);
@@ -2416,6 +2430,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
           {instanceChip}
           {ephemeralChip}
           {fleetChip}
+          {linkedPlannerChip}
           {pullRequestChip}
           {secretsChip}
           {goalChip}
@@ -2575,6 +2590,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         {instanceChip}
         {ephemeralChip}
         {fleetChip}
+        {linkedPlannerChip}
         {/* Quota attention states stay in the row and come before the steady
             chips, so they clip last: the account-stage chip (issue #777), the
             transient rotation/wait chip (issue #673), and omp's spend-cap stop

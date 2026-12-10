@@ -44,6 +44,7 @@ import {
   effectiveWorkspacePolicy,
   findInstance,
   findOwner,
+  findRecord,
   isChatTab,
   sessionCwd,
   useStore,
@@ -359,12 +360,19 @@ export const Composer = memo(function Composer({
   // The worktree section of the branch chip (issue #227) stands in for the
   // standalone workspace chip: offered only while the session is unprompted
   // and has no worktree of its own.
-  const offerWorkspace = unprompted && !hasWorktree && !isEphemeralWorkspace && cwd !== undefined;
+  const planReviewMembership = useStore((s) => findRecord(s.state, tabId)?.planReview ?? null);
+  const isLinkedBuilder = planReviewMembership?.role === "builder";
+  const offerWorkspace =
+    unprompted && !hasWorktree && !isEphemeralWorkspace && !isLinkedBuilder && cwd !== undefined;
 
   // The finish-worktree offer (issues #385–#389): this tab for any worktree
   // session — a null base no longer withholds it, the dialog falls back to
-  // the default branch. Undefined for plain sessions.
-  const finishTabId = hasWorktree ? tabId : undefined;
+  // the default branch. For a linked builder, route to its planner owner.
+  const finishTabId = hasWorktree
+    ? isLinkedBuilder && planReviewMembership
+      ? planReviewMembership.partnerTabId
+      : tabId
+    : undefined;
   const sendPrompt = useStore((s) => s.sendPrompt);
   const holdPrompt = useStore((s) => s.holdPrompt);
   const worktreeSetupState = useStore((s) => s.worktreeSetupState[tabId] ?? null);

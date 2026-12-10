@@ -76,6 +76,26 @@ export type {
   SwarmWorkerToolReplyPayload,
   SwarmWorkspace,
 };
+import type {
+  PlanReviewPhase,
+  PlanReviewSummary,
+  StartLinkedPlanBuildRequest,
+  StartLinkedPlanBuildResult,
+  StartLinkedPlanBuildWorktreeMint,
+} from "./plan-review";
+export type {
+  PlanReviewPhase,
+  PlanReviewSummary,
+  StartLinkedPlanBuildRequest,
+  StartLinkedPlanBuildResult,
+  StartLinkedPlanBuildWorktreeMint,
+};
+export type PlanReviewLoopMode = "off" | "manual" | "on";
+export interface SessionPlanReviewMembership {
+  linkId: string;
+  role: "planner" | "builder";
+  partnerTabId: string;
+}
 export type {
   CheckoutExperiments,
   ExperimentDetail,
@@ -704,6 +724,9 @@ export interface OwnedSessionRecord {
    *  Forking or branching a session always writes swarm: null. Post-dates schema-1:
    *  absent or malformed normalizes to null at parse time. */
   swarm?: SessionSwarmMembership | null;
+  /** Experimental linked plan-to-build review loop membership (issue #1690); null when unlinked.
+   *  Forking a session always writes planReview: null. Absent or malformed normalizes to null. */
+  planReview?: SessionPlanReviewMembership | null;
   /** Disposable ephemeral fleet workspace staged on a host lacking the repo; null for persistent sessions. */
   ephemeralWorkspace?: FleetEphemeralWorkspace | null;
   /** Pull requests whose head is this session's worktree branch, newest
@@ -894,6 +917,9 @@ export interface SessionSummary extends OwnedSessionRecord {
    * remote hosts.
    */
   swarmWorking?: boolean;
+  /** True on a linked planner while its active review link is in building / awaiting-planner / reviewing
+   *  and neither side is blocked on a human answer. Ephemeral runtime state; never persisted. */
+  planReviewWorking?: boolean;
   /**
    * True while the owning instance is blocked on a human answer this client
    * could give now — a pending plan gate or an unanswered blocking dialog
@@ -1056,6 +1082,8 @@ export interface BackendState extends BackendBroadcastSettings {
   fleetPendingReturnInvites?: FleetPendingReturnInvite[];
   /** Active and recent swarms owned by this host (ADR-0103, #1492); compact summaries only. */
   swarms: SwarmSummary[];
+  /** Active and recent linked plan-to-build review loops owned by this host (issue #1690). */
+  planReviews?: PlanReviewSummary[];
 }
 
 /**
@@ -1224,6 +1252,7 @@ export interface NewPtySpawnRequest extends NewSpawnRequestBase {
   chat?: never;
   fleet?: never;
   swarm?: never;
+  planReview?: never;
 }
 
 export interface NewRpcSpawnRequest extends NewSpawnRequestBase {
@@ -1236,6 +1265,8 @@ export interface NewRpcSpawnRequest extends NewSpawnRequestBase {
   fleet?: FleetSpawnSpec;
   /** Internal /swarm worker spawn spec (ADR-0103, #1492); rejected on pty, chat, resume, or fleet requests. */
   swarm?: SwarmSpawnSpec;
+  /** Internal linked plan-review builder membership (issue #1690); rejected on pty, chat, resume, fleet, swarm, or experiment. */
+  planReview?: SessionPlanReviewMembership;
   /** Top-level disposable ephemeral workspace for interactive remote sessions. */
   ephemeralWorkspace?: FleetEphemeralWorkspace | null;
   /** Soft preferred model selector (`provider/id`) used when no project/fleet pin applies. */

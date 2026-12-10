@@ -69,6 +69,8 @@ export interface PlanExecutionOptions {
   goal?: boolean;
   /** Start the implementation session as a swarm coordinator instead of sending a plain prompt. */
   swarm?: boolean;
+  /** Link the fresh/worktree implementation session back to this read-only planner for autonomous review (issue #1690). */
+  linkedReview?: boolean;
   /**
    * When true (swarm armed, user did not override model/thinking in the modal,
    * and a coordinator role default is configured), skip applyStagedParams

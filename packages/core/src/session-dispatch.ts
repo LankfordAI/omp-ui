@@ -78,6 +78,8 @@ export interface SessionToolAccessInput {
   requestedByKind: FleetRequester["kind"] | null;
   /** True for non-coordinator /swarm workers (ADR-0103): withheld as agent-recursion. */
   swarmMember?: boolean;
+  /** True for linked plan-review builders (issue #1690): withheld as agent-recursion. */
+  planReviewBuilder?: boolean;
 }
 
 /**
@@ -90,6 +92,7 @@ export interface SessionToolAccessInput {
 export function sessionToolAccess(input: SessionToolAccessInput): SessionToolAccess {
   if (input.chat) return "granted";
   if (input.swarmMember) return "agent-recursion";
+  if (input.planReviewBuilder) return "agent-recursion";
   if (input.requestedByKind === "agent") return "agent-recursion";
   if (isOutsideSenderKind(input.requestedByKind)) return "external-sender";
   return input.agentDispatchEnabled ? "granted" : "setting-off";

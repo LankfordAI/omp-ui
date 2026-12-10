@@ -60,6 +60,7 @@ import type {
   LiveState,
   MergeBackResult,
   MergeBackStatus,
+  PlanReviewLoopMode,
   MergeDestination,
   OmpSettingsSnapshot,
   OmpSettingValue,
@@ -929,6 +930,10 @@ export interface SettingsSlice {
   setSwarmDefaultSpendCapUsd(capUsd: number | null): Promise<void>;
   /** Default per-role model selectors for /swarm (issue #1495). Host-local, never proxied. */
   setSwarmModels(models: SwarmRoleModels): Promise<void>;
+  /** Experimental linked plan-to-build review loop mode (issue #1690). */
+  setPlanReviewLoopMode(mode: PlanReviewLoopMode): Promise<void>;
+  /** Max automated exchanges for linked plan-to-build review loops (1..20). */
+  setPlanReviewLoopMaxExchanges(maxExchanges: number): Promise<void>;
   /** Host-wide default per-run routine spend caps in USD (0 = uncapped). */
   setRoutineSpendDefaults(warnUsd: number, maxUsd: number): Promise<void>;
   /** Council subsystem gate (issue #1052); default on; enabling seeds an
@@ -1489,6 +1494,8 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   init(): Promise<void>;
   /** Re-paired browser socket (issue #890): reconcile state and re-boot live rpc tabs without a reload. */
   resyncAfterReconnect(): Promise<void>;
+  pausePlanReview(plannerTabId: string): Promise<void>;
+  triggerPlanReview(plannerTabId: string): Promise<void>;
   openProjectPicker(instanceId?: string | null): void;
   closeProjectPicker(): void;
   openGettingStarted(): void;

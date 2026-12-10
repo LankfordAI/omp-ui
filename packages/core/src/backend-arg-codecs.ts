@@ -151,6 +151,17 @@ import type {
   WatchdogDocument,
   WatchdogWriteRequest,
 } from "./types";
+import {
+  PLAN_REVIEW_MAX_EXCHANGES,
+  PLAN_REVIEW_MIN_EXCHANGES,
+  isValidPlanReviewMaxExchanges,
+} from "./plan-review";
+import type {
+  PlanImplementationSource,
+  PlanReviewLoopMode,
+  StartLinkedPlanBuildRequest,
+  StartLinkedPlanBuildWorktreeMint,
+} from "./types";
 import type { CouncilDocument, CouncilMember, CouncilWriteRequest } from "./council-config";
 import type { LiveHistoryTurn } from "./live-voice";
 import { isSubagentModelMap, type SubagentModelMap } from "./subagent-model";
@@ -2059,5 +2070,89 @@ export const customizationsSkillshareActionCodec: ArgCodec<CustomizationsSkillsh
       out.projectCwd = value.projectCwd;
     }
     return out;
+  },
+};
+
+export const planReviewLoopModeCodec: ArgCodec<PlanReviewLoopMode> = oneOf("off", "manual", "on");
+
+export const planReviewLoopMaxExchangesCodec: ArgCodec<number> = codec(
+  `an integer between ${PLAN_REVIEW_MIN_EXCHANGES} and ${PLAN_REVIEW_MAX_EXCHANGES}`,
+  isValidPlanReviewMaxExchanges,
+);
+
+export const startLinkedPlanBuildRequestCodec: ArgCodec<StartLinkedPlanBuildRequest> = {
+  expected: "a startLinkedPlanBuild request",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, this.expected);
+    exactKeys(
+      value,
+      ["planImplementationSource", "advisor", "advisorModel", "cols", "rows", "worktreeMint"],
+      path,
+    );
+    if (!isObject(value.planImplementationSource)) {
+      return fail(`${path}.planImplementationSource`, "a PlanImplementationSource object");
+    }
+    const src = value.planImplementationSource;
+    exactKeys(src, ["sourceTabId", "planFilePath", "planTitle"], `${path}.planImplementationSource`);
+    if (typeof src.sourceTabId !== "string" || src.sourceTabId.length === 0) {
+      return fail(`${path}.planImplementationSource.sourceTabId`, "a non-empty string");
+    }
+    if (typeof src.planFilePath !== "string" || src.planFilePath.length === 0) {
+      return fail(`${path}.planImplementationSource.planFilePath`, "a non-empty string");
+    }
+    if (typeof src.planTitle !== "string") {
+      return fail(`${path}.planImplementationSource.planTitle`, "a string");
+    }
+    const planImplementationSource: PlanImplementationSource = {
+      sourceTabId: src.sourceTabId,
+      planFilePath: src.planFilePath,
+      planTitle: src.planTitle,
+    };
+    if (typeof value.advisor !== "boolean") return fail(`${path}.advisor`, "a boolean");
+    let advisorModel: string | null | undefined;
+    if (value.advisorModel !== undefined) {
+      if (value.advisorModel !== null && typeof value.advisorModel !== "string") {
+        return fail(`${path}.advisorModel`, "a string or null");
+      }
+      advisorModel = value.advisorModel;
+    }
+    if (typeof value.cols !== "number" || !Number.isFinite(value.cols)) {
+      return fail(`${path}.cols`, "a finite number");
+    }
+    if (typeof value.rows !== "number" || !Number.isFinite(value.rows)) {
+      return fail(`${path}.rows`, "a finite number");
+    }
+    let worktreeMint: StartLinkedPlanBuildWorktreeMint | null = null;
+    if (value.worktreeMint !== null) {
+      if (!isObject(value.worktreeMint)) return fail(`${path}.worktreeMint`, "an object or null");
+      const m = value.worktreeMint;
+      exactKeys(m, ["branch", "base", "fromNewBase", "existingBranch"], `${path}.worktreeMint`);
+      if (typeof m.branch !== "string" || m.branch.trim().length === 0) {
+        return fail(`${path}.worktreeMint.branch`, "a non-empty string");
+      }
+      if (m.base !== null && typeof m.base !== "string") {
+        return fail(`${path}.worktreeMint.base`, "a string or null");
+      }
+      if (m.fromNewBase !== undefined && typeof m.fromNewBase !== "boolean") {
+        return fail(`${path}.worktreeMint.fromNewBase`, "a boolean");
+      }
+      if (m.existingBranch !== undefined && typeof m.existingBranch !== "boolean") {
+        return fail(`${path}.worktreeMint.existingBranch`, "a boolean");
+      }
+      worktreeMint = {
+        branch: m.branch,
+        base: m.base,
+        ...(m.fromNewBase !== undefined ? { fromNewBase: m.fromNewBase } : {}),
+        ...(m.existingBranch !== undefined ? { existingBranch: m.existingBranch } : {}),
+      };
+    }
+    return {
+      planImplementationSource,
+      advisor: value.advisor,
+      ...(advisorModel !== undefined ? { advisorModel } : {}),
+      cols: value.cols,
+      rows: value.rows,
+      worktreeMint,
+    };
   },
 };

@@ -140,6 +140,9 @@ import {
   SWARM_COORDINATOR_TOOL_NAME,
   SWARM_POST_TOOL_NAME,
   SWARM_READ_TOOL_NAME,
+  PLAN_ASK_PLANNER_TOOL_NAME,
+  PLAN_SEND_BUILDER_TOOL_NAME,
+  PLAN_REVIEW_COMPLETE_TOOL_NAME,
   SECRET_EXEC_TOOL_NAME,
   SECRET_HTTP_TOOL_NAME,
   parseSecretExecArgs,
@@ -306,6 +309,12 @@ export interface HostBridgeDeps {
     sessionId: string | null,
     call: HostToolCall,
     control: HostCallControl,
+  ) => Promise<{ ok: true; text: string } | { ok: false; error: string }>;
+  /** Experimental linked plan-to-build review host tools (issue #1690). */
+  planReview?: (
+    tabId: string,
+    sessionId: string | null,
+    call: HostToolCall,
   ) => Promise<{ ok: true; text: string } | { ok: false; error: string }>;
   /** Card-gated ephemeral session secrets (ADR-0105); absent means secret tools answer as unavailable. */
   secrets?: SecretBridgeDeps;
@@ -1134,6 +1143,31 @@ export class HostBridge {
         frame = hostToolErrorResult(
           call.id,
           error instanceof Error ? error.message : "swarm tool failed",
+        );
+      }
+      this.answer(call.id, frame, send);
+      return;
+    }
+    if (
+      call.toolName === PLAN_ASK_PLANNER_TOOL_NAME ||
+      call.toolName === PLAN_SEND_BUILDER_TOOL_NAME ||
+      call.toolName === PLAN_REVIEW_COMPLETE_TOOL_NAME
+    ) {
+      const planReview = this.deps.planReview;
+      if (planReview === undefined) {
+        this.answer(call.id, hostToolErrorResult(call.id, "linked plan review tools are unavailable"), send);
+        return;
+      }
+      let frame: RpcFrame;
+      try {
+        const outcome = await planReview(tabId, this.deps.capabilitySessionId(tabId), call);
+        frame = outcome.ok
+          ? hostToolTextResult(call.id, outcome.text)
+          : hostToolErrorResult(call.id, outcome.error);
+      } catch (error) {
+        frame = hostToolErrorResult(
+          call.id,
+          error instanceof Error ? error.message : "linked plan review tool failed",
         );
       }
       this.answer(call.id, frame, send);

@@ -23,6 +23,12 @@ import {
   parseSwarmRoleModels,
   type SwarmRoleModels,
 } from "./swarm";
+import {
+  PLAN_REVIEW_DEFAULT_MAX_EXCHANGES,
+  isPlanReviewLoopMode,
+  isSessionPlanReviewMembership,
+  isValidPlanReviewMaxExchanges,
+} from "./plan-review";
 import { parseWorktreeSetup, validateWorktreeSetup } from "./worktree-setup";
 import { isProjectIcon } from "./project-icon";
 import { parsePullRequestLinks } from "./pull-requests";
@@ -70,6 +76,7 @@ import type {
   ProjectWorktreeSetup,
   PlanFormat,
   PlanImplementationSource,
+  PlanReviewLoopMode,
   SessionExperiment,
   ProjectRecord,
   RemoteBind,
@@ -151,6 +158,10 @@ export interface RegistrySettings {
   swarmEnabled: boolean;
   /** Global per-role default model selectors for /swarm (`coordinator`, `worker`, `verifier`). */
   swarmModels: SwarmRoleModels;
+  /** Experimental linked plan-to-build review loop mode (issue #1690); default "off". */
+  planReviewLoopMode: PlanReviewLoopMode;
+  /** Maximum automated exchanges per linked plan-to-build review loop (1..20, default 5). */
+  planReviewLoopMaxExchanges: number;
   /**
    * Per-tool enable overrides for Chat sessions (issue #1579); tool → boolean.
    * An absent tool means the global setting applies. Chats have no project
@@ -506,6 +517,14 @@ export const SETTINGS: SettingDescriptors = {
     fallback: () => ({ ...EMPTY_SWARM_ROLE_MODELS }),
     parse: parseSwarmRoleModels,
   },
+  planReviewLoopMode: validatedSetting<PlanReviewLoopMode>(
+    () => "off",
+    isPlanReviewLoopMode,
+  ),
+  planReviewLoopMaxExchanges: validatedSetting<number>(
+    () => PLAN_REVIEW_DEFAULT_MAX_EXCHANGES,
+    isValidPlanReviewMaxExchanges,
+  ),
   // Chat tool gates (issue #1579): keep only non-empty-string keys with real
   // booleans; everything else in a hand-edited registry loads as the sanitized
   // subset, never a throw.
@@ -1206,6 +1225,8 @@ function parseRegistryData(raw: unknown): RegistryData | null {
         routine: isSessionRoutine(s.routine) ? s.routine : null,
         // Same rule (ADR-0103, #1492): malformed swarm membership drops, never the session.
         swarm: isSessionSwarmMembership(s.swarm) ? s.swarm : null,
+        // Same rule (issue #1690): malformed plan-review membership drops, never the session.
+        planReview: isSessionPlanReviewMembership(s.planReview) ? s.planReview : null,
         ephemeralWorkspace: isFleetEphemeralWorkspace(s.ephemeralWorkspace) ? s.ephemeralWorkspace : null,
         // Never a validity gate: a malformed link drops only itself (issue #985).
         pullRequests: parsePullRequestLinks(s.pullRequests),
@@ -2077,4 +2098,15 @@ export function swarmWorkerTabIds(
   return sessions
     .filter((s) => s.swarm?.coordinatorTabId === coordinatorTabId && s.swarm.role !== "coordinator")
     .map((s) => s.tabId);
+}
+
+/** Returns the linked builder tabId for a planner session, or null when none exists. */
+export function planReviewBuilderTabId(
+  sessions: readonly Pick<OwnedSessionRecord, "tabId" | "planReview">[],
+  plannerTabId: string,
+): string | null {
+  const builder = sessions.find(
+    (s) => s.planReview?.role === "builder" && s.planReview.partnerTabId === plannerTabId,
+  );
+  return builder?.tabId ?? null;
 }

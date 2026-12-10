@@ -12,6 +12,7 @@
     "./model-role": "./src/model-role.ts",
     "./backend-channels": "./src/backend-channels.ts",
     "./plan": "./src/plan.ts",
+    "./plan-review": "./src/plan-review.ts",
     "./project-files-limit": "./src/project-files-limit.ts",
     "./compaction-threshold": "./src/compaction-threshold.ts",
     "./advisor-stats": "./src/advisor-stats.ts",

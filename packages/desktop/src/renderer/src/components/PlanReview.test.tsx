@@ -3760,3 +3760,144 @@ describe("PlanReview single-line model and advisor capsules", () => {
     }
   });
 });
+
+describe("PlanReview Review in planner switch (issue #1690)", () => {
+  const unmountCurrent = () => {
+    if (root) {
+      act(() => root!.unmount());
+      root = null;
+    }
+    host?.remove();
+    host = null;
+  };
+  it("hides when off, defaults off on manual and on when mode=on for fresh/worktree, enforces mutual exclusion with swarm, disables without supportsLinkedExecute, and locks worktree branch when sourceWorktree exists", async () => {
+    const executePlan = vi.fn();
+    const baseState = stateWithSessions({ [TAB]: "Planner" });
+    const withMode = (
+      mode: "off" | "manual" | "on",
+      wt: { path: string; branch: string; base: string | null } | null = null,
+    ) => ({
+      ...baseState,
+      swarmEnabled: true,
+      planReviewLoopMode: mode,
+      projects: baseState.projects.map((g) => ({
+        ...g,
+        sessions: g.sessions.map((s) => (s.tabId === TAB ? { ...s, worktree: wt } : s)),
+      })),
+    });
+
+    // 1. Off: switch hidden
+    useStore.setState({
+      state: withMode("off"),
+      executePlan,
+      rpc: {
+        [TAB]: tabState({
+          plan: { enabled: true, planFilePath: "local://a-plan.md", planAbsPath: null, approved: false, supportsLinkedExecute: true },
+        }),
+      },
+    });
+    render();
+    expect(document.body.querySelector('button[aria-label="Review in planner"]')).toBeNull();
+    unmountCurrent();
+
+    // 2. Manual: visible, disabled on existing, enabled (default off) on fresh, mutually exclusive with swarm
+    useStore.setState({
+      state: withMode("manual"),
+      executePlan,
+      rpc: {
+        [TAB]: tabState({
+          plan: { enabled: true, planFilePath: "local://a-plan.md", planAbsPath: null, approved: false, supportsLinkedExecute: true },
+        }),
+      },
+    });
+    render();
+    const reviewSwitch = () => document.body.querySelector<HTMLButtonElement>('button[aria-label="Review in planner"]')!;
+    const swarmSwitch = () => document.body.querySelector<HTMLButtonElement>('button[aria-label="Run the implementation as a swarm"]')!;
+    expect(reviewSwitch().disabled).toBe(true);
+
+    const freshBtn = [...document.body.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Fresh session"),
+    )!;
+    await act(async () => freshBtn.click());
+    expect(reviewSwitch().disabled).toBe(false);
+    expect(reviewSwitch().getAttribute("aria-checked")).toBe("false");
+
+    // Turn on Review in planner, then turn on Swarm → Review in planner turns off
+    await act(async () => reviewSwitch().click());
+    expect(reviewSwitch().getAttribute("aria-checked")).toBe("true");
+    await act(async () => swarmSwitch().click());
+    expect(swarmSwitch().getAttribute("aria-checked")).toBe("true");
+    expect(reviewSwitch().getAttribute("aria-checked")).toBe("false");
+
+    // Turn Review in planner back on → Swarm turns off
+    await act(async () => reviewSwitch().click());
+    expect(reviewSwitch().getAttribute("aria-checked")).toBe("true");
+    expect(swarmSwitch().getAttribute("aria-checked")).toBe("false");
+    await act(async () => buttonByText("Execute in fresh session").click());
+    expect(executePlan).toHaveBeenLastCalledWith(
+      TAB,
+      "fresh",
+      expect.objectContaining({ linkedReview: true, swarm: false }),
+    );
+    unmountCurrent();
+
+    // 3. Mode=on with sourceWorktree: defaults on for worktree context and locks branch field
+    useStore.setState({
+      state: withMode("on", { path: "/wt/plan-branch", branch: "feat/plan-branch", base: "main" }),
+      executePlan,
+      branches: {
+        "/p": {
+          repoRoot: "/p",
+          current: "main",
+          defaultBranch: "main",
+          branches: ["main", "feat/plan-branch"],
+          upstreamRef: null,
+          upstreamRemote: null,
+          hasUpstream: false,
+          ahead: 0,
+          behind: 0,
+          mergeInProgress: false,
+          upstreamFetchedAt: null,
+          upstreamRefreshError: null,
+          defaultRemote: "origin",
+        },
+      },
+      rpc: {
+        [TAB]: tabState({
+          plan: { enabled: true, planFilePath: "local://a-plan.md", planAbsPath: null, approved: false, supportsLinkedExecute: true },
+        }),
+      },
+    });
+    render();
+    const wtBtn = [...document.body.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Worktree session"),
+    )!;
+    await act(async () => wtBtn.click());
+    expect(reviewSwitch().getAttribute("aria-checked")).toBe("true");
+    const branchInput = document.body.querySelector<HTMLInputElement>("#plan-worktree-branch")!;
+    expect(branchInput.disabled).toBe(true);
+    expect(branchInput.value).toBe("feat/plan-branch");
+    expect(document.body.textContent).toContain(
+      "Linked review shares this session's worktree. Turn off Review in planner to cut a second worktree.",
+    );
+    unmountCurrent();
+
+    // 4. Missing supportsLinkedExecute disables switch even on Fresh session
+    useStore.setState({
+      state: withMode("on"),
+      executePlan,
+      rpc: {
+        [TAB]: tabState({
+          plan: { enabled: true, planFilePath: "local://a-plan.md", planAbsPath: null, approved: false },
+        }),
+      },
+    });
+    render();
+    const freshBtn2 = [...document.body.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Fresh session"),
+    )!;
+    await act(async () => freshBtn2.click());
+    expect(reviewSwitch().disabled).toBe(true);
+    expect(reviewSwitch().getAttribute("data-tip")).toBe("Relaunch this session to use linked plan review");
+  });
+});

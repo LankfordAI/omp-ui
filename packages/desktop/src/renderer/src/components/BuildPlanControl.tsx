@@ -2,6 +2,7 @@ import { goalOwnsSession } from "@omp-ui/core/goal";
 import type { AgentMode } from "@omp-ui/core/types";
 import { cn } from "../lib/cn";
 import { effectivePlanEnabled, findRecord, useStore } from "../store";
+import { findPlanReviewForPlanner } from "../lib/sidebar-sessions";
 import { ChoiceCapsule } from "./ui";
 
 export const MODE_LABEL: Record<AgentMode, string> = { build: "Build", plan: "Plan" };
@@ -38,6 +39,16 @@ export function BuildPlanControl({
   // while the director runs would overwrite it (issue #683). The generated
   // plan extension refuses the same race on the bridge side.
   const vibeBlocksPlan = vibe?.enabled === true;
+  const planReviewLocksPlan = useStore((s) => {
+    const pr = findPlanReviewForPlanner(s.state, tabId);
+    return (
+      pr !== undefined &&
+      (pr.phase === "building" ||
+        pr.phase === "awaiting-planner" ||
+        pr.phase === "reviewing" ||
+        pr.phase === "paused")
+    );
+  });
   const sheet = layout === "sheet";
 
   const select = (target: boolean) => {
@@ -68,7 +79,8 @@ export function BuildPlanControl({
             disabled ||
             (target && unavailable !== undefined) ||
             (target && goalBlocksPlan) ||
-            (target && vibeBlocksPlan),
+            (target && vibeBlocksPlan) ||
+            (!target && planReviewLocksPlan),
           title: target
             ? unavailable !== undefined
               ? `Plan mode unavailable: ${unavailable}`
@@ -77,7 +89,9 @@ export function BuildPlanControl({
                 : vibeBlocksPlan
                   ? "Exit vibe mode before entering plan mode"
                   : "Plan mode: read-only exploration — a plan is drafted and reviewed only when you ask"
-            : "Build mode — working-tree writes and state-changing commands are allowed.",
+            : planReviewLocksPlan
+              ? "Linked plan review keeps this planner read-only in Plan mode while active."
+              : "Build mode — working-tree writes and state-changing commands are allowed.",
           className: sheet ? "flex-1 self-stretch justify-center" : "text-xs",
           selectedClassName: alternate
             ? "bg-iris-wash text-iris ring-1 ring-inset ring-iris-dim font-medium"

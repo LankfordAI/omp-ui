@@ -346,6 +346,26 @@ const VALID_ARGS = {
   swarmWorkerPark: ["tab-1"],
   swarmWorkerResume: ["tab-1", [{ type: "prompt", message: "wake" }]],
   swarmWorkerToolReply: [{ callId: "call-1", result: { ok: true, text: "posted #3" } }],
+  setPlanReviewLoopMode: ["manual"],
+  setPlanReviewLoopMaxExchanges: [5],
+  startLinkedPlanBuild: [
+    "tab-1",
+    {
+      planImplementationSource: {
+        sourceTabId: "tab-1",
+        planFilePath: "local://feature-plan.html",
+        planTitle: "Feature Plan",
+      },
+      advisor: false,
+      advisorModel: null,
+      cols: 80,
+      rows: 24,
+      worktreeMint: null,
+    },
+  ],
+  notifyLinkedPlanBuilderSeeded: ["tab-1", "tab-2"],
+  pausePlanReview: ["tab-1"],
+  triggerPlanReview: ["tab-1"],
   getWebhooksState: [],
   setWebhooksEnabled: [true],
   createWebhook: [

@@ -46,6 +46,7 @@ import type {
   CommandItem,
   FleetWakeItem,
   SwarmWakeItem,
+  PlanReviewWakeItem,
   IrcItem,
   MarkerItem,
   NoticeItem,
@@ -1299,6 +1300,54 @@ function SwarmWakeCard({ item, tabId }: { item: SwarmWakeItem; tabId?: string })
   );
 }
 
+const PLAN_REVIEW_WAKE_LABEL: Record<PlanReviewWakeItem["card"]["kind"], string> = {
+  "builder-question": "Builder question",
+  "build-finished": "Build finished — reviewing",
+  "planner-feedback": "Planner feedback",
+  "planner-answer": "Planner answer",
+};
+
+function PlanReviewWakeCard({ item }: { item: PlanReviewWakeItem }) {
+  const [expanded, setExpanded] = useState(false);
+  const openSession = useStore((s) => s.openSession);
+  const tone =
+    item.card.kind === "builder-question"
+      ? "copper"
+      : item.card.kind === "planner-feedback"
+        ? "rose"
+        : "signal";
+  return (
+    <div className="animate-rise rounded-md border border-line bg-raised px-2.5 py-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-1.5">
+          <Chip tone={tone}>{PLAN_REVIEW_WAKE_LABEL[item.card.kind]}</Chip>
+          <span className="font-mono text-xs text-ink-faint">
+            {`${item.card.exchange}/${item.card.maxExchanges}`}
+          </span>
+          <span className="min-w-0 truncate text-ink-mid">{item.card.planTitle}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            className="rounded px-1.5 py-0.5 text-xs text-ink-mid hover:bg-hover hover:text-ink"
+          >
+            {expanded ? "Hide" : "Details"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void openSession(item.card.partnerTabId)}
+            className="rounded px-1.5 py-0.5 text-xs text-signal hover:bg-hover"
+          >
+            Open partner
+          </button>
+        </div>
+      </div>
+      {expanded && <Markdown text={item.text} className="mt-1.5 text-xs" />}
+    </div>
+  );
+}
+
 /**
  * One omp 19 background-output notice (issue #1235): the lines a job or
  * service matched its `notify` regex, as a compact card per source — never
@@ -1712,6 +1761,7 @@ const SPEAKER: Record<RenderItem["kind"], string> = {
   shell: "shell",
   fleetWake: "meta",
   swarmWake: "meta",
+  planReviewWake: "meta",
   asyncNotify: "meta",
 };
 
@@ -2083,6 +2133,8 @@ const TranscriptRow = memo(function TranscriptRow({
       return <FleetWakeCard item={item} />;
     case "swarmWake":
       return <SwarmWakeCard item={item} tabId={tabId} />;
+    case "planReviewWake":
+      return <PlanReviewWakeCard item={item} />;
     case "asyncNotify":
       return <AsyncNotifyCard item={item} />;
   }

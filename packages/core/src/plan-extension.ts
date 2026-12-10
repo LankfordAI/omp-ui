@@ -21,6 +21,7 @@ import {
   PLAN_COMMAND,
   PLAN_DISMISS,
   PLAN_EXECUTE,
+  PLAN_EXECUTE_LINKED,
   PLAN_PREFLIGHT_REPLY_VERSION,
   PLAN_PREFLIGHT_RESULT_PREFIX,
   PLAN_REFINE,
@@ -96,6 +97,7 @@ const STATUS_KEY = ${JSON.stringify(PLAN_STATUS_KEY)};
 const REVIEW_SENTINEL = ${JSON.stringify(PLAN_REVIEW_SENTINEL)};
 const COMMAND = ${JSON.stringify(PLAN_COMMAND)};
 const EXECUTE = ${JSON.stringify(PLAN_EXECUTE)};
+const EXECUTE_LINKED = ${JSON.stringify(PLAN_EXECUTE_LINKED)};
 const REFINE = ${JSON.stringify(PLAN_REFINE)};
 const DISMISS = ${JSON.stringify(PLAN_DISMISS)};
 const PREFLIGHT_RESULT_PREFIX = ${JSON.stringify(PLAN_PREFLIGHT_RESULT_PREFIX)};
@@ -657,6 +659,7 @@ export default function (pi: PlanExtensionApi) {
       unavailable: unusable(),
       processKey,
       revision: statusRevision,
+      supportsLinkedExecute: true,
     };
     ui.setStatus(STATUS_KEY, JSON.stringify(status));
     publishTranscript();
@@ -1339,7 +1342,7 @@ export default function (pi: PlanExtensionApi) {
     let answer: string | undefined;
     if (represent) reviewOpen = true;
     try {
-      answer = await dialog.select(REVIEW_SENTINEL + JSON.stringify(request), [EXECUTE, REFINE, DISMISS]);
+      answer = await dialog.select(REVIEW_SENTINEL + JSON.stringify(request), [EXECUTE, EXECUTE_LINKED, REFINE, DISMISS]);
     } catch {
       // A dropped dialog is a refusal, never a silent approval.
       answer = undefined;
@@ -1394,7 +1397,7 @@ export default function (pi: PlanExtensionApi) {
     // A real verdict (execute/refine/dismiss) means the gate passed preflight and
     // reached a human: this artifact's repair budget resets. A dropped
     // dialog is not a success and keeps the budget spent.
-    if (html && (answer === EXECUTE || answer === REFINE || answer === DISMISS)) {
+    if (html && (answer === EXECUTE || answer === EXECUTE_LINKED || answer === REFINE || answer === DISMISS)) {
       preflightFailures.delete(planFilePath);
       preflightStopped.delete(planFilePath);
     }
@@ -1413,6 +1416,27 @@ export default function (pi: PlanExtensionApi) {
               "revision. Do NOT implement it, do NOT revise it, and do NOT re-propose it unless the " +
               "user explicitly asks. Plan mode stays armed and the working tree stays read-only. " +
               "End this turn now with a one-line acknowledgement and wait for further instructions.",
+          },
+        ],
+        details,
+      };
+    }
+    if (answer === EXECUTE_LINKED) {
+      // Linked plan-to-build execution: pin the plan reference and keep Plan mode ON (read-only)
+      // so the write guard never drops while the nested builder implements the plan.
+      active.setPlanReferencePath(planFilePath);
+      approved = true;
+      publish();
+      return {
+        content: [
+          {
+            type: "text",
+            text:
+              "Plan accepted and pinned as the reference at " +
+              planFilePath +
+              ". Plan mode stays ON (read-only): a linked build session will implement this plan. " +
+              "Do NOT edit code, do NOT start implementation, and do NOT propose another plan unless the user explicitly asks. " +
+              "Finish this turn now; omp-ui will wake you if the builder has a question or when the build is ready for your review.",
           },
         ],
         details,
@@ -1696,7 +1720,7 @@ export default function (pi: PlanExtensionApi) {
           let verdictReceived = false;
           await onProposal(owner.active, ctx.ui, selection.title, {
             planFilePath, title: selection.title, assertCurrent,
-            onVerdict: answer => { verdictReceived = answer === EXECUTE || answer === REFINE || answer === DISMISS; },
+            onVerdict: answer => { verdictReceived = answer === EXECUTE || answer === EXECUTE_LINKED || answer === REFINE || answer === DISMISS; },
             onPreflightFailure: failure => {
               preflightFailed = true;
               const result: PreflightFailure = failure ?? {

@@ -71,6 +71,7 @@ import {
   readWorktreeDirty,
   type SwarmResumeOptions,
   type SwarmStartOptions,
+  type StartLinkedPlanBuildRequest,
   readModelSelectorError,
   readMergeBackStatus,
   resolveMergeDestination,
@@ -349,6 +350,7 @@ import { runRoutineScript } from "./routine-scripts";
 import { RoutineService } from "./routine-service";
 import { SwarmManager } from "./swarm-manager";
 import { RemoteSwarmWorkerRelay } from "./swarm-worker-relay";
+import { PlanReviewManager } from "./plan-review-manager";
 import { registerVaultHandlers } from "./vault-handlers";
 import { DESKTOP_PANE_PORT, DESKTOP_PANE_PORT_REQUEST, type DesktopFrameDelivery, type DesktopMediaMessage } from "../browser-pane-desktop-protocol";
 import { createDesktopPaneStream } from "./browser-pane-desktop-stream";
@@ -450,6 +452,8 @@ export class MainBackend {
   private readonly swarms: SwarmManager;
   /** Relay forwarding remote /swarm worker board tools back to their coordinator (Phase 8). */
   private readonly swarmWorkerRelay: RemoteSwarmWorkerRelay;
+  /** Experimental linked plan-to-build review loop orchestrator (issue #1690). */
+  private readonly planReviews: PlanReviewManager;
   /** Joined remote instances (issue #416): their sockets, credentials, and merged registries. */
   private readonly remoteInstances: RemoteInstanceManager;
   /** Fleet host inventory and remote host management (issue #1629, ADR-0107). */
@@ -801,6 +805,7 @@ export class MainBackend {
         broadcast: () => this.broadcast(),
         onLineageVanished: (tabId) => this.invalidateDiskMemo(tabId),
         onTurnEnded: (tabId) => this.pullRequests?.onTurnEnded(tabId),
+        planReviews: () => this.planReviews,
         attention: this.notifier,
         breadcrumb: this.breadcrumbs,
         spawnGate: this.spawnGate,
@@ -1466,6 +1471,53 @@ export class MainBackend {
       notifySwarm: (payload) => this.notifier.notifySwarm(payload),
       clearSwarmNotification: (tabId) => this.notifier.clearSwarm(tabId),
     });
+    this.planReviews = new PlanReviewManager({
+      registryFile,
+      isEnabled: () => this.registry.getSetting("planReviewLoopMode") !== "off",
+      getMaxExchanges: () => this.registry.getSetting("planReviewLoopMaxExchanges"),
+      getSessions: () => this.registry.sessions,
+      getSession: (tabId) => this.registry.sessions.find((s) => s.tabId === tabId),
+      updateSession: (tabId, patch) => this.registry.updateSession(tabId, patch),
+      isLive: (tabId) => this.sessions.isLive(tabId),
+      isTurnRunning: (tabId) => this.sessions.isTurnRunning(tabId),
+      awaitingHumanAnswer: (tabId) => this.sessions.pendingAnswer(tabId),
+      isSwarmActive: (tabId) => this.swarms.isActiveMember(tabId) !== null,
+      getLaunchedCwd: (tabId) => this.sessions.launchedCwd(tabId),
+      isWakeBridgeLoaded: (tabId) => this.sessions.isWakeBridgeLoaded(tabId),
+      isWakeAlreadySent: (tabId, wakeId) => this.sessions.isWakeAlreadySent(tabId, wakeId),
+      markWakeSent: (tabId, wakeId) => this.sessions.markWakeSent(tabId, wakeId),
+      attachWorktreeToPlanner: (plannerTabId, mint) =>
+        this.sessions.attachWorktreeToPlanner(plannerTabId, mint),
+      spawnBuilder: (opts) => this.sessions.spawnPlanReviewBuilder(opts),
+      setPlanReviewRole: (tabId, role) => this.sessions.setPlanReviewHostToolRole(tabId, role),
+      sendRpc: (tabId, cmd) => this.sessions.rpcSend(tabId, cmd),
+      resumeTab: (tabId, initialCommands, opts) =>
+        this.sessions.resumeForPlanReview(tabId, initialCommands, opts),
+      relaunchTab: (tabId, initialCommands, opts) =>
+        this.sessions.relaunchForPlanReview(tabId, initialCommands, opts),
+      parkTab: (tabId) => this.sessions.parkForPlanReview(tabId),
+      settleTab: (tabId, opts) => this.sessions.settleSession(tabId, opts),
+      readSessionSummary: (tabId) => this.fleetSessionSummary(tabId),
+      readSessionStatus: async (tabId) => {
+        const rec = this.registry.sessions.find((s) => s.tabId === tabId);
+        if (!rec || rec.sessionId === null) return null;
+        const loc = await resolveSessionLocation(
+          this.sessionsRoot,
+          this.archiveRoot,
+          rec.lineageDir,
+          rec.sessionId,
+        );
+        if (loc.where !== "active") return null;
+        try {
+          const hydrated = await hydrateSessionFile(loc.filePath);
+          return hydrated.status;
+        } catch {
+          return null;
+        }
+      },
+      broadcast: () => void this.broadcast(),
+      notifyAttention: (payload) => this.notifier.notifySwarm(payload),
+    });
     // The node half of the fleet ladder (issue #901): the owner answers for
     // its own machine, so it shares the registry and log dir with everything else.
     this.fleetServer = new FleetServer({
@@ -1599,6 +1651,7 @@ export class MainBackend {
     // now, late; retention catches up. Both are no-ops while the gate is off.
     this.routines.boot();
     this.swarms.loadFromDisk();
+    this.planReviews.loadFromDisk();
     // Pull request links (#985): one gh call per repository, now and on a
     // focus-dependent cadence. Never throws; a missing or logged-out gh only logs.
     this.pullRequests.start();
@@ -2744,6 +2797,14 @@ export class MainBackend {
         [CH.swarmWorkerToolReply]: (reply: SwarmWorkerToolReplyPayload) => {
           this.swarmWorkerRelay.deliverReply(reply);
         },
+        // Experimental linked plan-to-build review loop (issue #1690): tab-routed by plannerTabId.
+        [CH.startLinkedPlanBuild]: (plannerTabId: string, req: StartLinkedPlanBuildRequest) =>
+          this.planReviews.start(plannerTabId, req),
+        [CH.notifyLinkedPlanBuilderSeeded]: (plannerTabId: string, builderTabId: string) => {
+          this.planReviews.onBuilderSeeded(plannerTabId, builderTabId);
+        },
+        [CH.pausePlanReview]: (plannerTabId: string) => this.planReviews.pause(plannerTabId),
+        [CH.triggerPlanReview]: (plannerTabId: string) => this.planReviews.triggerReview(plannerTabId),
         // MCP endpoint (issue #996, ADR-0080): host-local like remote:*; the state never carries a token.
         [CH.getMcpEndpointState]: () => this.mcp.state(),
         [CH.setMcpEndpointEnabled]: (on: boolean) => {
@@ -4031,6 +4092,7 @@ export class MainBackend {
     this.routines.dispose();
     this.swarms.dispose();
     this.swarmWorkerRelay.dispose();
+    this.planReviews.dispose();
     const prsSettled = this.pullRequests.dispose();
     this.transfers.dispose();
     this.sessions.killAll();
@@ -4742,6 +4804,8 @@ export class MainBackend {
       chatToolOverrides: this.registry.getSetting("chatToolOverrides"),
       mcpDisabled: this.registry.getSetting("mcpDisabled"),
       swarmDefaultSpendCapUsd: this.registry.getSetting("swarmDefaultSpendCapUsd"),
+      planReviewLoopMode: this.registry.getSetting("planReviewLoopMode"),
+      planReviewLoopMaxExchanges: this.registry.getSetting("planReviewLoopMaxExchanges"),
       routineWarnCostUsd: this.registry.getSetting("routineWarnCostUsd"),
       routineMaxCostUsd: this.registry.getSetting("routineMaxCostUsd"),
       councilEnabled: this.registry.getSetting("councilEnabled"),
@@ -4778,6 +4842,7 @@ export class MainBackend {
       fleetPending: this.sessionScheduler.pending(),
       fleetTerminals: this.fleetTerminals.list(),
       swarms: this.swarms.listSummaries(),
+      planReviews: this.planReviews.listSummaries(),
     };
   }
 
@@ -4916,6 +4981,7 @@ export class MainBackend {
     const turnRunning = this.sessions.isTurnRunning(record.tabId);
     const turnAwaitingAsyncWork = this.sessions.isTurnAwaitingAsyncWork(record.tabId);
     const swarmWorking = isLive && this.swarms.hasInFlightWork(record.tabId);
+    const planReviewWorking = this.planReviews.hasInFlightWork(record.tabId);
     const awaitingHumanAnswer = this.sessions.pendingAnswer(record.tabId);
     if (hydratedTitle?.trim()) title = hydratedTitle;
     const sourceTabId = forkParentDir === null ? undefined : tabByLineage.get(forkParentDir);
@@ -4958,6 +5024,7 @@ export class MainBackend {
       turnRunning,
       turnAwaitingAsyncWork,
       ...(swarmWorking ? { swarmWorking: true } : {}),
+      ...(planReviewWorking ? { planReviewWorking: true } : {}),
       awaitingHumanAnswer,
       // Ephemeral like the plan gate (#555): the live child blocks; a session
       // with no process reports none.

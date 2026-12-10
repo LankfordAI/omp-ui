@@ -714,6 +714,8 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       ...broadcastSettings,
       artifactLibraryEnabled: false,
       swarmEnabled: false,
+      planReviewLoopMode: "off",
+      planReviewLoopMaxExchanges: 5,
       telemetryThemesEnabled: false,
       projects: groups,
       chats,
@@ -725,6 +727,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       fleetPending: [],
       fleetTerminals: [],
       swarms: [],
+      planReviews: [],
     };
   }
 

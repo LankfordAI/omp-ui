@@ -134,6 +134,7 @@ export * from "./fleet-git-bundle";
 export * from "./fleet-workspace";
 export * from "./swarm";
 export { SwarmStore, swarmsRootDir, type SwarmPostsQuery } from "./swarm-store";
+export * from "./plan-review";
 export * from "./run-end";
 export * from "./advisor-catchup";
 export * from "./webhook";
@@ -170,7 +171,7 @@ export {
 } from "./spawn-request";
 export * from "./backend-arg-codecs";
 export * from "./backend-channels";
-export { Registry, planHandoffDescendants, booleanMapEquals, swarmWorkerTabIds, type EphemeralSessionPatch, type RegistrySettings } from "./registry";
+export { Registry, planHandoffDescendants, booleanMapEquals, swarmWorkerTabIds, planReviewBuilderTabId, type EphemeralSessionPatch, type RegistrySettings } from "./registry";
 export { spawnOmp, spawnOmpLogin, spawnOmpTui, spawnShell, isOmpLoginProgram, ompLoginArgs, ompTuiArgs, type PtyHandle } from "./pty";
 export { batched } from "./pty-batch";
 export * from "./session-command";
@@ -491,6 +492,7 @@ export {
   PLAN_COMMAND,
   PLAN_DISMISS,
   PLAN_EXECUTE,
+  PLAN_EXECUTE_LINKED,
   PLAN_REFINE,
   PLAN_REVIEW_SENTINEL,
   PLAN_STATUS_KEY,

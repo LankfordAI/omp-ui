@@ -35,6 +35,8 @@ interface RegistrySettings {
   swarmEnabled: boolean;
   swarmModels: SwarmRoleModels;
   swarmDefaultSpendCapUsd: number | null;
+  planReviewLoopMode: "off" | "manual" | "on";
+  planReviewLoopMaxExchanges: number;
   routineWarnCostUsd: number;
   routineMaxCostUsd: number;
   councilEnabled: boolean;
@@ -148,6 +150,7 @@ export function ownedSessionRecord(
     scheduledPrompt: null,
     routine: null,
     swarm: null,
+    planReview: null,
     pullRequests: [],
     autoSettleOnMerge: null,
     capabilityOverrides: null,
@@ -186,6 +189,8 @@ export function seedRegistry(file: string, patch: RegistrySeedPatch = {}): void 
     swarmEnabled: true,
     swarmModels: { coordinator: null, worker: null, verifier: null },
     swarmDefaultSpendCapUsd: null,
+    planReviewLoopMode: "off",
+    planReviewLoopMaxExchanges: 5,
     routineWarnCostUsd: 2,
     routineMaxCostUsd: 5,
     councilEnabled: false,
