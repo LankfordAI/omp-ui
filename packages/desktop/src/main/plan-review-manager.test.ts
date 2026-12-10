@@ -363,9 +363,14 @@ describe("PlanReviewManager", () => {
     expect(h.notifications).toHaveLength(1);
   });
 
-  it("pauses auto-relay immediately when a human prompts the builder and supports manual triggerReview", async () => {
+  it("does not pause on the initial builder seed prompt, pauses on subsequent human prompts, and supports manual triggerReview", async () => {
     const h = makeHarness();
     await h.manager.start("tab-planner", BASE_START_REQ);
+    // Initial plan seed prompt sent by the renderer via rpcSend must NOT pause the loop
+    h.manager.onHumanBuilderPrompt("tab-builder-1");
+    expect(h.manager.listSummaries()[0]?.phase).toBe("building");
+
+    // Subsequent manual user message to builder DOES pause the loop
     h.manager.onHumanBuilderPrompt("tab-builder-1");
     expect(h.manager.listSummaries()[0]).toMatchObject({
       phase: "paused",
@@ -467,5 +472,14 @@ describe("PlanReviewManager", () => {
       reason: "Builder process exited unexpectedly (exit code 137)",
     });
     expect(h.notifications).toHaveLength(1);
+  });
+
+  it("clears surviving partner planReview membership when disposeForDeletedTab runs on a partial delete", async () => {
+    const h = makeHarness();
+    await h.manager.start("tab-planner", BASE_START_REQ);
+    h.sessions.delete("tab-builder-1");
+    h.manager.disposeForDeletedTab("tab-builder-1");
+    expect(h.sessions.get("tab-planner")?.planReview).toBeNull();
+    expect(h.manager.listSummaries()).toEqual([]);
   });
 });

@@ -220,6 +220,8 @@ export class PlanReviewManager {
   private readonly lastReviewedBuilderTurnSeq = new Map<string, number>();
   private readonly waitingForPlannerRelaunch = new Set<string>();
   private readonly startingPlanners = new Set<string>();
+  /** Newly spawned builders awaiting their initial plan seed prompt (must not trigger manual-pause). */
+  private readonly awaitingInitialSeed = new Set<string>();
   private readonly now: () => number;
   private disposed = false;
 
@@ -526,6 +528,7 @@ export class PlanReviewManager {
     this.links.set(linkId, link);
     this.byTab.set(plannerTabId, linkId);
     this.byTab.set(builderTabId, linkId);
+    this.awaitingInitialSeed.add(builderTabId);
     this.persist(link);
 
     await this.deps.setPlanReviewRole(plannerTabId, "planner").catch(() => false);
@@ -541,6 +544,7 @@ export class PlanReviewManager {
   onBuilderSeeded(plannerTabId: string, builderTabId: string): void {
     const link = this.linkForTab(plannerTabId);
     if (!link || link.plannerTabId !== plannerTabId || link.builderTabId !== builderTabId) return;
+    this.awaitingInitialSeed.delete(builderTabId);
     if (link.phase !== "building") return;
     this.scheduleWarmPark(plannerTabId, this.deps.isTurnRunning(plannerTabId) ? HANDOFF_SOURCE_GRACE_MS : 250);
   }
@@ -915,6 +919,9 @@ export class PlanReviewManager {
   onHumanBuilderPrompt(builderTabId: string): void {
     const link = this.linkForTab(builderTabId);
     if (!link || link.builderTabId !== builderTabId) return;
+    // The renderer's initial plan seed prompt immediately follows startLinkedPlanBuild;
+    // consume that one-shot seed slot without pausing the automated review loop.
+    if (this.awaitingInitialSeed.delete(builderTabId)) return;
     if (!isActivePlanReviewPhase(link.phase)) return;
 
     this.cancelWarmPark(builderTabId);
@@ -1040,10 +1047,18 @@ export class PlanReviewManager {
     this.cancelWarmPark(link.plannerTabId);
     this.cancelWarmPark(link.builderTabId);
     this.waitingForPlannerRelaunch.delete(link.linkId);
+    this.awaitingInitialSeed.delete(link.builderTabId);
     this.links.delete(link.linkId);
     this.byTab.delete(link.plannerTabId);
     this.byTab.delete(link.builderTabId);
     this.unlinkFile(link.linkId);
+    // If only one side of the pair was deleted (partial delete failure), clear the
+    // surviving partner's stale planReview membership so it is never stranded.
+    const partnerTabId = link.plannerTabId === tabId ? link.builderTabId : link.plannerTabId;
+    const partner = this.deps.getSession(partnerTabId);
+    if (partner?.planReview?.linkId === link.linkId) {
+      this.deps.updateSession(partnerTabId, { planReview: null });
+    }
   }
 
   private checkoutPathFor(tabId: string): string {
