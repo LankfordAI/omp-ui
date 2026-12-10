@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { expandHomePath } from "./dir-browse";
 import { git } from "./git";
 import type { ProjectFileReadResult, ProjectFileWriteResult } from "./types";
 import { MAX_CHECK_PROJECT_FILES } from "./project-files-limit";
@@ -7,6 +8,22 @@ export { MAX_CHECK_PROJECT_FILES } from "./project-files-limit";
 
 /** Maximum file size the built-in Editor pane reads or writes (2 MiB). */
 export const MAX_EDITOR_FILE_BYTES = 2 * 1024 * 1024;
+
+export interface ProjectFileIoOptions {
+  /** Allow accessing existing regular files outside projectCwd / enclosing git root. Default false. */
+  allowOutside?: boolean;
+}
+
+export interface ProjectFileWriteOptions extends ProjectFileIoOptions {
+  /** Directory roots that writeProjectFile refuses to modify (see owned-workspace carve-out). */
+  forbiddenWriteRoots?: readonly string[];
+  /**
+   * Required when writing an outside-project file: the exact canonical realpath
+   * that the user explicitly unlocked for this buffer. When absent/null, writes
+   * stay confined to allowedRoot even if allowOutside is true.
+   */
+  unlockedOutsideAbsPath?: string | null;
+}
 
 function isConfinedWithin(rootReal: string, targetReal: string): boolean {
   const rel = path.relative(rootReal, targetReal);
@@ -19,9 +36,53 @@ function toPosix(p: string): string {
   return p.split(path.sep).join("/");
 }
 
-/** True when any relative path segment is `.git` (guards git metadata against edits). */
-function touchesGitDir(relPosix: string): boolean {
-  return relPosix.split("/").some((segment) => segment === ".git");
+function isTildePath(p: string): boolean {
+  return p === "~" || p.startsWith("~/") || p.startsWith("~\\");
+}
+
+function isGitSegment(segment: string): boolean {
+  if (process.platform === "win32" || process.platform === "darwin") {
+    return segment.toLowerCase() === ".git";
+  }
+  return segment === ".git";
+}
+
+/** True when any relative POSIX path segment is `.git` (guards git metadata against edits). */
+function touchesGitDirRelative(relPosix: string): boolean {
+  return relPosix.split("/").some(isGitSegment);
+}
+
+/** True when any native path segment in `absPath` is `.git`. */
+function touchesGitDirAbsolute(absPath: string): boolean {
+  const segments = process.platform === "win32" ? absPath.split(/[\\/]+/) : absPath.split(path.sep);
+  return segments.some(isGitSegment);
+}
+
+function isBlockedByForbiddenRoots(
+  targetReal: string,
+  allowedRoot: string,
+  outsideProject: boolean,
+  roots?: readonly string[],
+): boolean {
+  if (!roots || roots.length === 0) return false;
+  for (const root of roots) {
+    if (!root) continue;
+    let rootReal: string;
+    try {
+      rootReal = fs.realpathSync.native(root);
+    } catch {
+      rootReal = path.resolve(root);
+    }
+    if (!outsideProject && isConfinedWithin(rootReal, allowedRoot)) {
+      // The session's own verified workspace (e.g. worktree, chat, or ephemeral Fleet
+      // workspace) lives under this protected root; allow confined saves within it.
+      continue;
+    }
+    if (isConfinedWithin(rootReal, targetReal)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 interface ResolvedRoots {
@@ -54,20 +115,31 @@ async function resolveAllowedRoots(projectCwd: string): Promise<ResolvedRoots | 
 }
 
 type ConfinedTarget =
-  | { ok: true; absPath: string; displayPath: string; relToAllowed: string }
+  | {
+      ok: true;
+      absPath: string;
+      displayPath: string;
+      relToAllowed: string;
+      allowedRoot: string;
+      outsideProject: boolean;
+    }
   | { ok: false; reason: "outside" | "not-found" };
 
 function resolveConfinedTargetWithRoots(
   roots: ResolvedRoots,
   filePath: string,
+  allowOutside = false,
 ): ConfinedTarget {
   if (!filePath || filePath.includes("\0")) return { ok: false, reason: "outside" };
+  if (!allowOutside && isTildePath(filePath)) return { ok: false, reason: "outside" };
+
   const { projectReal, allowedRoot } = roots;
-  const candidates = path.isAbsolute(filePath)
-    ? [filePath]
+  const effectivePath = allowOutside ? expandHomePath(filePath) : filePath;
+  const candidates = path.isAbsolute(effectivePath)
+    ? [effectivePath]
     : allowedRoot === projectReal
-      ? [path.resolve(projectReal, filePath)]
-      : [path.resolve(projectReal, filePath), path.resolve(allowedRoot, filePath)];
+      ? [path.resolve(projectReal, effectivePath)]
+      : [path.resolve(projectReal, effectivePath), path.resolve(allowedRoot, effectivePath)];
 
   let sawExistingOutside = false;
   for (const candidate of candidates) {
@@ -78,14 +150,33 @@ function resolveConfinedTargetWithRoots(
           ? toPosix(path.relative(projectReal, resolved))
           : toPosix(path.relative(allowedRoot, resolved));
         const relToAllowed = toPosix(path.relative(allowedRoot, resolved));
-        return { ok: true, absPath: resolved, displayPath, relToAllowed };
+        return {
+          ok: true,
+          absPath: resolved,
+          displayPath,
+          relToAllowed,
+          allowedRoot,
+          outsideProject: false,
+        };
+      }
+      if (allowOutside) {
+        return {
+          ok: true,
+          absPath: resolved,
+          displayPath: toPosix(resolved),
+          relToAllowed: "",
+          allowedRoot,
+          outsideProject: true,
+        };
       }
       sawExistingOutside = true;
     } catch {
-      // Candidate does not exist — check whether lexical path escapes allowedRoot.
-      const normalized = path.resolve(candidate);
-      if (!isConfinedWithin(allowedRoot, normalized)) {
-        sawExistingOutside = true;
+      if (!allowOutside) {
+        // Candidate does not exist — check whether lexical path escapes allowedRoot.
+        const normalized = path.resolve(candidate);
+        if (!isConfinedWithin(allowedRoot, normalized)) {
+          sawExistingOutside = true;
+        }
       }
     }
   }
@@ -96,27 +187,30 @@ function resolveConfinedTargetWithRoots(
 async function resolveConfinedTarget(
   projectCwd: string,
   filePath: string,
+  allowOutside = false,
 ): Promise<ConfinedTarget> {
   if (!filePath || filePath.includes("\0")) return { ok: false, reason: "outside" };
   const roots = await resolveAllowedRoots(projectCwd);
   if (roots === null) return { ok: false, reason: "not-found" };
-  return resolveConfinedTargetWithRoots(roots, filePath);
+  return resolveConfinedTargetWithRoots(roots, filePath, allowOutside);
 }
 
 /**
  * Returns the deduplicated subset of `filePaths` (preserving input strings)
  * that resolve to existing regular files confined to `projectCwd` (or its
- * enclosing git repo root). Caps inspection at `MAX_CHECK_PROJECT_FILES`
- * unique entries per call.
+ * enclosing git repo root), or anywhere on disk when `opts.allowOutside` is true.
+ * Caps inspection at `MAX_CHECK_PROJECT_FILES` unique entries per call.
  */
 export async function checkProjectFiles(
   projectCwd: string,
   filePaths: readonly string[],
+  opts?: ProjectFileIoOptions,
 ): Promise<string[]> {
   if (filePaths.length === 0) return [];
   const roots = await resolveAllowedRoots(projectCwd);
   if (roots === null) return [];
 
+  const allowOutside = opts?.allowOutside === true;
   const seen = new Set<string>();
   const existing: string[] = [];
   for (const raw of filePaths) {
@@ -124,7 +218,7 @@ export async function checkProjectFiles(
     seen.add(raw);
     if (seen.size > MAX_CHECK_PROJECT_FILES) break;
 
-    const target = resolveConfinedTargetWithRoots(roots, raw);
+    const target = resolveConfinedTargetWithRoots(roots, raw, allowOutside);
     if (!target.ok) continue;
     try {
       if (fs.statSync(target.absPath).isFile()) existing.push(raw);
@@ -137,64 +231,167 @@ export async function checkProjectFiles(
 
 /**
  * Reads a UTF-8 text file confined to `projectCwd` (or its enclosing git repo
- * root) for the built-in Editor pane (#1437). Symlink escapes, missing files,
- * directories, binary files, and files exceeding `MAX_EDITOR_FILE_BYTES` return
- * structured refusal results rather than throwing.
+ * root) for the built-in Editor pane (#1437), or an existing regular text file
+ * outside the project root when `opts.allowOutside` is true (#1693). Symlink
+ * escapes, missing files, directories, binary files, and files exceeding
+ * `MAX_EDITOR_FILE_BYTES` return structured refusal results rather than throwing.
  */
 export async function readProjectFile(
   projectCwd: string,
   filePath: string,
+  opts?: ProjectFileIoOptions,
 ): Promise<ProjectFileReadResult> {
-  const target = await resolveConfinedTarget(projectCwd, filePath);
+  const target = await resolveConfinedTarget(projectCwd, filePath, opts?.allowOutside === true);
   if (!target.ok) return { ok: false, reason: target.reason };
 
+  let fd: number | undefined;
   try {
-    const stat = fs.statSync(target.absPath);
+    fd = fs.openSync(
+      target.absPath,
+      fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0),
+    );
+    const stat = fs.fstatSync(fd);
     if (!stat.isFile()) return { ok: false, reason: "not-file" };
     if (stat.size > MAX_EDITOR_FILE_BYTES) {
       return { ok: false, reason: "too-large", size: stat.size, maxBytes: MAX_EDITOR_FILE_BYTES };
     }
-    const buf = fs.readFileSync(target.absPath);
-    if (buf.includes(0)) return { ok: false, reason: "binary", size: stat.size };
+
+    const limit = MAX_EDITOR_FILE_BYTES + 1;
+    let buf: Buffer;
+    let total = 0;
+    if (stat.size > 0) {
+      const firstCap = Math.min(stat.size + 1, limit);
+      const first = Buffer.allocUnsafe(firstCap);
+      let eof = false;
+      while (total < firstCap) {
+        const n = fs.readSync(fd, first, total, firstCap - total, null);
+        if (n === 0) {
+          eof = true;
+          break;
+        }
+        total += n;
+      }
+      if (eof || total >= limit) {
+        buf = first.subarray(0, total);
+      } else {
+        const chunks: Buffer[] = [first];
+        while (total < limit) {
+          const want = Math.min(64 * 1024, limit - total);
+          const chunk = Buffer.allocUnsafe(want);
+          const n = fs.readSync(fd, chunk, 0, want, null);
+          if (n === 0) break;
+          chunks.push(n === want ? chunk : chunk.subarray(0, n));
+          total += n;
+        }
+        buf = Buffer.concat(chunks, total);
+      }
+    } else {
+      const chunks: Buffer[] = [];
+      while (total < limit) {
+        const want = Math.min(total === 0 ? 4096 : 64 * 1024, limit - total);
+        const chunk = Buffer.allocUnsafe(want);
+        const n = fs.readSync(fd, chunk, 0, want, null);
+        if (n === 0) break;
+        chunks.push(n === want ? chunk : chunk.subarray(0, n));
+        total += n;
+      }
+      buf =
+        chunks.length === 0
+          ? Buffer.alloc(0)
+          : chunks.length === 1
+            ? chunks[0]
+            : Buffer.concat(chunks, total);
+    }
+
+    if (total > MAX_EDITOR_FILE_BYTES) {
+      return {
+        ok: false,
+        reason: "too-large",
+        size: Math.max(stat.size, total),
+        maxBytes: MAX_EDITOR_FILE_BYTES,
+      };
+    }
+    if (buf.includes(0)) return { ok: false, reason: "binary", size: total };
     return {
       ok: true,
       path: target.displayPath,
       absPath: target.absPath,
+      outsideProject: target.outsideProject,
       content: buf.toString("utf8"),
       mtimeMs: stat.mtimeMs,
-      size: stat.size,
+      size: total,
     };
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === "ENOENT") return { ok: false, reason: "not-found" };
+    if (code === "ELOOP") return { ok: false, reason: "outside" };
+    if (code === "EISDIR") return { ok: false, reason: "not-file" };
     return { ok: false, reason: "read-error", message: err instanceof Error ? err.message : String(err) };
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore close errors
+      }
+    }
   }
 }
 
 /**
  * Writes UTF-8 content back to an existing regular file confined to
  * `projectCwd` (or its enclosing git repo root) for the built-in Editor pane
- * (#1437). Refuses writes outside the root, symlink escapes, `.git` internals,
- * oversized payloads, and optimistic `expectedMtimeMs` conflicts when the file
- * changed on disk since it was loaded.
+ * (#1437), or to an explicitly unlocked outside-project file when
+ * `opts.allowOutside` is true and `opts.unlockedOutsideAbsPath` matches the
+ * resolved realpath (#1693). Always refuses `.git` internals, protected
+ * `forbiddenWriteRoots`, symlink escapes, oversized payloads, and optimistic
+ * `expectedMtimeMs` conflicts.
  */
 export async function writeProjectFile(
   projectCwd: string,
   filePath: string,
   content: string,
   expectedMtimeMs?: number | null,
+  opts?: ProjectFileWriteOptions,
 ): Promise<ProjectFileWriteResult> {
   const byteLength = Buffer.byteLength(content, "utf8");
   if (byteLength > MAX_EDITOR_FILE_BYTES) {
     return { ok: false, reason: "too-large", maxBytes: MAX_EDITOR_FILE_BYTES };
   }
 
-  const target = await resolveConfinedTarget(projectCwd, filePath);
-  if (!target.ok) return { ok: false, reason: target.reason };
-  if (touchesGitDir(target.relToAllowed)) return { ok: false, reason: "outside" };
+  const unlocked =
+    typeof opts?.unlockedOutsideAbsPath === "string" && opts.unlockedOutsideAbsPath.length > 0
+      ? opts.unlockedOutsideAbsPath
+      : null;
+  const effectiveAllowOutside = opts?.allowOutside === true && unlocked !== null;
 
+  const target = await resolveConfinedTarget(projectCwd, filePath, effectiveAllowOutside);
+  if (!target.ok) return { ok: false, reason: target.reason };
+  if (target.outsideProject && target.absPath !== unlocked) {
+    return { ok: false, reason: "outside" };
+  }
+
+  if (target.outsideProject) {
+    if (touchesGitDirAbsolute(target.absPath)) return { ok: false, reason: "forbidden" };
+  } else if (touchesGitDirRelative(target.relToAllowed)) {
+    return { ok: false, reason: opts?.allowOutside === true ? "forbidden" : "outside" };
+  }
+
+  if (
+    isBlockedByForbiddenRoots(
+      target.absPath,
+      target.allowedRoot,
+      target.outsideProject,
+      opts?.forbiddenWriteRoots,
+    )
+  ) {
+    return { ok: false, reason: "forbidden" };
+  }
+
+  let fd: number | undefined;
   try {
-    const stat = fs.statSync(target.absPath);
+    fd = fs.openSync(target.absPath, fs.constants.O_RDWR | (fs.constants.O_NOFOLLOW ?? 0));
+    const stat = fs.fstatSync(fd);
     if (!stat.isFile()) return { ok: false, reason: "not-file" };
     if (
       expectedMtimeMs !== undefined &&
@@ -203,12 +400,28 @@ export async function writeProjectFile(
     ) {
       return { ok: false, reason: "conflict", mtimeMs: stat.mtimeMs };
     }
-    fs.writeFileSync(target.absPath, content, "utf8");
-    const after = fs.statSync(target.absPath);
+    const buf = Buffer.from(content, "utf8");
+    fs.ftruncateSync(fd, 0);
+    let offset = 0;
+    while (offset < buf.length) {
+      const written = fs.writeSync(fd, buf, offset, buf.length - offset, offset);
+      offset += written;
+    }
+    const after = fs.fstatSync(fd);
     return { ok: true, mtimeMs: after.mtimeMs, size: after.size };
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === "ENOENT") return { ok: false, reason: "not-found" };
+    if (code === "ELOOP") return { ok: false, reason: "outside" };
+    if (code === "EISDIR") return { ok: false, reason: "not-file" };
     return { ok: false, reason: "write-error", message: err instanceof Error ? err.message : String(err) };
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore close errors
+      }
+    }
   }
 }

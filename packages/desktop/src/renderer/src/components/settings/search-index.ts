@@ -690,6 +690,18 @@ const STATIC_SETTINGS: readonly StaticSettingDef[] = [
     isModified: ({ state }) => state?.secretAgentAccess === true,
     currentValue: ({ state }) => (state?.secretAgentAccess === true ? "On" : "Off"),
   },
+  {
+    id: "editor-allow-outside-project",
+    domain: "safety",
+    subTab: "host-access",
+    scope: "global",
+    source: "omp-ui",
+    title: "Allow Editor pane outside project root",
+    hint: "Open files outside the project read-only in the Editor pane and unlock editing with the pencil button.",
+    keywords: ["editor", "outside", "project", "root", "guard", "read-only", "files", "path"],
+    isModified: ({ state }) => state?.editorAllowOutsideProject === true,
+    currentValue: ({ state }) => (state?.editorAllowOutsideProject === true ? "On" : "Off"),
+  },
 
   // ---- Global: Memory & Vault ----
   {

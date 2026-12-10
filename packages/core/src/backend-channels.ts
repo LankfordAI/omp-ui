@@ -971,6 +971,11 @@ export const BACKEND_CHANNELS = {
   setIssueAgentAccess: { channel: "settings:setIssueAgentAccess", ...request<[on: boolean], void>([bool()]) },
   /** Registers omp-ui_secret_exec / omp-ui_secret_http on interactive native sessions started or resumed afterwards (ADR-0105). */
   setSecretAgentAccess: { channel: "settings:setSecretAgentAccess", ...request<[on: boolean], void>([bool()]) },
+  /** Desktop-local opt-in for opening outside-project files read-only in the Editor pane (#1693). */
+  setEditorAllowOutsideProject: {
+    channel: "settings:setEditorAllowOutsideProject",
+    ...request<[on: boolean], void>([bool()]),
+  },
   /** Sets whether an MCP server is globally enabled or disabled (issue #1567). */
   setGlobalMcpServerEnabled: {
     channel: "settings:setGlobalMcpServerEnabled",
@@ -2354,9 +2359,15 @@ export const BACKEND_CHANNELS = {
   writeProjectFile: {
     channel: "project-files:write",
     ...request<
-      [projectCwd: string, filePath: string, content: string, expectedMtimeMs?: number | null],
+      [
+        projectCwd: string,
+        filePath: string,
+        content: string,
+        expectedMtimeMs?: number | null,
+        unlockedOutsideAbsPath?: string | null,
+      ],
       ProjectFileWriteResult
-    >([str(), str(), str(), trailingOptional(nullable(num()))]),
+    >([str(), str(), str(), trailingOptional(nullable(num())), trailingOptional(nullable(str()))]),
   },
   /**
    * Batched confined existence check for unindexed inline file link candidates

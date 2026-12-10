@@ -29,6 +29,9 @@ import {
   formatModelRole,
   generateBranchNameWithOmp,
   getScopedCapabilities,
+  getMarketplacesRegistryPath,
+  getOmpAgentDir,
+  getOmpDataRoot,
   applyChatToolOverrides,
   withChatToolOverride,
   withoutChatToolOverride,
@@ -713,6 +716,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     return {
       ...broadcastSettings,
       artifactLibraryEnabled: false,
+      editorAllowOutsideProject: false,
       swarmEnabled: false,
       planReviewLoopMode: "off",
       planReviewLoopMaxExchanges: 5,
@@ -1171,7 +1175,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     },
     [CH.readProjectFile]: (projectCwd: string, filePath: string) => {
       registeredSessionCwd(projectCwd);
-      return readProjectFile(projectCwd, filePath);
+      return readProjectFile(projectCwd, filePath, { allowOutside: false });
     },
     [CH.writeProjectFile]: (
       projectCwd: string,
@@ -1180,11 +1184,27 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       expectedMtimeMs?: number | null,
     ) => {
       registeredSessionCwd(projectCwd);
-      return writeProjectFile(projectCwd, filePath, content, expectedMtimeMs);
+      const env = input.env ?? process.env;
+      const forbiddenWriteRoots = Array.from(
+        new Set(
+          [
+            input.registryFile ? path.dirname(input.registryFile) : undefined,
+            getOmpAgentDir(env),
+            getOmpDataRoot(env),
+            path.dirname(getMarketplacesRegistryPath(env)),
+            sessionsRoot,
+            archiveRoot,
+          ].filter((root): root is string => Boolean(root)),
+        ),
+      );
+      return writeProjectFile(projectCwd, filePath, content, expectedMtimeMs, {
+        allowOutside: false,
+        forbiddenWriteRoots,
+      });
     },
     [CH.checkProjectFiles]: (projectCwd: string, filePaths: string[]) => {
       registeredSessionCwd(projectCwd);
-      return checkProjectFiles(projectCwd, filePaths);
+      return checkProjectFiles(projectCwd, filePaths, { allowOutside: false });
     },
     [CH.resolveFileMentions]: (projectCwd: string, message: string) => {
       registeredSessionCwd(projectCwd);

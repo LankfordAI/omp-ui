@@ -33,6 +33,8 @@ import {
   resolveCouncilRoster,
   setWatchdogRoster,
   getOmpAgentDir,
+  getOmpDataRoot,
+  getMarketplacesRegistryPath,
   getSessionsRoot,
   forkParentLineage,
   hydrateSessionFile,
@@ -1748,6 +1750,20 @@ export class MainBackend {
     };
   }
 
+  /** Protected host/agent data roots that Editor pane writes never modify (#1693). */
+  private editorForbiddenWriteRoots(): string[] {
+    return Array.from(
+      new Set([
+        path.dirname(this.registryFile),
+        getOmpAgentDir(),
+        getOmpDataRoot(),
+        path.dirname(getMarketplacesRegistryPath()),
+        this.sessionsRoot,
+        this.archiveRoot,
+      ]),
+    );
+  }
+
   /** Whether the OS has an obsidian:// handler; false when Electron cannot say. */
   private obsidianUriHandler(): boolean {
     try {
@@ -2084,6 +2100,9 @@ export class MainBackend {
           },
           [CH.setSecretAgentAccess]: () => {
             throw new Error("Session secret access can only be changed in the desktop app.");
+          },
+          [CH.setEditorAllowOutsideProject]: () => {
+            throw new Error("Editor outside-project access can only be changed in the desktop app.");
           },
           // Directory browsing lists any absolute path on this host; only the
           // desktop app's own root frame may call it (finding 3). A remote
@@ -2668,20 +2687,31 @@ export class MainBackend {
         },
         [CH.readProjectFile]: (projectCwd: string, filePath: string) => {
           this.registeredSessionCwd(projectCwd);
-          return readProjectFile(projectCwd, filePath);
+          const allowOutside =
+            scope === "desktop" && this.registry.getSetting("editorAllowOutsideProject");
+          return readProjectFile(projectCwd, filePath, { allowOutside });
         },
         [CH.writeProjectFile]: (
           projectCwd: string,
           filePath: string,
           content: string,
           expectedMtimeMs?: number | null,
+          unlockedOutsideAbsPath?: string | null,
         ) => {
           this.registeredSessionCwd(projectCwd);
-          return writeProjectFile(projectCwd, filePath, content, expectedMtimeMs);
+          const allowOutside =
+            scope === "desktop" && this.registry.getSetting("editorAllowOutsideProject");
+          return writeProjectFile(projectCwd, filePath, content, expectedMtimeMs, {
+            allowOutside,
+            forbiddenWriteRoots: this.editorForbiddenWriteRoots(),
+            unlockedOutsideAbsPath,
+          });
         },
         [CH.checkProjectFiles]: (projectCwd: string, filePaths: string[]) => {
           this.registeredSessionCwd(projectCwd);
-          return checkProjectFiles(projectCwd, filePaths);
+          const allowOutside =
+            scope === "desktop" && this.registry.getSetting("editorAllowOutsideProject");
+          return checkProjectFiles(projectCwd, filePaths, { allowOutside });
         },
         [CH.resolveFileMentions]: (projectCwd: string, message: string) => {
           this.registeredSessionCwd(projectCwd);
@@ -4793,6 +4823,7 @@ export class MainBackend {
       themeAgentAccess: this.registry.getSetting("themeAgentAccess"),
       issueAgentAccess: this.registry.getSetting("issueAgentAccess"),
       secretAgentAccess: this.registry.getSetting("secretAgentAccess"),
+      editorAllowOutsideProject: this.registry.getSetting("editorAllowOutsideProject"),
       fontFamilyId: this.registry.getSetting("fontFamilyId"),
       transcriptWidth: this.registry.getSetting("transcriptWidth"),
       transcriptStyle: this.registry.getSetting("transcriptStyle"),

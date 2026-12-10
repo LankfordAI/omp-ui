@@ -100,6 +100,7 @@ type SettingsHandlerChannels =
   | typeof CH.setThemeAgentAccess
   | typeof CH.setIssueAgentAccess
   | typeof CH.setSecretAgentAccess
+  | typeof CH.setEditorAllowOutsideProject
   | typeof CH.setFontFamilyId
   | typeof CH.setTranscriptWidth
   | typeof CH.setTranscriptStyle
@@ -268,6 +269,7 @@ export function registerSettingsHandlers(
     [CH.setThemeAgentAccess]: (value: boolean) => commit("themeAgentAccess", value),
     [CH.setIssueAgentAccess]: (value: boolean) => commit("issueAgentAccess", value),
     [CH.setSecretAgentAccess]: (value: boolean) => commit("secretAgentAccess", value),
+    [CH.setEditorAllowOutsideProject]: (value: boolean) => commit("editorAllowOutsideProject", value),
     [CH.setFontFamilyId]: (value: string) => commit("fontFamilyId", value),
     [CH.setTranscriptWidth]: (value: TranscriptWidth) => commit("transcriptWidth", value),
     [CH.setTranscriptStyle]: (value: TranscriptStyle) => commit("transcriptStyle", value),

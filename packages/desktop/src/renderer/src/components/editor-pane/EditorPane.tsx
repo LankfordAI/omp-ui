@@ -17,6 +17,7 @@ import {
   ICON_STROKE,
   IconButton,
   IconClose,
+  IconPencil,
   IconRefresh,
 } from "../ui";
 import { CodeEditorSurface, type EditorCursorPos } from "./CodeEditorSurface";
@@ -31,11 +32,14 @@ type FileBufferState =
       status: "ready";
       displayPath: string;
       absPath: string;
+      outsideProject: boolean;
+      editingUnlocked: boolean;
       savedContent: string;
       content: string;
       mtimeMs: number;
       size: number;
       resetNonce: number;
+      reloading?: boolean;
       saving: boolean;
       savedFlash: boolean;
       externalChanged: boolean;
@@ -43,9 +47,29 @@ type FileBufferState =
     }
   | {
       status: "error";
+      reason?: Extract<ProjectFileReadResult, { ok: false }>["reason"];
       message: string;
       detail?: string;
     };
+
+function splitEditorPath(
+  filePath: string,
+  cwd: string | undefined,
+  outsideProject: boolean,
+): { base: string; dir: string; full: string } {
+  if (!outsideProject) return splitDisplayPath(filePath, cwd);
+  const normalized = filePath.replace(/\\/g, "/");
+  const cut = normalized.lastIndexOf("/");
+  if (cut === -1) return { base: normalized, dir: "", full: normalized };
+  if (cut === 0) return { base: normalized.slice(1), dir: "/", full: normalized };
+  const dir = normalized.slice(0, cut);
+  const formattedDir = /^[a-zA-Z]:$/.test(dir) ? `${dir}/` : dir;
+  return {
+    base: normalized.slice(cut + 1),
+    dir: formattedDir,
+    full: normalized,
+  };
+}
 
 function IconFullscreen({ active }: { active: boolean }) {
   return (
@@ -133,6 +157,7 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
   const renameEditorFileKey = useStore((s) => s.renameEditorFileKey);
   const openEditorPane = useStore((s) => s.openEditorPane);
   const openDiffPane = useStore((s) => s.openDiffPane);
+  const openSettings = useStore((s) => s.openSettings);
   const wrap = useStore((s) => s.editorViewWrap);
   const setWrap = useStore((s) => s.setEditorViewWrap);
 
@@ -204,7 +229,10 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
       if (!opts?.silent) {
         setBuffers((prev) => {
           const existing = prev[filePath];
-          if (existing?.status === "ready" && !opts?.forceReload) return prev;
+          if (existing?.status === "ready") {
+            if (!opts?.forceReload) return prev;
+            return { ...prev, [filePath]: { ...existing, reloading: true } };
+          }
           return { ...prev, [filePath]: { status: "loading" } };
         });
       }
@@ -214,19 +242,67 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
         if (loadTokenRef.current[filePath] !== token) return;
         if (!result.ok) {
           const formatted = formatReadError(result);
-          setBuffers((prev) => ({
-            ...prev,
-            [filePath]: { status: "error", ...formatted },
-          }));
+          setBuffers((prev) => {
+            const existing = prev[filePath];
+            const dirty =
+              existing?.status === "ready" && existing.content !== existing.savedContent;
+            if (existing?.status === "ready" && (opts?.silent || dirty)) {
+              return {
+                ...prev,
+                [filePath]: { ...existing, reloading: false, error: formatted.message },
+              };
+            }
+            return {
+              ...prev,
+              [filePath]: { status: "error", reason: result.reason, ...formatted },
+            };
+          });
           return;
         }
 
+        const outsideProject = result.outsideProject === true;
         const canonicalKey = result.path || filePath;
         if (canonicalKey !== filePath) {
           renameEditorFileKey(tabId, filePath, canonicalKey);
         }
 
         setBuffers((prev) => {
+          const canonicalExisting =
+            canonicalKey !== filePath ? prev[canonicalKey] : undefined;
+          if (canonicalExisting?.status === "ready" && !opts?.forceReload) {
+            const next: Record<string, FileBufferState> = { ...prev };
+            delete next[filePath];
+            const dirty = canonicalExisting.content !== canonicalExisting.savedContent;
+            const unchanged =
+              Math.abs(canonicalExisting.mtimeMs - result.mtimeMs) <= 1 &&
+              canonicalExisting.savedContent === result.content;
+            if (unchanged) {
+              next[canonicalKey] = { ...canonicalExisting, reloading: false };
+            } else if (dirty) {
+              next[canonicalKey] = {
+                ...canonicalExisting,
+                reloading: false,
+                externalChanged: true,
+              };
+            } else {
+              next[canonicalKey] = {
+                ...canonicalExisting,
+                displayPath: result.path,
+                absPath: result.absPath,
+                outsideProject,
+                savedContent: result.content,
+                content: result.content,
+                mtimeMs: result.mtimeMs,
+                size: result.size,
+                resetNonce: canonicalExisting.resetNonce + 1,
+                reloading: false,
+                externalChanged: false,
+                error: null,
+              };
+            }
+            return next;
+          }
+
           const existing = prev[canonicalKey] ?? prev[filePath];
           const prevReset = existing?.status === "ready" ? existing.resetNonce : 0;
           const dirty =
@@ -234,7 +310,10 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
 
           // On silent background check (e.g. after agent edit), never overwrite dirty user edits.
           if (opts?.silent && existing?.status === "ready") {
-            if (Math.abs(existing.mtimeMs - result.mtimeMs) <= 1 && existing.savedContent === result.content) {
+            if (
+              Math.abs(existing.mtimeMs - result.mtimeMs) <= 1 &&
+              existing.savedContent === result.content
+            ) {
               return prev;
             }
             if (dirty) {
@@ -245,17 +324,26 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
             }
           }
 
+          const editingUnlocked = !outsideProject
+            ? true
+            : existing?.status === "ready" && existing.outsideProject
+              ? existing.editingUnlocked
+              : false;
+
           const next: Record<string, FileBufferState> = { ...prev };
           if (canonicalKey !== filePath) delete next[filePath];
           next[canonicalKey] = {
             status: "ready",
             displayPath: result.path,
             absPath: result.absPath,
+            outsideProject,
+            editingUnlocked,
             savedContent: result.content,
             content: result.content,
             mtimeMs: result.mtimeMs,
             size: result.size,
             resetNonce: prevReset + 1,
+            reloading: false,
             saving: false,
             savedFlash: false,
             externalChanged: false,
@@ -265,14 +353,30 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
         });
       } catch (err) {
         if (loadTokenRef.current[filePath] !== token) return;
-        setBuffers((prev) => ({
-          ...prev,
-          [filePath]: {
-            status: "error",
-            message: "Could not read file.",
-            detail: err instanceof Error ? err.message : String(err),
-          },
-        }));
+        const detail = err instanceof Error ? err.message : String(err);
+        setBuffers((prev) => {
+          const existing = prev[filePath];
+          const dirty =
+            existing?.status === "ready" && existing.content !== existing.savedContent;
+          if (existing?.status === "ready" && (opts?.silent || dirty)) {
+            return {
+              ...prev,
+              [filePath]: {
+                ...existing,
+                reloading: false,
+                error: detail || "Could not read file.",
+              },
+            };
+          }
+          return {
+            ...prev,
+            [filePath]: {
+              status: "error",
+              message: "Could not read file.",
+              detail,
+            },
+          };
+        });
       }
     },
     [cwd, instanceId, renameEditorFileKey, tabId],
@@ -300,6 +404,8 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
   const activeBuffer = activePath ? buffers[activePath] : undefined;
   const activeDirty =
     activeBuffer?.status === "ready" && activeBuffer.content !== activeBuffer.savedContent;
+  const isOutside = activeBuffer?.status === "ready" && activeBuffer.outsideProject;
+  const isReadOnly = isOutside && !activeBuffer.editingUnlocked;
 
   const handleChange = useCallback(
     (nextContent: string) => {
@@ -307,6 +413,7 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
       setBuffers((prev) => {
         const cur = prev[activePath];
         if (!cur || cur.status !== "ready") return prev;
+        if (cur.outsideProject && !cur.editingUnlocked) return prev;
         if (cur.content === nextContent) return prev;
         return {
           ...prev,
@@ -322,10 +429,12 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
       if (!cwd || !activePath) return;
       const cur = buffersRef.current[activePath];
       if (!cur || cur.status !== "ready" || cur.saving) return;
+      if (cur.outsideProject && !cur.editingUnlocked) return;
       if (!forceOverwrite && cur.content === cur.savedContent && !cur.externalChanged) return;
 
       const contentToWrite = cur.content;
       const expectedMtime = forceOverwrite ? null : cur.mtimeMs;
+      const unlockedOutsideAbsPath = cur.outsideProject ? cur.absPath : null;
 
       setBuffers((prev) => {
         const latest = prev[activePath];
@@ -339,6 +448,7 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
           activePath,
           contentToWrite,
           expectedMtime,
+          unlockedOutsideAbsPath,
         );
         if (!res.ok) {
           setBuffers((prev) => {
@@ -356,15 +466,19 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
               };
             }
             const msg =
-              res.reason === "outside"
-                ? "Cannot write outside the project root."
-                : res.reason === "too-large"
-                  ? `File exceeds the ${formatBytes(res.maxBytes)} write limit.`
-                  : res.reason === "not-found"
-                    ? "File no longer exists on disk."
-                    : res.reason === "write-error"
-                      ? res.message
-                      : "Could not save file.";
+              res.reason === "forbidden"
+                ? "Protected path cannot be edited here (.git and omp/omp-ui data folders are read-only)."
+                : res.reason === "outside"
+                  ? IS_ELECTRON && instanceId === null
+                    ? "Outside-project editing is disabled in Settings → Tools & Safety."
+                    : "Cannot write outside the project root."
+                  : res.reason === "too-large"
+                    ? `File exceeds the ${formatBytes(res.maxBytes)} write limit.`
+                    : res.reason === "not-found"
+                      ? "File no longer exists on disk."
+                      : res.reason === "write-error"
+                        ? res.message
+                        : "Could not save file.";
             return { ...prev, [activePath]: { ...latest, saving: false, error: msg } };
           });
           return;
@@ -418,7 +532,11 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
 
   const activeDisplay =
     activeBuffer?.status === "ready"
-      ? splitDisplayPath(activeBuffer.displayPath, cwd)
+      ? splitEditorPath(
+          activeBuffer.outsideProject ? activeBuffer.absPath : activeBuffer.displayPath,
+          cwd,
+          activeBuffer.outsideProject,
+        )
       : activePath
         ? splitDisplayPath(activePath, cwd)
         : null;
@@ -454,7 +572,10 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
               const isSelected = entry.path === activePath;
               const buf = buffers[entry.path];
               const isDirty = buf?.status === "ready" && buf.content !== buf.savedContent;
-              const { base, full } = splitDisplayPath(entry.path, cwd);
+              const { base, full } =
+                buf?.status === "ready" && buf.outsideProject
+                  ? splitEditorPath(buf.absPath, cwd, true)
+                  : splitDisplayPath(entry.path, cwd);
               return (
                 <div
                   key={entry.path}
@@ -512,23 +633,25 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
         <div className="flex shrink-0 items-center gap-1">
           {activeBuffer?.status === "ready" && (
             <>
-              <Button
-                size="xs"
-                variant={activeDirty ? "solid" : "ghost"}
-                tone={activeDirty ? "signal" : "neutral"}
-                disabled={activeBuffer.saving || (!activeDirty && !activeBuffer.externalChanged)}
-                title="Save file (Mod+S)"
-                onClick={() => void handleSave(false)}
-              >
-                <IconSave />
-                <span>
-                  {activeBuffer.saving
-                    ? "Saving…"
-                    : activeBuffer.savedFlash
-                      ? "Saved"
-                      : "Save"}
-                </span>
-              </Button>
+              {!isReadOnly && (
+                <Button
+                  size="xs"
+                  variant={activeDirty ? "solid" : "ghost"}
+                  tone={activeDirty ? "signal" : "neutral"}
+                  disabled={activeBuffer.saving || (!activeDirty && !activeBuffer.externalChanged)}
+                  title="Save file (Mod+S)"
+                  onClick={() => void handleSave(false)}
+                >
+                  <IconSave />
+                  <span>
+                    {activeBuffer.saving
+                      ? "Saving…"
+                      : activeBuffer.savedFlash
+                        ? "Saved"
+                        : "Save"}
+                  </span>
+                </Button>
+              )}
               <IconButton
                 label="Reload file from disk"
                 onClick={() => activePath && void loadFile(activePath, { forceReload: true })}
@@ -544,7 +667,7 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
           >
             <IconWrap />
           </IconButton>
-          {!chat && activePath && (
+          {!chat && !isOutside && activePath && (
             <IconButton
               label="View in Diff pane"
               onClick={() => openDiffPane(tabId, { scope: "branch", selectedPath: activePath })}
@@ -573,7 +696,9 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
           <div className="flex min-w-0 items-center gap-1.5 font-mono">
             <FileIcon path={activeDisplay.full} />
             {activeDisplay.dir !== "" && (
-              <span className="truncate text-ink-faint">{`${activeDisplay.dir}/`}</span>
+              <span className="truncate text-ink-faint">
+                {activeDisplay.dir.endsWith("/") ? activeDisplay.dir : `${activeDisplay.dir}/`}
+              </span>
             )}
             <span className="shrink-0 font-medium text-ink">{activeDisplay.base}</span>
             {selectionLabel !== "" && (
@@ -581,13 +706,60 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
                 {selectionLabel}
               </span>
             )}
+            {isOutside && (
+              <>
+                <span
+                  className={cn(
+                    "shrink-0 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium leading-none",
+                    isReadOnly ? "bg-hover text-ink-dim" : "bg-copper/15 text-copper",
+                  )}
+                >
+                  {isReadOnly ? "Read-only" : "Outside project"}
+                </span>
+                <IconButton
+                  label={
+                    isReadOnly
+                      ? "Edit file"
+                      : activeDirty
+                        ? "Save or reload to return to read-only"
+                        : "Return to read-only"
+                  }
+                  pressed={!isReadOnly}
+                  tone={isReadOnly ? "neutral" : "copper"}
+                  className={!isReadOnly && !activeDirty ? "text-copper" : undefined}
+                  disabled={!isReadOnly && activeDirty}
+                  onClick={() => {
+                    if (!activePath) return;
+                    setBuffers((prev) => {
+                      const cur = prev[activePath];
+                      if (!cur || cur.status !== "ready" || !cur.outsideProject) return prev;
+                      if (cur.editingUnlocked && cur.content !== cur.savedContent) return prev;
+                      return {
+                        ...prev,
+                        [activePath]: {
+                          ...cur,
+                          editingUnlocked: !cur.editingUnlocked,
+                          error: null,
+                        },
+                      };
+                    });
+                  }}
+                >
+                  <IconPencil className="size-3.5" />
+                </IconButton>
+              </>
+            )}
           </div>
           <div className="flex shrink-0 items-center gap-2 text-[11px] text-ink-faint">
             {activeBuffer?.status === "ready" && (
               <span className="font-mono tabular-nums">{`Ln ${cursor.line}, Col ${cursor.col}`}</span>
             )}
-            <CopyButton text={activeDisplay.full} label="Copy path" doneLabel="Copied" />
-            {IS_ELECTRON && instanceId === null && !chat && cwd && (
+            <CopyButton
+              text={isOutside ? activeBuffer.absPath : activeDisplay.full}
+              label="Copy path"
+              doneLabel="Copied"
+            />
+            {IS_ELECTRON && instanceId === null && !chat && !isOutside && cwd && (
               <button
                 type="button"
                 onClick={openInVsCode}
@@ -714,13 +886,25 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
       ) : activeBuffer.status === "error" ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
           <Empty title={activeBuffer.message} hint={activeBuffer.detail} />
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => void loadFile(activePath, { forceReload: true })}
-          >
-            Retry
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => void loadFile(activePath, { forceReload: true })}
+            >
+              Retry
+            </Button>
+            {activeBuffer.reason === "outside" && IS_ELECTRON && instanceId === null && (
+              <Button
+                size="xs"
+                variant="solid"
+                tone="signal"
+                onClick={() => openSettings("safety", "host-access")}
+              >
+                Open settings
+              </Button>
+            )}
+          </div>
         </div>
       ) : (
         <CodeEditorSurface
@@ -728,6 +912,7 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
           content={activeBuffer.content}
           resetNonce={activeBuffer.resetNonce}
           wrap={wrap}
+          readOnly={isReadOnly}
           selection={activeEntry?.selection ?? null}
           jumpNonce={jumpNonce}
           onChange={handleChange}

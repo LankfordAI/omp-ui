@@ -6,6 +6,7 @@ import {
   TOOL_INTERCEPTOR_ENABLED_KEY,
   TOOL_INTERCEPTOR_RULES_KEY,
 } from "@omp-ui/core/omp-settings-keys";
+import { IS_ELECTRON } from "../../lib/platform";
 import { findRecord, sessionCwd, useStore } from "../../store";
 import { CHAT_SCOPE_CWD } from "./catalog";
 import { SkillsScopePanel, ToolsScopePanel } from "../CapabilitiesViewer";
@@ -34,6 +35,7 @@ export function SafetyDomain({ ctx }: { ctx: DomainViewContext }) {
   const setThemeAgentAccess = useStore((s) => s.setThemeAgentAccess);
   const setIssueAgentAccess = useStore((s) => s.setIssueAgentAccess);
   const setSecretAgentAccess = useStore((s) => s.setSecretAgentAccess);
+  const setEditorAllowOutsideProject = useStore((s) => s.setEditorAllowOutsideProject);
 
   const byKey = ompEntriesByKey(ctx.load);
   const ompReady = ctx.load.status === "loaded" && ctx.load.snapshot.error === null;
@@ -297,6 +299,18 @@ export function SafetyDomain({ ctx }: { ctx: DomainViewContext }) {
                 on={state?.secretAgentAccess === true}
                 onChange={(next) => void setSecretAgentAccess(next)}
                 label="Agents can request session secrets"
+              />
+            </Row>
+            <Row
+              settingId="editor-allow-outside-project"
+              title="Allow Editor pane outside project root"
+              hint="Off by default: the Editor pane stays confined to each session's project or git repository. When on, files outside the project open read-only on this computer and can be unlocked for editing with the pencil button. Writes into .git and omp/omp-ui data folders remain blocked, and remote clients stay confined."
+            >
+              <Switch
+                on={state?.editorAllowOutsideProject === true}
+                disabled={!IS_ELECTRON}
+                onChange={(next) => void setEditorAllowOutsideProject(next)}
+                label="Allow Editor pane outside project root"
               />
             </Row>
           </div>

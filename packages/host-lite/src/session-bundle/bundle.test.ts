@@ -1260,6 +1260,60 @@ describe("session bundle", () => {
       fs.rmSync(base, { recursive: true, force: true });
     }
   });
+
+  it("pins editorAllowOutsideProject false and enforces protected-root write fences (#1693)", async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-lite-editor-guard-"));
+    try {
+      const { deps, registry } = fakeDeps(bundle, base);
+      const project = path.join(base, "proj");
+      const outsideDir = path.join(base, "outside");
+      fs.mkdirSync(outsideDir, { recursive: true });
+      const outsideFile = path.join(outsideDir, "secret.txt");
+      fs.writeFileSync(outsideFile, "secret\n", "utf8");
+
+      // Even if the persisted registry has editorAllowOutsideProject=true, headless host-lite pins it false.
+      registry.setSetting("editorAllowOutsideProject", true);
+
+      // Also verify protected-root fence when project itself happens to contain a protected root (e.g. agent dir).
+      const agentDir = path.join(project, "nested-agent");
+      fs.mkdirSync(agentDir, { recursive: true });
+      const agentConfig = path.join(agentDir, "config.yml");
+      fs.writeFileSync(agentConfig, "theme: dark\n", "utf8");
+
+      const lite = bundle.createSessionBundle({
+        ...deps,
+        env: { ...process.env, PI_CODING_AGENT_DIR: agentDir },
+        pullRequestsEnabled: false,
+      });
+      const call = <T = unknown>(key: string, ...args: unknown[]): Promise<T> =>
+        Promise.resolve(
+          (lite.handlers[bundle.CH[key] as string] as (...a: unknown[]) => T | Promise<T>)(...args),
+        );
+
+      const state = await lite.state();
+      expect(state.editorAllowOutsideProject).toBe(false);
+
+      expect(await call("readProjectFile", project, outsideFile)).toEqual({
+        ok: false,
+        reason: "outside",
+      });
+      expect(await call("checkProjectFiles", project, [outsideFile])).toEqual([]);
+      expect(
+        await call("writeProjectFile", project, outsideFile, "pwned\n", null, fs.realpathSync.native(outsideFile)),
+      ).toEqual({ ok: false, reason: "outside" });
+
+      // Protected root inside a registered project is still forbidden on write.
+      expect(await call("writeProjectFile", project, "nested-agent/config.yml", "pwned\n", null)).toEqual({
+        ok: false,
+        reason: "forbidden",
+      });
+      expect(fs.readFileSync(agentConfig, "utf8")).toBe("theme: dark\n");
+
+      await lite.dispose();
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
 });
 
 /** Fake deps copied from packages/desktop/src/main/session-manager.test.ts setup(): the same seams lite ships without a real omp or window. */

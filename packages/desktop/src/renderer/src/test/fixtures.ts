@@ -58,6 +58,7 @@ export function backendState(patch: Partial<BackendState> = {}): BackendState {
     themeAgentAccess: false,
     issueAgentAccess: false,
     secretAgentAccess: false,
+    editorAllowOutsideProject: false,
     mcpDisabled: [],
     keybindings: {},
     appUpdateCheckOnLaunch: true,

@@ -152,6 +152,8 @@ export {
   MAX_EDITOR_FILE_BYTES,
   readProjectFile,
   writeProjectFile,
+  type ProjectFileIoOptions,
+  type ProjectFileWriteOptions,
 } from "./project-file-io";
 export { resolveFileMentions } from "./mention-resolve";
 export * from "./fetch";

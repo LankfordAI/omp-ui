@@ -128,6 +128,8 @@ export interface RegistrySettings {
   issueAgentAccess: boolean;
   /** Registers omp-ui_secret_exec / omp-ui_secret_http on interactive native sessions started or resumed afterwards (ADR-0105); default off. */
   secretAgentAccess: boolean;
+  /** Desktop-local opt-in to view/edit files outside the project root in the Editor pane (#1693); default off. */
+  editorAllowOutsideProject: boolean;
   /** Host-local public model/provider aggregates; default on, with opt-out. */
   telemetryModelsEnabled: boolean;
   /** Internal generation for theme sharing; null means off. Never broadcast. */
@@ -434,6 +436,10 @@ export const SETTINGS: SettingDescriptors = {
     (value): value is boolean => typeof value === "boolean",
   ),
   secretAgentAccess: validatedSetting(
+    () => false,
+    (value): value is boolean => typeof value === "boolean",
+  ),
+  editorAllowOutsideProject: validatedSetting(
     () => false,
     (value): value is boolean => typeof value === "boolean",
   ),
