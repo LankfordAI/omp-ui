@@ -266,6 +266,7 @@ export function CodeEditorSurface({
         },
       },
       indentWithTab,
+      ...historyKeymap,
       ...defaultKeymap,
     ]),
     EditorView.updateListener.of((update) => {
