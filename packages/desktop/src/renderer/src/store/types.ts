@@ -879,7 +879,7 @@ export interface SettingsSlice {
    * `null` = the read failed (no notch); absent key = not read yet (no notch).
    */
   compactionSettings: Record<string, CompactionThresholdSettings | null>;
-  openSettings(page?: SettingsOpenInput, subTab?: string): void;
+  openSettings(page?: SettingsOpenInput, subTab?: string, focusKey?: string): void;
   setSettingsTarget(target: SettingsTarget): void;
   setSettingsScope(scope: SettingsScope): void;
   setSettingsProject(projectCwd: string, instanceId: string | null): void;
@@ -943,6 +943,8 @@ export interface SettingsSlice {
   setCouncilEnabled(on: boolean): Promise<void>;
   /** Settle worktree sessions once their pull requests merge (issue #985); default on. */
   setAutoSettleMergedPullRequests(on: boolean): Promise<void>;
+  /** Days to keep Settled owned sessions before automatic pruning (issue #1702); null = off. */
+  setSettledRetentionDays(days: number | null): Promise<void>;
   /** Open in VS Code over Remote-SSH (issue #995); default off. */
   setRemoteVsCodeEnabled(on: boolean): Promise<void>;
   /** Shows/hides the composer mic button app-wide (issue #647). */
@@ -1416,6 +1418,8 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   projectPickerInstanceId: string | null;
   /** True while the first-run Getting started checklist overlay is open (issue #623). */
   gettingStartedOpen: boolean;
+  /** True while the one-time settled-session auto-prune notice dialog is open (issue #1702). */
+  settledRetentionNoticeOpen: boolean;
   /** True while the diagnostic-bundle export dialog is open (issue #413). */
   diagnosticsDialogOpen: boolean;
   browserPaneClearDialogOpen: boolean;
@@ -1502,6 +1506,7 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   closeProjectPicker(): void;
   openGettingStarted(): void;
   dismissGettingStarted(): void;
+  dismissSettledRetentionNotice(): void;
   openDiagnosticsDialog(): void;
   closeDiagnosticsDialog(): void;
   openBrowserPaneClearDialog(): void;

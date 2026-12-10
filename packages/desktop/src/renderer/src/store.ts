@@ -889,6 +889,13 @@ export const useStore = create<UiStore>()((set, get, api) => {
       if (IS_ELECTRON && state.gettingStartedSeen === false && get().tabs.length === 0) {
         set({ gettingStartedOpen: true });
       }
+      if (
+        IS_ELECTRON &&
+        state.settledRetentionNoticeSeen === false &&
+        state.settledRetentionDays !== null
+      ) {
+        set({ settledRetentionNoticeOpen: true });
+      }
     },
     // Re-paired after a dropped browser socket (issue #890): reconcile the tab
     // list against the host and re-boot every live rpc-ui transcript — the same

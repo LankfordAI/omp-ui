@@ -140,7 +140,7 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
     compactionSettings: {},
     compactionMethods: { status: "unloaded" },
 
-    openSettings(page, subTab) {
+    openSettings(page, subTab, focusKey) {
       const resolved = resolveGlobalSettingsRoute(page);
       const prev = get().settingsTarget;
       const seed =
@@ -153,7 +153,7 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
         subTab: subTab ?? resolved.subTab,
         projectCwd: seed.projectCwd,
         instanceId: seed.instanceId,
-        focusKey: resolved.focusKey,
+        focusKey: focusKey ?? resolved.focusKey,
         openedForProject: false,
       };
       set({
@@ -573,6 +573,13 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
     async setAutoSettleMergedPullRequests(on) {
       try {
         await backend.setAutoSettleMergedPullRequests(on);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+    async setSettledRetentionDays(days) {
+      try {
+        await backend.setSettledRetentionDays(days);
       } catch (err) {
         get().reportError(err);
       }

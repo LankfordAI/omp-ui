@@ -47,6 +47,10 @@ interface RegistrySettings {
   streamStallTenMinDefaultSeeded: boolean;
   transcriptStyleCleanDefaultSeeded: boolean;
   autoSettleMergedPullRequests: boolean;
+  settledRetentionDays: number | null;
+  settledRetentionGraceFloorMs: number | null;
+  settledRetentionNoticeSeen: boolean;
+  settledRetentionDefaultSeeded: boolean;
   remoteVsCodeEnabled: boolean;
   deviceAgentAccess: boolean;
   telemetryModelsEnabled: boolean;
@@ -206,6 +210,10 @@ export function seedRegistry(file: string, patch: RegistrySeedPatch = {}): void 
     // below models an explicit opt-out rather than the legacy off default.
     themeAgentAccessDefaultOnSeeded: true,
     // Default true so seeds exercise post-migration registries.
+    settledRetentionDays: 30,
+    settledRetentionGraceFloorMs: null,
+    settledRetentionNoticeSeen: true,
+    settledRetentionDefaultSeeded: true,
     streamStallTenMinDefaultSeeded: true,
     transcriptStyleCleanDefaultSeeded: true,
     autoSettleMergedPullRequests: true,

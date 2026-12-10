@@ -1040,6 +1040,7 @@ type BackendBroadcastSettings = Omit<
   | "swarmDefaultOnSeeded"
   | "transcriptStyleCleanDefaultSeeded"
   | "fleetCeilingUnifiedSeeded"
+  | "settledRetentionDefaultSeeded"
   | "remoteEnabled"
   | "remoteBind"
   | "remotePort"

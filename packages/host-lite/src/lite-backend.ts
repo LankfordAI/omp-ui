@@ -84,6 +84,7 @@ type BroadcastSettings = Omit<
   | "streamStallTenMinDefaultSeeded"
   | "transcriptStyleCleanDefaultSeeded"
   | "fleetCeilingUnifiedSeeded"
+  | "settledRetentionDefaultSeeded"
   | "remoteEnabled"
   | "remoteBind"
   | "remotePort"
@@ -116,6 +117,7 @@ export function broadcastSettings(registry: Registry): BroadcastSettings {
     swarmDefaultOnSeeded: _m7,
     transcriptStyleCleanDefaultSeeded: _m8,
     fleetCeilingUnifiedSeeded: _m9,
+    settledRetentionDefaultSeeded: _m10,
     remoteEnabled: _e,
     remoteBind: _b,
     remotePort: _p,

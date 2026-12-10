@@ -68,6 +68,7 @@ import {
   type SessionLocation,
   type SessionTitlesRead,
   SessionSpendDiskCache,
+  SettledRetention,
   type SpendTotals,
   readModelsFileModelProviders,
   resolveModelHold,
@@ -552,6 +553,8 @@ export class MainBackend {
   private readonly themeRepositories: ThemeRepositoryService;
   /** Customizations Store (#1641): catalog caches, serialized mutations, and registered-project gate. */
   private readonly customizations: CustomizationsService;
+  /** Automatic pruning of old Settled owned sessions (issue #1702). */
+  private readonly settledRetention: SettledRetention;
   /** The parsed dev/test gate; one value feeds every spawn and the state projection. */
   private readonly spawnGate: SpawnGate;
   /** Precomputed wire projection of `spawnGate`; identical on every broadcast. */
@@ -1652,6 +1655,17 @@ export class MainBackend {
     // Routines (ADR-0100): a fire missed while the app was closed runs once
     // now, late; retention catches up. Both are no-ops while the gate is off.
     this.routines.boot();
+    this.settledRetention = new SettledRetention({
+      getRetentionDays: () => this.registry.getSetting("settledRetentionDays"),
+      getGraceFloorMs: () => this.registry.getSetting("settledRetentionGraceFloorMs"),
+      sessions: () => this.registry.sessions,
+      isLive: (tabId) => this.sessions.isLive(tabId),
+      isViewed: (tabId) => this.sessions.isViewed(tabId),
+      awaitingHumanAnswer: (tabId) => this.sessions.pendingAnswer(tabId),
+      reclaimMergedWorktree: (tabId) => this.sessions.reclaimMergedWorktree(tabId),
+      deleteSession: (tabId) => this.sessions.deleteSession(tabId, false, { requireCleanWorktree: true }),
+    });
+    this.settledRetention.start();
     this.swarms.loadFromDisk();
     this.planReviews.loadFromDisk();
     // Pull request links (#985): one gh call per repository, now and on a
@@ -2090,6 +2104,9 @@ export class MainBackend {
           onSwarmEnabledChanged: (enabled) => this.swarms.onEnabledChanged(enabled),
           onRoutineSpendDefaultsChanged: () => this.routines.publish(),
           onMcpPreferencesChanged: () => this.routines.clearCatalogCache(),
+          onSettledRetentionDaysChanged: (days) => {
+            if (days !== null) void this.settledRetention.prune();
+          },
           themes: this.storedThemeDeps,
           themeRepositories: this.themeRepositories,
         }),
@@ -4130,6 +4147,7 @@ export class MainBackend {
     this.clockStamper.dispose();
     this.snoozeClock.dispose();
     this.routines.dispose();
+    this.settledRetention.dispose();
     this.swarms.dispose();
     this.swarmWorkerRelay.dispose();
     this.planReviews.dispose();
@@ -4851,6 +4869,9 @@ export class MainBackend {
       routineMaxCostUsd: this.registry.getSetting("routineMaxCostUsd"),
       councilEnabled: this.registry.getSetting("councilEnabled"),
       autoSettleMergedPullRequests: this.registry.getSetting("autoSettleMergedPullRequests"),
+      settledRetentionDays: this.registry.getSetting("settledRetentionDays"),
+      settledRetentionGraceFloorMs: this.registry.getSetting("settledRetentionGraceFloorMs"),
+      settledRetentionNoticeSeen: this.registry.getSetting("settledRetentionNoticeSeen"),
       remoteVsCodeEnabled: this.registry.getSetting("remoteVsCodeEnabled"),
       voiceInputEnabled: this.registry.getSetting("voiceInputEnabled"),
       sttModel: this.registry.getSetting("sttModel"),

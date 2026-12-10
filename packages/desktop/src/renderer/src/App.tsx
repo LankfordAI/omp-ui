@@ -16,6 +16,7 @@ import { DiagnosticsExportDialog } from "./components/DiagnosticsExportDialog";
 import { BulkDeleteSessionsDialog, DeleteSessionDialog } from "./components/DeleteSessionDialog";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { GettingStarted } from "./components/GettingStarted";
+import { SettledRetentionNoticeDialog } from "./components/SettledRetentionNoticeDialog";
 import { inspectorBadgeTotal } from "./components/InspectorRail";
 import { findSwarmSummary } from "./lib/sidebar-sessions";
 import { SessionTreeViewer } from "./components/SessionTreeViewer";
@@ -333,6 +334,7 @@ export default function App() {
   const projectPickerOpen = useStore((s) => s.projectPickerOpen);
   const diagnosticsDialogOpen = useStore((s) => s.diagnosticsDialogOpen);
   const gettingStartedOpen = useStore((s) => s.gettingStartedOpen);
+  const settledRetentionNoticeOpen = useStore((s) => s.settledRetentionNoticeOpen);
   const browserPaneClearDialogOpen = useStore((s) => s.browserPaneClearDialogOpen);
   const shareConfirmTab = useStore((s) => s.shareConfirmTab);
   const scheduleDialogTab = useStore((s) => s.scheduleDialogTab);
@@ -782,6 +784,7 @@ export default function App() {
       {/* Below the Settings/ProjectPicker portals so their overlays outrank it
           in useOverlay's stack (issue #623). */}
       {gettingStartedOpen && <GettingStarted />}
+      {settledRetentionNoticeOpen && <SettledRetentionNoticeDialog />}
       <Deferred>{settingsOpen && <Settings />}</Deferred>
       {/* Feedback last of the root surfaces: its dialogs must outrank every
           other overlay in the stack (issue #373). */}

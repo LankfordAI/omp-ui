@@ -225,3 +225,43 @@ describe("theme backdrop reads (issue #1168)", () => {
     }
   });
 });
+
+describe("settled retention settings handlers (issue #1702)", () => {
+  it("commits days, marks notice seen if still false, triggers callback, and broadcasts", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-settled-retention-"));
+    try {
+      const registry = Registry.load(path.join(dir, "registry.json"));
+      registry.setSetting("settledRetentionNoticeSeen", false);
+      const events: string[] = [];
+      const deps = themes(registry, dir);
+      const handlers = registerSettingsHandlers({
+        registry,
+        broadcast: async () => {
+          events.push("broadcast");
+        },
+        supportedCompactionMethods: async () => [],
+        onAppUpdateTrainChanged: async () => {},
+        onTelemetryChanged: () => {},
+        seedCouncilRoster: async () => {},
+        onSettledRetentionDaysChanged: (days) => {
+          events.push(`changed:${String(days)}`);
+        },
+        themes: deps,
+        themeRepositories: repositories(registry, dir),
+      });
+
+      await handlers[CH.setSettledRetentionDays](14);
+      expect(registry.getSetting("settledRetentionDays")).toBe(14);
+      expect(registry.getSetting("settledRetentionNoticeSeen")).toBe(true);
+      expect(events).toEqual(["changed:14", "broadcast"]);
+
+      await handlers[CH.setSettledRetentionNoticeSeen](false);
+      expect(registry.getSetting("settledRetentionNoticeSeen")).toBe(false);
+      await handlers[CH.setSettledRetentionDays](null);
+      expect(registry.getSetting("settledRetentionDays")).toBeNull();
+      expect(registry.getSetting("settledRetentionNoticeSeen")).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

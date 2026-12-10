@@ -31,6 +31,7 @@ import {
   TTS_LOCAL_SPEED_SETTING_KEY,
   UNPAUSED_PROVIDERS_KEY,
 } from "@omp-ui/core/omp-settings-keys";
+import { SETTLED_RETENTION_DEFAULT_DAYS } from "@omp-ui/core/settled-retention-constants";
 import { DEFAULT_FONT_FAMILY_ID } from "../../lib/font-families";
 import { DEFAULT_GLASS_CHROME_ID } from "../../lib/glass-chrome";
 import { DEFAULT_TRANSCRIPT_WIDTH_ID } from "../../lib/transcript-width";
@@ -358,6 +359,23 @@ const STATIC_SETTINGS: readonly StaticSettingDef[] = [
     keywords: ["settle", "pr", "pull request", "merge", "github", "worktree"],
     isModified: ({ state }) => state !== null && state.autoSettleMergedPullRequests === false,
     currentValue: ({ state }) => (state?.autoSettleMergedPullRequests === false ? "Off" : "On"),
+  },
+  {
+    id: "settled-retention",
+    domain: "sessions",
+    subTab: "lifecycle",
+    scope: "global",
+    source: "omp-ui",
+    title: "Auto-prune settled sessions",
+    hint: "Delete settled sessions automatically after a configurable retention window.",
+    keywords: ["prune", "retention", "settled", "cleanup", "delete", "days", "auto-prune"],
+    isModified: ({ state }) =>
+      state !== null && state.settledRetentionDays !== SETTLED_RETENTION_DEFAULT_DAYS,
+    currentValue: ({ state }) => {
+      const days = state?.settledRetentionDays;
+      if (days === null || days === undefined) return "Off";
+      return days === 1 ? "1 day" : `${days} days`;
+    },
   },
   {
     id: "stream-stall-watchdog",

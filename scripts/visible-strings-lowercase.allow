@@ -167,6 +167,7 @@ components/settings/RemoteInstancesPage.tsx: by the OS credential store.
 components/settings/RemoteInstancesPage.tsx: dispatcher holds on this machine is set in this section.
 components/settings/RemoteInstancesPage.tsx: here
 components/settings/RemoteInstancesPage.tsx: via its own settings.
+components/settings/SessionsDomain.tsx: days
 
 # speaker labels
 components/InspectorRail.tsx: assistant

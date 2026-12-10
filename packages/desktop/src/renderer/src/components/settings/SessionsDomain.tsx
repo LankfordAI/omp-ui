@@ -1,4 +1,10 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import {
+  SETTLED_RETENTION_DAY_MS,
+  SETTLED_RETENTION_DEFAULT_DAYS,
+  SETTLED_RETENTION_MAX_DAYS,
+  SETTLED_RETENTION_MIN_DAYS,
+} from "@omp-ui/core/settled-retention-constants";
 import {
   AGENT_PREWALK_AUTO_KEY,
   CONTEXT_FILES_EXTRA_KEY,
@@ -41,6 +47,50 @@ export function SessionsDomain({ ctx }: { ctx: DomainViewContext }) {
   const setDefaultCompactionMethod = useStore((s) => s.setDefaultCompactionMethod);
   const setHibernateIdleMinutes = useStore((s) => s.setHibernateIdleMinutes);
   const setAutoSettleMergedPullRequests = useStore((s) => s.setAutoSettleMergedPullRequests);
+  const setSettledRetentionDays = useStore((s) => s.setSettledRetentionDays);
+  const storedRetentionDays = state?.settledRetentionDays;
+  const retentionEnabled = storedRetentionDays !== null && storedRetentionDays !== undefined;
+  const [lastEnabledDays, setLastEnabledDays] = useState<number>(
+    typeof storedRetentionDays === "number" ? storedRetentionDays : SETTLED_RETENTION_DEFAULT_DAYS,
+  );
+  const [daysDraft, setDaysDraft] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof storedRetentionDays === "number") {
+      setLastEnabledDays(storedRetentionDays);
+    }
+  }, [storedRetentionDays]);
+
+  const commitRetentionDays = (raw: string): void => {
+    setDaysDraft(null);
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) return;
+    const parsed = Number.parseInt(trimmed, 10);
+    if (!Number.isInteger(parsed) || parsed < SETTLED_RETENTION_MIN_DAYS) return;
+    const clamped = Math.min(SETTLED_RETENTION_MAX_DAYS, parsed);
+    setLastEnabledDays(clamped);
+    if (clamped !== storedRetentionDays) {
+      void setSettledRetentionDays(clamped);
+    }
+  };
+
+  const graceFloorMs = state?.settledRetentionGraceFloorMs ?? null;
+  const graceEndMs =
+    retentionEnabled && graceFloorMs !== null
+      ? graceFloorMs + storedRetentionDays * SETTLED_RETENTION_DAY_MS
+      : null;
+  const activeGraceDate =
+    graceEndMs !== null && graceEndMs > Date.now()
+      ? new Date(graceEndMs).toLocaleDateString(undefined, {
+          year: "numeric",
+          month: "short",
+          day: "numeric",
+        })
+      : null;
+  const retentionHint =
+    activeGraceDate !== null
+      ? `Delete settled sessions after this many days to keep the Settled list from growing without bound. Pinned sessions, routine runs, sessions with scheduled prompts, and sessions with uncommitted worktree changes are exempt. Existing settled sessions will not be pruned before ${activeGraceDate}.`
+      : "Delete settled sessions after this many days to keep the Settled list from growing without bound. Pinned sessions, routine runs, sessions with scheduled prompts, and sessions with uncommitted worktree changes are exempt.";
   const setStreamStallAbortSeconds = useStore((s) => s.setStreamStallAbortSeconds);
   const setStallAutoContinue = useStore((s) => s.setStallAutoContinue);
   const setSkipDeleteConfirmation = useStore((s) => s.setSkipDeleteConfirmation);
@@ -199,6 +249,47 @@ export function SessionsDomain({ ctx }: { ctx: DomainViewContext }) {
                   onChange={(next) => void setAutoSettleMergedPullRequests(next)}
                   label="Settle sessions when their pull requests merge"
                 />
+              </Row>
+              <Row
+                settingId="settled-retention"
+                title="Auto-prune settled sessions"
+                hint={retentionHint}
+              >
+                <div className="flex items-center gap-2">
+                  {retentionEnabled && (
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        aria-label="Days before pruning settled sessions"
+                        min={SETTLED_RETENTION_MIN_DAYS}
+                        max={SETTLED_RETENTION_MAX_DAYS}
+                        step={1}
+                        value={daysDraft ?? String(storedRetentionDays)}
+                        onChange={(e) => setDaysDraft(e.target.value)}
+                        onBlur={(e) => commitRetentionDays(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            commitRetentionDays(e.currentTarget.value);
+                            e.currentTarget.blur();
+                          } else if (e.key === "Escape") {
+                            setDaysDraft(null);
+                            e.currentTarget.blur();
+                          }
+                        }}
+                        className="w-20 rounded-md border border-line bg-void px-2 py-1 text-right font-mono text-xs text-ink outline-none focus:border-ink-mid"
+                      />
+                      <span className="text-xs text-ink-dim">days</span>
+                    </div>
+                  )}
+                  <Switch
+                    on={retentionEnabled}
+                    onChange={(next) => {
+                      setDaysDraft(null);
+                      void setSettledRetentionDays(next ? lastEnabledDays : null);
+                    }}
+                    label="Auto-prune settled sessions"
+                  />
+                </div>
               </Row>
               <Row
                 settingId="stream-stall-watchdog"

@@ -189,6 +189,8 @@ const backendMock = {
     effectiveTrial: null,
   })),
   setAutoSettleMergedPullRequests: vi.fn(async () => {}),
+  setSettledRetentionDays: vi.fn(async () => {}),
+  setSettledRetentionNoticeSeen: vi.fn(async () => {}),
   setRemoteVsCodeEnabled: vi.fn(async () => {}),
   artifactList: vi.fn(async () => ({
     artifacts: [],
@@ -5859,5 +5861,94 @@ describe("Settings AB-3 unified search, filters, and scope switcher", () => {
     );
     expect(webSwitch).not.toBeNull();
     expect(webSwitch?.disabled).toBe(true);
+  });
+
+  it("commits settled-retention days only on blur/Enter, reverts invalid drafts, and restores prior value on Off/On (#1702)", async () => {
+    platform.electron = true;
+    seedUnified();
+    useStore.setState({
+      state: {
+        ...useStore.getState().state!,
+        settledRetentionDays: 30,
+        settledRetentionGraceFloorMs: Date.now(),
+        settledRetentionNoticeSeen: true,
+      },
+      settingsPage: "general",
+      settingsTarget: {
+        scope: "global",
+        domain: "sessions",
+        subTab: "lifecycle",
+        projectCwd: "/repo-a",
+        instanceId: null,
+      },
+    });
+    await renderSettings();
+
+    const row = document.body.querySelector<HTMLElement>('[data-setting-id="settled-retention"]');
+    expect(row).not.toBeNull();
+    expect(row!.textContent).toContain("Existing settled sessions will not be pruned before");
+
+    const input = document.body.querySelector<HTMLInputElement>(
+      'input[aria-label="Days before pruning settled sessions"]',
+    );
+    expect(input).not.toBeNull();
+    expect(input!.value).toBe("30");
+
+    // Typing partial digits must not commit on change.
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(input!, "4");
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(backendMock.setSettledRetentionDays).not.toHaveBeenCalled();
+
+    // Committing on Enter writes the new value once.
+    await act(async () => {
+      setter.call(input!, "45");
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      input!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(backendMock.setSettledRetentionDays).toHaveBeenCalledTimes(1);
+    expect(backendMock.setSettledRetentionDays).toHaveBeenCalledWith(45);
+
+    // Invalid input ("0") reverts on blur without sending IPC.
+    backendMock.setSettledRetentionDays.mockClear();
+    await act(async () => {
+      input!.focus();
+      setter.call(input!, "0");
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      input!.blur();
+    });
+    expect(backendMock.setSettledRetentionDays).not.toHaveBeenCalled();
+    expect(input!.value).toBe("30");
+
+    // Toggling off sends null; re-enabling restores the last enabled days (45).
+    const sw = document.body.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Auto-prune settled sessions"]',
+    );
+    expect(sw).not.toBeNull();
+    await act(async () => {
+      sw!.click();
+    });
+    expect(backendMock.setSettledRetentionDays).toHaveBeenCalledWith(null);
+
+    // Simulate authoritative state turning off, then toggle back on.
+    backendMock.setSettledRetentionDays.mockClear();
+    await act(async () => {
+      useStore.setState({
+        state: { ...useStore.getState().state!, settledRetentionDays: null },
+      });
+    });
+    const swOff = document.body.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Auto-prune settled sessions"]',
+    );
+    await act(async () => {
+      swOff!.click();
+    });
+    expect(backendMock.setSettledRetentionDays).toHaveBeenCalledWith(45);
   });
 });

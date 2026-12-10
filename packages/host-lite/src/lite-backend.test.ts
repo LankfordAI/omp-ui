@@ -100,3 +100,15 @@ describe("LiteBackend editorAllowOutsideProject pin (#1693)", () => {
     unsubscribe();
   });
 });
+
+describe("LiteBackend settled retention broadcast omission (#1702)", () => {
+  it("omits settledRetentionDefaultSeeded while broadcasting settledRetentionDays, graceFloorMs, and noticeSeen", () => {
+    const dir = tempDir();
+    const registry = Registry.load(path.join(dir, "registry.json"));
+    const broadcast = broadcastSettings(registry) as Record<string, unknown>;
+    expect("settledRetentionDefaultSeeded" in broadcast).toBe(false);
+    expect(broadcast.settledRetentionDays).toBe(30);
+    expect(broadcast.settledRetentionGraceFloorMs).toBeNull();
+    expect(broadcast.settledRetentionNoticeSeen).toBe(true);
+  });
+});

@@ -4490,6 +4490,31 @@ describe("worktree sessions (issue #224)", { timeout: 30_000 }, () => {
     expect(branches).toContain(branch);
   });
 
+  it("refuses to delete a dirty worktree checkout when deleteSession is called with requireCleanWorktree: true", async () => {
+    const { manager, registry } = setup();
+    const project = await gitProject(base);
+    registry.addProject(project);
+    const branch = "omp-ui/wt-require-clean";
+    const worktreePath = Core.mintWorktreePath(worktreesRoot(), project, branch);
+
+    nextPtyDiesOn = "default";
+    const { tabId } = await manager.spawn({
+      origin: "new",
+      projectCwd: project,
+      mode: "pty",
+      advisor: false,
+      cols: 80,
+      rows: 24,
+      worktree: { mint: { branch, baseRef: null, baseBranch: null } },
+    });
+    // Uncommitted dirty file in the worktree.
+    fs.writeFileSync(path.join(worktreePath, "uncommitted.txt"), "keep me\n");
+
+    await manager.deleteSession(tabId, false, { requireCleanWorktree: true });
+
+    expect(fs.existsSync(path.join(worktreePath, "uncommitted.txt"))).toBe(true);
+  });
+
   it("keeps the checkout while a fork shares it, and removes it with the last session", async () => {
     const { manager, registry } = setup();
     const project = await gitProject(base);

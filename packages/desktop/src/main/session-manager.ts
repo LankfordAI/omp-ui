@@ -4579,6 +4579,10 @@ export class SessionManager {
     return this.viewTracker.isViewedInDesktop(tabId);
   }
 
+  isViewed(tabId: string): boolean {
+    return this.viewTracker.isViewed(tabId);
+  }
+
   isStreamStalled(tabId: string): boolean {
     return this.stallWatchdog.isStreamStalled(tabId);
   }
@@ -5359,7 +5363,11 @@ export class SessionManager {
     this.shellHost.kill(tabId);
   }
 
-  async deleteSession(tabId: string, cascade: boolean): Promise<DeleteSessionResult> {
+  async deleteSession(
+    tabId: string,
+    cascade: boolean,
+    opts?: { requireCleanWorktree?: boolean },
+  ): Promise<DeleteSessionResult> {
     const targetRecord = this.deps.registry.sessions.find((s) => s.tabId === tabId);
     if (targetRecord?.planReview?.role === "builder") {
       const planner = this.deps.registry.sessions.find(
@@ -5377,9 +5385,12 @@ export class SessionManager {
         ...(cascade ? planHandoffDescendants(this.deps.registry.sessions, tabId) : []),
       ]),
     ];
+    const requireClean = opts?.requireCleanWorktree === true;
     const checkouts = ids.flatMap((id) => {
       const record = this.deps.registry.sessions.find((session) => session.tabId === id);
-      return record?.worktree ? [{ projectCwd: record.projectCwd, worktree: record.worktree }] : [];
+      return record?.worktree
+        ? [{ projectCwd: record.projectCwd, worktree: record.worktree, ...(requireClean ? { requireClean: true } : {}) }]
+        : [];
     });
     const settled = await Promise.allSettled(
       ids.map((id) => this.enqueueOp(id, "delete", () => this.deleteInner(id))),
