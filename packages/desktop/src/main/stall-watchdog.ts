@@ -233,6 +233,21 @@ export class StallWatchdog implements FrameObserver {
         rec.silenceSince = Date.now();
         rec.checkpointLabel = "retry settled";
         return;
+      // The run parked for advisor review is quiet on purpose (omp 19.4.10):
+      // a `strict` reviewer blocks the boundary with no wall-clock cap, so
+      // the model stream owes nothing for as long as the review runs — like
+      // the loop pause of issue #1192, silence here is by contract. Suspend
+      // (null clock), never rebase: rebasing would impose one window on a
+      // wait upstream deliberately left uncapped. The end's rebase gives
+      // whatever request follows a full fresh window.
+      case "advisor_catchup_start":
+        rec.silenceSince = null;
+        rec.checkpointLabel = "advisor review started";
+        return;
+      case "advisor_catchup_end":
+        rec.silenceSince = Date.now();
+        rec.checkpointLabel = "advisor review finished";
+        return;
     }
     const label = modelStreamCheckpointLabel(frame);
     if (label !== null) {

@@ -214,6 +214,75 @@ describe("reduceAgentEvent", () => {
     });
   });
 
+  // Issue #1667 (omp 19.4.10): the run parks at a turn boundary until its
+  // advisors catch up, announcing it with `advisor_catchup_start` naming the
+  // reviewers and releasing it with `advisor_catchup_end`. The wait is tab
+  // activity state — no transcript item lands; the HUD reads the field.
+  describe("advisor catch-up waits", () => {
+    it("records the named advisors the run is parked on", () => {
+      const reduced = reduceAgentEvent(rpcTabState(), runtime(), {
+        type: "advisor_catchup_start",
+        advisors: ["critic", "sentinel"],
+      });
+      expect(reduced.patch.rpc).toMatchObject({ advisorCatchup: ["critic", "sentinel"] });
+      expect(reduced.transcript.stall).toBeNull();
+    });
+
+    it("records an empty wait for the roster-less default advisor", () => {
+      const reduced = reduceAgentEvent(rpcTabState(), runtime(), {
+        type: "advisor_catchup_start",
+        advisors: [],
+      });
+      expect(reduced.patch.rpc).toMatchObject({ advisorCatchup: [] });
+    });
+
+    it("reads a malformed advisors list as empty rather than throwing", () => {
+      const reduced = reduceAgentEvent(rpcTabState(), runtime(), {
+        type: "advisor_catchup_start",
+        advisors: "critic",
+      });
+      expect(reduced.patch.rpc).toMatchObject({ advisorCatchup: [] });
+    });
+
+    it("clears the wait on the matching end frame", () => {
+      const tab = { ...rpcTabState(), advisorCatchup: ["critic"] };
+      const reduced = reduceAgentEvent(tab, runtime(), { type: "advisor_catchup_end" });
+      expect(reduced.patch.rpc).toMatchObject({ advisorCatchup: undefined });
+    });
+
+    it("leaves the field absent when an end lands with no open wait", () => {
+      // A tab that joined the stream mid-park never saw the start: a bare end
+      // must not mark an unrelated state as newly cleared.
+      const reduced = reduceAgentEvent(rpcTabState(), runtime(), { type: "advisor_catchup_end" });
+      expect(reduced.patch.rpc).toBeUndefined();
+    });
+
+    it("agent_start clears a stale wait with the turn", () => {
+      const tab = { ...rpcTabState({ status: "ready" }), advisorCatchup: ["critic"] };
+      const reduced = reduceAgentEvent(tab, runtime(), { type: "agent_start" });
+      expect(reduced.patch.rpc).toMatchObject({
+        status: "running",
+        advisorCatchup: undefined,
+      });
+    });
+
+    it("a terminal agent_end clears a wait whose end frame never landed", () => {
+      const tab = { ...rpcTabState({ status: "running" }), advisorCatchup: ["critic"] };
+      const reduced = reduceAgentEvent(tab, runtime(), { type: "agent_end" });
+      expect(reduced.patch.rpc).toMatchObject({
+        status: "ready",
+        advisorCatchup: undefined,
+      });
+    });
+
+    it("a paused loop end leaves the wait alone (the park is not a pause)", () => {
+      const tab = { ...rpcTabState({ status: "running" }), advisorCatchup: ["critic"] };
+      const reduced = reduceAgentEvent(tab, runtime(), { type: "agent_end", isTerminal: false });
+      // Nothing else about this frame moves tab state either — no patch at all.
+      expect(reduced.patch.rpc).toBeUndefined();
+    });
+  });
+
   it("persists a concrete thinking_level_changed frame (no configured field)", () => {
     const tab = rpcTabState({
       status: "ready",

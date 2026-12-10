@@ -278,8 +278,10 @@ export function createLifecycleSlice(
       failure: undefined,
       streamStallMs: undefined,
       activeTurnKeywords: [],
-      // The dying process's run (paused or not) dies with it (issue #1192).
+      // The dying process's run (paused or not) dies with it (issue #1192),
+      // and so does any advisor review wait it was parked on (issue #1667).
       awaitingAsyncWork: undefined,
+      advisorCatchup: undefined,
     });
     get().clearPlanReview(tabId);
   };
@@ -344,7 +346,7 @@ export function createLifecycleSlice(
       const rpc =
         before &&
         (clearStall || clearKeywords || (settled !== undefined && settled !== before.items) ||
-          before.awaitingAsyncWork !== undefined)
+          before.awaitingAsyncWork !== undefined || before.advisorCatchup !== undefined)
           ? {
               ...s.rpc,
               [tabId]: {
@@ -354,6 +356,10 @@ export function createLifecycleSlice(
                 // A run paused on background work ends with its process.
                 ...(before.awaitingAsyncWork !== undefined
                   ? { awaitingAsyncWork: undefined }
+                  : {}),
+                // ...and so does a run parked for advisor review (issue #1667).
+                ...(before.advisorCatchup !== undefined
+                  ? { advisorCatchup: undefined }
                   : {}),
                 ...(settled !== undefined && settled !== before.items
                   ? { items: settled }

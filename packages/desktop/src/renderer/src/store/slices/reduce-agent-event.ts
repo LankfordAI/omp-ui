@@ -10,7 +10,7 @@ import { OMP_ERROR_FLAG_USAGE_LIMIT } from "@omp-ui/core/held-prompt";
 import { feedAsyncNotices } from "../../lib/async-notices";
 import { formatDuration } from "../../lib/duration";
 import { isAgentSpawnTool } from "../../lib/subagent-changes";
-import { arrField, boolField, field, numField, strField } from "../../lib/fields";
+import { arrField, boolField, field, numField, strArrayField, strField } from "../../lib/fields";
 import { DEFERRED_TITLE_MIN_WORDS, titleContextWords } from "../../lib/session-title";
 import { noticeItem, textFromContent, type NoticeItem } from "../../lib/transcript";
 import type { LastTurnMeta, RpcTabState } from "../types";
@@ -297,6 +297,19 @@ export function reduceAgentEvent(
     hasRpcPatch = true;
   }
 
+  // The advisor catch-up wait (omp 19.4.10, issue #1667): the start names
+  // the advisors the run is parked on (empty array = only the roster-less
+  // default advisor). An end with no open wait — a stream that joined
+  // mid-park and missed the start — never patches.
+  if (type === "advisor_catchup_start") {
+    rpc.advisorCatchup = strArrayField(frame, "advisors");
+    hasRpcPatch = true;
+  }
+  if (type === "advisor_catchup_end" && tab.advisorCatchup !== undefined) {
+    rpc.advisorCatchup = undefined;
+    hasRpcPatch = true;
+  }
+
   if (type === "auto_compaction_start")
     runtimePatch.compactionUsageGeneration = undefined;
 
@@ -357,8 +370,10 @@ export function reduceAgentEvent(
     if (tab.requestStartedAt !== undefined) rpc.requestStartedAt = undefined;
     rpc.activeTurnKeywords = [];
     // A wake's start ends any background-work wait (issue #1204); a run that
-    // never paused never had the key set.
+    // never paused never had the key set. Same for the advisor catch-up wait
+    // (issue #1667): the boundary's next turn starts after any review hold.
     if (tab.awaitingAsyncWork !== undefined) rpc.awaitingAsyncWork = undefined;
+    if (tab.advisorCatchup !== undefined) rpc.advisorCatchup = undefined;
     runtimePatch.pendingTurnKeywords = [];
     runtimePatch.keywordInputBatchStarted = false;
     // Turn-scoped live ownership clears with the turn it described (#811).
@@ -564,6 +579,10 @@ export function reduceAgentEvent(
       runtimePatch.liveDelegatedTurnSeen = false;
       runtimePatch.liveBufferedRpcTurnSeen = false;
       if (tab.awaitingAsyncWork !== undefined) rpc.awaitingAsyncWork = undefined;
+      // A run that ended holds no review wait either (issue #1667): the end's
+      // own catchup frames may bracket the boundary, and a lost end frame
+      // must not keep "waiting for review" standing on an idle tab.
+      if (tab.advisorCatchup !== undefined) rpc.advisorCatchup = undefined;
       if (tab.liveRetry !== undefined) rpc.liveRetry = undefined;
       if (tab.requestStartedAt !== undefined) rpc.requestStartedAt = undefined;
       if (tab.status === "running") {

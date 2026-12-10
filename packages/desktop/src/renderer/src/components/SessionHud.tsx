@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "
 import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import type { AdvisorStatsView } from "@omp-ui/core/advisor-stats";
+import { formatAdvisorCatchupLabel } from "@omp-ui/core/advisor-catchup";
 import { compactionThresholdTokens } from "@omp-ui/core/compaction-threshold";
 import type { VibeSnapshot } from "@omp-ui/core/vibe";
 import { vibeWorkLive } from "@omp-ui/core/vibe";
@@ -230,6 +231,12 @@ const STATUS: Record<
   // (ADR-0004 reserves the pulse for liveness right now), matching the
   // sidebar row's face for the same state.
   awaitingWork: { tone: "copper", pulse: false, label: "Waiting on background work" },
+  // The run is parked at a turn boundary until its advisors catch up on
+  // review (omp 19.4.10, issue #1667). Copper, no pulse: like the
+  // background-work wait, work exists but the model stream does not
+  // (ADR-0004). The label is replaced with the named-advisor variant when
+  // the catch-up frame carries roster names.
+  advisorReview: { tone: "copper", pulse: false, label: "Waiting for advisor review" },
   error: { tone: "rose", pulse: false, label: "Error" },
 };
 
@@ -1917,6 +1924,11 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
       s.rpc[tabId]?.awaitingAsyncWork === true ||
       findRecord(s.state, tabId)?.turnAwaitingAsyncWork === true,
   );
+  // The run is parked at a turn boundary until its advisors catch up (omp
+  // 19.4.10, issue #1667): the frame's names replace the generic label when
+  // roster advisors are listed; an empty list is the roster-less default
+  // advisor waiting under its own name.
+  const advisorCatchup = useStore((s) => s.rpc[tabId]?.advisorCatchup);
   // An active swarm reads working even on an idle coordinator turn (ADR-0103):
   // the host's ephemeral level outranks both the tab status and any stale
   // background-work wait.
@@ -2204,15 +2216,19 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
       : null;
   const face = hibernated
     ? null
-    : awaitingWork && !swarmWorking
-      ? STATUS.awaitingWork
-      : status === "running" || (status === "ready" && (backgroundWork || swarmWorking))
-        ? STATUS.running
-        : (STATUS[status] ?? STATUS.starting);
+    : advisorCatchup !== undefined && !swarmWorking
+      ? STATUS.advisorReview
+      : awaitingWork && !swarmWorking
+        ? STATUS.awaitingWork
+        : status === "running" || (status === "ready" && (backgroundWork || swarmWorking))
+          ? STATUS.running
+          : (STATUS[status] ?? STATUS.starting);
   const resolvedFace = face ?? { ...STATUS.starting, pulse: false };
   const label = hibernated
     ? "Hibernated"
-    : resolvedFace.label;
+    : advisorCatchup !== undefined && !swarmWorking
+      ? formatAdvisorCatchupLabel(advisorCatchup)
+      : resolvedFace.label;
   // Displayed notices are the extension's own channels. omp-ui's reserved
   // "omp-ui:" prefix carries machine-readable bridge payloads (the tree and
   // plan-transcript snapshots) that their panels read straight out of

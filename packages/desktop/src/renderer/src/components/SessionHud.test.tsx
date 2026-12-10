@@ -1614,6 +1614,38 @@ describe("SessionHud stream-stall chip (issue #228)", () => {
     expect(host.textContent).not.toContain("Working");
   });
 
+  // Issue #1667 (omp 19.4.10): a run parked at a turn boundary for advisor
+  // review shows that wait instead of the plain Working readout — upstream's
+  // own working-row copy, naming the reviewers the frame listed.
+  it("names the reviewing advisors while the run is parked for catch-up", () => {
+    desktop();
+    seedRunning({ advisorCatchup: ["critic"] });
+    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+    act(() => root!.render(<SessionHud tabId={TAB} />));
+    expect(host.textContent).toContain("Waiting for review by advisor critic");
+    expect(host.textContent).not.toContain("Working");
+  });
+
+  it("shows the generic advisor-review label for a roster-less default advisor", () => {
+    desktop();
+    seedRunning({ advisorCatchup: [] });
+    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+    act(() => root!.render(<SessionHud tabId={TAB} />));
+    expect(host.textContent).toContain("Waiting for advisor review");
+    expect(host.textContent).not.toContain("Working");
+  });
+
+  it("lets an advisor-review wait outrank the background-work readout", () => {
+    // A catch-up park lands before the boundary's loop end, so both can
+    // stand at once; the named, live reason wins.
+    desktop();
+    seedRunning({ advisorCatchup: ["critic"], awaitingAsyncWork: true });
+    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+    act(() => root!.render(<SessionHud tabId={TAB} />));
+    expect(host.textContent).toContain("Waiting for review by advisor critic");
+    expect(host.textContent).not.toContain("Waiting on background work");
+  });
+
   it("lets the compacting chip take priority over the stall chip", () => {
     desktop();
     seedRunning({

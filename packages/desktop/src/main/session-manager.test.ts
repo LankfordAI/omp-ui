@@ -5926,6 +5926,44 @@ describe("stream-stall watchdog (issue #248)", () => {
     }
   });
 
+  // Issue #1667 (omp 19.4.10): the run parks at a turn boundary until its
+  // advisors catch up. A `strict` reviewer blocks that boundary with no
+  // wall-clock cap, so this silence is by contract — the clock stays down for
+  // the whole wait, then gets a fresh window when the review finishes.
+  it("an advisor catch-up wait holds the clock down until it ends", async () => {
+    vi.useFakeTimers();
+    try {
+      const { manager, sent } = setup({ mode: "rpc-ui" });
+      await resumeRpc(manager);
+      const rpc = rpcInstances[0]!;
+
+      rpc.frame({ type: "agent_start" });
+      rpc.frame({ type: "turn_start" });
+      await vi.advanceTimersByTimeAsync(STALL_WINDOW - 15_000);
+      rpc.frame({ type: "advisor_catchup_start", advisors: ["critic"] });
+
+      // Three windows of advisor review: an uncapped wait must never abort.
+      await vi.advanceTimersByTimeAsync(STALL_WINDOW * 3);
+      expect(rpc.send).not.toHaveBeenCalledWith({ type: "abort" });
+
+      rpc.frame({ type: "advisor_catchup_end" });
+      // The request that follows still owes a full window...
+      await vi.advanceTimersByTimeAsync(STALL_WINDOW - 15_000);
+      expect(rpc.send.mock.calls.filter(([cmd]) => cmd.type === "abort")).toHaveLength(0);
+
+      // ...and a stream that stays quiet one window past the boundary trips.
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(rpc.send.mock.calls.filter(([cmd]) => cmd.type === "abort")).toHaveLength(1);
+      const notices = stallNotices(sent);
+      expect(notices).toHaveLength(1);
+      expect(notices[0]).toMatchObject({
+        message: expect.stringMatching(/advisor review finished/),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("the abort notice carries reason: stall-abort", async () => {
     vi.useFakeTimers();
     try {
