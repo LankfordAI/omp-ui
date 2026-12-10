@@ -72,6 +72,7 @@ import type {
   RemoteTlsMode,
   RemoteInstanceInput,
   RemoteInstancePatch,
+  RemoteInstanceTlsProbeResult,
   RemoteState,
   ResolvedMentionContext,
   ScopedCapabilitiesResult,
@@ -2995,6 +2996,11 @@ export const BACKEND_CHANNELS = {
   refreshRemoteInstanceState: {
     channel: "remote-instance:refreshState",
     ...request<[id: string], void>([str()]),
+  },
+  /** Probes a remote host's TLS certificate without transmitting credentials. */
+  probeRemoteInstanceTls: {
+    channel: "remote-instance:probeTls",
+    ...request<[url: string], RemoteInstanceTlsProbeResult>([str()]),
   },
   /** Forwards one allowlisted request to the named instance; rejects `unknown instance`, `not joined`, or `channel not proxied`. */
   remoteInstanceRequest: {

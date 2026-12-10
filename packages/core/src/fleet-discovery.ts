@@ -7,6 +7,7 @@
  */
 
 import { CONTROL_CHARS } from "./fleet";
+import { TLS_FINGERPRINT_PATTERN } from "./remote-instances";
 
 export const MDNS_SERVICE_TYPE = "_omp-ui._tcp.local";
 export const MDNS_MULTICAST_ADDR = "224.0.0.251";
@@ -101,7 +102,6 @@ const MAX_DNS_POINTER_HOPS = 16;
 const MAX_DNS_NAME_LENGTH = 255;
 
 const ALLOWED_TXT_KEYS: Record<string, true> = { v: true, id: true, name: true, proto: true, fp: true, lite: true };
-const TLS_FINGERPRINT_PATTERN = /^sha256:[A-Za-z0-9_-]{43}$/;
 const TLS_FINGERPRINT_PREFIX_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 const textEncoder = new TextEncoder();

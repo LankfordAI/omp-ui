@@ -1818,6 +1818,24 @@ export type RemoteInstanceStatus =
   | "self"
   | "incompatible";
 
+export interface RemoteInstanceTlsHint {
+  kind: "https-required" | "tls-untrusted" | "tls-mismatch";
+  /** Suggested HTTPS origin when `kind === "https-required"`. */
+  suggestedUrl?: string;
+  /** Observed remote SPKI SHA-256 fingerprint, or null when unavailable. */
+  observedFingerprint: string | null;
+}
+
+export interface RemoteInstanceTlsProbeResult {
+  origin: string;
+  fingerprint: string;
+  subject: string;
+  issuer: string;
+  validFrom: string | null;
+  validTo: string | null;
+  selfSigned: boolean;
+}
+
 /**
  * One joined omp-ui instance as the renderer sees it. Carries the remote's own
  * `projects` verbatim (its owned sessions, live and hibernated) and its own
@@ -1833,6 +1851,8 @@ export interface RemoteInstanceSummary {
   status: RemoteInstanceStatus;
   /** Pinned TLS SPKI fingerprint (`sha256:<base64url>`) for TOFU verification, if any. */
   tlsFingerprint?: string | null;
+  /** Structured TLS recovery hint when status is needs-sign-in due to a TLS error. */
+  tlsHint?: RemoteInstanceTlsHint | null;
   /** Last connection or handshake failure; null while healthy. */
   error: string | null;
   /** The remote's omp-ui version from `instance:identity`; null until joined. */

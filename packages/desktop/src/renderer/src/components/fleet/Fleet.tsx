@@ -177,6 +177,7 @@ function MachineRow({
 }) {
   const setFleetPlacement = useStore((s) => s.setFleetPlacement);
   const openFleetTerminal = useStore((s) => s.openFleetTerminal);
+  const openSettings = useStore((s) => s.openSettings);
   const name = machine.nickname ?? "This computer";
   const face = STATUS_FACE[machine.status];
   const report = machine.report;
@@ -264,7 +265,7 @@ function MachineRow({
         {machine.status === "unsupported" ? (
           `Update omp-ui on ${name} to use Fleet`
         ) : machine.status !== "ready" || report === null ? (
-          <span className="text-rose">{machine.error ?? face.label}</span>
+          <span className="text-rose" title={machine.error ?? face.label}>{machine.error ?? face.label}</span>
         ) : (
           <>
             <span className="font-mono tabular-nums">
@@ -311,6 +312,15 @@ function MachineRow({
             Update versions…
           </Button>
         </>
+      )}
+      {machine.key !== LOCAL_MACHINE_KEY && machine.status !== "ready" && (
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={() => openSettings("remote-instances")}
+        >
+          Settings
+        </Button>
       )}
       <ChoiceCapsule
         label={`Placement preference for ${name}`}

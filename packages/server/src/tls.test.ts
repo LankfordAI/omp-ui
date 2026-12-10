@@ -1,6 +1,8 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
+import * as http from "node:http";
 import * as https from "node:https";
+import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -16,6 +18,7 @@ import {
   isValidTlsFingerprint,
   mintRemoteToken,
   pinnedHttpsRequest,
+  probeTlsCertificate,
   redeemFleetPairingCode,
   signInForCredential,
   startRemoteServer,
@@ -304,5 +307,54 @@ describe("startRemoteServer HTTPS + WSS + discovery healthz + SPKI TOFU pinning"
     expect(httpRequestsReceived).toBe(0);
     expect(upgradeEventsReceived).toBe(0);
     expect(seenAuthHeaders).toEqual([]);
+  });
+
+  it("probes a live self-signed TLS server without invoking HTTP routes and rejects plain HTTP or closed ports", async () => {
+    const serverCert = generateSelfSignedCert({ commonName: "omp-ui-probe" });
+    let httpRequests = 0;
+    const rawServer = https.createServer(
+      { cert: serverCert.certPem, key: serverCert.keyPem },
+      (_req, res) => {
+        httpRequests++;
+        res.writeHead(200);
+        res.end("ok");
+      },
+    );
+    rawHttpsServers.push(rawServer);
+    await new Promise<void>((resolve) => rawServer.listen(0, "127.0.0.1", () => resolve()));
+    const addr = rawServer.address();
+    if (addr === null || typeof addr === "string") throw new Error("expected numeric port");
+
+    const probe = await probeTlsCertificate("127.0.0.1", addr.port);
+    expect(probe.fingerprint).toBe(serverCert.fingerprint);
+    expect(probe.subject).toContain("CN=omp-ui-probe");
+    expect(probe.issuer).toContain("CN=omp-ui-probe");
+    expect(probe.validFrom).not.toBeNull();
+    expect(probe.validTo).not.toBeNull();
+    expect(probe.selfSigned).toBe(true);
+    expect(httpRequests).toBe(0);
+
+    const plainHttp = http.createServer((_req, res) => {
+      res.writeHead(200);
+      res.end("plain");
+    });
+    await new Promise<void>((resolve) => plainHttp.listen(0, "127.0.0.1", () => resolve()));
+    const plainAddr = plainHttp.address();
+    if (plainAddr === null || typeof plainAddr === "string") throw new Error("expected numeric port");
+    try {
+      await expect(probeTlsCertificate("127.0.0.1", plainAddr.port, 1_000)).rejects.toThrow();
+    } finally {
+      await new Promise<void>((resolve) => {
+        plainHttp.close(() => resolve());
+        plainHttp.closeAllConnections();
+      });
+    }
+
+    // Reserve then immediately close a port so connecting to it fails cleanly.
+    const temp = net.createServer();
+    await new Promise<void>((resolve) => temp.listen(0, "127.0.0.1", () => resolve()));
+    const closedPort = (temp.address() as net.AddressInfo).port;
+    await new Promise<void>((resolve) => temp.close(() => resolve()));
+    await expect(probeTlsCertificate("127.0.0.1", closedPort, 1_000)).rejects.toThrow();
   });
 });

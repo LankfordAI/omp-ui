@@ -14,6 +14,7 @@ import {
   REMOTE_TAB_EVENTS,
   SWARM_WORKER_TOOL_CALL_EVENT,
   validateNickname,
+  validateTlsFingerprint,
   type BackendState,
   type FleetReturnInviteOffer,
   type InstanceIdentity,
@@ -24,6 +25,8 @@ import {
   type RemoteInstanceStatus,
   type RemoteInstanceStore,
   type RemoteInstanceSummary,
+  type RemoteInstanceTlsHint,
+  type RemoteInstanceTlsProbeResult,
   type SessionSummary,
   type SwarmRoleModels,
   type SwarmWorkerToolCallPayload,
@@ -31,6 +34,7 @@ import {
 import {
   connectInstanceClient,
   InstanceConnectError,
+  probeTlsCertificate,
   redeemFleetPairingCode,
   signInForCredential,
   type InstanceClient,
@@ -69,6 +73,7 @@ export interface RemoteInstanceManagerDeps {
   connect?: typeof connectInstanceClient;
   signIn?: typeof signInForCredential;
   redeemPair?: typeof redeemFleetPairingCode;
+  probeTls?: typeof probeTlsCertificate;
   setTimer?: (fn: () => void, ms: number) => NodeJS.Timeout;
   clearTimer?: (timer: NodeJS.Timeout) => void;
 }
@@ -89,8 +94,8 @@ interface Entry {
   record: RemoteInstanceRecord;
   status: RemoteInstanceStatus;
   error: string | null;
+  tlsHint: RemoteInstanceTlsHint | null;
   version: string | null;
-  /** Open socket; null while connecting, after a loss, or in a terminal status. */
   client: InstanceClient | null;
   /** The remote's own registry groups, kept dimmed across a loss so tabs stay mounted. */
   projects: ProjectGroup[];
@@ -129,6 +134,7 @@ export class RemoteInstanceManager {
   readonly #connect: typeof connectInstanceClient;
   readonly #signIn: typeof signInForCredential;
   readonly #redeemPair: typeof redeemFleetPairingCode;
+  readonly #probeTls: typeof probeTlsCertificate;
   readonly #setTimer: NonNullable<RemoteInstanceManagerDeps["setTimer"]>;
   readonly #clearTimer: NonNullable<RemoteInstanceManagerDeps["clearTimer"]>;
 
@@ -136,6 +142,7 @@ export class RemoteInstanceManager {
     this.#connect = deps.connect ?? connectInstanceClient;
     this.#signIn = deps.signIn ?? signInForCredential;
     this.#redeemPair = deps.redeemPair ?? redeemFleetPairingCode;
+    this.#probeTls = deps.probeTls ?? probeTlsCertificate;
     this.#setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
     this.#clearTimer = deps.clearTimer ?? ((timer) => clearTimeout(timer));
     for (const record of deps.store.list()) this.#entries.set(record.id, this.#newEntry(record));
@@ -155,6 +162,7 @@ export class RemoteInstanceManager {
         url: e.record.url,
         status: e.status,
         tlsFingerprint: e.record.tlsFingerprint ?? null,
+        ...(e.tlsHint !== null ? { tlsHint: e.tlsHint } : {}),
         error: e.error,
         version: e.version,
         projects: e.projects,
@@ -189,7 +197,9 @@ export class RemoteInstanceManager {
   /** Validates, signs in or adopts the token, stores, connects. Nothing is stored on failure. */
   async add(input: RemoteInstanceInput): Promise<void> {
     const { origin, token, pairingCode, tlsFingerprint: urlFp } = normalizeInstanceUrl(input.url);
-    const tlsFingerprint = input.tlsFingerprint ?? urlFp ?? null;
+    const rawFp = input.tlsFingerprint ?? urlFp ?? null;
+    const tlsFingerprint =
+      rawFp !== null && rawFp.trim() !== "" ? validateTlsFingerprint(rawFp) : null;
     const nickname =
       input.nickname.trim() === "" ? defaultNickname(origin) : validateNickname(input.nickname);
     assertNicknameUnique(nickname, this.deps.store.list(), null);
@@ -242,9 +252,12 @@ export class RemoteInstanceManager {
       );
       url = origin;
       if (patch.tlsFingerprint !== undefined) {
-        tlsFingerprint = patch.tlsFingerprint;
+        tlsFingerprint =
+          patch.tlsFingerprint !== null && patch.tlsFingerprint.trim() !== ""
+            ? validateTlsFingerprint(patch.tlsFingerprint)
+            : null;
       } else if (urlFp !== null) {
-        tlsFingerprint = urlFp;
+        tlsFingerprint = validateTlsFingerprint(urlFp);
       }
       const effectiveFp =
         tlsFingerprint !== undefined ? tlsFingerprint : (entry.record.tlsFingerprint ?? null);
@@ -298,6 +311,23 @@ export class RemoteInstanceManager {
     const entry = this.#entry(id);
     entry.attempt = 0;
     await this.#dial(entry);
+  }
+
+  /** Probes a remote host's TLS certificate without sending any HTTP request or credentials. */
+  async probeTls(rawUrl: string): Promise<RemoteInstanceTlsProbeResult> {
+    const { origin } = normalizeInstanceUrl(rawUrl);
+    const parsed = new URL(origin);
+    const port =
+      parsed.port === ""
+        ? parsed.protocol === "https:"
+          ? 443
+          : 80
+        : Number.parseInt(parsed.port, 10);
+    const probed = await this.#probeTls(parsed.hostname, port);
+    return {
+      origin: `https://${parsed.host}`,
+      ...probed,
+    };
   }
 
   /**
@@ -439,6 +469,7 @@ export class RemoteInstanceManager {
       record,
       status: "connecting",
       error: null,
+      tlsHint: null,
       version: null,
       client: null,
       projects: [],
@@ -517,7 +548,7 @@ export class RemoteInstanceManager {
   /** Every status change goes through here so the renderer never misses one. */
   #set(
     entry: Entry,
-    patch: Partial<Pick<Entry, "status" | "error" | "version">>,
+    patch: Partial<Pick<Entry, "status" | "error" | "tlsHint" | "version">>,
   ): void {
     const prevStatus = entry.status;
     Object.assign(entry, patch);
@@ -564,11 +595,11 @@ export class RemoteInstanceManager {
     const generation = ++entry.generation;
     this.#cancelTimer(entry);
     this.#detach(entry);
-    this.#set(entry, { status: "connecting", error: null });
+    this.#set(entry, { status: "connecting", error: null, tlsHint: null });
 
     const credential = this.deps.store.credential(entry.record.id);
     if (credential === null) {
-      this.#set(entry, { status: "needs-sign-in", error: CREDENTIAL_UNREADABLE });
+      this.#set(entry, { status: "needs-sign-in", error: CREDENTIAL_UNREADABLE, tlsHint: null });
       return;
     }
 
@@ -581,13 +612,42 @@ export class RemoteInstanceManager {
           : await this.#connect(entry.record.url, credential);
     } catch (err) {
       if (!this.#current(entry, generation)) return;
-      if (err instanceof InstanceConnectError && err.failure.kind === "unauthorized") {
-        this.#set(entry, { status: "needs-sign-in", error: CREDENTIAL_REJECTED });
-        return;
-      }
-      if (err instanceof InstanceConnectError && err.failure.kind === "tls-mismatch") {
-        this.#set(entry, { status: "needs-sign-in", error: TLS_FINGERPRINT_CHANGED });
-        return;
+      if (err instanceof InstanceConnectError) {
+        if (err.failure.kind === "unauthorized") {
+          this.#set(entry, { status: "needs-sign-in", error: CREDENTIAL_REJECTED, tlsHint: null });
+          return;
+        }
+        if (err.failure.kind === "tls-mismatch") {
+          this.#set(entry, {
+            status: "needs-sign-in",
+            error: TLS_FINGERPRINT_CHANGED,
+            tlsHint: { kind: "tls-mismatch", observedFingerprint: err.failure.actual },
+          });
+          return;
+        }
+        if (err.failure.kind === "https-required") {
+          this.#set(entry, {
+            status: "needs-sign-in",
+            error: err.failure.message,
+            tlsHint: {
+              kind: "https-required",
+              suggestedUrl: err.failure.httpsOrigin,
+              observedFingerprint: err.failure.fingerprint,
+            },
+          });
+          return;
+        }
+        if (err.failure.kind === "tls-untrusted") {
+          this.#set(entry, {
+            status: "needs-sign-in",
+            error: err.failure.message,
+            tlsHint: {
+              kind: "tls-untrusted",
+              observedFingerprint: err.failure.fingerprint,
+            },
+          });
+          return;
+        }
       }
       this.#lost(entry, err instanceof Error ? err.message : String(err));
       return;
@@ -651,7 +711,7 @@ export class RemoteInstanceManager {
     entry.mcpDisabled = parseGlobalMcpDisabled(state.mcpDisabled);
     entry.swarms = Array.isArray(state.swarms) ? state.swarms : [];
     entry.attempt = 0;
-    this.#set(entry, { status: "joined", error: null, version: identity.version });
+    this.#set(entry, { status: "joined", error: null, tlsHint: null, version: identity.version });
   }
 
   #onEvent(entry: Entry, channel: string, args: unknown[]): void {
