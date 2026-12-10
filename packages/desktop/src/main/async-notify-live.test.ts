@@ -98,7 +98,19 @@ function chunk(index: number, delta: Record<string, unknown>, finishReason: stri
   })}\n\n`;
 }
 
-/** The async bash tool call with `notify`: the job prints its matches fast, then sleeps so it is still running when the notice is built. */
+/**
+ * The background bash tool call with `notify`. omp 19.4.10 removed `async`:
+ * the trailing `&` backgrounds the job (it lands in the asyncJobManager as a
+ * passive job, `proc://sh-N`) and `notify` watches its output. The matches
+ * print ~2s in — after the launching tool call settled — and the session
+ * streams one more foreground tool round before ending its turn: on rpc-ui
+ * (`backgroundLifecycle: "externalHost"`) the passive-job-notice queue skips
+ * the idle flush, so the notice only drains at a boundary inside a live run
+ * (a completed tool round), never while the session simply idles. The notice
+ * still carries `running: true` since the job sleeps on. (Probe of 2026-12-10
+ * against omp/19.4.10: foreground `notify` never backgrounds, so no notice
+ * fires mid-command; an idle session never receives the queued notice.)
+ */
 const TOOL_CALL = {
   index: 0,
   id: "call_notify_probe",
@@ -106,8 +118,7 @@ const TOOL_CALL = {
   function: {
     name: "bash",
     arguments: JSON.stringify({
-      command: "printf 'NOTIFYPROBE one\\nNOTIFYPROBE two\\n'; sleep 30",
-      async: true,
+      command: "{ sleep 2; printf 'NOTIFYPROBE one\\nNOTIFYPROBE two\\n'; sleep 25; } &",
       notify: "NOTIFYPROBE",
       i: "start a notify probe job",
     }),
@@ -119,7 +130,15 @@ interface ScriptedProvider {
   close(): Promise<void>;
 }
 
-/** Completion 0 launches the notify job and ends itself; every later completion (the notice wake) answers one sentence and ends. */
+/** One foreground round after the notify job launches; its completed tool round is the boundary the passive notice drains at (see TOOL_CALL). */
+const SLEEP_CALL = {
+  index: 0,
+  id: "call_sleep",
+  type: "function",
+  function: { name: "bash", arguments: JSON.stringify({ command: "sleep 4", i: "hold the turn" }) },
+};
+
+/** Completion 0 launches the notify job and ends itself; completion 1 is the foreground round that carries the notice boundary; every later completion answers one sentence and ends. */
 async function scriptedProvider(): Promise<ScriptedProvider> {
   let index = 0;
   const server = createServer((request, response) => {
@@ -134,7 +153,9 @@ async function scriptedProvider(): Promise<ScriptedProvider> {
       response.end(
         (turn === 0
           ? chunk(turn, { role: "assistant", tool_calls: [TOOL_CALL] }, null) + chunk(turn, {}, "tool_calls")
-          : chunk(turn, { role: "assistant", content: "noted" }, null) + chunk(turn, {}, "stop")) +
+          : turn === 1
+            ? chunk(turn, { role: "assistant", tool_calls: [SLEEP_CALL] }, null) + chunk(turn, {}, "tool_calls")
+            : chunk(turn, { role: "assistant", content: "noted" }, null) + chunk(turn, {}, "stop")) +
           "data: [DONE]\n\n",
       );
     });

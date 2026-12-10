@@ -121,9 +121,11 @@ const FILE_TAIL_CACHE_MAX = 64;
  *  stalled NFS/sshfs mount (residual stall risk documented in ADR-0054). */
 const REDIRECT_PROBE_MAX = 8;
 /** omp's runner formats a redirected job's silent finish as one of these
- *  placeholders (verified on omp/18.18.7); a finished row is only eligible
- *  for the tail when native output reads as "nothing was captured". */
-const NO_OUTPUT = /^\\(no output(, exit code -?\\d+)?\\)$/;
+ *  placeholders — "(no output…)" on captured jobs (verified on omp/18.18.7)
+ *  or the bare "exit N" its passive (&) rows carry (verified on
+ *  omp/19.4.10); a finished row is only eligible for the tail when native
+ *  output reads as "nothing was captured". */
+const NO_OUTPUT = /^\\(no output(, exit code -?\\d+)?\\)$|^exit -?\\d+$/;
 /** Windows redirect grammar differs; on win32 the tail feature is inert. */
 const POSIX_HOST = process.platform === "linux" || process.platform === "darwin";
 /** Per-publish probe budget (REDIRECT_PROBE_MAX), reset by collect(); rows

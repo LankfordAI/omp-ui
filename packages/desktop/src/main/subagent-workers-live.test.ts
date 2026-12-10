@@ -45,7 +45,8 @@ import {
  * - the control arm: the same scenario with `task.workerThreads: 0`, every
  *   subagent on the main thread.
  *
- * Every subagent starts one async `sleep` bash job, then its next completion
+ * Every subagent starts one background `sleep` bash job (trailing `&`, the
+ * omp >= 19.4.10 contract), then its next completion
  * is held open so all ten stay live. A probe `-e` extension notes
  * `isMainThread` per session prompt: it is the placement oracle that proves
  * the worker arm really hosted subagents off the main thread and the control
@@ -184,7 +185,7 @@ const TASK_CALL = {
   },
 };
 
-/** Subagent K's async bash call; the distinct sleep keeps every command unique. */
+/** Subagent K's background bash call (trailing `&` is the omp >= 19.4.10 contract); the distinct sleep keeps every command unique. */
 function bashCall(k: number): Record<string, unknown> {
   return {
     index: 0,
@@ -192,7 +193,7 @@ function bashCall(k: number): Record<string, unknown> {
     type: "function",
     function: {
       name: "bash",
-      arguments: JSON.stringify({ command: `sleep ${6000 + k}`, async: true, i: "hold a background job" }),
+      arguments: JSON.stringify({ command: `sleep ${6000 + k} &`, i: "hold a background job" }),
     },
   };
 }
@@ -653,19 +654,24 @@ async function runArm(baseUrl: string, mainThreadOnly: boolean, targets: string[
       expect(result.cancelled).toEqual([id]);
       taskKills.push(result);
       const settledIds = [id, bashOf.get(id)!.id];
+      // omp >= 19.4.10: killing the task row cancels THAT row and silently
+      // reaps its passive `&` bash child — the child leaves `running` but is
+      // never re-listed in `recent` as cancelled (observed on omp/19.4.10;
+      // the retired `async` argument kept every child a separately cancellable
+      // row). Prove the owner's cancellation and the child's removal.
       await waitFor(
         () => {
           const snapshot = latest(scope, ASYNC_JOBS_STATUS_KEY, parseAsyncJobsSnapshot);
           if (snapshot === undefined) return undefined;
-          const recent = snapshot.recent.filter((job) => settledIds.includes(job.id));
-          return recent.length === 2 &&
-            recent.every((job) => job.status === "cancelled") &&
+          const recent = snapshot.recent.filter((job) => job.id === id);
+          return recent.length === 1 &&
+            recent[0]!.status === "cancelled" &&
             !snapshot.running.some((job) => settledIds.includes(job.id))
             ? recent
             : undefined;
         },
         60_000,
-        `${id} and its bash job settled as cancelled`,
+        `${id} settled as cancelled and its bash job left running`,
       );
     }
     const allKillRaw = killResult(await kill(scope, processKey, "all", null));
@@ -694,8 +700,11 @@ async function runArm(baseUrl: string, mainThreadOnly: boolean, targets: string[
       recent: Array<{ id: string; status: string }>;
     };
     expect(terminal.running).toEqual([]);
+    // omp >= 19.4.10: the manager retains the cancelled TASK rows; each
+    // subagent's passive `&` bash child is cancelled (kill-all still names
+    // it) but silently reaped, so it never enters the terminal roster.
     expect(terminal.recent.map(({ id, status }) => ({ id, status })).sort((a, b) => a.id.localeCompare(b.id))).toEqual(
-      busy.running.map(({ id }) => ({ id, status: "cancelled" })).sort((a, b) => a.id.localeCompare(b.id)),
+      tasks.map(({ id }) => ({ id, status: "cancelled" })).sort((a, b) => a.id.localeCompare(b.id)),
     );
     await waitFor(
       () => (AGENT_IDS.every((id) => framesOf(id, "subagent_lifecycle").length === 2) ? true : undefined),

@@ -9,7 +9,8 @@
  *
  * CI proves only the pinned current harness (.github/workflows/check.yml);
  * bump this floor in the same change that adopts a newer omp's features.
- * 19.4.9 requires 19.4's `toolCommandPromptDelivery` in `agent-session.ts`
- * so `before_agent_start` system-prompt appending preserves the tool-command catalog.
+ * 19.4.10 is adopted with the omp v19.4.10 triage (issue #1665) ports —
+ * google-ai-ultra sign-in specs, collab `inputKind`, and the 19.4.10 settings
+ * keys — so every supported harness has them.
  */
-export const MIN_SUPPORTED_OMP = "19.4.9";
+export const MIN_SUPPORTED_OMP = "19.4.10";

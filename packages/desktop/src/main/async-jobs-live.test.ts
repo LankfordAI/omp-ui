@@ -19,8 +19,9 @@ import {
  * discipline as limits-live.test.ts, with the controlled SSE provider of
  * magic-keywords-live.test.ts so no real provider is ever billed.
  *
- * The scripted provider's first completion emits one async bash tool call
- * (`sleep 30`, `async: true`); the second writes only its role delta and is
+ * The scripted provider's first completion emits one background bash tool
+ * call (`sleep 30 &` — omp 19.4.10 removed the `async` argument, so the
+ * trailing `&` is the backgrounding contract); the second writes only its role delta and is
  * held open, so the agent is mid-turn while the job runs. What the test
  * proves end to end: the arm publishes a parseable snapshot; the job appears
  * running with its command; a kill prompt rides the hidden slash command
@@ -100,24 +101,24 @@ function chunk(index: number, delta: Record<string, unknown>, finishReason: stri
   })}\n\n`;
 }
 
-/** The async bash tool call (plan §5): `async` spawns the job, `i` is omp's required intent arg. */
+/** The background bash tool call (plan §5): the trailing `&` spawns the job on omp >= 19.4.10, `i` is omp's required intent arg. */
 const TOOL_CALL = {
   index: 0,
   id: "call_probe",
   type: "function",
   function: {
     name: "bash",
-    arguments: JSON.stringify({ command: "sleep 30", async: true, i: "start a probe job" }),
+    arguments: JSON.stringify({ command: "sleep 30 &", i: "start a probe job" }),
   },
 };
 
-/** One async bash tool call for the redirect-tail proof (issue #1154). */
+/** One background bash tool call for the redirect-tail proof (issue #1154). */
 function tailToolCall(index: number, id: string, command: string, intent: string): unknown {
   return {
     index,
     id,
     type: "function",
-    function: { name: "bash", arguments: JSON.stringify({ command, async: true, i: intent }) },
+    function: { name: "bash", arguments: JSON.stringify({ command: `${command} &`, i: intent }) },
   };
 }
 
@@ -311,7 +312,7 @@ describe.skipIf(ompPath === null)("async-jobs bridge live (real omp)", () => {
         () =>
           snapshots(scope, jobFrom)
             .flatMap((snapshot) => snapshot.running)
-            .find((job) => job.command === "sleep 30"),
+            .find((job) => job.command !== null && job.command.startsWith("sleep 30")),
         60_000,
         "the running sleep 30 bash job in a snapshot",
       );
@@ -357,7 +358,13 @@ describe.skipIf(ompPath === null)("async-jobs bridge live (real omp)", () => {
       const doneLog = path.join(logDir, "done.log");
       provider = await scriptedProvider([
         tailToolCall(0, "call_live", `sleep 30 > ${liveLog} 2>&1`, "start a silent probe job"),
-        tailToolCall(1, "call_done", `printf 'tick\\n' >> ${doneLog} 2>&1`, "append one tick line"),
+        // A single simple command so omp records the redirect on the row; the
+        // in-process sleep keeps it registered long enough to appear, then it
+        // finishes and its passive-row placeholder ("exit N", omp 19.4.10)
+        // reads as silent so the bridge tails done.log. (`;`-lists would only
+        // background the last pipeline; a `{ … } &` group loses the redirect
+        // target from the recorded command — both verified on omp/19.4.10.)
+        tailToolCall(1, "call_done", `awk "BEGIN{system(\\"sleep 1\\"); print \\"tick\\"}" >> ${doneLog} 2>&1`, "append one tick line"),
       ]);
       const extDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-jobs-ext-"));
       const scope = spawnScope(provider.baseUrl, writeAsyncJobsExtension(extDir));
