@@ -28,11 +28,11 @@ import { ownedSessionRecord } from "./test/fixtures";
 
 vi.mock("@omp-ui/core", async (importOriginal) => {
   const core = await importOriginal<typeof Core>();
-  return { ...core, readOmpGoalContinuationModes: vi.fn(), readInstalledOmpVersion: vi.fn() };
+  return { ...core, readOmpGoalContinuationModes: vi.fn(), readInstalledOmpVersionCached: vi.fn() };
 });
 
 const readOmpGoalContinuationModesMock = vi.mocked(Core.readOmpGoalContinuationModes);
-const readInstalledOmpVersionMock = vi.mocked(Core.readInstalledOmpVersion);
+const readInstalledOmpVersionMock = vi.mocked(Core.readInstalledOmpVersionCached);
 
 const dirs: string[] = [];
 function tmp(): string {

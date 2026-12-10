@@ -1,16 +1,22 @@
 import * as path from "node:path";
 import { removeLineageArtifact, writeLineageArtifact } from "./lineage-artifact";
 import { effectiveDisabledMcpServers, type ProjectMcpOverrides } from "./mcp-preferences";
-import { readEffectiveTopLevelConfigList } from "./omp-config";
+import { readEffectiveDisabledExtensions } from "./omp-config";
 
 /**
  * Spawn `--config` YAML overlay for omp-ui's global/project MCP server
  * preferences (issue #1567).
  *
- * omp honours `disabledExtensions: ["mcp:<name>", ...]` as a top-level array
- * that replaces across config layers, so this writer merges the base
- * `disabledExtensions` from omp's own config layers with omp-ui's effective
- * preference-disabled MCP servers and emits the complete array.
+ * omp honours `disabledExtensions: ["mcp:<name>", ...]` as a top-level array:
+ * it replaced across config layers before omp 19.4.11 and adds to the lower
+ * layers from 19.4.11 on (upstream #22389). This writer merges the effective
+ * base `disabledExtensions` from omp's own config layers — read under the
+ * semantics of the version being launched (#1688) — with omp-ui's effective
+ * preference-disabled MCP servers and emits the complete array, which is
+ * correct under both readings: replace takes it whole, add sees a set union of
+ * what is already below. A base entry an `enabledExtensions` layer subtracted
+ * never re-enters the array, and the resolved effective set never claims a
+ * kept-enabled server is off: omp's subtraction outranks the overlay too.
  */
 
 const OVERLAY_NAME = "omp-ui-mcp-preferences.yml";
@@ -26,6 +32,8 @@ export type ResolveMcpDisabledExtensionsResult =
 
 export interface WriteMcpPreferencesOverlayOptions {
   env?: NodeJS.ProcessEnv;
+  /** Installed omp version deciding union (>= 19.4.11) vs replace layer semantics (#1688). */
+  ompVersion?: string | null;
   warn?: (message: string) => void;
 }
 
@@ -51,10 +59,14 @@ export function resolveMcpDisabledExtensions(
   globalDisabled: readonly string[],
   projectOverrides: ProjectMcpOverrides | null | undefined,
   env: NodeJS.ProcessEnv = process.env,
+  ompVersion: string | null = null,
 ): ResolveMcpDisabledExtensionsResult {
   const prefDisabled = effectiveDisabledMcpServers(globalDisabled, projectOverrides);
-  const base = readEffectiveTopLevelConfigList(launchCwd, "disabledExtensions", env);
-  const baseDisabledMcp = extractBaseDisabledMcp(base.ok ? base.value : undefined);
+  const base = readEffectiveDisabledExtensions(launchCwd, ompVersion, env);
+  const baseDisabledMcp = extractBaseDisabledMcp(base.ok ? base.disabled : undefined);
+  // `enabledExtensions` (19.4.11+) keeps a named server on past every disable
+  // layer, the overlay's own entries included, so those names are not off.
+  const keptEnabled = extractBaseDisabledMcp(base.ok ? base.enabled : undefined);
 
   if (prefDisabled.size === 0) {
     return { ok: true, disabledExtensions: null, effectiveDisabledMcp: baseDisabledMcp };
@@ -64,12 +76,13 @@ export function resolveMcpDisabledExtensions(
     return { ok: false, path: base.path, reason: base.reason };
   }
 
-  const merged = new Set<string>(base.value ?? []);
+  const merged = new Set<string>(base.disabled);
   for (const name of prefDisabled) {
     merged.add(`${MCP_EXTENSION_PREFIX}${name}`);
   }
   const disabledExtensions = [...merged].sort();
   const effectiveDisabledMcp = new Set<string>([...baseDisabledMcp, ...prefDisabled]);
+  for (const name of keptEnabled) effectiveDisabledMcp.delete(name);
 
   return { ok: true, disabledExtensions, effectiveDisabledMcp };
 }
@@ -86,7 +99,13 @@ export function writeMcpPreferencesOverlay(
   options?: WriteMcpPreferencesOverlayOptions,
 ): WriteMcpPreferencesOverlayResult {
   const file = mcpPreferencesOverlayPath(lineageDir);
-  const res = resolveMcpDisabledExtensions(launchCwd, globalDisabled, projectOverrides, options?.env);
+  const res = resolveMcpDisabledExtensions(
+    launchCwd,
+    globalDisabled,
+    projectOverrides,
+    options?.env,
+    options?.ompVersion ?? null,
+  );
 
   if (!res.ok) {
     const warn = options?.warn ?? console.warn;

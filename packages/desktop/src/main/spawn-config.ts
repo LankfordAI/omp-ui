@@ -32,7 +32,7 @@ import {
   writeAdvisorStatsExtension,
   writeCapabilitiesExtension,
   writeCompactionMethodOverlay,
-  readInstalledOmpVersion,
+  readInstalledOmpVersionCached,
   readLayeredConfigScalar,
   readLayeredConfigLists,
   supportsOutReplies,
@@ -102,15 +102,22 @@ export function mcpSpawnPreferencesFor(
   };
 }
 
-/** Computes the canonical disabled-MCP key for a spawn's launch cwd and preferences. */
+/**
+ * Computes the canonical disabled-MCP key for a spawn's launch cwd and
+ * preferences. `ompVersion` decides the config-layer semantics the launched
+ * binary will apply (#1688); null reads as pre-union (older or unknown).
+ */
 export function computeMcpDisabledKeyForSpawn(
   launchCwd: string | null,
   mcpPrefs?: McpSpawnPreferences,
+  ompVersion: string | null = null,
 ): string {
   const res = resolveMcpDisabledExtensions(
     launchCwd,
     mcpPrefs?.globalDisabled ?? [],
     mcpPrefs?.projectOverrides ?? null,
+    undefined,
+    ompVersion,
   );
   return res.ok ? mcpDisabledSetKey(res.effectiveDisabledMcp) : "";
 }
@@ -260,6 +267,7 @@ export function writeSessionOverlays(
   subagents: SubagentSpawnConfig = { inheritByDefault: false, roster: [] },
   mcpPrefs?: McpSpawnPreferences,
   chatToolOverrides: Record<string, boolean> = {},
+  ompVersion: string | null = null,
 ): string[] {
   const overlays: string[] = [];
   // The launch cwd omp actually resolves project-scope config in — a
@@ -282,6 +290,7 @@ export function writeSessionOverlays(
         record.chat ? null : launchCwd,
         mcpPrefs.globalDisabled,
         mcpPrefs.projectOverrides,
+        { ompVersion },
       );
       if (res.path !== null) overlays.push(res.path);
     } catch (err) {
@@ -492,6 +501,12 @@ export async function writeRpcOverlays(
   mcpPrefs?: McpSpawnPreferences,
   chatToolOverrides: Record<string, boolean> = {},
 ): Promise<string[]> {
+  // The MCP preferences overlay reads the base `disabledExtensions` under the
+  // layer semantics of the binary being launched (union from 19.4.11 — issue
+  // #1688), so the version read leads the sync overlay writes; the same value
+  // feeds the out:// pin below and the caller's launched-key computation, all
+  // off one memoized read.
+  const ompVersion = await readInstalledOmpVersionCached(ompPath);
   const overlays = writeSessionOverlays(
     record,
     absLineageDir,
@@ -499,6 +514,7 @@ export async function writeRpcOverlays(
     subagents,
     mcpPrefs,
     chatToolOverrides,
+    ompVersion,
   );
   const projectCwd = record.worktree?.path ?? record.projectCwd;
   // Read concurrently with the compaction probe: omp continues goals only in the
@@ -513,7 +529,6 @@ export async function writeRpcOverlays(
       return null;
     },
   );
-  const ompVersion = readInstalledOmpVersion(ompPath);
   await writeCompactionOverlay(record, absLineageDir, ompPath, projectCwd, overlays);
   const modes = await goalModes;
   try {
@@ -527,7 +542,7 @@ export async function writeRpcOverlays(
   // unless the user's config layers name the key — an explicit value either
   // way is theirs. Terminal tabs never reach here: the TUI defaults it on.
   const outPin =
-    supportsOutReplies(await ompVersion) &&
+    supportsOutReplies(ompVersion) &&
     readLayeredConfigScalar(record.projectCwd, "out", "enabled") === undefined;
   try {
     const overlay = writeOutRepliesOverlay(absLineageDir, outPin ? true : null);

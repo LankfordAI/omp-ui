@@ -14,6 +14,8 @@ import {
   stampOmpManager,
   parseOmpVersion,
   readInstalledOmpVersion,
+  readInstalledOmpVersionCached,
+  resetInstalledOmpVersionCache,
 } from "./omp-update";
 import { compareVersions } from "./semver";
 import { LOGOUT_ACCOUNTS_MIN_OMP } from "./provider-accounts";
@@ -189,6 +191,46 @@ describe("readInstalledOmpVersion", () => {
 
   it("returns null when the runner throws", async () => {
     expect(await readInstalledOmpVersion("/x/omp", async () => { throw new Error("no"); })).toBeNull();
+  });
+});
+
+describe("readInstalledOmpVersionCached", () => {
+  it("memoizes per path and re-reads after a reset; never caches a failure", async () => {
+    let calls = 0;
+    const runner = async () => {
+      calls += 1;
+      return "omp/19.4.11";
+    };
+    const p = path.join(mkTmp(), "omp");
+    expect(await readInstalledOmpVersionCached(p, runner)).toBe("19.4.11");
+    expect(await readInstalledOmpVersionCached(p, runner)).toBe("19.4.11");
+    expect(calls).toBe(1);
+    resetInstalledOmpVersionCache(p);
+    expect(await readInstalledOmpVersionCached(p, runner)).toBe("19.4.11");
+    expect(calls).toBe(2);
+
+    const failing = async () => {
+      throw new Error("no binary");
+    };
+    const q = path.join(mkTmp(), "omp");
+    expect(await readInstalledOmpVersionCached(q, failing)).toBeNull();
+    expect(await readInstalledOmpVersionCached(q, runner)).toBe("19.4.11");
+  });
+
+  it("drops a version read that raced an update reset instead of caching the stale build (#1688)", async () => {
+    const p = path.join(mkTmp(), "omp");
+    let release: (value: string) => void = () => {};
+    const runner = () => new Promise<string>((resolve) => {
+      release = resolve;
+    });
+    const inFlight = readInstalledOmpVersionCached(p, runner);
+    // The update finishes while the old binary's `--version` is still running:
+    // downloadOmp resets the path, and the late reader must not resurrect the
+    // pre-update version from the run it started before the rename.
+    resetInstalledOmpVersionCache(p);
+    release("omp/19.4.10");
+    expect(await inFlight).toBe("19.4.10");
+    expect(await readInstalledOmpVersionCached(p, async () => "omp/19.4.11")).toBe("19.4.11");
   });
 });
 

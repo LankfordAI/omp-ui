@@ -104,4 +104,83 @@ describe("mcp-preferences-overlay", () => {
     expect(fs.existsSync(stalePath)).toBe(false);
     expect(warn).toHaveBeenCalledTimes(1);
   });
+
+  it("under union semantics (>= 19.4.11) writes only preference entries and honours enabledExtensions (#1688)", () => {
+    const root = makeTmpDir();
+    const agentDir = path.join(root, "agent");
+    const projectDir = path.join(root, "project");
+    const lineageDir = path.join(root, "lineage");
+    fs.mkdirSync(agentDir, { recursive: true });
+    fs.mkdirSync(path.join(projectDir, ".omp"), { recursive: true });
+    fs.mkdirSync(lineageDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(agentDir, "config.yml"),
+      "disabledExtensions:\n  - ext:global-only\n  - mcp:kept-on\n",
+    );
+    fs.writeFileSync(
+      path.join(projectDir, ".omp", "config.yml"),
+      "disabledExtensions:\n  - mcp:beta\nenabledExtensions:\n  - mcp:kept-on\n",
+    );
+
+    const result = writeMcpPreferencesOverlay(lineageDir, projectDir, ["alpha", "kept-on"], null, {
+      env: { PI_CODING_AGENT_DIR: agentDir },
+      ompVersion: "19.4.11",
+    });
+
+    expect(result.failedClosed).toBe(false);
+    // The overlay carries base ∪ preferences as a whole array, which is correct
+    // under add semantics too (a set union of what is already below), except
+    // that `kept-on` — rescued by the project layer's enabledExtensions — never
+    // re-enters the base list, and it is dropped from the effective set: omp's
+    // subtraction outranks the overlay entry, so it is never actually off.
+    expect(fs.readFileSync(result.path!, "utf8")).toBe(
+      'disabledExtensions: ["ext:global-only", "mcp:alpha", "mcp:beta", "mcp:kept-on"]\n',
+    );
+    expect([...result.effectiveDisabledMcp].sort()).toEqual(["alpha", "beta"]);
+  });
+
+  it("lets an empty project disabledExtensions clear the global layer under union semantics (#1688)", () => {
+    const root = makeTmpDir();
+    const agentDir = path.join(root, "agent");
+    const projectDir = path.join(root, "project");
+    const lineageDir = path.join(root, "lineage");
+    fs.mkdirSync(agentDir, { recursive: true });
+    fs.mkdirSync(path.join(projectDir, ".omp"), { recursive: true });
+    fs.mkdirSync(lineageDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(agentDir, "config.yml"),
+      "disabledExtensions:\n  - mcp:cleared\n",
+    );
+    fs.writeFileSync(path.join(projectDir, ".omp", "config.yml"), "disabledExtensions: []\n");
+
+    const res = resolveMcpDisabledExtensions(projectDir, ["alpha"], null, {
+      PI_CODING_AGENT_DIR: agentDir,
+    }, "19.4.11");
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    // The cleared global entry must NOT be re-added through the overlay array.
+    expect(res.disabledExtensions).toEqual(["mcp:alpha"]);
+    expect([...res.effectiveDisabledMcp]).toEqual(["alpha"]);
+  });
+
+  it("keeps whole-array replace behaviour for older binaries", () => {
+    const root = makeTmpDir();
+    const agentDir = path.join(root, "agent");
+    const lineageDir = path.join(root, "lineage");
+    fs.mkdirSync(agentDir, { recursive: true });
+    fs.mkdirSync(lineageDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(agentDir, "config.yml"),
+      "disabledExtensions:\n  - ext:global-only\n",
+    );
+
+    const result = writeMcpPreferencesOverlay(lineageDir, null, ["alpha"], null, {
+      env: { PI_CODING_AGENT_DIR: agentDir },
+      ompVersion: "19.4.10",
+    });
+    expect(fs.readFileSync(result.path!, "utf8")).toBe(
+      'disabledExtensions: ["ext:global-only", "mcp:alpha"]\n',
+    );
+  });
 });
+

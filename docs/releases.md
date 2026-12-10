@@ -6,6 +6,7 @@ This guide explains what users receive from a release and how maintainers publis
 
 - The live-share chip and Share-live dialog now name what the host is waiting on (approval prompt, typed answer, or open dialog) when omp 19.4.10 reports the wait kind (`inputKind`) in its collab registry (#1668).
 - The providers page lists "Google AI Ultra" sign-in (`google-ai-ultra`, omp 19.4.10) first among provider logins, ahead of the Gemini API key, matching omp's own `/login` ordering; the device flow — Google consent URL and paste-code prompt — runs through the existing in-app sign-in (#1669).
+- The MCP manager and Settings → MCP servers now read `disabledExtensions` the way omp 19.4.11+ does: a project or global layer's list adds to the other instead of replacing it, and a server a config layer's `enabledExtensions` keeps on despite a disable shows "Kept on by enabledExtensions" rather than silently disagreeing with the launched harness (#1688).
 
 Nothing since [v0.43.1](https://github.com/LankfordAI/omp-ui/releases/tag/v0.43.1). Add one bullet per shipped change here, citing its issue as `#N`; the release tag lifts these into Highlights.
 

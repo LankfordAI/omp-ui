@@ -240,6 +240,13 @@ export function McpPreferencesSection({
                           {sourceDisabledCause(entry)}
                         </p>
                       )}
+                      {entry.keptEnabledBy === "enabledExtensions" && (
+                        // omp >= 19.4.11: the config key outranks every disable,
+                        // preferences included — say so instead of pretending (#1688).
+                        <p className="mt-0.5 text-xs text-ink-faint">
+                          A config layer&apos;s enabledExtensions outranks the preference shown here.
+                        </p>
+                      )}
                       {scope === "project" && !resolved.disabledInSource && (
                         <p className="mt-0.5 text-xs text-ink-faint">
                           {resolved.projectChoice === "default"

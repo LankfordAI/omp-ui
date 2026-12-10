@@ -203,6 +203,20 @@ describe("McpPreferencesSection", () => {
     expect(document.body.querySelectorAll('[role="group"]')).toHaveLength(0);
   });
 
+  it("says when an enabledExtensions config layer outranks the preference", async () => {
+    backendMock.getMcpServers.mockResolvedValue({
+      servers: [makeServer({ name: "rescued", keptEnabledBy: "enabledExtensions" })],
+      errors: [],
+    });
+    useStore.setState({ state: backendState({ mcpDisabled: ["rescued"] }) });
+
+    await renderSection({ scope: "global", project: null, instanceId: null });
+
+    expect(document.body.textContent).toContain(
+      "A config layer's enabledExtensions outranks the preference shown here.",
+    );
+  });
+
   it("routes Edit mcp.json configs… and Edit project mcp.json… including remote instanceId", async () => {
     const openCapabilitiesViewer = vi.fn();
     const closeSettings = vi.fn();

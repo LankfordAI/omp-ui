@@ -645,6 +645,20 @@ describe("CapabilitiesViewer — MCP tab", () => {
     expect(pinned.dataset.tip).toBe("Disabled in config.yml (disabledExtensions).");
   });
 
+  it("marks a server an enabledExtensions layer keeps on instead of showing it disabled", async () => {
+    backendMock.getMcpServers.mockResolvedValue({
+      servers: [{ ...userNativeRow, keptEnabledBy: "enabledExtensions" }],
+      errors: [],
+    } satisfies McpServersResult);
+    useStore.setState({ capabilitiesViewer: { scopeCwd: null, section: "mcp", instanceId: null }, state: null });
+
+    await renderManager();
+
+    expect(document.body.textContent).toContain("Kept on by enabledExtensions");
+    // The row is ON, so its switch stays togglable — the key only outranks config disables.
+    expect(switchFor(`Disable ${userNativeRow.name}`).disabled).toBe(false);
+  });
+
   it("keeps an allowlist-force-enabled row togglable and warns that the pin clears", async () => {
     const pinnedOn: McpServerEntry = {
       ...toolRow,

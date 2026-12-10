@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getOmpAgentDir, readEffectiveTopLevelConfigList } from "./omp-config";
+import { getOmpAgentDir, readEffectiveDisabledExtensions } from "./omp-config";
 import * as atomicWrite from "./atomic-write";
 import { isValidMcpServerName } from "./mcp-preferences";
 import type { McpRemoveServerRequest, McpUpsertServerRequest } from "./customizations-types";
@@ -389,6 +389,7 @@ async function readServerLists(
 export async function resolveMcpServers(
   projectCwd: string | null,
   env: NodeJS.ProcessEnv = process.env,
+  ompVersion: string | null = null,
 ): Promise<McpServersResult> {
   const errors: McpServersResult["errors"] = [];
   const servers: McpServerEntry[] = [];
@@ -397,11 +398,22 @@ export async function resolveMcpServers(
 
   const agentDir = getOmpAgentDir(env);
   const { denylist, allowlist } = await readServerLists(path.join(agentDir, "mcp.json"), errors);
-  const disabledExtRes = readEffectiveTopLevelConfigList(projectCwd, "disabledExtensions", env);
+  // `ompVersion` decides the layer semantics (union + `enabledExtensions` from
+  // omp 19.4.11, replace before — issue #1688); null reads as pre-union.
+  const disabledExtRes = readEffectiveDisabledExtensions(projectCwd, ompVersion, env);
   const disabledExtensions = new Set<string>();
+  /** Ids a layer's `enabledExtensions` keeps on; also the pre-subtraction disable union. */
+  const enabledExtensions = new Set<string>();
+  const disabledUnion = new Set<string>();
   if (disabledExtRes.ok) {
-    for (const item of disabledExtRes.value ?? []) {
+    for (const item of disabledExtRes.disabled) {
       disabledExtensions.add(item);
+    }
+    for (const item of disabledExtRes.enabled) {
+      enabledExtensions.add(item);
+    }
+    for (const item of disabledExtRes.disabledUnion) {
+      disabledUnion.add(item);
     }
   } else {
     errors.push({ path: disabledExtRes.path, message: disabledExtRes.reason });
@@ -466,6 +478,14 @@ export async function resolveMcpServers(
         if (entry.state !== "disabled" && disabledExtensions.has(`mcp:${entry.name}`)) {
           entry.state = "disabled";
           entry.disabledBy = "disabledExtensions";
+        } else if (
+          entry.state !== "disabled" &&
+          disabledUnion.has(`mcp:${entry.name}`) &&
+          enabledExtensions.has(`mcp:${entry.name}`)
+        ) {
+          // 19.4.11 `enabledExtensions` rescues this row from a config-layer
+          // disable; the row stays ON, and the UI says why (#1688).
+          entry.keptEnabledBy = "enabledExtensions";
         }
         claimed.set(name, entry);
         servers.push(entry);
@@ -602,6 +622,7 @@ async function stageClearUserAllowlistEntry(
 export async function setMcpServerEnabled(
   req: McpSetEnabledRequest,
   env: NodeJS.ProcessEnv = process.env,
+  ompVersion: string | null = null,
 ): Promise<McpServersResult> {
   const writes = new McpConfigWriteSet();
   if (req.projectCwd === null) {
@@ -610,7 +631,7 @@ export async function setMcpServerEnabled(
     await stageProjectServerEnabled(writes, req.projectCwd, req.name, req.enabled, env);
   }
   writes.commit();
-  return resolveMcpServers(req.projectCwd, env);
+  return resolveMcpServers(req.projectCwd, env, ompVersion);
 }
 
 /**
@@ -906,6 +927,7 @@ function cleanStringRecord(record: Record<string, string> | undefined): Record<s
 export async function upsertMcpServer(
   req: McpUpsertServerRequest,
   env: NodeJS.ProcessEnv = process.env,
+  ompVersion: string | null = null,
 ): Promise<McpServersResult> {
   if (!isValidMcpServerName(req.name)) {
     throw new Error(`Invalid MCP server name: ${req.name}`);
@@ -964,7 +986,7 @@ export async function upsertMcpServer(
   const mode = hasSecrets && process.platform !== "win32" ? 0o600 : undefined;
   await writes.stageConfig(targetPath, updated, mode);
   writes.commit();
-  return resolveMcpServers(req.projectCwd, env);
+  return resolveMcpServers(req.projectCwd, env, ompVersion);
 }
 
 /**
@@ -974,6 +996,7 @@ export async function upsertMcpServer(
 export async function removeMcpServer(
   req: McpRemoveServerRequest,
   env: NodeJS.ProcessEnv = process.env,
+  ompVersion: string | null = null,
 ): Promise<McpServersResult> {
   if (!isValidMcpServerName(req.name)) {
     throw new Error(`Invalid MCP server name: ${req.name}`);
@@ -985,7 +1008,7 @@ export async function removeMcpServer(
       : path.join(req.scope.projectCwd, ".omp", "mcp.json");
 
   if (!fs.existsSync(targetPath)) {
-    return resolveMcpServers(req.projectCwd, env);
+    return resolveMcpServers(req.projectCwd, env, ompVersion);
   }
 
   const writes = new McpConfigWriteSet();
@@ -1009,5 +1032,5 @@ export async function removeMcpServer(
 
   await writes.stageConfig(targetPath, updated);
   writes.commit();
-  return resolveMcpServers(req.projectCwd, env);
+  return resolveMcpServers(req.projectCwd, env, ompVersion);
 }

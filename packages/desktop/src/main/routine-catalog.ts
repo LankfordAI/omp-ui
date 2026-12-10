@@ -11,6 +11,7 @@ import {
   normalizeControlFrame,
   mcpDisabledSetKey,
   parseCapabilitySnapshot,
+  readInstalledOmpVersionCached,
   resolveMcpServers,
   resolveMcpDisabledExtensions,
   writeCapabilitiesExtension,
@@ -258,9 +259,13 @@ export function createDefaultCatalogProbeRunner(
       else finish(new Error(`tool catalog probe timed out after ${Math.round(timeoutMs / 1000)}s`));
     }, timeoutMs);
     try {
+      // Same version semantics as the session overlay writer (#1688).
+      const probeVersion = await readInstalledOmpVersionCached(ompPath);
       const overlayPath =
         mcpPrefs !== undefined
-          ? writeMcpPreferencesOverlay(tmpDir, projectCwd, mcpPrefs.globalDisabled, mcpPrefs.projectOverrides).path
+          ? writeMcpPreferencesOverlay(tmpDir, projectCwd, mcpPrefs.globalDisabled, mcpPrefs.projectOverrides, {
+              ompVersion: probeVersion,
+            }).path
           : null;
       client = new RpcClient({
         cwd: projectCwd,
@@ -330,7 +335,10 @@ export class RoutineCatalogService {
 
   constructor(private readonly deps: RoutineCatalogServiceDeps) {
     this.now = deps.now ?? Date.now;
-    this.resolveMcp = deps.resolveMcp ?? ((cwd) => resolveMcpServers(cwd));
+    this.resolveMcp =
+      deps.resolveMcp ??
+      (async (cwd) =>
+        resolveMcpServers(cwd, undefined, await readInstalledOmpVersionCached(deps.getOmpPath?.() ?? null)));
     this.runProbe =
       deps.runProbe ??
       createDefaultCatalogProbeRunner(deps.getOmpPath ?? (() => null), deps.probeEnv);
@@ -348,10 +356,15 @@ export class RoutineCatalogService {
     // An unreadable MCP config fingerprints as "none" and contributes no stale servers.
     const mcpResult = await this.resolveMcp(projectCwd).catch(() => null);
     const mcpPrefs = this.deps.mcpPreferences?.(projectCwd);
+    // Disabled-set semantics follow the installed binary (union from 19.4.11, #1688),
+    // matching what the spawn wrote into its overlay and launched key.
+    const probeVersion = await readInstalledOmpVersionCached(this.deps.getOmpPath?.() ?? null);
     const resolvedMcpDisabled = resolveMcpDisabledExtensions(
       projectCwd,
       mcpPrefs?.globalDisabled ?? [],
       mcpPrefs?.projectOverrides ?? null,
+      undefined,
+      probeVersion,
     );
     const effectiveDisabledMcp = resolvedMcpDisabled.ok
       ? resolvedMcpDisabled.effectiveDisabledMcp

@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as yaml from "js-yaml";
 import { resolveProfile } from "./paths";
+import { compareVersions } from "./semver";
 
 import {
   formatModelRole,
@@ -165,10 +166,6 @@ export function readLayeredConfigScalar(
   return resolved;
 }
 
-export type TopLevelListReadResult =
-  | { ok: true; value: string[] | undefined }
-  | { ok: false; path: string; reason: string };
-
 /**
  * Reads the first existing config file (`config.yml` else `config.yaml`) in `dir`.
  * ENOENT skips cleanly; any other I/O error returns `{ ok: false, path, reason }`.
@@ -194,22 +191,78 @@ function readLayerFile(
 }
 
 /**
- * Faithfully reads a top-level YAML string-array setting across omp's config
- * layers (global `config.yml`/`config.yaml`, then project `.omp/config.yml`/`.omp/config.yaml`).
- * Because omp array settings replace across layers, the last layer that defines
- * `key` wins; returns `{ ok: true, value: undefined }` when no layer sets it.
+ * omp 19.4.11 changed `disabledExtensions` layer semantics: a project or
+ * `--config` list now adds to the global one instead of replacing it, an empty
+ * list still clears every lower layer, and the new `enabledExtensions` key
+ * (also unioned across layers) subtracts from the result — an id named there
+ * stays enabled even where another layer disables it (upstream #22389). Below
+ * this version, `disabledExtensions` replaced across layers and
+ * `enabledExtensions` did not exist.
  */
-export function readEffectiveTopLevelConfigList(
-  projectCwd: string | null,
+export const EXTENSION_LIST_UNION_MIN_OMP = "19.4.11";
+
+/** Unknown version is unsupported: a binary we cannot identify may predate the union change. */
+export function supportsExtensionListUnion(ompVersion: string | null): boolean {
+  return ompVersion !== null && compareVersions(ompVersion, EXTENSION_LIST_UNION_MIN_OMP) >= 0;
+}
+
+export type DisabledExtensionsRead =
+  | {
+      /** Extension ids omp actually disables (clearing and `enabledExtensions` subtraction applied). */
+      ok: true;
+      disabled: string[];
+      /** Union of every layer's `disabledExtensions` after clearing, before subtraction. */
+      disabledUnion: string[];
+      /** Union of every layer's `enabledExtensions` ids; empty below 19.4.11. */
+      enabled: string[];
+    }
+  | { ok: false; path: string; reason: string };
+
+/** Reads one top-level key out of a parsed config-layer mapping as a string array. */
+function readTopLevelStringArray(
+  record: Record<string, unknown>,
   key: string,
+): { value: string[] } | { error: string } | undefined {
+  if (!Object.prototype.hasOwnProperty.call(record, key)) return undefined;
+  const raw = record[key];
+  if (!Array.isArray(raw) || !raw.every((item): item is string => typeof item === "string")) {
+    return { error: `expected "${key}" to be an array of strings` };
+  }
+  return { value: raw };
+}
+
+/**
+ * Reads omp's extension enable/disable facts for `projectCwd` from its own
+ * config layers (global `config.yml`/`config.yaml`, then project
+ * `.omp/config.yml`/`.omp/config.yaml`) under the semantics the given binary
+ * version applies (see {@link supportsExtensionListUnion}):
+ * - ≥ 19.4.11: `disabled` is the union of every layer's non-empty
+ *   `disabledExtensions` — an empty list at any layer clears everything below
+ *   it — already minus the union of every layer's `enabledExtensions`, and
+ *   `enabled` carries that union so a caller adding its own disables (a
+ *   `--config` overlay) can subtract them too;
+ * - older (and unknown) versions: `disabled` is the last layer that defines
+ *   `disabledExtensions`, `enabled` is empty (`enabledExtensions` did not exist).
+ * Returns `ok: false` with the offending path when a layer cannot be read or
+ * parses badly, so callers fail closed instead of guessing.
+ */
+export function readEffectiveDisabledExtensions(
+  projectCwd: string | null,
+  ompVersion: string | null,
   env: NodeJS.ProcessEnv = process.env,
-): TopLevelListReadResult {
+): DisabledExtensionsRead {
   const dirs: string[] = [getOmpAgentDir(env)];
   if (projectCwd !== null) {
     dirs.push(path.join(projectCwd, ".omp"));
   }
+  const union = supportsExtensionListUnion(ompVersion);
 
-  let resolved: string[] | undefined;
+  // Union mode accumulates across layers (an empty list wipes what came before);
+  // replace mode keeps only the last layer that defines the key.
+  const accumulated: string[] = [];
+  const enabled = new Set<string>();
+  let replaced: string[] | undefined;
+
   for (const dir of dirs) {
     const layer = readLayerFile(dir);
     if (!layer.ok) return layer;
@@ -236,22 +289,41 @@ export function readEffectiveTopLevelConfigList(
         reason: "expected a YAML mapping at document root",
       };
     }
-
     const record = parsed as Record<string, unknown>;
-    if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
 
-    const rawValue = record[key];
-    if (!Array.isArray(rawValue) || !rawValue.every((item): item is string => typeof item === "string")) {
-      return {
-        ok: false,
-        path: layer.path,
-        reason: `expected "${key}" to be an array of strings`,
-      };
+    if (union) {
+      const disabledHere = readTopLevelStringArray(record, "disabledExtensions");
+      if (disabledHere && "error" in disabledHere) {
+        return { ok: false, path: layer.path, reason: disabledHere.error };
+      }
+      if (disabledHere !== undefined) {
+        // An empty list clears every lower layer (upstream's `listReplacedBy`).
+        if (disabledHere.value.length === 0) accumulated.length = 0;
+        else for (const id of disabledHere.value) if (!accumulated.includes(id)) accumulated.push(id);
+      }
+      const enabledHere = readTopLevelStringArray(record, "enabledExtensions");
+      if (enabledHere && "error" in enabledHere) {
+        return { ok: false, path: layer.path, reason: enabledHere.error };
+      }
+      if (enabledHere !== undefined) {
+        for (const id of enabledHere.value) enabled.add(id);
+      }
+    } else {
+      const disabledHere = readTopLevelStringArray(record, "disabledExtensions");
+      if (disabledHere && "error" in disabledHere) {
+        return { ok: false, path: layer.path, reason: disabledHere.error };
+      }
+      // `enabledExtensions` predates nothing here: an older binary ignores a
+      // key it never registered, so a malformed one must not fail this read.
+      if (disabledHere !== undefined) replaced = [...disabledHere.value];
     }
-    resolved = [...rawValue];
   }
 
-  return { ok: true, value: resolved };
+  // Replace mode has no union or subtraction to report: the winning layer's own
+  // list is everything (issue #1688 gates both on 19.4.11).
+  const disabled = union ? accumulated.filter((id) => !enabled.has(id)) : (replaced ?? []);
+  const disabledUnion = union ? [...accumulated] : [...disabled];
+  return { ok: true, disabled, disabledUnion, enabled: [...enabled] };
 }
 
 export interface LayeredList {

@@ -11,6 +11,7 @@ import {
   listMarketplaces,
   manageMarketplace,
   previewSkillsShInstall,
+  readInstalledOmpVersionCached,
   readSkillsShFile,
   removeLocalSkill,
   removeMcpServer,
@@ -201,7 +202,9 @@ export class CustomizationsService {
     const env = this.#env();
     const errors: string[] = [];
 
-    const mcpServers = await resolveMcpServers(validCwd, env);
+    // `disabledExtensions` layer semantics depend on the installed binary (#1688).
+    const statusOmpVersion = await readInstalledOmpVersionCached(ompPath);
+    const mcpServers = await resolveMcpServers(validCwd, env, statusOmpVersion);
     const installedSkills = listInstalledLocalSkills(validCwd, env);
 
     let ompVersion: string | null = null;
@@ -335,7 +338,11 @@ export class CustomizationsService {
     const validCwd = this.#validateProjectCwd(req.projectCwd);
     const scope = this.#validateScope(req.scope);
     return this.#enqueueMutation(async () => {
-      const result = await upsertMcpServer({ ...req, projectCwd: validCwd, scope }, this.#env());
+      const result = await upsertMcpServer(
+        { ...req, projectCwd: validCwd, scope },
+        this.#env(),
+        await readInstalledOmpVersionCached(this.deps.ompPath()),
+      );
       this.deps.onCatalogMutated?.();
       return result;
     });
@@ -345,7 +352,11 @@ export class CustomizationsService {
     const validCwd = this.#validateProjectCwd(req.projectCwd);
     const scope = this.#validateScope(req.scope);
     return this.#enqueueMutation(async () => {
-      const result = await removeMcpServer({ ...req, projectCwd: validCwd, scope }, this.#env());
+      const result = await removeMcpServer(
+        { ...req, projectCwd: validCwd, scope },
+        this.#env(),
+        await readInstalledOmpVersionCached(this.deps.ompPath()),
+      );
       this.deps.onCatalogMutated?.();
       return result;
     });
