@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import katex from "katex";
+import "katex/dist/katex.min.css";
 import type { ThemedToken } from "shiki/core";
 import { isLoopbackHost } from "@omp-ui/core/browser-pane";
 import { parseObsidianNoteUri, type ObsidianNoteTarget } from "@omp-ui/core/vault-shared";

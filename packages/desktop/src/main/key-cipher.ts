@@ -32,20 +32,29 @@ export function electronKeyCipher(platform: NodeJS.Platform = process.platform):
       },
     };
   }
-  const encryptionAvailable = safeStorage.isEncryptionAvailable();
-  const backend = (() => {
-    try {
-      if (platform === "linux") return safeStorage.getSelectedStorageBackend();
-      if (platform === "win32") return encryptionAvailable ? "windows-dpapi" : "unavailable";
-      return platform;
-    } catch {
-      return "unknown";
-    }
-  })();
-  const available = encryptionAvailable && backend !== "basic_text";
+  let probed: { available: boolean; backend: string } | null = null;
+  const probe = (): { available: boolean; backend: string } => {
+    if (probed !== null) return probed;
+    const encryptionAvailable = safeStorage.isEncryptionAvailable();
+    const backend = (() => {
+      try {
+        if (platform === "linux") return safeStorage.getSelectedStorageBackend();
+        if (platform === "win32") return encryptionAvailable ? "windows-dpapi" : "unavailable";
+        return platform;
+      } catch {
+        return "unknown";
+      }
+    })();
+    probed = { available: encryptionAvailable && backend !== "basic_text", backend };
+    return probed;
+  };
   return {
-    available,
-    backend,
+    get available() {
+      return probe().available;
+    },
+    get backend() {
+      return probe().backend;
+    },
     encrypt: (plain) => safeStorage.encryptString(plain),
     decrypt: (blob) => safeStorage.decryptString(blob),
   };

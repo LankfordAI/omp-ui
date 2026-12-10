@@ -1,13 +1,12 @@
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, screen } from "electron";
-import { clearDocumentScratch, clearImageScratch, formatModelRole } from "@omp-ui/core";
-import { MainBackend } from "./backend";
+import { formatModelRole } from "@omp-ui/core/model-role";
+import type { MainBackend } from "./backend";
 import { appUpdateEnabledForBuild } from "./app-update-policy";
 import { decideSubframeNavigation, openExternalSafe } from "./open-external";
 import { setupSpellcheck } from "./spellcheck";
-import { installHtmlArtifactGuard } from "./html-artifact-guard";
-import { ArtifactGuestBroker } from "./artifact-guest-broker";
-import { ArtifactThumbnailCapturer } from "./artifact-thumbnail-capturer";
+import type { ArtifactGuestBroker } from "./artifact-guest-broker";
+import type { ArtifactThumbnailCapturer } from "./artifact-thumbnail-capturer";
 import {
   fitWindowBounds,
   loadWindowState,
@@ -104,8 +103,8 @@ if (!app.requestSingleInstanceLock()) {
   // land on disk (issue #413). whenReady's telemetry below shares this logDir.
   const logDir = join(app.getPath("userData"), "logs");
   const breadcrumbs = createBreadcrumbRing(logDir);
+  let clearScratchOnQuit: (() => void) | null = null;
   breadcrumbs.record("launch", { detail: `v${app.getVersion()} packaged=${app.isPackaged}` });
-
   // No plain uncaughtException handler: that would keep the process limping
   // in undefined state. uncaughtExceptionMonitor records without changing
   // Node's default behavior. A plain unhandledRejection listener REPLACES
@@ -384,6 +383,7 @@ if (!app.requestSingleInstanceLock()) {
 
     const registryFile =
       process.env.OMP_UI_REGISTRY_PATH ?? join(app.getPath("userData"), "registry.json");
+    const appVersion = process.env.OMP_UI_APP_UPDATE_VERSION ?? app.getVersion();
     // Dev/test seam (docs/development.md): when set, every session this instance
     // spawns — fresh or resumed, terminal or native — pins its main model (and, for
     // OMP_UI_TEST_ADVISOR, its advisor model) to a cheap selector. Logged once so a
@@ -397,66 +397,39 @@ if (!app.requestSingleInstanceLock()) {
           }`,
       );
     }
-    const be = new MainBackend(win, registryFile, {
-      setAppUpdateQuitAuthorized: (on) => {
-        updateQuitAuthorized = on;
-      },
-      // omp-ui updates are enabled for packaged Linux, Windows, and macOS
-      // builds; the env override lets a dev run exercise the real flow against
-      // a release.
-      appUpdateEnabled: appUpdateEnabledForBuild({
-        packaged: app.isPackaged,
-        platform: process.platform,
-        forceEnabled: process.env.OMP_UI_APP_UPDATE_ENABLE === "1",
+
+    const {
+      promise: backendReady,
+      resolve: resolveBackendReady,
+      reject: rejectBackendReady,
+    } = Promise.withResolvers<MainBackend>();
+    // Start renderer navigation immediately before reading registry.json so
+    // Chromium's renderer process spawns in parallel with early-boot IPC setup.
+    const rendererLoad = process.env.ELECTRON_RENDERER_URL
+      ? win.loadURL(process.env.ELECTRON_RENDERER_URL)
+      : win.loadFile(join(__dirname, "../renderer/index.html"));
+    void rendererLoad.catch((error: unknown) => {
+      revealWindow();
+      throw error;
+    });
+
+    // Load and register lightweight read-only boot IPC handlers right after
+    // loadFile() so main/index.js stays tiny before whenReady and Chromium
+    // starts spawning the renderer process in parallel.
+    const asProxy = (be: MainBackend) => ({
+      listArtifacts: (req?: unknown) =>
+        (be.handlers().request["artifacts:list"] as (arg?: unknown) => unknown)(req),
+    });
+    const earlyIpcPromise = import("./early-boot-ipc").then(({ registerEarlyBootIpc }) =>
+      registerEarlyBootIpc({
+        win,
+        registryFile,
+        appVersion,
+        spawnGate,
+        getBackend: () => (backend === null ? null : asProxy(backend)),
+        waitForBackend: () => backendReady.then(asProxy),
       }),
-      appVersion: process.env.OMP_UI_APP_UPDATE_VERSION ?? app.getVersion(),
-      // Dev-only AppImage fake: APPIMAGE is never set outside a real AppImage
-      // run, so without this the electron-updater path is unreachable in dev.
-      appUpdateEnv:
-        process.env.OMP_UI_APP_UPDATE_FORMAT === "appimage"
-          ? { APPIMAGE: "/dev/omp-ui.AppImage" }
-          : undefined,
-      // __dirname is out/main in dev and packaged alike, so out/web resolves in both; inside
-      // app.asar Electron's patched fs reads it normally.
-      webRoot: join(__dirname, "../web"),
-      spawnGate,
-      logDir,
-      breadcrumbs,
-    });
-    backend = be;
-    artifactCapturer = new ArtifactThumbnailCapturer(() => be.artifacts);
-    artifactBroker = new ArtifactGuestBroker({
-      root: win.webContents,
-      service: () => be.artifacts,
-      preloadPath: join(__dirname, "../preload/artifact-runtime.js"),
-      capturer: artifactCapturer,
-    });
-    installHtmlArtifactGuard(win.webContents, artifactBroker);
-    stopFdWatchdog = startFdWatchdog({ logDir });
-    be.registerIpc();
-    void be.hydrateAll();
-    void be.startRemote();
-    be.startRemoteInstances();
-    // A .desktop/AppImage/dock launch inherits the session-manager environment,
-    // never ~/.zshrc — so keys the user exported from their shell are invisible
-    // and omp's model catalog collapses to the providers needing no auth. Void-
-    // fired: sessions spawn on user action, long after this settles, and the
-    // stored keys are already applied synchronously in the constructor. The
-    // council chain after it: seeding reads the model catalog, which is only
-    // trustworthy once the recovered keys have landed, and only runs while the
-    // council experiment is on.
-    void be
-      .captureShellKeys()
-      .then(() => (be.isCouncilEnabled() ? be.seedCouncilRosterIfUnset() : undefined))
-      .catch(() => {});
-    // The fresh-spawn gate consults the subscription account cache, so prime
-    // it at boot the same way the shell keys are (issue #368).
-    void be.refreshProviderOAuth();
-    // omp's own defaults leave durable recall off, so seed the divergent
-    // memory keys once into omp's global layer (issue #570). Void-fired like
-    // the pair above: the writes finish long before the user registers a
-    // project and opens the first tab, and a failed pass retries next boot.
-    void be.seedMemoryDefaultsOnce();
+    );
 
     win.on("close", (e) => {
       // updateQuitAuthorized: the close was issued by native quitAndInstall,
@@ -469,21 +442,130 @@ if (!app.requestSingleInstanceLock()) {
       }
     });
 
-    const rendererLoad = process.env.ELECTRON_RENDERER_URL
-      ? win.loadURL(process.env.ELECTRON_RENDERER_URL)
-      : win.loadFile(join(__dirname, "../renderer/index.html"));
-    void rendererLoad.catch((error: unknown) => {
-      revealWindow();
-      throw error;
-    });
+    // Boot full MainBackend right after the renderer completes its initial
+    // state:get (or after a fallback timeout). Yielding 35ms lets the renderer
+    // finish its first-state commit, restoreDesktopView, and first paint with
+    // zero main-thread contention before V8 evaluates the backend module graph.
+    const startFullBackend = (): void => {
+      if (appQuitting || win.isDestroyed()) return;
+      setTimeout(() => {
+        if (appQuitting || win.isDestroyed()) return;
+        void Promise.all([
+          earlyIpcPromise,
+          import("./backend"),
+          import("./artifact-thumbnail-capturer"),
+          import("./artifact-guest-broker"),
+          import("./html-artifact-guard"),
+          import("@omp-ui/core"),
+        ]).then(
+          ([
+            earlyIpc,
+            { MainBackend },
+            { ArtifactThumbnailCapturer },
+            { ArtifactGuestBroker },
+            { installHtmlArtifactGuard },
+            core,
+          ]) => {
+            if (appQuitting || win.isDestroyed()) return;
+            clearScratchOnQuit = () => {
+              core.clearImageScratch();
+              core.clearDocumentScratch();
+            };
+            const be = new MainBackend(win, registryFile, {
+              registry: earlyIpc.registry,
+              setAppUpdateQuitAuthorized: (on) => {
+                updateQuitAuthorized = on;
+              },
+              // omp-ui updates are enabled for packaged Linux, Windows, and macOS
+              // builds; the env override lets a dev run exercise the real flow against
+              // a release.
+              appUpdateEnabled: appUpdateEnabledForBuild({
+                packaged: app.isPackaged,
+                platform: process.platform,
+                forceEnabled: process.env.OMP_UI_APP_UPDATE_ENABLE === "1",
+              }),
+              appVersion,
+              // Dev-only AppImage fake: APPIMAGE is never set outside a real AppImage
+              // run, so without this the electron-updater path is unreachable in dev.
+              appUpdateEnv:
+                process.env.OMP_UI_APP_UPDATE_FORMAT === "appimage"
+                  ? { APPIMAGE: "/dev/omp-ui.AppImage" }
+                  : undefined,
+              // __dirname is out/main in dev and packaged alike, so out/web resolves in both; inside
+              // app.asar Electron's patched fs reads it normally.
+              webRoot: join(__dirname, "../web"),
+              spawnGate,
+              logDir,
+              breadcrumbs,
+            });
+            backend = be;
+            artifactCapturer = new ArtifactThumbnailCapturer(() => be.artifacts);
+            artifactBroker = new ArtifactGuestBroker({
+              root: win.webContents,
+              service: () => be.artifacts,
+              preloadPath: join(__dirname, "../preload/artifact-runtime.js"),
+              capturer: artifactCapturer,
+            });
+            installHtmlArtifactGuard(win.webContents, artifactBroker);
+            stopFdWatchdog = startFdWatchdog({ logDir });
+            earlyIpc.dispose();
+            be.registerIpc();
+            resolveBackendReady(be);
+            void be.hydrateAll();
+            void be.startRemote();
+            be.startRemoteInstances();
+            // A .desktop/AppImage/dock launch inherits the session-manager environment,
+            // never ~/.zshrc — so keys the user exported from their shell are invisible
+            // and omp's model catalog collapses to the providers needing no auth. Void-
+            // fired: sessions spawn on user action, long after this settles, and the
+            // stored keys are already applied synchronously in the constructor. The
+            // council chain after it: seeding reads the model catalog, which is only
+            // trustworthy once the recovered keys have landed, and only runs while the
+            // council experiment is on.
+            void be
+              .captureShellKeys()
+              .then(() => (be.isCouncilEnabled() ? be.seedCouncilRosterIfUnset() : undefined))
+              .catch(() => {});
+            // The fresh-spawn gate consults the subscription account cache, so prime
+            // it at boot the same way the shell keys are (issue #368).
+            void be.refreshProviderOAuth();
+            // omp's own defaults leave durable recall off, so seed the divergent
+            // memory keys once into omp's global layer (issue #570). Void-fired like
+            // the pair above: the writes finish long before the user registers a
+            // project and opens the first tab, and a failed pass retries next boot.
+            void be.seedMemoryDefaultsOnce();
 
-    // omp install/update check (issue #19): silent on offline/no-update,
-    // void-fired so first paint never waits on the registry.
-    be.checkOmpUpdateBackground();
+            // omp install/update check (issue #19): silent on offline/no-update,
+            // void-fired so first paint never waits on the registry.
+            be.checkOmpUpdateBackground();
 
-    // omp-ui's own release check (issue #18): silent on offline/no-update,
-    // void-fired so first paint never waits on GitHub.
-    be.checkAppUpdateBackground();
+            // omp-ui's own release check (issue #18): silent on offline/no-update,
+            // void-fired so first paint never waits on GitHub.
+            be.checkAppUpdateBackground();
+          },
+        ).catch((error: unknown) => {
+          rejectBackendReady(error);
+          const text = error instanceof Error ? (error.stack ?? error.message) : String(error);
+          breadcrumbs.record("main-rejection", { detail: `backend boot failed: ${text}` });
+          appendMainLog(logDir, "main.log", `[error] backend boot failed: ${text}`);
+        });
+      }, 35);
+    };
+    let backendStarted = false;
+    const triggerBackend = (): void => {
+      if (backendStarted) return;
+      backendStarted = true;
+      clearTimeout(fallbackTimer);
+      startFullBackend();
+    };
+    const fallbackTimer = setTimeout(triggerBackend, 400);
+    void earlyIpcPromise
+      .then((earlyIpc) => earlyIpc.hydrated)
+      .then(triggerBackend, (error: unknown) => {
+        const text = error instanceof Error ? (error.stack ?? error.message) : String(error);
+        appendMainLog(logDir, "main.log", `[error] early boot ipc failed: ${text}`);
+        triggerBackend();
+      });
   });
 
   // Explicit kill, never SIGHUP reliance (ConPTY has no hangup semantics) —
@@ -517,8 +599,7 @@ if (!app.requestSingleInstanceLock()) {
     // Sync by contract: the quit must not wait on the release; the child git probes exit with us.
     void backend?.killAll();
     // Pasted-image scratch files are only ever needed by a live omp process.
-    clearImageScratch();
-    clearDocumentScratch();
+    clearScratchOnQuit?.();
   });
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();

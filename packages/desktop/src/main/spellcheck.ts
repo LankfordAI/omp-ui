@@ -38,24 +38,30 @@ export function pickSpellcheckLanguages(available: string[], locale: string): st
  */
 export function setupSpellcheck(win: BrowserWindow): void {
   const ses = win.webContents.session;
-  const languages = pickSpellcheckLanguages(ses.availableSpellCheckerLanguages, app.getLocale());
-
-  // Linux/Windows hunspell dictionaries download on first use; make that
-  // visible in the dev-server terminal instead of failing silently.
-  ses.on("spellcheck-dictionary-download-begin", (_e, code) => {
-    console.info(`[spellcheck] downloading dictionary: ${code}`);
-  });
-  ses.on("spellcheck-dictionary-download-success", (_e, code) => {
-    console.info(`[spellcheck] dictionary downloaded: ${code}`);
-  });
-  ses.on("spellcheck-dictionary-download-failure", (_e, code) => {
-    console.warn(`[spellcheck] dictionary download FAILED: ${code}`);
-  });
-  ses.on("spellcheck-dictionary-initialized", (_e, code) => {
-    console.info(`[spellcheck] dictionary ready: ${code}`);
-  });
+  let listenersAttached = false;
+  let languages: string[] | null = null;
 
   win.webContents.on("did-finish-load", () => {
+    if (!listenersAttached) {
+      listenersAttached = true;
+      // Linux/Windows hunspell dictionaries download on first use; make that
+      // visible in the dev-server terminal instead of failing silently.
+      ses.on("spellcheck-dictionary-download-begin", (_e, code) => {
+        console.info(`[spellcheck] downloading dictionary: ${code}`);
+      });
+      ses.on("spellcheck-dictionary-download-success", (_e, code) => {
+        console.info(`[spellcheck] dictionary downloaded: ${code}`);
+      });
+      ses.on("spellcheck-dictionary-download-failure", (_e, code) => {
+        console.warn(`[spellcheck] dictionary download FAILED: ${code}`);
+      });
+      ses.on("spellcheck-dictionary-initialized", (_e, code) => {
+        console.info(`[spellcheck] dictionary ready: ${code}`);
+      });
+    }
+    if (languages === null) {
+      languages = pickSpellcheckLanguages(ses.availableSpellCheckerLanguages, app.getLocale());
+    }
     // Electron 43 does not bind an already-cached dictionary to a newly loaded
     // renderer when these values are unchanged. Force a state transition so
     // the loaded textarea receives the checker; repeat on hard reloads.
@@ -66,7 +72,6 @@ export function setupSpellcheck(win: BrowserWindow): void {
       `[spellcheck] enabled, languages: ${languages.length > 0 ? languages.join(", ") : "platform-managed"}`,
     );
   });
-
   win.webContents.on("context-menu", (_event, params) => {
     if (!params.isEditable || !params.misspelledWord) return;
     const word = params.misspelledWord;

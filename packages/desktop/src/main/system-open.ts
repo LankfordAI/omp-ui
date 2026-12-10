@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 
-import { withoutAppImageRuntime } from "@omp-ui/core";
+import { withoutAppImageRuntime } from "@omp-ui/core/appimage-env";
 import { shell } from "electron";
 
 /*

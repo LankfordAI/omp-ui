@@ -126,9 +126,23 @@ import {
 import { supportsNativeLive } from "../../lib/live-voice";
 import { canOpenLivePeer, openLivePeer, type LivePeer } from "../../lib/live-peer";
 import { openSttCapture, sttMicErrorMessage } from "../../lib/stt-capture";
-import { planReviewText } from "../../lib/plan-review-text";
 import type { CompactionOutcome, PromptAttachments, RpcTabState, UiStore, WordPredictionFeedback } from "../types";
 
+type PlanReviewTextFn = (source: string, format: "html" | "markdown") => string;
+let loadedPlanReviewText: PlanReviewTextFn | null = null;
+let planReviewTextPromise: Promise<PlanReviewTextFn | null> | null = null;
+function ensurePlanReviewText(): Promise<PlanReviewTextFn | null> {
+  if (loadedPlanReviewText !== null) return Promise.resolve(loadedPlanReviewText);
+  if (planReviewTextPromise === null) {
+    planReviewTextPromise = import("../../lib/plan-review-text")
+      .then((m) => {
+        loadedPlanReviewText = m.planReviewText;
+        return m.planReviewText;
+      })
+      .catch(() => null);
+  }
+  return planReviewTextPromise;
+}
 export type SessionParamsSlice = Pick<
   UiStore,
   | "advisorDefaults"
@@ -1422,8 +1436,14 @@ export function createSessionParamsSlice(
     let text = rt.liveReviewTextCache?.sourceKey === sourceKey
       ? rt.liveReviewTextCache.text : undefined;
     if (text === undefined) {
+      if (loadedPlanReviewText === null) {
+        void ensurePlanReviewText().then((fn) => {
+          if (fn !== null) get().reconcileLivePlanReview(tabId);
+        });
+        return null;
+      }
       try {
-        text = planReviewText(source, html ? "html" : "markdown");
+        text = loadedPlanReviewText(source, html ? "html" : "markdown");
       } catch {
         text = "";
       }

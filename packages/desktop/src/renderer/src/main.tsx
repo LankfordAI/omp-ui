@@ -2,10 +2,10 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { useStore } from "./store";
 import "./style.css";
 
 performance.mark("omp-ui:entry-evaluated");
-
 /**
  * The last-resort surface when the app shell itself throws — per-row damage is
  * absorbed by the transcript's own boundaries and never reaches this. Plain
@@ -34,7 +34,12 @@ function AppCrash({ error }: { error: Error }) {
   );
 }
 
-createRoot(document.getElementById("root")!, {
+const tree = (
+  <ErrorBoundary fallback={(error) => <AppCrash error={error} />}>
+    <App />
+  </ErrorBoundary>
+);
+const root = createRoot(document.getElementById("root")!, {
   // Boundaries above catch render errors; these catch what they can't —
   // errors in effects, event handlers rethrown by React, and anything the
   // boundaries themselves throw. Logging beats React's default silent unmount.
@@ -44,10 +49,24 @@ createRoot(document.getElementById("root")!, {
   onCaughtError: (error, info) => {
     console.error("render error (caught by boundary):", error, info.componentStack);
   },
-}).render(
-  <StrictMode>
-    <ErrorBoundary fallback={(error) => <AppCrash error={error} />}>
-      <App />
-    </ErrorBoundary>
-  </StrictMode>,
-);
+});
+// Render once initial IPC hydration settles (typically <5ms) so React commits
+// the authoritative UI in one pass instead of blocking the IPC reply behind a
+// throwaway skeleton render.
+let mounted = false;
+const mountOnce = (): void => {
+  if (mounted) return;
+  mounted = true;
+  root.render(import.meta.env.DEV ? <StrictMode>{tree}</StrictMode> : tree);
+};
+const fallbackMount = setTimeout(mountOnce, 25);
+void useStore
+  .getState()
+  .init()
+  .catch((error: unknown) => {
+    console.error("initial backend hydration failed:", error);
+  })
+  .finally(() => {
+    clearTimeout(fallbackMount);
+    mountOnce();
+  });

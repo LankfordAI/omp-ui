@@ -4,40 +4,18 @@ import { AppFeedback } from "./components/AppFeedback";
 import { BackdropLayer } from "./components/BackdropLayer";
 import { AppUpdateCard } from "./components/AppUpdateCard";
 import { CommandPalette } from "./components/CommandPalette";
-import { ChangesViewerHost } from "./components/ChangesViewer";
 import { CornerTools } from "./components/CornerTools";
 import { ImageViewerHost } from "./components/ImageViewer";
-import { BrowserPaneClearDialog } from "./components/BrowserPaneClearDialog";
-import { ShareSessionDialog } from "./components/ShareSessionDialog";
-import { ScheduleDialog } from "./components/ScheduleDialog";
-import { ShareLiveDialog } from "./components/ShareLiveDialog";
-import { ShareLiveConfirmDialog } from "./components/ShareLiveConfirmDialog";
-import { DiagnosticsExportDialog } from "./components/DiagnosticsExportDialog";
-import { BulkDeleteSessionsDialog, DeleteSessionDialog } from "./components/DeleteSessionDialog";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { GettingStarted } from "./components/GettingStarted";
-import { SettledRetentionNoticeDialog } from "./components/SettledRetentionNoticeDialog";
-import { inspectorBadgeTotal } from "./components/InspectorRail";
+import { inspectorBadgeTotal } from "./lib/inspector-badges";
 import { findSwarmSummary } from "./lib/sidebar-sessions";
-import { SessionTreeViewer } from "./components/SessionTreeViewer";
-import { NewExperimentDialog } from "./components/NewExperimentDialog";
-import { NewSessionDialog } from "./components/NewSessionDialog";
-import { MigrateSessionDialog } from "./components/MigrateSessionDialog";
-import { CopyProjectDialog } from "./components/fleet/CopyProjectDialog";
-import { ProjectQuickOpen } from "./components/ProjectQuickOpen";
-import { FinishWorktreeDialog } from "./components/FinishWorktreeDialog";
-import { FleetTerminalView } from "./components/fleet/FleetTerminalView";
 import { RoutineFocusProvider } from "./components/RoutineFocusProvider";
 import { RoutinesHostMenu } from "./components/routines/RoutinesHostMenu";
 import { OmpUpdateCard } from "./components/OmpUpdateCard";
 import { SettleToast } from "./components/SettleToast";
 import { GpuCrashCard } from "./components/GpuCrashCard";
 import { BackgroundSeedToast } from "./components/BackgroundSeedToast";
-import { ProjectPicker } from "./components/ProjectPicker";
-import { RpcTab } from "./components/RpcTab";
-import { SessionHud } from "./components/SessionHud";
 import { Sidebar } from "./components/Sidebar";
-import { TerminalTab } from "./components/TerminalTab";
 import { Button, Chevron, IconButton, IconInspect, IconPlus, TooltipLayer, UpdateCard } from "./components/ui";
 import { cn } from "./lib/cn";
 import { AndroidBackTab } from "./lib/android-back";
@@ -93,7 +71,30 @@ const [Artifacts, loadArtifacts] = lazyView(() => import("./components/artifacts
 const [Lab, loadLab] = lazyView(() => import("./components/lab/Lab").then((m) => m.Lab));
 const [Stats, loadStats] = lazyView(() => import("./components/stats/Stats").then((m) => m.Stats));
 const [Fleet, loadFleet] = lazyView(() => import("./components/fleet/Fleet").then((m) => m.Fleet));
-const LAZY_VIEW_LOADERS = [loadSettings, loadCapabilitiesViewer, loadRoutinesView, loadCustomizationsView, loadArtifacts, loadLab, loadStats, loadFleet];
+const [RpcTab, loadRpcTab] = lazyView(() => import("./components/RpcTab").then((m) => m.RpcTab));
+const [TerminalTab, loadTerminalTab] = lazyView(() => import("./components/TerminalTab").then((m) => m.TerminalTab));
+const [SessionHud, loadSessionHud] = lazyView(() => import("./components/SessionHud").then((m) => m.SessionHud));
+const [FleetTerminalView] = lazyView(() => import("./components/fleet/FleetTerminalView").then((m) => m.FleetTerminalView));
+const [ChangesViewerHost] = lazyView(() => import("./components/ChangesViewer").then((m) => m.ChangesViewerHost));
+const [BrowserPaneClearDialog] = lazyView(() => import("./components/BrowserPaneClearDialog").then((m) => m.BrowserPaneClearDialog));
+const [ShareSessionDialog] = lazyView(() => import("./components/ShareSessionDialog").then((m) => m.ShareSessionDialog));
+const [ScheduleDialog] = lazyView(() => import("./components/ScheduleDialog").then((m) => m.ScheduleDialog));
+const [ShareLiveDialog] = lazyView(() => import("./components/ShareLiveDialog").then((m) => m.ShareLiveDialog));
+const [ShareLiveConfirmDialog] = lazyView(() => import("./components/ShareLiveConfirmDialog").then((m) => m.ShareLiveConfirmDialog));
+const [DiagnosticsExportDialog] = lazyView(() => import("./components/DiagnosticsExportDialog").then((m) => m.DiagnosticsExportDialog));
+const [DeleteSessionDialog] = lazyView(() => import("./components/DeleteSessionDialog").then((m) => m.DeleteSessionDialog));
+const [BulkDeleteSessionsDialog] = lazyView(() => import("./components/DeleteSessionDialog").then((m) => m.BulkDeleteSessionsDialog));
+const [GettingStarted] = lazyView(() => import("./components/GettingStarted").then((m) => m.GettingStarted));
+const [SettledRetentionNoticeDialog] = lazyView(() => import("./components/SettledRetentionNoticeDialog").then((m) => m.SettledRetentionNoticeDialog));
+const [SessionTreeViewer] = lazyView(() => import("./components/SessionTreeViewer").then((m) => m.SessionTreeViewer));
+const [NewExperimentDialog] = lazyView(() => import("./components/NewExperimentDialog").then((m) => m.NewExperimentDialog));
+const [NewSessionDialog] = lazyView(() => import("./components/NewSessionDialog").then((m) => m.NewSessionDialog));
+const [MigrateSessionDialog] = lazyView(() => import("./components/MigrateSessionDialog").then((m) => m.MigrateSessionDialog));
+const [CopyProjectDialog] = lazyView(() => import("./components/fleet/CopyProjectDialog").then((m) => m.CopyProjectDialog));
+const [ProjectQuickOpen] = lazyView(() => import("./components/ProjectQuickOpen").then((m) => m.ProjectQuickOpen));
+const [FinishWorktreeDialog] = lazyView(() => import("./components/FinishWorktreeDialog").then((m) => m.FinishWorktreeDialog));
+const [ProjectPicker] = lazyView(() => import("./components/ProjectPicker").then((m) => m.ProjectPicker));
+const LAZY_VIEW_LOADERS = [loadSettings, loadRpcTab, loadSessionHud, loadTerminalTab, loadCapabilitiesViewer, loadRoutinesView, loadCustomizationsView, loadArtifacts, loadLab, loadStats, loadFleet];
 /** Shown in place of a lazily loaded view whose chunk or render failed. */
 function ViewFailed({ error }: { error: Error }) {
   return (
@@ -207,7 +208,7 @@ function TitleBar() {
           <RoutinesHostMenu />
         </div>
       ) : customizationsOpen ? <span className="min-w-0 flex-1 truncate px-3 text-sm text-ink-dim">Customizations</span> : artifactsOpen ? <span className="min-w-0 flex-1 truncate px-3 text-sm text-ink-dim">Artifacts</span> : activeTab?.mode === "rpc-ui" ? (
-        <SessionHud tabId={activeTab.tabId} />
+        <Deferred><SessionHud tabId={activeTab.tabId} /></Deferred>
       ) : (
         <>
           {title && (
@@ -698,11 +699,13 @@ export default function App() {
                   style={{ display: shown ? "block" : "none" }}
                 >
                   <AndroidBackTab.Provider value={t.tabId}>
+                  <Deferred>
                   {t.mode === "rpc-ui" ? (
                     <RpcTab tabId={t.tabId} active={shown} />
                   ) : (
                     <TerminalTab tabId={t.tabId} active={shown} />
                   )}
+                  </Deferred>
                   </AndroidBackTab.Provider>
                 </div>
               );
@@ -716,7 +719,7 @@ export default function App() {
             {/* Every open fleet terminal stays mounted, hidden with `display`, so Back to Fleet keeps its scrollback (#991). */}
             {fleetTerminals.map((ft) => (
               <div key={ft.terminalId} className="absolute inset-0" style={{ display: artifacts === null && !routinesOpen && !customizationsOpen && !fleetOpen && ft.terminalId === shownFleetTerminal ? "block" : "none" }}>
-                <FleetTerminalView terminal={ft} />
+                <Deferred><FleetTerminalView terminal={ft} /></Deferred>
               </div>
             ))}
             {homeOpen && (restoringTabs ? <RestoringSessions /> : <Welcome />)}
@@ -726,7 +729,7 @@ export default function App() {
       <CommandPalette />
       <TooltipLayer />
       <ImageViewerHost />
-      <ChangesViewerHost />
+      <Deferred><ChangesViewerHost /></Deferred>
       {/* Both update cards share one corner stack (issue #19): cards that
           render null leave no gap; when both show, the app card sits on top. */}
       <div className="fixed right-[max(1rem,var(--safe-right))] bottom-[max(1rem,var(--safe-bottom))] z-40 flex w-80 max-w-[calc(100vw-var(--safe-left)-var(--safe-right)-2rem)] flex-col gap-2">
@@ -736,6 +739,7 @@ export default function App() {
         <GpuCrashCard />
         <BackgroundSeedToast />
       </div>
+      <Deferred>
       {deleteConfirmation && (
         <DeleteSessionDialog key={deleteConfirmation.tabId} confirmation={deleteConfirmation} />
       )}
@@ -747,6 +751,7 @@ export default function App() {
       {scheduleDialogTab !== null && <ScheduleDialog tabId={scheduleDialogTab} />}
       {shareLiveTab !== null && <ShareLiveDialog tabId={shareLiveTab} />}
       {shareLiveConfirm !== null && <ShareLiveConfirmDialog />}
+      </Deferred>
       <Deferred>
         {capabilitiesModal !== null && (
           <CapabilitiesViewer
@@ -757,6 +762,7 @@ export default function App() {
           />
         )}
       </Deferred>
+      <Deferred>
       {treeModal !== null && <SessionTreeViewer />}
       {newSessionDialog !== null && <NewSessionDialog />}
       {projectQuickOpen !== null && <ProjectQuickOpen />}
@@ -785,6 +791,7 @@ export default function App() {
           in useOverlay's stack (issue #623). */}
       {gettingStartedOpen && <GettingStarted />}
       {settledRetentionNoticeOpen && <SettledRetentionNoticeDialog />}
+      </Deferred>
       <Deferred>{settingsOpen && <Settings />}</Deferred>
       {/* Feedback last of the root surfaces: its dialogs must outrank every
           other overlay in the stack (issue #373). */}

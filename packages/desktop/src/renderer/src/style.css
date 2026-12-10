@@ -20,9 +20,6 @@
 @import "@fontsource/ubuntu/700.css";
 @import "@fontsource/ubuntu-mono/400.css";
 @import "@fontsource/ubuntu-mono/700.css";
-/* Locally bundled KaTeX (issue #191): the stylesheet and its relative font
-   assets are emitted into both renderer builds — no CDN, no runtime network. */
-@import "katex/dist/katex.min.css";
 
 
 /* KaTeX in the native transcript (issue #191). The display wrapper carries
