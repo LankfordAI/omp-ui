@@ -29,6 +29,8 @@ import {
   RPC_COMMAND_TIMEOUT_MS,
   RpcCommandAbandonedError,
   RpcCommandTimeoutError,
+  dropExited,
+  dropHibernated,
   dropPlanHandoff,
   isLateAckCommand,
   peekTabRuntime,
@@ -815,7 +817,15 @@ export function createRpcCommandSlice(
   };
 
   const bootRpcTab = async (tabId: string, opts?: { fromReady?: boolean }): Promise<void> => {
-    set((state) => ({ handedOffFor: dropPlanHandoff(state.handedOffFor, tabId) }));
+    set((state) => ({
+      handedOffFor: dropPlanHandoff(state.handedOffFor, tabId),
+      ...(opts?.fromReady === true
+        ? {
+            exited: dropExited(state.exited, tabId),
+            hibernated: dropHibernated(state.hibernated, tabId),
+          }
+        : {}),
+    }));
     if (rpcBooting.has(tabId)) return;
     rpcBooting.add(tabId);
     try {

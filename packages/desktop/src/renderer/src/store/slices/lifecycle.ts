@@ -689,8 +689,8 @@ export function createLifecycleSlice(
       ),
     );
     if (isLinkedReview) {
-      // Linked review keeps the planner read-only and lets PlanReviewManager warm-park it
-      // (intent: "park", never settling it) once its closing verdict turn ends.
+      // Linked review keeps both planner and builder live until the planner is settled;
+      // notify main that initial seeding finished (clearing awaitingInitialSeed).
       void backendFor(instanceId).notifyLinkedPlanBuilderSeeded(srcTabId, freshId).catch(() => undefined);
       return;
     }

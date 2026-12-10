@@ -32,9 +32,6 @@ import {
 } from "@omp-ui/core";
 import type { SwarmNotificationPayload } from "./desktop-notifier";
 
-const HANDOFF_SOURCE_GRACE_MS = 10_000;
-const PLANNER_PARK_IDLE_MS = 15_000;
-const BUILDER_PARK_IDLE_MS = 30_000;
 const SUMMARY_TIMEOUT_MS = 5_000;
 const DIFF_STAT_MAX_CHARS = 3_500;
 const GIT_STATUS_MAX_CHARS = 2_000;
@@ -93,7 +90,6 @@ export interface PlanReviewManagerDeps {
   sendRpc: (tabId: string, cmd: RpcFrame) => void;
   resumeTab: (tabId: string, initialCommands: RpcFrame[], opts?: { planMode?: boolean }) => Promise<void>;
   relaunchTab: (tabId: string, initialCommands: RpcFrame[], opts?: { planMode?: boolean }) => Promise<void>;
-  parkTab: (tabId: string) => Promise<boolean>;
   settleTab: (tabId: string, opts?: { reclaimWorktree?: boolean; allowPlanReviewPartner?: boolean }) => Promise<boolean>;
   readSessionSummary: (tabId: string) => Promise<string>;
   readSessionStatus: (tabId: string) => Promise<SessionStatus | null>;
@@ -215,7 +211,6 @@ export class PlanReviewManager {
   private readonly links = new Map<string, PersistedPlanReviewLink>();
   private readonly byTab = new Map<string, string>();
   private readonly chains = new Map<string, Promise<unknown>>();
-  private readonly parkTimers = new Map<string, NodeJS.Timeout>();
   private readonly builderTurnSeq = new Map<string, number>();
   private readonly lastReviewedBuilderTurnSeq = new Map<string, number>();
   private readonly waitingForPlannerRelaunch = new Set<string>();
@@ -276,8 +271,6 @@ export class PlanReviewManager {
 
   dispose(): void {
     this.disposed = true;
-    for (const timer of this.parkTimers.values()) clearTimeout(timer);
-    this.parkTimers.clear();
   }
 
   private linkPath(linkId: string): string {
@@ -357,24 +350,16 @@ export class PlanReviewManager {
     return isModeLockingPlanReviewPhase(link.phase);
   }
 
-  /** True when `tabId` is allowed to warm-park (`intent: "park"`) without entering Settled. */
-  canPark(tabId: string): boolean {
-    const link = this.linkForTab(tabId);
-    if (!link || link.phase === "closed") return false;
-    if (link.plannerTabId === tabId) {
-      return link.phase === "building" || link.phase === "paused" || link.phase === "approved" || link.phase === "needs-human";
-    }
-    if (link.builderTabId === tabId) {
-      return link.phase !== "building";
-    }
-    return false;
-  }
-
-  /** True when idle hibernation must not settle a linked planner or builder while the loop is active. */
+  /** True when idle hibernation must not settle a linked planner or builder while the link is open. */
   preventsSettleHibernation(tabId: string): boolean {
     const link = this.linkForTab(tabId);
-    if (!link) return false;
-    return isModeLockingPlanReviewPhase(link.phase);
+    return link !== null && link.phase !== "closed";
+  }
+
+  /** True while intermediate turns in an active review loop should not raise desktop turn-end notifications. */
+  suppressesTurnEnded(tabId: string): boolean {
+    const link = this.linkForTab(tabId);
+    return link !== null && isActivePlanReviewPhase(link.phase);
   }
 
   /** Host tool role to register on spawn/resume for a registry record. */
@@ -538,15 +523,12 @@ export class PlanReviewManager {
 
   /**
    * Called after the renderer confirms the builder acknowledged its initial plan seed prompt.
-   * Schedules a bounded warm-park of the planner once its closing verdict turn finishes
-   * (or after HANDOFF_SOURCE_GRACE_MS), never stamping settledAtMs.
+   * Clears the one-shot initial seed slot; both planner and builder stay live until the planner settles.
    */
   onBuilderSeeded(plannerTabId: string, builderTabId: string): void {
     const link = this.linkForTab(plannerTabId);
     if (!link || link.plannerTabId !== plannerTabId || link.builderTabId !== builderTabId) return;
     this.awaitingInitialSeed.delete(builderTabId);
-    if (link.phase !== "building") return;
-    this.scheduleWarmPark(plannerTabId, this.deps.isTurnRunning(plannerTabId) ? HANDOFF_SOURCE_GRACE_MS : 250);
   }
 
   /** Records sessionId bindings once lazy materialization creates a sessionId. */
@@ -770,7 +752,6 @@ export class PlanReviewManager {
           this.deps.setPlanReviewRole(link.plannerTabId, "none").catch(() => false),
           this.deps.setPlanReviewRole(link.builderTabId, "none").catch(() => false),
         ]);
-        this.scheduleWarmPark(link.builderTabId, 250);
         this.deps.broadcast();
         this.raiseHumanAttention(link, status, summary);
 
@@ -793,13 +774,11 @@ export class PlanReviewManager {
     if (!link || link.phase === "closed") return;
 
     if (link.builderTabId === tabId) {
-      this.cancelWarmPark(tabId);
       this.builderTurnSeq.set(link.linkId, (this.builderTurnSeq.get(link.linkId) ?? 0) + 1);
       return;
     }
 
     if (link.plannerTabId === tabId) {
-      this.cancelWarmPark(tabId);
       if (link.phase === "awaiting-planner" && link.pendingWake === null) {
         link.phase = "reviewing";
         this.persist(link);
@@ -836,9 +815,6 @@ export class PlanReviewManager {
           this.raiseHumanAttention(link, "needs-human", link.reason);
           return;
         }
-        if (link.phase === "building") {
-          this.scheduleWarmPark(tabId, PLANNER_PARK_IDLE_MS);
-        }
         return;
       }
 
@@ -863,14 +839,13 @@ export class PlanReviewManager {
         this.lastReviewedBuilderTurnSeq.set(link.linkId, turnSeq);
 
         await this.stageAndWakeBuildFinished(link);
-        this.scheduleWarmPark(tabId, BUILDER_PARK_IDLE_MS);
       }
     });
   }
 
   /**
    * Called from SessionManager's FrameObserver when a linked session process exits.
-   * Intentional stops (warm-park, relaunch, settle) are ignored; unexpected crashes while
+   * Intentional stops (relaunch, settle) are ignored; unexpected crashes while
    * the exited side owns the active turn transition the link to `needs-human` with a notice.
    */
   onExit(tabId: string, info?: { exitCode: number; intentional: boolean }): void {
@@ -887,8 +862,6 @@ export class PlanReviewManager {
 
     void this.enqueue(link.linkId, async () => {
       if (!isActivePlanReviewPhase(link.phase)) return;
-      this.cancelWarmPark(link.plannerTabId);
-      this.cancelWarmPark(link.builderTabId);
       const who = isPlanner ? "Planner" : "Builder";
       const codeSuffix = info !== undefined ? ` (exit code ${info.exitCode})` : "";
       link.phase = "needs-human";
@@ -924,8 +897,6 @@ export class PlanReviewManager {
     if (this.awaitingInitialSeed.delete(builderTabId)) return;
     if (!isActivePlanReviewPhase(link.phase)) return;
 
-    this.cancelWarmPark(builderTabId);
-    this.cancelWarmPark(link.plannerTabId);
     link.phase = "paused";
     link.reason = "Paused after manual message to builder";
     link.pendingWake = null;
@@ -992,8 +963,6 @@ export class PlanReviewManager {
     if (!link || link.plannerTabId !== plannerTabId) return null;
 
     return this.enqueue(link.linkId, async () => {
-      this.cancelWarmPark(link.plannerTabId);
-      this.cancelWarmPark(link.builderTabId);
       this.waitingForPlannerRelaunch.delete(link.linkId);
       link.phase = "closed";
       link.pendingWake = null;
@@ -1044,8 +1013,6 @@ export class PlanReviewManager {
   disposeForDeletedTab(tabId: string): void {
     const link = this.linkForTab(tabId);
     if (!link) return;
-    this.cancelWarmPark(link.plannerTabId);
-    this.cancelWarmPark(link.builderTabId);
     this.waitingForPlannerRelaunch.delete(link.linkId);
     this.awaitingInitialSeed.delete(link.builderTabId);
     this.links.delete(link.linkId);
@@ -1147,8 +1114,6 @@ export class PlanReviewManager {
     };
     const isPlanner = targetTabId === link.plannerTabId;
 
-    this.cancelWarmPark(targetTabId);
-
     if (this.deps.isLive(targetTabId)) {
       const desiredCwd = path.resolve(record.worktree?.path ?? record.projectCwd);
       const launchedCwd = this.deps.getLaunchedCwd(targetTabId);
@@ -1180,7 +1145,7 @@ export class PlanReviewManager {
       return;
     }
 
-    // Dormant / warm-parked: resume immediately, bypassing 60 s fleet wake throttle.
+    // Dormant (e.g. after app restart): resume immediately, bypassing 60 s fleet wake throttle.
     await this.deps
       .resumeTab(targetTabId, [wakeCmd], { planMode: isPlanner })
       .catch((err) => console.warn(`[plan-review] resume for wake failed (${targetTabId}):`, err));
@@ -1196,29 +1161,6 @@ export class PlanReviewManager {
     await this.deps
       .relaunchTab(link.plannerTabId, [wakeCmd], { planMode: true })
       .catch((err) => console.warn(`[plan-review] planner worktree relaunch failed:`, err));
-  }
-
-  private scheduleWarmPark(tabId: string, delayMs: number): void {
-    this.cancelWarmPark(tabId);
-    const timer = setTimeout(() => {
-      this.parkTimers.delete(tabId);
-      if (this.disposed) return;
-      if (!this.canPark(tabId)) return;
-      if (!this.deps.isLive(tabId) || this.deps.isTurnRunning(tabId) || this.deps.awaitingHumanAnswer(tabId)) {
-        return;
-      }
-      void this.deps.parkTab(tabId).catch(() => false);
-    }, delayMs);
-    timer.unref?.();
-    this.parkTimers.set(tabId, timer);
-  }
-
-  private cancelWarmPark(tabId: string): void {
-    const existing = this.parkTimers.get(tabId);
-    if (existing !== undefined) {
-      clearTimeout(existing);
-      this.parkTimers.delete(tabId);
-    }
   }
 
   private raiseHumanAttention(

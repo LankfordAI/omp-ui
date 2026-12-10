@@ -776,7 +776,9 @@ export class SessionManager {
         this.vibes.preventsHibernation(tabId) ||
         this.deps.swarm?.()?.preventsSettleHibernation(tabId) === true ||
         this.deps.planReviews?.()?.preventsSettleHibernation(tabId) === true,
-      suppressTurnEnded: (tabId) => this.deps.swarm?.()?.suppressesTurnEnded(tabId) === true,
+      suppressTurnEnded: (tabId) =>
+        this.deps.swarm?.()?.suppressesTurnEnded(tabId) === true ||
+        this.deps.planReviews?.()?.suppressesTurnEnded(tabId) === true,
     });
     this.planGates = new PlanGateTracker({
       registry: deps.registry,
@@ -5049,8 +5051,7 @@ export class SessionManager {
     const parkRec = this.deps.registry.sessions.find((s) => s.tabId === tabId);
     const canPark =
       parkRec?.snoozed === true ||
-      (parkRec?.swarm != null && parkRec.swarm.role !== "coordinator") ||
-      (parkRec?.planReview != null && this.deps.planReviews?.()?.canPark(tabId) === true);
+      (parkRec?.swarm != null && parkRec.swarm.role !== "coordinator");
     if (intent === "park" && !canPark) {
       return false;
     }
@@ -6132,20 +6133,6 @@ export class SessionManager {
         rows: 36,
         ...(opts.planMode !== undefined ? { planMode: opts.planMode } : {}),
       });
-    });
-  }
-
-  /** Warm-parks an idle linked planner or builder without stamping settledAtMs. */
-  async parkForPlanReview(tabId: string): Promise<boolean> {
-    return this.enqueueOp(tabId, "hibernate", async () => {
-      const entry = this.live.get(tabId);
-      if (entry?.kind !== "rpc-ui") return false;
-      const rec = this.deps.registry.sessions.find((s) => s.tabId === tabId);
-      if (!rec?.planReview) return false;
-      if (this.deps.planReviews?.()?.canPark(tabId) !== true) return false;
-      if (this.turns.isRunning(tabId) || this.turns.isAwaitingAsyncWork(tabId)) return false;
-      if (this.awaitingHumanAnswer(tabId)) return false;
-      return this.hibernate(tabId, entry, "park");
     });
   }
 }

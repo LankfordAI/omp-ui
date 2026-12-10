@@ -1498,7 +1498,6 @@ export class MainBackend {
         this.sessions.resumeForPlanReview(tabId, initialCommands, opts),
       relaunchTab: (tabId, initialCommands, opts) =>
         this.sessions.relaunchForPlanReview(tabId, initialCommands, opts),
-      parkTab: (tabId) => this.sessions.parkForPlanReview(tabId),
       settleTab: (tabId, opts) => this.sessions.settleSession(tabId, opts),
       readSessionSummary: (tabId) => this.fleetSessionSummary(tabId),
       readSessionStatus: async (tabId) => {

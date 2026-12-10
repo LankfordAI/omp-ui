@@ -436,6 +436,7 @@ export function deriveSidebarSessionState(
   const running =
     summary.turnRunning === true ||
     summary.swarmWorking === true ||
+    summary.planReviewWorking === true ||
     backgroundWorkInFlight(rpc?.asyncJobs ?? null);
   // The run is open but paused with only background work able to wake it
   // (issue #1204): like `turnRunning`, the host's published level carries the
@@ -445,6 +446,7 @@ export function deriveSidebarSessionState(
   // flag on an idle session never fakes the state.
   const awaitingWork =
     summary.swarmWorking !== true &&
+    summary.planReviewWorking !== true &&
     (running || rpc?.status === "running") &&
     (summary.turnAwaitingAsyncWork === true || rpc?.awaitingAsyncWork === true);
   // The host's human-answer level is a published level, not a stream edge
