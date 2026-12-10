@@ -26,8 +26,6 @@ import type { FleetPullBranchOptions, FleetPullBranchResult, FleetSyncBaseMode }
 import type { FleetPairingInviteView } from "@omp-ui/core/fleet-peers";
 import type { MagicKeyword } from "@omp-ui/core/magic-keywords";
 import type { SessionCommand } from "@omp-ui/core/session-command";
-import type { ModelPickerRow } from "@omp-ui/core/host-controls";
-import type { ModelPickerView } from "../lib/host-controls";
 import type { ProjectSettingsSectionId } from "../components/ProjectSettings";
 import type {
   SettingsOpenInput,
@@ -451,14 +449,8 @@ export interface RpcTabState {
   /** The last verb's failure line — omp's own sentence, or the update hint; cleared by the next dispatch. */
   subagentControlError: string | null;
   /**
-   * omp's model picker as `get_model_picker` served it to this client
-   * (issue #1272): the open dialog's page for its own query. Undefined while
-   * no picker is open — the dialog never mounts, and a stale page never pops.
-   */
-  modelPicker?: ModelPickerView;
-  /**
    * This process answered one of omp 19.1's host-control verbs with
-   * "Unknown command" (issue #1272): continue / deliver-queue / picker stay
+   * "Unknown command" (issue #1272): continue / deliver-queue stay
    * off until the process is replaced — a rejected verb is never retried and
    * never re-sent as another verb.
    */
@@ -2358,14 +2350,6 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
    * plus `prompt` — that would duplicate the queued work omp already holds.
    */
   deliverQueue(tabId: string): Promise<boolean>;
-  /** Opens the host's model picker (issue #1272) and fetches its blank-query page. */
-  openHostModelPicker(tabId: string): void;
-  /** Closes the picker dialog; no further response may paint it again. */
-  closeHostModelPicker(tabId: string): void;
-  /** Re-queries the open picker (omp ranks and filters server-side). */
-  queryModelPicker(tabId: string, query: string): void;
-  /** Picks one picker row through `set_model` (a role row carries its role; an explicit slider level rides). False when refused. */
-  pickModelRow(tabId: string, row: ModelPickerRow, thinkingLevel?: string): Promise<boolean>;
   setTodos(tabId: string, phases: TodoPhase[]): Promise<void>;
   refreshState(tabId: string): Promise<void>;
   refreshStats(tabId: string): Promise<void>;
