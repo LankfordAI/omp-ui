@@ -40,6 +40,9 @@ import {
   SESSION_MAX_COST_KEY,
   SESSION_WARN_COST_KEY,
   RESTRICTED_FOLDERS_KEY,
+  COMPOSER_PREDICTION_TIMEOUT_MS_KEY,
+  HINDSIGHT_CONVERSATION_TAGS_KEY,
+  TASK_AGENT_CACHE_RETENTION_KEY,
   TASK_AGENT_MCP_KEY,
   TASK_MAX_EFFORT_BY_MODEL_KEY,
   UNPAUSED_PROVIDERS_KEY,
@@ -2297,6 +2300,119 @@ describe("readWebSearchProviders", () => {
       fakeRunner({ global: {}, pristine: {} }, null),
     );
     for (const key of ["task.pendingJobs", "relocateForeignReasoning", TASK_AGENT_MCP_KEY]) {
+      expect(older.entries.find((e) => e.key === key)).toBeUndefined();
+    }
+  });
+
+  it("reads and writes the omp 19.4.10 keys (#1666: maxIdleAgents, relayBrowser, predictionTimeoutMs, agentCacheRetentionOverrides, conversationTags) and skips them on older binaries", async () => {
+    const human =
+      "browser.relayBrowser = auto (auto|chrome|chrome-beta|chrome-dev|chrome-canary|chromium|brave|helium)\n" +
+      "task.pendingJobs = handoff (handoff|block)";
+    const snapshot = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner(
+        {
+          global: {
+            "task.maxIdleAgents": entry(4, "number", "Max Idle Agents"),
+            "browser.relayBrowser": entry("brave", "enum", "Browser Relay Browser"),
+            [COMPOSER_PREDICTION_TIMEOUT_MS_KEY]: entry(30000, "number", "Prediction Timeout"),
+            [TASK_AGENT_CACHE_RETENTION_KEY]: entry({ reviewer: "short" }, "record", "Agent Cache Retention"),
+            [HINDSIGHT_CONVERSATION_TAGS_KEY]: entry(["work"], "array", "Conversation Tags"),
+          },
+          pristine: {
+            "task.maxIdleAgents": entry(16, "number", "Max Idle Agents"),
+            "browser.relayBrowser": entry("auto", "enum", "Browser Relay Browser"),
+            [COMPOSER_PREDICTION_TIMEOUT_MS_KEY]: entry(15000, "number", "Prediction Timeout"),
+            [TASK_AGENT_CACHE_RETENTION_KEY]: entry({}, "record", "Agent Cache Retention"),
+            [HINDSIGHT_CONVERSATION_TAGS_KEY]: entry([], "array", "Conversation Tags"),
+          },
+          human,
+        },
+        null,
+      ),
+    );
+    expect(snapshot.error).toBeNull();
+    expect(snapshot.entries.find((e) => e.key === "task.maxIdleAgents")).toMatchObject({
+      type: "number",
+      value: 4,
+      layer: "global",
+    });
+    // Enum members ride in from the human listing, scraped verbatim.
+    expect(snapshot.entries.find((e) => e.key === "browser.relayBrowser")).toMatchObject({
+      type: "enum",
+      value: "brave",
+      options: ["auto", "chrome", "chrome-beta", "chrome-dev", "chrome-canary", "chromium", "brave", "helium"],
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === COMPOSER_PREDICTION_TIMEOUT_MS_KEY)).toMatchObject({
+      type: "number",
+      value: 30000,
+    });
+    // REPLACE-not-merge record: globalValue is what the section spreads writes onto.
+    expect(snapshot.entries.find((e) => e.key === TASK_AGENT_CACHE_RETENTION_KEY)).toMatchObject({
+      type: "record",
+      value: { reviewer: "short" },
+      globalValue: { reviewer: "short" },
+    });
+    // Whole-array replace: the Memory page's list section edits globalValue.
+    expect(snapshot.entries.find((e) => e.key === HINDSIGHT_CONVERSATION_TAGS_KEY)).toMatchObject({
+      type: "array",
+      value: ["work"],
+      globalValue: ["work"],
+    });
+
+    const writes: (readonly string[])[] = [];
+    const writeRunner: OmpConfigRunner = async (args) => {
+      writes.push(args);
+      return "";
+    };
+    await writeOmpSetting({ ompPath: OMP, key: "task.maxIdleAgents", value: 0 }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: "browser.relayBrowser", value: "chromium" }, writeRunner);
+    await writeOmpSetting(
+      { ompPath: OMP, key: COMPOSER_PREDICTION_TIMEOUT_MS_KEY, value: 60000 },
+      writeRunner,
+    );
+    // The whole record/array rides every write; an edit is never a partial patch.
+    await writeOmpSetting(
+      { ompPath: OMP, key: TASK_AGENT_CACHE_RETENTION_KEY, value: { reviewer: "short", scout: "none" } },
+      writeRunner,
+    );
+    await writeOmpSetting(
+      { ompPath: OMP, key: HINDSIGHT_CONVERSATION_TAGS_KEY, value: ["work", "personal"] },
+      writeRunner,
+    );
+    expect(writes).toEqual([
+      ["config", "set", "task.maxIdleAgents", "0", "--json"],
+      ["config", "set", "browser.relayBrowser", "chromium", "--json"],
+      ["config", "set", COMPOSER_PREDICTION_TIMEOUT_MS_KEY, "60000", "--json"],
+      [
+        "config",
+        "set",
+        TASK_AGENT_CACHE_RETENTION_KEY,
+        JSON.stringify({ reviewer: "short", scout: "none" }),
+        "--json",
+      ],
+      [
+        "config",
+        "set",
+        HINDSIGHT_CONVERSATION_TAGS_KEY,
+        JSON.stringify(["work", "personal"]),
+        "--json",
+      ],
+    ]);
+
+    // A binary below 19.4.10 publishes none of these keys: no rows, nothing to write.
+    const older = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner({ global: {}, pristine: {} }, null),
+    );
+    for (const key of [
+      "task.maxIdleAgents",
+      "browser.relayBrowser",
+      COMPOSER_PREDICTION_TIMEOUT_MS_KEY,
+      TASK_AGENT_CACHE_RETENTION_KEY,
+      HINDSIGHT_CONVERSATION_TAGS_KEY,
+    ]) {
       expect(older.entries.find((e) => e.key === key)).toBeUndefined();
     }
   });

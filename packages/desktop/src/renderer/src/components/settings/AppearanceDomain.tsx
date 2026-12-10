@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   COMPOSER_PREDICTION_ALTERNATIVES_KEY,
+  COMPOSER_PREDICTION_TIMEOUT_MS_KEY,
   COMPOSER_PREDICTIONS_KEY,
   LIVE_VOICE_SETTING_KEY,
   SPEECH_CLOUD_SETTING_KEY,
@@ -266,6 +267,7 @@ export function AppearanceDomain({ ctx }: { ctx: DomainViewContext }) {
             <ComposerPredictionSection
               masterEntry={byKey.get(COMPOSER_PREDICTIONS_KEY)}
               alternativesEntry={byKey.get(COMPOSER_PREDICTION_ALTERNATIVES_KEY)}
+              timeoutEntry={byKey.get(COMPOSER_PREDICTION_TIMEOUT_MS_KEY)}
               pendingKey={ctx.pendingKey}
               commit={ctx.commit}
             />

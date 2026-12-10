@@ -350,9 +350,17 @@ export const AGENT_PREWALK_AUTO_SETTING_GROUP: OmpSettingGroup = {
  */
 export const COMPOSER_PREDICTIONS_KEY = "composer.predictions";
 export const COMPOSER_PREDICTION_ALTERNATIVES_KEY = "composer.predictionAlternatives";
+/**
+ * How long one composer prediction may take before it is abandoned (omp
+ * 19.4.10, issue #1666, upstream #22337): milliseconds, default 15000; raise
+ * it on slow providers where predictions regularly time out. Listed by the
+ * ComposerPrediction section only while the master reads true, upstream's own
+ * `composerPredictionsEnabled` listing rule.
+ */
+export const COMPOSER_PREDICTION_TIMEOUT_MS_KEY = "composer.predictionTimeoutMs";
 export const COMPOSER_PREDICTION_SETTING_GROUP: OmpSettingGroup = {
   title: "Composer predictions",
-  keys: [COMPOSER_PREDICTIONS_KEY, COMPOSER_PREDICTION_ALTERNATIVES_KEY],
+  keys: [COMPOSER_PREDICTIONS_KEY, COMPOSER_PREDICTION_ALTERNATIVES_KEY, COMPOSER_PREDICTION_TIMEOUT_MS_KEY],
 };
 
 /**
@@ -452,6 +460,39 @@ export const TASK_AGENT_MCP_KEY = "task.agentMcp";
 export const TASK_AGENT_MCP_SETTING_GROUP: OmpSettingGroup = {
   title: "Per-agent MCP access",
   keys: [TASK_AGENT_MCP_KEY],
+};
+
+/**
+ * The omp 19.4.10 per-agent prompt-cache retention record (issue #1666,
+ * upstream #22154): exact spawned-agent name → `providers.cacheRetention`
+ * tier (`auto` / `short` / `long` / `none`), so `reviewer: short` keeps that
+ * agent on 5-minute cache entries while the parent stays on `auto`. The entry
+ * covers the agent's cache warming and survives a cold revive, and is not
+ * inherited — the agent's own children resolve against the root session's
+ * value. Allowlisted but NOT in OMP_SETTING_GROUPS: a record renders as a
+ * read-only JSON span there (rows.tsx) and is REPLACE-not-merge, so
+ * AgentCacheRetentionSection owns the editable rows with the whole-record
+ * spread discipline (ADR-0031) — like task.agentMcp above. An older binary
+ * publishes no key, hiding the section.
+ */
+export const TASK_AGENT_CACHE_RETENTION_KEY = "task.agentCacheRetentionOverrides";
+export const TASK_AGENT_CACHE_RETENTION_SETTING_GROUP: OmpSettingGroup = {
+  title: "Per-agent cache retention",
+  keys: [TASK_AGENT_CACHE_RETENTION_KEY],
+};
+
+/**
+ * The omp 19.4.10 Hindsight conversation tags (issue #1666, upstream #22282):
+ * labels synced onto Hindsight conversations; they change neither manual
+ * memory writes nor recall. Allowlisted but NOT in MEMORY_SETTING_GROUPS: a
+ * string array renders as a read-only JSON span in the generic row
+ * (rows.tsx), so the Memory page's section (StringListSettingSection) owns
+ * the editable rows — whole-array replace, like every other array writer.
+ */
+export const HINDSIGHT_CONVERSATION_TAGS_KEY = "hindsight.conversationTags";
+export const HINDSIGHT_CONVERSATION_TAGS_SETTING_GROUP: OmpSettingGroup = {
+  title: "Hindsight conversation tags",
+  keys: [HINDSIGHT_CONVERSATION_TAGS_KEY],
 };
 
 export const TOOL_INTERCEPTOR_ENABLED_KEY = "toolInterceptor.enabled";
@@ -732,6 +773,15 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // per host for ssh:// reads, writes and probes (boolean, default true);
       // off passes no ControlMaster options so ssh_config applies unmodified.
       "ssh.multiplexing",
+      // omp 19.4.10 (issue #1666, upstream #22311): which browser
+      // `omp browser-relay install` registers the browse extension in and
+      // `omp browser-relay chill` restarts (enum auto|chrome|chrome-beta|
+      // chrome-dev|chrome-canary|chromium|brave|helium, default auto). Enum
+      // options ride in from `omp config list` via parseEnumOptions. OmpPage.
+      // tsx's row hint carries that this names the browser-relay CLI's
+      // target, not omp-ui's embedded browser pane. An older binary publishes
+      // no key; the per-key skip rule hides the row.
+      "browser.relayBrowser",
     ],
   },
   {
@@ -845,6 +895,12 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // parent and the main agent can still message its subagents. Plain
       // boolean Switch row.
       "task.peerMessaging",
+      // omp 19.4.10 (issue #1666, release notes): how many finished subagents
+      // stay live in memory at once (default 16); beyond the cap the ones idle
+      // longest are parked to disk right away and revived automatically when
+      // messaged or resumed. 0 removes the limit. Plain number row; an older
+      // binary publishes no key, so the per-key skip rule hides it.
+      "task.maxIdleAgents",
     ],
   },
   GIT_SETTING_GROUP,
@@ -902,6 +958,12 @@ export const OMP_SETTING_KEYS: readonly string[] = [
   // section, so it rides the write boundary here rather than through
   // OMP_SETTING_GROUPS.
   ...TASK_AGENT_MCP_SETTING_GROUP.keys,
+  // omp 19.4.10 (issue #1666): the per-agent cache-retention record (a
+  // dedicated section) and the Hindsight conversation-tag list (the Memory
+  // page's StringListSettingSection) — both ride the write boundary here
+  // rather than through OMP_SETTING_GROUPS.
+  ...TASK_AGENT_CACHE_RETENTION_SETTING_GROUP.keys,
+  ...HINDSIGHT_CONVERSATION_TAGS_SETTING_GROUP.keys,
 ];
 /** modelRoles is a record edited per-role, so it is handled apart from the scalar list. */
 export const OMP_MODEL_ROLES_KEY = "modelRoles";

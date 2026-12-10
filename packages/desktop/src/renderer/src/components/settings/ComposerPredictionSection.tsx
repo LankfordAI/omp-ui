@@ -14,14 +14,17 @@ import { Row, SettingControl, layerBadge } from "./rows";
  * before every billed side turn, so flipping this row off reaches both the
  * TUI and the native composer without a restart. This is still NOT omp-ui's
  * RPC word-ghost (the `predict_word` wire is a different upstream feature).
- * The alternatives row is listed only while the master reads on,
- * mirroring omp's own `condition: "composerPredictionsEnabled"` listing rule
- * (upstream v18.16.0 modes/settings.ts); an omp that predates the master key
- * publishes nothing, hiding the section entirely.
+ * The alternatives row and the timeout row (composer.predictionTimeoutMs, omp
+ * 19.4.10: how long a prediction may take before it is abandoned, default
+ * 15000 ms) are listed only while the master reads on, mirroring omp's own
+ * `condition: "composerPredictionsEnabled"` listing rule (upstream v18.16.0
+ * modes/settings.ts, timeout at v19.4.10 modes/settings.ts); an omp that
+ * predates the master key publishes nothing, hiding the section entirely.
  */
 export function ComposerPredictionSection({
   masterEntry,
   alternativesEntry,
+  timeoutEntry,
   pendingKey,
   commit,
 }: {
@@ -29,6 +32,8 @@ export function ComposerPredictionSection({
   masterEntry: OmpSettingEntry | undefined;
   /** The composer.predictionAlternatives snapshot entry; undefined when omp predates it (pre-18.16). */
   alternativesEntry: OmpSettingEntry | undefined;
+  /** The composer.predictionTimeoutMs snapshot entry; undefined when omp predates it (pre-19.4.10). */
+  timeoutEntry: OmpSettingEntry | undefined;
   pendingKey: string | null;
   commit: (key: string, value: OmpSettingValue) => void;
 }) {
@@ -57,6 +62,19 @@ export function ComposerPredictionSection({
           >
             <SettingControl
               entry={alternativesEntry}
+              pendingKey={pendingKey}
+              commit={commit}
+            />
+          </Row>
+        )}
+        {masterEntry.value === true && timeoutEntry !== undefined && (
+          <Row
+            title={timeoutEntry.key}
+            hint={timeoutEntry.description}
+            badge={layerBadge(timeoutEntry.layer)}
+          >
+            <SettingControl
+              entry={timeoutEntry}
               pendingKey={pendingKey}
               commit={commit}
             />
