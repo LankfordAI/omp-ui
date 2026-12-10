@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   setHostToolsCommand,
   type HostToolOptions,
+  type PlanReviewHostToolRole,
   type SwarmHostToolRole,
 } from "@omp-ui/core/host-bridge";
 import { normalizeControlFrame, type RpcFrame } from "@omp-ui/core";
@@ -14,6 +15,7 @@ interface PendingCommand {
   enabled: boolean;
   artifactCapture: boolean;
   swarmRole: SwarmHostToolRole;
+  planReviewRole: PlanReviewHostToolRole;
   timer: NodeJS.Timeout;
 }
 
@@ -28,6 +30,7 @@ interface Registration {
   desiredEnabled: boolean;
   desiredArtifactCapture: boolean;
   desiredSwarmRole: SwarmHostToolRole;
+  desiredPlanReviewRole: PlanReviewHostToolRole;
   desiredRev: number;
   ackedRev: number;
   /** Whether the reply that settled `ackedRev` was a real `success: true`; refusal, timeout, and send failure settle a revision without acknowledging it. */
@@ -51,6 +54,10 @@ export class HostToolController {
     RpcLiveEntry,
     { role: SwarmHostToolRole; waiters: Array<(ok: boolean) => void> }
   >();
+  private readonly preInitialPlanReview = new Map<
+    RpcLiveEntry,
+    { role: PlanReviewHostToolRole; waiters: Array<(ok: boolean) => void> }
+  >();
   private readonly preInitialCapture = new Map<
     RpcLiveEntry,
     { enabled: boolean; waiters: Array<(ok: boolean) => void> }
@@ -71,18 +78,22 @@ export class HostToolController {
   initial(entry: RpcLiveEntry, options: HostToolOptions): object {
     const preSwarm = this.preInitialSwarm.get(entry);
     this.preInitialSwarm.delete(entry);
+    const prePlanReview = this.preInitialPlanReview.get(entry);
+    this.preInitialPlanReview.delete(entry);
     const preCapture = this.preInitialCapture.get(entry);
     this.preInitialCapture.delete(entry);
     this.forget(entry);
     const swarmRole: SwarmHostToolRole = preSwarm?.role ?? options.swarmRole ?? "none";
+    const planReviewRole: PlanReviewHostToolRole = prePlanReview?.role ?? options.planReviewRole ?? "none";
     const artifactCapture = preCapture?.enabled ?? (options.artifactCapture === true);
-    entry.hostToolOptions = { ...options, swarmRole, artifactCapture };
+    entry.hostToolOptions = { ...options, swarmRole, planReviewRole, artifactCapture };
     const registration: Registration = {
       entry,
       desiredEpoch: this.epoch,
       desiredEnabled: options.artifacts,
       desiredArtifactCapture: artifactCapture,
       desiredSwarmRole: swarmRole,
+      desiredPlanReviewRole: planReviewRole,
       desiredRev: 1,
       ackedRev: 0,
       ackedOk: false,
@@ -90,6 +101,7 @@ export class HostToolController {
       waiters: [],
       revWaiters: [
         ...(preSwarm?.waiters ?? []),
+        ...(prePlanReview?.waiters ?? []),
         ...(preCapture?.waiters ?? []),
       ].map((resolve) => ({ targetRev: 1, resolve })),
       queued: false,
@@ -156,6 +168,43 @@ export class HostToolController {
       return Promise.resolve(true);
     }
     registration.desiredSwarmRole = role;
+    registration.desiredRev++;
+    const targetRev = registration.desiredRev;
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    registration.revWaiters.push({ targetRev, resolve });
+    this.schedule(registration);
+    return promise;
+  }
+
+  /**
+   * Upgrade or clear one session's linked plan-review host tool role mid-session.
+   * Serialized identically to `setSwarmRole`, with `preInitialPlanReview` queuing for booting spawns.
+   */
+  setPlanReviewRole(entry: RpcLiveEntry, role: PlanReviewHostToolRole): Promise<boolean> {
+    if (this.deps.current(entry.record.tabId) !== entry) {
+      return Promise.resolve(false);
+    }
+    const registration = this.entries.get(entry);
+    if (registration === undefined) {
+      const { promise, resolve } = Promise.withResolvers<boolean>();
+      const pre = this.preInitialPlanReview.get(entry);
+      if (pre !== undefined) {
+        pre.role = role;
+        pre.waiters.push(resolve);
+      } else {
+        this.preInitialPlanReview.set(entry, { role, waiters: [resolve] });
+      }
+      return promise;
+    }
+    if (
+      registration.desiredPlanReviewRole === role &&
+      registration.ackedRev === registration.desiredRev &&
+      registration.ackedOk &&
+      registration.pending === null
+    ) {
+      return Promise.resolve(true);
+    }
+    registration.desiredPlanReviewRole = role;
     registration.desiredRev++;
     const targetRev = registration.desiredRev;
     const { promise, resolve } = Promise.withResolvers<boolean>();
@@ -251,6 +300,7 @@ export class HostToolController {
       artifacts: registration.desiredEnabled,
       artifactCapture: registration.desiredArtifactCapture,
       swarmRole: registration.desiredSwarmRole,
+      planReviewRole: registration.desiredPlanReviewRole,
     };
     entry.hostToolOptions = options;
     entry.artifactAuthoringError = options.artifacts
@@ -264,6 +314,7 @@ export class HostToolController {
       enabled: options.artifacts,
       artifactCapture: registration.desiredArtifactCapture,
       swarmRole: registration.desiredSwarmRole,
+      planReviewRole: registration.desiredPlanReviewRole,
       timer: setTimeout(() => {
         if (registration.pending !== pending) return;
         registration.pending = null;
@@ -363,6 +414,11 @@ export class HostToolController {
       this.preInitialSwarm.delete(entry);
       for (const resolve of preSwarm.waiters) resolve(false);
     }
+    const prePlanReview = this.preInitialPlanReview.get(entry);
+    if (prePlanReview !== undefined) {
+      this.preInitialPlanReview.delete(entry);
+      for (const resolve of prePlanReview.waiters) resolve(false);
+    }
     const preCapture = this.preInitialCapture.get(entry);
     if (preCapture !== undefined) {
       this.preInitialCapture.delete(entry);
@@ -378,6 +434,7 @@ export class HostToolController {
 
   close(): void {
     for (const entry of [...this.preInitialSwarm.keys()]) this.forget(entry);
+    for (const entry of [...this.preInitialPlanReview.keys()]) this.forget(entry);
     for (const entry of [...this.preInitialCapture.keys()]) this.forget(entry);
     for (const entry of [...this.entries.keys()]) this.forget(entry);
   }

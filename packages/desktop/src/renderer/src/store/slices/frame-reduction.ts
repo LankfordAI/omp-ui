@@ -77,7 +77,13 @@ import {
 } from "../../lib/rpc-types";
 import { reduceSubagentFrame, SUBAGENT_BUFFER_CAP, subagentKey } from "../../lib/subagent-events";
 import { ensureSpawnChanges } from "../../lib/subagent-changes";
-import { isActiveSwarmSession, isRoutineRun, isSwarmWorker } from "../../lib/sidebar-sessions";
+import {
+  isActivePlanReviewSession,
+  isActiveSwarmSession,
+  isLinkedPlanBuilder,
+  isRoutineRun,
+  isSwarmWorker,
+} from "../../lib/sidebar-sessions";
 import {
   markerItem,
   noticeItem,
@@ -667,7 +673,9 @@ export function createFrameReductionSlice(
           record === undefined ||
           (!isRoutineRun(record) &&
             !isSwarmWorker(record) &&
-            !isActiveSwarmSession(get().state, record))
+            !isActiveSwarmSession(get().state, record) &&
+            !isLinkedPlanBuilder(record) &&
+            !isActivePlanReviewSession(get().state, record))
         ) {
           const content = "content" in message ? message.content : undefined;
           get().markUnread(tabId, firstAssistantText(content));

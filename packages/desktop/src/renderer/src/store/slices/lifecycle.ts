@@ -29,6 +29,7 @@ import type { ProjectMcpPreference } from "@omp-ui/core/mcp-preferences";
 import { LOCAL_MACHINE_KEY } from "@omp-ui/core/fleet";
 import type { FleetSyncBaseMode } from "@omp-ui/core/fleet-git-sync";
 import { GUIDED_ROUTINE_COMMAND } from "@omp-ui/core/routine";
+import { LINKED_BUILDER_CONTRACT_SUFFIX } from "@omp-ui/core/plan-review";
 import { backend, backendFor } from "../../backend";
 import {
   composeImplementationPrompt,
@@ -532,20 +533,40 @@ export function createLifecycleSlice(
         : minted !== null
           ? { mint: minted }
           : null;
+    const isLinkedReview = options?.linkedReview === true;
     let freshId: string;
     try {
-      ({ tabId: freshId } = await backendFor(instanceId).spawnSession({
-        origin: "new",
-        projectCwd,
-        mode,
-        advisor,
-        advisorModel,
-        cols: 80,
-        rows: 24,
-        planMode: false,
-        planImplementationSource,
-        worktree,
-      }));
+      if (isLinkedReview) {
+        const started = await backendFor(instanceId).startLinkedPlanBuild(srcTabId, {
+          planImplementationSource,
+          advisor,
+          advisorModel,
+          cols: 80,
+          rows: 24,
+          worktreeMint:
+            reuse !== null || minted === null
+              ? null
+              : {
+                  branch: minted.branch,
+                  base: minted.baseBranch ?? minted.baseRef ?? null,
+                  ...(minted.baseBranch !== null ? { fromNewBase: true } : {}),
+                },
+        });
+        freshId = started.builderTabId;
+      } else {
+        ({ tabId: freshId } = await backendFor(instanceId).spawnSession({
+          origin: "new",
+          projectCwd,
+          mode,
+          advisor,
+          advisorModel,
+          cols: 80,
+          rows: 24,
+          planMode: false,
+          planImplementationSource,
+          worktree,
+        }));
+      }
     } catch (err) {
       get().reportError(err);
       return;
@@ -553,9 +574,9 @@ export function createLifecycleSlice(
     set((s) => ({
       tabs: [
         ...s.tabs,
-        { tabId: freshId, mode, projectCwd, hidden: false, instanceId },
+        { tabId: freshId, mode, projectCwd, hidden: isLinkedReview, instanceId },
       ],
-      ...focusOn(freshId),
+      ...(isLinkedReview ? {} : focusOn(freshId)),
       exited: dropExited(s.exited, freshId),
     }));
     await m.pollUntilSettled(freshId);
@@ -602,12 +623,13 @@ export function createLifecycleSlice(
       if (!started) return;
     } else {
       const lead = "A plan was approved for this project. Implement it now.";
-      const seed = composeImplementationPrompt({
+      const baseSeed = composeImplementationPrompt({
         lead,
         plan: body === null ? null : { body, info: planSeedInfo(planText!) },
         concerns,
         options,
       });
+      const seed = isLinkedReview ? `${baseSeed}${LINKED_BUILDER_CONTRACT_SUFFIX}` : baseSeed;
       const accepted = await get().sendPrompt(freshId, seed, "prompt");
       if (!accepted) return;
       // "Run as goal": the create frame rides the NEW tab strictly after the
@@ -650,7 +672,11 @@ export function createLifecycleSlice(
     }));
     advisorReplyWatcher.cancel(srcTabId);
     stallContinueWatcher.cancel(srcTabId);
-    const dispatchKind = options?.swarm === true ? "swarm" : "implementation";
+    const dispatchKind = isLinkedReview
+      ? "linked review build"
+      : options?.swarm === true
+        ? "swarm"
+        : "implementation";
     m.appendItem(
       srcTabId,
       noticeItem(
@@ -662,6 +688,12 @@ export function createLifecycleSlice(
         "info",
       ),
     );
+    if (isLinkedReview) {
+      // Linked review keeps the planner read-only and lets PlanReviewManager warm-park it
+      // (intent: "park", never settling it) once its closing verdict turn ends.
+      void backendFor(instanceId).notifyLinkedPlanBuilderSeeded(srcTabId, freshId).catch(() => undefined);
+      return;
+    }
     // The seed ACK transfers ownership and suppresses automation, but the
     // kill waits for the source's in-flight verdict turn to end — that turn
     // is where lessons learned and notes get filed (issue #844). A voice

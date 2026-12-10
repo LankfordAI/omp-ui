@@ -62,6 +62,7 @@ export function WorktreeBranchFields({
   showBase,
   baseBranch,
   onBaseBranchChange,
+  branchDisabled,
 }: {
   projectCwd: string;
   /** The remote instance owning the checkout (issue #416); null for this host. */
@@ -88,6 +89,8 @@ export function WorktreeBranchFields({
    */
   baseBranch?: string | null;
   onBaseBranchChange?: (value: string | null) => void;
+  /** Disables editing the branch input (e.g. linked plan review sharing an existing worktree). */
+  branchDisabled?: boolean;
 }) {
   // The base defaults to the checkout's current branch once known; a manual
   // pick must survive later refreshes of the branch list.
@@ -190,8 +193,9 @@ export function WorktreeBranchFields({
         <input
           id={`${idPrefix}-branch`}
           value={branch}
+          disabled={branchDisabled}
           onChange={(event) => onBranchChange(event.target.value)}
-          className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
+          className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid disabled:cursor-not-allowed disabled:opacity-60"
         />
       </div>
       {showBase !== false && (

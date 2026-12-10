@@ -10,6 +10,7 @@ import {
   isHtmlPlanPath,
   PLAN_DISMISS,
   PLAN_EXECUTE,
+  PLAN_EXECUTE_LINKED,
   PLAN_REFINE,
   planReviewMessage,
   PLAN_TRANSCRIPT_COMMAND,
@@ -416,7 +417,7 @@ export function createPlanExecutionSlice(
    */
   const acknowledgePlanReview = async (
     tabId: string,
-    verdict: "execute" | "refine" | "dismiss",
+    verdict: "execute" | "execute-linked" | "refine" | "dismiss",
   ): Promise<boolean> => {
     const tab = get().rpc[tabId];
     const review = tab?.planReview;
@@ -752,14 +753,18 @@ export function createPlanExecutionSlice(
     };
     // Answer the gate first — omp's agent is blocked on the reply, so every
     // exit from the review pane must land its verdict before any dispatch.
+    const executeVerdict =
+      options?.linkedReview === true && (context === "fresh" || context === "worktree")
+        ? PLAN_EXECUTE_LINKED
+        : PLAN_EXECUTE;
     if (html) {
       // HTML: the acknowledged path settles; nothing dispatches unaccepted.
       void (async () => {
-        if (await acknowledgePlanReview(tabId, "execute")) proceed();
+        if (await acknowledgePlanReview(tabId, executeVerdict)) proceed();
       })();
       return;
     }
-    if (!answerPlanSelect(tabId, PLAN_EXECUTE)) return;
+    if (!answerPlanSelect(tabId, executeVerdict)) return;
     proceed();
   };
 

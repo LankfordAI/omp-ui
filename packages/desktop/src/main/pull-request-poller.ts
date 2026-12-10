@@ -219,9 +219,19 @@ export class PullRequestPoller {
 
   private async pollRepo(cwd: string, opts: { allowReclaim: boolean }): Promise<void> {
     if (this.disposed || (this.failedUntil.get(cwd) ?? 0) > this.now()) return;
-    const repoSessions = this.deps
-      .sessions()
-      .filter((s) => s.projectCwd === cwd && s.worktree !== null && !s.chat);
+    const allSessions = this.deps.sessions();
+    const repoSessions = allSessions.filter((s) => {
+      if (s.projectCwd !== cwd || s.worktree === null || s.chat) return false;
+      // A linked plan-review builder sharing its planner's worktree does not poll or auto-settle
+      // independently — the planner owns PR polling and atomically settles both when PRs merge.
+      if (s.planReview?.role === "builder") {
+        const planner = allSessions.find((p) => p.tabId === s.planReview!.partnerTabId);
+        if (planner?.worktree != null && planner.worktree.path === s.worktree.path) {
+          return false;
+        }
+      }
+      return true;
+    });
     if (repoSessions.length === 0) return;
     // The effective branch a PR poll must key on: the worktree's actual HEAD
     // when it can be read, else the recorded mint. One sub-second git call per

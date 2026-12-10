@@ -462,6 +462,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
   };
   const applyAuthoritativeState = (state: BackendState): void => {
     const wasArtifactEnabled = get().state?.artifactLibraryEnabled === true;
+    const prevPlanReviews = get().state?.planReviews ?? [];
     const { reboot, reloadSwarm } = reconcileTabs(state);
     const observedPlanHandoffs = persistedPlanHandoffs(state);
     set((current) => {
@@ -541,6 +542,21 @@ export const useStore = create<UiStore>()((set, get, api) => {
     });
     for (const tabId of reboot) void get().bootRpcTab(tabId);
     for (const tabId of reloadSwarm) void get().loadSwarm(tabId);
+    // Raise a single unread mark on the planner when a linked plan review concludes (approved or needs-human).
+    for (const pr of state.planReviews ?? []) {
+      if (pr.phase !== "approved" && pr.phase !== "needs-human") continue;
+      const prev = prevPlanReviews.find((p) => p.linkId === pr.linkId);
+      if (prev !== undefined && prev.phase !== pr.phase) {
+        if (get().activeTabId !== pr.plannerTabId) {
+          get().markUnread(
+            pr.plannerTabId,
+            pr.phase === "approved"
+              ? `Plan review approved: ${pr.verdictSummary ?? pr.planTitle}`
+              : `Plan review needs you: ${pr.reason ?? pr.verdictSummary ?? pr.planTitle}`,
+          );
+        }
+      }
+    }
     syncTheme(state);
     syncFontFamily(state);
     syncTranscriptWidth(state);

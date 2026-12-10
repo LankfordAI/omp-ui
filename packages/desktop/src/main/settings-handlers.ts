@@ -30,6 +30,7 @@ import {
   type RoutineSpendDefaultsInput,
   type WorkspacePolicy,
   type SwarmRoleModels,
+  type PlanReviewLoopMode,
 } from "@omp-ui/core";
 import {
   commitStoredTheme,
@@ -72,6 +73,8 @@ type SettingsHandlerChannels =
   | typeof CH.setSwarmEnabled
   | typeof CH.setSwarmModels
   | typeof CH.setSwarmDefaultSpendCapUsd
+  | typeof CH.setPlanReviewLoopMode
+  | typeof CH.setPlanReviewLoopMaxExchanges
   | typeof CH.setRoutineSpendDefaults
   | typeof CH.setCouncilEnabled
   | typeof CH.setAutoSettleMergedPullRequests
@@ -208,6 +211,8 @@ export function registerSettingsHandlers(
     },
     [CH.setSwarmModels]: (value: SwarmRoleModels) => commit("swarmModels", parseSwarmRoleModels(value)),
     [CH.setSwarmDefaultSpendCapUsd]: (value: number | null) => commit("swarmDefaultSpendCapUsd", value),
+    [CH.setPlanReviewLoopMode]: (value: PlanReviewLoopMode) => commit("planReviewLoopMode", value),
+    [CH.setPlanReviewLoopMaxExchanges]: (value: number) => commit("planReviewLoopMaxExchanges", value),
     // Edited only while the gate is on (ADR-0100 §9); the codec bounds both caps.
     [CH.setRoutineSpendDefaults]: async (value: RoutineSpendDefaultsInput) => {
       if (!deps.registry.getSetting("routinesEnabled")) throw new Error(ROUTINES_DISABLED_ERROR);

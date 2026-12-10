@@ -38,6 +38,10 @@ export function WorktreeChip({
   const [vsCodeAvailable, setVsCodeAvailable] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const openFinishWorktree = useStore((s) => s.openFinishWorktree);
+  const finishOwnerTabId = useStore((s) => {
+    const rec = findOwner(s.state, tabId)?.record;
+    return rec?.planReview?.role === "builder" ? rec.planReview.partnerTabId : tabId;
+  });
   const pullFleetBranch = useStore((s) => s.pullFleetBranch);
   const canPullLocally = useStore((s) => {
     const owner = findOwner(s.state, tabId);
@@ -149,7 +153,7 @@ export function WorktreeChip({
               <MenuItem
                 onSelect={() => {
                   close();
-                  openFinishWorktree(tabId);
+                  openFinishWorktree(finishOwnerTabId);
                 }}
               >
                 Finish worktree…

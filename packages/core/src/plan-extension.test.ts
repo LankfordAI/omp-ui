@@ -16,6 +16,7 @@ import {
   type TranscriptPlanStatus,
   PLAN_COMMAND,
   PLAN_REVIEW_SENTINEL,
+  PLAN_EXECUTE_LINKED,
   PLAN_STATUS_KEY,
   type PlanReviewRequest,
   type PlanStatus,
@@ -600,7 +601,7 @@ describe("html plans", () => {
     expect(h.referencePath()).toBeNull();
     expect(exits(h.sent)).toHaveLength(0);
     expect(h.status()?.approved).toBe(false);
-    expect(h.selectOptions.at(-1)).toEqual(["execute", "refine", "dismiss"]);
+    expect(h.selectOptions.at(-1)).toEqual(["execute", "execute-linked", "refine", "dismiss"]);
   });
 
   it("degrades to md when the session cannot carry hidden instructions", async () => {
@@ -2012,5 +2013,29 @@ describe("plan status generation metadata (issue #1457)", () => {
     }
     expect(seqA.map((s) => s.enabled)).toEqual([true, false, true]);
     expect(seqB[0]!.processKey).not.toBe(seqA[0]!.processKey);
+  });
+});
+
+describe("linked execute verdict (PLAN_EXECUTE_LINKED, issue #1690)", () => {
+  it("advertises supportsLinkedExecute: true, pins planReferencePath, and stays strictly read-only without exiting plan mode", async () => {
+    const artifacts = tempArtifacts();
+    writePlanFile(artifacts, "linked-plan.html", 1_700_000_000);
+    const h = harness(await loadExtension(), { artifactsDir: artifacts });
+    await h.run("on html");
+    expect(h.status()?.supportsLinkedExecute).toBe(true);
+    expect(h.guardArmed()).toBe(true);
+
+    h.answer(PLAN_EXECUTE_LINKED);
+    const result = await h.propose("linked");
+    expect(result.isError).toBeFalsy();
+    expect(h.selectOptions.at(-1)).toEqual(["execute", "execute-linked", "refine", "dismiss"]);
+    expect(h.referencePath()).toBe("local://linked-plan.html");
+    // Stays strictly read-only in Plan mode — never calls exitPlanMode
+    expect(h.guardArmed()).toBe(true);
+    expect(exits(h.sent)).toHaveLength(0);
+    expect(h.status()?.enabled).toBe(true);
+    expect(h.status()?.approved).toBe(true);
+    const text = result.content.map((c) => c.text).join("\n");
+    expect(text).toContain("Plan mode stays ON (read-only)");
   });
 });

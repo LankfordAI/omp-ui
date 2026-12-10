@@ -34,6 +34,8 @@ export interface RpcLiveEntry extends LiveEntryBase {
   rpc: RpcClient | null;
   /** Main-issued draft provenance identity, never an OMP answer correlation id. */
   readonly runtimeKey: string;
+  /** Resolved working directory (`record.worktree?.path ?? record.projectCwd`) this process launched in. */
+  readonly launchedCwd: string;
   /** Captured registration membership; hot updates change only artifacts. */
   hostToolOptions: HostToolOptions | null;
   hostToolsReady: boolean;
@@ -120,6 +122,7 @@ export function createRpcLiveEntry(
     kind: "rpc-ui",
     rpc: null,
     runtimeKey: randomUUID(),
+    launchedCwd: record.worktree?.path ?? record.projectCwd,
     hostToolOptions: null,
     hostToolsReady: false,
     artifactHostToolsEpoch: -1,

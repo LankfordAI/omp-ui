@@ -29,6 +29,7 @@ import { useCompactShell } from "../lib/responsive";
 import type { ModelInfo } from "../lib/rpc-types";
 import { checkoutOccupant, effectiveWorkspacePolicy, findInstance, findOwner, findRecord, useStore } from "../store";
 import type { PlanRevisionNotes } from "../store/types";
+import { findPlanReviewForPlanner } from "../lib/sidebar-sessions";
 import { useImageDraft } from "../lib/use-image-draft";
 import { usePlanDispatchStaging } from "../lib/use-plan-dispatch-staging";
 import { useSessionCouncilMembers } from "../lib/use-session-council";
@@ -401,6 +402,22 @@ export function PlanReview({
       ? s.state?.swarmEnabled === true
       : findInstance(s.state, instanceId)?.swarmEnabled === true,
   );
+  const planReviewLoopMode = useStore((s) =>
+    instanceId === null ? (s.state?.planReviewLoopMode ?? "off") : "off",
+  );
+  const planStatus = useStore((s) => s.rpc[tabId]?.plan ?? sessionRecord?.plan);
+  const activePlanReviewLink = useStore((s) => {
+    const pr = findPlanReviewForPlanner(s.state, tabId);
+    return (
+      pr !== undefined &&
+      (pr.phase === "building" ||
+        pr.phase === "awaiting-planner" ||
+        pr.phase === "reviewing" ||
+        pr.phase === "paused")
+    );
+  });
+  const supportsLinkedExecute = planStatus?.supportsLinkedExecute === true;
+  const [linkedReviewChoice, setLinkedReviewChoice] = useState<boolean | null>(null);
   const hostDefaultSwarmSpendCapUsd = useStore((s) =>
     instanceId === null ? (s.state?.swarmDefaultSpendCapUsd ?? null) : null,
   );
@@ -494,6 +511,29 @@ export function PlanReview({
   const ultrathink = switches.ultrathink && !off.has("ultrathink");
   const orchestrate = !swarm && switches.orchestrate && !off.has("orchestrate");
   const workflowz = !swarm && switches.workflowz && !off.has("workflowz");
+  const linkedReviewVisible =
+    instanceId === null &&
+    planReviewLoopMode !== "off" &&
+    !sessionRecord?.chat &&
+    sessionRecord?.routine == null &&
+    sessionRecord?.mode === "rpc-ui";
+  const linkedReviewDisabledReason = sameSessionContext
+    ? "Switch to Fresh session or Worktree session to review in this planner."
+    : !supportsLinkedExecute
+      ? "Relaunch this session to use linked plan review"
+      : activePlanReviewLink
+        ? "This planner already has an active linked review loop."
+        : null;
+  const linkedReviewDisabled = linkedReviewDisabledReason !== null;
+  const linkedReviewDefault =
+    planReviewLoopMode === "on" && !linkedReviewDisabled && !swarm;
+  const linkedReview =
+    linkedReviewVisible &&
+    !linkedReviewDisabled &&
+    !swarm &&
+    (linkedReviewChoice ?? linkedReviewDefault);
+  const linkedWorktreeLocked =
+    linkedReview && context === "worktree" && sourceWorktree !== null;
   const [levelMenu, setLevelMenu] = useState<"main" | "advisor" | null>(null);
 
   // A new proposal resets navigation and checkout staging. Dispatch parameters
@@ -506,6 +546,7 @@ export function PlanReview({
     setCompactStep("review");
     setWorktreeSel(null);
     setLevelMenu(null);
+    setLinkedReviewChoice(null);
   }
   // omp's config supplies the inherited advisor default, read on the owning
   // instance's host.
@@ -836,9 +877,13 @@ export function PlanReview({
   };
 
   const execute = async (): Promise<void> => {
+    const effectiveWorktreeBranch =
+      linkedWorktreeLocked && sourceWorktree !== null
+        ? sourceWorktree.branch
+        : worktreeSel?.branch.trim() ?? "";
     const destination =
       context === "worktree" && worktreeSel !== null
-        ? { kind: "worktree" as const, branch: worktreeSel.branch.trim() }
+        ? { kind: "worktree" as const, branch: effectiveWorktreeBranch }
         : sourceWorktree !== null
           ? { kind: "worktree" as const, branch: sourceWorktree.branch }
           : { kind: "project-checkout" as const, branch: branch.targetBranch };
@@ -852,6 +897,7 @@ export function PlanReview({
       workflowz,
       goal,
       swarm,
+      linkedReview,
       swarmUseRoleModel:
         swarm &&
         (stagedSwarmRoleModels?.coordinator != null ||
@@ -876,11 +922,11 @@ export function PlanReview({
       worktree:
         context === "worktree" && worktreeSel !== null
           ? {
-              branch: worktreeSel.branch.trim(),
+              branch: effectiveWorktreeBranch,
               baseRef: worktreeSel.baseRef,
               // A reused planning checkout has no base to create (#405);
               // its own branch name is kept as-is by the reuse arm.
-              baseBranch: reusingWorktree ? null : worktreeSel.baseBranch,
+              baseBranch: reusingWorktree || linkedWorktreeLocked ? null : worktreeSel.baseBranch,
             }
           : null,
     };
@@ -1341,7 +1387,9 @@ export function PlanReview({
             {context === "worktree" && worktreeSel !== null && projectCwd !== undefined && (
               <fieldset className="mt-5 border-t border-line pt-4">
                 <legend className="text-xs font-medium text-ink">Worktree</legend>
-                {reusingWorktree && sourceWorktree !== null ? (
+                {linkedWorktreeLocked && sourceWorktree !== null ? (
+                  <p className="mt-1 text-xs leading-relaxed text-ink-faint">Linked review shares this session's worktree. Turn off Review in planner to cut a second worktree.</p>
+                ) : reusingWorktree && sourceWorktree !== null ? (
                   <p className="mt-1 text-xs leading-relaxed text-ink-faint">This is this session's worktree branch — the implementation reuses this checkout in place. Change the branch to cut a fresh checkout instead.</p>
                 ) : (
                   <p className="mt-1 text-xs leading-relaxed text-ink-faint">The implementation runs in a dedicated checkout under the app's worktrees root; the project's working tree is untouched.</p>
@@ -1350,10 +1398,12 @@ export function PlanReview({
                   <WorktreeBranchFields
                     projectCwd={projectCwd}
                     instanceId={instanceId}
-                    branch={worktreeSel.branch}
-                    onBranchChange={(b) =>
-                      setWorktreeSel((prev) => (prev === null ? prev : { ...prev, branch: b }))
-                    }
+                    branch={linkedWorktreeLocked && sourceWorktree !== null ? sourceWorktree.branch : worktreeSel.branch}
+                    branchDisabled={linkedWorktreeLocked}
+                    onBranchChange={(b) => {
+                      if (linkedWorktreeLocked) return;
+                      setWorktreeSel((prev) => (prev === null ? prev : { ...prev, branch: b }));
+                    }}
                     baseRef={worktreeSel.baseRef}
                     onBaseRefChange={(baseRef) =>
                       // WorktreeBranchFields owns recomposing the minted
@@ -1377,7 +1427,7 @@ export function PlanReview({
                     onBaseTouchedChange={(baseTouched) =>
                       setWorktreeSel((prev) => (prev === null ? prev : { ...prev, baseTouched }))
                     }
-                    showBase={!reusingWorktree}
+                    showBase={!reusingWorktree && !linkedWorktreeLocked}
                     idPrefix="plan-worktree"
                   />
                   {reusingWorktree && sourceWorktree !== null && (
@@ -1461,7 +1511,10 @@ export function PlanReview({
                               : undefined
                         }
                         onChange={(armed) => {
-                          if (armed) setLevelMenu((m) => (m === "main" ? null : m));
+                          if (armed) {
+                            setLevelMenu((m) => (m === "main" ? null : m));
+                            setLinkedReviewChoice(false);
+                          }
                           setSwitch("swarm", armed);
                         }}
                         label="Run the implementation as a swarm"
@@ -1497,6 +1550,33 @@ export function PlanReview({
                         </div>
                       </div>
                     )}
+                  </div>
+                )}
+                {linkedReviewVisible && (
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <span className="block text-xs font-medium text-ink">Review in planner</span>
+                      <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
+                        Keep this planner read-only and link the builder underneath it to answer questions and verify the implementation against the plan.
+                      </span>
+                    </div>
+                    <Switch
+                      on={linkedReview}
+                      disabled={linkedReviewDisabled}
+                      title={linkedReviewDisabledReason ?? undefined}
+                      onChange={(armed) => {
+                        setLinkedReviewChoice(armed);
+                        if (armed) {
+                          if (switches.swarm) setSwitch("swarm", false);
+                          if (sourceWorktree !== null && context === "worktree") {
+                            setWorktreeSel((prev) =>
+                              prev === null ? prev : { ...prev, branch: sourceWorktree.branch, baseBranch: null },
+                            );
+                          }
+                        }
+                      }}
+                      label="Review in planner"
+                    />
                   </div>
                 )}
               </div>

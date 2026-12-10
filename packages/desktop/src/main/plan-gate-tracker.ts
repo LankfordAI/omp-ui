@@ -4,6 +4,7 @@ import {
   parsePlanStatus,
   PLAN_DISMISS,
   PLAN_EXECUTE,
+  PLAN_EXECUTE_LINKED,
   PLAN_STATUS_KEY,
   settleProposedPlan,
   upsertProposedPlan,
@@ -263,7 +264,7 @@ export class PlanGateTracker implements FrameObserver {
     const gate = this.gates.get(tabId);
     if (id === null || !gate || gate.pending === null || gate.pending.frameId !== id) return;
     const key = gate.pending.planFilePath;
-    const verdict = control.value === PLAN_EXECUTE
+    const verdict = control.value === PLAN_EXECUTE || control.value === PLAN_EXECUTE_LINKED
       ? "executed"
       : control.value === PLAN_DISMISS
         ? "dismissed"

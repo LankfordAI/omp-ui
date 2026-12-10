@@ -197,7 +197,16 @@ export function useFinishWorktree(tabId: string): FinishController {
     ),
   );
   const busyTitle = occupant?.title ?? null;
-  const ownRunning = useStore((s) => s.rpc[tabId]?.status === "running");
+  const ownRunning = useStore((s) => {
+    if (s.rpc[tabId]?.status === "running") return true;
+    const rec = findRecord(s.state, tabId);
+    if (rec?.planReview?.role === "planner") {
+      const partnerId = rec.planReview.partnerTabId;
+      const partner = findRecord(s.state, partnerId);
+      if (s.rpc[partnerId]?.status === "running" || partner?.turnRunning === true) return true;
+    }
+    return false;
+  });
   const sharers = useStore((s) =>
     record?.worktree == null ? 0 : worktreeSharers(s.state, tabId, record.worktree.path).length,
   );

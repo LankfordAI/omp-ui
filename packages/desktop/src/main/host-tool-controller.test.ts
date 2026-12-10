@@ -96,6 +96,7 @@ describe("HostToolController", () => {
       artifactCapture: false,
       routines: false,
       swarmRole: "none",
+      planReviewRole: "none",
     });
     expect(f.entry.artifactHostToolsEpoch).toBe(f.controller.currentEpoch);
   });

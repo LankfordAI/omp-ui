@@ -3,6 +3,11 @@ import type { RpcControlFrame } from "./rpc/control-frames";
 import { fleetSessionState } from "./fleet";
 import { isObject } from "./guards";
 import type { SwarmWakeCard, SwarmWakeKind } from "./swarm";
+import {
+  PLAN_REVIEW_WAKE_CUSTOM_TYPE,
+  parsePlanReviewWakeCard,
+  type PlanReviewWakeCard,
+} from "./plan-review";
 
 /**
  * Fleet results (issue #957, ADR-0069): the visible message omp-ui posts into
@@ -51,6 +56,11 @@ export function fleetWakeArmMessage(msg: FleetWakeMessage): string {
 export const swarmWakeCommandId = (wakeId: string): string => `omp-ui-swarm-wake-${wakeId}`;
 export function swarmWakeArmMessage(text: string, card: SwarmWakeCard): string {
   return `/${FLEET_WAKE_COMMAND} deliver ${JSON.stringify({ text, card, customType: SWARM_WAKE_CUSTOM_TYPE })}`;
+}
+
+export const planReviewWakeCommandId = (wakeId: string): string => `omp-ui-plan-review-wake-${wakeId}`;
+export function planReviewWakeArmMessage(text: string, card: PlanReviewWakeCard): string {
+  return `/${FLEET_WAKE_COMMAND} deliver ${JSON.stringify({ text, card, customType: PLAN_REVIEW_WAKE_CUSTOM_TYPE })}`;
 }
 
 const CARD_KEYS = ["wakeId", "dispatchId", "kind", "title", "machine", "childTabId", "outcome"] as const;
@@ -129,6 +139,16 @@ export function swarmWakeDeliveredCard(frame: unknown): SwarmWakeCard | null {
   const message = frame.message;
   if (!isObject(message) || message.role !== "custom" || message.customType !== SWARM_WAKE_CUSTOM_TYPE) return null;
   return parseSwarmWakeCard(message.details);
+}
+
+/** The PlanReviewWakeCard of a message_end frame carrying a plan-review-wake custom message; else null. */
+export function planReviewWakeDeliveredCard(frame: unknown): PlanReviewWakeCard | null {
+  if (!isObject(frame) || frame.type !== "message_end") return null;
+  const message = frame.message;
+  if (!isObject(message) || message.role !== "custom" || message.customType !== PLAN_REVIEW_WAKE_CUSTOM_TYPE) {
+    return null;
+  }
+  return parsePlanReviewWakeCard(message.details);
 }
 
 /**

@@ -20,6 +20,11 @@ import {
 } from "@omp-ui/core/fleet-wake";
 import type { SwarmWakeCard } from "@omp-ui/core/swarm";
 import {
+  PLAN_REVIEW_WAKE_CUSTOM_TYPE,
+  parsePlanReviewWakeCard,
+  type PlanReviewWakeCard,
+} from "@omp-ui/core/plan-review";
+import {
   isAsyncNotifyMessage,
   parseAsyncNotifyReports,
   type AsyncNotifyReport,
@@ -484,6 +489,14 @@ export interface SwarmWakeItem {
   text: string;
 }
 
+/** A Linked Plan-to-Build review loop wake posted into the planner or builder (issue #1690). */
+export interface PlanReviewWakeItem {
+  kind: "planReviewWake";
+  id: string;
+  card: PlanReviewWakeCard;
+  text: string;
+}
+
 /**
  * One omp 19 `async-notify` delivery (issue #1235): background output lines a
  * job or service was asked to report (`notify` on `bash`), rendered as a
@@ -511,6 +524,7 @@ export type RenderItem =
   | ShellItem
   | FleetWakeItem
   | SwarmWakeItem
+  | PlanReviewWakeItem
   | AsyncNotifyItem;
 
 let counter = 0;
@@ -713,6 +727,9 @@ export function itemSearchText(item: RenderItem): string {
       break;
     case "swarmWake":
       fields.push(item.card.swarmTitle, item.card.handle, item.text);
+      break;
+    case "planReviewWake":
+      fields.push(item.card.planTitle, item.card.kind, item.text);
       break;
     case "asyncNotify":
       fields.push(...item.reports.flatMap((r) => [r.id, r.pattern, ...r.lines]));
@@ -1615,6 +1632,22 @@ function appendSwarmWake(items: RenderItem[], message: Record<string, unknown>):
   return [...items, { kind: "swarmWake", id: `swarm-wake-${++counter}`, card, text: textFromContent(message.content) }];
 }
 
+function isPlanReviewWakeMessage(message: Record<string, unknown>): boolean {
+  return message.role === "custom" && message.customType === PLAN_REVIEW_WAKE_CUSTOM_TYPE;
+}
+
+/** message_start and message_end both carry the plan-review wake — one card per wakeId. */
+function appendPlanReviewWake(items: RenderItem[], message: Record<string, unknown>): RenderItem[] {
+  if (!isPlanReviewWakeMessage(message)) return items;
+  const card = parsePlanReviewWakeCard(message.details);
+  if (card === null) return items;
+  if (items.some((i) => i.kind === "planReviewWake" && i.card.wakeId === card.wakeId)) return items;
+  return [
+    ...items,
+    { kind: "planReviewWake", id: `plan-review-wake-${++counter}`, card, text: textFromContent(message.content) },
+  ];
+}
+
 /**
  * One async-notify delivery as a card. message_start and message_end both
  * carry the complete message; the fingerprint (reports + omp's build-time
@@ -1667,6 +1700,12 @@ function appendLiveSwarmWake(items: RenderItem[], message: Record<string, unknow
   const next = appendSwarmWake(items, message);
   if (next === items || !runHasNoContent(items)) return next;
   return [...next, markerItem("swarm board update started the run", "copper")];
+}
+
+function appendLivePlanReviewWake(items: RenderItem[], message: Record<string, unknown>): RenderItem[] {
+  const next = appendPlanReviewWake(items, message);
+  if (next === items || !runHasNoContent(items)) return next;
+  return [...next, markerItem("plan review update started the run", "copper")];
 }
 
 /**
@@ -1834,6 +1873,7 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
       if (isAdvisorMessage(message)) return appendAdvisory(items, message);
       if (isFleetWakeMessage(message)) return appendLiveFleetWake(items, message);
       if (isSwarmWakeMessage(message)) return appendLiveSwarmWake(items, message);
+      if (isPlanReviewWakeMessage(message)) return appendLivePlanReviewWake(items, message);
       if (isAsyncNotifyMessage(message)) return appendAsyncNotify(items, message);
       if (isHiddenAttachmentCustomMessage(message)) return items;
       const role = str(message.role);
@@ -1937,6 +1977,7 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
       if (message && isAdvisorMessage(message)) return appendAdvisory(items, message);
       if (message && isFleetWakeMessage(message)) return appendLiveFleetWake(items, message);
       if (message && isSwarmWakeMessage(message)) return appendLiveSwarmWake(items, message);
+      if (message && isPlanReviewWakeMessage(message)) return appendLivePlanReviewWake(items, message);
       // Before the assistant reconciliation: a notice's rendered <system-notice>
       // text must never flow into a streaming assistant item.
       if (message && isAsyncNotifyMessage(message)) return appendAsyncNotify(items, message);
@@ -2335,6 +2376,11 @@ export function historyToItems(messages: unknown[]): RenderItem[] {
     }
     if (isSwarmWakeMessage(raw)) {
       const next = appendSwarmWake(items, raw);
+      if (next !== items) items.push(next.at(-1)!);
+      continue;
+    }
+    if (isPlanReviewWakeMessage(raw)) {
+      const next = appendPlanReviewWake(items, raw);
       if (next !== items) items.push(next.at(-1)!);
       continue;
     }

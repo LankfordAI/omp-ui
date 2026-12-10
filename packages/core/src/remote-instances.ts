@@ -188,6 +188,11 @@ export const TAB_ROUTED_REQUESTS: ReadonlySet<string> = new Set<string>([
   "swarm:pause",
   "swarm:abortMember",
   "swarm:unpauseMember",
+  // Experimental linked plan-to-build review loop (issue #1690): tab-routed by plannerTabId.
+  "plan-review:start",
+  "plan-review:seeded",
+  "plan-review:pause",
+  "plan-review:trigger",
 ]);
 
 /** Notify channels whose first argument is the owning tabId. */

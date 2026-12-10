@@ -6,6 +6,7 @@ import type {
   SessionWorktree,
   SpawnRequest,
   SpawnWorktree,
+  SessionPlanReviewMembership,
 } from "./types";
 import { LOCAL_MACHINE_KEY, parseFleetSpawnSpec, validateFleetModel, type FleetSpawnSpec } from "./fleet";
 import { CARRYOVER_CONTEXT_CHAR_MAX } from "./carryover-context";
@@ -13,6 +14,7 @@ import { parseSwarmSpawnSpec, type SwarmSpawnSpec } from "./swarm";
 import { PROVIDER_ENV_NAMES, isForwardableProviderEnv } from "./provider-catalog";
 import { parseFleetEphemeralWorkspace, type FleetEphemeralWorkspace } from "./fleet-workspace-types";
 import { isFleetSyncBaseMode, sanitizeLocalPullBranchName, type FleetSyncBaseMode } from "./fleet-git-sync";
+import { isSessionPlanReviewMembership } from "./plan-review";
 
 type ObjectValue = Record<string, unknown>;
 function hasOwn(value: ObjectValue, key: string): boolean {
@@ -216,6 +218,7 @@ const NEW_KEYS = [
   "capabilityOverrides",
   "fleet",
   "swarm",
+  "planReview",
   "ephemeralWorkspace",
   "preferredModel",
   "ephemeralProviderEnv",
@@ -354,6 +357,19 @@ export function parseSpawnRequest(raw: unknown): SpawnRequest {
     }
     if (hasOwn(value, "experiment")) throw new Error("spawn request.swarm cannot carry experiment");
   }
+  let planReview: SessionPlanReviewMembership | undefined;
+  if (hasOwn(value, "planReview")) {
+    if (!isSessionPlanReviewMembership(value.planReview)) {
+      throw new Error("spawn request.planReview must be a valid SessionPlanReviewMembership");
+    }
+    planReview = value.planReview;
+    if (mode !== "rpc-ui") throw new Error("spawn request.planReview requires rpc-ui");
+    if (fleet !== undefined) throw new Error("spawn request.planReview cannot carry fleet");
+    if (swarm !== undefined) throw new Error("spawn request.planReview cannot carry swarm");
+    if (hasOwn(value, "experiment") && value.experiment !== null) {
+      throw new Error("spawn request.planReview cannot carry experiment");
+    }
+  }
   const worktree = parseWorktree(value.worktree);
   let ephemeralWorkspace: FleetEphemeralWorkspace | null | undefined;
   if (hasOwn(value, "ephemeralWorkspace")) {
@@ -434,6 +450,7 @@ export function parseSpawnRequest(raw: unknown): SpawnRequest {
         ...(planMode === undefined ? {} : { planMode }),
         ...(fleet === undefined ? {} : { fleet }),
         ...(swarm === undefined ? {} : { swarm }),
+        ...(planReview === undefined ? {} : { planReview }),
         ...(ephemeralWorkspace === undefined ? {} : { ephemeralWorkspace }),
         ...(preferredModel === undefined ? {} : { preferredModel }),
         ...(ephemeralProviderEnv === undefined ? {} : { ephemeralProviderEnv }),

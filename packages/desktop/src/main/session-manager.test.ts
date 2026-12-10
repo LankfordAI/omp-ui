@@ -298,7 +298,7 @@ type SwarmAnswerHooks = Partial<
 > &
   Partial<Pick<SwarmManager, "onFrame" | "onExit" | "hostToolRoleForRecord">>;
 
-function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: string; knowledgeHome?: Core.KnowledgeHome | null; appVersion?: string; mainLog?: (line: string) => void; attention?: Attention; swarm?: SwarmAnswerHooks; providerEnv?: Record<string, string>; hasOAuthProvider?: () => boolean; hasConfiguredModelsFileProvider?: () => boolean; spawnGate?: SpawnGate; planVerify?: (html: string, themeId: string, signal: AbortSignal) => Promise<Core.PlanRenderResult>; hostNotify?: (tabId: string, title: string | null, message: string) => string; vaultProject?: (displayName: string, projectCwd: string) => Promise<Core.VaultProjectIdentity>; warm?: boolean; hibernateIdleMinutes?: number; resolveModelHold?: SessionManagerDependencies["resolveModelHold"]; readModelSelectorError?: SessionManagerDependencies["readModelSelectorError"]; readModelCatalog?: SessionManagerDependencies["readModelCatalog"]; sessionScheduler?: SessionManagerDependencies["sessionScheduler"]; fleetHosts?: SessionManagerDependencies["fleetHosts"]; localProjectAdd?: SessionManagerDependencies["localProjectAdd"]; hasRemoteInstances?: SessionManagerDependencies["hasRemoteInstances"]; fleetWake?: SessionManagerDependencies["fleetWake"]; themes?: SessionManagerDependencies["themes"]; artifacts?: SessionManagerDependencies["artifacts"]; onTurnEnded?: SessionManagerDependencies["onTurnEnded"] } = {}): {
+function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: string; knowledgeHome?: Core.KnowledgeHome | null; appVersion?: string; mainLog?: (line: string) => void; attention?: Attention; swarm?: SwarmAnswerHooks; planReviews?: SessionManagerDependencies["planReviews"]; providerEnv?: Record<string, string>; hasOAuthProvider?: () => boolean; hasConfiguredModelsFileProvider?: () => boolean; spawnGate?: SpawnGate; planVerify?: (html: string, themeId: string, signal: AbortSignal) => Promise<Core.PlanRenderResult>; hostNotify?: (tabId: string, title: string | null, message: string) => string; vaultProject?: (displayName: string, projectCwd: string) => Promise<Core.VaultProjectIdentity>; warm?: boolean; hibernateIdleMinutes?: number; resolveModelHold?: SessionManagerDependencies["resolveModelHold"]; readModelSelectorError?: SessionManagerDependencies["readModelSelectorError"]; readModelCatalog?: SessionManagerDependencies["readModelCatalog"]; sessionScheduler?: SessionManagerDependencies["sessionScheduler"]; fleetHosts?: SessionManagerDependencies["fleetHosts"]; localProjectAdd?: SessionManagerDependencies["localProjectAdd"]; hasRemoteInstances?: SessionManagerDependencies["hasRemoteInstances"]; fleetWake?: SessionManagerDependencies["fleetWake"]; themes?: SessionManagerDependencies["themes"]; artifacts?: SessionManagerDependencies["artifacts"]; onTurnEnded?: SessionManagerDependencies["onTurnEnded"] } = {}): {
   manager: SessionManager;
   registry: Core.Registry;
   broadcast: Mock;
@@ -399,6 +399,7 @@ function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: 
                 prop in target ? target[prop as string] : () => {},
             }) as never,
         }),
+    planReviews: opts.planReviews,
     breadcrumb: {
       record: (kind, fields = {}) =>
         crumbs.push({ at: new Date(0).toISOString(), seq: crumbs.length + 1, kind, ...fields }),
@@ -13120,5 +13121,162 @@ describe("interactive top-level ephemeralWorkspace and forwarded-key model resol
       }),
     ).rejects.toThrow(/No reachable model in this machine's catalog matches the forwarded provider credentials/);
     expect(fs.existsSync(wsDir)).toBe(false);
+  });
+});
+
+describe("linked plan-to-build review pair atomic worktree & lifecycle rules (issue #1690)", { timeout: 30_000 }, () => {
+  async function makeLinkedPair(
+    manager: SessionManager,
+    registry: Core.Registry,
+    branch: string,
+  ): Promise<{ project: string; worktreePath: string; plannerId: string; builderId: string; linkId: string }> {
+    const project = await gitProject(base);
+    registry.addProject(project);
+    const { tabId: plannerId } = await manager.spawn({
+      origin: "new",
+      mode: "rpc-ui",
+      projectCwd: project,
+      advisor: false,
+      cols: 80,
+      rows: 24,
+      worktree: null,
+      planMode: true,
+    });
+    const wt = await manager.attachWorktreeToPlanner(plannerId, { branch, base: null });
+    const linkId = "link-atomic-1";
+    const { tabId: builderId } = await manager.spawnPlanReviewBuilder({
+      request: {
+        origin: "new",
+        mode: "rpc-ui",
+        projectCwd: project,
+        advisor: false,
+        cols: 80,
+        rows: 24,
+        planMode: false,
+        worktree: { reuse: wt },
+        planImplementationSource: {
+          sourceTabId: plannerId,
+          planFilePath: "local://demo-plan.html",
+          planTitle: "Demo Plan",
+        },
+        planReview: { linkId, role: "builder", partnerTabId: plannerId },
+      },
+      approvalMode: null,
+    });
+    registry.updateSession(plannerId, {
+      planReview: { linkId, role: "planner", partnerTabId: builderId },
+    });
+    return { project, worktreePath: wt.path, plannerId, builderId, linkId };
+  }
+
+  it("shares one worktree across planner and builder, refuses builder releaseWorktree, and reclaims cleanly via planner releaseWorktree", async () => {
+    const closeLinkForPlanner = vi.fn(async () => null);
+    const { manager, registry } = setup({
+      mode: "rpc-ui",
+      planReviews: () => ({ closeLinkForPlanner, preventsModeTransition: () => false, hostToolRoleForRecord: () => "none", stagedInitialCommands: () => [], canPark: () => false, preventsSettleHibernation: () => false, onTurnStarted: () => {}, onTurnEnded: () => {}, onWakeDelivered: () => {}, onHumanBuilderPrompt: () => {}, noteSessionId: () => {}, disposeForDeletedTab: () => {} }) as never,
+    });
+    const { project, worktreePath, plannerId, builderId } = await makeLinkedPair(manager, registry, "omp-ui/linked-rel");
+    for (const rpc of rpcInstances) rpc.kill.mockImplementation(() => rpc.exit(0));
+
+    expect(registry.findSession(plannerId)?.worktree?.path).toBe(worktreePath);
+    expect(registry.findSession(builderId)?.worktree?.path).toBe(worktreePath);
+
+    // Direct releaseWorktree on builder is refused
+    await expect(
+      manager.releaseWorktree(builderId, { keepBranch: false, mergedInto: null }),
+    ).rejects.toThrow(/Finish the worktree from the linked planning session/);
+
+    // Release on planner settles builder, clears both worktrees, and reclaims cleanly (never checkoutKept: "shared")
+    const res = await manager.releaseWorktree(plannerId, { keepBranch: false, mergedInto: null });
+    expect(res.checkoutKept).toBeNull();
+    expect(closeLinkForPlanner).toHaveBeenCalledWith(plannerId);
+    expect(registry.findSession(plannerId)?.worktree).toBeNull();
+    expect(registry.findSession(builderId)?.worktree).toBeNull();
+    expect(registry.findSession(builderId)?.settledAtMs).not.toBeNull();
+    expect(fs.existsSync(worktreePath)).toBe(false);
+    const { stdout } = await execFileP("git", ["branch", "--list", "omp-ui/linked-rel"], { cwd: project });
+    expect(stdout.trim()).toBe("");
+  });
+
+  it("settleSession on planner atomically settles nested builder and reclaims empty-clean worktree", async () => {
+    const closeLinkForPlanner = vi.fn(async () => null);
+    const { manager, registry } = setup({
+      mode: "rpc-ui",
+      planReviews: () => ({ closeLinkForPlanner, preventsModeTransition: () => false, hostToolRoleForRecord: () => "none", stagedInitialCommands: () => [], canPark: () => false, preventsSettleHibernation: () => false, onTurnStarted: () => {}, onTurnEnded: () => {}, onWakeDelivered: () => {}, onHumanBuilderPrompt: () => {}, noteSessionId: () => {}, disposeForDeletedTab: () => {} }) as never,
+    });
+    const { worktreePath, plannerId, builderId } = await makeLinkedPair(manager, registry, "omp-ui/linked-settle");
+    for (const rpc of rpcInstances) rpc.kill.mockImplementation(() => rpc.exit(0));
+
+    // Direct settle on active linked builder is refused
+    await expect(manager.settleSession(builderId)).rejects.toThrow(/Settle the linked planning session/);
+
+    const ok = await manager.settleSession(plannerId);
+    expect(ok).toBe(true);
+    expect(closeLinkForPlanner).toHaveBeenCalledWith(plannerId);
+    expect(registry.findSession(builderId)?.settledAtMs).not.toBeNull();
+    expect(registry.findSession(plannerId)?.settledAtMs).not.toBeNull();
+    expect(registry.findSession(plannerId)?.worktree).toBeNull();
+    expect(registry.findSession(builderId)?.worktree).toBeNull();
+    expect(fs.existsSync(worktreePath)).toBe(false);
+  });
+
+  it("deleteSessionPreview reports real worktreeEmptyClean and deleteSession deletes both records & reclaims worktree", async () => {
+    const disposeForDeletedTab = vi.fn();
+    const { manager, registry } = setup({
+      mode: "rpc-ui",
+      planReviews: () => ({ disposeForDeletedTab, preventsModeTransition: () => false, hostToolRoleForRecord: () => "none", stagedInitialCommands: () => [], canPark: () => false, preventsSettleHibernation: () => false, onTurnStarted: () => {}, onTurnEnded: () => {}, onWakeDelivered: () => {}, onHumanBuilderPrompt: () => {}, noteSessionId: () => {} }) as never,
+    });
+    const { worktreePath, plannerId, builderId } = await makeLinkedPair(manager, registry, "omp-ui/linked-del");
+    for (const rpc of rpcInstances) rpc.kill.mockImplementation(() => rpc.exit(0));
+
+    const preview = await manager.deleteSessionPreview(plannerId);
+    expect(preview.worktreeEmptyClean).toBe(true);
+    const builderDesc = preview.descendants.find((d) => d.tabId === builderId);
+    expect(builderDesc?.worktree).toBe(false);
+
+    // Even with cascade: false, deleting the planner removes the linked builder and reclaims the clean worktree
+    const del = await manager.deleteSession(plannerId, false);
+    expect(del.deleted).toContain(plannerId);
+    expect(del.deleted).toContain(builderId);
+    expect(disposeForDeletedTab).toHaveBeenCalledWith(plannerId);
+    expect(registry.findSession(plannerId)).toBeUndefined();
+    expect(registry.findSession(builderId)).toBeUndefined();
+    expect(fs.existsSync(worktreePath)).toBe(false);
+  });
+
+  it("renameWorktreeBranch updates planner and builder in lockstep, forkSession strips planReview, and rpcSend blocks mode transitions", async () => {
+    const { manager, registry, sent, sessionsRoot } = setup({
+      mode: "rpc-ui",
+      planReviews: () => ({ preventsModeTransition: (id: string) => id === plannerId, hostToolRoleForRecord: () => "none", stagedInitialCommands: () => [], canPark: () => false, preventsSettleHibernation: () => false, onTurnStarted: () => {}, onTurnEnded: () => {}, onWakeDelivered: () => {}, onHumanBuilderPrompt: () => {}, noteSessionId: () => {}, disposeForDeletedTab: () => {} }) as never,
+    });
+    const { plannerId, builderId } = await makeLinkedPair(manager, registry, "omp-ui/linked-ren");
+
+    await expect(manager.renameWorktreeBranch(builderId, "omp-ui/bad")).rejects.toThrow(/linked planning session/);
+    await manager.renameWorktreeBranch(plannerId, "omp-ui/linked-renamed");
+    expect(registry.findSession(plannerId)?.worktree?.branch).toBe("omp-ui/linked-renamed");
+    expect(registry.findSession(builderId)?.worktree?.branch).toBe("omp-ui/linked-renamed");
+
+    // rpcSend refuses exiting Plan mode on planner while link is active
+    manager.rpcSend(plannerId, { type: "prompt", id: "cmd-exit-plan", message: "/omp-ui-plan off" });
+    const refusal = sent.find(
+      (m) =>
+        m.channel === Core.CH.onRpcFrame &&
+        m.args[0] === plannerId &&
+        (m.args[1] as Record<string, unknown>).id === "cmd-exit-plan",
+    );
+    expect(refusal?.args[1]).toMatchObject({ success: false });
+
+    // forkSession strips planReview: null
+    const plannerRec = registry.findSession(plannerId)!;
+    const sessId = "0195a000-0000-7000-8000-000000000099";
+    const lineagePath = path.join(sessionsRoot, plannerRec.lineageDir);
+    fs.mkdirSync(lineagePath, { recursive: true });
+    fs.writeFileSync(
+      path.join(lineagePath, `2026-12-10T00-00-00-000Z_${sessId}.jsonl`),
+      JSON.stringify({ type: "session", version: 1, id: sessId, timestamp: "2026-12-10T00:00:00.000Z", cwd: plannerRec.projectCwd }) + "\n",
+    );
+    registry.updateSession(plannerId, { sessionId: sessId });
+    const forked = await manager.forkSession(plannerId);
+    expect(registry.findSession(forked.tabId)?.planReview).toBeNull();
   });
 });

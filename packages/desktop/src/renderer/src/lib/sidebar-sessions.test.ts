@@ -970,3 +970,67 @@ describe("Swarm attention and working placement (ADR-0103, swarm-working slice)"
     expect(sig(remoteA)).not.toEqual(sig(remoteB));
   });
 });
+
+describe("Linked plan-to-build review sidebar nesting and attention (issue #1690)", () => {
+  it("hides linked builders from top-level lists, keeps parked planner in Working via planReviewWorking, and surfaces builder in Attention only when awaiting-answer", () => {
+    const planner = session("planner-tab", {
+      live: "dormant",
+      settledAtMs: null,
+      turnRunning: false,
+      planReviewWorking: true,
+      planReview: { linkId: "link-1", role: "planner", partnerTabId: "builder-tab" },
+      launchedAt: "2026-12-10T10:00:00.000Z",
+    });
+    const builder = session("builder-tab", {
+      live: "live",
+      turnRunning: true,
+      awaitingHumanAnswer: false,
+      planReview: { linkId: "link-1", role: "builder", partnerTabId: "planner-tab" },
+      launchedAt: "2026-12-10T10:01:00.000Z",
+    });
+    const state = backendState({
+      projects: [group("/repo", "omp-ui", [planner, builder])],
+      planReviews: [
+        {
+          linkId: "link-1",
+          plannerTabId: "planner-tab",
+          builderTabId: "builder-tab",
+          planTitle: "Plan",
+          planFilePath: "local://plan.html",
+          phase: "building",
+          exchanges: 1,
+          maxExchanges: 5,
+          reason: null,
+          verdictSummary: null,
+          updatedAt: "2026-12-10T10:01:00.000Z",
+        },
+      ],
+    });
+    const lists = buildSidebarLists(state, "");
+    expect(lists.working.map((e) => e.session.tabId)).toEqual(["planner-tab"]);
+    expect(lists.active).toEqual([]);
+    expect(lists.settled).toEqual([]);
+
+    // Builder not awaiting human answer does NOT join Attention stack
+    const attNone = buildAttentionEntries(state, {}, (s) =>
+      s.awaitingHumanAnswer ? "awaiting-answer" : "working",
+    );
+    expect(attNone).toEqual([]);
+
+    // Builder awaiting human answer DOES join Attention stack
+    const waitingState = backendState({
+      projects: [
+        group("/repo", "omp-ui", [
+          { ...planner, planReviewWorking: false },
+          { ...builder, awaitingHumanAnswer: true },
+        ]),
+      ],
+    });
+    const attWait = buildAttentionEntries(waitingState, {}, (s) =>
+      s.awaitingHumanAnswer ? "awaiting-answer" : "ready",
+    );
+    expect(attWait.map((a) => [a.entry.session.tabId, a.state])).toEqual([
+      ["builder-tab", "awaiting-answer"],
+    ]);
+  });
+});

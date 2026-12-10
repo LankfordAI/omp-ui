@@ -223,6 +223,7 @@ export function isPinnedRow(row: TranscriptRowEntry, replyWrites: boolean): bool
     case "shell":
     case "fleetWake":
     case "swarmWake":
+    case "planReviewWake":
     case "asyncNotify":
     case "irc":
     case "advisory":

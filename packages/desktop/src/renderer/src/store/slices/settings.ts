@@ -534,6 +534,20 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
     async setSwarmModels(models) {
       await backend.setSwarmModels(models);
     },
+    async setPlanReviewLoopMode(mode) {
+      try {
+        await backend.setPlanReviewLoopMode(mode);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+    async setPlanReviewLoopMaxExchanges(maxExchanges) {
+      try {
+        await backend.setPlanReviewLoopMaxExchanges(maxExchanges);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
     async setRoutineSpendDefaults(warnUsd, maxUsd) {
       try {
         await backend.setRoutineSpendDefaults({ warnUsd, maxUsd });

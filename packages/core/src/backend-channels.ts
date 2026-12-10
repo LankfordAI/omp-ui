@@ -110,6 +110,9 @@ import type {
   SwarmResumeOptions,
   SwarmSummary,
   SwarmWorkerToolCallPayload,
+  PlanReviewLoopMode,
+  StartLinkedPlanBuildRequest,
+  StartLinkedPlanBuildResult,
   SwarmWorkerToolReplyPayload,
 } from "./types";
 import type { LiveAudioEntry, LiveAudioLoad, LiveHistoryEntry, LiveHistoryTurn } from "./live-voice";
@@ -219,7 +222,14 @@ import type {
   ArtifactRenameRequest, ArtifactDiscardCaptureRequest, ArtifactDismissRefreshRequest, ArtifactPruneRequest, ArtifactPruneResult, ArtifactRestoreSnapshotRequest, ArtifactSavePartRequest, ArtifactExportHtmlSourceRequest, ArtifactExportOpenUiSourceRequest, ArtifactPatchUserStateRequest, ArtifactPatchDraftStateRequest, ArtifactDraft,
 } from "./artifacts";
 import { artifactFailure, serializeArtifactFailure } from "./artifacts";
-import { PLAN_DISMISS, PLAN_EXECUTE, PLAN_REFINE, type PlanAnswerResult, type PlanReviewVerdict } from "./plan";
+import {
+  PLAN_DISMISS,
+  PLAN_EXECUTE,
+  PLAN_EXECUTE_LINKED,
+  PLAN_REFINE,
+  type PlanAnswerResult,
+  type PlanReviewVerdict,
+} from "./plan";
 import {
   agentModeCodec,
   approvalModeCodec,
@@ -248,6 +258,9 @@ import {
   imageAttachmentCodec,
   knowledgeHomeCodec,
   liveHistoryTurnCodec,
+  planReviewLoopMaxExchangesCodec,
+  planReviewLoopModeCodec,
+  startLinkedPlanBuildRequestCodec,
   lit,
   capabilityOverridesCodec,
   mcpSetEnabledRequestCodec,
@@ -831,6 +844,16 @@ export const BACKEND_CHANNELS = {
   setSwarmDefaultSpendCapUsd: {
     channel: "settings:setSwarmDefaultSpendCapUsd",
     ...request<[capUsd: number | null], void>([nullable(swarmDefaultSpendCapUsdCodec)]),
+  },
+  /** Experimental linked plan-to-build review loop mode (issue #1690); default "off". Host-local. */
+  setPlanReviewLoopMode: {
+    channel: "settings:setPlanReviewLoopMode",
+    ...request<[mode: PlanReviewLoopMode], void>([planReviewLoopModeCodec]),
+  },
+  /** Maximum automated exchanges per linked plan-to-build review loop (1..20, default 5). Host-local. */
+  setPlanReviewLoopMaxExchanges: {
+    channel: "settings:setPlanReviewLoopMaxExchanges",
+    ...request<[maxExchanges: number], void>([planReviewLoopMaxExchangesCodec]),
   },
   /** Host-wide default per-run spend caps for routines (USD; 0 = uncapped). */
   setRoutineSpendDefaults: {
@@ -1575,7 +1598,7 @@ export const BACKEND_CHANNELS = {
     ...request<
       [tabId: string, frameId: string, verdict: PlanReviewVerdict, sourceHash: string | null],
       PlanAnswerResult
-    >([str(), str(), oneOf(PLAN_EXECUTE, PLAN_REFINE, PLAN_DISMISS), nullable(str())]),
+    >([str(), str(), oneOf(PLAN_EXECUTE, PLAN_EXECUTE_LINKED, PLAN_REFINE, PLAN_DISMISS), nullable(str())]),
   },
   /**
    * The user's answer to a project request card (#1228, ADR-0099). Main is
@@ -2896,6 +2919,26 @@ export const BACKEND_CHANNELS = {
   onRemoteSwarmEvent: {
     channel: "remote-swarm:event",
     ...event<[instanceId: string, payload: SwarmEvent]>(),
+  },
+  /** Experimental linked plan-to-build review loop (issue #1690). Tab-routed by plannerTabId. */
+  startLinkedPlanBuild: {
+    channel: "plan-review:start",
+    ...request<[plannerTabId: string, req: StartLinkedPlanBuildRequest], StartLinkedPlanBuildResult>([
+      str(),
+      startLinkedPlanBuildRequestCodec,
+    ]),
+  },
+  notifyLinkedPlanBuilderSeeded: {
+    channel: "plan-review:seeded",
+    ...request<[plannerTabId: string, builderTabId: string], void>([str(), str()]),
+  },
+  pausePlanReview: {
+    channel: "plan-review:pause",
+    ...request<[plannerTabId: string], void>([str()]),
+  },
+  triggerPlanReview: {
+    channel: "plan-review:trigger",
+    ...request<[plannerTabId: string], void>([str()]),
   },
   /**
    * MCP endpoint (issue #996, ADR-0080). Host-local like the remote:* channels:

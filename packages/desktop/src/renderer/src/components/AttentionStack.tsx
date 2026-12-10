@@ -10,6 +10,7 @@ import { SessionProjectLine } from "./SessionProjectLine";
 import { withTitleCard } from "./TitleCardChip";
 import { DispatchTether } from "./DispatchTether";
 import { SwarmTether } from "./swarm/SwarmTether";
+import { PlanReviewTether } from "./PlanReviewTether";
 import { countSwarmWorkers, SwarmBeeTrail, SwarmHexCluster, SwarmPill } from "./swarm/SwarmCardAdornments";
 
 const REMINDER_FACE: { tone: Tone; label: string; textClass: string } = {
@@ -163,6 +164,13 @@ export function AttentionStack({
               <SwarmTether
                 coordinatorTabId={session.tabId}
                 swarmId={session.swarm.swarmId}
+                parentTitle={session.title}
+                onActivate={onActivate}
+              />
+            )}
+            {session.planReview?.role === "planner" && (
+              <PlanReviewTether
+                plannerTabId={session.tabId}
                 parentTitle={session.title}
                 onActivate={onActivate}
               />

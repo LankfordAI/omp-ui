@@ -56,6 +56,11 @@ import {
   SWARM_READ_TOOL_NAME,
 } from "./swarm";
 import {
+  PLAN_ASK_PLANNER_TOOL_NAME,
+  PLAN_SEND_BUILDER_TOOL_NAME,
+  PLAN_REVIEW_COMPLETE_TOOL_NAME,
+} from "./plan-review";
+import {
   SECRET_EXEC_MAX_ARGV,
   SECRET_EXEC_MAX_TIMEOUT_MS,
   SECRET_EXEC_TOOL_NAME,
@@ -122,6 +127,7 @@ export function hostUriSchemeDefinition(): RpcHostUriSchemeDefinition {
 }
 
 export type SwarmHostToolRole = "none" | "coordinator" | "member";
+export type PlanReviewHostToolRole = "none" | "planner" | "builder";
 export interface HostToolOptions {
   vault: boolean;
   sessions?: boolean;
@@ -135,6 +141,7 @@ export interface HostToolOptions {
   artifactCapture?: boolean;
   routines: boolean;
   swarmRole?: SwarmHostToolRole;
+  planReviewRole?: PlanReviewHostToolRole;
   secrets?: boolean;
 }
 /** The routine host tools (ADR-0100 amendments, extended by #1311): the full Routines surface; only create and an explicit update arm decision stay constrained. */
@@ -200,6 +207,12 @@ export function hostToolsDefinition(
     tools.push(swarmCoordinatorTool(), swarmPostTool(), swarmReadTool());
   } else if (swarmRole === "member") {
     tools.push(swarmPostTool(), swarmReadTool());
+  }
+  const planReviewRole = opts.planReviewRole ?? "none";
+  if (planReviewRole === "builder") {
+    tools.push(planAskPlannerTool());
+  } else if (planReviewRole === "planner") {
+    tools.push(planSendBuilderTool(), planReviewCompleteTool());
   }
   if (opts.secrets === true) {
     tools.push(secretExecTool(), secretHttpTool());
@@ -1370,6 +1383,85 @@ function swarmReadTool(): RpcHostToolDefinition {
           minimum: 1,
           maximum: SWARM_LIMITS.maxReadLimit,
           description: `Maximum posts to return (1..${SWARM_LIMITS.maxReadLimit}).`,
+        },
+      },
+    },
+  };
+}
+
+function planAskPlannerTool(): RpcHostToolDefinition {
+  return {
+    name: PLAN_ASK_PLANNER_TOOL_NAME,
+    loadMode: "essential",
+    description:
+      "Ask the linked planning session a clarifying question when you encounter an ambiguity or conflict in the plan. " +
+      "After calling this tool, end your turn and wait for the planner's answer to arrive.",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["question"],
+      properties: {
+        question: {
+          type: "string",
+          minLength: 1,
+          maxLength: 4000,
+          description: "The specific clarifying question for the planner.",
+        },
+        context: {
+          type: "string",
+          maxLength: 4000,
+          description: "Optional relevant file paths, snippets, or findings.",
+        },
+      },
+    },
+  };
+}
+
+function planSendBuilderTool(): RpcHostToolDefinition {
+  return {
+    name: PLAN_SEND_BUILDER_TOOL_NAME,
+    loadMode: "essential",
+    description:
+      "Send an answer or required implementation fixes to the linked build session and wake it. " +
+      "Use only to answer the builder's question or report concrete unmet plan requirements, broken tests, or defects.",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["message"],
+      properties: {
+        message: {
+          type: "string",
+          minLength: 1,
+          maxLength: 8000,
+          description: "Clear answer or specific required revisions for the builder.",
+        },
+      },
+    },
+  };
+}
+
+function planReviewCompleteTool(): RpcHostToolDefinition {
+  return {
+    name: PLAN_REVIEW_COMPLETE_TOOL_NAME,
+    loadMode: "essential",
+    description:
+      "Conclude the linked plan review loop and notify the user. " +
+      "Use status 'approved' when the implementation satisfies the plan, or 'needs-human' when human input or intervention is required.",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["status", "summary"],
+      properties: {
+        status: {
+          type: "string",
+          enum: ["approved", "needs-human"],
+          description: "Final review outcome.",
+        },
+        summary: {
+          type: "string",
+          minLength: 1,
+          maxLength: 4000,
+          description: "Concise summary of verification findings or remaining issues.",
         },
       },
     },

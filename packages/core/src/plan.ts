@@ -44,11 +44,16 @@ export function planReviewMessage(planFilePath: string, title: string): string {
  * revise the draft. `PLAN_DISMISS` declines the plan: neither execute nor
  * rework; the turn ends (issue #1012). */
 export const PLAN_EXECUTE = "execute";
+export const PLAN_EXECUTE_LINKED = "execute-linked";
 export const PLAN_REFINE = "refine";
 export const PLAN_DISMISS = "dismiss";
 
-/** The acknowledged answer's verdict argument (execute lands a gate; refine sends the planner back; dismiss declines it and ends the turn). */
-export type PlanReviewVerdict = typeof PLAN_EXECUTE | typeof PLAN_REFINE | typeof PLAN_DISMISS;
+/** The acknowledged answer's verdict argument (execute / execute-linked lands a gate; refine sends the planner back; dismiss declines it and ends the turn). */
+export type PlanReviewVerdict =
+  | typeof PLAN_EXECUTE
+  | typeof PLAN_EXECUTE_LINKED
+  | typeof PLAN_REFINE
+  | typeof PLAN_DISMISS;
 
 /**
  * Result of `answerPlanReview` (issue #312 follow-up): the acknowledge path
@@ -85,6 +90,8 @@ export interface PlanStatus {
   processKey?: string;
   /** Strictly increasing revision within `processKey`; absent on unrevisioned hosts. */
   revision?: number;
+  /** True when this spawned omp-ui-plan.ts understands `execute-linked` (stays read-only in Plan mode). */
+  supportsLinkedExecute?: true;
 }
 
 /** Payload encoded after {@link PLAN_REVIEW_SENTINEL} on the approval select. */
@@ -130,6 +137,7 @@ export function parsePlanStatus(text: string | undefined): PlanStatus | null {
     ...(hasRevision
       ? { processKey: record.processKey as string, revision: record.revision as number }
       : {}),
+    ...(record.supportsLinkedExecute === true ? { supportsLinkedExecute: true as const } : {}),
   };
 }
 

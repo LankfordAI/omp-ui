@@ -42,6 +42,12 @@ import {
   fleetWakeCommandId,
   fleetWakeDeliveredId,
   fleetWakeAcknowledgedId,
+  planReviewWakeDeliveredCard,
+  planReviewBuilderTabId,
+  PLAN_EXECUTE,
+  PLAN_EXECUTE_LINKED,
+  type PlanReviewHostToolRole,
+  type StartLinkedPlanBuildWorktreeMint,
   capabilitiesMessage,
   CAPABILITIES_STATUS_KEY,
   deleteSessionFiles,
@@ -297,6 +303,7 @@ import {
   warmPlanKey,
   type WarmSlot,
 } from "./warm-pool";
+import type { PlanReviewManager } from "./plan-review-manager";
 
 const GRACEFUL_EXIT_MS = 3_000;
 const SIGKILL_EXIT_MS = 2_000;
@@ -556,6 +563,8 @@ export interface SessionManagerDependencies {
   swarm?: () => SwarmManager | undefined;
   /** Relay forwarding remote /swarm worker board tools back to the coordinator host (Phase 8). */
   swarmWorkerRelay?: RemoteSwarmWorkerRelay;
+  /** Experimental linked plan-to-build review loop manager (issue #1690); lazy like `swarm`. */
+  planReviews?: () => PlanReviewManager | undefined;
   /** Forces the plan proposal format regardless of registry setting (Host Lite pins "md"). */
   planFormatOverride?: PlanFormat;
   /** Controls whether vault host tools may register (default true; Host Lite passes false). */
@@ -733,6 +742,7 @@ export class SessionManager {
         } catch (error) {
           deps.send(CH.onRpcFrame, tabId, {type: "omp_ui_error", message: `Artifact provenance could not adopt the observed source: ${String(error)}`});
         }
+        deps.planReviews?.()?.noteSessionId(tabId, sessionId);
       },
     });
     this.viewTracker = new ViewTracker();
@@ -763,7 +773,8 @@ export class SessionManager {
       preventsHibernation: (tabId) =>
         this.goals.preventsHibernation(tabId) ||
         this.vibes.preventsHibernation(tabId) ||
-        this.deps.swarm?.()?.preventsSettleHibernation(tabId) === true,
+        this.deps.swarm?.()?.preventsSettleHibernation(tabId) === true ||
+        this.deps.planReviews?.()?.preventsSettleHibernation(tabId) === true,
       suppressTurnEnded: (tabId) => this.deps.swarm?.()?.suppressesTurnEnded(tabId) === true,
     });
     this.planGates = new PlanGateTracker({
@@ -931,6 +942,11 @@ export class SessionManager {
         const swarm = deps.swarm?.();
         if (!swarm) return Promise.resolve({ ok: false, error: "swarm tools are unavailable" });
         return swarm.handleHostToolCall(tabId, sessionId, call, control);
+      },
+      planReview: (tabId, sessionId, call) => {
+        const planReviews = deps.planReviews?.();
+        if (!planReviews) return Promise.resolve({ ok: false, error: "linked plan review tools are unavailable" });
+        return planReviews.handleToolCall(tabId, sessionId, call);
       },
       device: {
         run: (tabId, args) => {
@@ -1142,6 +1158,17 @@ export class SessionManager {
       {
         onFrame: (tabId, frame) => this.deps.swarm?.()?.onFrame(tabId, frame),
         onExit: (tabId, info) => this.deps.swarm?.()?.onExit(tabId, info),
+        dispose: () => {},
+      },
+      {
+        onFrame: (tabId, frame) => {
+          if (frame.type === "agent_start") {
+            this.deps.planReviews?.()?.onTurnStarted(tabId);
+          } else if (frame.type === "agent_end") {
+            this.deps.planReviews?.()?.onTurnEnded(tabId, frame);
+          }
+        },
+        onExit: () => {},
         dispose: () => {},
       },
     ];
@@ -1782,6 +1809,8 @@ export class SessionManager {
           req.fleet == null &&
           // A swarm worker always boots cold with its own initial brief and host tools (ADR-0103).
           req.swarm == null &&
+          // A linked plan-review builder boots cold with its own host tools and shared checkout.
+          req.planReview == null &&
           ephemeralWorkspace === null &&
           extraProviderEnv === undefined &&
           gateSelector(this.gate) === null &&
@@ -1893,6 +1922,7 @@ export class SessionManager {
                 remoteCoordinator: req.swarm.remoteCoordinator ?? null,
               }
             : null,
+          planReview: req.planReview ? { ...req.planReview } : null,
           ...(ephemeralWorkspace === null ? {} : { ephemeralWorkspace }),
           settledAtMs: null,
           heldPrompt: null,
@@ -2598,6 +2628,9 @@ export class SessionManager {
         initialCommands.push({ type: "prompt", id: fleetWakeCommandId(msg.card.wakeId), message: fleetWakeArmMessage(msg) });
         entry.fleetWakeSent.add(msg.card.wakeId);
       }
+      for (const cmd of this.deps.planReviews?.()?.stagedInitialCommands(record.tabId) ?? []) {
+        initialCommands.push(cmd);
+      }
     }
     // fleet_send messages not yet acknowledged (#959); followUp queues each
     // behind the fleet prompt's turn.
@@ -2689,6 +2722,9 @@ export class SessionManager {
         // that the branch already holds it. Not identity-fenced, as above.
         const wakeId = fleetWakeDeliveredId(frame) ?? fleetWakeAcknowledgedId(control);
         if (wakeId !== null) this.deps.fleetWake?.().delivered(record.tabId, wakeId);
+        const prCard = planReviewWakeDeliveredCard(frame);
+        const prWakeId = prCard?.wakeId ?? fleetWakeAcknowledgedId(control);
+        if (prWakeId !== null) this.deps.planReviews?.()?.onWakeDelivered(record.tabId, prWakeId);
         // A fleet_send prompt's ack (#959): omp answered, so the inbox entry goes either way.
         if (
           control?.kind === "response" &&
@@ -2837,6 +2873,7 @@ export class SessionManager {
         agentDispatchEnabled: this.deps.registry.getSetting("fleetAgentDispatch"),
         requestedByKind: current.fleet?.requestedBy.kind ?? null,
         swarmMember: current.swarm != null && current.swarm.role !== "coordinator",
+        planReviewBuilder: current.planReview?.role === "builder",
       });
       entry.fleetHostToolsRegistered = fleetHostToolsRegistered({
         chat: current.chat,
@@ -2914,11 +2951,13 @@ export class SessionManager {
           current.swarm?.remoteCoordinator != null
             ? "member"
             : (this.deps.swarm?.()?.hostToolRoleForRecord(current) ?? "none"),
+        planReviewRole: this.deps.planReviews?.()?.hostToolRoleForRecord(current) ?? "none",
         // Ephemeral session secrets (ADR-0105): interactive native sessions only.
         secrets: this.deps.registry.getSetting("secretAgentAccess") &&
           !isOutsideSenderKind(current.fleet?.requestedBy.kind) &&
           current.fleet?.requestedBy.kind !== "agent" &&
-          !(current.swarm != null && current.swarm.role !== "coordinator"),
+          !(current.swarm != null && current.swarm.role !== "coordinator") &&
+          current.planReview?.role !== "builder",
       });
       commands.splice(registrationIndex + 2, 0, tools);
       // Ahead of set_event_filter, the tool registration, and the fleet prompt.
@@ -4045,6 +4084,42 @@ export class SessionManager {
     });
   }
 
+  /**
+   * Mints a single worktree onto a linked planner session without interrupting
+   * its closing plan-verdict turn. The nested builder reuses this exact worktree.
+   */
+  async attachWorktreeToPlanner(
+    plannerTabId: string,
+    mint: StartLinkedPlanBuildWorktreeMint,
+  ): Promise<SessionWorktree> {
+    const record = this.deps.registry.sessions.find((s) => s.tabId === plannerTabId);
+    if (!record) throw new Error(`unknown session tab ${plannerTabId}`);
+    if (record.worktree !== null) {
+      throw new Error("planner session already runs in a worktree");
+    }
+    const spec = mint.existingBranch
+      ? { checkout: { branch: mint.branch } }
+      : {
+          mint: {
+            branch: mint.branch,
+            baseRef: mint.base,
+            baseBranch: mint.fromNewBase ? mint.base : null,
+          },
+        };
+    const worktree = await this.worktreeOps.convert(plannerTabId, record.projectCwd, spec);
+    const setup =
+      this.deps.registry.projects.find((p) => p.path === record.projectCwd)?.worktreeSetup ?? null;
+    if (setup !== null) {
+      await this.applyWorktreeSetupFiles(plannerTabId, record.projectCwd, worktree.path, setup);
+    }
+    this.releaseCheckoutClaim(plannerTabId);
+    if (setup?.postCreateCommand) {
+      this.startWorktreeSetupCommand(plannerTabId, worktree.path, setup.postCreateCommand);
+    }
+    await this.deps.broadcast();
+    return worktree;
+  }
+
   async releaseWorktree(
     tabId: string,
     opts: WorktreeReleaseOptions,
@@ -4052,35 +4127,63 @@ export class SessionManager {
     return this.enqueueOp(tabId, "relaunch", async () => {
       const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
       if (!record) throw new Error(`unknown session tab ${tabId}`);
+      if (record.planReview?.role === "builder") {
+        throw new Error("Finish the worktree from the linked planning session instead of the nested builder.");
+      }
       const wt = record.worktree;
       if (!wt) throw new Error("session does not run in a worktree");
       // Issue #388: a dirty checkout is never force-removed by a return.
       // Merge-only and keep-branch stay available — those paths do not
       // remove the checkout; the dialog's delete offers the loss explicitly.
       await this.worktreeOps.assertClean(record.projectCwd, wt);
+      const linkedBuilderId =
+        record.planReview?.role === "planner"
+          ? planReviewBuilderTabId(this.deps.registry.sessions, tabId)
+          : null;
+      const linkedBuilder =
+        linkedBuilderId !== null
+          ? this.deps.registry.sessions.find((s) => s.tabId === linkedBuilderId)
+          : undefined;
+      const builderSharesWorktree =
+        linkedBuilder?.worktree != null &&
+        path.resolve(linkedBuilder.worktree.path) === path.resolve(wt.path);
+      if (record.planReview?.role === "planner") {
+        await this.deps.planReviews?.()?.closeLinkForPlanner(tabId);
+      }
+      if (linkedBuilderId !== null && builderSharesWorktree) {
+        await this.settleSession(linkedBuilderId, {
+          reclaimWorktree: false,
+          allowPlanReviewPartner: true,
+        });
+      }
       let cleanup: Pick<WorktreeReleaseResult, "checkoutKept" | "branchOutcome"> = {
         checkoutKept: "failed",
         branchOutcome: "not-attempted",
       };
-      // The return lands the project checkout on the branch that now holds the
-      // work (#431). Since #385 the destination is chosen, not the checkout's
-      // own branch, so a finish that merged into a branch checked out nowhere
-      // — a new branch included — used to hand the session back on a branch
-      // without that work. Reclaim first: git refuses to delete the branch HEAD
-      // is on, and a refused switch must never undo a finished release.
       const switchTarget = opts.checkoutOnReturn ?? null;
       let checkoutSwitch: WorktreeReleaseResult["checkoutSwitch"] = { kind: "none" };
       const demote = async (): Promise<void> => {
         this.cancelWorktreeSetup(tabId);
         this.killShell(tabId);
-        this.deps.registry.updateSession(tabId, { worktree: null });
+        this.deps.registry.updateSession(tabId, { worktree: null, planReview: null });
+        if (linkedBuilderId !== null && builderSharesWorktree) {
+          this.deps.registry.updateSession(linkedBuilderId, { worktree: null, planReview: null });
+        }
+        const excludeTabIds =
+          linkedBuilderId !== null && builderSharesWorktree
+            ? new Set([tabId, linkedBuilderId])
+            : undefined;
         cleanup = await this.worktreeOps.reclaimOne(record.projectCwd, wt, {
           keepBranch: opts.keepBranch,
           mergedInto: opts.mergedInto,
           ...(opts.requireClean ? { requireClean: true } : {}),
+          ...(excludeTabIds ? { excludeTabIds } : {}),
         });
         if (opts.requireClean && cleanup.checkoutKept !== null) {
           this.deps.registry.updateSession(tabId, { worktree: wt });
+          if (linkedBuilderId !== null && builderSharesWorktree) {
+            this.deps.registry.updateSession(linkedBuilderId, { worktree: wt });
+          }
         }
         // The session's own branch is the one just deleted or kept by the
         // reclaim; switching onto it would be nonsense either way (#431).
@@ -4161,9 +4264,26 @@ export class SessionManager {
     return this.enqueueOp(tabId, "relaunch", async () => {
       const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
       if (!record) throw new Error(`unknown session tab ${tabId}`);
+      if (record.planReview?.role === "builder") {
+        throw new Error("Rename the worktree branch from the linked planning session.");
+      }
       const wt = record.worktree;
       if (!wt) throw new Error("session does not run in a worktree");
       await this.worktreeOps.rename(tabId, wt, name);
+      if (record.planReview?.role === "planner") {
+        const builderId = planReviewBuilderTabId(this.deps.registry.sessions, tabId);
+        const builderRec = builderId
+          ? this.deps.registry.sessions.find((s) => s.tabId === builderId)
+          : undefined;
+        if (
+          builderRec?.worktree != null &&
+          path.resolve(builderRec.worktree.path) === path.resolve(wt.path)
+        ) {
+          this.deps.registry.updateSession(builderRec.tabId, {
+            worktree: { ...builderRec.worktree, branch: name },
+          });
+        }
+      }
       await this.deps.broadcast();
     });
   }
@@ -4733,7 +4853,7 @@ export class SessionManager {
 
   async settleSession(
     tabId: string,
-    opts: { reclaimWorktree?: boolean; allowActiveSwarm?: boolean } = {},
+    opts: { reclaimWorktree?: boolean; allowActiveSwarm?: boolean; allowPlanReviewPartner?: boolean } = {},
   ): Promise<boolean> {
     if (!opts.allowActiveSwarm) {
       const activeMember = this.deps.swarm?.()?.isActiveMember(tabId) ?? null;
@@ -4743,6 +4863,25 @@ export class SessionManager {
             ? "Stop the active swarm before settling the coordinator session."
             : `Retire @${activeMember.handle} or stop the swarm before settling this member session.`,
         );
+      }
+    }
+    const settleRecord = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+    if (!opts.allowPlanReviewPartner && settleRecord?.planReview?.role === "builder") {
+      const planner = this.deps.registry.sessions.find(
+        (s) => s.tabId === settleRecord.planReview!.partnerTabId,
+      );
+      if (planner?.planReview?.linkId === settleRecord.planReview.linkId) {
+        throw new Error("Settle the linked planning session instead of its nested builder.");
+      }
+    }
+    if (settleRecord?.planReview?.role === "planner") {
+      await this.deps.planReviews?.()?.closeLinkForPlanner(tabId);
+      const builderId = planReviewBuilderTabId(this.deps.registry.sessions, tabId);
+      if (builderId !== null) {
+        await this.settleSession(builderId, {
+          reclaimWorktree: false,
+          allowPlanReviewPartner: true,
+        });
       }
     }
     this.killShell(tabId);
@@ -4896,7 +5035,9 @@ export class SessionManager {
     // never kill an active process (#1323).
     const parkRec = this.deps.registry.sessions.find((s) => s.tabId === tabId);
     const canPark =
-      parkRec?.snoozed === true || (parkRec?.swarm != null && parkRec.swarm.role !== "coordinator");
+      parkRec?.snoozed === true ||
+      (parkRec?.swarm != null && parkRec.swarm.role !== "coordinator") ||
+      (parkRec?.planReview != null && this.deps.planReviews?.()?.canPark(tabId) === true);
     if (intent === "park" && !canPark) {
       return false;
     }
@@ -4950,6 +5091,20 @@ export class SessionManager {
           tabId,
           cmd,
           new Error("Stop or close the active swarm before entering Plan, Vibe, or Goal mode."),
+        );
+        return;
+      }
+    }
+    if (this.deps.planReviews?.()?.preventsModeTransition(tabId) === true) {
+      const msg = typeof cmd.message === "string" ? cmd.message.trim() : "";
+      const isBlockedModeCmd =
+        cmd.type === "goal" ||
+        /^\/(plan|vibe|goal|swarm|omp-ui-plan\s+off|omp-ui-vibe)(\s|$)/i.test(msg);
+      if (isBlockedModeCmd) {
+        this.refuseArtifactPrompt(
+          tabId,
+          cmd,
+          new Error("Linked plan review keeps this planner read-only in Plan mode while active."),
         );
         return;
       }
@@ -5024,6 +5179,12 @@ export class SessionManager {
             this.hibernation.cancelSnoozePark(tabId);
             this.deps.onSnoozeCleared?.(tabId);
             void this.deps.broadcast();
+          }
+        }
+        if (isTurnCommand) {
+          const rec = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+          if (rec?.planReview?.role === "builder") {
+            this.deps.planReviews?.()?.onHumanBuilderPrompt(tabId);
           }
         }
         // If a snooze-park (or idle hibernate / warm-park) already sent SIGTERM, the old
@@ -5114,7 +5275,7 @@ export class SessionManager {
       return { status: "rejected", reason: "stale" };
     }
     const html = isHtmlPlanPath(pending.planFilePath);
-    if (!html || verdict !== "execute") {
+    if (!html || (verdict !== PLAN_EXECUTE && verdict !== PLAN_EXECUTE_LINKED)) {
       // Markdown keeps un-gated semantics; refine and dismiss need the gate
       // identity but NOT unchanged disk bytes.
       this.settlePlanGateToChild(tabId, entry, frameId, verdict);
@@ -5185,10 +5346,17 @@ export class SessionManager {
   }
 
   async deleteSession(tabId: string, cascade: boolean): Promise<DeleteSessionResult> {
+    const linkedBuilderId = planReviewBuilderTabId(this.deps.registry.sessions, tabId);
     const ids = [
-      tabId,
-      ...(cascade ? planHandoffDescendants(this.deps.registry.sessions, tabId) : []),
+      ...new Set([
+        tabId,
+        ...(linkedBuilderId ? [linkedBuilderId] : []),
+        ...(cascade ? planHandoffDescendants(this.deps.registry.sessions, tabId) : []),
+      ]),
     ];
+    for (const id of ids) {
+      this.deps.planReviews?.()?.disposeForDeletedTab(id);
+    }
     const checkouts = ids.flatMap((id) => {
       const record = this.deps.registry.sessions.find((session) => session.tabId === id);
       return record?.worktree ? [{ projectCwd: record.projectCwd, worktree: record.worktree }] : [];
@@ -5200,7 +5368,8 @@ export class SessionManager {
     if (!cascade) {
       const only = settled[0]!;
       if (only.status === "rejected") throw only.reason;
-      return { deleted: [tabId], failed: [] };
+      const deleted = ids.filter((_, idx) => settled[idx]?.status === "fulfilled");
+      return { deleted, failed: [] };
     }
     const result: DeleteSessionResult = { deleted: [], failed: [] };
     settled.forEach((outcome, index) => {
@@ -5218,23 +5387,33 @@ export class SessionManager {
 
   async deleteSessionPreview(tabId: string): Promise<DeleteSessionPreview> {
     const sessions = this.deps.registry.sessions;
+    const target = sessions.find((s) => s.tabId === tabId);
+    const linkedBuilderId =
+      target?.planReview?.role === "planner" ? planReviewBuilderTabId(sessions, tabId) : null;
     const checkEmptyClean = async (rec: OwnedSessionRecord | undefined): Promise<boolean | undefined> => {
       if (rec?.worktree == null) return undefined;
       const shared = sessions.some(
-        (s) => s.tabId !== rec.tabId && s.worktree?.path === rec.worktree!.path,
+        (s) =>
+          s.tabId !== rec.tabId &&
+          !(rec.tabId === tabId && linkedBuilderId !== null && s.tabId === linkedBuilderId) &&
+          s.worktree?.path === rec.worktree!.path,
       );
       if (shared) return false;
       return isEmptyCleanWorktree(rec.projectCwd, rec.worktree);
     };
-    const target = sessions.find((s) => s.tabId === tabId);
     const coordWorktreePath =
       target?.swarm?.role === "coordinator" && target.worktree !== null
+        ? path.resolve(target.worktree.path)
+        : null;
+    const plannerWorktreePath =
+      target?.planReview?.role === "planner" && target.worktree !== null
         ? path.resolve(target.worktree.path)
         : null;
     const descendants = [
       ...new Set([
         ...planHandoffDescendants(sessions, tabId),
         ...swarmWorkerTabIds(sessions, tabId),
+        ...(linkedBuilderId ? [linkedBuilderId] : []),
       ]),
     ];
     const [worktreeEmptyClean, descendantRows] = await Promise.all([
@@ -5246,12 +5425,18 @@ export class SessionManager {
             coordWorktreePath !== null &&
             record.worktree !== null &&
             path.resolve(record.worktree.path) === coordWorktreePath;
-          const emptyClean = sharesCoordWorktree ? undefined : await checkEmptyClean(record);
+          const sharesPlannerWorktree =
+            plannerWorktreePath !== null &&
+            id === linkedBuilderId &&
+            record.worktree !== null &&
+            path.resolve(record.worktree.path) === plannerWorktreePath;
+          const sharesParentWorktree = sharesCoordWorktree || sharesPlannerWorktree;
+          const emptyClean = sharesParentWorktree ? undefined : await checkEmptyClean(record);
           return {
             tabId: id,
             title: record.cachedTitle?.trim() || "New session",
             running: this.live.has(id),
-            worktree: !sharesCoordWorktree && record.worktree !== null,
+            worktree: !sharesParentWorktree && record.worktree !== null,
             ...(emptyClean !== undefined ? { worktreeEmptyClean: emptyClean } : {}),
           };
         }),
@@ -5436,6 +5621,7 @@ export class SessionManager {
       autoTitled: source.autoTitled,
       routine: null,
       swarm: null,
+      planReview: null,
       snoozed: false,
       snoozedUntilMs: null,
       reminderAtMs: null,
@@ -5793,6 +5979,147 @@ export class SessionManager {
       return { ok: false, reason: `worktree checkout was not removed (${release.checkoutKept})` };
     }
     return { ok: true, destination: landed.destination };
+  }
+
+  // ── Linked Plan-to-Build Review Loop helpers (issue #1690) ──────────────
+
+  /** Resolved cwd the live rpc-ui process launched in, or null if not live. */
+  launchedCwd(tabId: string): string | null {
+    const entry = this.live.get(tabId);
+    return entry?.kind === "rpc-ui" ? entry.launchedCwd : null;
+  }
+
+  /** True when the live rpc-ui process has the fleet-wake bridge loaded. */
+  isWakeBridgeLoaded(tabId: string): boolean {
+    const entry = this.live.get(tabId);
+    return entry?.kind === "rpc-ui" && entry.fleetWakeBridgeLoaded;
+  }
+
+  /** True when `wakeId` was already armed on the current live process. */
+  isWakeAlreadySent(tabId: string, wakeId: string): boolean {
+    const entry = this.live.get(tabId);
+    return entry?.kind === "rpc-ui" && entry.fleetWakeSent.has(wakeId);
+  }
+
+  /** Marks `wakeId` as armed on the current live process. */
+  markWakeSent(tabId: string, wakeId: string): void {
+    const entry = this.live.get(tabId);
+    if (entry?.kind === "rpc-ui") entry.fleetWakeSent.add(wakeId);
+  }
+
+  /** Updates a live session's linked plan-review host tool role. */
+  async setPlanReviewHostToolRole(tabId: string, role: PlanReviewHostToolRole): Promise<boolean> {
+    const entry = this.live.get(tabId);
+    if (entry?.kind !== "rpc-ui") return false;
+    return this.hostToolController.setPlanReviewRole(entry, role);
+  }
+
+  /** Spawns a nested builder for a linked plan review, inheriting approvalMode. */
+  async spawnPlanReviewBuilder(opts: {
+    request: NewRpcSpawnRequest;
+    approvalMode: ApprovalMode | null;
+  }): Promise<{ tabId: string }> {
+    const answer = await this.spawn(opts.request);
+    if (opts.approvalMode !== null) {
+      this.deps.registry.updateSession(answer.tabId, { approvalMode: opts.approvalMode });
+    }
+    return { tabId: answer.tabId };
+  }
+
+  /** Resumes a dormant linked planner or builder immediately with wake commands. */
+  async resumeForPlanReview(
+    tabId: string,
+    initialCommands: RpcFrame[],
+    opts: { planMode?: boolean } = {},
+  ): Promise<void> {
+    const added = [...initialCommands];
+    if (added.length > 0) {
+      const existing = this.#pendingResumeCommands.get(tabId) ?? [];
+      this.#pendingResumeCommands.set(tabId, [...existing, ...added]);
+    }
+    try {
+      await this.spawn({
+        origin: "resume",
+        resumeTabId: tabId,
+        cols: 120,
+        rows: 36,
+        ...(opts.planMode !== undefined ? { planMode: opts.planMode } : {}),
+      });
+    } catch (err) {
+      if (added.length > 0) {
+        const pending = this.#pendingResumeCommands.get(tabId);
+        if (pending !== undefined) {
+          for (const cmd of added) {
+            const idx = pending.indexOf(cmd);
+            if (idx !== -1) pending.splice(idx, 1);
+          }
+          if (pending.length === 0) this.#pendingResumeCommands.delete(tabId);
+        }
+      }
+      throw err;
+    }
+    if (added.length > 0 && this.isLive(tabId)) {
+      const pending = this.#pendingResumeCommands.get(tabId);
+      if (pending !== undefined) {
+        const leftover: RpcFrame[] = [];
+        for (const cmd of added) {
+          const idx = pending.indexOf(cmd);
+          if (idx !== -1) {
+            pending.splice(idx, 1);
+            leftover.push(cmd);
+          }
+        }
+        if (pending.length === 0) this.#pendingResumeCommands.delete(tabId);
+        for (const cmd of leftover) this.rpcSend(tabId, cmd);
+      }
+    }
+  }
+
+  /** Relaunches a live linked planner or builder (e.g., to align cwd with a newly minted worktree). */
+  async relaunchForPlanReview(
+    tabId: string,
+    initialCommands: RpcFrame[],
+    opts: { planMode?: boolean } = {},
+  ): Promise<void> {
+    return this.enqueueOp(tabId, "relaunch", async () => {
+      const entry = this.live.get(tabId);
+      const added = [...initialCommands];
+      if (added.length > 0) {
+        const existing = this.#pendingResumeCommands.get(tabId) ?? [];
+        this.#pendingResumeCommands.set(tabId, [...existing, ...added]);
+      }
+      if (!entry) {
+        await this.spawnInner({
+          origin: "resume",
+          resumeTabId: tabId,
+          cols: 120,
+          rows: 36,
+          ...(opts.planMode !== undefined ? { planMode: opts.planMode } : {}),
+        });
+        return;
+      }
+      await this.relaunch(entry, {
+        origin: "resume",
+        resumeTabId: tabId,
+        cols: 120,
+        rows: 36,
+        ...(opts.planMode !== undefined ? { planMode: opts.planMode } : {}),
+      });
+    });
+  }
+
+  /** Warm-parks an idle linked planner or builder without stamping settledAtMs. */
+  async parkForPlanReview(tabId: string): Promise<boolean> {
+    return this.enqueueOp(tabId, "hibernate", async () => {
+      const entry = this.live.get(tabId);
+      if (entry?.kind !== "rpc-ui") return false;
+      const rec = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+      if (!rec?.planReview) return false;
+      if (this.deps.planReviews?.()?.canPark(tabId) !== true) return false;
+      if (this.turns.isRunning(tabId) || this.turns.isAwaitingAsyncWork(tabId)) return false;
+      if (this.awaitingHumanAnswer(tabId)) return false;
+      return this.hibernate(tabId, entry, "park");
+    });
   }
 }
 
