@@ -13,6 +13,10 @@ import { isObject } from "./guards";
 /** The two access levels omp's `/collab` hosts a room with. */
 export type CollabAccess = "full" | "view";
 
+/** What the host's TUI is waiting on while `inputRequired` is true (omp
+ * 19.4.10, issue #1668). Rows from older omp builds lack the field. */
+export type CollabInputKind = "approval" | "ask" | "dialog";
+
 /**
  * One live host row from `omp collab list --json` (omp 18.4.3, live-probed):
  * `instanceId`/`pid`/`generation` identify the host, `generation` rotates when
@@ -36,6 +40,8 @@ export interface CollabHostRow {
   relayConnected: boolean;
   /** True while a guest is waiting on a dialog in the host's TUI. */
   inputRequired: boolean;
+  /** Which prompt the host waits on; omitted when omp predates 19.4.10 or the value is unknown. */
+  inputKind?: CollabInputKind;
   busy: boolean;
 }
 
@@ -53,6 +59,8 @@ export interface CollabTabState {
   participants: number;
   relayConnected: boolean;
   inputRequired: boolean;
+  /** Which prompt the host waits on; omitted when omp predates 19.4.10 or the value is unknown. */
+  inputKind?: CollabInputKind;
 }
 
 /** The `collabList` request / `collabChanged` event row, keyed by tab. */
@@ -107,5 +115,8 @@ function parseCollabRow(value: unknown): CollabHostRow | null {
     relayConnected: value.relayConnected === true,
     inputRequired: value.inputRequired === true,
     busy: value.busy === true,
+    ...(value.inputKind === "approval" || value.inputKind === "ask" || value.inputKind === "dialog"
+      ? { inputKind: value.inputKind }
+      : {}),
   };
 }

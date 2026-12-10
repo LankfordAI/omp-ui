@@ -241,6 +241,7 @@ export class CollabTracker {
                 participants: row.participants,
                 relayConnected: row.relayConnected,
                 inputRequired: row.inputRequired,
+                inputKind: row.inputKind,
               };
         if (!statesEqual(this.lastStates.get(tabId), state)) {
           this.broadcast(tabId, state);
@@ -297,6 +298,7 @@ function statesEqual(a: CollabTabState | null | undefined, b: CollabTabState | n
     a.generation === b.generation &&
     a.participants === b.participants &&
     a.relayConnected === b.relayConnected &&
-    a.inputRequired === b.inputRequired
+    a.inputRequired === b.inputRequired &&
+    a.inputKind === b.inputKind
   );
 }

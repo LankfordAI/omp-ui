@@ -136,6 +136,24 @@ describe("CollabTracker polling", () => {
     ]);
   });
 
+  it("carries the host wait kind and re-broadcasts when the kind changes (issue #1668)", async () => {
+    const h = harness();
+    h.tracker.noteLiveChange();
+    h.setRows([ROW({ inputRequired: true, inputKind: "approval" })]);
+    await advance(COLLAB_POLL_MS);
+    expect(h.sent.at(-1)).toEqual([
+      CH.onCollabChanged,
+      ["t1", STATE({ inputRequired: true, inputKind: "approval" })],
+    ]);
+    h.setRows([ROW({ inputRequired: true, inputKind: "ask" })]);
+    await advance(COLLAB_POLL_MS);
+    expect(h.sent).toHaveLength(2);
+    expect(h.sent.at(-1)).toEqual([
+      CH.onCollabChanged,
+      ["t1", STATE({ inputRequired: true, inputKind: "ask" })],
+    ]);
+  });
+
   it("holds the last snapshot when the registry probe fails", async () => {
     const h = harness();
     h.tracker.noteLiveChange();

@@ -20,7 +20,13 @@ export function CollabChip({ tabId }: { tabId: string }) {
       className="bg-surface/90 backdrop-glass"
       title={
         state.inputRequired
-          ? "A guest is waiting for input in this terminal"
+          ? state.inputKind === "approval"
+            ? "Sharing live — host waiting on an approval prompt (answer it in the terminal)"
+            : state.inputKind === "ask"
+              ? "Sharing live — host waiting for a typed answer"
+              : state.inputKind === "dialog"
+                ? "Sharing live — a dialog is open in the host"
+                : "A guest is waiting for input in this terminal"
           : state.status === "full"
             ? "Sharing live — full access"
             : "Sharing live — view-only"
