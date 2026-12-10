@@ -1066,6 +1066,16 @@ describe.skipIf(process.platform === "win32")("async-jobs redirect tail (issue #
     await bindRoot(lateHarness);
     await lateHarness.arm();
     expect(lateHarness.latest().recent[0]!.outputFile).toBeNull();
+    // omp 19.4.10's passive (&) rows finish with the bare "exit N" status line
+    // instead of the parenthesised placeholder; that also reads as silent.
+    const passive = rawJob({ id: "bg_1", status: "completed", endTime: Date.now(), pids: [], exitCode: 0 });
+    const passiveHarness = executableExtension({
+      getAsyncJobSnapshot: () => ({ running: [], recent: [passive], delivery: null }),
+      inspectAsyncJob: () => ({ command: `printf tick >> ${file} 2>&1`, cwd: "", output: "exit 0" }),
+    });
+    await bindRoot(passiveHarness);
+    await passiveHarness.arm();
+    expect(passiveHarness.latest().recent[0]).toMatchObject({ outputFile: file, outputTail: "tick\n" });
   });
 
   it("refuses a FIFO leaf without hanging", async () => {
