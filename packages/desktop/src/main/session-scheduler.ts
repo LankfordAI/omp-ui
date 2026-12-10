@@ -581,7 +581,7 @@ export class SessionScheduler {
           deadlineMs: remainingMs(),
         });
         if (!synced.ok) {
-          throw new Error(synced.reason);
+          throw new Error(`Failed to sync local base commit to ${machineName}: ${synced.reason}`);
         }
         if (synced.baseRef !== null) {
           effectiveWorktree = {
@@ -685,9 +685,13 @@ export class SessionScheduler {
       };
     }
 
-    ensureBudget(machineName);
     let answer: SpawnAnswer | typeof TIMED_OUT;
     try {
+      if (this.#now() >= deadlineAt) {
+        throw new Error(
+          `Timed out preparing session on ${machineName} within ${Math.round(totalDeadlineMs / 1000)} s.`,
+        );
+      }
       try {
         answer = await within(
           this.#deps.request(req.machineKey, CH.spawnSession, [spawn]) as Promise<SpawnAnswer>,

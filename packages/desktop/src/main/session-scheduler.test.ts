@@ -1674,5 +1674,44 @@ describe("SessionScheduler.spawnInteractive", () => {
     ).rejects.toThrow(/remote connection lost/);
     const refAfterDisconnect = await git(localRepo, ["show-ref", "refs/omp-ui/ephemeral-base/sync-disconnect-keep"]);
     expect(refAfterDisconnect.trim()).toContain("refs/omp-ui/ephemeral-base/sync-disconnect-keep");
+
+    // 3. Budget exhaustion after staging (before session:spawn is sent) deletes its own WIP pin ref.
+    let now = NOW;
+    const hBudgetExhausted = harness({
+      local: report([project({ path: localRepo, headCommit: localSha, isGitRepo: true })]),
+      remotes: {
+        r1: { report: async () => report([], { configuredProviders: ["openrouter"] }) },
+      },
+      deps: {
+        now: () => now,
+        uuid: () => "sync-budget-exhausted",
+        request: vi.fn(async (_id: string, channel: string) => {
+          if (channel === CH.fleetHostReport) return report([], { configuredProviders: ["openrouter"] });
+          if (channel === CH.fleetGitBundlePushStart) return { status: "accepted", transferId: "tx-3" };
+          if (channel === CH.fleetGitBundlePushChunk) return { status: "accepted" };
+          if (channel === CH.fleetGitBundlePushFinish) {
+            now += 100_000;
+            return { status: "accepted", projectCwd: "/remote/ws-3", sha: "d".repeat(40) };
+          }
+          throw new Error(`unexpected ${channel}`);
+        }),
+      },
+    });
+    await expect(
+      hBudgetExhausted.scheduler.spawnInteractive({
+        machineKey: "r1",
+        projectCwd: localRepo,
+        remoteProjectCwd: null,
+        cols: 80,
+        rows: 24,
+        syncBase: "commit-and-wip",
+      }),
+    ).rejects.toThrow(/Timed out preparing session/);
+    const refAfterBudgetExhausted = await git(
+      localRepo,
+      ["show-ref", "refs/omp-ui/ephemeral-base/sync-budget-exhausted"],
+      { allowExit: [1] },
+    );
+    expect(refAfterBudgetExhausted.trim()).toBe("");
   });
 });
