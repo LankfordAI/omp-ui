@@ -29,7 +29,12 @@ function objectValue(value: unknown, label: string): ObjectValue {
 const ECHOED_KEY_MAX_LENGTH = 64;
 
 function sanitizeErrorKey(key: string): string {
-  return key.replace(/[\x00-\x1f\x7f]/g, "").slice(0, ECHOED_KEY_MAX_LENGTH);
+  let out = "";
+  for (let i = 0; i < key.length && out.length < ECHOED_KEY_MAX_LENGTH; i += 1) {
+    const code = key.charCodeAt(i);
+    if (code >= 0x20 && code !== 0x7f) out += key[i];
+  }
+  return out;
 }
 
 function rejectUnknownKeys(value: ObjectValue, allowed: readonly string[], label: string): void {

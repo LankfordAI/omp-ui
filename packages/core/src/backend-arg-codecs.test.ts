@@ -280,13 +280,20 @@ describe("domain argument codecs", () => {
       expect(String(error)).not.toContain("do-not-echo");
     }
     const dirtyKey = `bad\u0000\n\x1fkey${"x".repeat(80)}`;
+    const hasAsciiControl = (value: string): boolean => {
+      for (let i = 0; i < value.length; i += 1) {
+        const code = value.charCodeAt(i);
+        if (code < 0x20 || code === 0x7f) return true;
+      }
+      return false;
+    };
     try {
       decode(spawnRequestCodec, { ...validSpawnRequest, [dirtyKey]: "top-secret-value" });
       expect.unreachable("expected unknown field rejection");
     } catch (error) {
       const msg = String(error);
       expect(msg).not.toContain("top-secret-value");
-      expect(msg).not.toMatch(/[\x00-\x1f\x7f]/);
+      expect(hasAsciiControl(msg)).toBe(false);
       expect(msg).toContain(`unknown field ${"badkey" + "x".repeat(58)})`);
     }
     try {
@@ -309,7 +316,7 @@ describe("domain argument codecs", () => {
     } catch (error) {
       const msg = String(error);
       expect(msg).not.toContain("sk-never-echo");
-      expect(msg).not.toMatch(/[\x00-\x1f\x7f]/);
+      expect(hasAsciiControl(msg)).toBe(false);
       expect(msg).toContain(`spawn request.ephemeralProviderEnv.${"badkey" + "x".repeat(58)} is not a known provider env variable`);
     }
   });
