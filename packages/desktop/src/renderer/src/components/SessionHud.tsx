@@ -1933,6 +1933,8 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   // the host's ephemeral level outranks both the tab status and any stale
   // background-work wait.
   const swarmWorking = useStore((s) => findRecord(s.state, tabId)?.swarmWorking === true);
+  const planReviewWorking = useStore((s) => findRecord(s.state, tabId)?.planReviewWorking === true);
+  const delegatedWorking = swarmWorking || planReviewWorking;
   // Hibernation overrides the (stale) rpc status: the process is stopped on
   // purpose, not live (issue #246). Neutral, no pulse — the mint signal
   // accent is reserved for liveness (ADR-0004), matching the sidebar's
@@ -2230,17 +2232,17 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
       : null;
   const face = hibernated
     ? null
-    : advisorCatchup !== undefined && !swarmWorking
+    : advisorCatchup !== undefined && !delegatedWorking
       ? STATUS.advisorReview
-      : awaitingWork && !swarmWorking
+      : awaitingWork && !delegatedWorking
         ? STATUS.awaitingWork
-        : status === "running" || (status === "ready" && (backgroundWork || swarmWorking))
+        : status === "running" || (status === "ready" && (backgroundWork || delegatedWorking))
           ? STATUS.running
           : (STATUS[status] ?? STATUS.starting);
   const resolvedFace = face ?? { ...STATUS.starting, pulse: false };
   const label = hibernated
     ? "Hibernated"
-    : advisorCatchup !== undefined && !swarmWorking
+    : advisorCatchup !== undefined && !delegatedWorking
       ? formatAdvisorCatchupLabel(advisorCatchup)
       : resolvedFace.label;
   // Displayed notices are the extension's own channels. omp-ui's reserved

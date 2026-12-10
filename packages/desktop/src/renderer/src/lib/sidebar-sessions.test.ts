@@ -972,7 +972,7 @@ describe("Swarm attention and working placement (ADR-0103, swarm-working slice)"
 });
 
 describe("Linked plan-to-build review sidebar nesting and attention (issue #1690)", () => {
-  it("hides linked builders from top-level lists, keeps parked planner in Working via planReviewWorking, and surfaces builder in Attention only when awaiting-answer", () => {
+  it("hides linked builders from top-level lists, keeps live and post-restart dormant planners in Working via planReviewWorking, and surfaces builder in Attention only when awaiting-answer", () => {
     const planner = session("planner-tab", {
       live: "dormant",
       settledAtMs: null,
@@ -1010,6 +1010,16 @@ describe("Linked plan-to-build review sidebar nesting and attention (issue #1690
     expect(lists.working.map((e) => e.session.tabId)).toEqual(["planner-tab"]);
     expect(lists.active).toEqual([]);
     expect(lists.settled).toEqual([]);
+
+    // Live planner with planReviewWorking: true also stays in Working
+    const liveState = backendState({
+      projects: [group("/repo", "omp-ui", [{ ...planner, live: "live" }, builder])],
+      planReviews: state.planReviews,
+    });
+    const liveLists = buildSidebarLists(liveState, "");
+    expect(liveLists.working.map((e) => e.session.tabId)).toEqual(["planner-tab"]);
+    expect(liveLists.active).toEqual([]);
+    expect(liveLists.settled).toEqual([]);
 
     // Builder not awaiting human answer does NOT join Attention stack
     const attNone = buildAttentionEntries(state, {}, (s) =>

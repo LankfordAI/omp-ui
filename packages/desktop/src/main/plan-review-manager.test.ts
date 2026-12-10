@@ -48,7 +48,6 @@ function makeHarness(opts: HarnessOpts = {}) {
   const sentRpc: Array<{ tabId: string; cmd: RpcFrame }> = [];
   const resumed: Array<{ tabId: string; cmds: RpcFrame[]; planMode?: boolean }> = [];
   const relaunched: Array<{ tabId: string; cmds: RpcFrame[]; planMode?: boolean }> = [];
-  const parked: string[] = [];
   const settled: Array<{ tabId: string; opts: unknown }> = [];
   const roles: Array<{ tabId: string; role: string }> = [];
   const notifications: Array<{ tabId: string; title: string; body: string; cue: string }> = [];
@@ -133,11 +132,6 @@ function makeHarness(opts: HarnessOpts = {}) {
       const rec = sessions.get(tabId);
       if (rec) launchedCwds.set(tabId, rec.worktree?.path ?? rec.projectCwd);
     }),
-    parkTab: vi.fn(async (tabId) => {
-      parked.push(tabId);
-      liveTabs.delete(tabId);
-      return true;
-    }),
     settleTab: vi.fn(async (tabId, sOpts) => {
       settled.push({ tabId, opts: sOpts });
       liveTabs.delete(tabId);
@@ -164,7 +158,6 @@ function makeHarness(opts: HarnessOpts = {}) {
     sentRpc,
     resumed,
     relaunched,
-    parked,
     settled,
     roles,
     notifications,
@@ -455,11 +448,11 @@ describe("PlanReviewManager", () => {
     expect(h.deps.spawnBuilder).toHaveBeenCalledTimes(1);
   });
 
-  it("transitions active link to needs-human on unexpected process exit and ignores intentional parks", async () => {
+  it("transitions active link to needs-human on unexpected process exit and ignores intentional stops", async () => {
     const h = makeHarness();
     await h.manager.start("tab-planner", BASE_START_REQ);
 
-    // Intentional warm-park of planner during building does NOT trip needs-human
+    // Intentional stop (e.g. relaunch) of planner during building does NOT trip needs-human
     h.manager.onExit("tab-planner", { exitCode: 0, intentional: true });
     await flushAsync();
     expect(h.manager.listSummaries()[0]?.phase).toBe("building");
@@ -481,5 +474,141 @@ describe("PlanReviewManager", () => {
     h.manager.disposeForDeletedTab("tab-builder-1");
     expect(h.sessions.get("tab-planner")?.planReview).toBeNull();
     expect(h.manager.listSummaries()).toEqual([]);
+  });
+
+  it("keeps both planner and builder alive without parking or settling until closeLinkForPlanner", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = makeHarness();
+      const started = await h.manager.start("tab-planner", BASE_START_REQ);
+      const builderId = started.builderTabId;
+
+      // Seed confirmation clears awaitingInitialSeed without scheduling any park or settle
+      h.manager.onBuilderSeeded("tab-planner", builderId);
+      h.manager.onTurnEnded("tab-planner");
+      await vi.advanceTimersByTimeAsync(60_000);
+      await flushAsync();
+
+      expect(h.liveTabs.has("tab-planner")).toBe(true);
+      expect(h.liveTabs.has(builderId)).toBe(true);
+      expect(h.settled).toEqual([]);
+      expect(h.manager.preventsSettleHibernation("tab-planner")).toBe(true);
+      expect(h.manager.preventsSettleHibernation(builderId)).toBe(true);
+
+      // Builder finishes turn -> planner reviews
+      h.manager.onTurnStarted(builderId);
+      h.manager.onTurnEnded(builderId);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await flushAsync();
+      expect(h.liveTabs.has("tab-planner")).toBe(true);
+      expect(h.liveTabs.has(builderId)).toBe(true);
+      expect(h.settled).toEqual([]);
+
+      // Review completes (approved) -> both stay live and protected from idle hibernation until closed
+      const approvedRes = await h.manager.handleToolCall("tab-planner", "sess-planner", {
+        id: "call-keep-alive-approve",
+        toolCallId: "tc-keep-alive-approve",
+        toolName: PLAN_REVIEW_COMPLETE_TOOL_NAME,
+        args: { status: "approved", summary: "Looks good" },
+      });
+      expect(approvedRes.ok).toBe(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await flushAsync();
+      expect(h.liveTabs.has("tab-planner")).toBe(true);
+      expect(h.liveTabs.has(builderId)).toBe(true);
+      expect(h.settled).toEqual([]);
+      expect(h.manager.preventsSettleHibernation("tab-planner")).toBe(true);
+      expect(h.manager.preventsSettleHibernation(builderId)).toBe(true);
+
+      // Closing the link drops hibernation protection for both tabs
+      await h.manager.closeLinkForPlanner("tab-planner");
+      expect(h.manager.preventsSettleHibernation("tab-planner")).toBe(false);
+      expect(h.manager.preventsSettleHibernation(builderId)).toBe(false);
+
+      // Also verify needs-human keeps both tabs protected until closeLinkForPlanner
+      const started2 = await h.manager.start("tab-planner", BASE_START_REQ);
+      const builder2 = started2.builderTabId;
+      h.manager.onBuilderSeeded("tab-planner", builder2);
+      const needsHumanRes = await h.manager.handleToolCall("tab-planner", "sess-planner", {
+        id: "call-keep-alive-nh",
+        toolCallId: "tc-keep-alive-nh",
+        toolName: PLAN_REVIEW_COMPLETE_TOOL_NAME,
+        args: { status: "needs-human", summary: "Need product call" },
+      });
+      expect(needsHumanRes.ok).toBe(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await flushAsync();
+      expect(h.liveTabs.has("tab-planner")).toBe(true);
+      expect(h.liveTabs.has(builder2)).toBe(true);
+      expect(h.manager.preventsSettleHibernation("tab-planner")).toBe(true);
+      expect(h.manager.preventsSettleHibernation(builder2)).toBe(true);
+
+      await h.manager.closeLinkForPlanner("tab-planner");
+      expect(h.manager.preventsSettleHibernation("tab-planner")).toBe(false);
+      expect(h.manager.preventsSettleHibernation(builder2)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("suppresses turn-ended notifications only during active phases", async () => {
+    const h = makeHarness();
+    const started = await h.manager.start("tab-planner", BASE_START_REQ);
+    const builderId = started.builderTabId;
+    h.manager.onBuilderSeeded("tab-planner", builderId);
+
+    // building
+    expect(h.manager.suppressesTurnEnded("tab-planner")).toBe(true);
+    expect(h.manager.suppressesTurnEnded(builderId)).toBe(true);
+
+    // awaiting-planner
+    h.manager.onTurnStarted(builderId);
+    h.manager.onTurnEnded(builderId);
+    await flushAsync();
+    expect(h.manager.listSummaries()[0]?.phase).toBe("awaiting-planner");
+    expect(h.manager.suppressesTurnEnded("tab-planner")).toBe(true);
+    expect(h.manager.suppressesTurnEnded(builderId)).toBe(true);
+
+    // reviewing
+    const wakeCmd = h.sentRpc.at(-1)?.cmd;
+    const wakeId = typeof wakeCmd?.id === "string" ? wakeCmd.id.replace(/^omp-ui-plan-review-wake-/, "") : "";
+    h.manager.onWakeDelivered("tab-planner", wakeId);
+    expect(h.manager.listSummaries()[0]?.phase).toBe("reviewing");
+    expect(h.manager.suppressesTurnEnded("tab-planner")).toBe(true);
+    expect(h.manager.suppressesTurnEnded(builderId)).toBe(true);
+
+    // paused
+    await h.manager.pause("tab-planner");
+    expect(h.manager.suppressesTurnEnded("tab-planner")).toBe(false);
+    expect(h.manager.suppressesTurnEnded(builderId)).toBe(false);
+
+    // resume via triggerReview -> awaiting-planner -> needs-human
+    await h.manager.triggerReview("tab-planner");
+    expect(h.manager.suppressesTurnEnded("tab-planner")).toBe(true);
+    expect(h.manager.suppressesTurnEnded(builderId)).toBe(true);
+
+    await h.manager.handleToolCall("tab-planner", "sess-planner", {
+      id: "call-nh",
+      toolCallId: "tc-nh",
+      toolName: PLAN_REVIEW_COMPLETE_TOOL_NAME,
+      args: { status: "needs-human", summary: "Need input" },
+    });
+    expect(h.manager.suppressesTurnEnded("tab-planner")).toBe(false);
+    expect(h.manager.suppressesTurnEnded(builderId)).toBe(false);
+
+    // approved
+    await h.manager.handleToolCall("tab-planner", "sess-planner", {
+      id: "call-app",
+      toolCallId: "tc-app",
+      toolName: PLAN_REVIEW_COMPLETE_TOOL_NAME,
+      args: { status: "approved", summary: "Done" },
+    });
+    expect(h.manager.suppressesTurnEnded("tab-planner")).toBe(false);
+    expect(h.manager.suppressesTurnEnded(builderId)).toBe(false);
+
+    // closed
+    await h.manager.closeLinkForPlanner("tab-planner");
+    expect(h.manager.suppressesTurnEnded("tab-planner")).toBe(false);
+    expect(h.manager.suppressesTurnEnded(builderId)).toBe(false);
   });
 });

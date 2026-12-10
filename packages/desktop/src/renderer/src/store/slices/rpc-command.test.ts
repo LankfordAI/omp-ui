@@ -975,6 +975,26 @@ describe("rpcCommand / handleRpcFrame correlation", () => {
       ),
     ).toBe(true);
   });
+
+  it("clears stale exited and hibernated entries when a ready frame boots the tab", async () => {
+    h.useStore.setState({
+      exited: { [h.TAB]: 0 },
+      hibernated: { [h.TAB]: true },
+    });
+
+    h.useStore
+      .getState()
+      .handleRpcFrame(h.TAB, { type: "ready", maxFrameBytes: 1048576 });
+    await h.flushMicrotasks();
+
+    expect(h.useStore.getState().exited[h.TAB]).toBeUndefined();
+    expect(h.useStore.getState().hibernated[h.TAB]).toBeUndefined();
+    for (let wave = 0; wave < 4; wave++) {
+      await h.flushMicrotasks();
+      for (const { tabId, cmd } of h.sent.splice(0)) h.respond(tabId, cmd, {});
+    }
+    expect(h.useStore.getState().rpc[h.TAB]!.status).toBe("ready");
+  });
 });
 
 describe("late-ack command classification (issue #335)", () => {

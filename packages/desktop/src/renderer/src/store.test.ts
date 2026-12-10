@@ -329,6 +329,47 @@ describe("deriveSidebarSessionState", () => {
     ).toBe("error");
   });
 
+  it("derives working for a planner with planReviewWorking: true and preserves error/stalled/awaiting-answer precedence", () => {
+    expect(
+      h.deriveSidebarSessionState(
+        { ...summary(), planReviewWorking: true },
+        rpcTabState({ status: "ready" }),
+        undefined,
+      ),
+    ).toBe("working");
+    expect(h.deriveSidebarSessionState({ ...summary(), planReviewWorking: true }, undefined, undefined)).toBe(
+      "working",
+    );
+    expect(
+      h.deriveSidebarSessionState(
+        { ...summary(), planReviewWorking: true, turnAwaitingAsyncWork: true },
+        rpcTabState({ status: "ready", awaitingAsyncWork: true }),
+        undefined,
+      ),
+    ).toBe("working");
+    expect(
+      h.deriveSidebarSessionState(
+        { ...summary(), planReviewWorking: true, awaitingHumanAnswer: true },
+        rpcTabState({ status: "ready" }),
+        undefined,
+      ),
+    ).toBe("awaiting-answer");
+    expect(
+      h.deriveSidebarSessionState(
+        { ...summary(), planReviewWorking: true, streamStalled: true },
+        rpcTabState({ status: "ready" }),
+        undefined,
+      ),
+    ).toBe("stalled");
+    expect(
+      h.deriveSidebarSessionState(
+        { ...summary(), planReviewWorking: true },
+        rpcTabState({ status: "error" }),
+        undefined,
+      ),
+    ).toBe("error");
+  });
+
   // Issue #851: background jobs outlive the dispatching turn — the bridge
   // snapshot's running rows keep the row working, and settled/absent
   // snapshots never re-arm it.
