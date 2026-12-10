@@ -244,6 +244,7 @@ const VALID_ARGS = {
   regenerateRemoteToken: [],
   reconnectRemoteInstance: ["inst-1"],
   refreshRemoteInstanceState: ["inst-1"],
+  probeRemoteInstanceTls: ["https://box-a:4677"],
   releaseWorktree: ["tab-1", { keepBranch: false, mergedInto: null }],
   resolveMergeDestination: ["/project", "main"],
   createBranch: ["/project", "release/x", "main"],

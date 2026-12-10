@@ -10,6 +10,18 @@ import { FLEET_PAIR_QUERY_PARAM } from "./fleet-peers";
 
 export const REMOTE_INSTANCE_NICKNAME_MAX = 32;
 
+/** Canonical SPKI SHA-256 fingerprint (`sha256:<43 base64url chars>`). */
+export const TLS_FINGERPRINT_PATTERN = /^sha256:[A-Za-z0-9_-]{43}$/;
+
+/** Trims and validates a TLS SPKI SHA-256 fingerprint. Rejects with a user-facing message. */
+export function validateTlsFingerprint(raw: string): string {
+  const fp = raw.trim();
+  if (!TLS_FINGERPRINT_PATTERN.test(fp)) {
+    throw new Error("TLS fingerprint must look like sha256:<43 base64url characters>");
+  }
+  return fp;
+}
+
 /** Trims, enforces 1–32 code points and no control characters. Rejects with a user-facing message. */
 export function validateNickname(raw: string): string {
   const nickname = raw.trim();

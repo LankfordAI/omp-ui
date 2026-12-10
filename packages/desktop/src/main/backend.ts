@@ -2876,6 +2876,7 @@ export class MainBackend {
         },
         [CH.reconnectRemoteInstance]: (id: string) => this.remoteInstances.reconnect(id),
         [CH.refreshRemoteInstanceState]: (id: string) => this.remoteInstances.refresh(id),
+        [CH.probeRemoteInstanceTls]: (url: string) => this.remoteInstances.probeTls(url),
         [CH.remoteInstanceRequest]: (instanceId: string, channel: string, args: unknown[]) =>
           this.remoteInstances.request(instanceId, channel, args),
         // Fleet dispatch (issue #899, ADR-0061): only hostReport and

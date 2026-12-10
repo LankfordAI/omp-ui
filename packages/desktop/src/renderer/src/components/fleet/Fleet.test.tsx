@@ -1277,4 +1277,43 @@ describe("Fleet view", () => {
     expect(document.body.textContent).toContain("Ephemeral");
     expect(buttons(document.body, "Pull & settle")).toHaveLength(1);
   });
+
+  it("shows error tooltip and Settings button on non-ready remote machine rows", async () => {
+    const errorMsg = "remote switched to HTTPS — update URL and verify certificate in Edit";
+    useStore.setState({
+      settingsPage: null,
+      settingsTarget: null,
+      fleet: {
+        machines: [
+          machine({ key: "local" }),
+          machine({
+            key: "inst-needs-tls",
+            nickname: "box-tls",
+            status: "unreachable",
+            error: errorMsg,
+            report: null,
+          }),
+        ],
+        audit: null,
+        updateAll: null,
+        loading: false,
+        error: null,
+      },
+      state: backendState(),
+    });
+    render();
+
+    const row = document.body.querySelector<HTMLElement>('[data-machine-key="inst-needs-tls"]');
+    expect(row).not.toBeNull();
+    const errSpan = row!.querySelector<HTMLElement>(`span[title="${errorMsg}"]`);
+    expect(errSpan).not.toBeNull();
+    expect(errSpan!.textContent).toBe(errorMsg);
+
+    const [settingsBtn] = buttons(row!, "Settings");
+    expect(settingsBtn).toBeDefined();
+    await act(async () => {
+      settingsBtn!.click();
+    });
+    expect(useStore.getState().settingsPage).toBe("remote-instances");
+  });
 });

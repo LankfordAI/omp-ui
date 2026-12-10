@@ -514,6 +514,15 @@ const mockBackend = {
   removeRemoteInstance: vi.fn(async () => {}),
   reconnectRemoteInstance: vi.fn(async () => {}),
   refreshRemoteInstanceState: vi.fn(async () => {}),
+  probeRemoteInstanceTls: vi.fn(async () => ({
+    origin: "https://127.0.0.1:4677",
+    fingerprint: "sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    subject: "CN=omp-ui",
+    issuer: "CN=omp-ui",
+    validFrom: "2026-01-01T00:00:00.000Z",
+    validTo: "2036-01-01T00:00:00.000Z",
+    selfSigned: true,
+  })),
   remoteInstanceRequest: vi.fn(
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     async (instanceId: string, channel: string, args: unknown[]): Promise<unknown> => undefined,

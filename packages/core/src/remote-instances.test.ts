@@ -6,6 +6,7 @@ import {
   REMOTE_TAB_EVENTS,
   TAB_ROUTED_NOTIFIES,
   TAB_ROUTED_REQUESTS,
+  validateTlsFingerprint,
 } from "./remote-instances";
 import { BACKEND_CHANNELS } from "./backend-channels";
 
@@ -344,5 +345,26 @@ describe("swarm role models proxy channels (#1495)", () => {
     }
     expect(REMOTE_TAB_EVENTS.has("swarm:workerToolCall")).toBe(false);
     expect(REMOTE_PROXY_CHANNELS.has("swarm:workerToolCall")).toBe(false);
+  });
+});
+
+describe("validateTlsFingerprint", () => {
+  it("accepts canonical 43-char base64url pins and trims surrounding whitespace", () => {
+    const valid = "sha256:AbCdEf0123456789_-AbCdEf0123456789_-AbCdEf0";
+    expect(validateTlsFingerprint(`  ${valid}\n`)).toBe(valid);
+  });
+
+  it("rejects standard base64 characters, wrong lengths, and missing sha256 prefix", () => {
+    expect(() =>
+      validateTlsFingerprint("sha256:AbCdEf0123456789+/AbCdEf0123456789+/AbCdEf="),
+    ).toThrow(/sha256:/);
+    expect(() => validateTlsFingerprint("sha256:too-short")).toThrow(/sha256:/);
+    expect(() =>
+      validateTlsFingerprint("AbCdEf0123456789_-AbCdEf0123456789_-AbCdEf0"),
+    ).toThrow(/sha256:/);
+  });
+
+  it("keeps remote-instance:probeTls host-local (never proxied)", () => {
+    expect(REMOTE_PROXY_CHANNELS.has("remote-instance:probeTls")).toBe(false);
   });
 });

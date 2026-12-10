@@ -461,6 +461,132 @@ export function createPinnedTlsSocket(
   });
 }
 
+export interface TlsCertificateProbe {
+  /** Canonical SPKI SHA-256 fingerprint (`sha256:<43 base64url chars>`). */
+  fingerprint: string;
+  /** Certificate subject (e.g. `CN=omp-ui`), or empty string if absent. */
+  subject: string;
+  /** Certificate issuer (e.g. `CN=omp-ui`), or empty string if absent. */
+  issuer: string;
+  /** ISO-8601 validity start, or null if unparseable. */
+  validFrom: string | null;
+  /** ISO-8601 validity end, or null if unparseable. */
+  validTo: string | null;
+  /** True when the certificate is self-signed (subject === issuer and self-verifies). */
+  selfSigned: boolean;
+}
+
+const DEFAULT_TLS_PROBE_TIMEOUT_MS = 3_000;
+
+function parseCertDate(raw: string): string | null {
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
+function safeSelfVerify(x509: crypto.X509Certificate): boolean {
+  try {
+    return x509.verify(x509.publicKey);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Completes a TLS handshake against `host:port`, reads the peer's leaf certificate
+ * metadata and SPKI SHA-256 fingerprint, and immediately destroys the socket without
+ * transmitting any HTTP request or credential bytes.
+ */
+export function probeTlsCertificate(
+  host: string,
+  port: number,
+  timeoutMs = DEFAULT_TLS_PROBE_TIMEOUT_MS,
+): Promise<TlsCertificateProbe> {
+  return new Promise<TlsCertificateProbe>((resolve, reject) => {
+    let settled = false;
+    const cleanHost = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+    const servername = net.isIP(cleanHost) === 0 ? cleanHost : undefined;
+    const socket = tls.connect({
+      host: cleanHost,
+      port,
+      servername,
+      rejectUnauthorized: false,
+    });
+
+    const cleanup = (): void => {
+      clearTimeout(timer);
+      socket.removeListener("secureConnect", onSecureConnect);
+      socket.removeListener("error", onError);
+      socket.removeListener("close", onClose);
+    };
+
+    const destroyQuietly = (err?: Error): void => {
+      socket.on("error", () => {});
+      socket.destroy(err);
+    };
+
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            const err = new Error(`TLS probe timed out after ${timeoutMs}ms`);
+            destroyQuietly(err);
+            reject(err);
+          }, timeoutMs)
+        : undefined;
+
+    const onSecureConnect = (): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      const peer = socket.getPeerCertificate(false);
+      const raw = peer && Buffer.isBuffer(peer.raw) && peer.raw.length > 0 ? peer.raw : null;
+      destroyQuietly();
+      if (raw === null) {
+        reject(new Error("peer presented no TLS certificate"));
+        return;
+      }
+      try {
+        const x509 = new crypto.X509Certificate(raw);
+        const fingerprint = computeSpkiFingerprint(raw);
+        const validFrom = parseCertDate(x509.validFrom);
+        const validTo = parseCertDate(x509.validTo);
+        const selfSigned = x509.subject === x509.issuer && safeSelfVerify(x509);
+        resolve({
+          fingerprint,
+          subject: x509.subject ?? "",
+          issuer: x509.issuer ?? "",
+          validFrom,
+          validTo,
+          selfSigned,
+        });
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    };
+
+    const onError = (err: Error): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      destroyQuietly();
+      reject(err);
+    };
+
+    const onClose = (): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error("TLS socket closed before handshake completed"));
+    };
+
+    socket.once("secureConnect", onSecureConnect);
+    socket.once("error", onError);
+    socket.once("close", onClose);
+  });
+}
+
 /**
  * Returns an `https.Agent` whose `createConnection` completes the TLS handshake AND
  * verifies the server's SPKI fingerprint BEFORE handing the socket to `node:https` or `ws`.

@@ -1,12 +1,20 @@
 import { useState } from "react";
-import type { RemoteInstanceInput, RemoteInstanceSummary } from "@omp-ui/core/types";
+import type {
+  RemoteInstanceInput,
+  RemoteInstanceSummary,
+  RemoteInstanceTlsProbeResult,
+} from "@omp-ui/core/types";
 import {
   FLEET_MACHINE_TAG_PATTERN,
   FLEET_MACHINE_TAGS_MAX,
 } from "@omp-ui/core/fleet";
 import type { DiscoveredPeer } from "@omp-ui/core/fleet-discovery";
 import type { FleetPairingInviteView, FleetPeerView, FleetPendingReturnInvite } from "@omp-ui/core/fleet-peers";
-import { defaultNickname, normalizeInstanceUrl } from "@omp-ui/core/remote-instances";
+import {
+  defaultNickname,
+  normalizeInstanceUrl,
+  TLS_FINGERPRINT_PATTERN,
+} from "@omp-ui/core/remote-instances";
 import { backend, displayMessage } from "../../backend";
 import { cn } from "../../lib/cn";
 import { IS_ELECTRON } from "../../lib/platform";
@@ -77,6 +85,9 @@ function InstanceEditor({ instance }: { instance: RemoteInstanceSummary }) {
   const [secretKind, setSecretKind] = useState<SecretKind>("password");
   const [secret, setSecret] = useState("");
   const [urlError, setUrlError] = useState<string | null>(null);
+  const [fpError, setFpError] = useState<string | null>(null);
+  const [probingCert, setProbingCert] = useState(false);
+  const [probedCert, setProbedCert] = useState<RemoteInstanceTlsProbeResult | null>(null);
 
   const commitUrl = (raw: string): void => {
     let parsed: {
@@ -92,21 +103,56 @@ function InstanceEditor({ instance }: { instance: RemoteInstanceSummary }) {
       return;
     }
     setUrlError(null);
-    // A pasted token link carries its own credential; a pasted ?fp= overrides
+    // A pasted pairing or token link carries its own credential; a pasted ?fp= overrides
     // the stored TLS pin so re-verifying after a mismatch takes one paste.
     void updateRemoteInstance(instance.id, {
       url: parsed.origin,
-      ...(parsed.token !== null ? { secret: { kind: "token", value: parsed.token } } : {}),
+      ...(parsed.pairingCode !== null
+        ? { secret: { kind: "pair", value: parsed.pairingCode } }
+        : parsed.token !== null
+          ? { secret: { kind: "token", value: parsed.token } }
+          : {}),
       ...(parsed.tlsFingerprint !== null ? { tlsFingerprint: parsed.tlsFingerprint } : {}),
     });
   };
 
   const commitTlsFingerprint = (raw: string): void => {
     const trimmed = raw.trim();
+    if (trimmed !== "" && !TLS_FINGERPRINT_PATTERN.test(trimmed)) {
+      setFpError("TLS fingerprint must look like sha256:<43 base64url characters>");
+      return;
+    }
+    setFpError(null);
     void updateRemoteInstance(instance.id, {
       tlsFingerprint: trimmed === "" ? null : trimmed,
     });
   };
+
+  const fetchCertificate = async (): Promise<void> => {
+    setProbingCert(true);
+    setFpError(null);
+    try {
+      const probed = await backend.probeRemoteInstanceTls(instance.url);
+      setProbedCert(probed);
+    } catch (err) {
+      setProbedCert(null);
+      setFpError(displayMessage(err));
+    } finally {
+      setProbingCert(false);
+    }
+  };
+
+  const pinProbedCertificate = (): void => {
+    if (probedCert === null) return;
+    const cert = probedCert;
+    setProbedCert(null);
+    setFpError(null);
+    void updateRemoteInstance(instance.id, {
+      tlsFingerprint: cert.fingerprint,
+      ...(instance.url.startsWith("http://") ? { url: cert.origin } : {}),
+    });
+  };
+
   const saveSecret = (): void => {
     const value = secret.trim();
     if (value === "") return;
@@ -138,26 +184,72 @@ function InstanceEditor({ instance }: { instance: RemoteInstanceSummary }) {
       </Row>
       <Row
         title="TLS fingerprint"
-        hint="Optional SPKI SHA-256 certificate pin (sha256:...). Clear to re-trust on next connect."
+        hint={
+          fpError ??
+          "SPKI SHA-256 pin (sha256:...) required for self-signed HTTPS hosts. Clear only for CA-trusted HTTPS or plain HTTP."
+        }
+        stacked
       >
-        <div className="flex items-center gap-1.5">
-          <CommitField
-            current={instance.tlsFingerprint ?? ""}
-            kind="text"
-            label="TLS fingerprint"
-            placeholder="Not pinned"
-            disabled={false}
-            className="w-56 font-mono"
-            onCommit={commitTlsFingerprint}
-          />
-          {instance.tlsFingerprint != null && instance.tlsFingerprint !== "" && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <CommitField
+              current={instance.tlsFingerprint ?? ""}
+              kind="text"
+              label="TLS fingerprint"
+              placeholder="Not pinned"
+              disabled={false}
+              className="w-56 font-mono"
+              onCommit={commitTlsFingerprint}
+            />
             <Button
               size="xs"
               variant="ghost"
-              onClick={() => void updateRemoteInstance(instance.id, { tlsFingerprint: null })}
+              disabled={probingCert}
+              onClick={() => void fetchCertificate()}
             >
-              Clear pin
+              {probingCert ? "Fetching…" : "Fetch certificate"}
             </Button>
+            {instance.tlsFingerprint != null && instance.tlsFingerprint !== "" && (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => {
+                  setFpError(null);
+                  void updateRemoteInstance(instance.id, { tlsFingerprint: null });
+                }}
+              >
+                Clear pin
+              </Button>
+            )}
+          </div>
+          {probedCert !== null && (
+            <div
+              data-probed-cert
+              className="space-y-1.5 rounded-md border border-line-soft bg-raised/50 px-2.5 py-2"
+            >
+              <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-mid">
+                <span>Verify against the remote host&apos;s Settings → Remote access → TLS fingerprint:</span>
+                {probedCert.subject !== "" && (
+                  <span className="font-mono text-ink-faint">{probedCert.subject}</span>
+                )}
+                {probedCert.selfSigned && <Chip>Self-signed</Chip>}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  data-selectable
+                  className="min-w-0 flex-1 break-all font-mono text-xs text-ink"
+                >
+                  {probedCert.fingerprint}
+                </span>
+                <CopyButton text={probedCert.fingerprint} />
+                <Button size="xs" onClick={pinProbedCertificate}>
+                  Pin &amp; reconnect
+                </Button>
+                <Button size="xs" variant="ghost" onClick={() => setProbedCert(null)}>
+                  Dismiss
+                </Button>
+              </div>
+            </div>
           )}
         </div>
       </Row>
@@ -191,8 +283,31 @@ function InstanceEditor({ instance }: { instance: RemoteInstanceSummary }) {
 function InstancePanel({ instance }: { instance: RemoteInstanceSummary }) {
   const reconnectRemoteInstance = useStore((s) => s.reconnectRemoteInstance);
   const refreshRemoteInstanceState = useStore((s) => s.refreshRemoteInstanceState);
+  const updateRemoteInstance = useStore((s) => s.updateRemoteInstance);
   const confirmRemoveRemoteInstance = useStore((s) => s.confirmRemoveRemoteInstance);
   const [editing, setEditing] = useState(false);
+  const tlsHint = instance.tlsHint ?? null;
+
+  const confirmTlsHint = (): void => {
+    if (tlsHint === null || tlsHint.observedFingerprint === null) return;
+    if (tlsHint.kind === "https-required") {
+      void updateRemoteInstance(instance.id, {
+        ...(tlsHint.suggestedUrl !== undefined ? { url: tlsHint.suggestedUrl } : {}),
+        tlsFingerprint: tlsHint.observedFingerprint,
+      });
+      return;
+    }
+    void updateRemoteInstance(instance.id, {
+      tlsFingerprint: tlsHint.observedFingerprint,
+    });
+  };
+
+  const tlsActionLabel =
+    tlsHint?.kind === "https-required"
+      ? "Switch to HTTPS & trust"
+      : tlsHint?.kind === "tls-untrusted"
+        ? "Trust fingerprint & reconnect"
+        : "Trust new fingerprint";
 
   return (
     <Panel className="px-4 py-3">
@@ -229,6 +344,30 @@ function InstancePanel({ instance }: { instance: RemoteInstanceSummary }) {
           </p>
           {instance.error !== null && (
             <p className="mt-1 text-sm leading-relaxed text-rose">{instance.error}</p>
+          )}
+          {tlsHint !== null && (
+            <div
+              data-tls-hint={tlsHint.kind}
+              className="mt-2 space-y-1.5 rounded-md border border-line-soft bg-raised/50 px-2.5 py-2"
+            >
+              <p className="text-xs leading-relaxed text-ink-mid">
+                Compare this fingerprint with the remote host&apos;s Settings → Remote access → TLS fingerprint before trusting it.
+              </p>
+              {tlsHint.observedFingerprint !== null && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    data-selectable
+                    className="min-w-0 flex-1 break-all font-mono text-xs text-ink"
+                  >
+                    {tlsHint.observedFingerprint}
+                  </span>
+                  <CopyButton text={tlsHint.observedFingerprint} />
+                  <Button size="xs" onClick={confirmTlsHint}>
+                    {tlsActionLabel}
+                  </Button>
+                </div>
+              )}
+            </div>
           )}
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">

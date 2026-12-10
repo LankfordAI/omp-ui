@@ -30,6 +30,7 @@ import { FLEET_RUNGS, type FleetRung } from "@omp-ui/core/fleet";
 import {
   createPinnedHttpsAgent,
   pinnedHttpsRequest,
+  probeTlsCertificate,
   TlsFingerprintMismatchError,
 } from "./tls";
 
@@ -54,10 +55,104 @@ export interface InstanceClient {
 export type InstanceConnectFailure =
   | { kind: "unauthorized" }
   | { kind: "unreachable"; message: string }
-  | { kind: "tls-mismatch"; message: string; expected: string; actual: string | null };
+  | { kind: "tls-mismatch"; message: string; expected: string; actual: string | null }
+  | { kind: "https-required"; message: string; httpsOrigin: string; fingerprint: string }
+  | { kind: "tls-untrusted"; message: string; fingerprint: string };
 
 const TLS_MISMATCH_MESSAGE = "certificate fingerprint changed — re-verify in Edit";
+const HTTPS_REQUIRED_MESSAGE = "remote switched to HTTPS — update URL and verify certificate in Edit";
+const TLS_UNTRUSTED_MESSAGE = "remote uses a self-signed certificate — verify and pin its fingerprint in Edit";
+const DEFAULT_TLS_PROBE_TIMEOUT_MS = 2_000;
 
+const UNTRUSTED_CERT_CODES: Record<string, true> = {
+  DEPTH_ZERO_SELF_SIGNED_CERT: true,
+  SELF_SIGNED_CERT_IN_CHAIN: true,
+  UNABLE_TO_VERIFY_LEAF_SIGNATURE: true,
+  CERT_HAS_EXPIRED: true,
+  ERR_TLS_CERT_ALTNAME_INVALID: true,
+};
+
+function* errorChain(err: unknown, maxDepth = 3): Generator<{ code: string; message: string }> {
+  let cur: unknown = err;
+  for (let depth = 0; depth <= maxDepth && cur !== null && cur !== undefined; depth++) {
+    if (typeof cur === "object") {
+      const rec = cur as { code?: unknown; message?: unknown; cause?: unknown };
+      const code = typeof rec.code === "string" ? rec.code : "";
+      const message = typeof rec.message === "string" ? rec.message : "";
+      yield { code, message };
+      cur = rec.cause;
+    } else {
+      yield { code: "", message: String(cur) };
+      break;
+    }
+  }
+}
+
+function isLikelyTlsOnHttpError(err: unknown): boolean {
+  for (const { code, message } of errorChain(err)) {
+    if (code === "ECONNRESET" || code === "HPE_INVALID_CONSTANT" || code === "UND_ERR_SOCKET") return true;
+    if (/socket hang up|empty reply|other side closed|HPE_INVALID_CONSTANT|ECONNRESET/i.test(message)) return true;
+  }
+  return false;
+}
+
+function isUntrustedCertError(err: unknown): boolean {
+  for (const { code, message } of errorChain(err)) {
+    if (Object.hasOwn(UNTRUSTED_CERT_CODES, code)) return true;
+    if (/self[- ]signed certificate|unable to verify the first certificate/i.test(message)) return true;
+  }
+  return false;
+}
+
+async function classifyTlsUpgradeOrUntrusted(
+  origin: string,
+  usePinnedTls: boolean,
+  err: unknown,
+  probeTimeoutMs: number,
+): Promise<InstanceConnectFailure | null> {
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return null;
+  }
+  const port =
+    parsed.port === ""
+      ? parsed.protocol === "https:"
+        ? 443
+        : 80
+      : Number.parseInt(parsed.port, 10);
+  if (!Number.isFinite(port) || port <= 0) return null;
+
+  if (origin.startsWith("http://") && isLikelyTlsOnHttpError(err)) {
+    try {
+      const probe = await probeTlsCertificate(parsed.hostname, port, probeTimeoutMs);
+      return {
+        kind: "https-required",
+        message: HTTPS_REQUIRED_MESSAGE,
+        httpsOrigin: `https://${parsed.host}`,
+        fingerprint: probe.fingerprint,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  if (origin.startsWith("https://") && !usePinnedTls && isUntrustedCertError(err)) {
+    try {
+      const probe = await probeTlsCertificate(parsed.hostname, port, probeTimeoutMs);
+      return {
+        kind: "tls-untrusted",
+        message: TLS_UNTRUSTED_MESSAGE,
+        fingerprint: probe.fingerprint,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
 export class InstanceConnectError extends Error {
   constructor(readonly failure: InstanceConnectFailure) {
     super(failure.kind === "unauthorized" ? "credential rejected" : failure.message);
@@ -86,8 +181,9 @@ const DEFAULT_CONNECT_TIMEOUT_MS = REMOTE_CONNECT_TIMEOUT_MS;
 export function connectInstanceClient(
   origin: string,
   credential: string,
-  opts: { timeoutMs?: number; tlsFingerprint?: string | null } = {},
+  opts: { timeoutMs?: number; tlsFingerprint?: string | null; tlsProbeTimeoutMs?: number } = {},
 ): Promise<InstanceClient> {
+  const probeTimeoutMs = opts.tlsProbeTimeoutMs ?? DEFAULT_TLS_PROBE_TIMEOUT_MS;
   return new Promise<InstanceClient>((resolve, reject) => {
     const headers = { authorization: `Bearer ${credential}` };
     const base = origin.replace(/^http/, "ws");
@@ -115,7 +211,10 @@ export function connectInstanceClient(
     let nextId = 1;
     let opened = false;
     let stopped = false;
+    let timedOut = false;
+    let userClosed = false;
     let failure: InstanceConnectFailure | null = null;
+    let lastWsError: Error | null = null;
     let frameKey: string | null = null;
     let frames: WebSocket | null = null;
     let retry: NodeJS.Timeout | undefined;
@@ -139,6 +238,7 @@ export function connectInstanceClient(
     };
 
     const timer = setTimeout(() => {
+      timedOut = true;
       failure = { kind: "unreachable", message: "timed out waiting for remote frame stream" };
       stop();
     }, opts.timeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS);
@@ -177,6 +277,7 @@ export function connectInstanceClient(
           closeCbs.push(cb);
         },
         close() {
+          userClosed = true;
           stopped = true;
           stopFrames();
           if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) ws.close(1000);
@@ -262,6 +363,7 @@ export function connectInstanceClient(
     });
 
     ws.on("error", (err: Error) => {
+      if (lastWsError === null) lastWsError = err;
       const mismatch = tlsMismatchFailure(err);
       if (mismatch !== null) {
         failure = mismatch;
@@ -310,6 +412,15 @@ export function connectInstanceClient(
       for (const [, entry] of pending) entry.reject(new Error("remote connection lost"));
       pending.clear();
       if (!opened) {
+        if (!timedOut && !userClosed && failure?.kind === "unreachable" && lastWsError !== null) {
+          const fallback = failure;
+          void classifyTlsUpgradeOrUntrusted(origin, usePinnedTls, lastWsError, probeTimeoutMs).then(
+            (classified) => {
+              reject(new InstanceConnectError(classified ?? fallback));
+            },
+          );
+          return;
+        }
         reject(new InstanceConnectError(failure ?? { kind: "unreachable", message: `closed before paired open (${code})` }));
         return;
       }
@@ -384,7 +495,7 @@ async function postToOrigin(
 export async function signInForCredential(
   origin: string,
   password: string,
-  opts: { tlsFingerprint?: string | null } = {},
+  opts: { tlsFingerprint?: string | null; tlsProbeTimeoutMs?: number } = {},
 ): Promise<string> {
   let response: HttpPostResult;
   try {
@@ -398,6 +509,13 @@ export async function signInForCredential(
   } catch (err) {
     const mismatch = tlsMismatchFailure(err);
     if (mismatch !== null) throw new InstanceConnectError(mismatch);
+    const classified = await classifyTlsUpgradeOrUntrusted(
+      origin,
+      Boolean(opts.tlsFingerprint),
+      err,
+      opts.tlsProbeTimeoutMs ?? DEFAULT_TLS_PROBE_TIMEOUT_MS,
+    );
+    if (classified !== null) throw new InstanceConnectError(classified);
     throw new Error(
       `could not reach ${origin}: ${err instanceof Error ? err.message : String(err)}`,
       { cause: err },
@@ -475,7 +593,7 @@ function readErrorField(bodyText: string): string | null {
 export async function redeemFleetPairingCode(
   origin: string,
   req: FleetPairRedeemRequest,
-  opts: { tlsFingerprint?: string | null } = {},
+  opts: { tlsFingerprint?: string | null; tlsProbeTimeoutMs?: number } = {},
 ): Promise<FleetPairRedeemResponse> {
   let response: HttpPostResult;
   try {
@@ -489,6 +607,13 @@ export async function redeemFleetPairingCode(
   } catch (err) {
     const mismatch = tlsMismatchFailure(err);
     if (mismatch !== null) throw new InstanceConnectError(mismatch);
+    const classified = await classifyTlsUpgradeOrUntrusted(
+      origin,
+      Boolean(opts.tlsFingerprint),
+      err,
+      opts.tlsProbeTimeoutMs ?? DEFAULT_TLS_PROBE_TIMEOUT_MS,
+    );
+    if (classified !== null) throw new InstanceConnectError(classified);
     throw new Error(
       `could not reach ${origin}: ${err instanceof Error ? err.message : String(err)}`,
       { cause: err },

@@ -22,6 +22,15 @@ const backendMock = {
   removeRemoteInstance: vi.fn(async () => {}),
   reconnectRemoteInstance: vi.fn(async () => {}),
   refreshRemoteInstanceState: vi.fn(async () => {}),
+  probeRemoteInstanceTls: vi.fn(async () => ({
+    origin: "https://127.0.0.1:4677",
+    fingerprint: "sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    subject: "CN=omp-ui",
+    issuer: "CN=omp-ui",
+    validFrom: "2026-01-01T00:00:00.000Z",
+    validTo: "2036-01-01T00:00:00.000Z",
+    selfSigned: true,
+  })),
   setFleetAgentDispatch: vi.fn(async () => {}),
   setFleetAgentHostTools: vi.fn(async () => {}),
   setFleetProjectRoots: vi.fn(async () => {}),
@@ -82,6 +91,18 @@ async function typeInto(el: HTMLInputElement, value: string): Promise<void> {
 beforeEach(() => {
   backendMock.addRemoteInstance.mockReset();
   backendMock.addRemoteInstance.mockResolvedValue(undefined);
+  backendMock.updateRemoteInstance.mockReset();
+  backendMock.updateRemoteInstance.mockResolvedValue(undefined);
+  backendMock.probeRemoteInstanceTls.mockReset();
+  backendMock.probeRemoteInstanceTls.mockResolvedValue({
+    origin: "https://127.0.0.1:4677",
+    fingerprint: "sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    subject: "CN=omp-ui",
+    issuer: "CN=omp-ui",
+    validFrom: "2026-01-01T00:00:00.000Z",
+    validTo: "2036-01-01T00:00:00.000Z",
+    selfSigned: true,
+  });
   backendMock.setFleetProjectRoots.mockReset();
   backendMock.setFleetProjectRoots.mockResolvedValue(undefined);
   backendMock.setFleetMachineTags.mockReset();
@@ -565,5 +586,141 @@ describe("RemoteInstancesPage (issue #416)", () => {
     expect(removeBtn).not.toBeNull();
     await act(async () => removeBtn!.click());
     expect(backendMock.setFleetMachineTags).toHaveBeenCalledWith([]);
+  });
+
+  it("renders the https-required callout and commits url + tlsFingerprint on explicit confirmation", async () => {
+    const observedFp = "sha256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+    useStore.setState({
+      state: backendState({
+        remoteInstances: [
+          remoteInstance({
+            id: "inst-tls",
+            nickname: "box-tls",
+            url: "http://box-tls:4677",
+            status: "needs-sign-in",
+            error: "remote switched to HTTPS — update URL and verify certificate in Edit",
+            tlsHint: {
+              kind: "https-required",
+              suggestedUrl: "https://box-tls:4677",
+              observedFingerprint: observedFp,
+            },
+          }),
+        ],
+      }),
+    });
+    render();
+
+    const callout = document.body.querySelector<HTMLElement>('[data-tls-hint="https-required"]');
+    expect(callout).not.toBeNull();
+    expect(callout!.textContent).toContain(observedFp);
+    expect(callout!.textContent).toContain("Settings → Remote access → TLS fingerprint");
+
+    await act(async () => button("Switch to HTTPS & trust").click());
+    expect(backendMock.updateRemoteInstance).toHaveBeenCalledExactlyOnceWith("inst-tls", {
+      url: "https://box-tls:4677",
+      tlsFingerprint: observedFp,
+    });
+  });
+
+  it("fetches certificate on demand in Edit and pins fingerprint + upgrades http:// URL on Pin & reconnect", async () => {
+    const probedFp = "sha256:CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+    backendMock.probeRemoteInstanceTls.mockResolvedValueOnce({
+      origin: "https://box-http:4677",
+      fingerprint: probedFp,
+      subject: "CN=box-http",
+      issuer: "CN=box-http",
+      validFrom: "2026-01-01T00:00:00.000Z",
+      validTo: "2036-01-01T00:00:00.000Z",
+      selfSigned: true,
+    });
+    useStore.setState({
+      state: backendState({
+        remoteInstances: [
+          remoteInstance({
+            id: "inst-http",
+            nickname: "box-http",
+            url: "http://box-http:4677",
+            status: "unreachable",
+          }),
+        ],
+      }),
+    });
+    render();
+
+    await act(async () => button("Edit").click());
+    expect(document.body.textContent).toContain("Clear only for CA-trusted HTTPS or plain HTTP.");
+    expect(document.body.textContent).not.toContain("Clear to re-trust on next connect.");
+
+    await act(async () => button("Fetch certificate").click());
+    expect(backendMock.probeRemoteInstanceTls).toHaveBeenCalledExactlyOnceWith("http://box-http:4677");
+    const preview = document.body.querySelector<HTMLElement>("[data-probed-cert]");
+    expect(preview).not.toBeNull();
+    expect(preview!.textContent).toContain(probedFp);
+    expect(preview!.textContent).toContain("CN=box-http");
+    expect(preview!.textContent).toContain("Self-signed");
+
+    await act(async () => button("Pin & reconnect").click());
+    expect(backendMock.updateRemoteInstance).toHaveBeenCalledExactlyOnceWith("inst-http", {
+      url: "https://box-http:4677",
+      tlsFingerprint: probedFp,
+    });
+  });
+
+  it("rejects an invalid TLS fingerprint inline in Edit without calling updateRemoteInstance", async () => {
+    useStore.setState({
+      state: backendState({
+        remoteInstances: [
+          remoteInstance({
+            id: "inst-edit",
+            nickname: "box-edit",
+            url: "https://box-edit:4677",
+            status: "joined",
+          }),
+        ],
+      }),
+    });
+    render();
+
+    await act(async () => button("Edit").click());
+    const fpInputs = [...document.body.querySelectorAll<HTMLInputElement>('input[aria-label="TLS fingerprint"]')];
+    expect(fpInputs).toHaveLength(1);
+    await typeInto(fpInputs[0]!, "sha256:bad+chars==");
+    await act(async () => {
+      fpInputs[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+
+    expect(backendMock.updateRemoteInstance).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("TLS fingerprint must look like sha256:<43 base64url characters>");
+  });
+
+  it("preserves ?pair= and ?fp= when pasting a pairing URL into Edit's Connection URL", async () => {
+    const validFp = "sha256:DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD";
+    useStore.setState({
+      state: backendState({
+        remoteInstances: [
+          remoteInstance({
+            id: "inst-pair-edit",
+            nickname: "box-pair",
+            url: "http://box-pair:4677",
+            status: "needs-sign-in",
+          }),
+        ],
+      }),
+    });
+    render();
+
+    await act(async () => button("Edit").click());
+    const urlInputs = [...document.body.querySelectorAll<HTMLInputElement>('input[aria-label="Connection URL"]')];
+    const editUrlInput = urlInputs[0]!;
+    await typeInto(editUrlInput, `https://box-pair:4677/?pair=NEWCODE&fp=${validFp}`);
+    await act(async () => {
+      editUrlInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+
+    expect(backendMock.updateRemoteInstance).toHaveBeenCalledExactlyOnceWith("inst-pair-edit", {
+      url: "https://box-pair:4677",
+      secret: { kind: "pair", value: "NEWCODE" },
+      tlsFingerprint: validFp,
+    });
   });
 });

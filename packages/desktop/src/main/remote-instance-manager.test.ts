@@ -1535,6 +1535,7 @@ describe("TLS SPKI fingerprint pinning and mismatch handling", () => {
       status: "needs-sign-in",
       error: "certificate fingerprint changed — re-verify in Edit",
       tlsFingerprint: expectedFp,
+      tlsHint: { kind: "tls-mismatch", observedFingerprint: actualFp },
     });
     expect(connect).toHaveBeenCalledWith(
       "https://127.0.0.1:4677",
@@ -1543,5 +1544,108 @@ describe("TLS SPKI fingerprint pinning and mismatch handling", () => {
     );
     // Terminal status: no retry timer was scheduled.
     expect(h.timers).toHaveLength(0);
+  });
+
+  it("settles http:// peer upgraded to HTTPS as terminal needs-sign-in with tlsHint and joins after update", async () => {
+    const cert = generateSelfSignedCert();
+    const host = fakeHost();
+    const server = await serve(host, { tls: { cert: cert.certPem, key: cert.keyPem } });
+    const h = harness();
+
+    await h.manager.add({
+      url: `http://127.0.0.1:${server.port}/?t=${encodeURIComponent(TOKEN)}`,
+      nickname: "upgraded-https-node",
+      secret: { kind: "token", value: "" },
+    });
+
+    const [needsSignIn] = await h.until(status("needs-sign-in"));
+    expect(needsSignIn).toMatchObject({
+      nickname: "upgraded-https-node",
+      status: "needs-sign-in",
+      tlsHint: {
+        kind: "https-required",
+        suggestedUrl: `https://127.0.0.1:${server.port}`,
+        observedFingerprint: cert.fingerprint,
+      },
+    });
+    expect(h.timers).toHaveLength(0);
+
+    await h.manager.update(needsSignIn!.id, {
+      url: needsSignIn!.tlsHint!.suggestedUrl,
+      tlsFingerprint: needsSignIn!.tlsHint!.observedFingerprint,
+    });
+
+    const [joined] = await h.until(status("joined"));
+    expect(joined).toMatchObject({
+      id: needsSignIn!.id,
+      status: "joined",
+      url: `https://127.0.0.1:${server.port}`,
+      tlsFingerprint: cert.fingerprint,
+      error: null,
+    });
+    expect(joined?.tlsHint).toBeUndefined();
+  });
+
+  it("settles unpinned https:// self-signed peer as terminal needs-sign-in with tls-untrusted hint", async () => {
+    const cert = generateSelfSignedCert();
+    const host = fakeHost();
+    const server = await serve(host, { tls: { cert: cert.certPem, key: cert.keyPem } });
+    const h = harness();
+
+    await h.manager.add({
+      url: `https://127.0.0.1:${server.port}/?t=${encodeURIComponent(TOKEN)}`,
+      nickname: "unpinned-https-node",
+      secret: { kind: "token", value: "" },
+    });
+
+    const [needsSignIn] = await h.until(status("needs-sign-in"));
+    expect(needsSignIn).toMatchObject({
+      nickname: "unpinned-https-node",
+      status: "needs-sign-in",
+      tlsHint: {
+        kind: "tls-untrusted",
+        observedFingerprint: cert.fingerprint,
+      },
+    });
+    expect(h.timers).toHaveLength(0);
+  });
+
+  it("rejects malformed tlsFingerprint strings on add and update before writing to store", async () => {
+    const h = harness();
+    await expect(
+      h.manager.add({
+        url: `https://127.0.0.1:4677/?t=${encodeURIComponent(TOKEN)}`,
+        nickname: "bad-fp",
+        secret: { kind: "token", value: "" },
+        tlsFingerprint: "sha256:not+valid+base64==",
+      }),
+    ).rejects.toThrow(/sha256:/);
+    expect(h.manager.summaries()).toHaveLength(0);
+
+    const host = fakeHost();
+    const server = await serve(host);
+    await h.manager.add({
+      url: `http://127.0.0.1:${server.port}/?t=${encodeURIComponent(TOKEN)}`,
+      nickname: "good-node",
+      secret: { kind: "token", value: "" },
+    });
+    const [joined] = await h.until(status("joined"));
+    await expect(
+      h.manager.update(joined!.id, { tlsFingerprint: "sha256:short" }),
+    ).rejects.toThrow(/sha256:/);
+    expect(h.manager.summaries()[0]?.tlsFingerprint).toBeNull();
+  });
+
+  it("probeTls returns https:// origin and certificate metadata for a live HTTPS server", async () => {
+    const cert = generateSelfSignedCert({ commonName: "omp-ui-manager-probe" });
+    const host = fakeHost();
+    const server = await serve(host, { tls: { cert: cert.certPem, key: cert.keyPem } });
+    const h = harness();
+
+    const probed = await h.manager.probeTls(`http://127.0.0.1:${server.port}`);
+    expect(probed.origin).toBe(`https://127.0.0.1:${server.port}`);
+    expect(probed.fingerprint).toBe(cert.fingerprint);
+    expect(probed.subject).toContain("CN=omp-ui-manager-probe");
+    expect(probed.selfSigned).toBe(true);
   });
 });

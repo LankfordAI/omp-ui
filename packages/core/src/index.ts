@@ -670,7 +670,9 @@ export {
   REMOTE_TAB_EVENTS,
   TAB_ROUTED_NOTIFIES,
   TAB_ROUTED_REQUESTS,
+  TLS_FINGERPRINT_PATTERN,
   validateNickname,
+  validateTlsFingerprint,
   type RemoteInstanceRecord,
 } from "./remote-instances";
 export { RemoteInstanceStore, REMOTE_INSTANCE_STORE_UNAVAILABLE } from "./remote-instance-store";

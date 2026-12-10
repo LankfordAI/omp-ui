@@ -1195,11 +1195,13 @@ export {
   generateSelfSignedCert,
   isValidTlsFingerprint,
   pinnedHttpsRequest,
+  probeTlsCertificate,
   TlsFingerprintMismatchError,
   verifySpkiFingerprint,
   type GeneratedTlsCert,
   type PinnedHttpResponse,
   type SelfSignedCertOptions,
+  type TlsCertificateProbe,
 } from "./tls";
 
 /**

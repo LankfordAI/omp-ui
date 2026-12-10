@@ -1,10 +1,17 @@
 import { createServer } from "node:http";
+import * as net from "node:net";
 import type { Socket } from "node:net";
 import { WebSocket, WebSocketServer } from "ws";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CH, type ChannelTable } from "@omp-ui/core";
-import { startRemoteServer, type RemoteHost, type RemoteServerHandle } from "./index";
-import { connectInstanceClient, InstanceConnectError, signInForCredential, type InstanceClient } from "./client";
+import { generateSelfSignedCert, startRemoteServer, type RemoteHost, type RemoteServerHandle } from "./index";
+import {
+  connectInstanceClient,
+  InstanceConnectError,
+  redeemFleetPairingCode,
+  signInForCredential,
+  type InstanceClient,
+} from "./client";
 import { hashRemotePassword, mintRemoteToken } from "./token";
 import {
   encodeBinaryEvent,
@@ -378,5 +385,103 @@ describe("signInForCredential", () => {
   it("explains a token-only remote", async () => {
     const { base } = await serve();
     await expect(signInForCredential(base, "anything")).rejects.toThrow(/access token/);
+  });
+});
+
+describe("TLS upgrade and self-signed classification", () => {
+  it("classifies http:// against an HTTPS server as https-required with the server fingerprint", async () => {
+    const cert = generateSelfSignedCert();
+    const { handle } = await serve({
+      tls: { cert: cert.certPem, key: cert.keyPem },
+      password: hashRemotePassword("secret-pass"),
+    });
+    const httpOrigin = `http://127.0.0.1:${handle.port}`;
+    const httpsOrigin = `https://127.0.0.1:${handle.port}`;
+
+    let connectErr: unknown = null;
+    try {
+      await connectInstanceClient(httpOrigin, TOKEN, { timeoutMs: 3_000 });
+    } catch (err) {
+      connectErr = err;
+    }
+    expect(connectErr).toBeInstanceOf(InstanceConnectError);
+    expect((connectErr as InstanceConnectError).failure).toMatchObject({
+      kind: "https-required",
+      httpsOrigin,
+      fingerprint: cert.fingerprint,
+    });
+
+    let signInErr: unknown = null;
+    try {
+      await signInForCredential(httpOrigin, "secret-pass");
+    } catch (err) {
+      signInErr = err;
+    }
+    expect(signInErr).toBeInstanceOf(InstanceConnectError);
+    expect((signInErr as InstanceConnectError).failure).toMatchObject({
+      kind: "https-required",
+      httpsOrigin,
+      fingerprint: cert.fingerprint,
+    });
+
+    let pairErr: unknown = null;
+    try {
+      await redeemFleetPairingCode(httpOrigin, {
+        pairingCode: "PAIR123",
+        instanceId: "inst-1",
+        label: "peer",
+      });
+    } catch (err) {
+      pairErr = err;
+    }
+    expect(pairErr).toBeInstanceOf(InstanceConnectError);
+    expect((pairErr as InstanceConnectError).failure).toMatchObject({
+      kind: "https-required",
+      httpsOrigin,
+      fingerprint: cert.fingerprint,
+    });
+  });
+
+  it("classifies unpinned https:// against a self-signed server as tls-untrusted with the server fingerprint", async () => {
+    const cert = generateSelfSignedCert();
+    const { handle } = await serve({
+      tls: { cert: cert.certPem, key: cert.keyPem },
+    });
+    const httpsOrigin = `https://127.0.0.1:${handle.port}`;
+
+    let err: unknown = null;
+    try {
+      await connectInstanceClient(httpsOrigin, TOKEN, { timeoutMs: 3_000 });
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(InstanceConnectError);
+    expect((err as InstanceConnectError).failure).toMatchObject({
+      kind: "tls-untrusted",
+      fingerprint: cert.fingerprint,
+    });
+  });
+
+  it("preserves unreachable when a plain TCP server immediately resets sockets", async () => {
+    const resetter = net.createServer((socket) => {
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => resetter.listen(0, "127.0.0.1", () => resolve()));
+    const port = (resetter.address() as net.AddressInfo).port;
+    wireCleanup.push(async () => {
+      await new Promise<void>((resolve) => resetter.close(() => resolve()));
+    });
+
+    let err: unknown = null;
+    try {
+      await connectInstanceClient(`http://127.0.0.1:${port}`, TOKEN, {
+        timeoutMs: 3_000,
+        tlsProbeTimeoutMs: 500,
+      });
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(InstanceConnectError);
+    expect((err as InstanceConnectError).failure.kind).toBe("unreachable");
   });
 });
