@@ -6,9 +6,11 @@ import { isSafeSelector } from "./subagent-model";
  * The session-scope `--config` overlay for `/council` (ADR-0088), verified
  * against omp 18.16.0.
  *
- * - `async.enabled` and `task.batch` restate omp's rpc defaults: the launch
- *   prompt asks the model for one batch `task` call, and a session that
- *   refused async jobs would silently strand the council.
+ * - `task.batch` restates omp's rpc default: the launch prompt asks the model
+ *   for one batch `task` call, and a session that refused batched task calls
+ *   would serialize the council. (`async.enabled: true` restated the rpc
+ *   default too, until omp 19.4.10 removed the key along with the Bash tool's
+ *   `async` argument — issue #1670.)
  * - `task.perCallModel` defaults to `off`, which rejects any task item that
  *   names a model — so a member pinned to a model could never launch. The
  *   overlay turns it `"on"` (quoted, so no YAML 1.1 loader reads a boolean).
@@ -49,7 +51,7 @@ export function writeCouncilOverlay(lineageDir: string, models: readonly string[
   if (unsafe !== undefined) {
     throw new Error(`council overlay: unsafe model selector ${JSON.stringify(unsafe)}`);
   }
-  let content = 'async:\n  enabled: true\ntask:\n  batch: true\n  steps: false\n  perCallModel: "on"\n';
+  let content = 'task:\n  batch: true\n  steps: false\n  perCallModel: "on"\n';
   if (models.length > 0) {
     content += "modelRoles:\n";
     models.forEach((model, i) => {

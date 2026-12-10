@@ -6,7 +6,6 @@ import { compareVersions } from "./semver";
 import {
   AUTH_ENCRYPT_KEY,
   BASH_GIT_GUARD_KEY,
-  BASH_REAP_BACKGROUND_KEY,
   execOmpConfigRunner,
   parseEnumOptions,
   readOmpCompactionMethods,
@@ -887,18 +886,6 @@ describe("writeOmpSetting", () => {
       },
     );
     expect(seen).toEqual(["config", "set", BASH_GIT_GUARD_KEY, "false", "--json"]);
-  });
-
-  it("admits bash.reapBackground to the write boundary (#1364)", async () => {
-    let seen: readonly string[] = [];
-    await writeOmpSetting(
-      { ompPath: OMP, key: BASH_REAP_BACKGROUND_KEY, value: true },
-      async (args) => {
-        seen = args;
-        return "";
-      },
-    );
-    expect(seen).toEqual(["config", "set", BASH_REAP_BACKGROUND_KEY, "true", "--json"]);
   });
 
   it("admits advisor.continueSeverity to the write boundary (#882)", async () => {
