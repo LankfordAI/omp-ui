@@ -6,6 +6,7 @@ import type {
   PlanImplementationSource,
   ProviderOAuthState,
   RemoteState,
+  SessionSummary,
 } from "@omp-ui/core/types";
 import type { McpEndpointState } from "@omp-ui/core/mcp-endpoint";
 import type { WebhooksState } from "@omp-ui/core/webhook";
@@ -334,6 +335,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
       for (const session of group.sessions) localTabIds.add(session.tabId);
     }
     for (const chat of next.chats) localTabIds.add(chat.tabId);
+    for (const session of next.ephemeralSessions ?? []) localTabIds.add(session.tabId);
     const rejoined = new Set<string>();
     for (const inst of next.remoteInstances) {
       if (inst.status !== "joined") continue;
@@ -363,9 +365,14 @@ export const useStore = create<UiStore>()((set, get, api) => {
         }
         continue;
       }
-      const record = inst.projects
-        .flatMap((g) => g.sessions)
-        .find((r) => r.tabId === tab.tabId);
+      let record: SessionSummary | undefined;
+      for (const group of inst.projects) {
+        record = group.sessions.find((r) => r.tabId === tab.tabId);
+        if (record !== undefined) break;
+      }
+      if (record === undefined) {
+        record = inst.ephemeralSessions?.find((r) => r.tabId === tab.tabId);
+      }
       if (record === undefined) {
         if (inst.provisionalTabIds?.includes(tab.tabId) === true) continue;
         dropped.push(tab.tabId);
@@ -394,9 +401,13 @@ export const useStore = create<UiStore>()((set, get, api) => {
     const summaries = [
       ...next.projects.flatMap((group) => group.sessions),
       ...next.chats,
+      ...(next.ephemeralSessions ?? []),
       ...next.remoteInstances
         .filter((instance) => instance.status === "joined")
-        .flatMap((instance) => instance.projects.flatMap((group) => group.sessions)),
+        .flatMap((instance) => [
+          ...instance.projects.flatMap((group) => group.sessions),
+          ...(instance.ephemeralSessions ?? []),
+        ]),
     ];
     set((current) => {
       let changed = false;
@@ -490,6 +501,9 @@ export const useStore = create<UiStore>()((set, get, api) => {
         for (const chat of state.chats) {
           if (chat.swarm?.swarmId) liveSwarmIds.add(chat.swarm.swarmId);
         }
+        for (const session of state.ephemeralSessions ?? []) {
+          if (session.swarm?.swarmId) liveSwarmIds.add(session.swarm.swarmId);
+        }
         for (const inst of state.remoteInstances) {
           if (inst.status === "joined") {
             for (const summary of inst.swarms ?? []) liveSwarmIds.add(summary.swarmId);
@@ -498,6 +512,9 @@ export const useStore = create<UiStore>()((set, get, api) => {
             for (const session of group.sessions) {
               if (session.swarm?.swarmId) liveSwarmIds.add(session.swarm.swarmId);
             }
+          }
+          for (const session of inst.ephemeralSessions ?? []) {
+            if (session.swarm?.swarmId) liveSwarmIds.add(session.swarm.swarmId);
           }
         }
         let pruned = false;
@@ -545,6 +562,9 @@ export const useStore = create<UiStore>()((set, get, api) => {
         }
       }
       for (const chat of state.chats) liveTabIds.add(chat.tabId);
+      for (const session of state.ephemeralSessions ?? []) {
+        if (!isRoutineRun(session)) liveTabIds.add(session.tabId);
+      }
       get().pruneUnread(liveTabIds);
     }
     sessionParams.reconcilePendingDialogs(state);

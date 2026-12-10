@@ -1066,8 +1066,9 @@ export const spawnRequestCodec: ArgCodec<SpawnRequest> = {
   decode(value, path) {
     try {
       return parseSpawnRequest(value);
-    } catch {
-      return fail(path, this.expected);
+    } catch (error) {
+      const detail = error instanceof Error && error.message ? ` (${error.message})` : "";
+      return fail(path, `${this.expected}${detail}`);
     }
   },
 };
