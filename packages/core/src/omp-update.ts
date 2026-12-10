@@ -137,6 +137,15 @@ export async function readInstalledOmpVersion(
 const installedVersionCache = new Map<string, string>();
 
 /**
+ * Bumped by every reset. A cache write only lands when the generation it read
+ * under is still current: an `omp --version` spawn that started before a
+ * download replaced the binary would otherwise cache the old version after the
+ * reset deleted nothing, pinning pre-19.4.11 layer semantics for the whole
+ * process (#1688).
+ */
+let installedVersionGeneration = 0;
+
+/**
  * The installed omp's version, memoized per path; null when the binary is
  * absent or unreadable. Version gates (`supportsExtensionListUnion`,
  * `supportsOutReplies`) read through this so a spawn or an MCP list does not
@@ -149,13 +158,17 @@ export async function readInstalledOmpVersionCached(
   if (ompPath === null) return null;
   const cached = installedVersionCache.get(ompPath);
   if (cached !== undefined) return cached;
+  const generation = installedVersionGeneration;
   const version = await readInstalledOmpVersion(ompPath, runner);
-  if (version !== null) installedVersionCache.set(ompPath, version);
+  if (version !== null && generation === installedVersionGeneration) {
+    installedVersionCache.set(ompPath, version);
+  }
   return version;
 }
 
 /** Test seam / post-update hook: forget memoized versions (all paths, or one). */
 export function resetInstalledOmpVersionCache(ompPath?: string): void {
+  installedVersionGeneration += 1;
   if (ompPath === undefined) installedVersionCache.clear();
   else installedVersionCache.delete(ompPath);
 }

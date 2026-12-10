@@ -213,7 +213,7 @@ describe("McpPreferencesSection", () => {
     await renderSection({ scope: "global", project: null, instanceId: null });
 
     expect(document.body.textContent).toContain(
-      "A config layer's enabledExtensions keeps this server on",
+      "A config layer's enabledExtensions outranks the preference shown here.",
     );
   });
 
