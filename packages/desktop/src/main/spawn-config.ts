@@ -32,7 +32,7 @@ import {
   writeAdvisorStatsExtension,
   writeCapabilitiesExtension,
   writeCompactionMethodOverlay,
-  readInstalledOmpVersion,
+  readInstalledOmpVersionCached,
   readLayeredConfigScalar,
   readLayeredConfigLists,
   supportsOutReplies,
@@ -504,8 +504,9 @@ export async function writeRpcOverlays(
   // The MCP preferences overlay reads the base `disabledExtensions` under the
   // layer semantics of the binary being launched (union from 19.4.11 — issue
   // #1688), so the version read leads the sync overlay writes; the same value
-  // feeds the out:// pin below.
-  const ompVersion = await readInstalledOmpVersion(ompPath);
+  // feeds the out:// pin below and the caller's launched-key computation, all
+  // off one memoized read.
+  const ompVersion = await readInstalledOmpVersionCached(ompPath);
   const overlays = writeSessionOverlays(
     record,
     absLineageDir,
