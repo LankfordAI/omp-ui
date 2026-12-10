@@ -11,6 +11,8 @@ import {
   COMPOSER_PREDICTION_ALTERNATIVES_KEY,
   COMPOSER_PREDICTION_TIMEOUT_MS_KEY,
   COMPOSER_PREDICTIONS_KEY,
+  DISPLAY_SHOW_TOKEN_USAGE_KEY,
+  DISPLAY_STEP_SUMMARIES_KEY,
   CONTEXT_FILES_EXTRA_KEY,
   EVAL_ENV_PASSTHROUGH_NAMES_KEY,
   EVAL_ENV_PASSTHROUGH_PREFIXES_KEY,
@@ -49,6 +51,7 @@ import { ContextFilesSection } from "./ContextFilesSection";
 import { LiveVoiceSection } from "./LiveVoiceSection";
 import { StatusLineSection } from "./StatusLineSection";
 import { ComposerPredictionSection } from "./ComposerPredictionSection";
+import { StepSummariesSection } from "./StepSummariesSection";
 import { UnpausedProvidersSection } from "./UnpausedProvidersSection";
 import { AgentPrewalkAutoSection } from "./AgentPrewalkAutoSection";
 import { AuthEncryptSection } from "./AuthEncryptSection";
@@ -320,6 +323,17 @@ export function OmpPage({
         masterEntry={byKey.get(COMPOSER_PREDICTIONS_KEY)}
         alternativesEntry={byKey.get(COMPOSER_PREDICTION_ALTERNATIVES_KEY)}
         timeoutEntry={byKey.get(COMPOSER_PREDICTION_TIMEOUT_MS_KEY)}
+        pendingKey={pendingKey}
+        commit={commit}
+      />
+
+      {/* omp 19.4.11's step captions (issue #1689): listed only while
+          display.showTokenUsage reads true, mirroring upstream's
+          tokenUsageShown listing rule — the generic loop would show it
+          unconditionally. */}
+      <StepSummariesSection
+        tokenUsageEntry={byKey.get(DISPLAY_SHOW_TOKEN_USAGE_KEY)}
+        stepSummariesEntry={byKey.get(DISPLAY_STEP_SUMMARIES_KEY)}
         pendingKey={pendingKey}
         commit={commit}
       />
