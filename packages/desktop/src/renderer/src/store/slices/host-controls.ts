@@ -1,7 +1,7 @@
-// Remote host controls (issue #1272, omp 19.1): continue / interrupt-and-deliver-queue
-// and omp's own model picker (`get_model_picker` → `set_model`) for sessions this
-// app steers remotely — joined remote-instance tabs, fleet dispatch targets — the
-// surfaces whose composer already rides `rpc:send` to the owning host.
+// Remote host controls (issue #1272, omp 19.1): continue and
+// interrupt-and-deliver-queue for sessions this app steers remotely — joined
+// remote-instance tabs, fleet dispatch targets — the surfaces whose composer
+// already rides `rpc:send` to the owning host.
 //
 // Rejection discipline (docs/rpc.md): an omp without these verbs answers
 // `Unknown command: <type>`. The first such answer latches the tab's control
@@ -10,35 +10,20 @@
 // duplicate work omp already queued. Never fall back; never re-send.
 import {
   HOST_CONTROLS_MIN_OMP,
-  modelPickerCommand,
   parseDeliverQueueResult,
-  parseModelPickerResult,
-  setModelFromRowCommand,
   supportsHostControls,
-  type ModelPickerRow,
 } from "@omp-ui/core/host-controls";
-import { parseModelInfo } from "../../lib/rpc-types";
-import type { ModelPickerView } from "../../lib/host-controls";
-import { backend } from "../../backend";
 import type { UiStore } from "../types";
-import { respData, RpcCommandAbandonedError, type GetState, type StoreMachinery } from "./shared";
+import { respData, type GetState, type StoreMachinery } from "./shared";
 
 /** omp's dispatch answer for a verb its build does not know (rpc-mode.ts). */
 const UNKNOWN_COMMAND_PREFIX = "Unknown command:";
 
 /** The hint every refused host-control shows: the verbs shipped together in
- *  omp 19.1, so one sentence serves continue, deliver-queue, and the picker. */
+ *  omp 19.1, so one sentence serves both continue and deliver-queue. */
 export const HOST_CONTROLS_UPDATE_HINT = `this omp has no remote host controls — update omp to ${HOST_CONTROLS_MIN_OMP} or later`;
 
-export type HostControlsSlice = Pick<
-  UiStore,
-  | "continueRun"
-  | "deliverQueue"
-  | "openHostModelPicker"
-  | "closeHostModelPicker"
-  | "queryModelPicker"
-  | "pickModelRow"
->;
+export type HostControlsSlice = Pick<UiStore, "continueRun" | "deliverQueue">;
 
 export function createHostControlsSlice(
   get: GetState,
@@ -107,98 +92,5 @@ export function createHostControlsSlice(
     return true;
   };
 
-  const openHostModelPicker = (tabId: string): void => {
-    if (get().rpc[tabId] === undefined) return;
-    const view: ModelPickerView = { query: "", rows: [], recent: 0, total: 0, loading: true, error: null };
-    m.patchRpc(tabId, { modelPicker: view });
-    void fetchPage(tabId, "");
-  };
-
-  const closeHostModelPicker = (tabId: string): void => {
-    if (get().rpc[tabId]?.modelPicker === undefined) return;
-    m.patchRpc(tabId, { modelPicker: undefined });
-  };
-
-  const queryModelPicker = (tabId: string, query: string): void => {
-    const current = get().rpc[tabId]?.modelPicker;
-    if (current === undefined) return;
-    if (current.query === query && current.loading) return;
-    m.patchRpc(tabId, { modelPicker: { ...current, query, loading: true, error: null } });
-    void fetchPage(tabId, query);
-  };
-
-  /** One `get_model_picker` page. The latest keystroke owns the view: a
-   *  response whose query no longer matches the tab's is dropped. */
-  const fetchPage = async (tabId: string, query: string): Promise<void> => {
-    if (!allowed(tabId)) {
-      settlePickerError(tabId, query, HOST_CONTROLS_UPDATE_HINT);
-      return;
-    }
-    try {
-      const resp = await get().rpcCommand(tabId, modelPickerCommand(query), { quiet: true });
-      if (get().rpc[tabId]?.modelPicker?.query !== query) return;
-      const result = parseModelPickerResult(respData(resp));
-      if (result === null) {
-        settlePickerError(tabId, query, "the host returned no picker rows");
-        return;
-      }
-      m.patchRpc(tabId, {
-        modelPicker: { query, rows: result.rows, recent: result.recent, total: result.total, loading: false, error: null },
-      });
-    } catch (err) {
-      if (err instanceof RpcCommandAbandonedError) return;
-      const message = err instanceof Error ? err.message : String(err);
-      if (message.startsWith(UNKNOWN_COMMAND_PREFIX)) {
-        latchUnsupported(tabId);
-        settlePickerError(tabId, query, HOST_CONTROLS_UPDATE_HINT);
-        return;
-      }
-      settlePickerError(tabId, query, message);
-    }
-  };
-
-  const settlePickerError = (tabId: string, query: string, error: string): void => {
-    const current = get().rpc[tabId]?.modelPicker;
-    if (current === undefined || current.query !== query) return;
-    m.patchRpc(tabId, { modelPicker: { ...current, loading: false, error } });
-  };
-
-  const pickModelRow = async (
-    tabId: string,
-    row: ModelPickerRow,
-    thinkingLevel?: string,
-  ): Promise<boolean> => {
-    if (!m.acceptsCommands(tabId) || !allowed(tabId)) return false;
-    // A quick-role row carries `role`, which `set_model` takes back, and a
-    // slider-chip pick names the level to run at; model rows otherwise ride
-    // provider/modelId alone (docs/rpc.md).
-    const response = await m.runCommand(tabId, setModelFromRowCommand(row, thinkingLevel));
-    if (response === null) {
-      if (refusedUnknown(tabId, "set_model")) latchUnsupported(tabId);
-      return false;
-    }
-    const selected = parseModelInfo(respData(response));
-    if (selected !== null) m.patchRpc(tabId, { model: selected });
-    // Persist the selector for the session and its project exactly like
-    // `setModel` does — under auto the SELECTOR persists, never the resolved
-    // level; a role row's explicit level wins because that is what the pick
-    // asked omp to run at. The picker row names what was asked for; omp's
-    // response names what it actually runs — persist the running truth.
-    const session = get().rpc[tabId]?.session;
-    const selector = selected !== null ? `${selected.provider}/${selected.id}` : `${row.provider}/${row.id}`;
-    const level =
-      thinkingLevel !== undefined && thinkingLevel !== ""
-        ? thinkingLevel
-        : row.role !== undefined && row.thinkingLevel !== undefined
-          ? row.thinkingLevel
-          : session?.thinkingConfigured === "auto"
-            ? "auto"
-            : session?.thinkingLevel ?? null;
-    await backend.setSessionModel(tabId, selector, level);
-    m.patchRpc(tabId, { modelPicker: undefined });
-    void get().refreshState(tabId);
-    return true;
-  };
-
-  return { continueRun, deliverQueue, openHostModelPicker, closeHostModelPicker, queryModelPicker, pickModelRow };
+  return { continueRun, deliverQueue };
 }

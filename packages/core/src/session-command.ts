@@ -37,10 +37,6 @@ export const SESSION_COMMANDS = {
   set_model: { lateAck: true },
   cycle_model: { lateAck: true },
   get_available_models: { lateAck: true },
-  // omp's alt+p picker served over RPC (issue #1272): a serial-chain read
-  // whose handler may wait on catalog load — the `get_available_models`
-  // policy, so lateness measures process silence, not the strict budget.
-  get_model_picker: { lateAck: true },
   bash: { lateAck: true, offChain: true },
   abort_bash: { lateAck: false },
   predict_word: { lateAck: true, offChain: true },

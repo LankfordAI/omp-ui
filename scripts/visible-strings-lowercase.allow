@@ -14,7 +14,6 @@ components/CouncilRoster.tsx: provider/id
 components/ExecutionBranchSetup.tsx: new-branch-name
 components/FinishWorktreeDialog.tsx: omp's git guard saved these before a git command in this worktree discarded them; untracked files are never saved, and saves expire with git's reflog
 components/FinishWorktreeDialog.tsx: release/next
-components/HostModelPicker.tsx: alt+p
 components/InspectorRail.tsx: id
 components/LiveVoiceStrip.tsx: omp did not expose the output audio for this reply
 components/Markdown.tsx: html
@@ -70,8 +69,6 @@ components/ApprovalModeControl.tsx: approval mode
 components/AskFormCard.tsx: recommended
 components/ComposerActions.tsx: while running
 components/ContextBreakdown.tsx: context split
-components/HostModelPicker.tsx: host model picker
-components/HostModelPicker.tsx: recent
 components/InspectorRail.tsx: context
 components/InspectorRail.tsx: failed edits
 components/InspectorRail.tsx: messages
