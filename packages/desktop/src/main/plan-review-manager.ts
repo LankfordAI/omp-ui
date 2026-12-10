@@ -960,8 +960,8 @@ export class PlanReviewManager {
         throw new Error("Answer the builder's pending prompt before sending for review.");
       }
 
-      if (link.exchanges >= link.maxExchanges) {
-        link.maxExchanges = link.exchanges + 1;
+      if (link.exchanges >= link.maxExchanges && link.maxExchanges < 100) {
+        link.maxExchanges = Math.min(100, link.exchanges + 1);
       }
       link.openQuestion = null;
       link.reason = null;

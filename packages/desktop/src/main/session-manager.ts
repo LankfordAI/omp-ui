@@ -2630,6 +2630,9 @@ export class SessionManager {
       }
       for (const cmd of this.deps.planReviews?.()?.stagedInitialCommands(record.tabId) ?? []) {
         initialCommands.push(cmd);
+        if (typeof cmd.id === "string" && cmd.id.startsWith("omp-ui-plan-review-wake-")) {
+          entry.fleetWakeSent.add(cmd.id.slice("omp-ui-plan-review-wake-".length));
+        }
       }
     }
     // fleet_send messages not yet acknowledged (#959); followUp queues each
@@ -5365,9 +5368,6 @@ export class SessionManager {
         ...(cascade ? planHandoffDescendants(this.deps.registry.sessions, tabId) : []),
       ]),
     ];
-    for (const id of ids) {
-      this.deps.planReviews?.()?.disposeForDeletedTab(id);
-    }
     const checkouts = ids.flatMap((id) => {
       const record = this.deps.registry.sessions.find((session) => session.tabId === id);
       return record?.worktree ? [{ projectCwd: record.projectCwd, worktree: record.worktree }] : [];
@@ -5375,6 +5375,12 @@ export class SessionManager {
     const settled = await Promise.allSettled(
       ids.map((id) => this.enqueueOp(id, "delete", () => this.deleteInner(id))),
     );
+    // Dispose persisted plan-review link state only for tabs whose deletion succeeded.
+    settled.forEach((outcome, index) => {
+      if (outcome.status === "fulfilled") {
+        this.deps.planReviews?.()?.disposeForDeletedTab(ids[index]!);
+      }
+    });
     await this.worktreeOps.reclaim(checkouts);
     if (!cascade && ids.length === 1) {
       const only = settled[0]!;
