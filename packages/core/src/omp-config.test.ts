@@ -7,7 +7,7 @@ import {
   getOmpAgentDir,
   parseModelRole,
   readLayeredConfigLists,
-  readEffectiveTopLevelConfigList,
+  readEffectiveDisabledExtensions,
   readOmpAdvisorDefaults,
   readOmpModelRole,
 } from "./omp-config";
@@ -301,71 +301,121 @@ describe("readLayeredConfigLists flow-list quoting", () => {
   });
 });
 
-describe("readEffectiveTopLevelConfigList", () => {
-  it("returns undefined when neither global nor project config exists", () => {
+describe("readEffectiveDisabledExtensions", () => {
+  /** Agent dir + optional project dir with the given config texts. */
+  function layout(opts: {
+    global?: string | null;
+    project?: string | null;
+  }): { env: NodeJS.ProcessEnv; projectDir: string } {
     const root = tmpDir();
     const agent = path.join(root, "agent");
-    const project = path.join(root, "project");
     fs.mkdirSync(agent, { recursive: true });
-    fs.mkdirSync(project, { recursive: true });
-    expect(
-      readEffectiveTopLevelConfigList(project, "disabledExtensions", { PI_CODING_AGENT_DIR: agent }),
-    ).toEqual({ ok: true, value: undefined });
+    const projectDir = path.join(root, "project");
+    fs.mkdirSync(path.join(projectDir, ".omp"), { recursive: true });
+    if (opts.global !== undefined && opts.global !== null) {
+      fs.writeFileSync(path.join(agent, "config.yml"), opts.global);
+    }
+    if (opts.project !== undefined && opts.project !== null) {
+      fs.writeFileSync(path.join(projectDir, ".omp", "config.yml"), opts.project);
+    }
+    return { env: { PI_CODING_AGENT_DIR: agent }, projectDir };
+  }
+
+  it("returns an empty disabled list when no layer sets the key", () => {
+    const { env, projectDir } = layout({});
+    expect(readEffectiveDisabledExtensions(projectDir, "19.4.11", env)).toEqual({
+      ok: true,
+      disabled: [],
+      disabledUnion: [],
+      enabled: [],
+    });
   });
 
-  it("prefers config.yml over config.yaml and lets project layer replace global layer", () => {
+  it("unions global and project layers on 19.4.11 instead of replacing (issue #1688)", () => {
+    const { env, projectDir } = layout({
+      global: "disabledExtensions:\n  - mcp:alpha\n",
+      project: "disabledExtensions:\n  - mcp:beta\n",
+    });
+    expect(readEffectiveDisabledExtensions(projectDir, "19.4.11", env)).toEqual({
+      ok: true,
+      disabled: ["mcp:alpha", "mcp:beta"],
+      disabledUnion: ["mcp:alpha", "mcp:beta"],
+      enabled: [],
+    });
+  });
+
+  it("keeps replace semantics for older binaries and ignores enabledExtensions there", () => {
+    const { env, projectDir } = layout({
+      global: "disabledExtensions:\n  - mcp:alpha\n",
+      project: "disabledExtensions:\n  - mcp:beta\nenabledExtensions:\n  - mcp:alpha\n",
+    });
+    expect(readEffectiveDisabledExtensions(projectDir, "19.4.10", env)).toEqual({
+      ok: true,
+      disabled: ["mcp:beta"],
+      disabledUnion: ["mcp:beta"],
+      enabled: [],
+    });
+    // An unknown binary version reads as pre-union too.
+    expect(readEffectiveDisabledExtensions(projectDir, null, env).ok &&
+      (readEffectiveDisabledExtensions(projectDir, null, env) as { disabled: string[] }).disabled).toEqual([
+      "mcp:beta",
+    ]);
+  });
+
+  it("subtracts enabledExtensions across layers on 19.4.11", () => {
+    const { env, projectDir } = layout({
+      global: "disabledExtensions:\n  - mcp:alpha\n  - mcp:beta\n",
+      project: "enabledExtensions:\n  - mcp:alpha\n",
+    });
+    expect(readEffectiveDisabledExtensions(projectDir, "19.4.11", env)).toEqual({
+      ok: true,
+      disabled: ["mcp:beta"],
+      disabledUnion: ["mcp:alpha", "mcp:beta"],
+      enabled: ["mcp:alpha"],
+    });
+  });
+
+  it("lets an empty project list clear the global layer but not re-enable", () => {
+    const { env, projectDir } = layout({
+      global: "disabledExtensions:\n  - mcp:alpha\n",
+      project: "disabledExtensions: []\n",
+    });
+    expect(readEffectiveDisabledExtensions(projectDir, "19.4.11", env)).toEqual({
+      ok: true,
+      disabled: [],
+      disabledUnion: [],
+      enabled: [],
+    });
+  });
+
+  it("prefers config.yml over config.yaml within a layer", () => {
     const root = tmpDir();
     const agent = path.join(root, "agent");
-    const project = path.join(root, "project");
     fs.mkdirSync(agent, { recursive: true });
-    fs.mkdirSync(path.join(project, ".omp"), { recursive: true });
     fs.writeFileSync(path.join(agent, "config.yaml"), "disabledExtensions:\n  - mcp:from-yaml\n");
     fs.writeFileSync(path.join(agent, "config.yml"), "disabledExtensions:\n  - mcp:from-yml\n");
-    expect(
-      readEffectiveTopLevelConfigList(project, "disabledExtensions", { PI_CODING_AGENT_DIR: agent }),
-    ).toEqual({ ok: true, value: ["mcp:from-yml"] });
-
-    fs.writeFileSync(
-      path.join(project, ".omp", "config.yaml"),
-      "disabledExtensions:\n  - mcp:project-yaml\n",
-    );
-    expect(
-      readEffectiveTopLevelConfigList(project, "disabledExtensions", { PI_CODING_AGENT_DIR: agent }),
-    ).toEqual({ ok: true, value: ["mcp:project-yaml"] });
+    const res = readEffectiveDisabledExtensions(null, "19.4.11", { PI_CODING_AGENT_DIR: agent });
+    expect(res.ok && (res as { disabled: string[] }).disabled).toEqual(["mcp:from-yml"]);
   });
 
-  it("treats empty or comment-only YAML as empty mapping without error", () => {
-    const root = tmpDir();
-    const agent = path.join(root, "agent");
-    fs.mkdirSync(agent, { recursive: true });
-    fs.writeFileSync(path.join(agent, "config.yml"), "# just a comment\n");
-    expect(
-      readEffectiveTopLevelConfigList(null, "disabledExtensions", { PI_CODING_AGENT_DIR: agent }),
-    ).toEqual({ ok: true, value: undefined });
+  it("treats empty or comment-only YAML as an empty mapping without error", () => {
+    const { env } = layout({ global: "# just a comment\n" });
+    const res = readEffectiveDisabledExtensions(null, "19.4.11", env);
+    expect(res).toEqual({ ok: true, disabled: [], disabledUnion: [], enabled: [] });
   });
 
   it("returns ok:false on YAML parse error, non-mapping root, or non-string-array value", () => {
-    const root = tmpDir();
-    const agent = path.join(root, "agent");
-    fs.mkdirSync(agent, { recursive: true });
-    const cfgPath = path.join(agent, "config.yml");
+    const cases = ["disabledExtensions: [unclosed\n", "- just-a-list\n", "disabledExtensions:\n  - mcp:ok\n  - 42\n"];
+    for (const text of cases) {
+      const { env } = layout({ global: text });
+      expect(readEffectiveDisabledExtensions(null, "19.4.11", env).ok).toBe(false);
+    }
+  });
 
-    fs.writeFileSync(cfgPath, "disabledExtensions: [unclosed\n");
-    const parseErr = readEffectiveTopLevelConfigList(null, "disabledExtensions", {
-      PI_CODING_AGENT_DIR: agent,
-    });
-    expect(parseErr.ok).toBe(false);
-
-    fs.writeFileSync(cfgPath, "- just-a-list\n");
-    const nonMap = readEffectiveTopLevelConfigList(null, "disabledExtensions", {
-      PI_CODING_AGENT_DIR: agent,
-    });
-    expect(nonMap.ok).toBe(false);
-
-    fs.writeFileSync(cfgPath, "disabledExtensions:\n  - mcp:ok\n  - 42\n");
-    const badItem = readEffectiveTopLevelConfigList(null, "disabledExtensions", {
-      PI_CODING_AGENT_DIR: agent,
-    });
-    expect(badItem.ok).toBe(false);
+  it("fails on a malformed enabledExtensions only under union semantics", () => {
+    const { env, projectDir } = layout({ project: "enabledExtensions: not-an-array\n" });
+    expect(readEffectiveDisabledExtensions(projectDir, "19.4.11", env).ok).toBe(false);
+    // Pre-19.4.11 binaries ignore a key they never registered, so the read stands.
+    expect(readEffectiveDisabledExtensions(projectDir, "19.4.10", env).ok).toBe(true);
   });
 });

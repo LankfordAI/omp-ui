@@ -149,6 +149,9 @@ function Row({
   const shadowedSource = entry.shadowedBy?.split(":", 1)[0];
   const disabledByExtensions = entry.state === "disabled" && entry.disabledBy === "disabledExtensions";
   const disabledExtensionsTitle = "Disabled in config.yml (disabledExtensions).";
+  // omp >= 19.4.11: an `enabledExtensions` layer cancels a disabledExtensions
+  // entry naming this server, so the row stays on despite the disable (#1688).
+  const keptEnabledByConfig = entry.keptEnabledBy === "enabledExtensions";
   // A config-disabled server cannot be session-enabled (issue #1431): omp has
   // no runtime connect API, so the switch is pinned and the row says why.
   const sessionSwitchDisabled =
@@ -188,6 +191,14 @@ function Row({
           )}
           {entry.effective && entry.state === "enabled" && disabledInSettings === true && (
             <Chip tone="copper">Disabled in Settings</Chip>
+          )}
+          {entry.effective && keptEnabledByConfig && (
+            <Chip
+              tone="iris"
+              title="A config layer's enabledExtensions names this server, which outranks every disabledExtensions entry — omp keeps it on"
+            >
+              Kept on by enabledExtensions
+            </Chip>
           )}
           {!entry.effective && shadowedSource !== undefined && (
             <Chip tone="copper" title={entry.shadowedBy}>

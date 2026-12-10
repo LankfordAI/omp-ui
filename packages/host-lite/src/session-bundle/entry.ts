@@ -66,6 +66,7 @@ import {
   renderSessionSummary,
   resolveCouncilRoster,
   resolveFileMentions,
+  readInstalledOmpVersionCached,
   resolveMcpServers,
   resolveMergeDestination,
   resolveProjectPath,
@@ -930,13 +931,22 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       }
       await setProjectConfigMapEntry(projectCwd, ["task", "agentModelOverrides"], agent, value);
     },
-    [CH.getMcpServers]: (projectCwd: string | null) => {
+    [CH.getMcpServers]: async (projectCwd: string | null) => {
       if (projectCwd !== null) registeredSessionCwd(projectCwd);
-      return resolveMcpServers(projectCwd);
+      // `disabledExtensions` layer semantics depend on the binary's version (#1688).
+      return resolveMcpServers(
+        projectCwd,
+        undefined,
+        await readInstalledOmpVersionCached(input.getOmpPath()),
+      );
     },
-    [CH.setMcpServerEnabled]: (req: McpSetEnabledRequest) => {
+    [CH.setMcpServerEnabled]: async (req: McpSetEnabledRequest) => {
       if (req.projectCwd !== null) registeredSessionCwd(req.projectCwd);
-      return setMcpServerEnabled(req);
+      return setMcpServerEnabled(
+        req,
+        undefined,
+        await readInstalledOmpVersionCached(input.getOmpPath()),
+      );
     },
     [CH.getScopedCapabilities]: (scopeCwd: string | null) => {
       if (scopeCwd !== null) registeredSessionCwd(scopeCwd);

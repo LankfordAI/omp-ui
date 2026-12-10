@@ -48,6 +48,7 @@ import {
   readBranchDiff,
   readBranchFileLines,
   readInstalledOmpVersion,
+  readInstalledOmpVersionCached,
   ompPinActive,
   compareVersions,
   MIN_SUPPORTED_OMP,
@@ -2557,13 +2558,22 @@ export class MainBackend {
             // No overlay on this platform — a theme change must not surface a platform error.
           }
         },
-        [CH.getMcpServers]: (projectCwd: string | null) => {
+        [CH.getMcpServers]: async (projectCwd: string | null) => {
           if (projectCwd !== null) this.registeredSessionCwd(projectCwd);
-          return resolveMcpServers(projectCwd);
+          // Layer semantics of `disabledExtensions` depend on the binary's version (#1688).
+          return resolveMcpServers(
+            projectCwd,
+            undefined,
+            await readInstalledOmpVersionCached(this.ompPath),
+          );
         },
-        [CH.setMcpServerEnabled]: (req: McpSetEnabledRequest) => {
+        [CH.setMcpServerEnabled]: async (req: McpSetEnabledRequest) => {
           if (req.projectCwd !== null) this.registeredSessionCwd(req.projectCwd);
-          return setMcpServerEnabled(req);
+          return setMcpServerEnabled(
+            req,
+            undefined,
+            await readInstalledOmpVersionCached(this.ompPath),
+          );
         },
         // Capability catalogs (issue #383): stateless core reads like
         // getMcpServers — one ompSettings spawn chain, no session involved.

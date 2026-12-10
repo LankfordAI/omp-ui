@@ -1637,6 +1637,14 @@ export interface McpServerEntry {
   state: "enabled" | "disabled";
   disabledBy?: "config" | "denylist" | "disabledExtensions";
   /**
+   * Set on a row that stays ON only because a config layer's
+   * `enabledExtensions` rescues it from a `disabledExtensions` entry naming it
+   * (omp ≥ 19.4.11, issue #1688). The MCP manager shows why the server is not
+   * off despite the disable, and a Settings disable cannot silently win —
+   * omp's subtraction outranks every disable layer.
+   */
+  keptEnabledBy?: "enabledExtensions";
+  /**
    * Set when the user-level allowlist (`enabledServers`) is the only reason
    * this row is ON — its own source says `enabled: false`. omp's suppression
    * rule (`loadAllMCPConfigs`) reads that list solely from the user file, so

@@ -129,6 +129,37 @@ export async function readInstalledOmpVersion(
   }
 }
 
+/**
+ * Process-lifetime cache of {@link readInstalledOmpVersion}: a binary at a
+ * given path keeps its version until an update replaces it (which invalidates
+ * the entry below). A failed read is not cached — the next caller retries.
+ */
+const installedVersionCache = new Map<string, string>();
+
+/**
+ * The installed omp's version, memoized per path; null when the binary is
+ * absent or unreadable. Version gates (`supportsExtensionListUnion`,
+ * `supportsOutReplies`) read through this so a spawn or an MCP list does not
+ * shell out to `omp --version` every time.
+ */
+export async function readInstalledOmpVersionCached(
+  ompPath: string | null,
+  runner: VersionRunner = execVersionRunner,
+): Promise<string | null> {
+  if (ompPath === null) return null;
+  const cached = installedVersionCache.get(ompPath);
+  if (cached !== undefined) return cached;
+  const version = await readInstalledOmpVersion(ompPath, runner);
+  if (version !== null) installedVersionCache.set(ompPath, version);
+  return version;
+}
+
+/** Test seam / post-update hook: forget memoized versions (all paths, or one). */
+export function resetInstalledOmpVersionCache(ompPath?: string): void {
+  if (ompPath === undefined) installedVersionCache.clear();
+  else installedVersionCache.delete(ompPath);
+}
+
 /** Latest published omp version from the npm registry, or null on failure. */
 export async function fetchLatestOmpVersion(
   fetchImpl: FetchLike = defaultFetch,
@@ -202,6 +233,9 @@ export async function downloadOmp(opts: {
             }
           },
   });
+  // The atomic rename replaced the binary at this path: a memoized version for
+  // it now describes the old build (#1688).
+  resetInstalledOmpVersionCache(opts.targetPath);
 }
 
 /** SHA256SUMS.txt from an omp release tag, or null on any failure. Same

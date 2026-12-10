@@ -970,6 +970,69 @@ describe("resolveMcpServers disabledExtensions (#1567)", () => {
     expect(result.errors).toHaveLength(1);
     expect(result.errors[0].path).toBe(path.join(agent, "config.yml"));
   });
+
+  it("unions global and project disabledExtensions on 19.4.11 instead of letting the project layer replace (#1688)", async () => {
+    const { env, agent, project } = fixture();
+    writeJson(path.join(agent, "mcp.json"), {
+      mcpServers: { alpha: { command: "alpha-bin" }, beta: { command: "beta-bin" } },
+    });
+    fs.writeFileSync(path.join(agent, "config.yml"), "disabledExtensions:\n  - mcp:alpha\n");
+    fs.mkdirSync(path.join(project, ".omp"), { recursive: true });
+    fs.writeFileSync(
+      path.join(project, ".omp", "config.yml"),
+      "disabledExtensions:\n  - mcp:beta\n",
+    );
+
+    // Pre-19.4.11 binary: the project layer replaces the global one.
+    const old = await resolveMcpServers(project, env, "19.4.10");
+    expect(old.servers.find((s) => s.name === "alpha")).toMatchObject({ state: "enabled" });
+    expect(old.servers.find((s) => s.name === "beta")).toMatchObject({
+      state: "disabled",
+      disabledBy: "disabledExtensions",
+    });
+
+    // 19.4.11 binary: both are disabled.
+    const fresh = await resolveMcpServers(project, env, "19.4.11");
+    expect(fresh.servers.find((s) => s.name === "alpha")).toMatchObject({
+      state: "disabled",
+      disabledBy: "disabledExtensions",
+    });
+    expect(fresh.servers.find((s) => s.name === "beta")).toMatchObject({
+      state: "disabled",
+      disabledBy: "disabledExtensions",
+    });
+  });
+
+  it("marks a server kept on by enabledExtensions instead of disabling it (#1688)", async () => {
+    const { env, agent, project } = fixture();
+    writeJson(path.join(agent, "mcp.json"), {
+      mcpServers: { alpha: { command: "alpha-bin" }, beta: { command: "beta-bin" } },
+    });
+    fs.writeFileSync(path.join(agent, "config.yml"), "disabledExtensions:\n  - mcp:alpha\n  - mcp:beta\n");
+    fs.mkdirSync(path.join(project, ".omp"), { recursive: true });
+    fs.writeFileSync(
+      path.join(project, ".omp", "config.yml"),
+      "enabledExtensions:\n  - mcp:alpha\n",
+    );
+
+    const fresh = await resolveMcpServers(project, env, "19.4.11");
+    expect(fresh.servers.find((s) => s.name === "alpha")).toMatchObject({
+      state: "enabled",
+      keptEnabledBy: "enabledExtensions",
+    });
+    expect(fresh.servers.find((s) => s.name === "beta")).toMatchObject({
+      state: "disabled",
+      disabledBy: "disabledExtensions",
+    });
+
+    // An older binary has no such key: alpha stays disabled and the row is plain.
+    const old = await resolveMcpServers(project, env, "19.4.10");
+    expect(old.servers.find((s) => s.name === "alpha")).toMatchObject({
+      state: "disabled",
+      disabledBy: "disabledExtensions",
+    });
+    expect(old.servers.find((s) => s.name === "alpha")?.keptEnabledBy).toBeUndefined();
+  });
 });
 
 describe("upsertMcpServer & removeMcpServer (#1641)", () => {

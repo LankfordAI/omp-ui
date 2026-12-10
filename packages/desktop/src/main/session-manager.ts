@@ -70,6 +70,7 @@ import {
   formatProjectList,
   isOutsideSenderKind,
   readInstalledOmpVersion,
+  readInstalledOmpVersionCached,
   setEventFilterCommand,
   setAskDialogCommand,
   setHostUriSchemesCommand,
@@ -2256,6 +2257,9 @@ export class SessionManager {
     if (record.worktree !== null) {
       await linkProjectOmpDir(record.projectCwd, record.worktree.path);
     }
+    // The MCP preferences overlay is written under the layer semantics this
+    // binary applies (union from 19.4.11 — issue #1688).
+    const ptyOmpVersion = await readInstalledOmpVersionCached(ompPath);
     // #843: auto must ride an explicit --thinking boot param: the overlay's
     // defaultThinkingLevel key sits below the model catalog default in omp's
     // resolver and never sets omp's auto flag, so frames would lack
@@ -2287,6 +2291,7 @@ export class SessionManager {
         this.subagentSpawnConfig(),
         mcpSpawnPreferencesFor(this.deps.registry, record.projectCwd, record.chat),
         this.deps.registry.getSetting("chatToolOverrides"),
+        ptyOmpVersion,
       ),
       // #1094: the overlay's hindsight.autoRetain pin loses to an exported
       // HINDSIGHT_AUTO_RETAIN=true (upstream's env handle outranks config
@@ -2662,6 +2667,9 @@ export class SessionManager {
     entry.launchedMcpDisabledKey = computeMcpDisabledKeyForSpawn(
       record.chat ? null : (record.worktree?.path ?? record.projectCwd),
       mcpPrefs,
+      // Same semantics as the overlays `writeRpcOverlays` just wrote (#1688):
+      // the cached version read makes this free.
+      await readInstalledOmpVersionCached(ompPath),
     );
     if (council.overlayPath !== null) configOverlays.push(council.overlayPath);
     // One-shot watcher (issue #718): when the runtime rejects the delta
