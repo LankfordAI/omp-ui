@@ -1,6 +1,11 @@
 import { isObject } from "./guards";
 import { APPROVAL_MODES } from "./approval";
 import {
+  SETTLED_RETENTION_MAX_DAYS,
+  SETTLED_RETENTION_MIN_DAYS,
+  isValidSettledRetentionDays,
+} from "./settled-retention-constants";
+import {
   parseFleetInteractiveSpawnRequest,
   parseSpawnRequest,
   type FleetInteractiveSpawnRequest,
@@ -2078,6 +2083,11 @@ export const planReviewLoopModeCodec: ArgCodec<PlanReviewLoopMode> = oneOf("off"
 export const planReviewLoopMaxExchangesCodec: ArgCodec<number> = codec(
   `an integer between ${PLAN_REVIEW_MIN_EXCHANGES} and ${PLAN_REVIEW_MAX_EXCHANGES}`,
   isValidPlanReviewMaxExchanges,
+);
+
+export const settledRetentionDaysCodec: ArgCodec<number> = codec(
+  `an integer between ${SETTLED_RETENTION_MIN_DAYS} and ${SETTLED_RETENTION_MAX_DAYS}`,
+  isValidSettledRetentionDays,
 );
 
 export const startLinkedPlanBuildRequestCodec: ArgCodec<StartLinkedPlanBuildRequest> = {

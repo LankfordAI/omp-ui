@@ -2236,3 +2236,47 @@ describe("applyAuthoritativeState tabs identity (#1286)", () => {
     expect(h.useStore.getState().tabs[0]!.mode).toBe("pty");
   });
 });
+
+describe("settledRetentionNoticeOpen boot gate (issue #1702)", () => {
+  it("opens once on Electron when settledRetentionNoticeSeen is false and retention is enabled", async () => {
+    platformMocks.electron = true;
+    h.mockBackend.getState.mockResolvedValueOnce(
+      makeBackendState({
+        settledRetentionDays: 30,
+        settledRetentionGraceFloorMs: Date.now(),
+        settledRetentionNoticeSeen: false,
+      }),
+    );
+    await h.useStore.getState().init();
+    expect(h.useStore.getState().settledRetentionNoticeOpen).toBe(true);
+
+    h.useStore.getState().dismissSettledRetentionNotice();
+    expect(h.useStore.getState().settledRetentionNoticeOpen).toBe(false);
+    expect(h.mockBackend.setSettledRetentionNoticeSeen).toHaveBeenCalledWith(true);
+  });
+
+  it("never auto-opens on non-Electron or when settledRetentionNoticeSeen is true", async () => {
+    platformMocks.electron = false;
+    h.useStore.setState({ settledRetentionNoticeOpen: false });
+    h.mockBackend.getState.mockResolvedValueOnce(
+      makeBackendState({
+        settledRetentionDays: 30,
+        settledRetentionGraceFloorMs: Date.now(),
+        settledRetentionNoticeSeen: false,
+      }),
+    );
+    await h.useStore.getState().init();
+    expect(h.useStore.getState().settledRetentionNoticeOpen).toBe(false);
+
+    platformMocks.electron = true;
+    h.mockBackend.getState.mockResolvedValueOnce(
+      makeBackendState({
+        settledRetentionDays: 30,
+        settledRetentionGraceFloorMs: null,
+        settledRetentionNoticeSeen: true,
+      }),
+    );
+    await h.useStore.getState().init();
+    expect(h.useStore.getState().settledRetentionNoticeOpen).toBe(false);
+  });
+});

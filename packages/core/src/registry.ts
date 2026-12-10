@@ -29,6 +29,10 @@ import {
   isSessionPlanReviewMembership,
   isValidPlanReviewMaxExchanges,
 } from "./plan-review";
+import {
+  SETTLED_RETENTION_DEFAULT_DAYS,
+  isValidSettledRetentionDays,
+} from "./settled-retention-constants";
 import { parseWorktreeSetup, validateWorktreeSetup } from "./worktree-setup";
 import { isProjectIcon } from "./project-icon";
 import { parsePullRequestLinks } from "./pull-requests";
@@ -182,6 +186,12 @@ export interface RegistrySettings {
   /** Settle a worktree session once every pull request linked to it is
    *  merged (issue #985); default on. A record's autoSettleOnMerge overrides. */
   autoSettleMergedPullRequests: boolean;
+  /** Days to keep Settled owned sessions before automatic pruning (issue #1702); null = off, default 30. */
+  settledRetentionDays: number | null;
+  /** Epoch ms upgrade grace floor for pre-existing settled sessions; null = no floor. */
+  settledRetentionGraceFloorMs: number | null;
+  /** One-time upgrade notice dismissed; true on fresh installs and zero-settled upgrades. */
+  settledRetentionNoticeSeen: boolean;
   /** Global mic button in every composer (issue #647); default off. */
   voiceInputEnabled: boolean;
   /** omp STT selector used app-wide; null = pick the preferred callable model. */
@@ -223,6 +233,8 @@ export interface RegistrySettings {
   /** One-time migration marker: unified fleetExecCeiling clamps legacy
    *  `fleetExecEnabled: false` + ceiling >= "full" down to "manage" once. */
   fleetCeilingUnifiedSeeded: boolean;
+  /** One-time migration marker (issue #1702): settled retention upgrade grace floor & notice were seeded once. */
+  settledRetentionDefaultSeeded: boolean;
   /**
    * App-wide Council roster for /council (ADR-0088): null = unset. Members
    * resolve project → global → empty, so with neither document set no
@@ -561,6 +573,19 @@ export const SETTINGS: SettingDescriptors = {
     () => true,
     (value): value is boolean => typeof value === "boolean",
   ),
+  settledRetentionDays: validatedSetting<number | null>(
+    () => SETTLED_RETENTION_DEFAULT_DAYS,
+    (value): value is number | null => value === null || isValidSettledRetentionDays(value),
+  ),
+  settledRetentionGraceFloorMs: validatedSetting<number | null>(
+    () => null,
+    (value): value is number | null =>
+      value === null || (typeof value === "number" && Number.isFinite(value) && value > 0),
+  ),
+  settledRetentionNoticeSeen: validatedSetting(
+    () => false,
+    (value): value is boolean => typeof value === "boolean",
+  ),
   voiceInputEnabled: validatedSetting(
     () => false,
     (value): value is boolean => typeof value === "boolean",
@@ -621,6 +646,10 @@ export const SETTINGS: SettingDescriptors = {
     (value): value is boolean => typeof value === "boolean",
   ),
   fleetCeilingUnifiedSeeded: validatedSetting(
+    () => false,
+    (value): value is boolean => typeof value === "boolean",
+  ),
+  settledRetentionDefaultSeeded: validatedSetting(
     () => false,
     (value): value is boolean => typeof value === "boolean",
   ),
@@ -885,6 +914,8 @@ function emptyRegistry(): RegistryData {
       swarmDefaultOnSeeded: true,
       transcriptStyleCleanDefaultSeeded: true,
       fleetCeilingUnifiedSeeded: true,
+      settledRetentionNoticeSeen: true,
+      settledRetentionDefaultSeeded: true,
     },
     projects: [],
     sessions: [],
@@ -1440,6 +1471,27 @@ function seedFleetCeilingUnified(file: string, data: RegistryData): void {
 }
 
 /**
+ * One-time rollout migration (issue #1702): existing installs with settled
+ * non-routine history get a full grace period anchored at upgrade time and see
+ * the one-time notice popup. Registries with no settled history stay quiet.
+ */
+function seedSettledRetentionRollout(file: string, data: RegistryData, nowMs = Date.now()): void {
+  if (data.settings.settledRetentionDefaultSeeded) return;
+  data.settings.settledRetentionDefaultSeeded = true;
+  const hasExistingSettled = data.sessions.some(
+    (s) => s.settledAtMs !== null && s.routine === null,
+  );
+  if (hasExistingSettled) {
+    data.settings.settledRetentionGraceFloorMs = nowMs;
+    data.settings.settledRetentionNoticeSeen = false;
+  } else {
+    data.settings.settledRetentionGraceFloorMs = null;
+    data.settings.settledRetentionNoticeSeen = true;
+  }
+  writeRegistry(file, data);
+}
+
+/**
  * omp-ui's own state (projects + owned sessions), persisted as JSON.
  * Records are per lineage (one per spawned process); `sessionId: null` is
  * valid at every layer — a session can live minutes or forever without a file.
@@ -1497,6 +1549,7 @@ export class Registry {
       seedSwarmDefaultOn(file, data);
       seedTranscriptStyleCleanDefault(file, data);
       seedFleetCeilingUnified(file, data);
+      seedSettledRetentionRollout(file, data);
       return registry;
     }
     // Corrupt (or unknown schemaVersion): quarantine and start empty.

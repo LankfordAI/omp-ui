@@ -261,6 +261,7 @@ import {
   liveHistoryTurnCodec,
   planReviewLoopMaxExchangesCodec,
   planReviewLoopModeCodec,
+  settledRetentionDaysCodec,
   startLinkedPlanBuildRequestCodec,
   lit,
   capabilityOverridesCodec,
@@ -870,6 +871,16 @@ export const BACKEND_CHANNELS = {
   setAutoSettleMergedPullRequests: {
     channel: "settings:setAutoSettleMergedPullRequests",
     ...request<[on: boolean], void>([bool()]),
+  },
+  /** Days to keep Settled owned sessions before automatic pruning (issue #1702); null = off. */
+  setSettledRetentionDays: {
+    channel: "settings:setSettledRetentionDays",
+    ...request<[days: number | null], void>([nullable(settledRetentionDaysCodec)]),
+  },
+  /** One-time settled retention upgrade notice seen flag (issue #1702). */
+  setSettledRetentionNoticeSeen: {
+    channel: "settings:setSettledRetentionNoticeSeen",
+    ...request<[seen: boolean], void>([bool()]),
   },
   /** Open in VS Code over Remote-SSH for remote projects and sessions (issue #995, ADR-0083); on by default (issue #1036). */
   setRemoteVsCodeEnabled: {

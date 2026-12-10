@@ -812,3 +812,13 @@ export * from "./customizations-http";
 export * from "./customizations-github-mcp";
 export * from "./customizations-skills-sh";
 export * from "./customizations-omp-cli";
+export {
+  SETTLED_RETENTION_DAY_MS,
+  SETTLED_RETENTION_DEFAULT_DAYS,
+  SETTLED_RETENTION_MAX_DAYS,
+  SETTLED_RETENTION_MIN_DAYS,
+  SETTLED_RETENTION_SWEEP_MS,
+  SettledRetention,
+  isValidSettledRetentionDays,
+  type SettledRetentionDeps,
+} from "./settled-retention";

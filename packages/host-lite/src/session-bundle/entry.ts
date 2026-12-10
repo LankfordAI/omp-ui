@@ -20,6 +20,7 @@ import {
   RoutineRunHistory,
   RoutineStore,
   SessionSpendDiskCache,
+  SettledRetention,
   TITLE_MODEL_ROLES,
   checkoutBranch,
   createBranch,
@@ -201,6 +202,7 @@ const NON_BROADCAST_SETTINGS: readonly string[] = [
   "swarmDefaultOnSeeded",
   "transcriptStyleCleanDefaultSeeded",
   "fleetCeilingUnifiedSeeded",
+  "settledRetentionDefaultSeeded",
   "remoteEnabled",
   "remoteBind",
   "remotePort",
@@ -534,6 +536,18 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
   });
   routinesRef = routines;
   routines.boot();
+
+  const settledRetention = new SettledRetention({
+    getRetentionDays: () => input.registry.getSetting("settledRetentionDays"),
+    getGraceFloorMs: () => input.registry.getSetting("settledRetentionGraceFloorMs"),
+    sessions: () => input.registry.sessions,
+    isLive: (tabId) => manager.isLive(tabId),
+    isViewed: (tabId) => manager.isViewed(tabId),
+    awaitingHumanAnswer: (tabId) => manager.pendingAnswer(tabId),
+    reclaimMergedWorktree: (tabId) => manager.reclaimMergedWorktree(tabId),
+    deleteSession: (tabId) => manager.deleteSession(tabId, false, { requireCleanWorktree: true }),
+  });
+  settledRetention.start();
 
   const routinesControl: LiteRoutinesControl = {
     state: () => routines.state(),
@@ -1396,6 +1410,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       await headWatchers.disposeAll();
       await Promise.allSettled([...projectProbes]);
       await routines.disposeAsync();
+      settledRetention.dispose();
       manager.killAll();
       swarmWorkerRelay.dispose();
       sinks.clear();

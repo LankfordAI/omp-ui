@@ -53,6 +53,8 @@ export interface ViewSlice {
   projectPickerInstanceId: string | null;
   /** True while the first-run Getting started checklist overlay is open (issue #623). */
   gettingStartedOpen: boolean;
+  /** True while the one-time settled-session auto-prune notice dialog is open (issue #1702). */
+  settledRetentionNoticeOpen: boolean;
   /** The diagnostic-bundle export dialog (issue #413). */
   diagnosticsDialogOpen: boolean;
   browserPaneClearDialogOpen: boolean;
@@ -135,6 +137,7 @@ export interface ViewSlice {
   closeDiagnosticsDialog(): void;
   openGettingStarted(): void;
   dismissGettingStarted(): void;
+  dismissSettledRetentionNotice(): void;
   openBrowserPaneClearDialog(): void;
   closeBrowserPaneClearDialog(): void;
   /** Records the first-share privacy flag and forwards /share for the tab (issue #679). */
@@ -501,6 +504,7 @@ export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, g
   projectPickerOpen: false,
   projectPickerInstanceId: null,
   gettingStartedOpen: false,
+  settledRetentionNoticeOpen: false,
   diagnosticsDialogOpen: false,
   browserPaneClearDialogOpen: false,
   shareConfirmTab: null,
@@ -573,6 +577,12 @@ export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, g
     // stays a read.
     if (get().state?.gettingStartedSeen === false) {
       backend.setGettingStartedSeen(true).catch((err) => get().reportError(err));
+    }
+  },
+  dismissSettledRetentionNotice() {
+    set({ settledRetentionNoticeOpen: false });
+    if (get().state?.settledRetentionNoticeSeen === false) {
+      backend.setSettledRetentionNoticeSeen(true).catch((err) => get().reportError(err));
     }
   },
   openDiagnosticsDialog() {

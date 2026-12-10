@@ -112,7 +112,8 @@
     "./openui-contract": "./src/openui-contract.ts",
     "./openui": "./src/openui.ts",
     "./request-telemetry": "./src/request-telemetry.ts",
-    "./customizations-types": "./src/customizations-types.ts"
+    "./customizations-types": "./src/customizations-types.ts",
+    "./settled-retention-constants": "./src/settled-retention-constants.ts"
   },
   "scripts": {
     "test": "vitest run --passWithNoTests",

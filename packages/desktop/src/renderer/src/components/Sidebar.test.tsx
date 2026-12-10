@@ -40,6 +40,8 @@ const backendMock = {
   removeProject: vi.fn(),
   setDefaultMode: vi.fn(),
   setAutoSettleMergedPullRequests: vi.fn(async () => {}),
+  setSettledRetentionDays: vi.fn(async () => {}),
+  setSettledRetentionNoticeSeen: vi.fn(async () => {}),
   setRemoteVsCodeEnabled: vi.fn(async () => {}),
   spawnSession: vi.fn(),
   settleSession: vi.fn(async () => true),

@@ -78,6 +78,8 @@ type SettingsHandlerChannels =
   | typeof CH.setRoutineSpendDefaults
   | typeof CH.setCouncilEnabled
   | typeof CH.setAutoSettleMergedPullRequests
+  | typeof CH.setSettledRetentionDays
+  | typeof CH.setSettledRetentionNoticeSeen
   | typeof CH.setRemoteVsCodeEnabled
   | typeof CH.setVoiceInputEnabled
   | typeof CH.setSttModel
@@ -133,6 +135,8 @@ interface SettingsHandlerDependencies {
   onSwarmEnabledChanged?: (enabled: boolean) => void;
   /** Default routine spend caps moved: republish `routines:state`. */
   onRoutineSpendDefaultsChanged?: () => void;
+  /** Settled session retention days changed (issue #1702): trigger an immediate prune when enabled. */
+  onSettledRetentionDaysChanged?: (days: number | null) => void;
   /** MCP global preference changed (issue #1567): clear routine tool catalog cache. */
   onMcpPreferencesChanged?: () => void;
   /** Council graduation (amends #1055): seed the global roster from favorites. */
@@ -229,6 +233,17 @@ export function registerSettingsHandlers(
       await commit("councilEnabled", value);
     },
     [CH.setAutoSettleMergedPullRequests]: (value: boolean) => commit("autoSettleMergedPullRequests", value),
+    [CH.setSettledRetentionDays]: async (days: number | null) => {
+      // Configuring the policy directly also satisfies the one-time upgrade notice.
+      if (!deps.registry.getSetting("settledRetentionNoticeSeen")) {
+        deps.registry.setSettings({ settledRetentionDays: days, settledRetentionNoticeSeen: true });
+      } else {
+        deps.registry.setSetting("settledRetentionDays", days);
+      }
+      try { deps.onSettledRetentionDaysChanged?.(days); }
+      finally { await deps.broadcast(); }
+    },
+    [CH.setSettledRetentionNoticeSeen]: (seen: boolean) => commit("settledRetentionNoticeSeen", seen),
     [CH.setRemoteVsCodeEnabled]: (value: boolean) => commit("remoteVsCodeEnabled", value),
     [CH.setVoiceInputEnabled]: (value: boolean) => commit("voiceInputEnabled", value),
     [CH.setSttModel]: (value: string | null) => commit("sttModel", value),

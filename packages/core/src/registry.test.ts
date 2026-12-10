@@ -1042,6 +1042,7 @@ describe("Registry persistence", () => {
           swarmDefaultOnSeeded: true,
           transcriptStyleCleanDefaultSeeded: true,
           fleetCeilingUnifiedSeeded: true,
+          settledRetentionDefaultSeeded: true,
         },
       }),
     );
@@ -3406,5 +3407,136 @@ describe("planReviewLoop settings & record membership (issue #1690)", () => {
       partnerTabId: "t-builder",
     });
     expect(reg.findSession("t-bad")?.planReview).toBeNull();
+  });
+});
+
+describe("settled session auto-prune settings & rollout migration (issue #1702)", () => {
+  it("seeds a fresh registry with 30 days, null grace floor, noticeSeen true, and defaultSeeded true", () => {
+    const file = tmpFile();
+    const reg = Registry.load(file);
+    expect(reg.getSetting("settledRetentionDays")).toBe(30);
+    expect(reg.getSetting("settledRetentionGraceFloorMs")).toBeNull();
+    expect(reg.getSetting("settledRetentionNoticeSeen")).toBe(true);
+    expect(reg.getSetting("settledRetentionDefaultSeeded")).toBe(true);
+
+    reg.setSetting("settledRetentionDays", null);
+    expect(Registry.load(file).getSetting("settledRetentionDays")).toBeNull();
+    reg.setSetting("settledRetentionDays", 90);
+    expect(Registry.load(file).getSetting("settledRetentionDays")).toBe(90);
+  });
+
+  it("stamps graceFloorMs and noticeSeen=false once on upgrading registries with existing non-routine settled sessions", () => {
+    const file = tmpFile();
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        schemaVersion: 1,
+        settings: {},
+        projects: [],
+        sessions: [
+          {
+            tabId: "t-settled",
+            sessionId: null,
+            lineageDir: "d-1",
+            projectCwd: "/p",
+            launchedAt: "2026-01-01T00:00:00.000Z",
+            mode: "rpc-ui",
+            advisor: false,
+            cachedTitle: null,
+            cachedModified: null,
+            settledAtMs: 1_700_000_000_000,
+          },
+        ],
+      }),
+    );
+    const before = Date.now();
+    const migrated = Registry.load(file);
+    const after = Date.now();
+    expect(migrated.getSetting("settledRetentionDays")).toBe(30);
+    expect(migrated.getSetting("settledRetentionNoticeSeen")).toBe(false);
+    expect(migrated.getSetting("settledRetentionDefaultSeeded")).toBe(true);
+    const floor = migrated.getSetting("settledRetentionGraceFloorMs");
+    expect(typeof floor).toBe("number");
+    expect(floor!).toBeGreaterThanOrEqual(before);
+    expect(floor!).toBeLessThanOrEqual(after);
+
+    // Subsequent reload preserves the stamped floor and noticeSeen choice.
+    migrated.setSetting("settledRetentionNoticeSeen", true);
+    const reloaded = Registry.load(file);
+    expect(reloaded.getSetting("settledRetentionGraceFloorMs")).toBe(floor);
+    expect(reloaded.getSetting("settledRetentionNoticeSeen")).toBe(true);
+  });
+
+  it("keeps upgrade silent (noticeSeen=true, graceFloorMs=null) when legacy registry has no non-routine settled sessions", () => {
+    const file = tmpFile();
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        schemaVersion: 1,
+        settings: {},
+        projects: [],
+        sessions: [
+          {
+            tabId: "t-unsettled",
+            sessionId: null,
+            lineageDir: "d-1",
+            projectCwd: "/p",
+            launchedAt: "2026-01-01T00:00:00.000Z",
+            mode: "rpc-ui",
+            advisor: false,
+            cachedTitle: null,
+            cachedModified: null,
+            settledAtMs: null,
+          },
+          {
+            tabId: "t-routine-settled",
+            sessionId: null,
+            lineageDir: "d-2",
+            projectCwd: "/p",
+            launchedAt: "2026-01-01T00:00:00.000Z",
+            mode: "rpc-ui",
+            advisor: false,
+            cachedTitle: null,
+            cachedModified: null,
+            settledAtMs: 1_700_000_000_000,
+            routine: {
+              id: "AAAAAAAAAAAAAAAAAAAAAA",
+              name: "Daily",
+              approvalEntries: {},
+              deniedBuiltins: [],
+              warnCostUsd: 2,
+              maxCostUsd: 5,
+            },
+          },
+        ],
+      }),
+    );
+    const migrated = Registry.load(file);
+    expect(migrated.getSetting("settledRetentionDays")).toBe(30);
+    expect(migrated.getSetting("settledRetentionGraceFloorMs")).toBeNull();
+    expect(migrated.getSetting("settledRetentionNoticeSeen")).toBe(true);
+    expect(migrated.getSetting("settledRetentionDefaultSeeded")).toBe(true);
+  });
+
+  it("normalizes out-of-range or malformed settled retention settings to fallbacks", () => {
+    const file = tmpFile();
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        schemaVersion: 1,
+        settings: {
+          settledRetentionDays: 0,
+          settledRetentionGraceFloorMs: -10,
+          settledRetentionNoticeSeen: "nope",
+          settledRetentionDefaultSeeded: true,
+        },
+        projects: [],
+        sessions: [],
+      }),
+    );
+    const reg = Registry.load(file);
+    expect(reg.getSetting("settledRetentionDays")).toBe(30);
+    expect(reg.getSetting("settledRetentionGraceFloorMs")).toBeNull();
+    expect(reg.getSetting("settledRetentionNoticeSeen")).toBe(false);
   });
 });

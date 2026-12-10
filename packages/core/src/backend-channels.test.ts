@@ -741,6 +741,8 @@ const VALID_ARGS = {
   customizationsRemoveLocalSkill: [{ skillId: "demo", scope: { kind: "user" } }],
   customizationsSkillshareAction: [{ action: "install", spec: "acme/demo" }],
   setCustomizationsSources: [{ githubMcp: true, skillsSh: true, skillshare: true }],
+  setSettledRetentionDays: [30],
+  setSettledRetentionNoticeSeen: [true],
 } satisfies { [Method in InboundMethod]: MethodArgs<Method> };
 
 function recordingTransport() {
@@ -1002,6 +1004,11 @@ describe("transport dispatch", () => {
     [CH.swarmWorkerToolReply, [{ callId: "", result: { ok: true, text: "ok" } }], "argument 0.callId"],
     [CH.swarmWorkerToolReply, [{ callId: "call-1", result: { ok: true, error: "wrong" } }], "argument 0.result"],
     [CH.swarmWorkerToolReply, [{ callId: "call-1", result: { ok: false, text: "wrong" } }], "argument 0.result"],
+    [CH.setSettledRetentionDays, [0], "argument 0"],
+    [CH.setSettledRetentionDays, [-5], "argument 0"],
+    [CH.setSettledRetentionDays, [3.5], "argument 0"],
+    [CH.setSettledRetentionDays, [3651], "argument 0"],
+    [CH.setSettledRetentionNoticeSeen, ["yes"], "argument 0"],
   ] as const)("rejects malformed request arguments before the handler", async (channel, args, path) => {
     const { table, calls } = recordingTable();
     await expect(dispatchRequest(table, channel, [...args])).rejects.toThrow(path);
