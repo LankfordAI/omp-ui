@@ -398,8 +398,11 @@ if (!app.requestSingleInstanceLock()) {
       );
     }
 
-    const { promise: backendReady, resolve: resolveBackendReady } = Promise.withResolvers<MainBackend>();
-
+    const {
+      promise: backendReady,
+      resolve: resolveBackendReady,
+      reject: rejectBackendReady,
+    } = Promise.withResolvers<MainBackend>();
     // Start renderer navigation immediately before reading registry.json so
     // Chromium's renderer process spawns in parallel with early-boot IPC setup.
     const rendererLoad = process.env.ELECTRON_RENDERER_URL
@@ -540,7 +543,12 @@ if (!app.requestSingleInstanceLock()) {
             // void-fired so first paint never waits on GitHub.
             be.checkAppUpdateBackground();
           },
-        );
+        ).catch((error: unknown) => {
+          rejectBackendReady(error);
+          const text = error instanceof Error ? (error.stack ?? error.message) : String(error);
+          breadcrumbs.record("main-rejection", { detail: `backend boot failed: ${text}` });
+          appendMainLog(logDir, "main.log", `[error] backend boot failed: ${text}`);
+        });
       }, 35);
     };
     let backendStarted = false;
@@ -551,7 +559,13 @@ if (!app.requestSingleInstanceLock()) {
       startFullBackend();
     };
     const fallbackTimer = setTimeout(triggerBackend, 400);
-    void earlyIpcPromise.then((earlyIpc) => earlyIpc.hydrated).then(triggerBackend);
+    void earlyIpcPromise
+      .then((earlyIpc) => earlyIpc.hydrated)
+      .then(triggerBackend, (error: unknown) => {
+        const text = error instanceof Error ? (error.stack ?? error.message) : String(error);
+        appendMainLog(logDir, "main.log", `[error] early boot ipc failed: ${text}`);
+        triggerBackend();
+      });
   });
 
   // Explicit kill, never SIGHUP reliance (ConPTY has no hangup semantics) —

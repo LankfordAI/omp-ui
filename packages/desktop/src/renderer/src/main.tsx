@@ -60,7 +60,13 @@ const mountOnce = (): void => {
   root.render(import.meta.env.DEV ? <StrictMode>{tree}</StrictMode> : tree);
 };
 const fallbackMount = setTimeout(mountOnce, 25);
-void useStore.getState().init().finally(() => {
-  clearTimeout(fallbackMount);
-  mountOnce();
-});
+void useStore
+  .getState()
+  .init()
+  .catch((error: unknown) => {
+    console.error("initial backend hydration failed:", error);
+  })
+  .finally(() => {
+    clearTimeout(fallbackMount);
+    mountOnce();
+  });
