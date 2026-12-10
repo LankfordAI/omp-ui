@@ -1081,7 +1081,7 @@ Settings edits nor another preparation in the lineage changes a running
 process's Council state.
 
 The `omp-ui-council.yml` `--config` overlay is pushed after the RPC overlays:
-`async.enabled: true`, `task.batch: true`, `task.perCallModel: "on"`, and one
+`task.batch: true`, `task.perCallModel: "on"`, and one
 `modelRoles."omp-ui-council-N"` chat role per launched member (1–3, or up to 4
 when the trial slot is promoted), each the
 member's selector verbatim, plus `omp-ui-council-trial` for a launched trial
