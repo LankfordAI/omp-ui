@@ -202,11 +202,16 @@ export class SettledRetention {
       (s) => !excludeTabIds.has(s.tabId) && s.worktree?.path === worktreePath,
     );
     if (sharedWithSurvivor) return true;
-    const dirty = await this.checkDirty(record.projectCwd, worktreePath);
-    if (dirty === false) return true;
-    if (dirty === true) return false;
-    // dirty === null (unreadable): only proceed when the directory is confirmed gone.
-    return await this.checkMissing(worktreePath);
+    try {
+      const dirty = await this.checkDirty(record.projectCwd, worktreePath);
+      if (dirty === false) return true;
+      if (dirty === true) return false;
+      // dirty === null (unreadable): only proceed when the directory is confirmed gone.
+      return await this.checkMissing(worktreePath);
+    } catch (err) {
+      console.warn(`[settled-retention] worktree probe failed for ${record.tabId}:`, err);
+      return false;
+    }
   }
 
   private async pass(): Promise<number> {

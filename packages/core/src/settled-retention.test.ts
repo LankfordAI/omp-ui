@@ -447,4 +447,24 @@ describe("SettledRetention", () => {
     expect(h.deleteSession).toHaveBeenCalledWith("first");
     await expect(h.retention.prune()).resolves.toBe(0);
   });
+
+  it("fails closed on a throwing worktree probe without aborting remaining candidates", async () => {
+    const wt = (p: string) => ({ path: p, branch: `omp-ui/${p.split("/").pop()}`, base: "main" });
+    const h = makeHarness([
+      makeSession({ tabId: "probe-throws", worktree: wt("/wt/boom") }),
+      makeSession({ tabId: "after-boom" }),
+    ]);
+    h.readWorktreeDirty.mockImplementationOnce(async () => {
+      throw new Error("EIO");
+    });
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(h.retention.prune()).resolves.toBe(1);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(h.deleteSession).toHaveBeenCalledTimes(1);
+    expect(h.deleteSession).toHaveBeenCalledWith("after-boom");
+  });
 });
