@@ -299,6 +299,16 @@ export interface OAuthProviderSpec {
  */
 export const OAUTH_PROVIDER_SPECS: readonly OAuthProviderSpec[] = [
   {
+    // omp 19.4.10's roster lists this row first, ahead of the `google`
+    // Gemini-API-key login; table order keeps that relative order here
+    // (issue #1669). The device sign-in answers no risk prompt before its
+    // auth URL, so no riskWarningLogin path applies.
+    id: "google-ai-ultra",
+    providerId: "google-ai-ultra",
+    label: "Google AI Ultra",
+    hint: "AI Ultra plan — models appear as google-ai-ultra/…",
+  },
+  {
     id: "openai-codex",
     providerId: "openai-codex",
     label: "ChatGPT Plus/Pro",

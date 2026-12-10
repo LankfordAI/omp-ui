@@ -166,6 +166,14 @@ describe("provider-oauth IPC", () => {
     ]);
     expect(rows).toEqual([
       {
+        id: "google-ai-ultra",
+        providerId: "google-ai-ultra",
+        label: "Google AI Ultra",
+        hint: "AI Ultra plan — models appear as google-ai-ultra/…",
+        credentials: [],
+        accountsUnsupported: false,
+      },
+      {
         id: "openai-codex",
         providerId: "openai-codex",
         label: "ChatGPT Plus/Pro",

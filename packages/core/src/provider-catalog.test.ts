@@ -98,6 +98,54 @@ const roster = (id: string, name: string): LoginProvider => ({
   authenticated: false,
 });
 
+describe("Google AI Ultra sign-in (issue #1669)", () => {
+  it("places the curated Ultra row first and keeps omp's Gemini API-key row behind it", () => {
+    // Names exactly as omp v19.4.10 get_login_providers reports them: the
+    // Ultra row leads the roster, `google` is its Gemini API-key sibling.
+    const rows = resolveOAuthProviderSpecs([
+      roster("google-ai-ultra", "Sign in with Google (AI Ultra)"),
+      roster("google", "Gemini API key"),
+      roster("openai-codex", "ChatGPT Plus/Pro (Codex Subscription)"),
+    ]);
+    expect(rows[0]).toEqual({
+      id: "google-ai-ultra",
+      providerId: "google-ai-ultra",
+      label: "Google AI Ultra",
+      hint: "AI Ultra plan — models appear as google-ai-ultra/…",
+    });
+    // Curated rows keep table order (Ultra leads, matching omp's /login),
+    // then the dynamic rows in roster order; Ultra stays ahead of `google`.
+    expect(rows.map((row) => row.providerId)).toEqual(["google-ai-ultra", "openai-codex", "google"]);
+    // The Gemini API-key login rides the dynamic fallback with omp's own name.
+    const gemini = rows.find((row) => row.providerId === "google");
+    expect(gemini?.label).toBe("Gemini API key");
+    expect(gemini?.hint).toBe("google");
+  });
+
+  it("drops the Ultra row for a binary whose roster has none", () => {
+    // Pre-19.4.10 rosters: no google-ai-ultra entry, no fallback row invented.
+    const rows = resolveOAuthProviderSpecs([roster("openai-codex", "ChatGPT Plus/Pro")]);
+    expect(rows.map((row) => row.providerId)).toEqual(["openai-codex"]);
+  });
+
+  it("drops the Ultra row when omp marks it unavailable", () => {
+    const rows = resolveOAuthProviderSpecs([
+      { id: "google-ai-ultra", name: "Sign in with Google (AI Ultra)", available: false, authenticated: false },
+      roster("openai-codex", "ChatGPT Plus/Pro"),
+    ]);
+    expect(rows.map((row) => row.providerId)).toEqual(["openai-codex"]);
+  });
+
+  it("flags the curated Ultra row if a future roster marks it with the risk suffix", () => {
+    // 19.4.10 lists it unmarked; the curated entry still honors the marker.
+    const rows = resolveOAuthProviderSpecs([
+      roster("google-ai-ultra", `Sign in with Google (AI Ultra)${OAUTH_LOGIN_RISK_NAME_SUFFIX}`),
+    ]);
+    expect(rows[0]?.riskWarningLogin).toBe(true);
+    expect(rows[0]?.label).toBe("Google AI Ultra");
+  });
+});
+
 describe("login-risk providers (issue #1197)", () => {
   it("flags a discovered roster entry whose name carries omp's risk suffix", () => {
     // Names exactly as omp v18.18.7+ getOAuthProviders() reports them.
