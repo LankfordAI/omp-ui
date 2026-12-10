@@ -640,6 +640,7 @@ export class MainBackend {
     this.historyEnv = opts.historyEnv ?? process.env;
     this.appVersion = opts.appVersion ?? app.getVersion();
     this.registry = opts.registry ?? Registry.load(registryFile, { defaultThemeSharingOn: true });
+    if (this.registry.getSetting("instanceId") === "") this.registry.setSetting("instanceId", randomUUID());
     this.usageTelemetry = new UsageTelemetry({
       enabled: app.isPackaged,
       ledgerFile: path.join(path.dirname(registryFile), "usage-telemetry.json"),
