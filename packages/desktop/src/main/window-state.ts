@@ -1,7 +1,7 @@
 import type { BrowserWindow } from "electron";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { writeTextAtomic } from "@omp-ui/core";
+import { writeTextAtomic } from "@omp-ui/core/atomic-write";
 
 // Tier-3 update restore (issue #99): an AppImage update relaunches the app,
 // so the window's geometry must outlive the process. Electron 43.2 has

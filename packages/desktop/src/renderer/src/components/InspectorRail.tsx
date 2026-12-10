@@ -19,10 +19,11 @@ import { diffCounts, formatDiffCommentAnnotation, parseBranchDiff, type DiffFile
 import { projectKey } from "../lib/project-key";
 import { queueChipView } from "../lib/queue-chip";
 import type { SessionStats, SubagentInfo, TokenTotals } from "../lib/rpc-types";
-import { runningJobCount } from "../lib/async-jobs";
-import type { ProposedPlan, SessionSummary, SwarmSummary } from "@omp-ui/core/types";
+import { inspectorBadges, inspectorBadgeTotal } from "../lib/inspector-badges";
+export { inspectorBadges, inspectorBadgeTotal };
+import type { ProposedPlan } from "@omp-ui/core/types";
 import type { VibeWorker, VibeWorkerState } from "@omp-ui/core/vibe";
-import { pendingPlanCount, proposedPlansFor } from "../lib/proposed-plans";
+import { proposedPlansFor } from "../lib/proposed-plans";
 import { findSwarmSummary } from "../lib/sidebar-sessions";
 import {
   spawnedSpendFingerprint,
@@ -30,7 +31,7 @@ import {
   type SpawnedSpendSummary,
   type SpendBucket,
 } from "../lib/spawned-spend";
-import { findOwner, findRecord, sessionCwd, useStore, type RpcTabState } from "../store";
+import { findOwner, findRecord, sessionCwd, useStore } from "../store";
 import { DiffViewer } from "./DiffViewer";
 import { TranscriptPlanPicker } from "./TranscriptPlanPicker";
 import { transcriptPlanStatus, transcriptPlanUnavailable } from "../store/slices/plan-execution";
@@ -1797,42 +1798,6 @@ const TABS: { id: RailTab; label: string }[] = [
   { id: "diffs", label: "Diffs" },
   { id: "btw", label: "Side questions" },
 ];
-
-export function inspectorBadges(
-  runtime: RpcTabState | undefined,
-  record: SessionSummary | undefined,
-  swarmSummary?: SwarmSummary | null,
-): Record<RailTab, number> {
-  let openTodos = 0;
-  for (const phase of runtime?.todos ?? []) {
-    for (const task of phase.tasks ?? []) if (task.status !== "completed") openTodos += 1;
-  }
-  const swarmBadge =
-    swarmSummary != null && swarmSummary.status !== "closed"
-      ? swarmSummary.pendingApprovalTabIds.length + (swarmSummary.status === "paused" ? 1 : 0)
-      : 0;
-  return {
-    todos: openTodos,
-    agents: runtime?.subagents.length ?? 0,
-    session: 0,
-    plans: pendingPlanCount(record, runtime?.planReview?.request.planFilePath),
-    jobs: runningJobCount(runtime?.asyncJobs ?? null, runtime?.subagents ?? []),
-    swarm: swarmBadge,
-    diffs: 0,
-    // Answered topics: what the user can read back.
-    btw: (runtime?.sideQuestions?.topics ?? []).filter((topic) => topic.status === "complete").length,
-  };
-}
-
-/** The aggregate the compact nav's inspector button shows while the sheet is closed. */
-export function inspectorBadgeTotal(
-  runtime: RpcTabState | undefined,
-  record: SessionSummary | undefined,
-  swarmSummary?: SwarmSummary | null,
-): number {
-  const badges = inspectorBadges(runtime, record, swarmSummary);
-  return badges.todos + badges.agents + badges.jobs + badges.plans + badges.swarm;
-}
 
 /** A group's badge: the sum of its visible members' counts (strip and compact sheet). */
 function groupCount(badges: Record<RailTab, number>, members: readonly RailTab[]): number {

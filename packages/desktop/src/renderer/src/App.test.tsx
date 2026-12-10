@@ -325,8 +325,9 @@ describe("desktop merged title bar (issues #59/#60)", () => {
     compact = false;
   });
 
-  it("packs sidebar chrome and the session HUD into one flat strip", () => {
+  it("packs sidebar chrome and the session HUD into one flat strip", async () => {
     renderApp();
+    await settleLazy();
     const header = document.body.querySelector("header")!;
     expect(header.querySelector('button[aria-label="Collapse sidebar"]')).not.toBeNull();
     // New session and Add project live in the sidebar header now (issue #919):

@@ -1,4 +1,4 @@
-import { formatModelRole, parseModelRole, type ModelRole } from "@omp-ui/core";
+import { formatModelRole, parseModelRole, type ModelRole } from "@omp-ui/core/model-role";
 
 /**
  * Model pins forced on every spawn by this app instance (docs/development.md).

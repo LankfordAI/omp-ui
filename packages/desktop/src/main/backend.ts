@@ -623,6 +623,8 @@ export class MainBackend {
       spawnGate?: SpawnGate;
       /** Process owner override for focused main-process tests. */
       sessions?: SessionManager;
+      /** Preloaded registry instance from early boot; avoids a second disk read. */
+      registry?: Registry;
       /** Main-process log dir (index.ts already computes it); defaults beside the registry. */
       logDir?: string;
       /** Lifecycle breadcrumb sink; defaults to the silent NO_BREADCRUMBS. */
@@ -637,8 +639,7 @@ export class MainBackend {
     this.breadcrumbs = opts.breadcrumbs ?? NO_BREADCRUMBS;
     this.historyEnv = opts.historyEnv ?? process.env;
     this.appVersion = opts.appVersion ?? app.getVersion();
-    this.registry = Registry.load(registryFile, { defaultThemeSharingOn: true });
-    if (this.registry.getSetting("instanceId") === "") this.registry.setSetting("instanceId", randomUUID());
+    this.registry = opts.registry ?? Registry.load(registryFile, { defaultThemeSharingOn: true });
     this.usageTelemetry = new UsageTelemetry({
       enabled: app.isPackaged,
       ledgerFile: path.join(path.dirname(registryFile), "usage-telemetry.json"),
@@ -4759,12 +4760,13 @@ export class MainBackend {
   }
 
   private async buildState(): Promise<BackendState> {
+    const allSessions = this.registry.sessions;
     // Issue #1034 / #1286: read-only pass over omp's history.db title index,
     // stat-cached on candidate db + -wal siblings so unchanged builds do not
-    // re-open SQLite or scan up to 5,000 rows synchronously.
-    const historyTitlesPromise = this.readCachedSessionTitles();
-    const allSessions = this.registry.sessions;
-    // CONTEXT.md **Fork**: a fork's header names a file in its source's lineage dir.
+    // re-open SQLite or scan up to 5,000 rows synchronously. Skip entirely
+    // when there are no sessions to title-fill.
+    const historyTitlesPromise =
+      allSessions.length === 0 ? Promise.resolve<SessionTitlesRead["titles"]>({}) : this.readCachedSessionTitles();
     const tabByLineage = new Map(allSessions.map((r) => [r.lineageDir, r.tabId] as const));
     // Group records by project in one pass; the old per-project filter was
     // O(projects × sessions).

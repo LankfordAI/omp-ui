@@ -6,6 +6,7 @@ import { defineConfig } from "electron-vite";
 export default defineConfig({
   main: {
     build: {
+      minify: "esbuild",
       externalizeDeps: { exclude: ["@omp-ui/core", "@omp-ui/server", "ws"] },
       // ws require()s these optional native accelerators inside try/catch and falls back to JS.
       rollupOptions: {
@@ -39,6 +40,7 @@ export default defineConfig({
       },
     }],
     build: {
+      minify: "esbuild",
       externalizeDeps: { exclude: ["@omp-ui/core"] },
       rollupOptions: {
         input: {
