@@ -4,6 +4,8 @@ This guide explains what users receive from a release and how maintainers publis
 
 ## Unreleased
 
+- The live-share chip and Share-live dialog now name what the host is waiting on (approval prompt, typed answer, or open dialog) when omp 19.4.10 reports the wait kind (`inputKind`) in its collab registry (#1668).
+
 Nothing since [v0.43.1](https://github.com/LankfordAI/omp-ui/releases/tag/v0.43.1). Add one bullet per shipped change here, citing its issue as `#N`; the release tag lifts these into Highlights.
 
 ## Choose a download

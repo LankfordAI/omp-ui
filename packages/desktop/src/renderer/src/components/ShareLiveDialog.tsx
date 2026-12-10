@@ -105,7 +105,15 @@ export function ShareLiveDialog({ tabId }: { tabId: string }) {
                 <Chip tone="rose">Relay offline</Chip>
               )}
               {sharing.inputRequired && (
-                <Chip tone="copper">Waiting for input</Chip>
+                <Chip tone="copper">
+                  {sharing.inputKind === "approval"
+                    ? "Waiting on an approval prompt"
+                    : sharing.inputKind === "ask"
+                      ? "Waiting for a typed answer"
+                      : sharing.inputKind === "dialog"
+                        ? "Dialog open"
+                        : "Waiting for input"}
+                </Chip>
               )}
             </div>
             {controlUrl !== null && (

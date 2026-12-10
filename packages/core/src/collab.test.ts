@@ -49,6 +49,21 @@ describe("parseCollabListing", () => {
     ]);
   });
 
+  it("carries inputKind when omp reports a known wait kind (issue #1668)", () => {
+    const rows = parseCollabListing({ hosts: [{ ...HOST, inputRequired: true, inputKind: "ask" }] });
+    expect(rows?.[0]?.inputKind).toBe("ask");
+  });
+
+  it("drops an unknown inputKind and omits it on older payloads", () => {
+    const rows = parseCollabListing({
+      hosts: [{ ...HOST, inputKind: "question" }, { ...HOST, inputKind: null }],
+    });
+    expect(rows).toHaveLength(2);
+    expect("inputKind" in (rows?.[0] ?? {})).toBe(false);
+    expect("inputKind" in (rows?.[1] ?? {})).toBe(false);
+    // The verbatim-row test above pins the full shape; older hosts simply lack the field.
+  });
+
   it("drops rows missing an identity and keeps the rest", () => {
     expect(parseCollabListing({ hosts: [{ pid: 1, generation: 0 }, { instanceId: "", pid: 2, generation: 0 }, HOST] })).toEqual([HOST]);
   });
