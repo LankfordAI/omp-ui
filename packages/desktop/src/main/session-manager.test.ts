@@ -13215,6 +13215,8 @@ describe("linked plan-to-build review pair atomic worktree & lifecycle rules (is
     expect(closeLinkForPlanner).toHaveBeenCalledWith(plannerId);
     expect(registry.findSession(builderId)?.settledAtMs).not.toBeNull();
     expect(registry.findSession(plannerId)?.settledAtMs).not.toBeNull();
+    expect(registry.findSession(builderId)?.planReview).toBeNull();
+    expect(registry.findSession(plannerId)?.planReview).toBeNull();
     expect(registry.findSession(plannerId)?.worktree).toBeNull();
     expect(registry.findSession(builderId)?.worktree).toBeNull();
     expect(fs.existsSync(worktreePath)).toBe(false);
@@ -13278,5 +13280,45 @@ describe("linked plan-to-build review pair atomic worktree & lifecycle rules (is
     registry.updateSession(plannerId, { sessionId: sessId });
     const forked = await manager.forkSession(plannerId);
     expect(registry.findSession(forked.tabId)?.planReview).toBeNull();
+  });
+
+  it("refuses direct deleteSession on an active linked builder and ignores system wakes in rpcSend", async () => {
+    const onHumanBuilderPrompt = vi.fn();
+    const { manager, registry } = setup({
+      mode: "rpc-ui",
+      planReviews: () =>
+        ({
+          onHumanBuilderPrompt,
+          preventsModeTransition: () => false,
+          hostToolRoleForRecord: () => "none",
+          stagedInitialCommands: () => [],
+          canPark: () => false,
+          preventsSettleHibernation: () => false,
+          onTurnStarted: () => {},
+          onTurnEnded: () => {},
+          onWakeDelivered: () => {},
+          noteSessionId: () => {},
+          disposeForDeletedTab: () => {},
+        }) as never,
+    });
+    const { builderId } = await makeLinkedPair(manager, registry, "omp-ui/linked-guard-2");
+
+    await expect(manager.deleteSession(builderId, false)).rejects.toThrow(
+      /Delete the linked planning session instead of its nested builder/,
+    );
+
+    manager.rpcSend(builderId, {
+      type: "prompt",
+      id: "omp-ui-plan-review-wake-w1",
+      message: "/omp-ui-fleet-wake deliver {}",
+    });
+    expect(onHumanBuilderPrompt).not.toHaveBeenCalled();
+
+    manager.rpcSend(builderId, {
+      type: "prompt",
+      id: "human-1",
+      message: "Please also update docs",
+    });
+    expect(onHumanBuilderPrompt).toHaveBeenCalledWith(builderId);
   });
 });

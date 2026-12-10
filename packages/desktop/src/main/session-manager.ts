@@ -4882,7 +4882,9 @@ export class SessionManager {
           reclaimWorktree: false,
           allowPlanReviewPartner: true,
         });
+        this.deps.registry.updateSession(builderId, { planReview: null });
       }
+      this.deps.registry.updateSession(tabId, { planReview: null });
     }
     this.killShell(tabId);
     // Captured before the chain runs: if a resume replaces the process while
@@ -5181,7 +5183,7 @@ export class SessionManager {
             void this.deps.broadcast();
           }
         }
-        if (isTurnCommand) {
+        if (isTurnCommand && !(typeof cmd.id === "string" && cmd.id.startsWith("omp-ui-plan-review-wake-"))) {
           const rec = this.deps.registry.sessions.find((s) => s.tabId === tabId);
           if (rec?.planReview?.role === "builder") {
             this.deps.planReviews?.()?.onHumanBuilderPrompt(tabId);
@@ -5346,6 +5348,15 @@ export class SessionManager {
   }
 
   async deleteSession(tabId: string, cascade: boolean): Promise<DeleteSessionResult> {
+    const targetRecord = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+    if (targetRecord?.planReview?.role === "builder") {
+      const planner = this.deps.registry.sessions.find(
+        (s) => s.tabId === targetRecord.planReview!.partnerTabId,
+      );
+      if (planner?.planReview?.linkId === targetRecord.planReview.linkId) {
+        throw new Error("Delete the linked planning session instead of its nested builder.");
+      }
+    }
     const linkedBuilderId = planReviewBuilderTabId(this.deps.registry.sessions, tabId);
     const ids = [
       ...new Set([
@@ -5365,11 +5376,10 @@ export class SessionManager {
       ids.map((id) => this.enqueueOp(id, "delete", () => this.deleteInner(id))),
     );
     await this.worktreeOps.reclaim(checkouts);
-    if (!cascade) {
+    if (!cascade && ids.length === 1) {
       const only = settled[0]!;
       if (only.status === "rejected") throw only.reason;
-      const deleted = ids.filter((_, idx) => settled[idx]?.status === "fulfilled");
-      return { deleted, failed: [] };
+      return { deleted: [tabId], failed: [] };
     }
     const result: DeleteSessionResult = { deleted: [], failed: [] };
     settled.forEach((outcome, index) => {
@@ -5382,6 +5392,9 @@ export class SessionManager {
         });
       }
     });
+    if (!cascade && result.deleted.length === 0 && settled[0]?.status === "rejected") {
+      throw settled[0].reason;
+    }
     return result;
   }
 
