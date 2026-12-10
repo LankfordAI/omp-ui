@@ -850,6 +850,16 @@ describe("Registry persistence", () => {
     expect(reg.getSetting("secretAgentAccess")).toBe(false);
   });
 
+  it("defaults editorAllowOutsideProject off and round-trips boolean values (#1693)", () => {
+    const file = tmpFile();
+    const reg = Registry.load(file);
+    expect(reg.getSetting("editorAllowOutsideProject")).toBe(false);
+    reg.setSetting("editorAllowOutsideProject", true);
+    expect(Registry.load(file).getSetting("editorAllowOutsideProject")).toBe(true);
+    reg.setSetting("editorAllowOutsideProject", false);
+    expect(Registry.load(file).getSetting("editorAllowOutsideProject")).toBe(false);
+  });
+
   it("migrates a legacy reviewRoster into councilRoster once, dropping targets (ADR-0088)", () => {
     const legacy = {
       instructions: "Be terse.",

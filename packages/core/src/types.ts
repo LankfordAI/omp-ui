@@ -1143,10 +1143,12 @@ export interface BranchFileLines {
 export type ProjectFileReadResult =
   | {
       ok: true;
-      /** Display path relative to the session cwd (or enclosing git root), POSIX-normalized. */
+      /** Display path: project/git-root relative when confined, POSIX realpath when outsideProject. */
       path: string;
       /** Resolved real absolute path on the owning host. */
       absPath: string;
+      /** True when the resolved realpath lies outside projectCwd and its enclosing git root. */
+      outsideProject?: boolean;
       content: string;
       mtimeMs: number;
       size: number;
@@ -1159,7 +1161,7 @@ export type ProjectFileReadResult =
 /** Confined UTF-8 file write result for the built-in Editor pane (#1437). */
 export type ProjectFileWriteResult =
   | { ok: true; mtimeMs: number; size: number }
-  | { ok: false; reason: "outside" | "not-found" | "not-file" }
+  | { ok: false; reason: "outside" | "forbidden" | "not-found" | "not-file" }
   | { ok: false; reason: "too-large"; maxBytes: number }
   | { ok: false; reason: "conflict"; mtimeMs: number }
   | { ok: false; reason: "write-error"; message: string };

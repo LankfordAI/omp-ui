@@ -314,6 +314,7 @@ const VALID_ARGS = {
   setThemeAgentAccess: [true],
   setIssueAgentAccess: [true],
   setSecretAgentAccess: [true],
+  setEditorAllowOutsideProject: [true],
   setHibernateIdleMinutes: [30],
   setMcpServerEnabled: [{ projectCwd: null, name: "github", enabled: true }],
   setGlobalMcpServerEnabled: ["github", false],
@@ -1139,5 +1140,30 @@ describe("MCP preference channels (#1567)", () => {
     await expect(
       dispatchRequest(table, CH.setProjectMcpServerOverride, ["/repo", "github", "invalid"]),
     ).rejects.toThrow("argument 2");
+  });
+});
+
+describe("Editor pane outside-project channels (#1693)", () => {
+  it("accepts 4-arg and 5-arg writeProjectFile tuples and boolean setEditorAllowOutsideProject", async () => {
+    const { table, calls } = recordingTable();
+    await dispatchRequest(table, CH.setEditorAllowOutsideProject, [true]);
+    await dispatchRequest(table, CH.writeProjectFile, ["/project", "src/a.ts", "hi", 1234]);
+    await dispatchRequest(table, CH.writeProjectFile, [
+      "/project",
+      "/outside/a.ts",
+      "hi",
+      1234,
+      "/outside/a.ts",
+    ]);
+    await dispatchRequest(table, CH.writeProjectFile, ["/project", "src/a.ts", "hi", null, null]);
+    expect(calls).toEqual([
+      { channel: "settings:setEditorAllowOutsideProject", args: [true] },
+      { channel: "project-files:write", args: ["/project", "src/a.ts", "hi", 1234] },
+      { channel: "project-files:write", args: ["/project", "/outside/a.ts", "hi", 1234, "/outside/a.ts"] },
+      { channel: "project-files:write", args: ["/project", "src/a.ts", "hi", undefined, undefined] },
+    ]);
+    await expect(
+      dispatchRequest(table, CH.writeProjectFile, ["/project", "src/a.ts", "hi", null, 42]),
+    ).rejects.toThrow("argument 4");
   });
 });

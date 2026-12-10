@@ -63,6 +63,9 @@ export function MarkdownFileLinkProvider({
   );
   const projKey = projectCwd === undefined ? undefined : projectKey(instanceId, projectCwd);
   const branchDiffRevision = useStore((s) => (projKey ? (s.branchDiffRevision[projKey] ?? 0) : 0));
+  const allowOutside = useStore(
+    (s) => instanceId === null && s.state?.editorAllowOutsideProject === true,
+  );
 
   const sessionFilesRef = useRef<SessionFileIndex>(EMPTY_SESSION_FILE_INDEX);
   const sessionFiles = useMemo(() => {
@@ -87,6 +90,7 @@ export function MarkdownFileLinkProvider({
     instanceId,
   });
   const prevRevisionRef = useRef<number>(branchDiffRevision);
+  const prevAllowOutsideRef = useRef<boolean>(allowOutside);
 
   const clearTimer = useCallback(() => {
     if (flushTimerRef.current !== null) {
@@ -219,6 +223,7 @@ export function MarkdownFileLinkProvider({
     if (prev.projectCwd === projectCwd && prev.instanceId === instanceId) return;
     prevOwnerRef.current = { projectCwd, instanceId };
     prevRevisionRef.current = branchDiffRevision;
+    prevAllowOutsideRef.current = allowOutside;
     epochRef.current += 1;
     clearTimer();
     cacheRef.current.clear();
@@ -226,17 +231,23 @@ export function MarkdownFileLinkProvider({
     pendingRef.current.clear();
     knownCandidatesRef.current.clear();
     setExistingFiles(EMPTY_EXISTING_FILES);
-  }, [branchDiffRevision, clearTimer, instanceId, projectCwd]);
+  }, [allowOutside, branchDiffRevision, clearTimer, instanceId, projectCwd]);
 
   useLayoutEffect(() => {
     existingFilesRef.current = existingFiles;
   }, [existingFiles]);
 
-  // Re-probe known candidates on branchDiffRevision bumps without clearing
-  // existingFiles synchronously so still-existing links never flicker.
+  // Re-probe known candidates on branchDiffRevision bumps or outside-project opt-in
+  // toggles without clearing existingFiles synchronously so still-existing links never flicker.
   useLayoutEffect(() => {
-    if (prevRevisionRef.current === branchDiffRevision) return;
+    if (
+      prevRevisionRef.current === branchDiffRevision &&
+      prevAllowOutsideRef.current === allowOutside
+    ) {
+      return;
+    }
     prevRevisionRef.current = branchDiffRevision;
+    prevAllowOutsideRef.current = allowOutside;
     epochRef.current += 1;
     clearTimer();
     cacheRef.current.clear();
@@ -249,7 +260,7 @@ export function MarkdownFileLinkProvider({
       pendingRef.current.add(p);
     }
     if (pendingRef.current.size > 0) scheduleFlush();
-  }, [branchDiffRevision, clearTimer, projectCwd, scheduleFlush]);
+  }, [allowOutside, branchDiffRevision, clearTimer, projectCwd, scheduleFlush]);
 
   useEffect(() => {
     return () => {

@@ -429,6 +429,14 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
       }
     },
 
+    async setEditorAllowOutsideProject(on) {
+      try {
+        await backend.setEditorAllowOutsideProject(on);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
     async setGlobalMcpServerEnabled(name, enabled) {
       await backend.setGlobalMcpServerEnabled(name, enabled);
     },

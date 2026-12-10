@@ -237,6 +237,7 @@ const mockBackend = {
   setThemeAgentAccess: vi.fn(async () => {}),
   setIssueAgentAccess: vi.fn(async () => {}),
   setSecretAgentAccess: vi.fn(async () => {}),
+  setEditorAllowOutsideProject: vi.fn(async () => {}),
   setGlobalMcpServerEnabled: vi.fn(async () => {}),
   setProjectMcpServerOverride: vi.fn(async () => {}),
   setTelemetryModelsEnabled: vi.fn(async () => {}),

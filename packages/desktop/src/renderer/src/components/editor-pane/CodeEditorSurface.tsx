@@ -130,6 +130,10 @@ function buildJumpDecorations(
   return { decos: builder.finish(), anchorPos: doc.line(startLine).from };
 }
 
+function readOnlyExtensions(readOnly: boolean): Extension {
+  return readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [];
+}
+
 interface CachedEditorSlot {
   state: EditorState;
   scrollTop: number;
@@ -145,6 +149,8 @@ export interface CodeEditorSurfaceProps {
   resetNonce: number;
   /** Line wrapping toggle. */
   wrap: boolean;
+  /** Prevent edits and Mod+S saves when viewing a read-only buffer (#1693). */
+  readOnly?: boolean;
   /** Optional jump target line or line range. */
   selection?: EditorLineSelection | null;
   /** Bumped on every explicit jump so re-clicking the same link re-scrolls to it. */
@@ -167,6 +173,7 @@ export function CodeEditorSurface({
   content,
   resetNonce,
   wrap,
+  readOnly,
   selection,
   jumpNonce,
   onChange,
@@ -178,6 +185,11 @@ export function CodeEditorSurface({
   const activeKeyRef = useRef<string>(fileKey);
   const cacheRef = useRef<Map<string, CachedEditorSlot>>(new Map());
   const wrapCompartmentRef = useRef(new Compartment());
+  const readOnlyCompartmentRef = useRef(new Compartment());
+
+  const isReadOnly = readOnly === true;
+  const readOnlyRef = useRef(isReadOnly);
+  readOnlyRef.current = isReadOnly;
 
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -233,7 +245,7 @@ export function CodeEditorSurface({
     else highlightTimerRef.current = window.setTimeout(run, HIGHLIGHT_DEBOUNCE_MS);
   };
 
-  const buildExtensions = (initialWrap: boolean): Extension[] => [
+  const buildExtensions = (initialWrap: boolean, initialReadOnly: boolean): Extension[] => [
     lineNumbers(),
     highlightActiveLineGutter(),
     highlightActiveLine(),
@@ -243,12 +255,13 @@ export function CodeEditorSurface({
     syntaxField,
     jumpField,
     wrapCompartmentRef.current.of(initialWrap ? EditorView.lineWrapping : []),
+    readOnlyCompartmentRef.current.of(readOnlyExtensions(initialReadOnly)),
     keymap.of([
       {
         key: "Mod-s",
         preventDefault: true,
         run: () => {
-          onSaveRef.current();
+          if (!readOnlyRef.current) onSaveRef.current();
           return true;
         },
       },
@@ -276,7 +289,7 @@ export function CodeEditorSurface({
     if (!host) return;
     const state = EditorState.create({
       doc: content,
-      extensions: buildExtensions(wrap),
+      extensions: buildExtensions(wrap, isReadOnly),
     });
     const view = new EditorView({ state, parent: host });
     viewRef.current = view;
@@ -326,13 +339,16 @@ export function CodeEditorSurface({
     if (cached && cached.resetNonce === resetNonce) {
       view.setState(cached.state);
       view.dispatch({
-        effects: wrapCompartmentRef.current.reconfigure(wrap ? EditorView.lineWrapping : []),
+        effects: [
+          wrapCompartmentRef.current.reconfigure(wrap ? EditorView.lineWrapping : []),
+          readOnlyCompartmentRef.current.reconfigure(readOnlyExtensions(isReadOnly)),
+        ],
       });
       view.scrollDOM.scrollTop = cached.scrollTop;
     } else {
       const freshState = EditorState.create({
         doc: content,
-        extensions: buildExtensions(wrap),
+        extensions: buildExtensions(wrap, isReadOnly),
       });
       view.setState(freshState);
       cacheRef.current.set(fileKey, { state: freshState, scrollTop: 0, resetNonce });
@@ -353,6 +369,15 @@ export function CodeEditorSurface({
       effects: wrapCompartmentRef.current.reconfigure(wrap ? EditorView.lineWrapping : []),
     });
   }, [wrap]);
+
+  // Reconfigure read-only state dynamically without recreating EditorState.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: readOnlyCompartmentRef.current.reconfigure(readOnlyExtensions(isReadOnly)),
+    });
+  }, [isReadOnly]);
 
   // Re-tokenize when the active omp-ui theme changes.
   useEffect(() => {
@@ -383,6 +408,7 @@ export function CodeEditorSurface({
     <div
       ref={hostRef}
       data-editor-surface
+      data-readonly={isReadOnly ? "true" : undefined}
       className="code-editor-surface min-h-0 flex-1 overflow-hidden bg-sunken"
     />
   );

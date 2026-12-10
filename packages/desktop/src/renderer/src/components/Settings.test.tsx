@@ -266,6 +266,7 @@ const backendMock = {
   setThemeAgentAccess: vi.fn(async () => {}),
   setIssueAgentAccess: vi.fn(async () => {}),
   setSecretAgentAccess: vi.fn(async () => {}),
+  setEditorAllowOutsideProject: vi.fn(async () => {}),
   setGlobalMcpServerEnabled: vi.fn(async () => {}),
   setProjectMcpServerOverride: vi.fn(async () => {}),
   getMcpServers: vi.fn(async () => ({ servers: [] as McpServerEntry[], errors: [] })),
@@ -5810,5 +5811,53 @@ describe("Settings AB-3 unified search, filters, and scope switcher", () => {
 
     expect(countProjectOverrides(baseProject, null, false)).toBe(0);
     expect(countProjectOverrides(projectWithOverrides, null, false)).toBe(1);
+  });
+
+  it("renders Allow Editor pane outside project root in Tools & Safety -> Host access, invokes setter on desktop, and disables on web (#1693)", async () => {
+    platform.electron = true;
+    seedUnified();
+    useStore.setState({
+      settingsPage: "general",
+      settingsTarget: {
+        scope: "global",
+        domain: "safety",
+        subTab: "host-access",
+        projectCwd: "/repo-a",
+        instanceId: null,
+      },
+    });
+    await renderSettings();
+
+    const desktopSwitch = document.body.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Allow Editor pane outside project root"]',
+    );
+    expect(desktopSwitch).not.toBeNull();
+    expect(desktopSwitch?.disabled).toBe(false);
+    expect(desktopSwitch?.getAttribute("aria-checked")).toBe("false");
+
+    await act(async () => {
+      desktopSwitch!.click();
+    });
+    expect(backendMock.setEditorAllowOutsideProject).toHaveBeenCalledWith(true);
+
+    // Web client (platform.electron = false) sees the switch disabled.
+    platform.electron = false;
+    useStore.setState({
+      settingsPage: "general",
+      settingsTarget: {
+        scope: "global",
+        domain: "safety",
+        subTab: "host-access",
+        projectCwd: "/repo-a",
+        instanceId: null,
+      },
+    });
+    await renderSettings();
+
+    const webSwitch = document.body.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Allow Editor pane outside project root"]',
+    );
+    expect(webSwitch).not.toBeNull();
+    expect(webSwitch?.disabled).toBe(true);
   });
 });

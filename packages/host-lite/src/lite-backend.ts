@@ -137,6 +137,7 @@ export function broadcastSettings(registry: Registry): BroadcastSettings {
     fleetExecEnabled: fleetRungAtLeast(broadcast.fleetExecCeiling, "full"),
     fleetGrants: redactFleetGrants(broadcast.fleetGrants),
     artifactLibraryEnabled: false,
+    editorAllowOutsideProject: false,
     swarmEnabled: false,
     planReviewLoopMode: "off",
     planReviewLoopMaxExchanges: 5,

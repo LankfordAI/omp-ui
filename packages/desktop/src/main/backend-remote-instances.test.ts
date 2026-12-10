@@ -298,3 +298,135 @@ describe("ephemeral session secrets remote boundary (ADR-0105)", () => {
     expect(() => remote[CH.setSecretAgentAccess](true)).toThrow(/desktop app/i);
   });
 });
+
+describe("Editor pane outside-project opt-in boundary (#1693)", () => {
+  it("refuses settings:setEditorAllowOutsideProject on remote handlers and keeps remote confined while honoring desktop opt-in and write fences", async () => {
+    const projectDir = path.join(base, "proj");
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-outside-"));
+    try {
+      const worktreesDir = path.join(base, "worktrees");
+      const wtDir = path.join(worktreesDir, "proj--abcd1234", "wt-1");
+      const agentDir = path.join(base, "agent");
+      const ompDataDir = path.join(base, "xdg-data", "omp");
+      const sessionsDir = path.join(ompDataDir, "sessions");
+
+      fs.mkdirSync(projectDir, { recursive: true });
+      fs.mkdirSync(wtDir, { recursive: true });
+      fs.mkdirSync(agentDir, { recursive: true });
+      fs.mkdirSync(sessionsDir, { recursive: true });
+
+      const outsideFile = path.join(outsideDir, "note.txt");
+      const wtFile = path.join(wtDir, "app.ts");
+      const agentFile = path.join(agentDir, "config.yml");
+      const xdgFile = path.join(ompDataDir, "marketplaces.json");
+      const sessionFile = path.join(sessionsDir, "sess.jsonl");
+      fs.writeFileSync(outsideFile, "outside-1\n", "utf8");
+      fs.writeFileSync(wtFile, "export const a = 1;\n", "utf8");
+      fs.writeFileSync(agentFile, "theme: dark\n", "utf8");
+      fs.writeFileSync(xdgFile, "{}\n", "utf8");
+      fs.writeFileSync(sessionFile, "{}\n", "utf8");
+
+      vi.stubEnv("XDG_DATA_HOME", path.join(base, "xdg-data"));
+      seedRegistry(registryFile, {
+        projects: [
+          {
+            path: projectDir,
+            name: "proj",
+            addedAt: "2026-07-29T10:00:00.000Z",
+            lastModel: null,
+            lastThinkingLevel: null,
+            lastAdvisor: null,
+            lastAdvisorModel: null,
+            defaultModel: null,
+            defaultAdvisorModel: null,
+            browserClock: false,
+            councilRoster: null,
+            knowledgeHome: null,
+            repositoryKey: null,
+            icon: null,
+          },
+        ],
+        sessions: [
+          ownedSessionRecord({
+            tabId: "tab-wt",
+            projectCwd: projectDir,
+            worktree: {
+              path: wtDir,
+              branch: "wt-branch",
+              base: "main",
+            },
+          }),
+        ],
+      });
+
+    const backend = boot();
+    const desktop = backend.handlers("desktop").request;
+    const remote = backend.handlers("remote").request;
+
+    // Remote callers cannot toggle the setting.
+    expect(() => remote[CH.setEditorAllowOutsideProject](true)).toThrow(/desktop app/i);
+
+    // Default OFF: desktop and remote both stay confined.
+    expect(await desktop[CH.readProjectFile](projectDir, outsideFile)).toEqual({
+      ok: false,
+      reason: "outside",
+    });
+    expect(await remote[CH.readProjectFile](projectDir, outsideFile)).toEqual({
+      ok: false,
+      reason: "outside",
+    });
+
+    // Enable on desktop.
+    await desktop[CH.setEditorAllowOutsideProject](true);
+    const state = (await desktop[CH.getState]()) as BackendState;
+    expect(state.editorAllowOutsideProject).toBe(true);
+
+    // Remote stays strictly confined even while desktop has opt-in enabled.
+    expect(await remote[CH.readProjectFile](projectDir, outsideFile)).toEqual({
+      ok: false,
+      reason: "outside",
+    });
+    expect(await remote[CH.checkProjectFiles](projectDir, [outsideFile])).toEqual([]);
+
+    // Desktop honors opt-in for reads, checkProjectFiles, and explicitly unlocked writes.
+    const readOut = await desktop[CH.readProjectFile](projectDir, outsideFile);
+    expect(readOut.ok).toBe(true);
+    if (!readOut.ok) return;
+    expect(readOut.outsideProject).toBe(true);
+    expect(await desktop[CH.checkProjectFiles](projectDir, [outsideFile])).toEqual([outsideFile]);
+
+    // Ordinary save (no unlockedOutsideAbsPath) stays confined.
+    expect(
+      await desktop[CH.writeProjectFile](projectDir, outsideFile, "nope\n", readOut.mtimeMs, null),
+    ).toEqual({ ok: false, reason: "outside" });
+
+    // Unlocked outside save succeeds.
+    expect(
+      await desktop[CH.writeProjectFile](
+        projectDir,
+        outsideFile,
+        "outside-2\n",
+        readOut.mtimeMs,
+        readOut.absPath,
+      ),
+    ).toMatchObject({ ok: true });
+    expect(fs.readFileSync(outsideFile, "utf8")).toBe("outside-2\n");
+
+    // Owned worktree under userData still saves normally.
+    expect(await desktop[CH.writeProjectFile](wtDir, "app.ts", "export const a = 2;\n", null)).toMatchObject({
+      ok: true,
+    });
+
+    // Protected roots (userData registry.json, agentDir, ompDataDir, sessionsDir) stay forbidden.
+    for (const protectedPath of [registryFile, agentFile, xdgFile, sessionFile]) {
+      const realProtected = fs.realpathSync.native(protectedPath);
+      expect(
+        await desktop[CH.writeProjectFile](projectDir, protectedPath, "pwned\n", null, realProtected),
+        protectedPath,
+      ).toEqual({ ok: false, reason: "forbidden" });
+    }
+    } finally {
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+    }
+  });
+});

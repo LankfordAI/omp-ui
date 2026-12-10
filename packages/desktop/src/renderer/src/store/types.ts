@@ -909,6 +909,8 @@ export interface SettingsSlice {
   setIssueAgentAccess(on: boolean): Promise<void>;
   /** Gives interactive native sessions started or resumed afterwards omp-ui_secret_exec / omp-ui_secret_http (ADR-0105); default off. */
   setSecretAgentAccess(on: boolean): Promise<void>;
+  /** Desktop-local opt-in to view/edit files outside the project root in the Editor pane (#1693); default off. */
+  setEditorAllowOutsideProject(on: boolean): Promise<void>;
   /** Enables or disables an MCP server globally in omp-ui preferences (issue #1567). */
   setGlobalMcpServerEnabled(name: string, enabled: boolean): Promise<void>;
   setTelemetryModelsEnabled(on: boolean): Promise<void>;

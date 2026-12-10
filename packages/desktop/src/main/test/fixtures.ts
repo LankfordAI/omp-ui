@@ -72,6 +72,7 @@ interface RegistrySettings {
   themeAgentAccess: boolean;
   issueAgentAccess: boolean;
   secretAgentAccess: boolean;
+  editorAllowOutsideProject: boolean;
   fontFamilyId: string;
   transcriptWidth: TranscriptWidth;
   transcriptStyle: TranscriptStyle;
@@ -233,6 +234,7 @@ export function seedRegistry(file: string, patch: RegistrySeedPatch = {}): void 
     themeAgentAccess: false,
     issueAgentAccess: false,
     secretAgentAccess: false,
+    editorAllowOutsideProject: false,
     fontFamilyId: "default",
     transcriptWidth: "wide",
     transcriptStyle: "clean",

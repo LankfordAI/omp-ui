@@ -395,4 +395,50 @@ describe("MarkdownFileLinkProvider (#1538)", () => {
     expect(contextRenders).toBe(1);
     expect(seenSessionFiles).toHaveLength(1);
   });
+
+  it("re-probes candidate paths when editorAllowOutsideProject toggles on and off (#1693)", async () => {
+    checkProjectFilesMock.mockResolvedValueOnce([]);
+
+    const el = renderTree(
+      <MarkdownFileLinkProvider tabId={TAB}>
+        <Markdown text="Check `~/.config/foo.toml` and `/other-repo/src/a.ts`." />
+      </MarkdownFileLinkProvider>,
+    );
+
+    await act(async () => {
+      vi.advanceTimersByTime(32);
+    });
+    await flushMicrotasks();
+    expect(checkProjectFilesMock).toHaveBeenCalledTimes(1);
+    expect(el.querySelectorAll("a[data-file-link]")).toHaveLength(0);
+
+    // Turn setting ON → re-probes known candidates and upgrades existing outside files.
+    checkProjectFilesMock.mockResolvedValueOnce(["~/.config/foo.toml", "/other-repo/src/a.ts"]);
+    act(() => {
+      const prev = useStore.getState().state as unknown as Record<string, unknown>;
+      useStore.setState({ state: { ...prev, editorAllowOutsideProject: true } as never });
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(32);
+    });
+    await flushMicrotasks();
+    expect(checkProjectFilesMock).toHaveBeenCalledTimes(2);
+    expect(Array.from(el.querySelectorAll("a[data-file-link]")).map((a) => a.textContent)).toEqual([
+      "~/.config/foo.toml",
+      "/other-repo/src/a.ts",
+    ]);
+
+    // Turn setting OFF → re-probes and demotes outside links back to plain code.
+    checkProjectFilesMock.mockResolvedValueOnce([]);
+    act(() => {
+      const prev = useStore.getState().state as unknown as Record<string, unknown>;
+      useStore.setState({ state: { ...prev, editorAllowOutsideProject: false } as never });
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(32);
+    });
+    await flushMicrotasks();
+    expect(checkProjectFilesMock).toHaveBeenCalledTimes(3);
+    expect(el.querySelectorAll("a[data-file-link]")).toHaveLength(0);
+  });
 });
