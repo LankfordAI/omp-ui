@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { DownloadFetchLike, FetchLike, OmpUpdateState } from "@omp-ui/core";
+import { MIN_SUPPORTED_OMP } from "@omp-ui/core/harness-floor";
 import { OmpUpdater, type OmpUpdaterDeps } from "./omp-update";
 
 // No vi.mock("electron") here: omp-update.ts imports only @omp-ui/core and
@@ -73,7 +74,7 @@ function makeUpdater(overrides: Partial<OmpUpdaterDeps> = {}): MadeUpdater {
     installPath: "/managed/omp",
     autoUpgrade: () => true,
     fetchImpl: registryFetch({ version: "19.5.0" }),
-    runner: async () => "omp/19.4.9",
+    runner: async () => "omp/19.4.10",
     targetPath: "/managed/bin/omp",
     stampManager: (p) => stamped.push(p),
     ...overrides,
@@ -137,7 +138,7 @@ describe("OmpUpdater.checkNow", () => {
     const pushes = sent.filter((s) => s.state.status === "available");
     expect(pushes).toHaveLength(1);
     expect(pushes[0].channel).toBe("omp:updateState");
-    expect(pushes[0].state.installedVersion).toBe("19.4.9");
+    expect(pushes[0].state.installedVersion).toBe("19.4.10");
     expect(pushes[0].state.latestVersion).toBe("19.5.0");
     expect(pushes[0].state.installPath).toBe("/managed/omp");
   });
@@ -154,24 +155,24 @@ describe("OmpUpdater.checkNow", () => {
   });
 
   it("stays silent in the background when already current", async () => {
-    const { updater } = makeUpdater({ fetchImpl: registryFetch({ version: "19.4.9" }) });
+    const { updater } = makeUpdater({ fetchImpl: registryFetch({ version: "19.4.10" }) });
     await updater.checkNow(false);
     expect(updater.state.status).toBe("idle");
     expect(statuses()).toEqual(["checking", "idle"]);
   });
 
   it("records the resolved install facts when no update is offered (issue #76)", async () => {
-    const { updater } = makeUpdater({ fetchImpl: registryFetch({ version: "19.4.9" }) });
+    const { updater } = makeUpdater({ fetchImpl: registryFetch({ version: "19.4.10" }) });
     await updater.checkNow(false);
     expect(updater.state.installPath).toBe("/managed/omp");
-    expect(updater.state.installedVersion).toBe("19.4.9");
+    expect(updater.state.installedVersion).toBe("19.4.10");
   });
 
   it("answers a manual same-version check with up-to-date", async () => {
-    const { updater } = makeUpdater({ fetchImpl: registryFetch({ version: "19.4.9" }) });
+    const { updater } = makeUpdater({ fetchImpl: registryFetch({ version: "19.4.10" }) });
     await updater.checkNow(true);
     expect(updater.state.status).toBe("up-to-date");
-    expect(updater.state.installedVersion).toBe("19.4.9");
+    expect(updater.state.installedVersion).toBe("19.4.10");
   });
 
   it("keeps the locally read version when the registry is unreachable", async () => {
@@ -182,7 +183,7 @@ describe("OmpUpdater.checkNow", () => {
     });
     await updater.checkNow(false);
     expect(updater.state.status).toBe("idle");
-    expect(updater.state.installedVersion).toBe("19.4.9");
+    expect(updater.state.installedVersion).toBe(MIN_SUPPORTED_OMP);
   });
 
   it("stays quiet for a dismissed version in the background but answers a manual check", async () => {
@@ -219,7 +220,7 @@ describe("OmpUpdater.dismiss", () => {
     expect(updater.state.latestVersion).toBeNull();
     // Last-known install facts survive the hide.
     expect(updater.state.installPath).toBe("/managed/omp");
-    expect(updater.state.installedVersion).toBe("19.4.9");
+    expect(updater.state.installedVersion).toBe(MIN_SUPPORTED_OMP);
   });
 
   it("persists nothing on a transient hide", () => {
@@ -317,7 +318,7 @@ describe("OmpUpdater.download", () => {
       installPath,
       targetPath: target,
       // The installed binary reads fine; the downloaded body is garbage.
-      runner: async (p) => (p === installPath ? "omp/19.4.9" : "garbage"),
+      runner: async (p) => (p === installPath ? "omp/19.4.10" : "garbage"),
       downloadFetchImpl: streamFetch([Buffer.from("captive-portal-html")]),
     });
     await updater.checkNow(false);
@@ -334,7 +335,7 @@ describe("OmpUpdater.download", () => {
 describe("OmpUpdater dismissal reaping (issue #88)", () => {
   it("drops a dismissal the installed omp has caught up to", async () => {
     const { updater, dismissed } = makeUpdater();
-    dismissed.value = "19.4.9"; // the runner reports omp/19.4.9
+    dismissed.value = MIN_SUPPORTED_OMP; // the runner reports omp/19.4.10
     await updater.checkNow(false);
     expect(dismissed.value).toBeNull();
   });
@@ -362,10 +363,10 @@ describe("OmpUpdater dismissal reaping (issue #88)", () => {
       targetPath: target,
       downloadFetchImpl: streamFetch([Buffer.from("#!/bin/sh\n")]),
     });
-    // Newer than the installed 19.4.9 (survives the check), older than the 19.5.0 offer.
-    dismissed.value = "19.4.10";
+    // Newer than the installed 19.4.10 (survives the check), older than the 19.5.0 offer.
+    dismissed.value = "19.4.11";
     await updater.checkNow(false);
-    expect(dismissed.value).toBe("19.4.10");
+    expect(dismissed.value).toBe("19.4.11");
     await updater.download();
     expect(updater.state.status).toBe("installed");
     expect(dismissed.value).toBeNull();
