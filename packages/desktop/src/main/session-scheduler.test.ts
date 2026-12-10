@@ -1426,6 +1426,176 @@ describe("SessionScheduler automatic ephemeral workspace fallback (Phase 2)", ()
       message: "box-r1 runs an older omp-ui without ephemeral key forwarding — update omp-ui there.",
     });
   });
+
+  it("handles spawnRequestCodec-wrapped unknown-field errors and legacy bare codec errors on dispatch", async () => {
+    const { dir: localRepo, sha: localSha } = await makeLocalGitRepo();
+
+    // 1. Upgraded peer returns codec-wrapped unknown-field detail.
+    const hWrapped = harness({
+      local: report([project({ path: localRepo, headCommit: localSha, isGitRepo: true })]),
+      remotes: {
+        r1: { report: async () => report([], { configuredProviders: ["openrouter"] }) },
+      },
+      deps: {
+        request: vi.fn(async (_id: string, channel: string) => {
+          if (channel === CH.fleetHostReport) return report([], { configuredProviders: ["openrouter"] });
+          if (channel === CH.fleetGitBundlePushStart) return { status: "accepted", transferId: "tx-1" };
+          if (channel === CH.fleetGitBundlePushChunk) return { status: "accepted" };
+          if (channel === CH.fleetGitBundlePushFinish) return { status: "accepted", projectCwd: "/remote/ws", sha: "f".repeat(40) };
+          if (channel === CH.spawnSession) {
+            throw new Error(
+              "invalid arguments for session:spawn: argument 0 must be a valid spawn request (spawn request.fleet contains unknown field ephemeralWorkspace)",
+            );
+          }
+          throw new Error(`unexpected ${channel}`);
+        }),
+      },
+    });
+    const wrappedRes = await hWrapped.scheduler.dispatch(
+      {
+        targets: { kind: "explicit", picks: [{ machineKey: "r1", projectCwd: localRepo }] },
+        prompt: "Run tests",
+        title: null,
+        workspace: "worktree",
+        planMode: false,
+        model: "openrouter/openai/gpt-5.6-luna",
+      },
+      { kind: "user" },
+    );
+    expect(wrappedRes.outcomes[0]).toMatchObject({
+      status: "failed",
+      message: "box-r1 runs an older omp-ui without ephemeral workspaces — update omp-ui there.",
+    });
+
+    // 2. Legacy bare codec error with ephemeralWorkspace -> upgrade message.
+    const hBareWs = harness({
+      local: report([project({ path: localRepo, headCommit: localSha, isGitRepo: true })]),
+      remotes: {
+        r1: { report: async () => report([], { configuredProviders: ["openrouter"] }) },
+      },
+      deps: {
+        request: vi.fn(async (_id: string, channel: string) => {
+          if (channel === CH.fleetHostReport) return report([], { configuredProviders: ["openrouter"] });
+          if (channel === CH.fleetGitBundlePushStart) return { status: "accepted", transferId: "tx-2" };
+          if (channel === CH.fleetGitBundlePushChunk) return { status: "accepted" };
+          if (channel === CH.fleetGitBundlePushFinish) return { status: "accepted", projectCwd: "/remote/ws", sha: "f".repeat(40) };
+          if (channel === CH.spawnSession) {
+            throw new Error("invalid arguments for session:spawn: argument 0 must be a valid spawn request");
+          }
+          throw new Error(`unexpected ${channel}`);
+        }),
+      },
+    });
+    const bareWsRes = await hBareWs.scheduler.dispatch(
+      {
+        targets: { kind: "explicit", picks: [{ machineKey: "r1", projectCwd: localRepo }] },
+        prompt: "Run tests",
+        title: null,
+        workspace: "worktree",
+        planMode: false,
+        model: "openrouter/openai/gpt-5.6-luna",
+      },
+      { kind: "user" },
+    );
+    expect(bareWsRes.outcomes[0]).toMatchObject({
+      status: "failed",
+      message: "box-r1 runs an older omp-ui without ephemeral workspaces — update omp-ui there.",
+    });
+
+    // 3. Legacy bare codec error with ephemeralProviderEnv -> key-forwarding upgrade message.
+    const hBareKey = harness({
+      local: report([project()]),
+      remotes: {
+        r1: {
+          report: async () => report([project({ path: "/srv/app" })], { configuredProviders: [] }),
+          spawn: async () => {
+            throw new Error("invalid arguments for session:spawn: argument 0 must be a valid spawn request");
+          },
+        },
+      },
+      deps: {
+        providerKeyValue: (name) => (name === "OPENROUTER_API_KEY" ? "sk-or-test" : null),
+      },
+    });
+    const bareKeyRes = await hBareKey.scheduler.dispatch(
+      {
+        ...explicit([{ machineKey: "r1", projectCwd: "/srv/app" }]),
+        model: "openrouter/openai/gpt-5.6-luna",
+      },
+      { kind: "user" },
+    );
+    expect(bareKeyRes.outcomes[0]).toMatchObject({
+      status: "failed",
+      message: "box-r1 runs an older omp-ui without ephemeral key forwarding — update omp-ui there.",
+    });
+
+    // 4. Legacy bare codec error with preferredModel + capabilityOverrides retries once with both stripped.
+    const bareRetrySpawns: NewRpcSpawnRequest[] = [];
+    const hBareRetry = harness({
+      local: report([project()]),
+      remotes: {
+        r1: {
+          report: async () => report([project({ path: "/srv/app" })]),
+          spawn: async (req) => {
+            bareRetrySpawns.push(req);
+            if (req.fleet?.preferredModel !== undefined || req.capabilityOverrides !== undefined) {
+              throw new Error("invalid arguments for session:spawn: argument 0 must be a valid spawn request");
+            }
+            return { tabId: "tab-compat" };
+          },
+        },
+      },
+      deps: {
+        sessionCapabilityOverrides: () => ({ mcpServers: { docs: false }, skills: {} }),
+      },
+    });
+    const bareRetryRes = await hBareRetry.scheduler.dispatch(
+      {
+        ...explicit([{ machineKey: "r1", projectCwd: "/srv/app" }]),
+        preferredModel: "anthropic/claude-opus-5",
+      },
+      { kind: "agent", sourceTabId: "parent-tab" },
+    );
+    expect(bareRetryRes.outcomes[0]).toMatchObject({ status: "started", tabId: "tab-compat" });
+    expect(bareRetrySpawns).toHaveLength(2);
+    expect(bareRetrySpawns[0]!.fleet?.preferredModel).toBe("anthropic/claude-opus-5");
+    expect(bareRetrySpawns[0]!.capabilityOverrides).toEqual({ mcpServers: { docs: false }, skills: {} });
+    expect(bareRetrySpawns[1]!.fleet?.preferredModel).toBeUndefined();
+    expect(bareRetrySpawns[1]!.capabilityOverrides).toBeUndefined();
+
+    // 5. Detailed codec error rejecting capabilityOverrides then preferredModel retries both sequentially.
+    const sequentialSpawns: NewRpcSpawnRequest[] = [];
+    const hSequential = harness({
+      local: report([project()]),
+      remotes: {
+        r1: {
+          report: async () => report([project({ path: "/srv/app" })]),
+          spawn: async (req) => {
+            sequentialSpawns.push(req);
+            if (req.capabilityOverrides !== undefined) {
+              throw new Error("argument 0 must be a valid spawn request (spawn request contains unknown field capabilityOverrides)");
+            }
+            if (req.fleet?.preferredModel !== undefined) {
+              throw new Error("argument 0 must be a valid spawn request (spawn request.fleet contains unknown field preferredModel)");
+            }
+            return { tabId: "tab-seq" };
+          },
+        },
+      },
+      deps: {
+        sessionCapabilityOverrides: () => ({ mcpServers: { docs: false }, skills: {} }),
+      },
+    });
+    const seqRes = await hSequential.scheduler.dispatch(
+      {
+        ...explicit([{ machineKey: "r1", projectCwd: "/srv/app" }]),
+        preferredModel: "anthropic/claude-opus-5",
+      },
+      { kind: "agent", sourceTabId: "parent-tab" },
+    );
+    expect(seqRes.outcomes[0]).toMatchObject({ status: "started", tabId: "tab-seq" });
+    expect(sequentialSpawns).toHaveLength(3);
+  });
 });
 
 describe("SessionScheduler.spawnInteractive", () => {
@@ -1607,6 +1777,132 @@ describe("SessionScheduler.spawnInteractive", () => {
       }),
     ).rejects.toThrow(/without interactive model selection for forwarded keys/);
     expect(spawnMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("translates bare legacy codec errors on spawnInteractive and preserves detailed validation errors", async () => {
+    const { dir: localRepo, sha: localSha } = await makeLocalGitRepo();
+
+    // 1. Bare legacy codec error with ephemeralWorkspace -> interactive ephemeral workspace upgrade message.
+    const hBareEphem = harness({
+      local: report([project({ path: localRepo, headCommit: localSha, isGitRepo: true })]),
+      remotes: {
+        r1: { report: async () => report([], { configuredProviders: ["openrouter"] }) },
+      },
+      deps: {
+        request: vi.fn(async (_id: string, channel: string) => {
+          if (channel === CH.fleetHostReport) return report([], { configuredProviders: ["openrouter"] });
+          if (channel === CH.fleetGitBundlePushStart) return { status: "accepted", transferId: "tx-1" };
+          if (channel === CH.fleetGitBundlePushChunk) return { status: "accepted" };
+          if (channel === CH.fleetGitBundlePushFinish) return { status: "accepted", projectCwd: "/remote/ws", sha: "d".repeat(40) };
+          if (channel === CH.spawnSession) {
+            throw new Error("invalid arguments for session:spawn: argument 0 must be a valid spawn request");
+          }
+          throw new Error(`unexpected ${channel}`);
+        }),
+      },
+    });
+    await expect(
+      hBareEphem.scheduler.spawnInteractive({
+        machineKey: "r1",
+        projectCwd: localRepo,
+        remoteProjectCwd: null,
+        cols: 80,
+        rows: 24,
+      }),
+    ).rejects.toThrow(/without interactive ephemeral workspaces — update omp-ui there/);
+
+    // 2. Bare legacy codec error with forwarded keys on a persistent checkout -> key-forwarding upgrade message.
+    const hBareKeys = harness({
+      local: report([project()]),
+      remotes: {
+        r1: {
+          report: async () =>
+            report([project({ path: "/srv/app", providerReady: false })], { configuredProviders: [] }),
+          spawn: async () => {
+            throw new Error("invalid arguments for session:spawn: argument 0 must be a valid spawn request");
+          },
+        },
+      },
+      deps: {
+        providerKeyValue: (name) => (name === "OPENROUTER_API_KEY" ? "sk-or-local" : null),
+        localModelFavorites: () => ["openrouter/openai/gpt-5.6-luna"],
+      },
+    });
+    await expect(
+      hBareKeys.scheduler.spawnInteractive({
+        machineKey: "r1",
+        projectCwd: "/work/app",
+        remoteProjectCwd: "/srv/app",
+        mode: "rpc-ui",
+        cols: 80,
+        rows: 24,
+      }),
+    ).rejects.toThrow(/without ephemeral key forwarding — update omp-ui there/);
+
+    // 3. Bare legacy codec error when only preferredModel is present retries without preferredModel.
+    const retrySpawns: NewRpcSpawnRequest[] = [];
+    const hBarePreferred = harness({
+      local: report([project()]),
+      remotes: {
+        r1: {
+          report: async () => report([project({ path: "/srv/app" })]),
+          spawn: async (req) => {
+            retrySpawns.push(req);
+            if (req.preferredModel !== undefined) {
+              throw new Error("invalid arguments for session:spawn: argument 0 must be a valid spawn request");
+            }
+            return { tabId: "tab-compat-interactive" };
+          },
+        },
+      },
+    });
+    vi.spyOn(hBarePreferred.scheduler, "resolveEphemeralProviderEnv").mockReturnValueOnce({
+      ok: true,
+      preferredModel: "anthropic/claude-sonnet-4-5",
+    });
+    const retryRes = await hBarePreferred.scheduler.spawnInteractive({
+      machineKey: "r1",
+      projectCwd: "/work/app",
+      remoteProjectCwd: "/srv/app",
+      mode: "rpc-ui",
+      cols: 80,
+      rows: 24,
+    });
+    expect(retryRes.tabId).toBe("tab-compat-interactive");
+    expect(retrySpawns).toHaveLength(2);
+    expect(retrySpawns[0]!.preferredModel).toBe("anthropic/claude-sonnet-4-5");
+    expect(retrySpawns[1]!.preferredModel).toBeUndefined();
+
+    // 4. Detailed codec error from an upgraded peer is NOT misclassified as version skew.
+    const hDetailed = harness({
+      local: report([project({ path: localRepo, headCommit: localSha, isGitRepo: true })]),
+      remotes: {
+        r1: { report: async () => report([], { configuredProviders: ["openrouter"] }) },
+      },
+      deps: {
+        request: vi.fn(async (_id: string, channel: string) => {
+          if (channel === CH.fleetHostReport) return report([], { configuredProviders: ["openrouter"] });
+          if (channel === CH.fleetGitBundlePushStart) return { status: "accepted", transferId: "tx-4" };
+          if (channel === CH.fleetGitBundlePushChunk) return { status: "accepted" };
+          if (channel === CH.fleetGitBundlePushFinish) return { status: "accepted", projectCwd: "/remote/ws", sha: "d".repeat(40) };
+          if (channel === CH.spawnSession) {
+            throw new Error(
+              "invalid arguments for session:spawn: argument 0 must be a valid spawn request (spawn request.cols must be a finite number)",
+            );
+          }
+          throw new Error(`unexpected ${channel}`);
+        }),
+      },
+    });
+    await expect(
+      hDetailed.scheduler.spawnInteractive({
+        machineKey: "r1",
+        projectCwd: localRepo,
+        remoteProjectCwd: null,
+        cols: 80,
+        rows: 24,
+      }),
+    ).rejects.toThrow(/spawn request\.cols must be a finite number/);
   });
 
   it("preserves per-launch WIP pin ref on disconnect/timeout, deletes only its own syncId ref on definitive refusal, and cleans it on pullBranch", async () => {

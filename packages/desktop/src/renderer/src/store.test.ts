@@ -1822,6 +1822,128 @@ describe("mounted tab reconciliation (issues #416 and #510)", () => {
     expect(st.tabs.map((t) => t.tabId)).toEqual([RPC]);
     expect(st.rpc[FRESH]).toBeUndefined();
   });
+
+  it("retains remote ephemeral tabs across adoption and broadcasts, then drops when removed", async () => {
+    const EPHEM = "remote-ephem-1";
+    const planning = record(RPC, "rpc-ui");
+    const ephemRec = record(EPHEM, "rpc-ui", "/remote/fleet-workspaces/ws-1");
+    const { fresh, onState } = await seeded(
+      withInstance("joined", [planning], { provisionalTabIds: [EPHEM] }),
+    );
+    fresh.setState({
+      tabs: [
+        tabInfo({ tabId: RPC, mode: "rpc-ui", projectCwd: "/p", instanceId: INSTANCE }),
+        tabInfo({ tabId: EPHEM, mode: "rpc-ui", projectCwd: "/remote/fleet-workspaces/ws-1", instanceId: INSTANCE }),
+      ],
+      rpc: {
+        [RPC]: rpcTabState({ status: "ready" }),
+        [EPHEM]: rpcTabState({ status: "starting" }),
+      },
+      activeTabId: EPHEM,
+    });
+
+    // Adoption into inst.ephemeralSessions clears provisionalTabIds and keeps the tab mounted.
+    onState(withInstance("joined", [planning], { ephemeralSessions: [ephemRec] }));
+    let st = fresh.getState();
+    expect(st.tabs.map((t) => t.tabId)).toEqual([RPC, EPHEM]);
+    expect(st.activeTabId).toBe(EPHEM);
+    expect(st.rpc[EPHEM]).toBeDefined();
+
+    // Subsequent steady-state broadcast keeps the ephemeral tab mounted and focused.
+    onState(withInstance("joined", [planning], { ephemeralSessions: [ephemRec] }));
+    st = fresh.getState();
+    expect(st.tabs.map((t) => t.tabId)).toEqual([RPC, EPHEM]);
+    expect(st.activeTabId).toBe(EPHEM);
+
+    // Removing the session from inst.ephemeralSessions drops the tab and clears its rpc slot.
+    onState(withInstance("joined", [planning], { ephemeralSessions: [] }));
+    st = fresh.getState();
+    expect(st.tabs.map((t) => t.tabId)).toEqual([RPC]);
+    expect(st.rpc[EPHEM]).toBeUndefined();
+  });
+
+  it("re-boots live remote ephemeral tabs and tears down dormant ones on rejoin", async () => {
+    const EPHEM_LIVE = "remote-ephem-live";
+    const EPHEM_DORMANT = "remote-ephem-dormant";
+    const liveRec = record(EPHEM_LIVE, "rpc-ui", "/remote/ws-live");
+    const dormantRec = { ...record(EPHEM_DORMANT, "rpc-ui", "/remote/ws-dormant"), live: "dormant" as const };
+    const { fresh, onState, bootRpcTab } = await seeded(
+      withInstance("unreachable", [], { ephemeralSessions: [liveRec, dormantRec] }),
+    );
+    fresh.setState({
+      tabs: [
+        tabInfo({ tabId: EPHEM_LIVE, mode: "rpc-ui", projectCwd: "/remote/ws-live", instanceId: INSTANCE }),
+        tabInfo({ tabId: EPHEM_DORMANT, mode: "rpc-ui", projectCwd: "/remote/ws-dormant", instanceId: INSTANCE }),
+      ],
+      rpc: {
+        [EPHEM_LIVE]: rpcTabState({ status: "ready" }),
+        [EPHEM_DORMANT]: rpcTabState({ status: "ready" }),
+      },
+      activeTabId: EPHEM_LIVE,
+    });
+
+    // Unreachable retains both ephemeral tabs without rebooting.
+    onState(withInstance("unreachable", [], { ephemeralSessions: [liveRec, dormantRec] }));
+    expect(fresh.getState().tabs.map((t) => t.tabId)).toEqual([EPHEM_LIVE, EPHEM_DORMANT]);
+    expect(bootRpcTab).not.toHaveBeenCalled();
+
+    // Rejoin boots the live ephemeral tab and marks the dormant one hibernated.
+    onState(withInstance("joined", [], { ephemeralSessions: [liveRec, dormantRec] }));
+    expect(bootRpcTab).toHaveBeenCalledWith(EPHEM_LIVE);
+    expect(bootRpcTab).not.toHaveBeenCalledWith(EPHEM_DORMANT);
+    expect(fresh.getState().hibernated[EPHEM_DORMANT]).toBe(true);
+    expect(fresh.getState().tabs.map((t) => t.tabId)).toEqual([EPHEM_LIVE, EPHEM_DORMANT]);
+  });
+
+  it("retains local ephemeral tabs, preserves unread marks, reconciles bridge availability, and tracks plan handoffs", async () => {
+    const LOCAL_EPHEM = "local-ephem-1";
+    const REMOTE_EPHEM = "remote-ephem-2";
+    const SOURCE = "plan-source-1";
+    const sourceRec = record(SOURCE, "rpc-ui", "/keep");
+    const localEphemRec: SessionSummary = {
+      ...record(LOCAL_EPHEM, "rpc-ui", "/ephem/local"),
+      bridgeAvailability: { plan: false, advisorStats: false },
+    };
+    const remoteEphemRec: SessionSummary = {
+      ...record(REMOTE_EPHEM, "rpc-ui", "/ephem/remote"),
+      bridgeAvailability: { plan: false, advisorStats: true },
+      planImplementationSource: {
+        sourceTabId: SOURCE,
+        planTitle: "Ephemeral impl",
+        planFilePath: "local://plan.md",
+      },
+    };
+    const snapshot: BackendState = {
+      ...localState([sourceRec]),
+      ephemeralSessions: [localEphemRec],
+      remoteInstances: withInstance("joined", [], { ephemeralSessions: [remoteEphemRec] }).remoteInstances,
+    };
+    const { fresh, onState } = await seeded(snapshot);
+    fresh.setState({
+      tabs: [
+        tabInfo({ tabId: LOCAL_EPHEM, mode: "rpc-ui", projectCwd: "/ephem/local", instanceId: null }),
+        tabInfo({ tabId: REMOTE_EPHEM, mode: "rpc-ui", projectCwd: "/ephem/remote", instanceId: INSTANCE }),
+      ],
+      rpc: {
+        [LOCAL_EPHEM]: rpcTabState({ status: "ready" }),
+        [REMOTE_EPHEM]: rpcTabState({ status: "ready" }),
+      },
+      unread: {
+        [LOCAL_EPHEM]: { atMs: 1_000, snippet: null },
+        "deleted-tab": { atMs: 1_000, snippet: null },
+      },
+      activeTabId: REMOTE_EPHEM,
+    });
+
+    onState(snapshot);
+    const st = fresh.getState();
+    expect(st.tabs.map((t) => t.tabId)).toEqual([LOCAL_EPHEM, REMOTE_EPHEM]);
+    expect(st.unread).toEqual({ [LOCAL_EPHEM]: { atMs: 1_000, snippet: null } });
+    expect(st.rpc[LOCAL_EPHEM]?.plan?.unavailable).toBe("bridge-unavailable");
+    expect(st.rpc[LOCAL_EPHEM]?.advisorStats?.unavailable).toBe("bridge-unavailable");
+    expect(st.rpc[REMOTE_EPHEM]?.plan?.unavailable).toBe("bridge-unavailable");
+    expect(st.handedOffFor).toEqual({ [SOURCE]: REMOTE_EPHEM });
+  });
 });
 // #498: the store listens for branch:changed and re-reads local refs for the
 // project whose checkout moved — never the network, and never a project it

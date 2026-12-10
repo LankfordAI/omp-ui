@@ -267,17 +267,50 @@ describe("domain argument codecs", () => {
     expect(() => decode(ompSettingValueCodec, null)).toThrow();
   });
 
-  it("delegates spawn parsing and reports only the static boundary shape", () => {
+  it("delegates spawn parsing, surfaces schema details, sanitizes unknown keys, and never echoes values", () => {
     expect(decode(spawnRequestCodec, validSpawnRequest)).toEqual(validSpawnRequest);
     expect(decode(spawnRequestCodec, validSpawnRequest)).not.toBe(validSpawnRequest);
     expect(() =>
       decode(spawnRequestCodec, { ...validSpawnRequest, secretInput: "do-not-echo" }),
-    ).toThrow("argument 0 must be a valid spawn request");
+    ).toThrow("argument 0 must be a valid spawn request (spawn request contains unknown field secretInput)");
     try {
       decode(spawnRequestCodec, { ...validSpawnRequest, secretInput: "do-not-echo" });
     } catch (error) {
-      expect(String(error)).not.toContain("secretInput");
+      expect(String(error)).toContain("unknown field secretInput");
       expect(String(error)).not.toContain("do-not-echo");
+    }
+    const dirtyKey = `bad\u0000\n\x1fkey${"x".repeat(80)}`;
+    try {
+      decode(spawnRequestCodec, { ...validSpawnRequest, [dirtyKey]: "top-secret-value" });
+      expect.unreachable("expected unknown field rejection");
+    } catch (error) {
+      const msg = String(error);
+      expect(msg).not.toContain("top-secret-value");
+      expect(msg).not.toMatch(/[\x00-\x1f\x7f]/);
+      expect(msg).toContain(`unknown field ${"badkey" + "x".repeat(58)})`);
+    }
+    try {
+      decode(spawnRequestCodec, {
+        ...validSpawnRequest,
+        ephemeralProviderEnv: { ANTHROPIC_API_KEY: "sk ant secret" },
+      });
+      expect.unreachable("expected invalid ephemeralProviderEnv rejection");
+    } catch (error) {
+      const msg = String(error);
+      expect(msg).toContain("spawn request.ephemeralProviderEnv.ANTHROPIC_API_KEY");
+      expect(msg).not.toContain("sk ant secret");
+    }
+    try {
+      decode(spawnRequestCodec, {
+        ...validSpawnRequest,
+        ephemeralProviderEnv: { [dirtyKey]: "sk-never-echo" },
+      });
+      expect.unreachable("expected unknown provider env rejection");
+    } catch (error) {
+      const msg = String(error);
+      expect(msg).not.toContain("sk-never-echo");
+      expect(msg).not.toMatch(/[\x00-\x1f\x7f]/);
+      expect(msg).toContain(`spawn request.ephemeralProviderEnv.${"badkey" + "x".repeat(58)} is not a known provider env variable`);
     }
   });
 

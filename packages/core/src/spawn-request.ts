@@ -26,9 +26,15 @@ function objectValue(value: unknown, label: string): ObjectValue {
   return value as ObjectValue;
 }
 
+const ECHOED_KEY_MAX_LENGTH = 64;
+
+function sanitizeErrorKey(key: string): string {
+  return key.replace(/[\x00-\x1f\x7f]/g, "").slice(0, ECHOED_KEY_MAX_LENGTH);
+}
+
 function rejectUnknownKeys(value: ObjectValue, allowed: readonly string[], label: string): void {
   const unknown = Object.keys(value).find((key) => !allowed.includes(key));
-  if (unknown !== undefined) throw new Error(`${label} contains unknown field ${unknown}`);
+  if (unknown !== undefined) throw new Error(`${label} contains unknown field ${sanitizeErrorKey(unknown)}`);
 }
 
 function requiredString(value: ObjectValue, key: string, label = "spawn request"): string {
@@ -382,7 +388,7 @@ export function parseSpawnRequest(raw: unknown): SpawnRequest {
     const parsedEnv: Record<string, string> = {};
     for (const [key, val] of Object.entries(rawEnv)) {
       if (!PROVIDER_ENV_NAMES.includes(key)) {
-        throw new Error(`spawn request.ephemeralProviderEnv.${key} is not a known provider env variable`);
+        throw new Error(`spawn request.ephemeralProviderEnv.${sanitizeErrorKey(key)} is not a known provider env variable`);
       }
       if (!isForwardableProviderEnv(key)) {
         throw new Error(`spawn request.ephemeralProviderEnv.${key} cannot be forwarded`);

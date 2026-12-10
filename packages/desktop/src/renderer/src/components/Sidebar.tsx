@@ -705,9 +705,11 @@ export function Sidebar() {
     };
     for (const group of st.state.projects) for (const s of group.sessions) push(s);
     for (const s of st.state.chats) push(s);
+    for (const s of st.state.ephemeralSessions ?? []) push(s);
     for (const instance of st.state.remoteInstances) {
       if (instance.status === "self") continue;
       for (const group of instance.projects) for (const s of group.sessions) push(s);
+      for (const s of instance.ephemeralSessions ?? []) push(s);
     }
     return ids.join(",");
   });
@@ -742,26 +744,28 @@ export function Sidebar() {
         `${instanceId ?? "local"}:${s.tabId}|${deriveSidebarSessionState(s, st.rpc[s.tabId])}|${reminderDue ? s.reminderAtMs : ""}`,
       );
     };
+    const visitRemote = (s: SessionSummary, instanceId: string): void => {
+      if (isRoutineRun(s) || isSwarmWorker(s)) {
+        if (s.live === "live") visit(s, instanceId);
+        return;
+      }
+      const swarmAwaiting = s.live === "live" && isActiveSwarmSession(st.state, s);
+      if (
+        (!isSessionSettled(s) && s.snoozed !== true && typeof s.reminderAtMs === "number") ||
+        swarmAwaiting
+      ) {
+        visit(s, instanceId);
+      }
+    };
     for (const g of st.state.projects) for (const s of g.sessions) visit(s, null);
     for (const s of st.state.chats) visit(s, null);
+    for (const s of st.state.ephemeralSessions ?? []) visit(s, null);
     for (const instance of st.state.remoteInstances) {
       if (instance.status !== "joined") continue;
       for (const g of instance.projects) {
-        for (const s of g.sessions) {
-          if (isRoutineRun(s) || isSwarmWorker(s)) {
-            if (s.live === "live") visit(s, instance.id);
-            continue;
-          }
-          const swarmAwaiting =
-            s.live === "live" && isActiveSwarmSession(st.state, s);
-          if (
-            (!isSessionSettled(s) && s.snoozed !== true && typeof s.reminderAtMs === "number") ||
-            swarmAwaiting
-          ) {
-            visit(s, instance.id);
-          }
-        }
+        for (const s of g.sessions) visitRemote(s, instance.id);
       }
+      for (const s of instance.ephemeralSessions ?? []) visitRemote(s, instance.id);
     }
     return parts.join(";");
   });
@@ -924,9 +928,11 @@ export function Sidebar() {
     };
     for (const group of state.projects) count(group.sessions);
     count(state.chats);
+    count(state.ephemeralSessions ?? []);
     for (const instance of state.remoteInstances) {
       if (instance.status === "self") continue;
       for (const group of instance.projects) count(group.sessions);
+      count(instance.ephemeralSessions ?? []);
     }
     return waiting;
   }, [state]);

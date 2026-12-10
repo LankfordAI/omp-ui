@@ -589,26 +589,30 @@ export { dropExited, dropHibernated, dropTuiHandoff, dropLiveVoiceBadge };
 export function persistedPlanHandoffs(state: BackendState): Record<string, string> {
   const result: Record<string, string> = {};
   const launches: Record<string, SessionSummary> = {};
-  const groups = [
-    ...state.projects,
-    ...state.remoteInstances.flatMap((instance) => instance.projects),
-  ];
-  for (const group of groups) {
-    for (const record of group.sessions) {
-      const sourceTabId = record.planImplementationSource?.sourceTabId;
-      if (sourceTabId === undefined) continue;
-      const latest = launches[sourceTabId];
-      // Sidebar order and activity can change after dispatch; launch provenance
-      // cannot. Break equal launch timestamps by tab id, never iteration order.
-      if (
-        latest === undefined ||
-        record.launchedAt > latest.launchedAt ||
-        (record.launchedAt === latest.launchedAt && record.tabId > latest.tabId)
-      ) {
-        launches[sourceTabId] = record;
-        result[sourceTabId] = record.tabId;
-      }
+  const visit = (record: SessionSummary): void => {
+    const sourceTabId = record.planImplementationSource?.sourceTabId;
+    if (sourceTabId === undefined) return;
+    const latest = launches[sourceTabId];
+    // Sidebar order and activity can change after dispatch; launch provenance
+    // cannot. Break equal launch timestamps by tab id, never iteration order.
+    if (
+      latest === undefined ||
+      record.launchedAt > latest.launchedAt ||
+      (record.launchedAt === latest.launchedAt && record.tabId > latest.tabId)
+    ) {
+      launches[sourceTabId] = record;
+      result[sourceTabId] = record.tabId;
     }
+  };
+  for (const group of state.projects) {
+    for (const record of group.sessions) visit(record);
+  }
+  for (const record of state.ephemeralSessions ?? []) visit(record);
+  for (const instance of state.remoteInstances) {
+    for (const group of instance.projects) {
+      for (const record of group.sessions) visit(record);
+    }
+    for (const record of instance.ephemeralSessions ?? []) visit(record);
   }
   return result;
 }

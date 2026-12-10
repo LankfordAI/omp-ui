@@ -88,6 +88,14 @@ import {
 import type { FleetHostManager } from "./fleet-host-manager";
 import { TIMED_OUT, callFleetMember, messageOf, within } from "./fleet-member-call";
 
+/** Matches the pre-fix spawnRequestCodec message that stripped parseSpawnRequest detail. */
+function isBareSpawnCodecError(msg: string): boolean {
+  return (
+    msg.includes("argument 0 must be a valid spawn request") &&
+    !msg.includes("argument 0 must be a valid spawn request (")
+  );
+}
+
 /** Each status summary races this window; a slow owner reads "summary unavailable". */
 const SUMMARY_TIMEOUT_MS = 5_000;
 /**
@@ -416,32 +424,80 @@ export class SessionScheduler {
             : (this.#deps.request(target.machineKey, CH.spawnSession, [s]) as Promise<SpawnAnswer>);
         let unknown: string;
         try {
+          let currentSpawn = spawn;
           let answer: SpawnAnswer | typeof TIMED_OUT;
-          try {
-            answer = await within(sendSpawn(spawn), deadlineMs);
-          } catch (err) {
-            const msg = messageOf(err);
-            if (!local && msg.includes("unknown field ephemeralProviderEnv")) {
-              throw new Error(`${machineName} runs an older omp-ui without ephemeral key forwarding — update omp-ui there.`, { cause: err });
-            }
-            if (!local && msg.includes("unknown field ephemeralWorkspace")) {
-              throw new Error(`${machineName} runs an older omp-ui without ephemeral workspaces — update omp-ui there.`, { cause: err });
-            }
-            // #1329: an older remote owner predating `preferredModel` rejects
-            // the unknown key before minting anything. Retry once without the
-            // soft preference so the remote falls back to its own favorites/project chain.
-            if (!local && spawn.fleet?.preferredModel !== undefined && msg.includes("unknown field preferredModel")) {
-              const { preferredModel: _dropped, ...compatFleet } = spawn.fleet;
-              answer = await within(sendSpawn({ ...spawn, fleet: compatFleet }), deadlineMs);
-            }
-            // #1431: an older remote owner predating `capabilityOverrides`
-            // rejects the unknown key before minting anything. Retry once
-            // without the key — the child falls back to clean overrides, and
-            // everything else about the dispatch is unchanged.
-            else if (!local && spawn.capabilityOverrides !== undefined && msg.includes("unknown field capabilityOverrides")) {
-              const { capabilityOverrides: _dropped, ...compatSpawn } = spawn;
-              answer = await within(sendSpawn(compatSpawn), deadlineMs);
-            } else {
+          for (let attempt = 0; ; attempt += 1) {
+            try {
+              answer = await within(sendSpawn(currentSpawn), deadlineMs);
+              break;
+            } catch (err) {
+              if (local) throw err;
+              const msg = messageOf(err);
+              if (msg.includes("unknown field ephemeralProviderEnv")) {
+                throw new Error(
+                  `${machineName} runs an older omp-ui without ephemeral key forwarding — update omp-ui there.`,
+                  { cause: err },
+                );
+              }
+              if (msg.includes("unknown field ephemeralWorkspace")) {
+                throw new Error(
+                  `${machineName} runs an older omp-ui without ephemeral workspaces — update omp-ui there.`,
+                  { cause: err },
+                );
+              }
+              // #1329: an older remote owner predating `preferredModel` rejects
+              // the unknown key before minting anything. Retry without the soft
+              // preference so the remote falls back to its own favorites/project chain.
+              if (
+                attempt < 2 &&
+                currentSpawn.fleet?.preferredModel !== undefined &&
+                msg.includes("unknown field preferredModel")
+              ) {
+                const { preferredModel: _dropped, ...compatFleet } = currentSpawn.fleet;
+                currentSpawn = { ...currentSpawn, fleet: compatFleet };
+                continue;
+              }
+              // #1431: an older remote owner predating `capabilityOverrides`
+              // rejects the unknown key before minting anything. Retry without
+              // the key — the child falls back to clean overrides, and
+              // everything else about the dispatch is unchanged.
+              if (
+                attempt < 2 &&
+                currentSpawn.capabilityOverrides !== undefined &&
+                msg.includes("unknown field capabilityOverrides")
+              ) {
+                const { capabilityOverrides: _dropped, ...compatSpawn } = currentSpawn;
+                currentSpawn = compatSpawn;
+                continue;
+              }
+              if (isBareSpawnCodecError(msg)) {
+                if (ephemeralWorkspace !== null) {
+                  throw new Error(
+                    `${machineName} runs an older omp-ui without ephemeral workspaces — update omp-ui there.`,
+                    { cause: err },
+                  );
+                }
+                if (ephemeralProviderEnv !== undefined) {
+                  throw new Error(
+                    `${machineName} runs an older omp-ui without ephemeral key forwarding — update omp-ui there.`,
+                    { cause: err },
+                  );
+                }
+                if (
+                  attempt === 0 &&
+                  (currentSpawn.fleet?.preferredModel !== undefined ||
+                    currentSpawn.capabilityOverrides !== undefined)
+                ) {
+                  const { capabilityOverrides: _droppedCap, ...withoutCap } = currentSpawn;
+                  if (withoutCap.fleet?.preferredModel !== undefined) {
+                    const { preferredModel: _droppedPref, ...compatFleet } = withoutCap.fleet;
+                    currentSpawn = { ...withoutCap, fleet: compatFleet };
+                  } else {
+                    currentSpawn = withoutCap;
+                  }
+                  continue;
+                }
+              }
               throw err;
             }
           }
@@ -723,6 +779,28 @@ export class SessionScheduler {
             this.#deps.request(req.machineKey, CH.spawnSession, [compatSpawn]) as Promise<SpawnAnswer>,
             remainingMs(),
           );
+        } else if (isBareSpawnCodecError(msg)) {
+          if (ephemeralWorkspace !== null) {
+            throw new Error(
+              `${machineName} runs an older omp-ui without interactive ephemeral workspaces — update omp-ui there.`,
+              { cause: err },
+            );
+          }
+          if (forwardedKeys) {
+            throw new Error(
+              `${machineName} runs an older omp-ui without ephemeral key forwarding — update omp-ui there.`,
+              { cause: err },
+            );
+          }
+          if (spawn.mode === "rpc-ui" && spawn.preferredModel !== undefined) {
+            const { preferredModel: _dropped, ...compatSpawn } = spawn;
+            answer = await within(
+              this.#deps.request(req.machineKey, CH.spawnSession, [compatSpawn]) as Promise<SpawnAnswer>,
+              remainingMs(),
+            );
+          } else {
+            throw err;
+          }
         } else {
           throw err;
         }

@@ -185,6 +185,9 @@ export function CommandPalette() {
       for (const s of group.sessions) pushSession(s, group.project.name);
     }
     for (const s of state?.chats ?? []) pushSession(s, "Chat");
+    for (const s of state?.ephemeralSessions ?? []) {
+      pushSession(s, s.ephemeralWorkspace?.projectName ?? "Ephemeral");
+    }
     // Stable sort: rank wins, then newest open; equal stamps keep source
     // order. Never subtract: -Infinity - -Infinity is NaN (the sidebar's rule).
     sessions.sort((a, b) =>

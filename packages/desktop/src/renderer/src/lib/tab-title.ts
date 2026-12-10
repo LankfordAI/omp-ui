@@ -15,11 +15,15 @@ export function tabTitle(state: BackendState | null, tabId: string): string | un
   }
   const chat = state.chats.find((s) => s.tabId === tabId);
   if (chat !== undefined) return chat.title;
+  const ephemeral = state.ephemeralSessions?.find((s) => s.tabId === tabId);
+  if (ephemeral !== undefined) return ephemeral.title;
   for (const instance of state.remoteInstances) {
     for (const group of instance.projects) {
       const record = group.sessions.find((s) => s.tabId === tabId);
       if (record !== undefined) return `${instance.nickname} · ${record.title}`;
     }
+    const remoteEphemeral = instance.ephemeralSessions?.find((s) => s.tabId === tabId);
+    if (remoteEphemeral !== undefined) return `${instance.nickname} · ${remoteEphemeral.title}`;
   }
   return undefined;
 }

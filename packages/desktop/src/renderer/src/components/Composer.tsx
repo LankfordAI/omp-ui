@@ -735,10 +735,18 @@ export const Composer = memo(function Composer({
   const mentionState = useStore((s) => (mentionOpen ? s.state : null));
   const mentionSessions = useMemo((): MentionSession[] => {
     if (mentionState === null) return NO_SESSIONS;
+    const remoteInstance = instanceId === null ? undefined : findInstance(mentionState, instanceId);
     const pool =
       instanceId === null
-        ? [...mentionState.projects.flatMap((p) => p.sessions), ...mentionState.chats]
-        : (findInstance(mentionState, instanceId)?.projects.flatMap((p) => p.sessions) ?? []);
+        ? [
+            ...mentionState.projects.flatMap((p) => p.sessions),
+            ...mentionState.chats,
+            ...(mentionState.ephemeralSessions ?? []),
+          ]
+        : [
+            ...(remoteInstance?.projects.flatMap((p) => p.sessions) ?? []),
+            ...(remoteInstance?.ephemeralSessions ?? []),
+          ];
     return pool
       .filter((s) => s.tabId !== tabId && s.sessionId !== null && s.live !== "missing")
       .sort((a, b) => (b.cachedModified ?? "").localeCompare(a.cachedModified ?? ""))
