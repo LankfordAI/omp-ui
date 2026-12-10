@@ -292,13 +292,13 @@ describe("artifact reference drafts", () => {
     const instanceId = id(9);
     const state = { ...base, artifactLibraryEnabled: true, remoteInstances: [remoteInstance({ id: instanceId, nickname: "remote-box", projects: [] })] };
     h.useStore.setState({ state, rpc: { [h.TAB]: rpcTabState(), fresh: rpcTabState() }, advisorDefaults: { [`${instanceId}::/q`]: { enabled: false, model: null } } });
-    const spawn = h.deferred<{ tabId: string }>();
-    h.mockBackend.remoteInstanceRequest.mockImplementation(async (_instance, channel) => channel === "session:spawn" ? spawn.promise : undefined);
+    const spawn = h.deferred<{ tabId: string; mode: "rpc-ui"; projectCwd: string; ephemeralWorkspace: null; forwardedKeys: false }>();
+    h.mockBackend.fleetSpawnInteractive.mockImplementationOnce(() => spawn.promise);
     const moving = h.useStore.getState().moveUnpromptedSession(h.TAB, { projectCwd: "/q", instanceId }, { text: "move", images: [], documents: [], annotations: [], references: [], artifactReferences: [] });
     await h.flushMicrotasks();
     expect(h.useStore.getState().attachArtifactReference(h.TAB, reference)).toBe(true);
     expect(h.useStore.getState().attachArtifactRefresh(h.TAB, refreshEntry(27))).toBe(true);
-    spawn.resolve({ tabId: "fresh" });
+    spawn.resolve({ tabId: "fresh", mode: "rpc-ui", projectCwd: "/q", ephemeralWorkspace: null, forwardedKeys: false });
     await expect(moving).resolves.toBeNull();
     expect(h.mockBackend.deleteSession).not.toHaveBeenCalled();
     // A refused move drops nothing: the source keeps both chips.

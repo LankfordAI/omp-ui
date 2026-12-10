@@ -317,15 +317,25 @@ describe("prompting, slash commands, and session ops", () => {
     h.mockBackend.remoteInstanceRequest.mockImplementation(async (_id, channel) =>
       channel === "session:spawn" ? { tabId: "fresh-remote" } : { enabled: false, model: null },
     );
+    h.mockBackend.fleetSpawnInteractive.mockResolvedValueOnce({
+      tabId: "fresh-remote",
+      mode: "rpc-ui",
+      projectCwd: "/remote/p",
+      ephemeralWorkspace: null,
+      forwardedKeys: false,
+    });
 
     await h.useStore.getState().runSlashCommand(h.TAB, "/new");
 
-    // Never the local main: the request must carry the instance route.
+    // Never the local main: the request must carry the instance route via fleetSpawnInteractive.
     expect(h.mockBackend.spawnSession).not.toHaveBeenCalled();
-    expect(h.mockBackend.remoteInstanceRequest).toHaveBeenCalledWith(
-      "inst-1",
-      "session:spawn",
-      [expect.objectContaining({ origin: "new", projectCwd: "/remote/p", mode: "rpc-ui" })],
+    expect(h.mockBackend.fleetSpawnInteractive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        machineKey: "inst-1",
+        projectCwd: "/remote/p",
+        remoteProjectCwd: "/remote/p",
+        mode: "rpc-ui",
+      }),
     );
     // The landed tab keeps its owner, so follow-up traffic follows it.
     expect(

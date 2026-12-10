@@ -601,7 +601,7 @@ describe("FleetGitBundleService and local helpers (real git repos)", () => {
     const originBaseSha = await commitFile(origin, "a.txt", "hello\n", "init");
     const ephemeralBaseSha = await createDeterministicEphemeralBaseCommit(origin, originBaseSha);
     const wsRoot = makeTempDir("fleet-ephem-ttl-root-");
-    const service = new FleetGitBundleService({ ephemeralWorkspaceTtlMs: 40 });
+    const service = new FleetGitBundleService({ ephemeralWorkspaceTtlMs: 300 });
 
     const stageOne = async (syncId: string, retained: () => boolean): Promise<string> => {
       const bundle = await createLocalGitBundle(origin, ephemeralBaseSha, null);
@@ -644,11 +644,16 @@ describe("FleetGitBundleService and local helpers (real git repos)", () => {
 
     try {
       const unclaimed = await stageOne("ttl-unclaimed", () => false);
-      const claimed = await stageOne("ttl-claimed", () => true);
       expect(fs.existsSync(unclaimed)).toBe(true);
+      const claimed = await stageOne("ttl-claimed", () => true);
       expect(fs.existsSync(claimed)).toBe(true);
-      await new Promise((r) => setTimeout(r, 120));
+      // Wait for real TTL expiry against filesystem cleanup (git subprocesses preclude fake timers).
+      const deadline = Date.now() + 3_000;
+      while (fs.existsSync(unclaimed) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
       expect(fs.existsSync(unclaimed)).toBe(false);
+      await new Promise((r) => setTimeout(r, 350));
       expect(fs.existsSync(claimed)).toBe(true);
     } finally {
       service.dispose();

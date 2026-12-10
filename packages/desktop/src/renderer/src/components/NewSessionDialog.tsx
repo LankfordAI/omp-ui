@@ -104,7 +104,10 @@ export function NewSessionDialog() {
   // Load fleet machines whenever any remote instance is present so both the
   // "here" face (local isGitRepo + peer configuredProviders) and the "fleet"
   // face can surface ephemeral workspace options and API-key forwarding hints.
-  const readMachines = useCallback(() => backend.fleetMachines(), []);
+  const readMachines = useCallback(
+    () => (typeof backend.fleetMachines === "function" ? backend.fleetMachines() : Promise.resolve([])),
+    [],
+  );
   const { load } = useLoad(joined.length > 0 ? readMachines : null);
   const machines = load.status === "loaded" ? load.value : null;
 
