@@ -13173,7 +13173,7 @@ describe("linked plan-to-build review pair atomic worktree & lifecycle rules (is
     const closeLinkForPlanner = vi.fn(async () => null);
     const { manager, registry } = setup({
       mode: "rpc-ui",
-      planReviews: () => ({ closeLinkForPlanner, preventsModeTransition: () => false, hostToolRoleForRecord: () => "none", stagedInitialCommands: () => [], canPark: () => false, preventsSettleHibernation: () => false, onTurnStarted: () => {}, onTurnEnded: () => {}, onWakeDelivered: () => {}, onHumanBuilderPrompt: () => {}, noteSessionId: () => {}, disposeForDeletedTab: () => {} }) as never,
+      planReviews: () => ({ closeLinkForPlanner, preventsModeTransition: () => false, hostToolRoleForRecord: () => "none", stagedInitialCommands: () => [], canPark: () => false, preventsSettleHibernation: () => false, onTurnStarted: () => {}, onTurnEnded: () => {}, onExit: () => {}, onWakeDelivered: () => {}, onHumanBuilderPrompt: () => {}, noteSessionId: () => {}, disposeForDeletedTab: () => {} }) as never,
     });
     const { project, worktreePath, plannerId, builderId } = await makeLinkedPair(manager, registry, "omp-ui/linked-rel");
     for (const rpc of rpcInstances) rpc.kill.mockImplementation(() => rpc.exit(0));
@@ -13202,7 +13202,7 @@ describe("linked plan-to-build review pair atomic worktree & lifecycle rules (is
     const closeLinkForPlanner = vi.fn(async () => null);
     const { manager, registry } = setup({
       mode: "rpc-ui",
-      planReviews: () => ({ closeLinkForPlanner, preventsModeTransition: () => false, hostToolRoleForRecord: () => "none", stagedInitialCommands: () => [], canPark: () => false, preventsSettleHibernation: () => false, onTurnStarted: () => {}, onTurnEnded: () => {}, onWakeDelivered: () => {}, onHumanBuilderPrompt: () => {}, noteSessionId: () => {}, disposeForDeletedTab: () => {} }) as never,
+      planReviews: () => ({ closeLinkForPlanner, preventsModeTransition: () => false, hostToolRoleForRecord: () => "none", stagedInitialCommands: () => [], canPark: () => false, preventsSettleHibernation: () => false, onTurnStarted: () => {}, onTurnEnded: () => {}, onExit: () => {}, onWakeDelivered: () => {}, onHumanBuilderPrompt: () => {}, noteSessionId: () => {}, disposeForDeletedTab: () => {} }) as never,
     });
     const { worktreePath, plannerId, builderId } = await makeLinkedPair(manager, registry, "omp-ui/linked-settle");
     for (const rpc of rpcInstances) rpc.kill.mockImplementation(() => rpc.exit(0));
@@ -13226,7 +13226,7 @@ describe("linked plan-to-build review pair atomic worktree & lifecycle rules (is
     const disposeForDeletedTab = vi.fn();
     const { manager, registry } = setup({
       mode: "rpc-ui",
-      planReviews: () => ({ disposeForDeletedTab, preventsModeTransition: () => false, hostToolRoleForRecord: () => "none", stagedInitialCommands: () => [], canPark: () => false, preventsSettleHibernation: () => false, onTurnStarted: () => {}, onTurnEnded: () => {}, onWakeDelivered: () => {}, onHumanBuilderPrompt: () => {}, noteSessionId: () => {} }) as never,
+      planReviews: () => ({ disposeForDeletedTab, preventsModeTransition: () => false, hostToolRoleForRecord: () => "none", stagedInitialCommands: () => [], canPark: () => false, preventsSettleHibernation: () => false, onTurnStarted: () => {}, onTurnEnded: () => {}, onExit: () => {}, onWakeDelivered: () => {}, onHumanBuilderPrompt: () => {}, noteSessionId: () => {} }) as never,
     });
     const { worktreePath, plannerId, builderId } = await makeLinkedPair(manager, registry, "omp-ui/linked-del");
     for (const rpc of rpcInstances) rpc.kill.mockImplementation(() => rpc.exit(0));
@@ -13249,7 +13249,7 @@ describe("linked plan-to-build review pair atomic worktree & lifecycle rules (is
   it("renameWorktreeBranch updates planner and builder in lockstep, forkSession strips planReview, and rpcSend blocks mode transitions", async () => {
     const { manager, registry, sent, sessionsRoot } = setup({
       mode: "rpc-ui",
-      planReviews: () => ({ preventsModeTransition: (id: string) => id === plannerId, hostToolRoleForRecord: () => "none", stagedInitialCommands: () => [], canPark: () => false, preventsSettleHibernation: () => false, onTurnStarted: () => {}, onTurnEnded: () => {}, onWakeDelivered: () => {}, onHumanBuilderPrompt: () => {}, noteSessionId: () => {}, disposeForDeletedTab: () => {} }) as never,
+      planReviews: () => ({ preventsModeTransition: (id: string) => id === plannerId, hostToolRoleForRecord: () => "none", stagedInitialCommands: () => [], canPark: () => false, preventsSettleHibernation: () => false, onTurnStarted: () => {}, onTurnEnded: () => {}, onExit: () => {}, onWakeDelivered: () => {}, onHumanBuilderPrompt: () => {}, noteSessionId: () => {}, disposeForDeletedTab: () => {} }) as never,
     });
     const { plannerId, builderId } = await makeLinkedPair(manager, registry, "omp-ui/linked-ren");
 
@@ -13295,6 +13295,7 @@ describe("linked plan-to-build review pair atomic worktree & lifecycle rules (is
           canPark: () => false,
           preventsSettleHibernation: () => false,
           onTurnStarted: () => {},
+          onExit: () => {},
           onTurnEnded: () => {},
           onWakeDelivered: () => {},
           noteSessionId: () => {},

@@ -219,6 +219,7 @@ export class PlanReviewManager {
   private readonly builderTurnSeq = new Map<string, number>();
   private readonly lastReviewedBuilderTurnSeq = new Map<string, number>();
   private readonly waitingForPlannerRelaunch = new Set<string>();
+  private readonly startingPlanners = new Set<string>();
   private readonly now: () => number;
   private disposed = false;
 
@@ -414,6 +415,21 @@ export class PlanReviewManager {
    * - binds both records, upgrades planner host tools, and persists `<linkId>.json`.
    */
   async start(plannerTabId: string, req: StartLinkedPlanBuildRequest): Promise<StartLinkedPlanBuildResult> {
+    if (this.startingPlanners.has(plannerTabId)) {
+      throw new Error("A linked plan review start is already in progress for this planner.");
+    }
+    this.startingPlanners.add(plannerTabId);
+    try {
+      return await this.startInner(plannerTabId, req);
+    } finally {
+      this.startingPlanners.delete(plannerTabId);
+    }
+  }
+
+  private async startInner(
+    plannerTabId: string,
+    req: StartLinkedPlanBuildRequest,
+  ): Promise<StartLinkedPlanBuildResult> {
     if (!this.deps.isEnabled()) {
       throw new Error("Linked plan-to-build review is disabled in Settings → Experimental.");
     }
@@ -845,6 +861,38 @@ export class PlanReviewManager {
         await this.stageAndWakeBuildFinished(link);
         this.scheduleWarmPark(tabId, BUILDER_PARK_IDLE_MS);
       }
+    });
+  }
+
+  /**
+   * Called from SessionManager's FrameObserver when a linked session process exits.
+   * Intentional stops (warm-park, relaunch, settle) are ignored; unexpected crashes while
+   * the exited side owns the active turn transition the link to `needs-human` with a notice.
+   */
+  onExit(tabId: string, info?: { exitCode: number; intentional: boolean }): void {
+    if (info?.intentional === true) return;
+    const link = this.linkForTab(tabId);
+    if (!link || !isActivePlanReviewPhase(link.phase)) return;
+
+    const isPlanner = link.plannerTabId === tabId;
+    const isBuilder = link.builderTabId === tabId;
+    const relevantCrash =
+      (isBuilder && link.phase === "building") ||
+      (isPlanner && (link.phase === "reviewing" || link.phase === "awaiting-planner"));
+    if (!relevantCrash) return;
+
+    void this.enqueue(link.linkId, async () => {
+      if (!isActivePlanReviewPhase(link.phase)) return;
+      this.cancelWarmPark(link.plannerTabId);
+      this.cancelWarmPark(link.builderTabId);
+      const who = isPlanner ? "Planner" : "Builder";
+      const codeSuffix = info !== undefined ? ` (exit code ${info.exitCode})` : "";
+      link.phase = "needs-human";
+      link.reason = `${who} process exited unexpectedly${codeSuffix}`;
+      link.pendingWake = null;
+      this.persist(link);
+      this.deps.broadcast();
+      this.raiseHumanAttention(link, "needs-human", link.reason);
     });
   }
 

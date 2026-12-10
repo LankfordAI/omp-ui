@@ -1168,7 +1168,7 @@ export class SessionManager {
             this.deps.planReviews?.()?.onTurnEnded(tabId, frame);
           }
         },
-        onExit: () => {},
+        onExit: (tabId, info) => this.deps.planReviews?.()?.onExit(tabId, info),
         dispose: () => {},
       },
     ];

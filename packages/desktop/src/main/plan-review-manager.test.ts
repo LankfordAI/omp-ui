@@ -439,4 +439,33 @@ describe("PlanReviewManager", () => {
     await flushAsync();
     expect(h.resumed).toHaveLength(1);
   });
+
+  it("serializes concurrent start() calls for the same planner so two builders cannot be spawned", async () => {
+    const h = makeHarness();
+    const p1 = h.manager.start("tab-planner", BASE_START_REQ);
+    const p2 = h.manager.start("tab-planner", BASE_START_REQ);
+    await expect(p2).rejects.toThrow(/already in progress/);
+    const res = await p1;
+    expect(res.builderTabId).toBe("tab-builder-1");
+    expect(h.deps.spawnBuilder).toHaveBeenCalledTimes(1);
+  });
+
+  it("transitions active link to needs-human on unexpected process exit and ignores intentional parks", async () => {
+    const h = makeHarness();
+    await h.manager.start("tab-planner", BASE_START_REQ);
+
+    // Intentional warm-park of planner during building does NOT trip needs-human
+    h.manager.onExit("tab-planner", { exitCode: 0, intentional: true });
+    await flushAsync();
+    expect(h.manager.listSummaries()[0]?.phase).toBe("building");
+
+    // Unexpected crash of builder during building transitions to needs-human and notifies user
+    h.manager.onExit("tab-builder-1", { exitCode: 137, intentional: false });
+    await flushAsync();
+    expect(h.manager.listSummaries()[0]).toMatchObject({
+      phase: "needs-human",
+      reason: "Builder process exited unexpectedly (exit code 137)",
+    });
+    expect(h.notifications).toHaveLength(1);
+  });
 });
