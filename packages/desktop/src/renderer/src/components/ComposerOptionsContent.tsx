@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { cn } from "../lib/cn";
 import { projectKey } from "../lib/project-key";
-import { repositoryMembers, type CheckoutEntry } from "../lib/repository-members";
+import { selectableHostsForSession, type SelectableHost } from "../lib/repository-members";
 import { modelFastTier } from "../lib/rpc-types";
 import { thinkingLevelColor } from "../lib/thinking-colors";
 import { effectivePlanEnabled, findOwner, findRecord, useStore } from "../store";
@@ -42,7 +42,7 @@ export interface ComposerOptionsContentProps {
   finishTabId: string | undefined;
   offerMachine: boolean;
   machineDisabled: boolean;
-  onPickMachine: ((member: CheckoutEntry) => void) | undefined;
+  onPickMachine: ((host: SelectableHost) => void) | undefined;
   onModeSelected: () => void;
   /** False for ComposerOptions's compact "loader" copy: it consumes the model
    *  picker hotkey but never opens, leaving that to the mounted sheet copy. */
@@ -69,12 +69,11 @@ export function useComposerOptionsState({
   const fastActive = useStore((s) => s.rpc[tabId]?.session.fastModeActive ?? false);
   const key = projectCwd === undefined ? undefined : projectKey(instanceId, projectCwd);
   const info = useStore((s) => (key === undefined ? undefined : s.branches[key]));
-  const memberCount = useStore((s) => {
-    const memberCwd = findOwner(s.state, tabId)?.record.projectCwd;
-    return offerMachine && memberCwd != null
-      ? repositoryMembers(s.state, instanceId, memberCwd).length
-      : 0;
-  });
+  const memberCount = useStore((s) =>
+    offerMachine
+      ? selectableHostsForSession(s.state, findOwner(s.state, tabId), { branches: s.branches }).length
+      : 0,
+  );
   return {
     planEnabled,
     defaultAgentMode,

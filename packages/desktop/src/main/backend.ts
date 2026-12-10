@@ -14,6 +14,7 @@ import {
   worktreeBranchPrefix,
   PROVIDER_KEY_SPECS,
   type FleetEphemeralWorkspace,
+  type FleetInteractiveSpawnRequest,
   browseDirectories,
   effectiveThemeId,
   checkoutBranch,
@@ -2782,6 +2783,7 @@ export class MainBackend {
         [CH.fleetSessionSummary]: (tabId: string) => this.fleetSessionSummary(tabId),
         [CH.fleetMachines]: () => this.fleetHosts.machines(),
         [CH.fleetDispatch]: (req: FleetDispatchRequest) => this.sessionScheduler.dispatch(req, { kind: "user" }),
+        [CH.fleetSpawnInteractive]: (req: FleetInteractiveSpawnRequest) => this.sessionScheduler.spawnInteractive(req),
         // Fleet exec ladder (issue #901, ADR-0062): these arrive through the
         // proxy as well; every rung decision lands inside FleetServer.
         [CH.fleetExec]: (req: FleetExecRequest) => this.fleetServer.exec(req),

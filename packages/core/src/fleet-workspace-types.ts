@@ -1,5 +1,5 @@
 import { CONTROL_CHARS } from "./fleet";
-import { isValidGitSha, sanitizeLocalPullBranchName } from "./fleet-git-sync";
+import { isSafeSyncId, isValidGitSha, sanitizeLocalPullBranchName } from "./fleet-git-sync";
 
 /** One level under the fleet-workspaces root; nothing else there is ours to delete. */
 export const FLEET_WORKSPACE_DIR_RE = /^ws-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -22,6 +22,8 @@ export interface FleetEphemeralWorkspace {
   ephemeralBaseSha: string;
   /** Working branch checked out in `ws-<uuid>`. */
   branch: string;
+  /** Per-launch sync id owning the orchestrator WIP pin ref (`refs/omp-ui/ephemeral-base/<syncId>`). */
+  syncId?: string | null;
   /** ISO timestamp once the directory is wiped on settle/finish; null/undefined while present. */
   cleanedAt?: string | null;
 }
@@ -43,6 +45,7 @@ export function isFleetEphemeralWorkspace(value: unknown): value is FleetEphemer
     "originBaseSha",
     "ephemeralBaseSha",
     "branch",
+    "syncId",
     "cleanedAt",
   ];
   if (Object.keys(v).some((k) => !allowed.includes(k))) return false;
@@ -91,6 +94,13 @@ export function isFleetEphemeralWorkspace(value: unknown): value is FleetEphemer
   if (typeof v.ephemeralBaseSha !== "string" || !isValidGitSha(v.ephemeralBaseSha)) return false;
   if (typeof v.branch !== "string" || sanitizeLocalPullBranchName(v.branch) === null) return false;
   if (
+    v.syncId !== undefined &&
+    v.syncId !== null &&
+    (typeof v.syncId !== "string" || !isSafeSyncId(v.syncId))
+  ) {
+    return false;
+  }
+  if (
     v.cleanedAt !== undefined &&
     v.cleanedAt !== null &&
     (typeof v.cleanedAt !== "string" || v.cleanedAt === "" || CONTROL_CHARS.test(v.cleanedAt))
@@ -117,6 +127,7 @@ export function parseFleetEphemeralWorkspace(
     originBaseSha: value.originBaseSha.toLowerCase(),
     ephemeralBaseSha: value.ephemeralBaseSha.toLowerCase(),
     branch: sanitizeLocalPullBranchName(value.branch)!,
+    ...(value.syncId === undefined ? {} : { syncId: value.syncId }),
     ...(value.cleanedAt === undefined ? {} : { cleanedAt: value.cleanedAt }),
   };
 }

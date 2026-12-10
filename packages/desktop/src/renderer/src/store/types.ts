@@ -22,7 +22,7 @@ import type {
   FleetUpdateAllRun,
   PlacementPreference,
 } from "@omp-ui/core/fleet";
-import type { FleetPullBranchOptions, FleetPullBranchResult } from "@omp-ui/core/fleet-git-sync";
+import type { FleetPullBranchOptions, FleetPullBranchResult, FleetSyncBaseMode } from "@omp-ui/core/fleet-git-sync";
 import type { FleetPairingInviteView } from "@omp-ui/core/fleet-peers";
 import type { MagicKeyword } from "@omp-ui/core/magic-keywords";
 import type { SessionCommand } from "@omp-ui/core/session-command";
@@ -1631,8 +1631,16 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
      *  write-quiet against the memory system. Never a default.
      *  `{ planMode: true }` starts the fresh session in plan mode (rpc-ui
      *  only; ignored for pty). `{ background: true }` lands the tab without
-     *  taking focus (issue #982). */
-    opts?: { private?: boolean; planMode?: boolean; background?: boolean },
+     *  taking focus (issue #982). `ephemeral`, `syncBase`, and `ephemeralBranch`
+     *  configure an interactive remote launch via `fleet:spawnInteractive`. */
+    opts?: {
+      private?: boolean;
+      planMode?: boolean;
+      background?: boolean;
+      ephemeral?: boolean;
+      syncBase?: FleetSyncBaseMode;
+      ephemeralBranch?: string | null;
+    },
   ): Promise<string | null>;
   /** Spawns a fresh Chat (local only) and lands its tab; resolves its tabId, or null when it never landed. */
   newChat(opts?: { private?: boolean; background?: boolean; askSource?: { tabId: string; title: string } }): Promise<string | null>;
@@ -1656,7 +1664,12 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
       | { mint: { branch: string; baseRef: string | null; baseBranch: string | null } }
       | { checkout: { branch: string } },
     instanceId?: string | null,
-    opts?: { planMode?: boolean; background?: boolean; private?: boolean },
+    opts?: {
+      planMode?: boolean;
+      background?: boolean;
+      private?: boolean;
+      syncBase?: FleetSyncBaseMode;
+    },
   ): Promise<string | null>;
   /**
    * One launcher action (the New session dialog, and the fresh-session
@@ -1689,6 +1702,12 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
       /** A private session (issue #852); passed only by the hero's
        *  background send, carrying the privacy of the session it was typed in. */
       private?: boolean;
+      /** Stage a disposable ephemeral workspace on the target remote instance. */
+      ephemeral?: boolean;
+      /** Commit sync mode for remote ephemeral staging or remote worktree minting. */
+      syncBase?: FleetSyncBaseMode;
+      /** Optional branch name for a newly staged ephemeral workspace. */
+      ephemeralBranch?: string | null;
     },
   ): Promise<string | null>;
   /**
@@ -1745,7 +1764,7 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
    */
   moveUnpromptedSession(
     tabId: string,
-    target: { projectCwd: string; instanceId: string | null },
+    target: { projectCwd: string; instanceId: string | null; ephemeral?: boolean },
     draft: {
       text: string;
       images: ImageAttachment[];

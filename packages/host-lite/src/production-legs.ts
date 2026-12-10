@@ -101,6 +101,14 @@ export async function buildProductionFleetLegs(deps: ProductionFleetLegsDeps): P
         ),
       getRoots: () => registry.getSetting("fleetProjectRoots"),
       fleetWorkspacesRoot: path.join(dataDir, "fleet-workspaces"),
+      isEphemeralWorkspaceRetained: (absPath) => {
+        const target = path.resolve(absPath);
+        return registry.sessions.some(
+          (s) =>
+            s.ephemeralWorkspace != null &&
+            path.resolve(s.ephemeralWorkspace.workspacePath) === target,
+        );
+      },
     }),
     ...(sessions.fleetSessions !== undefined ? { sessions: sessions.fleetSessions } : {}),
     ...(sessions.providerKeys !== undefined ? { providerKeys: sessions.providerKeys } : {}),

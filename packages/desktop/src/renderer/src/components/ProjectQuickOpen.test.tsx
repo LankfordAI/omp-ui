@@ -670,4 +670,32 @@ describe("ProjectQuickOpen identity colours", () => {
     expect(leadOf("bravo").querySelector("img")).toBeNull();
     expect(leadOf("bravo").textContent).toBe("BR");
   });
+
+  it("adds Start on <nickname> drill-in actions for joined fleet members (ephemeral or persistent)", () => {
+    const rendered = renderQuickOpen();
+    // Add a second joined remote member without a checkout of bravo.
+    const st = useStore.getState().state!;
+    useStore.setState({
+      state: {
+        ...st,
+        remoteInstances: [
+          ...st.remoteInstances,
+          remoteInstance({ id: "inst-2", nickname: "gpu-box", projects: [] }),
+        ],
+      },
+    });
+    drillIn();
+    const labels = rowLabels();
+    expect(labels.slice(0, 4)).toEqual([
+      "New session",
+      "New terminal session",
+      "New private session",
+      "New session…",
+    ]);
+    expect(labels).toContain("Start on gpu-box");
+    const ephemRow = rowByLabel("Start on gpu-box")!;
+    expect(ephemRow.textContent).toContain("Ephemeral workspace");
+    act(() => ephemRow.click());
+    expect(rendered.newSession).toHaveBeenCalledWith("/b", "rpc-ui", "inst-2", { ephemeral: true });
+  });
 });

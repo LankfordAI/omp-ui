@@ -1,8 +1,8 @@
 import { useMemo, useRef, useState } from "react";
 import { cn } from "../lib/cn";
-import { repositoryMembers, type CheckoutEntry } from "../lib/repository-members";
+import { selectableHostsForSession, type SelectableHost } from "../lib/repository-members";
 import { useDismissal } from "../lib/use-dismissal";
-import { findInstance, findOwner, useStore } from "../store";
+import { findOwner, useStore } from "../store";
 import { ICON_STROKE, Menu, MenuItem, tipProps } from "./ui";
 
 /**
@@ -21,20 +21,22 @@ export function MachineChip({
 }: {
   tabId: string;
   disabled: boolean;
-  /** Called with the picked member; the composer owns the move. */
-  onPick: (member: CheckoutEntry) => void;
+  /** Called with the picked host; the composer owns the move. */
+  onPick: (host: SelectableHost) => void;
   /** `flow` expands the menu in-flow instead of floating above the chip. */
   placement?: "float" | "flow";
   /** `touch` applies 44px mobile touch targets. */
   density?: "desktop" | "touch";
 }) {
   const state = useStore((s) => s.state);
+  const branches = useStore((s) => s.branches);
   const owner = useMemo(() => findOwner(state, tabId), [state, tabId]);
   const instanceId = owner?.instanceId ?? null;
   const projectCwd = owner?.record.projectCwd ?? null;
-  const members = useMemo(
-    () => (projectCwd === null ? [] : repositoryMembers(state, instanceId, projectCwd)),
-    [state, instanceId, projectCwd],
+  const isEphemeralRecord = owner?.record.ephemeralWorkspace != null;
+  const hosts = useMemo(
+    () => selectableHostsForSession(state, owner, { branches }),
+    [state, branches, owner],
   );
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLSpanElement | null>(null);
@@ -48,11 +50,10 @@ export function MachineChip({
     restoreFocus: () => triggerRef.current?.focus(),
   });
 
-  if (members.length < 2) return null;
+  if (hosts.length < 2) return null;
 
   const nicknames = new Map((state?.remoteInstances ?? []).map((i) => [i.id, i.nickname]));
   const local = "This computer";
-
   return (
     <span
       ref={rootRef}
@@ -89,29 +90,34 @@ export function MachineChip({
             placement === "flow" ? "mt-1 w-full basis-full" : "absolute bottom-full left-0 mb-1 w-60",
           )}
         >
-          {members.map((m) => {
-            const current = m.instanceId === instanceId && m.projectCwd === projectCwd;
-            const unreachable = m.instanceId !== null && findInstance(state, m.instanceId)?.status !== "joined";
-            // The path disambiguates a remote checkout or a same-machine twin.
-            const showPath =
-              m.instanceId !== null || members.filter((o) => o.instanceId === m.instanceId).length > 1;
+          {hosts.map((host) => {
+            const current =
+              host.instanceId === instanceId &&
+              (isEphemeralRecord ? host.ephemeral : !host.ephemeral && host.projectCwd === projectCwd);
+            const unreachable = !host.reachable;
+            // The path (or "Ephemeral workspace") disambiguates remote checkouts and same-machine twins.
+            const showSublabel =
+              host.ephemeral ||
+              host.instanceId !== null ||
+              hosts.filter((o) => o.instanceId === host.instanceId).length > 1;
+            const sublabel = host.ephemeral ? "Ephemeral workspace" : host.projectCwd;
             return (
               <MenuItem
-                key={`${m.instanceId ?? "local"}\u0000${m.projectCwd}`}
+                key={`${host.instanceId ?? "local"}\u0000${host.ephemeral ? "ephemeral" : host.projectCwd}`}
                 role="menuitemradio"
                 aria-checked={current}
                 disabled={unreachable}
-                title={unreachable ? "Not connected" : m.projectCwd}
+                title={unreachable ? "Not connected" : (host.title ?? host.projectCwd)}
                 onSelect={() => {
                   setOpen(false);
-                  if (!current) onPick(m);
+                  if (!current) onPick(host);
                 }}
                 className={cn("flex-col items-start", current && "text-iris")}
               >
-                <span className="block truncate font-mono text-xs">
-                  {m.instanceId === null ? local : (nicknames.get(m.instanceId) ?? m.instanceId)}
-                </span>
-                {showPath && <span className="block truncate font-mono text-xs text-ink-faint">{m.projectCwd}</span>}
+                <span className="block truncate font-mono text-xs">{host.label}</span>
+                {showSublabel && (
+                  <span className="block truncate font-mono text-xs text-ink-faint">{sublabel}</span>
+                )}
               </MenuItem>
             );
           })}

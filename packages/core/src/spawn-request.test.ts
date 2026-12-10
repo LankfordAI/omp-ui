@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSpawnRequest } from "./spawn-request";
+import { parseFleetInteractiveSpawnRequest, parseSpawnRequest } from "./spawn-request";
 import type { SpawnRequest } from "./types";
 
 const newRpcRequest: SpawnRequest = {
@@ -379,5 +379,119 @@ describe("parseSpawnRequest", () => {
         }
       }
     });
+  });
+
+  describe("top-level ephemeralWorkspace and preferredModel validation", () => {
+    const validEphemeralWorkspace = {
+      workspacePath: "/data/fleet-workspaces/ws-11111111-2222-4333-8444-555555555555",
+      projectName: "demo",
+      originRepositoryKey: "github.com/acme/demo",
+      originProjectCwd: "/local/demo",
+      originInstanceId: "inst-local",
+      originBaseSha: "a".repeat(40),
+      ephemeralBaseSha: "b".repeat(40),
+      branch: "omp-ui/demo-1234",
+      syncId: "sync-123",
+    };
+
+    it("accepts top-level ephemeralWorkspace and preferredModel on rpc-ui requests with worktree: null", () => {
+      const parsed = parseSpawnRequest({
+        ...newRpcRequest,
+        worktree: null,
+        ephemeralWorkspace: validEphemeralWorkspace,
+        preferredModel: "anthropic/claude-sonnet-4-5",
+      });
+      expect(parsed).toMatchObject({
+        mode: "rpc-ui",
+        ephemeralWorkspace: validEphemeralWorkspace,
+        preferredModel: "anthropic/claude-sonnet-4-5",
+      });
+    });
+
+    it("rejects ephemeralWorkspace and preferredModel on pty requests", () => {
+      expect(() =>
+        parseSpawnRequest({
+          ...newPtyRequest,
+          worktree: null,
+          ephemeralWorkspace: validEphemeralWorkspace,
+        }),
+      ).toThrow(/requires rpc-ui/);
+      expect(() =>
+        parseSpawnRequest({
+          ...newPtyRequest,
+          preferredModel: "anthropic/claude-sonnet-4-5",
+        }),
+      ).toThrow(/requires rpc-ui/);
+    });
+
+    it("rejects ephemeralWorkspace alongside a non-null worktree or nested fleet.ephemeralWorkspace", () => {
+      expect(() =>
+        parseSpawnRequest({
+          ...newRpcRequest,
+          ephemeralWorkspace: validEphemeralWorkspace,
+        }),
+      ).toThrow(/cannot be combined with worktree/);
+      expect(() =>
+        parseSpawnRequest({
+          origin: "new",
+          mode: "rpc-ui",
+          projectCwd: validEphemeralWorkspace.workspacePath,
+          advisor: false,
+          cols: 80,
+          rows: 24,
+          worktree: null,
+          ephemeralWorkspace: validEphemeralWorkspace,
+          fleet: {
+            dispatchId: "d1",
+            batchId: null,
+            title: "Task",
+            prompt: "Do work",
+            requestedBy: { instanceId: "inst-local", label: "host", kind: "user", sourceTabId: null },
+            ephemeralWorkspace: validEphemeralWorkspace,
+          },
+        }),
+      ).toThrow(/cannot be combined with fleet or swarm ephemeralWorkspace/);
+    });
+  });
+});
+
+describe("parseFleetInteractiveSpawnRequest", () => {
+  const base = {
+    machineKey: "remote-1",
+    projectCwd: "/local/demo",
+    cols: 80,
+    rows: 24,
+  };
+
+  it("accepts minimal and full interactive remote spawn requests", () => {
+    expect(parseFleetInteractiveSpawnRequest(base)).toEqual(base);
+    expect(
+      parseFleetInteractiveSpawnRequest({
+        ...base,
+        remoteProjectCwd: null,
+        mode: "rpc-ui",
+        planMode: true,
+        private: true,
+        advisor: true,
+        advisorModel: "openrouter/advisor",
+        worktree: null,
+        ephemeralBranch: "feat/remote-branch",
+        syncBase: "commit-and-wip",
+      }),
+    ).toMatchObject({
+      machineKey: "remote-1",
+      remoteProjectCwd: null,
+      mode: "rpc-ui",
+      planMode: true,
+      ephemeralBranch: "feat/remote-branch",
+      syncBase: "commit-and-wip",
+    });
+  });
+
+  it("rejects LOCAL_MACHINE_KEY, planMode on pty, bad branch names, and unknown keys", () => {
+    expect(() => parseFleetInteractiveSpawnRequest({ ...base, machineKey: "local" })).toThrow(/not local/);
+    expect(() => parseFleetInteractiveSpawnRequest({ ...base, mode: "pty", planMode: true })).toThrow(/planMode/);
+    expect(() => parseFleetInteractiveSpawnRequest({ ...base, ephemeralBranch: "../bad" })).toThrow(/branch/);
+    expect(() => parseFleetInteractiveSpawnRequest({ ...base, extraField: 1 })).toThrow(/unknown field extraField/);
   });
 });

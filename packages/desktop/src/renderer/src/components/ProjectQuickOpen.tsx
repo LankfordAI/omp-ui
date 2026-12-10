@@ -5,7 +5,8 @@ import { cn } from "../lib/cn";
 import { fuzzyBest, highlightRuns } from "../lib/fuzzy";
 import { formatHotkey, useHotkeys, type HotkeyMap } from "../lib/hotkeys";
 import { identityWash } from "../lib/project-colors";
-import { checkoutEntries, groupByRepository, projectIdentitySeed, type CheckoutEntry } from "../lib/repository-members";
+import { checkoutEntries, groupByRepository, projectIdentitySeed, selectableHostsForProject, type CheckoutEntry } from "../lib/repository-members";
+import { projectKey } from "../lib/project-key";
 import { useCompactShell } from "../lib/responsive";
 import { remoteVsCodeRow, useRemoteVsCodeTarget } from "../lib/remote-vscode";
 import { isChatTab, useStore } from "../store";
@@ -72,6 +73,7 @@ export function ProjectQuickOpen() {
   const seed = useStore((s) => s.projectQuickOpen);
   const closeProjectQuickOpen = useStore((s) => s.closeProjectQuickOpen);
   const state = useStore((s) => s.state);
+  const branches = useStore((s) => s.branches);
   const focused = useStore((s) => s.tabs.find((tab) => tab.tabId === s.activeTabId) ?? null);
   const newSession = useStore((s) => s.newSession);
   const newChat = useStore((s) => s.newChat);
@@ -244,7 +246,26 @@ export function ProjectQuickOpen() {
     action("newSessionDialog", "New session…", () =>
       openNewSessionDialog({ projectCwd: p, instanceId: i }),
     );
-    // Open targets are host-local launches: never for a remote checkout, and
+    const localMember = pageRow.members?.find((m) => m.instanceId === null) ?? (i === null ? { projectCwd: p, instanceId: null } : undefined);
+    const localBranchInfo = localMember !== undefined ? branches[projectKey(null, localMember.projectCwd)] : undefined;
+    const isLocalGitRepo = localBranchInfo !== undefined ? localBranchInfo.repoRoot !== null : true;
+    const otherHosts = selectableHostsForProject(state, i, p, { isLocalGitRepo }).filter(
+      (host) => host.reachable && !(host.instanceId === i && !host.ephemeral && host.projectCwd === p),
+    );
+    for (const host of otherHosts) {
+      action(
+        `startOn:${host.instanceId ?? "local"}:${host.ephemeral ? "ephemeral" : host.projectCwd}`,
+        `Start on ${host.label}`,
+        () =>
+          void newSession(
+            host.projectCwd,
+            host.ephemeral ? "rpc-ui" : undefined,
+            host.instanceId,
+            host.ephemeral ? { ephemeral: true } : undefined,
+          ),
+        { sub: host.ephemeral ? "Ephemeral workspace" : host.projectCwd },
+      );
+    }
     // the compact shell has no desktop to hand them to.
     if (i === null && !compact) {
       const openIn = (target: ProjectOpenTarget, label: string): void => {
@@ -302,6 +323,7 @@ export function ProjectQuickOpen() {
     removeProject,
     openCopyProjectDialog,
     state,
+    branches,
     reportError,
   ]);
 

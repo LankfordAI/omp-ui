@@ -1236,6 +1236,10 @@ export interface NewRpcSpawnRequest extends NewSpawnRequestBase {
   fleet?: FleetSpawnSpec;
   /** Internal /swarm worker spawn spec (ADR-0103, #1492); rejected on pty, chat, resume, or fleet requests. */
   swarm?: SwarmSpawnSpec;
+  /** Top-level disposable ephemeral workspace for interactive remote sessions. */
+  ephemeralWorkspace?: FleetEphemeralWorkspace | null;
+  /** Soft preferred model selector (`provider/id`) used when no project/fleet pin applies. */
+  preferredModel?: string;
   /** RAM-only per-session provider env vars forwarded from orchestrator; never persisted or logged. */
   ephemeralProviderEnv?: Record<string, string>;
 }

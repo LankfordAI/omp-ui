@@ -547,6 +547,13 @@ describe("remote instance project and session actions (issue #416)", () => {
     h.mockBackend.remoteInstanceRequest.mockImplementation(async (_id, channel) =>
       channel === "session:spawn" ? { tabId: "fresh" } : { enabled: false, model: null },
     );
+    h.mockBackend.fleetSpawnInteractive.mockResolvedValueOnce({
+      tabId: "fresh",
+      mode: "rpc-ui",
+      projectCwd: "/p",
+      ephemeralWorkspace: null,
+      forwardedKeys: false,
+    });
     await h.useStore.getState().newSession("/p", "rpc-ui", INSTANCE);
     expect(h.mockBackend.spawnSession).not.toHaveBeenCalled();
     expect(h.mockBackend.remoteInstanceRequest).toHaveBeenCalledWith(
@@ -554,10 +561,14 @@ describe("remote instance project and session actions (issue #416)", () => {
       "advisor:defaults",
       ["/p"],
     );
-    expect(h.mockBackend.remoteInstanceRequest).toHaveBeenCalledWith(
-      INSTANCE,
-      "session:spawn",
-      [expect.objectContaining({ projectCwd: "/p", advisor: true, advisorModel: "remote/advisor" })],
+    expect(h.mockBackend.fleetSpawnInteractive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        machineKey: INSTANCE,
+        projectCwd: "/p",
+        remoteProjectCwd: "/p",
+        advisor: true,
+        advisorModel: "remote/advisor",
+      }),
     );
     expect(h.useStore.getState().tabs).toEqual([
       tabInfo({ tabId: "fresh", mode: "rpc-ui", projectCwd: "/p", instanceId: INSTANCE }),
@@ -3002,6 +3013,13 @@ describe("moveUnpromptedSession (issue #936)", () => {
       },
     });
     h.mockBackend.spawnSession.mockResolvedValue({ tabId: FRESH });
+    h.mockBackend.fleetSpawnInteractive.mockResolvedValue({
+      tabId: FRESH,
+      mode: "rpc-ui",
+      projectCwd: "/p",
+      ephemeralWorkspace: null,
+      forwardedKeys: false,
+    });
     h.mockBackend.remoteInstanceRequest.mockImplementation(async (_id, channel) =>
       channel === "session:spawn" ? { tabId: FRESH } : undefined,
     );
@@ -3014,11 +3032,19 @@ describe("moveUnpromptedSession (issue #936)", () => {
       .moveUnpromptedSession(h.TAB, toRemote, { text: "fix the login bug", images: [image], documents: [pdf], annotations: [], references: [] });
 
     expect(next).toBe(FRESH);
-    // Routed to the target instance's backend, not the local one.
+    // Routed through fleetSpawnInteractive for the target remote instance, not local spawnSession.
     expect(h.mockBackend.spawnSession).not.toHaveBeenCalled();
-    expect(h.mockBackend.remoteInstanceRequest).toHaveBeenCalledWith(INSTANCE, "session:spawn", [
-      expect.objectContaining({ origin: "new", projectCwd: "/p", mode: "rpc-ui", private: true, planMode: true }),
-    ]);
+    expect(h.mockBackend.fleetSpawnInteractive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        machineKey: INSTANCE,
+        projectCwd: "/p",
+        remoteProjectCwd: "/p",
+        mode: "rpc-ui",
+        private: true,
+        planMode: true,
+        worktree: null,
+      }),
+    );
     const st = h.useStore.getState();
     expect(st.rpc[FRESH]!.composerQueue).toEqual({
       images: [image],
@@ -3028,6 +3054,97 @@ describe("moveUnpromptedSession (issue #936)", () => {
     expect(h.mockBackend.deleteSession).toHaveBeenCalledWith(h.TAB, false);
     expect(st.tabs.map((tab) => tab.tabId)).toEqual([FRESH]);
     expect(st.tabs[0]!.instanceId).toBe(INSTANCE);
+  });
+
+  it("moves an unprompted local session onto a joined peer via ephemeral workspace and back to local checkout", async () => {
+    seed();
+    const EPHEM_CWD = "/remote/fleet-workspaces/ws-11111111-2222-4333-8444-555555555555";
+    const ew = {
+      workspacePath: EPHEM_CWD,
+      projectName: "p",
+      originRepositoryKey: "github.com/acme/p",
+      originProjectCwd: "/p",
+      originInstanceId: "inst-local",
+      originBaseSha: "a".repeat(40),
+      ephemeralBaseSha: "b".repeat(40),
+      branch: "omp-ui/p",
+      syncId: "sync-1",
+    };
+    h.mockBackend.fleetSpawnInteractive.mockResolvedValueOnce({
+      tabId: FRESH,
+      mode: "rpc-ui",
+      projectCwd: EPHEM_CWD,
+      ephemeralWorkspace: ew,
+      forwardedKeys: true,
+    });
+
+    const movedToRemote = await h.useStore
+      .getState()
+      .moveUnpromptedSession(
+        h.TAB,
+        { projectCwd: "/p", instanceId: INSTANCE, ephemeral: true },
+        { text: "run remotely", images: [], documents: [], annotations: [], references: [] },
+      );
+
+    expect(movedToRemote).toBe(FRESH);
+    expect(h.mockBackend.fleetSpawnInteractive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        machineKey: INSTANCE,
+        projectCwd: "/p",
+        remoteProjectCwd: null,
+        mode: "rpc-ui",
+        worktree: null,
+      }),
+    );
+    // Tab mounts with the actual remote ephemeral workspace projectCwd returned by fleetSpawnInteractive.
+    expect(h.useStore.getState().tabs[0]).toMatchObject({
+      tabId: FRESH,
+      mode: "rpc-ui",
+      projectCwd: EPHEM_CWD,
+      instanceId: INSTANCE,
+    });
+
+    // Now move that unprompted ephemeral session back to This computer.
+    const BACK = "tab-back-local";
+    const base = h.useStore.getState().state!;
+    const ephemRec = {
+      ...base.projects[0]!.sessions[0]!,
+      tabId: FRESH,
+      sessionId: null,
+      projectCwd: EPHEM_CWD,
+      ephemeralWorkspace: ew,
+    };
+    h.useStore.setState({
+      state: {
+        ...base,
+        remoteInstances: [
+          remoteInstance({
+            id: INSTANCE,
+            projects: [{ project: { ...base.projects[0]!.project, path: EPHEM_CWD }, sessions: [ephemRec] }],
+          }),
+        ],
+      },
+      rpc: { ...h.useStore.getState().rpc, [BACK]: rpcTabState() },
+    });
+    h.mockBackend.spawnSession.mockResolvedValueOnce({ tabId: BACK });
+
+    const movedBack = await h.useStore
+      .getState()
+      .moveUnpromptedSession(
+        FRESH,
+        { projectCwd: "/p", instanceId: null, ephemeral: false },
+        { text: "back locally", images: [], documents: [], annotations: [], references: [] },
+      );
+
+    expect(movedBack).toBe(BACK);
+    expect(h.mockBackend.spawnSession).toHaveBeenCalledWith(
+      expect.objectContaining({ origin: "new", projectCwd: "/p", mode: "rpc-ui" }),
+    );
+    expect(h.useStore.getState().tabs.find((t) => t.tabId === BACK)).toMatchObject({
+      tabId: BACK,
+      projectCwd: "/p",
+      instanceId: null,
+    });
   });
 
   it("moves between local checkouts through the local backend", async () => {

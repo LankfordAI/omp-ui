@@ -27,6 +27,7 @@ import type {
 } from "@omp-ui/core/types";
 import type { ProjectMcpPreference } from "@omp-ui/core/mcp-preferences";
 import { LOCAL_MACHINE_KEY } from "@omp-ui/core/fleet";
+import type { FleetSyncBaseMode } from "@omp-ui/core/fleet-git-sync";
 import { GUIDED_ROUTINE_COMMAND } from "@omp-ui/core/routine";
 import { backend, backendFor } from "../../backend";
 import {
@@ -48,6 +49,7 @@ import type { DocumentRef } from "../../lib/document-context";
 import { noticeItem, settleRunningItems, type AdvisorNote } from "../../lib/transcript";
 import { randomId } from "../../lib/random-id";
 import { projectKey } from "../../lib/project-key";
+import { repositoryMembers } from "../../lib/repository-members";
 import { isSessionSettled } from "../../lib/sidebar-sessions";
 import {
   dropExited,
@@ -79,6 +81,8 @@ import type {
  * after the notice still lands its tab exactly once.
  */
 const SPAWN_SETTLE_MS = 30_000;
+/** Remote interactive launch ceiling (5 s margin over main's 90 s USER_FLEET_DEADLINE_MS). */
+const REMOTE_SPAWN_SETTLE_MS = 95_000;
 
 /** Post-verdict close-out window on the planning source before the handoff
  * reap lands (issue #844): a compliant planner ends its verdict turn in
@@ -1101,55 +1105,93 @@ export function createLifecycleSlice(
     // Privacy is deliberately deliberate (issue #852): only the explicit menu
     // entries pass the flag; no caller inherits it from stored state.
     // `background` (issue #982) lands the tab without taking focus.
-    opts: { private?: boolean; planMode?: boolean; background?: boolean } = {},
+    opts: {
+      private?: boolean;
+      planMode?: boolean;
+      background?: boolean;
+      ephemeral?: boolean;
+      syncBase?: FleetSyncBaseMode;
+      ephemeralBranch?: string | null;
+    } = {},
   ): Promise<string | null> => {
+    const isEphemeral = instanceId !== null && opts.ephemeral === true;
     const { mode, advisor, advisorModel } = await resolveSpawnParams(
       projectCwd,
-      { mode: modeOverride },
-      instanceId,
+      { mode: isEphemeral ? "rpc-ui" : modeOverride },
+      isEphemeral ? null : instanceId,
     );
     let landed = false;
     let spawnedId: string | null = null;
-    const landTab = ({ tabId }: { tabId: string }) => {
+    const landTab = (result: { tabId: string; mode?: SessionMode; projectCwd?: string }) => {
+      const { tabId } = result;
+      const landedMode = result.mode ?? mode;
+      const landedCwd = result.projectCwd ?? projectCwd;
       spawnedId = tabId;
       if (landed) return;
       landed = true;
       set((s) => ({
-        tabs: [...s.tabs, { tabId, mode, projectCwd, hidden: false, instanceId }],
+        tabs: [...s.tabs, { tabId, mode: landedMode, projectCwd: landedCwd, hidden: false, instanceId }],
         ...(opts.background === true ? {} : focusOn(tabId)),
         exited: dropExited(s.exited, tabId),
       }));
       // A fresh session is the moment the user checks what the remote has
       // (issue #708): fire the upstream read the chip's badge needs, without
       // awaiting it — a slow fetch must never delay the tab landing.
-      void get().refreshBranches(projectCwd, { fetchUpstream: true }, instanceId);
+      void get().refreshBranches(landedCwd, { fetchUpstream: true }, instanceId);
     };
-    const request: SpawnRequest =
-      mode === "pty"
-        ? {
-            origin: "new",
-            projectCwd,
-            mode: "pty",
-            advisor,
-            advisorModel,
-            cols: 80,
-            rows: 24,
-            worktree: null,
-            ...(opts.private === true ? { private: true } : {}),
-          }
-        : {
-            origin: "new",
-            projectCwd,
-            mode: "rpc-ui",
-            advisor,
-            advisorModel,
-            cols: 80,
-            rows: 24,
-            worktree: null,
-            ...(opts.private === true ? { private: true } : {}),
-            ...(opts.planMode === true ? { planMode: true } : {}),
-          };
-    const pending = backendFor(instanceId).spawnSession(request);
+    const useFleetInteractive =
+      instanceId !== null && (isEphemeral || typeof backend.fleetSpawnInteractive === "function");
+    let pending: Promise<{ tabId: string; mode?: SessionMode; projectCwd?: string }>;
+    if (useFleetInteractive) {
+      const localMatchPath = isEphemeral
+        ? projectCwd
+        : (repositoryMembers(get().state, instanceId, projectCwd).find((m) => m.instanceId === null)?.projectCwd ?? null);
+      const effectiveMode: SessionMode = isEphemeral ? "rpc-ui" : mode;
+      pending = backend.fleetSpawnInteractive({
+        machineKey: instanceId,
+        projectCwd: localMatchPath ?? projectCwd,
+        remoteProjectCwd: isEphemeral ? null : projectCwd,
+        mode: effectiveMode,
+        ...(effectiveMode === "rpc-ui" && opts.planMode === true ? { planMode: true } : {}),
+        ...(opts.private === true ? { private: true } : {}),
+        advisor,
+        advisorModel,
+        cols: 80,
+        rows: 24,
+        worktree: null,
+        ...(isEphemeral && opts.ephemeralBranch !== undefined ? { ephemeralBranch: opts.ephemeralBranch } : {}),
+        syncBase: opts.syncBase ?? "commit",
+      });
+    } else {
+      const request: SpawnRequest =
+        mode === "pty"
+          ? {
+              origin: "new",
+              projectCwd,
+              mode: "pty",
+              advisor,
+              advisorModel,
+              cols: 80,
+              rows: 24,
+              worktree: null,
+              ...(opts.private === true ? { private: true } : {}),
+            }
+          : {
+              origin: "new",
+              projectCwd,
+              mode: "rpc-ui",
+              advisor,
+              advisorModel,
+              cols: 80,
+              rows: 24,
+              worktree: null,
+              ...(opts.private === true ? { private: true } : {}),
+              ...(opts.planMode === true ? { planMode: true } : {}),
+            };
+      pending = backendFor(instanceId).spawnSession(request);
+    }
+    const settleMs = useFleetInteractive ? REMOTE_SPAWN_SETTLE_MS : SPAWN_SETTLE_MS;
+    const settleSecs = Math.round(settleMs / 1000);
     // Late landing: after the timeout notice below has fired, a spawn that
     // eventually completes still mounts its tab — exactly once, through the
     // shared `landed` flag; a late rejection is swallowed because the
@@ -1160,8 +1202,8 @@ export function createLifecycleSlice(
         pending.then(landTab),
         new Promise<never>((_, reject) =>
           window.setTimeout(
-            () => reject(new Error("The new session did not start within 30 s. It may still be starting — check breadcrumbs.log in the app's logs folder.")),
-            SPAWN_SETTLE_MS,
+            () => reject(new Error(`The new session did not start within ${settleSecs} s. It may still be starting — check breadcrumbs.log in the app's logs folder.`)),
+            settleMs,
           ),
         ),
       ]);
@@ -1258,39 +1300,16 @@ export function createLifecycleSlice(
       | { mint: { branch: string; baseRef: string | null; baseBranch: string | null } }
       | { checkout: { branch: string } },
     instanceId: string | null = null,
-    opts: { planMode?: boolean; background?: boolean; private?: boolean } = {},
+    opts: { planMode?: boolean; background?: boolean; private?: boolean; syncBase?: FleetSyncBaseMode } = {},
   ): Promise<string | null> => {
     const { mode, advisor, advisorModel } =
       await resolveSpawnParams(projectCwd, undefined, instanceId);
-    const request: SpawnRequest =
-      mode === "pty"
-        ? {
-            origin: "new",
-            projectCwd,
-            mode: "pty",
-            advisor,
-            advisorModel,
-            cols: 80,
-            rows: 24,
-            worktree: spec,
-            ...(opts.private === true ? { private: true } : {}),
-          }
-        : {
-            origin: "new",
-            projectCwd,
-            mode: "rpc-ui",
-            advisor,
-            advisorModel,
-            cols: 80,
-            rows: 24,
-            worktree: spec,
-            ...(opts.private === true ? { private: true } : {}),
-            // Issue #1002: the dialog's Plan choice holds for a worktree too.
-            ...(opts.planMode === true ? { planMode: true } : {}),
-          };
     let landed = false;
     let spawnedId: string | null = null;
-    const landTab = ({ tabId }: { tabId: string }): void => {
+    const landTab = (result: { tabId: string; mode?: SessionMode; projectCwd?: string }): void => {
+      const { tabId } = result;
+      const landedMode = result.mode ?? mode;
+      const landedCwd = result.projectCwd ?? projectCwd;
       spawnedId = tabId;
       if (landed) return;
       landed = true;
@@ -1298,15 +1317,65 @@ export function createLifecycleSlice(
       // Surface it in the lists without a network round trip (mirrors the
       // branches slice's createBranch).
       if ("mint" in spec && spec.mint.baseBranch !== null) {
-        void get().refreshBranches(projectCwd, { fetchUpstream: false }, instanceId);
+        void get().refreshBranches(landedCwd, { fetchUpstream: false }, instanceId);
       }
       set((s) => ({
-        tabs: [...s.tabs, { tabId, mode, projectCwd, hidden: false, instanceId }],
+        tabs: [...s.tabs, { tabId, mode: landedMode, projectCwd: landedCwd, hidden: false, instanceId }],
         ...(opts.background === true ? {} : focusOn(tabId)),
         exited: dropExited(s.exited, tabId),
       }));
     };
-    const pending = backendFor(instanceId).spawnSession(request);
+    const useFleetInteractive =
+      instanceId !== null && typeof backend.fleetSpawnInteractive === "function";
+    let pending: Promise<{ tabId: string; mode?: SessionMode; projectCwd?: string }>;
+    if (useFleetInteractive) {
+      const localMatchPath =
+        repositoryMembers(get().state, instanceId, projectCwd).find((m) => m.instanceId === null)?.projectCwd ?? null;
+      pending = backend.fleetSpawnInteractive({
+        machineKey: instanceId,
+        projectCwd: localMatchPath ?? projectCwd,
+        remoteProjectCwd: projectCwd,
+        mode,
+        ...(mode === "rpc-ui" && opts.planMode === true ? { planMode: true } : {}),
+        ...(opts.private === true ? { private: true } : {}),
+        advisor,
+        advisorModel,
+        cols: 80,
+        rows: 24,
+        worktree: spec,
+        syncBase: opts.syncBase ?? "commit",
+      });
+    } else {
+      const request: SpawnRequest =
+        mode === "pty"
+          ? {
+              origin: "new",
+              projectCwd,
+              mode: "pty",
+              advisor,
+              advisorModel,
+              cols: 80,
+              rows: 24,
+              worktree: spec,
+              ...(opts.private === true ? { private: true } : {}),
+            }
+          : {
+              origin: "new",
+              projectCwd,
+              mode: "rpc-ui",
+              advisor,
+              advisorModel,
+              cols: 80,
+              rows: 24,
+              worktree: spec,
+              ...(opts.private === true ? { private: true } : {}),
+              // Issue #1002: the dialog's Plan choice holds for a worktree too.
+              ...(opts.planMode === true ? { planMode: true } : {}),
+            };
+      pending = backendFor(instanceId).spawnSession(request);
+    }
+    const settleMs = useFleetInteractive ? REMOTE_SPAWN_SETTLE_MS : SPAWN_SETTLE_MS;
+    const settleSecs = Math.round(settleMs / 1000);
     // Late landing (issue #907): a spawn that outlives the settle window —
     // a wedged remote instance, a host on a slow git op — still mounts its
     // tab exactly once through the shared `landed` flag, and a late
@@ -1321,8 +1390,8 @@ export function createLifecycleSlice(
         new Promise<never>((_, reject) => {
           window.setTimeout(() => {
             timedOut = true;
-            reject(new Error("The new session did not start within 30 s. It may still be starting — check breadcrumbs.log in the app's logs folder."));
-          }, SPAWN_SETTLE_MS);
+            reject(new Error(`The new session did not start within ${settleSecs} s. It may still be starting — check breadcrumbs.log in the app's logs folder.`));
+          }, settleMs);
         }),
       ]);
     } catch (err) {
@@ -1366,11 +1435,21 @@ export function createLifecycleSlice(
       /** A private session (issue #852): only the hero's background send
        *  passes it, carrying the privacy of the session it was typed in. */
       private?: boolean;
+      ephemeral?: boolean;
+      syncBase?: FleetSyncBaseMode;
+      ephemeralBranch?: string | null;
     },
   ): Promise<string | null> => {
     const instanceId = opts.instanceId ?? null;
     const background = opts.background === true;
-    const spawnOpts = { planMode: opts.planMode === true, background, private: opts.private === true };
+    const spawnOpts = {
+      planMode: opts.planMode === true,
+      background,
+      private: opts.private === true,
+      ...(opts.ephemeral === true ? { ephemeral: true } : {}),
+      ...(opts.syncBase !== undefined ? { syncBase: opts.syncBase } : {}),
+      ...(opts.ephemeralBranch !== undefined ? { ephemeralBranch: opts.ephemeralBranch } : {}),
+    };
     const tabId = opts.worktree
       ? await newWorktreeSession(projectCwd, opts.worktree, instanceId, spawnOpts)
       : await newSession(projectCwd, undefined, instanceId, spawnOpts);
@@ -1541,7 +1620,7 @@ export function createLifecycleSlice(
    */
   const moveUnpromptedSession = async (
     tabId: string,
-    target: { projectCwd: string; instanceId: string | null },
+    target: { projectCwd: string; instanceId: string | null; ephemeral?: boolean },
     draft: {
       text: string;
       images: ImageAttachment[];
@@ -1552,6 +1631,12 @@ export function createLifecycleSlice(
     },
   ): Promise<string | null> => {
     const owner = findOwner(get().state, tabId);
+    const sameHost =
+      owner !== undefined &&
+      owner.instanceId === target.instanceId &&
+      (owner.record.ephemeralWorkspace != null
+        ? target.ephemeral === true
+        : owner.record.projectCwd === target.projectCwd && target.ephemeral !== true);
     if (
       owner === undefined ||
       owner.record.mode !== "rpc-ui" ||
@@ -1559,7 +1644,7 @@ export function createLifecycleSlice(
       owner.record.worktree !== null ||
       // Nothing materialized (lazy materialization): erasing loses no transcript.
       owner.record.sessionId !== null ||
-      (owner.instanceId === target.instanceId && owner.record.projectCwd === target.projectCwd)
+      sameHost
     ) {
       return null;
     }
@@ -1570,11 +1655,16 @@ export function createLifecycleSlice(
       return null;
     }
     if (get().artifactDrafts[tabId] === undefined && artifactReferences.length > 0 && !get().restoreArtifactReferences(tabId, artifactReferences)) return null;
-    const next = await newSession(target.projectCwd, undefined, target.instanceId, {
-      private: owner.record.private,
-      planMode: owner.record.agentMode === "plan",
-    });
-    // null: newSession already reported the failure or timeout.
+    const next = await newSession(
+      target.projectCwd,
+      target.ephemeral === true ? "rpc-ui" : undefined,
+      target.instanceId,
+      {
+        private: owner.record.private,
+        planMode: owner.record.agentMode === "plan",
+        ...(target.ephemeral === true ? { ephemeral: true } : {}),
+      },
+    );
     if (next === null) return null;
     // bootRpcTab resets the slot (freshRpcTabState has no composerQueue), so
     // a draft queued before boot would be wiped.

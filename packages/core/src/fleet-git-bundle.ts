@@ -35,6 +35,7 @@ import { fleetWorkspaceDirPath } from "./fleet-workspace";
 import { git, refArg, type GitOptions } from "./git";
 const GIT_BUNDLE_TIMEOUT_MS = 60_000;
 const GIT_PROBE_TIMEOUT_MS = 10_000;
+const EPHEMERAL_WORKSPACE_UNCLAIMED_TTL_MS = 5 * 60_000;
 const BASE64_STRICT_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 
 export type FleetGitRunner = (cwd: string, args: string[], options?: GitOptions) => Promise<string>;
@@ -50,6 +51,8 @@ export interface FleetGitBundleServiceOptions {
   tmpDir?: string;
   /** Optional git runner override for testing. */
   runGit?: FleetGitRunner;
+  /** Override TTL before reclaiming an unclaimed staged ephemeral workspace (default 5 min). */
+  ephemeralWorkspaceTtlMs?: number;
 }
 
 export interface FleetGitPushFinishContext {
@@ -61,6 +64,8 @@ export interface FleetGitPushFinishContext {
   addProject?: (projectCwd: string) => Promise<void> | void;
   /** Root directory for disposable ephemeral fleet workspaces (`<dataDir>/fleet-workspaces`). */
   fleetWorkspacesRoot?: string;
+  /** Returns true when a session currently retains `absPath`; enables unclaimed-workspace TTL cleanup. */
+  isEphemeralWorkspaceRetained?: (absPath: string) => boolean;
 }
 
 interface PushTransfer {
@@ -308,15 +313,18 @@ export class FleetGitBundleService {
   readonly #maxBytes: number;
   readonly #chunkBytes: number;
   readonly #idleMs: number;
+  readonly #ephemeralTtlMs: number;
   readonly #tmpDir: string;
   readonly #runGit: FleetGitRunner;
   readonly #pushes = new Map<string, PushTransfer>();
   readonly #pulls = new Map<string, PullTransfer>();
+  readonly #ephemeralTimers = new Set<NodeJS.Timeout>();
 
   constructor(options: FleetGitBundleServiceOptions = {}) {
     this.#maxBytes = options.maxBytes ?? FLEET_GIT_BUNDLE_MAX_BYTES;
     this.#chunkBytes = options.chunkBytes ?? FLEET_GIT_BUNDLE_CHUNK_BYTES;
     this.#idleMs = options.idleMs ?? FLEET_GIT_TRANSFER_IDLE_MS;
+    this.#ephemeralTtlMs = options.ephemeralWorkspaceTtlMs ?? EPHEMERAL_WORKSPACE_UNCLAIMED_TTL_MS;
     this.#tmpDir = options.tmpDir ?? os.tmpdir();
     this.#runGit = options.runGit ?? git;
   }
@@ -495,6 +503,9 @@ export class FleetGitBundleService {
           }).catch(() => "");
           if (existingEmail.trim() === "") {
             await this.#runGit(dest, ["config", "user.email", "omp-ui@local"], { timeoutMs: GIT_PROBE_TIMEOUT_MS });
+          }
+          if (ctx.isEphemeralWorkspaceRetained) {
+            this.#armEphemeralCleanup(dest, ctx.isEphemeralWorkspaceRetained);
           }
           return {
             status: "accepted",
@@ -762,8 +773,26 @@ export class FleetGitBundleService {
   dispose(): void {
     for (const id of [...this.#pushes.keys()]) this.#dropPush(id);
     for (const id of [...this.#pulls.keys()]) this.#dropPull(id);
+    for (const timer of this.#ephemeralTimers) clearTimeout(timer);
+    this.#ephemeralTimers.clear();
   }
 
+  #armEphemeralCleanup(dest: string, isRetained: (absPath: string) => boolean): void {
+    const timer = setTimeout(() => {
+      this.#ephemeralTimers.delete(timer);
+      let retained: boolean;
+      try {
+        retained = isRetained(dest);
+      } catch {
+        retained = true;
+      }
+      if (!retained) {
+        safeCleanupDir(dest);
+      }
+    }, this.#ephemeralTtlMs);
+    timer.unref();
+    this.#ephemeralTimers.add(timer);
+  }
   #armTimer(onExpire: () => void): NodeJS.Timeout {
     const timer = setTimeout(onExpire, this.#idleMs);
     timer.unref();

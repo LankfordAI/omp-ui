@@ -1680,6 +1680,7 @@ export class SessionManager {
     let freshTabId: string | undefined;
     let projectCwd: string | undefined;
     let mintedWorktree: SessionWorktree | null = null;
+    let canonicalEphemeralPath: string | null = null;
     let record: OwnedSessionRecord | undefined;
     /** Warm-child reservation (perf issue #908); spawnRpc owns it once called, the rollback tail releases it otherwise. */
     let warmHandoff: { slot: WarmSlot; planKey: string } | null = null;
@@ -1693,7 +1694,7 @@ export class SessionManager {
           (existing.ephemeralWorkspace.cleanedAt != null || !fs.existsSync(existing.ephemeralWorkspace.workspacePath))
         ) {
           throw new Error(
-            "This ephemeral fleet workspace was cleaned up when the session settled; start a new dispatch from the orchestrating machine.",
+            "This ephemeral fleet workspace was cleaned up when the session settled; start a new session from the orchestrating machine.",
           );
         }
         // A chat whose scratch dir the user deleted gets it back before omp
@@ -1723,7 +1724,7 @@ export class SessionManager {
             : (project?.lastThinkingLevel ?? null);
         const ephemeralWorkspace: FleetEphemeralWorkspace | null =
           req.mode === "rpc-ui"
-            ? (req.fleet?.ephemeralWorkspace ?? req.swarm?.ephemeralWorkspace ?? null)
+            ? (req.ephemeralWorkspace ?? req.fleet?.ephemeralWorkspace ?? req.swarm?.ephemeralWorkspace ?? null)
             : null;
         if (ephemeralWorkspace !== null) {
           const root = this.deps.getFleetWorkspacesRoot?.();
@@ -1736,13 +1737,18 @@ export class SessionManager {
           if (req.worktree !== null) {
             throw new Error("ephemeral fleet workspace sessions cannot also request a git worktree");
           }
+          canonicalEphemeralPath = ephemeralWorkspace.workspacePath;
         }
         // #956: resolve before anything is minted, so a refusal leaves no worktree
         // or record behind (the catch rethrows when neither exists).
         const fleetChoice =
-          req.fleet === undefined
-            ? null
-            : await this.#fleetModelChoice(req.fleet, project, thinkingSeed, extraProviderEnv);
+          req.fleet !== undefined
+            ? await this.#fleetModelChoice(req.fleet, project, thinkingSeed, extraProviderEnv)
+            : req.swarm === undefined &&
+                req.mode === "rpc-ui" &&
+                (extraProviderEnv !== undefined || req.preferredModel !== undefined)
+              ? await this.#interactiveModelChoice(req.preferredModel ?? null, project, thinkingSeed, extraProviderEnv)
+              : null;
         const minted = req.worktree;
         // reclaim pass ever races the creation. Existing checkouts go through
         // the spawn() wrapper above; "reuse" also references an existing path.
@@ -2012,6 +2018,9 @@ export class SessionManager {
       if (warmHandoff !== null) this.warmPool.release(warmHandoff.slot);
       const rollbackTabId = record?.tabId ?? freshTabId ?? (req.origin === "resume" ? req.resumeTabId : undefined);
       if (rollbackTabId) this.#ephemeralProviderEnv.delete(rollbackTabId);
+      if (fresh && !record && canonicalEphemeralPath !== null && this.deps.getFleetWorkspacesRoot) {
+        await removeFleetWorkspaceDir(this.deps.getFleetWorkspacesRoot(), canonicalEphemeralPath).catch(() => {});
+      }
       if (!rollbackTabId || projectCwd === undefined || (!record && !mintedWorktree)) throw cause;
       return this.rollbackSpawn(rollbackTabId, projectCwd, fresh, mintedWorktree, cause);
     }
@@ -3042,6 +3051,80 @@ export class SessionManager {
     });
     if (!result.ok) throw new Error(result.reason);
     return result.choice;
+  }
+
+  /**
+   * Resolves a runnable initial model for an interactive `rpc-ui` session carrying
+   * forwarded provider keys (`extraEnv`) and/or a top-level `preferredModel`.
+   * Falls back to the first reachable catalog model backed by forwarded env keys
+   * when no preferred/project model matches, or throws an actionable error if none exists.
+   */
+  async #interactiveModelChoice(
+    preferredModel: string | null,
+    project: ProjectRecord | undefined,
+    seedLevel: string | null,
+    extraEnv?: Record<string, string>,
+  ): Promise<FleetModelChoice> {
+    const projectModel = project?.defaultModel ?? project?.lastModel ?? null;
+    const catalog = await this.#readCatalog(extraEnv);
+    const reachable = async (model: string): Promise<boolean> => {
+      const resolve = this.deps.resolveModelHold;
+      if (resolve === undefined) return true;
+      try {
+        return (await resolve(model)) === null;
+      } catch {
+        return true;
+      }
+    };
+    const result = await resolveFleetModelChoice({
+      requestedModel: null,
+      preferredModel,
+      requestedLevel: null,
+      favoritesFirst: false,
+      projectModel,
+      seedLevel,
+      catalog,
+      favorites: this.deps.registry.getFavorites(),
+      reachable,
+    });
+    if (!result.ok) throw new Error(result.reason);
+    if (result.choice.model !== null || extraEnv === undefined) {
+      return result.choice;
+    }
+
+    if (!catalog.discovered) {
+      throw new Error(
+        `Could not read the model catalog with forwarded credentials (${catalog.error ?? "unknown error"}).`,
+      );
+    }
+    const forwardedKeys = new Set(Object.keys(extraEnv));
+    const forwardedProviders = new Set<string>();
+    for (const spec of PROVIDER_KEY_SPECS) {
+      if (spec.group !== "models") continue;
+      const names = [spec.env, ...(spec.alsoRead ?? [])];
+      if (names.some((name) => forwardedKeys.has(name))) {
+        forwardedProviders.add(spec.id.toLowerCase());
+      }
+    }
+    for (const row of catalog.models) {
+      if (!forwardedProviders.has(row.provider.toLowerCase())) continue;
+      const selector = `${row.provider}/${row.id}`;
+      if (await reachable(selector)) {
+        const efforts = row.thinking?.efforts ?? [];
+        const level = seedLevel === "auto" || (seedLevel !== null && efforts.includes(seedLevel)) ? seedLevel : null;
+        return { model: selector, thinkingLevel: level };
+      }
+    }
+    const configured = this.deps.providerKeys.configuredProviderIds().filter(
+      (id) => !PROVIDER_KEY_SPECS.some((s) => s.group === "search" && s.id === id.toLowerCase()),
+    );
+    if (configured.length > 0) {
+      return result.choice;
+    }
+    const providerList = [...forwardedProviders].join(", ") || "forwarded credentials";
+    throw new Error(
+      `No reachable model in this machine's catalog matches the forwarded provider credentials (${providerList}).`,
+    );
   }
 
   /**

@@ -32,6 +32,7 @@ import {
   isForwardableProviderEnv,
   mintBranchName,
   parseFleetDispatchRequest,
+  parseFleetInteractiveSpawnRequest,
   parseFleetModelChoice,
   providerEnvNamesForModel,
   sanitizeLocalPullBranchName,
@@ -47,6 +48,8 @@ import {
   type FleetEphemeralWorkspace,
   type FleetFinishOutcome,
   type FleetFinishRequest,
+  type FleetInteractiveSpawnRequest,
+  type FleetInteractiveSpawnResult,
   type FleetGitBundlePullAbortRequest,
   type FleetGitBundlePullChunkOutcome,
   type FleetGitBundlePullChunkRequest,
@@ -73,9 +76,11 @@ import {
   type FleetStopOutcome,
   type FleetToolFinishArgs,
   type FleetToolSendArgs,
+  type NewPtySpawnRequest,
   type NewRpcSpawnRequest,
   type PlacementCandidate,
   type SessionCapabilityOverrides,
+  type SessionMode,
   type SessionRoutine,
   type SessionSummary,
   type SpawnAnswer,
@@ -490,6 +495,264 @@ export class SessionScheduler {
     return { batchId, outcomes };
   }
 
+  /**
+   * Launches one interactive session on a joined remote fleet member, reusing
+   * ephemeral workspace staging, base-commit sync, and RAM-only API key forwarding.
+   */
+  async spawnInteractive(
+    raw: FleetInteractiveSpawnRequest,
+    opts: { deadlineMs?: number } = {},
+  ): Promise<FleetInteractiveSpawnResult> {
+    const req = parseFleetInteractiveSpawnRequest(raw);
+    const totalDeadlineMs = opts.deadlineMs ?? USER_FLEET_DEADLINE_MS;
+    const deadlineAt = this.#now() + totalDeadlineMs;
+    const remainingMs = (): number => Math.max(1_000, deadlineAt - this.#now());
+    const ensureBudget = (machineName: string): void => {
+      if (this.#now() >= deadlineAt) {
+        throw new Error(
+          `No answer from ${machineName} within ${Math.round(totalDeadlineMs / 1000)} s; the session may still start there.`,
+        );
+      }
+    };
+
+    const machinesResult = await within(this.#deps.hosts.machines(), remainingMs());
+    if (machinesResult === TIMED_OUT) {
+      throw new Error(
+        `Timed out reading fleet machine status within ${Math.round(totalDeadlineMs / 1000)} s.`,
+      );
+    }
+    const targetMachine = machinesResult.find((m) => m.key === req.machineKey);
+    if (!targetMachine) {
+      throw new Error(`Remote machine "${req.machineKey}" is not joined.`);
+    }
+    const machineName = fleetMachineName(targetMachine);
+    if (targetMachine.status !== "ready" || targetMachine.report === null) {
+      throw new Error(`${machineName} is not ready (${targetMachine.status}).`);
+    }
+
+    const localMachine = machinesResult.find((m) => m.key === LOCAL_MACHINE_KEY);
+    const localProjects = localMachine?.report?.projects ?? [];
+    const remoteProjects = targetMachine.report.projects;
+    const localProject = localProjects.find((p) => p.path === req.projectCwd);
+    const remoteProject =
+      req.remoteProjectCwd != null
+        ? remoteProjects.find((p) => p.path === req.remoteProjectCwd)
+        : localProject?.repositoryKey != null
+          ? remoteProjects.find((p) => p.repositoryKey === localProject.repositoryKey)
+          : remoteProjects.find((p) => p.path === req.projectCwd);
+
+    let spawn: NewPtySpawnRequest | NewRpcSpawnRequest;
+    let ephemeralWorkspace: FleetEphemeralWorkspace | null = null;
+    let pinnedWipRef: { localCwd: string; ref: string } | null = null;
+    let forwardedKeys: boolean;
+
+    if (remoteProject !== undefined) {
+      const keyPlan = this.resolveEphemeralProviderEnv(targetMachine, null, null);
+      if (!keyPlan.ok) {
+        throw new Error(keyPlan.reason);
+      }
+      forwardedKeys = keyPlan.env !== undefined;
+      const mode: SessionMode = req.mode ?? "rpc-ui";
+      if (mode === "pty" && keyPlan.env !== undefined) {
+        throw new Error(
+          `Forwarding API keys to ${machineName} requires a native (rpc-ui) session, not a terminal (PTY) session.`,
+        );
+      }
+      let effectiveWorktree = req.worktree ?? null;
+      const syncBase = req.syncBase ?? "commit";
+      if (
+        effectiveWorktree !== null &&
+        "mint" in effectiveWorktree &&
+        effectiveWorktree.mint.baseRef === null &&
+        syncBase !== "none" &&
+        hasLocalGitCheckout(localProject?.path)
+      ) {
+        ensureBudget(machineName);
+        const synced = await this.#syncBaseCommitToMember({
+          localCwd: localProject.path,
+          machineKey: targetMachine.key,
+          machineName,
+          projectCwd: remoteProject.path,
+          memberHeadSha: remoteProject.headCommit,
+          dispatchId: this.#uuid(),
+          syncMode: syncBase === "commit-and-wip" ? "commit-and-wip" : "commit",
+          explicitBaseCommit: null,
+          requester: this.#deps.hosts.requester("user", null),
+          deadlineMs: remainingMs(),
+        });
+        if (!synced.ok) {
+          throw new Error(`Failed to sync local base commit to ${machineName}: ${synced.reason}`);
+        }
+        if (synced.baseRef !== null) {
+          effectiveWorktree = {
+            mint: {
+              ...effectiveWorktree.mint,
+              baseRef: synced.baseRef,
+            },
+          };
+        }
+      }
+      const advisor = req.advisor ?? remoteProject.advisor;
+      const advisorModel = req.advisorModel !== undefined ? req.advisorModel : remoteProject.advisorModel;
+      if (mode === "pty") {
+        spawn = {
+          origin: "new",
+          mode: "pty",
+          projectCwd: remoteProject.path,
+          advisor,
+          advisorModel,
+          cols: req.cols,
+          rows: req.rows,
+          worktree: effectiveWorktree,
+          ...(req.private === true ? { private: true } : {}),
+        };
+      } else {
+        spawn = {
+          origin: "new",
+          mode: "rpc-ui",
+          projectCwd: remoteProject.path,
+          advisor,
+          advisorModel,
+          cols: req.cols,
+          rows: req.rows,
+          worktree: effectiveWorktree,
+          ...(req.planMode === true ? { planMode: true } : {}),
+          ...(req.private === true ? { private: true } : {}),
+          ...(keyPlan.env !== undefined ? { ephemeralProviderEnv: keyPlan.env } : {}),
+          ...(keyPlan.preferredModel !== undefined ? { preferredModel: keyPlan.preferredModel } : {}),
+        };
+      }
+    } else {
+      const projectLabel = localProject?.name ?? (path.basename(req.projectCwd) || req.projectCwd);
+      if (
+        localProject === undefined ||
+        localProject.isGitRepo === false ||
+        !hasLocalGitCheckout(localProject.path)
+      ) {
+        throw new Error(
+          `${machineName} does not have a checkout of ${projectLabel}, and ephemeral workspaces require a local git repository.`,
+        );
+      }
+      if (req.mode === "pty") {
+        throw new Error(`Ephemeral workspaces on ${machineName} require a native (rpc-ui) session.`);
+      }
+      if (req.worktree !== undefined && req.worktree !== null) {
+        throw new Error(
+          "Ephemeral workspaces are already isolated branches and cannot also request a git worktree.",
+        );
+      }
+      const keyPlan = this.resolveEphemeralProviderEnv(targetMachine, null, null);
+      if (!keyPlan.ok) {
+        throw new Error(keyPlan.reason);
+      }
+      forwardedKeys = keyPlan.env !== undefined;
+      ensureBudget(machineName);
+      const syncId = this.#uuid();
+      const staged = await this.#stageEphemeralWorkspace({
+        localCwd: localProject.path,
+        projectName: localProject.name,
+        repositoryKey: localProject.repositoryKey,
+        machineKey: targetMachine.key,
+        machineName,
+        dispatchId: syncId,
+        syncMode: req.syncBase === "commit-and-wip" ? "commit-and-wip" : "commit",
+        explicitBaseCommit: null,
+        branch: req.ephemeralBranch ?? undefined,
+        requester: this.#deps.hosts.requester("user", null),
+        deadlineMs: remainingMs(),
+      });
+      if (!staged.ok) {
+        throw new Error(staged.reason);
+      }
+      ephemeralWorkspace = staged.ephemeralWorkspace;
+      pinnedWipRef = staged.pinnedWipRef;
+      const advisor = req.advisor ?? localProject.advisor;
+      const advisorModel = req.advisorModel !== undefined ? req.advisorModel : localProject.advisorModel;
+      spawn = {
+        origin: "new",
+        mode: "rpc-ui",
+        projectCwd: staged.ephemeralWorkspace.workspacePath,
+        advisor,
+        advisorModel,
+        cols: req.cols,
+        rows: req.rows,
+        worktree: null,
+        ephemeralWorkspace: staged.ephemeralWorkspace,
+        ...(req.planMode === true ? { planMode: true } : {}),
+        ...(req.private === true ? { private: true } : {}),
+        ...(keyPlan.env !== undefined ? { ephemeralProviderEnv: keyPlan.env } : {}),
+        ...(keyPlan.preferredModel !== undefined ? { preferredModel: keyPlan.preferredModel } : {}),
+      };
+    }
+
+    let answer: SpawnAnswer | typeof TIMED_OUT;
+    try {
+      if (this.#now() >= deadlineAt) {
+        throw new Error(
+          `Timed out preparing session on ${machineName} within ${Math.round(totalDeadlineMs / 1000)} s.`,
+        );
+      }
+      try {
+        answer = await within(
+          this.#deps.request(req.machineKey, CH.spawnSession, [spawn]) as Promise<SpawnAnswer>,
+          remainingMs(),
+        );
+      } catch (err) {
+        const msg = messageOf(err);
+        if (msg.includes("unknown field ephemeralWorkspace")) {
+          throw new Error(
+            `${machineName} runs an older omp-ui without interactive ephemeral workspaces — update omp-ui there.`,
+            { cause: err },
+          );
+        }
+        if (msg.includes("unknown field ephemeralProviderEnv")) {
+          throw new Error(
+            `${machineName} runs an older omp-ui without ephemeral key forwarding — update omp-ui there.`,
+            { cause: err },
+          );
+        }
+        if (spawn.mode === "rpc-ui" && spawn.preferredModel !== undefined && msg.includes("unknown field preferredModel")) {
+          if (forwardedKeys) {
+            throw new Error(
+              `${machineName} runs an older omp-ui without interactive model selection for forwarded keys — update omp-ui there.`,
+              { cause: err },
+            );
+          }
+          const { preferredModel: _dropped, ...compatSpawn } = spawn;
+          answer = await within(
+            this.#deps.request(req.machineKey, CH.spawnSession, [compatSpawn]) as Promise<SpawnAnswer>,
+            remainingMs(),
+          );
+        } else {
+          throw err;
+        }
+      }
+    } catch (err) {
+      const msg = messageOf(err);
+      if (msg.includes("remote connection lost")) {
+        throw err;
+      }
+      if (pinnedWipRef !== null) {
+        await git(pinnedWipRef.localCwd, ["update-ref", "-d", pinnedWipRef.ref], { timeoutMs: 5_000 }).catch(() => {});
+      }
+      throw err;
+    }
+
+    if (answer === TIMED_OUT) {
+      throw new Error(
+        `No answer from ${machineName} within ${Math.round(totalDeadlineMs / 1000)} s; the session may still start there.`,
+      );
+    }
+
+    return {
+      tabId: answer.tabId,
+      mode: spawn.mode,
+      projectCwd: spawn.projectCwd,
+      ephemeralWorkspace,
+      forwardedKeys,
+    };
+  }
+
   /** True when the orchestrator has at least one forwardable model-group API key. */
   hasForwardableModelKey(): boolean {
     const read = this.#deps.providerKeyValue;
@@ -530,11 +793,13 @@ export class SessionScheduler {
     );
     const workerHasAnyProvider =
       workerProviders.size > 0 || (machine.report?.projects.some((p) => p.providerReady) ?? false);
+    if (requestedModel === null && preferredModel === null && workerHasAnyProvider) {
+      return { ok: true };
+    }
     const machineName = fleetMachineName(machine);
     const favorites = this.#deps.localModelFavorites?.() ?? [];
     const selector = requestedModel ?? preferredModel ?? favorites[0] ?? null;
     const targetProvider = modelProviderPrefix(selector);
-
     const collect = (envNames: readonly string[]): Record<string, string> => {
       const out: Record<string, string> = {};
       if (!read) return out;
@@ -911,6 +1176,7 @@ export class SessionScheduler {
           originBaseSha,
           ephemeralBaseSha: pushed.sha,
           branch,
+          syncId: dispatchId,
         },
         pinnedWipRef,
       };
@@ -1394,8 +1660,9 @@ export class SessionScheduler {
             })
           : await unbundlePulledBranch(localCheckout, tmpBundle, finalBranch);
 
-      if (ew !== null && row.summary.fleet?.dispatchId) {
-        const pinRef = `${EPHEMERAL_BASE_REF_PREFIX}${row.summary.fleet.dispatchId}`;
+      const pinKey = ew?.syncId ?? row.summary.fleet?.dispatchId ?? null;
+      if (ew !== null && pinKey !== null) {
+        const pinRef = `${EPHEMERAL_BASE_REF_PREFIX}${pinKey}`;
         await git(localCheckout, ["update-ref", "-d", pinRef], { timeoutMs: 5_000 }).catch(() => {});
       }
 
