@@ -1,7 +1,7 @@
 import { canOpenLivePeer } from "../lib/live-peer";
 import { NATIVE_LIVE_MIN_OMP, supportsNativeLive } from "../lib/live-voice";
 import { queueChipCount, queueChipView } from "../lib/queue-chip";
-import type { CheckoutEntry } from "../lib/repository-members";
+import type { SelectableHost } from "../lib/repository-members";
 import { findOwner, isChatTab, useStore } from "../store";
 import type { BranchChipExternalRequest } from "./BranchChip";
 import type { SubmitRoute } from "./Composer";
@@ -59,7 +59,7 @@ export function ComposerSheet({
   finishTabId?: string;
   offerMachine?: boolean;
   machineDisabled?: boolean;
-  onPickMachine?: (member: CheckoutEntry) => void;
+  onPickMachine?: (host: SelectableHost) => void;
   branchRequest?: BranchChipExternalRequest | null;
 }) {
   const status = useStore((s) => s.rpc[tabId]?.status);

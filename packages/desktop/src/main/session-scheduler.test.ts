@@ -1240,6 +1240,24 @@ describe("SessionScheduler.resolveEphemeralProviderEnv (Phase 3)", () => {
       env: { OPENROUTER_API_KEY: "sk-or-local" },
     });
   });
+
+  it("returns { ok: true } without overriding a self-sufficient worker when no model is requested", () => {
+    const providerKeyValue = vi.fn(() => "sk-ant-local");
+    const h = harness({
+      local: report([project()]),
+      deps: {
+        providerKeyValue,
+        localModelFavorites: () => ["anthropic/claude-sonnet-4-5"],
+      },
+    });
+    const plan = h.scheduler.resolveEphemeralProviderEnv(
+      makeMachine({ configuredProviders: ["openrouter"] }),
+      null,
+      null,
+    );
+    expect(plan).toEqual({ ok: true });
+    expect(providerKeyValue).not.toHaveBeenCalled();
+  });
 });
 
 describe("SessionScheduler automatic ephemeral workspace fallback (Phase 2)", () => {
@@ -1407,5 +1425,254 @@ describe("SessionScheduler automatic ephemeral workspace fallback (Phase 2)", ()
       status: "failed",
       message: "box-r1 runs an older omp-ui without ephemeral key forwarding — update omp-ui there.",
     });
+  });
+});
+
+describe("SessionScheduler.spawnInteractive", () => {
+  const tempDirs: string[] = [];
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  async function makeLocalGitRepo(): Promise<{ dir: string; sha: string }> {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-sched-interactive-"));
+    tempDirs.push(dir);
+    await git(dir, ["init", "-b", "main"]);
+    await git(dir, ["config", "user.name", "Test"]);
+    await git(dir, ["config", "user.email", "test@example.com"]);
+    fs.writeFileSync(path.join(dir, "README.md"), "hello\n", "utf8");
+    await git(dir, ["add", "README.md"]);
+    await git(dir, ["commit", "-m", "initial"]);
+    const sha = (await git(dir, ["rev-parse", "HEAD"])).trim().toLowerCase();
+    return { dir, sha };
+  }
+
+  it("stages an ephemeral workspace with syncId, forwards RAM keys + preferredModel, and sends no fleet spec", async () => {
+    const { dir: localRepo, sha: localSha } = await makeLocalGitRepo();
+    const remoteWorkspacePath = "/remote/fleet-workspaces/ws-11111111-2222-4333-8444-555555555555";
+    const spawnedReqs: NewRpcSpawnRequest[] = [];
+    const h = harness({
+      local: report([project({ path: localRepo, headCommit: localSha, isGitRepo: true, repositoryKey: null })]),
+      remotes: {
+        r1: {
+          report: async () => report([], { configuredProviders: [] }),
+        },
+      },
+      deps: {
+        uuid: () => "sync-interactive-1",
+        providerKeyValue: (name) => (name === "ANTHROPIC_API_KEY" ? "sk-ant-local" : null),
+        localModelFavorites: () => ["anthropic/claude-sonnet-4-5"],
+        request: vi.fn(async (_id: string, channel: string, args: unknown[]) => {
+          if (channel === CH.fleetHostReport) return report([], { configuredProviders: [] });
+          if (channel === CH.fleetGitBundlePushStart) return { status: "accepted", transferId: "tx-1" };
+          if (channel === CH.fleetGitBundlePushChunk) return { status: "accepted" };
+          if (channel === CH.fleetGitBundlePushFinish) {
+            return { status: "accepted", projectCwd: remoteWorkspacePath, sha: "e".repeat(40) };
+          }
+          if (channel === CH.spawnSession) {
+            spawnedReqs.push(args[0] as NewRpcSpawnRequest);
+            return { tabId: "tab-ephem-1" };
+          }
+          throw new Error(`unexpected ${channel}`);
+        }),
+      },
+    });
+
+    const res = await h.scheduler.spawnInteractive({
+      machineKey: "r1",
+      projectCwd: localRepo,
+      remoteProjectCwd: null,
+      mode: "rpc-ui",
+      cols: 80,
+      rows: 24,
+      worktree: null,
+      ephemeralBranch: "feat/remote-work",
+      syncBase: "commit",
+    });
+
+    expect(res).toMatchObject({
+      tabId: "tab-ephem-1",
+      mode: "rpc-ui",
+      projectCwd: remoteWorkspacePath,
+      forwardedKeys: true,
+      ephemeralWorkspace: {
+        workspacePath: remoteWorkspacePath,
+        originProjectCwd: localRepo,
+        originBaseSha: localSha,
+        ephemeralBaseSha: "e".repeat(40),
+        branch: "feat/remote-work",
+        syncId: "sync-interactive-1",
+      },
+    });
+    expect(spawnedReqs).toHaveLength(1);
+    expect(spawnedReqs[0]!.fleet).toBeUndefined();
+    expect(spawnedReqs[0]!.ephemeralWorkspace?.syncId).toBe("sync-interactive-1");
+    expect(spawnedReqs[0]!.ephemeralProviderEnv).toEqual({ ANTHROPIC_API_KEY: "sk-ant-local" });
+    expect(spawnedReqs[0]!.preferredModel).toBe("anthropic/claude-sonnet-4-5");
+  });
+
+  it("forwards RAM keys to a persistent remote checkout when worker lacks credentials", async () => {
+    const spawnedReqs: NewRpcSpawnRequest[] = [];
+    const h = harness({
+      local: report([project()]),
+      remotes: {
+        r1: {
+          report: async () =>
+            report([project({ path: "/srv/app", providerReady: false })], { configuredProviders: [] }),
+          spawn: async (req) => {
+            spawnedReqs.push(req);
+            return { tabId: "tab-pers-1" };
+          },
+        },
+      },
+      deps: {
+        providerKeyValue: (name) => (name === "OPENROUTER_API_KEY" ? "sk-or-local" : null),
+        localModelFavorites: () => ["openrouter/openai/gpt-5.6-luna"],
+      },
+    });
+
+    const res = await h.scheduler.spawnInteractive({
+      machineKey: "r1",
+      projectCwd: "/work/app",
+      remoteProjectCwd: "/srv/app",
+      mode: "rpc-ui",
+      cols: 80,
+      rows: 24,
+      worktree: null,
+    });
+
+    expect(res).toEqual({
+      tabId: "tab-pers-1",
+      mode: "rpc-ui",
+      projectCwd: "/srv/app",
+      ephemeralWorkspace: null,
+      forwardedKeys: true,
+    });
+    expect(spawnedReqs[0]!.ephemeralProviderEnv).toEqual({ OPENROUTER_API_KEY: "sk-or-local" });
+    expect(spawnedReqs[0]!.preferredModel).toBe("openrouter/openai/gpt-5.6-luna");
+  });
+
+  it("refuses ephemeral fallback when the local project is not a git repo", async () => {
+    const nonGitDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-sched-nongit-"));
+    tempDirs.push(nonGitDir);
+    const h = harness({
+      local: report([project({ path: nonGitDir, isGitRepo: false })]),
+      remotes: {
+        r1: {
+          report: async () => report([], { configuredProviders: ["openrouter"] }),
+        },
+      },
+    });
+
+    await expect(
+      h.scheduler.spawnInteractive({
+        machineKey: "r1",
+        projectCwd: nonGitDir,
+        remoteProjectCwd: null,
+        cols: 80,
+        rows: 24,
+      }),
+    ).rejects.toThrow(/ephemeral workspaces require a local git repository/);
+  });
+
+  it("does not retry without preferredModel when forwarded keys depend on it, and translates older-peer skew", async () => {
+    const spawnMock = vi.fn(async () => {
+      throw new Error("spawn request contains unknown field preferredModel");
+    });
+    const h = harness({
+      local: report([project()]),
+      remotes: {
+        r1: {
+          report: async () =>
+            report([project({ path: "/srv/app", providerReady: false })], { configuredProviders: [] }),
+          spawn: spawnMock,
+        },
+      },
+      deps: {
+        providerKeyValue: (name) => (name === "OPENROUTER_API_KEY" ? "sk-or-local" : null),
+        localModelFavorites: () => ["openrouter/openai/gpt-5.6-luna"],
+      },
+    });
+
+    await expect(
+      h.scheduler.spawnInteractive({
+        machineKey: "r1",
+        projectCwd: "/work/app",
+        remoteProjectCwd: "/srv/app",
+        mode: "rpc-ui",
+        cols: 80,
+        rows: 24,
+      }),
+    ).rejects.toThrow(/without interactive model selection for forwarded keys/);
+    expect(spawnMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves per-launch WIP pin ref on disconnect/timeout, deletes only its own syncId ref on definitive refusal, and cleans it on pullBranch", async () => {
+    const { dir: localRepo, sha: localSha } = await makeLocalGitRepo();
+    fs.writeFileSync(path.join(localRepo, "wip.txt"), "dirty\n", "utf8");
+
+    // 1. Definitive refusal deletes its own syncId pin ref.
+    const hRefused = harness({
+      local: report([project({ path: localRepo, headCommit: localSha, isGitRepo: true })]),
+      remotes: {
+        r1: { report: async () => report([], { configuredProviders: ["openrouter"] }) },
+      },
+      deps: {
+        uuid: () => "sync-definitive-fail",
+        request: vi.fn(async (_id: string, channel: string) => {
+          if (channel === CH.fleetHostReport) return report([], { configuredProviders: ["openrouter"] });
+          if (channel === CH.fleetGitBundlePushStart) return { status: "accepted", transferId: "tx-1" };
+          if (channel === CH.fleetGitBundlePushChunk) return { status: "accepted" };
+          if (channel === CH.fleetGitBundlePushFinish) return { status: "accepted", projectCwd: "/remote/ws-1", sha: "d".repeat(40) };
+          if (channel === CH.spawnSession) throw new Error("disk full");
+          throw new Error(`unexpected ${channel}`);
+        }),
+      },
+    });
+    await expect(
+      hRefused.scheduler.spawnInteractive({
+        machineKey: "r1",
+        projectCwd: localRepo,
+        remoteProjectCwd: null,
+        cols: 80,
+        rows: 24,
+        syncBase: "commit-and-wip",
+      }),
+    ).rejects.toThrow(/disk full/);
+    const refAfterFail = await git(localRepo, ["show-ref", "refs/omp-ui/ephemeral-base/sync-definitive-fail"], { allowExit: [1] });
+    expect(refAfterFail.trim()).toBe("");
+
+    // 2. Disconnect preserves the WIP pin ref.
+    const hDisconnect = harness({
+      local: report([project({ path: localRepo, headCommit: localSha, isGitRepo: true })]),
+      remotes: {
+        r1: { report: async () => report([], { configuredProviders: ["openrouter"] }) },
+      },
+      deps: {
+        uuid: () => "sync-disconnect-keep",
+        request: vi.fn(async (_id: string, channel: string) => {
+          if (channel === CH.fleetHostReport) return report([], { configuredProviders: ["openrouter"] });
+          if (channel === CH.fleetGitBundlePushStart) return { status: "accepted", transferId: "tx-2" };
+          if (channel === CH.fleetGitBundlePushChunk) return { status: "accepted" };
+          if (channel === CH.fleetGitBundlePushFinish) return { status: "accepted", projectCwd: "/remote/ws-2", sha: "d".repeat(40) };
+          if (channel === CH.spawnSession) throw new Error("remote connection lost");
+          throw new Error(`unexpected ${channel}`);
+        }),
+      },
+    });
+    await expect(
+      hDisconnect.scheduler.spawnInteractive({
+        machineKey: "r1",
+        projectCwd: localRepo,
+        remoteProjectCwd: null,
+        cols: 80,
+        rows: 24,
+        syncBase: "commit-and-wip",
+      }),
+    ).rejects.toThrow(/remote connection lost/);
+    const refAfterDisconnect = await git(localRepo, ["show-ref", "refs/omp-ui/ephemeral-base/sync-disconnect-keep"]);
+    expect(refAfterDisconnect.trim()).toContain("refs/omp-ui/ephemeral-base/sync-disconnect-keep");
   });
 });

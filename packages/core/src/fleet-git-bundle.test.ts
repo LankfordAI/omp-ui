@@ -594,4 +594,64 @@ describe("FleetGitBundleService and local helpers (real git repos)", () => {
       service.dispose();
     }
   });
+
+  it("reclaims unclaimed staged ephemeral workspaces after TTL while preserving claimed ones", async () => {
+    const origin = makeTempDir("fleet-ephem-ttl-origin-");
+    await initRepo(origin);
+    const originBaseSha = await commitFile(origin, "a.txt", "hello\n", "init");
+    const ephemeralBaseSha = await createDeterministicEphemeralBaseCommit(origin, originBaseSha);
+    const wsRoot = makeTempDir("fleet-ephem-ttl-root-");
+    const service = new FleetGitBundleService({ ephemeralWorkspaceTtlMs: 40 });
+
+    const stageOne = async (syncId: string, retained: () => boolean): Promise<string> => {
+      const bundle = await createLocalGitBundle(origin, ephemeralBaseSha, null);
+      try {
+        const start = service.pushStart(REQUESTER.instanceId, {
+          requester: REQUESTER,
+          projectCwd: "",
+          syncId,
+          totalBytes: bundle.totalBytes,
+          ephemeral: {
+            projectName: "demo",
+            branch: "main",
+            originRepositoryKey: null,
+            originProjectCwd: origin,
+            originInstanceId: REQUESTER.instanceId,
+            originBaseSha,
+          },
+        });
+        if (start.status !== "accepted") throw new Error("expected accepted");
+        const chunks = readFileChunks(bundle.bundlePath);
+        for (let seq = 0; seq < chunks.length; seq += 1) {
+          service.pushChunk(REQUESTER.instanceId, {
+            requester: REQUESTER,
+            transferId: start.transferId,
+            seq,
+            data: chunks[seq]!,
+          });
+        }
+        const finish = await service.pushFinish(
+          REQUESTER.instanceId,
+          { requester: REQUESTER, transferId: start.transferId },
+          { fleetWorkspacesRoot: wsRoot, isEphemeralWorkspaceRetained: retained },
+        );
+        if (finish.status !== "accepted" || !finish.projectCwd) throw new Error("expected accepted");
+        return finish.projectCwd;
+      } finally {
+        bundle.cleanup();
+      }
+    };
+
+    try {
+      const unclaimed = await stageOne("ttl-unclaimed", () => false);
+      const claimed = await stageOne("ttl-claimed", () => true);
+      expect(fs.existsSync(unclaimed)).toBe(true);
+      expect(fs.existsSync(claimed)).toBe(true);
+      await new Promise((r) => setTimeout(r, 120));
+      expect(fs.existsSync(unclaimed)).toBe(false);
+      expect(fs.existsSync(claimed)).toBe(true);
+    } finally {
+      service.dispose();
+    }
+  });
 });

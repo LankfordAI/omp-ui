@@ -386,6 +386,7 @@ function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: 
     getArchiveRoot: () => archiveRoot,
     getWorktreesRoot: () => path.join(base, "worktrees"),
     getChatsRoot: () => path.join(base, "chats"),
+    getFleetWorkspacesRoot: () => path.join(base, "fleet-workspaces"),
     send: (channel, ...args) => sent.push({ channel, args }),
     broadcast,
     attention: opts.attention,
@@ -12949,5 +12950,137 @@ describe("MCP preferences overlay worktree link ordering (issue #1567)", { timeo
     expect(manager.sessionMcpDisabledKey(tabId)).toBe(
       JSON.stringify(["from-global-pref", "from-project-config"]),
     );
+  });
+});
+
+describe("interactive top-level ephemeralWorkspace and forwarded-key model resolution", { timeout: 30_000 }, () => {
+  const UUID_WS = "11111111-2222-4333-8444-555555555555";
+
+  function stageWsDir(baseDir: string): string {
+    const wsDir = path.join(baseDir, "fleet-workspaces", `ws-${UUID_WS}`);
+    fs.mkdirSync(wsDir, { recursive: true });
+    return wsDir;
+  }
+
+  function makeEw(wsDir: string): Core.FleetEphemeralWorkspace {
+    return {
+      workspacePath: wsDir,
+      projectName: "demo",
+      originRepositoryKey: "github.com/acme/demo",
+      originProjectCwd: "/local/demo",
+      originInstanceId: "inst-local",
+      originBaseSha: "a".repeat(40),
+      ephemeralBaseSha: "b".repeat(40),
+      branch: "omp-ui/demo",
+      syncId: "sync-1",
+    };
+  }
+
+  it("spawns interactive rpc-ui with top-level ephemeralWorkspace, preferredModel, and forwarded keys, then cleans up on settle and refuses resume", async () => {
+    const readModelCatalog = vi.fn(async () => ({
+      discovered: true,
+      error: null,
+      models: [
+        { provider: "anthropic", id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5", thinking: { efforts: ["low", "high"] } },
+      ],
+    }));
+    const { manager, registry } = setup({
+      mode: "rpc-ui",
+      providerEnv: {},
+      readModelCatalog,
+    });
+    const wsDir = stageWsDir(base);
+    const ew = makeEw(wsDir);
+
+    const { tabId } = await manager.spawn({
+      origin: "new",
+      mode: "rpc-ui",
+      projectCwd: wsDir,
+      advisor: false,
+      cols: 80,
+      rows: 24,
+      worktree: null,
+      ephemeralWorkspace: ew,
+      preferredModel: "anthropic/claude-sonnet-4-5",
+      ephemeralProviderEnv: { ANTHROPIC_API_KEY: "sk-ant-forwarded" },
+    });
+
+    const rec = registry.sessions.find((s) => s.tabId === tabId)!;
+    expect(rec.fleet).toBeNull();
+    expect(rec.ephemeralWorkspace).toEqual(ew);
+    expect(rec.model).toBe("anthropic/claude-sonnet-4-5");
+    expect(readModelCatalog).toHaveBeenCalledWith({ ANTHROPIC_API_KEY: "sk-ant-forwarded" });
+
+    const rpc = rpcInstances.at(-1)!;
+    rpc.kill.mockImplementation(() => rpc.exit(0));
+    await manager.settleSession(tabId);
+    expect(fs.existsSync(wsDir)).toBe(false);
+
+    await expect(
+      manager.spawn({ origin: "resume", resumeTabId: tabId, cols: 80, rows: 24 }),
+    ).rejects.toThrow(/cleaned up when the session settled; start a new session from the orchestrating machine/);
+  });
+
+  it("falls back to the first reachable catalog model backed by forwarded env keys when no preferredModel is set", async () => {
+    const readModelCatalog = vi.fn(async () => ({
+      discovered: true,
+      error: null,
+      models: [
+        { provider: "openai", id: "gpt-5", name: "GPT-5" },
+        { provider: "openrouter", id: "openai/gpt-5.6-luna", name: "Luna", thinking: { efforts: ["medium"] } },
+      ],
+    }));
+    const { manager, registry } = setup({
+      mode: "rpc-ui",
+      providerEnv: {},
+      readModelCatalog,
+    });
+    const wsDir = stageWsDir(base);
+    const ew = makeEw(wsDir);
+
+    const { tabId } = await manager.spawn({
+      origin: "new",
+      mode: "rpc-ui",
+      projectCwd: wsDir,
+      advisor: false,
+      cols: 80,
+      rows: 24,
+      worktree: null,
+      ephemeralWorkspace: ew,
+      ephemeralProviderEnv: { OPENROUTER_API_KEY: "sk-or-forwarded" },
+    });
+
+    const rec = registry.sessions.find((s) => s.tabId === tabId)!;
+    expect(rec.model).toBe("openrouter/openai/gpt-5.6-luna");
+  });
+
+  it("fails with an actionable error and removes the unclaimed canonical workspace dir when no catalog model matches forwarded keys", async () => {
+    const readModelCatalog = vi.fn(async () => ({
+      discovered: true,
+      error: null,
+      models: [{ provider: "openai", id: "gpt-5", name: "GPT-5" }],
+    }));
+    const { manager } = setup({
+      mode: "rpc-ui",
+      providerEnv: {},
+      readModelCatalog,
+    });
+    const wsDir = stageWsDir(base);
+    const ew = makeEw(wsDir);
+
+    await expect(
+      manager.spawn({
+        origin: "new",
+        mode: "rpc-ui",
+        projectCwd: wsDir,
+        advisor: false,
+        cols: 80,
+        rows: 24,
+        worktree: null,
+        ephemeralWorkspace: ew,
+        ephemeralProviderEnv: { ANTHROPIC_API_KEY: "sk-ant-forwarded" },
+      }),
+    ).rejects.toThrow(/No reachable model in this machine's catalog matches the forwarded provider credentials/);
+    expect(fs.existsSync(wsDir)).toBe(false);
   });
 });

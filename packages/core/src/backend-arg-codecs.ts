@@ -1,6 +1,10 @@
 import { isObject } from "./guards";
 import { APPROVAL_MODES } from "./approval";
-import { parseSpawnRequest } from "./spawn-request";
+import {
+  parseFleetInteractiveSpawnRequest,
+  parseSpawnRequest,
+  type FleetInteractiveSpawnRequest,
+} from "./spawn-request";
 import {
   parseFleetDetachedExecRequest,
   parseFleetDispatchRequest,
@@ -1074,6 +1078,18 @@ export const fleetDispatchRequestCodec: ArgCodec<FleetDispatchRequest> = {
   decode(value, path) {
     try {
       return parseFleetDispatchRequest(value);
+    } catch (error) {
+      return fail(path, `${this.expected} (${(error as Error).message})`);
+    }
+  },
+};
+
+/** Interactive remote session launch (`fleet:spawnInteractive`), via the shared parser. */
+export const fleetInteractiveSpawnRequestCodec: ArgCodec<FleetInteractiveSpawnRequest> = {
+  expected: "a valid fleet interactive spawn request",
+  decode(value, path) {
+    try {
+      return parseFleetInteractiveSpawnRequest(value);
     } catch (error) {
       return fail(path, `${this.expected} (${(error as Error).message})`);
     }

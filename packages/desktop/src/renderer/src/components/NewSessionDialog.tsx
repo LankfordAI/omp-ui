@@ -64,6 +64,10 @@ interface HereOption {
   title?: string;
   /** The owning project's web-remote key (issue #903); null = no web remote. */
   repositoryKey: string | null;
+  /** True when the joined remote peer lacks a checkout and will stage a disposable ephemeral workspace. */
+  ephemeral?: boolean;
+  /** Local source checkout path used for ephemeral workspace staging. */
+  localSourceCwd?: string;
 }
 
 /** One repository on the "here" face: every registered host that has it (issue #903). */
@@ -97,11 +101,11 @@ export function NewSessionDialog() {
   const [where, setWhere] = useState<"here" | "fleet">(() => seed?.where ?? "here");
   const face: "here" | "fleet" = joined.length > 0 ? where : "here";
 
-  // Machines are a fleet-face concern only: the read stays lazy so the local
-  // face never touches them (the LOCAL read is correct — machines come from
-  // this app).
+  // Load fleet machines whenever any remote instance is present so both the
+  // "here" face (local isGitRepo + peer configuredProviders) and the "fleet"
+  // face can surface ephemeral workspace options and API-key forwarding hints.
   const readMachines = useCallback(() => backend.fleetMachines(), []);
-  const { load } = useLoad(face === "fleet" ? readMachines : null);
+  const { load } = useLoad(joined.length > 0 ? readMachines : null);
   const machines = load.status === "loaded" ? load.value : null;
 
   const options = useMemo(() => {
@@ -151,11 +155,18 @@ export function NewSessionDialog() {
     return out;
   }, [state, joined]);
 
+  const localMachine = useMemo(
+    () => (machines ?? []).find((m) => m.key === LOCAL_MACHINE_KEY) ?? null,
+    [machines],
+  );
+
   /**
    * The here face's repositories (issue #903): hereOptions merged by
    * repository key, so one checkout of a repo on several machines is ONE
    * project entry. Keyless projects each form their own group — matched by
    * path across the registered hosts, since null never groups them.
+   * For every group with a local git checkout, append every joined remote
+   * member without a checkout as a disposable ephemeral workspace option.
    */
   const hereGroups = useMemo(() => {
     const byKey = new Map<string | null, HereOption[]>();
@@ -164,7 +175,7 @@ export function NewSessionDialog() {
       if (list === undefined) byKey.set(option.repositoryKey, [option]);
       else list.push(option);
     }
-    const out: HereGroup[] = [];
+    const rawGroups: HereGroup[] = [];
     for (const [key, pairs] of byKey) {
       if (key === null) {
         const byPath = new Map<string, HereOption[]>();
@@ -174,14 +185,42 @@ export function NewSessionDialog() {
           else list.push(pair);
         }
         for (const pathPairs of byPath.values()) {
-          out.push({ id: pathPairs[0]!.id, repositoryKey: null, label: pathPairs[0]!.label, pairs: pathPairs });
+          rawGroups.push({ id: pathPairs[0]!.id, repositoryKey: null, label: pathPairs[0]!.label, pairs: pathPairs });
         }
       } else {
-        out.push({ id: key, repositoryKey: key, label: pairs[0]!.label, pairs });
+        rawGroups.push({ id: key, repositoryKey: key, label: pairs[0]!.label, pairs });
       }
     }
-    return out;
-  }, [hereOptions]);
+    const joinedReady = joined.filter((instance) => instance.status === "joined");
+    return rawGroups.map((group) => {
+      const localPair = group.pairs.find((p) => p.instanceId === null);
+      if (localPair === undefined || joinedReady.length === 0) return group;
+      const localBranchInfo = branches[projectKey(null, localPair.projectCwd)];
+      const localHostProject = localMachine?.report?.projects.find((p) => p.path === localPair.projectCwd);
+      const knownNotGit =
+        localBranchInfo?.repoRoot === null || localHostProject?.isGitRepo === false;
+      if (knownNotGit) return group;
+      const existingInstances = new Set(
+        group.pairs.map((p) => p.instanceId).filter((id): id is string => id !== null),
+      );
+      const ephemeralPairs: HereOption[] = [];
+      for (const instance of joinedReady) {
+        if (existingInstances.has(instance.id)) continue;
+        ephemeralPairs.push({
+          id: `${instance.id}\u0000ephemeral\u0000${localPair.projectCwd}`,
+          instanceId: instance.id,
+          projectCwd: localPair.projectCwd,
+          localSourceCwd: localPair.projectCwd,
+          label: localPair.label,
+          title: "Starts in a disposable ephemeral workspace synced from this computer",
+          repositoryKey: localPair.repositoryKey,
+          ephemeral: true,
+        });
+      }
+      if (ephemeralPairs.length === 0) return group;
+      return { ...group, pairs: [...group.pairs, ...ephemeralPairs] };
+    });
+  }, [hereOptions, joined, branches, localMachine]);
 
   /** The repository-grouped shape of `hereGroups` for the project select's optgroups. */
   const hereRepositories = useMemo(() => {
@@ -201,10 +240,7 @@ export function NewSessionDialog() {
   const reference =
     options.find((o) => o.id === pickedId) ?? options.find((o) => o.id === focusedId) ?? options[0] ?? null;
 
-  const localMachine = useMemo(
-    () => (machines ?? []).find((m) => m.key === LOCAL_MACHINE_KEY) ?? null,
-    [machines],
-  );
+  // `localMachine` is defined above so both the here and fleet faces share it.
   /** Machines that can run the reference's repository: persistent checkouts first, then ready remote peers via ephemeral fallback. */
   const candidates = useMemo(() => {
     if (reference === null) return [];
@@ -334,6 +370,8 @@ export function NewSessionDialog() {
   };
   const [planMode, setPlanMode] = useState(false);
   const [syncBase, setSyncBase] = useState<FleetSyncBaseMode>("commit");
+  const [hereSyncBase, setHereSyncBase] = useState<"commit" | "commit-and-wip">("commit");
+  const [hereEphemeralBranch, setHereEphemeralBranch] = useState("");
   const [title, setTitle] = useState("");
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
@@ -366,11 +404,12 @@ export function NewSessionDialog() {
     (seedInstance !== null ? group.pairs.find((p) => p.instanceId === seedInstance) : undefined) ??
     (focused?.instanceId != null ? group.pairs.find((p) => p.instanceId === focused.instanceId) : undefined) ??
     group.pairs[0]!;
+  const allHerePairs = useMemo(() => hereGroups.flatMap((g) => g.pairs), [hereGroups]);
   const chainPair =
-    hereOptions.find((o) => o.id === pickedId) ??
-    (seedId === null ? undefined : hereOptions.find((o) => o.id === seedId)) ??
-    (focusedId === null ? undefined : hereOptions.find((o) => o.id === focusedId)) ??
-    hereOptions[0] ??
+    allHerePairs.find((o) => o.id === pickedId) ??
+    (seedId === null ? undefined : allHerePairs.find((o) => o.id === seedId)) ??
+    (focusedId === null ? undefined : allHerePairs.find((o) => o.id === focusedId)) ??
+    allHerePairs[0] ??
     null;
   // The picked pair scopes the repository group; with nothing picked the
   // legacy chain (seed → focused → first) decides which repository opens,
@@ -380,7 +419,7 @@ export function NewSessionDialog() {
     pickedRepoId === null
       ? hereGroups.find((g) => chainPair !== null && g.pairs.some((p) => p.id === chainPair.id)) ?? null
       : hereGroups.find((g) => g.id === pickedRepoId) ?? null;
-  const pickedPair = pickedId === null ? null : hereOptions.find((o) => o.id === pickedId) ?? null;
+  const pickedPair = pickedId === null ? null : allHerePairs.find((o) => o.id === pickedId) ?? null;
   const selection =
     hereGroup === null
       ? chainPair
@@ -393,9 +432,19 @@ export function NewSessionDialog() {
     setPickedRepoId(id);
     setPickedId(defaultHerePair(group).id);
   };
+  const isEphemeral = selection?.ephemeral === true;
   const instanceId = selection?.instanceId ?? null;
   const projectCwd = selection?.projectCwd ?? "";
-
+  const targetMachineInfo =
+    instanceId === null ? null : ((machines ?? []).find((m) => m.key === instanceId) ?? null);
+  const targetMachineProject =
+    targetMachineInfo?.report?.projects.find((p) => p.path === projectCwd) ?? null;
+  const hereUsesForwardedKeys =
+    instanceId !== null &&
+    targetMachineInfo?.status === "ready" &&
+    targetMachineInfo.report !== null &&
+    (targetMachineInfo.report.configuredProviders?.length ?? 0) === 0 &&
+    (isEphemeral || targetMachineProject?.providerReady !== true);
   // null repoRoot (not undefined — undefined means the listing hasn't loaded
   // yet) means the project isn't a git repository at all: no worktree there.
   const info = selection === null ? undefined : branches[projectKey(instanceId, projectCwd)];
@@ -448,14 +497,21 @@ export function NewSessionDialog() {
 
   // The existing list is opened rarely; refresh it when the segment is
   // picked so a branch created outside omp-ui shows up (local refs only).
-  const worktreeHere = face === "here" && !notGit && workspace === "worktree";
+  const worktreeHere = face === "here" && !isEphemeral && !notGit && workspace === "worktree";
   useEffect(() => {
     if (worktreeHere && source === "existing" && selection !== null) {
       void refreshBranches(projectCwd, { fetchUpstream: false }, instanceId);
     }
   }, [worktreeHere, source, selection, projectCwd, instanceId, refreshBranches]);
 
-  const effectiveWorkspace = face === "fleet" ? (checkoutDisabled ? "worktree" : workspace) : notGit ? "checkout" : workspace;
+  const effectiveWorkspace =
+    face === "fleet"
+      ? checkoutDisabled
+        ? "worktree"
+        : workspace
+      : isEphemeral || notGit
+        ? "checkout"
+        : workspace;
   const targets = runOn === "auto" ? candidates : chosen;
   const commitsDiffer =
     new Set(targets.filter((c) => !c.ephemeral).map((c) => c.project.headCommit).filter((commit) => commit !== null)).size > 1;
@@ -480,11 +536,11 @@ export function NewSessionDialog() {
       : hostInstance?.swarmEnabled === true;
   const hostDefaultSwarmSpendCapUsd =
     instanceId === null ? (state?.swarmDefaultSpendCapUsd ?? null) : null;
-  const swarmEligible = face === "here" && hostSwarmEnabled && !planMode;
+  const swarmEligible = face === "here" && !isEphemeral && hostSwarmEnabled && !planMode;
   const effectiveSwarm = swarmEligible && runAsSwarm;
   useEffect(() => {
-    if (!hostSwarmEnabled || planMode) setRunAsSwarm(false);
-  }, [hostSwarmEnabled, planMode]);
+    if (!hostSwarmEnabled || planMode || isEphemeral) setRunAsSwarm(false);
+  }, [hostSwarmEnabled, planMode, isEphemeral]);
   useEffect(() => {
     if (swarmSpendCapTouched) return;
     setSwarmSpendCapDraft(
@@ -498,12 +554,12 @@ export function NewSessionDialog() {
       : !busy &&
         selection !== null &&
         (!effectiveSwarm || prompt.trim() !== "") &&
-        (effectiveWorkspace === "checkout" ||
+        (isEphemeral ||
+          effectiveWorkspace === "checkout" ||
           (info !== undefined &&
             info.repoRoot !== null &&
             !(source === "existing" && otherBranches.length === 0) &&
             !(source === "new" && baseBranch !== null && baseBranch.trim() === "")));
-
   const close = (): void => {
     if (!busy) closeNewSessionDialog();
   };
@@ -561,8 +617,9 @@ export function NewSessionDialog() {
       return;
     }
     if (selection === null) return;
-    const worktree =
-      effectiveWorkspace === "worktree"
+    const worktree = isEphemeral
+      ? null
+      : effectiveWorkspace === "worktree"
         ? source === "new"
           ? { mint: { branch, baseRef, baseBranch } }
           : { checkout: { branch: existingBranch } }
@@ -572,13 +629,20 @@ export function NewSessionDialog() {
     try {
       // A null return means the spawn already reported its failure — close
       // anyway; a thrown worktree spawn (git's stderr) stays inline here.
-      const landed = await launchSession(projectCwd, {
+      const landed = await launchSession(isEphemeral ? (selection.localSourceCwd ?? projectCwd) : projectCwd, {
         instanceId,
         prompt: effectiveSwarm ? undefined : prompt,
         title,
         planMode: effectiveSwarm ? false : planMode,
         worktree,
         background,
+        ...(isEphemeral
+          ? {
+              ephemeral: true,
+              syncBase: hereSyncBase,
+              ephemeralBranch: hereEphemeralBranch.trim() || null,
+            }
+          : {}),
       });
       if (effectiveSwarm && landed !== null) {
         const trimmedCap = swarmSpendCapDraft.trim();
@@ -720,37 +784,68 @@ export function NewSessionDialog() {
                   onChange={(event) => setPickedId(event.target.value)}
                   className={FIELD}
                 >
-                  {(hereGroup?.pairs ?? []).map((option) => (
-                    <option key={option.id} value={option.id} title={option.title}>
-                      {option.instanceId === null
+                  {(hereGroup?.pairs ?? []).map((option) => {
+                    const nickname =
+                      option.instanceId === null
                         ? "This computer"
                         : (joined.find((instance) => instance.id === option.instanceId)?.nickname ??
-                          option.instanceId)}
-                    </option>
-                  ))}
+                          option.instanceId);
+                    return (
+                      <option key={option.id} value={option.id} title={option.title}>
+                        {option.ephemeral ? `${nickname} (ephemeral workspace)` : nickname}
+                      </option>
+                    );
+                  })}
                 </select>
+                {isEphemeral && (
+                  <p className={HINT}>
+                    Starts in a disposable git workspace synced from this computer. Pull commits back locally from the session menu when done.
+                  </p>
+                )}
+                {hereUsesForwardedKeys && (
+                  <p className="mt-1.5 text-xs leading-snug text-copper">
+                    Uses this computer's API keys (forwarded in RAM for this session).
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-wrap gap-6">
-                <div>
-                  <p className={LABEL}>Workspace</p>
-                  <div className="mt-1.5">
-                    <ChoiceCapsule
-                      label="Workspace"
-                      value={effectiveWorkspace}
-                      options={[
-                        { value: "checkout", label: "Project checkout" },
-                        {
-                          value: "worktree",
-                          label: "New worktree",
-                          disabled: notGit,
-                          title: notGit ? "This project isn't inside a git repo, so there's nothing to worktree." : undefined,
-                        },
-                      ]}
-                      onChange={pickWorkspace}
-                    />
+                {isEphemeral ? (
+                  <div>
+                    <p className={LABEL}>Sync base commit</p>
+                    <div className="mt-1.5">
+                      <ChoiceCapsule
+                        label="Sync base commit"
+                        value={hereSyncBase}
+                        options={[
+                          { value: "commit", label: "HEAD" },
+                          { value: "commit-and-wip", label: "HEAD + WIP" },
+                        ]}
+                        onChange={setHereSyncBase}
+                      />
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div>
+                    <p className={LABEL}>Workspace</p>
+                    <div className="mt-1.5">
+                      <ChoiceCapsule
+                        label="Workspace"
+                        value={effectiveWorkspace}
+                        options={[
+                          { value: "checkout", label: "Project checkout" },
+                          {
+                            value: "worktree",
+                            label: "New worktree",
+                            disabled: notGit,
+                            title: notGit ? "This project isn't inside a git repo, so there's nothing to worktree." : undefined,
+                          },
+                        ]}
+                        onChange={pickWorkspace}
+                      />
+                    </div>
+                  </div>
+                )}
                 <div>
                   <p className={LABEL}>Mode</p>
                   <div className="mt-1.5">
@@ -767,6 +862,22 @@ export function NewSessionDialog() {
                 </div>
               </div>
 
+              {isEphemeral && (
+                <div>
+                  <label htmlFor="newsession-ephemeral-branch" className={LABEL}>
+                    Branch (optional)
+                  </label>
+                  <input
+                    id="newsession-ephemeral-branch"
+                    value={hereEphemeralBranch}
+                    disabled={busy}
+                    placeholder="Auto-generated branch name"
+                    spellCheck={false}
+                    onChange={(event) => setHereEphemeralBranch(event.target.value)}
+                    className={FIELD}
+                  />
+                </div>
+              )}
               {worktreeHere && (
                 <>
                   <ChoiceCapsule
@@ -986,9 +1097,20 @@ export function NewSessionDialog() {
                   </label>
                 )}
               </div>
-              {runOn === "choose" && reference.project.repositoryKey === null && candidates.length <= 1 && (
-                <p className={HINT}>This project has no repository key and cannot be sent as an ephemeral workspace.</p>
-              )}
+              {runOn === "choose" &&
+                candidates.length <= 1 &&
+                !(
+                  (reference.machine.key === LOCAL_MACHINE_KEY
+                    ? reference.project
+                    : reference.project.repositoryKey !== null
+                      ? (localMachine?.report?.projects.find((p) => p.repositoryKey === reference.project.repositoryKey) ?? null)
+                      : null) !== null &&
+                  (reference.machine.key === LOCAL_MACHINE_KEY
+                    ? reference.project.isGitRepo !== false
+                    : (localMachine?.report?.projects.find((p) => p.repositoryKey === reference.project.repositoryKey)?.isGitRepo ?? true) !== false)
+                ) && (
+                  <p className={HINT}>This project cannot be sent as an ephemeral workspace (requires a local git repository).</p>
+                )}
               {runOn === "choose" && (
                 <ul className="mt-2 space-y-1">
                   {candidates.map((c) => {

@@ -12,6 +12,16 @@ import { emptySessionRuntime, type SessionRuntime } from "../lib/rpc-types";
 import { backendState, remoteInstance, rpcTabState, tabInfo } from "../test/fixtures";
 import type { ExperimentsCache, RpcTabState } from "../store/types";
 
+const platformMock = vi.hoisted(() => ({ electron: true }));
+vi.mock("../lib/platform", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("../lib/platform")>();
+  return {
+    ...mod,
+    get IS_ELECTRON() {
+      return platformMock.electron;
+    },
+  };
+});
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 const readOmpSettings = vi.fn((): Promise<OmpSettingsSnapshot> =>
   Promise.resolve({ entries: [], agentDir: null, projectConfigPath: null, error: null }),
@@ -3088,5 +3098,99 @@ describe("SessionHud swarm-working badge (ADR-0103)", () => {
     expect(finishBtn).toBeDefined();
     act(() => finishBtn!.click());
     expect(openFinishWorktree).toHaveBeenCalledWith(TAB);
+  });
+});
+
+describe("SessionHud ephemeral workspace chip & pull-back menu", () => {
+  const EPHEM_TAB = "tab-ephem-remote";
+  const ew = {
+    workspacePath: "/remote/fleet-workspaces/ws-11111111-2222-4333-8444-555555555555",
+    projectName: "P",
+    originRepositoryKey: "github.com/acme/p",
+    originProjectCwd: "/p",
+    originInstanceId: "inst-local",
+    originBaseSha: "a".repeat(40),
+    ephemeralBaseSha: "b".repeat(40),
+    branch: "omp-ui/p-ephem",
+    syncId: "sync-1",
+  };
+
+  function seedEphemeral(electron: boolean) {
+    platformMock.electron = electron;
+    wideMedia();
+    const pullFleetBranch = vi.fn(async () => ({
+      ok: true as const,
+      localBranch: "fleet/box-a/omp-ui/p-ephem",
+      localCheckout: "/p",
+      headSha: "c".repeat(40),
+      dirtyCount: 0,
+      hasSubmodules: false,
+      warning: null,
+    }));
+    const settleSessions = vi.fn(async () => {});
+    const baseRec = state.projects[0]!.sessions[0]!;
+    const remoteRec = {
+      ...baseRec,
+      tabId: EPHEM_TAB,
+      projectCwd: ew.workspacePath,
+      worktree: null,
+      fleet: null,
+      ephemeralWorkspace: ew,
+      live: "live" as const,
+    };
+    useStore.setState({
+      state: backendState({
+        projects: [{ project: { ...state.projects[0]!.project, repositoryKey: "github.com/acme/p" }, sessions: [] }],
+        remoteInstances: [
+          remoteInstance({
+            id: "inst-1",
+            nickname: "box-a",
+            projects: [{ project: { ...state.projects[0]!.project, path: ew.workspacePath }, sessions: [remoteRec] }],
+          }),
+        ],
+      }),
+      tabs: [tabInfo({ tabId: EPHEM_TAB, mode: "rpc-ui", projectCwd: ew.workspacePath, instanceId: "inst-1" })],
+      activeTabId: EPHEM_TAB,
+      rpc: { [EPHEM_TAB]: rpcTabState({ status: "ready" }) },
+      pullFleetBranch,
+      settleSessions,
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    act(() => root!.render(<SessionHud tabId={EPHEM_TAB} />));
+    return { host, pullFleetBranch, settleSessions };
+  }
+
+  it("renders the Ephemeral chip and Pull branch locally / Pull & settle actions on desktop", async () => {
+    const { host, pullFleetBranch, settleSessions } = seedEphemeral(true);
+    expect(host.textContent).toContain("Ephemeral");
+
+    openTitleMenu(host);
+    const pullRow = menuItem("Pull branch locally")!;
+    expect(pullRow).toBeDefined();
+    expect(pullRow.disabled).toBe(false);
+    const pullSettleRow = menuItem("Pull & settle")!;
+    expect(pullSettleRow).toBeDefined();
+    expect(pullSettleRow.disabled).toBe(false);
+
+    await act(async () => {
+      pullSettleRow.click();
+      await Promise.resolve();
+    });
+    expect(pullFleetBranch).toHaveBeenCalledWith(EPHEM_TAB);
+    expect(settleSessions).toHaveBeenCalledWith([EPHEM_TAB]);
+  });
+
+  it("shows a disabled desktop-only hint instead of clickable pull actions on remote web clients", () => {
+    const { host } = seedEphemeral(false);
+    expect(host.textContent).toContain("Ephemeral");
+
+    openTitleMenu(host);
+    expect(menuItem("Pull branch locally")).toBeUndefined();
+    expect(menuItem("Pull & settle")).toBeUndefined();
+    const hintRow = menuItem("Pull commits back from the desktop app")!;
+    expect(hintRow).toBeDefined();
+    expect(hintRow.disabled).toBe(true);
   });
 });

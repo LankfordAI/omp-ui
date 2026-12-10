@@ -142,6 +142,7 @@ const sent: Array<{ tabId: string; cmd: Record<string, unknown> }> = [];
 const backendMock = {
   fleetMachines: vi.fn(async () => machines),
   fleetDispatch: vi.fn(),
+  fleetSpawnInteractive: vi.fn(),
   listBranches: vi.fn(async (): Promise<BranchList> => branchFixture),
   getAdvisorDefaults: vi.fn(async () => ({ enabled: false, model: null })),
   spawnSession: vi.fn<(request: SpawnRequest) => Promise<{ tabId: string }>>(async () => ({
@@ -262,11 +263,18 @@ beforeEach(() => {
   vi.clearAllMocks();
   machines = [];
   sent.length = 0;
+  backendMock.listBranches.mockImplementation(async (): Promise<BranchList> => branchFixture);
   backendMock.spawnSession.mockResolvedValue({ tabId: "launch-1" });
-  // clearAllMocks keeps implementations, so the proxy's silent default goes
   // back explicitly for each test (wireRemote overrides it per case).
   backendMock.remoteInstanceRequest.mockImplementation(async (): Promise<unknown> => undefined);
   backendMock.fleetDispatch.mockResolvedValue({ batchId: null, outcomes: [] });
+  backendMock.fleetSpawnInteractive.mockResolvedValue({
+    tabId: "remote-1",
+    mode: "rpc-ui",
+    projectCwd: "/srv/p",
+    ephemeralWorkspace: null,
+    forwardedKeys: false,
+  });
   useStore.setState({
     state: localProjectState(),
     tabs: [],
@@ -595,7 +603,7 @@ describe("NewSessionDialog unified project view (issue #903)", () => {
     expect(machineSelect().selectedOptions[0]!.textContent).toBe("This computer");
   });
 
-  it("routes a remote machine pick through the proxied spawn with the prompt riding the tab", async () => {
+  it("routes a remote machine pick through fleetSpawnInteractive with the prompt riding the tab", async () => {
     useStore.setState({ state: dualHostState() });
     wireRemote();
     await render();
@@ -604,11 +612,15 @@ describe("NewSessionDialog unified project view (issue #903)", () => {
     await typeInto(promptArea(), "do the thing");
     await click(button("Start session"));
 
-    // The spawn is proxied to box-a; nothing touches the local backend or the fleet.
-    expect(backendMock.remoteInstanceRequest).toHaveBeenCalledWith(
-      "inst-1",
-      "session:spawn",
-      [expect.objectContaining({ origin: "new", projectCwd: "/srv/p" })],
+    // The spawn rides fleetSpawnInteractive; nothing touches local spawnSession or fleetDispatch.
+    expect(backendMock.fleetSpawnInteractive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        machineKey: "inst-1",
+        projectCwd: "/p",
+        remoteProjectCwd: "/srv/p",
+        mode: "rpc-ui",
+        worktree: null,
+      }),
     );
     expect(backendMock.spawnSession).not.toHaveBeenCalled();
     expect(backendMock.fleetDispatch).not.toHaveBeenCalled();
@@ -635,10 +647,12 @@ describe("NewSessionDialog unified project view (issue #903)", () => {
     await choose(machineSelect(), remoteMachineValue);
     await click(button("Start session"));
 
-    expect(backendMock.remoteInstanceRequest).toHaveBeenCalledWith(
-      "inst-1",
-      "session:spawn",
-      [expect.objectContaining({ projectCwd: "/srv/p" })],
+    expect(backendMock.fleetSpawnInteractive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        machineKey: "inst-1",
+        projectCwd: "/p",
+        remoteProjectCwd: "/srv/p",
+      }),
     );
     // Empty prompt = the tab alone: no command bus traffic, no fleet spec.
     expect(sent).toEqual([]);
@@ -647,29 +661,83 @@ describe("NewSessionDialog unified project view (issue #903)", () => {
     expect(useStore.getState().newSessionDialog).toBeNull();
   });
 
-  it("lists only the registered hosts of a keyless project in its machine select", async () => {
+  it("offers joined remote peers as ephemeral workspace options for keyed and keyless local git repos, clears worktree gates, and omits them for non-git repos", async () => {
+    const remoteNoRepo = machine("inst-1", "box-a", []);
+    remoteNoRepo.report = { ...remoteNoRepo.report!, configuredProviders: [] };
+    machines = [machine("local", "This computer", [project("/p", "aaa")]), remoteNoRepo];
+    // Hold listBranches pending via a controlled resolver so the in-flight map
+    // in the branches slice cleans up cleanly before the test finishes.
+    const branchGate = Promise.withResolvers<BranchList>();
+    backendMock.listBranches.mockImplementationOnce(() => branchGate.promise);
     useStore.setState({
       state: {
         ...localProjectState(),
         remoteInstances: [remoteInstance({ projects: [group("/srv/q", "q", null)] })],
       },
+      // Start in worktree mode with unloaded branch info (normally disables submit on persistent hosts).
+      newSessionDialog: { projectCwd: null, instanceId: null, where: "here", workspace: "worktree" },
     });
     await render();
+    await act(async () => {
+      await flushMicrotasks();
+    });
 
-    // Keyless repositories never merge: each is its own entry, grouped under the no-key label.
+    // Keyless repositories stay distinct entries; local git repo lists joined peer as ephemeral workspace.
     const groups = [...projectSelect().querySelectorAll("optgroup")];
     expect(groups.map((g) => g.label)).toEqual(["No repository key"]);
     expect(optionTexts(projectSelect())).toEqual(["p", "q"]);
+    expect(optionTexts(machineSelect())).toEqual(["This computer", "box-a (ephemeral workspace)"]);
+    // Default stays This computer (Q3).
+    expect(machineSelect().selectedOptions[0]!.textContent).toBe("This computer");
+    // Worktree mode with unloaded branches disables submit on local checkout.
+    expect(button("Start session").disabled).toBe(true);
 
-    // The local keyless project registers on one host only.
+    // Picking the ephemeral remote option immediately enables submit, shows hints, and passes ephemeral params.
+    await choose(machineSelect(), "inst-1\u0000ephemeral\u0000/p");
+    expect(button("Start session").disabled).toBe(false);
+    expect(document.body.textContent).toContain("Starts in a disposable git workspace");
+    expect(document.body.textContent).toContain("Uses this computer's API keys");
+
+    await click(button("HEAD + WIP"));
+    const branchInput = document.body.querySelector<HTMLInputElement>("#newsession-ephemeral-branch")!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(branchInput, "feat/ephem");
+      branchInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(button("Start session"));
+
+    expect(backendMock.fleetSpawnInteractive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        machineKey: "inst-1",
+        projectCwd: "/p",
+        remoteProjectCwd: null,
+        mode: "rpc-ui",
+        worktree: null,
+        syncBase: "commit-and-wip",
+        ephemeralBranch: "feat/ephem",
+      }),
+    );
+    // Settle the pending branch refresh and unmount first instance before re-opening.
+    branchGate.resolve(branchFixture);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    act(() => root?.unmount());
+    root = null;
+    document.body.innerHTML = "";
+    backendMock.listBranches.mockImplementation(async (): Promise<BranchList> => branchFixture);
+    useStore.setState({
+      newSessionDialog: { projectCwd: "/p", instanceId: null, where: "here", workspace: "checkout" },
+      branches: { "/p": { ...branchFixture, repoRoot: null } },
+    });
+    await render();
     expect(optionTexts(machineSelect())).toEqual(["This computer"]);
-
-    // The remote keyless project lists its own host — the default Q3 order has no local pair.
+    // Remote-only keyless project lists only its own host.
     await choose(projectSelect(), "inst-1\u0000/srv/q");
     expect(optionTexts(machineSelect())).toEqual(["box-a"]);
     expect(machineSelect().selectedOptions[0]!.textContent).toBe("box-a");
   });
-
   it("never defaults to a remote machine even when seeded from one", async () => {
     useStore.setState({
       state: dualHostState(),

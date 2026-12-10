@@ -397,6 +397,8 @@ export interface GitBundleAdapterDeps {
   getRoots: () => string[];
   /** Root directory for disposable ephemeral fleet workspaces (`<dataDir>/fleet-workspaces`). */
   fleetWorkspacesRoot?: string;
+  /** Returns true when a session currently retains `absPath`; enables unclaimed-workspace TTL cleanup. */
+  isEphemeralWorkspaceRetained?: (absPath: string) => boolean;
   /** Optional overrides for testing `FleetGitBundleService`. */
   serviceOptions?: FleetGitBundleServiceOptions;
 }
@@ -453,6 +455,9 @@ export function createGitBundleLegs(deps: GitBundleAdapterDeps): FleetGitBundleL
         projectRoots: deps.getRoots(),
         addProject: deps.addProject,
         ...(deps.fleetWorkspacesRoot !== undefined ? { fleetWorkspacesRoot: deps.fleetWorkspacesRoot } : {}),
+        ...(deps.isEphemeralWorkspaceRetained !== undefined
+          ? { isEphemeralWorkspaceRetained: deps.isEphemeralWorkspaceRetained }
+          : {}),
       });
     },
     async pullStart(req) {

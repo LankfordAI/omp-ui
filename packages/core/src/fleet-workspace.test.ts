@@ -6,7 +6,9 @@ import {
   FLEET_WORKSPACE_DIR_RE,
   fleetWorkspaceDirPath,
   isCanonicalFleetWorkspaceDir,
+  isFleetEphemeralWorkspace,
   isInFleetWorkspacesRoot,
+  parseFleetEphemeralWorkspace,
   removeFleetWorkspaceDir,
   sweepOrphanFleetWorkspaces,
 } from "./fleet-workspace";
@@ -121,5 +123,22 @@ describe("fleet-workspace", () => {
     expect(fs.existsSync(orphanDir)).toBe(false);
     expect(fs.existsSync(strayDir)).toBe(true);
     expect(fs.existsSync(strayFile)).toBe(true);
+  });
+
+  it("validates optional syncId on FleetEphemeralWorkspace while keeping legacy records valid", () => {
+    const base = {
+      workspacePath: `/tmp/ws-${UUID_A}`,
+      projectName: "demo",
+      originRepositoryKey: "github.com/acme/demo",
+      originProjectCwd: "/local/demo",
+      originInstanceId: "inst-1",
+      originBaseSha: "a".repeat(40),
+      ephemeralBaseSha: "b".repeat(40),
+      branch: "omp-ui/demo",
+    };
+    expect(isFleetEphemeralWorkspace(base)).toBe(true);
+    expect(parseFleetEphemeralWorkspace({ ...base, syncId: "sync-123" }).syncId).toBe("sync-123");
+    expect(parseFleetEphemeralWorkspace({ ...base, syncId: null }).syncId).toBeNull();
+    expect(isFleetEphemeralWorkspace({ ...base, syncId: "../escape" })).toBe(false);
   });
 });

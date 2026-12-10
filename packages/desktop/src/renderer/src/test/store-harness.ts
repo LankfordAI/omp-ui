@@ -325,6 +325,7 @@ const mockBackend = {
   setSkipTerminateConfirmation: vi.fn(async () => {}),
   setGettingStartedSeen: vi.fn(async () => {}),
   spawnSession: vi.fn(),
+  fleetSpawnInteractive: vi.fn(),
   hibernatePlanSource: vi.fn(async () => true),
   settleSession: vi.fn(async () => true),
   unsettleSession: vi.fn(async () => {}),

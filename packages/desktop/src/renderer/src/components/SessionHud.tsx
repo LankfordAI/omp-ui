@@ -18,6 +18,7 @@ import { formatDuration } from "../lib/duration";
 import { compactNum, exactNum, formatCost, sessionSpendTrustworthy } from "../lib/format";
 import { useKeybindingLabel } from "../lib/keybindings";
 import { useCompactShell } from "../lib/responsive";
+import { IS_ELECTRON } from "../lib/platform";
 import { remoteVsCodeRow, useRemoteVsCodeTarget } from "../lib/remote-vscode";
 import { backend } from "../backend";
 import { withTitleCard } from "./TitleCardChip";
@@ -1100,6 +1101,8 @@ function TitleMenu({
   // Settle on merge (issue #985): only worktree sessions link pull requests.
   // The record's override wins; null follows Settings → General.
   const hasWorktree = useStore((s) => findRecord(s.state, tabId)?.worktree != null);
+  const ephemeralWorkspace = useStore((s) => findRecord(s.state, tabId)?.ephemeralWorkspace ?? null);
+  const isLiveSession = useStore((s) => findRecord(s.state, tabId)?.live === "live");
   const autoSettleOnMerge = useStore((s) => {
     const rec = findRecord(s.state, tabId);
     return rec?.autoSettleOnMerge ?? s.state?.autoSettleMergedPullRequests ?? true;
@@ -1107,10 +1110,21 @@ function TitleMenu({
   const setSessionAutoSettleOnMerge = useStore((s) => s.setSessionAutoSettleOnMerge);
   const refreshPullRequests = useStore((s) => s.refreshPullRequests);
   const pullFleetBranch = useStore((s) => s.pullFleetBranch);
-  const canPullLocally = useStore((s) => {
-    if (instanceId === null || !hasWorktree) return false;
+  const hasMatchingLocalCheckout = useStore((s) => {
+    if (instanceId === null) return false;
     const rec = findRecord(s.state, tabId);
     if (rec === undefined) return false;
+    const ew = rec.ephemeralWorkspace ?? null;
+    if (ew !== null) {
+      return (
+        s.state?.projects.some(
+          (g) =>
+            g.project.path === ew.originProjectCwd ||
+            (ew.originRepositoryKey !== null && g.project.repositoryKey === ew.originRepositoryKey),
+        ) ?? false
+      );
+    }
+    if (!hasWorktree) return false;
     const remoteGroup = findInstance(s.state, instanceId)?.projects.find(
       (g) => g.project.path === rec.projectCwd,
     );
@@ -1118,6 +1132,7 @@ function TitleMenu({
     if (repoKey === null) return false;
     return s.state?.projects.some((g) => g.project.repositoryKey === repoKey) ?? false;
   });
+  const canPullLocally = IS_ELECTRON && hasMatchingLocalCheckout;
   const openScheduleDialog = useStore((s) => s.openScheduleDialog);
   const scheduleable = useStore((s) => findRecord(s.state, tabId)?.mode === "rpc-ui");
   const hasSchedule = useStore((s) => findRecord(s.state, tabId)?.scheduledPrompt != null);
@@ -1304,15 +1319,43 @@ function TitleMenu({
                         >
                           Check pull requests now
                         </MenuItem>
-                        {canPullLocally && (
+                      </>
+                    )}
+                    {canPullLocally && (
+                      <>
+                        <MenuItem
+                          title={
+                            ephemeralWorkspace !== null
+                              ? `Pull commits from ${ephemeralWorkspace.branch} into the matching local checkout`
+                              : "Pull this remote worktree branch into the matching local checkout"
+                          }
+                          onSelect={act(() => void pullFleetBranch(tabId))}
+                        >
+                          Pull branch locally
+                        </MenuItem>
+                        {ephemeralWorkspace !== null && isLiveSession && (
                           <MenuItem
-                            title="Pull this remote worktree branch into the matching local checkout"
-                            onSelect={act(() => void pullFleetBranch(tabId))}
+                            title={`Pull commits from ${ephemeralWorkspace.branch} into the matching local checkout and settle this session`}
+                            onSelect={act(() => {
+                              void (async () => {
+                                const res = await pullFleetBranch(tabId);
+                                if (res?.ok === true) await settleSessions([tabId]);
+                              })();
+                            })}
                           >
-                            Pull branch locally
+                            Pull &amp; settle
                           </MenuItem>
                         )}
                       </>
+                    )}
+                    {!IS_ELECTRON && ephemeralWorkspace !== null && (
+                      <MenuItem
+                        disabled
+                        title="Pull commits back into a local checkout from the omp-ui desktop app"
+                        onSelect={() => {}}
+                      >
+                        Pull commits back from the desktop app
+                      </MenuItem>
                     )}
                   </MenuGroup>
                   {instanceId !== null && remoteVsCodeEnabled && remoteTree !== undefined && (
@@ -2063,7 +2106,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   const cwd = useStore((s) => sessionCwd(findRecord(s.state, tabId))) ?? null;
   const openProjectSettingsForRoster = useStore((s) => s.openProjectSettings);
   const worktree = useStore(useShallow((s) => findRecord(s.state, tabId)?.worktree ?? null));
-  // Linked pull requests (#985); an older remote host publishes none.
+  const ephemeralWorkspace = useStore(useShallow((s) => findRecord(s.state, tabId)?.ephemeralWorkspace ?? null));
   const pullRequestsKey = useStore((s) => {
     const prs = findRecord(s.state, tabId)?.pullRequests;
     return prs && prs.length > 0 ? JSON.stringify(prs) : "";
@@ -2272,6 +2315,20 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
       {instance.nickname}
     </Chip>
   );
+  const ephemeralChip = ephemeralWorkspace !== null && (
+    <Chip
+      tone="copper"
+      mono
+      title={
+        IS_ELECTRON
+          ? `Ephemeral workspace for ${ephemeralWorkspace.projectName} (${ephemeralWorkspace.branch})`
+          : `Ephemeral workspace for ${ephemeralWorkspace.projectName} (${ephemeralWorkspace.branch}) — pull commits back from the desktop app`
+      }
+      className={compact ? undefined : "shrink-0 [app-region:no-drag]"}
+    >
+      Ephemeral
+    </Chip>
+  );
   const fleetChip =
     swarmReturn !== null ? (
       <button
@@ -2341,6 +2398,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
           <LivenessBadge compacting={session?.isCompacting === true || compacting} stallMs={streamStallMs} face={resolvedFace} label={label} short />
           {projectChip}
           {instanceChip}
+          {ephemeralChip}
           {fleetChip}
           {pullRequestChip}
           {secretsChip}
@@ -2499,6 +2557,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
           onRefresh={refresh}
         />
         {instanceChip}
+        {ephemeralChip}
         {fleetChip}
         {/* Quota attention states stay in the row and come before the steady
             chips, so they clip last: the account-stage chip (issue #777), the

@@ -2,14 +2,17 @@ import type {
   PlanImplementationSource,
   SessionCapabilityOverrides,
   SessionExperiment,
+  SessionMode,
   SessionWorktree,
   SpawnRequest,
   SpawnWorktree,
 } from "./types";
-import { parseFleetSpawnSpec, type FleetSpawnSpec } from "./fleet";
+import { LOCAL_MACHINE_KEY, parseFleetSpawnSpec, validateFleetModel, type FleetSpawnSpec } from "./fleet";
 import { CARRYOVER_CONTEXT_CHAR_MAX } from "./carryover-context";
 import { parseSwarmSpawnSpec, type SwarmSpawnSpec } from "./swarm";
 import { PROVIDER_ENV_NAMES, isForwardableProviderEnv } from "./provider-catalog";
+import { parseFleetEphemeralWorkspace, type FleetEphemeralWorkspace } from "./fleet-workspace-types";
+import { isFleetSyncBaseMode, sanitizeLocalPullBranchName, type FleetSyncBaseMode } from "./fleet-git-sync";
 
 type ObjectValue = Record<string, unknown>;
 function hasOwn(value: ObjectValue, key: string): boolean {
@@ -202,6 +205,8 @@ const NEW_KEYS = [
   "capabilityOverrides",
   "fleet",
   "swarm",
+  "ephemeralWorkspace",
+  "preferredModel",
   "ephemeralProviderEnv",
 ] as const;
 
@@ -338,6 +343,36 @@ export function parseSpawnRequest(raw: unknown): SpawnRequest {
     }
     if (hasOwn(value, "experiment")) throw new Error("spawn request.swarm cannot carry experiment");
   }
+  const worktree = parseWorktree(value.worktree);
+  let ephemeralWorkspace: FleetEphemeralWorkspace | null | undefined;
+  if (hasOwn(value, "ephemeralWorkspace")) {
+    if (mode !== "rpc-ui") {
+      throw new Error("spawn request.ephemeralWorkspace requires rpc-ui");
+    }
+    if (value.ephemeralWorkspace === null) {
+      ephemeralWorkspace = null;
+    } else {
+      ephemeralWorkspace = parseFleetEphemeralWorkspace(
+        value.ephemeralWorkspace,
+        "spawn request.ephemeralWorkspace",
+      );
+      if (fleet?.ephemeralWorkspace != null || swarm?.ephemeralWorkspace != null) {
+        throw new Error(
+          "spawn request.ephemeralWorkspace cannot be combined with fleet or swarm ephemeralWorkspace",
+        );
+      }
+      if (worktree !== null) {
+        throw new Error("spawn request.ephemeralWorkspace cannot be combined with worktree");
+      }
+    }
+  }
+  let preferredModel: string | undefined;
+  if (hasOwn(value, "preferredModel")) {
+    if (mode !== "rpc-ui") {
+      throw new Error("spawn request.preferredModel requires rpc-ui");
+    }
+    preferredModel = validateFleetModel(value.preferredModel, "spawn request.preferredModel");
+  }
   let ephemeralProviderEnv: Record<string, string> | undefined;
   if (hasOwn(value, "ephemeralProviderEnv")) {
     if (mode !== "rpc-ui") {
@@ -373,7 +408,7 @@ export function parseSpawnRequest(raw: unknown): SpawnRequest {
     advisor: requiredBoolean(value, "advisor"),
     cols,
     rows,
-    worktree: parseWorktree(value.worktree),
+    worktree,
     ...(advisorModel === undefined ? {} : { advisorModel }),
     ...(source === undefined ? {} : { planImplementationSource: source }),
     ...(experiment === undefined ? {} : { experiment }),
@@ -388,6 +423,145 @@ export function parseSpawnRequest(raw: unknown): SpawnRequest {
         ...(planMode === undefined ? {} : { planMode }),
         ...(fleet === undefined ? {} : { fleet }),
         ...(swarm === undefined ? {} : { swarm }),
+        ...(ephemeralWorkspace === undefined ? {} : { ephemeralWorkspace }),
+        ...(preferredModel === undefined ? {} : { preferredModel }),
         ...(ephemeralProviderEnv === undefined ? {} : { ephemeralProviderEnv }),
       };
+}
+
+export interface FleetInteractiveSpawnRequest {
+  /** Target joined remote instance id (never LOCAL_MACHINE_KEY). */
+  machineKey: string;
+  /**
+   * Local source project path on this computer (for ephemeral fallback, commit sync,
+   * and matching), OR the target remote's registered project path when no local checkout exists.
+   */
+  projectCwd: string;
+  /**
+   * Explicit remote registered project path when targeting a known remote checkout;
+   * null/undefined lets the scheduler resolve a matching checkout on `machineKey`
+   * by repositoryKey or fall back to an ephemeral workspace from local `projectCwd`.
+   */
+  remoteProjectCwd?: string | null;
+  mode?: SessionMode;
+  planMode?: boolean;
+  private?: boolean;
+  advisor?: boolean;
+  advisorModel?: string | null;
+  cols: number;
+  rows: number;
+  /** Persistent checkout worktree spec; rejected when staging an ephemeral workspace. */
+  worktree?: SpawnWorktree;
+  /** Optional branch name for a newly staged ephemeral workspace. */
+  ephemeralBranch?: string | null;
+  /** Commit snapshot mode for ephemeral staging or remote worktree sync (default "commit"). */
+  syncBase?: FleetSyncBaseMode;
+}
+
+export interface FleetInteractiveSpawnResult {
+  tabId: string;
+  mode: SessionMode;
+  /** Effective projectCwd on the remote host (registered checkout path or `ws-<uuid>`). */
+  projectCwd: string;
+  /** Non-null when an ephemeral workspace was staged for this session. */
+  ephemeralWorkspace: FleetEphemeralWorkspace | null;
+  /** True when RAM-only API keys from this computer were forwarded to the remote host. */
+  forwardedKeys: boolean;
+}
+
+const FLEET_INTERACTIVE_SPAWN_KEYS = [
+  "machineKey",
+  "projectCwd",
+  "remoteProjectCwd",
+  "mode",
+  "planMode",
+  "private",
+  "advisor",
+  "advisorModel",
+  "cols",
+  "rows",
+  "worktree",
+  "ephemeralBranch",
+  "syncBase",
+] as const;
+
+/** Parse and structurally validate an orchestrator-local `fleet:spawnInteractive` request. */
+export function parseFleetInteractiveSpawnRequest(raw: unknown): FleetInteractiveSpawnRequest {
+  const label = "fleet interactive spawn request";
+  const value = objectValue(raw, label);
+  rejectUnknownKeys(value, FLEET_INTERACTIVE_SPAWN_KEYS, label);
+
+  const machineKey = requiredString(value, "machineKey", label);
+  if (machineKey.trim() === "" || machineKey === LOCAL_MACHINE_KEY) {
+    throw new Error(`${label}.machineKey must name a remote instance, not ${LOCAL_MACHINE_KEY}`);
+  }
+  const projectCwd = requiredString(value, "projectCwd", label);
+
+  let remoteProjectCwd: string | null | undefined;
+  if (hasOwn(value, "remoteProjectCwd")) {
+    const field = value.remoteProjectCwd;
+    if (field !== null && (typeof field !== "string" || field.length === 0)) {
+      throw new Error(`${label}.remoteProjectCwd must be a non-empty string or null`);
+    }
+    remoteProjectCwd = field;
+  }
+
+  let mode: SessionMode | undefined;
+  if (hasOwn(value, "mode")) {
+    if (value.mode !== "pty" && value.mode !== "rpc-ui") {
+      throw new Error(`${label}.mode must be pty or rpc-ui`);
+    }
+    mode = value.mode;
+  }
+
+  const planMode = optionalBoolean(value, "planMode");
+  if (mode === "pty" && planMode !== undefined) {
+    throw new Error(`${label}.planMode is not valid for pty mode`);
+  }
+  const priv = optionalBoolean(value, "private");
+  const advisor = optionalBoolean(value, "advisor");
+  const advisorModel = optionalNullableString(value, "advisorModel");
+  const cols = finiteNumber(value, "cols");
+  const rows = finiteNumber(value, "rows");
+  const worktree = hasOwn(value, "worktree") ? parseWorktree(value.worktree) : undefined;
+
+  let ephemeralBranch: string | null | undefined;
+  if (hasOwn(value, "ephemeralBranch")) {
+    const field = value.ephemeralBranch;
+    if (field === null) {
+      ephemeralBranch = null;
+    } else if (typeof field === "string") {
+      const sanitized = sanitizeLocalPullBranchName(field);
+      if (sanitized === null) {
+        throw new Error(`${label}.ephemeralBranch must be a valid branch name`);
+      }
+      ephemeralBranch = sanitized;
+    } else {
+      throw new Error(`${label}.ephemeralBranch must be a string or null`);
+    }
+  }
+
+  let syncBase: FleetSyncBaseMode | undefined;
+  if (hasOwn(value, "syncBase")) {
+    if (!isFleetSyncBaseMode(value.syncBase)) {
+      throw new Error(`${label}.syncBase must be none, commit, or commit-and-wip`);
+    }
+    syncBase = value.syncBase;
+  }
+
+  return {
+    machineKey,
+    projectCwd,
+    cols,
+    rows,
+    ...(remoteProjectCwd === undefined ? {} : { remoteProjectCwd }),
+    ...(mode === undefined ? {} : { mode }),
+    ...(planMode === undefined ? {} : { planMode }),
+    ...(priv === undefined ? {} : { private: priv }),
+    ...(advisor === undefined ? {} : { advisor }),
+    ...(advisorModel === undefined ? {} : { advisorModel }),
+    ...(worktree === undefined ? {} : { worktree }),
+    ...(ephemeralBranch === undefined ? {} : { ephemeralBranch }),
+    ...(syncBase === undefined ? {} : { syncBase }),
+  };
 }

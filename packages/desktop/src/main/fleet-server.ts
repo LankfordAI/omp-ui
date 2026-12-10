@@ -917,6 +917,14 @@ export class FleetServer {
       projectRoots: roots,
       addProject: this.#deps.addProject,
       ...(this.#deps.fleetWorkspacesRoot !== undefined ? { fleetWorkspacesRoot: this.#deps.fleetWorkspacesRoot } : {}),
+      isEphemeralWorkspaceRetained: (absPath) => {
+        const target = path.resolve(absPath);
+        return this.#deps.registry.sessions.some(
+          (s) =>
+            s.ephemeralWorkspace != null &&
+            path.resolve(s.ephemeralWorkspace.workspacePath) === target,
+        );
+      },
     });
     if (isInit) {
       this.#audit(

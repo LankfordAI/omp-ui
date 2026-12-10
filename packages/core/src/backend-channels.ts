@@ -187,6 +187,10 @@ import type {
   ProjectCopyPreview,
   ProjectCopyResult,
 } from "./fleet";
+import type {
+  FleetInteractiveSpawnRequest,
+  FleetInteractiveSpawnResult,
+} from "./spawn-request";
 import type { FleetPairingInviteView } from "./fleet-peers";
 import type { DiscoveredPeer, TailscaleServeInfo } from "./fleet-discovery";
 import type {
@@ -278,6 +282,7 @@ import {
   worktreeReleaseOptionsCodec,
   fleetDetachedExecRequestCodec,
   fleetDispatchRequestCodec,
+  fleetInteractiveSpawnRequestCodec,
   fleetExecPollRequestCodec,
   fleetSendRequestCodec,
   heldPromptRequestCodec,
@@ -1814,6 +1819,11 @@ export const BACKEND_CHANNELS = {
   fleetDispatch: {
     channel: "fleet:dispatch",
     ...request<[req: FleetDispatchRequest], FleetDispatchResult>([fleetDispatchRequestCodec]),
+  },
+  /** Starts one interactive session on a joined remote member (persistent or ephemeral fallback). Local only. */
+  fleetSpawnInteractive: {
+    channel: "fleet:spawnInteractive",
+    ...request<[req: FleetInteractiveSpawnRequest], FleetInteractiveSpawnResult>([fleetInteractiveSpawnRequestCodec]),
   },
   /** Drops one unknown-outcome row from fleetPending. Local only. */
   fleetDismissPending: { channel: "fleet:dismissPending", ...request<[dispatchId: string], void>([str()]) },

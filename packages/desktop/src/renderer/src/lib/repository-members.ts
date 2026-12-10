@@ -1,4 +1,4 @@
-import type { BackendState, ProjectIcon, ProjectRecord } from "@omp-ui/core/types";
+import type { BackendState, BranchList, ProjectIcon, ProjectRecord, SessionSummary } from "@omp-ui/core/types";
 import { projectKey } from "./project-key";
 
 /**
@@ -109,6 +109,141 @@ export function repositoryMembers(
       g.members.some((m) => m.instanceId === instanceId && m.projectCwd === projectCwd),
     )?.members ?? []
   );
+}
+
+/** One selectable host for launching or moving an interactive session. */
+export interface SelectableHost {
+  /** null = this computer; string = joined remote instance id. */
+  instanceId: string | null;
+  /** Persistent checkout path on `instanceId`, OR the local source path when `ephemeral === true`. */
+  projectCwd: string;
+  /** Display name ("This computer" or remote nickname). */
+  label: string;
+  /** Tooltip path (or ephemeral workspace note). */
+  title?: string;
+  /** True when `instanceId` has no registered checkout and will stage an ephemeral workspace from local git. */
+  ephemeral: boolean;
+  /** False when the remote instance exists in config but is not currently status === "joined". */
+  reachable: boolean;
+}
+
+const EPHEMERAL_HOST_TITLE = "Starts in a disposable ephemeral workspace synced from this computer";
+
+/**
+ * Every host an interactive session for `(instanceId, projectCwd)` can target:
+ * all registered checkouts in its repository group (local first, then known
+ * remote instances), followed by every joined remote instance without a
+ * checkout when a local git checkout exists (`opts?.isLocalGitRepo !== false`).
+ */
+export function selectableHostsForProject(
+  state: BackendState | null,
+  instanceId: string | null,
+  projectCwd: string,
+  opts?: { isLocalGitRepo?: boolean },
+): SelectableHost[] {
+  if (state === null) return [];
+  const members = repositoryMembers(state, instanceId, projectCwd);
+  if (members.length === 0) return [];
+  const instancesById = new Map(state.remoteInstances.map((inst) => [inst.id, inst]));
+  const hosts: SelectableHost[] = members.map((member) => {
+    if (member.instanceId === null) {
+      return {
+        instanceId: null,
+        projectCwd: member.projectCwd,
+        label: "This computer",
+        ephemeral: false,
+        reachable: true,
+      };
+    }
+    const inst = instancesById.get(member.instanceId);
+    return {
+      instanceId: member.instanceId,
+      projectCwd: member.projectCwd,
+      label: inst?.nickname ?? member.instanceId,
+      ...(member.title !== undefined ? { title: member.title } : {}),
+      ephemeral: false,
+      reachable: inst?.status === "joined",
+    };
+  });
+
+  const localEntry = members.find((m) => m.instanceId === null);
+  if (localEntry !== undefined && opts?.isLocalGitRepo !== false) {
+    const seen = new Set(members.map((m) => m.instanceId).filter((id): id is string => id !== null));
+    for (const inst of state.remoteInstances) {
+      if (inst.status !== "joined" || seen.has(inst.id)) continue;
+      hosts.push({
+        instanceId: inst.id,
+        projectCwd: localEntry.projectCwd,
+        label: inst.nickname,
+        title: EPHEMERAL_HOST_TITLE,
+        ephemeral: true,
+        reachable: true,
+      });
+    }
+  }
+  return hosts;
+}
+
+/**
+ * Every host an unprompted interactive session (`owner`) can target, handling
+ * both persistent checkout sessions and ephemeral workspace sessions (resolving
+ * the origin local project via `originProjectCwd` or `originRepositoryKey`).
+ */
+export function selectableHostsForSession(
+  state: BackendState | null,
+  owner: { instanceId: string | null; record: SessionSummary } | undefined,
+  opts?: { isLocalGitRepo?: boolean; branches?: Readonly<Record<string, BranchList>> },
+): SelectableHost[] {
+  if (state === null || owner === undefined) return [];
+  let isLocalGitRepo = opts?.isLocalGitRepo;
+  if (isLocalGitRepo === undefined && opts?.branches !== undefined) {
+    const ew = owner.record.ephemeralWorkspace;
+    const localProject =
+      ew != null
+        ? (state.projects.find((g) => g.project.path === ew.originProjectCwd) ??
+          (ew.originRepositoryKey !== null
+            ? state.projects.find((g) => g.project.repositoryKey === ew.originRepositoryKey)
+            : undefined))
+        : owner.instanceId === null
+          ? state.projects.find((g) => g.project.path === owner.record.projectCwd)
+          : (() => {
+              const remoteRepoKey = state.remoteInstances
+                .find((i) => i.id === owner.instanceId)
+                ?.projects.find((g) => g.project.path === owner.record.projectCwd)?.project.repositoryKey;
+              return remoteRepoKey != null
+                ? state.projects.find((g) => g.project.repositoryKey === remoteRepoKey)
+                : undefined;
+            })();
+    if (localProject !== undefined) {
+      const info = opts.branches[projectKey(null, localProject.project.path)];
+      isLocalGitRepo = info !== undefined ? info.repoRoot !== null : localProject.project.repositoryKey !== null;
+    }
+  }
+  const ew = owner.record.ephemeralWorkspace;
+  if (ew == null) {
+    return selectableHostsForProject(state, owner.instanceId, owner.record.projectCwd, { isLocalGitRepo });
+  }
+  const localMatch =
+    state.projects.find((g) => g.project.path === ew.originProjectCwd) ??
+    (ew.originRepositoryKey !== null
+      ? state.projects.find((g) => g.project.repositoryKey === ew.originRepositoryKey)
+      : undefined);
+  if (localMatch === undefined) return [];
+  const hosts = selectableHostsForProject(state, null, localMatch.project.path, { isLocalGitRepo });
+  // If the current ephemeral instance is no longer in the list (e.g. disconnected),
+  // include it as unreachable so the chip still shows where the session lives.
+  if (owner.instanceId !== null && !hosts.some((h) => h.instanceId === owner.instanceId)) {
+    const inst = state.remoteInstances.find((i) => i.id === owner.instanceId);
+    hosts.push({
+      instanceId: owner.instanceId,
+      projectCwd: localMatch.project.path,
+      label: inst?.nickname ?? owner.instanceId,
+      title: EPHEMERAL_HOST_TITLE,
+      ephemeral: true,
+      reachable: inst?.status === "joined",
+    });
+  }
+  return hosts;
 }
 
 /** A project's monogram identity, as every session surface paints it. */

@@ -76,7 +76,7 @@ import { answerPendingQuestion, freeTextTarget, skipPendingQuestion } from "./Ex
 import { MentionPalette, type MentionPaletteHandle, type MentionSession } from "./MentionPalette";
 import { LiveVoiceControl } from "./LiveVoiceControl";
 import { LiveVoiceStrip } from "./LiveVoiceStrip";
-import type { CheckoutEntry } from "../lib/repository-members";
+import type { SelectableHost } from "../lib/repository-members";
 import { SlashPalette, type SlashPaletteHandle } from "./SlashPalette";
 import type { WorkspaceSelection } from "./WorktreeBranchFields";
 import { QueuedMessageList } from "./QueuedMessageList";
@@ -276,6 +276,7 @@ export const Composer = memo(function Composer({
     projectCwd,
     recordSessionId,
     hasWorktree,
+    isEphemeralWorkspace,
     instanceId,
     recordPrivate,
     modelHold,
@@ -291,6 +292,7 @@ export const Composer = memo(function Composer({
         projectCwd: rec?.projectCwd,
         recordSessionId: rec?.sessionId ?? null,
         hasWorktree: rec?.worktree != null,
+        isEphemeralWorkspace: rec?.ephemeralWorkspace != null,
         instanceId: owner?.instanceId ?? null,
         recordPrivate: rec?.private === true,
         modelHold: rec?.modelHold ?? null,
@@ -357,7 +359,7 @@ export const Composer = memo(function Composer({
   // The worktree section of the branch chip (issue #227) stands in for the
   // standalone workspace chip: offered only while the session is unprompted
   // and has no worktree of its own.
-  const offerWorkspace = unprompted && !hasWorktree && cwd !== undefined;
+  const offerWorkspace = unprompted && !hasWorktree && !isEphemeralWorkspace && cwd !== undefined;
 
   // The finish-worktree offer (issues #385–#389): this tab for any worktree
   // session — a null base no longer withholds it, the dialog falls back to
@@ -500,13 +502,17 @@ export const Composer = memo(function Composer({
   // nothing materialized can be re-homed onto another checkout's machine.
   const offerMachine = unprompted && !chat && !hasWorktree && recordPresent && recordSessionId === null;
 
-  const moveToMember = async (member: CheckoutEntry): Promise<void> => {
+  const moveToMember = async (host: SelectableHost): Promise<void> => {
     setMoving(
-      member.instanceId === null
+      host.instanceId === null
         ? "This computer"
-        : (findInstance(useStore.getState().state, member.instanceId)?.nickname ?? member.instanceId),
+        : (findInstance(useStore.getState().state, host.instanceId)?.nickname ?? host.instanceId),
     );
-    const next = await moveUnpromptedSession(tabId, member, { text, images, documents, annotations, references, artifactReferences });
+    const next = await moveUnpromptedSession(
+      tabId,
+      { projectCwd: host.projectCwd, instanceId: host.instanceId, ephemeral: host.ephemeral },
+      { text, images, documents, annotations, references, artifactReferences },
+    );
     // Success unmounts this composer with its tab; a failure keeps the draft.
     if (next === null) setMoving(null);
   };
