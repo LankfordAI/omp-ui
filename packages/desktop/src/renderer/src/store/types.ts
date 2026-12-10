@@ -361,6 +361,17 @@ export interface RpcTabState {
    * ends paused runs). Turn-scoped: like `lastTurn`, never survives the run.
    */
   awaitingAsyncWork?: boolean;
+  /**
+   * The run is parked at a turn boundary until its advisors catch up on
+   * review (omp 19.4.10, issue #1667): set by `advisor_catchup_start` to the
+   * named advisors waited on (empty when only the roster-less default advisor
+   * reviews), cleared by `advisor_catchup_end`, the run's end, the next
+   * `agent_start`, or the process's death. Turn-scoped like
+   * `awaitingAsyncWork`: a wait outranks
+   * the plain working readout so a slow boundary reads as an advisor hold,
+   * not a slow model.
+   */
+  advisorCatchup?: string[];
   /** The turn's terminal assistant message end; drives settle target and stall classification. */
   lastTurn?: LastTurnMeta;
   /** A main-process watchdog abort notice arrived; the next agent_end feeds auto-continue (issue #254). */

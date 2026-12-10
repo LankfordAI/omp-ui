@@ -21,6 +21,7 @@
     "./async-jobs": "./src/async-jobs.ts",
     "./async-notify": "./src/async-notify.ts",
     "./run-end": "./src/run-end.ts",
+    "./advisor-catchup": "./src/advisor-catchup.ts",
     "./session-spend": "./src/session-spend.ts",
     "./composer-predictions": "./src/composer-predictions.ts",
     "./limits": "./src/limits.ts",

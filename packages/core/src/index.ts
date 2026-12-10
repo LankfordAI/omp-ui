@@ -135,6 +135,7 @@ export * from "./fleet-workspace";
 export * from "./swarm";
 export { SwarmStore, swarmsRootDir, type SwarmPostsQuery } from "./swarm-store";
 export * from "./run-end";
+export * from "./advisor-catchup";
 export * from "./webhook";
 export * from "./keybindings";
 export { WebhookDeliveryLog, WebhookStore, WEBHOOK_STORE_UNAVAILABLE } from "./webhook-store";
