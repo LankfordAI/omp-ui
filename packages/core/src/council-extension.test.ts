@@ -4,7 +4,16 @@ import * as module from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { COUNCIL_AGENT, COUNCIL_COMMAND, COUNCIL_LAUNCH_TYPE, COUNCIL_PR_USAGE, COUNCIL_TOOL, COUNCIL_USAGE } from "./council";
+import {
+  COUNCIL_AGENT,
+  COUNCIL_COMMAND,
+  COUNCIL_LAUNCH_META_VERSION,
+  COUNCIL_LAUNCH_TYPE,
+  COUNCIL_PR_USAGE,
+  COUNCIL_TOOL,
+  COUNCIL_USAGE,
+  parseCouncilLaunchMeta,
+} from "./council";
 import { resolveCouncilRoster, type CouncilDocument, type CouncilRosterResult } from "./council-config";
 import { councilExtensionPath, writeCouncilExtension } from "./council-extension";
 import { createCouncilRosterSnapshot, councilRosterSnapshotPath, writeCouncilRosterSnapshot, type CouncilBridgeState } from "./council-roster-snapshot";
@@ -770,5 +779,91 @@ describe("generated council extension", () => {
       ["council-m4", "p/four"],
     ]);
     expect(launchPrompt(h)).not.toContain("Trial model");
+  });
+
+  it("attaches structured CouncilLaunchMeta details on ask, review rounds, plan mode, and trial, and rolls back review round on send failure", async () => {
+    const councilWithTrial: CouncilRosterResult = {
+      instructions: "check carefully",
+      members: [
+        { name: "opus", model: "anthropic/claude-opus-4-6", instructions: null, enabled: true },
+        { name: "gpt", model: "openai/gpt-5.4:high", instructions: null, enabled: true },
+      ],
+      trial: { name: "qwen", model: "litellm/Qwen3", instructions: null, enabled: true },
+      configWarnings: [],
+    };
+    const h = harness({}, councilWithTrial);
+    const repo = makeRepo();
+
+    // Ask mode: round === null, target is trimmed request excerpt
+    const askRes = await runTool(h, { request: "   compare\n  caches   " }, repo);
+    expect(askRes.isError).not.toBe(true);
+    const askMeta = parseCouncilLaunchMeta(h.sends.at(-1)!.message.details);
+    expect(askMeta).toMatchObject({
+      version: COUNCIL_LAUNCH_META_VERSION,
+      mode: "ask",
+      target: "compare caches",
+      round: null,
+      members: [
+        { name: "opus", model: "anthropic/claude-opus-4-6" },
+        { name: "gpt", model: "openai/gpt-5.4:high" },
+      ],
+      trial: { name: "qwen", model: "litellm/Qwen3" },
+    });
+
+    // Review mode rounds increment per-process
+    const r1 = await runReview(h, { kind: "local" }, repo);
+    expect(r1.isError).not.toBe(true);
+    const r1Meta = parseCouncilLaunchMeta(h.sends.at(-1)!.message.details);
+    expect(r1Meta).toMatchObject({ mode: "review", target: "local changes", round: 1 });
+
+    const r2 = await runTool(h, { review: true, request: "focus on error handling" }, repo);
+    expect(r2.isError).not.toBe(true);
+    const r2Meta = parseCouncilLaunchMeta(h.sends.at(-1)!.message.details);
+    expect(r2Meta).toMatchObject({ mode: "review", target: "local changes", round: 2 });
+    expect(r2Meta?.launchId).not.toBe(r1Meta?.launchId);
+
+    // Plan mode: round === null, target === plan file path
+    const planRes = await runTool(h, { plan: "local://feature-plan.html" }, repo);
+    expect(planRes.isError).not.toBe(true);
+    const planMeta = parseCouncilLaunchMeta(h.sends.at(-1)!.message.details);
+    expect(planMeta).toMatchObject({
+      mode: "plan",
+      target: "local://feature-plan.html",
+      round: null,
+    });
+
+    // Send failure rolls back reviewRound so a retry does not skip a round number
+    const dir = tempDir("omp-ui-council-ext-rollback-");
+    const state: CouncilBridgeState = {
+      status: "ready",
+      snapshot: createCouncilRosterSnapshot(DEFAULT_COUNCIL),
+    };
+    writeCouncilExtension(dir, state);
+    const source = fs.readFileSync(councilExtensionPath(dir), "utf8");
+    const outputText = transpileGeneratedExtension(source, "cjs");
+    const loaded = { exports: {} as { default?: (api: unknown) => void } };
+    Function("module", "exports", "require", outputText)(loaded, loaded.exports, nodeRequire);
+    let shouldFail = true;
+    const sends: Array<Record<string, unknown>> = [];
+    let tool: ToolDefinition | null = null;
+    const z: unknown = new Proxy(() => z, { get: () => z, apply: () => z });
+    loaded.exports.default!({
+      cwd: repo,
+      zod: { object: () => z, string: () => z, boolean: () => z },
+      registerCommand: () => {},
+      registerTool: (def: ToolDefinition) => {
+        tool = def;
+      },
+      sendMessage: async (message: Record<string, unknown>) => {
+        if (shouldFail) throw new Error("boom");
+        sends.push(message);
+      },
+    });
+    const failed = await tool!.execute("t1", { review: true, request: "first attempt" }, undefined, undefined, { cwd: repo });
+    expect(failed.isError).toBe(true);
+    shouldFail = false;
+    const retried = await tool!.execute("t2", { review: true, request: "second attempt" }, undefined, undefined, { cwd: repo });
+    expect(retried.isError).not.toBe(true);
+    expect(parseCouncilLaunchMeta(sends[0]!.details)?.round).toBe(1);
   });
 });

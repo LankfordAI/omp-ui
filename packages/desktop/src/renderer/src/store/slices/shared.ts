@@ -5,6 +5,7 @@
 // construction.
 import type { StoreApi } from "zustand";
 import type { BackendState, SessionSummary } from "@omp-ui/core/types";
+import { COUNCIL_AGENT } from "@omp-ui/core/council";
 import type { MagicKeyword } from "@omp-ui/core/magic-keywords";
 import {
   SESSION_COMMANDS,
@@ -19,6 +20,7 @@ import type { SessionReference } from "@omp-ui/core/types";
 import type { SttCaptureHandle } from "../../lib/stt-capture";
 import type { ArtifactReference, ArtifactRefreshEntry } from "@omp-ui/core/artifacts";
 import { backgroundWorkInFlight } from "../../lib/async-jobs";
+import { isCouncilTaskItem } from "../../lib/council-waves";
 import { formatDuration } from "../../lib/duration";
 import { field, isObj } from "../../lib/fields";
 import {
@@ -1191,14 +1193,66 @@ export function createMachinery(
 
 
   /**
+   * True while the tab has an active council member run — either a live
+   * `omp-ui-council` subagent, a running `council-*` task job, or a running
+   * council `task` card whose spawns have not settled yet. Escalates the
+   * subagent subscription to `"events"` so the inline work-tape trails stream
+   * tool calls without opening `SubagentView` first.
+   */
+  const hasActiveCouncilSubagent = (tabId: string, tab: RpcTabState): boolean => {
+    for (const entry of tab.subagents) {
+      if (
+        entry.agent === COUNCIL_AGENT &&
+        (entry.status === "running" || entry.status === "pending")
+      ) {
+        return true;
+      }
+    }
+    const jobs = tab.asyncJobs;
+    if (jobs !== null && jobs.available) {
+      for (const job of jobs.running) {
+        if (job.type === "task" && (job.id.startsWith("council-") || job.label.startsWith("council-"))) {
+          return true;
+        }
+      }
+    }
+    const items = effectiveItems(tabId);
+    const turnActive = tab.status === "running" || tab.busy === true;
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const item = items[i]!;
+      if (item.kind === "user") break;
+      if (item.kind !== "tool" || !isCouncilTaskItem(item)) continue;
+      if (item.status === "running") return true;
+      if (turnActive && item.taskAsync === true) {
+        const spawns = item.taskSpawns ?? [];
+        if (spawns.length === 0) return true;
+        const allSettled = spawns.every((spawn) => {
+          const sub = tab.subagents.find((s) => s.id === spawn.id);
+          if (sub !== undefined) {
+            return sub.status !== "running" && sub.status !== "pending";
+          }
+          const recentJob = jobs?.available
+            ? jobs.recent.find((j) => j.agentId === spawn.id || j.id === spawn.id)
+            : undefined;
+          return recentJob !== undefined && recentJob.status !== "running";
+        });
+        if (!allSettled) return true;
+      }
+    }
+    return false;
+  };
+
+  /**
    * Sends set_subagent_subscription when — and only when — the tab's desired
    * level differs from what the process last heard: "events" while an Agents
-   * pane detail view is open, "progress" otherwise (issue #63).
+   * pane detail view is open or a council wave is actively running, "progress"
+   * otherwise (issue #63).
    */
   const syncSubagentSubscription = (tabId: string): void => {
     const tab = get().rpc[tabId];
     if (!tab) return;
-    const level = tab.selectedSubagent ? "events" : "progress";
+    const level =
+      tab.selectedSubagent || hasActiveCouncilSubagent(tabId, tab) ? "events" : "progress";
     const runtimeState = runtime(tabId);
     if (tab.subagentAckLevel === level || runtimeState.subagentPendingLevel === level) return;
     patchRuntime(tabId, { subagentPendingLevel: level });
@@ -1212,8 +1266,12 @@ export function createMachinery(
       }
       if (response !== null) patchRpc(tabId, { subagentAckLevel: level });
       const current = get().rpc[tabId];
-      const desired = current?.selectedSubagent ? "events" : "progress";
-      if (current !== undefined && desired !== level) syncSubagentSubscription(tabId);
+      if (current === undefined) return;
+      const desired =
+        current.selectedSubagent || hasActiveCouncilSubagent(tabId, current)
+          ? "events"
+          : "progress";
+      if (desired !== level) syncSubagentSubscription(tabId);
     });
   };
 

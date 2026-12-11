@@ -4,6 +4,7 @@ import {
   COUNCIL_AGENT,
   COUNCIL_ASK_PLAYBOOK,
   COUNCIL_COMMAND,
+  COUNCIL_LAUNCH_META_VERSION,
   COUNCIL_LAUNCH_TYPE,
   COUNCIL_PLAN_PATH_PATTERN,
   COUNCIL_PLAN_PLAYBOOK,
@@ -75,6 +76,7 @@ const USAGE = ${JSON.stringify(COUNCIL_USAGE)};
 const PR_USAGE = ${JSON.stringify(COUNCIL_PR_USAGE)};
 const AGENT = ${JSON.stringify(COUNCIL_AGENT)};
 const LAUNCH_TYPE = ${JSON.stringify(COUNCIL_LAUNCH_TYPE)};
+const LAUNCH_META_VERSION = ${JSON.stringify(COUNCIL_LAUNCH_META_VERSION)};
 const REVIEW_BRIEF = ${JSON.stringify(COUNCIL_REVIEW_PLAYBOOK)};
 const ASK_BRIEF = ${JSON.stringify(COUNCIL_ASK_PLAYBOOK)};
 const PLAN_BRIEF = ${JSON.stringify(COUNCIL_PLAN_PLAYBOOK)};
@@ -133,6 +135,8 @@ interface ExtensionApi {
 }
 
 export default function (pi: ExtensionApi): void {
+let reviewRound = 0;
+let launchSeq = 0;
 
 ${generatedAsRecordSource()}
 ${generatedToolCommandEraSource()}
@@ -507,12 +511,28 @@ async function runCouncil(intent: Intent, cwd: string, signal: AbortSignal | und
     } else {
       lines.push("- Do not edit files or post anywhere because of this message.");
     }
+    const round = review ? ++reviewRound : null;
+    const launchId = "council-" + Date.now().toString(36) + "-" + (++launchSeq);
+    const metaTarget =
+      intent.mode === "ask"
+        ? intent.request.replace(/\\s+/g, " ").trim().slice(0, 140)
+        : label;
+    const details = {
+      version: LAUNCH_META_VERSION,
+      launchId,
+      mode: intent.mode,
+      target: metaTarget,
+      round,
+      members: council.members.map((m) => ({ name: m.name, model: m.model })),
+      trial: trial === null ? null : { name: trial.name, model: trial.model },
+    };
     try {
       await pi.sendMessage(
-        { customType: LAUNCH_TYPE, content: lines.join("\\n"), display: false },
+        { customType: LAUNCH_TYPE, content: lines.join("\\n"), display: false, details },
         { deliverAs: "nextTurn", triggerTurn: true },
       );
     } catch (error) {
+      if (review) reviewRound -= 1;
       return fail("The launch send failed: " + String(error));
     }
     const text =

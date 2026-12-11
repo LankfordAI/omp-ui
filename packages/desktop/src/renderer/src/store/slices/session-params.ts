@@ -3508,6 +3508,7 @@ export function createSessionParamsSlice(
     );
     if (resp === null) return;
     m.patchRpc(tabId, { subagents: parseSubagents(respData(resp)) });
+    m.syncSubagentSubscription(tabId);
   };
 
   const openSubagent = (tabId: string, key: string): void => {

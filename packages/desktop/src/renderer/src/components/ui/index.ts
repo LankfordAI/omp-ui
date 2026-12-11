@@ -6,6 +6,7 @@ export {
   IconArtifacts,
   IconBuildMode,
   IconClose,
+  IconCouncil,
   IconCustomizations,
   IconFast,
   IconFleet,

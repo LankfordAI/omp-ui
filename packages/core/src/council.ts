@@ -23,6 +23,84 @@ export const COUNCIL_AGENT = "omp-ui-council";
 /** `customType` of the launch message the bridge sends into the session. */
 export const COUNCIL_LAUNCH_TYPE = "omp-ui-council-launch";
 
+export const COUNCIL_LAUNCH_META_VERSION = 1;
+export type CouncilMode = "ask" | "review" | "plan";
+
+export interface CouncilLaunchMemberMeta {
+  readonly name: string;
+  readonly model: string;
+}
+
+export interface CouncilLaunchMeta {
+  readonly version: typeof COUNCIL_LAUNCH_META_VERSION;
+  readonly launchId: string;
+  readonly mode: CouncilMode;
+  readonly target: string;
+  readonly round: number | null;
+  readonly members: readonly CouncilLaunchMemberMeta[];
+  readonly trial: CouncilLaunchMemberMeta | null;
+}
+
+const COUNCIL_MODES: Record<CouncilMode, true> = { ask: true, review: true, plan: true };
+const COUNCIL_LAUNCH_ID_MAX = 120;
+const COUNCIL_LAUNCH_TARGET_MAX = 240;
+
+function parseCouncilLaunchMember(value: unknown): CouncilLaunchMemberMeta | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  if (typeof record.name !== "string" || typeof record.model !== "string") return null;
+  const name = record.name.trim();
+  const model = record.model.trim();
+  if (name.length === 0 || model.length === 0) return null;
+  return { name, model };
+}
+
+export function parseCouncilLaunchMeta(value: unknown): CouncilLaunchMeta | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  if (record.version !== COUNCIL_LAUNCH_META_VERSION) return null;
+  if (typeof record.launchId !== "string") return null;
+  const launchId = record.launchId.trim();
+  if (launchId.length === 0 || launchId.length > COUNCIL_LAUNCH_ID_MAX) return null;
+  if (typeof record.mode !== "string" || !Object.hasOwn(COUNCIL_MODES, record.mode)) return null;
+  if (typeof record.target !== "string") return null;
+  const target = record.target.trim().slice(0, COUNCIL_LAUNCH_TARGET_MAX);
+  let round: number | null;
+  if (record.round === null) {
+    round = null;
+  } else if (typeof record.round === "number" && Number.isInteger(record.round) && record.round >= 1) {
+    round = record.round;
+  } else {
+    return null;
+  }
+  if (!Array.isArray(record.members) || record.members.length < 1 || record.members.length > 4) {
+    return null;
+  }
+  const members: CouncilLaunchMemberMeta[] = [];
+  for (const entry of record.members) {
+    const parsed = parseCouncilLaunchMember(entry);
+    if (parsed === null) return null;
+    members.push(parsed);
+  }
+  let trial: CouncilLaunchMemberMeta | null;
+  if (record.trial === null) {
+    trial = null;
+  } else {
+    const parsed = parseCouncilLaunchMember(record.trial);
+    if (parsed === null) return null;
+    trial = parsed;
+  }
+  return {
+    version: COUNCIL_LAUNCH_META_VERSION,
+    launchId,
+    mode: record.mode as CouncilMode,
+    target,
+    round,
+    members,
+    trial,
+  };
+}
+
 /** At most this many members launch; the rest are skipped with a warning. */
 export const MAX_COUNCIL_MEMBERS = 3;
 /** Longest member slug; a longer name is dropped by validation. */

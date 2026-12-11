@@ -25,6 +25,11 @@ import {
   type PlanReviewWakeCard,
 } from "@omp-ui/core/plan-review";
 import {
+  COUNCIL_LAUNCH_TYPE,
+  parseCouncilLaunchMeta,
+  type CouncilLaunchMeta,
+} from "@omp-ui/core/council";
+import {
   isAsyncNotifyMessage,
   parseAsyncNotifyReports,
   type AsyncNotifyReport,
@@ -202,6 +207,14 @@ export interface TaskSpawnRow {
   index: number;
   /** omp's subagent id — the transcript file name beside the session file. */
   id: string;
+  /** Optional status reported on results[]/progress[] ("completed" | "failed" | "aborted" | "running"). */
+  status?: string;
+  /** Optional wall-clock ms reported on results[] (durationMs / wallTimeMs). */
+  durationMs?: number;
+  /** Optional error text reported on failed results[]. */
+  error?: string;
+  /** Optional score parsed from settled result output ("9/10", "none"). */
+  score?: string;
 }
 /** One spawn's resolved model identity from task result/progress details (issue #1513). */
 export interface TaskModelRow {
@@ -511,6 +524,18 @@ export interface AsyncNotifyItem {
   timestamp?: number;
 }
 
+/**
+ * Hidden replayable council launch metadata emitted by `council-extension.ts`
+ * on the `omp-ui-council-launch` custom message. Never renders a row of its
+ * own; `buildCouncilWaves` pairs it with the subsequent council `task` call(s).
+ */
+export interface CouncilLaunchItem {
+  kind: "councilLaunch";
+  id: string;
+  meta: CouncilLaunchMeta;
+  timestamp?: number;
+}
+
 export type RenderItem =
   | UserItem
   | AssistantItem
@@ -525,7 +550,8 @@ export type RenderItem =
   | FleetWakeItem
   | SwarmWakeItem
   | PlanReviewWakeItem
-  | AsyncNotifyItem;
+  | AsyncNotifyItem
+  | CouncilLaunchItem;
 
 let counter = 0;
 
@@ -668,7 +694,9 @@ export function shellOutputFields(result: unknown): Pick<ShellItem, "output" | "
  * to the full transcript.
  */
 export function preExchange(items: readonly RenderItem[]): boolean {
-  return items.every((i) => i.kind === "notice" || i.kind === "marker" || i.kind === "command");
+  return items.every(
+    (i) => i.kind === "notice" || i.kind === "marker" || i.kind === "command" || i.kind === "councilLaunch",
+  );
 }
 
 /** One huge bash result must not make the whole search quadratic. */
@@ -734,6 +762,8 @@ export function itemSearchText(item: RenderItem): string {
     case "asyncNotify":
       fields.push(...item.reports.flatMap((r) => [r.id, r.pattern, ...r.lines]));
       break;
+    case "councilLaunch":
+      return "";
   }
   const text = fields
     .filter((f): f is string => typeof f === "string" && f !== "")
@@ -1352,6 +1382,15 @@ function taskModelsField(details: unknown): Pick<ToolItem, "taskModels"> {
  * name like {@link taskModelsField}: the readers only treat it as spawns on an
  * agent-kind card.
  */
+const COUNCIL_SCORE_LINE_RE = /^SCORE:\s*((?:10|[0-9])\/10|none)\s*$/im;
+
+function parseResultScore(entry: unknown): string | undefined {
+  const raw = strField(entry, "output") ?? strField(entry, "text");
+  if (raw === undefined || raw.length === 0) return undefined;
+  const match = COUNCIL_SCORE_LINE_RE.exec(raw);
+  return match?.[1]?.toLowerCase();
+}
+
 function taskSpawnRows(details: unknown): TaskSpawnRow[] {
   const byIndex = new Map<number, TaskSpawnRow>();
   for (const key of ["progress", "results"] as const) {
@@ -1361,7 +1400,24 @@ function taskSpawnRows(details: unknown): TaskSpawnRow[] {
       const id = strField(entry, "id");
       if (id === undefined || id.trim().length === 0) continue;
       const index = numField(entry, "index") ?? 0;
-      byIndex.set(index, { index, id });
+      const prev = byIndex.get(index);
+      const status = strField(entry, "status") ?? prev?.status;
+      const rawDuration = numField(entry, "durationMs") ?? numField(entry, "wallTimeMs");
+      const durationMs =
+        rawDuration !== undefined && Number.isFinite(rawDuration) && rawDuration >= 0
+          ? rawDuration
+          : prev?.durationMs;
+      const rawError = strField(entry, "error")?.trim();
+      const error = rawError !== undefined && rawError.length > 0 ? rawError : prev?.error;
+      const score = parseResultScore(entry) ?? prev?.score;
+      byIndex.set(index, {
+        index,
+        id,
+        ...(status !== undefined ? { status } : {}),
+        ...(durationMs !== undefined ? { durationMs } : {}),
+        ...(error !== undefined ? { error } : {}),
+        ...(score !== undefined ? { score } : {}),
+      });
     }
   }
   return [...byIndex.values()].sort((a, b) => a.index - b.index);
@@ -1585,12 +1641,15 @@ function lastStreamingAssistant(items: RenderItem[]): number {
   return -1;
 }
 
-/** Newest content-bearing item: markers, notices, and irc lines are ambient
- *  chrome and do not break the tail an advisor card left behind (issue #882). */
+/** Newest content-bearing item: markers, notices, irc, and hidden launch
+ *  metadata are ambient chrome and do not break the tail an advisor card left
+ *  behind (issue #882). */
 function lastContentItem(items: RenderItem[]): RenderItem | null {
   for (let i = items.length - 1; i >= 0; i--) {
     const kind = items[i]!.kind;
-    if (kind !== "marker" && kind !== "notice" && kind !== "irc") return items[i]!;
+    if (kind !== "marker" && kind !== "notice" && kind !== "irc" && kind !== "councilLaunch") {
+      return items[i]!;
+    }
   }
   return null;
 }
@@ -1645,6 +1704,28 @@ function appendPlanReviewWake(items: RenderItem[], message: Record<string, unkno
   return [
     ...items,
     { kind: "planReviewWake", id: `plan-review-wake-${++counter}`, card, text: textFromContent(message.content) },
+  ];
+}
+
+function isCouncilLaunchMessage(message: Record<string, unknown>): boolean {
+  return message.role === "custom" && message.customType === COUNCIL_LAUNCH_TYPE;
+}
+
+/** message_start and message_end both carry the launch message — one metadata item per launchId. */
+function appendCouncilLaunch(items: RenderItem[], message: Record<string, unknown>): RenderItem[] {
+  if (!isCouncilLaunchMessage(message)) return items;
+  const meta = parseCouncilLaunchMeta(message.details);
+  if (meta === null) return items;
+  if (items.some((i) => i.kind === "councilLaunch" && i.meta.launchId === meta.launchId)) return items;
+  const timestamp = numField(message, "timestamp");
+  return [
+    ...items,
+    {
+      kind: "councilLaunch",
+      id: `council-launch-${++counter}`,
+      meta,
+      ...(timestamp !== undefined ? { timestamp } : {}),
+    },
   ];
 }
 
@@ -1874,6 +1955,7 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
       if (isFleetWakeMessage(message)) return appendLiveFleetWake(items, message);
       if (isSwarmWakeMessage(message)) return appendLiveSwarmWake(items, message);
       if (isPlanReviewWakeMessage(message)) return appendLivePlanReviewWake(items, message);
+      if (isCouncilLaunchMessage(message)) return appendCouncilLaunch(items, message);
       if (isAsyncNotifyMessage(message)) return appendAsyncNotify(items, message);
       if (isHiddenAttachmentCustomMessage(message)) return items;
       const role = str(message.role);
@@ -1978,6 +2060,7 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
       if (message && isFleetWakeMessage(message)) return appendLiveFleetWake(items, message);
       if (message && isSwarmWakeMessage(message)) return appendLiveSwarmWake(items, message);
       if (message && isPlanReviewWakeMessage(message)) return appendLivePlanReviewWake(items, message);
+      if (message && isCouncilLaunchMessage(message)) return appendCouncilLaunch(items, message);
       // Before the assistant reconciliation: a notice's rendered <system-notice>
       // text must never flow into a streaming assistant item.
       if (message && isAsyncNotifyMessage(message)) return appendAsyncNotify(items, message);
@@ -2381,6 +2464,11 @@ export function historyToItems(messages: unknown[]): RenderItem[] {
     }
     if (isPlanReviewWakeMessage(raw)) {
       const next = appendPlanReviewWake(items, raw);
+      if (next !== items) items.push(next.at(-1)!);
+      continue;
+    }
+    if (isCouncilLaunchMessage(raw)) {
+      const next = appendCouncilLaunch(items, raw);
       if (next !== items) items.push(next.at(-1)!);
       continue;
     }

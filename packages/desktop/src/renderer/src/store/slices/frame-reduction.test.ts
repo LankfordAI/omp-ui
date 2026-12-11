@@ -44,6 +44,7 @@ import { queueChipCount } from "../../lib/queue-chip";
 import { emptySessionRuntime } from "../../lib/rpc-types";
 import { commandItem, type NoticeItem, type RenderItem, type ToolItem } from "../../lib/transcript";
 import { ASYNC_JOBS_STATUS_KEY, ASYNC_JOBS_SNAPSHOT_VERSION } from "@omp-ui/core/async-jobs";
+import { COUNCIL_AGENT } from "@omp-ui/core/council";
 import { resetSpawnChangesForTests } from "../../lib/subagent-changes";
 import {
   backendState as makeBackendState,
@@ -8002,5 +8003,104 @@ describe("exchange receipt spawn reads (issue #1653)", () => {
     publishJobs(3, [], [taskJob("completed", "spawn-A"), taskJob("cancelled", "spawn-B")]);
     await h.flushMicrotasks();
     expect(spawnReads()).toEqual([]);
+  });
+});
+
+describe("council subagent subscription escalation and marker suppression", () => {
+  const TAB = "tab-council-sub";
+
+  const setTab = (items: RenderItem[] = [], extra: Partial<RpcTabState> = {}) => {
+    h.useStore.setState({
+      rpc: {
+        [TAB]: rpcTabState({
+          status: "running",
+          busy: true,
+          subagentAckLevel: "progress",
+          items,
+          ...extra,
+        }),
+      },
+    });
+    h.sent.splice(0);
+  };
+
+  const subscriptionLevels = () =>
+    h.sent
+      .filter((s) => s.tabId === TAB && s.cmd.type === "set_subagent_subscription")
+      .map((s) => s.cmd.level);
+
+  it("escalates to events while a council wave runs and drops back to progress when settled", async () => {
+    setTab([]);
+    h.useStore.getState().handleRpcFrame(TAB, {
+      type: "tool_execution_start",
+      toolCallId: "council-call-1",
+      toolName: "task",
+      args: {
+        context: "omp-ui council review.",
+        tasks: [{ name: "council-opus", agent: COUNCIL_AGENT, model: "anthropic/claude-opus-4-6", task: "review" }],
+      },
+    });
+    await h.flushMicrotasks();
+    expect(subscriptionLevels()).toEqual(["events"]);
+    const escalateCmd = h.sent.find((s) => s.cmd.type === "set_subagent_subscription")!.cmd;
+    h.respond(TAB, escalateCmd, {});
+    await h.flushMicrotasks();
+    expect(h.useStore.getState().rpc[TAB]!.subagentAckLevel).toBe("events");
+
+    // Settle the task synchronously and finish the turn: subscription drops back to progress
+    h.sent.splice(0);
+    h.useStore.getState().handleRpcFrame(TAB, {
+      type: "tool_execution_end",
+      toolCallId: "council-call-1",
+      toolName: "task",
+      isError: false,
+      result: { content: [], details: { results: [{ index: 0, id: "sp-opus", status: "completed" }] } },
+    });
+    h.useStore.getState().handleRpcFrame(TAB, { type: "agent_end" });
+    await h.flushMicrotasks();
+    expect(subscriptionLevels()).toEqual(["progress"]);
+  });
+
+  it("suppresses generic subagent omp-ui-council markers when a council task card is present, while keeping subagentItems updated", () => {
+    const councilCard: ToolItem = {
+      kind: "tool",
+      id: "council-call-2",
+      toolCallId: "council-call-2",
+      name: "task",
+      args: {
+        context: "omp-ui council review.",
+        tasks: [{ name: "council-opus", agent: COUNCIL_AGENT, model: "anthropic/claude-opus-4-6", task: "review" }],
+      },
+      status: "done",
+      taskAsync: true,
+    };
+    setTab([councilCard]);
+    h.useStore.getState().handleRpcFrame(TAB, {
+      type: "subagent_progress",
+      payload: {
+        id: "sp-opus",
+        agent: COUNCIL_AGENT,
+        status: "running",
+        progress: { agent: COUNCIL_AGENT, status: "running" },
+      },
+    });
+    const tab = h.useStore.getState().rpc[TAB]!;
+    expect(tab.items.some((i) => i.kind === "marker" && i.label.includes(COUNCIL_AGENT))).toBe(false);
+    expect(tab.subagentMarkers.get("sp-opus")).toBe(`subagent ${COUNCIL_AGENT}: running`);
+
+    // Ordinary non-council subagents still emit markers unchanged
+    h.useStore.getState().handleRpcFrame(TAB, {
+      type: "subagent_progress",
+      payload: {
+        id: "sp-scout",
+        agent: "scout",
+        status: "running",
+      },
+    });
+    expect(
+      h.useStore.getState().rpc[TAB]!.items.some(
+        (i) => i.kind === "marker" && i.label === "subagent scout: running",
+      ),
+    ).toBe(true);
   });
 });
