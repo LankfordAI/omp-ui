@@ -179,4 +179,28 @@ describe("SecretRequestCard (ADR-0105)", () => {
     });
     expect(answerSecretRequestHeld).toHaveBeenCalledWith(TAB, "p-exec-1", "deny", false);
   });
+
+  it("wraps long unbroken argv tokens without truncating and bounds argv height", () => {
+    const longScript =
+      "import base64,http.client,json\nc=http.client.HTTPSConnection('teamcity.example.com');c.request('GET','/app/rest/builds/id:1234567890?fields=build(id,status,webUrl,artifacts)&token=abcdefghijklmnopqrstuvwxyz0123456789');print(c.getresponse().read().decode())";
+    renderLocal({
+      ...EXEC_NEW,
+      argv: ["/usr/bin/python3", "-I", "-c", longScript],
+    });
+
+    const argvBox = document.querySelector("[data-secret-argv]");
+    expect(argvBox).not.toBeNull();
+    expect(argvBox!.classList.contains("max-h-64")).toBe(true);
+    expect(argvBox!.classList.contains("overflow-y-auto")).toBe(true);
+
+    const pills = Array.from(argvBox!.querySelectorAll("span"));
+    expect(pills).toHaveLength(4);
+    expect(pills[3]!.textContent).toBe(JSON.stringify(longScript));
+    for (const pill of pills) {
+      expect(pill.classList.contains("min-w-0")).toBe(true);
+      expect(pill.classList.contains("max-w-full")).toBe(true);
+      expect(pill.classList.contains("whitespace-pre-wrap")).toBe(true);
+      expect(pill.classList.contains("[overflow-wrap:anywhere]")).toBe(true);
+    }
+  });
 });
