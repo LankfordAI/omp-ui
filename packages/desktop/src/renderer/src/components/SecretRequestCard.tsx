@@ -123,12 +123,12 @@ export function SecretRequestCard({ tabId }: { tabId: string }) {
       data-secret-request-card
       className="animate-rise pointer-events-auto mx-auto mb-2 w-full max-w-[var(--transcript-max)] rounded-md border border-line ambient glass-surface shadow-float"
     >
-      <div className="flex items-center justify-between gap-2 px-4 pt-3">
-        <span className="flex items-center gap-1.5">
-          <IconLock className="size-3.5 text-copper" />
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <IconLock className="size-3.5 shrink-0 text-copper" />
           <Label>{title}</Label>
         </span>
-        <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px] text-ink-mid">
+        <span className="max-w-full rounded bg-surface px-1.5 py-0.5 font-mono text-[11px] text-ink-mid [overflow-wrap:anywhere]">
           {request.kind === "exec"
             ? request.deliver.kind === "stdin"
               ? request.deliver.appendNewline
@@ -140,13 +140,20 @@ export function SecretRequestCard({ tabId }: { tabId: string }) {
       </div>
 
       <div className="space-y-2 px-4 pt-2 text-xs leading-snug text-ink-mid">
-        {request.reason !== null && <p className="text-ink">{request.reason}</p>}
+        {request.reason !== null && <p className="text-ink [overflow-wrap:anywhere]">{request.reason}</p>}
 
         {request.kind === "exec" ? (
           <div className="space-y-1 rounded-sm border border-line bg-surface/70 px-2.5 py-2 font-mono text-[11px]">
-            <div data-selectable data-secret-argv className="flex flex-wrap gap-1 text-ink">
+            <div
+              data-selectable
+              data-secret-argv
+              className="flex max-h-64 flex-wrap gap-1 overflow-y-auto text-ink"
+            >
               {request.argv.map((tok, i) => (
-                <span key={i} className="rounded bg-void/70 px-1 py-0.5">
+                <span
+                  key={i}
+                  className="min-w-0 max-w-full whitespace-pre-wrap rounded bg-void/70 px-1 py-0.5 [overflow-wrap:anywhere]"
+                >
                   {formatArgvToken(tok)}
                 </span>
               ))}
@@ -157,11 +164,15 @@ export function SecretRequestCard({ tabId }: { tabId: string }) {
           </div>
         ) : (
           <div className="space-y-1 rounded-sm border border-line bg-surface/70 px-2.5 py-2 font-mono text-[11px]">
-            <p data-selectable data-secret-http-target className="break-all text-ink">
+            <p
+              data-selectable
+              data-secret-http-target
+              className="max-h-40 overflow-y-auto break-all text-ink"
+            >
               {request.method} {request.origin}
               {request.pathAndQuery}
             </p>
-            <p className="text-ink-faint">
+            <p className="text-ink-faint [overflow-wrap:anywhere]">
               Inject: {request.injectHeader}: {request.injectPrefix}
               &lt;secret&gt; · {request.hasBody ? "with body" : "no body"} · redirects not followed
             </p>
@@ -176,7 +187,7 @@ export function SecretRequestCard({ tabId }: { tabId: string }) {
         {request.kind === "exec" && request.persistsWarning !== null && (
           <p
             data-secret-persist-warning
-            className="rounded-sm border border-copper/40 bg-copper/10 px-2.5 py-1.5 text-copper"
+            className="rounded-sm border border-copper/40 bg-copper/10 px-2.5 py-1.5 text-copper [overflow-wrap:anywhere]"
           >
             {request.persistsWarning}
           </p>
