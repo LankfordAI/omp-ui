@@ -65,6 +65,7 @@ import { MarkdownCitationContext } from "./MarkdownCitationContext";
 import { onTranscriptReveal } from "../lib/transcript-reveal";
 import { toolGroupCategory } from "../lib/tool-groups";
 import { buildToolNesting, EMPTY_TOOL_NESTING } from "../lib/tool-nesting";
+import { buildCouncilWaves, type CouncilWave } from "../lib/council-waves";
 import {
   MAX_SYNC_AUTOFILL_STEPS,
   TRANSCRIPT_REVEAL_CONTEXT,
@@ -83,6 +84,7 @@ import { Markdown, linkify, OpenExternalLink } from "./Markdown";
 import { openImageViewer } from "./ImageViewer";
 import { PlanCard } from "./PlanCard";
 import { AdvisoryNotes, ToolCard } from "./ToolCard";
+import { CouncilChamberCard } from "./CouncilChamberCard";
 import { ToolGroupCard } from "./ToolGroupCard";
 import { VaultToolCard } from "./VaultToolCard";
 import { HtmlArtifactCard } from "./HtmlArtifactCard";
@@ -1716,6 +1718,21 @@ function groupFindClass(
   return hit ? "find-hit" : undefined;
 }
 
+function ownedIdsFindClass(
+  ids: readonly string[],
+  classes: ReadonlyMap<string, string> | null | undefined,
+): string | undefined {
+  if (!classes) return undefined;
+  let hit = false;
+  for (const id of ids) {
+    const cls = classes.get(id);
+    if (cls === undefined) continue;
+    if (cls.includes("find-hit-active")) return "find-hit find-hit-active";
+    hit = true;
+  }
+  return hit ? "find-hit" : undefined;
+}
+
 type Run = TranscriptRun;
 
 /** One nested child with its own descendants, built per window pass; the
@@ -1783,6 +1800,7 @@ const SPEAKER: Record<RenderItem["kind"], string> = {
   swarmWake: "meta",
   planReviewWake: "meta",
   asyncNotify: "meta",
+  councilLaunch: "meta",
 };
 
 /** A reply write reads as the assistant speaking, so it joins the assistant's run. */
@@ -1800,6 +1818,8 @@ function buildRuns(
    *  since a group line opens a bare ToolCard with no room for the nesting
    *  (issue #1274) — nesting wins over grouping, never both. */
   groupBlocked: ReadonlySet<string>,
+  /** Merged council trial `task` item ids rendered inside their voting wave card. */
+  mergedCouncilTrialIds?: ReadonlySet<string>,
 ): Run[] {
   // Round-5 judge, Clarity 3: every tool remount records its own mount notice,
   // so a resumed session stacked identical "N MCP tools" pills. Only the newest
@@ -1822,6 +1842,9 @@ function buildRuns(
         ];
   const runs: Run[] = [];
   for (const item of ordered) {
+    // Hidden council launch metadata never creates a DOM row or breaks speaker runs.
+    if (item.kind === "councilLaunch") continue;
+    if (item.kind === "tool" && mergedCouncilTrialIds?.has(item.id) === true) continue;
     const last = runs.at(-1);
     const lastRow = last?.rows.at(-1);
     // Repeated turn/agent markers otherwise stack into a wall of hairlines.
@@ -2027,6 +2050,8 @@ const TranscriptRow = memo(function TranscriptRow({
   suppressToolReplies = false,
   toolDefaultOpen,
   stepSummary,
+  councilWave,
+  councilForceExpanded = false,
 }: {
   item: RenderItem;
   count: number;
@@ -2063,12 +2088,17 @@ const TranscriptRow = memo(function TranscriptRow({
   toolDefaultOpen?: boolean;
   /** Step summary caption for a tool-calling assistant row in Standard mode (#1689). */
   stepSummary?: string;
+  /** Resolved council wave when this `task` item is the host of a CouncilChamberCard. */
+  councilWave?: CouncilWave;
+  /** True when Cmd+F or reveal targets a folded CouncilChamberCard or its merged trial item. */
+  councilForceExpanded?: boolean;
 }) {
   // Children nest inside the generic card's body (collapse follows the parent,
   // issue #1274); the shapes without a collapsible body — reply prose, the
-  // artifact and vault cards — draw the same section under their card.
+  // artifact, vault, and council cards — draw the same section under their card.
   const genericCard =
     item.kind === "tool" &&
+    councilWave === undefined &&
     !isPresentedReplyWrite(item, replyWrites) &&
     item.name !== HTML_ARTIFACT_TOOL_NAME &&
     item.name !== OPENUI_TOOL_NAME &&
@@ -2102,8 +2132,14 @@ const TranscriptRow = memo(function TranscriptRow({
         );
       return (
         <>
-          {/* The four vault write tools get their own card (issue #767); reads, search and list stay generic. */}
-          {item.name === HTML_ARTIFACT_TOOL_NAME ? (
+          {/* Council waves and the specialized artifact/vault cards get dedicated surfaces. */}
+          {councilWave !== undefined ? (
+            <CouncilChamberCard
+              wave={councilWave}
+              tabId={tabId}
+              forceExpanded={councilForceExpanded}
+            />
+          ) : item.name === HTML_ARTIFACT_TOOL_NAME ? (
             <HtmlArtifactCard item={item} tabId={tabId} deferred={artifactDeferred} />
           ) : item.name === OPENUI_TOOL_NAME ? (
             <OpenUiCard item={item} tabId={tabId} />
@@ -2161,6 +2197,8 @@ const TranscriptRow = memo(function TranscriptRow({
       return <PlanReviewWakeCard item={item} />;
     case "asyncNotify":
       return <AsyncNotifyCard item={item} />;
+    case "councilLaunch":
+      return null;
   }
 });
 
@@ -2498,10 +2536,18 @@ export function TranscriptView({
   // cost is the window's, never the tab's whole history. Nesting resolves the
   // full-list relation against that window so a parent scrolled out never
   // hides its children (issue #1274).
+  const councilWaves = useMemo(() => buildCouncilWaves(items), [items]);
   const nesting = useMemo(() => resolveToolNesting(items, visible), [items, visible]);
   const runs = useMemo(
-    () => buildRuns(visible, replyWrites, nesting.nestedOut, nesting.groupBlocked),
-    [visible, replyWrites, nesting],
+    () =>
+      buildRuns(
+        visible,
+        replyWrites,
+        nesting.nestedOut,
+        nesting.groupBlocked,
+        councilWaves.mergedTrialIds,
+      ),
+    [visible, replyWrites, nesting, councilWaves.mergedTrialIds],
   );
   // The rewind correlation's positional key (issue #680): each user item's
   // index among user items. The map is rebuilt with the items, but the value
@@ -2526,7 +2572,13 @@ export function TranscriptView({
       if (item.kind !== "assistant") continue;
       for (let j = i + 1; j < items.length; j += 1) {
         const next = items[j]!;
-        if (next.kind === "marker" || next.kind === "notice" || next.kind === "irc" || next.kind === "advisory")
+        if (
+          next.kind === "marker" ||
+          next.kind === "notice" ||
+          next.kind === "irc" ||
+          next.kind === "advisory" ||
+          next.kind === "councilLaunch"
+        )
           continue;
         if (next.kind === "tool" && !isPresentedReplyWrite(next, replyWrites)) follows.add(item.id);
         break;
@@ -2558,7 +2610,12 @@ export function TranscriptView({
       if (item.kind === "user") {
         if (anchor !== null) byUserId.set(item.id, anchor);
         anchor = null;
-      } else if (item.kind !== "marker" && item.kind !== "notice" && item.kind !== "irc") {
+      } else if (
+        item.kind !== "marker" &&
+        item.kind !== "notice" &&
+        item.kind !== "irc" &&
+        item.kind !== "councilLaunch"
+      ) {
         anchor = item.id;
       }
     }
@@ -2625,6 +2682,7 @@ export function TranscriptView({
             narrationEnabled,
             toolCardFollows,
             stepSummaries,
+            councilWaves,
           })
         : null,
     [
@@ -2640,6 +2698,7 @@ export function TranscriptView({
       narrationEnabled,
       toolCardFollows,
       stepSummaries,
+      councilWaves,
     ],
   );
 
@@ -2897,9 +2956,12 @@ export function TranscriptView({
     if (reveal === null || handledRevealRef.current === reveal.seq) return;
     const scrollEl = scrollRef.current;
     if (!scrollEl) return;
-    // A nested child (issue #1274) has no row of its own — the host card is
-    // the row that holds it, so the reveal targets the host's position.
-    const domId = nesting.hostByChildId.get(reveal.id) ?? reveal.id;
+    // A merged council trial item or nested child has no row of its own —
+    // the host card is the row that holds it, so the reveal targets the host.
+    const domId =
+      councilWaves.hostByOwnedId.get(reveal.id) ??
+      nesting.hostByChildId.get(reveal.id) ??
+      reveal.id;
     const index = items.findIndex((item) => item.id === domId);
     if (index !== -1 && index < start) {
       updateFollowing(false);
@@ -2959,7 +3021,15 @@ export function TranscriptView({
         </div>
       );
     }
-    const findClass = findClassById?.get(item.id);
+    const councilWave = councilWaves.byHostId.get(item.id);
+    const findClass =
+      councilWave !== undefined
+        ? ownedIdsFindClass(councilWave.ownedItemIds, findClassById)
+        : findClassById?.get(item.id);
+    const councilForceExpanded =
+      councilWave !== undefined &&
+      ((find !== null && councilWave.ownedItemIds.includes(find.activeId)) ||
+        (reveal !== null && councilWave.ownedItemIds.includes(reveal.id)));
     return (
       <div key={item.id} data-item-id={item.id} className={findClass}>
         <ErrorBoundary fallback={(error) => <BrokenRow error={error} />}>
@@ -2978,6 +3048,8 @@ export function TranscriptView({
             clean={options?.cleanUser === true}
             suppressToolReplies={options?.suppressToolReplies === true}
             toolDefaultOpen={options?.toolDefaultOpen}
+            councilWave={councilWave}
+            councilForceExpanded={councilForceExpanded}
           />
         </ErrorBoundary>
       </div>
@@ -3342,7 +3414,15 @@ export function TranscriptView({
                             </div>
                           );
                         }
-                        const findClass = findClassById?.get(item.id);
+                        const councilWave = councilWaves.byHostId.get(item.id);
+                        const findClass =
+                          councilWave !== undefined
+                            ? ownedIdsFindClass(councilWave.ownedItemIds, findClassById)
+                            : findClassById?.get(item.id);
+                        const councilForceExpanded =
+                          councilWave !== undefined &&
+                          ((find !== null && councilWave.ownedItemIds.includes(find.activeId)) ||
+                            (reveal !== null && councilWave.ownedItemIds.includes(reveal.id)));
                         return (
                           <div key={item.id} data-item-id={item.id} className={findClass}>
                             <ErrorBoundary fallback={(error) => <BrokenRow error={error} />}>
@@ -3365,6 +3445,8 @@ export function TranscriptView({
                                     ? lookupStepSummary(stepSummaries, item.timestamp)
                                     : undefined
                                 }
+                                councilWave={councilWave}
+                                councilForceExpanded={councilForceExpanded}
                               />
                             </ErrorBoundary>
                           </div>

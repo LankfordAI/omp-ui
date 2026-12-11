@@ -343,3 +343,15 @@ export function IconCustomizations({ className }: { className?: string }) {
     </svg>
   );
 }
+
+/** Three linked chamber nodes — the Council status card triad glyph. */
+export function IconCouncil({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden className={cn("size-3.5", className)} {...ICON_STROKE}>
+      <circle cx="8" cy="3.5" r="1.8" />
+      <circle cx="3.5" cy="12" r="1.8" />
+      <circle cx="12.5" cy="12" r="1.8" />
+      <path d="M7.1 5.1 4.4 10.4M8.9 5.1l2.7 5.3M5.3 12h5.4" />
+    </svg>
+  );
+}

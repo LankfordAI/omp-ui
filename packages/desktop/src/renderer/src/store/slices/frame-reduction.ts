@@ -33,6 +33,7 @@ import { goalStateFromFrame } from "@omp-ui/core/goal";
 import { VIBE_STATUS_KEY, parseVibeSnapshot } from "@omp-ui/core/vibe";
 import { applyBtwDelta, applyBtwRecord, parseBtwRecord } from "@omp-ui/core/side-questions";
 import { SIDE_COMMANDS_STATUS_KEY, parseSideCommandsSnapshot } from "@omp-ui/core/side-commands";
+import { COUNCIL_AGENT } from "@omp-ui/core/council";
 import { FLEET_WAKE_STATUS_KEY } from "@omp-ui/core/fleet-wake";
 import {
   applyLiveEnd,
@@ -80,6 +81,7 @@ import {
   parseSessionStats,
 } from "../../lib/rpc-types";
 import { reduceSubagentFrame, SUBAGENT_BUFFER_CAP, subagentKey } from "../../lib/subagent-events";
+import { isCouncilTaskItem } from "../../lib/council-waves";
 import { ensureSpawnChanges } from "../../lib/subagent-changes";
 import {
   isActivePlanReviewSession,
@@ -521,6 +523,9 @@ export function createFrameReductionSlice(
         void ensureSpawnChanges(tabId, get, m);
         return;
       }
+      case "sync-subagent-subscription":
+        m.syncSubagentSubscription(tabId);
+        return;
       case "settle-browser-pane-close": {
         // A deferred #530 symmetric close: the agent detached mid-turn and the
         // turn has now ended; if it never re-attached, release the pane.
@@ -868,12 +873,18 @@ export function createFrameReductionSlice(
             : `subagent ${name}`;
           // Per-agent marker coalescing: a heartbeat repeats its label
           // forever, so only a genuine transition stamps a marker — no
-          // matter how several agents' frames interleave.
+          // matter how several agents' frames interleave. Suppress generic
+          // council markers when a live CouncilChamberCard owns the wave.
           const markers = new Map(tab.subagentMarkers);
           if (markers.get(key) !== label) {
             markers.set(key, label);
             m.patchRpc(tabId, { subagentMarkers: markers });
-            m.appendItem(tabId, markerItem(label, "copper"));
+            const suppressCouncilMarker =
+              name === COUNCIL_AGENT &&
+              m.effectiveItems(tabId).some((item) => isCouncilTaskItem(item));
+            if (!suppressCouncilMarker) {
+              m.appendItem(tabId, markerItem(label, "copper"));
+            }
           }
           // Per-agent buffer for the subagent view and the Agents pane
           // roster (issue #63). Identity return means the frame added

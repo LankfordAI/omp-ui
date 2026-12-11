@@ -8,6 +8,7 @@ import type { ExchangeChanges } from "./exchange-changes";
 import { strField } from "./fields";
 import { argSummary, formatToolGroupSummary } from "./tool-groups";
 import { buildToolNesting } from "./tool-nesting";
+import { EMPTY_COUNCIL_WAVES, type CouncilWaveIndex } from "./council-waves";
 import type { AssistantItem, RenderItem, ToolItem } from "./transcript";
 
 /**
@@ -195,13 +196,20 @@ export interface BuildCleanExchangesInput {
   stepSummaries?: StepSummariesSnapshot | null;
   /** Assistant item ids followed by a rendered tool card. */
   toolCardFollows: ReadonlySet<string>;
+  /** Precomputed council wave index; defaults to EMPTY_COUNCIL_WAVES when omitted. */
+  councilWaves?: CouncilWaveIndex;
 }
 
 function isPresentedReplyWrite(item: RenderItem, replyWrites: boolean): boolean {
   return replyWrites && item.kind === "tool" && isReplyWrite(item.name, item.args) === true;
 }
 
-function isPinnedTool(item: ToolItem, replyWrites: boolean): boolean {
+function isPinnedTool(
+  item: ToolItem,
+  replyWrites: boolean,
+  councilWaves: CouncilWaveIndex = EMPTY_COUNCIL_WAVES,
+): boolean {
+  if (councilWaves.byHostId.has(item.id)) return true;
   if (item.name === HTML_ARTIFACT_TOOL_NAME) return true;
   if (item.name === OPENUI_TOOL_NAME) return item.status === "running" || item.status === "done";
   if (item.artifactCapture !== undefined) return true;
@@ -210,12 +218,16 @@ function isPinnedTool(item: ToolItem, replyWrites: boolean): boolean {
   return false;
 }
 
-export function isPinnedRow(row: TranscriptRowEntry, replyWrites: boolean): boolean {
+export function isPinnedRow(
+  row: TranscriptRowEntry,
+  replyWrites: boolean,
+  councilWaves: CouncilWaveIndex = EMPTY_COUNCIL_WAVES,
+): boolean {
   if (row.group !== undefined) return false;
   const { item } = row;
   switch (item.kind) {
     case "tool":
-      return isPinnedTool(item, replyWrites);
+      return isPinnedTool(item, replyWrites, councilWaves);
     case "notice":
       return (
         item.level === "error" ||
@@ -236,6 +248,7 @@ export function isPinnedRow(row: TranscriptRowEntry, replyWrites: boolean): bool
     case "assistant":
     case "marker":
     case "user":
+    case "councilLaunch":
       return false;
   }
 }
@@ -514,6 +527,7 @@ function computeFullExchangeMetrics(
   replyWrites: boolean,
   narrationEnabled: boolean,
   isWorking: boolean,
+  councilWaves: CouncilWaveIndex,
 ): FullExchangeMetrics {
   let toolCount = 0;
   let errorCount = 0;
@@ -545,6 +559,9 @@ function computeFullExchangeMetrics(
   let usageCost = 0;
 
   for (const item of bucket) {
+    if (item.kind === "councilLaunch" || councilWaves.mergedTrialIds.has(item.id)) {
+      continue;
+    }
     const ts = itemTimestamp(item);
     if (ts !== undefined) {
       if (firstTs === undefined || ts < firstTs) firstTs = ts;
@@ -555,7 +572,7 @@ function computeFullExchangeMetrics(
 
     if (item.kind === "tool") {
       if (item.status === "running") activeTool = item;
-      if (!nestedChildIds.has(item.id) && !isPinnedTool(item, replyWrites)) {
+      if (!nestedChildIds.has(item.id) && !isPinnedTool(item, replyWrites, councilWaves)) {
         toolCount += 1;
         if (item.status === "error") errorCount += 1;
       }
@@ -706,6 +723,7 @@ export function buildCleanExchanges({
   narrationEnabled,
   toolCardFollows,
   stepSummaries,
+  councilWaves = EMPTY_COUNCIL_WAVES,
 }: BuildCleanExchangesInput): CleanExchange[] {
   if (runs.length === 0) return [];
 
@@ -741,6 +759,7 @@ export function buildCleanExchanges({
       replyWrites,
       narrationEnabled,
       isWorking,
+      councilWaves,
     );
 
     // 1. Identify `finalReply`: walk non-user rows backward.
@@ -757,7 +776,8 @@ export function buildCleanExchanges({
       }
       const { item } = row;
       if (item.kind === "tool") {
-        if (item.status === "running" || !isPinnedTool(item, replyWrites)) {
+        if (councilWaves.mergedTrialIds.has(item.id)) continue;
+        if (item.status === "running" || !isPinnedTool(item, replyWrites, councilWaves)) {
           sawPostReplyWorkTool = true;
         }
         continue;
@@ -849,7 +869,14 @@ export function buildCleanExchanges({
         continue;
       }
 
-      if (isPinnedRow(row, replyWrites)) {
+      if (
+        row.group === undefined &&
+        (row.item.kind === "councilLaunch" || councilWaves.mergedTrialIds.has(row.item.id))
+      ) {
+        continue;
+      }
+
+      if (isPinnedRow(row, replyWrites, councilWaves)) {
         if (finalReplyIndex !== -1 && i > finalReplyIndex) {
           postReplyPinnedRows.push(row);
         } else {

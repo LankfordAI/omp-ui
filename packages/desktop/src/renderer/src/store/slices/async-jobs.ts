@@ -53,6 +53,7 @@ export function acceptAsyncJobsSnapshot(
   // (idempotent — cached ids never re-read) so the exchange receipt grows to
   // include the child's edits. While every task job still runs, nothing reads:
   // a partial transcript would undercount.
+  m.syncSubagentSubscription(tabId);
   if (
     [...snapshot.running, ...snapshot.recent].some(
       (job) => job.type === "task" && job.status !== "running",

@@ -3,6 +3,7 @@ import {
   COUNCIL_AGENT,
   COUNCIL_ASK_PLAYBOOK,
   COUNCIL_COMMAND,
+  COUNCIL_LAUNCH_META_VERSION,
   COUNCIL_LAUNCH_TYPE,
   COUNCIL_REVIEW_PLAYBOOK,
   COUNCIL_TOOL,
@@ -11,6 +12,7 @@ import {
   councilNameFromModel,
   isCouncilPlanPath,
   MAX_COUNCIL_NAME,
+  parseCouncilLaunchMeta,
   PR_TARGET_COMMANDS,
 } from "./council";
 import { keywordsIn } from "./magic-keywords";
@@ -138,6 +140,75 @@ describe("isCouncilPlanPath", () => {
       "",
     ]) {
       expect(isCouncilPlanPath(bad)).toBe(false);
+    }
+  });
+});
+
+describe("parseCouncilLaunchMeta", () => {
+  const valid = {
+    version: COUNCIL_LAUNCH_META_VERSION,
+    launchId: "council-abc-1",
+    mode: "review",
+    target: "local changes",
+    round: 2,
+    members: [
+      { name: "opus", model: "anthropic/claude-opus-4-6" },
+      { name: "gpt", model: "openai/gpt-5.4:high" },
+    ],
+    trial: { name: "qwen", model: "litellm/Qwen3" },
+  };
+
+  it("parses valid metadata across modes, 1..4 members, and nullable trial/round", () => {
+    expect(parseCouncilLaunchMeta(valid)).toEqual(valid);
+    const ask = parseCouncilLaunchMeta({
+      ...valid,
+      mode: "ask",
+      round: null,
+      trial: null,
+      members: [
+        { name: "m1", model: "p/1" },
+        { name: "m2", model: "p/2" },
+        { name: "m3", model: "p/3" },
+        { name: "m4", model: "p/4" },
+      ],
+    });
+    expect(ask).not.toBeNull();
+    expect(ask?.members).toHaveLength(4);
+    expect(ask?.trial).toBeNull();
+    expect(ask?.round).toBeNull();
+  });
+
+  it("clips oversized target and rejects malformed shapes", () => {
+    const longTarget = parseCouncilLaunchMeta({ ...valid, target: "x".repeat(300) });
+    expect(longTarget?.target).toHaveLength(240);
+
+    for (const bad of [
+      null,
+      undefined,
+      "string",
+      { ...valid, version: 2 },
+      { ...valid, launchId: "" },
+      { ...valid, launchId: "a".repeat(121) },
+      { ...valid, mode: "unknown" },
+      { ...valid, mode: "toString" },
+      { ...valid, target: 42 },
+      { ...valid, round: 0 },
+      { ...valid, round: 1.5 },
+      { ...valid, members: [] },
+      {
+        ...valid,
+        members: [
+          { name: "a", model: "p/1" },
+          { name: "b", model: "p/2" },
+          { name: "c", model: "p/3" },
+          { name: "d", model: "p/4" },
+          { name: "e", model: "p/5" },
+        ],
+      },
+      { ...valid, members: [{ name: "", model: "p/1" }] },
+      { ...valid, trial: { name: "qwen", model: "" } },
+    ]) {
+      expect(parseCouncilLaunchMeta(bad)).toBeNull();
     }
   });
 });

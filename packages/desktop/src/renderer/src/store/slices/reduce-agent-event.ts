@@ -66,6 +66,7 @@ type AfterCommitEffect =
   | { phase: "after-commit"; type: "refresh-usage"; settleQueue: boolean }
   | { phase: "after-commit"; type: "refresh-branch-diff" }
   | { phase: "after-commit"; type: "collect-spawn-changes" }
+  | { phase: "after-commit"; type: "sync-subagent-subscription" }
   | { phase: "after-commit"; type: "settle-browser-pane-close" }
   | { phase: "after-commit"; type: "rename-session" }
   | { phase: "after-commit"; type: "dispatch-early-title" }
@@ -607,6 +608,7 @@ export function reduceAgentEvent(
       // finished without a later jobs snapshot landing after it still lands
       // here. Reads are idempotent, so this costs one map lookup per turn.
       effects.push({ phase: "after-commit", type: "collect-spawn-changes" });
+      effects.push({ phase: "after-commit", type: "sync-subagent-subscription" });
       // A symmetric close deferred by a mid-turn detach settles here: the case
       // re-checks open + agent custody + detached, so this push is a no-op for
       // every tab whose agent never held the pane.
@@ -677,6 +679,13 @@ export function reduceAgentEvent(
   // snapshot turns terminal; an errored spawn is skipped (a partially-edited
   // child still counts through its own card's edits, matching an interrupted
   // main agent).
+  if (
+    (type === "tool_execution_start" || type === "tool_execution_end") &&
+    isAgentSpawnTool(strField(frame, "toolName") ?? "")
+  ) {
+    effects.push({ phase: "after-commit", type: "sync-subagent-subscription" });
+  }
+
   if (
     type === "tool_execution_end" &&
     isAgentSpawnTool(strField(frame, "toolName") ?? "") &&

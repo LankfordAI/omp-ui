@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { HTML_ARTIFACT_TOOL_NAME } from "@omp-ui/core/html-artifact";
+import { COUNCIL_AGENT, COUNCIL_LAUNCH_META_VERSION } from "@omp-ui/core/council";
 import { buildCleanExchanges, type CleanExchange, type NestedToolNode, type TranscriptRun } from "./clean-exchange";
+import { buildCouncilWaves } from "./council-waves";
 import { summarizeExchanges } from "./exchange-changes";
 import type { AssistantItem, RenderItem, ToolItem, UserItem } from "./transcript";
 
@@ -1102,5 +1104,71 @@ describe("CleanExchangeReceipt request telemetry aggregation (issue #1625)", () 
     expect(ex.receipt.longestSilenceMs).toBe(80_000);
     expect(ex.receipt.providerRetries).toHaveLength(2);
     expect(ex.receipt.providerRetries?.map((r) => r.status)).toEqual([529, 503]);
+  });
+});
+
+describe("buildCleanExchanges council wave pinning", () => {
+  it("pins council host rows, omits merged trial rows, and excludes councilLaunch/trial from work toolCount", () => {
+    const launch = {
+      kind: "councilLaunch" as const,
+      id: "launch-1",
+      meta: {
+        version: COUNCIL_LAUNCH_META_VERSION as 1,
+        launchId: "c-1",
+        mode: "review" as const,
+        target: "local changes",
+        round: 1,
+        members: [{ name: "opus", model: "anthropic/claude-opus-4-6" }],
+        trial: { name: "qwen", model: "litellm/Qwen3" },
+      },
+    };
+    const voting = tool(
+      "t-vote",
+      "task",
+      {
+        context: "omp-ui council review.",
+        tasks: [{ name: "council-opus", agent: COUNCIL_AGENT, model: "anthropic/claude-opus-4-6", task: "review" }],
+      },
+      { timestamp: 2_000 },
+    );
+    const trial = tool(
+      "t-trial",
+      "task",
+      {
+        context: "omp-ui council review.",
+        tasks: [{ name: "council-qwen", agent: COUNCIL_AGENT, model: "litellm/Qwen3", task: "review" }],
+      },
+      { timestamp: 2_100 },
+    );
+    const items: RenderItem[] = [
+      user("u1", "/council review", 1_000),
+      launch,
+      tool("t-trigger", "omp-ui_council", { review: true }, { timestamp: 1_500 }),
+      voting,
+      trial,
+      assistant("a1", "Council synthesis.", { timestamp: 4_000 }),
+    ];
+    const councilWaves = buildCouncilWaves(items);
+    const visibleRuns = simpleRuns(
+      items.filter((i) => i.kind !== "councilLaunch" && !councilWaves.mergedTrialIds.has(i.id)),
+    );
+    const exchanges = buildCleanExchanges({
+      items,
+      runs: visibleRuns,
+      nestedItems: new Map(),
+      exchangeChanges: summarizeExchanges(items),
+      exchangeAnchors: anchorsFor(items),
+      turnActive: false,
+      replyWrites: true,
+      narrationEnabled: false,
+      toolCardFollows: new Set<string>(),
+      councilWaves,
+    });
+    expect(exchanges).toHaveLength(1);
+    const ex = exchanges[0]!;
+    expect(ex.pinnedRows.map((r) => r.item.id)).toEqual(["t-vote"]);
+    // Only the prep omp-ui_council trigger counts as folded work; voting + trial + launch do not.
+    expect(ex.work?.toolCount).toBe(1);
+    expect(ex.finalReply?.item.id).toBe("a1");
   });
 });

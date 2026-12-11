@@ -649,10 +649,15 @@ export {
 export {
   COUNCIL_AGENT,
   COUNCIL_COMMAND,
+  COUNCIL_LAUNCH_META_VERSION,
   COUNCIL_LAUNCH_TYPE,
   COUNCIL_TOOL,
   councilMemberSlug,
   councilNameFromModel,
+  parseCouncilLaunchMeta,
+  type CouncilLaunchMemberMeta,
+  type CouncilLaunchMeta,
+  type CouncilMode,
 } from "./council";
 export { councilExtensionDir, councilExtensionPath, writeCouncilExtension } from "./council-extension";
 export {

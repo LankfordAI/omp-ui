@@ -21,6 +21,7 @@ import { DEFAULT_TRANSCRIPT_STYLE_ID, applyTranscriptStyle } from "../lib/transc
 import { guidedGoalPrompt } from "@omp-ui/core/goal";
 import type { CapabilitySnapshot } from "@omp-ui/core/capabilities";
 import { HTML_ARTIFACT_TOOL_NAME } from "@omp-ui/core/html-artifact";
+import { COUNCIL_AGENT, COUNCIL_LAUNCH_META_VERSION } from "@omp-ui/core/council";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -4467,5 +4468,70 @@ describe("TranscriptView step summaries (#1689)", () => {
     expect(el.textContent).toContain("2 tests failed: parseConfig rejects empty YAML");
     act(() => root.unmount());
     el.remove();
+  });
+
+  it("renders unified CouncilChamberCard pinned in Clean mode, skips merged trial row, and auto-expands on Cmd+F targeting merged trial", () => {
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    applyTranscriptStyle("clean");
+    useStore.setState((s) => ({
+      ...s,
+      rpc: {
+        ...s.rpc,
+        "tab-council-tv": rpcTabState({ status: "ready", busy: false }),
+      },
+    }));
+    const items: RenderItem[] = [
+      { kind: "user", id: "u1", text: "/council review", timestamp: 1_000 },
+      {
+        kind: "councilLaunch",
+        id: "launch-1",
+        meta: {
+          version: COUNCIL_LAUNCH_META_VERSION,
+          launchId: "c-tv-1",
+          mode: "review",
+          target: "local changes",
+          round: 1,
+          members: [{ name: "opus", model: "anthropic/claude-opus-4-6" }],
+          trial: { name: "qwen", model: "litellm/Qwen3" },
+        },
+      },
+      tool("t-vote", "task", {
+        context: "omp-ui council review.",
+        tasks: [{ name: "council-opus", agent: COUNCIL_AGENT, model: "anthropic/claude-opus-4-6", task: "review" }],
+      }, { taskSpawns: [{ index: 0, id: "sp-1", status: "completed", score: "9/10" }] }),
+      tool("t-trial", "task", {
+        context: "omp-ui council review.",
+        tasks: [{ name: "council-qwen", agent: COUNCIL_AGENT, model: "litellm/Qwen3", task: "review unique-trial-needle" }],
+      }, { taskSpawns: [{ index: 0, id: "sp-trial", status: "completed", score: "8/10" }] }),
+      assistant("a1", "Summary complete."),
+    ];
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    act(() => {
+      root.render(<TranscriptView items={items} tabId="tab-council-tv" />);
+    });
+
+    // Only one CouncilChamberCard renders (no standalone row for t-trial or launch-1), pinned visible in Clean mode
+    expect(el.querySelectorAll("[data-council-card]")).toHaveLength(1);
+    expect(el.querySelector('[data-item-id="t-trial"]')).toBeNull();
+    expect(el.querySelector('[data-item-id="launch-1"]')).toBeNull();
+    expect(el.querySelector('[data-council-folded="true"]')).not.toBeNull();
+
+    // Cmd+F targeting the merged trial item id highlights and auto-expands the unified card
+    const find: FindState = { ids: ["t-trial"], activeId: "t-trial", nonce: 1 };
+    act(() => {
+      root.render(<TranscriptView items={items} tabId="tab-council-tv" find={find} />);
+    });
+    expect(el.querySelector('[data-council-folded="false"]')).not.toBeNull();
+    expect(el.querySelector('[data-item-id="t-vote"]')?.className).toContain("find-hit-active");
+    expect(scrollIntoView).toHaveBeenCalled();
+
+    act(() => root.unmount());
+    el.remove();
+    HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    applyTranscriptStyle(DEFAULT_TRANSCRIPT_STYLE_ID);
   });
 });
