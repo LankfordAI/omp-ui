@@ -68,6 +68,7 @@ const cleanupTempDir = () => {
     // Best effort; TempSweep reaps stale omp-ui-headless-* dirs after 24 h.
   }
 };
+process.on("exit", cleanupTempDir);
 // An existing registry keeps everything it has; the seeded keys above win.
 let doc = { schemaVersion: 1 };
 try {
