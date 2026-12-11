@@ -361,7 +361,7 @@ export function PlanReviewCapsule({
   // - For HTML iframe plans: resting bar sits in a dedicated dock slot below
   //   the iframe so the iframe's own scrollbar never hides behind the bar,
   //   while the expanded popup sheet floats upward over the bottom of the iframe.
-  const sheetMaxHeight = fill ? "max-h-[min(26rem,62dvh)]" : "max-h-[min(20rem,40dvh)]";
+  const sheetMaxHeight = fill ? "max-h-[min(40rem,78dvh)]" : "max-h-[min(24rem,42dvh)]";
 
   if (planIsHtml) {
     return (
@@ -380,7 +380,7 @@ export function PlanReviewCapsule({
               )}
             >
               {sheetHeader}
-              <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5">{sheetBody}</div>
+              <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">{sheetBody}</div>
             </div>
           )}
           <div className="plan-review-capsule ambient glass-composer rounded-md border border-line-strong shadow-float">
@@ -407,7 +407,7 @@ export function PlanReviewCapsule({
             )}
           >
             {sheetHeader}
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5">{sheetBody}</div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">{sheetBody}</div>
           </div>
         )}
         {capsuleBar}

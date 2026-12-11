@@ -235,12 +235,14 @@ export function useExecutionBranch({
 export function ExecutionBranchSetup({
   branch,
   onExecute,
+  className = "mt-5 border-t border-line pt-4",
 }: {
   branch: ExecutionBranch;
   onExecute: () => void;
+  className?: string;
 }) {
   return (
-    <fieldset className="mt-5 border-t border-line pt-4">
+    <fieldset className={className}>
       <legend className="text-xs font-medium text-ink">Git branch</legend>
       <div className="mt-2 grid grid-cols-3 rounded-lg border border-line bg-void/40 p-1">
         {(

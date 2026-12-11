@@ -53,7 +53,7 @@ import {
   useSelectionCommentButton,
   type SelectionAnchor,
 } from "./SelectionComment";
-import { AttachmentButton, Button, Chip, IconButton, IconClose, Label, Switch } from "./ui";
+import { AttachmentButton, Button, Chip, IconButton, IconClose, Label, Switch, tipProps } from "./ui";
 import { TONE_CHIP } from "./ui/tone";
 import { isMintedWorktreeBranch, mintBranchName, worktreeBranchPrefix } from "@omp-ui/core/worktree-branch";
 import { WorktreeBranchFields } from "./WorktreeBranchFields";
@@ -93,17 +93,24 @@ const CONTEXTS: ReadonlyArray<{
 /** Stable empty array so the selector doesn't resubscribe on every store tick. */
 const EMPTY_MODELS: ModelInfo[] = [];
 /** The aside's keyword rows, in omp's notice-push order. */
-const KEYWORD_ROWS: ReadonlyArray<{ keyword: StagedKeyword; hint: (keyword: StagedKeyword) => string }> = [
+const KEYWORD_ROWS: ReadonlyArray<{
+  keyword: StagedKeyword;
+  shortHint: string;
+  hint: (keyword: StagedKeyword) => string;
+}> = [
   {
     keyword: "ultrathink",
+    shortHint: "Careful multi-step reasoning; jumps auto-thinking to max.",
     hint: () => "Careful multi-step reasoning — leads the prompt; under auto-thinking the turn also jumps to the model's highest level.",
   },
   {
     keyword: "orchestrate",
+    shortHint: "Fan implementation out to subagents.",
     hint: (keyword) => `Fan the implementation out to subagents — omp's ${keyword} keyword leads the prompt.`,
   },
   {
     keyword: "workflowz",
+    shortHint: "Deterministic multi-subagent workflow.",
     hint: (keyword) => `Drive the implementation as a deterministic multi-subagent workflow — omp's ${keyword} keyword leads the prompt.`,
   },
 ];
@@ -1098,82 +1105,186 @@ export function PlanReview({
       aria-label="Implementation setup"
       className={cn(
         "plan-review-setup grid gap-4",
-        compact ? "grid-cols-1" : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3",
+        compact ? "grid-cols-1" : "grid-cols-1 md:grid-cols-2 lg:grid-cols-[1.08fr_1fr_1fr]",
       )}
     >
-      {/* Column 1: Session destination */}
-      <fieldset className="min-w-0">
-        <legend className="text-xs font-medium text-ink">Session</legend>
-        <div className="mt-2 space-y-1">
-          {CONTEXTS.map((option) => {
-            const active = context === option.id;
-            return (
-              <button
-                key={option.id}
-                type="button"
-                aria-pressed={active}
-                disabled={option.id === "worktree" && !branch.isRepo}
-                title={
-                  option.id === "worktree" && !branch.isRepo
-                    ? "The project isn't a git repo"
-                    : undefined
-                }
-                onClick={() => {
-                  setContextTouched(true);
-                  if (option.id === "worktree" && worktreeSel === null) {
-                    setWorktreeSel(buildInitialWorktreeSel());
+      {/* Column 1: Session destination & coupled Workspace/Branch */}
+      <div className="min-w-0 space-y-3">
+        <fieldset className="min-w-0">
+          <legend className="text-xs font-medium text-ink">Session</legend>
+          <div className="mt-2 space-y-1">
+            {CONTEXTS.map((option) => {
+              const active = context === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={active}
+                  disabled={option.id === "worktree" && !branch.isRepo}
+                  title={
+                    option.id === "worktree" && !branch.isRepo
+                      ? "The project isn't a git repo"
+                      : undefined
                   }
-                  setContext(option.id);
-                }}
-                className={cn(
-                  "group flex w-full items-start gap-2 rounded-lg border px-2.5 py-2 text-left transition-[background-color,border-color]",
-                  active
-                    ? "edge-lit border-line-strong bg-raised"
-                    : "border-transparent hover:border-line hover:bg-raised/60",
-                  option.id === "worktree" &&
-                    !branch.isRepo &&
-                    "cursor-not-allowed opacity-50",
-                )}
-              >
-                <span
-                  aria-hidden
+                  onClick={() => {
+                    setContextTouched(true);
+                    if (option.id === "worktree" && worktreeSel === null) {
+                      setWorktreeSel(buildInitialWorktreeSel());
+                    }
+                    setContext(option.id);
+                  }}
                   className={cn(
-                    "mt-0.5 grid size-3.5 shrink-0 place-items-center rounded-full border",
-                    active ? "border-ink-mid" : "border-line-strong",
+                    "group flex w-full items-start gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-[background-color,border-color]",
+                    active
+                      ? "edge-lit border-line-strong bg-raised"
+                      : "border-transparent hover:border-line hover:bg-raised/60",
+                    option.id === "worktree" &&
+                      !branch.isRepo &&
+                      "cursor-not-allowed opacity-50",
                   )}
                 >
-                  {active && <span className="size-1.5 rounded-full bg-ink-mid" />}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-xs font-medium text-ink">{option.label}</span>
-                  <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
-                    {option.id === "fresh" && sourceWorktree !== null
-                      ? "A new chat seeded with the plan, in this session's worktree"
-                      : option.id === "worktree" && sourceWorktree !== null
-                        ? "This session's worktree, or a new checkout and branch"
-                        : option.hint}
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "mt-0.5 grid size-3.5 shrink-0 place-items-center rounded-full border",
+                      active ? "border-ink-mid" : "border-line-strong",
+                    )}
+                  >
+                    {active && <span className="size-1.5 rounded-full bg-ink-mid" />}
                   </span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </fieldset>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-xs font-medium text-ink">{option.label}</span>
+                    <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
+                      {option.id === "fresh" && sourceWorktree !== null
+                        ? "A new chat seeded with the plan, in this session's worktree"
+                        : option.id === "worktree" && sourceWorktree !== null
+                          ? "This session's worktree, or a new checkout and branch"
+                          : option.hint}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
 
-      {/* Column 2: Model, Advisor & Workspace/Branch */}
-      <div className="min-w-0 space-y-4">
+        {branch.isRepo && sourceWorktree === null && context !== "worktree" && (
+          <ExecutionBranchSetup
+            branch={branch}
+            onExecute={() => void execute()}
+            className="border-t border-line pt-2.5"
+          />
+        )}
+        {sourceWorktree !== null && context !== "worktree" && (
+          <fieldset className="border-t border-line pt-2.5">
+            <legend className="sr-only">Worktree branch</legend>
+            <div className="flex items-baseline justify-between gap-2">
+              <span aria-hidden className="text-xs font-medium text-ink">Worktree branch</span>
+              <span
+                className="text-xs text-ink-faint"
+                {...tipProps("This context stays in the planning session's worktree. The branch is a fixed execution target.")}
+              >
+                Fixed target
+              </span>
+            </div>
+            <div className="mt-2 rounded-lg border border-line bg-raised/70 p-2">
+              <span className="block truncate font-mono text-xs text-ink" title={sourceWorktree.branch}>
+                {sourceWorktree.branch}
+              </span>
+            </div>
+          </fieldset>
+        )}
+        {context === "worktree" && worktreeSel !== null && projectCwd !== undefined && (
+          <fieldset className="border-t border-line pt-2.5">
+            <legend className="sr-only">Worktree</legend>
+            <div className="flex items-baseline justify-between gap-2">
+              <span aria-hidden className="text-xs font-medium text-ink">Worktree</span>
+              {!(linkedWorktreeLocked && sourceWorktree !== null) &&
+                !(reusingWorktree && sourceWorktree !== null) && (
+                  <span
+                    className="text-xs text-ink-faint"
+                    {...tipProps(
+                      "The implementation runs in a dedicated checkout under the app's worktrees root; the project's working tree is untouched.",
+                    )}
+                  >
+                    Dedicated checkout
+                  </span>
+                )}
+            </div>
+            {linkedWorktreeLocked && sourceWorktree !== null ? (
+              <p className="mt-1 text-xs leading-snug text-ink-faint">Linked review shares this session's worktree. Turn off Review in planner to cut a second worktree.</p>
+            ) : reusingWorktree && sourceWorktree !== null ? (
+              <p className="mt-1 text-xs leading-snug text-ink-faint">This is this session's worktree branch — the implementation reuses this checkout in place. Change the branch to cut a fresh checkout instead.</p>
+            ) : null}
+            <div className="mt-2 rounded-lg border border-line bg-raised/70 p-2.5">
+              <WorktreeBranchFields
+                projectCwd={projectCwd}
+                instanceId={instanceId}
+                branch={linkedWorktreeLocked && sourceWorktree !== null ? sourceWorktree.branch : worktreeSel.branch}
+                branchDisabled={linkedWorktreeLocked}
+                onBranchChange={(b) => {
+                  if (linkedWorktreeLocked) return;
+                  setWorktreeSel((prev) => (prev === null ? prev : { ...prev, branch: b }));
+                }}
+                baseRef={worktreeSel.baseRef}
+                onBaseRefChange={(baseRef) =>
+                  // WorktreeBranchFields owns recomposing the minted
+                  // branch (issue #438); the #316 reuse case never
+                  // recomposes because it renders showBase={false}.
+                  setWorktreeSel((prev) => (prev === null ? prev : { ...prev, baseRef }))
+                }
+                baseBranch={worktreeSel.baseBranch}
+                onBaseBranchChange={(value) =>
+                  setWorktreeSel((prev) => {
+                    if (prev === null) return prev;
+                    // The reveal transition is null to empty; a later
+                    // clear-to-empty keeps the empty string the user typed
+                    // it to be (issue #422).
+                    const next =
+                      value === "" && prev.baseBranch === null ? suggestion ?? baseFallback : value;
+                    return { ...prev, baseBranch: next };
+                  })
+                }
+                baseTouched={worktreeSel.baseTouched}
+                onBaseTouchedChange={(baseTouched) =>
+                  setWorktreeSel((prev) => (prev === null ? prev : { ...prev, baseTouched }))
+                }
+                showBase={!reusingWorktree && !linkedWorktreeLocked}
+                layout="inline"
+                idPrefix="plan-worktree"
+              />
+              {reusingWorktree && sourceWorktree !== null && (
+                <p className="mt-2 truncate font-mono text-xs text-ink-faint" title={sourceWorktree.path}>
+                  {sourceWorktree.path}
+                </p>
+              )}
+            </div>
+          </fieldset>
+        )}
+      </div>
+
+      {/* Column 2: Model, Advisor & Prompt keywords */}
+      <div className={cn("min-w-0 space-y-3", !compact && "lg:border-l lg:border-line-soft lg:pl-4")}>
         <fieldset className="min-w-0">
-          <legend className="text-xs font-medium text-ink">Model</legend>
-          <p className="mt-1 text-xs leading-relaxed text-ink-faint">Staged for the session that receives the implementation — nothing changes until execute.</p>
+          <legend className="sr-only">Model</legend>
+          <div className="flex items-baseline justify-between gap-2">
+            <span aria-hidden className="text-xs font-medium text-ink">Model</span>
+            <span
+              className="text-xs text-ink-faint"
+              {...tipProps("Staged for the session that receives the implementation — nothing changes until execute.")}
+            >
+              Applied on execute
+            </span>
+          </div>
 
           {swarm ? (
-            <p className="mt-2.5 text-xs leading-relaxed text-ink-faint">
-              Swarm role models (coordinator, worker, verifier) are configured under Run as swarm below.
+            <p className="mt-2 text-xs leading-snug text-ink-faint">
+              Swarm role models (coordinator, worker, verifier) are configured under Run as swarm.
             </p>
           ) : (
             <ModelThinkingCapsule
               tone={mainOverridden ? "copper" : "neutral"}
-              className="mt-2.5"
+              className="mt-2"
               modelLabel={displayModelLabel ?? "Session default"}
               modelAriaLabel="Implementation model"
               modelTitle={
@@ -1204,10 +1315,13 @@ export function PlanReview({
             />
           )}
 
-          <div className="mt-3 flex items-start justify-between gap-3">
-            <div className="min-w-0">
+          <div className="mt-2.5 flex items-center justify-between gap-3">
+            <div
+              className="min-w-0"
+              {...tipProps("A change restarts a same-session implementation at execute time.")}
+            >
               <span className="block text-xs font-medium text-ink">Advisor</span>
-              <span className="mt-0.5 block text-xs leading-snug text-ink-faint">A change restarts a same-session implementation at execute time.</span>
+              <span className="mt-0.5 block text-xs leading-snug text-ink-faint">Secondary reviewer model for this run</span>
             </div>
             <Switch
               on={stagedAdvisor}
@@ -1237,7 +1351,7 @@ export function PlanReview({
 
           {stagedAdvisor && (
             <>
-              <span className="mt-2.5 block text-xs text-ink-faint">Advisor model</span>
+              <span className="mt-2 block text-xs text-ink-faint">Advisor model</span>
               <ModelThinkingCapsule
                 tone={advisorOverridden ? "copper" : "neutral"}
                 className="mt-1"
@@ -1294,86 +1408,10 @@ export function PlanReview({
           )}
         </fieldset>
 
-        {branch.isRepo && sourceWorktree === null && context !== "worktree" && (
-          <ExecutionBranchSetup branch={branch} onExecute={() => void execute()} />
-        )}
-        {sourceWorktree !== null && context !== "worktree" && (
-          <fieldset className="border-t border-line pt-4">
-            <legend className="text-xs font-medium text-ink">
-              Worktree branch
-            </legend>
-            <p className="mt-1 text-xs leading-relaxed text-ink-faint">
-              This context stays in the planning session's worktree. The branch is a fixed execution target.
-            </p>
-            <div className="mt-2.5 rounded-lg border border-line bg-raised/70 p-2.5">
-              <span className="block truncate font-mono text-xs text-ink" title={sourceWorktree.branch}>
-                {sourceWorktree.branch}
-              </span>
-            </div>
-          </fieldset>
-        )}
-        {context === "worktree" && worktreeSel !== null && projectCwd !== undefined && (
-          <fieldset className="border-t border-line pt-4">
-            <legend className="text-xs font-medium text-ink">Worktree</legend>
-            {linkedWorktreeLocked && sourceWorktree !== null ? (
-              <p className="mt-1 text-xs leading-relaxed text-ink-faint">Linked review shares this session's worktree. Turn off Review in planner to cut a second worktree.</p>
-            ) : reusingWorktree && sourceWorktree !== null ? (
-              <p className="mt-1 text-xs leading-relaxed text-ink-faint">This is this session's worktree branch — the implementation reuses this checkout in place. Change the branch to cut a fresh checkout instead.</p>
-            ) : (
-              <p className="mt-1 text-xs leading-relaxed text-ink-faint">The implementation runs in a dedicated checkout under the app's worktrees root; the project's working tree is untouched.</p>
-            )}
-            <div className="mt-2.5 rounded-lg border border-line bg-raised/70 p-2.5">
-              <WorktreeBranchFields
-                projectCwd={projectCwd}
-                instanceId={instanceId}
-                branch={linkedWorktreeLocked && sourceWorktree !== null ? sourceWorktree.branch : worktreeSel.branch}
-                branchDisabled={linkedWorktreeLocked}
-                onBranchChange={(b) => {
-                  if (linkedWorktreeLocked) return;
-                  setWorktreeSel((prev) => (prev === null ? prev : { ...prev, branch: b }));
-                }}
-                baseRef={worktreeSel.baseRef}
-                onBaseRefChange={(baseRef) =>
-                  // WorktreeBranchFields owns recomposing the minted
-                  // branch (issue #438); the #316 reuse case never
-                  // recomposes because it renders showBase={false}.
-                  setWorktreeSel((prev) => (prev === null ? prev : { ...prev, baseRef }))
-                }
-                baseBranch={worktreeSel.baseBranch}
-                onBaseBranchChange={(value) =>
-                  setWorktreeSel((prev) => {
-                    if (prev === null) return prev;
-                    // The reveal transition is null to empty; a later
-                    // clear-to-empty keeps the empty string the user typed
-                    // it to be (issue #422).
-                    const next =
-                      value === "" && prev.baseBranch === null ? suggestion ?? baseFallback : value;
-                    return { ...prev, baseBranch: next };
-                  })
-                }
-                baseTouched={worktreeSel.baseTouched}
-                onBaseTouchedChange={(baseTouched) =>
-                  setWorktreeSel((prev) => (prev === null ? prev : { ...prev, baseTouched }))
-                }
-                showBase={!reusingWorktree && !linkedWorktreeLocked}
-                idPrefix="plan-worktree"
-              />
-              {reusingWorktree && sourceWorktree !== null && (
-                <p className="mt-2 truncate font-mono text-xs text-ink-faint" title={sourceWorktree.path}>
-                  {sourceWorktree.path}
-                </p>
-              )}
-            </div>
-          </fieldset>
-        )}
-      </div>
-
-      {/* Column 3: Modes & Keywords */}
-      <div className="min-w-0 space-y-4 md:col-span-2 lg:col-span-1">
-        <fieldset className="min-w-0">
-          <legend className="text-xs font-medium text-ink">Modes &amp; keywords</legend>
-          <div className="mt-2 space-y-2.5">
-            {KEYWORD_ROWS.map(({ keyword, hint }) => {
+        <fieldset className="min-w-0 border-t border-line pt-2.5">
+          <legend className="text-xs font-medium text-ink">Prompt keywords</legend>
+          <div className="mt-2 space-y-2">
+            {KEYWORD_ROWS.map(({ keyword, shortHint, hint }) => {
               const blockedBySwarm = swarm && keyword !== "ultrathink";
               const keywordDisabled = off.has(keyword) || blockedBySwarm;
               const keywordOn =
@@ -1384,10 +1422,10 @@ export function PlanReview({
                     : workflowz;
               return (
                 <div key={keyword} className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
+                  <div className="min-w-0" {...tipProps(hint(keyword))}>
                     <KeywordLabel keyword={keyword} />
                     <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
-                      {hint(keyword)}
+                      {shortHint}
                     </span>
                   </div>
                   <Switch
@@ -1406,11 +1444,30 @@ export function PlanReview({
                 </div>
               );
             })}
+          </div>
+        </fieldset>
+      </div>
+
+      {/* Column 3: Execution modes */}
+      <div
+        className={cn(
+          "min-w-0 space-y-2.5",
+          !compact && "md:col-span-2 lg:col-span-1 lg:border-l lg:border-line-soft lg:pl-4",
+        )}
+      >
+        <fieldset className="min-w-0">
+          <legend className="text-xs font-medium text-ink">Execution modes</legend>
+          <div className="mt-2 space-y-2">
             <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
+              <div
+                className="min-w-0"
+                {...tipProps(
+                  "After dispatch, set the plan as this session's goal — omp keeps working until it is complete. Auto-continue follows omp's goal.continuationModes setting; keeping the interactive default carries it into rpc-ui.",
+                )}
+              >
                 <span className="block text-xs font-medium text-ink">Run as goal</span>
                 <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
-                  After dispatch, set the plan as this session's goal — omp keeps working until it is complete. Auto-continue follows omp's goal.continuationModes setting; keeping the interactive default carries it into rpc-ui.
+                  Keep working until the plan is complete.
                 </span>
               </div>
               <Switch
@@ -1424,10 +1481,15 @@ export function PlanReview({
             {swarmSupported && (
               <div className="space-y-2.5">
                 <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
+                  <div
+                    className="min-w-0"
+                    {...tipProps(
+                      "Start this implementation as a swarm coordinator — delegates slices to named workers (in isolated worktrees) and a verifier over a shared board.",
+                    )}
+                  >
                     <span className="block text-xs font-medium text-ink">Run as swarm</span>
                     <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
-                      Start this implementation as a swarm coordinator — delegates slices to named workers (in isolated worktrees) and a verifier over a shared board.
+                      Delegate slices to worker &amp; verifier sessions.
                     </span>
                   </div>
                   <Switch
@@ -1484,10 +1546,15 @@ export function PlanReview({
             )}
             {linkedReviewVisible && (
               <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
+                <div
+                  className="min-w-0"
+                  {...tipProps(
+                    "Launch the builder as the main session and keep this planner read-only underneath it to answer questions and verify the implementation against the plan.",
+                  )}
+                >
                   <span className="block text-xs font-medium text-ink">Review in planner</span>
                   <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
-                    Launch the builder as the main session and keep this planner read-only underneath it to answer questions and verify the implementation against the plan.
+                    Keep this planner read-only to verify builder.
                   </span>
                 </div>
                 <Switch
@@ -1513,10 +1580,13 @@ export function PlanReview({
         </fieldset>
 
         {advisorConfigured && (
-          <div className="flex items-start justify-between gap-3 border-t border-line pt-3">
-            <div className="min-w-0">
+          <div className="flex items-start justify-between gap-3 border-t border-line pt-2.5">
+            <div
+              className="min-w-0"
+              {...tipProps("Fold the advisor's plan review into the implementation prompt.")}
+            >
               <span className="block text-xs font-medium text-ink">Address advisor concerns</span>
-              <span className="mt-0.5 block text-xs leading-snug text-ink-faint">Fold the advisor's plan review into the implementation prompt.</span>
+              <span className="mt-0.5 block text-xs leading-snug text-ink-faint">Fold advisor review notes into the prompt.</span>
             </div>
             <Switch
               on={addressAdvisor}

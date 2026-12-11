@@ -1042,9 +1042,12 @@ describe("PlanReview worktree execution context (issue #313)", () => {
         if (context !== "existing") {
           await act(async () => contextRow(contextLabel).click());
         }
-        expect(document.body.textContent).toContain(
-          "This context stays in the planning session's worktree",
-        );
+        expect(document.body.textContent).toContain("Fixed target");
+        expect(
+          [...document.body.querySelectorAll<HTMLElement>("[data-tip]")].some((el) =>
+            el.getAttribute("data-tip")?.includes("This context stays in the planning session's worktree"),
+          ),
+        ).toBe(true);
         expect(document.body.textContent).toContain("omp-ui/planning1");
         expect(document.body.textContent).not.toContain("Git branch");
 
@@ -3234,7 +3237,7 @@ describe("PlanReview Run as swarm switch", () => {
         swarmSwitch()!.click();
       });
       expect(document.body.textContent).toContain(
-        "Swarm role models (coordinator, worker, verifier) are configured under Run as swarm below.",
+        "Swarm role models (coordinator, worker, verifier) are configured under Run as swarm.",
       );
       expect(document.querySelector('button[aria-label="Advisor for the implementation"]')).not.toBeNull();
       const coordBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Coordinator model"]')!;
@@ -4209,5 +4212,94 @@ describe("PlanReview Floating Launch Capsule interactions", () => {
     expect(refineBarButton().textContent).toContain("1");
     expect(notesBox()).not.toBeNull();
     expect(document.body.textContent).toContain("Clarify retry limit");
+  });
+
+  it("renders worktree Branch and Base in an inline grid and keeps New branch… full-width underneath", async () => {
+    render();
+    openSetup();
+    const worktreeBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Worktree session"),
+    )!;
+    expect(worktreeBtn).toBeDefined();
+    await act(async () => {
+      worktreeBtn.click();
+      await Promise.resolve();
+    });
+    const branchInput = document.querySelector<HTMLInputElement>("#plan-worktree-branch")!;
+    const baseSelect = document.querySelector<HTMLSelectElement>("#plan-worktree-base")!;
+    expect(branchInput).not.toBeNull();
+    expect(baseSelect).not.toBeNull();
+    const inlineGrid = branchInput.closest("div.grid");
+    expect(inlineGrid).not.toBeNull();
+    expect(inlineGrid!.contains(baseSelect)).toBe(true);
+
+    // Selecting "New branch…" renders the new-base panel outside the 2-column grid (full width).
+    await act(async () => {
+      baseSelect.value = "__new__";
+      baseSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const newBaseInput = document.querySelector<HTMLInputElement>("#plan-worktree-new-base")!;
+    expect(newBaseInput).not.toBeNull();
+    expect(inlineGrid!.contains(newBaseInput)).toBe(false);
+  });
+
+  it("exposes extended tooltips on shortened Launch setup hints without overwriting disabled Switch tooltips", async () => {
+    backendMock.getScopedCapabilities.mockResolvedValue({
+      ...emptyCatalog(),
+      tools: {
+        status: "available" as const,
+        items: [{ tool: "goal", key: "goal.enabled", enabled: false, layer: "default" as const }],
+      },
+    });
+    useStore.setState({
+      rpc: {
+        [TAB]: tabState({
+          capabilities: {
+            version: 1,
+            processKey: "p",
+            sessionId: null,
+            revision: 1,
+            updatedAt: 0,
+            ompVersion: null,
+            skillCommandsEnabled: null,
+            skills: { status: "unavailable", reason: "missing-api" },
+            tools: { status: "unavailable", reason: "missing-api" },
+            magicKeywords: {
+              status: "available",
+              items: [
+                { id: "ultrathink", word: "ultrathink", requires: [], enabled: true },
+                { id: "orchestrate", word: "orchestrate", requires: ["task"], enabled: false },
+                { id: "workflow", word: "workflowz", requires: ["task", "eval"], enabled: true },
+              ],
+            },
+            toolControl: "unsupported",
+            toolMutation: null,
+            overrideMutation: null,
+          },
+        }),
+      },
+    });
+    render();
+    openSetup();
+    await until(() =>
+      document.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Run the implementation as a goal"]')!
+        .disabled,
+    );
+
+    const setup = document.querySelector('div[aria-label="Implementation setup"]')!;
+    const tipped = [...setup.querySelectorAll<HTMLElement>("[data-tip]")].map((el) => el.getAttribute("data-tip"));
+
+    expect(tipped).toContain(
+      "After dispatch, set the plan as this session's goal — omp keeps working until it is complete. Auto-continue follows omp's goal.continuationModes setting; keeping the interactive default carries it into rpc-ui.",
+    );
+    expect(tipped).toContain(
+      "Careful multi-step reasoning — leads the prompt; under auto-thinking the turn also jumps to the model's highest level.",
+    );
+    expect(tipped).toContain("A change restarts a same-session implementation at execute time.");
+
+    const goalBtn = document.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Run the implementation as a goal"]')!;
+    expect(goalBtn.getAttribute("data-tip")).toBe("Off in omp's goal.enabled setting — omp would refuse it.");
+    const orchBtn = document.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="orchestrate the implementation"]')!;
+    expect(orchBtn.getAttribute("data-tip")).toBe("Off in omp's magicKeywords settings — omp would ignore it.");
   });
 });
