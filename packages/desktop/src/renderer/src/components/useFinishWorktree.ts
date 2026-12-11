@@ -200,7 +200,7 @@ export function useFinishWorktree(tabId: string): FinishController {
   const ownRunning = useStore((s) => {
     if (s.rpc[tabId]?.status === "running") return true;
     const rec = findRecord(s.state, tabId);
-    if (rec?.planReview?.role === "planner") {
+    if (rec?.planReview?.role === "builder") {
       const partnerId = rec.planReview.partnerTabId;
       const partner = findRecord(s.state, partnerId);
       if (s.rpc[partnerId]?.status === "running" || partner?.turnRunning === true) return true;

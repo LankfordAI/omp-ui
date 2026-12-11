@@ -62,7 +62,7 @@ export function ExperimentalPage() {
       </Row>
       <Row
         title="Linked Plan → Build review (beta)"
-        hint="Links a planning session (kept strictly read-only in Plan mode) to its fresh or worktree implementation session so the builder can ask questions and the planner verifies the finished diff automatically."
+        hint="Launches the fresh or worktree builder as the main session with its planning session nested underneath in read-only Plan mode so the builder can ask questions and the planner verifies the finished diff automatically."
       >
         <ChoiceCapsule
           label="Linked Plan → Build review mode"

@@ -2159,13 +2159,13 @@ export function swarmWorkerTabIds(
     .map((s) => s.tabId);
 }
 
-/** Returns the linked builder tabId for a planner session, or null when none exists. */
-export function planReviewBuilderTabId(
+/** Returns the linked nested planner tabId for a builder session, or null when none exists. */
+export function planReviewPlannerTabId(
   sessions: readonly Pick<OwnedSessionRecord, "tabId" | "planReview">[],
-  plannerTabId: string,
+  builderTabId: string,
 ): string | null {
-  const builder = sessions.find(
-    (s) => s.planReview?.role === "builder" && s.planReview.partnerTabId === plannerTabId,
+  const planner = sessions.find(
+    (s) => s.planReview?.role === "planner" && s.planReview.partnerTabId === builderTabId,
   );
-  return builder?.tabId ?? null;
+  return planner?.tabId ?? null;
 }

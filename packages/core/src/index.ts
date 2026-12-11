@@ -173,7 +173,7 @@ export {
 } from "./spawn-request";
 export * from "./backend-arg-codecs";
 export * from "./backend-channels";
-export { Registry, planHandoffDescendants, booleanMapEquals, swarmWorkerTabIds, planReviewBuilderTabId, type EphemeralSessionPatch, type RegistrySettings } from "./registry";
+export { Registry, planHandoffDescendants, booleanMapEquals, swarmWorkerTabIds, planReviewPlannerTabId, type EphemeralSessionPatch, type RegistrySettings } from "./registry";
 export { spawnOmp, spawnOmpLogin, spawnOmpTui, spawnShell, isOmpLoginProgram, ompLoginArgs, ompTuiArgs, type PtyHandle } from "./pty";
 export { batched } from "./pty-batch";
 export * from "./session-command";

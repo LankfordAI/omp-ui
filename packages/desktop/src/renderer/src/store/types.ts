@@ -1492,8 +1492,8 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   init(): Promise<void>;
   /** Re-paired browser socket (issue #890): reconcile state and re-boot live rpc tabs without a reload. */
   resyncAfterReconnect(): Promise<void>;
-  pausePlanReview(plannerTabId: string): Promise<void>;
-  triggerPlanReview(plannerTabId: string): Promise<void>;
+  pausePlanReview(tabId: string): Promise<void>;
+  triggerPlanReview(tabId: string): Promise<void>;
   openProjectPicker(instanceId?: string | null): void;
   closeProjectPicker(): void;
   openGettingStarted(): void;

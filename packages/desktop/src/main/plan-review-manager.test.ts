@@ -49,11 +49,11 @@ function makeHarness(opts: HarnessOpts = {}) {
   const resumed: Array<{ tabId: string; cmds: RpcFrame[]; planMode?: boolean }> = [];
   const relaunched: Array<{ tabId: string; cmds: RpcFrame[]; planMode?: boolean }> = [];
   const settled: Array<{ tabId: string; opts: unknown }> = [];
+  const releasedCheckoutClaims: string[] = [];
   const roles: Array<{ tabId: string; role: string }> = [];
   const notifications: Array<{ tabId: string; title: string; body: string; cue: string }> = [];
   let builderCounter = 0;
   let builderStatus: SessionStatus | null = "complete";
-
   const planner = ownedSessionRecord({
     tabId: "tab-planner",
     sessionId: "sess-planner",
@@ -86,15 +86,29 @@ function makeHarness(opts: HarnessOpts = {}) {
       s.add(wakeId);
       wakesSent.set(tabId, s);
     },
-    attachWorktreeToPlanner: vi.fn(async (plannerTabId, mint) => {
-      const wt: SessionWorktree = { path: `/worktrees/${mint.branch}`, branch: mint.branch, base: mint.base };
-      const cur = sessions.get(plannerTabId)!;
-      sessions.set(plannerTabId, { ...cur, worktree: wt });
-      return wt;
+    releaseCheckoutClaim: vi.fn((tabId) => {
+      releasedCheckoutClaims.push(tabId);
     }),
     spawnBuilder: vi.fn(async ({ request, approvalMode }) => {
       const tabId = `tab-builder-${++builderCounter}`;
-      const wt = request.worktree && "reuse" in request.worktree ? request.worktree.reuse : null;
+      let wt: SessionWorktree | null = null;
+      if (request.worktree) {
+        if ("reuse" in request.worktree) {
+          wt = request.worktree.reuse;
+        } else if ("mint" in request.worktree) {
+          wt = {
+            path: `/worktrees/${request.worktree.mint.branch}`,
+            branch: request.worktree.mint.branch,
+            base: request.worktree.mint.baseRef,
+          };
+        } else if ("checkout" in request.worktree) {
+          wt = {
+            path: `/worktrees/${request.worktree.checkout.branch}`,
+            branch: request.worktree.checkout.branch,
+            base: null,
+          };
+        }
+      }
       const rec = ownedSessionRecord({
         tabId,
         sessionId: `sess-builder-${builderCounter}`,
@@ -159,6 +173,7 @@ function makeHarness(opts: HarnessOpts = {}) {
     resumed,
     relaunched,
     settled,
+    releasedCheckoutClaims,
     roles,
     notifications,
     deps,
@@ -196,7 +211,8 @@ describe("PlanReviewManager", () => {
       role: "planner",
       partnerTabId: "tab-builder-1",
     });
-    expect(h.manager.hasInFlightWork("tab-planner")).toBe(true);
+    expect(h.manager.hasInFlightWork("tab-builder-1")).toBe(true);
+    expect(h.manager.hasInFlightWork("tab-planner")).toBe(false);
     expect(h.manager.preventsModeTransition("tab-planner")).toBe(true);
 
     // 1. Builder asks planner mid-build
@@ -267,10 +283,11 @@ describe("PlanReviewManager", () => {
       phase: "approved",
       verdictSummary: "All requirements and CSV tests verified.",
     });
+    expect(h.manager.hasInFlightWork("tab-builder-1")).toBe(false);
     expect(h.manager.hasInFlightWork("tab-planner")).toBe(false);
     expect(h.manager.preventsModeTransition("tab-planner")).toBe(false);
     expect(h.notifications).toHaveLength(1);
-    expect(h.notifications[0]?.tabId).toBe("tab-planner");
+    expect(h.notifications[0]?.tabId).toBe("tab-builder-1");
   });
 
   it("enforces exchange cap on builder ask and on planner review bounce-back", async () => {
@@ -377,8 +394,8 @@ describe("PlanReviewManager", () => {
     await flushAsync();
     expect(h.sentRpc.length).toBe(sentBefore);
 
-    // User clicks Send for review → wakes planner
-    await h.manager.triggerReview("tab-planner");
+    // User clicks Send for review on the builder's tether → wakes planner
+    await h.manager.triggerReview("tab-builder-1");
     expect(h.manager.listSummaries()[0]?.phase).toBe("awaiting-planner");
     expect(h.sentRpc.at(-1)?.tabId).toBe("tab-planner");
   });
@@ -389,10 +406,9 @@ describe("PlanReviewManager", () => {
       ...BASE_START_REQ,
       worktreeMint: { branch: "feat/linked", base: "main" },
     });
-    expect(h.sessions.get("tab-planner")?.worktree?.path).toBe("/worktrees/feat/linked");
     expect(h.sessions.get("tab-builder-1")?.worktree?.path).toBe("/worktrees/feat/linked");
-
-    // Planner is still live in /proj (closing verdict turn already done) when builder asks a question
+    expect(h.sessions.get("tab-planner")?.worktree?.path).toBe("/worktrees/feat/linked");
+    expect(h.releasedCheckoutClaims).toContain("tab-planner");
     await h.manager.handleToolCall("tab-builder-1", "sess-builder-1", {
       id: "c1",
       toolCallId: "tc-1",
@@ -476,7 +492,7 @@ describe("PlanReviewManager", () => {
     expect(h.manager.listSummaries()).toEqual([]);
   });
 
-  it("keeps both planner and builder alive without parking or settling until closeLinkForPlanner", async () => {
+  it("keeps both planner and builder alive without parking or settling until closeLinkForTab", async () => {
     vi.useFakeTimers();
     try {
       const h = makeHarness();
@@ -521,11 +537,11 @@ describe("PlanReviewManager", () => {
       expect(h.manager.preventsSettleHibernation(builderId)).toBe(true);
 
       // Closing the link drops hibernation protection for both tabs
-      await h.manager.closeLinkForPlanner("tab-planner");
+      await h.manager.closeLinkForTab(builderId);
       expect(h.manager.preventsSettleHibernation("tab-planner")).toBe(false);
       expect(h.manager.preventsSettleHibernation(builderId)).toBe(false);
 
-      // Also verify needs-human keeps both tabs protected until closeLinkForPlanner
+      // Also verify needs-human keeps both tabs protected until closeLinkForTab
       const started2 = await h.manager.start("tab-planner", BASE_START_REQ);
       const builder2 = started2.builderTabId;
       h.manager.onBuilderSeeded("tab-planner", builder2);
@@ -543,7 +559,7 @@ describe("PlanReviewManager", () => {
       expect(h.manager.preventsSettleHibernation("tab-planner")).toBe(true);
       expect(h.manager.preventsSettleHibernation(builder2)).toBe(true);
 
-      await h.manager.closeLinkForPlanner("tab-planner");
+      await h.manager.closeLinkForTab(builder2);
       expect(h.manager.preventsSettleHibernation("tab-planner")).toBe(false);
       expect(h.manager.preventsSettleHibernation(builder2)).toBe(false);
     } finally {
@@ -577,14 +593,13 @@ describe("PlanReviewManager", () => {
     expect(h.manager.suppressesTurnEnded("tab-planner")).toBe(true);
     expect(h.manager.suppressesTurnEnded(builderId)).toBe(true);
 
-    // paused
-    await h.manager.pause("tab-planner");
+    // paused (called with builderTabId from the builder's tether)
+    await h.manager.pause(builderId);
     expect(h.manager.suppressesTurnEnded("tab-planner")).toBe(false);
     expect(h.manager.suppressesTurnEnded(builderId)).toBe(false);
 
-    // resume via triggerReview -> awaiting-planner -> needs-human
-    await h.manager.triggerReview("tab-planner");
-    expect(h.manager.suppressesTurnEnded("tab-planner")).toBe(true);
+    // resume via triggerReview (called with builderTabId) -> awaiting-planner -> needs-human
+    await h.manager.triggerReview(builderId);
     expect(h.manager.suppressesTurnEnded(builderId)).toBe(true);
 
     await h.manager.handleToolCall("tab-planner", "sess-planner", {
@@ -607,8 +622,58 @@ describe("PlanReviewManager", () => {
     expect(h.manager.suppressesTurnEnded(builderId)).toBe(false);
 
     // closed
-    await h.manager.closeLinkForPlanner("tab-planner");
+    await h.manager.closeLinkForTab(builderId);
     expect(h.manager.suppressesTurnEnded("tab-planner")).toBe(false);
     expect(h.manager.suppressesTurnEnded(builderId)).toBe(false);
+  });
+
+  it("detaches nested planner from old builder on re-plan after a terminal verdict without touching the old builder or its worktree", async () => {
+    const h = makeHarness();
+    const first = await h.manager.start("tab-planner", {
+      ...BASE_START_REQ,
+      worktreeMint: { branch: "feat/first", base: "main" },
+    });
+    expect(first.builderTabId).toBe("tab-builder-1");
+    expect(h.sessions.get("tab-builder-1")?.worktree?.path).toBe("/worktrees/feat/first");
+    expect(h.sessions.get("tab-planner")?.worktree?.path).toBe("/worktrees/feat/first");
+
+    // First link completes with approved verdict
+    h.manager.onTurnStarted("tab-builder-1");
+    h.manager.onTurnEnded("tab-builder-1", { type: "agent_end", isTerminal: true });
+    await flushAsync();
+    const wakeId = String(h.relaunched[0]?.cmds[0]?.id ?? h.sentRpc.at(-1)?.cmd.id ?? "").replace(
+      /^omp-ui-plan-review-wake-/,
+      "",
+    );
+    h.manager.onWakeDelivered("tab-planner", wakeId);
+    const verdict = await h.manager.handleToolCall("tab-planner", "sess-planner", {
+      id: "call-approve",
+      toolCallId: "tc-approve",
+      toolName: PLAN_REVIEW_COMPLETE_TOOL_NAME,
+      args: { status: "approved", summary: "Shipped v1" },
+    });
+    expect(verdict.ok).toBe(true);
+
+    // User re-plans from the nested planner and launches a second linked build with a fresh worktree
+    const second = await h.manager.start("tab-planner", {
+      ...BASE_START_REQ,
+      worktreeMint: { branch: "feat/second", base: "main" },
+    });
+    expect(second.builderTabId).toBe("tab-builder-2");
+
+    // Old builder stays live and standalone with its own worktree intact (never settled)
+    expect(h.liveTabs.has("tab-builder-1")).toBe(true);
+    expect(h.settled).toEqual([]);
+    expect(h.sessions.get("tab-builder-1")?.planReview).toBeNull();
+    expect(h.sessions.get("tab-builder-1")?.worktree?.path).toBe("/worktrees/feat/first");
+
+    // Planner and new builder share the newly minted second worktree
+    expect(h.sessions.get("tab-builder-2")?.worktree?.path).toBe("/worktrees/feat/second");
+    expect(h.sessions.get("tab-planner")?.worktree?.path).toBe("/worktrees/feat/second");
+    expect(h.sessions.get("tab-planner")?.planReview).toEqual({
+      linkId: second.linkId,
+      role: "planner",
+      partnerTabId: "tab-builder-2",
+    });
   });
 });

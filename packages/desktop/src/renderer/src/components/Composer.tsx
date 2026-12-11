@@ -361,15 +361,15 @@ export const Composer = memo(function Composer({
   // standalone workspace chip: offered only while the session is unprompted
   // and has no worktree of its own.
   const planReviewMembership = useStore((s) => findRecord(s.state, tabId)?.planReview ?? null);
-  const isLinkedBuilder = planReviewMembership?.role === "builder";
+  const isLinkedPlanner = planReviewMembership?.role === "planner";
   const offerWorkspace =
-    unprompted && !hasWorktree && !isEphemeralWorkspace && !isLinkedBuilder && cwd !== undefined;
+    unprompted && !hasWorktree && !isEphemeralWorkspace && !isLinkedPlanner && cwd !== undefined;
 
   // The finish-worktree offer (issues #385–#389): this tab for any worktree
   // session — a null base no longer withholds it, the dialog falls back to
-  // the default branch. For a linked builder, route to its planner owner.
+  // the default branch. For a nested planner, route to its builder owner.
   const finishTabId = hasWorktree
-    ? isLinkedBuilder && planReviewMembership
+    ? isLinkedPlanner && planReviewMembership
       ? planReviewMembership.partnerTabId
       : tabId
     : undefined;

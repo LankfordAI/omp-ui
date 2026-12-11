@@ -80,7 +80,7 @@ import { ensureSpawnChanges } from "../../lib/subagent-changes";
 import {
   isActivePlanReviewSession,
   isActiveSwarmSession,
-  isLinkedPlanBuilder,
+  isLinkedPlanPlanner,
   isRoutineRun,
   isSwarmWorker,
 } from "../../lib/sidebar-sessions";
@@ -674,7 +674,7 @@ export function createFrameReductionSlice(
           (!isRoutineRun(record) &&
             !isSwarmWorker(record) &&
             !isActiveSwarmSession(get().state, record) &&
-            !isLinkedPlanBuilder(record) &&
+            !isLinkedPlanPlanner(record) &&
             !isActivePlanReviewSession(get().state, record))
         ) {
           const content = "content" in message ? message.content : undefined;

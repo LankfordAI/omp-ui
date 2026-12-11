@@ -34,6 +34,12 @@ Object.assign(h.mockBackend, {
   getSwarm: getSwarmMock,
   listSwarmPosts: listSwarmPostsMock,
 });
+const startLinkedPlanBuildMock = vi.fn();
+const notifyLinkedPlanBuilderSeededMock = vi.fn(async () => {});
+Object.assign(h.mockBackend, {
+  startLinkedPlanBuild: startLinkedPlanBuildMock,
+  notifyLinkedPlanBuilderSeeded: notifyLinkedPlanBuilderSeededMock,
+});
 /** A gated HTML proposal carries the artifact's SHA-256 (64 lowercase hex). */
 const SOURCE_HASH = "1f3c".repeat(16);
 
@@ -1696,5 +1702,47 @@ describe("Run as swarm dispatches plans through SwarmManager.start", () => {
     expect(startSwarmMock).toHaveBeenCalledTimes(1);
     const [, , opts] = startSwarmMock.mock.calls[0]!;
     expect("roleModels" in opts).toBe(false);
+  });
+});
+
+describe("Linked Plan → Build review builder-first focus", () => {
+  it("mounts the linked builder visible and focused on executePlan with linkedReview: true", async () => {
+    startLinkedPlanBuildMock.mockReset();
+    notifyLinkedPlanBuilderSeededMock.mockReset();
+    startLinkedPlanBuildMock.mockResolvedValueOnce({
+      linkId: "link-focus-1",
+      builderTabId: "linked-builder-tab",
+    });
+    const state = h.stateWithRecord("s1");
+    h.backendState = state;
+    h.useStore.setState({
+      state,
+      tabs: [tabInfo({ tabId: h.TAB })],
+      activeTabId: h.TAB,
+      rpc: { [h.TAB]: rpcTabState({ status: "ready" }) },
+    });
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "extension_ui_request",
+      id: "linked-focus",
+      method: "select",
+      title:
+        "omp-ui:plan-review:" +
+        JSON.stringify({ title: "Linked Plan", planFilePath: "local://linked-plan.md" }),
+    });
+    h.useStore.setState((s) => ({
+      rpc: {
+        ...s.rpc,
+        [h.TAB]: { ...s.rpc[h.TAB]!, planText: "# Linked Plan\n\nDetails" },
+      },
+    }));
+    h.useStore.getState().executePlan(h.TAB, "fresh", {
+      linkedReview: true,
+    });
+    await h.flushMicrotasks();
+
+    const tab = h.useStore.getState().tabs.find((t) => t.tabId === "linked-builder-tab");
+    expect(tab).toBeDefined();
+    expect(tab?.hidden).toBe(false);
+    expect(h.useStore.getState().activeTabId).toBe("linked-builder-tab");
   });
 });

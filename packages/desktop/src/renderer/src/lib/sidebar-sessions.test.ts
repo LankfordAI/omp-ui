@@ -972,21 +972,21 @@ describe("Swarm attention and working placement (ADR-0103, swarm-working slice)"
 });
 
 describe("Linked plan-to-build review sidebar nesting and attention (issue #1690)", () => {
-  it("hides linked builders from top-level lists, keeps live and post-restart dormant planners in Working via planReviewWorking, and surfaces builder in Attention only when awaiting-answer", () => {
-    const planner = session("planner-tab", {
+  it("hides nested planners from top-level lists, keeps live and post-restart dormant builders in Working via planReviewWorking, and surfaces nested planner in Attention only when awaiting-answer", () => {
+    const builder = session("builder-tab", {
       live: "dormant",
       settledAtMs: null,
       turnRunning: false,
       planReviewWorking: true,
-      planReview: { linkId: "link-1", role: "planner", partnerTabId: "builder-tab" },
-      launchedAt: "2026-12-10T10:00:00.000Z",
+      planReview: { linkId: "link-1", role: "builder", partnerTabId: "planner-tab" },
+      launchedAt: "2026-12-10T10:01:00.000Z",
     });
-    const builder = session("builder-tab", {
+    const planner = session("planner-tab", {
       live: "live",
       turnRunning: true,
       awaitingHumanAnswer: false,
-      planReview: { linkId: "link-1", role: "builder", partnerTabId: "planner-tab" },
-      launchedAt: "2026-12-10T10:01:00.000Z",
+      planReview: { linkId: "link-1", role: "planner", partnerTabId: "builder-tab" },
+      launchedAt: "2026-12-10T10:00:00.000Z",
     });
     const state = backendState({
       projects: [group("/repo", "omp-ui", [planner, builder])],
@@ -997,7 +997,7 @@ describe("Linked plan-to-build review sidebar nesting and attention (issue #1690
           builderTabId: "builder-tab",
           planTitle: "Plan",
           planFilePath: "local://plan.html",
-          phase: "building",
+          phase: "reviewing",
           exchanges: 1,
           maxExchanges: 5,
           reason: null,
@@ -1007,32 +1007,32 @@ describe("Linked plan-to-build review sidebar nesting and attention (issue #1690
       ],
     });
     const lists = buildSidebarLists(state, "");
-    expect(lists.working.map((e) => e.session.tabId)).toEqual(["planner-tab"]);
+    expect(lists.working.map((e) => e.session.tabId)).toEqual(["builder-tab"]);
     expect(lists.active).toEqual([]);
     expect(lists.settled).toEqual([]);
 
-    // Live planner with planReviewWorking: true also stays in Working
+    // Live builder with planReviewWorking: true also stays in Working
     const liveState = backendState({
-      projects: [group("/repo", "omp-ui", [{ ...planner, live: "live" }, builder])],
+      projects: [group("/repo", "omp-ui", [planner, { ...builder, live: "live" }])],
       planReviews: state.planReviews,
     });
     const liveLists = buildSidebarLists(liveState, "");
-    expect(liveLists.working.map((e) => e.session.tabId)).toEqual(["planner-tab"]);
+    expect(liveLists.working.map((e) => e.session.tabId)).toEqual(["builder-tab"]);
     expect(liveLists.active).toEqual([]);
     expect(liveLists.settled).toEqual([]);
 
-    // Builder not awaiting human answer does NOT join Attention stack
+    // Nested planner not awaiting human answer does NOT join Attention stack
     const attNone = buildAttentionEntries(state, {}, (s) =>
       s.awaitingHumanAnswer ? "awaiting-answer" : "working",
     );
     expect(attNone).toEqual([]);
 
-    // Builder awaiting human answer DOES join Attention stack
+    // Nested planner awaiting human answer DOES join Attention stack
     const waitingState = backendState({
       projects: [
         group("/repo", "omp-ui", [
-          { ...planner, planReviewWorking: false },
-          { ...builder, awaitingHumanAnswer: true },
+          { ...planner, awaitingHumanAnswer: true },
+          { ...builder, planReviewWorking: false },
         ]),
       ],
     });
@@ -1040,7 +1040,7 @@ describe("Linked plan-to-build review sidebar nesting and attention (issue #1690
       s.awaitingHumanAnswer ? "awaiting-answer" : "ready",
     );
     expect(attWait.map((a) => [a.entry.session.tabId, a.state])).toEqual([
-      ["builder-tab", "awaiting-answer"],
+      ["planner-tab", "awaiting-answer"],
     ]);
   });
 });

@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { PlanReviewPhase } from "@omp-ui/core/types";
-import { findPlanReviewForPlanner } from "../lib/sidebar-sessions";
+import { findPlanReviewForBuilder } from "../lib/sidebar-sessions";
 import { deriveSidebarSessionState, findRecord, useStore } from "../store";
 import { Dot, type Tone } from "./ui";
 
@@ -25,16 +25,16 @@ const PHASE_CLASS: Record<PlanReviewPhase, string> = {
 };
 
 /**
- * Sidebar tether rendered directly beneath a linked planner session's row or
+ * Sidebar tether rendered directly beneath a linked builder session's row or
  * attention card (issue #1690). Displays review phase, exchange count,
- * clickable nested builder row, and Pause / Send for review action.
+ * clickable nested planner row, and Pause / Send for review action.
  */
 export function PlanReviewTether({
-  plannerTabId,
+  builderTabId,
   parentTitle,
   onActivate,
 }: {
-  plannerTabId: string;
+  builderTabId: string;
   parentTitle: string;
   onActivate?: () => void;
 }) {
@@ -46,11 +46,15 @@ export function PlanReviewTether({
   const triggerPlanReview = useStore((s) => s.triggerPlanReview);
 
   const summary = useMemo(
-    () => findPlanReviewForPlanner(state, plannerTabId),
-    [state, plannerTabId],
+    () => findPlanReviewForBuilder(state, builderTabId),
+    [state, builderTabId],
   );
   const builder = useMemo(
-    () => (summary ? findRecord(state, summary.builderTabId) : undefined),
+    () => findRecord(state, builderTabId),
+    [state, builderTabId],
+  );
+  const planner = useMemo(
+    () => (summary ? findRecord(state, summary.plannerTabId) : undefined),
     [state, summary],
   );
 
@@ -66,19 +70,18 @@ export function PlanReviewTether({
     builder.turnRunning !== true &&
     builder.awaitingHumanAnswer !== true;
 
-  const derived = builder ? deriveSidebarSessionState(builder, rpcMap[builder.tabId]) : "dormant";
+  const derived = planner ? deriveSidebarSessionState(planner, rpcMap[planner.tabId]) : "dormant";
   const dotTone: Tone =
     derived === "awaiting-answer"
       ? "iris"
       : derived === "working" || derived === "awaiting-work"
         ? "copper"
-        : derived === "ready" || builder?.live === "live"
+        : derived === "ready" || planner?.live === "live"
           ? "signal"
           : "neutral";
   const pulse =
     derived === "working" || derived === "awaiting-work" || derived === "awaiting-answer";
-  const selected = activeTabId === summary.builderTabId;
-
+  const selected = activeTabId === summary.plannerTabId;
   return (
     <div
       role="group"
@@ -95,7 +98,7 @@ export function PlanReviewTether({
         {isActivePhase && (
           <button
             type="button"
-            onClick={() => void pausePlanReview(plannerTabId)}
+            onClick={() => void pausePlanReview(builderTabId)}
             className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-ink-mid hover:bg-hover hover:text-ink"
           >
             Pause
@@ -105,20 +108,20 @@ export function PlanReviewTether({
           <button
             type="button"
             disabled={!canTriggerReview}
-            onClick={() => void triggerPlanReview(plannerTabId)}
+            onClick={() => void triggerPlanReview(builderTabId)}
             className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-signal hover:bg-hover disabled:opacity-45"
           >
             Send for review
           </button>
         )}
       </div>
-      {builder && (
+      {planner && (
         <button
           type="button"
-          data-plan-review-builder-tab={builder.tabId}
-          data-planner-tab={plannerTabId}
+          data-plan-review-planner-tab={planner.tabId}
+          data-builder-tab={builderTabId}
           onClick={() => {
-            void openSession(builder.tabId);
+            void openSession(planner.tabId);
             onActivate?.();
           }}
           className={`flex w-full min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-left text-xs hover:bg-hover ${
@@ -126,7 +129,7 @@ export function PlanReviewTether({
           }`}
         >
           <Dot tone={dotTone} pulse={pulse} />
-          <span className="min-w-0 flex-1 truncate">{builder.title || "Linked builder"}</span>
+          <span className="min-w-0 flex-1 truncate">{planner.title || "Linked planner"}</span>
           {derived === "awaiting-answer" && (
             <span className="shrink-0 text-[10px] text-iris">Waiting</span>
           )}

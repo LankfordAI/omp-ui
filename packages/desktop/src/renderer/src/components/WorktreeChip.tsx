@@ -40,7 +40,7 @@ export function WorktreeChip({
   const openFinishWorktree = useStore((s) => s.openFinishWorktree);
   const finishOwnerTabId = useStore((s) => {
     const rec = findOwner(s.state, tabId)?.record;
-    return rec?.planReview?.role === "builder" ? rec.planReview.partnerTabId : tabId;
+    return rec?.planReview?.role === "planner" ? rec.planReview.partnerTabId : tabId;
   });
   const pullFleetBranch = useStore((s) => s.pullFleetBranch);
   const canPullLocally = useStore((s) => {

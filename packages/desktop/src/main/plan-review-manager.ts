@@ -26,7 +26,6 @@ import {
   type PlanReviewWakeCard,
   type RpcFrame,
   type SessionStatus,
-  type SessionWorktree,
   type StartLinkedPlanBuildRequest,
   type StartLinkedPlanBuildResult,
 } from "@omp-ui/core";
@@ -78,10 +77,7 @@ export interface PlanReviewManagerDeps {
   isWakeBridgeLoaded: (tabId: string) => boolean;
   isWakeAlreadySent: (tabId: string, wakeId: string) => boolean;
   markWakeSent: (tabId: string, wakeId: string) => void;
-  attachWorktreeToPlanner: (
-    plannerTabId: string,
-    mint: NonNullable<StartLinkedPlanBuildRequest["worktreeMint"]>,
-  ) => Promise<SessionWorktree>;
+  releaseCheckoutClaim: (tabId: string) => void;
   spawnBuilder: (opts: {
     request: NewRpcSpawnRequest;
     approvalMode: ApprovalMode | null;
@@ -96,7 +92,7 @@ export interface PlanReviewManagerDeps {
   readGitDiffSummary?: (checkoutPath: string, baseRef: string | null) => Promise<{ diffStat: string; gitStatus: string }>;
   broadcast: () => void;
   notifyAttention: (payload: SwarmNotificationPayload) => void;
-  onPlannerAttention?: (plannerTabId: string, phase: "approved" | "needs-human") => void;
+  onBuilderAttention?: (builderTabId: string, phase: "approved" | "needs-human") => void;
   now?: () => number;
 }
 
@@ -332,10 +328,10 @@ export class PlanReviewManager {
     return out;
   }
 
-  /** True on a planner while its active review link has work in flight and neither side awaits human input. */
-  hasInFlightWork(plannerTabId: string): boolean {
-    const link = this.linkForTab(plannerTabId);
-    if (!link || link.plannerTabId !== plannerTabId) return false;
+  /** True on a builder while its active review link has work in flight and neither side awaits human input. */
+  hasInFlightWork(builderTabId: string): boolean {
+    const link = this.linkForTab(builderTabId);
+    if (!link || link.builderTabId !== builderTabId) return false;
     if (!isActivePlanReviewPhase(link.phase)) return false;
     if (this.deps.awaitingHumanAnswer(link.plannerTabId) || this.deps.awaitingHumanAnswer(link.builderTabId)) {
       return false;
@@ -396,9 +392,9 @@ export class PlanReviewManager {
   /**
    * Atomically starts a linked plan-to-build review loop from a planning session:
    * - validates mode, planner state, and single-worktree rule;
-   * - cleans up any prior terminal link on this planner;
-   * - mints at most one worktree on the planner if requested;
-   * - spawns the nested builder sharing the exact checkout;
+   * - cleans up any prior terminal link on this planner (leaving the old builder standalone);
+   * - spawns the top-level builder (minting at most one worktree on it or reusing the planner's);
+   * - copies any newly minted worktree onto the nested planner record and releases its checkout claim;
    * - binds both records, upgrades planner host tools, and persists `<linkId>.json`.
    */
   async start(plannerTabId: string, req: StartLinkedPlanBuildRequest): Promise<StartLinkedPlanBuildResult> {
@@ -437,25 +433,35 @@ export class PlanReviewManager {
       if (isModeLockingPlanReviewPhase(existing.phase)) {
         throw new Error("This planner already has an active linked review loop.");
       }
-      // Prior terminal link (approved / needs-human / closed): close & detach old builder cleanly.
-      await this.closeLinkForPlanner(plannerTabId, { detachOldBuilderWorktree: true });
+      // Prior terminal link (approved / needs-human / closed): detach planner from the old builder,
+      // leaving the old builder intact as a standalone top-level session with its worktree.
+      await this.closeLinkForTab(plannerTabId, { detachPlannerFromOldBuilder: true });
     }
 
     // Re-read planner after any cleanup.
-    let currentPlanner = this.deps.getSession(plannerTabId);
+    const currentPlanner = this.deps.getSession(plannerTabId);
     if (!currentPlanner) throw new Error(`unknown planner session ${plannerTabId}`);
 
-    if (req.worktreeMint !== null) {
-      if (currentPlanner.worktree !== null) {
-        throw new Error("Linked review shares the planner's existing worktree; cannot mint a second worktree.");
-      }
-      await this.deps.attachWorktreeToPlanner(plannerTabId, req.worktreeMint);
-      currentPlanner = this.deps.getSession(plannerTabId);
-      if (!currentPlanner) throw new Error(`unknown planner session ${plannerTabId}`);
+    if (req.worktreeMint !== null && currentPlanner.worktree !== null) {
+      throw new Error("Linked review shares the planner's existing worktree; cannot mint a second worktree.");
     }
 
     const linkId = randomUUID();
     const sharedWorktree = currentPlanner.worktree;
+    const builderWorktree: NewRpcSpawnRequest["worktree"] =
+      req.worktreeMint !== null
+        ? req.worktreeMint.existingBranch
+          ? { checkout: { branch: req.worktreeMint.branch } }
+          : {
+              mint: {
+                branch: req.worktreeMint.branch,
+                baseRef: req.worktreeMint.base,
+                baseBranch: req.worktreeMint.fromNewBase ? req.worktreeMint.base : null,
+              },
+            }
+        : sharedWorktree
+          ? { reuse: { ...sharedWorktree } }
+          : null;
     const builderReq: NewRpcSpawnRequest = {
       origin: "new",
       mode: "rpc-ui",
@@ -465,7 +471,7 @@ export class PlanReviewManager {
       cols: req.cols,
       rows: req.rows,
       planMode: false,
-      worktree: sharedWorktree ? { reuse: { ...sharedWorktree } } : null,
+      worktree: builderWorktree,
       planImplementationSource: { ...req.planImplementationSource },
       planReview: {
         linkId,
@@ -481,13 +487,18 @@ export class PlanReviewManager {
     });
 
     const builderRecord = this.deps.getSession(builderTabId);
+    const mintedWorktree = req.worktreeMint !== null ? (builderRecord?.worktree ?? null) : null;
     this.deps.updateSession(plannerTabId, {
+      ...(mintedWorktree !== null ? { worktree: { ...mintedWorktree } } : {}),
       planReview: {
         linkId,
         role: "planner",
         partnerTabId: builderTabId,
       },
     });
+    if (mintedWorktree !== null) {
+      this.deps.releaseCheckoutClaim(plannerTabId);
+    }
 
     const nowIso = new Date(this.now()).toISOString();
     const link: PersistedPlanReviewLink = {
@@ -523,7 +534,7 @@ export class PlanReviewManager {
 
   /**
    * Called after the renderer confirms the builder acknowledged its initial plan seed prompt.
-   * Clears the one-shot initial seed slot; both planner and builder stay live until the planner settles.
+   * Clears the one-shot initial seed slot; both builder and nested planner stay live until the builder settles.
    */
   onBuilderSeeded(plannerTabId: string, builderTabId: string): void {
     const link = this.linkForTab(plannerTabId);
@@ -617,7 +628,8 @@ export class PlanReviewManager {
         link.phase = "awaiting-planner";
         link.reason = null;
 
-        const checkoutPath = this.checkoutPathFor(link.plannerTabId);
+        const checkoutPath =
+          this.checkoutPathFor(link.builderTabId) || this.checkoutPathFor(link.plannerTabId);
         const wakeId = `${link.linkId}.q${link.exchanges}.${randomUUID().slice(0, 8)}`;
         const card: PlanReviewWakeCard = {
           wakeId,
@@ -904,10 +916,10 @@ export class PlanReviewManager {
     this.deps.broadcast();
   }
 
-  /** Pauses an active review link from the UI tether. */
-  async pause(plannerTabId: string): Promise<void> {
-    const link = this.linkForTab(plannerTabId);
-    if (!link || link.plannerTabId !== plannerTabId) return;
+  /** Pauses an active review link from the UI tether (accepts either builderTabId or plannerTabId). */
+  async pause(tabId: string): Promise<void> {
+    const link = this.linkForTab(tabId);
+    if (!link) return;
     await this.enqueue(link.linkId, async () => {
       if (!isActivePlanReviewPhase(link.phase)) return;
       link.phase = "paused";
@@ -921,10 +933,11 @@ export class PlanReviewManager {
   /**
    * Sends the current builder state to the planner for review from `paused` or `needs-human`.
    * Grants +1 exchange if currently at cap so a manual re-review can bounce back once if needed.
+   * Accepts either builderTabId or plannerTabId.
    */
-  async triggerReview(plannerTabId: string): Promise<void> {
-    const link = this.linkForTab(plannerTabId);
-    if (!link || link.plannerTabId !== plannerTabId) {
+  async triggerReview(tabId: string): Promise<void> {
+    const link = this.linkForTab(tabId);
+    if (!link) {
       throw new Error("No linked plan review found for this session.");
     }
     await this.enqueue(link.linkId, async () => {
@@ -952,15 +965,15 @@ export class PlanReviewManager {
   }
 
   /**
-   * Closes the link associated with `plannerTabId` (used on settle, releaseWorktree,
-   * deleteSession, or when starting a brand new linked build on the same planner).
+   * Closes the link associated with either `builderTabId` or `plannerTabId` (used on settle,
+   * releaseWorktree, deleteSession, or when starting a brand new linked build from a planner).
    */
-  async closeLinkForPlanner(
-    plannerTabId: string,
-    opts: { removeFile?: boolean; detachOldBuilderWorktree?: boolean } = {},
+  async closeLinkForTab(
+    tabId: string,
+    opts: { removeFile?: boolean; detachPlannerFromOldBuilder?: boolean } = {},
   ): Promise<PersistedPlanReviewLink | null> {
-    const link = this.linkForTab(plannerTabId);
-    if (!link || link.plannerTabId !== plannerTabId) return null;
+    const link = this.linkForTab(tabId);
+    if (!link) return null;
 
     return this.enqueue(link.linkId, async () => {
       this.waitingForPlannerRelaunch.delete(link.linkId);
@@ -983,24 +996,21 @@ export class PlanReviewManager {
         this.deps.setPlanReviewRole(link.builderTabId, "none").catch(() => false),
       ]);
 
-      if (opts.detachOldBuilderWorktree) {
+      if (opts.detachPlannerFromOldBuilder) {
         const plannerRec = this.deps.getSession(link.plannerTabId);
         const builderRec = this.deps.getSession(link.builderTabId);
+        const sharesWorktree =
+          plannerRec?.worktree != null &&
+          builderRec?.worktree != null &&
+          path.resolve(plannerRec.worktree.path) === path.resolve(builderRec.worktree.path);
         if (builderRec) {
-          await this.deps
-            .settleTab(link.builderTabId, { reclaimWorktree: false, allowPlanReviewPartner: true })
-            .catch(() => false);
-          const sharesWorktree =
-            plannerRec?.worktree != null &&
-            builderRec.worktree != null &&
-            path.resolve(plannerRec.worktree.path) === path.resolve(builderRec.worktree.path);
-          this.deps.updateSession(link.builderTabId, {
+          this.deps.updateSession(link.builderTabId, { planReview: null });
+        }
+        if (plannerRec) {
+          this.deps.updateSession(link.plannerTabId, {
             planReview: null,
             ...(sharesWorktree ? { worktree: null } : {}),
           });
-        }
-        if (plannerRec) {
-          this.deps.updateSession(link.plannerTabId, { planReview: null });
         }
       }
 
@@ -1168,11 +1178,11 @@ export class PlanReviewManager {
     status: "approved" | "needs-human",
     body: string,
   ): void {
-    this.deps.onPlannerAttention?.(link.plannerTabId, status);
+    this.deps.onBuilderAttention?.(link.builderTabId, status);
     const compact = body.replace(/\s+/g, " ").trim();
     const clipped = compact.length > 160 ? `${compact.slice(0, 159)}…` : compact;
     this.deps.notifyAttention({
-      tabId: link.plannerTabId,
+      tabId: link.builderTabId,
       title: link.planTitle || "Linked plan review",
       body: status === "approved" ? `Plan review approved — ${clipped}` : `Plan review needs you — ${clipped}`,
       cue: status === "approved" ? "turn" : "alert",

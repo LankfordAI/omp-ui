@@ -43,11 +43,10 @@ import {
   fleetWakeDeliveredId,
   fleetWakeAcknowledgedId,
   planReviewWakeDeliveredCard,
-  planReviewBuilderTabId,
+  planReviewPlannerTabId,
   PLAN_EXECUTE,
   PLAN_EXECUTE_LINKED,
   type PlanReviewHostToolRole,
-  type StartLinkedPlanBuildWorktreeMint,
   capabilitiesMessage,
   CAPABILITIES_STATUS_KEY,
   deleteSessionFiles,
@@ -2886,7 +2885,6 @@ export class SessionManager {
         agentDispatchEnabled: this.deps.registry.getSetting("fleetAgentDispatch"),
         requestedByKind: current.fleet?.requestedBy.kind ?? null,
         swarmMember: current.swarm != null && current.swarm.role !== "coordinator",
-        planReviewBuilder: current.planReview?.role === "builder",
       });
       entry.fleetHostToolsRegistered = fleetHostToolsRegistered({
         chat: current.chat,
@@ -2970,7 +2968,7 @@ export class SessionManager {
           !isOutsideSenderKind(current.fleet?.requestedBy.kind) &&
           current.fleet?.requestedBy.kind !== "agent" &&
           !(current.swarm != null && current.swarm.role !== "coordinator") &&
-          current.planReview?.role !== "builder",
+          current.planReview?.role !== "planner",
       });
       commands.splice(registrationIndex + 2, 0, tools);
       // Ahead of set_event_filter, the tool registration, and the fleet prompt.
@@ -3284,7 +3282,7 @@ export class SessionManager {
     return true;
   }
 
-  private releaseCheckoutClaim(tabId: string): void {
+  releaseCheckoutClaim(tabId: string): void {
     for (const [key, holder] of this.#checkoutClaims) {
       if (holder === tabId) this.#checkoutClaims.delete(key);
     }
@@ -4097,42 +4095,6 @@ export class SessionManager {
     });
   }
 
-  /**
-   * Mints a single worktree onto a linked planner session without interrupting
-   * its closing plan-verdict turn. The nested builder reuses this exact worktree.
-   */
-  async attachWorktreeToPlanner(
-    plannerTabId: string,
-    mint: StartLinkedPlanBuildWorktreeMint,
-  ): Promise<SessionWorktree> {
-    const record = this.deps.registry.sessions.find((s) => s.tabId === plannerTabId);
-    if (!record) throw new Error(`unknown session tab ${plannerTabId}`);
-    if (record.worktree !== null) {
-      throw new Error("planner session already runs in a worktree");
-    }
-    const spec = mint.existingBranch
-      ? { checkout: { branch: mint.branch } }
-      : {
-          mint: {
-            branch: mint.branch,
-            baseRef: mint.base,
-            baseBranch: mint.fromNewBase ? mint.base : null,
-          },
-        };
-    const worktree = await this.worktreeOps.convert(plannerTabId, record.projectCwd, spec);
-    const setup =
-      this.deps.registry.projects.find((p) => p.path === record.projectCwd)?.worktreeSetup ?? null;
-    if (setup !== null) {
-      await this.applyWorktreeSetupFiles(plannerTabId, record.projectCwd, worktree.path, setup);
-    }
-    this.releaseCheckoutClaim(plannerTabId);
-    if (setup?.postCreateCommand) {
-      this.startWorktreeSetupCommand(plannerTabId, worktree.path, setup.postCreateCommand);
-    }
-    await this.deps.broadcast();
-    return worktree;
-  }
-
   async releaseWorktree(
     tabId: string,
     opts: WorktreeReleaseOptions,
@@ -4140,8 +4102,8 @@ export class SessionManager {
     return this.enqueueOp(tabId, "relaunch", async () => {
       const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
       if (!record) throw new Error(`unknown session tab ${tabId}`);
-      if (record.planReview?.role === "builder") {
-        throw new Error("Finish the worktree from the linked planning session instead of the nested builder.");
+      if (record.planReview?.role === "planner") {
+        throw new Error("Finish the worktree from the linked builder session instead of the nested planner.");
       }
       const wt = record.worktree;
       if (!wt) throw new Error("session does not run in a worktree");
@@ -4149,22 +4111,22 @@ export class SessionManager {
       // Merge-only and keep-branch stay available — those paths do not
       // remove the checkout; the dialog's delete offers the loss explicitly.
       await this.worktreeOps.assertClean(record.projectCwd, wt);
-      const linkedBuilderId =
-        record.planReview?.role === "planner"
-          ? planReviewBuilderTabId(this.deps.registry.sessions, tabId)
+      const linkedPlannerId =
+        record.planReview?.role === "builder"
+          ? planReviewPlannerTabId(this.deps.registry.sessions, tabId)
           : null;
-      const linkedBuilder =
-        linkedBuilderId !== null
-          ? this.deps.registry.sessions.find((s) => s.tabId === linkedBuilderId)
+      const linkedPlanner =
+        linkedPlannerId !== null
+          ? this.deps.registry.sessions.find((s) => s.tabId === linkedPlannerId)
           : undefined;
-      const builderSharesWorktree =
-        linkedBuilder?.worktree != null &&
-        path.resolve(linkedBuilder.worktree.path) === path.resolve(wt.path);
-      if (record.planReview?.role === "planner") {
-        await this.deps.planReviews?.()?.closeLinkForPlanner(tabId);
+      const plannerSharesWorktree =
+        linkedPlanner?.worktree != null &&
+        path.resolve(linkedPlanner.worktree.path) === path.resolve(wt.path);
+      if (record.planReview?.role === "builder") {
+        await this.deps.planReviews?.()?.closeLinkForTab(tabId);
       }
-      if (linkedBuilderId !== null && builderSharesWorktree) {
-        await this.settleSession(linkedBuilderId, {
+      if (linkedPlannerId !== null && plannerSharesWorktree) {
+        await this.settleSession(linkedPlannerId, {
           reclaimWorktree: false,
           allowPlanReviewPartner: true,
         });
@@ -4179,12 +4141,12 @@ export class SessionManager {
         this.cancelWorktreeSetup(tabId);
         this.killShell(tabId);
         this.deps.registry.updateSession(tabId, { worktree: null, planReview: null });
-        if (linkedBuilderId !== null && builderSharesWorktree) {
-          this.deps.registry.updateSession(linkedBuilderId, { worktree: null, planReview: null });
+        if (linkedPlannerId !== null && plannerSharesWorktree) {
+          this.deps.registry.updateSession(linkedPlannerId, { worktree: null, planReview: null });
         }
         const excludeTabIds =
-          linkedBuilderId !== null && builderSharesWorktree
-            ? new Set([tabId, linkedBuilderId])
+          linkedPlannerId !== null && plannerSharesWorktree
+            ? new Set([tabId, linkedPlannerId])
             : undefined;
         cleanup = await this.worktreeOps.reclaimOne(record.projectCwd, wt, {
           keepBranch: opts.keepBranch,
@@ -4194,8 +4156,8 @@ export class SessionManager {
         });
         if (opts.requireClean && cleanup.checkoutKept !== null) {
           this.deps.registry.updateSession(tabId, { worktree: wt });
-          if (linkedBuilderId !== null && builderSharesWorktree) {
-            this.deps.registry.updateSession(linkedBuilderId, { worktree: wt });
+          if (linkedPlannerId !== null && plannerSharesWorktree) {
+            this.deps.registry.updateSession(linkedPlannerId, { worktree: wt });
           }
         }
         // The session's own branch is the one just deleted or kept by the
@@ -4277,23 +4239,23 @@ export class SessionManager {
     return this.enqueueOp(tabId, "relaunch", async () => {
       const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
       if (!record) throw new Error(`unknown session tab ${tabId}`);
-      if (record.planReview?.role === "builder") {
-        throw new Error("Rename the worktree branch from the linked planning session.");
+      if (record.planReview?.role === "planner") {
+        throw new Error("Rename the worktree branch from the linked builder session.");
       }
       const wt = record.worktree;
       if (!wt) throw new Error("session does not run in a worktree");
       await this.worktreeOps.rename(tabId, wt, name);
-      if (record.planReview?.role === "planner") {
-        const builderId = planReviewBuilderTabId(this.deps.registry.sessions, tabId);
-        const builderRec = builderId
-          ? this.deps.registry.sessions.find((s) => s.tabId === builderId)
+      if (record.planReview?.role === "builder") {
+        const plannerId = planReviewPlannerTabId(this.deps.registry.sessions, tabId);
+        const plannerRec = plannerId
+          ? this.deps.registry.sessions.find((s) => s.tabId === plannerId)
           : undefined;
         if (
-          builderRec?.worktree != null &&
-          path.resolve(builderRec.worktree.path) === path.resolve(wt.path)
+          plannerRec?.worktree != null &&
+          path.resolve(plannerRec.worktree.path) === path.resolve(wt.path)
         ) {
-          this.deps.registry.updateSession(builderRec.tabId, {
-            worktree: { ...builderRec.worktree, branch: name },
+          this.deps.registry.updateSession(plannerRec.tabId, {
+            worktree: { ...plannerRec.worktree, branch: name },
           });
         }
       }
@@ -4883,23 +4845,23 @@ export class SessionManager {
       }
     }
     const settleRecord = this.deps.registry.sessions.find((s) => s.tabId === tabId);
-    if (!opts.allowPlanReviewPartner && settleRecord?.planReview?.role === "builder") {
-      const planner = this.deps.registry.sessions.find(
+    if (!opts.allowPlanReviewPartner && settleRecord?.planReview?.role === "planner") {
+      const builder = this.deps.registry.sessions.find(
         (s) => s.tabId === settleRecord.planReview!.partnerTabId,
       );
-      if (planner?.planReview?.linkId === settleRecord.planReview.linkId) {
-        throw new Error("Settle the linked planning session instead of its nested builder.");
+      if (builder?.planReview?.linkId === settleRecord.planReview.linkId) {
+        throw new Error("Settle the linked builder session instead of its nested planner.");
       }
     }
-    if (settleRecord?.planReview?.role === "planner") {
-      await this.deps.planReviews?.()?.closeLinkForPlanner(tabId);
-      const builderId = planReviewBuilderTabId(this.deps.registry.sessions, tabId);
-      if (builderId !== null) {
-        await this.settleSession(builderId, {
+    if (settleRecord?.planReview?.role === "builder") {
+      await this.deps.planReviews?.()?.closeLinkForTab(tabId);
+      const plannerId = planReviewPlannerTabId(this.deps.registry.sessions, tabId);
+      if (plannerId !== null) {
+        await this.settleSession(plannerId, {
           reclaimWorktree: false,
           allowPlanReviewPartner: true,
         });
-        this.deps.registry.updateSession(builderId, { planReview: null });
+        this.deps.registry.updateSession(plannerId, { planReview: null });
       }
       this.deps.registry.updateSession(tabId, { planReview: null });
     }
@@ -5369,19 +5331,19 @@ export class SessionManager {
     opts?: { requireCleanWorktree?: boolean },
   ): Promise<DeleteSessionResult> {
     const targetRecord = this.deps.registry.sessions.find((s) => s.tabId === tabId);
-    if (targetRecord?.planReview?.role === "builder") {
-      const planner = this.deps.registry.sessions.find(
+    if (targetRecord?.planReview?.role === "planner") {
+      const builder = this.deps.registry.sessions.find(
         (s) => s.tabId === targetRecord.planReview!.partnerTabId,
       );
-      if (planner?.planReview?.linkId === targetRecord.planReview.linkId) {
-        throw new Error("Delete the linked planning session instead of its nested builder.");
+      if (builder?.planReview?.linkId === targetRecord.planReview.linkId) {
+        throw new Error("Delete the linked builder session instead of its nested planner.");
       }
     }
-    const linkedBuilderId = planReviewBuilderTabId(this.deps.registry.sessions, tabId);
+    const linkedPlannerId = planReviewPlannerTabId(this.deps.registry.sessions, tabId);
     const ids = [
       ...new Set([
         tabId,
-        ...(linkedBuilderId ? [linkedBuilderId] : []),
+        ...(linkedPlannerId ? [linkedPlannerId] : []),
         ...(cascade ? planHandoffDescendants(this.deps.registry.sessions, tabId) : []),
       ]),
     ];
@@ -5427,14 +5389,14 @@ export class SessionManager {
   async deleteSessionPreview(tabId: string): Promise<DeleteSessionPreview> {
     const sessions = this.deps.registry.sessions;
     const target = sessions.find((s) => s.tabId === tabId);
-    const linkedBuilderId =
-      target?.planReview?.role === "planner" ? planReviewBuilderTabId(sessions, tabId) : null;
+    const linkedPlannerId =
+      target?.planReview?.role === "builder" ? planReviewPlannerTabId(sessions, tabId) : null;
     const checkEmptyClean = async (rec: OwnedSessionRecord | undefined): Promise<boolean | undefined> => {
       if (rec?.worktree == null) return undefined;
       const shared = sessions.some(
         (s) =>
           s.tabId !== rec.tabId &&
-          !(rec.tabId === tabId && linkedBuilderId !== null && s.tabId === linkedBuilderId) &&
+          !(rec.tabId === tabId && linkedPlannerId !== null && s.tabId === linkedPlannerId) &&
           s.worktree?.path === rec.worktree!.path,
       );
       if (shared) return false;
@@ -5444,15 +5406,15 @@ export class SessionManager {
       target?.swarm?.role === "coordinator" && target.worktree !== null
         ? path.resolve(target.worktree.path)
         : null;
-    const plannerWorktreePath =
-      target?.planReview?.role === "planner" && target.worktree !== null
+    const builderWorktreePath =
+      target?.planReview?.role === "builder" && target.worktree !== null
         ? path.resolve(target.worktree.path)
         : null;
     const descendants = [
       ...new Set([
         ...planHandoffDescendants(sessions, tabId),
         ...swarmWorkerTabIds(sessions, tabId),
-        ...(linkedBuilderId ? [linkedBuilderId] : []),
+        ...(linkedPlannerId ? [linkedPlannerId] : []),
       ]),
     ];
     const [worktreeEmptyClean, descendantRows] = await Promise.all([
@@ -5464,12 +5426,12 @@ export class SessionManager {
             coordWorktreePath !== null &&
             record.worktree !== null &&
             path.resolve(record.worktree.path) === coordWorktreePath;
-          const sharesPlannerWorktree =
-            plannerWorktreePath !== null &&
-            id === linkedBuilderId &&
+          const sharesBuilderWorktree =
+            builderWorktreePath !== null &&
+            id === linkedPlannerId &&
             record.worktree !== null &&
-            path.resolve(record.worktree.path) === plannerWorktreePath;
-          const sharesParentWorktree = sharesCoordWorktree || sharesPlannerWorktree;
+            path.resolve(record.worktree.path) === builderWorktreePath;
+          const sharesParentWorktree = sharesCoordWorktree || sharesBuilderWorktree;
           const emptyClean = sharesParentWorktree ? undefined : await checkEmptyClean(record);
           return {
             tabId: id,

@@ -574,9 +574,9 @@ export function createLifecycleSlice(
     set((s) => ({
       tabs: [
         ...s.tabs,
-        { tabId: freshId, mode, projectCwd, hidden: isLinkedReview, instanceId },
+        { tabId: freshId, mode, projectCwd, hidden: false, instanceId },
       ],
-      ...(isLinkedReview ? {} : focusOn(freshId)),
+      ...focusOn(freshId),
       exited: dropExited(s.exited, freshId),
     }));
     await m.pollUntilSettled(freshId);

@@ -1494,8 +1494,7 @@ export class MainBackend {
       isWakeBridgeLoaded: (tabId) => this.sessions.isWakeBridgeLoaded(tabId),
       isWakeAlreadySent: (tabId, wakeId) => this.sessions.isWakeAlreadySent(tabId, wakeId),
       markWakeSent: (tabId, wakeId) => this.sessions.markWakeSent(tabId, wakeId),
-      attachWorktreeToPlanner: (plannerTabId, mint) =>
-        this.sessions.attachWorktreeToPlanner(plannerTabId, mint),
+      releaseCheckoutClaim: (tabId) => this.sessions.releaseCheckoutClaim(tabId),
       spawnBuilder: (opts) => this.sessions.spawnPlanReviewBuilder(opts),
       setPlanReviewRole: (tabId, role) => this.sessions.setPlanReviewHostToolRole(tabId, role),
       sendRpc: (tabId, cmd) => this.sessions.rpcSend(tabId, cmd),
@@ -2855,14 +2854,14 @@ export class MainBackend {
         [CH.swarmWorkerToolReply]: (reply: SwarmWorkerToolReplyPayload) => {
           this.swarmWorkerRelay.deliverReply(reply);
         },
-        // Experimental linked plan-to-build review loop (issue #1690): tab-routed by plannerTabId.
+        // Experimental linked plan-to-build review loop (issue #1690).
         [CH.startLinkedPlanBuild]: (plannerTabId: string, req: StartLinkedPlanBuildRequest) =>
           this.planReviews.start(plannerTabId, req),
         [CH.notifyLinkedPlanBuilderSeeded]: (plannerTabId: string, builderTabId: string) => {
           this.planReviews.onBuilderSeeded(plannerTabId, builderTabId);
         },
-        [CH.pausePlanReview]: (plannerTabId: string) => this.planReviews.pause(plannerTabId),
-        [CH.triggerPlanReview]: (plannerTabId: string) => this.planReviews.triggerReview(plannerTabId),
+        [CH.pausePlanReview]: (tabId: string) => this.planReviews.pause(tabId),
+        [CH.triggerPlanReview]: (tabId: string) => this.planReviews.triggerReview(tabId),
         // MCP endpoint (issue #996, ADR-0080): host-local like remote:*; the state never carries a token.
         [CH.getMcpEndpointState]: () => this.mcp.state(),
         [CH.setMcpEndpointEnabled]: (on: boolean) => {
