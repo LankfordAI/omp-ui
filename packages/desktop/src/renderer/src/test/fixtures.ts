@@ -291,6 +291,7 @@ export function rpcTabState(patch: Partial<RpcTabState> = {}): RpcTabState {
     asyncJobsKillError: null,
     sessionSpend: null,
     composerPredictions: null,
+    stepSummaries: null,
     cacheWarming: null,
     capabilities: null,
     capabilitiesLoad: "idle",

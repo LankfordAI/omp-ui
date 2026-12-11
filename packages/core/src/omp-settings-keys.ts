@@ -368,15 +368,10 @@ export const COMPOSER_PREDICTION_SETTING_GROUP: OmpSettingGroup = {
  * `tiny` model role writes a one-line plain-English caption for each
  * tool-calling step (from the step's text, tool calls, and results — never
  * the user's request or the thinking), shown above that step's usage row in
- * omp's TUI. Each caption is a billed `tiny`-role request that may hit
- * another provider unless `models.offline` is on. Allowlisted but NOT in
- * OMP_SETTING_GROUPS: upstream lists it only while `display.showTokenUsage`
- * reads true (omp `modes/settings.ts`, condition `tokenUsageShown`) and the
- * generic group loop would show it unconditionally, so StepSummariesSection
- * mirrors the listing rule. The captions render in omp's interactive TUI —
- * native transcript tabs run omp in RPC mode, which never generates them
- * (see the row hint); the native-transcript surface for the feature stays
- * open with issue #1689.
+ * both native transcript tabs (via omp-ui's step-summaries bridge) and omp's
+ * interactive TUI / CLI sessions. Each caption is a billed `tiny`-role
+ * request that may hit another provider unless `models.offline` is on.
+ * Allowlisted and owned by `StepSummariesSection` on Appearance → Display.
  */
 export const DISPLAY_STEP_SUMMARIES_KEY = "display.stepSummaries";
 /** The gate upstream puts on the step-summaries row (its `tokenUsageShown`

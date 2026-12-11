@@ -62,6 +62,7 @@ import {
   writePrivateOverlay,
   writeSideCommandsExtension,
   writeComposerPredictionsExtension,
+  writeStepSummariesExtension,
   writeFleetWakeExtension,
   writeChatOverlay,
   writeVaultOverlay,
@@ -622,6 +623,7 @@ export const RPC_BRIDGE_IDS = [
   "routineGuard",
   "sideCommands",
   "composerPredictions",
+  "stepSummaries",
   "fleetWake",
 ] as const;
 export type RpcBridgeId = (typeof RPC_BRIDGE_IDS)[number];
@@ -649,6 +651,7 @@ const DEFAULT_RPC_BRIDGE_WRITERS: RpcBridgeWriters = {
   routineGuard: (dir, flags) => writeRoutineGuardExtension(dir, flags.routineDeniedBuiltins ?? []),
   sideCommands: writeSideCommandsExtension,
   composerPredictions: writeComposerPredictionsExtension,
+  stepSummaries: writeStepSummariesExtension,
   fleetWake: writeFleetWakeExtension,
 };
 
@@ -689,6 +692,7 @@ const RPC_BRIDGES: ReadonlyArray<{
   },
   { id: "sideCommands", logId: "side-commands", warning: "side-commands", enabled: () => true },
   { id: "composerPredictions", logId: "composer-predictions", warning: "composer-predictions", enabled: () => true },
+  { id: "stepSummaries", logId: "step-summaries", warning: "step-summaries", enabled: () => true },
   { id: "fleetWake", logId: "fleet-wake", warning: "fleet-wake", enabled: () => true },
 ];
 export interface RpcExtensionWriteResult {

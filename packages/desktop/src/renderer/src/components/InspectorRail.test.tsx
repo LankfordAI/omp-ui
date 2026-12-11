@@ -169,6 +169,7 @@ function runtime(patch: Partial<RpcTabState> = {}): RpcTabState {
     asyncJobsKillError: null,
     sessionSpend: null,
     composerPredictions: null,
+    stepSummaries: null,
     cacheWarming: null,
     items: [],
     transcriptRevision: 0,

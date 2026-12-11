@@ -4312,3 +4312,158 @@ describe("TranscriptView request telemetry & live retry/stall (issue #1625)", ()
     el.remove();
   });
 });
+
+describe("TranscriptView step summaries (#1689)", () => {
+  it("renders [data-step-summary] above [data-usage-receipt] in Standard mode for tool-calling steps only", () => {
+    const tsTool = 1700000001000;
+    const tsFinal = 1700000002000;
+    useStore.setState((s) => ({
+      ...s,
+      transcriptStyle: "standard",
+      rpc: {
+        ...s.rpc,
+        "tab-step-std": {
+          ...s.rpc["tab-step-std"]!,
+          status: "ready",
+          busy: false,
+          stepSummaries: {
+            version: 1,
+            processKey: "p1",
+            revision: 1,
+            available: true,
+            unavailable: null,
+            enabled: true,
+            sessionId: "s1",
+            captions: {
+              [String(tsTool)]: "Read config.ts and checked schema",
+              [String(tsFinal)]: "Should not render on no-tool reply",
+            },
+          },
+        },
+      },
+    }));
+    const items: RenderItem[] = [
+      { kind: "user", id: "u1", text: "Check config", timestamp: tsTool - 500 },
+      {
+        kind: "assistant",
+        id: "a1",
+        text: "",
+        thinking: "",
+        narration: "",
+        streaming: false,
+        timestamp: tsTool,
+        usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15, cost: 0.001 },
+      },
+      {
+        kind: "tool",
+        id: "t1",
+        toolCallId: "c1",
+        name: "read",
+        args: { path: "config.ts" },
+        status: "done",
+      },
+      {
+        kind: "assistant",
+        id: "a2",
+        text: "All good.",
+        thinking: "",
+        narration: "",
+        streaming: false,
+        timestamp: tsFinal,
+        usage: { input: 20, output: 10, cacheRead: 0, cacheWrite: 0, total: 30, cost: 0.002 },
+      },
+    ];
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    act(() => {
+      root.render(<TranscriptView items={items} tabId="tab-step-std" />);
+    });
+    const captions = el.querySelectorAll("[data-step-summary]");
+    expect(captions).toHaveLength(1);
+    expect(captions[0]!.textContent).toContain("Read config.ts and checked schema");
+    // Caption appears before usage receipt in DOM order.
+    const receipt = el.querySelector("[data-usage-receipt]");
+    expect(receipt).not.toBeNull();
+    expect(
+      Boolean(captions[0]!.compareDocumentPosition(receipt!) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it("uses step summary as collapsed WorkTurnRow headline in Clean mode", () => {
+    const tsTool = 1700000005000;
+    useStore.setState((s) => ({
+      ...s,
+      transcriptStyle: "clean",
+      rpc: {
+        ...s.rpc,
+        "tab-step-clean": {
+          ...s.rpc["tab-step-clean"]!,
+          status: "ready",
+          busy: false,
+          stepSummaries: {
+            version: 1,
+            processKey: "p1",
+            revision: 1,
+            available: true,
+            unavailable: null,
+            enabled: true,
+            sessionId: "s1",
+            captions: {
+              [String(tsTool)]: "2 tests failed: parseConfig rejects empty YAML",
+            },
+          },
+        },
+      },
+    }));
+    const items: RenderItem[] = [
+      { kind: "user", id: "u1", text: "Run tests", timestamp: tsTool - 500 },
+      {
+        kind: "assistant",
+        id: "a1",
+        text: "",
+        thinking: "",
+        narration: "",
+        streaming: false,
+        timestamp: tsTool,
+        usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15, cost: 0.001 },
+      },
+      {
+        kind: "tool",
+        id: "t1",
+        toolCallId: "c1",
+        name: "bash",
+        args: { command: "npm test" },
+        status: "done",
+      },
+      {
+        kind: "assistant",
+        id: "a2",
+        text: "Fixed the test failure.",
+        thinking: "",
+        narration: "",
+        streaming: false,
+        timestamp: tsTool + 1000,
+        usage: { input: 20, output: 10, cacheRead: 0, cacheWrite: 0, total: 30, cost: 0.002 },
+      },
+    ];
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    act(() => {
+      root.render(<TranscriptView items={items} tabId="tab-step-clean" />);
+    });
+    // Expand the exchange work disclosure to reveal WorkTurnRow
+    const summaryBtn = el.querySelector<HTMLButtonElement>("[data-exchange-work-toggle]");
+    if (summaryBtn) {
+      act(() => {
+        summaryBtn.click();
+      });
+    }
+    expect(el.textContent).toContain("2 tests failed: parseConfig rejects empty YAML");
+    act(() => root.unmount());
+    el.remove();
+  });
+});

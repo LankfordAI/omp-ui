@@ -80,16 +80,17 @@ describe("StepSummariesSection (#1689)", () => {
     expect(host.textContent).toBe("");
   });
 
-  it("hides the row while display.showTokenUsage reads off (upstream's tokenUsageShown rule)", () => {
+  it("stays visible even when display.showTokenUsage reads off and notes PTY requirement", () => {
     const host = mount(
       settingEntry(DISPLAY_SHOW_TOKEN_USAGE_KEY, false),
       settingEntry(DISPLAY_STEP_SUMMARIES_KEY, false),
     );
-    expect(host.textContent).toBe("");
-    expect(switchFor(DISPLAY_STEP_SUMMARIES_KEY)).toBeNull();
+    expect(host.textContent).toContain("Step summaries");
+    expect(host.textContent).toContain("display.showTokenUsage");
+    expect(switchFor(DISPLAY_STEP_SUMMARIES_KEY)).not.toBeNull();
   });
 
-  it("shows the row once token usage is on and commits the flip", async () => {
+  it("shows the row when display.stepSummaries is present and commits the flip", async () => {
     const commit = vi.fn();
     const host = mount(
       settingEntry(DISPLAY_SHOW_TOKEN_USAGE_KEY, true),
@@ -105,13 +106,13 @@ describe("StepSummariesSection (#1689)", () => {
     expect(commit).toHaveBeenCalledWith(DISPLAY_STEP_SUMMARIES_KEY, true);
   });
 
-  it("names the TUI-only scope the row hint must carry", () => {
+  it("names both native transcript and interactive TUI in the row hint", () => {
     mount(
       settingEntry(DISPLAY_SHOW_TOKEN_USAGE_KEY, true),
       settingEntry(DISPLAY_STEP_SUMMARIES_KEY, true),
     );
     const text = document.body.textContent ?? "";
+    expect(text).toContain("native transcript");
     expect(text).toContain("interactive TUI");
-    expect(text).toContain("issue #1689");
   });
 });

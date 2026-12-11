@@ -48,7 +48,7 @@ function runtime(queue: unknown[], ompVersion?: string | null): RpcTabState {
     planHtml: null, planText: null, planDeferred: false, advisorStats: null, mcpStatus: null, advisorReply: true,
     capabilities: ompVersion === undefined ? null : ({ ompVersion } as unknown as CapabilitySnapshot),
     capabilitiesLoad: "idle", goal: null, vibe: null, sideQuestions: null, sideCommands: null, live: null, autoresearch: null, limits: null, contextBreakdown: null,
-    asyncJobs: null, asyncNotices: {}, asyncJobsKill: null, asyncJobsKillError: null, sessionSpend: null, composerPredictions: null, cacheWarming: null,
+    asyncJobs: null, asyncNotices: {}, asyncJobsKill: null, asyncJobsKillError: null, sessionSpend: null, composerPredictions: null, stepSummaries: null, cacheWarming: null,
     subagentControlBusy: {}, subagentControlError: null,
     browserPane: { open: false, fullscreen: false, agentOpened: false, ensure: "idle", unavailableReason: null, state: null, frame: null },
     devicePane: { open: false, fullscreen: false, ensure: "idle", state: null, inventory: null, frame: null, streamGeneration: 0 },

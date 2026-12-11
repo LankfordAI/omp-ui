@@ -122,6 +122,7 @@ import type { AsyncJobsSnapshot } from "@omp-ui/core/async-jobs";
 import type { AsyncNoticeFeed } from "../lib/async-notices";
 import type { CacheWarmingMethod, SessionSpendSnapshot } from "@omp-ui/core/session-spend";
 import type { ComposerPredictionsSnapshot } from "@omp-ui/core/composer-predictions";
+import type { StepSummariesSnapshot } from "@omp-ui/core/step-summaries";
 import type { LimitsView } from "@omp-ui/core/limits";
 import type { ContextBreakdownView } from "@omp-ui/core/context-breakdown";
 import type { McpRuntimeStatus } from "@omp-ui/core/mcp-status";
@@ -501,6 +502,11 @@ export interface RpcTabState {
    * like the word ghost's: it lives with the draft it belongs to.
    */
   composerPredictions: ComposerPredictionsSnapshot | null;
+  /**
+   * Latest snapshot from the step-summaries bridge (issue #1689).
+   * Keyed by assistant message timestamp; display state only.
+   */
+  stepSummaries: StepSummariesSnapshot | null;
   /**
    * How prompt-cache warming refreshed the provider, as the newest
    * `cache_warming_*` frame with a reported method observed it (issue #1238).
@@ -2363,6 +2369,8 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   refreshComposerPredictions(tabId: string): Promise<void>;
   /** Asks the bridge for one billed next-message prediction, answered on the next publish (issue #1239). */
   requestComposerPrediction(tabId: string, requestId: string): Promise<void>;
+  /** Arms the step-summaries bridge and asks it to republish current branch captions (issue #1689); quiet. */
+  refreshStepSummaries(tabId: string): Promise<void>;
   /** Arms the async-jobs bridge and asks it to republish (issue #835); quiet. */
   refreshAsyncJobs(tabId: string): Promise<void>;
   /** Cancels one running background job, or every one when `job` is null (issue #835). */

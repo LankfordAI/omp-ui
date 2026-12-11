@@ -349,6 +349,22 @@ export {
   writeComposerPredictionsExtension,
 } from "./composer-predictions-extension";
 export {
+  STEP_SUMMARIES_COMMAND,
+  STEP_SUMMARIES_MAX_ENTRIES,
+  STEP_SUMMARIES_STATUS_BYTE_LIMIT,
+  STEP_SUMMARIES_STATUS_KEY,
+  STEP_SUMMARY_MAX_CHARS,
+  STEP_SUMMARY_USAGE_PURPOSE,
+  lookupStepSummary,
+  parseStepSummariesSnapshot,
+  stepSummariesArmMessage,
+  type StepSummariesSnapshot,
+} from "./step-summaries";
+export {
+  stepSummariesExtensionPath,
+  writeStepSummariesExtension,
+} from "./step-summaries-extension";
+export {
   autoresearchExtensionPath,
   writeAutoresearchExtension,
 } from "./autoresearch-extension";

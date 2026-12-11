@@ -3,6 +3,7 @@ import { OPENUI_TOOL_NAME } from "@omp-ui/core/openui-contract";
 import { isReplyWrite } from "@omp-ui/core/out-replies";
 import { toolIntentLabel } from "@omp-ui/core/tool-intent-label";
 import { REQUEST_SLOW_TTFT_NOTE_MS, type ProviderRetryEntry } from "@omp-ui/core/request-telemetry";
+import { lookupStepSummary, type StepSummariesSnapshot } from "@omp-ui/core/step-summaries";
 import type { ExchangeChanges } from "./exchange-changes";
 import { strField } from "./fields";
 import { argSummary, formatToolGroupSummary } from "./tool-groups";
@@ -90,6 +91,8 @@ export interface CleanWorkTurn {
   headlineCoversSteps: boolean;
   /** Intermediate AssistantItem for this turn, if present. */
   assistant?: AssistantItem;
+  /** Step summary caption for this tool-calling turn, when available and enabled (#1689). */
+  stepSummary?: string;
   /** Final reply's folded thinking, when this turn holds only the final reply's reasoning. */
   foldedThinking?: { item: AssistantItem; text: string };
   /** Tool call / tool group rows emitted in this turn, in transcript order. */
@@ -188,6 +191,8 @@ export interface BuildCleanExchangesInput {
   replyWrites: boolean;
   /** True when the tab's omp supports between-tool narration as reply prose. */
   narrationEnabled: boolean;
+  /** Latest step-summaries bridge snapshot for this tab (#1689). */
+  stepSummaries?: StepSummariesSnapshot | null;
   /** Assistant item ids followed by a rendered tool card. */
   toolCardFollows: ReadonlySet<string>;
 }
@@ -342,12 +347,14 @@ function finalizeTurn({
   toolRows,
   nestedItems,
   narrationEnabled,
+  stepSummaries,
 }: {
   assistant?: AssistantItem;
   foldedThinking?: { item: AssistantItem; text: string };
   toolRows: readonly TranscriptRowEntry[];
   nestedItems: ReadonlyMap<string, readonly NestedToolNode[]>;
   narrationEnabled: boolean;
+  stepSummaries?: StepSummariesSnapshot | null;
 }): CleanWorkTurn {
   const containedIds = new Set<string>();
   if (assistant !== undefined) containedIds.add(assistant.id);
@@ -410,11 +417,21 @@ function finalizeTurn({
     assistant !== undefined && hasVisibleProse(assistant, narrationEnabled);
   const isThinkingOnly = toolRows.length === 0 && !hasIntermediateProse;
 
+  const stepSummary =
+    assistant !== undefined && toolRows.length > 0
+      ? lookupStepSummary(stepSummaries, assistant.timestamp)
+      : undefined;
+
   let headline = "";
   let headlineCoversSteps = false;
 
-  // 1. Intermediate narration / prose first.
-  if (assistant !== undefined) {
+  // 0. Step summary caption takes top precedence for tool-calling turns (#1689).
+  if (stepSummary !== undefined) {
+    headline = capHeadline(stepSummary);
+  }
+
+  // 1. Intermediate narration / prose next.
+  if (headline === "" && assistant !== undefined) {
     const proseHeadline =
       (narrationEnabled ? extractProseHeadline(assistant.narration) : null) ??
       extractProseHeadline(assistant.text);
@@ -468,6 +485,7 @@ function finalizeTurn({
     headline,
     headlineCoversSteps,
     ...(assistant !== undefined ? { assistant } : {}),
+    ...(stepSummary !== undefined ? { stepSummary } : {}),
     ...(foldedThinking !== undefined ? { foldedThinking } : {}),
     toolRows,
     stepCount,
@@ -687,6 +705,7 @@ export function buildCleanExchanges({
   replyWrites,
   narrationEnabled,
   toolCardFollows,
+  stepSummaries,
 }: BuildCleanExchangesInput): CleanExchange[] {
   if (runs.length === 0) return [];
 
@@ -791,6 +810,7 @@ export function buildCleanExchanges({
           toolRows: currentTurn.toolRows,
           nestedItems,
           narrationEnabled,
+          stepSummaries,
         }),
       );
       currentTurn = null;

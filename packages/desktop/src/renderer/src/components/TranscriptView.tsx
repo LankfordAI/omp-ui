@@ -8,6 +8,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import { lookupStepSummary } from "@omp-ui/core/step-summaries";
 import { backend } from "../backend";
 import { cn } from "../lib/cn";
 import { copyFallback } from "../lib/clipboard";
@@ -648,6 +649,19 @@ function CleanReplyFooter({
   );
 }
 
+function StepCaptionLine({ caption }: { caption: string }) {
+  return (
+    <p
+      data-step-summary
+      data-selectable
+      className="flex items-baseline gap-1.5 text-xs leading-snug text-ink-dim"
+    >
+      <span aria-hidden className="shrink-0 text-signal">›</span>
+      <span className="min-w-0 italic break-words">{caption}</span>
+    </p>
+  );
+}
+
 function AssistantBlock({
   item,
   tabId,
@@ -655,6 +669,7 @@ function AssistantBlock({
   clean = false,
   suppressThinking = false,
   exchangeReceipt,
+  stepSummary,
 }: {
   item: AssistantItem;
   tabId?: string;
@@ -666,6 +681,8 @@ function AssistantBlock({
   suppressThinking?: boolean;
   /** Aggregated exchange telemetry for Clean mode's quiet footer toggle. */
   exchangeReceipt?: CleanExchangeReceipt;
+  /** Step summary caption for this tool-calling assistant step (#1689). */
+  stepSummary?: string;
 }) {
   // omp 18.12+ tags between-tool narration (issue #884): it reads as reply
   // prose and leaves the thinking pane. On older or unknown harnesses the
@@ -773,13 +790,16 @@ function AssistantBlock({
           />
         )
       ) : item.usage ? (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <UsageStrip item={item} toolCallFollows={toolCallFollows} />
-          {showCopy && (
-            <span className="opacity-0 transition-opacity duration-150 group-hover/assistant:opacity-100 group-focus-within/assistant:opacity-100">
-              <CopyButton text={markdownSource} />
-            </span>
-          )}
+        <div className="flex flex-col gap-0.5">
+          {stepSummary !== undefined && <StepCaptionLine caption={stepSummary} />}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <UsageStrip item={item} toolCallFollows={toolCallFollows} />
+            {showCopy && (
+              <span className="opacity-0 transition-opacity duration-150 group-hover/assistant:opacity-100 group-focus-within/assistant:opacity-100">
+                <CopyButton text={markdownSource} />
+              </span>
+            )}
+          </div>
         </div>
       ) : (
         showCopy && (
@@ -2006,6 +2026,7 @@ const TranscriptRow = memo(function TranscriptRow({
   exchangeReceipt,
   suppressToolReplies = false,
   toolDefaultOpen,
+  stepSummary,
 }: {
   item: RenderItem;
   count: number;
@@ -2040,6 +2061,8 @@ const TranscriptRow = memo(function TranscriptRow({
   suppressToolReplies?: boolean;
   /** Explicit initial open state forwarded to ToolCard (Clean-mode turn drilldown). */
   toolDefaultOpen?: boolean;
+  /** Step summary caption for a tool-calling assistant row in Standard mode (#1689). */
+  stepSummary?: string;
 }) {
   // Children nest inside the generic card's body (collapse follows the parent,
   // issue #1274); the shapes without a collapsible body — reply prose, the
@@ -2066,6 +2089,7 @@ const TranscriptRow = memo(function TranscriptRow({
           clean={clean}
           suppressThinking={suppressThinking}
           exchangeReceipt={exchangeReceipt}
+          stepSummary={stepSummary}
         />
       );
     case "tool":
@@ -2583,6 +2607,9 @@ export function TranscriptView({
   const narrationEnabled = useStore(
     (s) => tabId !== undefined && supportsNarration(s.rpc[tabId]?.capabilities?.ompVersion ?? null),
   );
+  const stepSummaries = useStore((s) =>
+    tabId === undefined ? null : (s.rpc[tabId]?.stepSummaries ?? null),
+  );
   const cleanExchanges = useMemo(
     () =>
       clean
@@ -2597,6 +2624,7 @@ export function TranscriptView({
             replyWrites,
             narrationEnabled,
             toolCardFollows,
+            stepSummaries,
           })
         : null,
     [
@@ -2611,6 +2639,7 @@ export function TranscriptView({
       replyWrites,
       narrationEnabled,
       toolCardFollows,
+      stepSummaries,
     ],
   );
 
@@ -3079,7 +3108,10 @@ export function TranscriptView({
             data-item-id={!hasAssistantContent ? assistant.id : undefined}
             className={!hasAssistantContent ? findClassById?.get(assistant.id) : undefined}
           >
-            <UsageStrip item={assistant} toolCallFollows={turn.toolRows.length > 0} />
+            <div className="flex flex-col gap-0.5">
+              {turn.stepSummary !== undefined && <StepCaptionLine caption={turn.stepSummary} />}
+              <UsageStrip item={assistant} toolCallFollows={turn.toolRows.length > 0} />
+            </div>
           </div>
         )}
       </>
@@ -3328,6 +3360,11 @@ export function TranscriptView({
                                 nestedItems={nesting.nestedItems.get(item.id)}
                                 toolCommandAdded={toolCommandAdded}
                                 toolCommandRemoved={toolCommandRemoved}
+                                stepSummary={
+                                  item.kind === "assistant" && toolCardFollows.has(item.id)
+                                    ? lookupStepSummary(stepSummaries, item.timestamp)
+                                    : undefined
+                                }
                               />
                             </ErrorBoundary>
                           </div>

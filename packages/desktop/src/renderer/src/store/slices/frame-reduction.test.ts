@@ -33,6 +33,7 @@ import {
   type SessionSpendSnapshot,
 } from "@omp-ui/core/session-spend";
 import { COMPOSER_PREDICTIONS_STATUS_KEY } from "@omp-ui/core/composer-predictions";
+import { STEP_SUMMARIES_STATUS_KEY } from "@omp-ui/core/step-summaries";
 import {
   AUTORESEARCH_STATUS_KEY,
   AUTORESEARCH_WIDGET_KEY,
@@ -1667,6 +1668,49 @@ describe("handleRpcFrame routing", () => {
       statusText: "{not json",
     });
     expect(predictions()?.processKey).toBe("omp-ui-proc-2");
+  });
+
+  it("accepts newer step-summaries snapshots per process and never leaks to extensionStatus (#1689)", () => {
+    const publish = (patch: Record<string, unknown>): void => {
+      const snapshot = {
+        version: 1,
+        processKey: "omp-ui-proc-1",
+        revision: 1,
+        available: true,
+        unavailable: null,
+        enabled: true,
+        sessionId: "sess-1",
+        captions: { "1700000001000": "Read config.ts" },
+        ...patch,
+      };
+      h.useStore.getState().handleRpcFrame(h.TAB, {
+        type: "extension_ui_request",
+        id: `step-${snapshot.processKey}-${snapshot.revision}`,
+        method: "setStatus",
+        statusKey: STEP_SUMMARIES_STATUS_KEY,
+        statusText: JSON.stringify(snapshot),
+      });
+    };
+    const summaries = () => h.useStore.getState().rpc[h.TAB]!.stepSummaries;
+    publish({ revision: 2, captions: { "1700000001000": "Read config.ts and verified schema" } });
+    expect(summaries()?.captions).toEqual({ "1700000001000": "Read config.ts and verified schema" });
+    expect(h.useStore.getState().rpc[h.TAB]!.extensionStatus[STEP_SUMMARIES_STATUS_KEY]).toBeUndefined();
+    // Lower revision from same process is ignored.
+    publish({ revision: 1, captions: { "1700000001000": "Stale" } });
+    expect(summaries()?.revision).toBe(2);
+    // New process replaces regardless of revision.
+    publish({ processKey: "omp-ui-proc-2", revision: 1, enabled: false, captions: {} });
+    expect(summaries()?.processKey).toBe("omp-ui-proc-2");
+    expect(summaries()?.enabled).toBe(false);
+    // Malformed payload leaves last good snapshot standing.
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "extension_ui_request",
+      id: "step-bad",
+      method: "setStatus",
+      statusKey: STEP_SUMMARIES_STATUS_KEY,
+      statusText: "{bad json",
+    });
+    expect(summaries()?.processKey).toBe("omp-ui-proc-2");
   });
 
   it("auto-cancels a non-status extension request with a marker", () => {

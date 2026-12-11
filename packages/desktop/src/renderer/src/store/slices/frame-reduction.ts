@@ -22,6 +22,10 @@ import {
   parseComposerPredictionsSnapshot,
 } from "@omp-ui/core/composer-predictions";
 import {
+  STEP_SUMMARIES_STATUS_KEY,
+  parseStepSummariesSnapshot,
+} from "@omp-ui/core/step-summaries";
+import {
   MCP_RUNTIME_STATUS_KEY,
   parseMcpRuntimeStatus,
 } from "@omp-ui/core/mcp-status";
@@ -243,6 +247,13 @@ export function createFrameReductionSlice(
       if (snapshot === null || tab === undefined) return;
       if (isNewerSnapshot(tab.composerPredictions, snapshot))
         m.patchRpc(tabId, { composerPredictions: snapshot });
+    },
+    [STEP_SUMMARIES_STATUS_KEY]: (tabId, text) => {
+      const snapshot = parseStepSummariesSnapshot(text);
+      const tab = get().rpc[tabId];
+      if (snapshot === null || tab === undefined) return;
+      if (isNewerSnapshot(tab.stepSummaries, snapshot))
+        m.patchRpc(tabId, { stepSummaries: snapshot });
     },
     [MCP_RUNTIME_STATUS_KEY]: (tabId, text) => {
       const mcpStatus = parseMcpRuntimeStatus(text);
@@ -795,6 +806,7 @@ export function createFrameReductionSlice(
               pendingTurnKeywords: [],
               keywordInputBatchStarted: false,
             });
+            if (tab.stepSummaries !== null) void get().refreshStepSummaries(tabId);
           }
           // The live session changed identity in place (`/new`, `/switch`,
           // `/branch`): a roster sampled for the predecessor is someone
@@ -813,6 +825,7 @@ export function createFrameReductionSlice(
               pendingTurnKeywords: [],
               keywordInputBatchStarted: false,
             });
+            if (tab.stepSummaries !== null) void get().refreshStepSummaries(tabId);
           }
           noteCapabilitiesSessionChange(tabId, session.sessionId, get, m);
           if (model) {

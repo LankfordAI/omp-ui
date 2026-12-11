@@ -63,6 +63,7 @@ function bridgeWriters(write: (id: (typeof RPC_BRIDGE_IDS)[number]) => string): 
     routineGuard: () => write("routineGuard"),
     sideCommands: () => write("sideCommands"),
     composerPredictions: () => write("composerPredictions"),
+    stepSummaries: () => write("stepSummaries"),
     fleetWake: () => write("fleetWake"),
   };
 }
@@ -94,6 +95,7 @@ describe("writeRpcExtensions", () => {
         "/privateGuard.ts",
         "/sideCommands.ts",
         "/composerPredictions.ts",
+        "/stepSummaries.ts",
         "/fleetWake.ts",
       ],
       loaded: {
@@ -115,6 +117,7 @@ describe("writeRpcExtensions", () => {
         routineGuard: false,
         sideCommands: true,
         composerPredictions: true,
+        stepSummaries: true,
         fleetWake: true,
       },
     });
