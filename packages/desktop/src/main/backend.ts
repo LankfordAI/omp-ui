@@ -69,6 +69,7 @@ import {
   type SessionTitlesRead,
   SessionSpendDiskCache,
   SettledRetention,
+  TempSweep,
   type SpendTotals,
   readModelsFileModelProviders,
   resolveModelHold,
@@ -555,6 +556,8 @@ export class MainBackend {
   private readonly customizations: CustomizationsService;
   /** Automatic pruning of old Settled owned sessions (issue #1702). */
   private readonly settledRetention: SettledRetention;
+  /** Boot + periodic `/tmp` hygiene sweeper for session temp dirs and scratch files (issue #1710). */
+  private readonly tempSweep: TempSweep;
   /** The parsed dev/test gate; one value feeds every spawn and the state projection. */
   private readonly spawnGate: SpawnGate;
   /** Precomputed wire projection of `spawnGate`; identical on every broadcast. */
@@ -1668,6 +1671,23 @@ export class MainBackend {
       deleteSession: (tabId) => this.sessions.deleteSession(tabId, false, { requireCleanWorktree: true }),
     });
     this.settledRetention.start();
+    this.tempSweep = new TempSweep({
+      hostId: this.registry.getSetting("instanceId"),
+      isRetainedLineage: (lineageDir) => this.sessions.isTempLineageRetained(lineageDir),
+      onSwept: (res) => {
+        const total =
+          res.removedSessionDirs.length +
+          res.removedScratchFiles.length +
+          res.removedLeftovers.length;
+        if (total > 0) {
+          console.log(
+            `[backend] temp sweep removed ${res.removedSessionDirs.length} session dir(s), ` +
+              `${res.removedScratchFiles.length} scratch file(s), ${res.removedLeftovers.length} leftover(s)`,
+          );
+        }
+      },
+    });
+    this.tempSweep.start();
     this.swarms.loadFromDisk();
     this.planReviews.loadFromDisk();
     // Pull request links (#985): one gh call per repository, now and on a
@@ -4150,6 +4170,7 @@ export class MainBackend {
     this.snoozeClock.dispose();
     this.routines.dispose();
     this.settledRetention.dispose();
+    this.tempSweep.dispose();
     this.swarms.dispose();
     this.swarmWorkerRelay.dispose();
     this.planReviews.dispose();
