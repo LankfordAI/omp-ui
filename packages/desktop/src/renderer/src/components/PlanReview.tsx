@@ -42,6 +42,8 @@ import { ModelPalette } from "./ModelSelector";
 import { PreparedPlanView } from "./PlanDocumentView";
 import { PlanSwarmModels, resolveSwarmRoleDisplay, SWARM_ROLE_LABELS } from "./PlanSwarmModels";
 import { AnnotationChips } from "./AnnotationChips";
+import { PlanReviewCapsule, type PlanReviewSheetTab } from "./PlanReviewCapsule";
+import { PlanReviewHeader } from "./PlanReviewHeader";
 import { SelectionContextMenu } from "./SelectionContextMenu";
 import {
   SelectionCommentButton,
@@ -51,7 +53,7 @@ import {
   useSelectionCommentButton,
   type SelectionAnchor,
 } from "./SelectionComment";
-import { AttachmentButton, Button, Chip, CopyButton, IconButton, IconClose, Label, Switch } from "./ui";
+import { AttachmentButton, Button, Chip, IconButton, IconClose, Label, Switch } from "./ui";
 import { TONE_CHIP } from "./ui/tone";
 import { isMintedWorktreeBranch, mintBranchName, worktreeBranchPrefix } from "@omp-ui/core/worktree-branch";
 import { WorktreeBranchFields } from "./WorktreeBranchFields";
@@ -75,22 +77,21 @@ import { WorktreeBranchFields } from "./WorktreeBranchFields";
  * implementer will actually execute.
  */
 
-/** Execution contexts offered to the user, with one-line descriptions. */
+/** Execution contexts offered to the user, with one-line descriptions and short capsule labels. */
 const CONTEXTS: ReadonlyArray<{
   id: PlanExecutionContext;
   label: string;
+  shortLabel: string;
   hint: string;
 }> = [
-  { id: "existing", label: "This session", hint: "Implement in the same chat" },
-  { id: "compacted", label: "This session, compacted", hint: "Compact context, then implement here" },
-  { id: "fresh", label: "Fresh session", hint: "A new chat seeded with the plan" },
-  { id: "worktree", label: "Worktree session", hint: "A new chat in a dedicated checkout and branch" },
+  { id: "existing", label: "This session", shortLabel: "This session", hint: "Implement in the same chat" },
+  { id: "compacted", label: "This session, compacted", shortLabel: "Compacted", hint: "Compact context, then implement here" },
+  { id: "fresh", label: "Fresh session", shortLabel: "Fresh session", hint: "A new chat seeded with the plan" },
+  { id: "worktree", label: "Worktree session", shortLabel: "Worktree", hint: "A new chat in a dedicated checkout and branch" },
 ];
 
 /** Stable empty array so the selector doesn't resubscribe on every store tick. */
 const EMPTY_MODELS: ModelInfo[] = [];
-type CompactReviewStep = "review" | "refine" | "setup";
-
 /** The aside's keyword rows, in omp's notice-push order. */
 const KEYWORD_ROWS: ReadonlyArray<{ keyword: StagedKeyword; hint: (keyword: StagedKeyword) => string }> = [
   {
@@ -120,59 +121,18 @@ function KeywordLabel({ keyword }: { keyword: StagedKeyword }) {
   );
 }
 
-function DispatchSummary({
-  contextLabel,
-  modelLabel,
-  ultrathink,
-  orchestrate,
-  workflowz,
-  goal,
-  swarm,
-  swarmExtraRoles,
-  branch,
-  className,
-}: {
-  contextLabel: string;
-  modelLabel: string | null;
-  ultrathink: boolean;
-  orchestrate: boolean;
-  workflowz: boolean;
-  goal: boolean;
-  swarm: boolean;
-  swarmExtraRoles?: number;
-  branch: string | null;
-  className?: string;
-}) {
-  return (
-    <div className={cn("min-w-0", className)}>
-      <Label>ready to dispatch</Label>
-      <p className="mt-0.5 truncate text-xs text-ink-dim">
-        {contextLabel}
-        {modelLabel !== null && <>{" · "}{modelLabel}</>}
-        {swarm && swarmExtraRoles !== undefined && swarmExtraRoles > 0 && (
-          <>{" · "}+{swarmExtraRoles} {swarmExtraRoles === 1 ? "role" : "roles"}</>
-        )}
-        {ultrathink && " · ultrathink"}
-        {orchestrate && " · orchestrate"}
-        {workflowz && " · workflowz"}
-        {goal && " · goal"}
-        {swarm && " · swarm"}
-        {branch !== null && <>{" · "}{branch}</>}
-      </p>
-    </div>
-  );
-}
-
 function ExecutePlanButton({
   contextLabel,
   checkingOut,
   disabled,
+  disabledReason,
   swarm,
   onExecute,
 }: {
   contextLabel: string;
   checkingOut: boolean;
   disabled: boolean;
+  disabledReason?: string;
   swarm: boolean;
   onExecute: () => void;
 }) {
@@ -181,6 +141,7 @@ function ExecutePlanButton({
       variant="solid"
       tone="signal"
       disabled={disabled}
+      title={disabled ? disabledReason : undefined}
       onClick={onExecute}
     >
       {checkingOut
@@ -252,7 +213,15 @@ export function PlanReview({
   /** True after "not now": the pane is dismissed but the gate is unanswered. */
   const deferred = useStore((s) => s.rpc[tabId]?.planDeferred === true);
   const compact = useCompactShell();
-  const [compactStep, setCompactStep] = useState<CompactReviewStep>("review");
+  const [sheetTab, setSheetTab] = useState<PlanReviewSheetTab | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const voiceTriggerRef = useRef<HTMLButtonElement>(null);
+  const refineTextareaRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (sheetTab === "refine") {
+      refineTextareaRef.current?.focus();
+    }
+  }, [sheetTab]);
 
   const [context, setContext] = useState<PlanExecutionContext>("existing");
   const [contextTouched, setContextTouched] = useState(false);
@@ -545,7 +514,8 @@ export function PlanReview({
     setSeededFor(review);
     setContext("existing");
     setContextTouched(false);
-    setCompactStep("review");
+    setSheetTab(null);
+    setMoreOpen(false);
     setWorktreeSel(null);
     setLevelMenu(null);
     setLinkedReviewChoice(null);
@@ -795,7 +765,9 @@ export function PlanReview({
       reportError(displayMessage(err));
     }
   };
-  const contextLabel = CONTEXTS.find((candidate) => candidate.id === context)?.label ?? context;
+  const contextOption = CONTEXTS.find((candidate) => candidate.id === context);
+  const contextLabel = contextOption?.label ?? context;
+  const contextShort = contextOption?.shortLabel ?? contextLabel;
   const branchApplies = sourceWorktree === null && context !== "worktree";
   const dispatchBranch =
     context === "worktree" && worktreeSel !== null
@@ -813,14 +785,53 @@ export function PlanReview({
       prepared.status !== "ready" ||
       (review.request.sourceHash !== undefined &&
         prepared.identity !== review.request.sourceHash));
+  const worktreeBranchMissing =
+    context === "worktree" &&
+    (worktreeSel === null ||
+      worktreeSel.branch.trim() === "" ||
+      (worktreeSel.baseBranch !== null && worktreeSel.baseBranch.trim() === ""));
   const executeDisabled =
     htmlNotReady ||
     (context === "worktree"
-      ? worktreeSel === null ||
-        worktreeSel.branch.trim() === "" ||
-        (worktreeSel.baseBranch !== null && worktreeSel.baseBranch.trim() === "")
+      ? worktreeBranchMissing
       : branchApplies && (branch.checkingOut || branch.branchInvalid));
+  const executeDisabledReason = htmlNotReady
+    ? prepared.status === "pending"
+      ? "Waiting for the HTML plan to finish preparing"
+      : "HTML plan failed layout checks — refine before executing"
+    : worktreeBranchMissing
+      ? "Enter a worktree branch name in Launch setup"
+      : branchApplies && branch.branchInvalid
+        ? "Choose or enter a git branch in Launch setup"
+        : undefined;
 
+  const activeModeLabels: string[] = [];
+  if (ultrathink) activeModeLabels.push("ultrathink");
+  if (orchestrate) activeModeLabels.push("orchestrate");
+  if (workflowz) activeModeLabels.push("workflowz");
+  if (goal) activeModeLabels.push("goal");
+  if (swarm) activeModeLabels.push("swarm");
+  if (linkedReview) activeModeLabels.push("linked review");
+  if (stagedAdvisor) activeModeLabels.push("advisor");
+  const defaultContextForCustom: PlanExecutionContext =
+    sourceWorktree === null &&
+    branch.isRepo &&
+    (workspacePolicy === "worktree" || (workspacePolicy === "auto" && checkoutBusy))
+      ? "worktree"
+      : "existing";
+  const branchCustomized =
+    branchApplies && branch.isRepo && branch.branchChoice !== "current";
+  const advisorToggled = stagedAdvisor !== (sessionRecord?.advisor === true);
+  const customized =
+    context !== defaultContextForCustom ||
+    mainOverridden ||
+    advisorToggled ||
+    advisorOverridden ||
+    branchCustomized ||
+    activeModeLabels.length > 0 ||
+    stagedSwarmRoleModels !== undefined;
+  const refineBadgeCount = annotations.length + images.length + documents.length;
+  const voicePromoted = liveActive || liveArmed || voiceError !== null;
   /** Materializes the notes draft (ADR-0044); null = a PDF was refused and the draft stays intact. */
   const draftNotes = async (): Promise<PlanRevisionNotes | undefined | null> => {
     // Materialize the PDFs before the draft is spent (ADR-0044): a refusal
@@ -874,7 +885,8 @@ export function PlanReview({
   // Close (X) / "not now": defer without answering the gate with notes the
   // user did not finish writing. The plan stays pending in the plans tab.
   const dismiss = () => {
-    setCompactStep("review");
+    setSheetTab(null);
+    setMoreOpen(false);
     deferPlanReview(tabId);
   };
 
@@ -933,7 +945,10 @@ export function PlanReview({
           : null,
     };
     // Only a project-checkout destination may move the registered project's checkout.
-    if (branchApplies && !(await branch.resolve())) return;
+    if (branchApplies && !(await branch.resolve())) {
+      setSheetTab("setup");
+      return;
+    }
     executePlan(tabId, context, options);
   };
 
@@ -948,6 +963,576 @@ export function PlanReview({
     }
   };
 
+  const liveVoiceSection = (promoted: boolean) => (
+    <section
+      aria-label="Live voice"
+      title={nativeLive ? undefined : `This omp has no live voice — update omp to ${NATIVE_LIVE_MIN_OMP} or later`}
+      className={cn(
+        "flex min-w-0 flex-col gap-2",
+        promoted && "shrink-0 border-b border-line bg-sunken/40 px-4 py-2.5",
+      )}
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <Label>Live voice</Label>
+        <LiveVoiceControl
+          tabId={tabId}
+          disabled={voiceDisabled || !nativeLive}
+          startDisabled={!voiceReady || voiceBusy || !nativeLive}
+        />
+        <Button
+          variant="ghost"
+          disabled={!voiceReady || voiceBusy || voiceDisabled || !nativeLive}
+          onClick={() => void explainPlanVoice(tabId)}
+          className="h-auto min-w-0 whitespace-normal text-left"
+        >
+          {liveActive || liveArmed ? "Explain this plan" : "Start live voice and explain"}
+        </Button>
+      </div>
+      <p className="min-w-0 [overflow-wrap:anywhere] text-xs text-ink-dim">
+        Discuss here; use the review controls to send changes or execute.
+      </p>
+      {!voiceReady && (
+        <p role="status" className="min-w-0 [overflow-wrap:anywhere] text-xs text-ink-dim">
+          {planIsHtml && prepared.status === "pending" ? "Preparing plan context…" : "The reviewed plan is not available to live voice."}
+        </p>
+      )}
+      {voiceError !== null && (
+        <p role="alert" className="min-w-0 [overflow-wrap:anywhere] text-xs text-copper">
+          {voiceError}
+        </p>
+      )}
+      <LiveVoiceStrip tabId={tabId} layout="review" />
+    </section>
+  );
+
+  const refineContent = (
+    <div className="plan-review-refine space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-ink-dim">Describe what the planner should revise.</p>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span className="hidden text-xs text-ink-faint sm:inline">Enter to send · Shift+Enter for newline</span>
+          <AttachmentButton disabled={false} label="Attach files" onClick={() => filePicker.current?.click()} />
+        </div>
+      </div>
+      <div className="rounded-lg border border-line bg-raised focus-within:border-ink-mid">
+        {images.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-2 pt-2 pb-1.5">
+            {images.map((image, i) => (
+              <span key={i} className="group/att relative">
+                <img
+                  src={`data:${image.mimeType};base64,${image.data}`}
+                  alt={`Change note ${i + 1}`}
+                  title={image.mimeType}
+                  className="size-12 rounded border border-line-strong bg-sunken object-cover"
+                />
+                <span className="absolute -right-1 -top-1 opacity-0 transition-opacity group-hover/att:opacity-100 focus-within:opacity-100">
+                  <IconButton
+                    label={`Remove change note ${i + 1}`}
+                    tone="rose"
+                    onClick={() => dropImage(i)}
+                    className="size-4 rounded-full border border-line-strong bg-overlay"
+                  >
+                    <IconClose />
+                  </IconButton>
+                </span>
+              </span>
+            ))}
+            <Label className="ml-0.5">
+              {images.length === 1
+                ? `${images.length} attachment`
+                : `${images.length} attachments`}
+            </Label>
+          </div>
+        )}
+        {documents.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-2 pt-2 pb-1.5">
+            {documents.map((document, i) => (
+              <Chip key={i} tone="iris" mono truncate title={document.path ?? document.mimeType}>
+                <span className="min-w-0 truncate">{document.name}</span>
+                <IconButton
+                  label={`Remove document ${i + 1}`}
+                  tone="rose"
+                  onClick={() => dropDocument(i)}
+                  className="size-4 rounded-full border border-line-strong bg-overlay"
+                >
+                  <IconClose />
+                </IconButton>
+              </Chip>
+            ))}
+            <Label className="ml-0.5">
+              {documents.length === 1 ? "document" : "documents"}
+            </Label>
+          </div>
+        )}
+        {annotations.length > 0 && (
+          <AnnotationChips
+            annotations={annotations}
+            onRemove={dropAnnotation}
+            className="border-b border-line px-2 pt-2 pb-1.5"
+          />
+        )}
+        <textarea
+          ref={refineTextareaRef}
+          rows={3}
+          value={changes}
+          placeholder="What should change before implementation?"
+          spellCheck={false}
+          onChange={(e) => setChanges(e.target.value)}
+          onKeyDown={onKeyDown}
+          onPaste={(e) => void onPaste(e)}
+          className="block w-full resize-none bg-transparent px-3 py-2.5 text-sm leading-relaxed text-ink placeholder:text-ink-faint"
+        />
+      </div>
+      {pasteError && <p className="text-xs text-rose">{pasteError}</p>}
+      <div className="flex items-center justify-end gap-2">
+        {councilButton}
+        <Button variant="solid" tone="copper" onClick={() => void refine()}>
+          Send changes
+        </Button>
+      </div>
+    </div>
+  );
+
+  const setupContent = (
+    <div
+      aria-label="Implementation setup"
+      className={cn(
+        "plan-review-setup grid gap-4",
+        compact ? "grid-cols-1" : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3",
+      )}
+    >
+      {/* Column 1: Session destination */}
+      <fieldset className="min-w-0">
+        <legend className="text-xs font-medium text-ink">Session</legend>
+        <div className="mt-2 space-y-1">
+          {CONTEXTS.map((option) => {
+            const active = context === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                aria-pressed={active}
+                disabled={option.id === "worktree" && !branch.isRepo}
+                title={
+                  option.id === "worktree" && !branch.isRepo
+                    ? "The project isn't a git repo"
+                    : undefined
+                }
+                onClick={() => {
+                  setContextTouched(true);
+                  if (option.id === "worktree" && worktreeSel === null) {
+                    setWorktreeSel(buildInitialWorktreeSel());
+                  }
+                  setContext(option.id);
+                }}
+                className={cn(
+                  "group flex w-full items-start gap-2 rounded-lg border px-2.5 py-2 text-left transition-[background-color,border-color]",
+                  active
+                    ? "edge-lit border-line-strong bg-raised"
+                    : "border-transparent hover:border-line hover:bg-raised/60",
+                  option.id === "worktree" &&
+                    !branch.isRepo &&
+                    "cursor-not-allowed opacity-50",
+                )}
+              >
+                <span
+                  aria-hidden
+                  className={cn(
+                    "mt-0.5 grid size-3.5 shrink-0 place-items-center rounded-full border",
+                    active ? "border-ink-mid" : "border-line-strong",
+                  )}
+                >
+                  {active && <span className="size-1.5 rounded-full bg-ink-mid" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-xs font-medium text-ink">{option.label}</span>
+                  <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
+                    {option.id === "fresh" && sourceWorktree !== null
+                      ? "A new chat seeded with the plan, in this session's worktree"
+                      : option.id === "worktree" && sourceWorktree !== null
+                        ? "This session's worktree, or a new checkout and branch"
+                        : option.hint}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </fieldset>
+
+      {/* Column 2: Model, Advisor & Workspace/Branch */}
+      <div className="min-w-0 space-y-4">
+        <fieldset className="min-w-0">
+          <legend className="text-xs font-medium text-ink">Model</legend>
+          <p className="mt-1 text-xs leading-relaxed text-ink-faint">Staged for the session that receives the implementation — nothing changes until execute.</p>
+
+          {swarm ? (
+            <p className="mt-2.5 text-xs leading-relaxed text-ink-faint">
+              Swarm role models (coordinator, worker, verifier) are configured under Run as swarm below.
+            </p>
+          ) : (
+            <ModelThinkingCapsule
+              tone={mainOverridden ? "copper" : "neutral"}
+              className="mt-2.5"
+              modelLabel={displayModelLabel ?? "Session default"}
+              modelAriaLabel="Implementation model"
+              modelTitle={
+                availableModels.length === 0
+                  ? "No models available"
+                  : stagedModel === null
+                    ? "The session keeps its current model"
+                    : `${stagedModel.provider}/${stagedModel.id}`
+              }
+              modelDisabled={availableModels.length === 0}
+              onOpenModelPicker={() => {
+                setLevelMenu(null);
+                setPickingModel(true);
+              }}
+              showThinking={mainEfforts.length > 0}
+              thinkingLabel={stagedThinking ?? "Default"}
+              thinkingDim={stagedThinking === null}
+              thinkingAriaLabel="Implementation thinking level"
+              thinkingTitle="The session's thinking level for the implementation"
+              thinkingMenuOpen={levelMenu === "main"}
+              onToggleThinkingMenu={() => setLevelMenu((m) => (m === "main" ? null : "main"))}
+              onCloseThinkingMenu={() => setLevelMenu((m) => (m === "main" ? null : m))}
+              thinkingValue={stagedThinking}
+              thinkingOptions={mainThinkingOptions}
+              onSelectThinking={(level) => {
+                if (level !== null) setStagedThinking(level);
+              }}
+            />
+          )}
+
+          <div className="mt-3 flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <span className="block text-xs font-medium text-ink">Advisor</span>
+              <span className="mt-0.5 block text-xs leading-snug text-ink-faint">A change restarts a same-session implementation at execute time.</span>
+            </div>
+            <Switch
+              on={stagedAdvisor}
+              onChange={(on) => {
+                if (!on) setLevelMenu((m) => (m === "advisor" ? null : m));
+                setStagedAdvisor(on);
+              }}
+              label="Advisor for the implementation"
+            />
+          </div>
+
+          {/* Gated provenance stays visible with the advisor off — worded
+              as applying if it is enabled (issue #372). */}
+          {gatedAdvisor && (
+            <p className="mt-2 flex items-start gap-1.5 rounded-md border border-line bg-raised px-2.5 py-2 text-xs leading-snug text-ink-mid">
+              <span
+                title="Dev/test advisor override"
+                className={cn("mt-px shrink-0 rounded border px-1 font-mono text-xs uppercase tracking-wide", TONE_CHIP.neutral)}
+              >
+                dev/test
+              </span>
+              <span>
+                {stagedAdvisor ? `This app instance overrides the advisor model with ${gateAdvisor ?? ""}. Saved session and project choices are unchanged.` : `When the advisor is enabled, this app instance uses ${gateAdvisor ?? ""}. Saved choices are unchanged.`}
+              </span>
+            </p>
+          )}
+
+          {stagedAdvisor && (
+            <>
+              <span className="mt-2.5 block text-xs text-ink-faint">Advisor model</span>
+              <ModelThinkingCapsule
+                tone={advisorOverridden ? "copper" : "neutral"}
+                className="mt-1"
+                modelLabel={
+                  effectiveAdvisor === null
+                    ? "omp default"
+                    : advisorModelInfo?.name || shortModelLabel(effectiveAdvisor)
+                }
+                modelAriaLabel="Advisor model"
+                modelTitle={
+                  gatedAdvisor
+                    ? `Dev/test advisor override: ${effectiveAdvisor}`
+                    : availableModels.length === 0
+                      ? "No models available"
+                      : (effectiveAdvisor ?? "omp's modelRoles.advisor")
+                }
+                modelDisabled={gatedAdvisor || availableModels.length === 0}
+                onOpenModelPicker={() => {
+                  if (gatedAdvisor) return;
+                  setLevelMenu(null);
+                  setPickingAdvisorModel(true);
+                }}
+                showThinking={
+                  gatedAdvisor
+                    ? advisorSplit?.level !== undefined
+                    : advisorSplit !== null && advisorEfforts.length > 0
+                }
+                thinkingLabel={advisorSplit?.level ?? "Default"}
+                thinkingDim={!gatedAdvisor && advisorSplit?.level === undefined}
+                thinkingAriaLabel="Advisor thinking level"
+                thinkingTitle={
+                  gatedAdvisor
+                    ? `Dev/test advisor override: ${effectiveAdvisor}`
+                    : "The advisor's thinking level for the implementation"
+                }
+                thinkingDisabled={gatedAdvisor}
+                thinkingMenuOpen={!gatedAdvisor && levelMenu === "advisor"}
+                onToggleThinkingMenu={() =>
+                  setLevelMenu((m) => (m === "advisor" ? null : "advisor"))
+                }
+                onCloseThinkingMenu={() => setLevelMenu((m) => (m === "advisor" ? null : m))}
+                thinkingValue={advisorSplit?.level ?? null}
+                thinkingOptions={advisorThinkingOptions}
+                onSelectThinking={(level) => {
+                  if (advisorSplit === null) return;
+                  // Pinning the level pins the whole selector
+                  // (AdvisorControl's setLevel contract).
+                  setStagedAdvisorModel(
+                    level === null ? advisorSplit.model : `${advisorSplit.model}:${level}`,
+                  );
+                }}
+              />
+            </>
+          )}
+        </fieldset>
+
+        {branch.isRepo && sourceWorktree === null && context !== "worktree" && (
+          <ExecutionBranchSetup branch={branch} onExecute={() => void execute()} />
+        )}
+        {sourceWorktree !== null && context !== "worktree" && (
+          <fieldset className="border-t border-line pt-4">
+            <legend className="text-xs font-medium text-ink">
+              Worktree branch
+            </legend>
+            <p className="mt-1 text-xs leading-relaxed text-ink-faint">
+              This context stays in the planning session's worktree. The branch is a fixed execution target.
+            </p>
+            <div className="mt-2.5 rounded-lg border border-line bg-raised/70 p-2.5">
+              <span className="block truncate font-mono text-xs text-ink" title={sourceWorktree.branch}>
+                {sourceWorktree.branch}
+              </span>
+            </div>
+          </fieldset>
+        )}
+        {context === "worktree" && worktreeSel !== null && projectCwd !== undefined && (
+          <fieldset className="border-t border-line pt-4">
+            <legend className="text-xs font-medium text-ink">Worktree</legend>
+            {linkedWorktreeLocked && sourceWorktree !== null ? (
+              <p className="mt-1 text-xs leading-relaxed text-ink-faint">Linked review shares this session's worktree. Turn off Review in planner to cut a second worktree.</p>
+            ) : reusingWorktree && sourceWorktree !== null ? (
+              <p className="mt-1 text-xs leading-relaxed text-ink-faint">This is this session's worktree branch — the implementation reuses this checkout in place. Change the branch to cut a fresh checkout instead.</p>
+            ) : (
+              <p className="mt-1 text-xs leading-relaxed text-ink-faint">The implementation runs in a dedicated checkout under the app's worktrees root; the project's working tree is untouched.</p>
+            )}
+            <div className="mt-2.5 rounded-lg border border-line bg-raised/70 p-2.5">
+              <WorktreeBranchFields
+                projectCwd={projectCwd}
+                instanceId={instanceId}
+                branch={linkedWorktreeLocked && sourceWorktree !== null ? sourceWorktree.branch : worktreeSel.branch}
+                branchDisabled={linkedWorktreeLocked}
+                onBranchChange={(b) => {
+                  if (linkedWorktreeLocked) return;
+                  setWorktreeSel((prev) => (prev === null ? prev : { ...prev, branch: b }));
+                }}
+                baseRef={worktreeSel.baseRef}
+                onBaseRefChange={(baseRef) =>
+                  // WorktreeBranchFields owns recomposing the minted
+                  // branch (issue #438); the #316 reuse case never
+                  // recomposes because it renders showBase={false}.
+                  setWorktreeSel((prev) => (prev === null ? prev : { ...prev, baseRef }))
+                }
+                baseBranch={worktreeSel.baseBranch}
+                onBaseBranchChange={(value) =>
+                  setWorktreeSel((prev) => {
+                    if (prev === null) return prev;
+                    // The reveal transition is null to empty; a later
+                    // clear-to-empty keeps the empty string the user typed
+                    // it to be (issue #422).
+                    const next =
+                      value === "" && prev.baseBranch === null ? suggestion ?? baseFallback : value;
+                    return { ...prev, baseBranch: next };
+                  })
+                }
+                baseTouched={worktreeSel.baseTouched}
+                onBaseTouchedChange={(baseTouched) =>
+                  setWorktreeSel((prev) => (prev === null ? prev : { ...prev, baseTouched }))
+                }
+                showBase={!reusingWorktree && !linkedWorktreeLocked}
+                idPrefix="plan-worktree"
+              />
+              {reusingWorktree && sourceWorktree !== null && (
+                <p className="mt-2 truncate font-mono text-xs text-ink-faint" title={sourceWorktree.path}>
+                  {sourceWorktree.path}
+                </p>
+              )}
+            </div>
+          </fieldset>
+        )}
+      </div>
+
+      {/* Column 3: Modes & Keywords */}
+      <div className="min-w-0 space-y-4 md:col-span-2 lg:col-span-1">
+        <fieldset className="min-w-0">
+          <legend className="text-xs font-medium text-ink">Modes &amp; keywords</legend>
+          <div className="mt-2 space-y-2.5">
+            {KEYWORD_ROWS.map(({ keyword, hint }) => {
+              const blockedBySwarm = swarm && keyword !== "ultrathink";
+              const keywordDisabled = off.has(keyword) || blockedBySwarm;
+              const keywordOn =
+                keyword === "ultrathink"
+                  ? ultrathink
+                  : keyword === "orchestrate"
+                    ? orchestrate
+                    : workflowz;
+              return (
+                <div key={keyword} className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <KeywordLabel keyword={keyword} />
+                    <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
+                      {hint(keyword)}
+                    </span>
+                  </div>
+                  <Switch
+                    on={keywordOn}
+                    disabled={keywordDisabled}
+                    title={
+                      off.has(keyword)
+                        ? "Off in omp's magicKeywords settings — omp would ignore it."
+                        : blockedBySwarm
+                          ? "Swarm coordinates named worker sessions instead of subagent magic keywords."
+                          : undefined
+                    }
+                    onChange={(armed) => setSwitch(keyword, armed)}
+                    label={`${keyword} the implementation`}
+                  />
+                </div>
+              );
+            })}
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <span className="block text-xs font-medium text-ink">Run as goal</span>
+                <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
+                  After dispatch, set the plan as this session's goal — omp keeps working until it is complete. Auto-continue follows omp's goal.continuationModes setting; keeping the interactive default carries it into rpc-ui.
+                </span>
+              </div>
+              <Switch
+                on={goal}
+                disabled={goalOff || goalBusy}
+                title={goalOff ? "Off in omp's goal.enabled setting — omp would refuse it." : goalBusy ? "This session already has a goal — drop it before running one." : undefined}
+                onChange={(armed) => setSwitch("goal", armed)}
+                label="Run the implementation as a goal"
+              />
+            </div>
+            {swarmSupported && (
+              <div className="space-y-2.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <span className="block text-xs font-medium text-ink">Run as swarm</span>
+                    <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
+                      Start this implementation as a swarm coordinator — delegates slices to named workers (in isolated worktrees) and a verifier over a shared board.
+                    </span>
+                  </div>
+                  <Switch
+                    on={swarm}
+                    disabled={swarmDisabled}
+                    title={
+                      swarmBlockedByGoal
+                        ? "This session already has an active goal — switch to Fresh session or Worktree session to run as a swarm."
+                        : swarmBlockedByMembership
+                          ? "This session already belongs to a swarm — switch to Fresh session or Worktree session to start a new swarm."
+                          : undefined
+                    }
+                    onChange={(armed) => {
+                      if (armed) {
+                        setLevelMenu((m) => (m === "main" ? null : m));
+                        setLinkedReviewChoice(false);
+                      }
+                      setSwitch("swarm", armed);
+                    }}
+                    label="Run the implementation as a swarm"
+                  />
+                </div>
+                {swarm && (
+                  <div className="ml-3 space-y-2.5 border-l border-line-soft pl-3">
+                    <PlanSwarmModels
+                      effectiveRoles={effectiveSwarmRoles}
+                      availableModels={availableModels}
+                      sessionModel={sessionModelForSwarm}
+                      sessionThinking={stagedThinking}
+                      onOpenPicker={(role) => setPickingSwarmRole(role)}
+                      onSelectThinking={pickSwarmRoleThinking}
+                      onResetRole={(role) => setSwarmRoleOverride(role, null)}
+                      onResetAll={resetSwarmRoleOverrides}
+                    />
+                    <div className="flex items-center justify-between gap-3 border-t border-line-soft pt-2.5">
+                      <label htmlFor="plan-swarm-spend-cap" className="text-xs text-ink-faint">
+                        Spend cap (USD)
+                      </label>
+                      <input
+                        id="plan-swarm-spend-cap"
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        max="1000"
+                        value={swarmSpendCapDraft}
+                        placeholder="Uncapped"
+                        onChange={(e) => setSwarmSpendCapDraft(e.target.value)}
+                        className="w-24 rounded-md border border-line bg-void px-2 py-1 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+            {linkedReviewVisible && (
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <span className="block text-xs font-medium text-ink">Review in planner</span>
+                  <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
+                    Launch the builder as the main session and keep this planner read-only underneath it to answer questions and verify the implementation against the plan.
+                  </span>
+                </div>
+                <Switch
+                  on={linkedReview}
+                  disabled={linkedReviewDisabled}
+                  title={linkedReviewDisabledReason ?? undefined}
+                  onChange={(armed) => {
+                    setLinkedReviewChoice(armed);
+                    if (armed) {
+                      if (switches.swarm) setSwitch("swarm", false);
+                      if (sourceWorktree !== null && context === "worktree") {
+                        setWorktreeSel((prev) =>
+                          prev === null ? prev : { ...prev, branch: sourceWorktree.branch, baseBranch: null },
+                        );
+                      }
+                    }
+                  }}
+                  label="Review in planner"
+                />
+              </div>
+            )}
+          </div>
+        </fieldset>
+
+        {advisorConfigured && (
+          <div className="flex items-start justify-between gap-3 border-t border-line pt-3">
+            <div className="min-w-0">
+              <span className="block text-xs font-medium text-ink">Address advisor concerns</span>
+              <span className="mt-0.5 block text-xs leading-snug text-ink-faint">Fold the advisor's plan review into the implementation prompt.</span>
+            </div>
+            <Switch
+              on={addressAdvisor}
+              onChange={setAddressAdvisor}
+              label="Address advisor concerns in the implementation prompt"
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  const compactStep = sheetTab ?? "review";
+  const dismissLocked =
+    levelMenu !== null || pickingModel || pickingAdvisorModel || pickingSwarmRole !== null;
+
   return (
     <>
     <div
@@ -956,10 +1541,8 @@ export function PlanReview({
       aria-labelledby="plan-review-title"
       className={cn(
         // A flex column, not a plain block: the inner .plan-review column must
-        // shrink inside the wrapper (min-h-0 + flex-shrink) so the actions
-        // footer stays visible and the plan/setup panes scroll internally. A
-        // block child would render at natural height and overflow-hidden would
-        // clip the footer away.
+        // shrink inside the wrapper (min-h-0 + flex-shrink) so the floating
+        // capsule stays anchored and the plan document scrolls internally.
         "animate-rise mx-auto mb-2 flex w-full flex-col overflow-hidden rounded-md border border-line ambient plane-lit shadow-float",
         fill
           ? "min-h-0 flex-1" // issue #277: owns the chat-history slot, uncapped
@@ -971,91 +1554,50 @@ export function PlanReview({
       )}
     >
       <div
-        className={cn("plan-review flex min-h-0 flex-col", fill && "flex-1")}
+        className={cn("plan-review relative flex min-h-0 flex-col", fill && "flex-1")}
         data-plan-review-step={compact ? compactStep : undefined}
       >
-        <header className="plan-review-header flex shrink-0 items-start justify-between gap-3 border-b border-line px-5 py-3.5">
-          <div className="min-w-0">
-            <Label>
-              {compact
-                ? compactStep === "review"
-                  ? "review plan"
-                  : compactStep === "refine"
-                    ? "request changes"
-                    : "implementation setup"
-                : "plan ready"}
-            </Label>
-            <h2 id="plan-review-title" className="mt-1 truncate text-base font-semibold text-ink" title={request.title}>
-              {request.title}
-            </h2>
-            <p className="plan-review-artifact mt-0.5 truncate font-mono text-xs text-ink-faint">
-              {request.planFilePath}
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {planText && (!compact || compactStep === "review") && <CopyButton text={planText} label="Copy plan" />}
-            <IconButton label="Leave plan pending" onClick={dismiss}>
-              <IconClose />
-            </IconButton>
-          </div>
-        </header>
-        <section
-          aria-label="Live voice"
-          title={nativeLive ? undefined : `this omp has no live voice — update omp to ${NATIVE_LIVE_MIN_OMP} or later`}
-          className="flex min-w-0 shrink-0 flex-col gap-2 border-b border-line px-5 py-3"
-        >
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <Label>Live voice</Label>
-            <LiveVoiceControl
-              tabId={tabId}
-              disabled={voiceDisabled || !nativeLive}
-              startDisabled={!voiceReady || voiceBusy || !nativeLive}
-            />
-            <Button
-              variant="ghost"
-              disabled={!voiceReady || voiceBusy || voiceDisabled || !nativeLive}
-              onClick={() => void explainPlanVoice(tabId)}
-              className="h-auto min-w-0 whitespace-normal text-left"
-            >
-              {liveActive || liveArmed ? "Explain this plan" : "Start live voice and explain"}
-            </Button>
-          </div>
-          <p className="min-w-0 [overflow-wrap:anywhere] text-xs text-ink-dim">
-            Discuss here; use the review controls to send changes or execute.
-          </p>
-          {!voiceReady && (
-            <p role="status" className="min-w-0 [overflow-wrap:anywhere] text-xs text-ink-dim">
-              {planIsHtml && prepared.status === "pending" ? "Preparing plan context…" : "The reviewed plan is not available to live voice."}
-            </p>
-          )}
-          {voiceError !== null && (
-            <p role="alert" className="min-w-0 [overflow-wrap:anywhere] text-xs text-copper">
-              {voiceError}
-            </p>
-          )}
-          <LiveVoiceStrip tabId={tabId} layout="review" />
-        </section>
+        <PlanReviewHeader
+          title={request.title}
+          planFilePath={request.planFilePath}
+          planText={planText}
+          voiceActive={liveActive || liveArmed}
+          voiceError={voiceError !== null}
+          nativeLive={nativeLive}
+          voiceTabOpen={sheetTab === "voice"}
+          voiceTriggerRef={voiceTriggerRef}
+          onToggleVoice={() => setSheetTab((current) => (current === "voice" ? null : "voice"))}
+          moreOpen={moreOpen}
+          onMoreOpenChange={setMoreOpen}
+          councilMembers={councilMembers}
+          onCouncilReview={() => void sendToCouncil()}
+          onDefer={dismiss}
+          onDismissPlan={() => void dismissPlanReview(tabId)}
+        />
 
-        <div className={cn(
-          "plan-review-layout grid min-h-0 min-w-0 flex-1 overflow-hidden",
-          compact ? "grid-cols-1" : "grid-cols-[minmax(0,1fr)_21rem]",
-        )}>
-          {(!compact || compactStep !== "setup") && (
-          <section
-            className={cn(
-              "plan-review-document min-h-0 min-w-0 px-5 py-4",
-              // The iframe scrolls its own content (unreachable for parent
-              // measurement under an empty sandbox), so the section stops being
-              // the scroll container and just hands it the leftover height.
-              planIsHtml ? "flex flex-col overflow-hidden" : "overflow-y-auto",
-            )}
-            aria-label="Proposed plan"
-          >
-            {(!compact || compactStep === "review") && (
+        {voicePromoted && liveVoiceSection(true)}
+
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {(!compact || sheetTab === null) && (
+            <section
+              className={cn(
+                "plan-review-document min-h-0 min-w-0 flex-1 px-5 py-4",
+                // The iframe scrolls its own content (unreachable for parent
+                // measurement under an empty sandbox), so the section stops being
+                // the scroll container and hands it the leftover height.
+                planIsHtml ? "flex flex-col overflow-hidden" : "overflow-y-auto pb-24",
+              )}
+              aria-label="Proposed plan"
+            >
               <div
                 ref={planDocRef}
                 onContextMenu={planIsHtml ? undefined : onPlanContextMenu}
-                className={cn("plan-review-preview min-h-0 min-w-0 flex-1", planIsHtml && "flex flex-col")}
+                className={cn(
+                  "plan-review-preview min-h-0 min-w-0 flex-1",
+                  planIsHtml
+                    ? "flex flex-col"
+                    : "mx-auto w-full max-w-[var(--transcript-max)]",
+                )}
               >
                 {planIsHtml ? (
                   <PreparedPlanView
@@ -1071,625 +1613,56 @@ export function PlanReview({
                   <p className="text-sm text-ink-dim">The plan file could not be read. Execute only if you know what it contains — otherwise refine and let the agent rewrite it.</p>
                 )}
               </div>
-            )}
-
-            {(!compact || compactStep === "refine") && (
-            <div className={cn("plan-review-refine mt-6 border-t border-line pt-4", planIsHtml && "shrink-0")}>
-              <div className="flex items-baseline justify-between gap-3">
-                <div>
-                  <Label>send it back</Label>
-                  <p className="mt-1 text-xs text-ink-dim">Describe what the planner should revise.</p>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <span className="text-xs text-ink-faint">Enter to refine · Shift+Enter for a line break</span>
-                  <AttachmentButton disabled={false} label="Attach files" onClick={() => filePicker.current?.click()} />
-                </div>
-              </div>
-              <div className="mt-2 rounded-lg border border-line bg-raised focus-within:border-ink-mid">
-                {images.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-2 pt-2 pb-1.5">
-                    {images.map((image, i) => (
-                      <span key={i} className="group/att relative">
-                        <img
-                          src={`data:${image.mimeType};base64,${image.data}`}
-                          alt={`Change note ${i + 1}`}
-                          title={image.mimeType}
-                          className="size-12 rounded border border-line-strong bg-sunken object-cover"
-                        />
-                        <span className="absolute -right-1 -top-1 opacity-0 transition-opacity group-hover/att:opacity-100 focus-within:opacity-100">
-                          <IconButton
-                            label={`Remove change note ${i + 1}`}
-                            tone="rose"
-                            onClick={() => dropImage(i)}
-                            className="size-4 rounded-full border border-line-strong bg-overlay"
-                          >
-                            <IconClose />
-                          </IconButton>
-                        </span>
-                      </span>
-                    ))}
-                    <Label className="ml-0.5">
-                      {images.length === 1
-                        ? `${images.length} attachment`
-                        : `${images.length} attachments`}
-                    </Label>
-                  </div>
-                )}
-                {documents.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-2 pt-2 pb-1.5">
-                    {documents.map((document, i) => (
-                      <Chip key={i} tone="iris" mono truncate title={document.path ?? document.mimeType}>
-                        <span className="min-w-0 truncate">{document.name}</span>
-                        <IconButton
-                          label={`Remove document ${i + 1}`}
-                          tone="rose"
-                          onClick={() => dropDocument(i)}
-                          className="size-4 rounded-full border border-line-strong bg-overlay"
-                        >
-                          <IconClose />
-                        </IconButton>
-                      </Chip>
-                    ))}
-                    <Label className="ml-0.5">
-                      {documents.length === 1
-                        ? "document"
-                        : "documents"}
-                    </Label>
-                  </div>
-                )}
-                {annotations.length > 0 && (
-                  <AnnotationChips
-                    annotations={annotations}
-                    onRemove={dropAnnotation}
-                    className="border-b border-line px-2 pt-2 pb-1.5"
-                  />
-                )}
-                <textarea
-                  rows={3}
-                  value={changes}
-                  placeholder="What should change before implementation?"
-                  spellCheck={false}
-                  onChange={(e) => setChanges(e.target.value)}
-                  onKeyDown={onKeyDown}
-                  onPaste={(e) => void onPaste(e)}
-                  className="block w-full resize-none bg-transparent px-3 py-2.5 text-sm leading-relaxed text-ink placeholder:text-ink-faint"
-                />
-                <input
-                  ref={filePicker}
-                  type="file"
-                  accept="image/*,application/pdf,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
-                  multiple
-                  tabIndex={-1}
-                  aria-hidden
-                  className="sr-only"
-                  onChange={(event) => void pickFiles(event)}
-                />
-              </div>
-              {pasteError && <p className="mt-1 text-xs text-rose">{pasteError}</p>}
-            </div>
-            )}
-          </section>
+            </section>
           )}
 
-          {(!compact || compactStep === "setup") && (
-          <aside className="plan-review-setup min-h-0 min-w-0 overflow-x-hidden overflow-y-auto border-l border-line bg-sunken/70 px-4 py-4" aria-label="Implementation setup">
-            <div className="mb-4">
-              <Label>implementation setup</Label>
-              <p className="mt-1 text-xs leading-relaxed text-ink-dim">Choose the context and working tree the implementer receives.</p>
-            </div>
-
-            <fieldset>
-              <legend className="text-xs font-medium text-ink">Session</legend>
-              <div className="mt-2 space-y-1.5">
-                {CONTEXTS.map((option) => {
-                  const active = context === option.id;
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      aria-pressed={active}
-                      disabled={option.id === "worktree" && !branch.isRepo}
-                      title={
-                        option.id === "worktree" && !branch.isRepo
-                          ? "The project isn't a git repo"
-                          : undefined
-                      }
-                      onClick={() => {
-                        setContextTouched(true);
-                        if (option.id === "worktree" && worktreeSel === null) {
-                          setWorktreeSel(buildInitialWorktreeSel());
-                        }
-                        setContext(option.id);
-                      }}
-                      className={cn(
-                        "group flex w-full items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-[background-color,border-color]",
-                        active
-                          ? "edge-lit border-line-strong bg-raised"
-                          : "border-transparent hover:border-line hover:bg-raised/60",
-                        option.id === "worktree" &&
-                          !branch.isRepo &&
-                          "cursor-not-allowed opacity-50",
-                      )}
-                    >
-                      <span
-                        aria-hidden
-                        className={cn(
-                          "mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border",
-                          active ? "border-ink-mid" : "border-line-strong",
-                        )}
-                      >
-                        {active && <span className="size-1.5 rounded-full bg-ink-mid" />}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-xs font-medium text-ink">{option.label}</span>
-                        <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
-                          {option.id === "fresh" && sourceWorktree !== null
-                            ? "A new chat seeded with the plan, in this session's worktree"
-                            : option.id === "worktree" && sourceWorktree !== null
-                              ? "This session's worktree, or a new checkout and branch"
-                              : option.hint}
-                        </span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </fieldset>
-
-            <fieldset className="mt-5 border-t border-line pt-4">
-              <legend className="text-xs font-medium text-ink">Model</legend>
-              <p className="mt-1 text-xs leading-relaxed text-ink-faint">Staged for the session that receives the implementation — nothing changes until execute.</p>
-
-              {swarm ? (
-                <p className="mt-3 text-xs leading-relaxed text-ink-faint">
-                  Swarm role models (coordinator, worker, verifier) are configured under Run as swarm below.
-                </p>
-              ) : (
-                <ModelThinkingCapsule
-                  tone={mainOverridden ? "copper" : "neutral"}
-                  className="mt-3"
-                  modelLabel={displayModelLabel ?? "Session default"}
-                  modelAriaLabel="Implementation model"
-                  modelTitle={
-                    availableModels.length === 0
-                      ? "No models available"
-                      : stagedModel === null
-                        ? "The session keeps its current model"
-                        : `${stagedModel.provider}/${stagedModel.id}`
-                  }
-                  modelDisabled={availableModels.length === 0}
-                  onOpenModelPicker={() => {
-                    setLevelMenu(null);
-                    setPickingModel(true);
-                  }}
-                  showThinking={mainEfforts.length > 0}
-                  thinkingLabel={stagedThinking ?? "Default"}
-                  thinkingDim={stagedThinking === null}
-                  thinkingAriaLabel="Implementation thinking level"
-                  thinkingTitle="The session's thinking level for the implementation"
-                  thinkingMenuOpen={levelMenu === "main"}
-                  onToggleThinkingMenu={() => setLevelMenu((m) => (m === "main" ? null : "main"))}
-                  onCloseThinkingMenu={() => setLevelMenu((m) => (m === "main" ? null : m))}
-                  thinkingValue={stagedThinking}
-                  thinkingOptions={mainThinkingOptions}
-                  onSelectThinking={(level) => {
-                    if (level !== null) setStagedThinking(level);
-                  }}
-                />
-              )}
-
-              <div className="mt-3 flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <span className="block text-xs font-medium text-ink">Advisor</span>
-                  <span className="mt-0.5 block text-xs leading-snug text-ink-faint">A change restarts a same-session implementation at execute time.</span>
-                </div>
-                <Switch
-                  on={stagedAdvisor}
-                  onChange={(on) => {
-                    if (!on) setLevelMenu((m) => (m === "advisor" ? null : m));
-                    setStagedAdvisor(on);
-                  }}
-                  label="Advisor for the implementation"
-                />
-              </div>
-
-              {/* Gated provenance stays visible with the advisor off — worded
-                  as applying if it is enabled (issue #372). */}
-              {gatedAdvisor && (
-                <p className="mt-2 flex items-start gap-1.5 rounded-md border border-line bg-raised px-2.5 py-2 text-xs leading-snug text-ink-mid">
-                  <span
-                    title="Dev/test advisor override"
-                    className={cn("mt-px shrink-0 rounded border px-1 font-mono text-xs uppercase tracking-wide", TONE_CHIP.neutral)}
-                  >
-                    dev/test
-                  </span>
-                  <span>
-                    {stagedAdvisor ? `This app instance overrides the advisor model with ${gateAdvisor ?? ""}. Saved session and project choices are unchanged.` : `When the advisor is enabled, this app instance uses ${gateAdvisor ?? ""}. Saved choices are unchanged.`}
-                  </span>
-                </p>
-              )}
-
-              {stagedAdvisor && (
-                <>
-                  <span className="mt-3 block text-xs text-ink-faint">Advisor model</span>
-                  <ModelThinkingCapsule
-                    tone={advisorOverridden ? "copper" : "neutral"}
-                    className="mt-1"
-                    modelLabel={
-                      effectiveAdvisor === null
-                        ? "omp default"
-                        : advisorModelInfo?.name || shortModelLabel(effectiveAdvisor)
-                    }
-                    modelAriaLabel="Advisor model"
-                    modelTitle={
-                      gatedAdvisor
-                        ? `Dev/test advisor override: ${effectiveAdvisor}`
-                        : availableModels.length === 0
-                          ? "No models available"
-                          : (effectiveAdvisor ?? "omp's modelRoles.advisor")
-                    }
-                    modelDisabled={gatedAdvisor || availableModels.length === 0}
-                    onOpenModelPicker={() => {
-                      if (gatedAdvisor) return;
-                      setLevelMenu(null);
-                      setPickingAdvisorModel(true);
-                    }}
-                    showThinking={
-                      gatedAdvisor
-                        ? advisorSplit?.level !== undefined
-                        : advisorSplit !== null && advisorEfforts.length > 0
-                    }
-                    thinkingLabel={advisorSplit?.level ?? "Default"}
-                    thinkingDim={!gatedAdvisor && advisorSplit?.level === undefined}
-                    thinkingAriaLabel="Advisor thinking level"
-                    thinkingTitle={
-                      gatedAdvisor
-                        ? `Dev/test advisor override: ${effectiveAdvisor}`
-                        : "The advisor's thinking level for the implementation"
-                    }
-                    thinkingDisabled={gatedAdvisor}
-                    thinkingMenuOpen={!gatedAdvisor && levelMenu === "advisor"}
-                    onToggleThinkingMenu={() =>
-                      setLevelMenu((m) => (m === "advisor" ? null : "advisor"))
-                    }
-                    onCloseThinkingMenu={() => setLevelMenu((m) => (m === "advisor" ? null : m))}
-                    thinkingValue={advisorSplit?.level ?? null}
-                    thinkingOptions={advisorThinkingOptions}
-                    onSelectThinking={(level) => {
-                      if (advisorSplit === null) return;
-                      // Pinning the level pins the whole selector
-                      // (AdvisorControl's setLevel contract).
-                      setStagedAdvisorModel(
-                        level === null ? advisorSplit.model : `${advisorSplit.model}:${level}`,
-                      );
-                    }}
-                  />
-                </>
-              )}
-            </fieldset>
-
-            {branch.isRepo && sourceWorktree === null && context !== "worktree" && (
-              <ExecutionBranchSetup branch={branch} onExecute={() => void execute()} />
-            )}
-            {sourceWorktree !== null && context !== "worktree" && (
-              <fieldset className="mt-5 border-t border-line pt-4">
-                <legend className="text-xs font-medium text-ink">
-                  Worktree branch
-                </legend>
-                <p className="mt-1 text-xs leading-relaxed text-ink-faint">
-                  This context stays in the planning session's worktree. The branch is a fixed execution target.
-                </p>
-                <div className="mt-3 rounded-lg border border-line bg-raised/70 p-3">
-                  <span className="block truncate font-mono text-xs text-ink" title={sourceWorktree.branch}>
-                    {sourceWorktree.branch}
-                  </span>
-                </div>
-              </fieldset>
-            )}
-            {context === "worktree" && worktreeSel !== null && projectCwd !== undefined && (
-              <fieldset className="mt-5 border-t border-line pt-4">
-                <legend className="text-xs font-medium text-ink">Worktree</legend>
-                {linkedWorktreeLocked && sourceWorktree !== null ? (
-                  <p className="mt-1 text-xs leading-relaxed text-ink-faint">Linked review shares this session's worktree. Turn off Review in planner to cut a second worktree.</p>
-                ) : reusingWorktree && sourceWorktree !== null ? (
-                  <p className="mt-1 text-xs leading-relaxed text-ink-faint">This is this session's worktree branch — the implementation reuses this checkout in place. Change the branch to cut a fresh checkout instead.</p>
-                ) : (
-                  <p className="mt-1 text-xs leading-relaxed text-ink-faint">The implementation runs in a dedicated checkout under the app's worktrees root; the project's working tree is untouched.</p>
-                )}
-                <div className="mt-3 rounded-lg border border-line bg-raised/70 p-3">
-                  <WorktreeBranchFields
-                    projectCwd={projectCwd}
-                    instanceId={instanceId}
-                    branch={linkedWorktreeLocked && sourceWorktree !== null ? sourceWorktree.branch : worktreeSel.branch}
-                    branchDisabled={linkedWorktreeLocked}
-                    onBranchChange={(b) => {
-                      if (linkedWorktreeLocked) return;
-                      setWorktreeSel((prev) => (prev === null ? prev : { ...prev, branch: b }));
-                    }}
-                    baseRef={worktreeSel.baseRef}
-                    onBaseRefChange={(baseRef) =>
-                      // WorktreeBranchFields owns recomposing the minted
-                      // branch (issue #438); the #316 reuse case never
-                      // recomposes because it renders showBase={false}.
-                      setWorktreeSel((prev) => (prev === null ? prev : { ...prev, baseRef }))
-                    }
-                    baseBranch={worktreeSel.baseBranch}
-                    onBaseBranchChange={(value) =>
-                      setWorktreeSel((prev) => {
-                        if (prev === null) return prev;
-                        // The reveal transition is null to empty; a later
-                        // clear-to-empty keeps the empty string the user typed
-                        // it to be (issue #422).
-                        const next =
-                          value === "" && prev.baseBranch === null ? suggestion ?? baseFallback : value;
-                        return { ...prev, baseBranch: next };
-                      })
-                    }
-                    baseTouched={worktreeSel.baseTouched}
-                    onBaseTouchedChange={(baseTouched) =>
-                      setWorktreeSel((prev) => (prev === null ? prev : { ...prev, baseTouched }))
-                    }
-                    showBase={!reusingWorktree && !linkedWorktreeLocked}
-                    idPrefix="plan-worktree"
-                  />
-                  {reusingWorktree && sourceWorktree !== null && (
-                    <p className="mt-2 truncate font-mono text-xs text-ink-faint" title={sourceWorktree.path}>
-                      {sourceWorktree.path}
-                    </p>
-                  )}
-                </div>
-              </fieldset>
-            )}
-
-            <fieldset className="mt-5 border-t border-line pt-4">
-              <legend className="text-xs font-medium text-ink">Magic keywords</legend>
-              <p className="mt-1 text-xs leading-relaxed text-ink-faint">Armed words lead the implementation prompt, in this order — omp appends each one's hidden notice.</p>
-              <div className="mt-3 space-y-3">
-                {KEYWORD_ROWS.map(({ keyword, hint }) => {
-                  const blockedBySwarm = swarm && keyword !== "ultrathink";
-                  const keywordDisabled = off.has(keyword) || blockedBySwarm;
-                  const keywordOn =
-                    keyword === "ultrathink"
-                      ? ultrathink
-                      : keyword === "orchestrate"
-                        ? orchestrate
-                        : workflowz;
-                  return (
-                    <div key={keyword} className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <KeywordLabel keyword={keyword} />
-                        <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
-                          {hint(keyword)}
-                        </span>
-                      </div>
-                      <Switch
-                        on={keywordOn}
-                        disabled={keywordDisabled}
-                        title={
-                          off.has(keyword)
-                            ? "Off in omp's magicKeywords settings — omp would ignore it."
-                            : blockedBySwarm
-                              ? "Swarm coordinates named worker sessions instead of subagent magic keywords."
-                              : undefined
-                        }
-                        onChange={(armed) => setSwitch(keyword, armed)}
-                        label={`${keyword} the implementation`}
-                      />
-                    </div>
-                  );
-                })}
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <span className="block text-xs font-medium text-ink">Run as goal</span>
-                    <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
-                      After dispatch, set the plan as this session's goal — omp keeps working until it is complete. Auto-continue follows omp's goal.continuationModes setting; keeping the interactive default carries it into rpc-ui.
-                    </span>
-                  </div>
-                  <Switch
-                    on={goal}
-                    disabled={goalOff || goalBusy}
-                    title={goalOff ? "Off in omp's goal.enabled setting — omp would refuse it." : goalBusy ? "This session already has a goal — drop it before running one." : undefined}
-                    onChange={(armed) => setSwitch("goal", armed)}
-                    label="Run the implementation as a goal"
-                  />
-                </div>
-                {swarmSupported && (
-                  <div className="space-y-2.5">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <span className="block text-xs font-medium text-ink">Run as swarm</span>
-                        <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
-                          Start this implementation as a swarm coordinator — delegates slices to named workers (in isolated worktrees) and a verifier over a shared board.
-                        </span>
-                      </div>
-                      <Switch
-                        on={swarm}
-                        disabled={swarmDisabled}
-                        title={
-                          swarmBlockedByGoal
-                            ? "This session already has an active goal — switch to Fresh session or Worktree session to run as a swarm."
-                            : swarmBlockedByMembership
-                              ? "This session already belongs to a swarm — switch to Fresh session or Worktree session to start a new swarm."
-                              : undefined
-                        }
-                        onChange={(armed) => {
-                          if (armed) {
-                            setLevelMenu((m) => (m === "main" ? null : m));
-                            setLinkedReviewChoice(false);
-                          }
-                          setSwitch("swarm", armed);
-                        }}
-                        label="Run the implementation as a swarm"
-                      />
-                    </div>
-                    {swarm && (
-                      <div className="ml-3 space-y-2.5 border-l border-line-soft pl-3">
-                        <PlanSwarmModels
-                          effectiveRoles={effectiveSwarmRoles}
-                          availableModels={availableModels}
-                          sessionModel={sessionModelForSwarm}
-                          sessionThinking={stagedThinking}
-                          onOpenPicker={(role) => setPickingSwarmRole(role)}
-                          onSelectThinking={pickSwarmRoleThinking}
-                          onResetRole={(role) => setSwarmRoleOverride(role, null)}
-                          onResetAll={resetSwarmRoleOverrides}
-                        />
-                        <div className="flex items-center justify-between gap-3 border-t border-line-soft pt-2.5">
-                          <label htmlFor="plan-swarm-spend-cap" className="text-xs text-ink-faint">
-                            Spend cap (USD)
-                          </label>
-                          <input
-                            id="plan-swarm-spend-cap"
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            max="1000"
-                            value={swarmSpendCapDraft}
-                            placeholder="Uncapped"
-                            onChange={(e) => setSwarmSpendCapDraft(e.target.value)}
-                            className="w-24 rounded-md border border-line bg-void px-2 py-1 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-                {linkedReviewVisible && (
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <span className="block text-xs font-medium text-ink">Review in planner</span>
-                      <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
-                        Launch the builder as the main session and keep this planner read-only underneath it to answer questions and verify the implementation against the plan.
-                      </span>
-                    </div>
-                    <Switch
-                      on={linkedReview}
-                      disabled={linkedReviewDisabled}
-                      title={linkedReviewDisabledReason ?? undefined}
-                      onChange={(armed) => {
-                        setLinkedReviewChoice(armed);
-                        if (armed) {
-                          if (switches.swarm) setSwitch("swarm", false);
-                          if (sourceWorktree !== null && context === "worktree") {
-                            setWorktreeSel((prev) =>
-                              prev === null ? prev : { ...prev, branch: sourceWorktree.branch, baseBranch: null },
-                            );
-                          }
-                        }
-                      }}
-                      label="Review in planner"
-                    />
-                  </div>
-                )}
-              </div>
-            </fieldset>
-
-            {advisorConfigured && (
-              <div className="mt-5 flex items-start justify-between gap-3 border-t border-line pt-4">
-                <div className="min-w-0">
-                  <span className="block text-xs font-medium text-ink">Address advisor concerns</span>
-                  <span className="mt-0.5 block text-xs leading-snug text-ink-faint">Fold the advisor's plan review into the implementation prompt.</span>
-                </div>
-                <Switch
-                  on={addressAdvisor}
-                  onChange={setAddressAdvisor}
-                  label="Address advisor concerns in the implementation prompt"
-                />
-              </div>
-            )}
-          </aside>
-          )}
-        </div>
-
-        {compact ? (
-          <footer className="plan-review-actions plan-review-actions-compact flex shrink-0 items-center justify-between gap-3 border-t border-line bg-overlay px-4 py-3">
-            {compactStep === "setup" && (
-              <DispatchSummary
-                contextLabel={contextLabel}
-                modelLabel={displayModelLabel}
-                ultrathink={ultrathink}
-                orchestrate={orchestrate}
-                workflowz={workflowz}
-                goal={goal}
-                swarm={swarm}
-                swarmExtraRoles={swarmExtraRoles}
-                branch={dispatchBranch}
-                className="flex-1"
-              />
-            )}
-            <div className="plan-review-action-buttons ml-auto flex shrink-0 items-center gap-2">
-              {compactStep === "review" ? (
-                <>
-                  <Button title="Leave the plan pending — the agent stays paused until you answer here" variant="ghost" onClick={dismiss}>
-                    Not now
-                  </Button>
-                  <Button
-                    title="Decline this plan — the planner's turn ends without executing or revising it; the file stays on disk"
-                    variant="ghost"
-                    onClick={() => void dismissPlanReview(tabId)}
-                  >
-                    Dismiss
-                  </Button>
-                  <Button onClick={() => setCompactStep("refine")}>Refine</Button>
-                  <Button variant="solid" tone="signal" onClick={() => setCompactStep("setup")}>
-                    Execute…
-                  </Button>
-                </>
-              ) : compactStep === "refine" ? (
-                <>
-                  <Button variant="ghost" onClick={() => setCompactStep("review")}>Back to plan</Button>
-                  {councilButton}
-                  <Button variant="solid" tone="signal" onClick={() => void refine()}>Send changes</Button>
-                </>
-              ) : (
-                <>
-                  <Button variant="ghost" onClick={() => setCompactStep("review")}>Back to plan</Button>
-                  <ExecutePlanButton
-                    contextLabel={contextLabel}
-                    checkingOut={branch.checkingOut}
-                    disabled={executeDisabled}
-                    swarm={swarm}
-                    onExecute={() => void execute()}
-                  />
-                </>
-              )}
-            </div>
-          </footer>
-        ) : (
-          <footer className="plan-review-actions flex shrink-0 items-center justify-between gap-4 border-t border-line bg-overlay px-5 py-3">
-            <DispatchSummary
-              contextLabel={contextLabel}
-              modelLabel={displayModelLabel}
-              ultrathink={ultrathink}
-              orchestrate={orchestrate}
-              workflowz={workflowz}
-              goal={goal}
-              swarm={swarm}
-              swarmExtraRoles={swarmExtraRoles}
-              branch={dispatchBranch}
-            />
-
-            <div className="flex shrink-0 items-center gap-2">
-              <Button title="Leave the plan pending — the agent stays paused until you answer here" variant="ghost" onClick={dismiss}>Not now</Button>
-              <Button
-                title="Decline this plan — the planner's turn ends without executing or revising it; the file stays on disk"
-                variant="ghost"
-                onClick={() => void dismissPlanReview(tabId)}
-              >
-                Dismiss
-              </Button>
-              {councilButton}
-              <Button onClick={() => void refine()}>Refine</Button>
+          <PlanReviewCapsule
+            compact={compact}
+            fill={fill}
+            planIsHtml={planIsHtml}
+            activeTab={sheetTab}
+            onTabChange={setSheetTab}
+            dismissLocked={dismissLocked}
+            voiceTriggerRef={voiceTriggerRef}
+            contextShort={contextShort}
+            branchLabel={dispatchBranch}
+            modelLabel={displayModelLabel}
+            thinkingLabel={stagedThinking}
+            swarm={swarm}
+            swarmExtraRoles={swarmExtraRoles}
+            activeModesCount={activeModeLabels.length}
+            activeModeLabels={activeModeLabels}
+            customized={customized}
+            refineBadgeCount={refineBadgeCount}
+            hasRefineDraft={changes.trim() !== ""}
+            voiceLive={liveActive || liveArmed}
+            voicePromoted={voicePromoted}
+            setupContent={setupContent}
+            refineContent={refineContent}
+            voiceContent={liveVoiceSection(false)}
+            executeButton={
               <ExecutePlanButton
                 contextLabel={contextLabel}
                 checkingOut={branch.checkingOut}
                 disabled={executeDisabled}
+                disabledReason={executeDisabledReason}
                 swarm={swarm}
                 onExecute={() => void execute()}
               />
-            </div>
-          </footer>
-        )}
+            }
+          />
+
+          <input
+            ref={filePicker}
+            type="file"
+            accept="image/*,application/pdf,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+            multiple
+            tabIndex={-1}
+            aria-hidden
+            className="sr-only"
+            onChange={(event) => void pickFiles(event)}
+          />
+        </div>
       </div>
     </div>
 
@@ -1803,8 +1776,7 @@ export function PlanReview({
         anchor={planComment}
         onSave={(annotation) => {
           addAnnotations([annotation]);
-          // The compact shell shows one step at a time: land on the refine box.
-          if (compact) setCompactStep("refine");
+          setSheetTab("refine");
           window.getSelection()?.removeAllRanges();
           planFrame?.contentDocument?.getSelection()?.removeAllRanges();
         }}
