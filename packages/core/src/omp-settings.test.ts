@@ -1,5 +1,5 @@
 import * as os from "node:os";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { resolveOmpBinary } from "./paths";
 import { readInstalledOmpVersion } from "./omp-update";
 import { compareVersions } from "./semver";
@@ -2227,7 +2227,7 @@ describe("readWebSearchProviders", () => {
     expect(older.entries.find((e) => e.key === "usage.refreshInterval")).toBeUndefined();
   });
 
-  it("reads and writes the omp 19.4.9 keys (#1622: task.pendingJobs, relocateForeignReasoning, task.agentMcp) and skips them on older binaries", async () => {
+  it("reads and writes the omp 19.4.9 keys (#1622: task.pendingJobs, task.agentMcp) and skips them on older binaries", async () => {
     const human = "task.pendingJobs = handoff (handoff|block)";
     const snapshot = await readOmpSettings(
       { ompPath: OMP, projectCwd: null },
@@ -2235,12 +2235,10 @@ describe("readWebSearchProviders", () => {
         {
           global: {
             "task.pendingJobs": entry("block", "enum", "Subagent Pending Jobs"),
-            relocateForeignReasoning: entry(true, "boolean", "Carry Foreign Reasoning to Claude"),
             [TASK_AGENT_MCP_KEY]: entry({ scout: ["fs"] }, "record", "Agent MCP Servers"),
           },
           pristine: {
             "task.pendingJobs": entry("handoff", "enum", "Subagent Pending Jobs"),
-            relocateForeignReasoning: entry(false, "boolean", "Carry Foreign Reasoning to Claude"),
             [TASK_AGENT_MCP_KEY]: entry({}, "record", "Agent MCP Servers"),
           },
           human,
@@ -2253,11 +2251,6 @@ describe("readWebSearchProviders", () => {
       type: "enum",
       value: "block",
       options: ["handoff", "block"],
-      layer: "global",
-    });
-    expect(snapshot.entries.find((e) => e.key === "relocateForeignReasoning")).toMatchObject({
-      type: "boolean",
-      value: true,
       layer: "global",
     });
     // REPLACE-not-merge record: globalValue is what the section spreads writes onto.
@@ -2274,10 +2267,6 @@ describe("readWebSearchProviders", () => {
       return "";
     };
     await writeOmpSetting({ ompPath: OMP, key: "task.pendingJobs", value: "handoff" }, writeRunner);
-    await writeOmpSetting(
-      { ompPath: OMP, key: "relocateForeignReasoning", value: false },
-      writeRunner,
-    );
     // The whole record rides every write; a per-agent edit is never a partial patch.
     await writeOmpSetting(
       { ompPath: OMP, key: TASK_AGENT_MCP_KEY, value: { scout: [], reviewer: "none" } },
@@ -2285,7 +2274,6 @@ describe("readWebSearchProviders", () => {
     );
     expect(writes).toEqual([
       ["config", "set", "task.pendingJobs", "handoff", "--json"],
-      ["config", "set", "relocateForeignReasoning", "false", "--json"],
       [
         "config",
         "set",
@@ -2300,9 +2288,40 @@ describe("readWebSearchProviders", () => {
       { ompPath: OMP, projectCwd: null },
       fakeRunner({ global: {}, pristine: {} }, null),
     );
-    for (const key of ["task.pendingJobs", "relocateForeignReasoning", TASK_AGENT_MCP_KEY]) {
+    for (const key of ["task.pendingJobs", TASK_AGENT_MCP_KEY]) {
       expect(older.entries.find((e) => e.key === key)).toBeUndefined();
     }
+  });
+
+  it("excludes retired relocateForeignReasoning from read and write boundaries (#1721)", async () => {
+    const snapshot = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner(
+        {
+          global: {
+            relocateForeignReasoning: entry(true, "boolean", "Carry Foreign Reasoning to Claude"),
+          },
+          pristine: {
+            relocateForeignReasoning: entry(false, "boolean", "Carry Foreign Reasoning to Claude"),
+          },
+        },
+        null,
+      ),
+    );
+    expect(snapshot.error).toBeNull();
+    expect(snapshot.entries.find((e) => e.key === "relocateForeignReasoning")).toBeUndefined();
+
+    const invoked = vi.fn();
+    await expect(
+      writeOmpSetting(
+        { ompPath: OMP, key: "relocateForeignReasoning", value: false },
+        async () => {
+          invoked();
+          return "";
+        },
+      ),
+    ).rejects.toThrow("refusing to write unlisted omp setting: relocateForeignReasoning");
+    expect(invoked).not.toHaveBeenCalled();
   });
 
   it("reads and writes the omp 19.4.10 keys (#1666: maxIdleAgents, relayBrowser, predictionTimeoutMs, agentCacheRetentionOverrides, conversationTags) and skips them on older binaries", async () => {

@@ -622,14 +622,6 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // between tool calls instead of thinking summaries (Claude Fable 5,
       // Mythos 5.1+, Opus 5.5, Sonnet 5.5). Plain boolean row.
       "thinkingProgressUpdates",
-      // omp 19.4.9 (issue #1622): after switching to Claude, keep code blocks
-      // and technical notes from other models' reasoning in their tool results
-      // instead of dropping that reasoning (default off). Upstream files it
-      // under its Model tab's Thinking group; thinkingProgressUpdates above —
-      // upstream's Model/Thinking sibling — is the existing home for that
-      // family here. Plain boolean row; an older binary publishes no key, so
-      // the per-key skip rule hides it.
-      "relocateForeignReasoning",
       // omp 19.4.3 (issue #1576): keeps a Claude subscription session's 1-hour
       // prompt cache warm while active, renewing every 30 seconds where
       // Anthropic offers the beta. A cost preference — the renewals bill — so
