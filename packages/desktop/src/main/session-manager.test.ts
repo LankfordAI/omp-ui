@@ -305,6 +305,7 @@ function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: 
   sent: { channel: string; args: unknown[] }[];
   crumbs: BreadcrumbEntry[];
   sessionsRoot: string;
+  tempBaseDir: string;
   restart(spawnGate?: SpawnGate): SessionManager;
 } {
   base = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-manager-"));
@@ -312,6 +313,8 @@ function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: 
   fs.mkdirSync(PROJECT);
   const sessionsRoot = path.join(base, "sessions");
   const archiveRoot = path.join(base, "archive", "sessions");
+  const tempBaseDir = path.join(base, "session-tmp");
+  fs.mkdirSync(tempBaseDir, { recursive: true });
   fs.mkdirSync(path.join(sessionsRoot, LINEAGE), { recursive: true });
   const registryFile = path.join(base, "registry.json");
   seedRegistry(registryFile, {
@@ -387,6 +390,7 @@ function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: 
     getWorktreesRoot: () => path.join(base, "worktrees"),
     getChatsRoot: () => path.join(base, "chats"),
     getFleetWorkspacesRoot: () => path.join(base, "fleet-workspaces"),
+    getTempBaseDir: () => tempBaseDir,
     send: (channel, ...args) => sent.push({ channel, args }),
     broadcast,
     attention: opts.attention,
@@ -446,6 +450,7 @@ function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: 
     sent,
     crumbs,
     sessionsRoot,
+    tempBaseDir,
     restart: (spawnGate?: SpawnGate): SessionManager =>
       track(spawnGate === undefined ? new SessionManager(deps) : new SessionManager({ ...deps, spawnGate })),
   };
@@ -8904,9 +8909,9 @@ describe("host tools and host URIs (issue #688, ADR-0043)", () => {
       expect(fs.readFileSync(pins[0]!, "utf8")).toBe(
         "autolearn:\n  enabled: false\nmnemopi:\n  autoRetain: false\nhindsight:\n  autoRetain: false\n",
       );
-      // #1094: the overlay alone loses to an exported HINDSIGHT_AUTO_RETAIN,
-      // so the rpc spawn carries the child-env pin beside it.
-      expect(options.childEnv).toEqual({ HINDSIGHT_AUTO_RETAIN: "false" });
+      // #1094 & #1710: the overlay alone loses to an exported HINDSIGHT_AUTO_RETAIN,
+      // so the rpc spawn carries the child-env pin alongside the session temp dir.
+      expect(options.childEnv?.[Core.HINDSIGHT_AUTO_RETAIN_ENV]).toBe("false");
       expect(options.extensions).toContainEqual(
         expect.stringMatching(/omp-ui-private-guard\.ts$/),
       );
@@ -8935,9 +8940,9 @@ describe("host tools and host URIs (issue #688, ADR-0043)", () => {
           (file) => path.basename(file) === "omp-ui-private.yml",
         ),
       ).toEqual([]);
-      // #1094: the env pin is private-only — an ordinary spawn keeps the
-      // user's own HINDSIGHT_AUTO_RETAIN.
-      expect(options.childEnv).toBeUndefined();
+      // #1094 & #1710: the private env pin is private-only — an ordinary spawn keeps the
+      // user's own HINDSIGHT_AUTO_RETAIN while still carrying its isolated session TMPDIR.
+      expect(options.childEnv?.[Core.HINDSIGHT_AUTO_RETAIN_ENV]).toBeUndefined();
       const messages = (options.initialCommands ?? []).map((command) => command.message);
       expect(messages).not.toContain(Core.privateGuardArmMessage());
     });
@@ -8950,10 +8955,10 @@ describe("host tools and host URIs (issue #688, ADR-0043)", () => {
         origin: "new", projectCwd: PROJECT, mode: "pty", advisor: false,
         cols: 80, rows: 24, worktree: null, private: true,
       });
-      expect(spawnCalls.at(-1)?.childEnv).toEqual({ HINDSIGHT_AUTO_RETAIN: "false" });
+      expect((spawnCalls.at(-1)?.childEnv as NodeJS.ProcessEnv | undefined)?.[Core.HINDSIGHT_AUTO_RETAIN_ENV]).toBe("false");
 
       await manager.spawn({ origin: "resume", resumeTabId: TAB, cols: 80, rows: 24 });
-      expect(spawnCalls.at(-1)?.childEnv).toEqual({ HINDSIGHT_AUTO_RETAIN: "false" });
+      expect((spawnCalls.at(-1)?.childEnv as NodeJS.ProcessEnv | undefined)?.[Core.HINDSIGHT_AUTO_RETAIN_ENV]).toBe("false");
     });
 
     it("pins the child env on an rpc-ui resume (#1094)", async () => {
@@ -8963,7 +8968,7 @@ describe("host tools and host URIs (issue #688, ADR-0043)", () => {
       await manager.spawn({ origin: "resume", resumeTabId: TAB, cols: 80, rows: 24 });
 
       const options = RpcClientMock.mock.calls.at(-1)?.[0] as { childEnv?: NodeJS.ProcessEnv };
-      expect(options.childEnv).toEqual({ HINDSIGHT_AUTO_RETAIN: "false" });
+      expect(options.childEnv?.[Core.HINDSIGHT_AUTO_RETAIN_ENV]).toBe("false");
     });
 
     it("leaves an ordinary PTY spawn's env unpinned (#1094)", async () => {
@@ -8972,7 +8977,7 @@ describe("host tools and host URIs (issue #688, ADR-0043)", () => {
         origin: "new", projectCwd: PROJECT, mode: "pty", advisor: false,
         cols: 80, rows: 24, worktree: null,
       });
-      expect(spawnCalls.at(-1)?.childEnv).toBeUndefined();
+      expect((spawnCalls.at(-1)?.childEnv as NodeJS.ProcessEnv | undefined)?.[Core.HINDSIGHT_AUTO_RETAIN_ENV]).toBeUndefined();
     });
 
     it("copies the flag to a fork", async () => {
@@ -13346,5 +13351,120 @@ describe("linked plan-to-build review pair atomic worktree & lifecycle rules (is
       message: "Please also update docs",
     });
     expect(onHumanBuilderPrompt).toHaveBeenCalledWith(builderId);
+  });
+});
+
+describe("session temp isolation and lifecycle cleanup (issue #1710)", () => {
+  it("creates and passes per-session temp dir on cold RPC and PTY spawns, removes on settle, and recreates on resume", async () => {
+    const { manager, registry, tempBaseDir } = setup({ mode: "rpc-ui" });
+    const { tabId } = await manager.spawn({
+      origin: "new",
+      projectCwd: PROJECT,
+      mode: "rpc-ui",
+      advisor: false,
+      cols: 80,
+      rows: 24,
+      worktree: null,
+      planMode: false,
+    });
+    const rec = registry.findSession(tabId)!;
+    const expectedDir = Core.sessionTempDirPath(rec.lineageDir, tempBaseDir);
+    const rpcOpts = RpcClientMock.mock.calls.at(-1)?.[0] as { childEnv?: NodeJS.ProcessEnv };
+    expect(rpcOpts.childEnv).toEqual(Core.sessionTempChildEnv(expectedDir));
+    expect(fs.existsSync(expectedDir)).toBe(true);
+    expect(manager.isTempLineageRetained(rec.lineageDir)).toBe(true);
+
+    // Settle reaps the child and deletes the session temp dir.
+    const rpc = rpcInstances.at(-1)!;
+    rpc.kill.mockImplementation(() => {
+      rpc.exit(0);
+    });
+    await expect(manager.settleSession(tabId)).resolves.toBe(true);
+    expect(fs.existsSync(expectedDir)).toBe(false);
+    expect(manager.isTempLineageRetained(rec.lineageDir)).toBe(false);
+
+    // Resuming a settled session recreates the temp dir cleanly.
+    await manager.spawn({ origin: "resume", resumeTabId: tabId, cols: 80, rows: 24 });
+    expect(fs.existsSync(expectedDir)).toBe(true);
+    expect(manager.isTempLineageRetained(rec.lineageDir)).toBe(true);
+
+    // PTY spawn also receives and creates its isolated temp dir.
+    const { tabId: ptyTabId } = await manager.spawn({
+      origin: "new",
+      projectCwd: PROJECT,
+      mode: "pty",
+      advisor: false,
+      cols: 80,
+      rows: 24,
+      worktree: null,
+    });
+    const ptyRec = registry.findSession(ptyTabId)!;
+    const expectedPtyDir = Core.sessionTempDirPath(ptyRec.lineageDir, tempBaseDir);
+    expect(spawnCalls.at(-1)?.childEnv).toEqual(Core.sessionTempChildEnv(expectedPtyDir));
+    expect(fs.existsSync(expectedPtyDir)).toBe(true);
+  });
+
+  it("retains the session temp dir across idle hibernation and removes it on deleteSession", async () => {
+    const { manager, registry, tempBaseDir } = setup({ mode: "rpc-ui" });
+    await manager.spawn({ origin: "resume", resumeTabId: TAB, cols: 80, rows: 24 });
+    const expectedDir = Core.sessionTempDirPath(LINEAGE, tempBaseDir);
+    expect(fs.existsSync(expectedDir)).toBe(true);
+
+    // Idle/snooze park: record remains unsettled so temp dir stays retained.
+    const rpc = rpcInstances.at(-1)!;
+    rpc.kill.mockImplementation(() => {
+      rpc.exit(0);
+    });
+    rpc.frame({ type: "agent_end" });
+    registry.updateSession(TAB, { snoozed: true, snoozedUntilMs: Date.now() + 86_400_000, settledAtMs: null });
+    manager.requestSnoozePark(TAB);
+    const sentCmds = rpc.send.mock.calls.map((call: unknown[]) => call[0]);
+    const probe = sentCmds.find(
+      (cmd): cmd is { type: "get_state"; id: string } =>
+        typeof cmd === "object" && cmd !== null && "type" in cmd && cmd.type === "get_state" && "id" in cmd && typeof cmd.id === "string",
+    );
+    expect(probe).toBeDefined();
+    rpc.frame({
+      type: "response",
+      id: probe!.id,
+      command: "get_state",
+      success: true,
+      data: { queuedMessageCount: 0, isStreaming: false, hasPendingAsyncWork: false },
+    });
+    await vi.waitFor(() => {
+      expect(manager.isLive(TAB)).toBe(false);
+    });
+    expect(fs.existsSync(expectedDir)).toBe(true);
+    expect(manager.isTempLineageRetained(LINEAGE)).toBe(true);
+
+    // deleteSession removes the session temp dir.
+    await manager.deleteSession(TAB, false);
+    expect(fs.existsSync(expectedDir)).toBe(false);
+    expect(manager.isTempLineageRetained(LINEAGE)).toBe(false);
+  });
+
+  it("removes the session temp dir during rollbackSpawn when fresh spawn fails", async () => {
+    const { manager, tempBaseDir } = setup({ mode: "rpc-ui" });
+    const mintedLineage = "omp-ui--proj--99999999-8888-7777-6666-555555555555";
+    mintLineageDirNameMock.mockReturnValueOnce(mintedLineage);
+    RpcClientMock.mockImplementationOnce(() => {
+      throw new Error("boom during rpc boot");
+    });
+
+    await expect(
+      manager.spawn({
+        origin: "new",
+        projectCwd: PROJECT,
+        mode: "rpc-ui",
+        advisor: false,
+        cols: 80,
+        rows: 24,
+        worktree: null,
+        planMode: false,
+      }),
+    ).rejects.toThrow("boom during rpc boot");
+
+    const expectedDir = Core.sessionTempDirPath(mintedLineage, tempBaseDir);
+    expect(fs.existsSync(expectedDir)).toBe(false);
   });
 });

@@ -97,6 +97,9 @@ import {
   privateChildEnv,
   providerKeyEnv,
   privateGuardArmMessage,
+  ensureSessionTempDir,
+  removeSessionTempDir,
+  sessionTempChildEnv,
   routineGuardArmMessage,
   MAX_DOCUMENT_BATCH_BYTES,
   readScratchDocument,
@@ -476,6 +479,10 @@ export interface SessionManagerDependencies {
   getChatsRoot: () => string;
   /** Where disposable ephemeral fleet workspaces live (`<dataDir>/fleet-workspaces`). */
   getFleetWorkspacesRoot?: () => string;
+  /** Base temporary directory for per-session isolated temp dirs (defaults to `os.tmpdir()`). */
+  getTempBaseDir?: () => string;
+  /** Host identifier stamped into per-session temp `.owner` markers (defaults to registry `instanceId`). */
+  getHostId?: () => string;
   send: (channel: string, ...args: unknown[]) => void;
   broadcast: () => Promise<void>;
   attention?: Attention;
@@ -706,6 +713,8 @@ export class SessionManager {
       getSessionsRoot: deps.getSessionsRoot,
       gate: () => this.gate,
       subagentSpawnConfig: () => this.subagentSpawnConfig(),
+      hostId: () => this.hostId(),
+      baseTmpDir: () => this.tempBaseDir(),
       // The warm child's spawn env carries provider credentials through this
       // overlay, captured at build (finding 9, ADR-0010).
       providerEnv: () => providerKeyEnv((envName) => deps.providerKeys.rolloutValue(envName)),
@@ -1185,6 +1194,41 @@ export class SessionManager {
       send: deps.send,
       cli: deps.collabCli,
     });
+  }
+
+  private tempBaseDir(): string {
+    return this.deps.getTempBaseDir?.() ?? os.tmpdir();
+  }
+
+  private hostId(): string {
+    return this.deps.getHostId?.() ?? this.deps.registry.getSetting("instanceId");
+  }
+
+  private buildSessionChildEnv(record: OwnedSessionRecord): NodeJS.ProcessEnv {
+    const dir = ensureSessionTempDir(
+      record.lineageDir,
+      this.hostId(),
+      this.tempBaseDir(),
+    );
+    return {
+      ...sessionTempChildEnv(dir),
+      ...privateChildEnv(record.private),
+    };
+  }
+
+  /**
+   * True when `lineageDir`'s isolated temp dir must be retained during a `/tmp`
+   * sweep: any unsettled registry session (including idle-hibernated/snoozed),
+   * any currently live process, or any parked/building warm-pool slot.
+   */
+  isTempLineageRetained(lineageDir: string): boolean {
+    if (this.deps.registry.sessions.some((s) => s.lineageDir === lineageDir && s.settledAtMs === null)) {
+      return true;
+    }
+    for (const entry of this.live.values()) {
+      if (entry.record.lineageDir === lineageDir) return true;
+    }
+    return this.warmPool.activeLineageDirs().has(lineageDir);
   }
 
   private obsidianList(): Promise<ObsidianListEntry[]> {
@@ -2137,6 +2181,15 @@ export class SessionManager {
                 fail("remove spawned ephemeral fleet workspace", error);
               }
             }
+            if (!this.isTempLineageRetained(freshRecord.lineageDir)) {
+              const removed = await removeSessionTempDir(
+                freshRecord.lineageDir,
+                this.tempBaseDir(),
+              );
+              if (!removed) {
+                console.warn("[sessions] session temp dir rollback cleanup failed; the periodic sweep retries");
+              }
+            }
             }
           }
           if (
@@ -2295,11 +2348,9 @@ export class SessionManager {
         this.deps.registry.getSetting("chatToolOverrides"),
         ptyOmpVersion,
       ),
-      // #1094: the overlay's hindsight.autoRetain pin loses to an exported
-      // HINDSIGHT_AUTO_RETAIN=true (upstream's env handle outranks config
-      // layers), so the private spawn pins it off in its own environment.
-      childEnv: privateChildEnv(record.private),
-      // omp children get provider credentials through this overlay only —
+      // #1094 & #1710: per-session isolated TMPDIR plus the private-session
+      // HINDSIGHT_AUTO_RETAIN=false pin (merged last so privacy pin stays explicit).
+      childEnv: this.buildSessionChildEnv(record),
       // the sanitized base env strips them (finding 9, ADR-0010).
       providerEnv: providerKeyEnv((envName) => this.deps.providerKeys.rolloutValue(envName)),
     });
@@ -2863,12 +2914,18 @@ export class SessionManager {
       try {
         await this.deps.broadcast();
       } catch (err) {
-        if (adopted !== null) killWarmClient(adopted.client);
+        if (adopted !== null) {
+          killWarmClient(adopted.client);
+          void removeSessionTempDir(adopted.dirName, this.tempBaseDir());
+        }
         throw err;
       }
       if (!this.deps.registry.sessions.some((s) => s.tabId === record.tabId)) {
         // Deleted from the published row inside the window: nothing owns the dir.
-        if (adopted !== null) killWarmClient(adopted.client);
+        if (adopted !== null) {
+          killWarmClient(adopted.client);
+          void removeSessionTempDir(adopted.dirName, this.tempBaseDir());
+        }
         throw new Error(`session ${record.tabId} was deleted while starting`);
       }
       if (adopted !== null && adopted.client.dead) {
@@ -2876,6 +2933,10 @@ export class SessionManager {
         this.deps.breadcrumb?.record("warm-miss", { tabId: record.tabId });
         adopted = null;
       }
+    }
+    if (adopted !== null) {
+      // Guarantee the warm slot's isolated temp dir exists on disk at adoption.
+      ensureSessionTempDir(record.lineageDir, this.hostId(), this.tempBaseDir());
     }
     const commandsAtReady = (): object[] => {
       const current = this.deps.registry.sessions.find(session => session.tabId === record.tabId);
@@ -2995,12 +3056,10 @@ export class SessionManager {
             ...(autoThinking ? { thinking: "auto" } : {}),
             advisor: record.advisor,
             configOverlays,
-            // #1094: same child-env pin as the PTY builder — a private
-            // session's HINDSIGHT_AUTO_RETAIN=false rides this spawn only.
-            // The warm slot can never carry it (private spawns are excluded
-            // from reservation), so only the cold boot needs it.
-            childEnv: privateChildEnv(record.private),
-            // omp children get provider credentials through this overlay
+            // #1094 & #1710: per-session isolated TMPDIR plus the private
+            // session's HINDSIGHT_AUTO_RETAIN=false pin. Warm slots already
+            // booted under this lineageDir's temp dir (and exclude private).
+            childEnv: this.buildSessionChildEnv(record),
             // only — the sanitized base env strips them (finding 9).
             providerEnv: {
               ...providerKeyEnv((envName) => this.deps.providerKeys.rolloutValue(envName)),
@@ -4945,6 +5004,12 @@ export class SessionManager {
           if (clearedSnooze) this.deps.onSnoozeCleared?.(tabId);
           changed = true;
         }
+        if (!this.isTempLineageRetained(rec.lineageDir)) {
+          const removed = await removeSessionTempDir(rec.lineageDir, this.tempBaseDir());
+          if (!removed) {
+            console.warn("[sessions] session temp dir cleanup failed on settle; the periodic sweep retries");
+          }
+        }
         if (rec.ephemeralWorkspace != null && !rec.ephemeralWorkspace.cleanedAt && this.deps.getFleetWorkspacesRoot) {
           try {
             await removeFleetWorkspaceDir(this.deps.getFleetWorkspacesRoot(), rec.ephemeralWorkspace.workspacePath);
@@ -5572,6 +5637,12 @@ export class SessionManager {
         (err: unknown) =>
           console.warn("[sessions] ephemeral workspace cleanup failed; the boot sweep retries:", err),
       );
+    }
+    if (!this.isTempLineageRetained(record.lineageDir)) {
+      const removed = await removeSessionTempDir(record.lineageDir, this.tempBaseDir());
+      if (!removed) {
+        console.warn("[sessions] session temp dir cleanup failed on delete; the periodic sweep retries");
+      }
     }
     await this.deps.broadcast();
   }

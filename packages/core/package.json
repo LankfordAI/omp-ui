@@ -116,7 +116,8 @@
     "./appimage-env": "./src/appimage-env.ts",
     "./atomic-write": "./src/atomic-write.ts",
     "./registry": "./src/registry.ts",
-    "./settled-retention-constants": "./src/settled-retention-constants.ts"
+    "./settled-retention-constants": "./src/settled-retention-constants.ts",
+    "./session-temp": "./src/session-temp.ts"
   },
   "scripts": {
     "test": "vitest run --passWithNoTests",

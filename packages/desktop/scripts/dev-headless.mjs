@@ -8,7 +8,7 @@
 // URL another omp-ui instance can load in its browser pane.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createServer } from "node:net";
@@ -53,10 +53,21 @@ if (pane) {
   seeded.remotePort = await freePort();
   seeded.remoteToken = paneToken;
 }
+let ownedTempDir = null;
 if (!env.OMP_UI_REGISTRY_PATH) {
-  const dir = mkdtempSync(join(tmpdir(), "omp-ui-headless-"));
-  env.OMP_UI_REGISTRY_PATH = join(dir, "registry.json");
+  ownedTempDir = mkdtempSync(join(tmpdir(), "omp-ui-headless-"));
+  env.OMP_UI_REGISTRY_PATH = join(ownedTempDir, "registry.json");
 }
+const cleanupTempDir = () => {
+  if (ownedTempDir === null) return;
+  const dir = ownedTempDir;
+  ownedTempDir = null;
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // Best effort; TempSweep reaps stale omp-ui-headless-* dirs after 24 h.
+  }
+};
 // An existing registry keeps everything it has; the seeded keys above win.
 let doc = { schemaVersion: 1 };
 try {
@@ -156,5 +167,6 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 }
 child.on("exit", (code, signal) => {
   viteChild?.kill();
+  cleanupTempDir();
   process.exit(code ?? (signal ? 1 : 0));
 });

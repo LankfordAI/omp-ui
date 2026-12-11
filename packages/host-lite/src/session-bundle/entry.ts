@@ -21,8 +21,11 @@ import {
   RoutineStore,
   SessionSpendDiskCache,
   SettledRetention,
+  TempSweep,
   TITLE_MODEL_ROLES,
   checkoutBranch,
+  clearDocumentScratch,
+  clearImageScratch,
   createBranch,
   currentWorktreeBranch,
   detectProjectIcon,
@@ -398,6 +401,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
   // bundle shims it anyway; this keeps a unit-tested desktop build honest).
   const manager = new SessionManager({
     ...input,
+    getHostId: input.getHostId ?? (() => input.instanceId ?? input.registry.getSetting("instanceId")),
     send: emit,
     broadcast,
     swarmWorkerRelay,
@@ -549,6 +553,24 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
   });
   settledRetention.start();
 
+  const tempSweep = new TempSweep({
+    baseTmpDir: input.getTempBaseDir?.(),
+    hostId: input.getHostId?.() ?? input.instanceId ?? input.registry.getSetting("instanceId"),
+    isRetainedLineage: (lineageDir) => manager.isTempLineageRetained(lineageDir),
+    onSwept: (res) => {
+      const total =
+        res.removedSessionDirs.length +
+        res.removedScratchFiles.length +
+        res.removedLeftovers.length;
+      if (total > 0) {
+        console.log(
+          `[host-lite] temp sweep removed ${res.removedSessionDirs.length} session dir(s), ` +
+            `${res.removedScratchFiles.length} scratch file(s), ${res.removedLeftovers.length} leftover(s)`,
+        );
+      }
+    },
+  });
+  tempSweep.start();
   const routinesControl: LiteRoutinesControl = {
     state: () => routines.state(),
     enable: async (caps) => {
@@ -1411,7 +1433,10 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       await Promise.allSettled([...projectProbes]);
       await routines.disposeAsync();
       settledRetention.dispose();
+      tempSweep.dispose();
       manager.killAll();
+      clearImageScratch();
+      clearDocumentScratch();
       swarmWorkerRelay.dispose();
       sinks.clear();
     },

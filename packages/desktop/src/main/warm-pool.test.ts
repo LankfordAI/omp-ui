@@ -486,3 +486,113 @@ describe("sanitizeWarmTemplate", () => {
     expect(a.lineageDir).not.toBe(b.lineageDir);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Session temp isolation (issue #1710)
+// ---------------------------------------------------------------------------
+
+describe("WarmRpcPool session temp dir lifecycle", () => {
+  it("tracks activeLineageDirs for parked slot and deletes temp dir on un-adopted release and dispose", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "warm-temp-"));
+    tmpDirs.push(root);
+    const tempBase = path.join(root, "tmp");
+    fs.mkdirSync(tempBase);
+    const pool = new WarmRpcPool({
+      registry: Registry.load(path.join(root, "registry.json")),
+      getSessionsRoot: () => root,
+      gate: () => NO_GATE,
+      subagentSpawnConfig: () => NO_CONFIG,
+      enabled: () => true,
+      hostId: () => "warm-host",
+      baseTmpDir: () => tempBase,
+    });
+
+    const lineageA = "omp-ui--proj--11111111-2222-3333-4444-555555555555";
+    const dirA = Core.ensureSessionTempDir(lineageA, "warm-host", tempBase);
+    const c1 = fakeClient();
+    const s1: WarmSlot = { client: c1.client, planKey: "plan-A", dirName: lineageA, dirHash: "h1" };
+    park(pool, s1);
+    expect(pool.activeLineageDirs().has(lineageA)).toBe(true);
+
+    // Releasing an armed slot kills it and removes its session temp dir.
+    const lineageB = "omp-ui--proj--aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const dirB = Core.ensureSessionTempDir(lineageB, "warm-host", tempBase);
+    const c2 = fakeClient();
+    c2.setArmed();
+    pool.release({ client: c2.client, planKey: "plan-B", dirName: lineageB, dirHash: "h2" });
+    await vi.waitFor(() => {
+      expect(fs.existsSync(dirB)).toBe(false);
+    });
+    expect(fs.existsSync(dirA)).toBe(true);
+
+    // Disposing the pool removes the parked slot's temp dir too.
+    pool.dispose();
+    expect(pool.activeLineageDirs().size).toBe(0);
+    await vi.waitFor(() => {
+      expect(fs.existsSync(dirA)).toBe(false);
+    });
+  });
+
+  it("passes sessionTempChildEnv during build and removes the temp dir on build failure", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "warm-build-temp-"));
+    tmpDirs.push(root);
+    const tempBase = path.join(root, "tmp");
+    const projectCwd = path.join(root, "project");
+    fs.mkdirSync(tempBase);
+    fs.mkdirSync(projectCwd);
+    const registry = Registry.load(path.join(root, "registry.json"));
+    registry.setSetting("autoresearchEnabled", false);
+    registry.setSetting("councilEnabled", false);
+
+    const template = sanitizeWarmTemplate(ownedSessionRecord({ projectCwd }));
+    const expectedDir = Core.sessionTempDirPath(template.lineageDir, tempBase);
+    const capturedChildEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
+
+    let triggerDeath: ((code: number | null) => void) | null = null;
+    const rpcSpy = vi.spyOn(Core, "RpcClient").mockImplementation(function (this: unknown, opts: Core.RpcClientOpts) {
+      capturedChildEnvs.push(opts.childEnv);
+      const mockClient = {
+        armed: false,
+        dead: false,
+        kill: vi.fn(() => {
+          mockClient.dead = true;
+          triggerDeath?.(0);
+        }),
+        onDeath: vi.fn((cb: (code: number | null) => void) => {
+          triggerDeath = cb;
+        }),
+      };
+      // Fail the warm build by triggering child death before ready.
+      queueMicrotask(() => {
+        mockClient.dead = true;
+        triggerDeath?.(1);
+      });
+      return mockClient as unknown as RpcClient;
+    } as never);
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const pool = new WarmRpcPool({
+      registry,
+      getSessionsRoot: () => root,
+      gate: () => NO_GATE,
+      subagentSpawnConfig: () => NO_CONFIG,
+      enabled: () => true,
+      hostId: () => "warm-host",
+      baseTmpDir: () => tempBase,
+    });
+    try {
+      pool.scheduleRefill({ planKey: "plan-fail", ompPath: "/fake/omp", template });
+      await vi.waitFor(() => {
+        expect(warning).toHaveBeenCalled();
+      });
+      expect(capturedChildEnvs).toEqual([Core.sessionTempChildEnv(expectedDir)]);
+      await vi.waitFor(() => {
+        expect(fs.existsSync(expectedDir)).toBe(false);
+      });
+      expect(pool.activeLineageDirs().size).toBe(0);
+    } finally {
+      pool.dispose();
+      warning.mockRestore();
+      rpcSpy.mockRestore();
+    }
+  });
+});

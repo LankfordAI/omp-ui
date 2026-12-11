@@ -1,9 +1,13 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import * as os from "node:os";
 import {
   RpcClient,
+  ensureSessionTempDir,
   mintLineageDirName,
+  removeSessionTempDir,
+  sessionTempChildEnv,
   type OwnedSessionRecord,
   type Registry,
 } from "@omp-ui/core";
@@ -52,6 +56,10 @@ export interface WarmRpcPoolDeps {
    * build — same "keys bind at process start" rule as ADR-0010.
    */
   providerEnv?: () => NodeJS.ProcessEnv;
+  /** Host identifier stamped into each warm session temp dir's `.owner` marker. */
+  hostId?: () => string;
+  /** Base temporary directory (defaults to `os.tmpdir()`); injectable for tests. */
+  baseTmpDir?: () => string;
 }
 
 /** Two consecutive build failures park the pool for the process — a machine that cannot boot one warm child will not benefit from retries. */
@@ -200,10 +208,27 @@ export function sanitizeWarmTemplate(record: OwnedSessionRecord): OwnedSessionRe
 export class WarmRpcPool {
   #slot: WarmSlot | null = null;
   #buildingClient: RpcClient | null = null;
+  #buildingLineageDir: string | null = null;
   #failures = 0;
   #disposed = false;
 
   constructor(private readonly deps: WarmRpcPoolDeps) {}
+
+  /** Lineage dirs currently owned by the parked slot or an in-flight warm build. */
+  activeLineageDirs(): Set<string> {
+    const dirs = new Set<string>();
+    if (this.#slot !== null) dirs.add(this.#slot.dirName);
+    if (this.#buildingLineageDir !== null) dirs.add(this.#buildingLineageDir);
+    return dirs;
+  }
+
+  #hostId(): string {
+    return this.deps.hostId?.() ?? this.deps.registry.getSetting("instanceId");
+  }
+
+  #baseTmpDir(): string {
+    return this.deps.baseTmpDir?.() ?? os.tmpdir();
+  }
 
   /** True while a reserve could ever succeed (ungated, switched on, not failed out). */
   available(): boolean {
@@ -241,6 +266,7 @@ export class WarmRpcPool {
       this.#slot = slot;
     } else {
       killWarmClient(slot.client);
+      void removeSessionTempDir(slot.dirName, this.#baseTmpDir());
     }
   }
 
@@ -263,15 +289,28 @@ export class WarmRpcPool {
 
   dispose(): void {
     this.#disposed = true;
-    if (this.#slot !== null) killWarmClient(this.#slot.client);
+    const baseTmpDir = this.#baseTmpDir();
+    const slot = this.#slot;
     this.#slot = null;
-    if (this.#buildingClient !== null) killWarmClient(this.#buildingClient);
+    if (slot !== null) {
+      killWarmClient(slot.client);
+      void removeSessionTempDir(slot.dirName, baseTmpDir);
+    }
+    const buildingClient = this.#buildingClient;
+    const buildingLineageDir = this.#buildingLineageDir;
     this.#buildingClient = null;
+    this.#buildingLineageDir = null;
+    if (buildingClient !== null) killWarmClient(buildingClient);
+    if (buildingLineageDir !== null) {
+      void removeSessionTempDir(buildingLineageDir, baseTmpDir);
+    }
   }
 
   /** Mirrors `spawnRpc`'s writes exactly, then boots deferred and hashes the settled dir. */
   async #build(plan: WarmPlan): Promise<void> {
     const dir = path.join(this.deps.getSessionsRoot(), plan.template.lineageDir);
+    const baseTmpDir = this.#baseTmpDir();
+    this.#buildingLineageDir = plan.template.lineageDir;
     let client: RpcClient | null = null;
     try {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -302,7 +341,15 @@ export class WarmRpcPool {
         this.deps.registry.getSetting("chatToolOverrides"),
       );
       if (council.overlayPath !== null) configOverlays.push(council.overlayPath);
-      if (this.#disposed) return;
+      if (this.#disposed) {
+        void removeSessionTempDir(plan.template.lineageDir, baseTmpDir);
+        return;
+      }
+      const sessionTempDir = ensureSessionTempDir(
+        plan.template.lineageDir,
+        this.#hostId(),
+        baseTmpDir,
+      );
       let resolveReady: () => void = () => {};
       const ready = new Promise<void>((resolve) => {
         resolveReady = resolve;
@@ -318,6 +365,7 @@ export class WarmRpcPool {
         // the auto-thinking flag — mirror it or frames lack configured:"auto".
         ...(plan.template.thinkingLevel === "auto" ? { thinking: "auto" } : {}),
         configOverlays,
+        childEnv: sessionTempChildEnv(sessionTempDir),
         ...(this.deps.providerEnv !== undefined ? { providerEnv: this.deps.providerEnv() } : {}),
         extensions,
         onBootReady: resolveReady,
@@ -335,6 +383,7 @@ export class WarmRpcPool {
       });
       if (this.#disposed) {
         killWarmClient(booted);
+        void removeSessionTempDir(plan.template.lineageDir, baseTmpDir);
         return;
       }
       this.#slot = {
@@ -346,14 +395,19 @@ export class WarmRpcPool {
       this.#failures = 0;
       const slot = this.#slot;
       booted.onDeath(() => {
-        if (this.#slot === slot) this.#slot = null;
+        if (this.#slot === slot) {
+          this.#slot = null;
+          void removeSessionTempDir(slot.dirName, baseTmpDir);
+        }
       });
     } catch (err) {
       this.#failures += 1;
       if (client !== null) killWarmClient(client);
+      void removeSessionTempDir(plan.template.lineageDir, baseTmpDir);
       console.warn(`[warm-pool] build failed (${this.#failures}):`, err);
     } finally {
       this.#buildingClient = null;
+      this.#buildingLineageDir = null;
     }
   }
 }
