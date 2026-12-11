@@ -13,6 +13,7 @@ import {
   COMPOSER_PREDICTIONS_COMMAND,
   COMPOSER_PREDICTIONS_REQUEST_PREFIX,
 } from "@omp-ui/core/composer-predictions";
+import { STEP_SUMMARIES_COMMAND } from "@omp-ui/core/step-summaries";
 import { isHtmlPlanPath, planMessage } from "@omp-ui/core/plan";
 import type { ScheduledPromptRequest } from "@omp-ui/core/scheduled-prompt";
 import { parseExperimentProposalTitle } from "@omp-ui/core/autoresearch";
@@ -241,6 +242,7 @@ export type SessionParamsSlice = Pick<
   | "refreshSessionSpend"
   | "refreshComposerPredictions"
   | "requestComposerPrediction"
+  | "refreshStepSummaries"
   | "refreshSubagents"
   | "openSubagent"
   | "closeSubagent"
@@ -3475,6 +3477,14 @@ export function createSessionParamsSlice(
     });
   };
 
+  const refreshStepSummaries = async (tabId: string): Promise<void> => {
+    // Arm and republish current branch step summaries over setStatus (issue #1689).
+    await m.runBridgeCommand(tabId, STEP_SUMMARIES_COMMAND, "", {
+      allowDuringBoot: true,
+      quiet: true,
+    });
+  };
+
   const requestComposerPrediction = async (tabId: string, requestId: string): Promise<void> => {
     // One billed prediction request (issue #1239). Quiet like every bridge
     // shot, and NOT allowDuringBoot: a booting session has no completed turn
@@ -3640,6 +3650,7 @@ export function createSessionParamsSlice(
     refreshSessionSpend,
     refreshComposerPredictions,
     requestComposerPrediction,
+    refreshStepSummaries,
     refreshSubagents,
     openSubagent,
     closeSubagent,

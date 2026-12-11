@@ -3,6 +3,8 @@ import {
   COMPOSER_PREDICTION_ALTERNATIVES_KEY,
   COMPOSER_PREDICTION_TIMEOUT_MS_KEY,
   COMPOSER_PREDICTIONS_KEY,
+  DISPLAY_SHOW_TOKEN_USAGE_KEY,
+  DISPLAY_STEP_SUMMARIES_KEY,
   LIVE_VOICE_SETTING_KEY,
   SPEECH_CLOUD_SETTING_KEY,
   SPEECH_SPEED_SETTING_KEY,
@@ -18,6 +20,7 @@ import { Button, Switch } from "../ui";
 import { DisplaySection, ThemesTab } from "./AppearancePage";
 import { AudioDevicePicker, type AudioDevicesLoad } from "./AudioDevicePicker";
 import { ComposerPredictionSection } from "./ComposerPredictionSection";
+import { StepSummariesSection } from "./StepSummariesSection";
 import {
   DictationModelPicker,
   NOTIFICATION_CUE_PREVIEWS,
@@ -268,6 +271,14 @@ export function AppearanceDomain({ ctx }: { ctx: DomainViewContext }) {
               masterEntry={byKey.get(COMPOSER_PREDICTIONS_KEY)}
               alternativesEntry={byKey.get(COMPOSER_PREDICTION_ALTERNATIVES_KEY)}
               timeoutEntry={byKey.get(COMPOSER_PREDICTION_TIMEOUT_MS_KEY)}
+              pendingKey={ctx.pendingKey}
+              commit={ctx.commit}
+            />
+          </div>
+          <div data-setting-id={`omp:${DISPLAY_STEP_SUMMARIES_KEY}`}>
+            <StepSummariesSection
+              tokenUsageEntry={byKey.get(DISPLAY_SHOW_TOKEN_USAGE_KEY)}
+              stepSummariesEntry={byKey.get(DISPLAY_STEP_SUMMARIES_KEY)}
               pendingKey={ctx.pendingKey}
               commit={ctx.commit}
             />

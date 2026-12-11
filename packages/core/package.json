@@ -25,6 +25,7 @@
     "./advisor-catchup": "./src/advisor-catchup.ts",
     "./session-spend": "./src/session-spend.ts",
     "./composer-predictions": "./src/composer-predictions.ts",
+    "./step-summaries": "./src/step-summaries.ts",
     "./limits": "./src/limits.ts",
     "./context-breakdown": "./src/context-breakdown.ts",
     "./held-prompt": "./src/held-prompt.ts",

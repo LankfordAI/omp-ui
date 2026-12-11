@@ -2553,5 +2553,10 @@ describe("readWebSearchProviders", () => {
         type: "record",
       });
     }
+    if (version !== null && compareVersions(version, "19.4.11") >= 0) {
+      expect(snapshot.entries.find((e) => e.key === DISPLAY_STEP_SUMMARIES_KEY)).toMatchObject({
+        type: "boolean",
+      });
+    }
   }, 30_000);
 });

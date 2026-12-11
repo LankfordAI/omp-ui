@@ -653,6 +653,9 @@ export function disposeTabRuntime(
     // Likewise the prediction bridge's availability: its processKey is dead,
     // and the successor republishes on the boot arm (#1239).
     composerPredictions: null,
+    // Likewise the step-summaries bridge's captions: its processKey is dead,
+    // and the successor republishes on the boot arm (#1689).
+    stepSummaries: null,
     // Likewise the observed warming method: it describes the dead process's
     // warmer, and the successor refreshes only if it warms again (#1238).
     cacheWarming: null,
@@ -734,6 +737,7 @@ function freshRpcTabState(
     asyncJobsKillError: null,
     sessionSpend: null,
     composerPredictions: null,
+    stepSummaries: null,
     cacheWarming: null,
     capabilities: null,
     capabilitiesLoad: "idle",
@@ -813,6 +817,8 @@ export function createRpcCommandSlice(
     // count the delegated edits too. Idempotent, quiet, and gated internally
     // (a still-running async child waits for its jobs snapshot).
     void ensureSpawnChanges(tabId, get, m);
+    // Re-sync step summaries after history reloads (branch/rewind/fork, #1689).
+    void get().refreshStepSummaries(tabId);
   };
 
   const bootRpcTab = async (tabId: string, opts?: { fromReady?: boolean }): Promise<void> => {
@@ -987,6 +993,9 @@ export function createRpcCommandSlice(
       // binds its ui channel and publishes availability; every billed request
       // comes later, only from an idle tab with an empty composer.
       void get().refreshComposerPredictions(tabId);
+      // Arm the step-summaries bridge (issue #1689): binds its ui channel,
+      // replays saved captions for the current branch, and enables live captioning.
+      void get().refreshStepSummaries(tabId);
       // Arm the side-commands bridge (issue #955): publishes the live
       // session's side: true file commands.
       void get().refreshSideCommands(tabId);

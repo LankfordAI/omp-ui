@@ -16,6 +16,7 @@ import { ASYNC_JOBS_COMMAND } from "@omp-ui/core/async-jobs";
 import { SESSION_SPEND_COMMAND } from "@omp-ui/core/session-spend";
 import { SIDE_COMMANDS_COMMAND } from "@omp-ui/core/side-commands";
 import { COMPOSER_PREDICTIONS_COMMAND } from "@omp-ui/core/composer-predictions";
+import { STEP_SUMMARIES_COMMAND } from "@omp-ui/core/step-summaries";
 import { GUIDED_ROUTINE_COMMAND } from "@omp-ui/core/routine";
 import { isOutsideSenderKind } from "@omp-ui/core/fleet";
 import { parseSwarmSteerInput } from "@omp-ui/core/swarm";
@@ -259,6 +260,7 @@ export const Composer = memo(function Composer({
           c.name !== SESSION_SPEND_COMMAND &&
           c.name !== SIDE_COMMANDS_COMMAND &&
           c.name !== COMPOSER_PREDICTIONS_COMMAND &&
+          c.name !== STEP_SUMMARIES_COMMAND &&
           !owned.has(c.name),
       ),
     ];
