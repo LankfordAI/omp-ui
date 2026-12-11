@@ -324,6 +324,13 @@ describe("RpcTab plan-review takeover (issue #277)", () => {
   it("preserves the staged execution context when the same gate is reopened", () => {
     seedPendingReview();
     renderTab(true);
+    const openSetup = () => {
+      const trigger = dock()!.querySelector<HTMLButtonElement>('button[aria-label="Implementation setup"]')!;
+      if (trigger.getAttribute("aria-expanded") !== "true") {
+        act(() => trigger.click());
+      }
+    };
+    openSetup();
     const fresh = [...document.body.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find(
       (button) => button.textContent?.startsWith("Fresh session"),
     )!;
@@ -334,6 +341,7 @@ describe("RpcTab plan-review takeover (issue #277)", () => {
     expect(dock()).toBeNull();
     act(() => useStore.getState().showPlanReview(TAB));
 
+    openSetup();
     const reopenedFresh = [...document.body.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find(
       (button) => button.textContent?.startsWith("Fresh session"),
     )!;
@@ -413,13 +421,20 @@ describe("RpcTab plan-review takeover (issue #277)", () => {
 
     expect(dock()).not.toBeNull();
     expect(document.body.querySelector('[role="dialog"][aria-label="Prompt options"]')).toBeNull();
+    // Open Live voice in the PlanReview capsule to verify the review voice control is mounted.
+    act(() => {
+      dock()!.querySelector<HTMLButtonElement>('button[aria-label="Live voice"]')!.click();
+    });
     expect(document.body.querySelectorAll('button[aria-label="Start live voice"]')).toHaveLength(1);
     expect(dock()!.querySelector('button[aria-label="Start live voice"]')).not.toBeNull();
     expect(findComposer()).toBe(box);
     expect(draftText(box)).toBe("draft before review");
     expect(start).not.toHaveBeenCalled();
 
-    const defer = [...dock()!.querySelectorAll<HTMLButtonElement>("button")].find(
+    act(() => {
+      dock()!.querySelector<HTMLButtonElement>('button[aria-label="Plan actions"]')!.click();
+    });
+    const defer = [...dock()!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
       (button) => button.textContent?.trim() === "Not now",
     )!;
     await act(async () => defer.click());
