@@ -1,14 +1,18 @@
-import { parseMarkdown, type MdBlock, type MdListItem, type MdSpan, type MdTableTail } from "./markdown";
-import {
-  childNodesOf,
-  HTML_NS,
-  MATH_ML_NS,
-  parsePlanSource,
-  SVG_NS,
-  type DefaultElement,
-  type DefaultNode,
-  type DefaultTextNode,
-} from "./plan-source";
+import { formatPlanCodeBlock, markdownPlanReviewText } from "./plan-review-markdown";
+import { parse, type DefaultTreeAdapterTypes } from "parse5";
+
+type DefaultNode = DefaultTreeAdapterTypes.Node;
+type DefaultElement = DefaultTreeAdapterTypes.Element;
+type DefaultTextNode = DefaultTreeAdapterTypes.TextNode;
+type DefaultChildNode = DefaultTreeAdapterTypes.ChildNode;
+
+const HTML_NS = "http://www.w3.org/1999/xhtml";
+const SVG_NS = "http://www.w3.org/2000/svg";
+const MATH_ML_NS = "http://www.w3.org/1998/Math/MathML";
+
+function childNodesOf(node: DefaultNode): DefaultChildNode[] {
+  return "childNodes" in node ? node.childNodes : [];
+}
 
 const OMITTED_ELEMENTS: Record<string, true> = {
   head: true, script: true, style: true, template: true, noscript: true,
@@ -48,10 +52,7 @@ function rawText(node: DefaultNode, math = false): string {
   return text;
 }
 
-function codeBlock(text: string, lang: string | null, diagram = false): string {
-  const label = diagram ? "Diagram source (Mermaid)" : lang ? `Code (${lang})` : "Code";
-  return `[${label}]\n${text}\n[/${diagram ? "Diagram source" : "Code"}]`;
-}
+const codeBlock = formatPlanCodeBlock;
 
 /** Normalization applies only to prose; raw blocks never pass through it. */
 function htmlLines(root: DefaultNode, labelsOnly = false): string[] {
@@ -230,70 +231,14 @@ function htmlLines(root: DefaultNode, labelsOnly = false): string[] {
   return lines;
 }
 
-function markdownSpans(spans: readonly MdSpan[]): string {
-  return spans.map((span) => {
-    switch (span.kind) {
-      case "em":
-      case "strong":
-      case "link":
-        return markdownSpans(span.spans);
-      case "code":
-        return `\`${span.text}\``;
-      case "math":
-        return `$${span.text}$`;
-      case "citation":
-        return span.raw;
-      default:
-        return span.text;
-    }
-  }).join("");
-}
-
-function markdownItems(items: readonly MdListItem[], ordered: boolean, depth: number): string {
-  return items.map((item, index) => {
-    const indent = "  ".repeat(depth);
-    const content = markdownBlocks(item.blocks, depth);
-    const children = item.children.map((child) => markdownItems(child.items, child.ordered, depth + 1));
-    return `${indent}${ordered ? `${index + 1}.` : "-"} ${content}` +
-      (children.length > 0 ? `\n${children.join("\n")}` : "");
-  }).join("\n");
-}
-
-/** Row-per-line cell projection; alignment is presentation, not review text. */
-function tableText(table: MdTableTail): string {
-  return [table.headers, ...table.rows]
-    .map((row) => row.map(markdownSpans).join(" | ")).join("\n");
-}
-
-function markdownBlocks(blocks: readonly MdBlock[], depth = 0): string {
-  return blocks.map((block) => {
-    switch (block.kind) {
-      case "p":
-        return markdownSpans(block.spans);
-      case "heading":
-        return `${"#".repeat(block.level)} ${markdownSpans(block.spans)}`;
-      case "quote": {
-        const prose = markdownSpans(block.spans).split("\n").map((line) => `> ${line}`).join("\n");
-        // A quoted table (#876) projects below the quote prose, un-prefixed.
-        return block.table ? (prose ? `${prose}\n\n${tableText(block.table)}` : tableText(block.table)) : prose;
-      }
-      case "list":
-        return markdownItems(block.items, block.ordered, depth);
-      case "code":
-        return codeBlock(block.text, block.lang, block.lang?.toLowerCase() === "mermaid");
-      case "math":
-        return `[Math]\n${block.text}\n[/Math]`;
-      case "table":
-        return tableText(block);
-      case "rule":
-        return "---";
-    }
-  }).join("\n\n");
+/** HTML plan projection (depends on parse5, loaded on demand for HTML plans). */
+export function htmlPlanReviewText(source: string): string {
+  return htmlLines(parse(source, { scriptingEnabled: false })).join("\n");
 }
 
 /** Complete authored artifact projection; no character budget or source rewrite. */
 export function planReviewText(source: string, format: "html" | "markdown"): string {
   return format === "html"
-    ? htmlLines(parsePlanSource(source).document).join("\n")
-    : markdownBlocks(parseMarkdown(source));
+    ? htmlPlanReviewText(source)
+    : markdownPlanReviewText(source);
 }

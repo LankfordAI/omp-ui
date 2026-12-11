@@ -126,22 +126,29 @@ import {
 import { supportsNativeLive } from "../../lib/live-voice";
 import { canOpenLivePeer, openLivePeer, type LivePeer } from "../../lib/live-peer";
 import { openSttCapture, sttMicErrorMessage } from "../../lib/stt-capture";
+import { markdownPlanReviewText } from "../../lib/plan-review-markdown";
 import type { CompactionOutcome, PromptAttachments, RpcTabState, UiStore, WordPredictionFeedback } from "../types";
 
-type PlanReviewTextFn = (source: string, format: "html" | "markdown") => string;
-let loadedPlanReviewText: PlanReviewTextFn | null = null;
-let planReviewTextPromise: Promise<PlanReviewTextFn | null> | null = null;
-function ensurePlanReviewText(): Promise<PlanReviewTextFn | null> {
-  if (loadedPlanReviewText !== null) return Promise.resolve(loadedPlanReviewText);
-  if (planReviewTextPromise === null) {
-    planReviewTextPromise = import("../../lib/plan-review-text")
+type HtmlPlanReviewTextFn = (source: string) => string;
+let loadedHtmlPlanReviewText: HtmlPlanReviewTextFn | null = null;
+let htmlPlanReviewTextPromise: Promise<HtmlPlanReviewTextFn | null> | null = null;
+let htmlPlanReviewTextFailed = false;
+export function preloadHtmlPlanReviewText(): Promise<HtmlPlanReviewTextFn | null> {
+  if (loadedHtmlPlanReviewText !== null) return Promise.resolve(loadedHtmlPlanReviewText);
+  if (htmlPlanReviewTextPromise === null) {
+    htmlPlanReviewTextFailed = false;
+    htmlPlanReviewTextPromise = import("../../lib/plan-review-text")
       .then((m) => {
-        loadedPlanReviewText = m.planReviewText;
-        return m.planReviewText;
+        loadedHtmlPlanReviewText = m.htmlPlanReviewText;
+        return m.htmlPlanReviewText;
       })
-      .catch(() => null);
+      .catch(() => {
+        htmlPlanReviewTextFailed = true;
+        htmlPlanReviewTextPromise = null;
+        return null;
+      });
   }
-  return planReviewTextPromise;
+  return htmlPlanReviewTextPromise;
 }
 export type SessionParamsSlice = Pick<
   UiStore,
@@ -1436,14 +1443,14 @@ export function createSessionParamsSlice(
     let text = rt.liveReviewTextCache?.sourceKey === sourceKey
       ? rt.liveReviewTextCache.text : undefined;
     if (text === undefined) {
-      if (loadedPlanReviewText === null) {
-        void ensurePlanReviewText().then((fn) => {
-          if (fn !== null) get().reconcileLivePlanReview(tabId);
+      if (html && loadedHtmlPlanReviewText === null) {
+        void preloadHtmlPlanReviewText().then(() => {
+          get().reconcileLivePlanReview(tabId);
         });
         return null;
       }
       try {
-        text = loadedPlanReviewText(source, html ? "html" : "markdown");
+        text = html ? loadedHtmlPlanReviewText!(source) : markdownPlanReviewText(source);
       } catch {
         text = "";
       }
@@ -1469,8 +1476,10 @@ export function createSessionParamsSlice(
     const review = readyLiveReview(tabId, rt, rt.liveArmed === true);
     const ownedElsewhere = hasLiveCall(tab.live) && rt.liveVoiceOwner !== true &&
       rt.liveStartInFlight === undefined;
-    const unavailable = tab.planSourceKey != null && review === null &&
-      (!isHtmlPlanPath(tab.planReview?.request.planFilePath) ||
+    const htmlPath = isHtmlPlanPath(tab.planReview?.request.planFilePath);
+    const htmlProjectorPending = htmlPath && loadedHtmlPlanReviewText === null && !htmlPlanReviewTextFailed;
+    const unavailable = tab.planSourceKey != null && review === null && !htmlProjectorPending &&
+      (!htmlPath ||
         tab.planReadiness?.status === "ready" || tab.planReadiness?.status === "failed" ||
         tab.planReadiness?.status === "unavailable");
     const error = ownedElsewhere ? "Live voice is controlled from another view. Stop it and start it here to explain the plan." :

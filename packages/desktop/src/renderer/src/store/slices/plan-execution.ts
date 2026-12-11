@@ -48,6 +48,7 @@ import {
   clearLiveTimers,
   planReviewGateKey,
 } from "./live-switch";
+import { preloadHtmlPlanReviewText } from "./session-params";
 import type { PlanReadiness, PlanRevisionNotes, RpcTabState, UiStore } from "../types";
 export interface PlanExecutionSlice {
   refreshTranscriptPlanStatus(tabId: string): Promise<void>;
@@ -946,6 +947,7 @@ export function createPlanExecutionSlice(
       return;
     }
     try {
+      if (wanted !== null && isHtmlPlanPath(wanted.request.planFilePath)) void preloadHtmlPlanReviewText();
       const text = await backend.readPlanFile(tabId, absPath);
       if (current()) {
         // These exact bytes feed both the document and the voice projection.

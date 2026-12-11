@@ -29,6 +29,7 @@ import { h } from "../../test/store-harness";
 import { createMachinery, peekTabRuntime, resetTabRuntimesForTests, stopOwnedLiveCallsForUnload } from "./shared";
 import { installLiveVoiceParkResumeGuard } from "./view";
 import { setLivePeerFactoryForTests } from "../../lib/live-peer";
+import { preloadHtmlPlanReviewText } from "./session-params";
 
 const ONE_IMAGE_CONTEXT =
   "[omp-ui attachment routing: For tool calls, this prompt's attached image is available as attachment://1. Attachment handles restart at 1 for each prompt.]";
@@ -4571,6 +4572,7 @@ describe("live voice in plan review", () => {
   });
 
   it("ready HTML provenance, not old preparation or unloaded bytes, admits the review context", async () => {
+    await preloadHtmlPlanReviewText();
     const reading = h.deferred<string | null>();
     h.mockBackend.readPlanFile.mockReturnValueOnce(reading.promise);
     h.useStore.getState().acceptPlanReview(h.TAB, {
