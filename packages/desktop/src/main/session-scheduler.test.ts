@@ -1258,6 +1258,97 @@ describe("SessionScheduler.resolveEphemeralProviderEnv (Phase 3)", () => {
     expect(plan).toEqual({ ok: true });
     expect(providerKeyValue).not.toHaveBeenCalled();
   });
+
+  it("prefers local favorites when preferLocalFavorites is true on a self-sufficient worker", () => {
+    const providerKeyValue = vi.fn(() => "sk-ant-local");
+    const h = harness({
+      local: report([project()]),
+      deps: {
+        providerKeyValue,
+        localModelFavorites: () => ["openrouter/openai/gpt-5.6-luna"],
+      },
+    });
+    const plan = h.scheduler.resolveEphemeralProviderEnv(
+      makeMachine({ configuredProviders: ["openrouter"] }),
+      null,
+      null,
+      { preferLocalFavorites: true },
+    );
+    expect(plan).toEqual({ ok: true, preferredModel: "openrouter/openai/gpt-5.6-luna" });
+    expect(providerKeyValue).not.toHaveBeenCalled();
+  });
+
+  it("forwards a local API key for top local favorite when absent on worker under preferLocalFavorites", () => {
+    const h = harness({
+      local: report([project()]),
+      deps: {
+        providerKeyValue: (name) => (name === "ANTHROPIC_API_KEY" ? "sk-ant-local" : null),
+        localModelFavorites: () => ["anthropic/claude-sonnet-4-5", "openrouter/openai/gpt-5.6-luna"],
+      },
+    });
+    const plan = h.scheduler.resolveEphemeralProviderEnv(
+      makeMachine({ configuredProviders: ["openrouter"] }),
+      null,
+      null,
+      { preferLocalFavorites: true },
+    );
+    expect(plan).toEqual({
+      ok: true,
+      env: { ANTHROPIC_API_KEY: "sk-ant-local" },
+      preferredModel: "anthropic/claude-sonnet-4-5",
+    });
+  });
+
+  it("skips an unforwardable OAuth local favorite and selects the next runnable favorite under preferLocalFavorites", () => {
+    const h = harness({
+      local: report([project()]),
+      deps: {
+        providerKeyValue: (name) => (name.includes("OAUTH") ? "oauth-token" : null),
+        localModelFavorites: () => ["openai-codex/gpt-5.3-codex", "openrouter/openai/gpt-5.6-luna"],
+      },
+    });
+    const plan = h.scheduler.resolveEphemeralProviderEnv(
+      makeMachine({ configuredProviders: ["openrouter"] }),
+      null,
+      null,
+      { preferLocalFavorites: true },
+    );
+    expect(plan).toEqual({ ok: true, preferredModel: "openrouter/openai/gpt-5.6-luna" });
+  });
+
+  it("returns { ok: true } without failing when preferLocalFavorites finds no runnable local favorite", () => {
+    const hEmpty = harness({
+      local: report([project()]),
+      deps: {
+        providerKeyValue: () => null,
+        localModelFavorites: () => [],
+      },
+    });
+    expect(
+      hEmpty.scheduler.resolveEphemeralProviderEnv(
+        makeMachine({ configuredProviders: ["openrouter"] }),
+        null,
+        null,
+        { preferLocalFavorites: true },
+      ),
+    ).toEqual({ ok: true });
+
+    const hOAuthOnly = harness({
+      local: report([project()]),
+      deps: {
+        providerKeyValue: () => null,
+        localModelFavorites: () => ["openai-codex/gpt-5.3-codex"],
+      },
+    });
+    expect(
+      hOAuthOnly.scheduler.resolveEphemeralProviderEnv(
+        makeMachine({ configuredProviders: ["openrouter"] }),
+        null,
+        null,
+        { preferLocalFavorites: true },
+      ),
+    ).toEqual({ ok: true });
+  });
 });
 
 describe("SessionScheduler automatic ephemeral workspace fallback (Phase 2)", () => {
@@ -1596,6 +1687,77 @@ describe("SessionScheduler automatic ephemeral workspace fallback (Phase 2)", ()
     expect(seqRes.outcomes[0]).toMatchObject({ status: "started", tabId: "tab-seq" });
     expect(sequentialSpawns).toHaveLength(3);
   });
+
+  it("seeds fleet.preferredModel from localModelFavorites on ephemeral fallback dispatch even when worker has providers, leaving persistent dispatches unchanged", async () => {
+    const { dir: localRepo, sha: localSha } = await makeLocalGitRepo();
+    const remoteWorkspacePath = "/remote/fleet-workspaces/ws-fav";
+    const ephemeralSpawns: NewRpcSpawnRequest[] = [];
+    const hEphemeral = harness({
+      local: report([project({ path: localRepo, headCommit: localSha, isGitRepo: true })]),
+      remotes: {
+        r1: {
+          report: async () => report([], { configuredProviders: ["openrouter"] }),
+        },
+      },
+      deps: {
+        localModelFavorites: () => ["openrouter/openai/gpt-5.6-luna"],
+        request: vi.fn(async (_id: string, channel: string, args: unknown[]) => {
+          if (channel === CH.fleetHostReport) return report([], { configuredProviders: ["openrouter"] });
+          if (channel === CH.fleetGitBundlePushStart) return { status: "accepted", transferId: "tx-fav" };
+          if (channel === CH.fleetGitBundlePushChunk) return { status: "accepted" };
+          if (channel === CH.fleetGitBundlePushFinish) {
+            return { status: "accepted", projectCwd: remoteWorkspacePath, sha: "f".repeat(40) };
+          }
+          if (channel === CH.spawnSession) {
+            ephemeralSpawns.push(args[0] as NewRpcSpawnRequest);
+            return { tabId: "ephemeral-fav-1" };
+          }
+          throw new Error(`unexpected ${channel}`);
+        }),
+      },
+    });
+
+    const ephemRes = await hEphemeral.scheduler.dispatch(
+      {
+        targets: { kind: "explicit", picks: [{ machineKey: "r1", projectCwd: localRepo }] },
+        prompt: "Run task",
+        title: null,
+        workspace: "worktree",
+        planMode: false,
+      },
+      { kind: "user" },
+    );
+    expect(ephemRes.outcomes[0]).toMatchObject({ status: "started", tabId: "ephemeral-fav-1" });
+    expect(ephemeralSpawns).toHaveLength(1);
+    expect(ephemeralSpawns[0]!.fleet?.preferredModel).toBe("openrouter/openai/gpt-5.6-luna");
+    expect(ephemeralSpawns[0]!.ephemeralProviderEnv).toBeUndefined();
+
+    const persistentSpawns: NewRpcSpawnRequest[] = [];
+    const hPersistent = harness({
+      local: report([project({ path: localRepo, headCommit: localSha, isGitRepo: true })]),
+      remotes: {
+        r1: {
+          report: async () =>
+            report([project({ path: "/srv/app", headCommit: localSha })], { configuredProviders: ["openrouter"] }),
+          spawn: async (req) => {
+            persistentSpawns.push(req);
+            return { tabId: "persistent-fav-1" };
+          },
+        },
+      },
+      deps: {
+        localModelFavorites: () => ["openrouter/openai/gpt-5.6-luna"],
+      },
+    });
+
+    const persRes = await hPersistent.scheduler.dispatch(
+      explicit([{ machineKey: "r1", projectCwd: "/srv/app" }], "checkout"),
+      { kind: "user" },
+    );
+    expect(persRes.outcomes[0]).toMatchObject({ status: "started", tabId: "persistent-fav-1" });
+    expect(persistentSpawns).toHaveLength(1);
+    expect(persistentSpawns[0]!.fleet?.preferredModel).toBeUndefined();
+  });
 });
 
 describe("SessionScheduler.spawnInteractive", () => {
@@ -1681,6 +1843,54 @@ describe("SessionScheduler.spawnInteractive", () => {
     expect(spawnedReqs[0]!.ephemeralWorkspace?.syncId).toBe("sync-interactive-1");
     expect(spawnedReqs[0]!.ephemeralProviderEnv).toEqual({ ANTHROPIC_API_KEY: "sk-ant-local" });
     expect(spawnedReqs[0]!.preferredModel).toBe("anthropic/claude-sonnet-4-5");
+  });
+
+  it("sends preferredModel from localModelFavorites on ephemeral spawnInteractive even when worker already has providers configured", async () => {
+    const { dir: localRepo, sha: localSha } = await makeLocalGitRepo();
+    const remoteWorkspacePath = "/remote/fleet-workspaces/ws-interactive-fav";
+    const spawnedReqs: NewRpcSpawnRequest[] = [];
+    const h = harness({
+      local: report([project({ path: localRepo, headCommit: localSha, isGitRepo: true, repositoryKey: null })]),
+      remotes: {
+        r1: {
+          report: async () => report([], { configuredProviders: ["openrouter"] }),
+        },
+      },
+      deps: {
+        uuid: () => "sync-interactive-fav",
+        localModelFavorites: () => ["openrouter/openai/gpt-5.6-luna"],
+        request: vi.fn(async (_id: string, channel: string, args: unknown[]) => {
+          if (channel === CH.fleetHostReport) return report([], { configuredProviders: ["openrouter"] });
+          if (channel === CH.fleetGitBundlePushStart) return { status: "accepted", transferId: "tx-ifav" };
+          if (channel === CH.fleetGitBundlePushChunk) return { status: "accepted" };
+          if (channel === CH.fleetGitBundlePushFinish) {
+            return { status: "accepted", projectCwd: remoteWorkspacePath, sha: "d".repeat(40) };
+          }
+          if (channel === CH.spawnSession) {
+            spawnedReqs.push(args[0] as NewRpcSpawnRequest);
+            return { tabId: "tab-ephem-fav" };
+          }
+          throw new Error(`unexpected ${channel}`);
+        }),
+      },
+    });
+
+    const res = await h.scheduler.spawnInteractive({
+      machineKey: "r1",
+      projectCwd: localRepo,
+      remoteProjectCwd: null,
+      mode: "rpc-ui",
+      cols: 80,
+      rows: 24,
+      worktree: null,
+      syncBase: "commit",
+    });
+
+    expect(res.tabId).toBe("tab-ephem-fav");
+    expect(res.forwardedKeys).toBe(false);
+    expect(spawnedReqs).toHaveLength(1);
+    expect(spawnedReqs[0]!.preferredModel).toBe("openrouter/openai/gpt-5.6-luna");
+    expect(spawnedReqs[0]!.ephemeralProviderEnv).toBeUndefined();
   });
 
   it("forwards RAM keys to a persistent remote checkout when worker lacks credentials", async () => {

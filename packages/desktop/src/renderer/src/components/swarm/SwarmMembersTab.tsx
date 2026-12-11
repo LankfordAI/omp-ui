@@ -2,7 +2,7 @@ import { useState } from "react";
 import { LOCAL_MACHINE_KEY } from "@omp-ui/core/fleet";
 import type { SwarmMember, SwarmStatus } from "@omp-ui/core/types";
 import type { ModelInfo } from "../../lib/rpc-types";
-import { useStore } from "../../store";
+import { findRecord, useStore } from "../../store";
 import { Chip, Dot, type Tone } from "../ui";
 import {
   SwarmMemberActions,
@@ -21,6 +21,7 @@ export const MEMBER_TONE: Record<SwarmMember["state"], Tone> = {
 function MemberRow({
   tabId,
   instanceId,
+  favoritesInstanceId,
   member,
   remoteMachineLabel,
   swarmStatus,
@@ -35,6 +36,7 @@ function MemberRow({
 }: {
   tabId: string;
   instanceId: string | null;
+  favoritesInstanceId: string | null;
   member: SwarmMember;
   remoteMachineLabel: string | null;
   swarmStatus: SwarmStatus | null;
@@ -48,7 +50,6 @@ function MemberRow({
   onSwapModel: (memberId: string, model: string, thinkingLevel: string | null) => Promise<boolean>;
 }) {
   const [editingModel, setEditingModel] = useState(false);
-
   const tone: Tone = isPendingApproval ? "copper" : MEMBER_TONE[member.state];
   const pulse =
     isPendingApproval || member.state === "active" || member.state === "booting";
@@ -126,6 +127,7 @@ function MemberRow({
         <SwarmMemberModelEditor
           member={member}
           instanceId={instanceId}
+          favoritesInstanceId={favoritesInstanceId}
           catalog={catalog}
           availableModels={availableModels}
           onEnsureCatalog={onEnsureCatalog}
@@ -157,6 +159,7 @@ export function SwarmMembersTab({
   const state = useStore((s) => s.state);
   const setSwarmMemberModel = useStore((s) => s.setSwarmMemberModel);
   const { instanceId, catalog, availableModels, ensureCatalog } = useSwarmModelCatalog(tabId);
+  const tabIsEphemeral = findRecord(state, tabId)?.ephemeralWorkspace != null;
 
   const approvalSet = new Set(pendingApprovalTabIds);
   const needsYou = members.filter((m) => approvalSet.has(m.tabId));
@@ -215,6 +218,9 @@ export function SwarmMembersTab({
               key={m.memberId}
               tabId={tabId}
               instanceId={instanceId}
+              favoritesInstanceId={
+                tabIsEphemeral || findRecord(state, m.tabId)?.ephemeralWorkspace != null ? null : instanceId
+              }
               member={m}
               remoteMachineLabel={resolveRemoteMachineLabel(m)}
               swarmStatus={swarmStatus}
@@ -257,6 +263,9 @@ export function SwarmMembersTab({
                   key={m.memberId}
                   tabId={tabId}
                   instanceId={instanceId}
+                  favoritesInstanceId={
+                    tabIsEphemeral || findRecord(state, m.tabId)?.ephemeralWorkspace != null ? null : instanceId
+                  }
                   member={m}
                   remoteMachineLabel={resolveRemoteMachineLabel(m)}
                   swarmStatus={swarmStatus}

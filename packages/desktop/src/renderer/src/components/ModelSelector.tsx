@@ -61,13 +61,16 @@ export function ModelSelector({ tabId, disabled, hotkeyOpens = true }: { tabId: 
   // A remote session's pin lives in its instance's registry (issue #416).
   const projectPin = useStore((s) => {
     const owner = findOwner(s.state, tabId);
-    if (owner === undefined || owner.record.chat) return undefined;
+    if (owner === undefined || owner.record.chat || owner.record.ephemeralWorkspace != null) {
+      return undefined;
+    }
     const groups = owner.instanceId === null ? s.state?.projects : findInstance(s.state, owner.instanceId)?.projects;
     const group = groups?.find((g) => g.project.path === owner.record.projectCwd);
     return group === undefined ? null : (group.project.defaultModel ?? null);
   });
   const projectCwd = useStore((s) => findOwner(s.state, tabId)?.record.projectCwd ?? null);
   const chat = useStore((s) => findOwner(s.state, tabId)?.record.chat === true);
+  const isEphemeral = useStore((s) => findOwner(s.state, tabId)?.record.ephemeralWorkspace != null);
   const instanceId = useStore((s) => findOwner(s.state, tabId)?.instanceId ?? null);
   // The owning instance's nickname (issue #440): remote no-catalog copy names
   // the host where credentials must be configured. Falls back to the id if
@@ -161,6 +164,7 @@ export function ModelSelector({ tabId, disabled, hotkeyOpens = true }: { tabId: 
         <ModelPalette
           variant="main"
           instanceId={instanceId}
+          favoritesInstanceId={isEphemeral ? null : instanceId}
           models={models}
           current={held ? null : model}
           onClose={() => setOpen(false)}
@@ -170,7 +174,7 @@ export function ModelSelector({ tabId, disabled, hotkeyOpens = true }: { tabId: 
           }}
           projectPin={projectPin}
           onPinChange={
-            projectCwd === null || chat
+            projectCwd === null || chat || isEphemeral
               ? undefined
               : (selector) => void setProjectDefaultModel(projectCwd, selector, instanceId)
           }
@@ -184,9 +188,13 @@ export function ModelSelector({ tabId, disabled, hotkeyOpens = true }: { tabId: 
 const VISIBLE_LIMIT = 120;
 type ModelPaletteProps = {
   /** The owning instance of the session this palette serves (issue #440):
-   *  null for this app's own sessions. Favorites, the provider-keys link, and
-   *  every favorite mutation follow it. */
+   *  null for this app's own sessions. The provider-keys link and catalog
+   *  ownership follow it. */
   instanceId: string | null;
+  /** The instance whose modelFavorites list this palette reads and mutates.
+   *  Defaults to `instanceId`; passed as `null` for ephemeral sessions so
+   *  favorites read/write this computer's local registry state. */
+  favoritesInstanceId?: string | null;
   models: readonly ModelInfo[];
   onClose(): void;
   /** The project's pin for this variant (issue #257); omit to hide the footer. */
@@ -256,11 +264,13 @@ function selectorFor(model: ModelInfo): string {
 
 export function ModelPalette(props: ModelPaletteProps) {
   const { models, onClose } = props;
-  // Favorites follow the owning instance (issue #440): this app's registry
-  // for local sessions, the remote's own registry for its sessions.
+  const favoritesOwnerId =
+    props.favoritesInstanceId !== undefined ? props.favoritesInstanceId : props.instanceId;
+  // Favorites follow favoritesOwnerId: this app's registry for local and
+  // ephemeral sessions, the remote's own registry for persistent remote sessions.
   const favoriteKeys = useStore((s) => {
-    if (props.instanceId === null) return s.state?.modelFavorites ?? EMPTY_FAVORITES;
-    return findInstance(s.state, props.instanceId)?.modelFavorites ?? EMPTY_FAVORITES;
+    if (favoritesOwnerId === null) return s.state?.modelFavorites ?? EMPTY_FAVORITES;
+    return findInstance(s.state, favoritesOwnerId)?.modelFavorites ?? EMPTY_FAVORITES;
   });
   // The owner's nickname for the remote footer copy; null for local sessions.
   const nickname = useStore((s) =>
@@ -701,7 +711,7 @@ export function ModelPalette(props: ModelPaletteProps) {
                   <IconButton
                     label={isFavorite ? "Remove from favorites" : "Add to favorites"}
                     tone="copper"
-                    onClick={() => void toggleFavorite(modelKey, props.instanceId)}
+                    onClick={() => void toggleFavorite(modelKey, favoritesOwnerId)}
                     className="mr-2 self-center"
                   >
                     <StarIcon filled={isFavorite} className={cn("size-3.5", isFavorite && "text-copper")} />
