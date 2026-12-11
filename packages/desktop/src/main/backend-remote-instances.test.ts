@@ -17,6 +17,8 @@ vi.mock("@omp-ui/core", async (importOriginal) => {
     resolveSessionLocation: vi.fn(async () => ({ where: "missing" })),
     watchLineageDir: vi.fn(() => () => {}),
     watchGitHead: vi.fn(async () => () => {}),
+    listBranchPullRequests: vi.fn(async () => ({ ok: true, byBranch: new Map() })),
+    currentWorktreeBranch: vi.fn(async () => null),
   };
 });
 
