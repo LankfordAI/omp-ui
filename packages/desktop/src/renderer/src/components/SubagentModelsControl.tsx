@@ -66,6 +66,7 @@ function isStaleSelector(selector: string, models: readonly ModelInfo[]): boolea
  */
 export function SubagentModelsControl({ tabId }: { tabId: string }) {
   const record = useStore((s) => findRecord(s.state, tabId));
+  const isEphemeral = record?.ephemeralWorkspace != null;
   const instanceId = useStore((s) => findOwner(s.state, tabId)?.instanceId ?? null);
   const roster = useStore((s) => s.state?.agentRoster ?? EMPTY_ROSTER);
   const inheritByDefault = useStore((s) => s.state?.subagentModelInheritByDefault ?? true);
@@ -291,6 +292,7 @@ export function SubagentModelsControl({ tabId }: { tabId: string }) {
         <ModelPalette
           variant="subagent"
           instanceId={instanceId}
+          favoritesInstanceId={isEphemeral ? null : instanceId}
           models={models}
           current={
             sessionModels?.[paletteAgent] ??

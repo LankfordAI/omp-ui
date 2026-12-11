@@ -611,6 +611,58 @@ describe("remote instance ownership (#440)", () => {
     );
     expect(providerKeys).toBeUndefined();
   });
+
+  it("uses local modelFavorites, routes stars locally, keeps remote footer, and omits project default for ephemeral sessions", () => {
+    const remoteModel: ModelInfo = { id: "gemini-pro", name: "Gemini Pro", provider: "google" };
+    const catalog: ModelInfo[] = [current, alternate, remoteModel];
+    const toggleFavorite = vi.fn();
+    const ephemeralRec = {
+      ...remoteProjectGroup().sessions[0]!,
+      projectCwd: "/remote/fleet-workspaces/ws-1",
+      ephemeralWorkspace: {
+        workspacePath: "/remote/fleet-workspaces/ws-1",
+        projectName: "app",
+        originInstanceId: "local-instance",
+        originRepositoryKey: "github.com/acme/app",
+        originProjectCwd: "/local/app",
+        originBaseSha: "a".repeat(40),
+        ephemeralBaseSha: "b".repeat(40),
+        branch: "feat/test",
+        syncId: "sync-1",
+      },
+    };
+    useStore.setState({
+      state: backendState({
+        modelFavorites: ["anthropic/claude-haiku"],
+        remoteInstances: [
+          remoteInstance({
+            id: INSTANCE,
+            nickname: NICKNAME,
+            modelFavorites: ["google/gemini-pro"],
+            ephemeralSessions: [ephemeralRec],
+          }),
+        ],
+      }),
+      rpc: { [TAB]: tabState({ availableModels: catalog }) },
+      toggleFavorite,
+    });
+
+    mount(<ModelSelector tabId={TAB} />);
+    act(() => buttonByTitle("anthropic/claude-sonnet").click());
+
+    const rows = modelButtons();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.textContent).toContain("anthropic/claude-haiku");
+    expect(rows[0]!.textContent).not.toContain("google/gemini-pro");
+
+    const star = rows[0]!.parentElement!.querySelectorAll<HTMLButtonElement>("button")[1]!;
+    act(() => star.click());
+    expect(toggleFavorite).toHaveBeenCalledTimes(1);
+    expect(toggleFavorite).toHaveBeenCalledWith("anthropic/claude-haiku", null);
+
+    expect(document.body.textContent).toContain(`Provider keys are managed on ${NICKNAME}`);
+    expect(document.body.textContent).not.toContain("Project default:");
+  });
 });
 
 // issue #1157: the model picker hotkey lands as a store request; the selector

@@ -71,6 +71,7 @@ export function useSwarmModelCatalog(tabId: string) {
 export function SwarmMemberModelEditor({
   member,
   instanceId,
+  favoritesInstanceId,
   catalog,
   availableModels,
   onEnsureCatalog,
@@ -79,6 +80,7 @@ export function SwarmMemberModelEditor({
 }: {
   member: SwarmMember;
   instanceId: string | null;
+  favoritesInstanceId?: string | null;
   catalog: ChatCatalogState;
   availableModels: readonly ModelInfo[];
   onEnsureCatalog: () => void;
@@ -210,6 +212,7 @@ export function SwarmMemberModelEditor({
         <ModelPalette
           variant="main"
           instanceId={instanceId}
+          favoritesInstanceId={favoritesInstanceId}
           models={paletteModels}
           current={currentModelInfo}
           onClose={() => setPaletteOpen(false)}

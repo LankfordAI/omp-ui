@@ -318,6 +318,7 @@ export class SessionScheduler {
             target.machine,
             req.model ?? null,
             req.preferredModel ?? null,
+            { preferLocalFavorites: target.ephemeralFallback === true },
           );
           if (!keyPlan.ok) {
             return { dispatchId, machineKey: target.machineKey, projectCwd, status: "failed", message: keyPlan.reason };
@@ -697,7 +698,9 @@ export class SessionScheduler {
           "Ephemeral workspaces are already isolated branches and cannot also request a git worktree.",
         );
       }
-      const keyPlan = this.resolveEphemeralProviderEnv(targetMachine, null, null);
+      const keyPlan = this.resolveEphemeralProviderEnv(targetMachine, null, null, {
+        preferLocalFavorites: true,
+      });
       if (!keyPlan.ok) {
         throw new Error(keyPlan.reason);
       }
@@ -860,6 +863,7 @@ export class SessionScheduler {
     machine: FleetMachine,
     requestedModel: string | null,
     preferredModel: string | null,
+    opts: { preferLocalFavorites?: boolean } = {},
   ): { ok: true; env?: Record<string, string>; preferredModel?: string } | { ok: false; reason: string } {
     const read = this.#deps.providerKeyValue;
     const isSearchProvider = (id: string): boolean =>
@@ -871,13 +875,6 @@ export class SessionScheduler {
     );
     const workerHasAnyProvider =
       workerProviders.size > 0 || (machine.report?.projects.some((p) => p.providerReady) ?? false);
-    if (requestedModel === null && preferredModel === null && workerHasAnyProvider) {
-      return { ok: true };
-    }
-    const machineName = fleetMachineName(machine);
-    const favorites = this.#deps.localModelFavorites?.() ?? [];
-    const selector = requestedModel ?? preferredModel ?? favorites[0] ?? null;
-    const targetProvider = modelProviderPrefix(selector);
     const collect = (envNames: readonly string[]): Record<string, string> => {
       const out: Record<string, string> = {};
       if (!read) return out;
@@ -894,6 +891,32 @@ export class SessionScheduler {
       }
       return out;
     };
+    const favorites = this.#deps.localModelFavorites?.() ?? [];
+    if (requestedModel === null && preferredModel === null && workerHasAnyProvider) {
+      if (opts.preferLocalFavorites !== true) {
+        return { ok: true };
+      }
+      for (const fav of favorites) {
+        const favProvider = modelProviderPrefix(fav);
+        if (favProvider === null) continue;
+        if (workerProviders.has(favProvider)) {
+          return { ok: true, preferredModel: fav };
+        }
+        if (!read) continue;
+        const forwarded = collect(providerEnvNamesForModel(fav));
+        const spec = PROVIDER_KEY_SPECS.find((s) => s.id === favProvider && s.group === "models");
+        const hasFavKey =
+          spec !== undefined &&
+          [spec.env, ...(spec.alsoRead ?? [])].some((n) => isForwardableProviderEnv(n) && forwarded[n] !== undefined);
+        if (hasFavKey) {
+          return { ok: true, env: forwarded, preferredModel: fav };
+        }
+      }
+      return { ok: true };
+    }
+    const machineName = fleetMachineName(machine);
+    const selector = requestedModel ?? preferredModel ?? favorites[0] ?? null;
+    const targetProvider = modelProviderPrefix(selector);
 
     if (targetProvider !== null && workerProviders.has(targetProvider)) {
       return { ok: true };
@@ -902,7 +925,6 @@ export class SessionScheduler {
     if (requestedModel === null && workerHasAnyProvider && (targetProvider === null || !read)) {
       return { ok: true };
     }
-
     if (selector === null && !workerHasAnyProvider) {
       const all = collect(PROVIDER_ENV_NAMES);
       const hasModelKey = PROVIDER_KEY_SPECS.some(

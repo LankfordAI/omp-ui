@@ -6,7 +6,7 @@ import type {
   SwarmStatus,
 } from "@omp-ui/core/types";
 import { elapsedLabel, memberPhase, type SwarmMemberPhase } from "../../lib/swarm-stage";
-import { useStore } from "../../store";
+import { findRecord, useStore } from "../../store";
 import { Button, Chip, Dot, IconButton, IconClose, type Tone } from "../ui";
 import { MEMBER_TONE } from "./SwarmMembersTab";
 import {
@@ -54,7 +54,12 @@ export function SwarmMemberDrawer({
   const focusRailPane = useStore((s) => s.focusRailPane);
   const setSwarmMemberModel = useStore((s) => s.setSwarmMemberModel);
   const { instanceId, catalog, availableModels, ensureCatalog } = useSwarmModelCatalog(tabId);
-
+  const isEphemeral = useStore(
+    (s) =>
+      findRecord(s.state, tabId)?.ephemeralWorkspace != null ||
+      findRecord(s.state, member.tabId)?.ephemeralWorkspace != null,
+  );
+  const favoritesInstanceId = isEphemeral ? null : instanceId;
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -191,6 +196,7 @@ export function SwarmMemberDrawer({
             <SwarmMemberModelEditor
               member={member}
               instanceId={instanceId}
+              favoritesInstanceId={favoritesInstanceId}
               catalog={catalog}
               availableModels={availableModels}
               onEnsureCatalog={ensureCatalog}

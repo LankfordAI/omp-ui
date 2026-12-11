@@ -53,6 +53,7 @@ export function AdvisorControl({
     recordPresent,
     projectCwd,
     isChat,
+    isEphemeral,
     advisorOn,
     recordLive,
     advisorModel,
@@ -65,6 +66,7 @@ export function AdvisorControl({
         recordPresent: rec !== undefined,
         projectCwd: rec?.projectCwd,
         isChat: rec?.chat === true,
+        isEphemeral: rec?.ephemeralWorkspace != null,
         advisorOn: rec?.advisor === true,
         recordLive: rec?.live === "live",
         advisorModel: rec?.advisorModel ?? null,
@@ -83,7 +85,7 @@ export function AdvisorControl({
   // The project's advisor pin (issue #257): undefined when the tab has no
   // registered project, null when the project simply has no pin yet.
   const projectAdvisorPin = useStore((s) => {
-    if (projectCwd === undefined || isChat) return undefined;
+    if (projectCwd === undefined || isChat || isEphemeral) return undefined;
     const groups = instanceId === null ? s.state?.projects : findInstance(s.state, instanceId)?.projects;
     const group = groups?.find((g) => g.project.path === projectCwd);
     return group === undefined ? null : (group.project.defaultAdvisorModel ?? null);
@@ -327,6 +329,7 @@ export function AdvisorControl({
         <ModelPalette
           variant="advisor"
           instanceId={instanceId}
+          favoritesInstanceId={isEphemeral ? null : instanceId}
           models={models}
           current={effective}
           inherited={inherited}
@@ -338,7 +341,7 @@ export function AdvisorControl({
           }}
           projectPin={projectAdvisorPin}
           onPinChange={
-            projectCwd === undefined || isChat
+            projectCwd === undefined || isChat || isEphemeral
               ? undefined
               : (selector) => void setProjectDefaultAdvisorModel(projectCwd, selector, instanceId)
           }

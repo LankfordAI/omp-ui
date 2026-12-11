@@ -354,9 +354,11 @@ export function PlanReview({
   );
   const availableModels = useStore((s) => s.rpc[tabId]?.availableModels ?? EMPTY_MODELS);
   const sessionRecord = useStore((s) => findRecord(s.state, tabId));
+  const isEphemeral = sessionRecord?.ephemeralWorkspace != null;
   // The session's owning instance (issue #416): its advisor defaults live on
   // that host, keyed by projectKey in the store.
   const instanceId = useStore((s) => findOwner(s.state, tabId)?.instanceId ?? null);
+  const favoritesInstanceId = isEphemeral ? null : instanceId;
   const instanceDown = useStore(
     (s) => instanceId !== null && findInstance(s.state, instanceId)?.status !== "joined",
   );
@@ -1697,6 +1699,7 @@ export function PlanReview({
         models={availableModels}
         current={stagedModel}
         instanceId={instanceId}
+        favoritesInstanceId={favoritesInstanceId}
         onClose={() => setPickingModel(false)}
         // Composer parity: picking a model keeps the staged thinking level —
         // omp clamps an invalid one.
@@ -1712,6 +1715,7 @@ export function PlanReview({
         models={availableModels}
         current={effectiveAdvisor}
         instanceId={instanceId}
+        favoritesInstanceId={favoritesInstanceId}
         inherited={advisorInherited}
         defaultModel={advisorDefaults?.model ?? null}
         onClose={() => setPickingAdvisorModel(false)}
@@ -1745,11 +1749,12 @@ export function PlanReview({
           current={currentOverrideBare}
           defaultHint={defaultHint}
           instanceId={instanceId}
-          projectPin={projectCwd !== undefined ? (projectSwarmModels?.[role] ?? null) : undefined}
+          favoritesInstanceId={favoritesInstanceId}
+          projectPin={projectCwd !== undefined && !isEphemeral ? (projectSwarmModels?.[role] ?? null) : undefined}
           projectPinLabel={`Project ${role} default:`}
           projectPinHint=" · future swarms"
           onPinChange={
-            projectCwd !== undefined
+            projectCwd !== undefined && !isEphemeral
               ? (selector) => {
                   void handlePinProjectSwarmRole(role, selector);
                 }

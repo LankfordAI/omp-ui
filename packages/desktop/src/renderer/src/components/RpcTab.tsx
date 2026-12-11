@@ -177,6 +177,7 @@ function HeroFooter({ items, tabId }: { items: RenderItem[]; tabId: string }) {
 function ModelRecoveryPicker({ tabId, failedModel }: { tabId: string; failedModel: string }) {
   const resumeWithModel = useStore((s) => s.resumeWithModel);
   const instanceId = useStore((s) => findOwner(s.state, tabId)?.instanceId ?? null);
+  const isEphemeral = useStore((s) => findOwner(s.state, tabId)?.record.ephemeralWorkspace != null);
   const [open, setOpen] = useState(false);
   const [catalog, setCatalog] = useState<ModelCatalogSnapshot | null>(null);
   // One probe per failure surface: this surface's life is a single recovery
@@ -214,6 +215,7 @@ function ModelRecoveryPicker({ tabId, failedModel }: { tabId: string; failedMode
         <ModelPalette
           variant="main"
           instanceId={instanceId}
+          favoritesInstanceId={isEphemeral ? null : instanceId}
           models={catalog.models}
           current={null}
           onClose={() => setOpen(false)}
