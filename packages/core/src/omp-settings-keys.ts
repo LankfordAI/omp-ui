@@ -364,6 +364,30 @@ export const COMPOSER_PREDICTION_SETTING_GROUP: OmpSettingGroup = {
 };
 
 /**
+ * Step captions (omp 19.4.11, issue #1689, upstream #17456): when on, omp's
+ * `tiny` model role writes a one-line plain-English caption for each
+ * tool-calling step (from the step's text, tool calls, and results — never
+ * the user's request or the thinking), shown above that step's usage row in
+ * omp's TUI. Each caption is a billed `tiny`-role request that may hit
+ * another provider unless `models.offline` is on. Allowlisted but NOT in
+ * OMP_SETTING_GROUPS: upstream lists it only while `display.showTokenUsage`
+ * reads true (omp `modes/settings.ts`, condition `tokenUsageShown`) and the
+ * generic group loop would show it unconditionally, so StepSummariesSection
+ * mirrors the listing rule. The captions render in omp's interactive TUI —
+ * native transcript tabs run omp in RPC mode, which never generates them
+ * (see the row hint); the native-transcript surface for the feature stays
+ * open with issue #1689.
+ */
+export const DISPLAY_STEP_SUMMARIES_KEY = "display.stepSummaries";
+/** The gate upstream puts on the step-summaries row (its `tokenUsageShown`
+ *  condition): captions ride on the per-turn usage row this key shows. */
+export const DISPLAY_SHOW_TOKEN_USAGE_KEY = "display.showTokenUsage";
+export const DISPLAY_STEP_SUMMARIES_SETTING_GROUP: OmpSettingGroup = {
+  title: "Step summaries",
+  keys: [DISPLAY_STEP_SUMMARIES_KEY],
+};
+
+/**
  * Credential-at-rest encryption (omp 19.4.1, issue #1511). Allowlisted but
  * NOT in OMP_SETTING_GROUPS: the security surface owns the row and its
  * rotate/reset warnings; the generic loop would show a bare boolean beside it.
@@ -639,7 +663,7 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
   {
     title: "Display",
     keys: [
-      "display.showTokenUsage",
+      DISPLAY_SHOW_TOKEN_USAGE_KEY,
       "hideThinkingBlock",
       "git.enabled",
       "colorBlindMode",
@@ -940,6 +964,10 @@ export const OMP_SETTING_KEYS: readonly string[] = [
   ...COMPACTION_MODEL_THRESHOLD_SETTING_GROUP.keys,
   ...CONTEXT_FILES_SETTING_GROUP.keys,
   ...COMPOSER_PREDICTION_SETTING_GROUP.keys,
+  // omp 19.4.11 (issue #1689): the step-summaries switch — a dedicated gated
+  // section (StepSummariesSection), so it rides the write boundary here
+  // rather than through OMP_SETTING_GROUPS.
+  ...DISPLAY_STEP_SUMMARIES_SETTING_GROUP.keys,
   ...UNPAUSED_PROVIDERS_SETTING_GROUP.keys,
   ...AGENT_PREWALK_AUTO_SETTING_GROUP.keys,
   ...AUTH_ENCRYPT_SETTING_GROUP.keys,

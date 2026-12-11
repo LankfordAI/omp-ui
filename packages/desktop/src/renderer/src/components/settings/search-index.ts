@@ -12,6 +12,7 @@ import {
   COMPOSER_PREDICTION_TIMEOUT_MS_KEY,
   COMPOSER_PREDICTIONS_KEY,
   CONTEXT_FILES_EXTRA_KEY,
+  DISPLAY_STEP_SUMMARIES_KEY,
   LIVE_VOICE_SETTING_KEY,
   MEMORY_SETTING_GROUP,
   OMP_MAX_CONCURRENCY_KEY,
@@ -256,6 +257,14 @@ const CUSTOM_OMP_KEY_ROUTE: Record<
     subTab: "display",
     title: "Composer prediction timeout (composer.predictionTimeoutMs)",
     keywords: ["composer", "predictions", "timeout", "slow", "provider"],
+  },
+  // omp 19.4.11 (issue #1689): StepSummariesSection owns the row, gated on
+  // display.showTokenUsage, so the generic group route does not carry it.
+  [DISPLAY_STEP_SUMMARIES_KEY]: {
+    domain: "appearance",
+    subTab: "display",
+    title: "Step summaries (display.stepSummaries)",
+    keywords: ["step", "summary", "summaries", "caption", "usage", "tiny", "display"],
   },
   [OMP_TELEMETRY_EXPORT_KEY]: {
     domain: "system",

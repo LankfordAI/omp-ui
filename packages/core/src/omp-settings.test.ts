@@ -41,6 +41,7 @@ import {
   SESSION_WARN_COST_KEY,
   RESTRICTED_FOLDERS_KEY,
   COMPOSER_PREDICTION_TIMEOUT_MS_KEY,
+  DISPLAY_STEP_SUMMARIES_KEY,
   HINDSIGHT_CONVERSATION_TAGS_KEY,
   TASK_AGENT_CACHE_RETENTION_KEY,
   TASK_AGENT_MCP_KEY,
@@ -2415,6 +2416,45 @@ describe("readWebSearchProviders", () => {
     ]) {
       expect(older.entries.find((e) => e.key === key)).toBeUndefined();
     }
+  });
+
+  it("reads and writes the omp 19.4.11 step-summaries key (#1689) and skips it on older binaries", async () => {
+    const snapshot = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner(
+        {
+          global: {
+            [DISPLAY_STEP_SUMMARIES_KEY]: entry(true, "boolean", "Step Summaries"),
+          },
+          pristine: {
+            [DISPLAY_STEP_SUMMARIES_KEY]: entry(false, "boolean", "Step Summaries"),
+          },
+        },
+        null,
+      ),
+    );
+    expect(snapshot.error).toBeNull();
+    expect(snapshot.entries.find((e) => e.key === DISPLAY_STEP_SUMMARIES_KEY)).toMatchObject({
+      type: "boolean",
+      value: true,
+      globalValue: true,
+      layer: "global",
+    });
+
+    const writes: (readonly string[])[] = [];
+    const writeRunner: OmpConfigRunner = async (args) => {
+      writes.push(args);
+      return "";
+    };
+    await writeOmpSetting({ ompPath: OMP, key: DISPLAY_STEP_SUMMARIES_KEY, value: true }, writeRunner);
+    expect(writes).toEqual([["config", "set", DISPLAY_STEP_SUMMARIES_KEY, "true", "--json"]]);
+
+    // A binary below 19.4.11 publishes no step-summaries key: no row, nothing to write.
+    const older = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner({ global: {}, pristine: {} }, null),
+    );
+    expect(older.entries.find((e) => e.key === DISPLAY_STEP_SUMMARIES_KEY)).toBeUndefined();
   });
 
   it("parity with the live omp binary — skipped when there is none", async () => {
