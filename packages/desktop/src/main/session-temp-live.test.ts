@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CH,
   ProviderKeys,
@@ -17,6 +17,11 @@ import { seedRegistry } from "./test/fixtures";
  * End-to-end proof of per-session temp isolation and settle cleanup against
  * the REAL `omp --mode=rpc-ui` binary (issue #1710):
  *
+ * Uses an isolated HOME with a hermetic `models.yml` (pointing `tmpprobe/inert`
+ * at port 9, discard) and `config.yml` (`checkUpdate: false`) so CI runners
+ * with no configured real provider still boot `omp --mode=rpc-ui` to `ready`
+ * immediately without waiting on an external auth broker.
+ *
  * 1. A spawned session boots with TMPDIR (or TEMP/TMP on win32) pointed at its
  *    isolated `ou-<12hex>` dir under `tempBaseDir` and runs a real bash command
  *    writing inside it.
@@ -28,6 +33,24 @@ import { seedRegistry } from "./test/fixtures";
 const ompPath = resolveOmpBinary();
 const cleanupDirs: string[] = [];
 const managers: SessionManager[] = [];
+
+const MODELS_YML = `providers:
+  tmpprobe:
+    baseUrl: http://127.0.0.1:9/v1
+    api: openai-completions
+    apiKey: none
+    models:
+      - id: inert
+        name: inert
+        contextWindow: 4096
+        maxTokens: 128
+`;
+
+const CONFIG_YML = `startup:
+  checkUpdate: false
+retry:
+  enabled: false
+`;
 
 function sleep(ms: number): Promise<void> {
   // Real OS omp process readiness and bash execution cannot advance under a fake clock.
@@ -49,6 +72,7 @@ function isResponseForId(frame: RpcFrame, id: string): frame is RpcFrame & { suc
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const m of managers.splice(0)) m.killAll();
   for (const dir of cleanupDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -61,10 +85,19 @@ describe("session temp isolation live proof (issue #1710)", () => {
 
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-tmp-live-"));
     cleanupDirs.push(root);
+    const home = path.join(root, "home");
+    const agentDir = path.join(home, ".omp", "agent");
     const project = path.join(root, "project");
     const tempBase = path.join(root, "tmp");
+    fs.mkdirSync(agentDir, { recursive: true });
     fs.mkdirSync(project);
     fs.mkdirSync(tempBase);
+    fs.writeFileSync(path.join(agentDir, "models.yml"), MODELS_YML);
+    fs.writeFileSync(path.join(agentDir, "config.yml"), CONFIG_YML);
+
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("XDG_CONFIG_HOME", path.join(home, ".config"));
+    vi.stubEnv("XDG_DATA_HOME", path.join(home, ".local", "share"));
 
     const registryFile = path.join(root, "registry.json");
     seedRegistry(registryFile, {
@@ -76,6 +109,7 @@ describe("session temp isolation live proof (issue #1710)", () => {
     });
     const registry = Registry.load(registryFile);
     registry.addProject(project);
+    registry.setProjectDefaultModel(project, "tmpprobe/inert");
 
     const frames = new Map<string, RpcFrame[]>();
     const manager = new SessionManager({
