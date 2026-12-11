@@ -63,6 +63,7 @@ export function WorktreeBranchFields({
   baseBranch,
   onBaseBranchChange,
   branchDisabled,
+  layout = "stacked",
 }: {
   projectCwd: string;
   /** The remote instance owning the checkout (issue #416); null for this host. */
@@ -91,6 +92,8 @@ export function WorktreeBranchFields({
   onBaseBranchChange?: (value: string | null) => void;
   /** Disables editing the branch input (e.g. linked plan review sharing an existing worktree). */
   branchDisabled?: boolean;
+  /** "stacked" (default) stacks Branch over Base; "inline" places them side-by-side when showBase is active. */
+  layout?: "stacked" | "inline";
 }) {
   // The base defaults to the checkout's current branch once known; a manual
   // pick must survive later refreshes of the branch list.
@@ -184,86 +187,110 @@ export function WorktreeBranchFields({
     if (el?.id === `${idPrefix}-new-base` && el.value !== "") el.select();
   }, [creatingBase, idPrefix]);
 
-  return (
+  const branchField = (
+    <div className="min-w-0">
+      <label htmlFor={`${idPrefix}-branch`} className="block text-xs text-ink-faint">
+        Branch
+      </label>
+      <input
+        id={`${idPrefix}-branch`}
+        value={branch}
+        disabled={branchDisabled}
+        onChange={(event) => onBranchChange(event.target.value)}
+        className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid disabled:cursor-not-allowed disabled:opacity-60"
+      />
+    </div>
+  );
+
+  const baseSelect = (
     <>
+      <label htmlFor={`${idPrefix}-base`} className="block text-xs text-ink-faint">
+        Base
+      </label>
+      <select
+        id={`${idPrefix}-base`}
+        disabled={loading}
+        value={creatingBase ? NEW_BRANCH_SENTINEL : (baseRef ?? "")}
+        onChange={(event) => {
+          const value = event.target.value;
+          // Lift the latch before any change: the default-base effect
+          // must not rewrite baseRef under the new *cut from* select.
+          markTouched();
+          if (value === NEW_BRANCH_SENTINEL) {
+            // baseRef keeps its value and becomes the new base's start.
+            onBaseBranchChange?.("");
+            return;
+          }
+          onBaseBranchChange?.(null);
+          onBaseRefChange(value === "" ? null : value);
+        }}
+        className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none focus:border-ink-mid"
+      >
+        {optionRows}
+        {onBaseBranchChange !== undefined && (
+          <option value={NEW_BRANCH_SENTINEL}>New branch…</option>
+        )}
+      </select>
+    </>
+  );
+
+  const creatingBasePanel = creatingBase ? (
+    <div className={layout === "inline" ? "mt-2 space-y-2" : "mt-1.5 space-y-2"}>
       <div>
-        <label htmlFor={`${idPrefix}-branch`} className="block text-xs text-ink-faint">
-          Branch
+        <label htmlFor={`${idPrefix}-new-base`} className="block text-xs text-ink-faint">
+          New base branch
         </label>
         <input
-          id={`${idPrefix}-branch`}
-          value={branch}
-          disabled={branchDisabled}
-          onChange={(event) => onBranchChange(event.target.value)}
-          className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid disabled:cursor-not-allowed disabled:opacity-60"
+          id={`${idPrefix}-new-base`}
+          autoFocus
+          spellCheck={false}
+          value={baseBranch ?? ""}
+          onChange={(event) => onBaseBranchChange?.(event.target.value)}
+          className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
         />
       </div>
+      <div>
+        <label htmlFor={`${idPrefix}-new-base-from`} className="block text-xs text-ink-faint">
+          Cut from
+        </label>
+        <select
+          id={`${idPrefix}-new-base-from`}
+          disabled={loading}
+          value={baseRef ?? ""}
+          onChange={(event) => {
+            markTouched();
+            onBaseRefChange(event.target.value === "" ? null : event.target.value);
+          }}
+          className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none focus:border-ink-mid"
+        >
+          {optionRows}
+        </select>
+        <p className="mt-1 text-xs leading-snug text-ink-faint">
+          {`Creates ${(baseBranch ?? "").trim() || "…"} from ${baseRef ?? "current HEAD"}, then cuts the worktree branch from it`}
+        </p>
+      </div>
+    </div>
+  ) : null;
+
+  if (layout === "inline" && showBase !== false) {
+    return (
+      <>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+          {branchField}
+          <div className="min-w-0">{baseSelect}</div>
+        </div>
+        {creatingBasePanel}
+      </>
+    );
+  }
+
+  return (
+    <>
+      {branchField}
       {showBase !== false && (
         <div>
-          <label htmlFor={`${idPrefix}-base`} className="block text-xs text-ink-faint">
-            Base
-          </label>
-          <select
-            id={`${idPrefix}-base`}
-            disabled={loading}
-            value={creatingBase ? NEW_BRANCH_SENTINEL : (baseRef ?? "")}
-            onChange={(event) => {
-              const value = event.target.value;
-              // Lift the latch before any change: the default-base effect
-              // must not rewrite baseRef under the new *cut from* select.
-              markTouched();
-              if (value === NEW_BRANCH_SENTINEL) {
-                // baseRef keeps its value and becomes the new base's start.
-                onBaseBranchChange?.("");
-                return;
-              }
-              onBaseBranchChange?.(null);
-              onBaseRefChange(value === "" ? null : value);
-            }}
-            className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none focus:border-ink-mid"
-          >
-            {optionRows}
-            {onBaseBranchChange !== undefined && (
-              <option value={NEW_BRANCH_SENTINEL}>New branch…</option>
-            )}
-          </select>
-          {creatingBase && (
-            <div className="mt-1.5 space-y-2">
-              <div>
-                <label htmlFor={`${idPrefix}-new-base`} className="block text-xs text-ink-faint">
-                  New base branch
-                </label>
-                <input
-                  id={`${idPrefix}-new-base`}
-                  autoFocus
-                  spellCheck={false}
-                  value={baseBranch ?? ""}
-                  onChange={(event) => onBaseBranchChange?.(event.target.value)}
-                  className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none placeholder:text-ink-faint focus:border-ink-mid"
-                />
-              </div>
-              <div>
-                <label htmlFor={`${idPrefix}-new-base-from`} className="block text-xs text-ink-faint">
-                  Cut from
-                </label>
-                <select
-                  id={`${idPrefix}-new-base-from`}
-                  disabled={loading}
-                  value={baseRef ?? ""}
-                  onChange={(event) => {
-                    markTouched();
-                    onBaseRefChange(event.target.value === "" ? null : event.target.value);
-                  }}
-                  className="mt-1.5 w-full rounded-md border border-line bg-void px-2 py-1.5 font-mono text-xs text-ink outline-none focus:border-ink-mid"
-                >
-                  {optionRows}
-                </select>
-                <p className="mt-1 text-xs leading-snug text-ink-faint">
-                  {`Creates ${(baseBranch ?? "").trim() || "…"} from ${baseRef ?? "current HEAD"}, then cuts the worktree branch from it`}
-                </p>
-              </div>
-            </div>
-          )}
+          {baseSelect}
+          {creatingBasePanel}
         </div>
       )}
     </>
