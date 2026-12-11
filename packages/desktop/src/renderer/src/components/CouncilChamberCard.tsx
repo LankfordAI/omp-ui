@@ -429,7 +429,12 @@ export const CouncilChamberCard = memo(function CouncilChamberCard({
   const [manualExpanded, setManualExpanded] = useState<boolean | null>(null);
   const [armedCancelKey, setArmedCancelKey] = useState<string | null>(null);
   const [showRawArgs, setShowRawArgs] = useState(false);
-  const [cancelAttempted, setCancelAttempted] = useState(false);
+  const [pendingCancel, setPendingCancel] = useState<
+    | { kind: "subagent"; spawnId: string; seenBusy: boolean }
+    | { kind: "job"; jobId: string; seenBusy: boolean }
+    | null
+  >(null);
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const armTimerRef = useRef<number | null>(null);
 
   const disarmCancel = () => {
@@ -469,6 +474,40 @@ export const CouncilChamberCard = memo(function CouncilChamberCard({
     }
   }, [armedCancelKey, view]);
 
+  // Capture a cancel failure only while this card has a matching in-flight cancel,
+  // then clear the pending slot so later unrelated tab errors never bleed in.
+  useEffect(() => {
+    if (pendingCancel === null) return;
+    if (pendingCancel.kind === "subagent") {
+      const busy = subagentControlBusy?.[pendingCancel.spawnId] !== undefined;
+      if (busy) {
+        if (!pendingCancel.seenBusy) setPendingCancel({ ...pendingCancel, seenBusy: true });
+        return;
+      }
+      if (pendingCancel.seenBusy) {
+        if (subagentControlError !== null) setCancelError(subagentControlError);
+        setPendingCancel(null);
+      }
+      return;
+    }
+    const busy = asyncJobsKill !== null && asyncJobsKill.jobId === pendingCancel.jobId;
+    if (busy) {
+      if (!pendingCancel.seenBusy) setPendingCancel({ ...pendingCancel, seenBusy: true });
+      return;
+    }
+    if (pendingCancel.seenBusy) {
+      if (asyncJobsKillError !== null) setCancelError(asyncJobsKillError);
+      setPendingCancel(null);
+    }
+  }, [pendingCancel, subagentControlBusy, subagentControlError, asyncJobsKill, asyncJobsKillError]);
+
+  // Clear local cancel error once the whole wave settles.
+  useEffect(() => {
+    if (view.phase === "settled" && cancelError !== null) {
+      setCancelError(null);
+    }
+  }, [view.phase, cancelError]);
+
   // Keep preflight failures expanded by default; otherwise auto-fold on settle.
   const defaultExpanded = view.phase !== "settled" || view.preflightError !== null;
   const expanded = forceExpanded ? true : (manualExpanded ?? defaultExpanded);
@@ -480,19 +519,37 @@ export const CouncilChamberCard = memo(function CouncilChamberCard({
     acceptsCancel && (lane.canCancelViaSubagent || lane.cancelJob !== null);
 
   const isLaneCancelBusy = (lane: CouncilLaneView): boolean => {
-    if (lane.spawnId !== null && subagentControlBusy?.[lane.spawnId] !== undefined) return true;
-    if (lane.cancelJob !== null && asyncJobsKill !== null) return true;
-    return false;
+    if (lane.canCancelViaSubagent && lane.spawnId !== null) {
+      return subagentControlBusy?.[lane.spawnId] !== undefined;
+    }
+    // `killAsyncJob` allows one in-flight kill per tab (matches JobsPane).
+    return lane.cancelJob !== null && asyncJobsKill !== null;
   };
 
   const confirmCancelLane = (lane: CouncilLaneView): void => {
     disarmCancel();
     if (tabId === undefined) return;
-    setCancelAttempted(true);
+    setCancelError(null);
     if (lane.canCancelViaSubagent && lane.spawnId !== null) {
-      void killSubagent(tabId, lane.spawnId);
+      setPendingCancel({ kind: "subagent", spawnId: lane.spawnId, seenBusy: false });
+      void killSubagent(tabId, lane.spawnId).finally(() => {
+        const err = useStore.getState().rpc[tabId]?.subagentControlError ?? null;
+        if (err !== null) setCancelError(err);
+        setPendingCancel((cur) =>
+          cur?.kind === "subagent" && cur.spawnId === lane.spawnId ? null : cur,
+        );
+      });
     } else if (lane.cancelJob !== null) {
-      void killAsyncJob(tabId, lane.cancelJob);
+      const jobId = lane.cancelJob.id;
+      setPendingCancel({ kind: "job", jobId, seenBusy: false });
+      void killAsyncJob(tabId, lane.cancelJob).finally(() => {
+        // `killAsyncJob` can settle synchronously on rejection or asynchronously via snapshot.
+        const tab = useStore.getState().rpc[tabId];
+        if (tab?.asyncJobsKill?.jobId !== jobId) {
+          if (tab?.asyncJobsKillError) setCancelError(tab.asyncJobsKillError);
+          setPendingCancel((cur) => (cur?.kind === "job" && cur.jobId === jobId ? null : cur));
+        }
+      });
     }
   };
 
@@ -501,9 +558,7 @@ export const CouncilChamberCard = memo(function CouncilChamberCard({
     openSubagent(tabId, lane.spawnId);
   };
 
-  const cancelErrorText = cancelAttempted
-    ? (subagentControlError ?? asyncJobsKillError ?? null)
-    : null;
+  const cancelErrorText = cancelError;
 
   const title = MODE_TITLE[wave.mode];
   const votingTotal = view.votingLanes.length;

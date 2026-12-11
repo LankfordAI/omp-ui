@@ -227,6 +227,44 @@ describe("CouncilChamberCard", () => {
     expect(killSubagent).toHaveBeenCalledTimes(1);
     expect(killSubagent).toHaveBeenCalledWith(TAB, "sp-opus");
     expect(openSubagent).not.toHaveBeenCalled();
+
+    // Wait for the killSubagent promise microtask to settle cleanly, then ensure
+    // a later unrelated tab-global subagentControlError does not leak into this card.
+    act(() => {
+      useStore.setState((s) => ({
+        ...s,
+        rpc: {
+          [TAB]: {
+            ...s.rpc[TAB]!,
+            subagentControlBusy: { "sp-opus": "kill" },
+          },
+        },
+      }));
+    });
+    act(() => {
+      useStore.setState((s) => ({
+        ...s,
+        rpc: {
+          [TAB]: {
+            ...s.rpc[TAB]!,
+            subagentControlBusy: {},
+            subagentControlError: null,
+          },
+        },
+      }));
+    });
+    act(() => {
+      useStore.setState((s) => ({
+        ...s,
+        rpc: {
+          [TAB]: {
+            ...s.rpc[TAB]!,
+            subagentControlError: "unrelated error from another pane",
+          },
+        },
+      }));
+    });
+    expect(el.querySelector("[data-council-error]")).toBeNull();
   });
 
   it("opens SubagentView when clicking a lane", () => {
