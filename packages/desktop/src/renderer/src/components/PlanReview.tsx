@@ -1559,7 +1559,7 @@ export function PlanReview({
                     <div className="min-w-0">
                       <span className="block text-xs font-medium text-ink">Review in planner</span>
                       <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
-                        Keep this planner read-only and link the builder underneath it to answer questions and verify the implementation against the plan.
+                        Launch the builder as the main session and keep this planner read-only underneath it to answer questions and verify the implementation against the plan.
                       </span>
                     </div>
                     <Switch

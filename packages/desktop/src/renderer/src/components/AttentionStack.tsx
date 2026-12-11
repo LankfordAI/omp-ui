@@ -168,9 +168,9 @@ export function AttentionStack({
                 onActivate={onActivate}
               />
             )}
-            {session.planReview?.role === "planner" && (
+            {session.planReview?.role === "builder" && (
               <PlanReviewTether
-                plannerTabId={session.tabId}
+                builderTabId={session.tabId}
                 parentTitle={session.title}
                 onActivate={onActivate}
               />

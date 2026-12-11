@@ -1,5 +1,5 @@
 import type { OwnedSessionRecord } from "./types";
-import { planReviewBuilderTabId, swarmWorkerTabIds } from "./registry";
+import { planReviewPlannerTabId, swarmWorkerTabIds } from "./registry";
 import { readWorktreeDirty, worktreeCheckoutMissing } from "./worktree";
 import {
   SETTLED_RETENTION_DAY_MS,
@@ -40,7 +40,7 @@ export interface SettledRetentionDeps {
  * Automatic pruning of old Settled owned sessions (issue #1702): runs on boot,
  * on a periodic sweep (default 6 h), and whenever the retention window is
  * enabled or updated. Protects pinned sessions, routine runs, held/scheduled
- * prompts, live/viewed/answer-waiting sessions, linked plan-review builders,
+ * prompts, live/viewed/answer-waiting sessions, linked plan-review planners,
  * active swarm coordinators/workers, and unshared dirty or unreadable worktrees.
  */
 export class SettledRetention {
@@ -142,11 +142,11 @@ export class SettledRetention {
     }
     if (!this.isPastCutoff(record.settledAtMs, cutoffMs)) return false;
 
-    // Nested plan-review builder: deleted automatically with its planner; deleting
-    // it directly throws in SessionManager.deleteSession while its planner exists.
-    if (record.planReview?.role === "builder") {
-      const planner = sessions.find((s) => s.tabId === record.planReview!.partnerTabId);
-      if (planner?.planReview?.linkId === record.planReview.linkId) return false;
+    // Nested plan-review planner: deleted automatically with its builder; deleting
+    // it directly throws in SessionManager.deleteSession while its builder exists.
+    if (record.planReview?.role === "planner") {
+      const builder = sessions.find((s) => s.tabId === record.planReview!.partnerTabId);
+      if (builder?.planReview?.linkId === record.planReview.linkId) return false;
     }
 
     // Swarm worker/verifier: coordinator deletion handles workers while coordinator exists.
@@ -159,12 +159,12 @@ export class SettledRetention {
       if (coordinator !== undefined) return false;
     }
 
-    // Linked plan-review planner: its nested builder is deleted with it, so the
-    // builder must also be safe to remove.
-    const linkedBuilderId = planReviewBuilderTabId(sessions, record.tabId);
-    if (linkedBuilderId !== null) {
-      const builder = sessions.find((s) => s.tabId === linkedBuilderId);
-      if (builder !== undefined && !this.isLinkedBuilderSafe(builder)) return false;
+    // Linked plan-review builder: its nested planner is deleted with it, so the
+    // planner must also be safe to remove.
+    const linkedPlannerId = planReviewPlannerTabId(sessions, record.tabId);
+    if (linkedPlannerId !== null) {
+      const planner = sessions.find((s) => s.tabId === linkedPlannerId);
+      if (planner !== undefined && !this.isLinkedPlannerSafe(planner)) return false;
     }
 
     // Swarm coordinator: every worker must be dormant and unviewed.
@@ -178,13 +178,13 @@ export class SettledRetention {
     return true;
   }
 
-  private isLinkedBuilderSafe(builder: OwnedSessionRecord): boolean {
-    if (builder.snoozed || builder.pinnedAtMs !== null) return false;
-    if (builder.heldPrompt !== null || builder.scheduledPrompt !== null) return false;
+  private isLinkedPlannerSafe(planner: OwnedSessionRecord): boolean {
+    if (planner.snoozed || planner.pinnedAtMs !== null) return false;
+    if (planner.heldPrompt !== null || planner.scheduledPrompt !== null) return false;
     if (
-      this.deps.isLive(builder.tabId) ||
-      this.deps.isViewed(builder.tabId) ||
-      this.deps.awaitingHumanAnswer(builder.tabId)
+      this.deps.isLive(planner.tabId) ||
+      this.deps.isViewed(planner.tabId) ||
+      this.deps.awaitingHumanAnswer(planner.tabId)
     ) {
       return false;
     }
@@ -258,20 +258,20 @@ export class SettledRetention {
         continue;
       }
 
-      const linkedBuilderId = planReviewBuilderTabId(checkSessions, tabId);
+      const linkedPlannerId = planReviewPlannerTabId(checkSessions, tabId);
       const deletingIds = new Set<string>([tabId]);
-      if (linkedBuilderId !== null) deletingIds.add(linkedBuilderId);
+      if (linkedPlannerId !== null) deletingIds.add(linkedPlannerId);
 
       if (!(await this.isWorktreeSafeToPrune(current, checkSessions, deletingIds))) {
         continue;
       }
 
-      if (linkedBuilderId !== null) {
-        const builder = checkSessions.find((s) => s.tabId === linkedBuilderId);
+      if (linkedPlannerId !== null) {
+        const planner = checkSessions.find((s) => s.tabId === linkedPlannerId);
         if (
-          builder?.worktree != null &&
-          builder.worktree.path !== current.worktree?.path &&
-          !(await this.isWorktreeSafeToPrune(builder, checkSessions, deletingIds))
+          planner?.worktree != null &&
+          planner.worktree.path !== current.worktree?.path &&
+          !(await this.isWorktreeSafeToPrune(planner, checkSessions, deletingIds))
         ) {
           continue;
         }

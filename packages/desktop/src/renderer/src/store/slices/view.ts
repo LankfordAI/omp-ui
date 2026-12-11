@@ -198,8 +198,8 @@ export interface ViewSlice {
   errorNotices: ErrorNotice[];
   reportError(error: unknown): void;
   dismissError(id: string): void;
-  pausePlanReview(plannerTabId: string): Promise<void>;
-  triggerPlanReview(plannerTabId: string): Promise<void>;
+  pausePlanReview(tabId: string): Promise<void>;
+  triggerPlanReview(tabId: string): Promise<void>;
 }
 
 let navigationGeneration = 0;
@@ -757,16 +757,16 @@ export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, g
   setEditorViewWrap(wrap) {
     set({ editorViewWrap: wrap });
   },
-  async pausePlanReview(plannerTabId) {
+  async pausePlanReview(tabId) {
     try {
-      await backend.pausePlanReview(plannerTabId);
+      await backend.pausePlanReview(tabId);
     } catch (err) {
       get().reportError(err);
     }
   },
-  async triggerPlanReview(plannerTabId) {
+  async triggerPlanReview(tabId) {
     try {
-      await backend.triggerPlanReview(plannerTabId);
+      await backend.triggerPlanReview(tabId);
     } catch (err) {
       get().reportError(err);
     }
@@ -899,7 +899,7 @@ export function worktreeSharers(
       (s) =>
         s.tabId !== tabId &&
         s.worktree?.path === worktreePath &&
-        !(s.planReview?.role === "builder" && s.planReview.partnerTabId === tabId),
+        !(s.planReview?.role === "planner" && s.planReview.partnerTabId === tabId),
     ),
   );
 }

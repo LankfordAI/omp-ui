@@ -230,40 +230,40 @@ describe("SettledRetention", () => {
     expect(h.deleteSession).not.toHaveBeenCalled();
   });
 
-  it("handles linked plan-review planners and builders safely", async () => {
-    const planner = makeSession({
-      tabId: "planner",
-      planReview: { linkId: "link-1", role: "planner", partnerTabId: "builder" },
-    });
-    const pinnedBuilder = makeSession({
+  it("handles linked plan-review builders and nested planners safely", async () => {
+    const builder = makeSession({
       tabId: "builder",
-      pinnedAtMs: NOW - 50 * SETTLED_RETENTION_DAY_MS,
       planReview: { linkId: "link-1", role: "builder", partnerTabId: "planner" },
     });
+    const pinnedPlanner = makeSession({
+      tabId: "planner",
+      pinnedAtMs: NOW - 50 * SETTLED_RETENTION_DAY_MS,
+      planReview: { linkId: "link-1", role: "planner", partnerTabId: "builder" },
+    });
 
-    // While builder is pinned, neither planner nor builder is pruned.
-    const h1 = makeHarness([planner, pinnedBuilder]);
+    // While nested planner is pinned, neither builder nor planner is pruned.
+    const h1 = makeHarness([builder, pinnedPlanner]);
     await expect(h1.retention.prune()).resolves.toBe(0);
     expect(h1.deleteSession).not.toHaveBeenCalled();
 
-    // Once builder is unpinned and safe, only planner is passed to deleteSession (builder is exempt directly).
-    const cleanBuilder = makeSession({
-      tabId: "builder",
-      planReview: { linkId: "link-1", role: "builder", partnerTabId: "planner" },
+    // Once nested planner is unpinned and safe, only builder is passed to deleteSession (planner is exempt directly).
+    const cleanPlanner = makeSession({
+      tabId: "planner",
+      planReview: { linkId: "link-1", role: "planner", partnerTabId: "builder" },
     });
-    const h2 = makeHarness([planner, cleanBuilder]);
+    const h2 = makeHarness([builder, cleanPlanner]);
     await expect(h2.retention.prune()).resolves.toBe(1);
     expect(h2.deleteSession).toHaveBeenCalledTimes(1);
-    expect(h2.deleteSession).toHaveBeenCalledWith("planner");
+    expect(h2.deleteSession).toHaveBeenCalledWith("builder");
 
-    // If the planner has a distinct dirty builder worktree, skip pruning the planner.
-    const dirtyBuilder = makeSession({
-      tabId: "builder",
-      worktree: { path: "/wt/builder-dirty", branch: "omp-ui/b", base: "main" },
-      planReview: { linkId: "link-1", role: "builder", partnerTabId: "planner" },
+    // If the nested planner has a distinct dirty worktree, skip pruning the builder.
+    const dirtyPlanner = makeSession({
+      tabId: "planner",
+      worktree: { path: "/wt/planner-dirty", branch: "omp-ui/p", base: "main" },
+      planReview: { linkId: "link-1", role: "planner", partnerTabId: "builder" },
     });
-    const h3 = makeHarness([planner, dirtyBuilder], {
-      dirtyByPath: new Map([["/wt/builder-dirty", true]]),
+    const h3 = makeHarness([builder, dirtyPlanner], {
+      dirtyByPath: new Map([["/wt/planner-dirty", true]]),
     });
     await expect(h3.retention.prune()).resolves.toBe(0);
     expect(h3.deleteSession).not.toHaveBeenCalled();

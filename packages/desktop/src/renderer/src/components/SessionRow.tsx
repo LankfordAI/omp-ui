@@ -900,7 +900,7 @@ export const SessionRow = memo(function SessionRow({
           pointer-events-none, so an unseen trash button never catches a click
           aimed at the title or age. Keyboard focus still reaches it. */}
       <div className="pointer-events-none absolute top-1 right-1 z-10 flex translate-x-1 items-center gap-0.5 rounded-md border border-line bg-raised p-0.5 opacity-0 transition-[opacity,transform] duration-150 ease-out-quint group-hover/row:pointer-events-auto group-hover/row:translate-x-0 group-hover/row:opacity-100 focus-within:pointer-events-auto focus-within:translate-x-0 focus-within:opacity-100 motion-reduce:translate-x-0">
-        {source !== null && (
+        {source !== null && !(s.planReview?.role === "builder" && source.tabId === s.planReview.partnerTabId) && (
           <IconButton
             label="Open planning session"
             onClick={() => void openSession(source.tabId)}
@@ -982,9 +982,9 @@ export const SessionRow = memo(function SessionRow({
           onActivate={onActivate}
         />
       )}
-      {!slim && s.planReview?.role === "planner" && (
+      {!slim && s.planReview?.role === "builder" && (
         <PlanReviewTether
-          plannerTabId={s.tabId}
+          builderTabId={s.tabId}
           parentTitle={s.title}
           onActivate={onActivate}
         />

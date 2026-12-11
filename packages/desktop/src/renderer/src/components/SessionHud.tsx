@@ -2121,8 +2121,8 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   const openProjectSettingsForRoster = useStore((s) => s.openProjectSettings);
   const worktree = useStore(useShallow((s) => findRecord(s.state, tabId)?.worktree ?? null));
   const planReviewMembership = useStore((s) => findRecord(s.state, tabId)?.planReview ?? null);
-  const linkedPlannerTabId =
-    planReviewMembership?.role === "builder" ? planReviewMembership.partnerTabId : null;
+  const linkedBuilderTabId =
+    planReviewMembership?.role === "planner" ? planReviewMembership.partnerTabId : null;
   const openSession = useStore((s) => s.openSession);
   const ephemeralWorkspace = useStore(useShallow((s) => findRecord(s.state, tabId)?.ephemeralWorkspace ?? null));
   const pullRequestsKey = useStore((s) => {
@@ -2151,14 +2151,14 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
     return rec?.live === "live" && rec.mode === "rpc-ui";
   });
   const compact = useCompactShell();
-  const linkedPlannerChip = linkedPlannerTabId !== null && (
+  const linkedBuilderChip = linkedBuilderTabId !== null && (
     <button
       type="button"
-      onClick={() => void openSession(linkedPlannerTabId)}
-      title="Open linked planning session"
+      onClick={() => void openSession(linkedBuilderTabId)}
+      title="Open linked builder session"
       className={compact ? "shrink-0 rounded-full" : "shrink-0 rounded-full [app-region:no-drag]"}
     >
-      <Chip tone="signal">↩ Linked to planner</Chip>
+      <Chip tone="signal">↩ Linked to builder</Chip>
     </button>
   );
   const surface = useStore((s) => s.compactSurface);
@@ -2432,7 +2432,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
           {instanceChip}
           {ephemeralChip}
           {fleetChip}
-          {linkedPlannerChip}
+          {linkedBuilderChip}
           {pullRequestChip}
           {secretsChip}
           {goalChip}
@@ -2460,7 +2460,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
             <TitleField tabId={tabId} title={title ?? "Untitled"} />
             {(usage || breakdownReady || mainSpend || advisorStats?.available === true || notices.length > 0 || worktree || quotaEvent != null || costCap != null || usageLimitChip || limitsCluster || isPrivate) && (
               <div className="space-y-2 rounded-lg border border-line bg-raised/60 p-3">
-                {worktree && <div className="space-y-1"><div className="flex items-center justify-between gap-3"><Label>worktree</Label><span className="flex items-center gap-1"><Chip mono title={worktree.path}>⎇ {worktree.branch}</Chip><CopyButton text={worktree.branch} label="Copy" doneLabel="copied" /></span></div><div className="flex items-center justify-between gap-2"><span className="min-w-0 truncate font-mono text-xs text-ink-faint" title={worktree.path}>{worktree.path}</span><span className="flex shrink-0 items-center gap-1"><CopyButton text={worktree.path} label="Copy" doneLabel="copied" /><Button variant="ghost" size="xs" onClick={() => { closeCompactSurface(); useStore.getState().openFinishWorktree(tabId); }}>Finish worktree…</Button></span></div></div>}
+                {worktree && <div className="space-y-1"><div className="flex items-center justify-between gap-3"><Label>worktree</Label><span className="flex items-center gap-1"><Chip mono title={worktree.path}>⎇ {worktree.branch}</Chip><CopyButton text={worktree.branch} label="Copy" doneLabel="copied" /></span></div><div className="flex items-center justify-between gap-2"><span className="min-w-0 truncate font-mono text-xs text-ink-faint" title={worktree.path}>{worktree.path}</span><span className="flex shrink-0 items-center gap-1"><CopyButton text={worktree.path} label="Copy" doneLabel="copied" /><Button variant="ghost" size="xs" onClick={() => { closeCompactSurface(); useStore.getState().openFinishWorktree(planReviewMembership?.role === "planner" ? planReviewMembership.partnerTabId : tabId); }}>Finish worktree…</Button></span></div></div>}
                 {isPrivate && <div className="flex items-center justify-between gap-3"><Label>memory</Label><span className="flex items-center gap-1 text-ink-mid"><IconLock /><span title="Private — this session writes no memories or lessons">write-quiet — this session stores no memories or lessons</span></span></div>}
                 {usage && <div className="flex items-center justify-between gap-3"><Label>context</Label><ContextCluster usage={usage} markerTokens={markerTokens} /></div>}
                 {breakdownReady && <ContextBreakdownSection breakdown={breakdownReady} />}
@@ -2592,7 +2592,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         {instanceChip}
         {ephemeralChip}
         {fleetChip}
-        {linkedPlannerChip}
+        {linkedBuilderChip}
         {/* Quota attention states stay in the row and come before the steady
             chips, so they clip last: the account-stage chip (issue #777), the
             transient rotation/wait chip (issue #673), and omp's spend-cap stop

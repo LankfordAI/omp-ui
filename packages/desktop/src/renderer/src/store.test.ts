@@ -329,7 +329,7 @@ describe("deriveSidebarSessionState", () => {
     ).toBe("error");
   });
 
-  it("derives working for a planner with planReviewWorking: true and preserves error/stalled/awaiting-answer precedence", () => {
+  it("derives working for a builder with planReviewWorking: true and preserves error/stalled/awaiting-answer precedence", () => {
     expect(
       h.deriveSidebarSessionState(
         { ...summary(), planReviewWorking: true },

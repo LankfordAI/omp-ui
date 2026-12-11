@@ -183,13 +183,13 @@ describe("PlanReviewTether", () => {
     updatedAt: "2026-12-10T01:00:00.000Z",
   };
 
-  it("shows phase, counter, clickable builder row, and Pause / Send for review actions", () => {
+  it("shows phase, counter, clickable nested planner row, and Pause / Send for review actions", () => {
     const pausePlanReview = vi.fn(async () => {});
     const triggerPlanReview = vi.fn(async () => {});
     const openSession = vi.fn(async () => {});
 
     const planner = makeSession("tab-planner", {
-      title: "Planner",
+      title: "Planner session",
       agentMode: "plan",
       planReview: { linkId: "link-1", role: "planner", partnerTabId: "tab-builder" },
     });
@@ -206,18 +206,18 @@ describe("PlanReviewTether", () => {
       openSession,
     });
 
-    const el = mount(<PlanReviewTether plannerTabId="tab-planner" parentTitle="Planner" />);
+    const el = mount(<PlanReviewTether builderTabId="tab-builder" parentTitle="Builder run" />);
     expect(el.textContent).toContain("Building");
     expect(el.textContent).toContain("2/5");
-    expect(el.textContent).toContain("Builder run");
+    expect(el.textContent).toContain("Planner session");
 
     const pauseBtn = [...el.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Pause")!;
     act(() => pauseBtn.click());
-    expect(pausePlanReview).toHaveBeenCalledWith("tab-planner");
+    expect(pausePlanReview).toHaveBeenCalledWith("tab-builder");
 
-    const builderRow = el.querySelector<HTMLButtonElement>('[data-plan-review-builder-tab="tab-builder"]')!;
-    act(() => builderRow.click());
-    expect(openSession).toHaveBeenCalledWith("tab-builder");
+    const plannerRow = el.querySelector<HTMLButtonElement>('[data-plan-review-planner-tab="tab-planner"]')!;
+    act(() => plannerRow.click());
+    expect(openSession).toHaveBeenCalledWith("tab-planner");
 
     act(() => {
       useStore.setState({
@@ -232,12 +232,12 @@ describe("PlanReviewTether", () => {
     )!;
     expect(reviewBtn.disabled).toBe(false);
     act(() => reviewBtn.click());
-    expect(triggerPlanReview).toHaveBeenCalledWith("tab-planner");
+    expect(triggerPlanReview).toHaveBeenCalledWith("tab-builder");
   });
 });
 
 describe("Worktree ownership, worktreeSharers, and BuildPlanControl lock", () => {
-  it("excludes linked builder from worktreeSharers and routes builder Finish worktree to planner", () => {
+  it("excludes nested planner from worktreeSharers and routes planner Finish worktree to builder", () => {
     const wt = { path: "/worktrees/feat-1", branch: "feat-1", base: "main" };
     const planner = makeSession("tab-planner", {
       worktree: wt,
@@ -248,20 +248,19 @@ describe("Worktree ownership, worktreeSharers, and BuildPlanControl lock", () =>
       planReview: { linkId: "link-1", role: "builder", partnerTabId: "tab-planner" },
     });
     const st = stateWith([planner, builder]);
-    expect(worktreeSharers(st, "tab-planner", wt.path)).toEqual([]);
+    expect(worktreeSharers(st, "tab-builder", wt.path)).toEqual([]);
 
     const openFinishWorktree = vi.fn();
     useStore.setState({ state: st, openFinishWorktree });
-    const el = mount(<WorktreeChip worktree={wt} tabId="tab-builder" hostLocalActions={true} />);
+    const el = mount(<WorktreeChip worktree={wt} tabId="tab-planner" hostLocalActions={true} />);
     const trigger = el.querySelector("button")!;
     act(() => trigger.click());
     const finishItem = [...document.body.querySelectorAll('[role="menuitem"]')].find((m) =>
       m.textContent?.includes("Finish worktree"),
     ) as HTMLElement;
     act(() => finishItem.click());
-    expect(openFinishWorktree).toHaveBeenCalledWith("tab-planner");
+    expect(openFinishWorktree).toHaveBeenCalledWith("tab-builder");
   });
-
   it("disables switching to Build mode in BuildPlanControl while planner link is active", () => {
     const planner = makeSession("tab-planner", {
       agentMode: "plan",

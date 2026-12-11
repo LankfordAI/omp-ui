@@ -3095,7 +3095,7 @@ describe("SessionHud swarm-working badge (ADR-0103)", () => {
     expect(host.textContent).not.toContain("Waiting on background work");
   });
 
-  it("reads Working while planReviewWorking: true on a ready planner tab", () => {
+  it("reads Working while planReviewWorking: true on a ready builder tab and shows Linked to builder chip only on nested planner", () => {
     Object.defineProperty(window, "matchMedia", {
       configurable: true,
       value: vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
@@ -3103,7 +3103,18 @@ describe("SessionHud swarm-working badge (ADR-0103)", () => {
     const base = state.projects[0]!.sessions[0]!;
     useStore.setState({
       state: backendState({
-        projects: [{ ...state.projects[0]!, sessions: [{ ...base, planReviewWorking: true }] }],
+        projects: [
+          {
+            ...state.projects[0]!,
+            sessions: [
+              {
+                ...base,
+                planReviewWorking: true,
+                planReview: { linkId: "link-1", role: "builder", partnerTabId: "tab-planner" },
+              },
+            ],
+          },
+        ],
       }),
       rpc: {
         [TAB]: {
@@ -3112,8 +3123,38 @@ describe("SessionHud swarm-working badge (ADR-0103)", () => {
         },
       },
     });
-    const host = renderHud();
-    expect(host.textContent).toContain("Working");
+    const builderHost = renderHud();
+    expect(builderHost.textContent).toContain("Working");
+    expect(builderHost.textContent).not.toContain("Linked to builder");
+    expect(builderHost.textContent).not.toContain("Linked to planner");
+
+    // On the nested planner tab, the back-link chip points to the builder
+    const openSession = vi.fn(async () => {});
+    act(() => {
+      useStore.setState({
+        state: backendState({
+          projects: [
+            {
+              ...state.projects[0]!,
+              sessions: [
+                {
+                  ...base,
+                  planReviewWorking: false,
+                  planReview: { linkId: "link-1", role: "planner", partnerTabId: "tab-builder" },
+                },
+              ],
+            },
+          ],
+        }),
+        openSession,
+      });
+    });
+    expect(builderHost.textContent).toContain("Linked to builder");
+    const backBtn = [...builderHost.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Linked to builder"),
+    )!;
+    act(() => backBtn.click());
+    expect(openSession).toHaveBeenCalledWith("tab-builder");
   });
 
   it("renders Finish worktree button in the compact sheet and opens finish worktree", () => {

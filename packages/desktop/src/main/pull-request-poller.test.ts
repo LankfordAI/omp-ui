@@ -688,4 +688,37 @@ describe("PullRequestPoller (issue #985)", () => {
       vi.useRealTimers();
     }
   });
+
+  it("skips a nested plan-review planner sharing its builder worktree and polls/auto-settles on the builder", async () => {
+    const sharedWt = { path: "/tmp/wt-linked", branch: "feat/linked-pr", base: "main" };
+    const builder = worktreeRecord({
+      tabId: "t-builder",
+      worktree: sharedWt,
+      planReview: { linkId: "link-pr-1", role: "builder", partnerTabId: "t-planner" },
+    });
+    const planner = worktreeRecord({
+      tabId: "t-planner",
+      worktree: sharedWt,
+      planReview: { linkId: "link-pr-1", role: "planner", partnerTabId: "t-builder" },
+    });
+    const h = harness({
+      records: [builder, planner],
+      live: true,
+    });
+    // First poll sees open PR; second poll sees it merge
+    h.answer({ "feat/linked-pr": [open] });
+    await h.poller.poll();
+    expect(builder.pullRequests).toEqual([open]);
+    expect(planner.pullRequests).toEqual([]);
+
+    h.answer({ "feat/linked-pr": [merged] });
+    await h.poller.poll();
+
+    // PR link attached to builder only; nested planner is skipped
+    expect(builder.pullRequests).toEqual([merged]);
+    expect(planner.pullRequests).toEqual([]);
+    // Auto-settle triggers on builder (which settles the nested planner atomically)
+    expect(h.settle).toHaveBeenCalledWith("t-builder");
+    expect(h.settle).not.toHaveBeenCalledWith("t-planner");
+  });
 });

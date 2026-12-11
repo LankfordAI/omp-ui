@@ -2943,7 +2943,7 @@ export const BACKEND_CHANNELS = {
     channel: "remote-swarm:event",
     ...event<[instanceId: string, payload: SwarmEvent]>(),
   },
-  /** Experimental linked plan-to-build review loop (issue #1690). Tab-routed by plannerTabId. */
+  /** Experimental linked plan-to-build review loop (issue #1690). start/seeded route by plannerTabId; pause/trigger accept either builderTabId or plannerTabId. */
   startLinkedPlanBuild: {
     channel: "plan-review:start",
     ...request<[plannerTabId: string, req: StartLinkedPlanBuildRequest], StartLinkedPlanBuildResult>([
@@ -2957,11 +2957,11 @@ export const BACKEND_CHANNELS = {
   },
   pausePlanReview: {
     channel: "plan-review:pause",
-    ...request<[plannerTabId: string], void>([str()]),
+    ...request<[tabId: string], void>([str()]),
   },
   triggerPlanReview: {
     channel: "plan-review:trigger",
-    ...request<[plannerTabId: string], void>([str()]),
+    ...request<[tabId: string], void>([str()]),
   },
   /**
    * MCP endpoint (issue #996, ADR-0080). Host-local like the remote:* channels:

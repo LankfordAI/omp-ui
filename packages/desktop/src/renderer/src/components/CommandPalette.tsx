@@ -6,7 +6,7 @@ import { fuzzyBest, highlightRuns } from "../lib/fuzzy";
 import { useCompactShell } from "../lib/responsive";
 import { formatHotkey } from "../lib/hotkeys";
 import { useActionHotkeys, useKeybindingOverrides } from "../lib/keybindings";
-import { isLinkedPlanBuilder, isRoutineRun, isSwarmWorker } from "../lib/sidebar-sessions";
+import { isLinkedPlanPlanner, isRoutineRun, isSwarmWorker } from "../lib/sidebar-sessions";
 import { effectiveChord } from "@omp-ui/core/keybindings";
 import { canSettle, deriveSidebarSessionState, findOwner, findRecord, hasAnyRoutinesHost, isChatTab, sessionCwd, useStore, type SidebarSessionState } from "../store";
 import { parseTitleCard } from "@omp-ui/core/title-card";
@@ -146,7 +146,7 @@ export function CommandPalette() {
       return Number.isNaN(t0) ? Number.NEGATIVE_INFINITY : t0;
     };
     const pushSession = (s: SessionSummary, desc: string): void => {
-      if (s.live === "missing" || isLinkedPlanBuilder(s)) return;
+      if (s.live === "missing" || isLinkedPlanPlanner(s)) return;
       const derived: SidebarSessionState = deriveSidebarSessionState(s, rpcTabs[s.tabId]);
       // The face is the sidebar's, so a working row reads copper here too.
       const face = SESSION_FACE[derived];

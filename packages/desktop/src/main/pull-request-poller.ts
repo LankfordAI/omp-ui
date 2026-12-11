@@ -222,11 +222,11 @@ export class PullRequestPoller {
     const allSessions = this.deps.sessions();
     const repoSessions = allSessions.filter((s) => {
       if (s.projectCwd !== cwd || s.worktree === null || s.chat) return false;
-      // A linked plan-review builder sharing its planner's worktree does not poll or auto-settle
-      // independently — the planner owns PR polling and atomically settles both when PRs merge.
-      if (s.planReview?.role === "builder") {
-        const planner = allSessions.find((p) => p.tabId === s.planReview!.partnerTabId);
-        if (planner?.worktree != null && planner.worktree.path === s.worktree.path) {
+      // A linked plan-review planner sharing its builder's worktree does not poll or auto-settle
+      // independently — the builder owns PR polling and atomically settles both when PRs merge.
+      if (s.planReview?.role === "planner") {
+        const builder = allSessions.find((b) => b.tabId === s.planReview!.partnerTabId);
+        if (builder?.worktree != null && builder.worktree.path === s.worktree.path) {
           return false;
         }
       }

@@ -137,13 +137,13 @@ export function isSwarmWorker(s: SessionSummary): boolean {
 }
 
 /**
- * Whether a session is a nested builder in a linked plan-to-build review loop (issue #1690):
+ * Whether a session is a nested planner in a linked plan-to-build review loop (issue #1690):
  * omitted from top-level sidebar sections, footer live/working counts, and CommandPalette;
- * shown exclusively inside the planner's `PlanReviewTether` and in the Attention stack while
+ * shown exclusively inside the builder's `PlanReviewTether` and in the Attention stack while
  * live and awaiting human input.
  */
-export function isLinkedPlanBuilder(s: SessionSummary): boolean {
-  return s.planReview?.role === "builder";
+export function isLinkedPlanPlanner(s: SessionSummary): boolean {
+  return s.planReview?.role === "planner";
 }
 
 /** The active or non-closed PlanReviewSummary for `plannerTabId`, or undefined. */
@@ -157,10 +157,21 @@ export function findPlanReviewForPlanner(
   );
 }
 
-/** Whether `s` is a planner whose linked review loop is actively iterating (suppresses intermediate unread marks). */
+/** The active or non-closed PlanReviewSummary for `builderTabId`, or undefined. */
+export function findPlanReviewForBuilder(
+  state: BackendState | null,
+  builderTabId: string,
+): PlanReviewSummary | undefined {
+  if (state === null) return undefined;
+  return state.planReviews?.find(
+    (pr) => pr.builderTabId === builderTabId && pr.phase !== "closed",
+  );
+}
+
+/** Whether `s` is a builder whose linked review loop is actively iterating (suppresses intermediate unread marks). */
 export function isActivePlanReviewSession(state: BackendState | null, s: SessionSummary): boolean {
-  if (s.planReview?.role !== "planner") return false;
-  const pr = findPlanReviewForPlanner(state, s.tabId);
+  if (s.planReview?.role !== "builder") return false;
+  const pr = findPlanReviewForBuilder(state, s.tabId);
   return pr !== undefined && (pr.phase === "building" || pr.phase === "awaiting-planner" || pr.phase === "reviewing");
 }
 
@@ -239,7 +250,7 @@ export function buildSidebarLists(
   const localHandoffs = resolveSessionHandoffs(local);
   for (const group of state.projects) {
     for (const session of group.sessions) {
-      if (isRoutineRun(session) || isSwarmWorker(session) || isLinkedPlanBuilder(session)) continue;
+      if (isRoutineRun(session) || isSwarmWorker(session) || isLinkedPlanPlanner(session)) continue;
       entries.push({
         session,
         instanceId: null,
@@ -252,7 +263,7 @@ export function buildSidebarLists(
     }
   }
   for (const session of state.chats) {
-    if (isRoutineRun(session) || isSwarmWorker(session) || isLinkedPlanBuilder(session)) continue;
+    if (isRoutineRun(session) || isSwarmWorker(session) || isLinkedPlanPlanner(session)) continue;
     entries.push({
       session,
       instanceId: null,
@@ -264,7 +275,7 @@ export function buildSidebarLists(
     });
   }
   for (const session of state.ephemeralSessions ?? []) {
-    if (isRoutineRun(session) || isSwarmWorker(session) || isLinkedPlanBuilder(session)) continue;
+    if (isRoutineRun(session) || isSwarmWorker(session) || isLinkedPlanPlanner(session)) continue;
     entries.push({
       session,
       instanceId: null,
@@ -285,7 +296,7 @@ export function buildSidebarLists(
     const reachable = instance.status === "joined";
     for (const group of instance.projects) {
       for (const session of group.sessions) {
-        if (isRoutineRun(session) || isSwarmWorker(session) || isLinkedPlanBuilder(session)) continue;
+        if (isRoutineRun(session) || isSwarmWorker(session) || isLinkedPlanPlanner(session)) continue;
         entries.push({
           session,
           instanceId: instance.id,
@@ -298,7 +309,7 @@ export function buildSidebarLists(
       }
     }
     for (const session of instance.ephemeralSessions ?? []) {
-      if (isRoutineRun(session) || isSwarmWorker(session) || isLinkedPlanBuilder(session)) continue;
+      if (isRoutineRun(session) || isSwarmWorker(session) || isLinkedPlanPlanner(session)) continue;
       entries.push({
         session,
         instanceId: instance.id,
@@ -420,7 +431,7 @@ export function buildAttentionEntries(
     // A Routine run surfaces in Needs attention only while live and waiting on
     // user interaction (Approval card, blocking dialog, or pending plan gate) —
     // never on a completed reply or during its 60 s self-Settle grace (ADR-0100).
-    if (isRoutineRun(session) || isSwarmWorker(session) || isLinkedPlanBuilder(session)) {
+    if (isRoutineRun(session) || isSwarmWorker(session) || isLinkedPlanPlanner(session)) {
       if (session.live !== "live") return;
       if (derive(session) !== "awaiting-answer") return;
       out.push({
@@ -503,7 +514,7 @@ export function buildAttentionEntries(
   for (const instance of state.remoteInstances) {
     if (instance.status !== "joined") continue;
     const visitRemote = (session: SessionSummary, project: ProjectFace | null): void => {
-      if (isRoutineRun(session) || isSwarmWorker(session) || isLinkedPlanBuilder(session)) {
+      if (isRoutineRun(session) || isSwarmWorker(session) || isLinkedPlanPlanner(session)) {
         if (session.live !== "live") return;
       } else {
         const reminderDue =
