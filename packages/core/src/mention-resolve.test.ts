@@ -45,6 +45,17 @@ describe("resolveFileMentions", () => {
     expect(contextText).toBe("");
   });
 
+  it("ignores namespaced @int:, @s:, @m:, @chat:, @git:, @ssh: mentions", async () => {
+    const dir = tmpDir();
+    write(dir, "int:computer", "not a file");
+    write(dir, "s:secret", "not a file");
+    const { contextText } = await resolveFileMentions(
+      dir,
+      "check @int:computer @s:secret @m:mem @chat:1 @git:main @ssh:box",
+    );
+    expect(contextText).toBe("");
+  });
+
   it("strips trailing punctuation from the unquoted token", async () => {
     const dir = tmpDir();
     write(dir, "foo.ts", "export {};\n");

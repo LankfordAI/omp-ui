@@ -30,7 +30,16 @@ import { keywordPalette } from "../lib/keyword-colors";
 import { findSwarmSummary } from "../lib/sidebar-sessions";
 import { MAGIC_KEYWORDS, magicKeywordSegments, type MagicKeyword } from "@omp-ui/core/magic-keywords";
 import { firingKeywords } from "../lib/magic-keyword-gate";
-import { deriveDirs, detectAtQuery, insertMention } from "../lib/mentions";
+import {
+  deriveDirs,
+  detectAtQuery,
+  insertIntegrationNamespace,
+  insertMention,
+  insertRawMention,
+  MENTIONABLE_PRELUDES,
+  supportsIntegrationMentions,
+  type IntegrationMention,
+} from "../lib/mentions";
 import { composerPaintRuns } from "../lib/composer-paint";
 import { composerCodeAt, composerFenceAt, type ComposerCode } from "../lib/composer-code";
 import { ComposerEditor, type ComposerEditorHandle } from "./ComposerEditor";
@@ -692,6 +701,24 @@ export const Composer = memo(function Composer({
    * bridge; until a snapshot lands, every known keyword paints.
    */
   const capabilities = useStore((s) => s.rpc[tabId]?.capabilities ?? null);
+  const integrationMentionsEnabled = supportsIntegrationMentions(capabilities?.ompVersion ?? null);
+  const allowIntegrations = integrationMentionsEnabled && !text.trimStart().startsWith("!");
+  const mentionIntegrations = useMemo<readonly IntegrationMention[]>(() => {
+    if (!allowIntegrations) return [];
+    const mcpItems =
+      capabilities?.mcpResources.status === "available"
+        ? capabilities.mcpResources.items.map<IntegrationMention>((r) => ({
+            kind: "mcp",
+            id: `mcp:${r.server}:${r.uri}`,
+            url: `mcp://${r.uri}`,
+            label: r.label,
+            key: r.uri,
+            detail: r.label === r.uri ? r.description : r.uri,
+            server: r.server,
+          }))
+        : [];
+    return [...MENTIONABLE_PRELUDES, ...mcpItems];
+  }, [allowIntegrations, capabilities]);
   const firing = useMemo(() => firingKeywords(capabilities), [capabilities]);
   const segments = useMemo(() => magicKeywordSegments(text, firing), [text, firing]);
   /** First armed keyword in the draft; its palette runs the idle border ring. */
@@ -719,8 +746,8 @@ export const Composer = memo(function Composer({
    * ordinary prose, which is exactly what omp will do with it.
    */
   const runs = useMemo(
-    () => composerPaintRuns(text, known, 0, firing),
-    [text, known, firing],
+    () => composerPaintRuns(text, known, 0, firing, allowIntegrations),
+    [text, known, firing, allowIntegrations],
   );
 
   // The listing is refetched on every open so files created mid-session
@@ -1373,6 +1400,30 @@ export const Composer = memo(function Composer({
     [text, caret, atQuery],
   );
 
+  /** Applies an integration pick: swap `@…` for `help://eval/*` or `mcp://*` + space (#1720). */
+  const pickIntegrationMention = useCallback(
+    (url: string) => {
+      if (atQuery === null) return;
+      const next = insertRawMention(text, atQuery.start, caret, url);
+      editor.current?.edit({ from: atQuery.start, to: caret, insert: next.text.slice(atQuery.start, next.caret), caret: next.caret }, { noteEdit: false });
+      setMentionDismissedFor(null);
+      editor.current?.focus({ preventScroll: true });
+    },
+    [text, caret, atQuery],
+  );
+
+  /** Applies the `@int:` namespace shortcut without closing the palette (#1720). */
+  const pickMentionNamespace = useCallback(
+    (prefix: string) => {
+      if (atQuery === null) return;
+      const next = insertIntegrationNamespace(text, atQuery.start, caret, prefix);
+      editor.current?.edit({ from: atQuery.start, to: caret, insert: next.text.slice(atQuery.start, next.caret), caret: next.caret }, { noteEdit: false });
+      setMentionDismissedFor(null);
+      editor.current?.focus({ preventScroll: true });
+    },
+    [text, caret, atQuery],
+  );
+
   /** A session row picked from the @-palette (issue #984): the @-word goes, a reference chip comes. */
   const pickSessionMention = useCallback(
     (sourceTabId: string) => {
@@ -1841,6 +1892,7 @@ export const Composer = memo(function Composer({
             truncated={files?.truncated ?? false}
             sessions={mentionSessions}
             artifacts={mentionArtifacts}
+            integrations={mentionIntegrations}
             onPickArtifact={(artifactId) => {
               const artifact = mentionArtifacts.find(entry => entry.artifactId === artifactId);
               if (artifact === undefined || atQuery === null) return;
@@ -1850,6 +1902,8 @@ export const Composer = memo(function Composer({
             }}
             onPick={pickMention}
             onPickSession={pickSessionMention}
+            onPickIntegration={pickIntegrationMention}
+            onPickNamespace={pickMentionNamespace}
             onClose={() => setMentionDismissedFor(mentionKey)}
           />
         )}

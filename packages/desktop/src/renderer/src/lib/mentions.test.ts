@@ -2,9 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   deriveDirs,
   detectAtQuery,
+  insertIntegrationNamespace,
   insertMention,
+  insertRawMention,
+  integrationMentionRanges,
   mentionRanges,
+  parseIntegrationQuery,
   splitResolvedMentionContext,
+  supportsIntegrationMentions,
 } from "./mentions";
 
 describe("detectAtQuery", () => {
@@ -78,6 +83,51 @@ describe("mentionRanges", () => {
 
   it("ignores an email address", () => {
     expect(mentionRanges("mail a@b.com", new Set(["b.com"]))).toEqual([]);
+  });
+});
+
+describe("integration mentions (#1720)", () => {
+  it("parses @int: locked queries case-insensitively", () => {
+    expect(parseIntegrationQuery("int:")).toEqual({ locked: true, needle: "" });
+    expect(parseIntegrationQuery("INT:notes")).toEqual({ locked: true, needle: "notes" });
+    expect(parseIntegrationQuery("computer")).toEqual({ locked: false, needle: "computer" });
+  });
+
+  it("inserts verbatim URL tokens with a trailing space", () => {
+    expect(insertRawMention("check @comp", 6, 11, "help://eval/computer")).toEqual({
+      text: "check help://eval/computer ",
+      caret: 27,
+    });
+    expect(insertRawMention("read @int:notes", 5, 15, "mcp://test://notes/today")).toEqual({
+      text: "read mcp://test://notes/today ",
+      caret: 30,
+    });
+  });
+
+  it("inserts the @int: namespace without a trailing space", () => {
+    expect(insertIntegrationNamespace("try @in", 4, 7)).toEqual({
+      text: "try @int:",
+      caret: 9,
+    });
+  });
+
+  it("matches exact prelude URLs and mcp:// URIs while excluding trailing punctuation and other help:// URLs", () => {
+    const text =
+      "Use help://eval/computer. Also help://eval/browser, mcp://notes/today! " +
+      "Not help://eval/judge or help://eval/computer/extra or help://read/urls or xhelp://eval/computer.";
+    const ranges = integrationMentionRanges(text);
+    expect(ranges.map((r) => text.slice(r.from, r.to))).toEqual([
+      "help://eval/computer",
+      "help://eval/browser",
+      "mcp://notes/today",
+    ]);
+  });
+
+  it("gates support on omp >= 19.5.0 while allowing null (unlanded snapshot)", () => {
+    expect(supportsIntegrationMentions(null)).toBe(true);
+    expect(supportsIntegrationMentions("19.5.0")).toBe(true);
+    expect(supportsIntegrationMentions("19.6.1")).toBe(true);
+    expect(supportsIntegrationMentions("19.4.11")).toBe(false);
   });
 });
 

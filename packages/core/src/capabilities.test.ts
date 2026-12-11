@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   CAPABILITIES_COMMAND,
   CAPABILITY_DESCRIPTION_LIMIT,
+  CAPABILITY_MCP_RESOURCES_MAX,
+  CAPABILITY_MCP_RESOURCE_FIELD_LIMIT,
   CAPABILITY_STATUS_BYTE_LIMIT,
   capabilitiesMessage,
   capabilityToolMutationMessage,
@@ -37,6 +39,16 @@ function magicKeyword(overrides: Record<string, unknown> = {}): Record<string, u
   };
 }
 
+function mcpResource(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    server: "notes",
+    uri: "notes://today",
+    label: "Today's notes",
+    description: "Daily scratchpad",
+    ...overrides,
+  };
+}
+
 function skill(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     name: "grill",
@@ -62,6 +74,7 @@ function snapshot(overrides: Record<string, unknown> = {}): Record<string, unkno
     skills: { status: "available", items: [skill()] },
     tools: { status: "available", items: [tool()] },
     magicKeywords: { status: "available", items: [magicKeyword()] },
+    mcpResources: { status: "available", items: [mcpResource()] },
     toolControl: "available",
     toolMutation: { id: "mut-1", name: "alpha", enabled: true, status: "applied" },
     overrideMutation: { id: "ovr-1", mcpServers: { drive: false }, status: "applied" },
@@ -283,6 +296,67 @@ describe("parseCapabilitySnapshot", () => {
     { magicKeywords: { status: "available", items: [magicKeyword({ word: "" })] } },
     { magicKeywords: { status: "present" } },
   ])("rejects a malformed magic keyword section %p", (overrides) => {
+    expect(parse(snapshot(overrides))).toBeNull();
+  });
+
+  it("reports a missing mcpResources section as unavailable/missing-api for rolling upgrades", () => {
+    const legacy = snapshot();
+    delete legacy.mcpResources;
+    const parsed = parse(legacy);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.mcpResources).toEqual({ status: "unavailable", reason: "missing-api" });
+  });
+
+  it("accepts distinct servers sharing a URI and strips control chars in mcpResources", () => {
+    const parsed = parse(
+      snapshot({
+        mcpResources: {
+          status: "available",
+          items: [
+            mcpResource({ server: "alpha", uri: "doc://1", label: "Doc\nOne", description: "a\tb" }),
+            mcpResource({ server: "beta", uri: "doc://1", label: "Doc Two", description: "" }),
+          ],
+        },
+      }),
+    );
+    expect(parsed).not.toBeNull();
+    expect(parsed!.mcpResources).toEqual({
+      status: "available",
+      items: [
+        { server: "alpha", uri: "doc://1", label: "Doc One", description: "a b" },
+        { server: "beta", uri: "doc://1", label: "Doc Two", description: "" },
+      ],
+    });
+  });
+
+  it.each([
+    { mcpResources: { status: "available", items: [mcpResource(), mcpResource()] } },
+    { mcpResources: { status: "available", items: [mcpResource({ server: "" })] } },
+    { mcpResources: { status: "available", items: [mcpResource({ uri: "" })] } },
+    { mcpResources: { status: "available", items: [mcpResource({ label: "" })] } },
+    { mcpResources: { status: "available", items: [mcpResource({ description: 42 })] } },
+    {
+      mcpResources: {
+        status: "available",
+        items: [mcpResource({ label: "x".repeat(CAPABILITY_MCP_RESOURCE_FIELD_LIMIT + 1) })],
+      },
+    },
+    {
+      mcpResources: {
+        status: "available",
+        items: [mcpResource({ description: "x".repeat(CAPABILITY_MCP_RESOURCE_FIELD_LIMIT + 1) })],
+      },
+    },
+    {
+      mcpResources: {
+        status: "available",
+        items: Array.from({ length: CAPABILITY_MCP_RESOURCES_MAX + 1 }, (_, i) =>
+          mcpResource({ uri: `notes://${i}` }),
+        ),
+      },
+    },
+    { mcpResources: { status: "present" } },
+  ])("rejects a malformed mcpResources section %p", (overrides) => {
     expect(parse(snapshot(overrides))).toBeNull();
   });
 });

@@ -24,4 +24,25 @@ describe("composerPaintRuns", () => {
     expect(runs.map((run) => run.text).join("")).toBe(text);
     expect(runs.some((run) => run.color !== undefined)).toBe(false);
   });
+
+  it("paints help://eval/* and mcp://* integration URLs alongside file mentions and keywords (#1720)", () => {
+    const text = "orchestrate help://eval/computer with @src/app.ts and mcp://notes/today.";
+    const runs = composerPaintRuns(text, new Set(["src/app.ts"]), 0, ALL_MAGIC_KEYWORDS, true);
+    expect(runs.map((run) => run.text).join("")).toBe(text);
+    expect(runs.filter((run) => run.integration).map((run) => run.text)).toEqual([
+      "help://eval/computer",
+      "mcp://notes/today",
+    ]);
+    expect(runs.filter((run) => run.iris && !run.integration).map((run) => run.text)).toEqual([
+      "@src/app.ts",
+    ]);
+  });
+
+  it("suppresses integration painting when allowIntegrations is false", () => {
+    const text = "check help://eval/browser and mcp://notes/today";
+    const runs = composerPaintRuns(text, new Set(), 0, ALL_MAGIC_KEYWORDS, false);
+    expect(runs.map((run) => run.text).join("")).toBe(text);
+    expect(runs.some((run) => run.integration)).toBe(false);
+    expect(runs.some((run) => run.iris)).toBe(false);
+  });
 });

@@ -2476,6 +2476,64 @@ describe("readWebSearchProviders", () => {
     expect(older.entries.find((e) => e.key === DISPLAY_STEP_SUMMARIES_KEY)).toBeUndefined();
   });
 
+  it("reads and writes the omp 19.5.0 provider keys (#1719) and skips them on older binaries", async () => {
+    const snapshot = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner(
+        {
+          global: {
+            "providers.anthropic.dumpRefusals": entry(true, "boolean", "Dump Refusals"),
+            "providers.webSearchProviderChoice": entry(true, "boolean", "Web Search Provider Choice"),
+          },
+          pristine: {
+            "providers.anthropic.dumpRefusals": entry(false, "boolean", "Dump Refusals"),
+            "providers.webSearchProviderChoice": entry(false, "boolean", "Web Search Provider Choice"),
+          },
+        },
+        null,
+      ),
+    );
+    expect(snapshot.error).toBeNull();
+    expect(snapshot.entries.find((e) => e.key === "providers.anthropic.dumpRefusals")).toMatchObject({
+      type: "boolean",
+      value: true,
+      globalValue: true,
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "providers.webSearchProviderChoice")).toMatchObject({
+      type: "boolean",
+      value: true,
+      globalValue: true,
+      layer: "global",
+    });
+
+    const writes: (readonly string[])[] = [];
+    const writeRunner: OmpConfigRunner = async (args) => {
+      writes.push(args);
+      return "";
+    };
+    await writeOmpSetting(
+      { ompPath: OMP, key: "providers.anthropic.dumpRefusals", value: true },
+      writeRunner,
+    );
+    await writeOmpSetting(
+      { ompPath: OMP, key: "providers.webSearchProviderChoice", value: true },
+      writeRunner,
+    );
+    expect(writes).toEqual([
+      ["config", "set", "providers.anthropic.dumpRefusals", "true", "--json"],
+      ["config", "set", "providers.webSearchProviderChoice", "true", "--json"],
+    ]);
+
+    // A binary below 19.5.0 publishes neither key: no rows, nothing to write.
+    const older = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner({ global: {}, pristine: {} }, null),
+    );
+    expect(older.entries.find((e) => e.key === "providers.anthropic.dumpRefusals")).toBeUndefined();
+    expect(older.entries.find((e) => e.key === "providers.webSearchProviderChoice")).toBeUndefined();
+  });
+
   it("parity with the live omp binary — skipped when there is none", async () => {
     const ompPath = resolveOmpBinary();
     if (ompPath === null) return;
@@ -2574,6 +2632,14 @@ describe("readWebSearchProviders", () => {
     }
     if (version !== null && compareVersions(version, "19.4.11") >= 0) {
       expect(snapshot.entries.find((e) => e.key === DISPLAY_STEP_SUMMARIES_KEY)).toMatchObject({
+        type: "boolean",
+      });
+    }
+    if (version !== null && compareVersions(version, "19.5.0") >= 0) {
+      expect(snapshot.entries.find((e) => e.key === "providers.anthropic.dumpRefusals")).toMatchObject({
+        type: "boolean",
+      });
+      expect(snapshot.entries.find((e) => e.key === "providers.webSearchProviderChoice")).toMatchObject({
         type: "boolean",
       });
     }

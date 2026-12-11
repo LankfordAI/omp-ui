@@ -37,6 +37,7 @@ function capSnapshot(items: CapabilityTool[]): CapabilitySnapshot {
     overrideMutation: null,
     tools: { status: "available", items },
     magicKeywords: { status: "available", items: [] },
+    mcpResources: { status: "available", items: [] },
     toolControl: "available",
     toolMutation: null,
   };

@@ -5,6 +5,8 @@ import {
   CAPABILITIES_STATUS_KEY,
   CAPABILITIES_TOOL_ARG_PREFIX,
   CAPABILITY_DESCRIPTION_LIMIT,
+  CAPABILITY_MCP_RESOURCES_MAX,
+  CAPABILITY_MCP_RESOURCE_FIELD_LIMIT,
   CAPABILITY_STATUS_BYTE_LIMIT,
   OVERRIDE_STATUSES,
   TOOL_MUTATION_STATUSES,
@@ -86,6 +88,8 @@ const CONTROL_APIS = [
   "getPlanModeState",
 ];
 const DESC_LIMIT = ${CAPABILITY_DESCRIPTION_LIMIT};
+const MCP_RESOURCES_MAX = ${CAPABILITY_MCP_RESOURCES_MAX};
+const MCP_RESOURCE_FIELD_LIMIT = ${CAPABILITY_MCP_RESOURCE_FIELD_LIMIT};
 const BYTE_LIMIT = ${CAPABILITY_STATUS_BYTE_LIMIT};
 const POLL_MS = 2000;
 const POLL_IDLE_MS = 10000;
@@ -154,6 +158,13 @@ interface KeywordRow {
   enabled: boolean;
 }
 
+interface McpResourceRow {
+  server: string;
+  uri: string;
+  label: string;
+  description: string;
+}
+
 interface SectionSample<T> {
   reason: string | null;
   rows: T[];
@@ -176,6 +187,7 @@ interface DraftSnapshot {
   skills: DraftSection;
   tools: DraftSection;
   magicKeywords: DraftSection;
+  mcpResources: DraftSection;
   toolControl: string;
   toolMutation: DraftToolMutation | null;
   overrideMutation: DraftOverrideMutation | null;
@@ -341,6 +353,8 @@ export default function (pi: ExtensionApi) {
   let maskOwned = new Set<string>();
   /** True while a reconcile is scheduled behind the mutation barrier. */
   let reconcileScheduled = false;
+  /** Connected MCP servers for which we have already triggered a one-shot resource warm. */
+  const resourceWarmAttempted = new Set<string>();
 
   function capped(value: unknown): { text: string; truncated: boolean } {
     const text = typeof value === "string" ? value.replace(CONTROL_CHARS, " ") : "";
@@ -357,6 +371,17 @@ export default function (pi: ExtensionApi) {
   // @ts-expect-error -- literal specifier resolved by omp's extension loader (ADR-0036)
   void import("@oh-my-pi/pi-coding-agent/modes/magic-keywords").then(
     (mod: unknown) => { keywordTable = (mod as Record<string, unknown> | null)?.MAGIC_KEYWORDS ?? null; },
+    () => undefined,
+  );
+  let mcpManagerClass: { instance?: () => unknown } | null = null;
+  // @ts-expect-error -- literal specifier resolved by omp's extension loader (ADR-0036)
+  void import("@oh-my-pi/pi-coding-agent/mcp/manager").then(
+    (mod: unknown) => {
+      const mgr = (mod as Record<string, unknown> | null)?.MCPManager;
+      if (mgr !== null && (typeof mgr === "function" || typeof mgr === "object")) {
+        mcpManagerClass = mgr as { instance?: () => unknown };
+      }
+    },
     () => undefined,
   );
   ${generatedOmpSettingReaderSource()}
@@ -412,6 +437,104 @@ export default function (pi: ExtensionApi) {
         if (typeof own !== "boolean") return { reason: "read-failed", rows: [] };
         rows.push({ id: entry.id, word: entry.word, requires, enabled: master && own });
       }
+      return { reason: null, rows };
+    } catch {
+      return { reason: "read-failed", rows: [] };
+    }
+  }
+
+  /**
+   * Cached MCP resources from connected MCP servers (omp 19.5.0, issue #1720).
+   * Reads synchronously from MCPManager.instance() and kicks off a one-shot
+   * non-blocking ensureServerResources(server) for any server whose resource
+   * catalog has not loaded yet.
+   */
+  function sampleMcpResources(): SectionSample<McpResourceRow> {
+    if (mcpManagerClass === null || typeof mcpManagerClass.instance !== "function") {
+      return { reason: "missing-api", rows: [] };
+    }
+    try {
+      const mgr = mcpManagerClass.instance() as Record<string, unknown> | null | undefined;
+      if (
+        !mgr ||
+        typeof mgr !== "object" ||
+        typeof mgr.getConnectedServers !== "function" ||
+        typeof mgr.getServerResources !== "function"
+      ) {
+        return { reason: null, rows: [] };
+      }
+      const connectedRaw = (mgr.getConnectedServers as () => unknown).call(mgr);
+      if (!Array.isArray(connectedRaw)) return { reason: null, rows: [] };
+      const connected = new Set<string>();
+      for (const s of connectedRaw) {
+        if (typeof s === "string" && s.length > 0) connected.add(s);
+      }
+      for (const prev of resourceWarmAttempted) {
+        if (!connected.has(prev)) resourceWarmAttempted.delete(prev);
+      }
+      const rows: McpResourceRow[] = [];
+      const seen = new Set<string>();
+      for (const serverRaw of connected) {
+        const server = serverRaw.replace(CONTROL_CHARS, " ").trim().slice(0, DESC_LIMIT);
+        if (server.length === 0) continue;
+        const catalog = (mgr.getServerResources as (name: string) => unknown).call(mgr, serverRaw);
+        if (!catalog || typeof catalog !== "object" || Array.isArray(catalog)) {
+          if (
+            typeof mgr.ensureServerResources === "function" &&
+            !resourceWarmAttempted.has(serverRaw)
+          ) {
+            resourceWarmAttempted.add(serverRaw);
+            try {
+              const warming = (mgr.ensureServerResources as (name: string) => unknown).call(mgr, serverRaw);
+              if (warming && typeof (warming as Promise<unknown>).then === "function") {
+                void (warming as Promise<unknown>).then(
+                  () => {
+                    try {
+                      publish(false);
+                    } catch {
+                      /* warm publish never fails the session */
+                    }
+                  },
+                  () => undefined,
+                );
+              }
+            } catch {
+              /* warm attempt never fails sampling */
+            }
+          }
+          continue;
+        }
+        const resources = (catalog as Record<string, unknown>).resources;
+        if (!Array.isArray(resources)) continue;
+        for (const item of resources) {
+          if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+          const rec = item as Record<string, unknown>;
+          if (typeof rec.uri !== "string") continue;
+          const uri = rec.uri.replace(CONTROL_CHARS, " ").trim().slice(0, DESC_LIMIT);
+          if (uri.length === 0) continue;
+          const dedupeKey = server + "\\u0000" + uri;
+          if (seen.has(dedupeKey)) continue;
+          seen.add(dedupeKey);
+          const rawLabel =
+            typeof rec.title === "string" && rec.title.trim().length > 0
+              ? rec.title
+              : typeof rec.name === "string" && rec.name.trim().length > 0
+                ? rec.name
+                : uri;
+          const label =
+            rawLabel.replace(CONTROL_CHARS, " ").trim().slice(0, MCP_RESOURCE_FIELD_LIMIT) ||
+            uri.slice(0, MCP_RESOURCE_FIELD_LIMIT);
+          const rawDesc = typeof rec.description === "string" ? rec.description : "";
+          const description = rawDesc
+            .replace(CONTROL_CHARS, " ")
+            .replace(/\\s+/g, " ")
+            .trim()
+            .slice(0, MCP_RESOURCE_FIELD_LIMIT);
+          rows.push({ server, uri, label, description });
+        }
+      }
+      rows.sort((a, b) => a.server.localeCompare(b.server) || a.uri.localeCompare(b.uri));
+      if (rows.length > MCP_RESOURCES_MAX) rows.length = MCP_RESOURCES_MAX;
       return { reason: null, rows };
     } catch {
       return { reason: "read-failed", rows: [] };
@@ -1043,6 +1166,7 @@ export default function (pi: ExtensionApi) {
     skills: SectionSample<SkillRow>,
     tools: SectionSample<ToolRow>,
     keywords: SectionSample<KeywordRow>,
+    mcpResources: SectionSample<McpResourceRow>,
     toolControl: string,
     mutation: DraftToolMutation | null,
     overrideMutation: DraftOverrideMutation | null,
@@ -1056,13 +1180,16 @@ export default function (pi: ExtensionApi) {
     const keywordRows = keywords.reason === null
       ? keywords.rows.map((row) => [row.id, row.word, row.requires.join(","), row.enabled])
       : ["unavailable", keywords.reason];
+    const mcpResourceRows = mcpResources.reason === null
+      ? mcpResources.rows.map((row) => [row.server, row.uri, row.label, row.description])
+      : ["unavailable", mcpResources.reason];
     const mutationRow = mutation === null
       ? null
       : [mutation.id, mutation.name, mutation.enabled, mutation.status];
     const overrideRow = overrideMutation === null
       ? null
       : [overrideMutation.id, JSON.stringify(overrideMutation.mcpServers), overrideMutation.status];
-    return JSON.stringify([sessionIdValue, skillCommandsEnabled, skillRows, toolRows, keywordRows, toolControl, mutationRow, overrideRow]);
+    return JSON.stringify([sessionIdValue, skillCommandsEnabled, skillRows, toolRows, keywordRows, mcpResourceRows, toolControl, mutationRow, overrideRow]);
   }
 
   function publish(force: boolean): void {
@@ -1082,8 +1209,9 @@ export default function (pi: ExtensionApi) {
     const skills = sampleSkills(root);
     const tools = sampleTools(root);
     const keywords = sampleMagicKeywords(root);
+    const mcpResources = sampleMcpResources();
     const toolControl = controlStateOf(root) ? "available" : "unsupported";
-    const digest = digestOf(sessionIdValue, skillCommandsEnabled, skills, tools, keywords, toolControl, toolMutation, overrideMutation);
+    const digest = digestOf(sessionIdValue, skillCommandsEnabled, skills, tools, keywords, mcpResources, toolControl, toolMutation, overrideMutation);
     if (!force && digest === lastDigest) return;
     // A publish means the state moved: snap an idled chain back to fast.
     fast = true;
@@ -1123,6 +1251,9 @@ export default function (pi: ExtensionApi) {
       magicKeywords: keywords.reason === null
         ? { status: "available", items: keywords.rows }
         : { status: "unavailable", reason: keywords.reason },
+      mcpResources: mcpResources.reason === null
+        ? { status: "available", items: mcpResources.rows }
+        : { status: "unavailable", reason: mcpResources.reason },
       toolControl,
       toolMutation,
       overrideMutation,
@@ -1130,9 +1261,13 @@ export default function (pi: ExtensionApi) {
     let json = JSON.stringify(snapshot);
     if (utf8Length(json) > BYTE_LIMIT) {
       const dropped: DraftSection = { status: "unavailable", reason: "payload-too-large" };
-      snapshot.skills = dropped;
-      snapshot.tools = dropped;
+      snapshot.mcpResources = dropped;
       json = JSON.stringify(snapshot);
+      if (utf8Length(json) > BYTE_LIMIT) {
+        snapshot.skills = dropped;
+        snapshot.tools = dropped;
+        json = JSON.stringify(snapshot);
+      }
     }
     revision += 1;
     lastDigest = digest;

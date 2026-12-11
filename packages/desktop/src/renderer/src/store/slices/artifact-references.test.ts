@@ -151,7 +151,7 @@ describe("artifact reference drafts", () => {
     expect(h.useStore.getState().artifactDrafts[h.TAB]).toHaveLength(1);
   });
   it("retains aborted-queue overflow outside the boot-resettable slot", async () => {
-    h.useStore.setState({ rpc: { [h.TAB]: rpcTabState({ status: "running", capabilities: { version: 1, processKey: "process", sessionId: "session-1", revision: 1, updatedAt: 0, ompVersion: "18.14.0", skillCommandsEnabled: null, skills: { status: "unavailable", reason: "missing-api" }, tools: { status: "unavailable", reason: "missing-api" }, magicKeywords: { status: "available", items: [] }, toolControl: "unsupported", toolMutation: null, overrideMutation: null } }) } });
+    h.useStore.setState({ rpc: { [h.TAB]: rpcTabState({ status: "running", capabilities: { version: 1, processKey: "process", sessionId: "session-1", revision: 1, updatedAt: 0, ompVersion: "18.14.0", skillCommandsEnabled: null, skills: { status: "unavailable", reason: "missing-api" }, tools: { status: "unavailable", reason: "missing-api" }, magicKeywords: { status: "available", items: [] }, mcpResources: { status: "unavailable", reason: "missing-api" }, toolControl: "unsupported", toolMutation: null, overrideMutation: null } }) } });
     for (let n = 0; n < 8; n++) h.useStore.getState().attachArtifactReference(h.TAB, draftReference(n));
     const restoring = h.useStore.getState().abortAgent(h.TAB);
     const command = h.sent.find(entry => entry.cmd.type === "abort_and_restore_queue")!;

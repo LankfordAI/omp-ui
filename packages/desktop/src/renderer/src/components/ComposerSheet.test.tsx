@@ -197,6 +197,7 @@ describe("ComposerSheet", () => {
             skills: { status: "unavailable" as const, reason: "missing-api" as const },
             tools: { status: "unavailable" as const, reason: "missing-api" as const },
             magicKeywords: { status: "unavailable" as const, reason: "missing-api" as const },
+            mcpResources: { status: "unavailable" as const, reason: "missing-api" as const },
             toolControl: "unsupported" as const, toolMutation: null, overrideMutation: null,
           },
         },

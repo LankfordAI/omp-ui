@@ -624,9 +624,16 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       "thinkingProgressUpdates",
       // omp 19.4.3 (issue #1576): keeps a Claude subscription session's 1-hour
       // prompt cache warm while active, renewing every 30 seconds where
-      // Anthropic offers the beta. A cost preference — the renewals bill — so
+      // Anthropic offers the beta (omp 19.5.0 flipped its default to on for
+      // Claude subscriptions). A cost preference — the renewals bill — so
       // OmpPage.tsx's row hint carries the spend caveat. Plain boolean row.
       "providers.anthropic.cacheKeepalive",
+      // omp 19.5.0 (issue #1719): when Claude refuses a request, dumps the
+      // refused request and any partial reply streamed before the refusal to
+      // ~/.omp/logs/http-400-requests/ (default false). Plain boolean row;
+      // OmpPage.tsx's row hint carries the privacy caveat. An older binary
+      // publishes no key, so the per-key skip rule hides it.
+      "providers.anthropic.dumpRefusals",
       // omp 19.4.7 (issue #1613, upstream #21444): how Exa searches with an
       // API key. Enum lite|full (default lite) whose options ride in from
       // `omp config list` via parseEnumOptions: lite is Exa's low-latency
@@ -636,6 +643,12 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // preference, so OmpPage.tsx's row hint carries the billing caveat. An
       // older binary publishes no key, so the per-key skip rule hides it.
       "exa.searchMode",
+      // omp 19.5.0 (issue #1719, upstream #21775): lets the model pick a
+      // configured engine from the web search chain per web_search call
+      // (default false). Reports failure instead of falling back to the rest
+      // of the chain when the chosen engine fails. Plain boolean row; an older
+      // binary publishes no key, so the per-key skip rule hides it.
+      "providers.webSearchProviderChoice",
       // omp 19.4.5 (issue #1608, upstream #21208 / #20812): how often omp polls
       // provider usage endpoints for the status-line quota and account
       // ranking; enum 30s|1m|5m|off (default 5m) whose options ride in from

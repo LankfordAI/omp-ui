@@ -145,6 +145,10 @@ const inlineCode = Decoration.mark({ class: "composer-editor-inline-code" });
 const shownMark = Decoration.mark({ class: "composer-editor-code-literal" });
 const hiddenMark = Decoration.replace({});
 const irisMark = Decoration.mark({ class: "text-iris" });
+const integrationMark = Decoration.mark({
+  class: "text-iris",
+  attributes: { "data-mention-kind": "integration" },
+});
 
 const paintDecorations = EditorView.decorations.compute([parsedField, optionsField, focusedField, "selection"], state => {
   const { text, code } = state.field(parsedField);
@@ -176,6 +180,8 @@ const paintDecorations = EditorView.decorations.compute([parsedField, optionsFie
             attributes["data-kw-i"] = String(run.kwIndex ?? 0);
           }
           ranges.push(Decoration.mark({ attributes }).range(from, to));
+        } else if (run.integration) {
+          ranges.push(integrationMark.range(from, to));
         } else if (run.iris) {
           ranges.push(irisMark.range(from, to));
         }

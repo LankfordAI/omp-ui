@@ -51,6 +51,9 @@ function sanitizeMentionPath(rawPath: string): string | null {
   return cleaned.length > 0 ? cleaned : null;
 }
 
+/** Namespaced @-prefixes that belong to non-file mention sources, never files. */
+const NAMESPACED_MENTION_RE = /^(?:s|int|m|chat|git|ssh):/i;
+
 /** omp's extractFileMentions: boundary check, quoted paths only trimmed. */
 function extractMentions(text: string): string[] {
   FILE_MENTION_REGEX.lastIndex = 0; // a module-level /g regex is stateful
@@ -64,6 +67,7 @@ function extractMentions(text: string): string[] {
         ? rawPath.trim()
         : sanitizeMentionPath(rawPath);
     if (!cleaned) continue;
+    if (NAMESPACED_MENTION_RE.test(cleaned)) continue;
     mentions.push(cleaned);
   }
   return [...new Set(mentions)];

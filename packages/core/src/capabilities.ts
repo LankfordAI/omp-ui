@@ -18,6 +18,12 @@ export const CAPABILITIES_COMMAND = "omp-ui-capabilities";
 /** Per-description cap on the wire; the rest stays in the session's memory. */
 export const CAPABILITY_DESCRIPTION_LIMIT = 2_048;
 
+/** Maximum MCP resources carried in a single snapshot (well inside CAPABILITY_STATUS_BYTE_LIMIT). */
+export const CAPABILITY_MCP_RESOURCES_MAX = 200;
+
+/** Per-field cap for MCP resource label and description on the wire. */
+export const CAPABILITY_MCP_RESOURCE_FIELD_LIMIT = 200;
+
 /**
  * Hard cap on the serialized snapshot (UTF-8 bytes). The publisher replaces an
  * over-budget roster with a `payload-too-large` unavailable snapshot rather
@@ -84,6 +90,14 @@ export interface CapabilityMagicKeyword {
   enabled: boolean;
 }
 
+/** One live MCP resource advertised by a connected MCP server (omp 19.5.0, issue #1720). */
+export interface CapabilityMcpResource {
+  server: string;
+  uri: string;
+  label: string;
+  description: string;
+}
+
 export interface CapabilitySnapshot {
   version: 1;
   /** Per-process identity; a new key replaces the predecessor's inventory. */
@@ -101,6 +115,8 @@ export interface CapabilitySnapshot {
   tools: CapabilitySection<CapabilityTool>;
   /** omp's own keyword table with its settings gate. */
   magicKeywords: CapabilitySection<CapabilityMagicKeyword>;
+  /** Live MCP resources from connected MCP servers (omp 19.5.0, issue #1720). */
+  mcpResources: CapabilitySection<CapabilityMcpResource>;
   /**
    * Whether this bridge can execute tool mutations at all. A legacy bridge
    * that predates tool control omits the field; the parser maps that to
@@ -304,6 +320,22 @@ export function parseCapabilitySnapshot(text: string | undefined): CapabilitySna
       ids.add(keyword.id);
     }
   }
+  // A snapshot from an older omp-ui bridge has no MCP resources section;
+  // default to unavailable/missing-api so rolling upgrades stay parseable.
+  const mcpResources =
+    record.mcpResources === undefined
+      ? ({ status: "unavailable", reason: "missing-api" } as const)
+      : parseSection(record.mcpResources, parseMcpResource);
+  if (mcpResources === INVALID) return null;
+  if (mcpResources.status === "available") {
+    if (mcpResources.items.length > CAPABILITY_MCP_RESOURCES_MAX) return null;
+    const seen = new Set<string>();
+    for (const resource of mcpResources.items) {
+      const pair = `${resource.server}\u0000${resource.uri}`;
+      if (seen.has(pair)) return null;
+      seen.add(pair);
+    }
+  }
   let toolControl: "available" | "unsupported" = "unsupported";
   if (record.toolControl !== undefined) {
     if (record.toolControl !== "available" && record.toolControl !== "unsupported") return null;
@@ -332,6 +364,7 @@ export function parseCapabilitySnapshot(text: string | undefined): CapabilitySna
     skills,
     tools,
     magicKeywords,
+    mcpResources,
     toolControl,
     toolMutation,
     overrideMutation,
@@ -621,6 +654,30 @@ function parseMagicKeyword(record: Record<string, unknown>): CapabilityMagicKeyw
   }
   if (typeof record.enabled !== "boolean") return INVALID;
   return { id: record.id, word: record.word, requires, enabled: record.enabled };
+}
+
+// eslint-disable-next-line no-control-regex -- stripping control characters is the check
+const MCP_CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/g;
+
+function parseMcpResource(record: Record<string, unknown>): CapabilityMcpResource | typeof INVALID {
+  if (typeof record.server !== "string" || record.server.length === 0) return INVALID;
+  if (typeof record.uri !== "string" || record.uri.length === 0) return INVALID;
+  if (typeof record.label !== "string" || record.label.length === 0) return INVALID;
+  if (typeof record.description !== "string") return INVALID;
+  const server = record.server.replace(MCP_CONTROL_CHARS, " ").trim();
+  const uri = record.uri.replace(MCP_CONTROL_CHARS, " ").trim();
+  const label = record.label.replace(MCP_CONTROL_CHARS, " ").trim();
+  if (server.length === 0 || uri.length === 0 || label.length === 0) return INVALID;
+  if (
+    server.length > CAPABILITY_DESCRIPTION_LIMIT ||
+    uri.length > CAPABILITY_DESCRIPTION_LIMIT ||
+    label.length > CAPABILITY_MCP_RESOURCE_FIELD_LIMIT ||
+    record.description.length > CAPABILITY_MCP_RESOURCE_FIELD_LIMIT
+  ) {
+    return INVALID;
+  }
+  const description = record.description.replace(MCP_CONTROL_CHARS, " ");
+  return { server, uri, label, description };
 }
 
 function parseDescription(

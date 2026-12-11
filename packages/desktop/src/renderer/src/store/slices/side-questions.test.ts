@@ -32,6 +32,7 @@ function capabilities(ompVersion: string | null): CapabilitySnapshot {
     skills: { status: "unavailable", reason: "missing-api" },
     tools: { status: "unavailable", reason: "missing-api" },
     magicKeywords: { status: "unavailable", reason: "missing-api" },
+    mcpResources: { status: "unavailable", reason: "missing-api" },
     toolControl: "unsupported",
     toolMutation: null,
     overrideMutation: null,
