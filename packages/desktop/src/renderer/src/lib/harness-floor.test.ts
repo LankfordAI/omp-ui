@@ -12,6 +12,7 @@ import { SESSION_MIGRATE_MIN_OMP } from "./session-migrate";
 import { NATIVE_FORK_MIN_OMP } from "./session-fork";
 import { NARRATION_MIN_OMP } from "./narration";
 import { PROMOTE_QUEUED_MIN_OMP, RESTORE_QUEUE_MIN_OMP } from "./queue-chip";
+import { INTEGRATION_MENTION_MIN_OMP } from "./mentions";
 
 // MIN_SUPPORTED_OMP must cover every shipped feature gate. A release that
 // adds a gate above the current floor MUST bump the floor in the same change.
@@ -30,6 +31,7 @@ describe("MIN_SUPPORTED_OMP harness floor", () => {
     ["COMPUTER_CONTROL_POLICY_MIN_OMP", COMPUTER_CONTROL_POLICY_MIN_OMP],
     ["NETWORK_EXPORT_VIEWER_MIN_OMP", NETWORK_EXPORT_VIEWER_MIN_OMP],
     ["SESSION_MIGRATE_MIN_OMP", SESSION_MIGRATE_MIN_OMP],
+    ["INTEGRATION_MENTION_MIN_OMP", INTEGRATION_MENTION_MIN_OMP],
   ] as const)("is at or above %s", (_name, gate) => {
     expect(compareVersions(MIN_SUPPORTED_OMP, gate)).toBeGreaterThanOrEqual(0);
   });

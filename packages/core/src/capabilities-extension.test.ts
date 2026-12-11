@@ -88,14 +88,30 @@ function registryRequire(settingsBySession: unknown): unknown {
   };
 }
 
-/** The full bridge environment: registry and omp's own keyword table. */
-function fullSeam(settings: Record<string, unknown> = keywordSettings()): CapabilitiesSeam {
+interface FakeMcpManager {
+  getConnectedServers(): string[];
+  getServerResources(server: string): { resources: unknown[]; templates?: unknown[] } | undefined;
+  ensureServerResources?(server: string): Promise<void>;
+}
+
+/** The full bridge environment: registry, keyword table, and optional MCPManager. */
+function fullSeam(
+  settings: Record<string, unknown> = keywordSettings(),
+  mcpManager: FakeMcpManager | null = {
+    getConnectedServers: () => [],
+    getServerResources: () => undefined,
+  },
+): CapabilitiesSeam {
   return {
     settings,
     require: (specifier: string): unknown => {
       if (specifier === "@oh-my-pi/pi-coding-agent/config/registry") return registryRequire(settings);
       if (specifier === "@oh-my-pi/pi-coding-agent/modes/magic-keywords") {
         return { MAGIC_KEYWORDS };
+      }
+      if (specifier === "@oh-my-pi/pi-coding-agent/mcp/manager") {
+        if (mcpManager === null) throw new Error("missing mcp/manager");
+        return { MCPManager: { instance: () => mcpManager } };
       }
       throw new Error("generated bridge required an unowned module: " + specifier);
     },
@@ -1093,5 +1109,87 @@ describe("generated capabilities extension: MCP overrides (#1431)", () => {
     release();
     await first;
     await settleMicrotasks();
+  });
+});
+
+describe("MCP resource sampling in capabilities-extension (#1720)", () => {
+  it("samples cached resources, ignores templates, and sorts by (server, uri)", async () => {
+    const catalogs = new Map<string, { resources: unknown[]; templates?: unknown[] }>([
+      [
+        "zeta",
+        {
+          resources: [
+            { uri: "zeta://b", name: "Beta", description: "line1\nline2" },
+            { uri: "zeta://a", title: "Alpha Title", name: "alpha", description: "first" },
+          ],
+          templates: [{ uriTemplate: "zeta://tpl/{id}", name: "Template" }],
+        },
+      ],
+      [
+        "alpha",
+        {
+          resources: [{ uri: "alpha://only", description: "no name or title" }],
+        },
+      ],
+    ]);
+    const harness = executableExtension(
+      fullSeam(keywordSettings(), {
+        getConnectedServers: () => ["zeta", "alpha"],
+        getServerResources: (s) => catalogs.get(s),
+      }),
+    );
+    await armRoot(harness);
+    expect(harness.latest().mcpResources).toEqual({
+      status: "available",
+      items: [
+        { server: "alpha", uri: "alpha://only", label: "alpha://only", description: "no name or title" },
+        { server: "zeta", uri: "zeta://a", label: "Alpha Title", description: "first" },
+        { server: "zeta", uri: "zeta://b", label: "Beta", description: "line1 line2" },
+      ],
+    });
+  });
+
+  it("triggers a one-shot non-blocking ensureServerResources and publishes when resources arrive", async () => {
+    const catalogs = new Map<string, { resources: unknown[] }>();
+    const warmCalls: string[] = [];
+    let releaseWarm!: () => void;
+    const warmGate = new Promise<void>((resolve) => {
+      releaseWarm = resolve;
+    });
+    const harness = executableExtension(
+      fullSeam(keywordSettings(), {
+        getConnectedServers: () => ["notes"],
+        getServerResources: (s) => catalogs.get(s),
+        ensureServerResources: async (s) => {
+          warmCalls.push(s);
+          await warmGate;
+          catalogs.set(s, {
+            resources: [{ uri: "notes://today", title: "Today", description: "Daily notes" }],
+          });
+        },
+      }),
+    );
+    await armRoot(harness);
+    expect(harness.latest().mcpResources).toEqual({ status: "available", items: [] });
+    expect(warmCalls).toEqual(["notes"]);
+
+    // A second arm before warm completes does not re-trigger ensureServerResources.
+    await harness.arm();
+    expect(warmCalls).toEqual(["notes"]);
+
+    const revBefore = harness.latest().revision;
+    releaseWarm();
+    await settleMicrotasks();
+    expect(harness.latest().revision).toBeGreaterThan(revBefore);
+    expect(harness.latest().mcpResources).toEqual({
+      status: "available",
+      items: [{ server: "notes", uri: "notes://today", label: "Today", description: "Daily notes" }],
+    });
+  });
+
+  it("degrades cleanly to unavailable/missing-api when MCPManager module is absent", async () => {
+    const harness = executableExtension(fullSeam(keywordSettings(), null));
+    await armRoot(harness);
+    expect(harness.latest().mcpResources).toEqual({ status: "unavailable", reason: "missing-api" });
   });
 });

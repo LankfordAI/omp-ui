@@ -45,6 +45,7 @@ function snapshot(
     skills: { status: "available", items: [] },
     tools: { status: "available", items: tools },
     magicKeywords: { status: "available", items: keywords },
+    mcpResources: { status: "unavailable", reason: "missing-api" },
     toolControl: "available",
     toolMutation: null,
     overrideMutation: null,

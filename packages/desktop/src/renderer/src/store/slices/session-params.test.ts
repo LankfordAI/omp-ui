@@ -1345,6 +1345,7 @@ describe("prompting, slash commands, and session ops", () => {
       skills: { status: "unavailable", reason: "missing-api" },
       tools: { status: "unavailable", reason: "missing-api" },
       magicKeywords: { status: "available", items: [] },
+      mcpResources: { status: "unavailable", reason: "missing-api" },
       toolControl: "unsupported",
       toolMutation: null,
       overrideMutation: null,

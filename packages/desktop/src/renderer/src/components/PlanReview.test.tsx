@@ -1667,6 +1667,7 @@ describe("PlanReview model + orchestrate staging (issues #95, #96)", () => {
                 { id: "jevify", word: "jevify", requires: ["eval"], enabled: true },
               ],
             },
+            mcpResources: { status: "unavailable", reason: "missing-api" },
             toolControl: "unsupported",
             toolMutation: null,
             overrideMutation: null,
@@ -2823,6 +2824,7 @@ describe("PlanReview live voice tray", () => {
     skills: { status: "unavailable" as const, reason: "missing-api" as const },
     tools: { status: "unavailable" as const, reason: "missing-api" as const },
     magicKeywords: { status: "unavailable" as const, reason: "missing-api" as const },
+    mcpResources: { status: "unavailable" as const, reason: "missing-api" as const },
     toolControl: "unsupported" as const, toolMutation: null, overrideMutation: null,
   });
   const live = (phase: "listening" | "muted" = "listening") => ({
@@ -4272,6 +4274,7 @@ describe("PlanReview Floating Launch Capsule interactions", () => {
                 { id: "workflow", word: "workflowz", requires: ["task", "eval"], enabled: true },
               ],
             },
+            mcpResources: { status: "unavailable", reason: "missing-api" },
             toolControl: "unsupported",
             toolMutation: null,
             overrideMutation: null,

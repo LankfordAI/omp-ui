@@ -44,6 +44,7 @@ function snapshot(overrides: Record<string, unknown> = {}): Record<string, unkno
     skills: { status: "available", items: [] },
     tools: { status: "available", items: [] },
     magicKeywords: { status: "unavailable", reason: "missing-api" },
+    mcpResources: { status: "unavailable", reason: "missing-api" },
     toolControl: "available",
     toolMutation: null,
     overrideMutation: null,

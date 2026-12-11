@@ -2788,6 +2788,7 @@ function gateSnapshot(
     skills: { status: "unavailable", reason: "missing-api" },
     tools: { status: "unavailable", reason: "missing-api" },
     magicKeywords: { status: "available", items },
+    mcpResources: { status: "unavailable", reason: "missing-api" },
     toolControl: "unsupported",
     toolMutation: null,
     overrideMutation: null,
@@ -5664,5 +5665,137 @@ describe("Composer /swarm command and @handle steering (ADR-0103)", () => {
       "/swarm orchestration is disabled. Enable it in Settings → Swarm.",
       "error",
     );
+  });
+});
+
+describe("Composer integration mentions (#1720)", () => {
+  function seedCapabilities(
+    ompVersion: string | null,
+    mcpItems: Array<{ server: string; uri: string; label: string; description: string }> = [],
+  ): void {
+    seed("ready");
+    act(() => {
+      useStore.setState((s) => ({
+        rpc: {
+          ...s.rpc,
+          [TAB]: {
+            ...s.rpc[TAB]!,
+            capabilities: {
+              ...gateSnapshot([]),
+              ompVersion,
+              mcpResources: { status: "available", items: mcpItems },
+            },
+          },
+        },
+      }));
+    });
+  }
+
+  it("ranks Computer use ahead of files on @computer and inserts help://eval/computer + space on Enter", async () => {
+    backendMock.listProjectFiles.mockResolvedValueOnce({
+      files: ["src/computer.ts", "src/browser.ts"],
+      truncated: false,
+    });
+    seedCapabilities("19.5.0");
+    renderComposer();
+    const box = typeDraft("check @computer");
+    await act(async () => {});
+
+    const integrationRows = [
+      ...document.body.querySelectorAll<HTMLButtonElement>("button[data-mention-integration]"),
+    ];
+    expect(integrationRows.map((row) => row.dataset.mentionIntegration)).toEqual([
+      "help://eval/computer",
+    ]);
+
+    press(box, "Enter");
+    expect(draftText(box)).toBe("check help://eval/computer ");
+    const painted = box.querySelector('[data-mention-kind="integration"]');
+    expect(painted?.textContent).toBe("help://eval/computer");
+  });
+
+  it("picks Browser on @browser with Tab", async () => {
+    seedCapabilities("19.5.0");
+    renderComposer();
+    const box = typeDraft("open @browser");
+    await act(async () => {});
+
+    press(box, "Tab");
+    expect(draftText(box)).toBe("open help://eval/browser ");
+  });
+
+  it("transitions from @int namespace shortcut into locked @int: view and picks MCP resources", async () => {
+    backendMock.listProjectFiles.mockResolvedValueOnce({
+      files: ["src/internal.ts", "src/notes.ts"],
+      truncated: false,
+    });
+    seedCapabilities("19.5.0", [
+      {
+        server: "vault",
+        uri: "vault://notes/today",
+        label: "Today's notes",
+        description: "Daily scratchpad",
+      },
+    ]);
+    renderComposer();
+    const box = typeDraft("read @int");
+    await act(async () => {});
+
+    const nsButton = document.body.querySelector<HTMLButtonElement>(
+      'button[data-mention-namespace="@int:"]',
+    );
+    expect(nsButton).not.toBeNull();
+    press(box, "Enter");
+    expect(draftText(box)).toBe("read @int:");
+
+    // Locked mode: only Integrations (2 preludes + 1 MCP resource), no project files.
+    const lockedRows = [
+      ...document.body.querySelectorAll<HTMLButtonElement>("button[data-mention-integration]"),
+    ];
+    expect(lockedRows.map((row) => row.dataset.mentionIntegration)).toEqual([
+      "help://eval/computer",
+      "help://eval/browser",
+      "mcp://vault://notes/today",
+    ]);
+    expect(document.body.textContent).not.toContain("src/internal.ts");
+
+    // Narrow to MCP resource (ranked first ahead of any weaker fuzzy hit) and pick with Enter.
+    typeDraft("read @int:notes");
+    await act(async () => {});
+    const filtered = [
+      ...document.body.querySelectorAll<HTMLButtonElement>("button[data-mention-integration]"),
+    ];
+    expect(filtered[0]?.dataset.mentionIntegration).toBe("mcp://vault://notes/today");
+    press(box, "Enter");
+    expect(draftText(box)).toBe("read mcp://vault://notes/today ");
+
+    // Locked mode shows integration-specific empty copy when nothing matches.
+    typeDraft("read @int:zzz_nope");
+    await act(async () => {});
+    expect(document.body.textContent).toContain("no integration matches @int:zzz_nope");
+  });
+
+  it("hides integration rows and disables integration painting on pre-19.5.0 binaries", async () => {
+    seedCapabilities("19.4.11", [
+      { server: "vault", uri: "vault://notes/today", label: "Notes", description: "" },
+    ]);
+    renderComposer();
+    const box = typeDraft("check @computer");
+    await act(async () => {});
+    expect(document.body.querySelector("button[data-mention-integration]")).toBeNull();
+
+    typeDraft("check help://eval/computer");
+    expect(box.querySelector('[data-mention-kind="integration"]')).toBeNull();
+  });
+
+  it("suppresses integration rows and painting on local ! shell drafts", async () => {
+    seedCapabilities("19.5.0");
+    renderComposer();
+    const box = typeDraft("!echo @computer");
+    await act(async () => {});
+    expect(document.body.querySelector("button[data-mention-integration]")).toBeNull();
+
+    typeDraft("!echo help://eval/computer");
+    expect(box.querySelector('[data-mention-kind="integration"]')).toBeNull();
   });
 });

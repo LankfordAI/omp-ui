@@ -2,7 +2,11 @@ import { Fragment, useImperativeHandle, useMemo, type KeyboardEvent, type Ref } 
 import { MAX_PROJECT_FILES } from "@omp-ui/core/project-files-limit";
 import { cn } from "../lib/cn";
 import { fuzzyMatch, highlightRuns } from "../lib/fuzzy";
-import { deriveDirs } from "../lib/mentions";
+import {
+  deriveDirs,
+  parseIntegrationQuery,
+  type IntegrationMention,
+} from "../lib/mentions";
 import { Chip, Label } from "./ui";
 import { PaletteList, usePaletteNav } from "./palette";
 import type { ArtifactRecord } from "@omp-ui/core/artifacts";
@@ -34,8 +38,11 @@ export interface MentionSession {
 
 const NO_SESSIONS: readonly MentionSession[] = [];
 const NO_ARTIFACTS: readonly ArtifactRecord[] = [];
+const NO_INTEGRATIONS: readonly IntegrationMention[] = [];
 /** Session rows shown at most above the files. */
 const MAX_SESSION_ROWS = 8;
+/** Integration rows shown at most in locked `@int:` mode. */
+const MAX_INTEGRATION_ROWS = 25;
 
 type Row =
   | {
@@ -55,7 +62,98 @@ type Row =
       isDir: false;
       hits: number[];
       score?: number;
+    }
+  | {
+      kind: "integration";
+      integration: IntegrationMention;
+      /** Display title, highlighted against the query. */
+      path: string;
+      detail: string;
+      badge: string;
+      isDir: false;
+      hits: number[];
+      score: number;
+    }
+  | {
+      kind: "namespace";
+      prefix: string;
+      path: string;
+      detail: string;
+      isDir: false;
+      hits: number[];
+      score: number;
     };
+
+/** Word-start match inside `text` for lowercase `needle`, returning start index or -1. */
+function wordStartIndex(text: string, needleLower: string): number {
+  const lower = text.toLowerCase();
+  let at = lower.indexOf(needleLower);
+  while (at !== -1) {
+    if (at === 0 || /[\s\-_/:.]/.test(lower[at - 1]!)) return at;
+    at = lower.indexOf(needleLower, at + 1);
+  }
+  return -1;
+}
+
+function spanHits(start: number, length: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < length; i++) out.push(start + i);
+  return out;
+}
+
+/**
+ * Ranks an integration row against `needle`.
+ * In unlocked mode (`strict = true`), only exact, prefix, or word-start hits
+ * on `label`/`key` or exact/prefix hits on `server` match so file queries
+ * never accumulate fuzzy integration noise.
+ */
+function rankIntegration(
+  item: IntegrationMention,
+  needle: string,
+  strict: boolean,
+): { score: number; hits: number[] } | null {
+  const q = needle.toLowerCase();
+  const labelLower = item.label.toLowerCase();
+  const keyLower = item.key.toLowerCase();
+  const serverLower = item.server?.toLowerCase() ?? "";
+
+  if (labelLower === q || keyLower === q) {
+    const hits = labelLower === q ? spanHits(0, item.label.length) : (fuzzyMatch(item.label, needle)?.hits ?? []);
+    return { score: 4000, hits };
+  }
+  if (labelLower.startsWith(q)) {
+    return { score: 3000 - labelLower.length, hits: spanHits(0, q.length) };
+  }
+  if (keyLower.startsWith(q)) {
+    return { score: 2900 - keyLower.length, hits: fuzzyMatch(item.label, needle)?.hits ?? [] };
+  }
+  const labelWord = wordStartIndex(item.label, q);
+  if (labelWord !== -1) {
+    return { score: 2500 - labelWord, hits: spanHits(labelWord, q.length) };
+  }
+  const keyWord = wordStartIndex(item.key, q);
+  if (keyWord !== -1) {
+    return { score: 2400 - keyWord, hits: fuzzyMatch(item.label, needle)?.hits ?? [] };
+  }
+  if (serverLower !== "" && (serverLower === q || serverLower.startsWith(q))) {
+    return { score: serverLower === q ? 2200 : 2000 - serverLower.length, hits: [] };
+  }
+  if (strict) return null;
+
+  const labelSub = labelLower.indexOf(q);
+  if (labelSub !== -1) {
+    return { score: 1500 - labelSub, hits: spanHits(labelSub, q.length) };
+  }
+  if (keyLower.includes(q) || (serverLower !== "" && serverLower.includes(q))) {
+    return { score: 1200, hits: fuzzyMatch(item.label, needle)?.hits ?? [] };
+  }
+  const haystack = `${item.label} ${item.key} ${item.detail}`;
+  const fuzzy = fuzzyMatch(haystack, needle);
+  if (fuzzy !== null) {
+    return { score: 500 + fuzzy.score, hits: fuzzyMatch(item.label, needle)?.hits ?? [] };
+  }
+  return null;
+}
 
 export function MentionPalette({
   query,
@@ -63,9 +161,12 @@ export function MentionPalette({
   truncated,
   sessions = NO_SESSIONS,
   artifacts = NO_ARTIFACTS,
+  integrations = NO_INTEGRATIONS,
   onPickArtifact,
   onPick,
   onPickSession,
+  onPickIntegration,
+  onPickNamespace,
   onClose,
   ref,
 }: {
@@ -78,15 +179,99 @@ export function MentionPalette({
   /** Sessions this one may reference (issue #984), newest first; listed above the files. */
   sessions?: readonly MentionSession[];
   artifacts?: readonly ArtifactRecord[];
+  /** Integration mentions (eval preludes + live MCP resources, issue #1720). */
+  integrations?: readonly IntegrationMention[];
   onPickArtifact?(artifactId: string): void;
   onPick(relPath: string): void;
   /** A session row was picked: the composer swaps the @-word for a reference chip. */
   onPickSession?(tabId: string): void;
+  /** An integration row was picked: inserts `help://eval/*` or `mcp://*` + space. */
+  onPickIntegration?(url: string): void;
+  /** The `@int:` namespace shortcut was picked: transitions to locked Integrations mode. */
+  onPickNamespace?(prefix: string): void;
   onClose(): void;
   ref?: Ref<MentionPaletteHandle>;
 }) {
+  const { locked: integrationsLocked, needle: integrationNeedle } = parseIntegrationQuery(query);
 
   const rows = useMemo(() => {
+    if (integrationsLocked) {
+      if (integrations.length === 0) return [] as Row[];
+      if (integrationNeedle === "") {
+        return integrations.slice(0, MAX_INTEGRATION_ROWS).map(
+          (integration): Row => ({
+            kind: "integration",
+            integration,
+            path: integration.label,
+            detail: integration.detail,
+            badge: integration.server ?? "eval",
+            isDir: false,
+            hits: [],
+            score: 0,
+          }),
+        );
+      }
+      const matched: Array<{ row: Row; score: number; order: number }> = [];
+      integrations.forEach((integration, order) => {
+        const ranked = rankIntegration(integration, integrationNeedle, false);
+        if (ranked === null) return;
+        matched.push({
+          row: {
+            kind: "integration",
+            integration,
+            path: integration.label,
+            detail: integration.detail,
+            badge: integration.server ?? "eval",
+            isDir: false,
+            hits: ranked.hits,
+            score: ranked.score,
+          },
+          score: ranked.score,
+          order,
+        });
+      });
+      matched.sort((a, b) => b.score - a.score || a.order - b.order);
+      return matched.slice(0, MAX_INTEGRATION_ROWS).map((m) => m.row);
+    }
+
+    const integrationRows: Row[] = [];
+    if (query !== "" && integrations.length > 0) {
+      const scoredIntegrations: Array<{ row: Row; score: number; order: number }> = [];
+      integrations.forEach((integration, order) => {
+        const ranked = rankIntegration(integration, query, true);
+        if (ranked === null) return;
+        scoredIntegrations.push({
+          row: {
+            kind: "integration",
+            integration,
+            path: integration.label,
+            detail: integration.detail,
+            badge: integration.server ?? "eval",
+            isDir: false,
+            hits: ranked.hits,
+            score: ranked.score,
+          },
+          score: ranked.score,
+          order,
+        });
+      });
+      scoredIntegrations.sort((a, b) => b.score - a.score || a.order - b.order);
+      for (const entry of scoredIntegrations.slice(0, MAX_INTEGRATION_ROWS)) {
+        integrationRows.push(entry.row);
+      }
+      if ("int".startsWith(query.toLowerCase())) {
+        integrationRows.push({
+          kind: "namespace",
+          prefix: "@int:",
+          path: "Integrations",
+          detail: "Tag an MCP resource, or bring in computer use or the browser",
+          isDir: false,
+          hits: spanHits(0, query.length),
+          score: 0,
+        });
+      }
+    }
+
     const sessionRows: Row[] = [];
     for (const session of sessions) {
       if (query === "") {
@@ -108,7 +293,11 @@ export function MentionPalette({
       ...files.map((path) => ({ kind: "file" as const, path, isDir: false, hits: [] as number[] })),
       ...deriveDirs(files).map((path) => ({ kind: "file" as const, path, isDir: true, hits: [] as number[] })),
     ];
-    const leading = [...artifactRows.slice(0, MAX_SESSION_ROWS), ...sessionRows.slice(0, MAX_SESSION_ROWS)];
+    const leading = [
+      ...integrationRows,
+      ...artifactRows.slice(0, MAX_SESSION_ROWS),
+      ...sessionRows.slice(0, MAX_SESSION_ROWS),
+    ];
     // An empty query lists in listed order — ranking zeroes would only shuffle.
     if (query === "") return [...leading, ...all.slice(0, MAX_ROWS)];
     const scored: { row: Row; score: number }[] = [];
@@ -123,10 +312,12 @@ export function MentionPalette({
     }
     scored.sort((a, b) => b.score - a.score || a.row.path.localeCompare(b.row.path));
     return [...leading, ...scored.slice(0, MAX_ROWS).map((s) => s.row)];
-  }, [files, sessions, artifacts, query]);
+  }, [files, sessions, artifacts, integrations, integrationsLocked, integrationNeedle, query]);
 
   const pickRow = (row: Row): void => {
-    if (row.kind === "session") onPickSession?.(row.tabId);
+    if (row.kind === "integration") onPickIntegration?.(row.integration.url);
+    else if (row.kind === "namespace") onPickNamespace?.(row.prefix);
+    else if (row.kind === "session") onPickSession?.(row.tabId);
     else if (row.kind === "artifact") onPickArtifact?.(row.tabId);
     else onPick(pickPath(row));
   };
@@ -148,50 +339,87 @@ export function MentionPalette({
     return (
       <div className={cn(shell, "px-3 py-2.5")}>
         <p className="text-xs text-ink-dim">
-          no file matches <span className="font-mono text-ink-mid">@{query}</span>
+          {integrationsLocked ? "no integration matches " : "no file matches "}
+          <span className="font-mono text-ink-mid">@{query}</span>
         </p>
       </div>
     );
   }
 
-  const sessionCount = rows.findIndex((row) => row.kind === "file");
-  const firstFile = sessionCount === -1 ? rows.length : sessionCount;
+  const sectionOf = (row: Row): "integration" | "artifact" | "session" | "file" =>
+    row.kind === "namespace" ? "integration" : row.kind;
+  const firstFile = rows.findIndex((row) => row.kind === "file");
+  const resolvedFirstFile = firstFile === -1 ? rows.length : firstFile;
   return (
     <PaletteList className={cn(shell, "max-h-[min(18rem,calc(var(--app-viewport-height,100dvh)*0.45))] py-1")}>
-      {rows.map((row, i) => (
-        <Fragment key={row.kind === "file" ? row.path : `${row.kind}:${row.tabId}`}>
-          {row.kind !== "file" && (i === 0 || rows[i - 1]!.kind !== row.kind) && (
-            <div className="px-3 pb-0.5 pt-1">
-              <Label>{row.kind === "artifact" ? "Artifacts" : "sessions"}</Label>
-            </div>
-          )}
-          {i === firstFile && firstFile > 0 && <div className="my-1 border-t border-line" />}
-          <button
-            type="button"
-            data-mention-session={row.kind === "session" ? row.tabId : undefined}
-            data-mention-artifact={row.kind === "artifact" ? row.tabId : undefined}
-            ref={i === active ? activeRef : null}
-            // Keep the caret in the editor when picking a row.
-            onMouseDown={(e) => e.preventDefault()}
-            onMouseEnter={() => setActive(i)}
-            onClick={() => pickRow(row)}
-            className={cn(
-              "flex w-full items-baseline gap-2 px-3 py-1 text-left",
-              i === active ? "bg-hover" : "hover:bg-raised",
+      {rows.map((row, i) => {
+        const section = sectionOf(row);
+        const prevSection = i === 0 ? null : sectionOf(rows[i - 1]!);
+        const key =
+          row.kind === "file"
+            ? row.path
+            : row.kind === "integration"
+              ? `integration:${row.integration.id}`
+              : row.kind === "namespace"
+                ? `namespace:${row.prefix}`
+                : `${row.kind}:${row.tabId}`;
+        return (
+          <Fragment key={key}>
+            {section !== "file" && section !== prevSection && (
+              <div className="px-3 pb-0.5 pt-1">
+                <Label>
+                  {section === "integration"
+                    ? "Integrations"
+                    : section === "artifact"
+                      ? "Artifacts"
+                      : "sessions"}
+                </Label>
+              </div>
             )}
-          >
-            <span className={cn("min-w-0 flex-1 truncate text-xs text-ink", row.kind === "file" && "font-mono")}>
-              {highlightRuns(row.path, row.hits).map((part, j) => (
-                <span key={j} className={part.hit ? "text-signal" : undefined}>
-                  {part.text}
+            {i === resolvedFirstFile && resolvedFirstFile > 0 && <div className="my-1 border-t border-line" />}
+            <button
+              type="button"
+              data-mention-integration={row.kind === "integration" ? row.integration.url : undefined}
+              data-mention-namespace={row.kind === "namespace" ? row.prefix : undefined}
+              data-mention-session={row.kind === "session" ? row.tabId : undefined}
+              data-mention-artifact={row.kind === "artifact" ? row.tabId : undefined}
+              ref={i === active ? activeRef : null}
+              // Keep the caret in the editor when picking a row.
+              onMouseDown={(e) => e.preventDefault()}
+              onMouseEnter={() => setActive(i)}
+              onClick={() => pickRow(row)}
+              className={cn(
+                "flex w-full items-baseline gap-2 px-3 py-1 text-left",
+                i === active ? "bg-hover" : "hover:bg-raised",
+              )}
+            >
+              <span
+                className={cn(
+                  "min-w-0 truncate text-xs text-ink",
+                  row.kind === "file" && "flex-1 font-mono",
+                  (row.kind === "session" || row.kind === "artifact") && "flex-1",
+                  (row.kind === "integration" || row.kind === "namespace") && "shrink-0",
+                )}
+              >
+                {highlightRuns(row.path, row.hits).map((part, j) => (
+                  <span key={j} className={part.hit ? "text-signal" : undefined}>
+                    {part.text}
+                  </span>
+                ))}
+              </span>
+              {(row.kind === "integration" || row.kind === "namespace") && row.detail !== "" && (
+                <span className="min-w-0 flex-1 truncate text-xs text-ink-dim">
+                  {row.detail}
                 </span>
-              ))}
-            </span>
-            {row.isDir && <Chip>dir</Chip>}
-          </button>
-        </Fragment>
-      ))}
-      {truncated && (
+              )}
+              {row.kind === "integration" && <Chip>{row.badge}</Chip>}
+              {row.kind === "namespace" && <Chip>{row.prefix}</Chip>}
+              {row.isDir && <Chip>dir</Chip>}
+            </button>
+          </Fragment>
+        );
+      })}
+      {!integrationsLocked && truncated && (
         <div className="border-t border-line px-3 pb-1 pt-1.5">
           <Label>{`listing capped at ${CAP_LABEL} files — keep typing to narrow`}</Label>
         </div>

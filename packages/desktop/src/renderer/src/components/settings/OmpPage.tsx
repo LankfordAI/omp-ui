@@ -100,11 +100,20 @@ export const ROW_HINTS: Partial<Record<string, string>> = {
   // Cost preference: the renewals bill, and the beta is account-gated —
   // users toggling it on should read that here, not in release notes.
   "providers.anthropic.cacheKeepalive":
-    "Renews a Claude subscription session's 1-hour prompt cache every 30 seconds while active, where Anthropic offers the beta for your account. The renewals bill as cache writes, so this trades spend for cache warmth; once renewed, the entry expires about 5 minutes after the last renewal rather than an hour after the last request. Changes apply to sessions started afterwards.",
+    "Renews a Claude subscription session's 1-hour prompt cache every 30 seconds while active, where Anthropic offers the beta for your account (omp 19.5.0 enables this by default for Claude subscriptions). The renewals bill as cache writes, so this trades spend for cache warmth; once renewed, the entry expires about 5 minutes after the last renewal rather than an hour after the last request. Changes apply to sessions started afterwards.",
+  // omp 19.5.0 (issue #1719): refusal dumps persist private request/reply
+  // content on disk, so the row hint states the dump path, retention, and
+  // privacy caveat.
+  "providers.anthropic.dumpRefusals":
+    "When Claude refuses a request, saves the refused request and any partial reply streamed before the refusal to ~/.omp/logs/http-400-requests/ (kept 7 days, 64 MB total) with an event timeline, timing, and token counts; the error names the dump file. Privacy note: the dump can contain private request and reply content. Changes apply to sessions started afterwards.",
   // Cost preference (omp 19.4.7, issue #1613): Exa switched keyed setups to
   // lite by default, and omp's own one-line description cannot say full bills.
   "exa.searchMode":
     "How Exa searches with an API key: lite (the omp 19.4.7 default) is Exa's low-latency search returning query-relevant highlights as snippets; full restores the previous behavior — auto search with per-result summaries and a synthesized answer — which Exa bills for every result it summarizes. Affects sessions started afterwards.",
+  // omp 19.5.0 (issue #1719, upstream #21775): omp's one-line description
+  // cannot convey the no-fallback behavior when the chosen engine fails.
+  "providers.webSearchProviderChoice":
+    "Lets the model choose a configured engine from your web search chain for each web_search call. If the chosen engine fails, the call reports the failure instead of falling back to the rest of the chain. Changes apply to sessions started afterwards.",
   // omp 19.4.5 (issue #1608): the cadence also governs how fresh the quota
   // readouts omp-ui shows from omp's usage reports are — omp's own copy only
   // names its status line — and where usage comes from once polls are off.

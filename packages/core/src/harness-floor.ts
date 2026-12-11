@@ -9,9 +9,9 @@
  *
  * CI proves only the pinned current harness (.github/workflows/check.yml);
  * bump this floor in the same change that adopts a newer omp's features.
- * 19.4.11 is adopted with the omp v19.4.11 triage (issue #1687) ports —
- * `disabledExtensions` union / `enabledExtensions` (#1688) and
- * `display.stepSummaries` native-transcript captions (#1689) — so every
- * supported harness has them.
+ * 19.5.0 is adopted with the omp v19.5.0 triage (issue #1717) ports —
+ * `providers.anthropic.dumpRefusals` and `providers.webSearchProviderChoice`
+ * settings rows (#1719), composer integration mentions (#1720), and retired
+ * `relocateForeignReasoning` (#1721) — so every supported harness has them.
  */
-export const MIN_SUPPORTED_OMP = "19.4.11";
+export const MIN_SUPPORTED_OMP = "19.5.0";

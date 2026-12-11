@@ -1,5 +1,9 @@
+import { compareVersions } from "@omp-ui/core/semver";
+
 /**
- * `@`-mention detection, insertion and painting for the composer.
+ * `@`-mention detection, insertion and painting for the composer, plus
+ * omp 19.5.0 integration mentions (`help://eval/computer`, `help://eval/browser`,
+ * and `mcp://<uri>`, issue #1720).
  *
  * The extraction rules duplicate core/mention-resolve.ts — itself a port of
  * omp v17.2.6 src/utils/file-mentions.ts — because this module must stay
@@ -8,6 +12,119 @@
  * extractor fires inside backticks, so the paint must too — paint that hides a
  * mention omp will fire is worse than paint inside a code span.
  */
+
+/** One integration entry shown in the `@` palette (eval prelude or MCP resource). */
+export interface IntegrationMention {
+  readonly kind: "prelude" | "mcp";
+  /** Unique row key: "prelude:computer" or "mcp:<server>:<uri>". */
+  readonly id: string;
+  /** Exact URL inserted into the draft: "help://eval/computer" or "mcp://<uri>". */
+  readonly url: string;
+  /** Display title: "Computer use", "Browser", or resource title/name. */
+  readonly label: string;
+  /** Short match key: "computer", "browser", or resource uri. */
+  readonly key: string;
+  /** Secondary text shown in the palette. */
+  readonly detail: string;
+  /** Owning MCP server name for MCP resources. */
+  readonly server?: string;
+}
+
+/** Built-in eval preludes omp 19.5.0 authorizes when mentioned as help://eval/<name>. */
+export const MENTIONABLE_PRELUDES: readonly IntegrationMention[] = [
+  {
+    kind: "prelude",
+    id: "prelude:computer",
+    url: "help://eval/computer",
+    label: "Computer use",
+    key: "computer",
+    detail: "Screenshots, input and accessibility on this machine",
+  },
+  {
+    kind: "prelude",
+    id: "prelude:browser",
+    url: "help://eval/browser",
+    label: "Browser",
+    key: "browser",
+    detail: "Scripted browser automation",
+  },
+];
+
+/** Oldest omp version that authorizes help://eval/* and mcp://* integration mentions (#1720). */
+export const INTEGRATION_MENTION_MIN_OMP = "19.5.0";
+
+/** True when omp honors integration mentions (or version has not landed yet). */
+export function supportsIntegrationMentions(ompVersion: string | null): boolean {
+  return ompVersion === null || compareVersions(ompVersion, INTEGRATION_MENTION_MIN_OMP) >= 0;
+}
+
+/** Splits an `@`-query into integration-namespace lock state (`@int:`) and needle. */
+export function parseIntegrationQuery(query: string): { locked: boolean; needle: string } {
+  if (/^int:/i.test(query)) {
+    return { locked: true, needle: query.slice(4) };
+  }
+  return { locked: false, needle: query };
+}
+
+/**
+ * Replaces `@`(start)..caret with a verbatim integration token (`help://…` or
+ * `mcp://…`) plus one trailing space, placing the caret after the space.
+ */
+export function insertRawMention(
+  text: string,
+  start: number,
+  caret: number,
+  token: string,
+): { text: string; caret: number } {
+  const next = text.slice(0, start) + token + " " + text.slice(caret);
+  return { text: next, caret: start + token.length + 1 };
+}
+
+/**
+ * Replaces `@`(start)..caret with `@int:` (no trailing space) so the mention
+ * palette stays open and transitions directly into locked Integrations mode.
+ */
+export function insertIntegrationNamespace(
+  text: string,
+  start: number,
+  caret: number,
+  prefix = "@int:",
+): { text: string; caret: number } {
+  const next = text.slice(0, start) + prefix + text.slice(caret);
+  return { text: next, caret: start + prefix.length };
+}
+
+const INTEGRATION_URL_BOUNDARY_RE = /[\s"'`(<=]/;
+// eslint-disable-next-line no-control-regex -- excluding control characters from URL tokens is the point
+const INTEGRATION_URL_RE = /\b(?:help:\/\/[^\s"'`()<>\u0000-\u001f\u007f-\u009f]+|mcp:\/\/[^\s"'`()<>\u0000-\u001f\u007f-\u009f]+)/g;
+const INTEGRATION_URL_TRAILING_PUNCT_RE = /[.,;:!?]+$/;
+const MENTIONABLE_PRELUDE_URLS = new Set(MENTIONABLE_PRELUDES.map((p) => p.url));
+
+/**
+ * Ranges of omp 19.5.0 integration mention URLs in `text`: exact mentionable
+ * preludes (`help://eval/computer`, `help://eval/browser`) and `mcp://<uri>`
+ * tokens, boundary-preceded with trailing sentence punctuation trimmed.
+ */
+export function integrationMentionRanges(
+  text: string,
+): Array<{ from: number; to: number }> {
+  const ranges: Array<{ from: number; to: number }> = [];
+  INTEGRATION_URL_RE.lastIndex = 0;
+  for (const match of text.matchAll(INTEGRATION_URL_RE)) {
+    const from = match.index ?? 0;
+    if (from > 0 && !INTEGRATION_URL_BOUNDARY_RE.test(text[from - 1]!)) continue;
+    const raw = match[0];
+    const trimmed = raw.replace(INTEGRATION_URL_TRAILING_PUNCT_RE, "");
+    if (trimmed.length === 0) continue;
+    if (trimmed.startsWith("help://")) {
+      if (!MENTIONABLE_PRELUDE_URLS.has(trimmed)) continue;
+    } else if (trimmed === "mcp://") {
+      continue;
+    }
+    ranges.push({ from, to: from + trimmed.length });
+  }
+  return ranges;
+}
 
 // The same four constants as omp's file-mentions.ts (see the header).
 const FILE_MENTION_REGEX = /@(?:"([^"]+)"|'([^']+)'|([^\s@]+))/g;
