@@ -19,6 +19,8 @@ import { OMP_MISSING, type FooterContext, type Load } from "./types";
  * these keys; the wording here is ours (#1511).
  */
 const ROW_HINTS: Partial<Record<string, string>> = {
+  "mnemopi.denseMinCosine":
+    "Minimum cosine similarity for vector-only memory recall. Overrides both the MNEMOPI_DENSE_MIN_COSINE environment variable and omp’s per-model default (0.5 for Qwen3/Harrier embedders in omp 19.5.1, previously 0.65). Unset uses omp’s built-in behavior. Changes apply to sessions started afterwards.",
   "hindsight.mentalModelMaxTokens":
     "Token budget for Hindsight mental-model refreshes (env HINDSIGHT_MENTAL_MODEL_MAX_TOKENS). Unset uses omp's built-in seed budget (4096 tokens in omp 19.4.1+). Changes apply to sessions started afterwards.",
 };

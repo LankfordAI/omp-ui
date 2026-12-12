@@ -619,6 +619,7 @@ describe("readOmpSettings", () => {
       "mnemopi.recallRelevance": entry("off", "enum", "Recall Relevance"),
       "mnemopi.embeddingQueryPrefix": entry(undefined, "string", "Query Prefix"),
       "mnemopi.embeddingInputType": entry(false, "boolean", "Input Type"),
+      "mnemopi.denseMinCosine": entry(0.5, "number", "Dense Min Cosine"),
       "task.autoParallel": entry("off", "enum", "Auto Parallel"),
       "find.verifyModel": entry(undefined, "string", "Verify Model"),
       "find.hitThreshold": entry(undefined, "number", "Hit Threshold"),
@@ -658,6 +659,7 @@ describe("readOmpSettings", () => {
       "mnemopi.recallRelevance",
       "mnemopi.embeddingQueryPrefix",
       "mnemopi.embeddingInputType",
+      "mnemopi.denseMinCosine",
       "task.autoParallel",
       "find.verifyModel",
       "find.hitThreshold",
@@ -2534,6 +2536,43 @@ describe("readWebSearchProviders", () => {
     expect(older.entries.find((e) => e.key === "providers.webSearchProviderChoice")).toBeUndefined();
   });
 
+  it("reads and writes mnemopi.denseMinCosine (#1729) and skips it on older binaries", async () => {
+    const map = {
+      "mnemopi.denseMinCosine": entry(0.55, "number", ""),
+    };
+    const snapshot = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner({ global: map, pristine: map }, null),
+    );
+    expect(snapshot.error).toBeNull();
+    expect(snapshot.entries.find((e) => e.key === "mnemopi.denseMinCosine")).toMatchObject({
+      type: "number",
+      value: 0.55,
+      globalValue: 0.55,
+      layer: "default",
+    });
+
+    const writes: (readonly string[])[] = [];
+    const writeRunner: OmpConfigRunner = async (args) => {
+      writes.push(args);
+      return "";
+    };
+    await writeOmpSetting(
+      { ompPath: OMP, key: "mnemopi.denseMinCosine", value: 0.55 },
+      writeRunner,
+    );
+    expect(writes).toEqual([
+      ["config", "set", "mnemopi.denseMinCosine", "0.55", "--json"],
+    ]);
+
+    // An older binary publishes no denseMinCosine key: no row, nothing to write.
+    const older = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner({ global: {}, pristine: {} }, null),
+    );
+    expect(older.entries.find((e) => e.key === "mnemopi.denseMinCosine")).toBeUndefined();
+  });
+
   it("parity with the live omp binary — skipped when there is none", async () => {
     const ompPath = resolveOmpBinary();
     if (ompPath === null) return;
@@ -2641,6 +2680,11 @@ describe("readWebSearchProviders", () => {
       });
       expect(snapshot.entries.find((e) => e.key === "providers.webSearchProviderChoice")).toMatchObject({
         type: "boolean",
+      });
+    }
+    if (version !== null && compareVersions(version, "19.5.1") >= 0) {
+      expect(snapshot.entries.find((e) => e.key === "mnemopi.denseMinCosine")).toMatchObject({
+        type: "number",
       });
     }
   }, 30_000);

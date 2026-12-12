@@ -4,7 +4,7 @@ This guide explains what users receive from a release and how maintainers publis
 
 ## Unreleased
 
-Nothing since [v0.44.0](https://github.com/LankfordAI/omp-ui/releases/tag/v0.44.0). Add one bullet per shipped change here, citing its issue as `#N`; the release tag lifts these into Highlights.
+- Add a Settings → Memory & Vault row for omp 19.5.1's mnemopi.denseMinCosine (#1729).
 
 ## Choose a download
 

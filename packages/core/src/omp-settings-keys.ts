@@ -33,6 +33,12 @@ export const MEMORY_SETTING_GROUP: OmpSettingGroup = {
     "mnemopi.recallRelevance",
     "mnemopi.embeddingQueryPrefix",
     "mnemopi.embeddingInputType",
+    // omp 19.5.1 (issue #1729): number row for the minimum cosine similarity
+    // of vector-only recall. Overrides MNEMOPI_DENSE_MIN_COSINE and the
+    // per-model default (0.5 for Qwen3/Harrier, previously 0.65). Older
+    // binaries publish no key, so the existing per-key "skip keys omp does
+    // not publish" rule hides the row.
+    "mnemopi.denseMinCosine",
     "autolearn.enabled",
     // omp's hindsight global-scope gate (omp 18.16.0, issue #1033): a plain
     // boolean, off by default; upstream shows it only when the hindsight
