@@ -6,8 +6,6 @@ This guide explains what users receive from a release and how maintainers publis
 
 - Add a Settings → Memory & Vault row for omp 19.5.1's mnemopi.denseMinCosine (#1729).
 
-Add one bullet per shipped change here, citing its issue as `#N`; the release tag lifts these into Highlights.
-
 ## Choose a download
 
 A stable release has exactly five distributable files. Replace `<version>` with the tag version without its leading `v`.
