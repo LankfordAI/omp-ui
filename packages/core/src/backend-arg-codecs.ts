@@ -183,7 +183,7 @@ import type {
   ArtifactRenameRequest, ArtifactPinRequest, ArtifactPruneRequest, ArtifactReadThumbnailRequest, ArtifactRestoreSnapshotRequest, ArtifactSavePartRequest, ArtifactExportHtmlSourceRequest, ArtifactExportOpenUiSourceRequest, ArtifactPatchUserStateRequest, ArtifactPatchDraftStateRequest, ArtifactJsonObject,
   ArtifactDescribeRequest, ArtifactKeepRequest, ArtifactListRequest,
   ArtifactPrepareRefreshRequest, ArtifactReadRequest, ArtifactReferenceRequest,
-  ArtifactResolveSourceRequest,
+  ArtifactResolveSourceRequest, ArtifactDraftDataRequest,
 } from "./artifacts";
 
 export interface ArgCodec<T> {
@@ -367,6 +367,7 @@ export const artifactListCodec = objectOf<ArtifactListRequest>({
 export const artifactDescribeCodec = objectOf<ArtifactDescribeRequest>({
   artifactId: artifactUuidCodec, codeRevisionId: optional(artifactUuidCodec), dataSnapshotId: optional(artifactUuidCodec),
 });
+export const artifactDraftDataCodec = objectOf<ArtifactDraftDataRequest>({draftId: artifactUuidCodec});
 export const artifactReadCodec = objectOf<ArtifactReadRequest>({
   artifactId: artifactUuidCodec, codeRevisionId: artifactUuidCodec, dataSnapshotId: artifactUuidCodec,
   part: oneOf("definition", "state", "dataset"), datasetId: optional(artifactKeyCodec),

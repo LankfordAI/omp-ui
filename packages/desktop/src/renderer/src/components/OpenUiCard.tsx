@@ -323,6 +323,7 @@ export function OpenUiCard({ item, tabId }: { item: ToolItem; tabId?: string }) 
   const [notice, setNotice] = useState<string | null>(null);
   const [draftStateError, setDraftStateError] = useState<string | null>(null);
   const [resolvedDraft, setResolvedDraft] = useState<{ draftId: string; stateRevision: number } | null>(null);
+  const [draftDatasets, setDraftDatasets] = useState<Record<string, ArtifactJson> | null>(null);
   const [kept, setKept] = useState(false);
   const sendingRef = useRef(false);
   const draftStateRevRef = useRef(0);
@@ -354,14 +355,32 @@ export function OpenUiCard({ item, tabId }: { item: ToolItem; tabId?: string }) 
     [managedSpec],
   );
 
+  const needsDraftDatasets = managedSpec?.datasets.some((d) => !("value" in d)) ?? false;
+
+  useEffect(() => {
+    let canceled = false;
+    setDraftDatasets(null);
+    if (!resolvedDraft || !needsDraftDatasets) return;
+    const draftId = resolvedDraft.draftId;
+    void backend.artifactReadDraftData({ draftId })
+      .then((result) => {
+        if (!canceled) setDraftDatasets(result.datasets);
+      })
+      .catch(() => { /* Optional enhancement: inline-only provider remains. */ });
+    return () => {
+      canceled = true;
+    };
+  }, [resolvedDraft, needsDraftDatasets]);
+
   const toolProvider = useMemo(() => {
     if (!managedSpec?.datasets.length) return null;
     const map: Record<string, ArtifactJson> = {};
     for (const d of managedSpec.datasets) {
       if ("value" in d && d.value !== undefined) map[d.id] = d.value;
     }
+    if (draftDatasets !== null) Object.assign(map, draftDatasets);
     return buildOpenUiDatasetToolProvider(map);
-  }, [managedSpec]);
+  }, [managedSpec, draftDatasets]);
 
   const flushDraftStateQueue = useCallback(() => {
     if (!resolvedDraft || kept || !managedSpec || draftSavingRef.current) return;

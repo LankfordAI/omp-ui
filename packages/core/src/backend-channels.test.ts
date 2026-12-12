@@ -83,6 +83,7 @@ const VALID_ARGS = {
   artifactList: [{}],
   artifactDescribe: [{artifactId: "10000000-0000-4000-8000-000000000001"}],
   artifactReadPart: [{artifactId: "10000000-0000-4000-8000-000000000001", codeRevisionId: "10000000-0000-4000-8000-000000000002", dataSnapshotId: "10000000-0000-4000-8000-000000000003", part: "definition", offset: 0, limit: 16384}],
+  artifactReadDraftData: [{draftId: "10000000-0000-4000-8000-000000000005"}],
   artifactResolveSource: [{tabId: "tab-1", sessionId: "10000000-0000-4000-8000-000000000004", toolCallId: "native-call", sourceHash: "a".repeat(64)}],
   artifactKeep: [{draftId: "10000000-0000-4000-8000-000000000005", title: "Saved document"}],
   artifactAcceptRevision: [{draftId: "10000000-0000-4000-8000-000000000005", expectedCodeRevisionId: "10000000-0000-4000-8000-000000000002"}],

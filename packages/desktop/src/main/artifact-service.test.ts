@@ -262,6 +262,24 @@ describe("main-owned artifact authority", () => {
     expect(fs.existsSync(path.join(f.root, "artifacts"))).toBe(false);
   });
 
+  it("reads materialized draft datasets without exposing host-only surface metadata", async () => {
+    const f = fixture(); const transcript = nativeTranscript(f); f.setSourcePath(async () => transcript);
+    const rendered = fileArgs();
+    const draft = await f.service.stageRender({ tabId: "tab", toolCallId: "draft-data", args: rendered,
+      materialize: async (raw, localRoot, context) => {
+        fs.mkdirSync(localRoot, { recursive: true });
+        fs.writeFileSync(path.join(localRoot, "rows.json"), JSON.stringify([7, 8]));
+        return materialize(raw, localRoot, context);
+      } });
+    expect(f.service.readDraftData({ draftId: draft.draftId })).toEqual({
+      state: { selected: 1 },
+      datasets: { rows: [7, 8] },
+    });
+    const missing = randomUUID();
+    expect(() => f.service.readDraftData({ draftId: missing })).toThrow();
+    expect(() => f.service.readDraftData({ draftId: draft.draftId })).not.toThrow();
+  });
+
   it("keys durable imported values by raw identity and never rereads them after Keep and reopen", async () => {
     const f = fixture(); const transcript = nativeTranscript(f); f.setSourcePath(async () => transcript); const rendered = fileArgs(); let importedFile = "";
     const draft = await f.service.stageRender({ tabId: "tab", toolCallId: "native-file-import", args: rendered,
