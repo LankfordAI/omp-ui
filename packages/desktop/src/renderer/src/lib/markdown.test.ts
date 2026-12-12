@@ -469,6 +469,12 @@ describe("parseMarkdownCached (issue #858)", () => {
     "E = mc^2",
     "$$",
     "",
+    "\\[",
+    "P = nr^2",
+    "\\]",
+    "",
+    "Inline \\(x\\) math.",
+    "",
     "---",
     "",
     "The end.",
@@ -1017,6 +1023,184 @@ describe("LaTeX math (issue #191)", () => {
     // contentIndent is 2; an 8-space line dedents to 6, past the {0,3} cutoff.
     const out = literalText(parseMarkdown("- a\n        $$x$$"));
     expect(out).toContain("$$x$$");
+  });
+
+  describe("bracket math", () => {
+    it("parses inline math in prose and nested spans", () => {
+      expect(parseMarkdown("value is \\(a+b\\) now")).toEqual([
+        {
+          kind: "p",
+          spans: [
+            { kind: "text", text: "value is " },
+            { kind: "math", text: "a+b" },
+            { kind: "text", text: " now" },
+          ],
+        },
+      ]);
+      expect(parseMarkdown("**\\(a\\)** and *\\(b\\)*")[0]).toEqual({
+        kind: "p",
+        spans: [
+          { kind: "strong", spans: [{ kind: "math", text: "a" }] },
+          { kind: "text", text: " and " },
+          { kind: "em", spans: [{ kind: "math", text: "b" }] },
+        ],
+      });
+    });
+
+    it("parses inline math in headings, table cells, list items, links and quotes", () => {
+      expect(parseMarkdown("# Cost of \\(O(n \\log n)\\)")[0]).toEqual({
+        kind: "heading",
+        level: 1,
+        spans: [
+          { kind: "text", text: "Cost of " },
+          { kind: "math", text: "O(n \\log n)" },
+        ],
+      });
+      expect(parseMarkdown("| \\(a\\) | b |\n|---|---|\n| c | d |")[0]).toEqual({
+        kind: "table",
+        headers: [
+          [{ kind: "math", text: "a" }],
+          [{ kind: "text", text: "b" }],
+        ],
+        rows: [[[{ kind: "text", text: "c" }], [{ kind: "text", text: "d" }]]],
+        alignments: [null, null],
+      });
+      expect(parseMarkdown("- \\(a\\)")[0]).toMatchObject({
+        kind: "list",
+        items: [{ blocks: [{ kind: "p", spans: [{ kind: "math", text: "a" }] }] }],
+      });
+      expect(parseMarkdown("[\\(a\\)](https://a.dev)")[0]).toEqual({
+        kind: "p",
+        spans: [
+          {
+            kind: "link",
+            spans: [{ kind: "math", text: "a" }],
+            href: "https://a.dev",
+          },
+        ],
+      });
+      expect(parseMarkdown("> \\(q\\)")).toEqual([
+        { kind: "quote", spans: [{ kind: "math", text: "q" }] },
+      ]);
+    });
+
+    it("parses a one-line display block with 0–3 leading spaces and trailing spaces", () => {
+      expect(parseMarkdown("\\[x+y\\]")).toEqual([{ kind: "math", text: "x+y" }]);
+      expect(parseMarkdown("   \\[x+y\\] \t")).toEqual([{ kind: "math", text: "x+y" }]);
+      // Four spaces is past the {0,3} cutoff: a literal paragraph, with the
+      // generic escapes consuming the backslashes as the parser always has.
+      expect(parseMarkdown("    \\[x+y\\]")[0]).toMatchObject({
+        kind: "p",
+        spans: [{ kind: "text", text: "    [x+y]" }],
+      });
+    });
+
+    it("parses paired display lines, including the screenshot form", () => {
+      expect(parseMarkdown("\\[\ny = y_0 + y_1\n\\]")).toEqual([
+        { kind: "math", text: "y = y_0 + y_1" },
+      ]);
+      expect(
+        parseMarkdown(
+          "\\[\nP=\\frac{(57-1.2)^2}{27000}\\approx115\\text{ mW}\n\\]",
+        ),
+      ).toEqual([
+        { kind: "math", text: "P=\\frac{(57-1.2)^2}{27000}\\approx115\\text{ mW}" },
+      ]);
+      expect(parseMarkdown("\\[\na\n\nb\n\\]")).toEqual([{ kind: "math", text: "a\n\nb" }]);
+      expect(parseMarkdown("$$\na\n\nb\n$$")).toEqual([{ kind: "math", text: "a\n\nb" }]);
+    });
+
+    it("lets a bracket display line interrupt paragraphs and join list items", () => {
+      expect(parseMarkdown("text\n\\[\nx\n\\]").map((b) => b.kind)).toEqual(["p", "math"]);
+      expect(parseMarkdown("text\n\\[x\\]\nmore").map((b) => b.kind)).toEqual([
+        "p",
+        "math",
+        "p",
+      ]);
+      expect(parseMarkdown("1. First\n   \\[\n   y\n   \\]\n2. Second")).toEqual([
+        {
+          kind: "list",
+          ordered: true,
+          items: [
+            {
+              blocks: [
+                { kind: "p", spans: [{ kind: "text", text: "First" }] },
+                { kind: "math", text: "y" },
+              ],
+              children: [],
+            },
+            {
+              blocks: [{ kind: "p", spans: [{ kind: "text", text: "Second" }] }],
+              children: [],
+            },
+          ],
+        },
+      ]);
+    });
+
+    it("keeps unclosed, empty and escaped bracket delimiters literal", () => {
+      // Every rejected opener keeps its bytes in the prose; only the generic
+      // escape's backslashes are shed, as they were before bracket math.
+      for (const [src, literal] of [
+        ["\\\\(a\\)", "\\(a)"],
+        ["\\(a\\\\)", "(a\\)"],
+        ["\\( b\\)", "( b)"],
+        ["\\(b \\)", "(b )"],
+      ]) {
+        expect(literalText(parseMarkdown(src))).toBe(literal);
+      }
+      // A failed opener (and any unmatched closer) falls through to the
+      // generic punctuation escape, shedding its backslash exactly as before.
+      expect(literalText(parseMarkdown("\\(\\)"))).toBe("()");
+      expect(literalText(parseMarkdown("a \\(b"))).toBe("a (b");
+      expect(literalText(parseMarkdown("a b\\)"))).toBe("a b)");
+      expect(literalText(parseMarkdown("a \\(b\nc\\) d"))).toBe("a (b\nc) d");
+      expect(literalText(parseMarkdown("\\[\nbody"))).toBe("[\nbody");
+      expect(literalText(parseMarkdown("\\[\\]"))).toBe("[]");
+      expect(literalText(parseMarkdown("\\[\n\\]"))).toBe("[\n]");
+      // A failed opener falls through to the generic punctuation escape.
+      expect(parseMarkdown("\\[x\\]y")[0]).toEqual({
+        kind: "p",
+        spans: [{ kind: "text", text: "[x]y" }],
+      });
+    });
+
+    it("keeps bracket math inside code spans and fenced code", () => {
+      expect(parseMarkdown("`\\(not_math\\)`")[0]).toEqual({
+        kind: "p",
+        spans: [{ kind: "code", text: "\\(not_math\\)" }],
+      });
+      expect(parseMarkdown("```\n\\(a\\)\n\\[b\\]\n```")).toEqual([
+        { kind: "code", lang: null, text: "\\(a\\)\n\\[b\\]" },
+      ]);
+    });
+
+    it("preserves prices, citations and dollar math", () => {
+      for (const src of ["$5–$10", "$$IMG1$$"]) {
+        expect(literalText(parseMarkdown(src))).toBe(src);
+      }
+      expect(parseMarkdown("$x$ and \\(y\\)")[0]).toEqual({
+        kind: "p",
+        spans: [
+          { kind: "math", text: "x" },
+          { kind: "text", text: " and " },
+          { kind: "math", text: "y" },
+        ],
+      });
+    });
+
+    it("agrees with parseMarkdown at every streamed prefix", () => {
+      const cases = [
+        "value is \\(a+b\\) now",
+        "\\[x+y\\]",
+        "\\[\nP=\\frac{(57-1.2)^2}{27000}\\approx115\\text{ mW}\n\\]",
+      ];
+      for (const src of cases) {
+        for (let n = 1; n <= src.length; n++) {
+          expect(parseMarkdownCached(src.slice(0, n))).toEqual(parseMarkdown(src.slice(0, n)));
+        }
+      }
+    });
   });
 });
 
