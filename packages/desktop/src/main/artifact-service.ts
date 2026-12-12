@@ -13,6 +13,7 @@ import {
   type ArtifactRenameRequest, type ArtifactPinRequest, type ArtifactReadThumbnailRequest,
   type ArtifactDiscardCaptureRequest, type ArtifactDismissRefreshRequest, type ArtifactPruneRequest, type ArtifactRestoreSnapshotRequest, type ArtifactSavePartRequest, type ArtifactExportHtmlSourceRequest, type ArtifactExportOpenUiSourceRequest,
   type ArtifactPatchUserStateRequest, type ArtifactPatchDraftStateRequest,
+  type ArtifactDraftDataRequest, type ArtifactDraftDataResult,
 } from "@omp-ui/core";
 import { parseArtifactReferenceUri, parseArtifactPromptReferences, splitArtifactRefreshContext, withArtifactReferenceContext, withArtifactRefreshContext } from "@omp-ui/core";
 import type { ArtifactRefreshEntry, RoutineArtifactBinding } from "@omp-ui/core";
@@ -546,6 +547,15 @@ export class ArtifactService {
     if (parsed === null) throw new ArtifactError("unsupported-contract", "Invalid artifact reference URI");
     this.requireGrant(target, parsed.referenceId);
     return JSON.stringify(this.storage().readReferencePart(parsed));
+  }
+  readDraftData(request: ArtifactDraftDataRequest): ArtifactDraftDataResult {
+    const surface = this.resolveSurface({ draftId: request.draftId });
+    return {
+      state: surface.state,
+      datasets: Object.fromEntries(
+        Object.entries(surface.datasets).map(([id, entry]) => [id, entry.value]),
+      ),
+    };
   }
   resolveSurface(source: ArtifactSurfaceSource): ArtifactResolvedSurface {
     const store = this.storage();

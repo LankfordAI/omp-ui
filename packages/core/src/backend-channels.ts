@@ -221,6 +221,7 @@ import type {
   ArtifactReadRequest, ArtifactReadThumbnailRequest, ArtifactRecord, ArtifactReference, ArtifactReferenceRequest,
   ArtifactRefreshRequest, ArtifactResolveSourceRequest, ArtifactSourceLookup, ArtifactThumbnailResult,
   ArtifactRenameRequest, ArtifactDiscardCaptureRequest, ArtifactDismissRefreshRequest, ArtifactPruneRequest, ArtifactPruneResult, ArtifactRestoreSnapshotRequest, ArtifactSavePartRequest, ArtifactExportHtmlSourceRequest, ArtifactExportOpenUiSourceRequest, ArtifactPatchUserStateRequest, ArtifactPatchDraftStateRequest, ArtifactDraft,
+  ArtifactDraftDataRequest, ArtifactDraftDataResult,
 } from "./artifacts";
 import { artifactFailure, serializeArtifactFailure } from "./artifacts";
 import {
@@ -334,7 +335,7 @@ import {
   webhookPatchCodec,
   mcpClientInputCodec,
   mcpClientPatchCodec,
-  artifactListCodec, artifactDescribeCodec, artifactReadCodec, artifactSourceCodec,
+  artifactListCodec, artifactDescribeCodec, artifactReadCodec, artifactSourceCodec, artifactDraftDataCodec,
   artifactKeepCodec, artifactAcceptCodec, artifactReferenceCodec, artifactRefreshCodec,
   artifactApplyCodec, artifactDiscardCodec, artifactDeleteCodec,
   artifactRenameCodec, artifactPinCodec, artifactReadThumbnailCodec, artifactDiscardCaptureCodec, artifactDismissRefreshCodec, artifactPruneCodec, artifactRestoreCodec,
@@ -494,6 +495,7 @@ export const BACKEND_CHANNELS = {
   artifactList: { channel: "artifacts:list", ...request<[input: ArtifactListRequest], ArtifactListResult>([artifactListCodec]) },
   artifactDescribe: { channel: "artifacts:describe", ...request<[input: ArtifactDescribeRequest], ArtifactDescription>([artifactDescribeCodec]) },
   artifactReadPart: { channel: "artifacts:readPart", ...request<[input: ArtifactReadRequest], ArtifactPartResult>([artifactReadCodec]) },
+  artifactReadDraftData: { channel: "artifacts:readDraftData", ...request<[input: ArtifactDraftDataRequest], ArtifactDraftDataResult>([artifactDraftDataCodec]) },
   artifactResolveSource: { channel: "artifacts:resolveSource", ...request<[input: ArtifactResolveSourceRequest], ArtifactSourceLookup>([artifactSourceCodec]) },
   artifactKeep: { channel: "artifacts:keep", ...request<[input: ArtifactKeepRequest], ArtifactRecord>([artifactKeepCodec]) },
   artifactAcceptRevision: { channel: "artifacts:acceptRevision", ...request<[input: ArtifactAcceptRevisionRequest], ArtifactRecord>([artifactAcceptCodec]) },

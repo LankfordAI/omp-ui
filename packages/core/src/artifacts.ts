@@ -121,6 +121,11 @@ export type ArtifactSourceLookup = { status: "draft"; draft: ArtifactDraft; cand
 export interface ArtifactKeepRequest { draftId: string; title: string }
 export interface ArtifactAcceptRevisionRequest { draftId: string; expectedCodeRevisionId: string }
 export interface ArtifactReadRequest { artifactId: string; codeRevisionId: string; dataSnapshotId: string; part: "definition" | "state" | "dataset"; datasetId?: string; captureId?: string; offset?: number; limit?: number }
+export interface ArtifactDraftDataRequest { draftId: string }
+export type ArtifactDraftDataResult = {
+  state: ArtifactJsonObject;
+  datasets: Record<string, ArtifactJson>;
+};
 export interface ArtifactPatchUserStateRequest { artifactId: string; expectedCodeRevisionId: string; expectedDataSnapshotId: string; expectedStateRevision: number; set: ArtifactJsonObject; remove?: string[] }
 export interface ArtifactPatchDraftStateRequest { draftId: string; expectedStateRevision: number; set: ArtifactJsonObject; remove?: string[] }
 export interface ArtifactCreateReferenceRequest { artifactId: string; codeRevisionId: string; dataSnapshotId: string; includeData: boolean }

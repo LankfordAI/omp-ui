@@ -614,6 +614,83 @@ describe("OpenUiCard", { timeout: 30_000 }, () => {
     expect(alert?.textContent).toContain("Draft state conflict; reload required");
   });
 
+  it("hydrates valueFile datasets from the resolved draft and leaves tool-call args untouched", async () => {
+    const draftId = "10000000-0000-4000-8000-0000000000aa";
+    const resolveSourceMock = vi.fn(async () => ({
+      status: "draft" as const,
+      draft: {
+        draftId,
+        title: "Pi-Blade v2.2",
+        format: "openui" as const,
+        source: {
+          ownerInstanceId: "10000000-0000-4000-8000-000000000001",
+          lineageDir: "/tmp/lineage",
+          sessionId: "sess-openui-1",
+          runtimeKey: null,
+          toolCallId: "call-renders",
+          sourceHash: "c".repeat(64),
+          createdAt: "2026-12-12T00:00:00.000Z",
+        },
+        originContext: { kind: "chat" as const },
+        managed: true,
+        basedOnReferenceId: null,
+        createdAt: "2026-12-12T00:00:00.000Z",
+        artifactId: null,
+        stateRevision: 0,
+        draftStateId: "10000000-0000-4000-8000-0000000000ab",
+        previewDataSnapshotId: null,
+      },
+    }));
+    const readDraftDataMock = vi.fn(async () => ({
+      state: {},
+      datasets: { renders: { items: [{ src: INLINE_PNG, alt: "Pi-Blade" }] } },
+    }));
+    Object.assign(backend, {
+      artifactResolveSource: resolveSourceMock,
+      artifactReadDraftData: readDraftDataMock,
+    });
+    useStore.setState({
+      state: backendState({ artifactLibraryEnabled: true, chats: [makeSessionSummary()] }),
+    });
+    const args = {
+      title: "Pi-Blade v2.2",
+      ui: [
+        'root = Card([gallery])',
+        'views = Query("renders", {}, {items: []})',
+        'gallery = ImageGallery(views.items)',
+      ].join("\n"),
+      artifact: {
+        protocolVersion: 1 as const,
+        stateSchema: "gallery-v1",
+        initialState: {},
+        datasets: [{
+          id: "renders",
+          title: "Renders",
+          schema: "images-v1",
+          valueFile: "local://renders.json",
+          provenance: {
+            source: { kind: "file", label: "Renders", locator: "renders.json" },
+            method: { kind: "import", description: "Read gallery" },
+            refresh: { kind: "session", instructions: "Read renders.json", requiredSources: ["renders.json"] },
+          },
+        }],
+      },
+    };
+    const item = openUiTool({ toolCallId: "call-renders", args });
+
+    act(() => {
+      root!.render(<OpenUiCard item={item} tabId={TAB} />);
+    });
+    await flushLazy();
+    await vi.waitFor(() => {
+      expect(container!.querySelector('img[src^="data:image/png;base64,"]')).not.toBeNull();
+    });
+
+    expect(readDraftDataMock).toHaveBeenCalledWith({ draftId });
+    expect(item.args).not.toHaveProperty("artifact.datasets.0.value");
+    expect((item.args as typeof args).artifact.datasets[0]).toMatchObject({ valueFile: "local://renders.json" });
+  });
+
   it("renders replayed historyToItems omp-ui_render_ui cards carrying args.i on local and remote-owned tabs", async () => {
     const argsWithoutIntent = {
       title: "Replayed Dashboard",

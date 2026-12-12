@@ -2,6 +2,7 @@ import { CH, type RequestHandlers } from "@omp-ui/core";
 import type { ArtifactService } from "./artifact-service";
 
 type ArtifactHandlerChannels = typeof CH.artifactList | typeof CH.artifactDescribe | typeof CH.artifactReadPart
+  | typeof CH.artifactReadDraftData
   | typeof CH.artifactResolveSource | typeof CH.artifactKeep | typeof CH.artifactAcceptRevision
   | typeof CH.artifactReference | typeof CH.artifactPrepareRefresh | typeof CH.artifactApplyCapture
   | typeof CH.artifactDiscardDraft | typeof CH.artifactDelete | typeof CH.artifactRename
@@ -17,6 +18,7 @@ export function registerArtifactHandlers(
     [CH.artifactList]: async request => service.list(request),
     [CH.artifactDescribe]: async request => service.describe(request),
     [CH.artifactReadPart]: async request => service.readPart(request),
+    [CH.artifactReadDraftData]: request => service.readDraftData(request),
     [CH.artifactResolveSource]: request => service.resolveSource(request),
     [CH.artifactKeep]: async request => service.keep(request),
     [CH.artifactAcceptRevision]: async request => service.acceptRevision(request),
