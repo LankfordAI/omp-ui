@@ -2214,6 +2214,15 @@ describe("Settings Memory page (issue #213)", () => {
       layer: "global",
     },
     {
+      key: "mnemopi.denseMinCosine",
+      type: "number",
+      description: "",
+      value: 0.5,
+      globalValue: 0.5,
+      options: null,
+      layer: "global",
+    },
+    {
       key: "autolearn.enabled",
       type: "boolean",
       description: "Auto-learn skills",
@@ -2268,7 +2277,7 @@ describe("Settings Memory page (issue #213)", () => {
     });
   }
 
-  it("relocates all six controls from omp and preserves layer badges", async () => {
+  it("relocates all seven controls from omp and preserves layer badges", async () => {
     seedMemory();
     await renderSettings();
 
@@ -2346,6 +2355,36 @@ describe("Settings Memory page (issue #213)", () => {
     );
     expect(backendMock.readOmpSettings).toHaveBeenCalledTimes(2);
     expect(backendMock.memoryOverview).toHaveBeenCalledTimes(2);
+  });
+
+  it("commits a typed dense-min cosine threshold", async () => {
+    seedMemory();
+    await renderSettings();
+
+    expect(document.body.textContent).toContain("MNEMOPI_DENSE_MIN_COSINE");
+    expect(document.body.textContent).toContain("Qwen3");
+
+    const input = document.querySelector<HTMLInputElement>(
+      'input[aria-label="mnemopi.denseMinCosine"]',
+    );
+    expect(input).not.toBeNull();
+    expect(input!.value).toBe("0.5");
+
+    // Number rows commit on Enter through CommitField, like the Sharpshooter row.
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(input, "0.6");
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      input!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+    });
+    expect(backendMock.writeOmpSetting).toHaveBeenCalledWith(
+      "mnemopi.denseMinCosine",
+      0.6,
+    );
   });
 
   it("keeps controls usable without a focused tab and skips overview IPC", async () => {
