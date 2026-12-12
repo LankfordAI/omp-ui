@@ -149,6 +149,32 @@ function readMathInline(src: string, i: number): { span: MdSpan; next: number } 
   return null;
 }
 
+/**
+ * Inline bracket math, line-bounded like dollar math: an unescaped `\(`
+ * opener and the first unescaped `\)` closer on the same line. The opener's
+ * own backslash must be unescaped, the body must be non-empty and bounded by
+ * non-whitespace, and no newline may be crossed. Null otherwise, so a stray
+ * delimiter stays literal and can reflow when a later frame closes it.
+ */
+function readBracketMathInline(
+  src: string,
+  i: number,
+  links = true,
+): { span: MdSpan; next: number } | null {
+  if (!links || src[i] !== "\\" || src[i + 1] !== "(" || isEscaped(src, i)) return null;
+  const bodyStart = i + 2;
+  if (SPACE.test(src[bodyStart] ?? "")) return null;
+  for (let j = bodyStart; j < src.length; j++) {
+    const c = src[j];
+    if (c === "\n") return null;
+    if (c !== "\\" || src[j + 1] !== ")" || isEscaped(src, j)) continue;
+    const body = src.slice(bodyStart, j);
+    if (body === "" || SPACE.test(body[body.length - 1] ?? "")) return null;
+    return { span: { kind: "math", text: body }, next: j + 2 };
+  }
+  return null;
+}
+
 const CITATION_TOKEN_RE = /^\$\$(IMG|VID|ATT|MDL)([1-9][0-9]*)\$\$/;
 
 /**
@@ -242,6 +268,13 @@ function parseInline(src: string, links = true): MdSpan[] {
     const c = src[i] ?? "";
 
     if (c === "\\" && ASCII_PUNCTUATION.test(src[i + 1] ?? "")) {
+      const math = readBracketMathInline(src, i, links);
+      if (math) {
+        flush();
+        out.push(math.span);
+        i = math.next;
+        continue;
+      }
       buf += src[i + 1];
       i += 2;
       continue;
@@ -414,7 +447,17 @@ function readFence(lines: string[], i: number): { lang: string | null; text: str
  */
 const CITATION_LINE_PREFIX_RE = /^\$\$(?:IMG|VID|ATT|MDL)[1-9][0-9]*\$\$/;
 
+function isBracketDisplayMathLine(line: string): boolean {
+  const lead = /^ {0,3}/.exec(line)?.[0].length ?? 0;
+  if (!line.startsWith("\\[", lead)) return false;
+  const rest = line.slice(lead + 2);
+  if (rest.trim() === "") return true; // paired opener, body starts on a later line
+  const trimmed = rest.replace(/\s+$/, "");
+  return trimmed.length >= 2 && trimmed.endsWith("\\]"); // one-line form
+}
+
 function isDisplayMathLine(line: string): boolean {
+  if (isBracketDisplayMathLine(line)) return true;
   const m = /^ {0,3}\$\$/.exec(line);
   if (!m) return false;
   const rest = line.slice(m[0].length);
@@ -437,6 +480,8 @@ function readDisplayMath(
   i: number,
 ): { text: string; next: number } | null {
   const line = lines[i] ?? "";
+  const bracket = readBracketDisplayMath(lines, i);
+  if (bracket) return bracket;
   const m = /^ {0,3}\$\$/.exec(line);
   if (!m) return null;
   const rest = line.slice(m[0].length);
@@ -454,6 +499,35 @@ function readDisplayMath(
   if (!trimmed.endsWith("$$")) return null;
   const body = trimmed.slice(0, -2);
   return body === "" ? null : { text: body, next: i + 1 };
+}
+
+/**
+ * Read bracket display math at `lines[i]`: one-line `\[body\]`, or a paired
+ * run opened by a delimiter-only `\[` line and closed by a later `\]`-only
+ * line. The screenshot form has the formula on its own line and is covered
+ * by the same paired reader. No closer, or an empty body, returns null so
+ * streaming and malformed source stay literal.
+ */
+function readBracketDisplayMath(
+  lines: string[],
+  i: number,
+): { text: string; next: number } | null {
+  const source = lines[i] ?? "";
+  const lead = /^ {0,3}/.exec(source)?.[0].length ?? 0;
+  if (!source.startsWith("\\[", lead)) return null;
+  const rest = source.slice(lead + 2);
+  if (rest.trim() !== "") {
+    const trimmed = rest.replace(/\s+$/, "");
+    if (!trimmed.endsWith("\\]")) return null;
+    const body = trimmed.slice(0, -2);
+    return body === "" ? null : { text: body, next: i + 1 };
+  }
+  for (let k = i + 1; k < lines.length; k++) {
+    if (!/^ {0,3}\\\]\s*$/.test(lines[k] ?? "")) continue;
+    const body = lines.slice(i + 1, k).join("\n").trim();
+    return body === "" ? null : { text: body, next: k + 1 };
+  }
+  return null;
 }
 
 /** The five entities `escapeHtml` and the plan prompt emit for diagram

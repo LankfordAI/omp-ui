@@ -618,6 +618,67 @@ describe("LaTeX math (issue #191)", () => {
     expect(el.querySelector("code")?.textContent).toBe("$not_math$");
     act(() => root.unmount());
   });
+
+  it("renders bracket inline math as KaTeX without delimiters", () => {
+    const { el, root } = render("the energy is \\(E = mc^2\\) today");
+    expect(el.querySelector(".katex")).not.toBeNull();
+    expect(el.querySelector("math")).not.toBeNull();
+    expect(el.querySelector(".katex-display")).toBeNull();
+    expect(el.textContent).toContain("the energy is");
+    expect(el.textContent).toContain("today");
+    expect(el.textContent).not.toContain("\\(");
+    expect(el.textContent).not.toContain("\\)");
+    act(() => root.unmount());
+  });
+
+  it("renders bracket display math in the screenshot's line-broken form", () => {
+    const { el, root } = render(
+      "\\[\nP=\\frac{(57-1.2)^2}{27000}\\approx115\\text{ mW}\n\\]",
+    );
+    expect(el.querySelector(".katex-display")).not.toBeNull();
+    expect(el.querySelector(".md-math-display")).not.toBeNull();
+    expect(el.querySelector("math")).not.toBeNull();
+    expect(el.textContent).not.toContain("\\[");
+    expect(el.textContent).not.toContain("\\]");
+    act(() => root.unmount());
+  });
+
+  it("keeps malformed bracket math and untrusted commands safe", () => {
+    const { el, root } = render(
+      "Malformed: \\(\\notacommand{x}\\) Unsafe: \\(\\includegraphics{https://example.com/x.png}\\) done",
+    );
+    expect(el.textContent).toContain("Malformed:");
+    expect(el.textContent).toContain("done");
+    expect(el.textContent).toContain("\\notacommand");
+    expect(el.textContent).toContain("\\includegraphics");
+    expect(el.querySelector("img")).toBeNull();
+    expect(el.querySelector("a")).toBeNull();
+    expect(el.querySelector("[src]")).toBeNull();
+    expect(el.querySelector("[href]")).toBeNull();
+    act(() => root.unmount());
+  });
+
+  it("rides the streaming caret around bracket math", () => {
+    const caret = <span data-testid="caret" />;
+    const inline = render("E is \\(a^2\\)", caret);
+    const inlineCaret = inline.el.querySelector('[data-testid="caret"]');
+    const inlineMath = inline.el.querySelector(".katex");
+    expect(inlineCaret).not.toBeNull();
+    expect(inlineMath).not.toBeNull();
+    expect(inlineMath!.contains(inlineCaret)).toBe(false);
+    expect(inline.el.querySelector("p")!.contains(inlineCaret)).toBe(true);
+    act(() => inline.root.unmount());
+
+    const block = render("\\[x^2\\]", caret);
+    const blockCaret = block.el.querySelector('[data-testid="caret"]');
+    const wrapper = block.el.querySelector(".md-math-display");
+    expect(blockCaret).not.toBeNull();
+    expect(wrapper).not.toBeNull();
+    expect(wrapper!.contains(blockCaret)).toBe(true);
+    const katexHtml = block.el.querySelector(".katex-display")!.parentElement;
+    expect(katexHtml!.contains(blockCaret)).toBe(false);
+    act(() => block.root.unmount());
+  });
 });
 
 describe("Markdown tables (issue #365)", () => {
