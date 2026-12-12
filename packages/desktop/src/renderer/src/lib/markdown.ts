@@ -9,6 +9,8 @@
  * case: half a fence and a lone `**` arrive on nearly every frame.
  */
 
+import { parseObsidianNoteUri } from "@omp-ui/core/vault-shared";
+
 export interface MdListItem {
   /** The item's non-list content: paragraphs and fenced code, in source order. */
   blocks: MdBlock[];
@@ -159,9 +161,9 @@ function readMathInline(src: string, i: number): { span: MdSpan; next: number } 
 function readBracketMathInline(
   src: string,
   i: number,
-  links = true,
+  bracketMath = true,
 ): { span: MdSpan; next: number } | null {
-  if (!links || src[i] !== "\\" || src[i + 1] !== "(" || isEscaped(src, i)) return null;
+  if (!bracketMath || src[i] !== "\\" || src[i + 1] !== "(" || isEscaped(src, i)) return null;
   const bodyStart = i + 2;
   if (SPACE.test(src[bodyStart] ?? "")) return null;
   for (let j = bodyStart; j < src.length; j++) {
@@ -211,7 +213,14 @@ function readLink(src: string, i: number): { span: MdSpan; next: number } | null
   if (href === "") return null;
   // A bracket-link label never nests links (issue #101): `[url](url)` renders
   // the label as plain text, so the autolinker cannot double-link it.
-  return { span: { kind: "link", spans: parseInline(text, false), href }, next: paren + 1 };
+  // Generated Obsidian reply links escape every punctuation byte in the title,
+  // so their labels are literal title carriers, not TeX: keep dollar math etc.
+  // and suppress only bracket math on that canonical reply-link target path.
+  const replyLink = parseObsidianNoteUri(href) !== null;
+  return {
+    span: { kind: "link", spans: parseInline(text, false, !replyLink), href },
+    next: paren + 1,
+  };
 }
 
 /** Harness claim marker: the literal `[INFERENCE]` (case-insensitive). */
@@ -253,7 +262,7 @@ function readEmphasis(
   return { span: { kind: open >= 2 ? "strong" : "em", spans: parseInline(text, links) }, next };
 }
 
-function parseInline(src: string, links = true): MdSpan[] {
+function parseInline(src: string, links = true, bracketMath = true): MdSpan[] {
   const out: MdSpan[] = [];
   let buf = "";
   const flush = (): void => {
@@ -268,7 +277,7 @@ function parseInline(src: string, links = true): MdSpan[] {
     const c = src[i] ?? "";
 
     if (c === "\\" && ASCII_PUNCTUATION.test(src[i + 1] ?? "")) {
-      const math = readBracketMathInline(src, i, links);
+      const math = readBracketMathInline(src, i, bracketMath);
       if (math) {
         flush();
         out.push(math.span);

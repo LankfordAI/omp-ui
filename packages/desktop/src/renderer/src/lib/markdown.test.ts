@@ -1069,14 +1069,12 @@ describe("LaTeX math (issue #191)", () => {
         kind: "list",
         items: [{ blocks: [{ kind: "p", spans: [{ kind: "math", text: "a" }] }] }],
       });
-      // Link labels are escaped text (#757): generated reply-link titles with
-      // `\(`...`\)` stay literal, just like every other escaped punctuation.
       expect(parseMarkdown("[\\(a\\)](https://a.dev)")[0]).toEqual({
         kind: "p",
         spans: [
           {
             kind: "link",
-            spans: [{ kind: "text", text: "(a)" }],
+            spans: [{ kind: "math", text: "a" }],
             href: "https://a.dev",
           },
         ],
