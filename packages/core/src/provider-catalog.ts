@@ -133,6 +133,15 @@ export const PROVIDER_KEY_SPECS: readonly ProviderKeySpec[] = [
   { id: "yolo-auto", label: "Yolo-Auto", group: "models", env: "YOLO_AUTO_API_KEY", sunsetAt: "2026-12-18" },
   { id: "abliteration", label: "Abliteration", group: "models", env: "ABLITERATION_API_KEY" },
   { id: "typesafe", label: "TypeSafe Jev", group: "models", env: "TYPESAFE_API_KEY" },
+  // omp 19.5.1 registers the subscription lane separately from metered
+  // CORAL_API_KEY; its plan allows one request in flight at a time.
+  {
+    id: "coralbricks-subscription",
+    label: "CoralBricks",
+    group: "models",
+    env: "CORAL_SUBSCRIPTION_KEY",
+    alsoRead: ["CORALBRICKS_SUBSCRIPTION_KEY"],
+  },
   { id: "exa", label: "Exa", group: "search", env: "EXA_API_KEY" },
   { id: "brave", label: "Brave", group: "search", env: "BRAVE_API_KEY" },
   { id: "tavily", label: "Tavily", group: "search", env: "TAVILY_API_KEY" },

@@ -64,6 +64,33 @@ describe("PROVIDER_KEY_SPECS", () => {
     });
     expect(stripped).toEqual({ KEEP_ME: "e" });
   });
+
+  it("catalogues the omp v19.5.1 CoralBricks subscription credential", () => {
+    expect(providerSpecById("coralbricks-subscription")).toEqual({
+      id: "coralbricks-subscription",
+      label: "CoralBricks",
+      group: "models",
+      env: "CORAL_SUBSCRIPTION_KEY",
+      alsoRead: ["CORALBRICKS_SUBSCRIPTION_KEY"],
+    });
+    expect(PROVIDER_ENV_NAMES).toContain("CORAL_SUBSCRIPTION_KEY");
+    expect(PROVIDER_ENV_NAMES.indexOf("CORAL_SUBSCRIPTION_KEY")).toBeLessThan(
+      PROVIDER_ENV_NAMES.indexOf("CORALBRICKS_SUBSCRIPTION_KEY"),
+    );
+    // Metered CORAL_API_KEY is a separate upstream lane with no catalog row,
+    // so it is intentionally preserved here.
+    expect(
+      withoutProviderKeys({
+        CORAL_SUBSCRIPTION_KEY: "a",
+        CORALBRICKS_SUBSCRIPTION_KEY: "b",
+        CORAL_API_KEY: "meter",
+        KEEP_ME: "c",
+      }),
+    ).toEqual({ CORAL_API_KEY: "meter", KEEP_ME: "c" });
+    const names = providerEnvNamesForModel("coralbricks-subscription/deepseek-v4.1-flash-value");
+    expect(names).toContain("CORAL_SUBSCRIPTION_KEY");
+    expect(names).toContain("CORALBRICKS_SUBSCRIPTION_KEY");
+  });
 });
 
 describe("providerSunset", () => {

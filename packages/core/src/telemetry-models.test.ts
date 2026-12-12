@@ -20,6 +20,7 @@ describe("telemetryModelDimensions", () => {
     ["minimax-code", "MiniMax-M4"],
     ["minimax-code-cn", "MiniMax-M4"],
     ["openrouter", "minimax/minimax-m4"],
+    ["coralbricks-subscription", "deepseek-v4.1-flash-value"],
   ])("preserves exact bundled public identifiers for %s/%s", (provider, model) => {
     expect(telemetryModelDimensions(provider, model)).toEqual({ provider, model });
   });
