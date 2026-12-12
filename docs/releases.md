@@ -5,6 +5,7 @@ This guide explains what users receive from a release and how maintainers publis
 ## Unreleased
 
 - Add a Settings → Memory & Vault row for omp 19.5.1's mnemopi.denseMinCosine (#1729).
+- Add a "CoralBricks" provider credential for omp 19.5.1's `CORAL_SUBSCRIPTION_KEY`, with `CORALBRICKS_SUBSCRIPTION_KEY` accepted as an alias (#1730).
 
 ## Choose a download
 
