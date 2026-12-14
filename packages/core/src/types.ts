@@ -26,6 +26,14 @@ import type { HeldSecretSummary, SecretRequestPrompt } from "./secret-request";
 import type { SpendTotals } from "./session-spend";
 import type { ProjectMcpOverrides } from "./mcp-preferences";
 export type { ProjectMcpOverrides, ProjectMcpPreference } from "./mcp-preferences";
+import type { HostToolOverrides } from "./host-tool-preferences";
+export type {
+  GlobalHostToolSettings,
+  HostToolGroup,
+  HostToolOverrides,
+  HostToolPreference,
+  ResolvedHostToolPreferenceState,
+} from "./host-tool-preferences";
 import type {
   ResolvedSwarmRoleModel,
   SessionSwarmMembership,
@@ -355,6 +363,8 @@ export interface ProjectRecord {
   swarmModels?: SwarmRoleModels | null;
   /** Per-project MCP server preference overrides (true = enabled, false = disabled; null when empty/unset). */
   mcpOverrides?: ProjectMcpOverrides | null;
+  /** Per-project host-tool preference overrides (true = enabled, false = disabled; null when empty/unset). */
+  hostToolOverrides?: HostToolOverrides | null;
 }
 
 /**
@@ -1873,6 +1883,11 @@ export interface RemoteInstanceSummary {
   swarms?: SwarmSummary[];
   /** Globally disabled MCP server names on this remote host (omitted by older servers). */
   mcpDisabled?: string[];
+  /** Host-global host-tool switches on this remote host (omitted by older servers). */
+  renderUiAgentAccess?: boolean;
+  renderHtmlAgentAccess?: boolean;
+  sessionToolsAgentAccess?: boolean;
+  projectToolsAgentAccess?: boolean;
   /** Tab ids returned by proxied `session:spawn` not yet adopted into `projects`. */
   provisionalTabIds?: string[];
 }

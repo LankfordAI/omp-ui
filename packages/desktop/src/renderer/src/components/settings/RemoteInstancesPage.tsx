@@ -980,8 +980,6 @@ export function RemoteInstancesPage() {
   const pendingReturnInvites = useStore((s) => s.state?.fleetPendingReturnInvites) ?? EMPTY_RETURN_INVITES;
   const acceptFleetReturnInvite = useStore((s) => s.acceptFleetReturnInvite);
   const dismissFleetReturnInvite = useStore((s) => s.dismissFleetReturnInvite);
-  const fleetAgentDispatch = useStore((s) => s.state?.fleetAgentDispatch === true);
-  const setFleetAgentDispatch = useStore((s) => s.setFleetAgentDispatch);
   const fleetAgentHostTools = useStore((s) => s.state?.fleetAgentHostTools === true);
   const setFleetAgentHostTools = useStore((s) => s.setFleetAgentHostTools);
   const remoteVsCodeEnabled = useStore((s) => s.state?.remoteVsCodeEnabled === true);
@@ -1023,18 +1021,8 @@ export function RemoteInstancesPage() {
         </div>
       )}
       <Row
-        title="Let agents dispatch sessions"
-        hint="Adds omp-ui_session_* and omp-ui_project_* tools to project sessions started after this is on so agents can list or add projects and start or manage child sessions locally or on eligible fleet hosts. Chats always have them; dispatched sessions never do. Off, an agent that spawns omp by hand orphans a child session: invisible to omp-ui and spending money untracked."
-      >
-        <Switch
-          on={fleetAgentDispatch}
-          onChange={(next) => void setFleetAgentDispatch(next)}
-          label="Let agents dispatch sessions"
-        />
-      </Row>
-      <Row
         title="Let agents manage remote fleet hosts"
-        hint="Adds omp-ui_fleet_* tools (host inventory, remote shell exec, remote project provisioning, and remote updates) to project sessions when remote instances are joined and session dispatch is enabled. Chats already carry them whenever remote instances are joined."
+        hint="Adds omp-ui_fleet_* tools (host inventory, remote shell exec, remote project provisioning, and remote updates) to project sessions when remote instances are joined and Tools & Safety → Host access → Session tools (or a project/Chat override) is enabled. Chats carry them whenever session tools resolve enabled and remote instances are joined."
       >
         <Switch
           on={fleetAgentHostTools}

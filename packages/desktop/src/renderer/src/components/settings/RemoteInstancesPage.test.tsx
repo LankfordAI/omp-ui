@@ -280,33 +280,23 @@ describe("RemoteInstancesPage (issue #416)", () => {
   });
 
 
-  it("renders and toggles both agent session dispatch and remote fleet host switches (#1629)", async () => {
+  it("renders and toggles the remote fleet host switch without the moved session dispatch switch (#1629, #1740)", async () => {
     useStore.setState({
       state: backendState({
-        fleetAgentDispatch: false,
         fleetAgentHostTools: false,
       }),
     });
     render();
 
     const text = document.body.textContent ?? "";
-    expect(text).toContain("Let agents dispatch sessions");
-    expect(text).toContain("omp-ui_session_*");
-    expect(text).toContain("omp-ui_project_*");
+    expect(text).not.toContain("Let agents dispatch sessions");
     expect(text).toContain("Let agents manage remote fleet hosts");
     expect(text).toContain("omp-ui_fleet_*");
 
-    const dispatchSwitch = document.querySelector<HTMLButtonElement>(
-      'button[role="switch"][aria-label="Let agents dispatch sessions"]',
-    );
     const hostToolsSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="Let agents manage remote fleet hosts"]',
     );
-    expect(dispatchSwitch?.getAttribute("aria-checked")).toBe("false");
     expect(hostToolsSwitch?.getAttribute("aria-checked")).toBe("false");
-
-    await act(async () => dispatchSwitch!.click());
-    expect(backendMock.setFleetAgentDispatch).toHaveBeenCalledWith(true);
 
     await act(async () => hostToolsSwitch!.click());
     expect(backendMock.setFleetAgentHostTools).toHaveBeenCalledWith(true);

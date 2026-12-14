@@ -117,10 +117,34 @@ export interface RpcHostToolDefinition {
  * Writes are omitted deliberately — a model that could overwrite e.g. the
  * plan file would break the preflight's `sourceHash` integrity gate.
  */
-export function hostUriSchemeDefinition(): RpcHostUriSchemeDefinition {
+export interface HostUriSchemeOptions {
+  /** Include the OpenUI component spec URIs; defaults to true. */
+  renderUi?: boolean;
+  /** Include the Artifacts authoring spec URI; defaults to true. */
+  artifacts?: boolean;
+}
+
+export function hostUriSchemeDefinition(
+  opts: HostUriSchemeOptions = {},
+): RpcHostUriSchemeDefinition {
+  const parts = [
+    "the session's current plan (omp-ui://plan)",
+    "the day's session index (omp-ui://sessions)",
+    `on-demand session guides (${DISPATCH_GUIDE_URI}, ${VAULT_GUIDE_URI}, ${BROWSER_PANE_GUIDE_URI})`,
+  ];
+  if (opts.renderUi !== false) {
+    parts.push(
+      `the OpenUI component spec (${OPENUI_SPEC_URI} and sections ${OPENUI_SPEC_SECTIONS.map(openUiSpecSectionUri).join(", ")})`,
+    );
+  }
+  if (opts.artifacts !== false) {
+    parts.push(`the Artifacts authoring spec (${ARTIFACTS_SPEC_URI})`);
+  }
+  const last = parts.pop()!;
+  const list = parts.length > 0 ? `${parts.join(", ")}, and ${last}` : last;
   return {
     scheme: HOST_URI_SCHEME,
-    description: `omp-ui app-owned virtual files: the session's current plan (omp-ui://plan), the day's session index (omp-ui://sessions), on-demand session guides (${DISPATCH_GUIDE_URI}, ${VAULT_GUIDE_URI}, ${BROWSER_PANE_GUIDE_URI}), the OpenUI component spec (${OPENUI_SPEC_URI} and sections ${OPENUI_SPEC_SECTIONS.map(openUiSpecSectionUri).join(", ")}), and the Artifacts authoring spec (${ARTIFACTS_SPEC_URI})`,
+    description: `omp-ui app-owned virtual files: ${list}`,
     writable: false,
     immutable: true,
   };
@@ -130,7 +154,13 @@ export type SwarmHostToolRole = "none" | "coordinator" | "member";
 export type PlanReviewHostToolRole = "none" | "planner" | "builder";
 export interface HostToolOptions {
   vault: boolean;
+  /** Register `omp-ui_render_ui`; defaults to true when omitted (#1740). */
+  renderUi?: boolean;
+  /** Register `omp-ui_render_html`; defaults to true when omitted (#1740). */
+  renderHtml?: boolean;
   sessions?: boolean;
+  /** Register `omp-ui_project_list` and `omp-ui_project_add`; defaults to false (#1740). */
+  projects?: boolean;
   fleet: boolean;
   device: boolean;
   theme: boolean;
@@ -181,19 +211,23 @@ export function hostToolsDefinition(
         required: ["message"],
       },
     },
-    renderHtmlTool(opts.artifacts),
-    renderUiTool(opts.artifacts),
   ];
+  const renderHtml = opts.renderHtml !== false;
+  const renderUi = opts.renderUi !== false;
+  const projects = opts.projects === true;
+  if (renderHtml) tools.push(renderHtmlTool(opts.artifacts, renderUi));
+  if (renderUi) tools.push(renderUiTool(opts.artifacts));
   if (opts.vault) tools.push(...vaultTools());
-  if (opts.sessions) tools.push(...sessionTools(), ...projectTools());
-  if (opts.fleet) tools.push(...fleetTools());
+  if (opts.sessions) tools.push(...sessionTools({ projects, fleet: opts.fleet }));
+  if (projects) tools.push(...projectTools({ sessions: opts.sessions === true, routines: opts.routines }));
+  if (opts.fleet) tools.push(...fleetTools({ projects }));
   if (opts.device) tools.push(deviceTool());
   if (opts.theme) tools.push(themeTool(), themeSetTool(), themeListTool());
   if (opts.issues) tools.push(issueDraftTool(), issueFileTool());
   if (opts.artifacts && opts.artifactCapture === true) tools.push(artifactCaptureTool());
   if (opts.routines)
     tools.push(
-      routineCreateTool(),
+      routineCreateTool({ projects }),
       routineUpdateTool(),
       routineListTool(),
       routineRemoveTool(),
@@ -276,14 +310,17 @@ const ROUTINE_ARTIFACT_BINDING_SCHEMA = {
  * routine, only the Routines view or an explicit omp-ui_routines_update with
  * `enabled: true` arms one.
  */
-function routineCreateTool(): RpcHostToolDefinition {
+function routineCreateTool(opts: { projects: boolean }): RpcHostToolDefinition {
+  const projectCwdHint = opts.projects
+    ? "projectCwd must be a registered project path (omp-ui_project_list lists them)."
+    : "projectCwd must be a registered project path.";
   return {
     name: ROUTINE_CREATE_TOOL_NAME,
     loadMode: "discoverable",
     description:
       "Create a disabled scheduled Routine in the user's Routines library when the user explicitly asks for a recurring run. " +
       "Never use it for one-off timing of your own work. The routine is always saved DISABLED and cannot be enabled or run by you; use omp-ui_routines_update to edit it later, including an explicit enabled:true to arm it only when the user asked for that. The user must otherwise open it and turn on the enable switch before it ever fires. " +
-      "projectCwd must be a registered project path (omp-ui_project_list lists them). allow lists exact omp tool keys the routine may use unprompted; deny hard-denies keys at fire time (omp-ui_routines_tool_catalog lists the exact keys for a project); anything else prompts the user at fire time. " +
+      `${projectCwdHint} allow lists exact omp tool keys the routine may use unprompted; deny hard-denies keys at fire time (omp-ui_routines_tool_catalog lists the exact keys for a project); anything else prompts the user at fire time. ` +
       `name ≤ 80 characters, instructions ≤ ${ROUTINE_INSTRUCTIONS_MAX}, timeZone an IANA zone, schedule a cron expression. ` +
       `scripts are optional shell hooks run before/after each fire (≤ ${ROUTINE_SCRIPT_MAX} characters per phase); they land only in the disabled draft and are shown to the user for review before they can ever run. ` +
       "Paste the returned Markdown review link verbatim into your reply so the user can open the routine for review.",
@@ -567,13 +604,17 @@ function routineTestScriptTool(): RpcHostToolDefinition {
  * model calls it by name — a discoverable tool would run through `write
  * xd://…` and the transcript would record a `write`, not this card's call.
  */
-function renderHtmlTool(artifacts: boolean): RpcHostToolDefinition {
+function renderHtmlTool(artifacts: boolean, renderUi: boolean): RpcHostToolDefinition {
+  const opening = renderUi
+    ? "Create or revise a persistent Artifact for the user's Artifacts library, or render custom freeform HTML/Canvas/SVG/JS visuals that omp-ui_render_ui cannot express. " +
+      "Call ONLY when the user explicitly asks for an Artifact (Keep/Refresh/saved state) or custom HTML/Canvas/SVG; use omp-ui_render_ui for standard charts, tables, dashboards, comparisons, itineraries, forms, tabs, and interactive chat UI. "
+    : "Create or revise a persistent Artifact for the user's Artifacts library, or render custom freeform HTML/Canvas/SVG/JS visuals. " +
+      "Call ONLY when the user explicitly asks for an Artifact (Keep/Refresh/saved state) or custom HTML/Canvas/SVG. ";
   return {
     name: HTML_ARTIFACT_TOOL_NAME,
     loadMode: "essential",
     description:
-      "Create or revise a persistent Artifact for the user's Artifacts library, or render custom freeform HTML/Canvas/SVG/JS visuals that omp-ui_render_ui cannot express. " +
-      "Call ONLY when the user explicitly asks for an Artifact (Keep/Refresh/saved state) or custom HTML/Canvas/SVG; use omp-ui_render_ui for standard charts, tables, dashboards, comparisons, itineraries, forms, tabs, and interactive chat UI. " +
+      opening +
       "Call directly as its own tool call right before your final reply (calls from eval or subagents get no card and cannot be kept). " +
       `Inline every script, style, and image (data: URIs); max ${HTML_ARTIFACT_MAX_BYTES / 1024} KiB HTML. ` +
       "The document runs sandboxed with NO network (no CDNs, fetch, or external URLs), no storage, popups, forms, or navigation; theme CSS vars (--color-surface, --color-ink, etc.) and click-handler clipboard write are available." +
@@ -874,8 +915,19 @@ function vaultTools(): RpcHostToolDefinition[] {
  * Registered on every chat (#945), and on other sessions while the user turned on
  * agent dispatch and the session was not itself agent-dispatched.
  */
-function sessionTools(): RpcHostToolDefinition[] {
+function sessionTools(opts: { projects: boolean; fleet: boolean }): RpcHostToolDefinition[] {
   const [dispatch, status, send, stop, finish, settle, pull] = SESSION_TOOLS;
+  const projectDesc = opts.projects
+    ? "An absolute path of a project registered on this computer, or a repository key (host/owner/repo) from omp-ui_project_list."
+    : "An absolute path of a project registered on this computer, or a repository key (host/owner/repo).";
+  const machinesDesc =
+    opts.projects && opts.fleet
+      ? 'Machine nicknames from omp-ui_project_list (or omp-ui_fleet_machines when available), or "this computer". Omit to start on this computer when it has the project, else automatic placement.'
+      : opts.projects
+        ? 'Machine nicknames from omp-ui_project_list, or "this computer". Omit to start on this computer when it has the project, else automatic placement.'
+        : opts.fleet
+          ? 'Machine nicknames from omp-ui_fleet_machines, or "this computer". Omit to start on this computer when it has the project, else automatic placement.'
+          : 'Joined fleet machine nicknames, or "this computer". Omit to start on this computer when it has the project, else automatic placement.';
   return [
     {
       name: dispatch,
@@ -889,12 +941,12 @@ function sessionTools(): RpcHostToolDefinition[] {
           title: { type: "string", description: "Session title; defaults to the prompt's first line." },
           project: {
             type: "string",
-            description: "An absolute path of a project registered on this computer, or a repository key (host/owner/repo) from omp-ui_project_list.",
+            description: projectDesc,
           },
           machines: {
             type: "array",
             items: { type: "string" },
-            description: 'Machine nicknames from omp-ui_project_list (or omp-ui_fleet_machines when available), or "this computer". Omit to start on this computer when it has the project, else automatic placement.',
+            description: machinesDesc,
           },
           count: {
             type: "integer",
@@ -1064,14 +1116,22 @@ function sessionTools(): RpcHostToolDefinition[] {
  * The local project tools (issues #1226, #1629, ADR-0099). Registered alongside
  * sessionTools whenever session dispatch is granted.
  */
-function projectTools(): RpcHostToolDefinition[] {
+function projectTools(opts: { sessions: boolean; routines: boolean }): RpcHostToolDefinition[] {
   const [list, add] = PROJECT_TOOLS;
+  const consumers: string[] = [];
+  if (opts.sessions) consumers.push("omp-ui_session_dispatch");
+  if (opts.routines) consumers.push("omp-ui_routines_create");
+  const consumerSuffix =
+    consumers.length > 0
+      ? ` Use the paths and repository keys with ${consumers.join(" or ")}.`
+      : "";
   return [
     {
       name: list,
       loadMode: "essential",
       description:
-        "List projects registered on this computer (with path, repository key or git-repo status, and provider readiness) plus repository keys available on ready joined fleet machines when remotes are configured. Use the paths and repository keys with omp-ui_session_dispatch or omp-ui_routines_create.",
+        "List projects registered on this computer (with path, repository key or git-repo status, and provider readiness) plus repository keys available on ready joined fleet machines when remotes are configured." +
+        consumerSuffix,
       parameters: { type: "object", properties: {}, additionalProperties: false },
     },
     {
@@ -1099,7 +1159,7 @@ function projectTools(): RpcHostToolDefinition[] {
  * Registered only when session tools are granted, at least one remote instance
  * is configured, and either the session is a chat or fleetAgentHostTools is on.
  */
-function fleetTools(): RpcHostToolDefinition[] {
+function fleetTools(opts: { projects: boolean }): RpcHostToolDefinition[] {
   const [machines, exec, execPoll, project, update] = FLEET_TOOLS;
   return [
     {
@@ -1168,7 +1228,7 @@ function fleetTools(): RpcHostToolDefinition[] {
       loadMode: "discoverable",
       description:
         "Clone an HTTPS repo or register an existing folder under a remote fleet machine's declared project roots. " +
-        'Verb clone clones an https repository URL into a root; verb register adds an existing folder (git repo or plain directory) under one. Refuses "this computer" (use omp-ui_project_add for this computer). Refusals come back as text with the reason. To provision a member with a repository https clone cannot reach (private, SSH-only remote) or that needs setup: ssh -o BatchMode=yes to the user@address omp-ui_fleet_machines lists, git clone into one of its project roots, run the repository\'s own setup inside the clone (npm install, python -m venv, ...; a Windows member\'s ssh shell is cmd or PowerShell), then call register with that folder\'s absolute path exactly as the root is listed.',
+        `Verb clone clones an https repository URL into a root; verb register adds an existing folder (git repo or plain directory) under one. Refuses "this computer"${opts.projects ? " (use omp-ui_project_add for this computer)" : ""}. Refusals come back as text with the reason. To provision a member with a repository https clone cannot reach (private, SSH-only remote) or that needs setup: ssh -o BatchMode=yes to the user@address omp-ui_fleet_machines lists, git clone into one of its project roots, run the repository's own setup inside the clone (npm install, python -m venv, ...; a Windows member's ssh shell is cmd or PowerShell), then call register with that folder's absolute path exactly as the root is listed.`,
       parameters: {
         type: "object",
         properties: {
@@ -1621,8 +1681,11 @@ function secretHttpTool(): RpcHostToolDefinition {
 // alike, and both registrations persist across session switches. Fixed ids
 // so spawn tests can assert them.
 
-export function setHostUriSchemesCommand(id = "omp-ui-host-uri-1"): object {
-  return { id, type: "set_host_uri_schemes", schemes: [hostUriSchemeDefinition()] };
+export function setHostUriSchemesCommand(
+  id = "omp-ui-host-uri-1",
+  opts: HostUriSchemeOptions = {},
+): object {
+  return { id, type: "set_host_uri_schemes", schemes: [hostUriSchemeDefinition(opts)] };
 }
 
 export function setHostToolsCommand(

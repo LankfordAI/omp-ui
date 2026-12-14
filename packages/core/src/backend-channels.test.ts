@@ -517,7 +517,12 @@ const VALID_ARGS = {
   ],
   fleetDismissPending: ["dispatch-1"],
   setFleetPlacement: ["local", "less"],
-  setFleetAgentDispatch: [true],
+  setRenderUiAgentAccess: [true],
+  setRenderHtmlAgentAccess: [true],
+  setSessionToolsAgentAccess: [true],
+  setProjectToolsAgentAccess: [true],
+  setProjectHostToolOverride: ["/project", "renderUi", "disabled"],
+  setChatHostToolOverride: ["sessionTools", "disabled"],
   setFleetAgentHostTools: [true],
   fleetExec: [
     {

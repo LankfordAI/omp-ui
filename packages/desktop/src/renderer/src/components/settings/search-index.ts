@@ -37,6 +37,7 @@ import { DEFAULT_FONT_FAMILY_ID } from "../../lib/font-families";
 import { DEFAULT_GLASS_CHROME_ID } from "../../lib/glass-chrome";
 import { DEFAULT_TRANSCRIPT_WIDTH_ID } from "../../lib/transcript-width";
 import { DEFAULT_TRANSCRIPT_STYLE_ID } from "../../lib/transcript-style";
+import type { HostToolOverrides } from "@omp-ui/core/types";
 import type { SettingsDomainId, SettingsScope } from "./catalog";
 
 export interface SearchableSettingItem {
@@ -670,6 +671,54 @@ const STATIC_SETTINGS: readonly StaticSettingDef[] = [
     },
   },
   {
+    id: "render-ui-agent-access",
+    domain: "safety",
+    subTab: "host-access",
+    scope: "global",
+    source: "omp-ui",
+    title: "OpenUI cards",
+    hint: "Register omp-ui_render_ui and proactive OpenUI guidance on new sessions.",
+    keywords: ["openui", "render_ui", "cards", "charts", "tables", "host", "tools"],
+    isModified: ({ state }) => state !== null && state.renderUiAgentAccess === false,
+    currentValue: ({ state }) => (state?.renderUiAgentAccess !== false ? "On" : "Off"),
+  },
+  {
+    id: "render-html-agent-access",
+    domain: "safety",
+    subTab: "host-access",
+    scope: "global",
+    source: "omp-ui",
+    title: "HTML artifacts",
+    hint: "Register omp-ui_render_html for custom HTML/Canvas/SVG visuals and Artifacts.",
+    keywords: ["html", "render_html", "artifacts", "canvas", "svg", "host", "tools"],
+    isModified: ({ state }) => state !== null && state.renderHtmlAgentAccess === false,
+    currentValue: ({ state }) => (state?.renderHtmlAgentAccess !== false ? "On" : "Off"),
+  },
+  {
+    id: "session-tools-agent-access",
+    domain: "safety",
+    subTab: "host-access",
+    scope: "global",
+    source: "omp-ui",
+    title: "Session tools",
+    hint: "Register omp-ui_session_* so sessions can start and manage child sessions.",
+    keywords: ["session", "dispatch", "fleet", "spawn", "child", "host", "tools"],
+    isModified: ({ state }) => state?.sessionToolsAgentAccess === true,
+    currentValue: ({ state }) => (state?.sessionToolsAgentAccess === true ? "On" : "Off"),
+  },
+  {
+    id: "project-tools-agent-access",
+    domain: "safety",
+    subTab: "host-access",
+    scope: "global",
+    source: "omp-ui",
+    title: "Project tools",
+    hint: "Register omp-ui_project_list and omp-ui_project_add on new sessions.",
+    keywords: ["project", "project_list", "project_add", "clone", "register", "host", "tools"],
+    isModified: ({ state }) => state?.projectToolsAgentAccess === true,
+    currentValue: ({ state }) => (state?.projectToolsAgentAccess === true ? "On" : "Off"),
+  },
+  {
     id: "device-agent-access",
     domain: "safety",
     subTab: "host-access",
@@ -950,6 +999,20 @@ const STATIC_SETTINGS: readonly StaticSettingDef[] = [
     currentValue: ({ project }) => (project?.icon != null ? "Custom" : "Initials"),
   },
   {
+    id: "project-host-tools",
+    domain: "safety",
+    subTab: "host-tools",
+    scope: "project",
+    source: "omp-ui",
+    title: "omp-ui tools",
+    hint: "Override OpenUI cards, HTML artifacts, session tools, and project tools for this project or Chat.",
+    keywords: ["omp-ui", "host", "tools", "render_ui", "render_html", "session", "project", "override"],
+    isModified: ({ project }) =>
+      project !== null &&
+      project.hostToolOverrides != null &&
+      Object.keys(project.hostToolOverrides).length > 0,
+  },
+  {
     id: "project-models",
     domain: "models",
     subTab: "models",
@@ -1189,6 +1252,7 @@ export function countProjectOverrides(
   project: ProjectRecord | null,
   snapshot: OmpSettingsSnapshot | null,
   isRemote: boolean,
+  chatHostToolOverrides?: HostToolOverrides | null,
 ): number {
   if (project === null) return 0;
   let count = 0;
@@ -1201,6 +1265,8 @@ export function countProjectOverrides(
   if (project.knowledgeHome != null) count += 1;
   if (project.swarmModels != null && Object.keys(project.swarmModels).length > 0) count += 1;
   if (project.mcpOverrides != null && Object.keys(project.mcpOverrides).length > 0) count += 1;
+  const hostOverrides = chatHostToolOverrides !== undefined ? chatHostToolOverrides : project.hostToolOverrides;
+  if (hostOverrides != null && Object.keys(hostOverrides).length > 0) count += 1;
   if (!isRemote && snapshot !== null) {
     const projectOmpKeys = [
       OMP_SUBAGENT_MODELS_KEY,

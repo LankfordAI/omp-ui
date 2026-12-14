@@ -114,7 +114,10 @@ type SettingsHandlerChannels =
   | typeof CH.setOmpAutoUpgrade
   | typeof CH.setVaultNoteVoice
   | typeof CH.setFleetPlacement
-  | typeof CH.setFleetAgentDispatch
+  | typeof CH.setRenderUiAgentAccess
+  | typeof CH.setRenderHtmlAgentAccess
+  | typeof CH.setSessionToolsAgentAccess
+  | typeof CH.setProjectToolsAgentAccess
   | typeof CH.setFleetAgentHostTools
   | typeof CH.setGlobalMcpServerEnabled
   | typeof CH.setFleetProjectRoots
@@ -307,7 +310,10 @@ export function registerSettingsHandlers(
       const { [machineKey]: _previous, ...rest } = deps.registry.getSetting("fleetPlacement");
       return commit("fleetPlacement", pref === "normal" ? rest : { ...rest, [machineKey]: pref });
     },
-    [CH.setFleetAgentDispatch]: (value: boolean) => commit("fleetAgentDispatch", value),
+    [CH.setRenderUiAgentAccess]: (value: boolean) => commit("renderUiAgentAccess", value),
+    [CH.setRenderHtmlAgentAccess]: (value: boolean) => commit("renderHtmlAgentAccess", value),
+    [CH.setSessionToolsAgentAccess]: (value: boolean) => commit("sessionToolsAgentAccess", value),
+    [CH.setProjectToolsAgentAccess]: (value: boolean) => commit("projectToolsAgentAccess", value),
     [CH.setFleetAgentHostTools]: (value: boolean) => commit("fleetAgentHostTools", value),
     // The parser is the sanitizer: non-absolute or control-char rows drop.
     [CH.setFleetProjectRoots]: (roots: string[]) => commit("fleetProjectRoots", parseFleetProjectRoots(roots)),

@@ -101,7 +101,11 @@ interface RegistrySettings {
   remotePasswordSalt: string;
   instanceId: string;
   fleetPlacement: Record<string, PlacementPreference>;
-  fleetAgentDispatch: boolean;
+  renderUiAgentAccess: boolean;
+  renderHtmlAgentAccess: boolean;
+  sessionToolsAgentAccess: boolean;
+  projectToolsAgentAccess: boolean;
+  chatHostToolOverrides: { renderUi?: boolean; renderHtml?: boolean; sessionTools?: boolean; projectTools?: boolean } | null;
   fleetAgentHostTools: boolean;
   fleetExecEnabled: boolean;
   fleetExecCeiling: FleetRung;
@@ -264,7 +268,11 @@ export function seedRegistry(file: string, patch: RegistrySeedPatch = {}): void 
     remotePasswordSalt: "",
     instanceId: "",
     fleetPlacement: {},
-    fleetAgentDispatch: false,
+    renderUiAgentAccess: true,
+    renderHtmlAgentAccess: true,
+    sessionToolsAgentAccess: false,
+    projectToolsAgentAccess: false,
+    chatHostToolOverrides: { sessionTools: true, projectTools: true },
     fleetAgentHostTools: false,
     fleetExecEnabled: true,
     fleetExecCeiling: "terminal",

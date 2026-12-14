@@ -383,4 +383,30 @@ describe("project-scoped channels are gated on registered projects", () => {
     expect(state.mcpDisabled).toEqual(["github"]);
     expect(state.projects.find((p) => p.project.path === project)?.project.mcpOverrides).toEqual({ github: true });
   });
+
+  it("gates setProjectHostToolOverride on registered projects and persists project & Chat overrides (#1740)", async () => {
+    const project = fs.mkdtempSync(path.join(base, "registered-ht-"));
+    const unregistered = fs.mkdtempSync(path.join(base, "unregistered-ht-"));
+    seedRegistry(registryFile, {
+      projects: [{
+        path: project, name: "project", addedAt: "2026-08-01T00:00:00.000Z",
+        lastModel: null, lastThinkingLevel: null, lastAdvisor: null, lastAdvisorModel: null,
+        defaultModel: null, defaultAdvisorModel: null, browserClock: false,
+        councilRoster: null, knowledgeHome: null, repositoryKey: null, icon: null,
+      }],
+    });
+    const be = new MainBackend(win as never, registryFile, { appVersion: "1.2.3" });
+    backends.push(be);
+    const requests = be.handlers().request;
+
+    await expect(
+      Promise.resolve().then(() => requests[CH.setProjectHostToolOverride](unregistered, "renderUi", "disabled")),
+    ).rejects.toThrow(/not registered/i);
+
+    await requests[CH.setProjectHostToolOverride](project, "renderUi", "disabled");
+    await requests[CH.setChatHostToolOverride]("sessionTools", "disabled");
+    const state = await requests[CH.getState]();
+    expect(state.projects.find((p) => p.project.path === project)?.project.hostToolOverrides).toEqual({ renderUi: false });
+    expect(state.chatHostToolOverrides).toEqual({ sessionTools: false, projectTools: true });
+  });
 });

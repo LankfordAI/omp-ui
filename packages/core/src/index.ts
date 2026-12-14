@@ -379,6 +379,7 @@ export {
   type McpRuntimeStatus,
 } from "./mcp-status";
 export * from "./mcp-preferences";
+export * from "./host-tool-preferences";
 export * from "./capabilities";
 export * from "./event-filter";
 export * from "./host-bridge";

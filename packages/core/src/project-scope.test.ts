@@ -140,4 +140,37 @@ describe("projectScopeGuide (#1656)", () => {
       expect(text).toContain("tell the user what the other repository needs");
     }
   });
+
+  it("composes standing pointer and guide across all 4 (role, projectTools) pairs with zero leaked tool names (#1740)", () => {
+    const dispatchWithProjects = projectScopeGuidance({ ...base, role: "dispatch", projectTools: true });
+    expect(dispatchWithProjects).toContain("omp-ui_session_dispatch");
+    expect(dispatchWithProjects).toContain("omp-ui_project_add");
+    const dispatchGuideWithProjects = projectScopeGuide({ ...base, role: "dispatch", projectTools: true, planMode: false });
+    expect(dispatchGuideWithProjects).toContain("omp-ui_session_dispatch");
+    expect(dispatchGuideWithProjects).toContain("omp-ui_project_list");
+    expect(dispatchGuideWithProjects).toContain("omp-ui_project_add");
+
+    const dispatchNoProjects = projectScopeGuidance({ ...base, role: "dispatch", projectTools: false });
+    expect(dispatchNoProjects).toContain("omp-ui_session_dispatch");
+    expect(dispatchNoProjects).not.toContain("omp-ui_project_");
+    const dispatchGuideNoProjects = projectScopeGuide({ ...base, role: "dispatch", projectTools: false, planMode: false });
+    expect(dispatchGuideNoProjects).toContain("omp-ui_session_dispatch");
+    expect(dispatchGuideNoProjects).not.toContain("omp-ui_project_");
+
+    const noDispatchWithProjects = projectScopeGuidance({ ...base, role: "no-dispatch", projectTools: true });
+    expect(noDispatchWithProjects).not.toContain("omp-ui_session_dispatch");
+    expect(noDispatchWithProjects).toContain("omp-ui_project_list");
+    expect(noDispatchWithProjects).toContain("omp-ui_project_add");
+    const noDispatchGuideWithProjects = projectScopeGuide({ ...base, role: "no-dispatch", projectTools: true, planMode: false });
+    expect(noDispatchGuideWithProjects).not.toContain("omp-ui_session_dispatch");
+    expect(noDispatchGuideWithProjects).toContain("omp-ui_project_list");
+    expect(noDispatchGuideWithProjects).toContain("omp-ui_project_add");
+
+    const noDispatchNoProjects = projectScopeGuidance({ ...base, role: "no-dispatch", projectTools: false });
+    expect(noDispatchNoProjects).not.toContain("omp-ui_session_");
+    expect(noDispatchNoProjects).not.toContain("omp-ui_project_");
+    const noDispatchGuideNoProjects = projectScopeGuide({ ...base, role: "no-dispatch", projectTools: false, planMode: false });
+    expect(noDispatchGuideNoProjects).not.toContain("omp-ui_session_");
+    expect(noDispatchGuideNoProjects).not.toContain("omp-ui_project_");
+  });
 });

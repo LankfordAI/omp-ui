@@ -118,6 +118,12 @@ import type {
   McpRemoveServerRequest,
   McpUpsertServerRequest,
 } from "./customizations-types";
+import {
+  isHostToolGroup,
+  isHostToolPreference,
+  type HostToolGroup,
+  type HostToolPreference,
+} from "./host-tool-preferences";
 import type {
   AgentMode,
   ApprovalMode,
@@ -2167,3 +2173,13 @@ export const startLinkedPlanBuildRequestCodec: ArgCodec<StartLinkedPlanBuildRequ
     };
   },
 };
+
+export const hostToolGroupCodec = codec<HostToolGroup>(
+  'one of "renderUi", "renderHtml", "sessionTools", "projectTools"',
+  isHostToolGroup,
+);
+
+export const hostToolPreferenceCodec = codec<HostToolPreference>(
+  'one of "inherit", "enabled", "disabled"',
+  isHostToolPreference,
+);

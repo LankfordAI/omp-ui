@@ -1110,14 +1110,14 @@ describe.skipIf(ompPath === null)("Routines compiled tool policy & guardrails on
     // L6(d): Outside-sender host-tool exclusions vs human control session.
     const registerHostTools = async (requestedByKind: "routine" | null) => {
       const access = sessionToolAccess({
-        chat: false,
-        agentDispatchEnabled: true,
+        enabled: true,
         requestedByKind,
       });
       const hostCmd = setHostToolsCommand(
         {
           vault: true,
           sessions: sessionToolsRegistered(access),
+          projects: sessionToolsRegistered(access),
           fleet: fleetHostToolsRegistered({
             chat: false,
             sessionAccess: access,

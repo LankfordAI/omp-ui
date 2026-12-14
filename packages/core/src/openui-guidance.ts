@@ -17,6 +17,8 @@ export const OPENUI_GUIDANCE_TEXT_MAX = 2_000;
 export type OpenUiGuidanceKind = "chat" | "project";
 
 export interface OpenUiGuidanceEligibility {
+  /** Resolved `renderUi` host-tool toggle at spawn (#1740). */
+  renderUi: boolean;
   chat: boolean;
   /** `record.fleet?.requestedBy.kind ?? null` */
   requestedByKind: FleetRequester["kind"] | null;
@@ -30,9 +32,10 @@ export interface OpenUiGuidanceEligibility {
  * Pure predicate deciding whether a native session receives proactive OpenUI
  * standing guidance. Unattended / machine-consumed sessions skip it so they do
  * not emit transcript cards nobody views (the tool itself stays registered for
- * explicit prompts).
+ * explicit prompts). When `renderUi` is false, guidance is never armed.
  */
 export function shouldArmOpenUiGuidance(input: OpenUiGuidanceEligibility): boolean {
+  if (!input.renderUi) return false;
   if (input.chat) return true;
   if (input.routine) return false;
   if (input.swarmMember) return false;
@@ -43,9 +46,13 @@ export function shouldArmOpenUiGuidance(input: OpenUiGuidanceEligibility): boole
 
 const OPENING = "omp-ui OpenUI guidance.";
 
-const SHARED_RULES =
+const SHARED_RULES_WITH_HTML =
   "Read omp-ui://openui/spec before your first call; do not repeat card contents in prose; " +
   "reserve omp-ui_render_html for explicit Artifacts or custom HTML/Canvas/SVG; follow plan-file rules for plans.";
+
+const SHARED_RULES_WITHOUT_HTML =
+  "Read omp-ui://openui/spec before your first call; do not repeat card contents in prose; " +
+  "follow plan-file rules for plans.";
 
 const CHAT_POSTURE =
   "Prefer omp-ui_render_ui by default for comparisons, option summaries, KPIs, charts, tables, itineraries, forms, or clickable @ToAssistant follow-ups instead of Markdown tables or long prose lists; " +
@@ -59,7 +66,11 @@ const PROJECT_POSTURE =
  * Model-facing guidance calibrated to Chat vs. Project sessions. Always stays
  * well within OPENUI_GUIDANCE_TEXT_MAX.
  */
-export function openUiGuidance(kind: OpenUiGuidanceKind): string {
+export function openUiGuidance(
+  kind: OpenUiGuidanceKind,
+  opts?: { renderHtml?: boolean },
+): string {
   const posture = kind === "chat" ? CHAT_POSTURE : PROJECT_POSTURE;
-  return `${OPENING} ${posture} ${SHARED_RULES}`;
+  const rules = opts?.renderHtml === false ? SHARED_RULES_WITHOUT_HTML : SHARED_RULES_WITH_HTML;
+  return `${OPENING} ${posture} ${rules}`;
 }

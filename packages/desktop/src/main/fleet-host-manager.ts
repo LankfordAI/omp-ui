@@ -14,7 +14,7 @@ import {
   FLEET_APP_NO_RELEASE_DETAIL,
   FLEET_EXEC_POLL_WAIT_MAX_MS,
   LOCAL_MACHINE_KEY,
-  PROJECT_LOCAL_REFUSAL,
+  projectLocalRefusal,
   fleetMachineName,
   fleetMemberAddress,
   fleetToolExecPollRequest,
@@ -378,12 +378,16 @@ export class FleetHostManager {
    * remote fleet member only. Refuses `"this computer"` directly — local
    * registration/cloning goes through `omp-ui_project_add` (`LocalProjectRequests`).
    */
-  async remoteProjectManage(tabId: string, args: FleetToolProjectArgs): Promise<FleetProjectManageOutcome> {
+  async remoteProjectManage(
+    tabId: string,
+    args: FleetToolProjectArgs,
+    projectToolsAvailable = true,
+  ): Promise<FleetProjectManageOutcome> {
     const machines = await this.machines();
     const resolved = fleetToolMachineKey(args.machine, machines);
     if (!resolved.ok) return { status: "refused", reason: resolved.reason };
     if (resolved.machineKey === LOCAL_MACHINE_KEY) {
-      return { status: "refused", reason: PROJECT_LOCAL_REFUSAL };
+      return { status: "refused", reason: projectLocalRefusal(projectToolsAvailable) };
     }
     const name = fleetMachineName(machines.find((m) => m.key === resolved.machineKey) ?? { nickname: resolved.machineKey });
     const requester = this.requester("agent", tabId);

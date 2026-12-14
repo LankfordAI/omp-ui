@@ -239,6 +239,7 @@ const PROJECT_PROXY_CHANNELS: readonly string[] = [
   "project:setWorktreeSetup",
   "project:setSwarmModels",
   "project:setMcpServerOverride",
+  "project:setHostToolOverride",
   "project:setKnowledgeHome",
   "project:setIcon",
   "project:getSubagentModels",

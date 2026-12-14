@@ -932,6 +932,19 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       routines.clearCatalogCache();
       await broadcast();
     },
+    [CH.setProjectHostToolOverride]: async (
+      projectPath: string,
+      group,
+      pref,
+    ) => {
+      registeredProjectPath(projectPath);
+      input.registry.setProjectHostToolOverride(projectPath, group, pref);
+      await broadcast();
+    },
+    [CH.setChatHostToolOverride]: async (group, pref) => {
+      input.registry.setChatHostToolOverride(group, pref);
+      await broadcast();
+    },
     [CH.setGlobalMcpServerEnabled]: async (name: string, enabled: boolean) => {
       if (!isValidMcpServerName(name)) {
         throw new Error(`Invalid MCP server name: ${JSON.stringify(name)}`);

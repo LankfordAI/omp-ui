@@ -2017,6 +2017,15 @@ export class MainBackend {
           this.routines.clearCatalogCache();
           void this.broadcast();
         },
+        [CH.setProjectHostToolOverride]: async (projectPath: string, group, pref) => {
+          this.registeredProjectPath(projectPath);
+          this.registry.setProjectHostToolOverride(projectPath, group, pref);
+          void this.broadcast();
+        },
+        [CH.setChatHostToolOverride]: async (group, pref) => {
+          this.registry.setChatHostToolOverride(group, pref);
+          void this.broadcast();
+        },
         [CH.setProjectLastFinishOutcome]: async (
           projectPath: string,
           outcome: FinishOutcome | null,
@@ -4915,7 +4924,11 @@ export class MainBackend {
       spawnGate: this.spawnGateState,
       remoteInstances: this.remoteInstances.summaries(),
       fleetPlacement: this.registry.getSetting("fleetPlacement"),
-      fleetAgentDispatch: this.registry.getSetting("fleetAgentDispatch"),
+      renderUiAgentAccess: this.registry.getSetting("renderUiAgentAccess"),
+      renderHtmlAgentAccess: this.registry.getSetting("renderHtmlAgentAccess"),
+      sessionToolsAgentAccess: this.registry.getSetting("sessionToolsAgentAccess"),
+      projectToolsAgentAccess: this.registry.getSetting("projectToolsAgentAccess"),
+      chatHostToolOverrides: this.registry.getSetting("chatHostToolOverrides"),
       fleetAgentHostTools: this.registry.getSetting("fleetAgentHostTools"),
       fleetExecEnabled: fleetRungAtLeast(this.registry.getSetting("fleetExecCeiling"), "full"),
       fleetExecCeiling: this.registry.getSetting("fleetExecCeiling"),

@@ -120,6 +120,7 @@ export type LifecycleSlice = Pick<
   | "setProjectBrowserClock"
   | "setProjectWorkspacePolicy"
   | "setProjectMcpServerOverride"
+  | "setProjectHostToolOverride"
   | "setProjectLastFinishOutcome"
   | "setProjectWorktreeSetup"
   | "setProjectSwarmModels"
@@ -1060,6 +1061,15 @@ export function createLifecycleSlice(
     instanceId: string | null = null,
   ): Promise<void> => {
     await backendFor(instanceId).setProjectMcpServerOverride(projectPath, name, pref);
+  };
+
+  const setProjectHostToolOverride = async (
+    projectPath: string,
+    group: Parameters<UiStore["setProjectHostToolOverride"]>[1],
+    pref: Parameters<UiStore["setProjectHostToolOverride"]>[2],
+    instanceId: string | null = null,
+  ): Promise<void> => {
+    await backendFor(instanceId).setProjectHostToolOverride(projectPath, group, pref);
   };
 
   const setProjectLastFinishOutcome = async (
@@ -2599,6 +2609,7 @@ export function createLifecycleSlice(
     setProjectBrowserClock,
     setProjectWorkspacePolicy,
     setProjectMcpServerOverride,
+    setProjectHostToolOverride,
     setProjectLastFinishOutcome,
     setProjectWorktreeSetup,
     setProjectSwarmModels,

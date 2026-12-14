@@ -37,6 +37,8 @@ export interface ProjectScopeInput {
   /** record.worktree?.path ?? record.projectCwd */
   checkoutPath: string;
   role: ProjectScopeRole;
+  /** Whether `omp-ui_project_list` and `omp-ui_project_add` are registered for this session (#1740). Defaults to `role === "dispatch"`. */
+  projectTools?: boolean;
   fences: ProjectScopeFences;
 }
 
@@ -48,28 +50,55 @@ export interface ProjectScopeGuideInput extends ProjectScopeInput {
 const LOCATION_FALLBACK =
   "This session belongs to one omp-ui project; its working directory is that project's checkout.";
 
-const STANDING_ROLE_POINTER: Record<ProjectScopeRole, string> = {
-  dispatch: `When work needs changes in another repository, do not edit it directly — dispatch via omp-ui_session_dispatch (or register/clone via omp-ui_project_add). Before changing another repository, adding a project, or editing files outside your checkout, read ${DISPATCH_GUIDE_URI} first.`,
-  "report-to-parent": `Another session dispatched this one to change this project only: do not edit other repositories or dispatch sessions. Before reporting cross-repository needs or editing files outside your checkout, read ${DISPATCH_GUIDE_URI} first.`,
-  "report-to-user": `This is a private session: do not edit other repositories, dispatch sessions, or add projects; tell the user what another repository needs instead. Before editing files outside your checkout, read ${DISPATCH_GUIDE_URI} first.`,
-  "no-dispatch": `This session cannot dispatch work to other sessions: do not edit other repositories; tell the user what another repository needs instead. Before editing files outside your checkout, read ${DISPATCH_GUIDE_URI} first.`,
-};
+function standingRolePointer(role: ProjectScopeRole, projectTools: boolean): string {
+  switch (role) {
+    case "dispatch":
+      return projectTools
+        ? `When work needs changes in another repository, do not edit it directly — dispatch via omp-ui_session_dispatch (or register/clone via omp-ui_project_add). Before changing another repository, adding a project, or editing files outside your checkout, read ${DISPATCH_GUIDE_URI} first.`
+        : `When work needs changes in another repository, do not edit it directly — dispatch via omp-ui_session_dispatch. Before changing another repository or editing files outside your checkout, read ${DISPATCH_GUIDE_URI} first.`;
+    case "report-to-parent":
+      return `Another session dispatched this one to change this project only: do not edit other repositories or dispatch sessions. Before reporting cross-repository needs or editing files outside your checkout, read ${DISPATCH_GUIDE_URI} first.`;
+    case "report-to-user":
+      return `This is a private session: do not edit other repositories, dispatch sessions, or add projects; tell the user what another repository needs instead. Before editing files outside your checkout, read ${DISPATCH_GUIDE_URI} first.`;
+    case "no-dispatch":
+      return projectTools
+        ? `This session cannot dispatch work to other sessions: do not edit other repositories; tell the user what another repository needs instead (you may inspect registered projects via omp-ui_project_list or request registering/cloning one via omp-ui_project_add). Before adding a project or editing files outside your checkout, read ${DISPATCH_GUIDE_URI} first.`
+        : `This session cannot dispatch work to other sessions: do not edit other repositories; tell the user what another repository needs instead. Before editing files outside your checkout, read ${DISPATCH_GUIDE_URI} first.`;
+  }
+}
 
-const ROLE_TEXT: Record<ProjectScopeRole, string> = {
-  dispatch: [
-    "When the work also needs changes in another repository, do not edit that repository from this session. Dispatch the change instead: call omp-ui_project_list to find the other project's absolute path on this computer (or its repository key), then call omp-ui_session_dispatch once per repository with that project, a short title, and a self-contained prompt that states exactly what to change there and why. The dispatched session cannot see this conversation. Leave machines out unless the user names a machine.",
-    "Read each dispatch result. When it reports a started session, finish your own part and end your turn: omp-ui posts a Fleet result into this session when that session finishes its first run, so do not poll. When it reports a failure, tell the user the dispatch failed and what the other repository still needs. When the outcome is unknown, tell the user and do not dispatch the same work again.",
-    "While this session is in Plan mode, do not dispatch implementation work and do not add projects: describe the other repository's change in your plan instead. Dispatch only when the user asks for planning in another repository, and then pass planMode true with a prompt that asks for a plan.",
-    "If the other repository or project folder is not a registered omp-ui project, ask omp-ui to add it with omp-ui_project_add: verb register with the folder's absolute path (git repository or plain directory) when it is already on disk, or verb clone with its https or SSH URL when it is not. Never clone it with your own shell: omp-ui asks the user to approve every request and, for a clone, where to save it. omp-ui_project_list lists every project registered on this computer (marking any whose model provider is not ready — do not re-register an already-listed project just because its provider is unready). When a request is accepted, dispatch to the path it returns. When it is refused, tell the user what that project needs and do not add it another way.",
-    "If omp-ui_session_dispatch or omp-ui_project_add is not available in this session, tell the user what needs to change in the other repository and do not edit it from this session.",
-  ].join("\n\n"),
-  "report-to-parent":
-    "Another session dispatched this one to change this project only. If the work also needs changes in another repository, do not edit that repository and do not try to dispatch it. Finish the work in this project, then begin your final reply with the other repository's name and the exact change it needs, in a few lines, before anything else: omp-ui forwards only the first 2,000 characters of that reply to the session that dispatched you, and only after your first run. If you find the need in a later turn, tell the user instead.",
-  "report-to-user":
-    "This is a private session, so do not dispatch work to other sessions, do not add projects, and do not edit other repositories. When the work also needs changes in another repository, finish your own part and tell the user what the other repository needs.",
-  "no-dispatch":
-    "This session cannot dispatch work to other sessions. When the work also needs changes in another repository, do not edit that repository: finish your own part and tell the user what the other repository needs.",
-};
+function roleText(role: ProjectScopeRole, projectTools: boolean): string {
+  switch (role) {
+    case "dispatch":
+      if (projectTools) {
+        return [
+          "When the work also needs changes in another repository, do not edit that repository from this session. Dispatch the change instead: call omp-ui_project_list to find the other project's absolute path on this computer (or its repository key), then call omp-ui_session_dispatch once per repository with that project, a short title, and a self-contained prompt that states exactly what to change there and why. The dispatched session cannot see this conversation. Leave machines out unless the user names a machine.",
+          "Read each dispatch result. When it reports a started session, finish your own part and end your turn: omp-ui posts a Fleet result into this session when that session finishes its first run, so do not poll. When it reports a failure, tell the user the dispatch failed and what the other repository still needs. When the outcome is unknown, tell the user and do not dispatch the same work again.",
+          "While this session is in Plan mode, do not dispatch implementation work and do not add projects: describe the other repository's change in your plan instead. Dispatch only when the user asks for planning in another repository, and then pass planMode true with a prompt that asks for a plan.",
+          "If the other repository or project folder is not a registered omp-ui project, ask omp-ui to add it with omp-ui_project_add: verb register with the folder's absolute path (git repository or plain directory) when it is already on disk, or verb clone with its https or SSH URL when it is not. Never clone it with your own shell: omp-ui asks the user to approve every request and, for a clone, where to save it. omp-ui_project_list lists every project registered on this computer (marking any whose model provider is not ready — do not re-register an already-listed project just because its provider is unready). When a request is accepted, dispatch to the path it returns. When it is refused, tell the user what that project needs and do not add it another way.",
+          "If omp-ui_session_dispatch or omp-ui_project_add is not available in this session, tell the user what needs to change in the other repository and do not edit it from this session.",
+        ].join("\n\n");
+      }
+      return [
+        "When the work also needs changes in another repository, do not edit that repository from this session. Dispatch the change instead: call omp-ui_session_dispatch once per repository with that project's absolute path on this computer (or its repository key), a short title, and a self-contained prompt that states exactly what to change there and why. The dispatched session cannot see this conversation. Leave machines out unless the user names a machine.",
+        "Read each dispatch result. When it reports a started session, finish your own part and end your turn: omp-ui posts a Fleet result into this session when that session finishes its first run, so do not poll. When it reports a failure, tell the user the dispatch failed and what the other repository still needs. When the outcome is unknown, tell the user and do not dispatch the same work again.",
+        "While this session is in Plan mode, do not dispatch implementation work: describe the other repository's change in your plan instead. Dispatch only when the user asks for planning in another repository, and then pass planMode true with a prompt that asks for a plan.",
+        "If the other repository or project folder is not registered in omp-ui, tell the user what that repository needs and do not clone it with your own shell or edit it from this session.",
+      ].join("\n\n");
+    case "report-to-parent":
+      return "Another session dispatched this one to change this project only. If the work also needs changes in another repository, do not edit that repository and do not try to dispatch it. Finish the work in this project, then begin your final reply with the other repository's name and the exact change it needs, in a few lines, before anything else: omp-ui forwards only the first 2,000 characters of that reply to the session that dispatched you, and only after your first run. If you find the need in a later turn, tell the user instead.";
+    case "report-to-user":
+      return "This is a private session, so do not dispatch work to other sessions, do not add projects, and do not edit other repositories. When the work also needs changes in another repository, finish your own part and tell the user what the other repository needs.";
+    case "no-dispatch":
+      if (projectTools) {
+        return [
+          "This session cannot dispatch work to other sessions. When the work also needs changes in another repository, do not edit that repository: finish your own part and tell the user what the other repository needs.",
+          "You may inspect registered projects with omp-ui_project_list, or ask omp-ui to add a project with omp-ui_project_add (verb register with an absolute folder path on disk, or verb clone with an https or SSH URL). Never clone a repository with your own shell: omp-ui asks the user to approve every request and, for a clone, where to save it. While this session is in Plan mode, do not add projects.",
+        ].join("\n\n");
+      }
+      return "This session cannot dispatch work to other sessions. When the work also needs changes in another repository, do not edit that repository: finish your own part and tell the user what the other repository needs.";
+  }
+}
 
 function opening(location: string): string {
   return `omp-ui project scope. ${location} Make repository changes only inside that checkout (reading other repositories, local:// artifacts, and omp-ui vault tools are allowed).`;
@@ -129,7 +158,8 @@ function standingHardFence(names: FenceNames, child: boolean): string {
  * LOCATION_FALLBACK + named fences, LOCATION_FALLBACK + generic fences.
  */
 export function projectScopeGuidance(input: ProjectScopeInput): string {
-  const role = STANDING_ROLE_POINTER[input.role];
+  const projectTools = input.projectTools ?? input.role === "dispatch";
+  const role = standingRolePointer(input.role, projectTools);
   const child = input.role === "report-to-parent";
   const compose = (head: string, names: FenceNames): string =>
     `${head}\n${role}\n${standingHardFence(names, child)}`;
@@ -153,6 +183,7 @@ export function projectScopeGuidance(input: ProjectScopeInput): string {
  * Full session-aware Markdown guide served on demand at `omp-ui://guide/dispatch` (#1656).
  */
 export function projectScopeGuide(input: ProjectScopeGuideInput): string {
+  const projectTools = input.projectTools ?? input.role === "dispatch";
   const child = input.role === "report-to-parent";
   const locationLine =
     input.kind === "chat"
@@ -171,7 +202,7 @@ export function projectScopeGuide(input: ProjectScopeGuideInput): string {
     "",
     "## Other repositories",
     "",
-    ROLE_TEXT[input.role],
+    roleText(input.role, projectTools),
     "",
     "## Files outside your checkout",
     "",
