@@ -31,6 +31,7 @@ import {
 } from "@omp-ui/core/mcp-status";
 import { goalStateFromFrame } from "@omp-ui/core/goal";
 import { VIBE_STATUS_KEY, parseVibeSnapshot } from "@omp-ui/core/vibe";
+import { PRECISE_STATUS_KEY, parsePreciseSnapshot } from "@omp-ui/core/precise";
 import { applyBtwDelta, applyBtwRecord, parseBtwRecord } from "@omp-ui/core/side-questions";
 import { SIDE_COMMANDS_STATUS_KEY, parseSideCommandsSnapshot } from "@omp-ui/core/side-commands";
 import { COUNCIL_AGENT } from "@omp-ui/core/council";
@@ -117,6 +118,7 @@ import {
   acceptAutoresearchSnapshot,
   acceptCapabilitySnapshot,
   acceptPlanStatus,
+  acceptPreciseSnapshot,
   acceptVibeSnapshot,
   disposeTabRuntime,
   noteCapabilitiesSessionChange,
@@ -284,6 +286,10 @@ export function createFrameReductionSlice(
     [VIBE_STATUS_KEY]: (tabId, text) => {
       const snapshot = parseVibeSnapshot(text);
       if (snapshot !== null) acceptVibeSnapshot(tabId, snapshot, get, m);
+    },
+    [PRECISE_STATUS_KEY]: (tabId, text) => {
+      const snapshot = parsePreciseSnapshot(text);
+      if (snapshot !== null) acceptPreciseSnapshot(tabId, snapshot, get, m);
     },
     [SIDE_COMMANDS_STATUS_KEY]: (tabId, text) => {
       const snapshot = parseSideCommandsSnapshot(text);

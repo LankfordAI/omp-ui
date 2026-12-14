@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { parseModelRole } from "@omp-ui/core/model-role";
 import { cn } from "../lib/cn";
+import { thinkingDisplayLabel, thinkingLevelTitle } from "../lib/thinking-labels";
 import { shortModelLabel } from "../lib/format";
 import { useDismissal } from "../lib/use-dismissal";
 import type { ModelInfo } from "../lib/rpc-types";
@@ -271,7 +272,7 @@ export function AdvisorControl({
                     density === "touch" && "px-3",
                   )}
                 >
-                  {effectiveLevel ?? "Think —"}
+                  {effectiveLevel !== null ? thinkingDisplayLabel(effectiveLevel) : "Think —"}
                 </button>
                 {levelMenu && (
                   <div className={cn(
@@ -297,13 +298,14 @@ export function AdvisorControl({
                       <button
                         key={effort}
                         type="button"
+                        title={thinkingLevelTitle(effort)}
                         onClick={() => setLevel(effort)}
                         className={cn(
                           "rounded px-1.5 py-0.5 text-left font-mono text-xs hover:bg-hover",
                           effort === effectiveLevel ? "text-iris" : "text-ink-mid",
                         )}
                       >
-                        {effort}
+                        {thinkingDisplayLabel(effort)}
                       </button>
                     ))}
                   </div>

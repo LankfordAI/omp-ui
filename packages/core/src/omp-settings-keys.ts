@@ -389,6 +389,40 @@ export const DISPLAY_STEP_SUMMARIES_SETTING_GROUP: OmpSettingGroup = {
 };
 
 /**
+ * omp 19.6.0 usage lines (issue #1749): replaces `display.showTokenUsage` with
+ * a boolean master toggle (`display.usage.enabled`) and a 12-item enum array
+ * (`display.usage.items`, 3 turn-footer items + 9 per-request items). Allowlisted
+ * here and owned by `UsageDisplaySection` on Appearance → Display — NOT in
+ * OMP_SETTING_GROUPS because `SettingControl` renders array keys as read-only JSON.
+ */
+export const DISPLAY_USAGE_ENABLED_KEY = "display.usage.enabled";
+export const DISPLAY_USAGE_ITEMS_KEY = "display.usage.items";
+export const DISPLAY_USAGE_ITEMS = [
+  "turn.time",
+  "turn.tokens",
+  "turn.cost",
+  "request.stamp",
+  "request.delta",
+  "request.duration",
+  "request.input",
+  "request.output",
+  "request.cache",
+  "request.ttft",
+  "request.rate",
+  "request.cost",
+] as const;
+export type DisplayUsageItem = (typeof DISPLAY_USAGE_ITEMS)[number];
+export const DEFAULT_DISPLAY_USAGE_ITEMS: readonly DisplayUsageItem[] = [
+  "turn.time",
+  "turn.tokens",
+  "turn.cost",
+];
+export const DISPLAY_USAGE_SETTING_GROUP: OmpSettingGroup = {
+  title: "Usage lines",
+  keys: [DISPLAY_USAGE_ENABLED_KEY, DISPLAY_USAGE_ITEMS_KEY],
+};
+
+/**
  * Credential-at-rest encryption (omp 19.4.1, issue #1511). Allowlisted but
  * NOT in OMP_SETTING_GROUPS: the security surface owns the row and its
  * rotate/reset warnings; the generic loop would show a bare boolean beside it.
@@ -782,6 +816,11 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // such as `90s`, or `none` (only a finished job, message, or interrupt
       // ends it). Enum-style options ride in via parseEnumOptions.
       "wait.idleTimeout",
+      // omp 19.6.1 (issue #1753): boolean opt-in that interrupts long main-agent
+      // waits when a background job or subagent goes quiet, no update reaches the
+      // user, or finished results are waiting to be processed. Plain Switch row;
+      // binaries that do not publish the key omit it via the per-key skip rule.
+      "wait.watchdog",
       // omp 19.4 (issue #1481): enables judge-driven tab.act/tab.expect and
       // win.act/win.expect (enum auto|on|off, default auto). Options ride in
       // via parseEnumOptions.
@@ -974,6 +1013,10 @@ export const OMP_SETTING_KEYS: readonly string[] = [
   // section (StepSummariesSection), so it rides the write boundary here
   // rather than through OMP_SETTING_GROUPS.
   ...DISPLAY_STEP_SUMMARIES_SETTING_GROUP.keys,
+  // omp 19.6.0 (issue #1749): usage lines master toggle and 12-item array —
+  // dedicated section (UsageDisplaySection), so they ride the write boundary
+  // here rather than through OMP_SETTING_GROUPS.
+  ...DISPLAY_USAGE_SETTING_GROUP.keys,
   ...UNPAUSED_PROVIDERS_SETTING_GROUP.keys,
   ...AGENT_PREWALK_AUTO_SETTING_GROUP.keys,
   ...AUTH_ENCRYPT_SETTING_GROUP.keys,

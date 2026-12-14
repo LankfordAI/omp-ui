@@ -33,9 +33,13 @@ describe("toolResultReplies", () => {
 });
 
 describe("supportsOutReplies", () => {
-  it("admits omp 18.14.0 and later only", () => {
+  it("admits omp [18.14.0, 19.6.1) only", () => {
     expect(supportsOutReplies("18.14.0")).toBe(true);
     expect(supportsOutReplies("19.0.0")).toBe(true);
+    expect(supportsOutReplies("19.6.0")).toBe(true);
+    expect(supportsOutReplies("19.6.1")).toBe(false);
+    expect(supportsOutReplies("19.7.0")).toBe(false);
+    expect(supportsOutReplies("20.0.0")).toBe(false);
     expect(supportsOutReplies("18.13.3")).toBe(false);
     expect(supportsOutReplies(null)).toBe(false);
   });

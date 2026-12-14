@@ -1,4 +1,5 @@
 import { asyncNotifyReportsFromFrame } from "@omp-ui/core/async-notify";
+import { parsePreciseCorrectionNotice } from "@omp-ui/core/precise";
 import { credentialFallbackFromFrame } from "@omp-ui/core/credential-fallback";
 import { LIVE_DELEGATION_CUSTOM_TYPE } from "@omp-ui/core/live-voice";
 import { MAGIC_KEYWORDS } from "@omp-ui/core/magic-keywords";
@@ -424,6 +425,11 @@ export function reduceAgentEvent(
       }
       runtimePatch.pendingTurnKeywords = [];
       runtimePatch.keywordInputBatchStarted = true;
+      // Clear previous turn's precise-mode correction count when a fresh user prompt starts (#1747).
+      if (tab.preciseCorrections !== null) {
+        rpc.preciseCorrections = null;
+        hasRpcPatch = true;
+      }
       // The user message is in omp's history from this frame (the ack
       // pre-dates the commit), so `/rename`'s digest is non-empty here:
       // the auto-title shot goes out while the first turn streams
@@ -663,6 +669,21 @@ export function reduceAgentEvent(
   // array mirror what omp's `onTodoResultDetails` validates before it
   // consults `op`; a `refine` or an errored call is not a replan. The
   // gates (marker, ladder, floor) live in `refreshAutoTitle`.
+  if (type === "notice") {
+    const noticeSource = strField(frame, "source");
+    const noticeText =
+      strField(frame, "message") ?? strField(frame, "text") ?? strField(frame, "notice") ?? "";
+    const parsed = parsePreciseCorrectionNotice(noticeSource, noticeText);
+    if (parsed !== null) {
+      rpc.preciseCorrections = {
+        count: parsed.count,
+        max: parsed.max,
+        lastPrediction: parsed.prediction !== "" ? parsed.prediction : null,
+      };
+      hasRpcPatch = true;
+    }
+  }
+
   if (
     type === "tool_execution_end" &&
     strField(frame, "toolName") === "todo" &&

@@ -1476,3 +1476,135 @@ describe("Markdown citation chips (#1554)", () => {
     el.remove();
   });
 });
+
+describe("rich markdown replies (#1752)", () => {
+  it("renders callouts, collapsible details, interactive tabs, columns, cards, steps, stats, and trees", () => {
+    const doc = [
+      ":::warning Mind the gap",
+      "Watch out for stale caches.",
+      ":::",
+      "",
+      ":::details Raw stack trace",
+      "Frame 0: boom",
+      ":::",
+      "",
+      "::::tabs",
+      ":::tab TypeScript",
+      "const x = 1;",
+      ":::",
+      ":::tab Rust",
+      "let x = 1;",
+      ":::",
+      "::::",
+      "",
+      ":::steps",
+      "- ✓ Parsed AST",
+      "- ✗ Lint failed",
+      "- ○ Deploy",
+      ":::",
+      "",
+      ":::stats",
+      "- 100ms → 58ms · P95 latency",
+      "- 42 · Tests",
+      ":::",
+      "",
+      ":::tree",
+      "- src/",
+      "  - index.ts",
+      ":::",
+    ].join("\n");
+
+    const { el, root } = render(doc);
+
+    // Callout
+    expect(el.querySelector('[data-directive="warning"]')?.textContent).toContain("Mind the gap");
+
+    // Details (collapsed by default, opens on click)
+    const detailsBtn = el.querySelector<HTMLButtonElement>('[data-directive="details"] button[aria-expanded]');
+    expect(detailsBtn).not.toBeNull();
+    expect(detailsBtn!.getAttribute("aria-expanded")).toBe("false");
+    act(() => detailsBtn!.click());
+    expect(detailsBtn!.getAttribute("aria-expanded")).toBe("true");
+    expect(el.querySelector('[data-directive="details"]')?.textContent).toContain("Frame 0: boom");
+
+    // Interactive tabs
+    const tabBtns = [...el.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    expect(tabBtns.map((b) => b.textContent)).toEqual(["TypeScript", "Rust"]);
+    expect(el.querySelector('[role="tabpanel"]')?.textContent).toContain("const x = 1;");
+    act(() => tabBtns[1]!.click());
+    expect(el.querySelector('[role="tabpanel"]')?.textContent).toContain("let x = 1;");
+
+    // Steps statuses
+    const statuses = [...el.querySelectorAll<HTMLElement>("[data-step-status]")].map(
+      (n) => n.dataset.stepStatus,
+    );
+    expect(statuses).toEqual(["done", "failed", "pending"]);
+
+    // Stats with computed percentage delta
+    const statsEl = el.querySelector('[data-directive="stats"]');
+    expect(statsEl?.textContent).toContain("100ms →");
+    expect(statsEl?.textContent).toContain("58ms");
+    expect(statsEl?.textContent).toContain("−42%");
+    expect(statsEl?.textContent).toContain("P95 latency");
+
+    // Tree guides
+    const treeEl = el.querySelector('[data-directive="tree"]');
+    expect(treeEl?.textContent).toContain("src/");
+    expect(treeEl?.textContent).toContain("index.ts");
+
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it("renders ```diff fences with add/del styling and a Source toggle", () => {
+    const md = "```diff src/foo.ts\n@@ -1,2 +1,2 @@\n-const a = 1;\n+const a = 2;\n```";
+    const { el, root } = render(md);
+    const diff = el.querySelector("[data-diff-fence]")!;
+    expect(diff).not.toBeNull();
+    expect(diff.textContent).toContain("src/foo.ts");
+    expect(diff.textContent).toContain("+1");
+    expect(diff.textContent).toContain("−1");
+    expect(diff.querySelector('[data-diff-kind="add"]')).not.toBeNull();
+    expect(diff.querySelector('[data-diff-kind="del"]')).not.toBeNull();
+
+    const toggle = [...diff.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "Source",
+    )!;
+    act(() => toggle.click());
+    expect(toggle.textContent).toBe("Diff");
+    expect(diff.querySelector("pre")).not.toBeNull();
+
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it("links verified bare prose path:line locations and leaves unverified ones as plain text", () => {
+    const openFile = vi.fn();
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    act(() =>
+      root.render(
+        <MarkdownFileLinkContext.Provider
+          value={{
+            projectCwd: "/repo",
+            sessionFiles: collectSessionFiles([], "/repo"),
+            existingFiles: new Set(["src/verified.ts"]),
+            openFile,
+          }}
+        >
+          <Markdown text="Edit src/verified.ts:42 and ignore src/missing.ts:9." />
+        </MarkdownFileLinkContext.Provider>,
+      ),
+    );
+    const links = [...el.querySelectorAll<HTMLElement>("[data-file-link]")];
+    expect(links).toHaveLength(1);
+    expect(links[0]!.dataset.fileLink).toBe("src/verified.ts");
+    act(() => links[0]!.click());
+    expect(openFile).toHaveBeenCalledWith({ path: "src/verified.ts", line: 42 });
+    expect(el.textContent).toContain("src/missing.ts:9");
+
+    act(() => root.unmount());
+    el.remove();
+  });
+});

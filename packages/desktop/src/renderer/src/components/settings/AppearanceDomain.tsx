@@ -5,6 +5,8 @@ import {
   COMPOSER_PREDICTIONS_KEY,
   DISPLAY_SHOW_TOKEN_USAGE_KEY,
   DISPLAY_STEP_SUMMARIES_KEY,
+  DISPLAY_USAGE_ENABLED_KEY,
+  DISPLAY_USAGE_ITEMS_KEY,
   LIVE_VOICE_SETTING_KEY,
   SPEECH_CLOUD_SETTING_KEY,
   SPEECH_SPEED_SETTING_KEY,
@@ -21,6 +23,7 @@ import { DisplaySection, ThemesTab } from "./AppearancePage";
 import { AudioDevicePicker, type AudioDevicesLoad } from "./AudioDevicePicker";
 import { ComposerPredictionSection } from "./ComposerPredictionSection";
 import { StepSummariesSection } from "./StepSummariesSection";
+import { UsageDisplaySection } from "./UsageDisplaySection";
 import {
   DictationModelPicker,
   NOTIFICATION_CUE_PREVIEWS,
@@ -259,6 +262,12 @@ export function AppearanceDomain({ ctx }: { ctx: DomainViewContext }) {
             pendingKey={ctx.pendingKey}
             commit={ctx.commit}
           />
+          <UsageDisplaySection
+            enabledEntry={byKey.get(DISPLAY_USAGE_ENABLED_KEY)}
+            itemsEntry={byKey.get(DISPLAY_USAGE_ITEMS_KEY)}
+            pendingKey={ctx.pendingKey}
+            commit={ctx.commit}
+          />
           <div data-setting-id={`omp:${STATUS_LINE_SEGMENT_OPTIONS_KEY}`}>
             <StatusLineSection
               entry={byKey.get(STATUS_LINE_SEGMENT_OPTIONS_KEY)}
@@ -278,6 +287,8 @@ export function AppearanceDomain({ ctx }: { ctx: DomainViewContext }) {
           <div data-setting-id={`omp:${DISPLAY_STEP_SUMMARIES_KEY}`}>
             <StepSummariesSection
               tokenUsageEntry={byKey.get(DISPLAY_SHOW_TOKEN_USAGE_KEY)}
+              usageEnabledEntry={byKey.get(DISPLAY_USAGE_ENABLED_KEY)}
+              usageItemsEntry={byKey.get(DISPLAY_USAGE_ITEMS_KEY)}
               stepSummariesEntry={byKey.get(DISPLAY_STEP_SUMMARIES_KEY)}
               pendingKey={ctx.pendingKey}
               commit={ctx.commit}

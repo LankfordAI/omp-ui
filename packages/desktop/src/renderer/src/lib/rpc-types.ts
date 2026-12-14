@@ -49,7 +49,7 @@ const FAST_MODE_UNCONTROLLABLE_PROVIDERS: Record<string, true> = {
 const FAST_MODE_OPENROUTER_PREFIXES = ["openai/", "google/gemini"] as const;
 /** omp's thinking suffix, as in `modelRoles` selectors; OpenRouter also uses
  *  colons for routing (`:exacto`), so only a known level tail is a level. */
-const LEVEL_SUFFIX = /:(off|minimal|low|medium|high|xhigh|max|auto)$/;
+const LEVEL_SUFFIX = /:(off|minimal|low|medium|high|xhigh|max|persistent|auto)$/;
 
 function openRouterFastCapable(id: string): boolean {
   const slug = (id.endsWith("-") ? id.slice(0, -1) : id).replace(LEVEL_SUFFIX, "");

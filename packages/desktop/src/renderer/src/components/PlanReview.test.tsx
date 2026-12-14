@@ -4305,4 +4305,30 @@ describe("PlanReview Floating Launch Capsule interactions", () => {
     const orchBtn = document.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="orchestrate the implementation"]')!;
     expect(orchBtn.getAttribute("data-tip")).toBe("Off in omp's magicKeywords settings — omp would ignore it.");
   });
+
+  it("shows ∞ persistent in the ModelThinkingCapsule menu only when the staged model advertises it (#1748)", () => {
+    useStore.setState({
+      rpc: {
+        [TAB]: tabState({
+          model: {
+            id: "gpt-6.3-astra",
+            name: "GPT-6.3 Astra",
+            provider: "openai-codex",
+            thinking: {
+              mode: "reasoning",
+              efforts: ["low", "medium", "high", "xhigh", "persistent"],
+            },
+          },
+        }),
+      },
+    });
+    render();
+    openSetup();
+
+    const trigger = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Implementation thinking level"]',
+    )!;
+    act(() => trigger.click());
+    expect(document.body.textContent).toContain("∞ persistent");
+  });
 });

@@ -286,6 +286,7 @@ function activeKeywordsAfter(frames: readonly Frame[]) {
     slashCommandItems: new Map(),
     capabilitiesGeneration: 0,
     vibeRequests: new Map(),
+    preciseRequests: new Map(),
     sideCommandRequests: new Map(),
     lastFrameAt: 0,
   };

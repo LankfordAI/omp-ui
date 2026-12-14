@@ -50,6 +50,7 @@ function bridgeWriters(write: (id: (typeof RPC_BRIDGE_IDS)[number]) => string): 
     mcpStatus: () => write("mcpStatus"),
     capabilities: () => write("capabilities"),
     vibe: () => write("vibe"),
+    precise: () => write("precise"),
     standingGuidance: () => write("standingGuidance"),
     autoresearch: () => write("autoresearch"),
     limits: () => write("limits"),
@@ -83,6 +84,7 @@ describe("writeRpcExtensions", () => {
         "/mcpStatus.ts",
         "/capabilities.ts",
         "/vibe.ts",
+        "/precise.ts",
         "/standingGuidance.ts",
         "/autoresearch.ts",
         "/limits.ts",
@@ -104,6 +106,7 @@ describe("writeRpcExtensions", () => {
         mcpStatus: true,
         capabilities: true,
         vibe: true,
+        precise: true,
         standingGuidance: true,
         autoresearch: true,
         limits: true,
@@ -741,8 +744,8 @@ describe("writeRpcOverlays — out:// pin (issue #969)", () => {
     expect(fs.readFileSync(outRepliesOverlayPath(dir), "utf8")).toBe("out:\n  enabled: true\n");
   });
 
-  it("drops the pin below 18.14.0 and on an unknown version", async () => {
-    for (const version of ["18.13.3", null]) {
+  it("drops the pin below 18.14.0, at/above 19.6.1, and on an unknown version (removing stale overlays)", async () => {
+    for (const version of ["18.13.3", "19.6.1", "19.7.0", null]) {
       const { dir, overlays } = await spawnOverlays(version);
       expect(overlays).not.toContain(outRepliesOverlayPath(dir));
       expect(fs.existsSync(outRepliesOverlayPath(dir))).toBe(false);

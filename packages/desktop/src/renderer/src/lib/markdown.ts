@@ -34,10 +34,28 @@ export interface MdTableTail {
   alignments: MdAlign[];
 }
 
+export type MdDirectiveName =
+  | "note"
+  | "tip"
+  | "important"
+  | "warning"
+  | "caution"
+  | "insight"
+  | "details"
+  | "tabs"
+  | "tab"
+  | "columns"
+  | "column"
+  | "cards"
+  | "card"
+  | "steps"
+  | "stats"
+  | "tree";
+
 export type MdBlock =
   | { kind: "p"; spans: MdSpan[] }
   | { kind: "heading"; level: number; spans: MdSpan[] }
-  | { kind: "code"; lang: string | null; text: string }
+  | { kind: "code"; lang: string | null; info?: string; text: string }
   /** Display math: `$$body$$` on one line, or a paired run of `$$`-only lines. */
   | { kind: "math"; text: string }
   | { kind: "list"; ordered: boolean; items: MdListItem[] }
@@ -45,7 +63,19 @@ export type MdBlock =
    * rides `table` rather than reshaping the quote into a block container. */
   | { kind: "quote"; spans: MdSpan[]; table?: MdTableTail }
   | { kind: "table"; headers: MdSpan[][]; rows: MdSpan[][][]; alignments: MdAlign[] }
-  | { kind: "rule" };
+  | { kind: "rule" }
+  /** Rich markdown directive (`:::name Title ... :::`), GFM alert (`> [!KIND]`), or HTML `<details>` (#1752). */
+  | {
+      kind: "directive";
+      name: MdDirectiveName;
+      title: MdSpan[];
+      titleText: string;
+      blocks: MdBlock[];
+      /** True only for `<details open>` HTML blocks. */
+      open?: boolean;
+      /** False while streaming before a closing `:::` or `</details>` has landed. */
+      closed: boolean;
+    };
 
 export type CitationKind = "IMG" | "VID" | "ATT" | "MDL";
 
@@ -60,7 +90,9 @@ export type MdSpan =
   /** Harness claim marker: the literal `[INFERENCE]` token (issue #558). */
   | { kind: "inf"; text: string }
   /** Inline attachment citation token: `$$IMG1$$`, `$$VID1$$`, `$$ATT1$$`, `$$MDL1$$` (issue #1554). */
-  | { kind: "citation"; tag: CitationKind; n: number; raw: string };
+  | { kind: "citation"; tag: CitationKind; n: number; raw: string }
+  /** Bare prose file:line location reference, verified against session/disk before linking (#1752). */
+  | { kind: "location"; text: string; path: string; line: number; endLine?: number; col?: number };
 
 /* --------------------------------------------------------------- inline */
 
@@ -223,6 +255,46 @@ function readLink(src: string, i: number): { span: MdSpan; next: number } | null
   };
 }
 
+/**
+ * Bare prose file:line location scanner (issue #1752, porting upstream
+ * `packages/tui/src/text/markdown/location.ts`). Matches relative paths with
+ * at least one slash (e.g. `src/foo.ts:42`, `./a/b.rs:3:7`, `src/x.ts:4-9`,
+ * `src/y.rs:108,234`) or dotfile-with-ext, excluding URLs (`http://`, `www.`)
+ * and anything glued to an identifier character on the left.
+ */
+const BARE_LOCATION_RE =
+  /^((?:\.\.?\/)?(?:[A-Za-z0-9._-]+\/)+[A-Za-z0-9._-]+\.[A-Za-z][A-Za-z0-9]{0,9}):([1-9]\d*)(?:(?:[-–]([1-9]\d*))|(?::([1-9]\d*))|(?:,[1-9]\d*)+)?/;
+
+const LOCATION_LEFT_DISALLOW = /[A-Za-z0-9_/:@]/;
+
+function readBareLocation(src: string, i: number): { span: MdSpan; next: number } | null {
+  if (i > 0 && LOCATION_LEFT_DISALLOW.test(src[i - 1] ?? "")) return null;
+  const slice = src.slice(i, i + 260);
+  if (/^(?:https?:\/\/|www\.)/i.test(slice)) return null;
+  const m = BARE_LOCATION_RE.exec(slice);
+  if (!m) return null;
+  const raw = m[0];
+  const filePath = m[1]!;
+  const line = Number.parseInt(m[2]!, 10);
+  if (!Number.isSafeInteger(line) || line < 1) return null;
+  const endLine = m[3] !== undefined ? Number.parseInt(m[3], 10) : undefined;
+  const col = m[4] !== undefined ? Number.parseInt(m[4], 10) : undefined;
+  // Trailing word char means this isn't a clean location boundary (e.g. `src/a.ts:12abc`).
+  const after = src[i + raw.length];
+  if (after !== undefined && /[A-Za-z0-9_/]/.test(after)) return null;
+  return {
+    span: {
+      kind: "location",
+      text: raw,
+      path: filePath,
+      line,
+      ...(endLine !== undefined && Number.isSafeInteger(endLine) && endLine >= line ? { endLine } : {}),
+      ...(col !== undefined && Number.isSafeInteger(col) ? { col } : {}),
+    },
+    next: i + raw.length,
+  };
+}
+
 /** Harness claim marker: the literal `[INFERENCE]` (case-insensitive). */
 const CLAIM_MARKER = /^\[inference\]/i;
 
@@ -344,6 +416,18 @@ function parseInline(src: string, links = true, bracketMath = true): MdSpan[] {
       }
     }
 
+    // Bare prose file:line locations (issue #1752). Skipped inside links and
+    // code spans; downstream renderer verifies existence before making clickable.
+    if (links && ((c >= "A" && c <= "Z") || (c >= "a" && c <= "z") || (c >= "0" && c <= "9") || c === "." || c === "_")) {
+      const loc = readBareLocation(src, i);
+      if (loc) {
+        flush();
+        out.push(loc.span);
+        i = loc.next;
+        continue;
+      }
+    }
+
     if (c === "[") {
       const link = readLink(src, i);
       if (link) {
@@ -430,7 +514,10 @@ function fenceCloses(line: string, ch: string, minLen: number): boolean {
  * everything after it: mid-stream the closer has not arrived yet, and
  * dropping the body would flicker the view.
  */
-function readFence(lines: string[], i: number): { lang: string | null; text: string; next: number } {
+function readFence(
+  lines: string[],
+  i: number,
+): { lang: string | null; info?: string; text: string; next: number } {
   const fence = FENCE_RE.exec(lines[i] ?? "")!;
   const marker = fence[1] ?? "```";
   const ch = marker[0] ?? "`";
@@ -441,10 +528,298 @@ function readFence(lines: string[], i: number): { lang: string | null; text: str
     body.push(lines[j] ?? "");
     j++;
   }
+  const lang = info === "" ? null : (info.split(/[ \t]+/)[0] ?? null);
   return {
-    lang: info === "" ? null : (info.split(/[ \t]+/)[0] ?? null),
+    lang,
+    ...(info !== "" && info !== lang ? { info } : {}),
     text: body.join("\n"),
     next: j < lines.length ? j + 1 : j,
+  };
+}
+
+/* ----------------------------------------------------------- directives */
+
+const MAX_DIRECTIVE_DEPTH = 6;
+
+const DIRECTIVE_ALIASES: Record<string, MdDirectiveName> = {
+  note: "note",
+  info: "note",
+  tip: "tip",
+  hint: "tip",
+  important: "important",
+  warning: "warning",
+  warn: "warning",
+  caution: "caution",
+  danger: "caution",
+  error: "caution",
+  insight: "insight",
+  details: "details",
+  fold: "details",
+  tabs: "tabs",
+  tab: "tab",
+  columns: "columns",
+  column: "column",
+  cards: "cards",
+  grid: "cards",
+  card: "card",
+  steps: "steps",
+  timeline: "steps",
+  stats: "stats",
+  metrics: "stats",
+  tree: "tree",
+};
+
+const CALLOUT_DIRECTIVES: Record<string, true> = {
+  note: true,
+  tip: true,
+  important: true,
+  warning: true,
+  caution: true,
+  insight: true,
+};
+
+const IMPLICIT_GROUP_FOR_MEMBER: Partial<Record<MdDirectiveName, MdDirectiveName>> = {
+  tab: "tabs",
+  column: "columns",
+  card: "cards",
+};
+
+const DIRECTIVE_OPEN_RE = /^ {0,3}(:{3,})[ \t]*([A-Za-z][A-Za-z0-9-]*)(?:[ \t]+(.*?))?[ \t]*$/;
+const DIRECTIVE_CLOSE_RE = /^ {0,3}(:{3,})[ \t]*$/;
+const GFM_ALERT_RE = /^\[!([A-Za-z][A-Za-z0-9-]*)\](?:[ \t]+(.*))?$/;
+const DETAILS_OPEN_RE = /^ {0,3}<details(\s[^>]*)?>[ \t]*(.*)$/i;
+const DETAILS_CLOSE_RE = /^ {0,3}<\/details>[ \t]*$/i;
+const SUMMARY_INLINE_RE = /^<summary\b[^>]*>([\s\S]*?)<\/summary>[ \t]*(.*)$/i;
+const SUMMARY_LINE_RE = /^ {0,3}<summary\b[^>]*>([\s\S]*?)<\/summary>[ \t]*$/i;
+
+function resolveDirectiveName(raw: string): MdDirectiveName | null {
+  return DIRECTIVE_ALIASES[raw.toLowerCase()] ?? null;
+}
+
+function parseDirectiveOpener(
+  line: string,
+): { colons: number; name: MdDirectiveName; titleText: string } | null {
+  const m = DIRECTIVE_OPEN_RE.exec(line);
+  if (!m) return null;
+  const name = resolveDirectiveName(m[2]!);
+  if (name === null) return null;
+  return {
+    colons: m[1]!.length,
+    name,
+    titleText: (m[3] ?? "").trim(),
+  };
+}
+
+function isDirectiveOpener(line: string): boolean {
+  return parseDirectiveOpener(line) !== null;
+}
+
+/**
+ * Finds the extent of a `:::name ... :::` directive starting at `start`,
+ * respecting fenced code blocks and nested directives with equal or fewer colons.
+ */
+function readDirectiveBlock(
+  lines: string[],
+  start: number,
+  depth: number,
+): { block: Extract<MdBlock, { kind: "directive" }>; next: number } | null {
+  const opener = parseDirectiveOpener(lines[start] ?? "");
+  if (!opener) return null;
+
+  let j = start + 1;
+  let openFence: { ch: string; len: number } | null = null;
+  const nestedColons: number[] = [];
+  let closed = false;
+
+  while (j < lines.length) {
+    const cur = lines[j] ?? "";
+    if (openFence !== null) {
+      if (fenceCloses(cur, openFence.ch, openFence.len)) openFence = null;
+      j++;
+      continue;
+    }
+    const f = FENCE_RE.exec(cur);
+    if (f) {
+      const marker = f[1]!;
+      openFence = { ch: marker[0]!, len: marker.length };
+      j++;
+      continue;
+    }
+    const childOpener = parseDirectiveOpener(cur);
+    if (childOpener !== null) {
+      nestedColons.push(childOpener.colons);
+      j++;
+      continue;
+    }
+    const closer = DIRECTIVE_CLOSE_RE.exec(cur);
+    if (closer) {
+      const closeLen = closer[1]!.length;
+      // If a nested directive is open and can be closed by this fence, pop it.
+      if (nestedColons.length > 0 && closeLen < opener.colons) {
+        while (nestedColons.length > 0 && nestedColons[nestedColons.length - 1]! <= closeLen) {
+          nestedColons.pop();
+        }
+        j++;
+        continue;
+      }
+      if (nestedColons.length > 0 && nestedColons[nestedColons.length - 1]! <= closeLen) {
+        nestedColons.pop();
+        j++;
+        continue;
+      }
+      if (closeLen >= opener.colons) {
+        closed = true;
+        break;
+      }
+    }
+    j++;
+  }
+
+  const bodyLines = lines.slice(start + 1, j);
+  const childBlocks =
+    depth < MAX_DIRECTIVE_DEPTH
+      ? parseLines(bodyLines, 0, depth + 1, opener.name).blocks
+      : bodyLines.length > 0
+        ? [{ kind: "p" as const, spans: parseInline(bodyLines.join("\n")) }]
+        : [];
+
+  return {
+    block: {
+      kind: "directive",
+      name: opener.name,
+      title: opener.titleText !== "" ? parseInline(opener.titleText) : [],
+      titleText: opener.titleText,
+      blocks: childBlocks,
+      closed,
+    },
+    next: closed ? j + 1 : j,
+  };
+}
+
+/**
+ * Reads an HTML `<details [open]><summary>...</summary>...</details>` block
+ * into a safe AST `directive` node (zero raw HTML).
+ */
+function readHtmlDetails(
+  lines: string[],
+  start: number,
+  depth: number,
+): { block: Extract<MdBlock, { kind: "directive" }>; next: number } | null {
+  const first = DETAILS_OPEN_RE.exec(lines[start] ?? "");
+  if (!first) return null;
+  const attrs = first[1] ?? "";
+  const isOpen = /(?:^|\s)open(?:\s|=|$)/i.test(attrs);
+  let titleText = "";
+  const bodyLines: string[] = [];
+
+  const tail = (first[2] ?? "").trim();
+  let j = start + 1;
+  let closed = false;
+
+  // Handle single-line `<details><summary>...</summary>body</details>` or inline summary.
+  if (tail !== "") {
+    let rest = tail;
+    const inlineClose = /<\/details>[ \t]*$/i.exec(rest);
+    if (inlineClose) {
+      closed = true;
+      rest = rest.slice(0, inlineClose.index).trim();
+    }
+    const sum = SUMMARY_INLINE_RE.exec(rest);
+    if (sum) {
+      titleText = (sum[1] ?? "").trim();
+      const afterSum = (sum[2] ?? "").trim();
+      if (afterSum !== "") bodyLines.push(afterSum);
+    } else if (rest !== "") {
+      bodyLines.push(rest);
+    }
+    if (closed) {
+      const childBlocks =
+        depth < MAX_DIRECTIVE_DEPTH
+          ? parseLines(bodyLines, 0, depth + 1, "details").blocks
+          : bodyLines.length > 0
+            ? [{ kind: "p" as const, spans: parseInline(bodyLines.join("\n")) }]
+            : [];
+      return {
+        block: {
+          kind: "directive",
+          name: "details",
+          title: titleText !== "" ? parseInline(titleText) : [],
+          titleText,
+          blocks: childBlocks,
+          ...(isOpen ? { open: true } : {}),
+          closed: true,
+        },
+        next: start + 1,
+      };
+    }
+  }
+
+  let openFence: { ch: string; len: number } | null = null;
+  let nestedDepth = 0;
+
+  while (j < lines.length) {
+    const cur = lines[j] ?? "";
+    if (openFence !== null) {
+      if (fenceCloses(cur, openFence.ch, openFence.len)) openFence = null;
+      bodyLines.push(cur);
+      j++;
+      continue;
+    }
+    const f = FENCE_RE.exec(cur);
+    if (f) {
+      const marker = f[1]!;
+      openFence = { ch: marker[0]!, len: marker.length };
+      bodyLines.push(cur);
+      j++;
+      continue;
+    }
+    if (nestedDepth === 0 && titleText === "" && bodyLines.every((l) => BLANK_RE.test(l))) {
+      const sumLine = SUMMARY_LINE_RE.exec(cur);
+      if (sumLine) {
+        titleText = (sumLine[1] ?? "").trim();
+        bodyLines.length = 0;
+        j++;
+        continue;
+      }
+    }
+    if (DETAILS_OPEN_RE.test(cur)) {
+      if (!/<\/details>[ \t]*$/i.test(cur)) nestedDepth++;
+      bodyLines.push(cur);
+      j++;
+      continue;
+    }
+    if (DETAILS_CLOSE_RE.test(cur)) {
+      if (nestedDepth > 0) {
+        nestedDepth--;
+        bodyLines.push(cur);
+        j++;
+        continue;
+      }
+      closed = true;
+      break;
+    }
+    bodyLines.push(cur);
+    j++;
+  }
+
+  const childBlocks =
+    depth < MAX_DIRECTIVE_DEPTH
+      ? parseLines(bodyLines, 0, depth + 1, "details").blocks
+      : bodyLines.length > 0
+        ? [{ kind: "p" as const, spans: parseInline(bodyLines.join("\n")) }]
+        : [];
+
+  return {
+    block: {
+      kind: "directive",
+      name: "details",
+      title: titleText !== "" ? parseInline(titleText) : [],
+      titleText,
+      blocks: childBlocks,
+      ...(isOpen ? { open: true } : {}),
+      closed,
+    },
+    next: closed ? j + 1 : j,
   };
 }
 
@@ -743,6 +1118,8 @@ function startsBlock(line: string): boolean {
     FENCE_RE.test(line) ||
     isDisplayMathLine(line) ||
     MERMAID_PRE_OPEN_RE.test(line) ||
+    isDirectiveOpener(line) ||
+    DETAILS_OPEN_RE.test(line) ||
     HEADING_RE.test(line) ||
     QUOTE_RE.test(line) ||
     isRule(line) ||
@@ -817,8 +1194,8 @@ function parseItemBlocks(lines: string[]): MdBlock[] {
   while (i < lines.length) {
     const fence = FENCE_RE.exec(lines[i] ?? "");
     if (fence) {
-      const { lang, text, next } = readFence(lines, i);
-      blocks.push({ kind: "code", lang, text });
+      const { lang, info, text, next } = readFence(lines, i);
+      blocks.push({ kind: "code", lang, ...(info !== undefined ? { info } : {}), text });
       i = next;
       continue;
     }
@@ -994,7 +1371,12 @@ interface ParseRange {
 /** Parses the lines from `from` on. Every block kind is context-free (no
  * reference link definitions, no cross-block state), so a tail slice parses
  * exactly as it would inside the whole document. */
-function parseLines(lines: string[], from: number): ParseRange {
+function parseLines(
+  lines: string[],
+  from: number,
+  depth = 0,
+  parentDirective?: MdDirectiveName,
+): ParseRange {
   const blocks: MdBlock[] = [];
   let lastStart = 0;
   let i = from;
@@ -1011,10 +1393,69 @@ function parseLines(lines: string[], from: number): ParseRange {
     const fence = FENCE_RE.exec(line);
     if (fence) {
       const f = readFence(lines, i);
-      blocks.push({ kind: "code", lang: f.lang, text: f.text });
+      blocks.push({
+        kind: "code",
+        lang: f.lang,
+        ...(f.info !== undefined ? { info: f.info } : {}),
+        text: f.text,
+      });
       lastStart = blockStart;
       i = f.next;
       continue;
+    }
+
+    // Rich markdown directives (`:::name Title ... :::`), grouping consecutive
+    // sibling `tab`/`column`/`card` directives into an implicit container when
+    // not already inside their explicit parent container (#1752).
+    if (isDirectiveOpener(line)) {
+      const firstDir = readDirectiveBlock(lines, i, depth);
+      if (firstDir) {
+        const implicitParent = IMPLICIT_GROUP_FOR_MEMBER[firstDir.block.name];
+        if (implicitParent !== undefined && parentDirective !== implicitParent) {
+          const members: Extract<MdBlock, { kind: "directive" }>[] = [firstDir.block];
+          let nextIdx = firstDir.next;
+          while (nextIdx < lines.length) {
+            let scan = nextIdx;
+            while (scan < lines.length && BLANK_RE.test(lines[scan] ?? "")) scan++;
+            if (scan >= lines.length) break;
+            const nextOpener = parseDirectiveOpener(lines[scan] ?? "");
+            if (nextOpener === null || nextOpener.name !== firstDir.block.name) break;
+            const more = readDirectiveBlock(lines, scan, depth);
+            if (!more) break;
+            members.push(more.block);
+            nextIdx = more.next;
+          }
+          if (members.length >= 2) {
+            blocks.push({
+              kind: "directive",
+              name: implicitParent,
+              title: [],
+              titleText: "",
+              blocks: members,
+              closed: members[members.length - 1]!.closed,
+            });
+            lastStart = blockStart;
+            i = nextIdx;
+            continue;
+          }
+        }
+        blocks.push(firstDir.block);
+        lastStart = blockStart;
+        i = firstDir.next;
+        continue;
+      }
+    }
+
+    // HTML `<details><summary>...</summary>...</details>` parsed to a safe
+    // directive AST node (zero raw HTML, #1752).
+    if (DETAILS_OPEN_RE.test(line)) {
+      const details = readHtmlDetails(lines, i, depth);
+      if (details) {
+        blocks.push(details.block);
+        lastStart = blockStart;
+        i = details.next;
+        continue;
+      }
     }
 
     // A raw `<pre class="mermaid">` run (issue #878): the plan prompt's
@@ -1078,6 +1519,32 @@ function parseLines(lines: string[], from: number): ParseRange {
         if (!next) break;
         body.push(next[1] ?? "");
         j++;
+      }
+      // GFM alert (`> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION|INSIGHT] [Title]`, #1752).
+      const alertMatch = GFM_ALERT_RE.exec((body[0] ?? "").trim());
+      if (alertMatch) {
+        const alertName = resolveDirectiveName(alertMatch[1]!);
+        if (alertName !== null && CALLOUT_DIRECTIVES[alertName] === true) {
+          const titleText = (alertMatch[2] ?? "").trim();
+          const alertBody = body.slice(1);
+          const childBlocks =
+            depth < MAX_DIRECTIVE_DEPTH
+              ? parseLines(alertBody, 0, depth + 1, alertName).blocks
+              : alertBody.length > 0
+                ? [{ kind: "p" as const, spans: parseInline(alertBody.join("\n")) }]
+                : [];
+          blocks.push({
+            kind: "directive",
+            name: alertName,
+            title: titleText !== "" ? parseInline(titleText) : [],
+            titleText,
+            blocks: childBlocks,
+            closed: true,
+          });
+          lastStart = blockStart;
+          i = j;
+          continue;
+        }
       }
       // A table at the tail of the quote body (#876): the prose before it
       // keeps riding `spans`; the table rides the optional `table` field.

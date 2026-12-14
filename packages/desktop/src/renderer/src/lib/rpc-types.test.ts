@@ -135,6 +135,9 @@ describe("modelSupportsFastMode", () => {
     expect(modelSupportsFastMode(model({ provider: "openrouter", id: "openai/gpt-5.2" }))).toBe(true);
     expect(modelSupportsFastMode(model({ provider: "openrouter", id: "openai/gpt-5.6:high" }))).toBe(true);
     expect(
+      modelSupportsFastMode(model({ provider: "openrouter", id: "openai/gpt-6.3-astra:persistent" })),
+    ).toBe(true);
+    expect(
       modelSupportsFastMode(model({ provider: "openrouter", id: "google/gemini-2.5-pro" })),
     ).toBe(true);
     expect(

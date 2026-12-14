@@ -758,3 +758,17 @@ describe("parseVibeSnapshot", () => {
     expect(parseVibeSnapshot({ ...base, workers: [{ ...worker(), state: "parked", queued: 3 }] })).toBeNull();
   });
 });
+
+describe("precise mode exclusivity (#1747)", () => {
+  it("refuses vibe entry while precise mode is active", async () => {
+    const h = harness();
+    const root = new h.AgentSession("s-precise");
+    root.getPreciseModeState = () => ({ enabled: true });
+    await root.prompt("/omp-ui-vibe");
+    await h.arm();
+    await h.command({ command: "toggle" });
+    expect(h.snapshot().enabled).toBe(false);
+    expect(h.snapshot().result?.ok).toBe(false);
+    expect(h.snapshot().result?.text).toContain("Exit precise mode before entering vibe mode.");
+  });
+});

@@ -218,8 +218,8 @@ export function splitPathAndLines(raw: string): {
       return { pathPart: trimmed.slice(0, hashIdx), ...frag };
     }
   }
-  // Match `:line`, `:line:col`, or `:line-end` at the end (never matching a Windows drive `C:\`).
-  const colonMatch = /^(.+?[^:\\/]):(\d+)(?:(?::\d+)|(?:-(\d+)))?$/.exec(trimmed);
+  // Match `:line`, `:line:col`, `:line-end`, `:line–end`, or `:l1,l2,...` (never a Windows drive `C:\`).
+  const colonMatch = /^(.+?[^:\\/]):(\d+)(?:(?::\d+)|(?:[-–](\d+))|(?:,\d+)+)?$/.exec(trimmed);
   if (colonMatch) {
     const line = Number.parseInt(colonMatch[2]!, 10);
     if (Number.isFinite(line) && line >= 1) {
@@ -325,7 +325,8 @@ function matchInSessionIndex(normalized: string, index: SessionFileIndex): strin
   return null;
 }
 
-const DISALLOWED_INLINE_CHARS = /[\s"'`()[\]{}<>|;&=*?,$]/;
+// Commas are permitted only in `:108,234` line lists (validated after splitPathAndLines).
+const DISALLOWED_INLINE_CHARS = /[\s"'`()[\]{}<>|;&=*?$]/;
 
 export interface InlineFileResolution {
   target: FileLinkTarget;
@@ -358,7 +359,7 @@ export function classifyInlineFileRef(
   }
 
   const { pathPart, line, endLine } = splitPathAndLines(trimmed);
-  if (!pathPart || pathPart.endsWith("/")) return null;
+  if (!pathPart || pathPart.endsWith("/") || pathPart.includes(",")) return null;
   const normalized = normalizeSessionFilePath(pathPart, projectCwd);
   if (!normalized || normalized.endsWith("/")) return null;
 
@@ -436,7 +437,8 @@ export function collectCandidateFilePaths(
   const visitSpans = (spans: readonly MdSpan[]) => {
     for (const span of spans) {
       switch (span.kind) {
-        case "code": {
+        case "code":
+        case "location": {
           const res = classifyInlineFileRef(span.text, index, projectCwd);
           if (res?.source === "candidate" && !seen.has(res.target.path)) {
             seen.add(res.target.path);
@@ -487,6 +489,10 @@ export function collectCandidateFilePaths(
           break;
         case "list":
           visitList(block);
+          break;
+        case "directive":
+          visitSpans(block.title);
+          visitBlocks(block.blocks);
           break;
         default:
           break;

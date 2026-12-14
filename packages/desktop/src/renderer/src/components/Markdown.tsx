@@ -36,6 +36,8 @@ import { useDiagramSvg } from "../lib/diagram";
 import { svgImageSrc } from "../lib/svg-block";
 import { useTheme } from "../lib/themes";
 import { bareUrlAt, isSafeHref, parseMarkdownCached, type MdBlock, type MdList, type MdSpan, type MdTableTail } from "../lib/markdown";
+import { isDiffLanguage } from "../lib/markdown-diff";
+import { DiffFenceBlock, DirectiveBlock } from "./MarkdownDirectives";
 import { isHtmlPlanDocument } from "@omp-ui/core/plan";
 import { PlanDocument } from "./PlanDocumentView";
 import { LinkContextMenu } from "./LinkContextMenu";
@@ -367,15 +369,14 @@ function Spans({
         const activeSpan = streaming && (tailSpan || freshSpan || i === initialCount - 1);
         switch (span.kind) {
           case "inf":
-            // Quiet claim annotation (issue #558): the `[INFERENCE]` harness
-            // marker as a small subscript chip — dim, unfilled, narrower than
-            // the token so the line does not grow. Disclosure stays visible.
+            // Claim annotation (issue #558 / #1752): subtle warning-tinted pill
+            // matching omp 19.6.1's warning-tone cue while staying compact inline.
             return (
               <span
                 key={i}
                 title="Model-flagged inference: not verified against sources"
                 className={cn(
-                  "select-none align-[0.15em] font-mono text-[0.62em] tracking-[0.08em] text-ink-mid",
+                  "inline-block select-none align-[0.12em] rounded border border-copper-dim/40 bg-copper-wash px-1 font-mono text-[0.62em] tracking-[0.08em] text-copper",
                   freshSpan && "animate-stream-chunk",
                 )}
               >
@@ -384,6 +385,33 @@ function Spans({
             );
           case "citation":
             return <CitationChip key={i} span={span} inLink={inLink} fresh={freshSpan} />;
+          case "location": {
+            const locContent = keepStream ? (
+              <StreamText
+                text={span.text}
+                active={activeSpan}
+                animateInitial={freshSpan}
+              />
+            ) : (
+              span.text
+            );
+            if (!inLink && fileLinkCtx !== null) {
+              const resolved = resolveInlineFileRef(
+                span.text,
+                fileLinkCtx.sessionFiles,
+                fileLinkCtx.projectCwd,
+                fileLinkCtx.existingFiles,
+              );
+              if (resolved !== null) {
+                return (
+                  <OpenFileLink key={i} target={resolved} onOpen={fileLinkCtx.openFile}>
+                    {locContent}
+                  </OpenFileLink>
+                );
+              }
+            }
+            return <Fragment key={i}>{locContent}</Fragment>;
+          }
           case "code": {
             const codeContent = keepStream ? (
               <StreamText
@@ -974,17 +1002,35 @@ const Block = memo(function Block({
   /** When false, never promotes an HTML fence into an HtmlPlanBlock iframe. */
   allowHtmlPlan?: boolean;
 }) {
+  const fileLinkCtx = useMarkdownFileLink();
   switch (block.kind) {
     case "code":
       // A settled html fence holding a whole plan document renders as the plan;
       // streaming keeps the code block so the half-written document never flashes.
-      return allowHtmlPlan &&
+      if (
+        allowHtmlPlan &&
         !streaming &&
         trailing === undefined &&
         block.lang?.toLowerCase() === "html" &&
-        isHtmlPlanDocument(block.text) ? (
-        <HtmlPlanBlock text={block.text} />
-      ) : (
+        isHtmlPlanDocument(block.text)
+      ) {
+        return <HtmlPlanBlock text={block.text} />;
+      }
+      if (isDiffLanguage(block.lang)) {
+        return (
+          <DiffFenceBlock
+            text={block.text}
+            info={block.info}
+            trailing={trailing}
+            renderFileLink={(target, label) => (
+              <OpenFileLink target={target} onOpen={(t) => fileLinkCtx?.openFile(t)}>
+                {label}
+              </OpenFileLink>
+            )}
+          />
+        );
+      }
+      return (
         <CodeBlock
           text={block.text}
           lang={block.lang}
@@ -992,6 +1038,48 @@ const Block = memo(function Block({
           streaming={streaming}
           keepStream={keepStream}
           fresh={fresh}
+        />
+      );
+    case "directive":
+      return (
+        <DirectiveBlock
+          block={block}
+          trailing={trailing}
+          cb={{
+            compact,
+            renderSpans: (spans, t) => (
+              <>
+                <Spans
+                  spans={spans}
+                  streaming={streaming}
+                  keepStream={keepStream}
+                  animateInitial={fresh}
+                />
+                {t}
+              </>
+            ),
+            renderBlocks: (childBlocks, t) =>
+              childBlocks.map((child, ci) => {
+                const lastChild = ci === childBlocks.length - 1;
+                return (
+                  <Block
+                    key={ci}
+                    block={child}
+                    trailing={lastChild ? t : undefined}
+                    streaming={streaming && lastChild}
+                    keepStream={keepStream}
+                    fresh={fresh}
+                    compact={compact}
+                    allowHtmlPlan={allowHtmlPlan}
+                  />
+                );
+              }),
+            renderFileLink: (target, label) => (
+              <OpenFileLink target={target} onOpen={(t) => fileLinkCtx?.openFile(t)}>
+                {label}
+              </OpenFileLink>
+            ),
+          }}
         />
       );
     case "math":

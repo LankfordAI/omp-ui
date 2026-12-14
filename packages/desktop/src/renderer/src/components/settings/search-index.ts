@@ -13,6 +13,8 @@ import {
   COMPOSER_PREDICTIONS_KEY,
   CONTEXT_FILES_EXTRA_KEY,
   DISPLAY_STEP_SUMMARIES_KEY,
+  DISPLAY_USAGE_ENABLED_KEY,
+  DISPLAY_USAGE_ITEMS_KEY,
   LIVE_VOICE_SETTING_KEY,
   MEMORY_SETTING_GROUP,
   OMP_MAX_CONCURRENCY_KEY,
@@ -261,6 +263,18 @@ const CUSTOM_OMP_KEY_ROUTE: Record<
   },
   // omp 19.4.11 (issue #1689): StepSummariesSection owns the row, gated on
   // display.showTokenUsage, so the generic group route does not carry it.
+  [DISPLAY_USAGE_ENABLED_KEY]: {
+    domain: "appearance",
+    subTab: "display",
+    title: "Usage lines (display.usage.enabled)",
+    keywords: ["usage", "tokens", "cost", "ttft", "duration", "turn", "request", "display"],
+  },
+  [DISPLAY_USAGE_ITEMS_KEY]: {
+    domain: "appearance",
+    subTab: "display",
+    title: "Usage items (display.usage.items)",
+    keywords: ["usage", "tokens", "cost", "ttft", "duration", "turn", "request", "display"],
+  },
   [DISPLAY_STEP_SUMMARIES_KEY]: {
     domain: "appearance",
     subTab: "display",
@@ -278,6 +292,7 @@ const CUSTOM_OMP_KEY_ROUTE: Record<
 const SCALAR_OMP_KEYS: ReadonlySet<string> = new Set([
   ...OMP_SETTING_GROUPS.flatMap((g) => g.keys),
   ...MEMORY_SETTING_GROUP.keys,
+  DISPLAY_USAGE_ENABLED_KEY,
   OMP_TELEMETRY_EXPORT_KEY,
 ]);
 

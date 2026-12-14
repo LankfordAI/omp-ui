@@ -1737,3 +1737,146 @@ describe("inline attachment citation tokens (issue #1554)", () => {
     }
   });
 });
+
+describe("rich markdown directives, alerts, details, diffs, and locations (#1752)", () => {
+  it("parses all callout directives and aliases", () => {
+    const pairs: Array<[string, string]> = [
+      ["note", "note"],
+      ["info", "note"],
+      ["tip", "tip"],
+      ["hint", "tip"],
+      ["important", "important"],
+      ["warning", "warning"],
+      ["warn", "warning"],
+      ["caution", "caution"],
+      ["danger", "caution"],
+      ["error", "caution"],
+      ["insight", "insight"],
+    ];
+    for (const [alias, canonical] of pairs) {
+      const blocks = parseMarkdown(`:::${alias} Heads up\nBody text\n:::`);
+      expect(blocks).toHaveLength(1);
+      expect(blocks[0]).toMatchObject({
+        kind: "directive",
+        name: canonical,
+        titleText: "Heads up",
+        closed: true,
+      });
+    }
+  });
+
+  it("parses GFM alerts and leaves unknown alert tags as plain blockquotes", () => {
+    const alert = parseMarkdown("> [!WARNING] Watch out\n> First line\n> Second line");
+    expect(alert).toHaveLength(1);
+    expect(alert[0]).toMatchObject({
+      kind: "directive",
+      name: "warning",
+      titleText: "Watch out",
+      closed: true,
+    });
+
+    const unknown = parseMarkdown("> [!UNKNOWN]\n> Body");
+    expect(unknown[0]?.kind).toBe("quote");
+  });
+
+  it("parses HTML <details><summary> (inline, next-line, open, nested, unclosed) without raw HTML", () => {
+    const basic = parseMarkdown("<details open>\n<summary>Full trace</summary>\n\nLine 1\n</details>");
+    expect(basic).toHaveLength(1);
+    expect(basic[0]).toMatchObject({
+      kind: "directive",
+      name: "details",
+      titleText: "Full trace",
+      open: true,
+      closed: true,
+    });
+
+    const nested = parseMarkdown(
+      "<details><summary>Outer</summary>\n<details><summary>Inner</summary>\ninside\n</details>\n</details>",
+    );
+    expect(nested[0]).toMatchObject({ kind: "directive", name: "details", titleText: "Outer", closed: true });
+    if (nested[0]?.kind === "directive") {
+      expect(nested[0].blocks[0]).toMatchObject({ kind: "directive", name: "details", titleText: "Inner" });
+    }
+
+    const unclosed = parseMarkdown("<details>\n<summary>Streaming</summary>\npartial body");
+    expect(unclosed[0]).toMatchObject({ kind: "directive", name: "details", closed: false });
+  });
+
+  it("groups consecutive sibling tab/column/card directives implicitly and respects fenced code inside directives", () => {
+    const implicitTabs = parseMarkdown(
+      ":::tab One\nfirst\n:::\n\n:::tab Two\nsecond\n:::",
+    );
+    expect(implicitTabs).toHaveLength(1);
+    expect(implicitTabs[0]).toMatchObject({ kind: "directive", name: "tabs" });
+    if (implicitTabs[0]?.kind === "directive") {
+      expect(implicitTabs[0].blocks).toHaveLength(2);
+    }
+
+    const withFence = parseMarkdown(
+      ":::note With fence\n```md\n:::\n```\nStill inside\n:::",
+    );
+    expect(withFence).toHaveLength(1);
+    if (withFence[0]?.kind === "directive") {
+      expect(withFence[0].blocks).toHaveLength(2);
+      expect(withFence[0].blocks[0]).toMatchObject({ kind: "code", lang: "md", text: ":::" });
+      expect(withFence[0].closed).toBe(true);
+    }
+  });
+
+  it("preserves full fence info string for diff fences", () => {
+    const blocks = parseMarkdown("```diff src/app.ts\n-old\n+new\n```");
+    expect(blocks).toEqual([
+      { kind: "code", lang: "diff", info: "diff src/app.ts", text: "-old\n+new" },
+    ]);
+  });
+
+  it("parses bare prose file:line locations while skipping URLs and links", () => {
+    const blocks = parseMarkdown(
+      "Check src/foo.ts:42, ./a/b.rs:3:7, src/x.ts:4-9, src/y.rs:108,234 and https://example.com/a.ts:10.",
+    );
+    expect(blocks).toHaveLength(1);
+    const spans = blocks[0]?.kind === "p" ? blocks[0].spans : [];
+    const locs = spans.filter((s) => s.kind === "location");
+    expect(locs.map((l) => (l.kind === "location" ? l.text : ""))).toEqual([
+      "src/foo.ts:42",
+      "./a/b.rs:3:7",
+      "src/x.ts:4-9",
+      "src/y.rs:108,234",
+    ]);
+    expect(spans.some((s) => s.kind === "link" && s.href === "https://example.com/a.ts:10")).toBe(true);
+  });
+
+  it("maintains exact append-only streaming equivalence in parseMarkdownCached across directives and details", () => {
+    const doc = [
+      "Intro paragraph.",
+      "",
+      ":::warning Cache hit",
+      "Check src/app.ts:12 before continuing.",
+      ":::",
+      "",
+      ":::tab First",
+      "Alpha",
+      ":::",
+      "",
+      ":::tab Second",
+      "Beta",
+      ":::",
+      "",
+      "<details>",
+      "<summary>Logs</summary>",
+      "```diff src/a.ts",
+      "-a",
+      "+b",
+      "```",
+      "</details>",
+      "",
+      "Outro.",
+    ].join("\n");
+
+    for (let n = 1; n <= doc.length; n += 7) {
+      const prefix = doc.slice(0, n);
+      expect(parseMarkdownCached(prefix)).toEqual(parseMarkdown(prefix));
+    }
+    expect(parseMarkdownCached(doc)).toEqual(parseMarkdown(doc));
+  });
+});

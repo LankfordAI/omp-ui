@@ -79,6 +79,7 @@ import {
   setHostUriSchemesCommand,
   autoresearchArmMessage,
   vibeArmMessage,
+  preciseArmMessage,
   sessionSpendArmMessage,
   type SessionSpendSnapshot,
   mintLineageDirName,
@@ -2548,6 +2549,13 @@ export class SessionManager {
         type: "prompt",
         id: `omp-ui-initial-vibe-${randomUUID()}`,
         message: vibeArmMessage(),
+      });
+    }
+    if (bridgeLoaded.precise) {
+      initialCommands.push({
+        type: "prompt",
+        id: `omp-ui-initial-precise-${randomUUID()}`,
+        message: preciseArmMessage(),
       });
     }
     if (bridgeLoaded.plan) {

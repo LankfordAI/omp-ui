@@ -260,4 +260,21 @@ describe("file-links", () => {
     expect(formatLineRangeSuffix(12, 12)).toBe(":12");
     expect(formatLineRangeSuffix(12, 24)).toBe(":12–24");
   });
+
+  it("handles en-dash ranges, comma-separated line lists, directives, and bare locations (#1752)", () => {
+    expect(splitPathAndLines("src/x.ts:4–9")).toEqual({ pathPart: "src/x.ts", line: 4, endLine: 9 });
+    expect(splitPathAndLines("src/y.rs:108,234")).toEqual({ pathPart: "src/y.rs", line: 108 });
+
+    const index = collectSessionFiles([], "/repo");
+    const md = [
+      ":::note See `src/in-title.ts:5`",
+      "Check src/bare-loc.ts:42 and `src/in-directive.ts:10,20`.",
+      ":::",
+    ].join("\n");
+    expect(collectCandidateFilePaths(parseMarkdownCached(md), index, "/repo")).toEqual([
+      "src/in-title.ts",
+      "src/bare-loc.ts",
+      "src/in-directive.ts",
+    ]);
+  });
 });

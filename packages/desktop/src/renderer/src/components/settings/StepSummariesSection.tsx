@@ -14,12 +14,18 @@ import { Row, SettingControl, layerBadge } from "./rows";
  */
 export function StepSummariesSection({
   tokenUsageEntry,
+  usageEnabledEntry,
+  usageItemsEntry,
   stepSummariesEntry,
   pendingKey,
   commit,
 }: {
-  /** The display.showTokenUsage snapshot entry; undefined when omp predates it. */
+  /** The legacy display.showTokenUsage snapshot entry (pre-19.6.0). */
   tokenUsageEntry: OmpSettingEntry | undefined;
+  /** The display.usage.enabled snapshot entry (omp 19.6.0+). */
+  usageEnabledEntry?: OmpSettingEntry;
+  /** The display.usage.items snapshot entry (omp 19.6.0+). */
+  usageItemsEntry?: OmpSettingEntry;
   /** The display.stepSummaries snapshot entry; undefined when omp predates it (pre-19.4.11). */
   stepSummariesEntry: OmpSettingEntry | undefined;
   pendingKey: string | null;
@@ -27,10 +33,24 @@ export function StepSummariesSection({
 }) {
   if (stepSummariesEntry === undefined) return null;
 
-  const ptyNote =
-    tokenUsageEntry?.value === true
-      ? ""
-      : " PTY/terminal tabs also need display.showTokenUsage on to show captions there; native transcript tabs always show usage rows and captions.";
+  const hasNewUsageKeys =
+    usageEnabledEntry !== undefined || usageItemsEntry !== undefined;
+  let ptyNote = "";
+  if (hasNewUsageKeys) {
+    const requestUsageShown =
+      usageEnabledEntry?.value !== false &&
+      Array.isArray(usageItemsEntry?.value) &&
+      usageItemsEntry.value.some(
+        (v) => typeof v === "string" && v.startsWith("request."),
+      );
+    if (!requestUsageShown) {
+      ptyNote =
+        " PTY/terminal tabs also need display.usage.enabled on with at least one request.* item in display.usage.items to show captions there; native transcript tabs always show usage rows and captions.";
+    }
+  } else if (tokenUsageEntry?.value !== true) {
+    ptyNote =
+      " PTY/terminal tabs also need display.showTokenUsage on to show captions there; native transcript tabs always show usage rows and captions.";
+  }
 
   return (
     <section className="px-4 pt-3">

@@ -82,6 +82,7 @@ const TRANSITION_KEY = ${JSON.stringify(VIBE_MODE_TRANSITION_KEY)};
 const LIFECYCLE_TYPE = ${JSON.stringify(VIBE_LIFECYCLE_CUSTOM_TYPE)};
 const TOOL_NAMES = ${JSON.stringify(VIBE_TOOL_NAMES)};
 const PLAN_KEEP = "Exit plan mode before entering vibe mode.";
+const PRECISE_KEEP = "Exit precise mode before entering vibe mode.";
 const GOAL_KEEP = "Exit or drop the current goal before entering vibe mode.";
 const BUSY_REFUSAL = "Stop the current turn before entering vibe mode.";
 const SESSION_APIS = [
@@ -123,6 +124,7 @@ interface SessionLike {
   getToolByName?: (name: string) => unknown;
   getEnabledToolNames?: () => unknown;
   getPlanModeState?: () => unknown;
+  getPreciseModeState?: () => unknown;
   getGoalModeState?: () => unknown;
   getAgentId?: () => unknown;
   hasBuiltInTool?: (name: string) => unknown;
@@ -223,6 +225,16 @@ export default function (pi: ExtensionApi) {
 
   function planOn(): boolean {
     const read = rootSession?.getPlanModeState;
+    if (typeof read !== "function") return false;
+    try {
+      return asRecord(read.call(rootSession))?.enabled === true;
+    } catch {
+      return false;
+    }
+  }
+
+  function preciseOn(): boolean {
+    const read = rootSession?.getPreciseModeState;
     if (typeof read !== "function") return false;
     try {
       return asRecord(read.call(rootSession))?.enabled === true;
@@ -538,6 +550,7 @@ export default function (pi: ExtensionApi) {
 
   function refusal(): string | null {
     if (planOn()) return PLAN_KEEP;
+    if (preciseOn()) return PRECISE_KEEP;
     if (goalOn()) return GOAL_KEEP;
     return null;
   }

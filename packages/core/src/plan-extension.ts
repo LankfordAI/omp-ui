@@ -315,6 +315,8 @@ const HTML_UNAVAILABLE =
 const PLAN_GOAL_BLOCK = "Drop the current goal before entering Plan mode.";
 /** What Plan entry answers with when vibe mode owns the mode slot. */
 const PLAN_VIBE_BLOCK = "Exit vibe mode before entering Plan mode.";
+/** What Plan entry answers with when precise mode owns the mode slot. */
+const PLAN_PRECISE_BLOCK = "Exit precise mode before entering plan mode.";
 
 /** What omp's plan-mode write guard reads, and what the wrapper below fakes. */
 interface PlanModeState {
@@ -375,6 +377,8 @@ interface PlanSession {
   getGoalModeState?: () => unknown;
   /** omp's vibe state, read only to decide whether Plan may take the mode slot. */
   getVibeModeState?: () => unknown;
+  /** omp 19.6.0's precise state, read only to decide whether Plan may take the mode slot. */
+  getPreciseModeState?: () => unknown;
   /**
    * Delivers a hidden instruction into the conversation. Unsupported surface
    * like the rest of this session access; absent on an older omp, in which
@@ -1655,6 +1659,22 @@ export default function (pi: PlanExtensionApi) {
     }
   }
 
+  /**
+   * Precise mode owns the same single mode slot: an active precise session
+   * blocks Plan entry, mirroring the precise bridge's refusal while Plan is on.
+   */
+  function preciseActive(active: PlanSession): boolean {
+    const read = active.getPreciseModeState;
+    if (typeof read !== "function") return false;
+    try {
+      const state: unknown = read.call(active);
+      if (state === null || typeof state !== "object" || !("enabled" in state)) return false;
+      return state.enabled === true;
+    } catch {
+      return false;
+    }
+  }
+
   pi.registerCommand(TRANSCRIPT_COMMAND, {
     description: "Review an exact HTML source from the current transcript",
     handler: (args: string, ctx: { ui: PlanUi }): Promise<void> => {
@@ -1704,6 +1724,7 @@ export default function (pi: PlanExtensionApi) {
               const reason = goalBlocksPlan(owner.active);
               if (reason !== null) throw new TranscriptError("unavailable", reason);
               if (vibeActive(owner.active)) throw new TranscriptError("unavailable", PLAN_VIBE_BLOCK);
+              if (preciseActive(owner.active)) throw new TranscriptError("unavailable", PLAN_PRECISE_BLOCK);
               format = "html";
               await enterPlanMode(owner.active, assertCurrent);
               assertCurrent();
@@ -1815,6 +1836,7 @@ export default function (pi: PlanExtensionApi) {
             const reason = goalBlocksPlan(active);
             if (reason !== null) return reason;
             if (vibeActive(active)) return PLAN_VIBE_BLOCK;
+            if (preciseActive(active)) return PLAN_PRECISE_BLOCK;
             await enterPlanMode(active);
             return null;
           });

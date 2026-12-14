@@ -9,13 +9,21 @@ import { CommitField, FIELD, layerBadge } from "./rows";
 
 /**
  * omp's thinking levels, least to most intensive (upstream
- * `packages/catalog/src/effort.ts` THINKING_EFFORTS, transcribed at v19.4.3).
+ * `packages/catalog/src/effort.ts` THINKING_EFFORTS, transcribed at v19.6.0).
  * A record value publishes no option list through `omp config list`, so — the
  * way PAUSED_PROVIDER_SPECS curates its roster — the effort names are
  * transcribed here; omp validates the write anyway and an unknown effort
  * entry is dropped upstream when the ceilings are compiled.
  */
-const EFFORT_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
+const EFFORT_LEVELS = [
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "persistent",
+] as const;
 type EffortLevel = (typeof EFFORT_LEVELS)[number];
 
 function isEffort(value: unknown): value is EffortLevel {

@@ -1,5 +1,8 @@
 import type { CSSProperties, ReactNode } from "react";
+import { goalOwnsSession } from "@omp-ui/core/goal";
 import { cn } from "../lib/cn";
+import { findPlanReviewForPlanner } from "../lib/sidebar-sessions";
+import { defaultManualEffort, thinkingDisplayLabel } from "../lib/thinking-labels";
 import { projectKey } from "../lib/project-key";
 import { selectableHostsForSession, type SelectableHost } from "../lib/repository-members";
 import { modelFastTier } from "../lib/rpc-types";
@@ -57,6 +60,7 @@ export function useComposerOptionsState({
   offerMachine,
 }: Pick<ComposerOptionsContentProps, "tabId" | "chat" | "projectCwd" | "instanceId" | "offerMachine">) {
   const planEnabled = useStore((s) => effectivePlanEnabled(s, tabId));
+  const precise = useStore((s) => s.rpc[tabId]?.precise ?? null);
   const defaultAgentMode = useStore((s) => s.state?.defaultAgentMode ?? "plan");
   const model = useStore((s) => s.rpc[tabId]?.model ?? null);
   // A held session runs on omp's fallback, which the user never chose (#932).
@@ -75,6 +79,8 @@ export function useComposerOptionsState({
   );
   return {
     planEnabled,
+    precise,
+    preciseEnabled: precise?.enabled === true,
     defaultAgentMode,
     model,
     held,
@@ -110,11 +116,33 @@ export function ComposerOptionsContent({
     workspaceDisabled, onCreateWorktree, finishTabId, offerMachine,
     machineDisabled, onPickMachine, onModeSelected, hotkeyOpens,
   } = props;
-  const { planEnabled, thinkingLevel, efforts, auto, levelColour, fastVisible, branchVisible, machineVisible } = useComposerOptionsState(props);
+  const { planEnabled, precise, thinkingLevel, efforts, auto, levelColour, fastVisible, branchVisible, machineVisible } = useComposerOptionsState(props);
   const setThinkingLevel = useStore((s) => s.setThinkingLevel);
+  const setPreciseMode = useStore((s) => s.setPreciseMode);
+  const goal = useStore((s) => s.rpc[tabId]?.goal ?? null);
+  const vibe = useStore((s) => s.rpc[tabId]?.vibe ?? null);
+  const planReviewLocksPlan = useStore((s) => {
+    const pr = findPlanReviewForPlanner(s.state, tabId);
+    return (
+      pr !== undefined &&
+      (pr.phase === "building" ||
+        pr.phase === "awaiting-planner" ||
+        pr.phase === "reviewing" ||
+        pr.phase === "paused")
+    );
+  });
+  const goalBlocksPrecise = goalOwnsSession(goal);
+  const vibeBlocksPrecise = vibe?.enabled === true;
+  const preciseBlockedReason = goalBlocksPrecise
+    ? "Drop the current goal before entering precise mode"
+    : vibeBlocksPrecise
+      ? "Exit vibe mode before entering precise mode"
+      : planReviewLocksPlan
+        ? "Linked plan review keeps this planner read-only in Plan mode while active."
+        : undefined;
   const advisorOn = useStore((s) => findRecord(s.state, tabId)?.advisor ?? false);
   const autoTitle = `Auto — omp classifies each prompt; this turn: ${thinkingLevel ?? "—"}`;
-  const levelText = thinkingLevel ?? "Thinking —";
+  const levelText = thinkingLevel !== null ? thinkingDisplayLabel(thinkingLevel) : "Thinking —";
   const density = compact ? "touch" : "desktop";
   const fastRow = (
     <OptionRow compact={compact} icon={<IconFast />}>
@@ -153,7 +181,16 @@ export function ComposerOptionsContent({
                 label="Auto"
                 title={autoTitle}
                 disabled={disabled}
-                onChange={(next) => void setThinkingLevel(tabId, next ? "auto" : thinkingLevel !== null && efforts.includes(thinkingLevel) ? thinkingLevel : efforts[efforts.length - 1]!)}
+                onChange={(next) =>
+                  void setThinkingLevel(
+                    tabId,
+                    next
+                      ? "auto"
+                      : thinkingLevel !== null && efforts.includes(thinkingLevel)
+                        ? thinkingLevel
+                        : (defaultManualEffort(efforts) ?? efforts[efforts.length - 1]!),
+                  )
+                }
               />
             </OptionRow>
             <div className={cn("pb-1.5 pl-[30px] pr-2", compact && "py-2")}>
@@ -171,6 +208,28 @@ export function ComposerOptionsContent({
         {!chat && (
           <OptionRow compact={compact} icon={planEnabled ? <IconPlanMode /> : <IconBuildMode />} label="Mode">
             <BuildPlanControl tabId={tabId} disabled={disabled} onSelected={onModeSelected} />
+          </OptionRow>
+        )}
+        {precise?.available === true && (
+          <OptionRow
+            compact={compact}
+            icon={<IconThinking />}
+            label="Precise"
+            iconStyle={precise.enabled ? { color: "var(--color-iris)" } : undefined}
+          >
+            <span className="mr-auto min-w-0 truncate text-xs text-ink-faint">
+              Auto-continue on cut corners
+            </span>
+            <Switch
+              on={precise.enabled}
+              label="Precise mode"
+              title={
+                preciseBlockedReason ??
+                "Precise mode — auto-continues up to 3 times if cut corners are detected (/precise)"
+              }
+              disabled={disabled || (!precise.enabled && preciseBlockedReason !== undefined)}
+              onChange={(next) => void setPreciseMode(tabId, next)}
+            />
           </OptionRow>
         )}
         <OptionRow compact={compact} icon={<IconAdvisor />} label="Advisor">
