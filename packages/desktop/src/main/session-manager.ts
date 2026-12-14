@@ -99,6 +99,7 @@ import {
   ensureSessionTempDir,
   removeSessionTempDir,
   sessionTempChildEnv,
+  supportsSessionTempIsolation,
   routineGuardArmMessage,
   MAX_DOCUMENT_BATCH_BYTES,
   readScratchDocument,
@@ -482,6 +483,8 @@ export interface SessionManagerDependencies {
   getTempBaseDir?: () => string;
   /** Host identifier stamped into per-session temp `.owner` markers (defaults to registry `instanceId`). */
   getHostId?: () => string;
+  /** Target OS platform (defaults to `process.platform`); injectable for tests. */
+  platform?: NodeJS.Platform;
   send: (channel: string, ...args: unknown[]) => void;
   broadcast: () => Promise<void>;
   attention?: Attention;
@@ -714,6 +717,7 @@ export class SessionManager {
       subagentSpawnConfig: () => this.subagentSpawnConfig(),
       hostId: () => this.hostId(),
       baseTmpDir: () => this.tempBaseDir(),
+      platform: () => this.platform(),
       // The warm child's spawn env carries provider credentials through this
       // overlay, captured at build (finding 9, ADR-0010).
       providerEnv: () => providerKeyEnv((envName) => deps.providerKeys.rolloutValue(envName)),
@@ -1203,14 +1207,20 @@ export class SessionManager {
     return this.deps.getHostId?.() ?? this.deps.registry.getSetting("instanceId");
   }
 
+  private platform(): NodeJS.Platform {
+    return this.deps.platform ?? process.platform;
+  }
+
   private buildSessionChildEnv(record: OwnedSessionRecord): NodeJS.ProcessEnv {
-    const dir = ensureSessionTempDir(
-      record.lineageDir,
-      this.hostId(),
-      this.tempBaseDir(),
-    );
+    const platform = this.platform();
+    const tempEnv = supportsSessionTempIsolation(platform)
+      ? sessionTempChildEnv(
+          ensureSessionTempDir(record.lineageDir, this.hostId(), this.tempBaseDir()),
+          platform,
+        )
+      : {};
     return {
-      ...sessionTempChildEnv(dir),
+      ...tempEnv,
       ...privateChildEnv(record.private),
     };
   }
@@ -2933,7 +2943,7 @@ export class SessionManager {
         adopted = null;
       }
     }
-    if (adopted !== null) {
+    if (adopted !== null && supportsSessionTempIsolation(this.platform())) {
       // Guarantee the warm slot's isolated temp dir exists on disk at adoption.
       ensureSessionTempDir(record.lineageDir, this.hostId(), this.tempBaseDir());
     }

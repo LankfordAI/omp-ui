@@ -94,6 +94,18 @@ export function sessionTempDirPath(
 }
 
 /**
+ * Per-session temp directory isolation is POSIX-only (issues #1710, #1739).
+ * On Windows, overriding `TEMP`/`TMP` splits `/tmp` between omp's virtual
+ * `bash`/`eval` mapping (`os.tmpdir()`) and drive-root resolution (`C:\tmp`)
+ * used by `read`/`write` and native child processes.
+ */
+export function supportsSessionTempIsolation(
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return platform !== "win32";
+}
+
+/**
  * Environment overrides pointing an omp child's temp root at `dir`.
  * Merged into `childEnv` per spawn — never mutates omp-ui's own `process.env`.
  */
@@ -101,7 +113,7 @@ export function sessionTempChildEnv(
   dir: string,
   platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
-  return platform === "win32" ? { TEMP: dir, TMP: dir } : { TMPDIR: dir };
+  return supportsSessionTempIsolation(platform) ? { TMPDIR: dir } : {};
 }
 
 function isCanonicalSessionTempDir(baseTmpDir: string, dir: string): boolean {

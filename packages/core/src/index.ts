@@ -859,6 +859,7 @@ export {
   sessionTempChildEnv,
   sessionTempDirName,
   sessionTempDirPath,
+  supportsSessionTempIsolation,
   sweepTempRoot,
   type SessionTempOwner,
   type SweepTempRootOptions,

@@ -8,6 +8,7 @@ import {
   Registry,
   resolveOmpBinary,
   sessionTempDirPath,
+  supportsSessionTempIsolation,
   type RpcFrame,
 } from "@omp-ui/core";
 import { SessionManager } from "./session-manager";
@@ -162,7 +163,6 @@ describe("session temp isolation live proof (issue #1710)", () => {
     });
     const rec1 = registry.findSession(first.tabId)!;
     const tempDir1 = sessionTempDirPath(rec1.lineageDir, tempBase);
-    expect(fs.existsSync(tempDir1)).toBe(true);
 
     await waitFor(
       () => frames.get(first.tabId)?.find((f) => f.type === "ready"),
@@ -170,11 +170,33 @@ describe("session temp isolation live proof (issue #1710)", () => {
       "session 1 ready",
     );
 
+    if (!supportsSessionTempIsolation()) {
+      // On Windows (#1739), per-session temp isolation is disabled: no ou-* dir is
+      // created and the child inherits the system TEMP unchanged.
+      expect(fs.existsSync(tempDir1)).toBe(false);
+      const outFile = path.join(root, "win-temp-probe.txt");
+      manager.rpcSend(first.tabId, {
+        type: "bash",
+        id: "tmp-probe-win",
+        command: `printf '%s' "$TEMP" > "${outFile.replaceAll("\\", "/")}"`,
+      });
+      const bashResp = await waitFor(
+        () => frames.get(first.tabId)?.find((f) => isResponseForId(f, "tmp-probe-win")),
+        30_000,
+        "session 1 win32 bash response",
+      );
+      expect(bashResp.success).toBe(true);
+      const observedTemp = fs.readFileSync(outFile, "utf8").trim();
+      expect(observedTemp).not.toContain("ou-");
+      expect(path.resolve(observedTemp).toLowerCase()).toBe(path.resolve(os.tmpdir()).toLowerCase());
+      await expect(manager.settleSession(first.tabId)).resolves.toBe(true);
+      return;
+    }
+
+    expect(fs.existsSync(tempDir1)).toBe(true);
+
     const markerFile = "live-proof.txt";
-    const probeCmd =
-      process.platform === "win32"
-        ? `echo isolated> "%TEMP%\\${markerFile}"`
-        : `printf isolated > "$TMPDIR/${markerFile}"`;
+    const probeCmd = `printf isolated > "$TMPDIR/${markerFile}"`;
     manager.rpcSend(first.tabId, {
       type: "bash",
       id: "tmp-probe-1",

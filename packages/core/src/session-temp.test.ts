@@ -16,6 +16,7 @@ import {
   sessionTempChildEnv,
   sessionTempDirName,
   sessionTempDirPath,
+  supportsSessionTempIsolation,
   sweepTempRoot,
 } from "./session-temp";
 
@@ -58,6 +59,14 @@ describe("sessionTempDirName & sessionTempDirPath", () => {
   });
 });
 
+describe("supportsSessionTempIsolation", () => {
+  it("enables isolation on POSIX platforms and disables it on win32", () => {
+    expect(supportsSessionTempIsolation("linux")).toBe(true);
+    expect(supportsSessionTempIsolation("darwin")).toBe(true);
+    expect(supportsSessionTempIsolation("win32")).toBe(false);
+  });
+});
+
 describe("sessionTempChildEnv", () => {
   it("sets TMPDIR on POSIX platforms", () => {
     expect(sessionTempChildEnv("/tmp/ou-0123456789ab", "linux")).toEqual({
@@ -68,11 +77,8 @@ describe("sessionTempChildEnv", () => {
     });
   });
 
-  it("sets TEMP and TMP on win32", () => {
-    expect(sessionTempChildEnv("C:\\Temp\\ou-0123456789ab", "win32")).toEqual({
-      TEMP: "C:\\Temp\\ou-0123456789ab",
-      TMP: "C:\\Temp\\ou-0123456789ab",
-    });
+  it("returns empty overrides on win32 so inherited TEMP/TMP stay intact", () => {
+    expect(sessionTempChildEnv("C:\\Temp\\ou-0123456789ab", "win32")).toEqual({});
   });
 });
 

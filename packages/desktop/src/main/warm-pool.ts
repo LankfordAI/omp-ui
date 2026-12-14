@@ -8,6 +8,7 @@ import {
   mintLineageDirName,
   removeSessionTempDir,
   sessionTempChildEnv,
+  supportsSessionTempIsolation,
   type OwnedSessionRecord,
   type Registry,
 } from "@omp-ui/core";
@@ -60,6 +61,8 @@ export interface WarmRpcPoolDeps {
   hostId?: () => string;
   /** Base temporary directory (defaults to `os.tmpdir()`); injectable for tests. */
   baseTmpDir?: () => string;
+  /** Target OS platform (defaults to `process.platform`); injectable for tests. */
+  platform?: () => NodeJS.Platform;
 }
 
 /** Two consecutive build failures park the pool for the process — a machine that cannot boot one warm child will not benefit from retries. */
@@ -230,6 +233,10 @@ export class WarmRpcPool {
     return this.deps.baseTmpDir?.() ?? os.tmpdir();
   }
 
+  #platform(): NodeJS.Platform {
+    return this.deps.platform?.() ?? process.platform;
+  }
+
   /** True while a reserve could ever succeed (ungated, switched on, not failed out). */
   available(): boolean {
     if (!this.deps.enabled()) return false;
@@ -345,11 +352,13 @@ export class WarmRpcPool {
         void removeSessionTempDir(plan.template.lineageDir, baseTmpDir);
         return;
       }
-      const sessionTempDir = ensureSessionTempDir(
-        plan.template.lineageDir,
-        this.#hostId(),
-        baseTmpDir,
-      );
+      const platform = this.#platform();
+      const childEnv = supportsSessionTempIsolation(platform)
+        ? sessionTempChildEnv(
+            ensureSessionTempDir(plan.template.lineageDir, this.#hostId(), baseTmpDir),
+            platform,
+          )
+        : {};
       let resolveReady: () => void = () => {};
       const ready = new Promise<void>((resolve) => {
         resolveReady = resolve;
@@ -365,7 +374,7 @@ export class WarmRpcPool {
         // the auto-thinking flag — mirror it or frames lack configured:"auto".
         ...(plan.template.thinkingLevel === "auto" ? { thinking: "auto" } : {}),
         configOverlays,
-        childEnv: sessionTempChildEnv(sessionTempDir),
+        childEnv,
         ...(this.deps.providerEnv !== undefined ? { providerEnv: this.deps.providerEnv() } : {}),
         extensions,
         onBootReady: resolveReady,

@@ -298,7 +298,7 @@ type SwarmAnswerHooks = Partial<
 > &
   Partial<Pick<SwarmManager, "onFrame" | "onExit" | "hostToolRoleForRecord">>;
 
-function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: string; knowledgeHome?: Core.KnowledgeHome | null; appVersion?: string; mainLog?: (line: string) => void; attention?: Attention; swarm?: SwarmAnswerHooks; planReviews?: SessionManagerDependencies["planReviews"]; providerEnv?: Record<string, string>; hasOAuthProvider?: () => boolean; hasConfiguredModelsFileProvider?: () => boolean; spawnGate?: SpawnGate; planVerify?: (html: string, themeId: string, signal: AbortSignal) => Promise<Core.PlanRenderResult>; hostNotify?: (tabId: string, title: string | null, message: string) => string; vaultProject?: (displayName: string, projectCwd: string) => Promise<Core.VaultProjectIdentity>; warm?: boolean; hibernateIdleMinutes?: number; resolveModelHold?: SessionManagerDependencies["resolveModelHold"]; readModelSelectorError?: SessionManagerDependencies["readModelSelectorError"]; readModelCatalog?: SessionManagerDependencies["readModelCatalog"]; sessionScheduler?: SessionManagerDependencies["sessionScheduler"]; fleetHosts?: SessionManagerDependencies["fleetHosts"]; localProjectAdd?: SessionManagerDependencies["localProjectAdd"]; hasRemoteInstances?: SessionManagerDependencies["hasRemoteInstances"]; fleetWake?: SessionManagerDependencies["fleetWake"]; themes?: SessionManagerDependencies["themes"]; artifacts?: SessionManagerDependencies["artifacts"]; onTurnEnded?: SessionManagerDependencies["onTurnEnded"] } = {}): {
+function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: string; knowledgeHome?: Core.KnowledgeHome | null; appVersion?: string; mainLog?: (line: string) => void; attention?: Attention; swarm?: SwarmAnswerHooks; planReviews?: SessionManagerDependencies["planReviews"]; providerEnv?: Record<string, string>; hasOAuthProvider?: () => boolean; hasConfiguredModelsFileProvider?: () => boolean; spawnGate?: SpawnGate; planVerify?: (html: string, themeId: string, signal: AbortSignal) => Promise<Core.PlanRenderResult>; hostNotify?: (tabId: string, title: string | null, message: string) => string; vaultProject?: (displayName: string, projectCwd: string) => Promise<Core.VaultProjectIdentity>; warm?: boolean; hibernateIdleMinutes?: number; resolveModelHold?: SessionManagerDependencies["resolveModelHold"]; readModelSelectorError?: SessionManagerDependencies["readModelSelectorError"]; readModelCatalog?: SessionManagerDependencies["readModelCatalog"]; sessionScheduler?: SessionManagerDependencies["sessionScheduler"]; fleetHosts?: SessionManagerDependencies["fleetHosts"]; localProjectAdd?: SessionManagerDependencies["localProjectAdd"]; hasRemoteInstances?: SessionManagerDependencies["hasRemoteInstances"]; fleetWake?: SessionManagerDependencies["fleetWake"]; themes?: SessionManagerDependencies["themes"]; artifacts?: SessionManagerDependencies["artifacts"]; onTurnEnded?: SessionManagerDependencies["onTurnEnded"]; platform?: NodeJS.Platform } = {}): {
   manager: SessionManager;
   registry: Core.Registry;
   broadcast: Mock;
@@ -391,6 +391,7 @@ function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: 
     getChatsRoot: () => path.join(base, "chats"),
     getFleetWorkspacesRoot: () => path.join(base, "fleet-workspaces"),
     getTempBaseDir: () => tempBaseDir,
+    platform: opts.platform,
     send: (channel, ...args) => sent.push({ channel, args }),
     broadcast,
     attention: opts.attention,
@@ -13361,7 +13362,7 @@ describe("linked plan-to-build review pair atomic worktree & lifecycle rules (is
 
 describe("session temp isolation and lifecycle cleanup (issue #1710)", () => {
   it("creates and passes per-session temp dir on cold RPC and PTY spawns, removes on settle, and recreates on resume", async () => {
-    const { manager, registry, tempBaseDir } = setup({ mode: "rpc-ui" });
+    const { manager, registry, tempBaseDir } = setup({ mode: "rpc-ui", platform: "linux" });
     const { tabId } = await manager.spawn({
       origin: "new",
       projectCwd: PROJECT,
@@ -13375,7 +13376,7 @@ describe("session temp isolation and lifecycle cleanup (issue #1710)", () => {
     const rec = registry.findSession(tabId)!;
     const expectedDir = Core.sessionTempDirPath(rec.lineageDir, tempBaseDir);
     const rpcOpts = RpcClientMock.mock.calls.at(-1)?.[0] as { childEnv?: NodeJS.ProcessEnv };
-    expect(rpcOpts.childEnv).toEqual(Core.sessionTempChildEnv(expectedDir));
+    expect(rpcOpts.childEnv).toEqual(Core.sessionTempChildEnv(expectedDir, "linux"));
     expect(fs.existsSync(expectedDir)).toBe(true);
     expect(manager.isTempLineageRetained(rec.lineageDir)).toBe(true);
 
@@ -13405,12 +13406,12 @@ describe("session temp isolation and lifecycle cleanup (issue #1710)", () => {
     });
     const ptyRec = registry.findSession(ptyTabId)!;
     const expectedPtyDir = Core.sessionTempDirPath(ptyRec.lineageDir, tempBaseDir);
-    expect(spawnCalls.at(-1)?.childEnv).toEqual(Core.sessionTempChildEnv(expectedPtyDir));
+    expect(spawnCalls.at(-1)?.childEnv).toEqual(Core.sessionTempChildEnv(expectedPtyDir, "linux"));
     expect(fs.existsSync(expectedPtyDir)).toBe(true);
   });
 
   it("retains the session temp dir across idle hibernation and removes it on deleteSession", async () => {
-    const { manager, registry, tempBaseDir } = setup({ mode: "rpc-ui" });
+    const { manager, registry, tempBaseDir } = setup({ mode: "rpc-ui", platform: "linux" });
     await manager.spawn({ origin: "resume", resumeTabId: TAB, cols: 80, rows: 24 });
     const expectedDir = Core.sessionTempDirPath(LINEAGE, tempBaseDir);
     expect(fs.existsSync(expectedDir)).toBe(true);
@@ -13449,7 +13450,7 @@ describe("session temp isolation and lifecycle cleanup (issue #1710)", () => {
   });
 
   it("removes the session temp dir during rollbackSpawn when fresh spawn fails", async () => {
-    const { manager, tempBaseDir } = setup({ mode: "rpc-ui" });
+    const { manager, tempBaseDir } = setup({ mode: "rpc-ui", platform: "linux" });
     const mintedLineage = "omp-ui--proj--99999999-8888-7777-6666-555555555555";
     mintLineageDirNameMock.mockReturnValueOnce(mintedLineage);
     RpcClientMock.mockImplementationOnce(() => {
@@ -13471,5 +13472,76 @@ describe("session temp isolation and lifecycle cleanup (issue #1710)", () => {
 
     const expectedDir = Core.sessionTempDirPath(mintedLineage, tempBaseDir);
     expect(fs.existsSync(expectedDir)).toBe(false);
+  });
+
+  it("skips per-session temp isolation on win32 across cold RPC, PTY, private, and warm-adopted spawns (issue #1739)", async () => {
+    const projectCwd = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-win-temp-"));
+    try {
+      const { manager, crumbs, tempBaseDir } = setup({
+        mode: "rpc-ui",
+        warm: true,
+        project: projectCwd,
+        platform: "win32",
+      });
+      const freshRpc = {
+        origin: "new",
+        projectCwd,
+        mode: "rpc-ui",
+        advisor: false,
+        cols: 80,
+        rows: 24,
+        worktree: null,
+        planMode: false,
+      } as const;
+
+      // 1. Cold RPC spawn: no temp dir created, no TEMP/TMP/TMPDIR override.
+      const callsBeforeCold = RpcClientMock.mock.calls.length;
+      await manager.spawn(freshRpc);
+      // Wait for the background warm-pool refill triggered by the first spawn to park.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(RpcClientMock.mock.calls.length).toBeGreaterThanOrEqual(callsBeforeCold + 2);
+      const coldRpcOpts = RpcClientMock.mock.calls[callsBeforeCold]?.[0] as { childEnv?: NodeJS.ProcessEnv };
+      const warmBuildOpts = RpcClientMock.mock.calls.at(-1)?.[0] as { childEnv?: NodeJS.ProcessEnv };
+      for (const env of [coldRpcOpts.childEnv, warmBuildOpts.childEnv]) {
+        expect(env).toEqual({});
+        expect(env?.TEMP).toBeUndefined();
+        expect(env?.TMP).toBeUndefined();
+        expect(env?.TMPDIR).toBeUndefined();
+      }
+      expect(fs.readdirSync(tempBaseDir)).toEqual([]);
+
+      // 2. Warm-slot adoption: adopts the parked slot without creating an ou-* dir.
+      const { tabId: warmTabId } = await manager.spawn(freshRpc);
+      expect(crumbs.some((c) => c.kind === "warm-adopt" && c.tabId === warmTabId)).toBe(true);
+      expect(fs.readdirSync(tempBaseDir)).toEqual([]);
+
+      // 3. Private RPC spawn: preserves HINDSIGHT_AUTO_RETAIN without temp overrides.
+      await manager.spawn({ ...freshRpc, private: true });
+      const privateRpcOpts = RpcClientMock.mock.calls.at(-1)?.[0] as { childEnv?: NodeJS.ProcessEnv };
+      expect(privateRpcOpts.childEnv).toEqual({ [Core.HINDSIGHT_AUTO_RETAIN_ENV]: "false" });
+      expect(privateRpcOpts.childEnv?.TEMP).toBeUndefined();
+      expect(privateRpcOpts.childEnv?.TMP).toBeUndefined();
+      expect(privateRpcOpts.childEnv?.TMPDIR).toBeUndefined();
+      expect(fs.readdirSync(tempBaseDir)).toEqual([]);
+
+      // 4. PTY spawn: no temp dir created, no temp overrides.
+      await manager.spawn({
+        origin: "new",
+        projectCwd,
+        mode: "pty",
+        advisor: false,
+        cols: 80,
+        rows: 24,
+        worktree: null,
+      });
+      const ptyEnv = spawnCalls.at(-1)?.childEnv as NodeJS.ProcessEnv | undefined;
+      expect(ptyEnv).toEqual({});
+      expect(ptyEnv?.TEMP).toBeUndefined();
+      expect(ptyEnv?.TMP).toBeUndefined();
+      expect(ptyEnv?.TMPDIR).toBeUndefined();
+      expect(fs.readdirSync(tempBaseDir)).toEqual([]);
+    } finally {
+      fs.rmSync(projectCwd, { recursive: true, force: true });
+    }
   });
 });
