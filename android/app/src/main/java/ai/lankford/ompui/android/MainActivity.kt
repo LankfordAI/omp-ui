@@ -15,6 +15,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputFilter
 import android.text.InputType
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.InputMethodManager
@@ -61,6 +62,7 @@ import androidx.window.layout.WindowInfoTracker
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import java.io.ByteArrayInputStream
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
@@ -84,8 +86,17 @@ class MainActivity : ComponentActivity() {
     private var fileOrigin: String? = null
     private val preferences by lazy { getSharedPreferences("connection", MODE_PRIVATE) }
 
-    private inner class HostView(val origin: String, token: String?) {
+    private inner class HostView(
+        val origin: String,
+        token: String?,
+        val tlsFingerprint: String? = null,
+        @Volatile var transport: PinnedHostTransport? = null,
+        @Volatile var session: PinnedSession? = null,
+        var bootstrapHtml: String? = null,
+    ) {
+        val viewOrigin = tlsFingerprint?.let { pinnedViewOrigin(origin, it) } ?: origin
         val view: WebView = createWebView(this)
+        var socketBridge: PinnedSocketBridge? = null
         @Volatile var closed = false          // read by shouldInterceptRequest on a WebView thread
         var background: Int? = null           // the host's last trusted canvas color
         var failed = false                    // a failure surface was shown for this view
@@ -94,17 +105,35 @@ class MainActivity : ComponentActivity() {
         var savePrompted = false
         var autoSignInTried = false
         var pendingToken: String? = token     // saved only once the host proves it accepted it
+        var discoveryAfterReject = false
+        var passwordAttempted = false
+        var needsReauthentication = false
         var shownAtMs = 0L
+
+        init {
+            if (tlsFingerprint != null) {
+                socketBridge = PinnedSocketBridge(
+                    view, viewOrigin,
+                    ownsView = { hosts[origin] === this && !closed && !clearingData },
+                    transport = { transport },
+                    credential = { pinnedCredential(this) },
+                    onUnauthorized = { reauthenticatePinned(this, confirmed = true) },
+                    onTransportFailure = { pinnedTransportFailed(this, it) },
+                ).also { it.install() }
+            }
+        }
     }
     private enum class Reason { LOGIN_PAGE, UNAUTHORIZED }
     private val hosts = LinkedHashMap<String, HostView>()   // main thread only
+    private val pinnedAttempts = LinkedHashMap<String, HostView>() // uncommitted candidates, main thread only
     @Volatile private var active: HostView? = null
     private val webView: WebView? get() = active?.view
-    private val trustedOrigin: String? get() = active?.origin
+    private val trustedOrigin: String? get() = active?.viewOrigin
     internal val activeHostBackground: Int? get() = active?.background
     private val savedHosts by lazy { SavedHosts(this) }
     private val signIns by lazy { SavedSignIns(this) }
     private val signInWorker = Executors.newSingleThreadExecutor()
+    private val pinnedWorker = Executors.newSingleThreadExecutor()
 
     private val filePicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val callback = pendingFiles
@@ -125,7 +154,22 @@ class MainActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         buildChrome()
-        downloads = WebDownloads(this, { webView }, { trustedOrigin }, ::notice)
+        downloads = WebDownloads(
+            this, { webView }, { trustedOrigin }, ::notice,
+            pinnedUpstreamOrigin = { active?.origin?.takeIf { active?.tlsFingerprint != null } },
+            pinnedOwner = {
+                val host = active
+                val transport = host?.transport
+                val credential = host?.let { pinnedCredential(it) }
+                if (host != null && transport != null && credential != null) {
+                    PinnedDownloadOwner(
+                        transport, credential,
+                        onFailure = { error -> pinnedTransportFailed(host, error) },
+                        onUnauthorized = { reauthenticatePinned(host, confirmed = true) },
+                    )
+                } else null
+            },
+        )
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = handleBack()
         })
@@ -345,6 +389,70 @@ class MainActivity : ComponentActivity() {
             formMessage.text = "Update Android System WebView or Chrome, then try again. This app requires document-start script and web-message listener support for safe host-scoped recovery, folding, and system-bar colors."
             return
         }
+        val savedPin = savedHosts.get(endpoint.origin)?.tlsFingerprint
+        val suppliedPin = endpoint.tlsFingerprint
+        if (suppliedPin == null && savedPin != null && runCatching {
+            HostPolicy.endpoint("${endpoint.origin}/?fp=$savedPin").tlsFingerprint != savedPin
+        }.getOrDefault(true)) {
+            showConnection()
+            formMessage.text = "This saved desktop fingerprint is invalid. Paste a fresh Android pairing link from that desktop."
+            formMessage.setTextColor(WARNING)
+            return
+        }
+        if (suppliedPin != null && suppliedPin != savedPin) {
+            confirmFingerprint(endpoint)
+            return
+        }
+        val pin = suppliedPin ?: savedPin
+        if (pin != null) {
+            openPinned(HostEndpoint(endpoint.origin, endpoint.initialUrl, endpoint.token, pin), allowStoredSession = savedPin == pin)
+        } else openUnpinned(endpoint)
+    }
+
+    private fun confirmFingerprint(endpoint: HostEndpoint) {
+        if (!canShowDialog()) return
+        val pin = endpoint.tlsFingerprint ?: return
+        AlertDialog.Builder(this)
+            .setTitle("Verify desktop fingerprint")
+            .setMessage("Compare this full fingerprint with Settings > Remote access on ${endpoint.origin} before connecting.\n\n$pin")
+            .setNegativeButton(R.string.dialog_cancel, null)
+            .setPositiveButton("Trust this key") { _, _ ->
+                if (!clearingData) openPinned(endpoint, allowStoredSession = false)
+            }
+            .show()
+    }
+
+    private fun openPinned(endpoint: HostEndpoint, allowStoredSession: Boolean) {
+        invalidatePinnedAttempts()
+        val pin = endpoint.tlsFingerprint ?: return
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)) {
+            showConnection()
+            formMessage.text = "Update Android System WebView or Chrome to use Android certificate pairing. Binary web messages are required."
+            formMessage.setTextColor(WARNING)
+            return
+        }
+        val existing = hosts[endpoint.origin]
+        if (allowStoredSession && existing != null && existing.tlsFingerprint == pin && !existing.failed &&
+            !existing.needsReauthentication && endpoint.token == null) {
+            show(existing)
+            return
+        }
+        if (savedHosts.get(endpoint.origin) == null && savedHosts.all().size >= SavedHostRules.MAX_HOSTS) {
+            showConnection()
+            formMessage.text = getString(R.string.saved_hosts_full, endpoint.origin)
+            formMessage.setTextColor(WARNING)
+            return
+        }
+        formMessage.text = "Verifying the pinned desktop connection…"
+        formMessage.setTextColor(FOREGROUND)
+        progress.visibility = View.VISIBLE
+        val host = HostView(endpoint.origin, endpoint.token, pin, PinnedHostTransport(endpoint.origin, pin))
+        pinnedAttempts.put(endpoint.origin, host)?.let { if (!it.closed) retire(it) }
+        startPinnedBootstrap(host, endpoint.token, allowStoredSession)
+    }
+
+    private fun openUnpinned(endpoint: HostEndpoint) {
+        invalidatePinnedAttempts()
         val existing = hosts[endpoint.origin]
         if (existing != null && !existing.failed && endpoint.token == null) {
             show(existing)
@@ -362,6 +470,203 @@ class MainActivity : ComponentActivity() {
         host.view.loadUrl(endpoint.initialUrl)
         progress.progress = 0
         progress.visibility = View.VISIBLE
+    }
+
+    private fun startPinnedBootstrap(host: HostView, token: String?, allowStoredSession: Boolean) {
+        runPinnedAttempt(host) {
+            val client = host.transport ?: return@runPinnedAttempt PinnedSignInResult.Failed.Network
+            if (token != null) client.signIn(SignIn.Token(token)) else {
+                val session = if (allowStoredSession) signIns.readPinnedSession(host.origin, host.tlsFingerprint!!) else null
+                host.session = session
+                client.bootstrap(session)
+            }
+        }
+    }
+
+    private fun startPinnedSignIn(host: HostView, signIn: SignIn) {
+        if (host.closed) return
+        host.session = null
+        if (signIn is SignIn.Password) host.passwordAttempted = true
+        progress.visibility = View.VISIBLE
+        runPinnedAttempt(host) {
+            host.transport?.signIn(signIn) ?: PinnedSignInResult.Failed.Network
+        }
+    }
+
+    private fun runPinnedAttempt(host: HostView, attempt: () -> PinnedSignInResult) {
+        try {
+            pinnedWorker.execute {
+                val result = try { attempt() } catch (error: Throwable) {
+                    if (hasPinnedCertificateMismatch(error)) PinnedSignInResult.Failed.CertificateMismatch
+                    else PinnedSignInResult.Failed.Network
+                }
+                runOnUiThread {
+                    if (isDestroyed || clearingData || host.closed) return@runOnUiThread
+                    if (pinnedAttempts[host.origin] !== host) {
+                        retire(host)
+                        return@runOnUiThread
+                    }
+                    handlePinnedResult(host, result)
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            if (!host.closed) retire(host)
+        }
+    }
+
+    private fun handlePinnedResult(host: HostView, result: PinnedSignInResult) {
+        if (BuildConfig.DEBUG) {
+            val label = when (result) {
+                is PinnedSignInResult.Accepted -> "Accepted"
+                PinnedSignInResult.Rejected -> "Rejected"
+                PinnedSignInResult.PasswordRequired -> "PasswordRequired"
+                is PinnedSignInResult.Throttled -> "Throttled"
+                is PinnedSignInResult.Failed.Status -> "Status(${result.code})"
+                PinnedSignInResult.Failed.BundleMissing -> "BundleMissing"
+                PinnedSignInResult.Failed.MarkerMissing -> "MarkerMissing"
+                PinnedSignInResult.Failed.CertificateMismatch -> "CertificateMismatch"
+                PinnedSignInResult.Failed.Network -> "Network"
+            }
+            Log.d("PinnedHost", "Pinned bootstrap result: $label")
+        }
+        if (host !== active) syncProgress()
+        when (result) {
+            is PinnedSignInResult.Accepted -> commitPinned(host, result.session, result.html)
+            PinnedSignInResult.Rejected -> {
+                val rejectedStoredSession = host.session != null
+                if (rejectedStoredSession) signIns.deletePinnedSession(host.origin, host.tlsFingerprint!!)
+                host.session = null
+                when {
+                    host.pendingToken != null -> {
+                        host.pendingToken = null
+                        showFailure(host, SIGN_IN_NOT_ACCEPTED)
+                    }
+                    host.passwordAttempted -> promptPinnedPassword(host, getString(R.string.sign_in_wrong))
+                    rejectedStoredSession && !host.discoveryAfterReject -> {
+                        host.discoveryAfterReject = true
+                        startPinnedBootstrap(host, null, allowStoredSession = false)
+                    }
+                    else -> showFailure(host, SIGN_IN_NOT_ACCEPTED)
+                }
+            }
+            PinnedSignInResult.PasswordRequired -> promptPinnedPassword(host)
+            is PinnedSignInResult.Throttled -> {
+                val seconds = result.retryAfterSeconds
+                showFailure(host, "Too many sign-in attempts. ${if (seconds == null) "Retry later." else "Retry after $seconds seconds."} Saved sign-in data was kept.")
+            }
+            PinnedSignInResult.Failed.CertificateMismatch ->
+                pinnedTransportFailed(host, PinnedCertificateMismatchException("The desktop key changed."))
+            PinnedSignInResult.Failed.MarkerMissing ->
+                showFailure(host, "Update omp-ui on this desktop to use Android certificate pairing")
+            PinnedSignInResult.Failed.BundleMissing ->
+                showFailure(host, "The desktop's hosted web bundle is missing. Build it on the desktop, then retry Android pairing.")
+            PinnedSignInResult.Failed.Network ->
+                showFailure(host, "Could not reach the pinned desktop. Check the address and network, then retry.")
+            is PinnedSignInResult.Failed.Status ->
+                showFailure(host, "The pinned desktop returned HTTP ${result.code}. Check remote access and sign-in, then retry.")
+        }
+    }
+
+    private fun commitPinned(host: HostView, session: PinnedSession, html: String) {
+        if (host.closed || pinnedAttempts[host.origin] !== host) return
+        val origin = host.origin
+        val pin = host.tlsFingerprint ?: return
+        val previousRecord = savedHosts.get(origin)
+        val previousPin = previousRecord?.tlsFingerprint
+        val previousSession = if (previousPin == pin) signIns.readPinnedSession(origin, pin) else null
+        if (!signIns.writePinnedSession(origin, pin, session)) {
+            if (previousSession == null) signIns.deletePinnedSession(origin, pin)
+            else signIns.writePinnedSession(origin, pin, previousSession)
+            showFailure(host, "Android could not save the pinned sign-in securely. The previous host connection was kept.")
+            return
+        }
+        if (!savedHosts.commitPin(origin, pin)) {
+            if (previousSession == null) signIns.deletePinnedSession(origin, pin)
+            else signIns.writePinnedSession(origin, pin, previousSession)
+            showFailure(host, "Android could not save this host. The previous host connection and record were kept.")
+            return
+        }
+        pinnedAttempts.remove(origin)
+        host.session = session
+        host.bootstrapHtml = html
+        host.pendingToken = null
+        hosts[origin]?.let { if (it !== host) retire(it) }
+        if (previousPin != null && previousPin != pin) signIns.deletePinnedSession(origin, previousPin)
+        if (previousPin == null) signIns.delete(origin)
+        hosts[origin] = host
+        host.view.visibility = View.GONE
+        content.addView(host.view, 0, FrameLayout.LayoutParams(-1, -1))
+        evictBeyondLimit(host)
+        show(host)
+        host.view.loadUrl("${host.viewOrigin}/")
+        progress.progress = 0
+        progress.visibility = View.VISIBLE
+        refreshHostLists()
+    }
+
+    private fun reauthenticatePinned(host: HostView, confirmed: Boolean) {
+        if (host.closed || host.tlsFingerprint == null) return
+        val origin = host.origin
+        val pin = host.tlsFingerprint
+        if (confirmed && host.session != null) {
+            signIns.deletePinnedSession(origin, pin)
+            host.session = null
+        }
+        if (pinnedAttempts.isNotEmpty()) {
+            // The newer candidate owns the foreground, but the revoked host must stop immediately.
+            // Keep only its retained view for possible display after the candidate resolves.
+            host.socketBridge?.revoke()
+            host.socketBridge = null
+            host.transport?.close()
+            host.transport = null
+            host.needsReauthentication = true
+            return
+        }
+        val wasActive = host === active
+        retire(host)
+        if (wasActive) {
+            showConnection()
+            openPinned(HostEndpoint(origin, "$origin/", null, pin), allowStoredSession = false)
+        }
+    }
+
+    private fun pinnedTransportFailed(host: HostView, error: Throwable) {
+        if (host.closed) return
+        if (hasPinnedCertificateMismatch(error)) {
+            host.transport?.close()
+            host.transport = null
+            showFailure(host, "Desktop fingerprint changed. Copy a fresh Android pairing link from that desktop.")
+        } else if (host === active) {
+            showFailure(host, "Could not reach the pinned desktop. Check the address and network, then retry.")
+        } else retire(host)
+    }
+
+    private fun promptPinnedPassword(host: HostView, message: String? = null) {
+        if (!canShowDialog() || host.closed) return
+        val password = passwordField()
+        val builder = AlertDialog.Builder(this)
+            .setTitle(getString(R.string.sign_in_title, hostLabel(host.origin)))
+            .setView(dialogBody(password))
+            .setNegativeButton(R.string.dialog_cancel) { _, _ ->
+                if (!host.closed) retire(host)
+                syncProgress()
+            }
+            .setPositiveButton(R.string.sign_in_confirm, null)
+        if (message != null) builder.setMessage(message)
+        builder.setOnCancelListener { if (!host.closed) retire(host); syncProgress() }
+        val dialog = builder.create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val secret = password.text.toString()
+                if (secret.isEmpty()) {
+                    password.error = "Enter the desktop password."
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                if (!clearingData && !host.closed) startPinnedSignIn(host, SignIn.Password(secret))
+            }
+        }
+        dialog.show()
     }
 
     /** Makes a live view current; only the current view carries R.id.remote_webview. */
@@ -403,6 +708,7 @@ class MainActivity : ComponentActivity() {
         if (host.closed) return
         host.closed = true
         if (hosts[host.origin] === host) hosts.remove(host.origin)
+        if (pinnedAttempts[host.origin] === host) pinnedAttempts.remove(host.origin)
         if (active === host) {
             pendingFiles?.onReceiveValue(null)
             pendingFiles = null
@@ -413,6 +719,10 @@ class MainActivity : ComponentActivity() {
         val view = host.view
         view.id = View.NO_ID
         content.removeView(view)
+        host.socketBridge?.close(removeListener = !rendererGone)
+        host.socketBridge = null
+        host.transport?.close()
+        host.transport = null
         if (!rendererGone) {
             WebViewCompat.removeWebMessageListener(view, "__ompAndroidChrome")
             view.stopLoading()
@@ -423,13 +733,17 @@ class MainActivity : ComponentActivity() {
         refreshHostLists()
     }
 
+    private fun invalidatePinnedAttempts() {
+        pinnedAttempts.values.toList().forEach { retire(it) }
+    }
+
     private fun closeAllHosts() {
-        (hosts.values.toList() + listOfNotNull(active)).distinct().forEach { retire(it) }
+        (hosts.values.toList() + pinnedAttempts.values.toList() + listOfNotNull(active)).distinct().forEach { retire(it) }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(host: HostView): WebView = WebView(this).apply {
-        val origin = host.origin
+        val origin = host.viewOrigin
         isSaveEnabled = false
         setBackgroundColor(BACKGROUND)
         settings.apply {
@@ -508,26 +822,41 @@ class MainActivity : ComponentActivity() {
             if (host.closed || clearingData) return true
             if (url == "omp-ui://host-connection") {
                 if (host === active && request.isForMainFrame && request.hasGesture() && request.method == "GET" &&
-                    HostPolicy.isTrusted(view.url, host.origin)) showSwitcher()
+                    HostPolicy.isTrusted(view.url, host.viewOrigin)) showSwitcher()
                 return true
             }
-            if (HostPolicy.isTrusted(url, host.origin)) return false
+            if (host.tlsFingerprint != null && HostPolicy.isTrusted(url, host.origin)) return true
+            if (HostPolicy.isTrusted(url, host.viewOrigin)) {
+                if (host.tlsFingerprint != null && request.isForMainFrame && Uri.parse(url).path == "/login") {
+                    reauthenticatePinned(host, confirmed = false)
+                    return true
+                }
+                return false
+            }
             if (host === active && HostPolicy.opensExternally(url, request.isForMainFrame, request.hasGesture(), request.method)) openExternal(url)
             return true
         }
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            if (host.closed || clearingData) return blocked()
+            if (host.tlsFingerprint != null) {
+                val url = request.url.toString()
+                if (HostPolicy.isTrusted(url, host.origin)) return blocked()
+                if (!HostPolicy.isTrusted(url, host.viewOrigin) || request.method != "GET") return blocked()
+                return interceptPinned(host, request)
+            }
             // WebView only exposes the initial resource URL here, not redirect destinations.
             // This blocks direct foreign POSTs; it is not an egress firewall. The trusted
             // host must not redirect POSTs to other origins. HTTPS subresources stay browser-owned.
             // A hidden live host keeps its own sockets and fetches under its own origin policy.
-            if (!host.closed && !clearingData && HostPolicy.allowsRequest(request.url.toString(), host.origin, request.isForMainFrame)) return null
-            return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+            if (HostPolicy.allowsRequest(request.url.toString(), host.origin, request.isForMainFrame)) return null
+            return blocked()
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
             if (host.closed) return
-            if (HostPolicy.isTrusted(url, host.origin)) {
+            if (HostPolicy.isTrusted(url, host.viewOrigin)) {
+                host.socketBridge?.resetDocument()
                 host.loadError = false
             } else {
                 view.stopLoading()
@@ -536,8 +865,12 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
-            if (host.closed || !HostPolicy.isTrusted(url, host.origin)) return
+            if (host.closed || !HostPolicy.isTrusted(url, host.viewOrigin)) return
             val loginPage = Uri.parse(url).path == "/login"
+            if (host.tlsFingerprint != null && loginPage) {
+                reauthenticatePinned(host, confirmed = false)
+                return
+            }
             // Credential forms are not app navigation: Back must not revisit a POST
             // or replace the live renderer with an ERR_CACHE_MISS error page.
             if (loginPage || leavingLogin) view.clearHistory()
@@ -546,13 +879,13 @@ class MainActivity : ComponentActivity() {
             // Pairing tokens must not remain in WebView's visible navigation entry.
             view.evaluateJavascript("""
                 (() => {
-                  if (location.origin !== ${org.json.JSONObject.quote(host.origin)}) return;
+                  if (location.origin !== ${org.json.JSONObject.quote(host.viewOrigin)}) return;
                   const u = new URL(location.href);
                   if (u.searchParams.has('t')) { u.searchParams.delete('t'); history.replaceState(history.state, '', u); }
                 })();
             """.trimIndent(), null)
             if (host === active) publishViewport()
-            onHostPageLoaded(host, url)
+            if (host.tlsFingerprint == null) onHostPageLoaded(host, url) else host.everLoaded = true
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -564,11 +897,16 @@ class MainActivity : ComponentActivity() {
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
             if (host.closed || !request.isForMainFrame) return
             val url = request.url.toString()
-            if (HostPolicy.isLoginErrorPage(url, host.origin, request.method, response.statusCode, response.mimeType)) return
+            if (HostPolicy.isLoginErrorPage(url, host.viewOrigin, request.method, response.statusCode, response.mimeType)) return
             if (response.statusCode < 400) return
             host.loadError = true
             if (response.statusCode == 401 || response.statusCode == 403) {
-                if (HostPolicy.isTrusted(url, host.origin) && trySavedSignIn(host, Reason.UNAUTHORIZED)) return
+                if (host.tlsFingerprint != null) {
+                    if (response.statusCode == 401) reauthenticatePinned(host, confirmed = true)
+                    else showFailure(host, SIGN_IN_NOT_ACCEPTED)
+                    return
+                }
+                if (HostPolicy.isTrusted(url, host.viewOrigin) && trySavedSignIn(host, Reason.UNAUTHORIZED)) return
                 showFailure(host, SIGN_IN_NOT_ACCEPTED)
             } else {
                 showFailure(host, "The host returned HTTP ${response.statusCode}. Check the host and its remote web bundle, then retry.")
@@ -577,7 +915,13 @@ class MainActivity : ComponentActivity() {
 
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
             handler.cancel()
-            if (!host.closed) showFailure(host, "The HTTPS certificate could not be verified. Fix the host's certificate. Certificate errors are never bypassed.")
+            if (host.closed) return
+            val message = if (host.tlsFingerprint != null)
+                "Desktop fingerprint changed. Copy a fresh Android pairing link from that desktop."
+            else if (host.origin.startsWith("https:"))
+                "The HTTPS certificate could not be verified by Android. For a self-signed desktop, copy its Android pairing link from Settings and paste it here. Certificate errors are never bypassed."
+            else "The HTTPS certificate could not be verified. Fix the host's certificate. Certificate errors are never bypassed."
+            showFailure(host, message)
         }
 
         override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, hostName: String, realm: String) {
@@ -596,6 +940,147 @@ class MainActivity : ComponentActivity() {
             }
             return true
         }
+    }
+
+    private fun blocked(): WebResourceResponse =
+        WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(ByteArray(0)))
+
+    private fun interceptPinned(host: HostView, request: WebResourceRequest): WebResourceResponse {
+        val uri = request.url
+        val path = uri.encodedPath ?: return blocked()
+        if (uri.encodedFragment != null) return blocked()
+        val target = HostPolicy.pinnedTarget(path, uri.encodedQuery) ?: return blocked()
+        if (path == "/") {
+            val html = host.bootstrapHtml
+            if (html != null) {
+                host.bootstrapHtml = null
+                return WebResourceResponse("text/html", "UTF-8", 200, "OK",
+                    pinnedHeaders(), ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
+            }
+        }
+        val client = host.transport ?: return localPinnedFailure()
+        val credential = pinnedCredential(host)
+        if (credential == null) {
+            runOnUiThread { reauthenticatePinned(host, confirmed = false) }
+            return localPinnedFailure()
+        }
+        return try {
+            val response = client.get(target, credential)
+            val status = response.code
+            if (status in 300..399) {
+                response.close()
+                return localPinnedFailure()
+            }
+            if (status == 401 && path == "/healthz") {
+                runOnUiThread { reauthenticatePinned(host, confirmed = true) }
+            }
+            val contentType = response.header("Content-Type")?.substringBefore(';')?.trim()
+                ?.takeIf { MIME.matches(it) } ?: mimeFor(path)
+            val encoding = if (contentType.startsWith("text/") || contentType in setOf("application/javascript", "application/json", "application/manifest+json")) "UTF-8" else null
+            if (path == "/manifest.webmanifest" && status == 200) {
+                val body = response.body
+                val text = body?.let { readBoundedPinnedText(it, 64 * 1024) }
+                response.close()
+                val manifest = text?.let { value ->
+                    runCatching {
+                        org.json.JSONObject(value).put("start_url", "./").put("scope", "./").toString()
+                    }.getOrNull()
+                } ?: return localPinnedFailure()
+                return WebResourceResponse(contentType, encoding, status, reasonFor(status), pinnedHeaders(),
+                    ByteArrayInputStream(manifest.toByteArray(Charsets.UTF_8)))
+            }
+            val body = response.body
+            if (body == null) {
+                response.close()
+                return WebResourceResponse(contentType, encoding, status, reasonFor(status), pinnedHeaders(),
+                    ByteArrayInputStream(ByteArray(0)))
+            }
+            try {
+                WebResourceResponse(contentType, encoding, status, reasonFor(status),
+                    pinnedHeaders(response.header("Content-Disposition")), body.byteStream())
+            } catch (error: Throwable) {
+                response.close()
+                throw error
+            }
+        } catch (error: Throwable) {
+            if (BuildConfig.DEBUG) Log.w("PinnedHost", "Pinned request failed for $path", error)
+            if (hasPinnedCertificateMismatch(error)) runOnUiThread { pinnedTransportFailed(host, error) }
+            localPinnedFailure()
+        }
+    }
+
+    private fun pinnedHeaders(disposition: String? = null): Map<String, String> {
+        val headers = mutableMapOf(
+            "Cache-Control" to "no-store",
+            "Content-Security-Policy" to "connect-src 'self' blob:; worker-src 'none'",
+        )
+        if (disposition != null && disposition.length <= 1024 && disposition.none { it.isISOControl() }) {
+            headers["Content-Disposition"] = disposition
+        }
+        return headers
+    }
+
+    private fun readBoundedPinnedText(body: okhttp3.ResponseBody, maximum: Int): String? {
+        if (body.contentLength() > maximum) return null
+        return body.byteStream().use { input ->
+            val output = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = input.read(buffer)
+                if (count == -1) break
+                if (output.size() + count > maximum) return null
+                output.write(buffer, 0, count)
+            }
+            output.toString(Charsets.UTF_8.name())
+        }
+    }
+
+    private fun localPinnedFailure(): WebResourceResponse =
+        WebResourceResponse("text/plain", "UTF-8", 502, "Pinned host request failed",
+            pinnedHeaders(), ByteArrayInputStream(ByteArray(0)))
+
+    private fun mimeFor(path: String): String = when {
+        path == "/" -> "text/html"
+        path == "/healthz" -> "text/plain"
+        path == "/manifest.webmanifest" -> "application/manifest+json"
+        path == "/icon.png" -> "image/png"
+        path.endsWith(".js") -> "application/javascript"
+        path.endsWith(".css") -> "text/css"
+        path.endsWith(".svg") -> "image/svg+xml"
+        path.endsWith(".png") -> "image/png"
+        path.endsWith(".woff2") -> "font/woff2"
+        else -> "application/octet-stream"
+    }
+
+    private fun reasonFor(status: Int): String = when (status) {
+        200 -> "OK"
+        401 -> "Unauthorized"
+        403 -> "Forbidden"
+        404 -> "Not Found"
+        429 -> "Too Many Requests"
+        503 -> "Service Unavailable"
+        else -> "Host response"
+    }
+
+    private fun pinnedCredential(host: HostView): String? {
+        val session = host.session ?: return null
+        return session.cookieValue.takeIf { session.expiresAtMs > System.currentTimeMillis() }
+    }
+
+    private fun pinnedViewOrigin(origin: String, fingerprint: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("$origin\n$fingerprint".toByteArray(Charsets.UTF_8))
+        val suffix = digest.take(24).joinToString("") { "%02x".format(it) }
+        return "https://omp-$suffix.invalid"
+    }
+
+    private fun hasPinnedCertificateMismatch(error: Throwable): Boolean {
+        var current: Throwable? = error
+        while (current != null) {
+            if (current is PinnedCertificateMismatchException) return true
+            current = current.cause
+        }
+        return false
     }
 
     private fun publishViewport() {
@@ -649,6 +1134,16 @@ class MainActivity : ComponentActivity() {
 
     private fun hideConnection() {
         if (clearingData) return
+        invalidatePinnedAttempts()
+        syncProgress()
+        val stale = active?.takeIf { it.needsReauthentication }
+        if (stale != null) {
+            val origin = stale.origin
+            val pin = stale.tlsFingerprint ?: return
+            retire(stale)
+            openPinned(HostEndpoint(origin, "$origin/", null, pin), allowStoredSession = false)
+            return
+        }
         val view = webView ?: return
         hideIme()
         connection.visibility = View.GONE
@@ -680,8 +1175,9 @@ class MainActivity : ComponentActivity() {
 
     private fun showFailure(host: HostView, message: String) {
         if (host.closed || clearingData) return
-        if (host !== active) {
-            // A hidden view fails silently; it reloads cold when picked again.
+        val candidate = hosts[host.origin] !== host
+        if (host !== active && !candidate) {
+            // A hidden live view fails silently; it reloads cold when picked again.
             retire(host)
             return
         }
@@ -689,7 +1185,8 @@ class MainActivity : ComponentActivity() {
         progress.visibility = View.GONE
         if (!host.everLoaded) {
             // A failed connection never costs the view the user came from.
-            val fallback = hosts.values.filter { it !== host && !it.failed }.maxByOrNull { it.shownAtMs }
+            val fallback = hosts.values.filter { it !== host && !it.failed && !it.needsReauthentication }
+                .maxByOrNull { it.shownAtMs }
             retire(host)
             fallback?.let { show(it) }
         }
@@ -719,7 +1216,8 @@ class MainActivity : ComponentActivity() {
     private fun pickHost(saved: SavedHost) {
         if (clearingData) return
         val current = active
-        if (current != null && current.origin == saved.origin && !current.failed) {
+        if (current != null && current.origin == saved.origin && !current.failed && !current.needsReauthentication) {
+            invalidatePinnedAttempts()
             hideSwitcher()
             hideConnection()
             return
@@ -730,14 +1228,25 @@ class MainActivity : ComponentActivity() {
     private fun showHostMenu(saved: SavedHost) {
         if (!canShowDialog()) return
         val origin = saved.origin
-        val hasSignIn = signIns.has(origin)
+        val pin = saved.tlsFingerprint
+        val hasSignIn = if (pin == null) signIns.has(origin)
+        else runCatching { signIns.readPinnedSession(origin, pin) != null }.getOrDefault(false)
         val actions = mutableListOf<Pair<String, () -> Unit>>(
             getString(R.string.host_menu_rename) to { promptRename(origin) },
-            getString(if (hasSignIn) R.string.host_menu_replace_password else R.string.host_menu_save_password) to {
-                promptSignIn(origin, null)
-            },
         )
-        if (hasSignIn) actions += getString(R.string.host_menu_forget_sign_in) to { signIns.delete(origin) }
+        if (pin == null) {
+            actions += getString(if (hasSignIn) R.string.host_menu_replace_password else R.string.host_menu_save_password) to {
+                promptSignIn(origin, null)
+            }
+        }
+        if (hasSignIn) actions += getString(R.string.host_menu_forget_sign_in) to {
+            if (pin == null) signIns.delete(origin) else {
+                pinnedAttempts[origin]?.let { retire(it) }
+                signIns.deletePinnedSession(origin, pin)
+                hosts[origin]?.let { retire(it) }
+                refreshHostLists()
+            }
+        }
         actions += getString(R.string.host_menu_remove) to { confirmRemove(origin) }
         AlertDialog.Builder(this)
             .setTitle(saved.name)
@@ -769,10 +1278,13 @@ class MainActivity : ComponentActivity() {
             .setNegativeButton(R.string.dialog_cancel, null)
             .setPositiveButton(R.string.remove_confirm) { _, _ ->
                 if (clearingData) return@setPositiveButton
+                val pin = savedHosts.get(origin)?.tlsFingerprint
+                pinnedAttempts[origin]?.let { retire(it) }
                 savedHosts.remove(origin)
                 signIns.delete(origin)
-                // The current view stays connected; it only leaves the list.
-                hosts[origin]?.takeIf { it !== active }?.let { retire(it) }
+                if (pin != null) signIns.deletePinnedSession(origin, pin)
+                // Ordinary visible views stay connected; pinned views own native credentials and retire.
+                hosts[origin]?.takeIf { pin != null || it !== active }?.let { retire(it) }
                 refreshHostLists()
             }
             .show()
@@ -846,6 +1358,7 @@ class MainActivity : ComponentActivity() {
         if (clearingData) return
         if (trustedOrigin == origin) progress.visibility = View.VISIBLE
         val started = verify(origin, signIn) { result ->
+            if (savedHosts.get(origin)?.tlsFingerprint != null) return@verify
             if (trustedOrigin == origin) syncProgress()
             when (result) {
                 is SignInResult.Accepted -> {
@@ -1001,7 +1514,7 @@ class MainActivity : ComponentActivity() {
         refreshSystemBars()
         val host = active ?: return
         val view = host.view
-        val origin = host.origin
+        val origin = host.viewOrigin
         view.post {
             if (host !== active || host.closed || host.failed || clearingData ||
                 !HostPolicy.isTrusted(view.url, origin)) return@post
@@ -1023,6 +1536,7 @@ class MainActivity : ComponentActivity() {
         closeAllHosts()
         if (::downloads.isInitialized) downloads.close()
         signInWorker.shutdownNow()
+        pinnedWorker.shutdownNow()
         super.onDestroy()
     }
 
@@ -1071,6 +1585,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val MAX_LIVE_HOSTS = 4
         private const val MAX_PASSWORD = 1024
+        private val MIME = Regex("[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+")
         private const val SIGN_IN_NOT_ACCEPTED =
             "The host did not accept this sign-in. Paste a fresh pairing link, or connect to a host with password sign-in enabled."
         private val CHROME_COLOR = Regex("#[0-9a-fA-F]{6}")

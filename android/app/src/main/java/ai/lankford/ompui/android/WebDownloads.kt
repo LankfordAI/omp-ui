@@ -20,17 +20,35 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal data class PinnedDownloadOwner(
+    val transport: PinnedHostTransport,
+    val credential: String,
+    val onFailure: (Throwable) -> Unit,
+    val onUnauthorized: () -> Unit,
+)
+
 /** Uses the system document picker, not storage permissions or a callable JavaScript bridge. */
 internal class WebDownloads(
     private val activity: ComponentActivity,
     private val webView: () -> WebView?,
     private val origin: () -> String?,
     private val notice: (String) -> Unit,
+    private val pinnedUpstreamOrigin: () -> String? = { null },
+    private val pinnedOwner: () -> PinnedDownloadOwner? = { null },
 ) {
-    private class Transfer(val url: String, val origin: String, val view: WebView, val key: String) {
+    private class Transfer(
+        val url: String,
+        val origin: String,
+        val upstreamOrigin: String?,
+        val owner: PinnedDownloadOwner?,
+        val view: WebView,
+        val key: String,
+    ) {
         val cancelled = AtomicBoolean(false)
         @Volatile var output: OutputStream? = null
         @Volatile var connection: HttpURLConnection? = null
+        @Volatile var pinnedResponse: okhttp3.Response? = null
+        @Volatile var pinnedCall: okhttp3.Call? = null
         var offset = 0
         var size = 0
     }
@@ -69,7 +87,8 @@ internal class WebDownloads(
             return
         }
         if (transfer != null) { notice("Finish or cancel the current download first."); return }
-        val current = Transfer(url, host, view, "__ompDownload_${UUID.randomUUID().toString().replace("-", "")}")
+        val current = Transfer(url, host, pinnedUpstreamOrigin(), pinnedOwner(), view,
+            "__ompDownload_${UUID.randomUUID().toString().replace("-", "")}")
         transfer = current
         if (url.startsWith("blob:")) prepareBlob(current)
         val name = URLUtil.guessFileName(url, disposition, mime)
@@ -163,6 +182,10 @@ internal class WebDownloads(
     }
 
     private fun streamHttp(current: Transfer) {
+        if (current.upstreamOrigin != null) {
+            streamPinned(current)
+            return
+        }
         try {
             var next = current.url
             var redirects = 0
@@ -203,6 +226,58 @@ internal class WebDownloads(
         }
     }
 
+    private fun streamPinned(current: Transfer) {
+        try {
+            val uri = Uri.parse(current.url)
+            val path = uri.encodedPath ?: error("Missing download path")
+            val target = HostPolicy.pinnedTarget(path, uri.encodedQuery)
+                ?: error("Invalid pinned download path")
+            val owner = current.owner ?: error("Pinned transport or credential expired")
+            val response = owner.transport.get(target, owner.credential) { call ->
+                current.pinnedCall = call
+                if (current.cancelled.get()) call.cancel()
+            }
+            current.pinnedResponse = response
+            if (current.cancelled.get()) response.close()
+            try {
+                if (response.code == 401) {
+                    handler.post {
+                        if (transfer !== current) return@post
+                        finish(current, "The desktop sign-in expired. Sign in again before retrying the download.")
+                        owner.onUnauthorized()
+                    }
+                    return
+                }
+                val body = response.body ?: error("Missing download body")
+                require(response.code in 200..299 && body.contentLength() <= MAX_BYTES)
+                body.byteStream().use { input ->
+                    val buffer = ByteArray(32 * 1024)
+                    var total = 0L
+                    while (!current.cancelled.get()) {
+                        val count = input.read(buffer)
+                        if (count == -1) break
+                        total += count
+                        require(total <= MAX_BYTES)
+                        current.output?.write(buffer, 0, count) ?: error("Document closed")
+                    }
+                }
+                handler.post { finish(current, "Download saved.") }
+            } finally {
+                response.close()
+                current.pinnedResponse = null
+                current.pinnedCall = null
+            }
+        } catch (error: Exception) {
+            current.pinnedCall = null
+            handler.post {
+                if (transfer !== current) return@post
+                val owner = current.owner
+                finish(current, "Could not save the download. Check host access and the 64 MiB limit. The selected document may be incomplete.")
+                if (hasCertificateMismatch(error)) owner?.onFailure?.invoke(error)
+            }
+        }
+    }
+
     private fun evaluate(current: Transfer, script: String, result: (String) -> Unit) {
         if (!isCurrent(current)) { cancel(); return }
         current.view.evaluateJavascript("""
@@ -211,8 +286,18 @@ internal class WebDownloads(
         """.trimIndent()) { value -> if (isCurrent(current)) result(value) }
     }
 
+    private fun hasCertificateMismatch(error: Throwable): Boolean {
+        var current: Throwable? = error
+        while (current != null) {
+            if (current is PinnedCertificateMismatchException) return true
+            current = current.cause
+        }
+        return false
+    }
+
     private fun isCurrent(current: Transfer): Boolean = transfer === current && !current.cancelled.get() &&
-        origin() == current.origin && webView() === current.view && HostPolicy.isTrusted(current.view.url, current.origin)
+        origin() == current.origin && pinnedUpstreamOrigin() == current.upstreamOrigin &&
+        webView() === current.view && HostPolicy.isTrusted(current.view.url, current.origin)
 
     private fun finish(current: Transfer, message: String) {
         if (transfer !== current) return
@@ -225,6 +310,14 @@ internal class WebDownloads(
         transfer = null
         current.cancelled.set(true)
         current.connection?.disconnect()
+        val pinnedCall = current.pinnedCall
+        val pinnedResponse = current.pinnedResponse
+        if (pinnedCall != null || pinnedResponse != null) {
+            Thread({
+                pinnedCall?.cancel()
+                pinnedResponse?.close()
+            }, "pinned-download-cancel").apply { isDaemon = true }.start()
+        }
         runCatching { current.output?.close() }
         if (clearPage && webView() === current.view && HostPolicy.isTrusted(current.view.url, current.origin)) {
             current.view.evaluateJavascript("delete window[${JSONObject.quote(current.key)}]", null)

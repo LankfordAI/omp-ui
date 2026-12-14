@@ -65,12 +65,33 @@ The diagnostic bundle ([`core/src/diagnostics.ts`](../packages/core/src/diagnost
 
 ## Android client
 
-The standalone `android/` Kotlin app ([#1100](https://github.com/LankfordAI/omp-ui/issues/1100))
-loads the existing remote renderer in a guarded WebView. `MainActivity` owns
-connection chrome, Android lifecycle/insets, document pickers, and fold
-observations; `HostPolicy` owns endpoint and origin checks. All OMP operations
-still cross the browser WebSocket adapter into the host's existing backend.
-The Android project has no Electron dependency and creates no session backend.
+The standalone `android/` Kotlin app ([#1100](https://github.com/LankfordAI/omp-ui/issues/1100),
+[#1754](https://github.com/LankfordAI/omp-ui/issues/1754)) loads the existing
+remote renderer in a guarded WebView over two distinct trust paths:
+
+- **Ordinary platform-trust path.** Unpinned HTTP/HTTPS hosts use WebView and
+  Android's platform trust directly, keeping existing native sign-in (`HostSignIn`)
+  and WebView cookies.
+- **Certificate-pinned path.** Self-signed desktop HTTPS hosts paired via an
+  `fp=sha256:…` link separate the canonical upstream `origin` (used for labels,
+  saved-host persistence, and pin matching) from a deterministic virtual
+  `viewOrigin` (`https://omp-{48 lowercase hex}.invalid`, derived from SHA-256 of
+  the canonical origin, newline, and SPKI fingerprint). A private per-origin+pin
+  OkHttp client (`PinnedHostTransport`) owns every upstream network call: bootstrap
+  and auth (`GET /`, `GET /?t=…`, `POST /login`), virtual-origin GET assets/health
+  via `shouldInterceptRequest`, downloads (`WebDownloads`), and both `reliable`
+  and `frames` WebSockets. `HostWebViewClient` enforces a strict virtual-origin
+  GET allowlist (`/`, `/assets/...`, `/manifest.webmanifest`, `/icon.png`,
+  `/healthz`) with no redirects, cookies, or auth headers leaked into WebView, and
+  blocks all direct upstream WebView traffic. Bootstrap requires HTTP 200 HTML
+  with `<meta name="omp-android-pinned-transport" content="1">` in `<head>`.
+
+`MainActivity` owns connection chrome, Android lifecycle/insets, document pickers,
+and fold observations; `HostPolicy` owns endpoint and origin checks. All OMP
+operations still cross the browser WebSocket adapter (`remote-backend.ts`,
+delegating pinned virtual origins to `android-pinned-socket.ts`) into the host's
+existing backend. The Android project has no Electron dependency and creates no
+session backend.
 
 An exact-origin, top-frame document-start script installs
 `window.__ompAndroidViewport = { bookSplitX: null }`. Native WindowManager
@@ -96,16 +117,20 @@ that attribute for `prefers-color-scheme`; it must follow the OS so the existing
 renderer can implement **Follow system** on the retained view. This does not
 select a hosted palette or enable algorithmic darkening.
 
-The provider must support both `DOCUMENT_START_SCRIPT` and
-`WEB_MESSAGE_LISTENER`. Before installing the document-start script, native
-registers the four-argument WebMessage listener `__ompAndroidChrome` with only
-`setOf(origin)` allowed. This is a color-only visual channel: native checks the
-exact source origin, current WebView identity, and main-frame status, accepts
-only a string matching `#[0-9a-fA-F]{6}`, and sends no replies. It is not a
-general Java host interface and grants no session, credential, navigation, or
-backend operations. The script retains its exact-origin/top-frame gate and
-`__ompAndroidViewport` marker; viewport/fold delivery remains one-way native to
-document, separate from this document-to-native color channel.
+The provider must support `DOCUMENT_START_SCRIPT`, `WEB_MESSAGE_LISTENER`, and
+(for pinned views) `WEB_MESSAGE_ARRAY_BUFFER`. Before installing the document-start
+script, native registers the four-argument WebMessage listener `__ompAndroidChrome`
+with only `setOf(viewOrigin)` allowed. This is a color-only visual channel: native
+checks the exact source origin, current WebView identity, and main-frame status,
+accepts only a string matching `#[0-9a-fA-F]{6}`, and sends no replies. On pinned
+views, `PinnedSocketBridge` also registers `__ompAndroidPinnedSockets` bound to
+`setOf(viewOrigin)` alone: messages name socket lanes (`reliable` or `frames`)
+never URLs, and are fenced by owning open view, exact `viewOrigin`, main-frame
+status, active `JavaScriptReplyProxy`, and monotonic positive socket IDs. Neither
+listener exposes a callable Java host interface, and no bridge or Java interface
+is exposed to transcript frames or embedded subframes. The script retains its
+exact-origin/top-frame gate and `__ompAndroidViewport` marker; viewport/fold
+delivery remains one-way native to document, separate from the WebMessage channels.
 
 The connected WebView has no native host bar ([#1108](https://github.com/LankfordAI/omp-ui/issues/1108)).
 Android-only **Host connection…** navigation beside Settings links to
@@ -150,23 +175,30 @@ success. It also deletes every saved host, every saved sign-in, and the
 Keystore sign-in key. Pending deletion survives recreation/process death;
 unsupported providers preserve data and require an update.
 
-The app saves each host's origin, with an editable name, after its first
-successful page load (at most 16 saved hosts) and keeps one WebView per visited
-host, at most 4 live; the least recently shown is destroyed and reloads its
-sanitized origin on return ([ADR-0093](adr/0093-android-app-retains-host-views-and-saves-sign-ins.md)).
+The app saves each host's origin (and optional SPKI pin), with an editable name,
+after its first successful page load or verified pinned bootstrap (at most 16 saved
+hosts) and keeps one WebView per visited host, at most 4 live; the least recently
+shown is destroyed and reloads on return ([ADR-0093](adr/0093-android-app-retains-host-views-and-saves-sign-ins.md)).
 Each retained view keeps its own exact-origin policy, and only the visible one
 drives native chrome. The renderer process is shared, so a renderer crash
 reloads every retained view. Saved hosts appear in the connection panel and the
-native switch sheet; the host page never sees the list. A saved sign-in (one
-password or pairing token per host) is encrypted with a Keystore AES-GCM key
-using the origin as associated data, stored in a `v1:` format, needs no unlock
-prompt, and is used natively without cookies (`POST /login` or
-`GET /healthz?t=`); a typed password is saved only after the host accepts it,
-and a pairing token only after the host serves a page for it. A retained view
-uses its saved sign-in automatically at most once. Switching hosts does not
-clear cookies or origin-local recovery; **Remove** deletes one host's entry and
-sign-in and closes its hidden view (the visible view stays connected), while
-the all-host clear above removes everything.
+native switch sheet; the host page never sees the list.
+
+For unpinned hosts, a saved sign-in (one password or pairing token per host) is
+encrypted with a Keystore AES-GCM key using the origin as associated data, stored
+in a `v1:` format, needs no unlock prompt, and is used natively without cookies
+(`POST /login` or `GET /healthz?t=`); a typed password is saved only after the host
+accepts it, and a pairing token only after the host serves a page for it. A retained
+view uses its saved sign-in automatically at most once.
+
+For pinned hosts, `SavedSignIns` stores only the derived `omp_ui_token` cookie
+value and expiry (`PinnedSession`), never the raw password or pairing link,
+encrypted under a separate preference namespace with AES-GCM associated data
+binding both `origin` and `fingerprint`. WebView `CookieManager` never holds pinned
+login cookies. Switching hosts does not clear ordinary cookies or origin-local
+recovery; **Remove** deletes one host's entry and saved credential (or pinned
+session) and closes its hidden view (and retires a pinned view even if active),
+while the all-host clear above removes everything.
 
 ## Stats collection and read-only snapshots
 

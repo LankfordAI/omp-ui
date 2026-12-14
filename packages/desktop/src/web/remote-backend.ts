@@ -7,10 +7,7 @@ import {
   makeClientNotifyFrame,
   makeClientRequestFrame,
   parseServerFrame,
-  REMOTE_FRAME_KEY_PARAM,
-  REMOTE_FRAME_WS_PATH,
   REMOTE_TOKEN_PARAM,
-  REMOTE_WS_PATH,
 } from "@omp-ui/server/protocol";
 import {
   REMOTE_CONNECT_TIMEOUT_MS,
@@ -19,6 +16,7 @@ import {
   isCredentialClose,
   nextFrameRetryDelay,
 } from "@omp-ui/server/transport-core";
+import { openRemoteSocket } from "./android-pinned-socket";
 
 // The browser half owns only WebSocket lifecycle and wire decoding; method construction is shared
 // with preload through makeBackendClient.
@@ -29,16 +27,6 @@ export interface RemoteConnection {
   backend: OmpBackend;
   /** Reports reliable-connection transitions after the first pairing: false on every drop, true once both sockets are re-paired. */
   onStatus(cb: (up: boolean) => void): void;
-}
-
-function socketUrl(path: string, key?: string): string {
-  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-  const url = new URL(`${scheme}//${location.host}${path}`);
-  const token = new URLSearchParams(location.search).get(REMOTE_TOKEN_PARAM);
-  // The cookie covers the normal case; the query keeps a cold load working.
-  if (token) url.searchParams.set(REMOTE_TOKEN_PARAM, token);
-  if (key) url.searchParams.set(REMOTE_FRAME_KEY_PARAM, key);
-  return url.href;
 }
 
 export function connectRemoteBackend(): Promise<RemoteConnection> {
@@ -127,7 +115,7 @@ export function connectRemoteBackend(): Promise<RemoteConnection> {
       }
     };
 
-    const stop = (): void => {
+    const stop = (cause?: Error): void => {
       if (stopped) return;
       stopped = true;
       clearTimeout(openTimer);
@@ -147,7 +135,7 @@ export function connectRemoteBackend(): Promise<RemoteConnection> {
       for (const [, entry] of pending) entry.reject(new Error("remote connection lost"));
       pending.clear();
       if (!settled) {
-        reject(new Error("could not reach omp-ui — check the token and that remote access is enabled"));
+        reject(cause ?? new Error("could not reach omp-ui — check the token and that remote access is enabled"));
         return;
       }
       if (up) {
@@ -229,7 +217,14 @@ export function connectRemoteBackend(): Promise<RemoteConnection> {
       if (stopped || live === null || live.readyState !== WebSocket.OPEN || frameKey === null || frames !== null) {
         return;
       }
-      const s = new WebSocket(socketUrl(REMOTE_FRAME_WS_PATH, frameKey));
+      let s: WebSocket;
+      try {
+        s = openRemoteSocket("frames", frameKey);
+      } catch (err) {
+        // Only a pinned Android origin without a usable bridge throws; never fall back to a direct dial.
+        stop(err instanceof Error ? err : new Error(String(err)));
+        return;
+      }
       frames = s;
       s.binaryType = "arraybuffer";
       frameTimer = window.setTimeout(
@@ -280,14 +275,20 @@ export function connectRemoteBackend(): Promise<RemoteConnection> {
     };
 
     const dial = (): void => {
-      const s = new WebSocket(socketUrl(REMOTE_WS_PATH));
+      let s: WebSocket;
+      try {
+        s = openRemoteSocket("reliable");
+      } catch (err) {
+        stop(err instanceof Error ? err : new Error(String(err)));
+        return;
+      }
       s.binaryType = "arraybuffer";
       socket = s;
       if (!settled) {
         // Before the first pairing the whole attempt is bounded (issue #37 semantics):
         // one failure rejects the boot with no retries, keeping the failure screen honest.
         clearTimeout(openTimer);
-        openTimer = window.setTimeout(stop, REMOTE_CONNECT_TIMEOUT_MS);
+        openTimer = window.setTimeout(() => stop(), REMOTE_CONNECT_TIMEOUT_MS);
       }
       s.addEventListener("message", (ev: MessageEvent) => {
         if (stopped || socket !== s) return;

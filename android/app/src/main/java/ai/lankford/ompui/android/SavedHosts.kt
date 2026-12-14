@@ -5,7 +5,12 @@ import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal data class SavedHost(val origin: String, val name: String, val lastUsedMs: Long)
+internal data class SavedHost(
+    val origin: String,
+    val name: String,
+    val lastUsedMs: Long,
+    val tlsFingerprint: String? = null,
+)
 
 /** Pure list rules with no Android types, so JVM unit tests cover them. */
 internal object SavedHostRules {
@@ -24,9 +29,20 @@ internal object SavedHostRules {
         return cleaned.ifBlank { defaultName(origin) }
     }
 
-    fun add(hosts: List<SavedHost>, origin: String, nowMs: Long): List<SavedHost>? =
+    fun add(hosts: List<SavedHost>, origin: String, nowMs: Long, tlsFingerprint: String? = null): List<SavedHost>? =
         if (hosts.size >= MAX_HOSTS || hosts.any { it.origin == origin }) null
-        else hosts + SavedHost(origin, defaultName(origin), nowMs)
+        else hosts + SavedHost(origin, defaultName(origin), nowMs, tlsFingerprint)
+
+    fun setPin(hosts: List<SavedHost>, origin: String, tlsFingerprint: String, nowMs: Long): List<SavedHost>? {
+        val existing = hosts.firstOrNull { it.origin == origin }
+        if (existing == null) {
+            if (hosts.size >= MAX_HOSTS) return null
+            return hosts + SavedHost(origin, defaultName(origin), nowMs, tlsFingerprint)
+        }
+        return hosts.map {
+            if (it.origin == origin) it.copy(lastUsedMs = nowMs, tlsFingerprint = tlsFingerprint) else it
+        }
+    }
 
     fun touch(hosts: List<SavedHost>, origin: String, nowMs: Long): List<SavedHost> =
         hosts.map { if (it.origin == origin) it.copy(lastUsedMs = nowMs) else it }
@@ -49,10 +65,26 @@ internal class SavedHosts(context: Context) {
     fun get(origin: String): SavedHost? = load().firstOrNull { it.origin == origin }
 
     /** False when already saved or full. */
-    fun add(origin: String): Boolean {
-        val next = SavedHostRules.add(load(), origin, System.currentTimeMillis()) ?: return false
+    fun add(origin: String, tlsFingerprint: String? = null): Boolean {
+        val next = SavedHostRules.add(load(), origin, System.currentTimeMillis(), tlsFingerprint) ?: return false
         store(next)
         return true
+    }
+
+    /**
+     * Synchronously adds or updates [origin]'s pinned fingerprint while retaining any existing name
+     * and touching `lastUsedMs`, returning whether the preference commit succeeded.
+     */
+    fun commitPin(origin: String, tlsFingerprint: String): Boolean {
+        if (!valid(origin) || !origin.startsWith("https://") ||
+            !HostPolicy.isValidCanonicalFingerprint(tlsFingerprint)) return false
+        val previous = preferences.getString(KEY, null)
+        val next = SavedHostRules.setPin(load(), origin, tlsFingerprint, System.currentTimeMillis()) ?: return false
+        if (storeSync(next)) return true
+        preferences.edit().apply {
+            if (previous == null) remove(KEY) else putString(KEY, previous)
+        }.commit()
+        return false
     }
 
     fun touch(origin: String) {
@@ -80,9 +112,18 @@ internal class SavedHosts(context: Context) {
             val origin = entry.optString("origin", "")
             if (!valid(origin) || hosts.any { it.origin == origin }) continue
             val name = SavedHostRules.cleanName(entry.optString("name", ""), origin)
-            hosts += SavedHost(origin, name, entry.optLong("lastUsed", 0L))
+            val pin = readPin(entry)
+            hosts += SavedHost(origin, name, entry.optLong("lastUsed", 0L), pin)
         }
         return hosts
+    }
+
+    private fun readPin(entry: JSONObject): String? {
+        if (!entry.has("tlsFingerprint")) return null
+        // Present null is malformed state, not an origin-only row. Keep it blocked for bare URLs.
+        if (entry.isNull("tlsFingerprint")) return ""
+        val raw = entry.opt("tlsFingerprint")
+        return if (raw is String) raw else raw?.toString().orEmpty()
     }
 
     /** Seeds from a legacy "origin", or an empty list, so later "origin" writes never count as saved hosts. */
@@ -94,11 +135,25 @@ internal class SavedHosts(context: Context) {
         return hosts
     }
 
-    private fun store(hosts: List<SavedHost>) {
+    private fun serialize(hosts: List<SavedHost>): String {
         val array = JSONArray()
-        hosts.forEach { array.put(JSONObject().put("origin", it.origin).put("name", it.name).put("lastUsed", it.lastUsedMs)) }
-        preferences.edit { putString(KEY, array.toString()) }
+        hosts.forEach { host ->
+            val obj = JSONObject()
+                .put("origin", host.origin)
+                .put("name", host.name)
+                .put("lastUsed", host.lastUsedMs)
+            if (host.tlsFingerprint != null) obj.put("tlsFingerprint", host.tlsFingerprint)
+            array.put(obj)
+        }
+        return array.toString()
     }
+
+    private fun store(hosts: List<SavedHost>) {
+        preferences.edit { putString(KEY, serialize(hosts)) }
+    }
+
+    private fun storeSync(hosts: List<SavedHost>): Boolean =
+        preferences.edit().putString(KEY, serialize(hosts)).commit()
 
     private fun valid(origin: String) = runCatching { HostPolicy.endpoint(origin).origin == origin }.getOrDefault(false)
 

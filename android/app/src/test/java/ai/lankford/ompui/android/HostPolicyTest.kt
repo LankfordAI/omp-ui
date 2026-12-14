@@ -13,13 +13,44 @@ class HostPolicyTest {
         assertEquals("http://example.com", endpoint.origin)
         assertEquals("http://example.com/?t=pair%2Bsecret", endpoint.initialUrl)
         assertEquals("pair+secret", endpoint.token)
+        assertNull(endpoint.tlsFingerprint)
         assertNull(HostPolicy.endpoint("http://example.com").token)
+        assertNull(HostPolicy.endpoint("http://example.com").tlsFingerprint)
         assertEquals("https://host.netbird.cloud:3443", HostPolicy.endpoint("https://host.netbird.cloud:3443/").origin)
         assertEquals("http://localhost:3000", HostPolicy.endpoint("http://localhost:3000").origin)
         assertEquals("http://[::1]:3000", HostPolicy.endpoint("http://[::1]:3000").origin)
+        assertEquals("http://[::1]:3000", HostPolicy.endpoint("http://[0:0:0:0:0:0:0:1]:3000").origin)
+    }
+
+    @Test fun parsesFingerprintWithOrWithoutTokenAndOmitsFpFromInitialUrl() {
+        val validFp = "sha256:${"A".repeat(42)}Q"
+        val encodedFp = "sha256%3A${"A".repeat(42)}Q"
+
+        val fpOnly = HostPolicy.endpoint("HTTPS://Studio.Example:443/?fp=$encodedFp")
+        assertEquals("https://studio.example", fpOnly.origin)
+        assertEquals("https://studio.example/", fpOnly.initialUrl)
+        assertNull(fpOnly.token)
+        assertEquals(validFp, fpOnly.tlsFingerprint)
+
+        val tokenThenFp = HostPolicy.endpoint("https://studio.example:3443/?t=pair%2Bsecret&fp=$validFp")
+        assertEquals("https://studio.example:3443", tokenThenFp.origin)
+        assertEquals("https://studio.example:3443/?t=pair%2Bsecret", tokenThenFp.initialUrl)
+        assertEquals("pair+secret", tokenThenFp.token)
+        assertEquals(validFp, tokenThenFp.tlsFingerprint)
+
+        val fpThenToken = HostPolicy.endpoint("https://studio.example/?fp=$encodedFp&t=pair%2Bsecret")
+        assertEquals("https://studio.example", fpThenToken.origin)
+        assertEquals("https://studio.example/?t=pair%2Bsecret", fpThenToken.initialUrl)
+        assertEquals("pair+secret", fpThenToken.token)
+        assertEquals(validFp, fpThenToken.tlsFingerprint)
     }
 
     @Test fun rejectsAmbiguousOrCredentialBearingEndpoints() {
+        val validFp = "sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        // Non-canonical last base64url char (low 4 bits non-zero for 32 bytes: 32*8=256, 43*6=258 -> 2 trailing bits must be 0; 'B' sets bit 0)
+        val nonCanonicalBitsFp = "sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB"
+        // Double-encoded %3A -> %253A should fail after single percent decode
+        val doubleEncodedFp = "sha256%253AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
         listOf(
             "", "file:///etc/passwd", "javascript:alert(1)", "intent://host", "ftp://host",
             "http://user:password@host/", "http://user@host/", "http://host/#token",
@@ -28,7 +59,29 @@ class HostPolicyTest {
             "http://host/?t=%00", "http://host:0", "http://host:65536", "http://host:-1",
             "http://host:", "http://host:abc", "http://host\\@evil/", "http://ho st/",
             "http://host/\n? t=secret", "http://host/?t=%zz", "http://[::1%25eth0]/",
+            "http://host/?", "http://host/?&", "https://host/?t=one&", "https://host/?&fp=$validFp",
+            "https://host/?t=one&&fp=$validFp", "https://host/?fp=$validFp;t=one",
+            "https://host/?fp=$validFp&fp=$validFp", "https://host/?fp=", "https://host/?fp=bad",
+            "https://host/?fp=$validFp=", "https://host/?fp=${validFp.dropLast(1)}",
+            "https://host/?fp=${validFp}A", "https://host/?fp=SHA256:${validFp.removePrefix("sha256:")}",
+            "https://host/?fp=$nonCanonicalBitsFp", "https://host/?fp=$doubleEncodedFp",
+            "https://host/?fp=%zz", "http://host/?fp=$validFp",
+            "https://host/?t=one&extra=two&fp=$validFp", "https://host/?T=one", "https://host/?FP=$validFp",
+            "https://host/?t", "https://host/?=val",
         ).forEach { input -> assertThrows(input, IllegalArgumentException::class.java) { HostPolicy.endpoint(input) } }
+    }
+
+    @Test fun validatesPinnedAssetAndDownloadTargets() {
+        assertEquals("/assets/app.js", HostPolicy.pinnedTarget("/assets/app.js", null))
+        assertEquals("/assets/download.txt", HostPolicy.pinnedTarget("/assets/download.txt", null))
+        assertNull(HostPolicy.pinnedTarget("/assets/app.js", "v=1"))
+        assertNull(HostPolicy.pinnedTarget("/api/download", "id=a%20b&name=x"))
+        assertNull(HostPolicy.pinnedTarget("/api/download", null))
+        assertNull(HostPolicy.pinnedTarget("/api/%2e%2e/secret", null))
+        assertNull(HostPolicy.pinnedTarget("/api/../secret", null))
+        assertNull(HostPolicy.pinnedTarget("//evil.example/x", null))
+        assertNull(HostPolicy.pinnedTarget("/assets/download.txt", "x=#fragment"))
+        assertNull(HostPolicy.pinnedTarget("/assets/download.txt", "x=has space"))
     }
 
     @Test fun locksNavigationToExactSchemeHostAndEffectivePort() {
