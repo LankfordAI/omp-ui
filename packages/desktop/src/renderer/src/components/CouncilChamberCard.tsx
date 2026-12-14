@@ -57,26 +57,6 @@ function laneGridClass(count: number): string {
   return GRID_CLASS_BY_COUNT[count] ?? "grid-cols-1 sm:grid-cols-2";
 }
 
-function LaneTopEdge({ status }: { status: CouncilLaneStatus }) {
-  if (status === "running") {
-    return (
-      <div className="relative h-0.5 w-full overflow-hidden bg-line">
-        <div
-          data-council-sweep
-          className="absolute inset-y-0 w-1/3 animate-sweep bg-copper motion-reduce:animate-none"
-        />
-      </div>
-    );
-  }
-  const color =
-    status === "done"
-      ? "bg-signal"
-      : status === "failed"
-        ? "bg-rose"
-        : "bg-line-strong";
-  return <div className={cn("h-0.5 w-full", color)} />;
-}
-
 function CancelControl({
   lane,
   armed,
@@ -162,7 +142,6 @@ function VotingLane({
         canOpen && "hover:border-line-strong",
       )}
     >
-      <LaneTopEdge status={lane.status} />
       <div className="flex min-w-0 flex-1 flex-col px-2.5 py-2">
         <div className="flex min-w-0 items-center justify-between gap-1.5">
           {canOpen ? (
