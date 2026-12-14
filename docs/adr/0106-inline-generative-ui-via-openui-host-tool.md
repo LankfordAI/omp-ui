@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-03
-- **Issues:** [#1584](https://github.com/LankfordAI/omp-ui/issues/1584) (Phase 1), [#1583](https://github.com/LankfordAI/omp-ui/issues/1583) (Phase 2 boundary), [#1597](https://github.com/LankfordAI/omp-ui/issues/1597) (proactive guidance amendment), [#1660](https://github.com/LankfordAI/omp-ui/issues/1660) (split spec sections amendment)
+- **Issues:** [#1584](https://github.com/LankfordAI/omp-ui/issues/1584) (Phase 1), [#1583](https://github.com/LankfordAI/omp-ui/issues/1583) (Phase 2 boundary), [#1597](https://github.com/LankfordAI/omp-ui/issues/1597) (proactive guidance amendment), [#1660](https://github.com/LankfordAI/omp-ui/issues/1660) (split spec sections amendment), [#1744](https://github.com/LankfordAI/omp-ui/issues/1744) (render_html positive-scoping amendment)
 - **Amends:** ADR-0043 (host tools & `#1127` direct-call admission)
 
 ## Context
@@ -63,3 +63,13 @@ The monolithic `omp-ui://openui/spec` document grew to ~56.6K chars (~15.7K toke
 1. **Slim core + five on-demand section URIs:** `generate-openui-spec.mjs` now emits one deterministic `packages/core/src/openui-spec.generated.json` containing the unchanged full JSON Schema (85 definitions), a slim core `prompt` served at `omp-ui://openui/spec` (~23K chars), five static markdown `sections` served read-only at `omp-ui://openui/spec/{cards,forms,functions,artifacts,examples}`, and a `componentSections` lookup table mapping every `Cards` and `Forms` component to its section slug.
 2. **Section-targeted validation errors:** `validateOpenUiProgramWithParser` inspects each fatal `OpenUIError` (`unknown-function` -> `omp-ui://openui/spec/functions`, `componentSections[error.component]` -> `omp-ui://openui/spec/cards` or `omp-ui://openui/spec/forms`, core/unknown errors -> `omp-ui://openui/spec`) and appends only the matching section URI(s) so a single retry reads only the missing section.
 3. **Bundle & core purity preserved:** All section URI constants and `parseOpenUiSpecResourcePath` live in zero-dependency `packages/core/src/openui-contract.ts` (invariant #4), while `packages/core/src/openui.ts` stays pure Node/TS (invariant #5).
+
+## Amendment: Positive scoping of `omp-ui_render_html` for session-authored visuals (2026-12-14, #1744)
+
+Decision §3 and the #1597 amendment recorded an *explicit-request fence* on `omp-ui_render_html` ("Call ONLY when the user explicitly asks…"). Native sessions read that fence as a suppression: asked to "build me a prototype", sessions authored HTML and pushed it into the browser pane (`data:text/html`, `setContent`, or a throwaway `python3 -m http.server`) instead of rendering an inline artifact card.
+
+This amendment relaxes the fence:
+
+1. **`omp-ui_render_html` is positively scoped** to standalone HTML/CSS/JS the session authors itself — UI prototypes, mockups, simulations, Canvas/SVG visuals — plus persisted managed Artifacts. The description opens with what the tool renders, not with a permission gate.
+2. **The ordering stays: catalog first.** `omp-ui_render_ui` remains the preferred surface for catalog-expressible structured UI (charts, tables, dashboards, comparisons, forms, tabs); `omp-ui_render_html` is for custom layout, Canvas/SVG, or bespoke client-side JS that goes beyond that catalog, or a requested Keep-able Artifact. That ordered contrast is what prevents the relaxed fence from over-triggering.
+3. **One boundary per surface:** the tool description owns the positive rule (it always travels with the tool); the browser-pane standing pointer and `omp-ui://guide/browser-pane` own a short negative — the pane shows pages already served over http(s), never session-authored HTML behind a throwaway server (matching ADR-0082 §5); `openUiGuidance` keeps its structured-reply posture with only the word "explicit" dropped.

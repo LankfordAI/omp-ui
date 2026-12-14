@@ -48,7 +48,7 @@ const OPENING = "omp-ui OpenUI guidance.";
 
 const SHARED_RULES_WITH_HTML =
   "Read omp-ui://openui/spec before your first call; do not repeat card contents in prose; " +
-  "reserve omp-ui_render_html for explicit Artifacts or custom HTML/Canvas/SVG; follow plan-file rules for plans.";
+  "use omp-ui_render_html for custom HTML/Canvas/SVG prototypes and managed Artifacts; follow plan-file rules for plans.";
 
 const SHARED_RULES_WITHOUT_HTML =
   "Read omp-ui://openui/spec before your first call; do not repeat card contents in prose; " +

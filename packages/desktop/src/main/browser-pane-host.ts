@@ -93,6 +93,8 @@ export interface BrowserPaneHostDeps {
   clockText?: () => string;
   /** Stamps one image (main's ClockStamper). Default rejects: no stamper wired. */
   stampImage?: (req: BrowserClockStampRequest) => Promise<string>;
+  /** Names where the tab's session-authored HTML goes, for the bridge's navigate rejection; absent = tool-neutral hint. */
+  inlineHint?: (tabId: string) => string | null;
   warn?: (message: string) => void;
 }
 
@@ -213,6 +215,7 @@ export class BrowserPaneHost {
   private readonly clockEnabled: (tabId: string) => boolean;
   private readonly clockText: () => string;
   private readonly stampImage: (req: BrowserClockStampRequest) => Promise<string>;
+  private readonly inlineHint?: (tabId: string) => string | null;
   private paneFactory: CreatePane | null;
   private readonly onDesktopMedia: BrowserPaneHostDeps["onDesktopMedia"];
   private mediaGeneration = 0;
@@ -238,6 +241,7 @@ export class BrowserPaneHost {
       (async () => {
         throw new Error("no clock stamper is wired");
       });
+    this.inlineHint = deps.inlineHint;
   }
 
   /** Mints the tab's loopback listener + token if absent (reused after handleExit); null and a warning when listen fails. */
@@ -257,6 +261,7 @@ export class BrowserPaneHost {
         onCommandSettled: (method, params) => this.onCommandSettled(entry, method, params),
         transformScreenshot: (result, params) => this.stampScreenshot(tabId, entry, result, params),
         pageZoom: () => entry.targetDsf,
+        ...(this.inlineHint !== undefined ? { inlineHint: () => this.inlineHint?.(tabId) ?? null } : {}),
       });
     } catch (err) {
       entry.lastError = "listener-failed";

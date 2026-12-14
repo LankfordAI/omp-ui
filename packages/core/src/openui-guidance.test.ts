@@ -17,6 +17,8 @@ describe("openUiGuidance (#1597, #1655, #1656)", () => {
     expect(text).toContain("do not repeat card contents in prose");
     expect(text).toContain("omp-ui_render_html");
     expect(text).toContain("plan-file rules");
+    // The explicit-request fence is relaxed (#1744, ADR-0106 amendment).
+    expect(text).not.toContain("explicit");
   });
 
   it("omits omp-ui_render_html when renderHtml is false (#1740)", () => {

@@ -188,9 +188,12 @@ Selecting an artifact opens the **Full-Canvas Viewer**, handing the full width t
 ### Author a document directly
 
 Ask the agent to invoke `omp-ui_render_html` directly as an assistant tool
-call. Do not wrap it in `eval`, `task`, `multi_tool_use` or
-`write xd://omp-ui_render_html`. Those nested calls are refused because they
-cannot produce the owning artifact card in the native transcript.
+call. Asking for a prototype, mockup, or custom HTML/Canvas/SVG visual also
+invokes `omp-ui_render_html` directly — session-authored visuals render inline
+instead of opening the browser pane. Do not wrap it in `eval`, `task`,
+`multi_tool_use` or `write xd://omp-ui_render_html`. Those nested calls are
+refused because they cannot produce the owning artifact card in the native
+transcript.
 
 A managed render can import JSON already written under that session's
 `local://` root. For example, after writing
@@ -667,7 +670,7 @@ On compact screens, the inspector opens as a right-side sheet with the same four
 
 The **browser pane** is a live web page inside a native tab that you and the agent share. Open it from the Session HUD's title menu (View → Browser pane; the globe in the compact header) or the *Toggle browser pane* palette action; it appears as a resizable split beside the transcript. Type an address (only `http` and `https` pages load) or ask the agent to open a page — it learns the pane's endpoint automatically and the pane opens on its own when the agent connects; a pane the agent opened closes on its own when the agent disconnects at the end of its work, and a pane you opened yourself stays open until you close it. Both of you can click, scroll, and type at any time; an **Agent connected** badge shows while the agent holds the page and pulses while it acts. **Attach page to prompt** puts a screenshot of the current frame and the page URL into the composer for your next message. **Attach an element to the prompt** lets you click one element in the page and hands the composer a cropped screenshot plus a selector the agent can act on. Settings → Advanced → **Clear browser pane data** signs you out of every site you logged into inside the pane; open pages are closed and reopened at their last address. The fullscreen control gives the page the whole transcript column with the composer kept; on compact screens the pane is a bottom sheet. Closing the pane on any view closes it on every view of the session — and it only stops the stream: the page and the agent's connection stay until the session hibernates, is deleted, or switches to terminal mode. Remote-access browsers and joined instances see the same pane and can drive it; only the desktop window sets its size. The pane rasterizes at your screen's true pixel density (up to 2×), so text stays sharp on scaled or fractional-scaled displays; transcript zoom (Ctrl +/−) never rescales it, and an agent viewport override sent over the endpoint reverts about a quarter-second after the agent stops insisting — your resize always wins. Camera, microphone, location, notifications, and downloads are always refused inside the pane, and pages you open there are untrusted input to the agent, exactly like files it reads.
 
-The agent doesn't reach for the pane first for everything: it prefers configured CLIs and APIs for structured service work and reserves the pane for rendered interaction, browser state, browser-only authentication, and pages you explicitly ask it to look at — no permission prompt appears either way, and you can always ask it to open a page.
+The agent doesn't reach for the pane first for everything: it prefers configured CLIs and APIs for structured service work and reserves the pane for pages already served over http(s), browser state, browser-only authentication, and pages you ask it to look at — HTML the agent authors shows up inline as an artifact card instead. No permission prompt appears either way, and you can always ask it to open a page.
 
 ## Device pane
 

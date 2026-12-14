@@ -656,6 +656,64 @@ describe("createBridgeSession ownership", () => {
   });
 });
 
+describe("createBridgeSession Page.navigate guard (#1744)", () => {
+  function navSession(out: BridgeFrame[], forwarded: string[], inlineHint?: () => string | null) {
+    const debug = new StubDebugger(async (method) => {
+      forwarded.push(method);
+      return {};
+    });
+    const session = createBridgeSession<string>({
+      debugger: debug,
+      onCommand: () => {},
+      onCommandSettled: () => {},
+      ...(inlineHint === undefined ? {} : { inlineHint }),
+      send: (_c, frame) => out.push(frame),
+      close: () => {},
+    });
+    session.addClient("a");
+    return session;
+  }
+
+  it("refuses a file:// navigation with -32000 and the inline hint, forwarding nothing", async () => {
+    const out: BridgeFrame[] = [];
+    const forwarded: string[] = [];
+    const session = navSession(out, forwarded, () => "use omp-ui_render_html to render it as an inline artifact.");
+    await session.handleClientMessage("a", JSON.stringify({
+      id: 1, method: "Page.navigate", params: { url: "file:///tmp/prototype.html" }, sessionId: "S1",
+    }));
+    // The bridge's own Target.setDiscoverTargets bootstrap also reaches the stub.
+    expect(forwarded).not.toContain("Page.navigate");
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ id: 1, sessionId: "S1", error: { code: -32000 } });
+    const message = out[0]!.error?.message ?? "";
+    expect(message).toContain("the browser pane only loads http(s) pages (file:///tmp/prototype.html refused)");
+    expect(message).toContain("omp-ui_render_html");
+  });
+
+  it("answers a tool-neutral hint when inlineHint is absent", async () => {
+    const out: BridgeFrame[] = [];
+    const session = navSession(out, []);
+    await session.handleClientMessage("a", JSON.stringify({
+      id: 2, method: "Page.navigate", params: { url: "data:text/html,<p>hi</p>" },
+    }));
+    expect(out[0]).toMatchObject({ id: 2, error: { code: -32000 } });
+    const message = out[0]!.error?.message ?? "";
+    expect(message).toContain("refused); render authored HTML inline in your reply.");
+    expect(message).not.toContain("omp-ui_render");
+  });
+
+  it("forwards an https navigation untouched", async () => {
+    const out: BridgeFrame[] = [];
+    const forwarded: string[] = [];
+    const session = navSession(out, forwarded);
+    await session.handleClientMessage("a", JSON.stringify({
+      id: 3, method: "Page.navigate", params: { url: "https://example.com/app" }, sessionId: "S1",
+    }));
+    expect(forwarded.filter((m) => m === "Page.navigate")).toEqual(["Page.navigate"]);
+    expect(out).toEqual([{ id: 3, sessionId: "S1", result: {} }]);
+  });
+});
+
 describe("createBridgeSession screenshot transform", () => {
   function stampingSession(out: BridgeFrame[], transformScreenshot: (result: unknown, params: object) => Promise<unknown>) {
     const debug = new StubDebugger(async (method) => {

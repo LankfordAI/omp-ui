@@ -517,7 +517,7 @@ export interface SessionManagerDependencies {
   /** Browser pane seams (#519): the page factory, the bridge listener, the target page scale, and the clock stamper; tests fake them. */
   browserPane?: Pick<
     BrowserPaneHostDeps,
-    "createPane" | "createListener" | "targetScaleFactor" | "clearPartition" | "stampImage" | "onDesktopMedia"
+    "createPane" | "createListener" | "targetScaleFactor" | "clearPartition" | "stampImage" | "onDesktopMedia" | "inlineHint"
   >;
   /** Device pane seams (#1006): the JPEG encoder, the agent-device bin resolver, and its state dir; tests fake them. */
   devicePane: Pick<DevicePaneHostDeps, "encodeJpeg" | "agentDeviceBin" | "stateDir">;
@@ -748,6 +748,15 @@ export class SessionManager {
       send: deps.send,
       ...deps.browserPane,
       clockEnabled: (tabId) => this.browserClockEnabled(tabId),
+      // Names omp-ui_render_html in the CDP navigate rejection only while that
+      // tab's render_html tool is registered (#1740); otherwise tool-neutral.
+      inlineHint: (tabId) => {
+        const entry = this.live.get(tabId);
+        if (entry?.kind !== "rpc-ui") return null;
+        return entry.hostToolOptions?.renderHtml === false
+          ? "render authored HTML inline in your reply."
+          : "use omp-ui_render_html to render it as an inline artifact.";
+      },
     });
     this.devicePanes = new DevicePaneHost({ send: deps.send, ...deps.devicePane });
     this.watcherHub = new WatcherHub({
@@ -1755,7 +1764,13 @@ export class SessionManager {
     if (endpoint === null) {
       return { ok: false, error: "the browser pane is not available in this session" };
     }
-    return { ok: true, content: browserPaneGuide(endpoint) };
+    return {
+      ok: true,
+      content: browserPaneGuide(endpoint, {
+        renderHtml: entry.hostToolOptions?.renderHtml !== false,
+        renderUi: entry.hostToolOptions?.renderUi !== false,
+      }),
+    };
   }
 
   /** Proactive OpenUI guidance text (#1597, ADR-0106, ADR-0108, #1740): armed on human-facing interactive native sessions when renderUi is enabled. */
@@ -2549,7 +2564,8 @@ export class SessionManager {
         message: capabilitiesMessage(),
       });
     }
-    const browserPaneText = cdpUrl !== null ? browserPaneStandingGuidance() : null;
+    // The pane standing-guidance section is computed inside commandsAtReady so
+    // it reads the same resolved host-tool snapshot as the openUi section.
     // The vault project identity (#787, #794): resolved once per rpc launch
     // beside the Knowledge-home resolve — every launch (fresh, resume,
     // relaunch) re-enters here, so a changed remote takes effect on the next
@@ -3035,7 +3051,9 @@ export class SessionManager {
           projectScope: this.projectScopeText(current, entry.sessionToolAccess, entry.projectToolAccess),
         };
         if (knowledgeVaultText !== null) sections.knowledgeVault = knowledgeVaultText;
-        if (browserPaneText !== null) sections.browserPane = browserPaneText;
+        if (cdpUrl !== null) {
+          sections.browserPane = browserPaneStandingGuidance({ renderHtml: resolved.renderHtml, renderUi: resolved.renderUi });
+        }
         const openUiText = this.openUiGuidanceText(current, resolved.renderUi, resolved.renderHtml);
         if (openUiText !== null) sections.openUi = openUiText;
         standingGuidanceArm = {

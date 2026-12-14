@@ -104,9 +104,12 @@ through a **loopback CDP bridge** the main process hosts:
   routing policy (#561): prefer the most direct
   interface — `read`/search for repository files and static web content,
   installed CLIs or APIs with existing credentials for structured service work
-  — and reserve the pane for rendered UI, client-side JavaScript, browser
-  state, browser-only authentication, and explicit user requests to see or
-  interact with a page. A CLI or API that reports browser authentication is
+  — and reserve the pane for pages already served over http(s) (an external
+  site, or a dev server already running in the project), browser state,
+  browser-only authentication, and explicit user requests to see or interact
+  with a page; HTML the session authors itself goes inline via the render
+  tools, never behind a throwaway http server (amended 2026-12-14, #1744,
+  matching ADR-0082 §5). A CLI or API that reports browser authentication is
   required sends the agent to the pane for that sign-in and back. This is
   guidance, not a gate: "both drive, always" describes control once attached,
   not tool preference, and the agent opening the pane autonomously stays

@@ -606,10 +606,9 @@ function routineTestScriptTool(): RpcHostToolDefinition {
  */
 function renderHtmlTool(artifacts: boolean, renderUi: boolean): RpcHostToolDefinition {
   const opening = renderUi
-    ? "Create or revise a persistent Artifact for the user's Artifacts library, or render custom freeform HTML/Canvas/SVG/JS visuals that omp-ui_render_ui cannot express. " +
-      "Call ONLY when the user explicitly asks for an Artifact (Keep/Refresh/saved state) or custom HTML/Canvas/SVG; use omp-ui_render_ui for standard charts, tables, dashboards, comparisons, itineraries, forms, tabs, and interactive chat UI. "
-    : "Create or revise a persistent Artifact for the user's Artifacts library, or render custom freeform HTML/Canvas/SVG/JS visuals. " +
-      "Call ONLY when the user explicitly asks for an Artifact (Keep/Refresh/saved state) or custom HTML/Canvas/SVG. ";
+    ? "Render a self-contained HTML/CSS/JS document you author this session inline in the transcript — UI prototypes, mockups, simulations, Canvas/SVG visuals — or create or revise a persistent Artifact for the user's Artifacts library. " +
+      "Prefer omp-ui_render_ui for standard structured UI (charts, tables, dashboards, comparisons, forms, tabs); use this tool when custom layout, Canvas/SVG, or bespoke client-side JS goes beyond that catalog, or when the user asks for an HTML/Canvas/SVG visual or a Keep-able Artifact. "
+    : "Render a self-contained HTML/CSS/JS document you author this session inline in the transcript — UI prototypes, mockups, simulations, Canvas/SVG visuals — or create or revise a persistent Artifact for the user's Artifacts library. ";
   return {
     name: HTML_ARTIFACT_TOOL_NAME,
     loadMode: "essential",

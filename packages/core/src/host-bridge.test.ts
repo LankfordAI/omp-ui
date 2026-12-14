@@ -74,6 +74,8 @@ describe("host registration definitions", () => {
     });
     expect(tools[1]!.description).toContain("omp-ui_render_ui");
     expect(tools[1]!.description).toContain("sandboxed with NO network");
+    // Positive scoping for session-authored visuals (#1744, ADR-0106 amendment).
+    expect(tools[1]!.description).toContain("prototype");
     expect(tools[2]).toMatchObject({
       name: OPENUI_TOOL_NAME,
       loadMode: "essential",

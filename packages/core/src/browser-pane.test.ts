@@ -139,12 +139,38 @@ describe("loopback host predicate (#1023)", () => {
 describe("standing guidance & guide (#530, #561, #1656)", () => {
   it("standing pointer is compact, keeps direct-tools-first routing, and points to omp-ui://guide/browser-pane", () => {
     const text = browserPaneStandingGuidance();
-    expect(text.length).toBeLessThan(500);
+    // Cap raised 500 -> 700 (#1744): the authored-HTML boundary clause pushes every variant past 500.
+    expect(text.length).toBeLessThan(700);
     expect(text).toContain("[omp-ui browser pane]");
     expect(text).toContain("installed CLIs or APIs with existing credentials");
     expect(text).toContain("do not open a service console when a local CLI/API can complete the task");
     expect(text).toContain(BROWSER_PANE_GUIDE_URI);
     expect(text).not.toContain("127.0.0.1");
+    // Flag-less default stays tool-neutral (#1740 zero-unregistered-tool invariant).
+    expect(text).not.toContain("omp-ui_render_html");
+    expect(text).not.toContain("omp-ui_render_ui");
+  });
+
+  it("standing pointer names exactly the enabled render tools and always keeps the inline fence (#1744)", () => {
+    const both = browserPaneStandingGuidance({ renderHtml: true, renderUi: true });
+    expect(both).toContain("omp-ui_render_html");
+    expect(both).toContain("omp-ui_render_ui");
+    expect(both).toContain("not served to the pane");
+    expect(both.length).toBeLessThan(700);
+
+    const htmlOnly = browserPaneStandingGuidance({ renderHtml: true, renderUi: false });
+    expect(htmlOnly).toContain("omp-ui_render_html");
+    expect(htmlOnly).not.toContain("omp-ui_render_ui");
+    expect(htmlOnly).toContain("not served to the pane");
+
+    const uiOnly = browserPaneStandingGuidance({ renderHtml: false, renderUi: true });
+    expect(uiOnly).toContain("omp-ui_render_ui");
+    expect(uiOnly).not.toContain("omp-ui_render_html");
+    expect(uiOnly).toContain("not served to the pane");
+
+    const neither = browserPaneStandingGuidance({ renderHtml: false, renderUi: false });
+    expect(neither).not.toContain("omp-ui_render");
+    expect(neither).toContain("belongs inline in your reply, not served to the pane");
   });
 
   it("full guide names the endpoint exactly once as a string app and carries the routing + lifecycle rules", () => {
@@ -158,10 +184,34 @@ describe("standing guidance & guide (#530, #561, #1656)", () => {
       "Do not open a service console or begin interactive sign-in when an authenticated local CLI or API can complete the task",
     );
     expect(text).toContain(
-      "Use the browser pane for rendered UI, client-side JavaScript, browser state, browser-only authentication, or when the user explicitly asks to see or interact with a page",
+      "Use the browser pane for pages that already exist — an external site, or an app / dev server already running in this project — plus browser state, browser-only authentication, or when the user explicitly asks to see or interact with a page",
     );
     expect(text).toContain(
       "use the pane for that authentication and then return to the CLI or API",
     );
+    // Flag-less guide stays tool-neutral but keeps the authored-HTML fence (#1740, #1744).
+    expect(text).toContain("not behind a throwaway http server started just to display it");
+    expect(text).toContain("belongs inline in your reply");
+    expect(text).not.toContain("omp-ui_render_html");
+    expect(text).not.toContain("omp-ui_render_ui");
+    expect(text).toContain(
+      "Only `http` and `https` URLs load; a `file://` or `data:` URL never opens here, however it is reached",
+    );
+  });
+
+  it("guide names exactly the enabled render tools on its inline-routing bullet (#1744)", () => {
+    const both = browserPaneGuide(ENDPOINT, { renderHtml: true, renderUi: true });
+    expect(both).toContain("belongs inline in the transcript");
+    expect(both).toContain("Use omp-ui_render_html for it.");
+    const htmlOnly = browserPaneGuide(ENDPOINT, { renderHtml: true, renderUi: false });
+    expect(htmlOnly).toContain("Use omp-ui_render_html for it.");
+    expect(htmlOnly).not.toContain("omp-ui_render_ui");
+    // render_ui renders catalog cards, never authored HTML: the ui-only bullet
+    // switches its subject to visuals instead of pointing HTML at the card tool.
+    const uiOnly = browserPaneGuide(ENDPOINT, { renderHtml: false, renderUi: true });
+    expect(uiOnly).toContain("Visuals you author this session");
+    expect(uiOnly).toContain("omp-ui_render_ui");
+    expect(uiOnly).not.toContain("HTML you author");
+    expect(uiOnly).not.toContain("omp-ui_render_html");
   });
 });
