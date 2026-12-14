@@ -1208,7 +1208,8 @@ describe("session bundle", () => {
       const fakeOmp = writeFakeOmpScript(base);
       const logPath = path.join(base, "fake-omp-cmds.log");
       const { deps, registry } = fakeDeps(bundle, base);
-      registry.setSetting("fleetAgentDispatch", true);
+      registry.setSetting("sessionToolsAgentAccess", true);
+      registry.setSetting("projectToolsAgentAccess", true);
       registry.setSetting("fleetAgentHostTools", true);
       const lite = bundle.createSessionBundle({
         ...deps,
@@ -1254,6 +1255,67 @@ describe("session bundle", () => {
         expect(names).toContain("omp-ui_project_list");
         expect(names.some((n) => n.startsWith("omp-ui_fleet_"))).toBe(false);
       }
+
+      await lite.dispose();
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it("persists setProjectHostToolOverride on host-lite and applies it on the next spawn (#1740)", { skip: process.platform === "win32", timeout: 30_000 }, async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-lite-ht-"));
+    try {
+      const fakeOmp = writeFakeOmpScript(base);
+      const logPath = path.join(base, "fake-omp-cmds.log");
+      const { deps, registry } = fakeDeps(bundle, base);
+      registry.setSetting("renderUiAgentAccess", true);
+      registry.setSetting("renderHtmlAgentAccess", true);
+      registry.setSetting("sessionToolsAgentAccess", true);
+      registry.setSetting("projectToolsAgentAccess", true);
+      const lite = bundle.createSessionBundle({
+        ...deps,
+        getOmpPath: () => fakeOmp,
+        pullRequestsEnabled: false,
+      });
+      const call = <T = unknown>(key: string, ...args: unknown[]): Promise<T> =>
+        Promise.resolve((lite.handlers[bundle.CH[key] as string] as (...a: unknown[]) => T | Promise<T>)(...args));
+
+      const projectCwd = path.join(base, "proj");
+      await expect(call("setProjectHostToolOverride", path.join(base, "unregistered"), "renderUi", "disabled")).rejects.toThrow(/not registered/i);
+
+      await call("setProjectHostToolOverride", projectCwd, "renderUi", "disabled");
+      await call("setProjectHostToolOverride", projectCwd, "renderHtml", "disabled");
+      await call("setProjectHostToolOverride", projectCwd, "sessionTools", "disabled");
+      await call("setProjectHostToolOverride", projectCwd, "projectTools", "disabled");
+
+      await call("spawnSession", {
+        origin: "new",
+        mode: "rpc-ui",
+        projectCwd,
+        cols: 80,
+        rows: 24,
+        advisor: false,
+        worktree: null,
+      });
+
+      await vi.waitFor(() => {
+        const lines = fs.existsSync(logPath)
+          ? fs.readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean)
+          : [];
+        expect(lines.some((line) => (JSON.parse(line) as { type?: string }).type === "set_host_tools")).toBe(true);
+      }, { timeout: 10_000 });
+
+      const cmds = fs
+        .readFileSync(logPath, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { type?: string; tools?: Array<{ name?: string }> });
+      const toolsCmd = cmds.find((c) => c.type === "set_host_tools")!;
+      const names = (toolsCmd.tools ?? []).map((t) => t.name ?? "");
+      expect(names).not.toContain("omp-ui_render_ui");
+      expect(names).not.toContain("omp-ui_render_html");
+      expect(names.some((n) => n.startsWith("omp-ui_session_"))).toBe(false);
+      expect(names.some((n) => n.startsWith("omp-ui_project_"))).toBe(false);
 
       await lite.dispose();
     } finally {

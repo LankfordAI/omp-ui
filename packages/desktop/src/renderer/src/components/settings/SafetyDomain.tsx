@@ -15,6 +15,7 @@ import { ApprovalModeSection } from "./ApprovalModeSection";
 import { AuthEncryptSection } from "./AuthEncryptSection";
 import { ComputerControlSection } from "./ComputerControlSection";
 import { McpPreferencesSection } from "./McpPreferencesSection";
+import { HostToolsOverrideSection } from "./HostToolsOverrideSection";
 import {
   OmpSettingGroupBlocks,
   OmpStatusBanner,
@@ -32,6 +33,10 @@ export function SafetyDomain({ ctx }: { ctx: DomainViewContext }) {
   const openCapabilitiesViewer = useStore((s) => s.openCapabilitiesViewer);
   const closeSettings = useStore((s) => s.closeSettings);
   const setDeviceAgentAccess = useStore((s) => s.setDeviceAgentAccess);
+  const setRenderUiAgentAccess = useStore((s) => s.setRenderUiAgentAccess);
+  const setRenderHtmlAgentAccess = useStore((s) => s.setRenderHtmlAgentAccess);
+  const setSessionToolsAgentAccess = useStore((s) => s.setSessionToolsAgentAccess);
+  const setProjectToolsAgentAccess = useStore((s) => s.setProjectToolsAgentAccess);
   const setThemeAgentAccess = useStore((s) => s.setThemeAgentAccess);
   const setIssueAgentAccess = useStore((s) => s.setIssueAgentAccess);
   const setSecretAgentAccess = useStore((s) => s.setSecretAgentAccess);
@@ -56,6 +61,20 @@ export function SafetyDomain({ ctx }: { ctx: DomainViewContext }) {
           <p className="px-4 pt-2 text-xs text-ink-faint">
             Files and settings at this project's scope — switches write .omp/config.yml here; changes apply to sessions started afterwards.
           </p>
+        </section>
+      );
+    }
+    if (ctx.subTab === "host-tools") {
+      return (
+        <section
+          data-setting-id="project-host-tools"
+          aria-labelledby="project-settings-host-tools"
+          className="pb-3"
+        >
+          <h3 id="project-settings-host-tools" className="px-4 pt-4 text-sm font-semibold text-ink">
+            Host tools
+          </h3>
+          <HostToolsOverrideSection project={ctx.project} instanceId={ctx.instanceId} />
         </section>
       );
     }
@@ -257,6 +276,50 @@ export function SafetyDomain({ ctx }: { ctx: DomainViewContext }) {
         >
           {ctx.subTab === "all" && <Label>Host access</Label>}
           <div className="divide-y divide-line-soft">
+            <Row
+              settingId="render-ui-agent-access"
+              title="OpenUI cards"
+              hint="Registers omp-ui_render_ui and proactive OpenUI guidance so agents can render interactive cards, charts, tables, and follow-ups in the transcript. Applies to sessions started or resumed afterwards."
+            >
+              <Switch
+                on={state?.renderUiAgentAccess !== false}
+                onChange={(next) => void setRenderUiAgentAccess(next)}
+                label="OpenUI cards"
+              />
+            </Row>
+            <Row
+              settingId="render-html-agent-access"
+              title="HTML artifacts"
+              hint="Registers omp-ui_render_html for custom HTML/Canvas/SVG visuals and persistent Artifacts. Applies to sessions started or resumed afterwards."
+            >
+              <Switch
+                on={state?.renderHtmlAgentAccess !== false}
+                onChange={(next) => void setRenderHtmlAgentAccess(next)}
+                label="HTML artifacts"
+              />
+            </Row>
+            <Row
+              settingId="session-tools-agent-access"
+              title="Session tools"
+              hint="Registers omp-ui_session_* so sessions can start and manage child sessions locally or on eligible fleet hosts; dispatched, swarm worker, webhook, MCP, and routine sessions never receive them. Applies to sessions started or resumed afterwards."
+            >
+              <Switch
+                on={state?.sessionToolsAgentAccess === true}
+                onChange={(next) => void setSessionToolsAgentAccess(next)}
+                label="Session tools"
+              />
+            </Row>
+            <Row
+              settingId="project-tools-agent-access"
+              title="Project tools"
+              hint="Registers omp-ui_project_list and omp-ui_project_add so sessions can inspect registered projects or request adding/cloning a project through a confirmation card; dispatched, swarm worker, webhook, MCP, and routine sessions never receive them. Applies to sessions started or resumed afterwards."
+            >
+              <Switch
+                on={state?.projectToolsAgentAccess === true}
+                onChange={(next) => void setProjectToolsAgentAccess(next)}
+                label="Project tools"
+              />
+            </Row>
             <Row
               settingId="device-agent-access"
               title="Agents can use devices"

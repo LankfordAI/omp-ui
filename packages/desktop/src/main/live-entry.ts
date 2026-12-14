@@ -48,6 +48,11 @@ export interface RpcLiveEntry extends LiveEntryBase {
    */
   sessionToolAccess: SessionToolAccess;
   /**
+   * This process's project-tool capability (`omp-ui_project_list`, `omp-ui_project_add`),
+   * captured on its actual protocol-ready rail (#1740).
+   */
+  projectToolAccess: SessionToolAccess;
+  /**
    * Whether this process registered the 6 remote fleet host tools
    * (`omp-ui_fleet_*`), captured on its actual protocol-ready rail (#1629).
    */
@@ -116,6 +121,7 @@ export function createRpcLiveEntry(
   record: OwnedSessionRecord,
   sessionToolAccess: SessionToolAccess,
   fleetHostToolsRegistered = false,
+  projectToolAccess: SessionToolAccess = sessionToolAccess,
 ): RpcLiveEntry {
   return {
     ...createLiveEntryBase(record),
@@ -128,6 +134,7 @@ export function createRpcLiveEntry(
     artifactHostToolsEpoch: -1,
     artifactAuthoringError: null,
     sessionToolAccess,
+    projectToolAccess,
     fleetHostToolsRegistered,
     capabilities: null,
     capabilitiesBridgeLoaded: false,

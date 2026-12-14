@@ -34,6 +34,7 @@
     "./routine": "./src/routine.ts",
     "./mcp-status": "./src/mcp-status.ts",
     "./mcp-preferences": "./src/mcp-preferences.ts",
+    "./host-tool-preferences": "./src/host-tool-preferences.ts",
     "./capabilities": "./src/capabilities.ts",
     "./magic-keywords": "./src/magic-keywords.ts",
     "./browser-pane": "./src/browser-pane.ts",

@@ -271,6 +271,11 @@ export interface HostBridgeDeps {
   sessionDispatch?: SessionDispatchBridgeDeps;
   /** The local project tools' answerers (`omp-ui_project_*`); absent means they answer as unavailable. */
   projects?: ProjectBridgeDeps;
+  /** Call-time guards for `omp-ui_render_ui` and `omp-ui_render_html` (#1740); absent means allowed. */
+  renderTools?: {
+    isUiAllowed(tabId: string): boolean;
+    isHtmlAllowed(tabId: string): boolean;
+  };
   /** The remote fleet host tools' answerers (`omp-ui_fleet_*`); absent means they answer as unavailable. */
   fleet?: FleetBridgeDeps;
   /** The device host tool's answerer (#1006); absent means the device tool answers as unavailable. */
@@ -858,6 +863,14 @@ export class HostBridge {
       return;
     }
     if (call.toolName === HTML_ARTIFACT_TOOL_NAME) {
+      if (this.deps.renderTools && !this.deps.renderTools.isHtmlAllowed(tabId)) {
+        this.answer(
+          call.id,
+          hostToolErrorResult(call.id, "render_html refused: HTML artifacts are disabled for this session"),
+          send,
+        );
+        return;
+      }
       const pending = this.pending.get(call.id);
       const parsed = parseHtmlArtifactArgs(call.args);
       if (!parsed.ok) {
@@ -886,6 +899,14 @@ export class HostBridge {
       return;
     }
     if (call.toolName === OPENUI_TOOL_NAME) {
+      if (this.deps.renderTools && !this.deps.renderTools.isUiAllowed(tabId)) {
+        this.answer(
+          call.id,
+          hostToolErrorResult(call.id, "render_ui refused: OpenUI cards are disabled for this session"),
+          send,
+        );
+        return;
+      }
       const pending = this.pending.get(call.id);
       if (!this.consumeDirectCall(tabId, call)) {
         this.answer(

@@ -111,20 +111,18 @@ function candidate(machineKey: string, patch: Partial<PlacementCandidate> = {}, 
 
 describe("sessionToolAccess (#1076)", () => {
   it.each([
-    ["a chat with the setting off", { chat: true, agentDispatchEnabled: false, requestedByKind: null }, "granted"],
-    ["a chat with the setting on", { chat: true, agentDispatchEnabled: true, requestedByKind: null }, "granted"],
-    ["an ordinary session with the setting on", { chat: false, agentDispatchEnabled: true, requestedByKind: null }, "granted"],
-    ["an ordinary session with the setting off", { chat: false, agentDispatchEnabled: false, requestedByKind: null }, "setting-off"],
-    ["an agent-dispatched session with the setting on", { chat: false, agentDispatchEnabled: true, requestedByKind: "agent" }, "agent-recursion"],
-    ["an agent-dispatched session with the setting off", { chat: false, agentDispatchEnabled: false, requestedByKind: "agent" }, "agent-recursion"],
-    ["a webhook-started session with the setting on", { chat: false, agentDispatchEnabled: true, requestedByKind: "webhook" }, "external-sender"],
-    ["an MCP-started session with the setting on", { chat: false, agentDispatchEnabled: true, requestedByKind: "mcp" }, "external-sender"],
-    ["a routine-started session with the setting on", { chat: false, agentDispatchEnabled: true, requestedByKind: "routine" }, "external-sender"],
-    ["a routine-started session with the setting off", { chat: false, agentDispatchEnabled: false, requestedByKind: "routine" }, "external-sender"],
-    ["a user-dispatched session with the setting on", { chat: false, agentDispatchEnabled: true, requestedByKind: "user" }, "granted"],
-    ["a user-dispatched session with the setting off", { chat: false, agentDispatchEnabled: false, requestedByKind: "user" }, "setting-off"],
-    ["a non-coordinator swarm worker with the setting on", { chat: false, agentDispatchEnabled: true, requestedByKind: null, swarmMember: true }, "agent-recursion"],
-    ["a non-coordinator swarm worker with the setting off", { chat: false, agentDispatchEnabled: false, requestedByKind: null, swarmMember: true }, "agent-recursion"],
+    ["a session with enabled true", { enabled: true, requestedByKind: null }, "granted"],
+    ["a session with enabled false", { enabled: false, requestedByKind: null }, "setting-off"],
+    ["an agent-dispatched session with enabled true", { enabled: true, requestedByKind: "agent" }, "agent-recursion"],
+    ["an agent-dispatched session with enabled false", { enabled: false, requestedByKind: "agent" }, "agent-recursion"],
+    ["a webhook-started session with enabled true", { enabled: true, requestedByKind: "webhook" }, "external-sender"],
+    ["an MCP-started session with enabled true", { enabled: true, requestedByKind: "mcp" }, "external-sender"],
+    ["a routine-started session with enabled true", { enabled: true, requestedByKind: "routine" }, "external-sender"],
+    ["a routine-started session with enabled false", { enabled: false, requestedByKind: "routine" }, "external-sender"],
+    ["a user-dispatched session with enabled true", { enabled: true, requestedByKind: "user" }, "granted"],
+    ["a user-dispatched session with enabled false", { enabled: false, requestedByKind: "user" }, "setting-off"],
+    ["a non-coordinator swarm worker with enabled true", { enabled: true, requestedByKind: null, swarmMember: true }, "agent-recursion"],
+    ["a non-coordinator swarm worker with enabled false", { enabled: false, requestedByKind: null, swarmMember: true }, "agent-recursion"],
   ] as const)("registers for %s exactly when granted", (_label, input, expected) => {
     expect(sessionToolAccess(input)).toBe(expected);
     expect(sessionToolsRegistered(sessionToolAccess(input))).toBe(expected === "granted");

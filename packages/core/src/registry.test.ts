@@ -497,7 +497,11 @@ describe("Registry.load", () => {
     expect(reg.getSetting("remoteAdvertiseLan")).toBe(false);
     expect(reg.getSetting("instanceId")).toBe("");
     expect(reg.getSetting("fleetPlacement")).toEqual({});
-    expect(reg.getSetting("fleetAgentDispatch")).toBe(false);
+    expect(reg.getSetting("sessionToolsAgentAccess")).toBe(false);
+    expect(reg.getSetting("projectToolsAgentAccess")).toBe(false);
+    expect(reg.getSetting("renderUiAgentAccess")).toBe(true);
+    expect(reg.getSetting("renderHtmlAgentAccess")).toBe(true);
+    expect(reg.getSetting("chatHostToolOverrides")).toEqual({ sessionTools: true, projectTools: true });
   });
 
   it("keeps only 1-64 character fleet placement keys with a known preference (issue #899)", () => {
@@ -522,17 +526,41 @@ describe("Registry.load", () => {
     expect(Registry.load(file).getSetting("fleetPlacement")).toEqual({ local: "prefer", [longKey]: "manual" });
   });
 
-  it("round-trips the fleet settings and defaults them when absent (issue #899)", () => {
+  it("round-trips the fleet and host-tool settings and defaults them when absent (#899, #1740)", () => {
     const fresh = Registry.load(tmpFile());
     expect(fresh.getSetting("fleetPlacement")).toEqual({});
-    expect(fresh.getSetting("fleetAgentDispatch")).toBe(false);
+    expect(fresh.getSetting("sessionToolsAgentAccess")).toBe(false);
+    expect(fresh.getSetting("projectToolsAgentAccess")).toBe(false);
+    expect(fresh.getSetting("renderUiAgentAccess")).toBe(true);
+    expect(fresh.getSetting("renderHtmlAgentAccess")).toBe(true);
+    expect(fresh.getSetting("chatHostToolOverrides")).toEqual({ sessionTools: true, projectTools: true });
     const file = tmpFile();
     const reg = Registry.load(file);
     reg.setSetting("fleetPlacement", { local: "less", "remote-1": "manual" });
-    reg.setSetting("fleetAgentDispatch", true);
+    reg.setSetting("sessionToolsAgentAccess", true);
+    reg.setSetting("projectToolsAgentAccess", true);
+    reg.setSetting("renderUiAgentAccess", false);
+    reg.setChatHostToolOverride("sessionTools", "disabled");
     const reloaded = Registry.load(file);
     expect(reloaded.getSetting("fleetPlacement")).toEqual({ local: "less", "remote-1": "manual" });
-    expect(reloaded.getSetting("fleetAgentDispatch")).toBe(true);
+    expect(reloaded.getSetting("sessionToolsAgentAccess")).toBe(true);
+    expect(reloaded.getSetting("projectToolsAgentAccess")).toBe(true);
+    expect(reloaded.getSetting("renderUiAgentAccess")).toBe(false);
+    expect(reloaded.getSetting("chatHostToolOverrides")).toEqual({ sessionTools: false, projectTools: true });
+  });
+
+  it("migrates legacy fleetAgentDispatch to sessionToolsAgentAccess, projectToolsAgentAccess, and preserves explicit chatHostToolOverrides (#1740)", () => {
+    const migratedFile = tmpFile();
+    fs.writeFileSync(migratedFile, JSON.stringify({ schemaVersion: 1, settings: { fleetAgentDispatch: true } }));
+    const migrated = Registry.load(migratedFile);
+    expect(migrated.getSetting("sessionToolsAgentAccess")).toBe(true);
+    expect(migrated.getSetting("projectToolsAgentAccess")).toBe(true);
+    expect(migrated.getSetting("fleetAgentHostTools")).toBe(true);
+    expect(migrated.getSetting("chatHostToolOverrides")).toEqual({ sessionTools: true, projectTools: true });
+
+    const explicitNullChat = tmpFile();
+    fs.writeFileSync(explicitNullChat, JSON.stringify({ schemaVersion: 1, settings: { chatHostToolOverrides: null } }));
+    expect(Registry.load(explicitNullChat).getSetting("chatHostToolOverrides")).toBeNull();
   });
 
   it("seeds fleetAgentHostTools from fleetAgentDispatch when absent, defaults false, and preserves explicit false (#1629)", () => {
@@ -1419,7 +1447,7 @@ describe("Registry persistence", () => {
       ["instanceId", (registry) => registry.setSetting("instanceId", "")],
       ["dismissedAppUpdateVersion", (registry) => registry.setSetting("dismissedAppUpdateVersion", null)],
       ["dismissedOmpUpdateVersion", (registry) => registry.setSetting("dismissedOmpUpdateVersion", null)],
-      ["fleetAgentDispatch", (registry) => registry.setSetting("fleetAgentDispatch", false)],
+      ["sessionToolsAgentAccess", (registry) => registry.setSetting("sessionToolsAgentAccess", false)],
     ];
 
     for (const [name, setSameValue] of sameValueSetters) {

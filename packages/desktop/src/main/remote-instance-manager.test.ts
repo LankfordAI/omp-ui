@@ -1648,4 +1648,46 @@ describe("TLS SPKI fingerprint pinning and mismatch handling", () => {
     expect(probed.subject).toContain("CN=omp-ui-manager-probe");
     expect(probed.selfSigned).toBe(true);
   });
+
+  it("projects remote global host-tool booleans and omits them cleanly for older peers (#1740)", async () => {
+    const modernHost = fakeHost();
+    const modernServer = await serve(modernHost);
+    const legacyHost = fakeHost();
+    const legacyServer = await serve(legacyHost);
+
+    const h = harness();
+    await h.manager.add({
+      url: `http://127.0.0.1:${modernServer.port}/?t=${encodeURIComponent(TOKEN)}`,
+      nickname: "modern",
+      secret: { kind: "token", value: "" },
+    });
+    await h.manager.add({
+      url: `http://127.0.0.1:${legacyServer.port}/?t=${encodeURIComponent(TOKEN)}`,
+      nickname: "legacy",
+      secret: { kind: "token", value: "" },
+    });
+    await h.until((list) => list.length === 2 && list.every((i) => i.status === "joined"));
+
+    // Legacy peer never emits the 4 fields -> omitted from summary.
+    const legacySummary = h.manager.summaries().find((s) => s.nickname === "legacy")!;
+    expect("renderUiAgentAccess" in legacySummary).toBe(false);
+    expect("renderHtmlAgentAccess" in legacySummary).toBe(false);
+    expect("sessionToolsAgentAccess" in legacySummary).toBe(false);
+    expect("projectToolsAgentAccess" in legacySummary).toBe(false);
+
+    // Modern peer emits the 4 fields via state:changed -> projected onto summary.
+    modernHost.emit("state:changed", [{
+      renderUiAgentAccess: false,
+      renderHtmlAgentAccess: true,
+      sessionToolsAgentAccess: true,
+      projectToolsAgentAccess: false,
+    }]);
+    await h.until((list) => list.find((i) => i.nickname === "modern")?.renderUiAgentAccess === false);
+
+    const modernSummary = h.manager.summaries().find((s) => s.nickname === "modern")!;
+    expect(modernSummary.renderUiAgentAccess).toBe(false);
+    expect(modernSummary.renderHtmlAgentAccess).toBe(true);
+    expect(modernSummary.sessionToolsAgentAccess).toBe(true);
+    expect(modernSummary.projectToolsAgentAccess).toBe(false);
+  });
 });

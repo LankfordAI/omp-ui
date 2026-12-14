@@ -123,14 +123,6 @@ export function createFleetSlice(set: SetState, get: GetState): FleetSlice {
       void refreshFleet();
     },
 
-    async setFleetAgentDispatch(on) {
-      try {
-        await backend.setFleetAgentDispatch(on);
-      } catch (err) {
-        get().reportError(err);
-      }
-    },
-
     async setFleetAgentHostTools(on) {
       try {
         await backend.setFleetAgentHostTools(on);

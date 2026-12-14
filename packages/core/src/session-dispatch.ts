@@ -68,12 +68,12 @@ export type SessionToolAccess =
   /** Webhook-, MCP-, or routine-started: an outside sender never gets them, whatever the setting says (ADR-0075, ADR-0080, ADR-0100). */
   | "external-sender";
 
-/** The inputs `sessionToolAccess` decides from — exactly what the spawn gate reads. */
+export type ProjectToolAccess = SessionToolAccess;
+
+/** The inputs `sessionToolAccess` / `projectToolAccess` decide from — exactly what the spawn gate reads. */
 export interface SessionToolAccessInput {
-  /** True for a Chat record: a chat always carries the session & project tools (#945). */
-  chat: boolean;
-  /** The `fleetAgentDispatch` setting as read at this spawn (ADR-0048). */
-  agentDispatchEnabled: boolean;
+  /** Resolved boolean (project/Chat override ?? global) for this group at spawn (#1740). */
+  enabled: boolean;
   /** `record.fleet?.requestedBy.kind ?? null`: how this session was started; null for a human one. */
   requestedByKind: FleetRequester["kind"] | null;
   /** True for non-coordinator /swarm workers (ADR-0103): withheld as agent-recursion. */
@@ -81,22 +81,27 @@ export interface SessionToolAccessInput {
 }
 
 /**
- * The authoritative session/project-tool capability for one spawn (issue #1076, #1629).
- * A chat is granted before provenance is consulted — a chat is never dispatched (#945).
- * Otherwise an agent-dispatched session or swarm member is refused by the no-recursion
- * gate and a webhook-/MCP-/routine-started one by its outside sender, both regardless
- * of the setting. Only an ordinary human session follows the setting.
+ * The authoritative session- or project-tool capability for one spawn (issue #1076, #1629, #1740).
+ * An agent-dispatched session or swarm member is refused by the no-recursion gate and a
+ * webhook-/MCP-/routine-started one by its outside sender, both regardless of the setting.
+ * Ordinary human sessions (including Chat) follow the resolved `enabled` flag.
  */
 export function sessionToolAccess(input: SessionToolAccessInput): SessionToolAccess {
-  if (input.chat) return "granted";
   if (input.swarmMember) return "agent-recursion";
   if (input.requestedByKind === "agent") return "agent-recursion";
   if (isOutsideSenderKind(input.requestedByKind)) return "external-sender";
-  return input.agentDispatchEnabled ? "granted" : "setting-off";
+  return input.enabled ? "granted" : "setting-off";
 }
 
-/** True exactly when the session & project host tools register for this access. */
+export const projectToolAccess = sessionToolAccess;
+
+/** True exactly when the session host tools register for this access. */
 export function sessionToolsRegistered(access: SessionToolAccess): boolean {
+  return access === "granted";
+}
+
+/** True exactly when the project host tools register for this access. */
+export function projectToolsRegistered(access: ProjectToolAccess): boolean {
   return access === "granted";
 }
 

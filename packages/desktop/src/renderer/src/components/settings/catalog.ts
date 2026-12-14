@@ -122,6 +122,7 @@ export const SETTINGS_DOMAINS: readonly SettingsDomainSpec[] = [
       { id: "mcp", label: "MCP servers" },
       { id: "skills", label: "Skills" },
       { id: "tools", label: "Tools" },
+      { id: "host-tools", label: "omp-ui tools" },
       { id: "approval", label: "Tool approval" },
     ],
   },
@@ -303,6 +304,8 @@ export function resolveProjectSettingsRoute(section?: ProjectSettingsSectionId):
       return { domain: "safety", subTab: "mcp" };
     case "skills":
       return { domain: "safety", subTab: "skills" };
+    case "host-tools":
+      return { domain: "safety", subTab: "host-tools" };
     case "tools":
       return { domain: "safety", subTab: "tools" };
     case "models":
@@ -345,7 +348,7 @@ export function projectSubTabsForDomain(
 ): readonly SettingsSubTabSpec[] {
   const spec = SETTINGS_DOMAIN_BY_ID[domain];
   return spec.projectSubTabs.filter((tab) => {
-    if (opts.isChat === true) return domain === "safety" && tab.id === "tools";
+    if (opts.isChat === true) return domain === "safety" && (tab.id === "tools" || tab.id === "host-tools");
     if (domain === "models" && tab.id === "subagents" && opts.isRemote) return false;
     if (domain === "safety" && tab.id === "approval" && opts.isRemote) return false;
     if (domain === "features" && tab.id === "council" && !opts.councilEnabled) return false;

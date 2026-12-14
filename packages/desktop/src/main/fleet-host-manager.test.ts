@@ -232,6 +232,17 @@ describe("FleetHostManager fleet ladder (issue #901)", () => {
     expect(h.sent(CH.fleetProjectManage)).toEqual([]);
 
     expect(
+      await h.manager.remoteProjectManage(
+        "tab-1",
+        { machine: "this computer", verb: "register", repositoryUrl: null, path: "/x" },
+        false,
+      ),
+    ).toEqual({
+      status: "refused",
+      reason: "omp-ui_fleet_project manages remote fleet members only; this computer is not supported here",
+    });
+
+    expect(
       await h.manager.remoteProjectManage("tab-1", { machine: "box-r1", verb: "clone", repositoryUrl: "https://github.com/acme/app", path: null }),
     ).toMatchObject({ status: "accepted", path: "/srv/repos/app" });
     expect(h.sent(CH.fleetProjectManage)).toEqual([

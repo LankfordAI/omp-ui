@@ -483,30 +483,37 @@ const ORPHAN_SYMPTOM =
  * says (#945), and a dispatched or outside-sender session is refused them on
  * purpose, so no toggle changes it.
  */
-function guidance(access: SessionToolAccess): string {
-  switch (access) {
-    case "granted":
-      // A chat, or an ordinary session with the setting already on: the tools
-      // are HERE; pointing at Settings would send the user to a switch that is
-      // already doing its job (or one chats ignore).
+function guidance(
+  sessionAccess: SessionToolAccess,
+  projectAccess: SessionToolAccess,
+): string {
+  const hasProjectTools = projectAccess === "granted";
+  switch (sessionAccess) {
+    case "granted": {
+      const tools = hasProjectTools
+        ? "`omp-ui_project_list`, `omp-ui_session_dispatch`"
+        : "`omp-ui_session_dispatch`";
       return (
-        "This session already has the session dispatch tools (`omp-ui_project_list`, " +
-        "`omp-ui_session_dispatch`): use them to start sessions omp-ui can see, " +
+        `This session already has the session dispatch tools (${tools}): use them to start sessions omp-ui can see, ` +
         "wake and manage instead of spawning `omp` by hand."
       );
-    case "setting-off":
-      // The only case where the setting is the honest fix.
+    }
+    case "setting-off": {
+      const tools = hasProjectTools
+        ? "`omp-ui_project_list` and `omp-ui_session_dispatch`"
+        : "`omp-ui_session_dispatch`";
       return (
         "To give an agent sessions omp-ui can see, wake and manage, enable " +
-        "Settings → Remote instances → “Let agents dispatch sessions” and use " +
-        "`omp-ui_project_list` and `omp-ui_session_dispatch` instead of spawning `omp` by hand."
+        "Settings → Tools & Safety → Host access → “Session tools” (or the project/Chat override in Project settings) and use " +
+        `${tools} instead of spawning \`omp\` by hand.`
       );
+    }
     case "agent-recursion":
       // ADR-0061's no-recursion gate: no toggle opens this. The supported move
       // is to hand the need back up the dispatch chain.
       return (
         "This session was dispatched by another agent, so omp-ui deliberately " +
-        "withholds the session dispatch tools (`omp-ui_project_list`, `omp-ui_session_dispatch`) from it — " +
+        "withholds the session dispatch tools from it — " +
         "no setting changes that (ADR-0061). Work that needs its own agent session " +
         "belongs in your reply: say what needs dispatching and let the dispatching session (or the user) start it."
       );
@@ -515,7 +522,7 @@ function guidance(access: SessionToolAccess): string {
       // purpose; the honest route is a human-started session.
       return (
         "This session was started by a webhook, an MCP client, or a routine, so omp-ui " +
-        "deliberately withholds the session dispatch tools (`omp-ui_project_list`, `omp-ui_session_dispatch`) from it — " +
+        "deliberately withholds the session dispatch tools from it — " +
         "no setting changes that (ADR-0075, ADR-0080, ADR-0100). Work that needs its own agent session has " +
         "to be asked of the user in a session they start here."
       );
@@ -554,7 +561,7 @@ export class ForeignOmpTracker implements FrameObserver {
       level: "warn",
       source: "omp-ui",
       reason: "foreign-omp-launch",
-      message: ORPHAN_SYMPTOM + guidance(entry.sessionToolAccess),
+      message: ORPHAN_SYMPTOM + guidance(entry.sessionToolAccess, entry.projectToolAccess),
     });
   }
 

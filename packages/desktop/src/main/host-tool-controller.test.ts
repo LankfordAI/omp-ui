@@ -14,7 +14,7 @@ function fixture() {
   let enabled = true;
   const entry = createRpcLiveEntry(
     ownedSessionRecord(),
-    sessionToolAccess({ chat: false, agentDispatchEnabled: true, requestedByKind: null }),
+    sessionToolAccess({ enabled: true, requestedByKind: null }),
     true,
   );
   let current: RpcLiveEntry | null = entry;

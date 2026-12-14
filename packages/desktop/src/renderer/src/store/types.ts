@@ -1,6 +1,7 @@
 import type { KeybindingOverrides } from "@omp-ui/core/keybindings";
 import type { LiveRetryState } from "@omp-ui/core/request-telemetry";
 import type { ProjectMcpPreference } from "@omp-ui/core/mcp-preferences";
+import type { HostToolGroup, HostToolPreference } from "@omp-ui/core/host-tool-preferences";
 import type { ThemeMode } from "@omp-ui/core/theme";
 import type { TranscriptPlanSelection } from "@omp-ui/core/plan";
 import type { TranscriptPlanCandidate } from "../lib/transcript-plan-source";
@@ -901,6 +902,11 @@ export interface SettingsSlice {
   setHtmlArtifactScripts(on: boolean): Promise<void>;
   /** Gives new and resumed sessions the omp-ui_device tool (issue #1006); default off. */
   setDeviceAgentAccess(on: boolean): Promise<void>;
+  setRenderUiAgentAccess(on: boolean): Promise<void>;
+  setRenderHtmlAgentAccess(on: boolean): Promise<void>;
+  setSessionToolsAgentAccess(on: boolean): Promise<void>;
+  setProjectToolsAgentAccess(on: boolean): Promise<void>;
+  setChatHostToolOverride(group: HostToolGroup, pref: HostToolPreference): Promise<void>;
   /** Gives new and resumed sessions the omp-ui_theme_save tool (issue #1168); default off. */
   setThemeAgentAccess(on: boolean): Promise<void>;
   /** Gives new and resumed sessions the omp-ui_issue_draft / omp-ui_issue_file tools (ADR-0095); default off. */
@@ -1257,7 +1263,6 @@ export interface FleetSlice {
   /** Null when the dispatcher rejected the whole request (reported as an error notice). */
   dispatchFleet(req: FleetDispatchRequest): Promise<FleetDispatchResult | null>;
   setFleetPlacement(machineKey: string, pref: PlacementPreference): Promise<void>;
-  setFleetAgentDispatch(on: boolean): Promise<void>;
   setFleetAgentHostTools(on: boolean): Promise<void>;
   /** The declared clone/register roots (issue #901), whole-list set. */
   setFleetProjectRoots(roots: string[]): Promise<void>;
@@ -1620,6 +1625,12 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
     projectPath: string,
     name: string,
     pref: ProjectMcpPreference,
+    instanceId?: string | null,
+  ): Promise<void>;
+  setProjectHostToolOverride(
+    projectPath: string,
+    group: HostToolGroup,
+    pref: HostToolPreference,
     instanceId?: string | null,
   ): Promise<void>;
   setProjectLastFinishOutcome(

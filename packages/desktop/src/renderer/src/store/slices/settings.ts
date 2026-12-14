@@ -21,6 +21,7 @@ import {
 } from "../../lib/glass-chrome";
 import { applyBackdropMotion, currentBackdropMotion } from "../../lib/backdrop-motion";
 import {
+  CHAT_SCOPE_CWD,
   SETTINGS_DOMAIN_BY_ID,
   legacyPageForTarget,
   projectSubTabsForDomain,
@@ -195,17 +196,21 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
         });
         return;
       }
-      const seed =
+      const rawSeed =
         cur.projectCwd !== null
           ? { projectCwd: cur.projectCwd, instanceId: cur.instanceId }
           : defaultProject();
-      if (seed.projectCwd === null) return;
+      const seed: { projectCwd: string; instanceId: string | null } =
+        rawSeed.projectCwd !== null
+          ? { projectCwd: rawSeed.projectCwd, instanceId: rawSeed.instanceId }
+          : { projectCwd: CHAT_SCOPE_CWD, instanceId: null };
       const isRemote = seed.instanceId !== null;
+      const isChat = seed.projectCwd === CHAT_SCOPE_CWD && seed.instanceId === null;
       const councilEnabled = s.state?.councilEnabled === true;
       const swarmEnabled = isRemote
         ? s.state?.remoteInstances.find((r) => r.id === seed.instanceId)?.swarmEnabled === true
         : s.state?.swarmEnabled === true;
-      const opts = { isRemote, councilEnabled, swarmEnabled };
+      const opts = { isRemote, isChat, councilEnabled, swarmEnabled };
       const subTabs = projectSubTabsForDomain(cur.domain, opts);
       const targetDomain =
         subTabs.length > 0 ? cur.domain : (projectVisibleDomains(opts)[0]?.id ?? "safety");
@@ -230,11 +235,12 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
       const cur = s.settingsTarget;
       if (cur === null) return;
       const isRemote = instanceId !== null;
+      const isChat = projectCwd === CHAT_SCOPE_CWD && instanceId === null;
       const councilEnabled = s.state?.councilEnabled === true;
       const swarmEnabled = isRemote
         ? s.state?.remoteInstances.find((r) => r.id === instanceId)?.swarmEnabled === true
         : s.state?.swarmEnabled === true;
-      const opts = { isRemote, councilEnabled, swarmEnabled };
+      const opts = { isRemote, isChat, councilEnabled, swarmEnabled };
       let domain = cur.domain;
       let subTab = cur.subTab;
       if (cur.scope === "project") {
@@ -403,6 +409,42 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
       } catch (err) {
         get().reportError(err);
       }
+    },
+
+    async setRenderUiAgentAccess(on) {
+      try {
+        await backend.setRenderUiAgentAccess(on);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async setRenderHtmlAgentAccess(on) {
+      try {
+        await backend.setRenderHtmlAgentAccess(on);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async setSessionToolsAgentAccess(on) {
+      try {
+        await backend.setSessionToolsAgentAccess(on);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async setProjectToolsAgentAccess(on) {
+      try {
+        await backend.setProjectToolsAgentAccess(on);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async setChatHostToolOverride(group, pref) {
+      await backend.setChatHostToolOverride(group, pref);
     },
 
     async setThemeAgentAccess(on) {

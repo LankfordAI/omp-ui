@@ -30,7 +30,7 @@ describe("ForeignOmpTracker (#1022)", () => {
     expect(notices).toHaveLength(1);
     expect(notices[0]).toMatchObject({ type: "omp_ui_notice", level: "warn", reason: "foreign-omp-launch" });
     expect(String(notices[0]!.message)).toContain("invisible to omp-ui");
-    expect(String(notices[0]!.message)).toContain("Let agents dispatch sessions");
+    expect(String(notices[0]!.message)).toContain("Session tools");
   });
 
   it("warns once per live process, and again after the process dies", () => {
@@ -84,16 +84,16 @@ describe("ForeignOmpTracker guidance follows session access (#1076, #1629)", () 
 
   it("an ordinary session with the setting off is sent to the setting", () => {
     const message = messageFor("setting-off");
-    expect(message).toContain("Settings → Remote instances → “Let agents dispatch sessions”");
-    expect(message).toContain("omp-ui_project_list");
+    expect(message).toContain("Settings → Tools & Safety → Host access → “Session tools”");
+    expect(message).not.toContain("omp-ui_project_list");
     expect(message).toContain("omp-ui_session_dispatch");
   });
 
   it("an agent-dispatched session gets the honest no-recursion advice, not the setting", () => {
     const message = messageFor("agent-recursion");
     expect(message).toContain("dispatched by another agent");
-    expect(message).toContain("omp-ui_project_list");
-    expect(message).toContain("omp-ui_session_dispatch");
+    expect(message).not.toContain("omp-ui_project_list");
+    expect(message).not.toContain("omp-ui_session_dispatch");
     expect(message).toContain("ADR-0061");
     expect(message).not.toContain("Let agents dispatch sessions");
   });
@@ -101,8 +101,8 @@ describe("ForeignOmpTracker guidance follows session access (#1076, #1629)", () 
   it("a webhook-, MCP-, or routine-started session gets the honest outside-sender advice, not the setting", () => {
     const message = messageFor("external-sender");
     expect(message).toContain("webhook, an MCP client, or a routine");
-    expect(message).toContain("omp-ui_project_list");
-    expect(message).toContain("omp-ui_session_dispatch");
+    expect(message).not.toContain("omp-ui_project_list");
+    expect(message).not.toContain("omp-ui_session_dispatch");
     expect(message).toContain("ADR-0075");
     expect(message).toContain("ADR-0100");
     expect(message).not.toContain("Let agents dispatch sessions");

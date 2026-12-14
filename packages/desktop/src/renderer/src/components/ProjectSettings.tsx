@@ -335,6 +335,7 @@ export type ProjectSettingsSectionId =
   | "mcp"
   | "skills"
   | "tools"
+  | "host-tools"
   | "models"
   | "workspace"
   | "advisors"

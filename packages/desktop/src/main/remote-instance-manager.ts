@@ -111,6 +111,11 @@ interface Entry {
   swarmModels: SwarmRoleModels;
   /** Globally disabled MCP server names on the remote host (issue #1567). */
   mcpDisabled: string[];
+  /** Host-global host-tool switches on the remote host (omitted by older peers). */
+  renderUiAgentAccess?: boolean;
+  renderHtmlAgentAccess?: boolean;
+  sessionToolsAgentAccess?: boolean;
+  projectToolsAgentAccess?: boolean;
   /** Compact swarm summaries owned by the remote host (ADR-0103). */
   swarms: BackendState["swarms"];
   tabIds: Set<string>;
@@ -172,6 +177,10 @@ export class RemoteInstanceManager {
         swarmEnabled: e.swarmEnabled,
         swarmModels: e.swarmModels,
         mcpDisabled: e.mcpDisabled,
+        ...(e.renderUiAgentAccess !== undefined ? { renderUiAgentAccess: e.renderUiAgentAccess } : {}),
+        ...(e.renderHtmlAgentAccess !== undefined ? { renderHtmlAgentAccess: e.renderHtmlAgentAccess } : {}),
+        ...(e.sessionToolsAgentAccess !== undefined ? { sessionToolsAgentAccess: e.sessionToolsAgentAccess } : {}),
+        ...(e.projectToolsAgentAccess !== undefined ? { projectToolsAgentAccess: e.projectToolsAgentAccess } : {}),
         swarms: e.swarms,
         ...(e.provisionalTabIds.size > 0 ? { provisionalTabIds: [...e.provisionalTabIds] } : {}),
       });
@@ -375,6 +384,10 @@ export class RemoteInstanceManager {
       entry.swarmEnabled = raced.state.swarmEnabled === true;
       entry.swarmModels = parseSwarmRoleModels(raced.state.swarmModels);
       entry.mcpDisabled = parseGlobalMcpDisabled(raced.state.mcpDisabled);
+      entry.renderUiAgentAccess = typeof raced.state.renderUiAgentAccess === "boolean" ? raced.state.renderUiAgentAccess : undefined;
+      entry.renderHtmlAgentAccess = typeof raced.state.renderHtmlAgentAccess === "boolean" ? raced.state.renderHtmlAgentAccess : undefined;
+      entry.sessionToolsAgentAccess = typeof raced.state.sessionToolsAgentAccess === "boolean" ? raced.state.sessionToolsAgentAccess : undefined;
+      entry.projectToolsAgentAccess = typeof raced.state.projectToolsAgentAccess === "boolean" ? raced.state.projectToolsAgentAccess : undefined;
       entry.swarms = Array.isArray(raced.state.swarms) ? raced.state.swarms : [];
       entry.attempt = 0;
       this.#set(entry, {});
@@ -709,6 +722,10 @@ export class RemoteInstanceManager {
     entry.swarmEnabled = state.swarmEnabled === true;
     entry.swarmModels = parseSwarmRoleModels(state.swarmModels);
     entry.mcpDisabled = parseGlobalMcpDisabled(state.mcpDisabled);
+    entry.renderUiAgentAccess = typeof state.renderUiAgentAccess === "boolean" ? state.renderUiAgentAccess : undefined;
+    entry.renderHtmlAgentAccess = typeof state.renderHtmlAgentAccess === "boolean" ? state.renderHtmlAgentAccess : undefined;
+    entry.sessionToolsAgentAccess = typeof state.sessionToolsAgentAccess === "boolean" ? state.sessionToolsAgentAccess : undefined;
+    entry.projectToolsAgentAccess = typeof state.projectToolsAgentAccess === "boolean" ? state.projectToolsAgentAccess : undefined;
     entry.swarms = Array.isArray(state.swarms) ? state.swarms : [];
     entry.attempt = 0;
     this.#set(entry, { status: "joined", error: null, tlsHint: null, version: identity.version });
@@ -731,6 +748,10 @@ export class RemoteInstanceManager {
       const hasSwarmEnabled = typeof partial?.swarmEnabled === "boolean";
       const hasSwarmModels = partial?.swarmModels !== undefined && isObject(partial.swarmModels);
       const hasMcpDisabled = Array.isArray(partial?.mcpDisabled);
+      const hasRenderUi = typeof partial?.renderUiAgentAccess === "boolean";
+      const hasRenderHtml = typeof partial?.renderHtmlAgentAccess === "boolean";
+      const hasSessionTools = typeof partial?.sessionToolsAgentAccess === "boolean";
+      const hasProjectTools = typeof partial?.projectToolsAgentAccess === "boolean";
       const hasSwarms = Array.isArray(partial?.swarms);
       if (hasProjects || hasEphemeral) {
         this.#adopt(
@@ -744,8 +765,25 @@ export class RemoteInstanceManager {
       if (hasSwarmEnabled) entry.swarmEnabled = partial.swarmEnabled === true;
       if (hasSwarmModels) entry.swarmModels = parseSwarmRoleModels(partial.swarmModels);
       if (hasMcpDisabled) entry.mcpDisabled = parseGlobalMcpDisabled(partial.mcpDisabled);
+      if (hasRenderUi) entry.renderUiAgentAccess = partial.renderUiAgentAccess;
+      if (hasRenderHtml) entry.renderHtmlAgentAccess = partial.renderHtmlAgentAccess;
+      if (hasSessionTools) entry.sessionToolsAgentAccess = partial.sessionToolsAgentAccess;
+      if (hasProjectTools) entry.projectToolsAgentAccess = partial.projectToolsAgentAccess;
       if (hasSwarms) entry.swarms = partial.swarms as BackendState["swarms"];
-      if (hasProjects || hasEphemeral || hasFavorites || hasRoutinesEnabled || hasSwarmEnabled || hasSwarmModels || hasMcpDisabled || hasSwarms) this.#set(entry, {});
+      if (
+        hasProjects ||
+        hasEphemeral ||
+        hasFavorites ||
+        hasRoutinesEnabled ||
+        hasSwarmEnabled ||
+        hasSwarmModels ||
+        hasMcpDisabled ||
+        hasRenderUi ||
+        hasRenderHtml ||
+        hasSessionTools ||
+        hasProjectTools ||
+        hasSwarms
+      ) this.#set(entry, {});
       return;
     }
     // #498: a host branch:changed is host-scoped (instanceId null). Re-stamp it

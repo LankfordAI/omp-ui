@@ -252,10 +252,12 @@ explicit chat marker; no project record exists and the chats root can never be
 registered. Chats list in the sidebar alongside project sessions, labelled
 *chat*, and a chat starts from the **Project quick-open**'s *Chat* row
 or directly with `mod+shift+o`
-Chats run in Build mode only, always carry the session scheduling and local
-project tools (plus the remote Fleet host tools when at least one remote
-instance is joined, so a chat can start sessions in projects, Plan mode
-included), share omp's global memory bank, seed from the last model a chat
+Chats run in Build mode only, default to carrying the session scheduling and
+local project tools via the Chat scope's host-tool overrides (editable in
+Project settings → Chat → *omp-ui tools*, plus the remote Fleet host tools when
+session tools resolve enabled and at least one remote instance is joined, so a
+chat can start sessions in projects, Plan mode included), share omp's global
+memory bank, seed from the last model a chat
 used, and hibernate as one group — at most the freshest chat stays warm. A
 branch of a chat is a chat sharing its directory; deleting the last record
 that uses a directory deletes the directory. Chats are host-local: joined

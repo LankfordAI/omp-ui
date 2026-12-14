@@ -34,6 +34,16 @@ import {
   isValidSettledRetentionDays,
 } from "./settled-retention-constants";
 import { parseWorktreeSetup, validateWorktreeSetup } from "./worktree-setup";
+import {
+  DEFAULT_CHAT_HOST_TOOL_OVERRIDES,
+  isHostToolGroup,
+  isHostToolPreference,
+  parseHostToolOverrides,
+  withHostToolOverride,
+  type HostToolGroup,
+  type HostToolOverrides,
+  type HostToolPreference,
+} from "./host-tool-preferences";
 import { isProjectIcon } from "./project-icon";
 import { parsePullRequestLinks } from "./pull-requests";
 import { parseKeybindingOverrides, type KeybindingOverrides } from "./keybindings";
@@ -311,8 +321,16 @@ export interface RegistrySettings {
   /** Per-fleet-member placement preference (issue #899), keyed by machine
    *  key ("local" or a remote instance id); absent = "normal". */
   fleetPlacement: Record<string, PlacementPreference>;
-  /** Register the omp-ui_fleet_* host tools on new spawns (issue #899); default off. */
-  fleetAgentDispatch: boolean;
+  /** Register omp-ui_render_ui and proactive OpenUI guidance on new spawns (issue #1740); default on. */
+  renderUiAgentAccess: boolean;
+  /** Register omp-ui_render_html on new spawns (issue #1740); default on. */
+  renderHtmlAgentAccess: boolean;
+  /** Register omp-ui_session_* host tools on new spawns (issue #1740); default off. */
+  sessionToolsAgentAccess: boolean;
+  /** Register omp-ui_project_list and omp-ui_project_add on new spawns (issue #1740); default off. */
+  projectToolsAgentAccess: boolean;
+  /** Chat-scope host-tool overrides (issue #1740); defaults to sessionTools + projectTools on. */
+  chatHostToolOverrides: HostToolOverrides | null;
   /** Register the remote omp-ui_fleet_* host management tools on new spawns (#1629); default off. */
   fleetAgentHostTools: boolean;
   /** Host master switch for fleet exec, rung 4 (issue #901, ADR-0062); default off. */
@@ -800,10 +818,26 @@ export const SETTINGS: SettingDescriptors = {
   // A fresh object every parse: setSetting no-ops on Object.is equality, so
   // writers always pass a new map too.
   fleetPlacement: { fallback: () => ({}), parse: parseFleetPlacement },
-  fleetAgentDispatch: validatedSetting(
+  renderUiAgentAccess: validatedSetting(
+    () => true,
+    (value): value is boolean => typeof value === "boolean",
+  ),
+  renderHtmlAgentAccess: validatedSetting(
+    () => true,
+    (value): value is boolean => typeof value === "boolean",
+  ),
+  sessionToolsAgentAccess: validatedSetting(
     () => false,
     (value): value is boolean => typeof value === "boolean",
   ),
+  projectToolsAgentAccess: validatedSetting(
+    () => false,
+    (value): value is boolean => typeof value === "boolean",
+  ),
+  chatHostToolOverrides: {
+    fallback: () => ({ ...DEFAULT_CHAT_HOST_TOOL_OVERRIDES }),
+    parse: parseHostToolOverrides,
+  },
   fleetAgentHostTools: validatedSetting(
     () => false,
     (value): value is boolean => typeof value === "boolean",
@@ -874,10 +908,25 @@ function parseSettings(raw: object | undefined): RegistrySettings {
   if (!("storedThemes" in (values ?? {}))) {
     settings.storedThemes = parseStoredThemes(values?.["importedThemes"]);
   }
-  // One-time migration (issue #1629): existing users with agent dispatch on
-  // keep remote fleet host tools enabled until they toggle it off.
+  // One-time migration (issue #1740): legacy `fleetAgentDispatch` seeds both
+  // `sessionToolsAgentAccess` and `projectToolsAgentAccess` when absent.
+  const hasLegacyDispatch = values !== undefined && "fleetAgentDispatch" in values;
+  const legacyDispatch = values?.["fleetAgentDispatch"] === true;
+  if (hasLegacyDispatch && !("sessionToolsAgentAccess" in values)) {
+    settings.sessionToolsAgentAccess = legacyDispatch;
+  }
+  if (hasLegacyDispatch && !("projectToolsAgentAccess" in values)) {
+    settings.projectToolsAgentAccess = legacyDispatch;
+  }
+  // Preserve #1629 upgrade path for pre-#1629 registries missing fleetAgentHostTools.
   if (!("fleetAgentHostTools" in (values ?? {}))) {
-    settings.fleetAgentHostTools = settings.fleetAgentDispatch;
+    settings.fleetAgentHostTools = hasLegacyDispatch
+      ? legacyDispatch
+      : settings.sessionToolsAgentAccess;
+  }
+  // Preserve #945 Chat defaults on upgrade; explicit null or map on disk wins.
+  if (values === undefined || !("chatHostToolOverrides" in values)) {
+    settings.chatHostToolOverrides = { ...DEFAULT_CHAT_HOST_TOOL_OVERRIDES };
   }
   // One-time migration: `fleetExecCeiling` is now the sole member-side master
   // gate for exec and terminal rungs. Legacy registries that had the old
@@ -1225,6 +1274,7 @@ function parseRegistryData(raw: unknown): RegistryData | null {
         worktreeSetup: parseWorktreeSetup(p.worktreeSetup),
         swarmModels: parseProjectSwarmRoleModels(p.swarmModels),
         mcpOverrides: parseProjectMcpOverrides(p.mcpOverrides),
+        hostToolOverrides: parseHostToolOverrides(p.hostToolOverrides),
       };
     });
   const sessions = sessionsValue
@@ -1695,6 +1745,7 @@ export class Registry {
       worktreeSetup: null,
       swarmModels: null,
       mcpOverrides: null,
+      hostToolOverrides: null,
     };
     this.#transaction((draft) => {
       draft.projects.push(record);
@@ -1961,6 +2012,40 @@ export class Registry {
         current[name] = nextVal;
       }
       project.mcpOverrides = parseProjectMcpOverrides(current);
+      return true;
+    });
+  }
+
+  /** Sets a per-project host-tool preference override (`inherit` clears, `enabled` = true, `disabled` = false). */
+  setProjectHostToolOverride(
+    projectPath: string,
+    group: HostToolGroup,
+    pref: HostToolPreference,
+  ): boolean {
+    if (!isHostToolGroup(group) || !isHostToolPreference(pref)) return false;
+    return this.#transaction((draft) => {
+      const project = draft.projects.find((candidate) => candidate.path === projectPath);
+      if (!project) return false;
+      const before = parseHostToolOverrides(project.hostToolOverrides);
+      const after = withHostToolOverride(before, group, pref);
+      if (mapEquals((before ?? {}) as Record<string, boolean>, (after ?? {}) as Record<string, boolean>)) {
+        return false;
+      }
+      project.hostToolOverrides = after;
+      return true;
+    });
+  }
+
+  /** Sets a Chat-scope host-tool preference override (`inherit` clears, `enabled` = true, `disabled` = false). */
+  setChatHostToolOverride(group: HostToolGroup, pref: HostToolPreference): boolean {
+    if (!isHostToolGroup(group) || !isHostToolPreference(pref)) return false;
+    return this.#transaction((draft) => {
+      const before = parseHostToolOverrides(draft.settings.chatHostToolOverrides);
+      const after = withHostToolOverride(before, group, pref);
+      if (mapEquals((before ?? {}) as Record<string, boolean>, (after ?? {}) as Record<string, boolean>)) {
+        return false;
+      }
+      draft.settings.chatHostToolOverrides = after;
       return true;
     });
   }

@@ -6200,7 +6200,7 @@ describe("foreign omp launch notice (#1022)", () => {
 
   it("an ordinary session with the setting on is sent to the tools, not the setting (#1076)", async () => {
     const { manager, registry, sent } = setup({ mode: "rpc-ui" });
-    registry.setSetting("fleetAgentDispatch", true);
+    registry.setSetting("sessionToolsAgentAccess", true);
     await resumeRpc(manager);
 
     const message = await launchAndNoticeMessage(manager, sent);
@@ -6213,12 +6213,12 @@ describe("foreign omp launch notice (#1022)", () => {
     await resumeRpc(manager);
 
     const message = await launchAndNoticeMessage(manager, sent);
-    expect(message).toContain("Settings → Remote instances → “Let agents dispatch sessions”");
+    expect(message).toContain("Settings → Tools & Safety → Host access → “Session tools”");
   });
 
   it("an agent-dispatched session gets honest no-recursion advice even with the setting on (#1076)", async () => {
     const { manager, registry, sent } = setup({ mode: "rpc-ui" });
-    registry.setSetting("fleetAgentDispatch", true);
+    registry.setSetting("sessionToolsAgentAccess", true);
     registry.updateSession(TAB, {
       fleet: { dispatchId: "d-1076", batchId: null, dispatchedAt: "2026-11-06T00:00:00.000Z", requestedBy: { instanceId: "inst-a", label: "host-a", kind: "agent", sourceTabId: "src" } },
     } as Partial<Core.OwnedSessionRecord>);
@@ -6232,7 +6232,7 @@ describe("foreign omp launch notice (#1022)", () => {
 
   it.each(["webhook", "mcp", "routine"] as const)("a %s-started session gets honest outside-sender advice even with the setting on (#1076, ADR-0100)", async (kind) => {
     const { manager, registry, sent } = setup({ mode: "rpc-ui" });
-    registry.setSetting("fleetAgentDispatch", true);
+    registry.setSetting("sessionToolsAgentAccess", true);
     registry.updateSession(TAB, {
       fleet: { dispatchId: "d-1076", batchId: null, dispatchedAt: "2026-11-06T00:00:00.000Z", requestedBy: { instanceId: "inst-a", label: "host-a", kind, sourceTabId: null } },
     } as Partial<Core.OwnedSessionRecord>);
@@ -9851,7 +9851,7 @@ describe("chat sessions (issue #894)", () => {
     "registers session & project tools (and fleet tools only when remotes exist) on a %s chat with settings off (#945, #1629)",
     async (origin) => {
       const { manager, registry } = setup({ mode: "rpc-ui", hasRemoteInstances: () => false });
-      registry.setSetting("fleetAgentDispatch", false);
+      registry.setSetting("sessionToolsAgentAccess", false);
       registry.setSetting("fleetAgentHostTools", false);
       registry.setSetting("vaultRegistry", { vaults: [], defaultWriteVault: null });
       if (origin === "new") {
@@ -9883,7 +9883,7 @@ describe("chat sessions (issue #894)", () => {
 
       // With remotes: Chats also get fleet host tools even when fleetAgentHostTools is off.
       const withRemotes = setup({ mode: "rpc-ui", hasRemoteInstances: () => true });
-      withRemotes.registry.setSetting("fleetAgentDispatch", false);
+      withRemotes.registry.setSetting("sessionToolsAgentAccess", false);
       withRemotes.registry.setSetting("fleetAgentHostTools", false);
       withRemotes.registry.setSetting("vaultRegistry", { vaults: [], defaultWriteVault: null });
       await spawnChat(withRemotes.manager);
@@ -10281,7 +10281,8 @@ describe("fleet dispatch on the owning side (issue #899, ADR-0061)", () => {
     "registers session/project and fleet tools only when allowed (%s)",
     async (_label, dispatchSetting, hostSetting, hasRemotes, kind, expectSessions, expectFleet) => {
       const { manager, registry } = setup({ mode: "rpc-ui", hasRemoteInstances: () => hasRemotes });
-      registry.setSetting("fleetAgentDispatch", dispatchSetting);
+      registry.setSetting("sessionToolsAgentAccess", dispatchSetting);
+      registry.setSetting("projectToolsAgentAccess", dispatchSetting);
       registry.setSetting("fleetAgentHostTools", hostSetting);
       if (kind === null) await resume(manager);
       else await fleetSpawn(manager, { kind });
@@ -10305,7 +10306,7 @@ describe("fleet dispatch on the owning side (issue #899, ADR-0061)", () => {
     const { manager, registry, sessionsRoot } = setup({ mode: "rpc-ui" });
     const vaultRoot = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-routine-vault-"));
     try {
-      registry.setSetting("fleetAgentDispatch", true);
+      registry.setSetting("sessionToolsAgentAccess", true);
       registry.setSetting("deviceAgentAccess", true);
       registry.setSetting("issueAgentAccess", true);
       registry.setSetting("themeAgentAccess", true);
@@ -10492,7 +10493,7 @@ describe("fleet dispatch on the owning side (issue #899, ADR-0061)", () => {
         fleetHosts: () => fakeHosts as never,
         sessionScheduler: () => fakeScheduler as never,
       });
-      registry.setSetting("fleetAgentDispatch", true);
+      registry.setSetting("sessionToolsAgentAccess", true);
       registry.setSessionModel(TAB, "anthropic/claude-boot", "high");
       await resume(manager);
       const rpc = rpcInstances.at(-1)!;
@@ -10592,7 +10593,8 @@ describe("fleet dispatch on the owning side (issue #899, ADR-0061)", () => {
         fleetHosts: () => localOnlyHosts as never,
         hasRemoteInstances: () => false,
       });
-      h0.registry.setSetting("fleetAgentDispatch", true);
+      h0.registry.setSetting("sessionToolsAgentAccess", true);
+      h0.registry.setSetting("projectToolsAgentAccess", true);
       await resume(h0.manager);
       const rpc0 = rpcInstances.at(-1)!;
       rpc0.frame({
@@ -10619,7 +10621,8 @@ describe("fleet dispatch on the owning side (issue #899, ADR-0061)", () => {
         fleetHosts: () => remoteHosts as never,
         hasRemoteInstances: () => true,
       });
-      h1.registry.setSetting("fleetAgentDispatch", true);
+      h1.registry.setSetting("sessionToolsAgentAccess", true);
+      h1.registry.setSetting("projectToolsAgentAccess", true);
       await resume(h1.manager);
       const rpc1 = rpcInstances.at(-1)!;
       rpc1.frame({
@@ -11680,7 +11683,7 @@ describe("project scope guidance arm (#1226, #1227)", () => {
 
   it("arms dispatch text once, ahead of the event filter and the tool registration", async () => {
     const { manager, registry } = setup({ mode: "rpc-ui" });
-    registry.setSetting("fleetAgentDispatch", true);
+    registry.setSetting("sessionToolsAgentAccess", true);
     await resume(manager);
     const commands = lastCommands();
     const arms = scopeArms(commands);
@@ -11706,7 +11709,7 @@ describe("project scope guidance arm (#1226, #1227)", () => {
 
   it("arms the chat opening with the dispatch text in a chat, which carries the session and project tools", async () => {
     const { manager, registry } = setup({ mode: "rpc-ui" });
-    registry.setSetting("fleetAgentDispatch", true);
+    registry.setSetting("sessionToolsAgentAccess", true);
     registry.addSession(
       ownedSessionRecord({ tabId: "chat-scope", lineageDir: "omp-ui--chat--scope", projectCwd: Core.chatDirPath(path.join(base, "chats")), chat: true }),
     );
@@ -11723,7 +11726,7 @@ describe("project scope guidance arm (#1226, #1227)", () => {
 
   it("gives a private session the report-to-user text", async () => {
     const { manager, registry } = setup({ mode: "rpc-ui" });
-    registry.setSetting("fleetAgentDispatch", true);
+    registry.setSetting("sessionToolsAgentAccess", true);
     registry.updateSession(TAB, { private: true });
     await resume(manager);
     const arms = scopeArms(lastCommands());
@@ -11735,7 +11738,7 @@ describe("project scope guidance arm (#1226, #1227)", () => {
 
   it("gives an agent-dispatched session the report-to-parent text before its fleet prompt", async () => {
     const { manager, registry, sessionsRoot } = setup({ mode: "rpc-ui" });
-    registry.setSetting("fleetAgentDispatch", true);
+    registry.setSetting("sessionToolsAgentAccess", true);
     registry.updateSession(TAB, dispatchedBy("agent"));
     Core.stageFleetPrompt(path.join(sessionsRoot, LINEAGE), "change the thing");
     await resume(manager);
@@ -11752,7 +11755,7 @@ describe("project scope guidance arm (#1226, #1227)", () => {
 
   it("arms the no-dispatch text in an MCP-started session", async () => {
     const { manager, registry } = setup({ mode: "rpc-ui" });
-    registry.setSetting("fleetAgentDispatch", true);
+    registry.setSetting("sessionToolsAgentAccess", true);
     registry.updateSession(TAB, dispatchedBy("mcp"));
     await resume(manager);
     const arms = scopeArms(lastCommands());
@@ -11764,7 +11767,7 @@ describe("project scope guidance arm (#1226, #1227)", () => {
 
   it("names the worktree checkout", async () => {
     const { manager, registry } = setup({ mode: "rpc-ui" });
-    registry.setSetting("fleetAgentDispatch", true);
+    registry.setSetting("sessionToolsAgentAccess", true);
     const worktreePath = path.join(base, "wt-scope");
     fs.mkdirSync(worktreePath);
     registry.updateSession(TAB, { worktree: { path: worktreePath, branch: "omp-ui/scope", base: null } });
@@ -11779,10 +11782,12 @@ describe("project scope guidance arm (#1226, #1227)", () => {
     ["on at spawn, off at readiness", true, false],
   ] as const)("decides at readiness with the fleet tools: %s", async (_label, atSpawn, atReady) => {
     const { manager, registry } = setup({ mode: "rpc-ui" });
-    registry.setSetting("fleetAgentDispatch", atSpawn);
+    registry.setSetting("sessionToolsAgentAccess", atSpawn);
+    registry.setSetting("projectToolsAgentAccess", atSpawn);
     const real = RpcClientMock.getMockImplementation()!;
     RpcClientMock.mockImplementation(function (this: unknown, opts: Core.RpcClientOpts) {
-      registry.setSetting("fleetAgentDispatch", atReady);
+      registry.setSetting("sessionToolsAgentAccess", atReady);
+      registry.setSetting("projectToolsAgentAccess", atReady);
       return (real as unknown as (this: unknown, o: Core.RpcClientOpts) => unknown).call(this, opts);
     } as unknown as typeof Core.RpcClient);
     await resume(manager);
@@ -13543,5 +13548,87 @@ describe("session temp isolation and lifecycle cleanup (issue #1710)", () => {
     } finally {
       fs.rmSync(projectCwd, { recursive: true, force: true });
     }
+  });
+
+  it("applies per-project and Chat hostToolOverrides to set_host_tools, set_host_uri_schemes, and standing guidance (#1740)", async () => {
+    type Cmd = Record<string, unknown>;
+    const commandsOf = (): Cmd[] => (RpcClientMock.mock.calls.at(-1)?.[0]?.initialCommands ?? []) as Cmd[];
+    const { manager, registry } = setup({ mode: "rpc-ui", hasRemoteInstances: () => true });
+    registry.setSetting("renderUiAgentAccess", true);
+    registry.setSetting("renderHtmlAgentAccess", true);
+    registry.setSetting("sessionToolsAgentAccess", true);
+    registry.setSetting("projectToolsAgentAccess", true);
+    registry.setSetting("fleetAgentHostTools", true);
+
+    // 1. Project with all 4 overrides disabled.
+    const projPath = registry.projects[0]!.path;
+    registry.setProjectHostToolOverride(projPath, "renderUi", "disabled");
+    registry.setProjectHostToolOverride(projPath, "renderHtml", "disabled");
+    registry.setProjectHostToolOverride(projPath, "sessionTools", "disabled");
+    registry.setProjectHostToolOverride(projPath, "projectTools", "disabled");
+
+    await resume(manager);
+    const projCmds = commandsOf();
+    const projToolsCmd = projCmds.find((c) => c.type === "set_host_tools");
+    const projToolNames = (Array.isArray(projToolsCmd?.tools) ? projToolsCmd.tools : []).map((t: unknown) =>
+      Core.isObject(t) ? t.name : null,
+    );
+    expect(projToolNames).not.toContain("omp-ui_render_ui");
+    expect(projToolNames).not.toContain("omp-ui_render_html");
+    expect(projToolNames.some((n) => typeof n === "string" && n.startsWith("omp-ui_session_"))).toBe(false);
+    expect(projToolNames.some((n) => typeof n === "string" && n.startsWith("omp-ui_project_"))).toBe(false);
+    expect(projToolNames.some((n) => typeof n === "string" && n.startsWith("omp-ui_fleet_"))).toBe(false);
+
+    const projUriCmd = projCmds.find((c) => c.type === "set_host_uri_schemes");
+    expect(JSON.stringify(projUriCmd)).not.toContain("omp-ui://openui/spec");
+
+    const projGuidanceCmd = projCmds.find(
+      (c) => c.type === "prompt" && typeof c.message === "string" && c.message.startsWith("/omp-ui-standing-guidance set "),
+    );
+    const projGuidanceMsg = String(projGuidanceCmd?.message ?? "");
+    expect(projGuidanceMsg).not.toContain("openUi");
+    expect(projGuidanceMsg).not.toContain("omp-ui_session_dispatch");
+    expect(projGuidanceMsg).not.toContain("omp-ui_project_");
+
+    // 2. Chat default-on (with globals off) still gets session, project, and fleet tools.
+    registry.setSetting("sessionToolsAgentAccess", false);
+    registry.setSetting("projectToolsAgentAccess", false);
+    registry.setSetting("fleetAgentHostTools", false);
+    const chatDefaultTab = "chat-default-1740";
+    registry.addSession(
+      ownedSessionRecord({
+        tabId: chatDefaultTab,
+        lineageDir: "omp-ui--chat--1740-default",
+        projectCwd: Core.chatDirPath(path.join(base, "chats")),
+        chat: true,
+      }),
+    );
+    await manager.spawn({ origin: "resume", resumeTabId: chatDefaultTab, cols: 80, rows: 24 });
+    const chatDefaultTools = (
+      (commandsOf().find((c) => c.type === "set_host_tools")?.tools as Array<{ name?: string }>) ?? []
+    ).map((t) => t.name);
+    expect(chatDefaultTools).toContain("omp-ui_session_dispatch");
+    expect(chatDefaultTools).toContain("omp-ui_project_list");
+    expect(chatDefaultTools).toContain("omp-ui_fleet_machines");
+
+    // 3. Chat with sessionTools & projectTools overridden off loses session, project, and fleet tools.
+    registry.setChatHostToolOverride("sessionTools", "disabled");
+    registry.setChatHostToolOverride("projectTools", "disabled");
+    const chatOffTab = "chat-off-1740";
+    registry.addSession(
+      ownedSessionRecord({
+        tabId: chatOffTab,
+        lineageDir: "omp-ui--chat--1740-off",
+        projectCwd: Core.chatDirPath(path.join(base, "chats")),
+        chat: true,
+      }),
+    );
+    await manager.spawn({ origin: "resume", resumeTabId: chatOffTab, cols: 80, rows: 24 });
+    const chatOffTools = (
+      (commandsOf().find((c) => c.type === "set_host_tools")?.tools as Array<{ name?: string }>) ?? []
+    ).map((t) => t.name);
+    expect(chatOffTools).not.toContain("omp-ui_session_dispatch");
+    expect(chatOffTools).not.toContain("omp-ui_project_list");
+    expect(chatOffTools).not.toContain("omp-ui_fleet_machines");
   });
 });

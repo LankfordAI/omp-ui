@@ -63,9 +63,13 @@ import {
   EVENT_FILTER_COMMAND_ID,
   serializeRpcCommand,
   isObject,
+  projectToolAccess,
+  projectToolsRegistered,
+  resolveHostToolEnabled,
   sessionToolAccess,
   sessionToolsRegistered,
   fleetHostToolsRegistered,
+  type ProjectToolAccess,
   formatProjectList,
   isOutsideSenderKind,
   readInstalledOmpVersion,
@@ -366,7 +370,11 @@ export interface FleetHostManagerLike {
   exec(tabId: string, args: FleetToolExecArgs): Promise<FleetExecOutcome>;
   execDetach(tabId: string, args: FleetToolExecArgs): Promise<FleetDetachedExecStartOutcome>;
   execPoll(tabId: string, args: FleetToolExecPollArgs): Promise<FleetExecPollOutcome>;
-  remoteProjectManage(tabId: string, args: FleetToolProjectArgs): Promise<FleetProjectManageOutcome>;
+  remoteProjectManage(
+    tabId: string,
+    args: FleetToolProjectArgs,
+    projectToolsAvailable?: boolean,
+  ): Promise<FleetProjectManageOutcome>;
   /** Fleet maintenance on a member (fleet remote version update); refusals ride the answer. */
   update(tabId: string, args: FleetToolUpdateArgs): Promise<FleetAgentUpdateAnswer>;
 }
@@ -859,12 +867,26 @@ export class SessionManager {
       const entry = this.live.get(tabId);
       return entry?.kind === "rpc-ui" && sessionToolsRegistered(entry.sessionToolAccess);
     };
+    const projectToolsAllowed = (tabId: string): boolean => {
+      const entry = this.live.get(tabId);
+      return entry?.kind === "rpc-ui" && projectToolsRegistered(entry.projectToolAccess);
+    };
     const fleetToolsAllowed = (tabId: string): boolean => {
       const entry = this.live.get(tabId);
       return entry?.kind === "rpc-ui" && entry.fleetHostToolsRegistered === true;
     };
     this.hostBridge = new HostBridge({
       artifacts: deps.artifacts,
+      renderTools: {
+        isUiAllowed: (tabId) => {
+          const entry = this.live.get(tabId);
+          return entry?.kind === "rpc-ui" && entry.hostToolOptions?.renderUi !== false;
+        },
+        isHtmlAllowed: (tabId) => {
+          const entry = this.live.get(tabId);
+          return entry?.kind === "rpc-ui" && entry.hostToolOptions?.renderHtml !== false;
+        },
+      },
       guide: (tabId, slug) => this.readGuide(tabId, slug),
       readPlanFile: (root, absPath) => readConfinedPlanFile(root, absPath),
       planSnapshot: (tabId, absPath) => this.planSnapshotFor(tabId, absPath),
@@ -1020,7 +1042,7 @@ export class SessionManager {
         ? {}
         : {
             projects: {
-              isAllowed: sessionToolsAllowed,
+              isAllowed: projectToolsAllowed,
               list: async () => {
                 if (fleetHosts === undefined) return "No projects registered on this computer.";
                 const machines = hasRemoteInstances()
@@ -1046,7 +1068,8 @@ export class SessionManager {
               // #905: detached exec start and poll, bounded the same way.
               execDetach: (tabId, args) => fleetHosts().execDetach(tabId, args),
               execPoll: (tabId, args) => fleetHosts().execPoll(tabId, args),
-              projectManage: (tabId, args) => fleetHosts().remoteProjectManage(tabId, args),
+              projectManage: (tabId, args) =>
+                fleetHosts().remoteProjectManage(tabId, args, projectToolsAllowed(tabId)),
               // Fleet remote version update: the manager answers polls for jobs it started; refusals ride the answer.
               update: (tabId, args) => fleetHosts().update(tabId, args),
             },
@@ -1618,10 +1641,54 @@ export class SessionManager {
     return askContextText({ sessionId: source.sessionId, summary, transcriptPath: loc.filePath, ompVersion });
   }
 
-  private projectScopeInput(record: OwnedSessionRecord, access: SessionToolAccess): ProjectScopeInput {
+  private resolveHostToolsFor(record: OwnedSessionRecord): {
+    renderUi: boolean;
+    renderHtml: boolean;
+    sessionAccess: SessionToolAccess;
+    projectAccess: ProjectToolAccess;
+    fleetEnabled: boolean;
+  } {
+    const reg = this.deps.registry;
+    const globalSettings = {
+      renderUi: reg.getSetting("renderUiAgentAccess"),
+      renderHtml: reg.getSetting("renderHtmlAgentAccess"),
+      sessionTools: reg.getSetting("sessionToolsAgentAccess"),
+      projectTools: reg.getSetting("projectToolsAgentAccess"),
+    };
+    const overrides = record.chat
+      ? reg.getSetting("chatHostToolOverrides")
+      : (reg.projects.find((p) => p.path === record.projectCwd)?.hostToolOverrides ?? null);
+    const renderUi = resolveHostToolEnabled("renderUi", globalSettings, overrides);
+    const renderHtml = resolveHostToolEnabled("renderHtml", globalSettings, overrides);
+    const requestedByKind = record.fleet?.requestedBy.kind ?? null;
+    const swarmMember = record.swarm != null && record.swarm.role !== "coordinator";
+    const sessionAccess = sessionToolAccess({
+      enabled: resolveHostToolEnabled("sessionTools", globalSettings, overrides),
+      requestedByKind,
+      swarmMember,
+    });
+    const projectAccess = projectToolAccess({
+      enabled: resolveHostToolEnabled("projectTools", globalSettings, overrides),
+      requestedByKind,
+      swarmMember,
+    });
+    const fleetEnabled = fleetHostToolsRegistered({
+      chat: record.chat,
+      sessionAccess,
+      hasRemoteInstances: this.deps.hasRemoteInstances?.() ?? false,
+      hostToolsEnabled: reg.getSetting("fleetAgentHostTools"),
+    });
+    return { renderUi, renderHtml, sessionAccess, projectAccess, fleetEnabled };
+  }
+
+  private projectScopeInput(
+    record: OwnedSessionRecord,
+    sessionAccess: SessionToolAccess,
+    projectAccess: ProjectToolAccess,
+  ): ProjectScopeInput {
     const role: ProjectScopeRole =
-      access === "agent-recursion" ? "report-to-parent"
-      : access === "granted" ? (record.private ? "report-to-user" : "dispatch")
+      sessionAccess === "agent-recursion" ? "report-to-parent"
+      : sessionAccess === "granted" ? (record.private ? "report-to-user" : "dispatch")
       : "no-dispatch"; // setting-off, external-sender
     const project = record.chat ? undefined : this.deps.registry.projects.find((p) => p.path === record.projectCwd);
     return {
@@ -1630,6 +1697,7 @@ export class SessionManager {
       projectCwd: record.projectCwd,
       checkoutPath: record.worktree?.path ?? record.projectCwd,
       role,
+      projectTools: !record.private && projectToolsRegistered(projectAccess),
       fences: {
         agentDir: getOmpAgentDir(),
         userData: path.dirname(this.deps.registryFile),
@@ -1640,8 +1708,12 @@ export class SessionManager {
   }
 
   /** Project scope guidance pointer (#1226, #1227, ADR-0098, ADR-0108, #1656): every native session gets it. */
-  private projectScopeText(record: OwnedSessionRecord, access: SessionToolAccess): string {
-    return projectScopeGuidance(this.projectScopeInput(record, access));
+  private projectScopeText(
+    record: OwnedSessionRecord,
+    sessionAccess: SessionToolAccess,
+    projectAccess: ProjectToolAccess,
+  ): string {
+    return projectScopeGuidance(this.projectScopeInput(record, sessionAccess, projectAccess));
   }
 
   /** Session-aware on-demand Markdown guides behind `omp-ui://guide/<slug>` (#1656). */
@@ -1656,7 +1728,7 @@ export class SessionManager {
       return {
         ok: true,
         content: projectScopeGuide({
-          ...this.projectScopeInput(record, entry.sessionToolAccess),
+          ...this.projectScopeInput(record, entry.sessionToolAccess, entry.projectToolAccess),
           planMode,
         }),
       };
@@ -1686,16 +1758,21 @@ export class SessionManager {
     return { ok: true, content: browserPaneGuide(endpoint) };
   }
 
-  /** Proactive OpenUI guidance text (#1597, ADR-0106, ADR-0108): armed on human-facing interactive native sessions. */
-  private openUiGuidanceText(record: OwnedSessionRecord): string | null {
+  /** Proactive OpenUI guidance text (#1597, ADR-0106, ADR-0108, #1740): armed on human-facing interactive native sessions when renderUi is enabled. */
+  private openUiGuidanceText(
+    record: OwnedSessionRecord,
+    renderUi: boolean,
+    renderHtml: boolean,
+  ): string | null {
     const eligible = shouldArmOpenUiGuidance({
+      renderUi,
       chat: record.chat,
       requestedByKind: record.fleet?.requestedBy.kind ?? null,
       routine: record.routine !== null,
       swarmMember: record.swarm != null && record.swarm.role !== "coordinator",
     });
     if (!eligible) return null;
-    return openUiGuidance(record.chat ? "chat" : "project");
+    return openUiGuidance(record.chat ? "chat" : "project", { renderHtml });
   }
 
   /**
@@ -2400,19 +2477,13 @@ export class SessionManager {
     // exactly on it, and the live entry carries both so the foreign-`omp`
     // notice (#1076) and call-time authorization (#1629) read what this
     // session actually has — never re-derived booleans that can drift.
-    const sessionAccess = sessionToolAccess({
-      chat: record.chat,
-      agentDispatchEnabled: this.deps.registry.getSetting("fleetAgentDispatch"),
-      requestedByKind: record.fleet?.requestedBy.kind ?? null,
-      swarmMember: record.swarm != null && record.swarm.role !== "coordinator",
-    });
-    const fleetEnabled = fleetHostToolsRegistered({
-      chat: record.chat,
-      sessionAccess,
-      hasRemoteInstances: this.deps.hasRemoteInstances?.() ?? false,
-      hostToolsEnabled: this.deps.registry.getSetting("fleetAgentHostTools"),
-    });
-    const entry = createRpcLiveEntry(record, sessionAccess, fleetEnabled);
+    const initialHostTools = this.resolveHostToolsFor(record);
+    const entry = createRpcLiveEntry(
+      record,
+      initialHostTools.sessionAccess,
+      initialHostTools.fleetEnabled,
+      initialHostTools.projectAccess,
+    );
     const { paths: extensions, loaded: bridgeLoaded } = writeRpcExtensions(absLineageDir, {
       autoresearchEnabled: this.deps.registry.getSetting("autoresearchEnabled"),
       routineDeniedBuiltins: record.routine?.deniedBuiltins,
@@ -2631,7 +2702,7 @@ export class SessionManager {
     // position never matters. A build without it answers success:false and
     // keeps the field-by-field walk — the renderer routes whichever frame
     // arrives, so no version check rides here.
-    initialCommands.push(setEventFilterCommand(), setAskDialogCommand(), setHostUriSchemesCommand());
+    initialCommands.push(setEventFilterCommand(), setAskDialogCommand());
     // The issue #774 recovery pick: `--model` forces the boot but never
     // rewrites the transcript, so the same initialCommands rail restates the
     // model through `set_model` — the entry it appends is what a later
@@ -2951,29 +3022,21 @@ export class SessionManager {
       const current = this.deps.registry.sessions.find(session => session.tabId === record.tabId);
       if (current === undefined || this.live.get(record.tabId) !== entry)
         throw new Error("session was replaced or deleted before protocol readiness");
-      entry.sessionToolAccess = sessionToolAccess({
-        chat: current.chat,
-        agentDispatchEnabled: this.deps.registry.getSetting("fleetAgentDispatch"),
-        requestedByKind: current.fleet?.requestedBy.kind ?? null,
-        swarmMember: current.swarm != null && current.swarm.role !== "coordinator",
-      });
-      entry.fleetHostToolsRegistered = fleetHostToolsRegistered({
-        chat: current.chat,
-        sessionAccess: entry.sessionToolAccess,
-        hasRemoteInstances: this.deps.hasRemoteInstances?.() ?? false,
-        hostToolsEnabled: this.deps.registry.getSetting("fleetAgentHostTools"),
-      });
+      const resolved = this.resolveHostToolsFor(current);
+      entry.sessionToolAccess = resolved.sessionAccess;
+      entry.projectToolAccess = resolved.projectAccess;
+      entry.fleetHostToolsRegistered = resolved.fleetEnabled;
       // Consolidated standing guidance (#1655, ADR-0108): all active sections
       // ride one /omp-ui-standing-guidance set {...} command ahead of
       // set_event_filter, set_host_tools, and any fleet prompt.
       let standingGuidanceArm: object | null = null;
       if (bridgeLoaded.standingGuidance) {
         const sections: StandingGuidanceSections = {
-          projectScope: this.projectScopeText(current, entry.sessionToolAccess),
+          projectScope: this.projectScopeText(current, entry.sessionToolAccess, entry.projectToolAccess),
         };
         if (knowledgeVaultText !== null) sections.knowledgeVault = knowledgeVaultText;
         if (browserPaneText !== null) sections.browserPane = browserPaneText;
-        const openUiText = this.openUiGuidanceText(current);
+        const openUiText = this.openUiGuidanceText(current, resolved.renderUi, resolved.renderHtml);
         if (openUiText !== null) sections.openUi = openUiText;
         standingGuidanceArm = {
           type: "prompt",
@@ -3010,7 +3073,10 @@ export class SessionManager {
           (current.routine == null && this.deps.artifacts!.hasPreparedRefreshFor(record.tabId)));
       const tools = this.hostToolController.initial(entry, {
         vault: this.deps.vaultsEnabled !== false && this.deps.registry.getSetting("vaultRegistry").vaults.length > 0,
+        renderUi: resolved.renderUi,
+        renderHtml: resolved.renderHtml,
         sessions: sessionToolsRegistered(entry.sessionToolAccess),
+        projects: projectToolsRegistered(entry.projectToolAccess),
         fleet: entry.fleetHostToolsRegistered,
         device: this.deps.registry.getSetting("deviceAgentAccess") &&
           !isOutsideSenderKind(current.fleet?.requestedBy.kind),
@@ -3041,7 +3107,11 @@ export class SessionManager {
           !(current.swarm != null && current.swarm.role !== "coordinator") &&
           current.planReview?.role !== "planner",
       });
-      commands.splice(registrationIndex + 2, 0, tools);
+      const hostUriSchemes = setHostUriSchemesCommand("omp-ui-host-uri-1", {
+        renderUi: resolved.renderUi,
+        artifacts: artifactsOn,
+      });
+      commands.splice(registrationIndex + 2, 0, tools, hostUriSchemes);
       // Ahead of set_event_filter, the tool registration, and the fleet prompt.
       if (standingGuidanceArm !== null) commands.splice(registrationIndex, 0, standingGuidanceArm);
       for (const command of commands) {
@@ -4782,7 +4852,7 @@ export class SessionManager {
     const entry = this.live.get(tabId);
     const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
     if (entry?.kind !== "rpc-ui" || record === undefined) return "this session is not a live native session";
-    if (entry.sessionToolAccess !== "granted") return "this session cannot add projects";
+    if (entry.projectToolAccess !== "granted") return "this session cannot add projects";
     if (record.private) return "private sessions do not add projects";
     if (record.agentMode === "plan") return "Plan mode: describe the project in your plan instead";
     return null;

@@ -40,6 +40,8 @@ import type {
   ModelCatalogSnapshot,
   McpSetEnabledRequest,
   ProjectMcpPreference,
+  HostToolGroup,
+  HostToolPreference,
   MemoryOverview,
   ExperimentDetail,
   ProjectExperiments,
@@ -352,6 +354,8 @@ import {
   swarmDefaultSpendCapUsdCodec,
   swarmWorkerToolReplyCodec,
   projectMcpPreferenceCodec,
+  hostToolGroupCodec,
+  hostToolPreferenceCodec,
   customizationsSourcePrefsCodec,
   customizationsBrowseGithubMcpCodec,
   customizationsBrowseSkillsShCodec,
@@ -627,6 +631,23 @@ export const BACKEND_CHANNELS = {
       str(),
       str(),
       projectMcpPreferenceCodec,
+    ]),
+  },
+  /** Sets a per-project host-tool preference override (issue #1740). */
+  setProjectHostToolOverride: {
+    channel: "project:setHostToolOverride",
+    ...request<[projectPath: string, group: HostToolGroup, pref: HostToolPreference], void>([
+      str(),
+      hostToolGroupCodec,
+      hostToolPreferenceCodec,
+    ]),
+  },
+  /** Sets a Chat-scope host-tool preference override (issue #1740). */
+  setChatHostToolOverride: {
+    channel: "chat:setHostToolOverride",
+    ...request<[group: HostToolGroup, pref: HostToolPreference], void>([
+      hostToolGroupCodec,
+      hostToolPreferenceCodec,
     ]),
   },
   /** Sets or clears the project's Knowledge home (CONTEXT.md "Knowledge home"); applies to the next spawn. */
@@ -1043,9 +1064,24 @@ export const BACKEND_CHANNELS = {
     channel: "settings:setFleetPlacement",
     ...request<[machineKey: string, pref: PlacementPreference], void>([machineKeyCodec, placementPreferenceCodec]),
   },
-  /** Registers the fleet host tools on later spawns (issue #899). */
-  setFleetAgentDispatch: {
-    channel: "settings:setFleetAgentDispatch",
+  /** Registers omp-ui_render_ui and proactive OpenUI guidance on later spawns (issue #1740). */
+  setRenderUiAgentAccess: {
+    channel: "settings:setRenderUiAgentAccess",
+    ...request<[on: boolean], void>([bool()]),
+  },
+  /** Registers omp-ui_render_html on later spawns (issue #1740). */
+  setRenderHtmlAgentAccess: {
+    channel: "settings:setRenderHtmlAgentAccess",
+    ...request<[on: boolean], void>([bool()]),
+  },
+  /** Registers omp-ui_session_* host tools on later spawns (issue #1740). */
+  setSessionToolsAgentAccess: {
+    channel: "settings:setSessionToolsAgentAccess",
+    ...request<[on: boolean], void>([bool()]),
+  },
+  /** Registers omp-ui_project_list and omp-ui_project_add on later spawns (issue #1740). */
+  setProjectToolsAgentAccess: {
+    channel: "settings:setProjectToolsAgentAccess",
     ...request<[on: boolean], void>([bool()]),
   },
   /** Registers the remote fleet host management tools on later spawns (#1629). */

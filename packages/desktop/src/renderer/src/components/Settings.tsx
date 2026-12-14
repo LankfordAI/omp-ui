@@ -482,8 +482,9 @@ export function Settings() {
         resolvedProject,
         target.instanceId === null ? snapshot : null,
         target.instanceId !== null,
+        isChatScope ? state?.chatHostToolOverrides : undefined,
       ),
-    [resolvedProject, snapshot, target.instanceId],
+    [resolvedProject, snapshot, target.instanceId, isChatScope, state?.chatHostToolOverrides],
   );
 
   const selectDomain = (domainId: SettingsDomainId): void => {
@@ -609,8 +610,6 @@ export function Settings() {
                       )}
                     </span>
                   ),
-                  disabled: totalProjectCount === 0,
-                  title: totalProjectCount === 0 ? "Register a project first" : undefined,
                 },
               ]}
               onChange={(scope) => {
@@ -622,7 +621,7 @@ export function Settings() {
               }}
             />
 
-            {target.scope === "project" && totalProjectCount > 0 && (
+            {target.scope === "project" && (
               <select
                 aria-label="Project"
                 value={projectOptionValue}

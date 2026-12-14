@@ -219,7 +219,7 @@ describe("host registration definitions", () => {
   it.each([
     [{ vault: false, sessions: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false }, ["omp-ui_notify", "omp-ui_render_html", "omp-ui_render_ui"]],
     [
-      { vault: false, sessions: true, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false },
+      { vault: false, sessions: true, projects: true, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false },
       [
         "omp-ui_notify",
         "omp-ui_render_html",
@@ -267,7 +267,7 @@ describe("host registration definitions", () => {
       ],
     ],
     [
-      { vault: true, sessions: true, fleet: true, device: false, theme: false, issues: false, artifacts: false, routines: false },
+      { vault: true, sessions: true, projects: true, fleet: true, device: false, theme: false, issues: false, artifacts: false, routines: false },
       [
         "omp-ui_notify",
         "omp-ui_render_html",
@@ -359,7 +359,7 @@ describe("host registration definitions", () => {
   });
 
   it("advertises session_dispatch and project_list as essential and follow-up session, project_add, and fleet tools as discoverable strict object schemas", () => {
-    const sessionAndProject = hostToolsDefinition({ vault: false, sessions: true, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false }).slice(3);
+    const sessionAndProject = hostToolsDefinition({ vault: false, sessions: true, projects: true, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false }).slice(3);
     for (const tool of sessionAndProject) {
       const expectedMode =
         tool.name === "omp-ui_session_dispatch" || tool.name === "omp-ui_project_list"
@@ -570,6 +570,7 @@ describe("host registration definitions", () => {
     const all = hostToolsDefinition({
       vault: true,
       sessions: true,
+      projects: true,
       fleet: true,
       device: true,
       theme: true,
@@ -870,5 +871,47 @@ describe("swarm tool schemas (ADR-0103)", () => {
       items: { type: "string" },
       maxItems: FLEET_REQUIRES_MAX,
     });
+  });
+
+  it("omits disabled host tool groups and leaks zero cross-references (#1740)", () => {
+    const base = {
+      vault: false,
+      renderUi: true,
+      renderHtml: true,
+      sessions: true,
+      projects: true,
+      fleet: true,
+      device: false,
+      theme: false,
+      issues: false,
+      artifacts: true,
+      routines: true,
+    };
+
+    const noUi = hostToolsDefinition({ ...base, renderUi: false });
+    expect(noUi.some((t) => t.name === "omp-ui_render_ui")).toBe(false);
+    expect(JSON.stringify(noUi)).not.toContain("omp-ui_render_ui");
+
+    const noHtml = hostToolsDefinition({ ...base, renderHtml: false });
+    expect(noHtml.some((t) => t.name === "omp-ui_render_html")).toBe(false);
+
+    const noSessions = hostToolsDefinition({ ...base, sessions: false, fleet: false });
+    expect(noSessions.some((t) => t.name.startsWith("omp-ui_session_"))).toBe(false);
+    const projectListNoSessions = noSessions.find((t) => t.name === "omp-ui_project_list")!;
+    expect(projectListNoSessions.description).not.toContain("omp-ui_session_dispatch");
+    expect(projectListNoSessions.description).toContain("omp-ui_routines_create");
+
+    const noProjects = hostToolsDefinition({ ...base, projects: false });
+    expect(noProjects.some((t) => t.name.startsWith("omp-ui_project_"))).toBe(false);
+    const dispatchNoProjects = noProjects.find((t) => t.name === "omp-ui_session_dispatch")!;
+    expect(JSON.stringify(dispatchNoProjects.parameters)).not.toContain("omp-ui_project_list");
+    const fleetProjectNoProjects = noProjects.find((t) => t.name === "omp-ui_fleet_project")!;
+    expect(fleetProjectNoProjects.description).not.toContain("omp-ui_project_add");
+    const routineCreateNoProjects = noProjects.find((t) => t.name === "omp-ui_routines_create")!;
+    expect(routineCreateNoProjects.description).not.toContain("omp-ui_project_list");
+
+    const uriNoUiNoArtifacts = hostUriSchemeDefinition({ renderUi: false, artifacts: false });
+    expect(uriNoUiNoArtifacts.description).not.toContain("omp-ui://openui/spec");
+    expect(uriNoUiNoArtifacts.description).not.toContain("omp-ui://artifacts/spec");
   });
 });

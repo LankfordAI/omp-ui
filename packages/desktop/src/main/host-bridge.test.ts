@@ -3461,4 +3461,64 @@ describe("HostBridge managed OpenUI artifacts (Phase 2 / #1583)", () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("refuses render_ui and render_html at call time when renderTools disallows them while artifact_capture still works (#1740)", async () => {
+    const stageCapture = vi.fn(() => ({
+      status: "captured" as const,
+      captureId: "cap-1",
+      artifactId: "art-1",
+      refreshRequestId: "ref-1",
+    }));
+    const sent: RpcFrame[] = [];
+    const send = (frame: RpcFrame) => { sent.push(frame); };
+    const bridge = new HostBridge({
+      readPlanFile: async () => ({ ok: true, text: "# plan", sourceHash: "f".repeat(64), bytes: 6 }),
+      planSnapshot: () => null,
+      planRoot: () => null,
+      notify: () => "posted",
+      capabilitySessionId: () => null,
+      log: () => {},
+      renderTools: {
+        isUiAllowed: () => false,
+        isHtmlAllowed: () => false,
+      },
+      artifacts: {
+        enabled: true,
+        stageRender: vi.fn(),
+        stageCapture,
+      } as never,
+    });
+
+    bridge.route(
+      "t1",
+      {
+        type: "message_start",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "toolCall", id: "tc-u", name: "omp-ui_render_ui", arguments: { ui: 'root = Card([TextContent("hi")])' } },
+            { type: "toolCall", id: "tc-h", name: "omp-ui_render_html", arguments: { title: "Demo", html: "<p>hi</p>" } },
+            { type: "toolCall", id: "tc-c", name: "omp-ui_artifact_capture", arguments: { status: "failed", summary: "source down" } },
+          ],
+        },
+      },
+      send,
+    );
+    bridge.route("t1", { ...toolCallFrame("u-denied", "omp-ui_render_ui", { ui: 'root = Card([TextContent("hi")])' }), toolCallId: "tc-u" }, send);
+    bridge.route("t1", { ...toolCallFrame("h-denied", "omp-ui_render_html", { title: "Demo", html: "<p>hi</p>" }), toolCallId: "tc-h" }, send);
+    bridge.route("t1", { ...toolCallFrame("c-ok", "omp-ui_artifact_capture", { status: "failed", summary: "source down" }), toolCallId: "tc-c" }, send);
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+
+    const uiReply = sent.find((f) => (f as { id?: string }).id === "u-denied") as { isError?: boolean; result?: { content?: Array<{ text?: string }> } };
+    expect(uiReply.isError).toBe(true);
+    expect(uiReply.result?.content?.[0]?.text).toContain("OpenUI cards are disabled");
+
+    const htmlReply = sent.find((f) => (f as { id?: string }).id === "h-denied") as { isError?: boolean; result?: { content?: Array<{ text?: string }> } };
+    expect(htmlReply.isError).toBe(true);
+    expect(htmlReply.result?.content?.[0]?.text).toContain("HTML artifacts are disabled");
+
+    const capReply = sent.find((f) => (f as { id?: string }).id === "c-ok") as { isError?: boolean };
+    expect(capReply.isError).toBeFalsy();
+    expect(stageCapture).toHaveBeenCalledTimes(1);
+  });
 });

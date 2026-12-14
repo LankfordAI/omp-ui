@@ -4431,7 +4431,8 @@ describe("Settings omp Subagent concurrency section (issue #569)", () => {
       ...document.body.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Settings scope"] button'),
     ];
     expect(scopeButtons[0]!.disabled).toBe(false);
-    expect(scopeButtons[1]!.disabled).toBe(true);
+    // Project scope stays enabled even with 0 projects because local Chat scope is always available (#1740).
+    expect(scopeButtons[1]!.disabled).toBe(false);
     await commitNumber("12");
     expect(backendMock.writeOmpSetting).toHaveBeenCalledWith("task.maxConcurrency", 12);
     expect(backendMock.getProjectMaxConcurrency).not.toHaveBeenCalled();

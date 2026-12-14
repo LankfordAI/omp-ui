@@ -98,6 +98,12 @@ export type FleetToolName = (typeof FLEET_TOOLS)[number];
 
 export const EXEC_LOCAL_REFUSAL = "exec runs only on fleet members; use your own tools on this computer";
 export const PROJECT_LOCAL_REFUSAL = "omp-ui_fleet_project manages remote fleet members only; use omp-ui_project_add for this computer";
+export const PROJECT_LOCAL_REFUSAL_NO_PROJECT_TOOLS =
+  "omp-ui_fleet_project manages remote fleet members only; this computer is not supported here";
+
+export function projectLocalRefusal(projectToolsAvailable: boolean): string {
+  return projectToolsAvailable ? PROJECT_LOCAL_REFUSAL : PROJECT_LOCAL_REFUSAL_NO_PROJECT_TOOLS;
+}
 
 // ── Grant ladder (issue #901, ADR-0062 as amended) ──────────────────────────
 
