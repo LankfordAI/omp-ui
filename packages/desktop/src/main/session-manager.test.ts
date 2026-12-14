@@ -8625,9 +8625,22 @@ describe("browser pane lifecycle (#519, U1)", () => {
     expect(options?.extensions).toContainEqual(expect.stringMatching(/omp-ui-standing-guidance\.ts$/));
     const arms = standingGuidanceArms(options?.initialCommands as Array<Record<string, unknown>> | undefined);
     expect(arms).toHaveLength(1);
-    expect(parseStandingGuidanceArm(arms[0]!).browserPane).toBe(Core.browserPaneStandingGuidance());
+    expect(parseStandingGuidanceArm(arms[0]!).browserPane).toBe(Core.browserPaneStandingGuidance({ renderHtml: true, renderUi: true }));
     // No page until the user opens the pane or the agent connects.
     expect(fakeBrowserPanes).toHaveLength(0);
+  });
+
+  it("names no disabled render tool in the armed browserPane section (#1740, #1744)", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    registry.setSetting("renderHtmlAgentAccess", false);
+    await resumeRpc(manager);
+    const options = RpcClientMock.mock.calls.at(-1)?.[0];
+    const arms = standingGuidanceArms(options?.initialCommands as Array<Record<string, unknown>> | undefined);
+    expect(arms).toHaveLength(1);
+    const browserPane = String(parseStandingGuidanceArm(arms[0]!).browserPane ?? "");
+    expect(browserPane).toContain("[omp-ui browser pane]");
+    expect(browserPane).not.toContain("omp-ui_render_html");
+    expect(browserPane).toContain("omp-ui_render_ui");
   });
 
   it("answers the ladder head from the tab's lifecycle", async () => {
@@ -8659,7 +8672,7 @@ describe("browser pane lifecycle (#519, U1)", () => {
     const options = RpcClientMock.mock.calls.at(-1)?.[0];
     const arms = standingGuidanceArms(options?.initialCommands as Array<Record<string, unknown>> | undefined);
     expect(arms).toHaveLength(1);
-    expect(parseStandingGuidanceArm(arms[0]!).browserPane).toBe(Core.browserPaneStandingGuidance());
+    expect(parseStandingGuidanceArm(arms[0]!).browserPane).toBe(Core.browserPaneStandingGuidance({ renderHtml: true, renderUi: true }));
     expect(fakeBrowserPanes).toHaveLength(1);
   });
 
@@ -9019,7 +9032,7 @@ describe("host tools and host URIs (issue #688, ADR-0043)", () => {
       });
       const sections = parseStandingGuidanceArm(arms[0]!);
       expect(sections.knowledgeVault).toContain('Obsidian vault "Notes"');
-      expect(sections.browserPane).toBe(Core.browserPaneStandingGuidance());
+      expect(sections.browserPane).toBe(Core.browserPaneStandingGuidance({ renderHtml: true, renderUi: true }));
       const armAt = commands!.indexOf(arms[0]!);
       const filterAt = commands!.findIndex((command) => command.type === "set_event_filter");
       expect(filterAt).toBeGreaterThan(armAt);

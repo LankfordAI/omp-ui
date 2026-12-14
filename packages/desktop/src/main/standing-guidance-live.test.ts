@@ -270,7 +270,7 @@ function sampleSections(projectDir: string): StandingGuidanceSections {
       dayWriteUp: true,
       voice: "user",
     })!,
-    browserPane: browserPaneStandingGuidance(),
+    browserPane: browserPaneStandingGuidance({ renderHtml: true, renderUi: true }),
     openUi: openUiGuidance("project"),
   };
 }

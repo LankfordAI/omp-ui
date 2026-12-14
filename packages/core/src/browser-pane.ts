@@ -224,16 +224,50 @@ export const BROWSER_PANE_ENDPOINT_PATTERN = "^http://127\\.0\\.0\\.1:\\d{1,5}/[
 export const BROWSER_PANE_APP_URL_FORM: readonly [string, string] = ['app: "', '" });'];
 
 /**
- * Compact standing guidance pointer for the browser pane (#530, #561, #1656).
- * Keeps the direct-tools-first routing rule inline and points to
- * `omp-ui://guide/browser-pane` for the session's live CDP endpoint and
- * `browser.open` snippet.
+ * Which inline render tools the session has registered (#1740 toggles). The
+ * pane guidance names a tool only when it exists, so the zero-unregistered-tool
+ * invariant holds by construction: flag-less means neither name appears.
  */
-export function browserPaneStandingGuidance(): string {
+export interface BrowserPaneToolFlags {
+  renderHtml?: boolean;
+  renderUi?: boolean;
+}
+
+/**
+ * Boundary clause for HTML the session authors itself: it belongs inline, never
+ * behind a throwaway server pushed into the pane (ADR-0082 §5). Names only the
+ * enabled render tools; with no flags (or both off) the sentence stays
+ * tool-neutral. A boundary, never a vocabulary pitch — `browserPane` renders
+ * before `openUi` in the standing guidance and an eager pitch would steal
+ * structured-card requests from `omp-ui_render_ui`.
+ */
+function authoredHtmlInlineClause(flags?: BrowserPaneToolFlags): string {
+  const html = flags?.renderHtml === true;
+  const ui = flags?.renderUi === true;
+  if (html && ui) {
+    return "HTML you author goes inline (omp-ui_render_ui for standard cards, omp-ui_render_html for custom prototypes/mockups), not served to the pane. ";
+  }
+  if (html) {
+    return "HTML you author (prototypes, mockups) goes inline with omp-ui_render_html, not served to the pane. ";
+  }
+  if (ui) {
+    return "Visuals you author go inline with omp-ui_render_ui, not served to the pane. ";
+  }
+  return "HTML you author this session belongs inline in your reply, not served to the pane. ";
+}
+
+/**
+ * Compact standing guidance pointer for the browser pane (#530, #561, #1656).
+ * Keeps the direct-tools-first routing rule and the authored-HTML boundary
+ * inline, and points to `omp-ui://guide/browser-pane` for the session's live
+ * CDP endpoint and `browser.open` snippet.
+ */
+export function browserPaneStandingGuidance(opts?: BrowserPaneToolFlags): string {
   return (
     "[omp-ui browser pane] This session has a browser pane the user sees live beside the transcript. " +
     "Prefer direct interfaces first (read/search for files and static web content, installed CLIs or APIs with existing credentials for structured service work) — " +
     "do not open a service console when a local CLI/API can complete the task. " +
+    authoredHtmlInlineClause(opts) +
     `Before opening or driving the browser pane in eval, read ${BROWSER_PANE_GUIDE_URI} for the session's live CDP endpoint and interaction rules.`
   );
 }
@@ -242,8 +276,16 @@ export function browserPaneStandingGuidance(): string {
  * Full session-aware Markdown guide served on demand at `omp-ui://guide/browser-pane` (#1656),
  * carrying the live CDP endpoint as a string `app` argument (#1188).
  */
-export function browserPaneGuide(cdpUrl: string): string {
+export function browserPaneGuide(cdpUrl: string, opts?: BrowserPaneToolFlags): string {
   const openLine = `const tab = await browser.open({ name: "pane", url: "<http or https URL>", ${BROWSER_PANE_APP_URL_FORM[0]}${cdpUrl}${BROWSER_PANE_APP_URL_FORM[1]}`;
+  const html = opts?.renderHtml === true;
+  const ui = opts?.renderUi === true;
+  const inlineTarget = html || ui ? "the transcript" : "your reply";
+  const inlineTail = html
+    ? " Use omp-ui_render_html for it."
+    : ui
+      ? " Use omp-ui_render_ui for it."
+      : "";
   return [
     "# omp-ui Browser Pane Guide",
     "",
@@ -252,7 +294,8 @@ export function browserPaneGuide(cdpUrl: string): string {
     "## When to use the browser pane",
     "- Prefer the most direct interface: use `read`/search for repository files and static web content, and installed CLIs or APIs with existing credentials for structured service work.",
     "- Do not open a service console or begin interactive sign-in when an authenticated local CLI or API can complete the task.",
-    "- Use the browser pane for rendered UI, client-side JavaScript, browser state, browser-only authentication, or when the user explicitly asks to see or interact with a page.",
+    "- Use the browser pane for pages that already exist — an external site, or an app / dev server already running in this project — plus browser state, browser-only authentication, or when the user explicitly asks to see or interact with a page.",
+    `- HTML you author this session (prototypes, mockups, one-off visuals) belongs inline in ${inlineTarget}, not behind a throwaway http server started just to display it.${inlineTail}`,
     "- If a preferred CLI or API reports that browser authentication is required, use the pane for that authentication and then return to the CLI or API.",
     "",
     "## Driving the pane from `eval`",
@@ -264,7 +307,7 @@ export function browserPaneGuide(cdpUrl: string): string {
     "- The endpoint has exactly one page: every name you open shares it and its `url` navigates it.",
     "- The user can click and type in the same page at any time, so observe before you act.",
     "- `tab.close` only disconnects; the page stays open for the user. A pane you opened collapses on its own once you disconnect.",
-    "- Only `http` and `https` URLs load.",
+    "- Only `http` and `https` URLs load; a `file://` or `data:` URL never opens here, however it is reached.",
   ].join("\n");
 }
 

@@ -4,6 +4,7 @@ import { WebSocket, WebSocketServer, type RawData } from "ws";
 import {
   BROWSER_PANE_MAX_CDP_CLIENTS,
   BROWSER_PANE_ROOT_VERSION_WINDOW_MS,
+  isAllowedBrowserPaneTopLevelUrl,
   isObject,
 } from "@omp-ui/core";
 import { tokenMatches } from "@omp-ui/server";
@@ -44,6 +45,8 @@ export interface BridgeListenerDeps {
   transformScreenshot?: (result: unknown, params: object) => Promise<unknown>;
   /** The page's zoom, which is its rasterization scale; `Page.captureScreenshot` clips are mapped by it. Default 1. */
   pageZoom?: () => number;
+  /** See BridgeSessionDeps.inlineHint — per-tab, resolved when a navigation is refused. */
+  inlineHint?: () => string | null;
   appVersion?: string;
   now?: () => number;
 }
@@ -132,6 +135,13 @@ export interface BridgeSessionDeps<T> {
   transformScreenshot?: (result: unknown, params: object) => Promise<unknown>;
   /** The page's zoom, which is its rasterization scale; `Page.captureScreenshot` clips are mapped by it. Default 1. */
   pageZoom?: () => number;
+  /**
+   * Names where session-authored HTML goes instead of the pane, appended to the
+   * `Page.navigate` rejection for a non-http(s) URL so the agent renders an
+   * inline artifact rather than starting a throwaway server. Absent or null: a
+   * tool-neutral hint.
+   */
+  inlineHint?: () => string | null;
   send: (client: T, frame: BridgeFrame) => void;
   /** Close the client's transport; the transport then calls `removeClient`. */
   close: (client: T) => void;
@@ -616,6 +626,21 @@ export function createBridgeSession<T>(deps: BridgeSessionDeps<T>): BridgeSessio
       }
       const rawParams = field(msg, "params");
       const params = typeof rawParams === "object" && rawParams !== null ? rawParams : {};
+      // Turn the silent Electron-side cancel of a file:// or data: navigation
+      // into an explicit CDP error on the agent path, with a hint naming where
+      // session-authored HTML goes instead (the Electron stop in
+      // browser-pane-contents.ts and the request-layer guard stay as-is).
+      if (method === "Page.navigate") {
+        const navUrl = stringField(params, "url");
+        if (navUrl !== null && !isAllowedBrowserPaneTopLevelUrl(navUrl)) {
+          const hint = deps.inlineHint?.() ?? null;
+          fail(
+            -32000,
+            `the browser pane only loads http(s) pages (${navUrl} refused); ${hint ?? "render authored HTML inline in your reply."}`,
+          );
+          return;
+        }
+      }
       try {
         await targetIds();
         if (sid !== undefined) {
@@ -710,6 +735,7 @@ export const createBridgeListener: CreateBridgeListener = (deps) =>
             onCommandSettled: deps.onCommandSettled,
             transformScreenshot: deps.transformScreenshot,
             pageZoom: deps.pageZoom,
+            inlineHint: deps.inlineHint,
             send: (ws, frame) => {
               if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(frame));
             },
