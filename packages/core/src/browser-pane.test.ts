@@ -205,9 +205,13 @@ describe("standing guidance & guide (#530, #561, #1656)", () => {
     expect(both).toContain("Use omp-ui_render_html for it.");
     const htmlOnly = browserPaneGuide(ENDPOINT, { renderHtml: true, renderUi: false });
     expect(htmlOnly).toContain("Use omp-ui_render_html for it.");
-    expect(htmlOnly).not.toContain("Use omp-ui_render_ui");
+    expect(htmlOnly).not.toContain("omp-ui_render_ui");
+    // render_ui renders catalog cards, never authored HTML: the ui-only bullet
+    // switches its subject to visuals instead of pointing HTML at the card tool.
     const uiOnly = browserPaneGuide(ENDPOINT, { renderHtml: false, renderUi: true });
-    expect(uiOnly).toContain("Use omp-ui_render_ui for it.");
+    expect(uiOnly).toContain("Visuals you author this session");
+    expect(uiOnly).toContain("omp-ui_render_ui");
+    expect(uiOnly).not.toContain("HTML you author");
     expect(uiOnly).not.toContain("omp-ui_render_html");
   });
 });

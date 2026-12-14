@@ -280,12 +280,13 @@ export function browserPaneGuide(cdpUrl: string, opts?: BrowserPaneToolFlags): s
   const openLine = `const tab = await browser.open({ name: "pane", url: "<http or https URL>", ${BROWSER_PANE_APP_URL_FORM[0]}${cdpUrl}${BROWSER_PANE_APP_URL_FORM[1]}`;
   const html = opts?.renderHtml === true;
   const ui = opts?.renderUi === true;
-  const inlineTarget = html || ui ? "the transcript" : "your reply";
-  const inlineTail = html
-    ? " Use omp-ui_render_html for it."
+  // The bullet's subject matches what the named tool can actually take: only
+  // render_html accepts authored HTML, while render_ui takes catalog visuals.
+  const inlineBullet = html
+    ? "- HTML you author this session (prototypes, mockups, one-off visuals) belongs inline in the transcript, not behind a throwaway http server started just to display it. Use omp-ui_render_html for it."
     : ui
-      ? " Use omp-ui_render_ui for it."
-      : "";
+      ? "- Visuals you author this session (cards, charts, tables) belong inline in the transcript with omp-ui_render_ui, not behind a throwaway http server started just to display it."
+      : "- HTML you author this session (prototypes, mockups, one-off visuals) belongs inline in your reply, not behind a throwaway http server started just to display it.";
   return [
     "# omp-ui Browser Pane Guide",
     "",
@@ -295,7 +296,7 @@ export function browserPaneGuide(cdpUrl: string, opts?: BrowserPaneToolFlags): s
     "- Prefer the most direct interface: use `read`/search for repository files and static web content, and installed CLIs or APIs with existing credentials for structured service work.",
     "- Do not open a service console or begin interactive sign-in when an authenticated local CLI or API can complete the task.",
     "- Use the browser pane for pages that already exist — an external site, or an app / dev server already running in this project — plus browser state, browser-only authentication, or when the user explicitly asks to see or interact with a page.",
-    `- HTML you author this session (prototypes, mockups, one-off visuals) belongs inline in ${inlineTarget}, not behind a throwaway http server started just to display it.${inlineTail}`,
+    inlineBullet,
     "- If a preferred CLI or API reports that browser authentication is required, use the pane for that authentication and then return to the CLI or API.",
     "",
     "## Driving the pane from `eval`",
