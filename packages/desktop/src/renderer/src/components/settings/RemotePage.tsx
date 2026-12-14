@@ -30,6 +30,23 @@ function remoteStatusLine(r: RemoteState): string {
   }
 }
 
+/**
+ * The link the omp-ui Android app pairs from: the HTTPS address plus the certificate pin. The
+ * token rides along only without a password; with one the app asks for the password instead.
+ * Null for a non-HTTPS address, which the app cannot pin.
+ */
+function androidPairingLink(url: string, fingerprint: string, hasPassword: boolean): string | null {
+  const link = new URL(url);
+  if (link.protocol !== "https:") return null;
+  if (hasPassword) {
+    link.pathname = "/";
+    link.search = "";
+    link.hash = "";
+  }
+  link.searchParams.set("fp", fingerprint);
+  return link.href;
+}
+
 function remoteStatusTone(
   status: RemoteState["status"],
 ): "signal" | "copper" | "rose" | "neutral" {
@@ -148,6 +165,11 @@ export function RemotePage() {
   const tlsMode: RemoteTlsMode = remote.tlsMode ?? "off";
   const isPlainHttp = remote.tlsMode === "off" || remote.tlsMode === undefined;
   const tlsFingerprint = remote.tlsFingerprint ?? null;
+  const androidLink = (url: string): string | null =>
+    remote.status === "listening" && tlsFingerprint !== null
+      ? androidPairingLink(url, tlsFingerprint, remote.hasPassword)
+      : null;
+  const primaryAndroidLink = primaryUrl !== null ? androidLink(primaryUrl) : null;
 
   useEffect(() => {
     let active = true;
@@ -346,6 +368,27 @@ export function RemotePage() {
             {primaryUrl !== null && <CopyButton text={primaryUrl} />}
           </div>
         </Row>
+        {primaryAndroidLink !== null && (
+          <Row
+            title="Android pairing link"
+            hint={
+              remote.hasPassword
+                ? "Paste this into the omp-ui Android app, not Chrome. It carries the certificate pin; the app asks for your password."
+                : "Paste this into the omp-ui Android app, not Chrome. It carries the certificate pin and the token."
+            }
+          >
+            <div className="flex items-center gap-1.5">
+              <span
+                data-selectable
+                className="max-w-64 truncate font-mono text-xs text-ink-mid"
+                title={primaryAndroidLink}
+              >
+                {primaryAndroidLink}
+              </span>
+              <CopyButton text={primaryAndroidLink} />
+            </div>
+          </Row>
+        )}
         {remote.hasPassword && (
           <Row
             title="Token link (fallback)"
@@ -370,15 +413,22 @@ export function RemotePage() {
       {remote.urls.length > 1 && (
         <div className="space-y-0.5">
           <Label>Also reachable at</Label>
-          {remote.urls.slice(1).map((url) => (
-            <p
-              key={url}
-              data-selectable
-              className="truncate font-mono text-xs text-ink-faint"
-            >
-              {url}
-            </p>
-          ))}
+          {remote.urls.slice(1).map((url) => {
+            const link = androidLink(url);
+            return (
+              <div key={url} className="flex items-center gap-1.5">
+                <p
+                  data-selectable
+                  className="min-w-0 flex-1 truncate font-mono text-xs text-ink-faint"
+                >
+                  {url}
+                </p>
+                {link !== null && (
+                  <CopyButton text={link} label="Copy Android link" />
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 

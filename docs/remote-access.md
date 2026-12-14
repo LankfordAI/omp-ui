@@ -38,14 +38,40 @@ A browser view survives being backgrounded — a phone locking or opening the ca
 ## Android app client
 
 The installable Android app lives in `android/`; see [build and installation](development.md#android-app).
-Use a host built from the same checkout so its served renderer includes Android
-recovery and **Host connection…** navigation. On the phone, enter the host's root
-HTTP/HTTPS address or pairing link,
-then use the host's existing sign-in page. Only the origin is remembered by the
-connection form; credentials remain in the WebView's private cookie storage.
-For NetBird, use the host's private IP/DNS name and the host's local-network bind.
-Plain LAN HTTP is still unencrypted; a NetBird tunnel protects only traffic
-actually carried through it. TLS certificate errors are never bypassed.
+Both the rebuilt APK and the hosted web bundle (`omp-android-pinned-transport` marker)
+from a compatible build are required for certificate-pinned pairing; ordinary hosts
+also need a compatible served renderer for Android recovery and **Host connection…**
+navigation.
+
+Two connection paths exist, depending on how the desktop host is served:
+
+- **Trusted HTTPS or local HTTP (ordinary platform trust).** Enter the host's root
+  HTTP/HTTPS address or token link, then sign in on the host's sign-in page. Saving
+  the host lets Android store an encrypted password or pairing token for native
+  re-authentication on that unpinned host while cookies remain in WebView storage.
+  For NetBird over plain HTTP, use the host's private IP/DNS name and local-network
+  bind; plain LAN HTTP is unencrypted and a NetBird tunnel protects only traffic
+  carried through it.
+- **Self-signed desktop HTTPS (certificate-pinned pairing).**
+  1. On the desktop, open **Settings > Remote access** with self-signed HTTPS listening
+     (bound to **Local network** or reachable over your LAN/VPN).
+  2. Copy **Android pairing link** for the desired LAN or VPN address (under the main
+     connection settings or **Also reachable at**). In password mode this link omits any
+     access token and carries only `?fp=sha256:…`; in token-only mode it carries both
+     the token and `fp=`.
+  3. Paste that link into the **omp-ui Android app**, not Chrome.
+  4. Compare the full fingerprint shown in **Verify desktop fingerprint** against
+     **Settings > Remote access** on the desktop, then tap **Trust this key**.
+  5. Sign in natively when prompted (password dialog or pasted token).
+
+Once paired, reconnecting to that saved host checks the same SPKI pin silently without
+prompting again. If the desktop's certificate key changes, Android refuses to send
+requests or credentials and fails closed with **Desktop fingerprint changed. Copy a
+fresh Android pairing link from that desktop.** The previously saved pin remains in
+place until verified replacement: pasting a new pairing link prompts **Verify desktop
+fingerprint** again and never replays credentials saved under another pin. Android
+never installs a system CA, never uses `SslErrorHandler.proceed()`, and never falls
+back to HTTP.
 
 The cover display uses the compact shell's sessions sheet. The unfolded inner
 display docks the sidebar when the available viewport is 600–899 px wide and at
@@ -63,12 +89,14 @@ failure, and data-clearing panels retain their original `#101820` background
 and light icons; while a host view is hidden behind a panel, its latest color
 is cached and applied when you return.
 
-This native integration requires a rebuilt/reinstalled APK containing #1115;
-updating only the hosted renderer cannot change an older APK's system bars.
-After installing that APK, future hosted fixed/imported themes and **Follow
-system** changes need no reinstall. The WebView provider must support both
-document-start scripts (`DOCUMENT_START_SCRIPT`) and WebMessage listeners
-(`WEB_MESSAGE_LISTENER`); update Android System WebView if either is unavailable.
+This native integration requires a rebuilt/reinstalled APK containing #1115 (and
+[#1754](https://github.com/LankfordAI/omp-ui/issues/1754) for certificate-pinned
+pairing); updating only the hosted renderer cannot change an older APK's system bars
+or add native TLS pinning. After installing that APK, future hosted fixed/imported
+themes and **Follow system** changes need no reinstall. The WebView provider must
+support document-start scripts (`DOCUMENT_START_SCRIPT`), WebMessage listeners
+(`WEB_MESSAGE_LISTENER`), and binary WebMessages (`WEB_MESSAGE_ARRAY_BUFFER` for
+pinned views); update Android System WebView if any required feature is unavailable.
 
 After Android kills the process, reconnect using the remembered origin: valid
 cookies, the selected still-live tab, and plain-text drafts can recover. Recovery
@@ -98,12 +126,15 @@ Credential-form history is cleared at the sign-in boundary, so Back cannot
 revisit a login POST. Wrong-password and lockout HTML stays on the host's sign-in
 page rather than being replaced by a native connection error.
 
-**Clear saved hosts and sign-ins** asks before closing the current view and
-removing **all hosts'** cookies/sign-ins, local drafts/view storage, cached web
-data, and the remembered address. Host-owned sessions and processes are unchanged.
-Reconnect remains disabled until deletion completes, including after app
-recreation. If the WebView provider cannot confirm complete browsing-data
-deletion, the app preserves the data and asks for a provider update.
+**Remove** deletes one saved host entry, its saved sign-in or pinned session, and
+(for a pinned host) closes its live view. **Forget saved sign-in** removes the stored
+credential while keeping the saved host and its pinned fingerprint. **Clear saved
+hosts and sign-ins** asks before closing all views and removing **all hosts'**
+cookies, saved sign-ins and pinned sessions, saved fingerprints, local drafts/view
+storage, cached web data, and the remembered address. Host-owned sessions and
+processes are unchanged. Reconnect remains disabled until deletion completes,
+including after app recreation. If the WebView provider cannot confirm complete
+browsing-data deletion, the app preserves the data and asks for a provider update.
 
 Attachments use Android's document picker; host/blob downloads use the
 save-document picker, capped at 64 MiB. Only user-initiated external HTTP(S) GET

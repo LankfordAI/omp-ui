@@ -1,17 +1,26 @@
 package ai.lankford.ompui.android
 
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.util.Base64
 import java.util.Locale
 
 /**
  * The initial URL may carry a pairing token. Only origin is safe to display or keep in plain
- * preferences; a token persists only through SavedSignIns, encrypted.
+ * preferences; a token and pinned session persist only through SavedSignIns, encrypted.
  */
-class HostEndpoint internal constructor(val origin: String, val initialUrl: String, val token: String?)
+class HostEndpoint internal constructor(
+    val origin: String,
+    val initialUrl: String,
+    val token: String?,
+    val tlsFingerprint: String? = null,
+)
 
 object HostPolicy {
+    private val FINGERPRINT_PATTERN = Regex("^sha256:[A-Za-z0-9_-]{43}$")
+
     fun endpoint(input: String): HostEndpoint {
         val text = input.trim()
         require(text.length in 1..4096) { "Enter the host's HTTP or HTTPS address." }
@@ -21,19 +30,68 @@ object HostPolicy {
             "Use the host's root address, not a page or file path."
         }
         val origin = origin(uri)
-        val query = uri.rawQuery ?: return HostEndpoint(origin, "$origin/", null)
-        require(query.startsWith("t=") && !query.contains('&') && !query.contains(';')) {
-            "Only a host pairing link (?t=…) is accepted."
+        val query = uri.rawQuery ?: return HostEndpoint(origin, "$origin/", null, null)
+        require(!query.contains(';')) {
+            "Only host pairing parameters (?t=… and ?fp=…) are accepted."
         }
-        val token = try {
-            URLDecoder.decode(query.substring(2), "UTF-8")
+        val parts = query.split('&')
+        var token: String? = null
+        var fingerprint: String? = null
+        for (part in parts) {
+            require(part.isNotEmpty()) {
+                "Only host pairing parameters (?t=… and ?fp=…) are accepted."
+            }
+            val eq = part.indexOf('=')
+            require(eq > 0) {
+                "Only host pairing parameters (?t=… and ?fp=…) are accepted."
+            }
+            val name = part.substring(0, eq)
+            val rawValue = part.substring(eq + 1)
+            when (name) {
+                "t" -> {
+                    require(token == null) { "The pairing link has a repeated token parameter." }
+                    val decoded = try {
+                        URLDecoder.decode(rawValue, "UTF-8")
+                    } catch (_: IllegalArgumentException) {
+                        throw IllegalArgumentException("The pairing link has invalid escaping.")
+                    }
+                    require(decoded.isNotBlank() && decoded.length <= 2048 && decoded.none { it.isISOControl() }) {
+                        "The pairing link needs a valid token."
+                    }
+                    token = decoded
+                }
+                "fp" -> {
+                    require(fingerprint == null) { "The pairing link has a repeated fingerprint parameter." }
+                    require(origin.startsWith("https://")) {
+                        "Certificate fingerprints (?fp=…) require an https:// host address."
+                    }
+                    val decoded = try {
+                        URLDecoder.decode(rawValue, "UTF-8")
+                    } catch (_: IllegalArgumentException) {
+                        throw IllegalArgumentException("The pairing link has invalid escaping.")
+                    }
+                    require(isValidCanonicalFingerprint(decoded)) {
+                        "The certificate fingerprint must be sha256:<43 base64url characters>."
+                    }
+                    fingerprint = decoded
+                }
+                else -> throw IllegalArgumentException("Only host pairing parameters (?t=… and ?fp=…) are accepted.")
+            }
+        }
+        val initialUrl = if (token != null) "$origin/?t=${URLEncoder.encode(token, "UTF-8")}" else "$origin/"
+        return HostEndpoint(origin, initialUrl, token, fingerprint)
+    }
+
+    internal fun isValidCanonicalFingerprint(value: String): Boolean {
+        if (!FINGERPRINT_PATTERN.matches(value)) return false
+        val payload = value.substring(7)
+        val decoded = try {
+            Base64.getUrlDecoder().decode(payload)
         } catch (_: IllegalArgumentException) {
-            throw IllegalArgumentException("The pairing link has invalid escaping.")
+            return false
         }
-        require(token.isNotBlank() && token.length <= 2048 && token.none { it.isISOControl() }) {
-            "The pairing link needs a valid token."
-        }
-        return HostEndpoint(origin, "$origin/?t=${URLEncoder.encode(token, "UTF-8")}", token)
+        if (decoded.size != 32) return false
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(decoded) == payload
     }
 
     fun isTrusted(url: String?, trustedOrigin: String?): Boolean {
@@ -101,7 +159,12 @@ object HostPolicy {
 
     private fun origin(uri: URI): String {
         val scheme = uri.scheme.lowercase(Locale.ROOT)
-        val host = uri.host.lowercase(Locale.ROOT)
+        val host = uri.host.lowercase(Locale.ROOT).let { host ->
+            if (host.contains(':')) {
+                val literal = if (host.startsWith("[")) host else "[$host]"
+                "[${"http://$literal".toHttpUrl().host}]"
+            } else host
+        }
         val defaultPort = if (scheme == "http") 80 else 443
         val port = if (uri.port == -1 || uri.port == defaultPort) "" else ":${uri.port}"
         return "$scheme://$host$port"
