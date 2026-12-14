@@ -578,16 +578,82 @@ describe("WarmRpcPool session temp dir lifecycle", () => {
       enabled: () => true,
       hostId: () => "warm-host",
       baseTmpDir: () => tempBase,
+      platform: () => "linux",
     });
     try {
       pool.scheduleRefill({ planKey: "plan-fail", ompPath: "/fake/omp", template });
       await vi.waitFor(() => {
         expect(warning).toHaveBeenCalled();
       });
-      expect(capturedChildEnvs).toEqual([Core.sessionTempChildEnv(expectedDir)]);
+      expect(capturedChildEnvs).toEqual([Core.sessionTempChildEnv(expectedDir, "linux")]);
       await vi.waitFor(() => {
         expect(fs.existsSync(expectedDir)).toBe(false);
       });
+      expect(pool.activeLineageDirs().size).toBe(0);
+    } finally {
+      pool.dispose();
+      warning.mockRestore();
+      rpcSpy.mockRestore();
+    }
+  });
+
+  it("skips temp dir creation and passes empty childEnv during build on win32", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "warm-build-temp-win-"));
+    tmpDirs.push(root);
+    const tempBase = path.join(root, "tmp");
+    const projectCwd = path.join(root, "project");
+    fs.mkdirSync(tempBase);
+    fs.mkdirSync(projectCwd);
+    const registry = Registry.load(path.join(root, "registry.json"));
+    registry.setSetting("autoresearchEnabled", false);
+    registry.setSetting("councilEnabled", false);
+
+    const template = sanitizeWarmTemplate(ownedSessionRecord({ projectCwd }));
+    const expectedDir = Core.sessionTempDirPath(template.lineageDir, tempBase);
+    const capturedChildEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
+    let dirExistedDuringCtor = false;
+
+    let triggerDeath: ((code: number | null) => void) | null = null;
+    const rpcSpy = vi.spyOn(Core, "RpcClient").mockImplementation(function (this: unknown, opts: Core.RpcClientOpts) {
+      capturedChildEnvs.push(opts.childEnv);
+      dirExistedDuringCtor = fs.existsSync(expectedDir);
+      const mockClient = {
+        armed: false,
+        dead: false,
+        kill: vi.fn(() => {
+          mockClient.dead = true;
+          triggerDeath?.(0);
+        }),
+        onDeath: vi.fn((cb: (code: number | null) => void) => {
+          triggerDeath = cb;
+        }),
+      };
+      queueMicrotask(() => {
+        mockClient.dead = true;
+        triggerDeath?.(1);
+      });
+      return mockClient as unknown as RpcClient;
+    } as never);
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const pool = new WarmRpcPool({
+      registry,
+      getSessionsRoot: () => root,
+      gate: () => NO_GATE,
+      subagentSpawnConfig: () => NO_CONFIG,
+      enabled: () => true,
+      hostId: () => "warm-host",
+      baseTmpDir: () => tempBase,
+      platform: () => "win32",
+    });
+    try {
+      pool.scheduleRefill({ planKey: "plan-win", ompPath: "/fake/omp", template });
+      await vi.waitFor(() => {
+        expect(warning).toHaveBeenCalled();
+      });
+      expect(dirExistedDuringCtor).toBe(false);
+      expect(capturedChildEnvs).toEqual([{}]);
+      expect(fs.existsSync(expectedDir)).toBe(false);
+      expect(fs.readdirSync(tempBase)).toEqual([]);
       expect(pool.activeLineageDirs().size).toBe(0);
     } finally {
       pool.dispose();
