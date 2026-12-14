@@ -811,6 +811,7 @@ describe("MCP runtime status bridge", () => {
     expect(messages).toEqual([
       Core.mcpRuntimeStatusMessage(),
       Core.vibeArmMessage(),
+      Core.preciseArmMessage(),
       Core.planMessage(false, "html"),
       Core.capabilitiesMessage(),
       Core.sessionSpendArmMessage(),
@@ -877,6 +878,7 @@ describe("MCP runtime status bridge", () => {
     expect(armMessages(RpcClientMock.mock.calls.at(-1)?.[0].initialCommands)).toEqual([
       Core.mcpRuntimeStatusMessage(),
       Core.vibeArmMessage(),
+      Core.preciseArmMessage(),
       Core.planMessage(true, "html"),
       Core.capabilitiesMessage(),
       Core.sessionSpendArmMessage(),
@@ -907,6 +909,7 @@ describe("MCP runtime status bridge", () => {
     const messages = armMessages(options?.initialCommands);
     expect(messages).toEqual([
       Core.vibeArmMessage(),
+      Core.preciseArmMessage(),
       Core.planMessage(true, "html"),
       Core.capabilitiesMessage(),
       Core.sessionSpendArmMessage(),
@@ -1001,6 +1004,7 @@ describe("session capabilities bridge (issue #374)", () => {
     expect(messages).toEqual([
       Core.mcpRuntimeStatusMessage(),
       Core.vibeArmMessage(),
+      Core.preciseArmMessage(),
       Core.planMessage(false, "html"),
       Core.capabilitiesMessage(),
       Core.sessionSpendArmMessage(),
@@ -1052,6 +1056,7 @@ describe("session capabilities bridge (issue #374)", () => {
     expect(messages).toEqual([
       Core.mcpRuntimeStatusMessage(),
       Core.vibeArmMessage(),
+      Core.preciseArmMessage(),
       Core.planMessage(false, "html"),
       Core.sessionSpendArmMessage(),
     ]);
