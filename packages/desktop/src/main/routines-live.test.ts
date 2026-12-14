@@ -1117,6 +1117,7 @@ describe.skipIf(ompPath === null)("Routines compiled tool policy & guardrails on
         {
           vault: true,
           sessions: sessionToolsRegistered(access),
+          projects: sessionToolsRegistered(access),
           fleet: fleetHostToolsRegistered({
             chat: false,
             sessionAccess: access,

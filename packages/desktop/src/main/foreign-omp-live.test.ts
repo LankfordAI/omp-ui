@@ -383,8 +383,8 @@ describe.skipIf(ompPath === null)("foreign omp tracker on the real runtime (#107
       const notices = foreignNotices(scope);
       expect(notices).toHaveLength(1);
       expect(notices[0]).toMatchObject({ type: "omp_ui_notice", level: "warn" });
-      // #1076, #1629: this session has no session dispatch tools, so the honest advice is the setting.
-      expect(String((notices[0] as Record<string, unknown>).message)).toContain("Let agents dispatch sessions");
+      // #1076, #1629, #1740: this session has no session dispatch tools, so the honest advice is the setting.
+      expect(String((notices[0] as Record<string, unknown>).message)).toContain("Settings → Tools & Safety → Host access → “Session tools”");
 
       // A second launch under the SAME live process, started only after the
       // first turn's prompt_result settled: once per live process still
