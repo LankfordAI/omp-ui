@@ -82,6 +82,13 @@ class ShellPinnedConnectionTest {
                 assertEquals("\"200\"", iconStatus)
                 val downloadFetch = jsAsync(scenario, "fetch('/assets/download.txt').then(r => r.text())")
                 assertEquals(JSONObject.quote(TestPinnedTlsHost.DEFAULT_DOWNLOAD_PAYLOAD), downloadFetch)
+                val blobRead = jsAsync(scenario, """
+                    (() => {
+                      const url = URL.createObjectURL(new Blob(['same-origin-blob'], {type:'text/plain'}));
+                      return fetch(url).then(r => r.text());
+                    })()
+                """.trimIndent())
+                assertEquals("\"same-origin-blob\"", blobRead)
 
                 // Exercise both socket lanes including binary frames via __ompAndroidPinnedSockets.
                 assertEquals("true", js(scenario, "window.pinnedTest.bridgeAvailable === true"))
@@ -152,6 +159,8 @@ class ShellPinnedConnectionTest {
                 assertNotNull("Derived pinned session was not stored", stored)
                 assertEquals(TestPinnedTlsHost.DEFAULT_COOKIE, stored?.cookieValue)
                 assertTrue("Stored session expiry must be in the future", (stored?.expiresAtMs ?: 0L) > System.currentTimeMillis())
+                val manifest = jsAsync(scenario, "fetch('/manifest.webmanifest').then(r => r.text())")
+                assertFalse("Virtual manifest replayed the pairing token", manifest.contains(TestPinnedTlsHost.DEFAULT_TOKEN))
 
                 // Verify WebSocket works with the token-paired session as well.
                 val reliableId = js(scenario, "String(window.pinnedTest.open('reliable'))").trim('"').toInt()
@@ -188,7 +197,7 @@ class ShellPinnedConnectionTest {
                     host.calls.any { it.path == "/login" && it.method == "POST" },
                 )
                 assertEquals("\"persisted pinned draft\"", js(scenario, "document.querySelector('#draft').value"))
-                assertEquals(JSONObject.quote(expectedViewOrigin), js(scenario, "location.origin"))
+                assertEquals(expectedViewOrigin, jsString(scenario, "location.origin"))
             }
         }
     }
@@ -214,7 +223,7 @@ class ShellPinnedConnectionTest {
 
                 assertFalse("Bare reconnect for saved pin must not show fingerprint confirmation", dialogWithTitleShowing(FINGERPRINT_DIALOG_TITLE))
                 assertFalse("Bare reconnect with valid stored session must not ask password", dialogShowing(R.id.sign_in_password))
-                assertEquals(JSONObject.quote(expectedViewOrigin), js(scenario, "location.origin"))
+                assertEquals(expectedViewOrigin, jsString(scenario, "location.origin"))
                 assertTrue(
                     "Bare saved address must use pinned transport with stored cookie",
                     host.calls.any { it.path == "/" && it.headers["cookie"].orEmpty().contains("${TestPinnedTlsHost.COOKIE_NAME}=${TestPinnedTlsHost.DEFAULT_COOKIE}") },
@@ -233,15 +242,16 @@ class ShellPinnedConnectionTest {
                 requireArrayBufferSupport(scenario)
                 pairWithPassword(scenario, initialHost, expectedViewOrigin)
 
-                // Replace the host on the exact same origin with a brand-new key.
+                // Retire the old client before rebinding the origin, then reconnect with the old pin.
+                scenario.close()
                 initialHost.rotateKeyOnSameOrigin().use { replacementHost ->
                     assertNotEquals("Replacement key must differ", initialPin, replacementHost.fingerprint)
                     replacementHost.clearRecorded()
 
-                    // Recreate the activity so it reconnects to the saved origin with the old pin.
-                    scenario.recreate()
+                    ActivityScenario.launch(MainActivity::class.java).use { replacementScenario ->
+                    openAddress(replacementScenario, initialOrigin)
                     await("Key mismatch failure message did not appear") {
-                        scenario.query {
+                        replacementScenario.query {
                             it.findViewById<View>(R.id.connection_panel).visibility == View.VISIBLE &&
                                 it.findViewById<TextView>(R.id.connection_message).text.toString()
                                     .contains(CHANGED_KEY_MESSAGE_FRAGMENT)
@@ -263,6 +273,7 @@ class ShellPinnedConnectionTest {
                         "Valid saved session for original key must not be wiped by a TLS mismatch",
                         SavedSignIns(context).readPinnedSession(initialOrigin, initialPin),
                     )
+                    }
                 }
             }
         }
@@ -319,13 +330,15 @@ class ShellPinnedConnectionTest {
                 pairWithPassword(scenario, initialHost, oldViewOrigin)
                 assertEquals("old-pin-secret-cookie", SavedSignIns(context).readPinnedSession(origin, oldPin)?.cookieValue)
 
+                scenario.close()
                 initialHost.rotateKeyOnSameOrigin(newCookie = "new-pin-secret-cookie").use { replacementHost ->
                     val newPin = replacementHost.fingerprint
                     val newViewOrigin = TestPinnedTlsHost.expectedVirtualOrigin(origin, newPin)
                     assertNotEquals(oldPin, newPin)
                     assertNotEquals(oldViewOrigin, newViewOrigin)
 
-                    openAddress(scenario, replacementHost.pairingLink)
+                    ActivityScenario.launch(MainActivity::class.java).use { replacementScenario ->
+                    openAddress(replacementScenario, replacementHost.pairingLink)
                     confirmFingerprintDialog(origin, newPin)
                     await("Key replacement must require fresh sign-in instead of reusing old session") {
                         dialogShowing(R.id.sign_in_password)
@@ -338,7 +351,7 @@ class ShellPinnedConnectionTest {
                     )
 
                     submitPasswordDialog(TestPinnedTlsHost.DEFAULT_PASSWORD)
-                    waitForPinnedPage(scenario, newViewOrigin)
+                    waitForPinnedPage(replacementScenario, newViewOrigin)
 
                     assertFalse(
                         "Old pin's credential was ever sent to replacement host",
@@ -353,7 +366,8 @@ class ShellPinnedConnectionTest {
                         "new-pin-secret-cookie",
                         SavedSignIns(context).readPinnedSession(origin, newPin)?.cookieValue,
                     )
-                    assertEquals(JSONObject.quote(newViewOrigin), js(scenario, "location.origin"))
+                    assertEquals(newViewOrigin, jsString(replacementScenario, "location.origin"))
+                    }
                 }
             }
         }
@@ -499,6 +513,92 @@ class ShellPinnedConnectionTest {
         }
     }
 
+    @Test fun malformedSavedPinBlocksBareReconnectButConfirmedLinkReplacesIt() {
+        TestPinnedTlsHost(host = "localhost", mode = TestPinnedTlsHost.AuthMode.PASSWORD).use { host ->
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                requireArrayBufferSupport(scenario)
+                val viewOrigin = TestPinnedTlsHost.expectedVirtualOrigin(host.origin, host.fingerprint)
+                pairWithPassword(scenario, host, viewOrigin)
+                val originalCookie = host.activeCookie.get()
+                val rows = JSONArray(connection.getString(SavedHosts.KEY, "[]"))
+                assertEquals(1, rows.length())
+                rows.getJSONObject(0).put("tlsFingerprint", JSONObject.NULL)
+                assertTrue(connection.edit().putString(SavedHosts.KEY, rows.toString()).commit())
+
+                val callsBeforeBare = host.calls.size
+                openAddress(scenario, host.origin)
+                await("Malformed saved pin did not block bare reconnect") {
+                    scenario.query {
+                        it.findViewById<TextView>(R.id.connection_message).text.toString()
+                            .contains("saved desktop fingerprint is invalid")
+                    }
+                }
+                assertEquals("Malformed bare reconnect reached the host", callsBeforeBare, host.calls.size)
+
+                host.clearRecorded()
+                host.activeCookie.set("replacement-after-malformed-pin")
+                openAddress(scenario, host.pairingLink)
+                confirmFingerprintDialog(host.origin, host.fingerprint)
+                submitPasswordDialog(host.password.get())
+                waitForPinnedPage(scenario, viewOrigin)
+                assertEquals(host.fingerprint, SavedHosts(context).get(host.origin)?.tlsFingerprint)
+                assertEquals("replacement-after-malformed-pin",
+                    SavedSignIns(context).readPinnedSession(host.origin, host.fingerprint)?.cookieValue)
+                val firstCandidateRequest = host.calls.first()
+                assertFalse("Malformed row replayed the old pinned credential",
+                    firstCandidateRequest.headers["cookie"].orEmpty().contains(originalCookie))
+            }
+        }
+    }
+
+    @Test fun emptyPasswordSubmissionKeepsCandidateAndPromptAlive() {
+        TestPinnedTlsHost(host = "localhost", mode = TestPinnedTlsHost.AuthMode.PASSWORD).use { host ->
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                requireArrayBufferSupport(scenario)
+                val viewOrigin = TestPinnedTlsHost.expectedVirtualOrigin(host.origin, host.fingerprint)
+                openAddress(scenario, host.pairingLink)
+                confirmFingerprintDialog(host.origin, host.fingerprint)
+                await("Native password dialog did not appear") { dialogShowing(R.id.sign_in_password) }
+                clickDialogButton(context.getString(R.string.sign_in_confirm))
+                assertTrue("Empty submit dismissed the password prompt", dialogShowing(R.id.sign_in_password))
+                assertTrue("Empty submit sent a password", host.calls.none { it.path == "/login" })
+                assertTrue("Empty submit closed the connection panel", connectionVisible(scenario))
+                submitPasswordDialog(host.password.get())
+                waitForPinnedPage(scenario, viewOrigin)
+            }
+        }
+    }
+
+    @Test fun retainedView401DoesNotInvalidateNewerCandidate() {
+        TestPinnedTlsHost(host = "localhost", mode = TestPinnedTlsHost.AuthMode.PASSWORD).use { activeHost ->
+            TestPinnedTlsHost(host = "127.0.0.1", mode = TestPinnedTlsHost.AuthMode.PASSWORD).use { candidateHost ->
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    requireArrayBufferSupport(scenario)
+                    val activeViewOrigin = TestPinnedTlsHost.expectedVirtualOrigin(activeHost.origin, activeHost.fingerprint)
+                    val candidateViewOrigin = TestPinnedTlsHost.expectedVirtualOrigin(candidateHost.origin, candidateHost.fingerprint)
+                    pairWithPassword(scenario, activeHost, activeViewOrigin)
+
+                    candidateHost.responseDelayMs.set(1000)
+                    openAddress(scenario, candidateHost.pairingLink)
+                    confirmFingerprintDialog(candidateHost.origin, candidateHost.fingerprint)
+                    await("Candidate bootstrap did not reach the delayed host") {
+                        candidateHost.calls.any { it.method == "GET" && it.path == "/" }
+                    }
+                    activeHost.activeCookie.set("revoked-during-candidate")
+                    val status = jsAsync(scenario, "fetch('/healthz').then(r => String(r.status))")
+                    assertEquals("\"401\"", status)
+                    assertNull("Confirmed 401 kept the revoked stored credential",
+                        SavedSignIns(context).readPinnedSession(activeHost.origin, activeHost.fingerprint))
+
+                    submitPasswordDialog(candidateHost.password.get())
+                    waitForPinnedPage(scenario, candidateViewOrigin)
+                    assertEquals(candidateHost.fingerprint, SavedHosts(context).get(candidateHost.origin)?.tlsFingerprint)
+                    assertNotNull(SavedSignIns(context).readPinnedSession(candidateHost.origin, candidateHost.fingerprint))
+                }
+            }
+        }
+    }
+
     @Test fun candidateCancelAndFailurePreserveCurrentViewAndSavedRecord() {
         TestPinnedTlsHost(host = "localhost", mode = TestPinnedTlsHost.AuthMode.PASSWORD).use { activeHost ->
             TestPinnedTlsHost(host = "127.0.0.1", mode = TestPinnedTlsHost.AuthMode.PASSWORD).use { candidateHost ->
@@ -555,7 +655,7 @@ class ShellPinnedConnectionTest {
                     await("Connection panel did not hide after failed candidate") { !connectionVisible(scenario) }
                     assertSame("Failed candidate replaced current WebView", originalView, webView(scenario))
                     assertEquals("\"keep-active-pinned-draft\"", js(scenario, "document.querySelector('#draft').value"))
-                    assertEquals(JSONObject.quote(activeViewOrigin), js(scenario, "location.origin"))
+                    assertEquals(activeViewOrigin, jsString(scenario, "location.origin"))
                 }
             }
         }
@@ -583,7 +683,7 @@ class ShellPinnedConnectionTest {
             "Virtual origin shape mismatch: $expectedViewOrigin",
             VIRTUAL_ORIGIN_REGEX.matches(expectedViewOrigin),
         )
-        assertEquals(JSONObject.quote(expectedViewOrigin), js(scenario, "location.origin"))
+        assertEquals(expectedViewOrigin, jsString(scenario, "location.origin"))
         assertEquals(
             "Persisted remembered origin must be upstream origin, never virtual origin",
             upstreamOrigin,
@@ -827,6 +927,9 @@ class ShellPinnedConnectionTest {
 
     private fun js(scenario: ActivityScenario<MainActivity>, script: String): String =
         checkNotNull(probe(scenario, script, 5000)) { "JavaScript callback timed out" }
+
+    private fun jsString(scenario: ActivityScenario<MainActivity>, script: String): String =
+        JSONObject("{\"value\":${js(scenario, script)}}").getString("value")
 
     private fun await(message: String, condition: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)

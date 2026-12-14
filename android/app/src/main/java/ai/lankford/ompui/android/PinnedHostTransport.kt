@@ -70,13 +70,15 @@ internal class PinnedHostTransport(
     private val baseUrl = parseCanonicalHttpsOrigin(origin)
     private val expectedSpkiSha256 = decodeCanonicalSpkiFingerprint(fingerprint)
     private val connectionPool = ConnectionPool()
+    private val trustManager = PinnedSpkiTrustManager(expectedSpkiSha256)
+    private val sslContext = SSLContext.getInstance("TLS").apply {
+        init(null, arrayOf<TrustManager>(trustManager), SecureRandom())
+    }
+    private val hostnameVerifier = HostnameVerifier { hostname, _ ->
+        hostname.equals(baseUrl.host, ignoreCase = true)
+    }
 
     private val client: OkHttpClient = run {
-        val trustManager = PinnedSpkiTrustManager(expectedSpkiSha256)
-        val sslContext = SSLContext.getInstance("TLS").apply {
-            init(null, arrayOf<TrustManager>(trustManager), SecureRandom())
-        }
-        val expectedHost = baseUrl.host
         OkHttpClient.Builder()
             .protocols(listOf(Protocol.HTTP_1_1))
             .followRedirects(false)
@@ -87,9 +89,7 @@ internal class PinnedHostTransport(
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .sslSocketFactory(sslContext.socketFactory, trustManager)
-            .hostnameVerifier(HostnameVerifier { hostname, _ ->
-                hostname.equals(expectedHost, ignoreCase = true)
-            })
+            .hostnameVerifier(hostnameVerifier)
             .build()
     }
 
@@ -105,6 +105,7 @@ internal class PinnedHostTransport(
         val url = resolveOriginRelativeUrl(pathAndQuery)
         val builder = Request.Builder()
             .url(url)
+            .header("Connection", "close")
             .get()
         if (credential != null) {
             builder.header("Cookie", "$COOKIE_NAME=${validateRawCredential(credential)}")
@@ -118,6 +119,7 @@ internal class PinnedHostTransport(
         val request = try {
             val builder = Request.Builder()
                 .url(baseUrl.newBuilder().encodedPath("/").build())
+                .header("Connection", "close")
                 .get()
             if (existing != null) {
                 builder.header("Cookie", "$COOKIE_NAME=${validateRawCredential(existing.cookieValue)}")
@@ -204,8 +206,21 @@ internal class PinnedHostTransport(
                 listener.onFailure(webSocket, t, response)
             }
         }
-        val socket = client.newWebSocket(request, trackedListener)
+        val socketRef = java.util.concurrent.atomic.AtomicReference<WebSocket?>()
+        val terminated = java.util.concurrent.atomic.AtomicBoolean(false)
+        val socket = PinnedRfc6455WebSocket.connect(
+            request = request,
+            sslContext = sslContext,
+            hostnameVerifier = hostnameVerifier,
+            listener = trackedListener,
+            onTerminate = {
+                terminated.set(true)
+                socketRef.get()?.let { openWebSockets.remove(it) }
+            },
+        )
+        socketRef.set(socket)
         openWebSockets.add(socket)
+        if (terminated.get()) openWebSockets.remove(socket)
         if (closed) {
             openWebSockets.remove(socket)
             socket.cancel()
@@ -216,17 +231,22 @@ internal class PinnedHostTransport(
     override fun close() {
         if (closed) return
         closed = true
-        for (socket in openWebSockets.toList()) {
-            socket.cancel()
-        }
+        val sockets = openWebSockets.toList()
+        val calls = activeCalls.toList()
+        val bodies = activeBodies.toList()
         openWebSockets.clear()
-        for (call in activeCalls.toList()) call.cancel()
-        for (body in activeBodies.toList()) runCatching { body.close() }
         activeCalls.clear()
         activeBodies.clear()
-        client.dispatcher.cancelAll()
-        connectionPool.evictAll()
-        client.dispatcher.executorService.shutdown()
+        // TLS close_notify and OkHttp pool eviction can write to the socket. Activity retirement
+        // runs on Android's main thread, so finish network shutdown on a daemon worker.
+        Thread({
+            for (socket in sockets) socket.cancel()
+            for (call in calls) call.cancel()
+            for (body in bodies) runCatching { body.close() }
+            client.dispatcher.cancelAll()
+            connectionPool.evictAll()
+            client.dispatcher.executorService.shutdown()
+        }, "pinned-transport-close-${baseUrl.host}").apply { isDaemon = true }.start()
     }
 
     private fun execute(request: Request, callReady: (Call) -> Unit = {}): Response {
@@ -294,6 +314,7 @@ internal class PinnedHostTransport(
             .build()
         val authRequest = Request.Builder()
             .url(tokenUrl)
+            .header("Connection", "close")
             .get()
             .build()
         return try {
@@ -302,6 +323,7 @@ internal class PinnedHostTransport(
                     200 -> extractSession(response, tokenUrl) ?: return PinnedSignInResult.Failed.Status(200)
                     401 -> return PinnedSignInResult.Rejected
                     429 -> return PinnedSignInResult.Throttled(parseRetryAfter(response.header("Retry-After")))
+                    503 -> return PinnedSignInResult.Failed.BundleMissing
                     else -> return PinnedSignInResult.Failed.Status(response.code)
                 }
             }
@@ -318,6 +340,7 @@ internal class PinnedHostTransport(
             .build()
         val request = Request.Builder()
             .url(loginUrl)
+            .header("Connection", "close")
             .post(body)
             .build()
         return try {
@@ -345,6 +368,7 @@ internal class PinnedHostTransport(
         val rootUrl = baseUrl.newBuilder().encodedPath("/").build()
         val request = Request.Builder()
             .url(rootUrl)
+            .header("Connection", "close")
             .header("Cookie", "$COOKIE_NAME=${session.cookieValue}")
             .get()
             .build()

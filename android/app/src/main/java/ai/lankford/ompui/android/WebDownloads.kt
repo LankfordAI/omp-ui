@@ -24,6 +24,7 @@ internal data class PinnedDownloadOwner(
     val transport: PinnedHostTransport,
     val credential: String,
     val onFailure: (Throwable) -> Unit,
+    val onUnauthorized: () -> Unit,
 )
 
 /** Uses the system document picker, not storage permissions or a callable JavaScript bridge. */
@@ -229,13 +230,24 @@ internal class WebDownloads(
         try {
             val uri = Uri.parse(current.url)
             val path = uri.encodedPath ?: error("Missing download path")
-            require(!path.contains('%') && !path.contains('\\') && path.split('/').none { it == "." || it == ".." })
-            val target = path + (uri.encodedQuery?.let { "?$it" } ?: "")
+            val target = HostPolicy.pinnedTarget(path, uri.encodedQuery, download = true)
+                ?: error("Invalid pinned download path")
             val owner = current.owner ?: error("Pinned transport or credential expired")
-            val response = owner.transport.get(target, owner.credential) { current.pinnedCall = it }
-            current.pinnedCall = null
+            val response = owner.transport.get(target, owner.credential) { call ->
+                current.pinnedCall = call
+                if (current.cancelled.get()) call.cancel()
+            }
             current.pinnedResponse = response
+            if (current.cancelled.get()) response.close()
             try {
+                if (response.code == 401) {
+                    handler.post {
+                        if (transfer !== current) return@post
+                        finish(current, "The desktop sign-in expired. Sign in again before retrying the download.")
+                        owner.onUnauthorized()
+                    }
+                    return
+                }
                 val body = response.body ?: error("Missing download body")
                 require(response.code in 200..299 && body.contentLength() <= MAX_BYTES)
                 body.byteStream().use { input ->
@@ -253,12 +265,15 @@ internal class WebDownloads(
             } finally {
                 response.close()
                 current.pinnedResponse = null
+                current.pinnedCall = null
             }
         } catch (error: Exception) {
+            current.pinnedCall = null
             handler.post {
                 if (transfer !== current) return@post
-                if (hasCertificateMismatch(error)) current.owner?.onFailure?.invoke(error)
+                val owner = current.owner
                 finish(current, "Could not save the download. Check host access and the 64 MiB limit. The selected document may be incomplete.")
+                if (hasCertificateMismatch(error)) owner?.onFailure?.invoke(error)
             }
         }
     }
@@ -295,8 +310,14 @@ internal class WebDownloads(
         transfer = null
         current.cancelled.set(true)
         current.connection?.disconnect()
-        current.pinnedCall?.cancel()
-        current.pinnedResponse?.close()
+        val pinnedCall = current.pinnedCall
+        val pinnedResponse = current.pinnedResponse
+        if (pinnedCall != null || pinnedResponse != null) {
+            Thread({
+                pinnedCall?.cancel()
+                pinnedResponse?.close()
+            }, "pinned-download-cancel").apply { isDaemon = true }.start()
+        }
         runCatching { current.output?.close() }
         if (clearPage && webView() === current.view && HostPolicy.isTrusted(current.view.url, current.origin)) {
             current.view.evaluateJavascript("delete window[${JSONObject.quote(current.key)}]", null)

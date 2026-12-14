@@ -15,6 +15,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputFilter
 import android.text.InputType
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.InputMethodManager
@@ -106,6 +107,7 @@ class MainActivity : ComponentActivity() {
         var pendingToken: String? = token     // saved only once the host proves it accepted it
         var discoveryAfterReject = false
         var passwordAttempted = false
+        var needsReauthentication = false
         var shownAtMs = 0L
 
         init {
@@ -160,7 +162,11 @@ class MainActivity : ComponentActivity() {
                 val transport = host?.transport
                 val credential = host?.let { pinnedCredential(it) }
                 if (host != null && transport != null && credential != null) {
-                    PinnedDownloadOwner(transport, credential) { error -> pinnedTransportFailed(host, error) }
+                    PinnedDownloadOwner(
+                        transport, credential,
+                        onFailure = { error -> pinnedTransportFailed(host, error) },
+                        onUnauthorized = { reauthenticatePinned(host, confirmed = true) },
+                    )
                 } else null
             },
         )
@@ -384,7 +390,8 @@ class MainActivity : ComponentActivity() {
             return
         }
         val savedPin = savedHosts.get(endpoint.origin)?.tlsFingerprint
-        if (savedPin != null && runCatching {
+        val suppliedPin = endpoint.tlsFingerprint
+        if (suppliedPin == null && savedPin != null && runCatching {
             HostPolicy.endpoint("${endpoint.origin}/?fp=$savedPin").tlsFingerprint != savedPin
         }.getOrDefault(true)) {
             showConnection()
@@ -392,7 +399,6 @@ class MainActivity : ComponentActivity() {
             formMessage.setTextColor(WARNING)
             return
         }
-        val suppliedPin = endpoint.tlsFingerprint
         if (suppliedPin != null && suppliedPin != savedPin) {
             confirmFingerprint(endpoint)
             return
@@ -426,7 +432,8 @@ class MainActivity : ComponentActivity() {
             return
         }
         val existing = hosts[endpoint.origin]
-        if (existing != null && existing.tlsFingerprint == pin && !existing.failed && endpoint.token == null) {
+        if (allowStoredSession && existing != null && existing.tlsFingerprint == pin && !existing.failed &&
+            !existing.needsReauthentication && endpoint.token == null) {
             show(existing)
             return
         }
@@ -508,6 +515,20 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handlePinnedResult(host: HostView, result: PinnedSignInResult) {
+        if (BuildConfig.DEBUG) {
+            val label = when (result) {
+                is PinnedSignInResult.Accepted -> "Accepted"
+                PinnedSignInResult.Rejected -> "Rejected"
+                PinnedSignInResult.PasswordRequired -> "PasswordRequired"
+                is PinnedSignInResult.Throttled -> "Throttled"
+                is PinnedSignInResult.Failed.Status -> "Status(${result.code})"
+                PinnedSignInResult.Failed.BundleMissing -> "BundleMissing"
+                PinnedSignInResult.Failed.MarkerMissing -> "MarkerMissing"
+                PinnedSignInResult.Failed.CertificateMismatch -> "CertificateMismatch"
+                PinnedSignInResult.Failed.Network -> "Network"
+            }
+            Log.d("PinnedHost", "Pinned bootstrap result: $label")
+        }
         if (host !== active) syncProgress()
         when (result) {
             is PinnedSignInResult.Accepted -> commitPinned(host, result.session, result.html)
@@ -587,7 +608,16 @@ class MainActivity : ComponentActivity() {
         if (host.closed || host.tlsFingerprint == null) return
         val origin = host.origin
         val pin = host.tlsFingerprint
-        if (confirmed && host.session != null) signIns.deletePinnedSession(origin, pin)
+        if (confirmed && host.session != null) {
+            signIns.deletePinnedSession(origin, pin)
+            host.session = null
+        }
+        if (pinnedAttempts.isNotEmpty()) {
+            // A newer explicit pairing choice owns the foreground. The stale 401 must not restart
+            // this host or invalidate that candidate; a later bare reconnect will reauthenticate.
+            host.needsReauthentication = true
+            return
+        }
         val wasActive = host === active
         retire(host)
         if (wasActive) {
@@ -617,13 +647,22 @@ class MainActivity : ComponentActivity() {
                 if (!host.closed) retire(host)
                 syncProgress()
             }
-            .setPositiveButton(R.string.sign_in_confirm) { _, _ ->
-                val secret = password.text.toString()
-                if (secret.isNotEmpty() && !clearingData) startPinnedSignIn(host, SignIn.Password(secret))
-            }
+            .setPositiveButton(R.string.sign_in_confirm, null)
         if (message != null) builder.setMessage(message)
         builder.setOnCancelListener { if (!host.closed) retire(host); syncProgress() }
-        builder.show()
+        val dialog = builder.create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val secret = password.text.toString()
+                if (secret.isEmpty()) {
+                    password.error = "Enter the desktop password."
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                if (!clearingData && !host.closed) startPinnedSignIn(host, SignIn.Password(secret))
+            }
+        }
+        dialog.show()
     }
 
     /** Makes a live view current; only the current view carries R.id.remote_webview. */
@@ -905,11 +944,8 @@ class MainActivity : ComponentActivity() {
     private fun interceptPinned(host: HostView, request: WebResourceRequest): WebResourceResponse {
         val uri = request.url
         val path = uri.encodedPath ?: return blocked()
-        if (uri.encodedQuery != null || uri.encodedFragment != null || path.contains('%') || path.contains('\\') ||
-            path.split('/').any { it == "." || it == ".." }) return blocked()
-        val allowed = path == "/" || path == "/healthz" || path == "/manifest.webmanifest" || path == "/icon.png" ||
-            (path.startsWith("/assets/") && path.length > "/assets/".length && !path.endsWith('/'))
-        if (!allowed) return blocked()
+        if (uri.encodedFragment != null) return blocked()
+        val target = HostPolicy.pinnedTarget(path, uri.encodedQuery, download = false) ?: return blocked()
         if (path == "/") {
             val html = host.bootstrapHtml
             if (html != null) {
@@ -925,7 +961,7 @@ class MainActivity : ComponentActivity() {
             return localPinnedFailure()
         }
         return try {
-            val response = client.get(path, credential)
+            val response = client.get(target, credential)
             val status = response.code
             if (status in 300..399) {
                 response.close()
@@ -963,6 +999,7 @@ class MainActivity : ComponentActivity() {
                 throw error
             }
         } catch (error: Throwable) {
+            if (BuildConfig.DEBUG) Log.w("PinnedHost", "Pinned request failed for $path", error)
             if (hasPinnedCertificateMismatch(error)) runOnUiThread { pinnedTransportFailed(host, error) }
             localPinnedFailure()
         }
@@ -971,7 +1008,7 @@ class MainActivity : ComponentActivity() {
     private fun pinnedHeaders(disposition: String? = null): Map<String, String> {
         val headers = mutableMapOf(
             "Cache-Control" to "no-store",
-            "Content-Security-Policy" to "connect-src 'self'; worker-src 'none'",
+            "Content-Security-Policy" to "connect-src 'self' blob:; worker-src 'none'",
         )
         if (disposition != null && disposition.length <= 1024 && disposition.none { it.isISOControl() }) {
             headers["Content-Disposition"] = disposition
@@ -1095,6 +1132,14 @@ class MainActivity : ComponentActivity() {
         if (clearingData) return
         invalidatePinnedAttempts()
         syncProgress()
+        val stale = active?.takeIf { it.needsReauthentication }
+        if (stale != null) {
+            val origin = stale.origin
+            val pin = stale.tlsFingerprint ?: return
+            retire(stale)
+            openPinned(HostEndpoint(origin, "$origin/", null, pin), allowStoredSession = false)
+            return
+        }
         val view = webView ?: return
         hideIme()
         connection.visibility = View.GONE
@@ -1136,7 +1181,8 @@ class MainActivity : ComponentActivity() {
         progress.visibility = View.GONE
         if (!host.everLoaded) {
             // A failed connection never costs the view the user came from.
-            val fallback = hosts.values.filter { it !== host && !it.failed }.maxByOrNull { it.shownAtMs }
+            val fallback = hosts.values.filter { it !== host && !it.failed && !it.needsReauthentication }
+                .maxByOrNull { it.shownAtMs }
             retire(host)
             fallback?.let { show(it) }
         }
@@ -1166,7 +1212,7 @@ class MainActivity : ComponentActivity() {
     private fun pickHost(saved: SavedHost) {
         if (clearingData) return
         val current = active
-        if (current != null && current.origin == saved.origin && !current.failed) {
+        if (current != null && current.origin == saved.origin && !current.failed && !current.needsReauthentication) {
             invalidatePinnedAttempts()
             hideSwitcher()
             hideConnection()

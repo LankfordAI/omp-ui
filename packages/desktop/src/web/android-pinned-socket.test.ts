@@ -193,6 +193,34 @@ describe("pinned Android transport", () => {
     expect(bridge.sent.at(-1)).toEqual({ op: "close", id });
   });
 
+  it("latches abnormal close before dispatching error so close() inside error listener cannot produce 1005", async () => {
+    const socket = openRemoteSocket("reliable");
+    const seen = record(socket);
+    const { id } = bridge.opened("reliable");
+    bridge.event({ event: "open", id });
+    socket.addEventListener("error", () => {
+      socket.close();
+    });
+    bridge.event({ event: "error", id });
+    await Promise.resolve();
+    expect(socket.readyState).toBe(WebSocket.CLOSED);
+    expect(seen.errors).toBe(1);
+    expect(seen.closes).toEqual([1006]);
+    expect(bridge.sent.filter((m) => m.op === "close")).toEqual([{ op: "close", id }]);
+  });
+
+  it("delivers exactly one 1006 when both error and close events arrive from native", async () => {
+    const socket = openRemoteSocket("reliable");
+    const seen = record(socket);
+    const { id } = bridge.opened("reliable");
+    bridge.event({ event: "open", id });
+    bridge.event({ event: "error", id });
+    bridge.event({ event: "close", id, code: 1006 });
+    await Promise.resolve();
+    expect(seen.errors).toBe(1);
+    expect(seen.closes).toEqual([1006]);
+  });
+
   it("closes locally instead of queueing when the native send queue overflows", async () => {
     const socket = openRemoteSocket("reliable");
     const seen = record(socket);

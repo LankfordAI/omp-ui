@@ -151,11 +151,10 @@ class PinnedSocket extends EventTarget {
 
   /** Native failure (including an overflowing native send queue): error, then a local abnormal close. */
   failed(): void {
-    if (this.readyState === PinnedSocket.CLOSED) return;
-    this.dispatchEvent(new Event("error"));
-    if (this.readyState === PinnedSocket.CLOSED) return;
+    if (this.readyState === PinnedSocket.CLOSING || this.readyState === PinnedSocket.CLOSED) return;
     this.mux.post(this, { op: "close", id: this.id });
     this.finish(ABNORMAL_CLOSE, false);
+    this.dispatchEvent(new Event("error"));
   }
 
   finish(code: number, wasClean: boolean): void {

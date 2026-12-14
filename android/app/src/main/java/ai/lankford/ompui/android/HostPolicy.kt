@@ -131,6 +131,23 @@ object HostPolicy {
     fun isTrustedBlob(url: String, trustedOrigin: String?): Boolean =
         url.startsWith("blob:") && isTrusted(url.removePrefix("blob:"), trustedOrigin)
 
+    /** Shared virtual-origin target validation for intercepted assets and native downloads. */
+    fun pinnedTarget(path: String, rawQuery: String?, download: Boolean): String? {
+        if (!path.startsWith("/") || path.startsWith("//") || path.contains("//")) return null
+        if (path.any { it.isWhitespace() || it.isISOControl() || it == '\\' || it == '%' || it == '#' }) return null
+        if (path.split('/').any { it == "." || it == ".." }) return null
+        if (download) {
+            if (rawQuery != null && (rawQuery.isEmpty() || rawQuery.any {
+                it.isWhitespace() || it.isISOControl() || it == '\\' || it == '#'
+            })) return null
+            return path + (rawQuery?.let { "?$it" } ?: "")
+        }
+        if (rawQuery != null) return null
+        val allowed = path == "/" || path == "/healthz" || path == "/manifest.webmanifest" || path == "/icon.png" ||
+            (path.startsWith("/assets/") && path.length > "/assets/".length && !path.endsWith('/'))
+        return path.takeIf { allowed }
+    }
+
     private fun parseNetworkUrl(text: String): URI {
         require(text.none { it.isWhitespace() || it.isISOControl() || it == '\\' }) {
             "The address cannot contain spaces, control characters, or backslashes."

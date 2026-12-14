@@ -23,8 +23,8 @@ class HostPolicyTest {
     }
 
     @Test fun parsesFingerprintWithOrWithoutTokenAndOmitsFpFromInitialUrl() {
-        val validFp = "sha256:0123456789abcdefABCDEF_-0123456789abcdefABC"
-        val encodedFp = "sha256%3A0123456789abcdefABCDEF_-0123456789abcdefABC"
+        val validFp = "sha256:${"A".repeat(42)}Q"
+        val encodedFp = "sha256%3A${"A".repeat(42)}Q"
 
         val fpOnly = HostPolicy.endpoint("HTTPS://Studio.Example:443/?fp=$encodedFp")
         assertEquals("https://studio.example", fpOnly.origin)
@@ -69,6 +69,18 @@ class HostPolicyTest {
             "https://host/?t=one&extra=two&fp=$validFp", "https://host/?T=one", "https://host/?FP=$validFp",
             "https://host/?t", "https://host/?=val",
         ).forEach { input -> assertThrows(input, IllegalArgumentException::class.java) { HostPolicy.endpoint(input) } }
+    }
+
+    @Test fun validatesPinnedAssetAndDownloadTargets() {
+        assertEquals("/assets/app.js", HostPolicy.pinnedTarget("/assets/app.js", null, download = false))
+        assertEquals("/api/download?id=a%20b&name=x", HostPolicy.pinnedTarget(
+            "/api/download", "id=a%20b&name=x", download = true))
+        assertNull(HostPolicy.pinnedTarget("/assets/app.js", "v=1", download = false))
+        assertNull(HostPolicy.pinnedTarget("/api/%2e%2e/secret", null, download = true))
+        assertNull(HostPolicy.pinnedTarget("/api/../secret", null, download = true))
+        assertNull(HostPolicy.pinnedTarget("//evil.example/x", null, download = true))
+        assertNull(HostPolicy.pinnedTarget("/api/download", "x=#fragment", download = true))
+        assertNull(HostPolicy.pinnedTarget("/api/download", "x=has space", download = true))
     }
 
     @Test fun locksNavigationToExactSchemeHostAndEffectivePort() {

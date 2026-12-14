@@ -11,7 +11,11 @@ import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 import okio.ByteString.Companion.toByteString
+import java.net.BindException
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.URLDecoder
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Base64
@@ -19,7 +23,9 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import javax.net.ServerSocketFactory
 import javax.net.ssl.SSLSocketFactory
 
 /**
@@ -31,7 +37,7 @@ import javax.net.ssl.SSLSocketFactory
  * - Token mode (`GET /?t=...` -> 200 HTML + `Set-Cookie: omp_ui_token=...`)
  * - Marker HTML (`<meta name="omp-android-pinned-transport" content="1">`) with a test script
  *   exercising `__ompAndroidPinnedSockets` for both `/ws` and `/ws/frames?key=...` (text + binary)
- * - `/healthz`, `/assets/*`, `/manifest.webmanifest`, `/icon.png`, and downloadable endpoints
+ * - `/healthz`, `/assets/...`, `/manifest.webmanifest`, `/icon.png`, and downloadable endpoints
  * - Key rotation / replacement on the same host:port via a dedicated replacement server or
  *   dynamic socket-factory swap
  */
@@ -63,6 +69,7 @@ internal class TestPinnedTlsHost(
     val markerEnabled = AtomicBoolean(initialMarkerEnabled)
     val bundleMissing = AtomicBoolean(initialBundleMissing)
     val throttledRetryAfterSeconds = AtomicReference<Int?>(null)
+    val responseDelayMs = AtomicLong(0)
     val extraHeadHtml = AtomicReference("")
     val extraBodyHtml = AtomicReference("")
     val assetScript = AtomicReference("window.pinnedAssetLoaded = true;")
@@ -109,6 +116,13 @@ internal class TestPinnedTlsHost(
     }
 
     init {
+        server.serverSocketFactory = object : ServerSocketFactory() {
+            override fun createServerSocket(): ServerSocket = reusableServerSocket()
+            override fun createServerSocket(port: Int): ServerSocket = reusableServerSocket()
+            override fun createServerSocket(port: Int, backlog: Int): ServerSocket = reusableServerSocket()
+            override fun createServerSocket(port: Int, backlog: Int, address: InetAddress): ServerSocket = reusableServerSocket()
+            private fun reusableServerSocket(): ServerSocket = ServerSocket().apply { reuseAddress = true }
+        }
         server.useHttps(buildSocketFactory(heldCertificate), tunnelProxy = false)
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -133,6 +147,7 @@ internal class TestPinnedTlsHost(
         val marker = markerEnabled.get()
         val missing = bundleMissing.get()
         close()
+        awaitPortRelease(host, boundPort)
         return TestPinnedTlsHost(
             host = host,
             mode = mode,
@@ -144,6 +159,23 @@ internal class TestPinnedTlsHost(
             port = boundPort,
             heldCertificate = newCertificate,
         )
+    }
+
+    private fun awaitPortRelease(host: String, port: Int) {
+        var failure: BindException? = null
+        for (attempt in 0 until 200) {
+            try {
+                ServerSocket().use { socket ->
+                    socket.reuseAddress = true
+                    socket.bind(InetSocketAddress(InetAddress.getByName(host), port))
+                }
+                return
+            } catch (error: BindException) {
+                failure = error
+                Thread.sleep(25)
+            }
+        }
+        throw failure ?: IllegalStateException("TLS port did not become available")
     }
 
     fun clearRecorded() {
@@ -159,7 +191,8 @@ internal class TestPinnedTlsHost(
     }
 
     override fun close() {
-        closeAllSockets()
+        activeSockets.forEach { runCatching { it.cancel() } }
+        activeSockets.clear()
         runCatching { server.shutdown() }
     }
 
@@ -176,10 +209,6 @@ internal class TestPinnedTlsHost(
         val validCookie = activeCookie.get()
         val authedByCookie = cookieValue != null && cookieValue == validCookie
 
-        if (method == "POST" && pathOnly == "/login") {
-            return handleLogin(bodyText)
-        }
-
         if (pathOnly == "/ws" && isWebSocketUpgrade(headersMap)) {
             if (!authedByCookie) return plainResponse(401, "unauthorized")
             return handleReliableSocket()
@@ -193,6 +222,19 @@ internal class TestPinnedTlsHost(
             }
             frameKeys.add(key)
             return handleFramesSocket(key)
+        }
+
+        val delayMs = responseDelayMs.get()
+        if (delayMs > 0) {
+            try {
+                Thread.sleep(delayMs)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+
+        if (method == "POST" && pathOnly == "/login") {
+            return handleLogin(bodyText)
         }
 
         val queryToken = if (pathOnly == "/") queryParam(query, "t") else null
@@ -273,8 +315,8 @@ internal class TestPinnedTlsHost(
                 .setHeader("Content-Type", "text/plain; charset=utf-8")
                 .setBody("Too many attempts")
         }
-        val expected = "password=" + URLEncoder.encode(password.get(), "UTF-8")
-        if (bodyText != expected) {
+        val submittedPassword = queryParam(bodyText, "password")
+        if (submittedPassword == null || submittedPassword != password.get()) {
             return plainResponse(401, "Wrong password")
         }
         return MockResponse()
@@ -298,6 +340,10 @@ internal class TestPinnedTlsHost(
                     text == "close-normal" -> webSocket.close(1000, "done")
                     else -> webSocket.send("""{"t":"echo","lane":"reliable","data":${org.json.JSONObject.quote(text)}}""")
                 }
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(if (code == 1005) 1000 else code, reason)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -325,6 +371,10 @@ internal class TestPinnedTlsHost(
                 } else {
                     webSocket.send("""{"t":"frame-ack","received":${org.json.JSONObject.quote(text)}}""")
                 }
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(if (code == 1005) 1000 else code, reason)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -364,9 +414,11 @@ internal class TestPinnedTlsHost(
         if (query.isEmpty()) return null
         for (pair in query.split('&')) {
             val eq = pair.indexOf('=')
-            if (eq < 0) continue
-            if (pair.substring(0, eq) == name) {
-                return java.net.URLDecoder.decode(pair.substring(eq + 1), "UTF-8")
+            val key = if (eq < 0) pair else pair.substring(0, eq)
+            val decodedKey = runCatching { URLDecoder.decode(key, "UTF-8") }.getOrNull() ?: continue
+            if (decodedKey == name) {
+                if (eq < 0) return ""
+                return runCatching { URLDecoder.decode(pair.substring(eq + 1), "UTF-8") }.getOrNull()
             }
         }
         return null
@@ -488,7 +540,7 @@ internal class TestPinnedTlsHost(
                         },
                       };
                       if (window.pinnedTest.bridgeAvailable) {
-                        window.__ompAndroidPinnedSockets.onmessage = function (ev) {
+                        window.__ompAndroidPinnedSockets.addEventListener('message', function (ev) {
                           if (ev.data instanceof ArrayBuffer) {
                             const bytes = new Uint8Array(ev.data);
                             const id = ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0;
@@ -499,7 +551,7 @@ internal class TestPinnedTlsHost(
                           } else {
                             window.pinnedTest.events.push(JSON.parse(ev.data));
                           }
-                        };
+                        });
                       }
                       window.ready = true;
                     })();

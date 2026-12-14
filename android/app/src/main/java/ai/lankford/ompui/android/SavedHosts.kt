@@ -119,9 +119,11 @@ internal class SavedHosts(context: Context) {
     }
 
     private fun readPin(entry: JSONObject): String? {
-        if (!entry.has("tlsFingerprint") || entry.isNull("tlsFingerprint")) return null
+        if (!entry.has("tlsFingerprint")) return null
+        // Present null is malformed state, not an origin-only row. Keep it blocked for bare URLs.
+        if (entry.isNull("tlsFingerprint")) return ""
         val raw = entry.opt("tlsFingerprint")
-        return if (raw is String) raw else raw.toString()
+        return if (raw is String) raw else raw?.toString().orEmpty()
     }
 
     /** Seeds from a legacy "origin", or an empty list, so later "origin" writes never count as saved hosts. */
